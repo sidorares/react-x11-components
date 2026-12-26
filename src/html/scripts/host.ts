@@ -345,6 +345,7 @@ import {
   parseDeclarations,
   parseMediaQuery,
   parseStylesheet,
+  plainFlags,
   qualifiedSelector,
   scopeRuleParts,
   scriptFontFace,
@@ -4227,10 +4228,10 @@ function withoutHostArguments(selector: string): string {
  *  (`:heading()`), which css-select reads as any text; a `:has()` or a
  *  `:not()`, which forgive nothing (`:has(123)`); what follows a
  *  `::part()` or a `::slotted()`, which css-select never sees
- *  (`::part(a):host`); and a `*` after a simple selector in one compound
- *  (`.foo*`). */
+ *  (`::part(a):host`); a `*` after a simple selector in one compound
+ *  (`.foo*`); and a name straight after an attribute's (`[a]i`). */
 const TAKES_AN_IDENT =
-  /:(?:state|dir|lang|heading|has|not|host|host-context|part|slotted)\(|[\w)\]]\*(?!=)/i;
+  /:(?:state|dir|lang|heading|has|not|host|host-context|part|slotted)\(|[\w)\]]\*(?!=)|\][\w-]/i;
 
 /** What a page's own selector can ask, beyond css-select: a function, or
  *  a string for one of css-select's aliases to take over
@@ -19314,7 +19315,7 @@ export class DomHost {
     // no namespace is declared for a query, so a prefix makes it none
     const namespaced = qualifiedSelector(selector);
     if (namespaced === null) throw new Error('an undeclared namespace prefix');
-    const qualified = withoutHostArguments(namespaced);
+    const qualified = plainFlags(withoutHostArguments(namespaced));
     const options = {
       ...this._queryOptions(),
       ...(xml && XML_QUERY),

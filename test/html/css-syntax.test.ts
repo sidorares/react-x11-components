@@ -222,6 +222,47 @@ test('an attribute operator needs a value, and an empty word is none', async () 
   ]);
 });
 
+test("an attribute selector's value is a name or a string, and one flag may follow it, escaped or not", async () => {
+  // Selectors 4, 6.3 (WPT's selectors/attribute-selectors/attribute-case/
+  // syntax): anything in the brackets was one, and an escaped flag none
+  const rules = (selector: string): number =>
+    parseStylesheet(`${selector} { color: red }`).rules.length;
+  const flags = ['i', 'S', '/**/ i /**/', '\\i', '\\69', '\\53 ', ''];
+  for (const flag of flags) {
+    assert.strictEqual(rules(`[a='b' ${flag}]`), 1, flag);
+    assert.strictEqual(rules(`[a=b ${flag}]`), 1, flag);
+  }
+  assert.strictEqual(rules("[a='b'i]"), 1);
+  const none = [
+    'i i',
+    'ii',
+    'j',
+    '\\\\i',
+    '(i)',
+    '[i]',
+    '{i}',
+    '1',
+    "'i'",
+    ',i',
+    '|i',
+    '*',
+  ];
+  for (const flag of none) {
+    assert.strictEqual(rules(`[a='b' ${flag}]`), 0, flag);
+  }
+  assert.strictEqual(rules("[a= i 'b']"), 0);
+  assert.strictEqual(rules('[a=1]'), 0);
+  const { node } = await render(
+    "<style>p { color: #ff0000 } [title='X' \\69] { color: #00ff00 }" +
+      " [title='X' \\s] { color: #0000ff }</style>" +
+      '<p id="a" title="x">a</p><p id="b" title="X">b</p>',
+  );
+  const el = view(node);
+  const color = (id: string) =>
+    (boxOf(el, id) as LaidBox & { style: { color: string } }).style.color;
+  assert.deepStrictEqual(['a', 'b'].map(color), ['#00ff00', '#0000ff']);
+});
+
 test('a selector list becomes one rule per selector', () => {
   const sheet = parseStylesheet('h1, h2 > .lead { color: red }');
   assert.deepStrictEqual(
