@@ -1635,10 +1635,6 @@ export interface PlacedChar {
   shift: number;
   /** Whether it is in such a line. */
   central: boolean;
-  /** The text node it is of, and the code units of it it is. */
-  node: Text;
-  from: number;
-  to: number;
 }
 /** The text element an element of text is in. */
 function textRootOf(el: Element): Element | null {
@@ -1845,14 +1841,8 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
   if (!root) return [];
   const styles: ShapeStylesOf = (at) => measure.shape?.(at);
   // the characters, each with the elements around it
-  const chars: Array<{
-    ch: string;
-    chain: Element[];
-    path: Element | null;
-    node: Text;
-    from: number;
-    to: number;
-  }> = [];
+  const chars: Array<{ ch: string; chain: Element[]; path: Element | null }> =
+    [];
   let space = true;
   const collect = (
     at: Element,
@@ -1862,17 +1852,13 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     const keep = keepsSpace(at, styles);
     for (const kid of at.children) {
       if (kid instanceof Text) {
-        let to = 0;
-        for (const raw of kid.data) {
-          const from = to;
-          to += raw.length;
-          // a line break is no character of a text whose space collapses,
-          // and a tab is a space in either
-          if (!keep && (raw === '\n' || raw === '\r')) continue;
-          const ch = /[\t\n\r]/.test(raw) ? ' ' : raw;
+        const data = keep
+          ? kid.data.replace(/[\t\n\r]/g, ' ')
+          : kid.data.replace(/[\n\r]/g, '').replace(/\t/g, ' ');
+        for (const ch of data) {
           if (ch === ' ' && space && !keep) continue;
           space = ch === ' ';
-          chars.push({ ch, chain, path, node: kid, from, to });
+          chars.push({ ch, chain, path });
         }
       } else if (kid instanceof Element && !measure.hidden(kid)) {
         const on = tag(kid) === 'textpath' ? kid : path;
@@ -2293,71 +2279,11 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
       hidden,
       shift: central ? 0 : shift,
       central,
-      node: chars[i].node,
-      from: chars[i].from,
-      to: chars[i].to,
     });
   }
   if (root === el) return out;
   // an element's own: the characters it holds, those of what is in it too
   return out.filter((_, i) => chars[i].chain.includes(el));
-}
-
-/**
- * Where what a range holds of a drawing's text is drawn (CSSOM View 6.2,
- * `Range.getClientRects`), in the document's CSS pixels: the characters
- * `holds` says are in it, of every `<text>` at or under `at` or the one it is
- * in, a rectangle for each stretch of them set one after another. Null where
- * there is no such text.
- */
-export function textRangeBoxes(
-  at: AnyNode,
-  measure: SvgMeasure,
-  holds: (node: Text, from: number, to: number) => boolean,
-): Box[] | null {
-  const from = at instanceof Element ? at : at.parent;
-  if (!(from instanceof Element)) return null;
-  const own = textRootOf(from);
-  const texts: Element[] = own ? [own] : [];
-  if (!own) {
-    let up: AnyNode | null = from;
-    while (up instanceof Element && !isSvg(up)) up = up.parent;
-    if (!(up instanceof Element)) return null;
-    const walk = (el: Element): void => {
-      if (tag(el) === 'text') texts.push(el);
-      else for (const kid of kids(el)) walk(kid);
-    };
-    walk(from);
-  }
-  const out: Box[] = [];
-  for (const text of texts) {
-    if (unrendered(text, measure)) continue;
-    const ctm = screenCtmOf(text, measure);
-    if (!ctm) continue;
-    let last: PlacedChar | null = null;
-    let run: Box | null = null;
-    const end = (): void => {
-      if (run) out.push(through(ctm, run));
-      run = null;
-    };
-    for (const c of placedChars(text, measure)) {
-      if (c.hidden || !holds(c.node, c.from, c.to)) continue;
-      // a mark is in the cell of what it combines with
-      if (!c.text && run) continue;
-      const [cos, sin] = turned(c.heading);
-      const next: boolean =
-        last !== null &&
-        last.turn === c.turn &&
-        last.node === c.node &&
-        Math.abs(last.x + last.advance * cos - c.x) < 0.01 &&
-        Math.abs(last.y + last.advance * sin - c.y) < 0.01;
-      if (!next) end();
-      run = union(run, charBox(c));
-      last = c;
-    }
-    end();
-  }
-  return texts.length ? out : null;
 }
 
 /** Whether a `<text>` is drawn turned, or stretched one way more than the

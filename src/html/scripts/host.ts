@@ -130,7 +130,6 @@ import {
   notePreferredSet,
   frameInserted,
   frameOrderOf,
-  inDrawing,
 } from '../dom.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -372,7 +371,6 @@ import {
   animatedMoved,
   drawnWithin,
   svgAnswer,
-  textRangeBoxes,
   unitSize,
 } from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
@@ -467,7 +465,6 @@ import {
   composedCompare,
   indexOf,
   isDoctype,
-  compareBoundaryPoints,
 } from './ranges.js';
 import type { CharacterData } from './ranges.js';
 import { linkOpener, linkTarget, navigableFor } from './target.js';
@@ -10133,8 +10130,7 @@ export class DomHost {
         this.flush();
         const r = this._ranges.get(Number(a));
         const rects = this._inDocument(r.sc)
-          ? (this._svgTextRects(r) ??
-            this._handle.textRects?.(r.sc, r.so, r.ec, r.eo))
+          ? this._handle.textRects?.(r.sc, r.so, r.ec, r.eo)
           : null;
         return rects
           ? rects.map((q) => `${q.x},${q.y},${q.width},${q.height}`).join(',')
@@ -27253,26 +27249,6 @@ export class DomHost {
         "Access to the Locks API is denied in this context: the document's origin is opaque.",
       );
     }
-  }
-
-  /** Where the text of a drawing a range is within is drawn, a rectangle a
-   *  stretch of it: it is on no line of the document's. Null for a range that
-   *  is in no drawing, or holds none of its text. */
-  private _svgTextRects(r: LiveRange): Rect[] | null {
-    const common = this._ranges.commonAncestor(r);
-    const el = common instanceof Element ? common : common.parent;
-    if (!(el instanceof Element) || !inDrawing(el)) return null;
-    const handle = this._drawing(el) as Partial<HandleInternals> | null;
-    const measure = handle?.svgMeasure?.();
-    if (!measure) return null;
-    const rects = textRangeBoxes(
-      common,
-      measure,
-      (node, from, to) =>
-        compareBoundaryPoints(node, from, r.sc, r.so) >= 0 &&
-        compareBoundaryPoints(node, to, r.ec, r.eo) <= 0,
-    );
-    return rects?.length ? rects : null;
   }
 
   /**

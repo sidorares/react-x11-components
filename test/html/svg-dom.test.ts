@@ -87,34 +87,6 @@ async function run(body: string, markup = ''): Promise<unknown> {
   return JSON.parse(logs[0]);
 }
 
-test("a range in a drawing's text is where its characters are drawn, through the text's transform, a rectangle a stretch of them", async () => {
-  // WPT's range-getboundingclientrect-scaled: such text is on no line of the
-  // document's, so a range in it was the whole drawing's box
-  const out = (await run(
-    'const rect = (id, a, b) => { const t = document.getElementById(id); const r = document.createRange();' +
-      '  r.setStart(t.firstChild, a); r.setEnd(t.firstChild, b); const q = r.getBoundingClientRect();' +
-      '  return [q.left, q.right, r.getClientRects().length]; };' +
-      'const at = (id, i, end) => { const t = document.getElementById(id);' +
-      '  const p = end ? t.getEndPositionOfChar(i) : t.getStartPositionOfChar(i);' +
-      '  return p.matrixTransform(t.getScreenCTM()).x; };' +
-      'const all = document.createRange(); all.selectNodeContents(document.getElementById("c"));' +
-      'return [rect("a", 1, 3), [at("a", 1), at("a", 2, true)], rect("b", 1, 3), [at("b", 1), at("b", 2, true)],' +
-      '  all.getClientRects().length, rect("c", 0, 2)[2]];',
-    '<text id="a" x="10" y="20">wide</text>' +
-      '<text id="b" x="10" y="40" transform="scale(2 1)">wide</text>' +
-      '<text id="c" x="10 60" y="60">ab<tspan>cd</tspan></text>',
-  )) as [number[], number[], number[], number[], number, number];
-  const near = (a: number, b: number, what: string) =>
-    assert.ok(Math.abs(a - b) < 0.5, `${what}: ${a} ${b}`);
-  near(out[0][0], out[1][0], 'its left');
-  near(out[0][1], out[1][1], 'its right');
-  assert.equal(out[0][2], 1);
-  near(out[2][0], out[3][0], 'and scaled');
-  near(out[2][1], out[3][1], 'at both ends');
-  // `a` and `b` are apart, by the list of places, and `cd` is another text
-  assert.deepEqual([out[4], out[5]], [3, 2]);
-});
-
 test("an SVG length in a container's units is of the nearest size container, and setting it writes user units", async () => {
   // CSS Conditional 5, 3.1: they were the viewport's, 400 wide (WPT's
   // container-units-svglength)
