@@ -1554,6 +1554,12 @@ export function subgridTakers(
  *  and none for a box that is no subgrid. */
 const SUBGRIDS = new WeakMap<Box, Subgrid>();
 
+/** Whether a box is a subgrid of its grid's columns, as that grid's layout
+ *  has said, which its width is not its own in. */
+export function subgridsColumns(box: Box): boolean {
+  return !!SUBGRIDS.get(box)?.cols;
+}
+
 /** Whether a grid item is a subgrid in its rows, whose items are in its
  *  parent's rows and are broken as theirs are (`laneSets`). */
 export function rowSubgrid(box: Box): boolean {
@@ -2343,13 +2349,16 @@ export function fromParent(
   const half = (gap - axis.gap) / 2;
   const out = { sizes: [] as number[], at: [] as number[], size };
   for (let t = 0; t < n; t += 1) {
-    let start = t === 0 ? 0 : at[t] - before + half;
     const end = t === n - 1 ? size : at[t] + sizes[t] - before - half;
     // the last ends at the far content edge whatever its size, so one the
     // edge is wider than starts there too, and its line there is the last
     // line: kept where the parent's track starts, `3 / -1` ran past the
-    // content edge by what the edge is wider (WPT's subgrid/abs-pos-002)
-    if (t === n - 1) start = Math.min(start, end);
+    // content edge by what the edge is wider (WPT's subgrid/abs-pos-002).
+    // Not one a gap is wider than, which starts past half the gap, wherever
+    // it ends, as every track does (subgrid/grid-gap-012)
+    const from = at[t] - before;
+    const start =
+      t === 0 ? 0 : (t === n - 1 ? Math.min(from, end) : from) + half;
     out.at.push(start);
     out.sizes.push(Math.max(0, end - start));
   }

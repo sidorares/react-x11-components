@@ -1457,6 +1457,9 @@ export function svgElementAt(
   /** The size of its content box, in the same units: its rectangle's where
    *  this is absent. */
   size?: { width: number; height: number },
+  /** Every element the point is over, in the order they are painted, where
+   *  a page asks for all of them (`elementsFromPoint`). */
+  every?: Element[],
 ): Element | null {
   const outer = size ?? measure.box(svg);
   // matrices to the drawing's own corner rather than the document's
@@ -1469,6 +1472,15 @@ export function svgElementAt(
         : measure.box(at),
   };
   let hit: Element | null = null;
+  const take = (at: Element): void => {
+    hit = at;
+    if (!every) return;
+    // a text's own text may be on both sides of what a `<tspan>` of it has
+    // there: it is listed once, where it is topmost
+    const was = every.indexOf(at);
+    if (was >= 0) every.splice(was, 1);
+    every.push(at);
+  };
   const styles: ShapeStylesOf = (at) => measure.shape?.(at);
   const pointed = (at: Element): { events: string; visible: boolean } => {
     const said = measure.pointed?.(at);
@@ -1503,13 +1515,13 @@ export function svgElementAt(
       const { events: pe, visible } = pointed(kid);
       if (name === 'g' || name === 'a' || name === 'svg' || name === 'switch') {
         // a container is hit by its box alone (SVG 2, 15.6)
-        if (pe === 'bounding-box' && inBox(kid)) hit = kid;
+        if (pe === 'bounding-box' && inBox(kid)) take(kid);
         visit(kid);
         continue;
       }
       if (pe === 'none') continue;
       if (pe === 'bounding-box' && name !== 'text') {
-        if (inBox(kid)) hit = kid;
+        if (inBox(kid)) take(kid);
         continue;
       }
       const rule = POINTER[pe] ?? POINTER.visiblepainted;
@@ -1531,32 +1543,32 @@ export function svgElementAt(
           (fills && pointInFill(kid, measure, px, py)) ||
           (strokes && pointInStroke(kid, measure, px, py))
         ) {
-          hit = kid;
+          take(kid);
         }
       } else if (name === 'text') {
-        if (pe === 'bounding-box' && inBox(kid)) hit = kid;
+        if (pe === 'bounding-box' && inBox(kid)) take(kid);
         // a character cell is hit by its element's own value, whichever of
         // the two is painted
-        const over = textAt(kid, measure, px, py, (run) => {
+        textAt(kid, measure, px, py, (run) => {
           const its = pointed(run);
           if (its.events === 'none') return false;
           const by = POINTER[its.events] ?? POINTER.visiblepainted;
-          return (
+          const over =
             (its.visible || !by.visible) &&
             (by.fill === 1 ||
               by.stroke === 1 ||
               paintOf(run, 'fill', 'black') !== 'none' ||
-              paintOf(run, 'stroke', 'none') !== 'none')
-          );
+              paintOf(run, 'stroke', 'none') !== 'none');
+          if (over) take(run);
+          return over;
         });
-        if (over) hit = over;
       } else if (
         name === 'image' ||
         name === 'foreignobject' ||
         name === 'use'
       ) {
         if (rule.visible && !visible) continue;
-        if (inBox(kid)) hit = kid;
+        if (inBox(kid)) take(kid);
       }
     }
   };
