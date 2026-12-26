@@ -26574,14 +26574,16 @@ export class HtmlViewNode extends Node {
    * scrolled by stays where that layout put it, and its element hears a
    * `scroll`, as Chromium and Firefox tell one the layout clamped: a list
    * whose rows went is at its start, and is not back down it once they
-   * return.
+   * return. Not one whose contents are skipped, which are there all the
+   * same: it is where it was once they are shown (WPT's
+   * content-visibility-081).
    */
   private _settleClamped(): void {
     if (!this._scrollOffsets.size) return;
     const s = this._scale;
     for (const [el, want] of [...this._scrollOffsets]) {
       const box = this._scrollerOf(el);
-      if (!box) continue;
+      if (!box || box.style.skipsContents || skippingContent(box)) continue;
       const state = scrollStateOf(box);
       const is = {
         x: (state.x - state.originX) / s,

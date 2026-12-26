@@ -3290,3 +3290,24 @@ test('a layout that leaves a scroll container less to scroll keeps it where that
   await act();
   assert.deepEqual(told, ['s'], 'nothing more to tell');
 });
+
+test('a scroll container whose contents content-visibility skips is where it was scrolled to once they are shown', async () => {
+  // WPT's css-contain/content-visibility/content-visibility-081, and a
+  // list in a section that is skipped
+  const { el: node } = await renderScrolled(
+    LIST.replace('<div id="s"', '<section id="around"><div id="s"') +
+      '</section>',
+    300,
+  );
+  const list = el(node, 's');
+  node.scrollElementTo(list, { y: 200 });
+  for (const hides of [list, el(node, 'around')]) {
+    hides.attribs.style = 'content-visibility:hidden';
+    node.touchDocument(null);
+    await act();
+    delete hides.attribs.style;
+    node.touchDocument(null);
+    await act();
+    assert.equal(node.scrollStateOf(list)?.y, 200, hides.attribs.id);
+  }
+});
