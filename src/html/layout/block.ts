@@ -173,6 +173,7 @@ import {
 } from './multicol.js';
 import type { Columns, SpannedRows } from './multicol.js';
 import {
+  END_TRIMMED,
   BOX_RAISES,
   Box,
   CUE_BOXES,
@@ -6755,11 +6756,10 @@ function trimmedMarkerAscent(
 }
 
 /** The first line box anywhere under a box, in layout order. */
-/** The lines a box trimmed at their start or end (`trimTextBox`): a box
- *  trims a line no box in it trimmed already, since the innermost trim
+/** The lines a box trimmed at their start (`trimTextBox`), as `END_TRIMMED`
+ *  has the ones trimmed at their end: a box trims a line no box in it trimmed already, since the innermost trim
  *  wins (CSS Inline 3, 5.1). */
 const START_TRIMMED = new WeakSet<LineBox>();
-const END_TRIMMED = new WeakSet<LineBox>();
 
 /**
  * `text-box-trim` (CSS Inline 3, 5.1): a block container's first formatted
@@ -6795,10 +6795,10 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
   if (trim !== 'trim-start') {
     const found = edgeLine(box, true);
     if (found && !END_TRIMMED.has(found.line)) {
-      END_TRIMMED.add(found.line);
       const { line, holder, path } = found;
       const by =
         line.height - line.baseline - edgeMetric(fonts, holder.style, false);
+      END_TRIMMED.set(line, by);
       if (by) {
         for (const between of path) between.height -= by;
         height -= by;

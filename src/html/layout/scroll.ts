@@ -36,6 +36,7 @@ import {
 import {
   CLAMPED,
   COLLAPSED_CELLS,
+  END_TRIMMED,
   GRID_TRACKS,
   clampBox,
   unclampBox,
@@ -1059,7 +1060,7 @@ function reachOf(
         x1 + dx,
         line.y + dy,
         x2 + dx,
-        line.y + line.height + dy,
+        line.y + line.height - (END_TRIMMED.get(line) ?? 0) + dy,
         outOfFlow,
         plain,
       );

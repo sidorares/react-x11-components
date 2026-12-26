@@ -8437,8 +8437,7 @@ export function inlineDecoration(
     (s.backdropFilter?.length ?? 0) > 0;
   if (!decorated) return null;
   if (!fonts) return NO_EXTENT;
-  const face = faceExtent(fonts, s);
-  return s.textBoxTrim === 'none' ? face : trimmedExtent(fonts, s, face);
+  return contentAreaOf(fonts, s);
 }
 
 /**
@@ -8498,6 +8497,19 @@ export function faceExtentOf(
   style: ComputedStyle,
 ): InlineDecoration {
   return faceExtent(fonts, style);
+}
+
+/** An inline box's content area above and below its baseline: its face's,
+ *  trimmed by its own `text-box-trim`, as its background is drawn
+ *  (`inlineDecoration`). */
+export function contentAreaOf(
+  fonts: FontsLike,
+  style: ComputedStyle,
+): InlineDecoration {
+  const face = faceExtent(fonts, style);
+  return style.textBoxTrim === 'none'
+    ? face
+    : trimmedExtent(fonts, style, face);
 }
 
 function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {

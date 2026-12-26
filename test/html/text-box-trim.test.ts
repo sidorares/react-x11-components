@@ -324,3 +324,40 @@ metric(
     );
   },
 );
+
+metric(
+  'an inline box measures as its trimmed content area, and a scroller reaches no further than its trimmed last line',
+  async () => {
+    // the background was drawn trimmed and `getBoundingClientRect` answered
+    // the face's whole height; and a scroll container scrolled on past its
+    // last line into the room the trim took off it (WPT's
+    // text-box-on-non-root-inline-box, text-box-trim-scroll-container-004)
+    const { node } = await render(
+      '<style>body{margin:0} div{font:20px/40px monospace}</style>' +
+        '<div><span id="plain">x</span> ' +
+        '<span id="both" style="text-box:trim-both cap alphabetic">x</span> ' +
+        '<span id="end" style="text-box:trim-end text alphabetic">x</span></div>' +
+        '<div id="s" style="height:60px;overflow:auto;' +
+        'text-box:trim-both text">x<br>x<br>x</div>',
+    );
+    const el = view(node);
+    await act();
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    const [{ at: baseline }] = baselinesOf(el, 'plain');
+    const plain = rect('plain');
+    const end = rect('end');
+    assert.ok(plain.y + plain.height > baseline + 2, 'its descent');
+    assert.equal(end.y, plain.y, 'trim-end keeps the top');
+    assert.ok(Math.abs(end.y + end.height - baseline) < 0.01, 'to its baseline');
+    const both = rect('both');
+    assert.ok(both.y > plain.y + 1, 'from its capitals');
+    assert.ok(Math.abs(both.y + both.height - baseline) < 0.01);
+    // three 40px lines, less the half leading of the first and the last
+    const scroller = findById(el.document, 's')!;
+    const state = el.scrollStateOf(scroller)!;
+    assert.ok(
+      Math.abs(state.height - (120 - (40 - plain.height))) < 0.01,
+      `${state.height} of ${plain.height}`,
+    );
+  },
+);
