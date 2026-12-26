@@ -259,6 +259,71 @@ test('createImageBitmap cuts, resizes and flips what it is given, and refuses wh
   );
 });
 
+test('createImageBitmap smooths what it resizes but at pixelated, out of the rectangle alone, and weighs every pixel of one made much smaller', async () => {
+  // WPT's canvas-createImageBitmap-resize: `low`, the default, took the
+  // nearest pixel as `pixelated` does
+  const p = await page(
+    '<script>' +
+      LOG +
+      'var src = new OffscreenCanvas(20, 20); var s = src.getContext("2d");' +
+      's.fillStyle = "#ff0000"; s.fillRect(0, 0, 10, 20); s.fillStyle = "#0000ff"; s.fillRect(10, 0, 10, 20);' +
+      'var lines = new OffscreenCanvas(8, 8); var l = lines.getContext("2d");' +
+      'l.fillStyle = "#000"; l.fillRect(0, 0, 8, 8); l.fillStyle = "#fff"; for (var i = 0; i < 8; i += 4) l.fillRect(i, 0, 1, 8);' +
+      'function read(bm) { var c = new OffscreenCanvas(bm.width, bm.height).getContext("2d"); c.drawImage(bm, 0, 0); return c; }' +
+      'Promise.all([' +
+      '  createImageBitmap(src, { resizeWidth: 40, resizeHeight: 40 }),' +
+      '  createImageBitmap(src, { resizeWidth: 40, resizeHeight: 40, resizeQuality: "pixelated" }),' +
+      '  createImageBitmap(src, 0, 0, 10, 10, { resizeWidth: 20, resizeHeight: 20, resizeQuality: "high" }),' +
+      '  createImageBitmap(lines, { resizeWidth: 2, resizeHeight: 2, resizeQuality: "high" }),' +
+      ']).then(function (b) {' +
+      '  log("low", px(read(b[0]), 0, 0), px(read(b[0]), 19, 20), px(read(b[0]), 20, 20), px(read(b[0]), 39, 39));' +
+      '  log("pixelated", px(read(b[1]), 19, 20), px(read(b[1]), 20, 20));' +
+      '  log("cut", px(read(b[2]), 19, 10));' +
+      '  log("lines", px(read(b[3]), 0, 0), px(read(b[3]), 1, 1));' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(
+    await p.until('low|'),
+    '255,0,0,255|191,0,64,255|64,0,191,255|0,0,255,255',
+  );
+  assert.equal(await p.until('pixelated|'), '255,0,0,255|0,0,255,255');
+  // the blue past the rectangle's edge is no part of it
+  assert.equal(await p.until('cut|'), '255,0,0,255');
+  // one white line in four pixels, wherever it falls
+  assert.equal(await p.until('lines|'), '64,64,64,255|64,64,64,255');
+});
+
+test('a bitmap of a drawing is drawn at the size it is asked for at, the rectangle of it cut out', async () => {
+  // WPT's createImageBitmap-svg-resize: the raster of its natural size was
+  // scaled up
+  const p = await page(
+    '<canvas></canvas><script>' +
+      LOG +
+      'var image = new Image(); image.src = "halves.svg";' +
+      'function read(bm) { var c = new OffscreenCanvas(bm.width, bm.height).getContext("2d"); c.drawImage(bm, 0, 0); return c; }' +
+      'image.onload = function () { Promise.all([' +
+      '  createImageBitmap(image, { resizeWidth: 100 }),' +
+      '  createImageBitmap(image, 4, 0, 1, 1, { resizeWidth: 20, resizeHeight: 20 }),' +
+      ']).then(function (b) {' +
+      '  log("whole", b[0].width, b[0].height, px(read(b[0]), 44, 50), px(read(b[0]), 45, 50));' +
+      '  log("cut", b[1].width, px(read(b[1]), 9, 5), px(read(b[1]), 10, 5));' +
+      '}, function (e) { log("whole", String(e)); }); };' +
+      '</script>',
+    5000,
+    {
+      [new URL('halves.svg', PAGE).href]: new TextEncoder().encode(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10">' +
+          '<rect width="4.5" height="10" fill="red"/>' +
+          '<rect x="4.5" width="5.5" height="10" fill="blue"/></svg>',
+      ),
+    },
+  );
+  if (!FONTS) return;
+  assert.equal(await p.until('whole|'), '100|100|255,0,0,255|0,0,255,255');
+  assert.equal(await p.until('cut|'), '20|255,0,0,255|0,0,255,255');
+});
+
 test('createImageBitmap takes an image once it has come, and refuses one with nothing to give', async () => {
   const p = await page(
     '<img id="none" width="5" height="3"><img id="img" src="a.png"><script>' +
@@ -348,6 +413,69 @@ test('a canvas that hands its control to an OffscreenCanvas refuses its own cont
   });
 });
 
+test('a placeholder is the size its OffscreenCanvas came to from the next frame on, and shows what it had until then', async () => {
+  // WPT's offscreencanvas.resize: its width stayed what it was for good, and
+  // what a page read of it was the new bitmap at once
+  const p = await page(
+    '<canvas id="c" width="10" height="20"></canvas><canvas id="w" width="4" height="4"></canvas><script>' +
+      LOG +
+      'var c = document.getElementById("c"); var oc = c.transferControlToOffscreen();' +
+      'var x = oc.getContext("2d"); x.fillStyle = "#f00"; x.fillRect(0, 0, 10, 20);' +
+      'setTimeout(function () {' +
+      '  oc.width = 30; oc.height = 40; x.fillStyle = "#0f0"; x.fillRect(0, 0, 30, 40);' +
+      '  var into = document.createElement("canvas").getContext("2d"); into.drawImage(c, 0, 0);' +
+      '  log("before", c.width, c.height, px(into, 5, 5), px(into, 15, 5));' +
+      '  requestAnimationFrame(function () {' +
+      '    into.clearRect(0, 0, 300, 150); into.drawImage(c, 0, 0);' +
+      '    var s = getComputedStyle(c);' +
+      '    log("after", c.width, c.height, c.getAttribute("width"), s.width, s.height, px(into, 29, 39), px(into, 30, 5));' +
+      '  });' +
+      '}, 0);' +
+      'var w = document.getElementById("w"); var wo = w.transferControlToOffscreen();' +
+      'var t = ' +
+      worker(
+        'onmessage = function (e) { var c = e.data; c.width = 12; c.height = 6; c.getContext("2d").fillRect(0, 0, 12, 6); }',
+      ) +
+      '; t.postMessage(wo, [wo]);' +
+      '(function wait() { if (w.width !== 12) return setTimeout(wait, 5); log("worker", w.width, w.height); })();' +
+      '</script>',
+  );
+  assert.equal(await p.until('before|'), '10|20|255,0,0,255|0,0,0,0');
+  assert.equal(
+    await p.until('after|'),
+    '30|40|10|30px|40px|0,255,0,255|0,0,0,0',
+  );
+  assert.equal(await p.until('worker|'), '12|6');
+});
+
+test('createImageBitmap reads what a placeholder shows, createImageData is of its context’s space, and a canvas goes from one worker to another', async () => {
+  // WPT's offscreencanvas.resize, canvas-color-space-settings and
+  // offscreencanvas.transfercontrol.to.offscreen.w
+  const p = await page(
+    '<canvas id="c" width="10" height="20"></canvas><canvas id="d" width="100" height="50"></canvas><script>' +
+      LOG +
+      'var c = document.getElementById("c"); var oc = c.transferControlToOffscreen();' +
+      'oc.getContext("2d"); oc.width = 30; oc.height = 40;' +
+      'var first = createImageBitmap(c);' +
+      'requestAnimationFrame(function () { createImageBitmap(c).then(function (then) {' +
+      '  first.then(function (b) { log("bitmap", b.width, b.height, then.width, then.height); }); }); });' +
+      'var x = document.createElement("canvas").getContext("2d", { colorSpace: "display-p3" });' +
+      'log("space", x.createImageData(1, 1).colorSpace, x.createImageData(1, 1, {}).colorSpace,' +
+      '  x.createImageData(1, 1, { colorSpace: "srgb" }).colorSpace);' +
+      `var a = ${worker('onmessage = function (e) { if (e.data.port) self.to = e.data.port; else self.to.postMessage(e.data, [e.data]); }')};` +
+      `var b = ${worker('onmessage = function (e) { e.data.port.onmessage = function (m) { postMessage([m.data.width, m.data.height]); }; }')};` +
+      'b.onmessage = function (e) { log("sent", e.data.join(",")); };' +
+      'var ch = new MessageChannel(); var moved = document.getElementById("d").transferControlToOffscreen();' +
+      'b.postMessage({ port: ch.port2 }, [ch.port2]); a.postMessage({ port: ch.port1 }, [ch.port1]);' +
+      'a.postMessage(moved, [moved]);' +
+      '</script>',
+    15000,
+  );
+  assert.equal(await p.until('space|'), 'display-p3|display-p3|srgb');
+  assert.equal(await p.until('bitmap|'), '10|20|30|40');
+  assert.equal(await p.until('sent|'), '100,50');
+});
+
 test('a worker has OffscreenCanvas, createImageBitmap and animation frames, and no canvas element’s context', async () => {
   const p = await page(
     '<script>' +
@@ -374,6 +502,27 @@ test('a worker has OffscreenCanvas, createImageBitmap and animation frames, and 
     'function,function,function,function,function,undefined,undefined,number,function|2|255,0,255,255',
   );
   assert.equal(await p.until('after|'), '0');
+});
+
+test('a canvas transferred to a worker keeps the direction its placeholder had', async () => {
+  // WPT's canvas.2d.offscreen.worker.direction.inherit and lang.inherit: a
+  // worker has no document to read them of, and set the text by its own
+  const p = await page(
+    '<canvas id="r" dir="rtl"></canvas><canvas id="l"></canvas><script>' +
+      LOG +
+      `var w = ${worker(
+        'onmessage = function (e) { postMessage(e.data.map(function (c) {' +
+          '  var x = c.getContext("2d"); x.font = "20px serif"; var m = x.measureText("abc");' +
+          '  return m.actualBoundingBoxLeft > m.width / 2; })); };',
+      )};` +
+      'w.onmessage = function (e) { log("rtl", e.data.join(",")); };' +
+      'var cs = ["r", "l"].map(function (id) { return document.getElementById(id).transferControlToOffscreen(); });' +
+      'w.postMessage(cs, cs);' +
+      '</script>',
+    15000,
+  );
+  if (!FONTS) return;
+  assert.equal(await p.until('rtl|'), 'true,false');
 });
 
 test('an OffscreenCanvas a canvas gave its control to draws in that canvas’s box from a worker', async () => {

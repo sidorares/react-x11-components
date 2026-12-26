@@ -23261,6 +23261,8 @@ export function installDom(
   const imageDataSettings = (
     settings: Any,
     where: string,
+    /** The space of what says none: a context's, for a context's. */
+    fallback = 'srgb',
   ): { format: string | null; space: string } => {
     if (
       settings !== undefined &&
@@ -23289,7 +23291,7 @@ export function installDom(
     }
     return {
       format: format === undefined ? null : str(format),
-      space: space === undefined ? 'srgb' : str(space),
+      space: space === undefined ? fallback : str(space),
     };
   };
   /** The colour spaces a canvas and an `ImageData` may be in
@@ -23799,6 +23801,39 @@ export function installDom(
     object,
     { width: number; height: number; data: Uint8ClampedArray }
   >();
+  /** The size of the last frame each placeholder was given, which its
+   *  `width` and `height` read, whatever its attributes say (HTML
+   *  4.12.5.3: the size of the placeholder follows the canvas's as the
+   *  rendering is updated). */
+  const PLACEHOLDER_SIZES = new WeakMap<
+    object,
+    { width: number; height: number }
+  >();
+  /** What a placeholder of this realm's shows until the frame its
+   *  `OffscreenCanvas` came to another size for is in: the bitmap it had. */
+  const PLACEHOLDER_HELD = new WeakMap<
+    object,
+    { width: number; height: number; data: Uint8ClampedArray }
+  >();
+  /** The `OffscreenCanvas`es of this realm resized since the last frame. */
+  const resizedShown = new Set<Any>();
+  /** An `OffscreenCanvas` about to take another size: its placeholder goes
+   *  on showing what it has until the next frame. */
+  const holdPlaceholder = (canvas: Any): void => {
+    const shownIn = canvas._placeholder;
+    if (!shownIn || resizedShown.has(canvas)) return;
+    const shown = canvasBitmap(canvas);
+    PLACEHOLDER_HELD.set(shownIn, {
+      width: shown.width,
+      height: shown.height,
+      data: shown.data,
+    });
+    resizedShown.add(canvas);
+    if (!canvasFlush) {
+      canvasFlush = true;
+      queueMicrotask(flushCanvases);
+    }
+  };
   /** A frame's rectangle, `width,height,x,y,w,h`, put into what a
    *  placeholder shows; a frame of another size makes it anew. */
   const placeholderFrame = (
@@ -23815,6 +23850,7 @@ export function installDom(
         data: new Uint8ClampedArray(width * height * 4),
       };
       PLACEHOLDER_FRAMES.set(canvas, shown);
+      PLACEHOLDER_SIZES.set(canvas, { width, height });
     }
     for (let y = 0; y < h && y0 + y < height; y += 1) {
       const row = pixels.subarray(y * w * 4, (y + 1) * w * 4);
@@ -23900,6 +23936,8 @@ export function installDom(
    *  shapes on such a canvas and copies them, and a pencil left no mark. */
   const canvasBitmap = (canvas: Any): Any => {
     if (placeholders.has(canvas)) {
+      const held = PLACEHOLDER_HELD.get(canvas);
+      if (held) return held;
       const source = PLACEHOLDER_OF.get(canvas);
       if (source && !source._detached) return canvasBitmap(source);
       const shown = PLACEHOLDER_FRAMES.get(canvas);
@@ -23972,6 +24010,10 @@ export function installDom(
       source instanceof SVGImageElement ||
       source instanceof HTMLVideoElement
     ) {
+      // a stream is no resource an address says anything of
+      if (source instanceof HTMLVideoElement && askOf(source).stream) {
+        return true;
+      }
       return call('image', source._id, 'clean') !== false;
     }
     return true;
@@ -24302,6 +24344,16 @@ export function installDom(
    *  the thread it came over, as a frame (`canvasFrame`). */
   const flushCanvases = (): void => {
     canvasFlush = false;
+    // a placeholder is its canvas's new size from this frame on
+    for (const canvas of resizedShown) {
+      const shownIn = canvas._placeholder;
+      if (!shownIn) continue;
+      PLACEHOLDER_HELD.delete(shownIn);
+      const { _width: width, _height: height } = canvas;
+      PLACEHOLDER_SIZES.set(shownIn, { width, height });
+      call('canvasPlaceholder', idOf(shownIn), width, height);
+    }
+    resizedShown.clear();
     for (const canvas of dirtyCanvases) {
       const state = canvases.get(canvas);
       if (state?.rec) {
@@ -25582,7 +25634,7 @@ export function installDom(
       }
       const w = enforcedLong(a, where);
       const h = enforcedLong(b, where);
-      const settings = imageDataSettings(c, where);
+      const settings = imageDataSettings(c, where, this._settings.colorSpace);
       if (!w || !h) {
         throw new DOMException(
           `${where}: The source ${w ? 'height' : 'width'} is 0.`,
@@ -26396,11 +26448,12 @@ export function installDom(
           this._canvas._id ?? this._canvas._placeholder?._id ?? document._id;
         const raw = call('canvasTextNow', owner);
         const now = typeof raw === 'string' ? raw.split(',') : null;
+        const from = this._canvas._inherited;
         this._textAsked = now && {
           owner,
           generation: now[0],
-          direction: now[1],
-          language: now[2] ?? '',
+          direction: from?.direction ?? now[1],
+          language: from?.language ?? now[2] ?? '',
         };
         queueMicrotask(() => {
           this._textAsked = undefined;
@@ -27229,6 +27282,7 @@ export function installDom(
     {
       src: string;
       wide: boolean;
+      unstyled: boolean;
       pixels: {
         data: Uint8ClampedArray;
         width: number;
@@ -27246,6 +27300,9 @@ export function installDom(
   const imageElementPixels = (
     el: Any,
     wide = false,
+    /** The image itself, whatever its element's style says of it: what
+     *  `createImageBitmap` copies (HTML 8.10.1, "media data"). */
+    unstyled = false,
   ): {
     data: Uint8ClampedArray;
     width: number;
@@ -27254,10 +27311,22 @@ export function installDom(
   } | null => {
     const src = str(call('image', el._id, 'src') ?? '');
     const kept = imagePixelsKept.get(el);
-    if (kept && kept.src === src && src && kept.wide === wide) {
+    if (
+      kept &&
+      kept.src === src &&
+      src &&
+      kept.wide === wide &&
+      kept.unstyled === unstyled
+    ) {
       return kept.pixels;
     }
-    const answer = call('image', el._id, 'pixels', wide ? 'wide' : '');
+    const answer = call(
+      'image',
+      el._id,
+      'pixels',
+      wide ? 'wide' : '',
+      unstyled,
+    );
     if (typeof answer !== 'string' || !answer) return null;
     const bar = answer.indexOf('|');
     const [w, h, space] = answer.slice(0, bar).split(',');
@@ -27273,7 +27342,7 @@ export function installDom(
       height,
       ...(space ? { space } : {}),
     };
-    imagePixelsKept.set(el, { src, wide, pixels });
+    imagePixelsKept.set(el, { src, wide, unstyled, pixels });
     return pixels;
   };
 
@@ -27750,6 +27819,10 @@ export function installDom(
      *  of the thread it came over, and what the realm there calls the
      *  placeholder (`canvasRoutes`). */
     _route: { across: Across; token: string } | null = null;
+    /** The language and the direction its placeholder had as it crossed a
+     *  thread, which an `inherit` takes there (HTML 4.12.5.3, its
+     *  inherited language and direction). */
+    _inherited: { language: string; direction: string } | null = null;
     constructor(width: Any, height: Any) {
       super();
       const where = "Failed to construct 'OffscreenCanvas'";
@@ -27940,6 +28013,9 @@ export function installDom(
         'InvalidStateError',
       );
     }
+    if (width !== canvas._width || height !== canvas._height) {
+      holdPlaceholder(canvas);
+    }
     canvas._width = width;
     canvas._height = height;
     const state = canvases.get(canvas);
@@ -27967,6 +28043,11 @@ export function installDom(
     to._height = from._height;
     to._placeholder = from._placeholder;
     to._route = from._route;
+    to._inherited = from._inherited;
+    if (resizedShown.has(from)) {
+      resizedShown.delete(from);
+      resizedShown.add(to);
+    }
     const state = canvases.get(from);
     detachOffscreen(from);
     if (state) {
@@ -27988,8 +28069,9 @@ export function installDom(
    * `createImageBitmap`'s options say (HTML 8.11.3, "cropped to the source
    * rectangle with formatting"): what the rectangle reaches past the source
    * is transparent, a resize to one side keeps the rectangle's ratio, and
-   * one at a quality above `low` is bilinear, premultiplied, where `low`
-   * and `pixelated` take the nearest pixel.
+   * one is bilinear, premultiplied and of the rectangle's own pixels, but
+   * at `pixelated`, which takes the nearest. One a good deal smaller at
+   * `medium` or `high` weighs every pixel each of its own covers.
    */
   /** The most pixels an `ImageBitmap` holds: 2^28, a canvas of 16384 by
    *  16384, as Chrome bounds one. */
@@ -28026,12 +28108,19 @@ export function installDom(
     const data = new Uint8ClampedArray(width * height * 4);
     const flip = options.imageOrientation === 'flipY';
     const quality = options.resizeQuality ?? 'low';
-    const smooth =
-      (width !== sw || height !== sh) &&
-      (quality === 'medium' || quality === 'high');
+    const smooth = (width !== sw || height !== sh) && quality !== 'pixelated';
     const src = from.data;
     const fw = from.width;
     const fh = from.height;
+    // the pixels of the source the rectangle has
+    const left = Math.min(fw - 1, Math.max(0, Math.floor(sx)));
+    const top = Math.min(fh - 1, Math.max(0, Math.floor(sy)));
+    const right = Math.max(left, Math.min(fw, Math.ceil(sx + sw)) - 1);
+    const bottom = Math.max(top, Math.min(fh, Math.ceil(sy + sh)) - 1);
+    const across = sw / width;
+    const down = sh / height;
+    const average =
+      smooth && quality !== 'low' && (across >= 1.5 || down >= 1.5);
     for (let oy = 0; oy < height; oy += 1) {
       const row = (flip ? height - 1 - oy : oy) * width;
       const v = sy + ((oy + 0.5) * sh) / height;
@@ -28047,40 +28136,132 @@ export function installDom(
           data[o + 3] = src[i + 3];
           continue;
         }
-        // the four pixels around the point, each clamped to the source,
-        // weighed by their alpha so a transparent one adds no colour
-        const x0 = Math.max(0, Math.floor(u - 0.5));
-        const y0 = Math.max(0, Math.floor(v - 0.5));
-        const x1 = Math.min(fw - 1, x0 + 1);
-        const y1 = Math.min(fh - 1, y0 + 1);
-        const tx = Math.min(1, Math.max(0, u - 0.5 - x0));
-        const ty = Math.min(1, Math.max(0, v - 0.5 - y0));
         let r = 0;
         let g = 0;
         let b = 0;
         let a = 0;
-        for (const [px, py, w] of [
-          [x0, y0, (1 - tx) * (1 - ty)],
-          [x1, y0, tx * (1 - ty)],
-          [x0, y1, (1 - tx) * ty],
-          [x1, y1, tx * ty],
-        ]) {
-          const i = (py * fw + px) * 4;
-          const wa = w * src[i + 3];
-          r += src[i] * wa;
-          g += src[i + 1] * wa;
-          b += src[i + 2] * wa;
-          a += wa;
+        if (average) {
+          // each pixel under this one, by how much of it is
+          const x2 = u + across / 2;
+          const y2 = v + down / 2;
+          let all = 0;
+          for (let py = Math.floor(v - down / 2); py < y2; py += 1) {
+            const hv = Math.min(y2, py + 1) - Math.max(v - down / 2, py);
+            if (py < top || py > bottom || !(hv > 0)) continue;
+            for (let px = Math.floor(u - across / 2); px < x2; px += 1) {
+              const wv = Math.min(x2, px + 1) - Math.max(u - across / 2, px);
+              if (px < left || px > right || !(wv > 0)) continue;
+              const i = (py * fw + px) * 4;
+              const wa = hv * wv * src[i + 3];
+              all += hv * wv;
+              r += src[i] * wa;
+              g += src[i + 1] * wa;
+              b += src[i + 2] * wa;
+              a += wa;
+            }
+          }
+          if (a > 0) {
+            data[o] = r / a;
+            data[o + 1] = g / a;
+            data[o + 2] = b / a;
+            data[o + 3] = a / all;
+          }
+          continue;
         }
+        // the four pixels around the point, each clamped to the rectangle,
+        // weighed by their alpha so a transparent one adds no colour
+        const x0 = Math.max(left, Math.floor(u - 0.5));
+        const y0 = Math.max(top, Math.floor(v - 0.5));
+        const x1 = Math.min(right, x0 + 1);
+        const y1 = Math.min(bottom, y0 + 1);
+        const tx = Math.min(1, Math.max(0, u - 0.5 - x0));
+        const ty = Math.min(1, Math.max(0, v - 0.5 - y0));
+        const i = (y0 * fw + x0) * 4;
+        const j = (y0 * fw + x1) * 4;
+        const k = (y1 * fw + x0) * 4;
+        const l = (y1 * fw + x1) * 4;
+        const wi = (1 - tx) * (1 - ty) * src[i + 3];
+        const wj = tx * (1 - ty) * src[j + 3];
+        const wk = (1 - tx) * ty * src[k + 3];
+        const wl = tx * ty * src[l + 3];
+        a = wi + wj + wk + wl;
         if (a > 0) {
-          data[o] = r / a;
-          data[o + 1] = g / a;
-          data[o + 2] = b / a;
+          for (let n = 0; n < 3; n += 1) {
+            data[o + n] =
+              (src[i + n] * wi +
+                src[j + n] * wj +
+                src[k + n] * wk +
+                src[l + n] * wl) /
+              a;
+          }
           data[o + 3] = a;
         }
       }
     }
     return { data, width, height };
+  };
+  /**
+   * A bitmap `createImageBitmap` was asked to resize of an image element
+   * that shows a drawing: the host draws the whole of it at the scale the
+   * rectangle is resized by, and the rectangle is cut out of that. Null
+   * where it shows no drawing the host draws so, or the size is none.
+   */
+  const drawingBitmap = (
+    image: Any,
+    naturalWidth: number,
+    naturalHeight: number,
+    crop: number[] | null,
+    options: Any,
+  ): Promise<Any> | null => {
+    const [sx, sy, sw, sh] = crop ?? [0, 0, naturalWidth, naturalHeight];
+    const w = Math.abs(sw);
+    const h = Math.abs(sh);
+    const rw = options.resizeWidth;
+    const rh = options.resizeHeight;
+    const width = rw !== undefined ? rw : Math.ceil((w * rh) / h);
+    const height = rh !== undefined ? rh : Math.ceil((h * rw) / w);
+    const whole = [
+      Math.round((naturalWidth * width) / w),
+      Math.round((naturalHeight * height) / h),
+    ];
+    const id = ++imageDecodeSeq;
+    if (call('imageRaster', id, image._id, whole.join(',')) !== true) {
+      return null;
+    }
+    return new Promise((resolve, reject) => {
+      imageDecodes.set(id, (size, data) => {
+        const [dw, dh] = size.split(',').map(Number);
+        if (!(dw > 0 && dh > 0)) {
+          reject(
+            new DOMException(
+              "Failed to execute 'createImageBitmap': The ImageBitmap could not be allocated.",
+              'InvalidStateError',
+            ),
+          );
+          return;
+        }
+        const bytes = bytesOfBase64(data);
+        const cut = croppedPixels(
+          {
+            data: new Uint8ClampedArray(
+              bytes.buffer,
+              bytes.byteOffset,
+              bytes.length,
+            ),
+            width: dw,
+            height: dh,
+          },
+          [
+            (Math.min(sx, sx + sw) * width) / w,
+            (Math.min(sy, sy + sh) * height) / h,
+            width,
+            height,
+          ],
+          { imageOrientation: options.imageOrientation },
+        );
+        resolve(makeBitmap(cut.width, cut.height, cut.data));
+      });
+    });
   };
   const BITMAP_ENUMS: Record<string, string[]> = {
     imageOrientation: ['from-image', 'flipY', 'none'],
@@ -28278,7 +28459,9 @@ export function installDom(
         if (image instanceof OffscreenCanvas && image._detached) {
           throw unusable('The image source is detached.');
         }
-        const state = canvasState(image);
+        // what the canvas shows: a placeholder's last frame, a WebGL
+        // context's drawing buffer
+        const state = canvasBitmap(image);
         if (!state.width || !state.height) {
           throw unusable(
             'The image argument is a canvas element with a width or height of 0.',
@@ -28306,14 +28489,21 @@ export function installDom(
               : 'The image element contains no image data.',
           );
         }
+        // a drawing, drawn at the size it is asked for at, where its raster
+        // at its natural size scaled up is a blur
+        const across = options.resizeWidth ?? options.resizeHeight;
+        if (!video && across !== undefined) {
+          const drawn = drawingBitmap(image, width, height, crop, options);
+          if (drawn) return drawn;
+        }
         // a stream's frame, and an image's pixels, as `drawImage` reads them,
         // with its colours in Display P3 beside them where they went past
         // sRGB
         const frame = video
           ? streamFramePixels(image)
-          : imageElementPixels(image);
+          : imageElementPixels(image, false, true);
         if (frame) {
-          const wide = video ? null : imageElementPixels(image, true);
+          const wide = video ? null : imageElementPixels(image, true, true);
           return made(
             {
               data: new Uint8ClampedArray(frame.data),
@@ -28477,13 +28667,13 @@ export function installDom(
 
   class HTMLCanvasElement extends HTMLElement {
     get width(): number {
-      return canvasSizeNow(this).width;
+      return (PLACEHOLDER_SIZES.get(this) ?? canvasSizeNow(this)).width;
     }
     set width(v: Any) {
       resizeCanvas(this, 'width', v);
     }
     get height(): number {
-      return canvasSizeNow(this).height;
+      return (PLACEHOLDER_SIZES.get(this) ?? canvasSizeNow(this)).height;
     }
     set height(v: Any) {
       resizeCanvas(this, 'height', v);
@@ -49696,8 +49886,12 @@ export function installDom(
     const to = wires.get(`${across.key} ${str(wrapper.q)}`)?._other;
     if (!to) return true;
     let made: Any;
+    // a port of this realm's between two threads hands on what it is sent,
+    // a canvas as much as a port (WPT's
+    // offscreencanvas.transfercontrol.to.offscreen.w)
+    const canvasesMoved: Any[] = [];
     try {
-      made = deserializeWith(str(wrapper.d), across);
+      made = deserializeWith(str(wrapper.d), across, canvasesMoved);
     } catch {
       // what could not be made again is the port's `messageerror`, or the
       // transferred stream's it carries
@@ -49710,7 +49904,7 @@ export function installDom(
       }
       return true;
     }
-    to._deliver(made.data, made.ports);
+    to._deliver(made.data, [...made.ports, ...canvasesMoved]);
     return true;
   };
   /**
@@ -50062,7 +50256,19 @@ export function installDom(
           token = `${WIRE_REALM}.${++wireSeq}`;
           tokens.set(v, token);
         }
-        return { i: index, t: 'K', w: v._width, h: v._height, k: token };
+        // and what an `inherit` takes there, of the canvas it shows in
+        const shownIn = v._placeholder;
+        const raw = shownIn ? call('canvasTextNow', idOf(shownIn)) : null;
+        const now = typeof raw === 'string' ? raw.split(',') : null;
+        return {
+          i: index,
+          t: 'K',
+          w: v._width,
+          h: v._height,
+          k: token,
+          lg: now ? (now[2] ?? '') : v._inherited?.language,
+          dr: now ? now[1] : v._inherited?.direction,
+        };
       }
       if (v instanceof ImageBitmap) {
         const data = bitmapData(v);
@@ -50350,6 +50556,9 @@ export function installDom(
   const deserializeWith = (
     text: string,
     across?: Across,
+    /** Filled with the `OffscreenCanvas`es the message moved, for a message
+     *  that goes on from here: a canvas is only ever moved. */
+    canvasesMoved?: Any[],
   ): { data: Any; ports: Any[] } => {
     const parsed = JSON.parse(text);
     const byWire = new Map<string, Any>();
@@ -50374,9 +50583,12 @@ export function installDom(
         port._other._other = port;
         byWire.set(str(wire), port);
       }
-      return { data: remake(parsed.v, byWire, across), ports };
+      return { data: remake(parsed.v, byWire, across, canvasesMoved), ports };
     }
-    return { data: remake(parsed, byWire, across), ports: [] };
+    return {
+      data: remake(parsed, byWire, across, canvasesMoved),
+      ports: [],
+    };
   };
   /** What a `BroadcastChannel`'s message is read across: no wire, and an
    *  agent cluster to compare a module's with, as a realm's (`r`) or, in a
@@ -50410,6 +50622,7 @@ export function installDom(
     json: Any,
     byWire: Map<string, Any>,
     across?: Across,
+    canvasesMoved?: Any[],
   ): Any => {
     const made: Any[] = [];
     const make = (v: Any): Any => {
@@ -50468,8 +50681,12 @@ export function installDom(
           // a canvas the message transferred, whose frames go back across
           // to where it shows
           out = new OffscreenCanvas(Number(v.w) || 0, Number(v.h) || 0);
+          canvasesMoved?.push(out);
           if (across && typeof v.k === 'string') {
             out._route = { across, token: v.k };
+          }
+          if (typeof v.dr === 'string') {
+            out._inherited = { language: str(v.lg ?? ''), direction: v.dr };
           }
           break;
         case 'I': {

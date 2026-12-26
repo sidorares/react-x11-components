@@ -1803,6 +1803,13 @@ const PICTURES_KEPT = 4;
  *  (`_svgRasterFor`): a raster is kept for the document's life. */
 const SVG_RASTER_MOST = 2048 * 2048;
 
+/** An SVG image's drawing as pixels, straight RGBA. */
+interface DrawingRaster {
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
 /** Straight RGBA, as a 2D context's `getImageData` hands it over. */
 interface RasterPixels {
   width: number;
@@ -5169,6 +5176,8 @@ export class HtmlViewNode extends Node {
   imagePixels(
     el: Element,
     wide = false,
+    /** Turned as its EXIF orientation says whatever the element's style. */
+    unstyled = false,
   ): {
     width: number;
     height: number;
@@ -5181,7 +5190,7 @@ export class HtmlViewNode extends Node {
     // as its file stores it where the element says `image-orientation:
     // none`, which a canvas draws it by as Blink does (csswg-drafts#4666;
     // WPT's image-orientation-none-cross-origin-canvas)
-    const style = url ? this._styleOf(el) : null;
+    const style = url && !unstyled ? this._styleOf(el) : null;
     const image = url
       ? (this._resources.image(url, !!style && storedAsWritten(style)) as {
           width?: number;
@@ -5225,7 +5234,7 @@ export class HtmlViewNode extends Node {
   private _svgRastersWaiting = 0;
   private readonly _svgRasters = new Map<
     string,
-    { width: number; height: number; data: Uint8Array } | Promise<void> | null
+    DrawingRaster | Promise<void> | null
   >();
 
   /**
@@ -5252,16 +5261,57 @@ export class HtmlViewNode extends Node {
     const drawing = this._resources.image(url);
     if (!(drawing instanceof SvgDrawing)) return null;
     const size = this._resources.imageSize(url);
-    const width = Math.round(size?.width ?? 300);
-    const height = Math.round(size?.height ?? 150);
+    const answer = this._drawingRaster(
+      drawing,
+      Math.round(size?.width ?? 300),
+      Math.round(size?.height ?? 150),
+    );
+    if (answer instanceof Promise) {
+      this._svgRastersWaiting += 1;
+      const waiting = answer.then((raster) => {
+        this._svgRastersWaiting -= 1;
+        this._svgRasters.set(url, raster);
+        if (!this.destroyed) this._lifecycle();
+      });
+      this._svgRasters.set(url, waiting);
+      return waiting;
+    }
+    this._svgRasters.set(url, answer);
+    return null;
+  }
+
+  /**
+   * What an image element shows, where that is a drawing, drawn `width` by
+   * `height` and read back: `createImageBitmap` resizes one so, from its
+   * paths and not from the raster of its natural size. Null where it shows
+   * no drawing, or there is no surface to draw one on.
+   */
+  imagePixelsAt(
+    el: Element,
+    width: number,
+    height: number,
+  ): Promise<DrawingRaster | null> | null {
+    const url = choosesSource(el)
+      ? this._images.chosen(el)?.url
+      : imageUrlOf(el);
+    const drawing = url ? this._resources.image(url) : null;
+    if (!(drawing instanceof SvgDrawing)) return null;
+    const answer = this._drawingRaster(drawing, width, height);
+    return answer && Promise.resolve(answer);
+  }
+
+  /** A drawing `width` by `height` as straight RGBA, once it is read back;
+   *  null where none can be made. */
+  private _drawingRaster(
+    drawing: SvgDrawing,
+    width: number,
+    height: number,
+  ): Promise<DrawingRaster | null> | DrawingRaster | null {
     const surface =
       width > 0 && height > 0 && width * height <= SVG_RASTER_MOST
         ? this._surface(width, height)
         : null;
-    if (!surface) {
-      this._svgRasters.set(url, null);
-      return null;
-    }
+    if (!surface) return null;
     // an element a `filter` reaches is drawn as a paint draws it, read
     // back and filtered (`rasterFilterPainter`): a first draw asks for the
     // reads, and the raster is drawn once they are in
@@ -5327,22 +5377,19 @@ export class HtmlViewNode extends Node {
         ctx?.destroy?.();
       }
     };
-    const land = (pixels: RasterPixels | undefined): void => {
+    const land = (pixels: RasterPixels | undefined): DrawingRaster | null => {
       surface.destroy?.();
       const data = pixels?.data;
-      this._svgRasters.set(
-        url,
-        data &&
-          pixels.width === width &&
-          pixels.height === height &&
-          data.length === width * height * 4
-          ? {
-              width,
-              height,
-              data: new Uint8Array(data.buffer, data.byteOffset, data.length),
-            }
-          : null,
-      );
+      return data &&
+        pixels.width === width &&
+        pixels.height === height &&
+        data.length === width * height * 4
+        ? {
+            width,
+            height,
+            data: new Uint8Array(data.buffer, data.byteOffset, data.length),
+          }
+        : null;
     };
     let answer: Promise<RasterPixels> | RasterPixels | undefined;
     if (filtered) {
@@ -5363,20 +5410,11 @@ export class HtmlViewNode extends Node {
       answer &&
       typeof (answer as Promise<RasterPixels>).then === 'function'
     ) {
-      this._svgRastersWaiting += 1;
-      const landed = (pixels: RasterPixels | undefined): void => {
-        this._svgRastersWaiting -= 1;
-        land(pixels);
-        if (!this.destroyed) this._lifecycle();
-      };
-      const waiting = (answer as Promise<RasterPixels>).then(landed, () =>
-        landed(undefined),
+      return Promise.resolve(answer as Promise<RasterPixels>).then(land, () =>
+        land(undefined),
       );
-      this._svgRasters.set(url, waiting);
-      return waiting;
     }
-    land(answer as RasterPixels | undefined);
-    return null;
+    return land(answer as RasterPixels | undefined);
   }
 
   /** Whether `el` is in the document this view draws. */
@@ -13259,6 +13297,13 @@ export class HtmlViewNode extends Node {
   /** Load faces by key, as `FontFace.load()` does (`WebFonts.load`). */
   loadFonts(keys: readonly string[]): Promise<boolean[]> {
     return this._webFonts.load(keys);
+  }
+
+  /** Each system colour as this document has it (`systemColorTable`), for
+   *  a canvas's colours, which are no element's. */
+  systemColors(): Map<string, string> | undefined {
+    if (!this._cascade) this._prepare(this._width);
+    return this._cascade?.systemColors;
   }
 
   /** What a canvas's context asks of the fonts (`canvas-text.ts`). */
