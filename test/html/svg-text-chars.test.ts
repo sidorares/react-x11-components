@@ -5,11 +5,11 @@
 // holds the rest; what each case expects is what Chromium answers.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import { cleanup } from 'react-x11/test';
+import { cleanup, renderX11 } from 'react-x11/test';
 
-import { preloadHtmlScripts } from '../../src/html/index.js';
+import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { scriptedPage } from './harness.js';
+import { FONTS, h, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -50,4 +50,265 @@ test('a text element places its characters by its lists and its anchor', async (
     1,
     'IndexSizeError',
   ]);
+});
+
+/** What a script says of a drawing's text, once it has loaded. */
+async function said(markup: string, script: string): Promise<unknown> {
+  const page = await scriptedPage(
+    `<svg width="400" height="300">${markup}</svg>
+     <script>
+       function at(id, i) { var p = document.getElementById(id).getStartPositionOfChar(i); return [Math.round(p.x * 100) / 100, Math.round(p.y * 100) / 100]; }
+       function ends(id, i) { var p = document.getElementById(id).getEndPositionOfChar(i); return [Math.round(p.x * 100) / 100, Math.round(p.y * 100) / 100]; }
+       function turn(id, i) { return Math.round(document.getElementById(id).getRotationOfChar(i)); }
+       addEventListener('load', function () {
+         var out; try { out = (function () { ${script} })(); } catch (e) { out = 'threw ' + e; }
+         console.log('out ' + JSON.stringify(out));
+       });
+     </script>`,
+  );
+  try {
+    return JSON.parse(await page.until('out'));
+  } finally {
+    page.result.unmount();
+  }
+}
+
+test('a textPath’s characters are on its path: its href’s, its own path’s, from its startOffset', async () => {
+  // WPT's svg/text/scripted textpath-path-attr-* and textpath-pathlength-*:
+  // each was laid out as a line from (0, 0)
+  assert.deepEqual(
+    await said(
+      '<path id="down" d="M 50 10 V 290" pathLength="140"/><path id="slant" d="M 0 0 L 200 200"/>' +
+        '<path id="moved" d="M 0 0 H 300" transform="translate(5 40)"/><path id="nil" d="M 10 50 H 390" pathLength="0"/>' +
+        '<text><textPath id="a" href="#down">ab</textPath></text>' +
+        '<text><textPath id="b" href="#down" startOffset="50%">ab</textPath></text>' +
+        '<text><textPath id="c" href="#down" startOffset="70">ab</textPath></text>' +
+        '<text><textPath id="d" href="#slant">ab</textPath></text>' +
+        '<text><textPath id="e" href="#moved" path="M 7 9 H 300 L">ab</textPath></text>' +
+        '<text><textPath id="f" href="#moved" path="nonsense">ab</textPath></text>' +
+        '<text><textPath id="g" href="#nil" startOffset="0">ab</textPath></text>' +
+        '<text id="h"><textPath href="#moved">ab</textPath>c</text>' +
+        '<text><textPath id="i" href="#moved" side="right">ab</textPath></text>' +
+        // a path that is not drawn has a length by its style all the same
+        '<path id="none" d="M 10 60 H 210" style="display:none; path-length:10px"/>' +
+        '<text><textPath id="j" href="#none" startOffset="5">ab</textPath></text>',
+      `return [at('a', 0), turn('a', 0), ends('a', 0)[1] === at('a', 1)[1], at('b', 0), at('c', 0), turn('d', 1),
+         at('e', 0), at('f', 0), at('g', 0), at('h', 2), at('i', 0), Math.abs(turn('i', 0)), at('j', 0)];`,
+    ),
+    [
+      [50, 10],
+      90,
+      true,
+      [50, 150],
+      [50, 150],
+      45,
+      [7, 9],
+      [5, 40],
+      [10, 50],
+      // what comes after it starts where the path ends
+      [305, 40],
+      [305, 40],
+      180,
+      [110, 60],
+    ],
+  );
+});
+
+test('a space on a path, or in text turned about, is as wide as it is in a line', async () => {
+  // WPT's svg/text/reftests rtl-text-path and textpath-shape-001: measured
+  // alone a space came to nothing, as an engine leaves the white space a
+  // line ends on out of its width, and the letters after it closed up
+  const [path, turned, line] = (await said(
+    '<path id="p" d="M 0 40 H 300"/>' +
+      '<text><textPath id="a" href="#p">a b</textPath></text>' +
+      '<text id="b" y="80">\u202eb a\u202c</text>' +
+      '<text y="120"><tspan>a </tspan><tspan id="c">b</tspan></text>',
+    "return [at('a', 2)[0], Math.abs(at('b', 1)[0] - at('b', 3)[0]), at('c', 0)[0]];",
+  )) as number[];
+  const near = (is: number, was: number, what: string): void =>
+    assert.ok(Math.abs(is - was) < 0.1, `${what}: ${is}, not ${was}`);
+  near(path, line, 'on a path');
+  assert.ok(turned > line * 0.6, `turned about: ${turned} of ${line}`);
+});
+
+test('a character placed by itself is kerned to the one before it, as the text is drawn', async () => {
+  // Arial draws a space and an `A` two thirds of a pixel nearer at 12px, and
+  // what the characters came to apart was wider than the text by that (WPT's
+  // text-bidi-controls-anchors-1). A control between two of them is nothing
+  const out = (await said(
+    `<g font-size="60"><text id="a" x="380" y="60" text-anchor="end">Ta AV</text>
+     <text id="b" x="380" y="160" text-anchor="end">&#x202b;Ta AV&#x202c;</text></g>`,
+    `var a = document.getElementById('a'), b = document.getElementById('b');
+       var last = a.getEndPositionOfChar(4).x - a.getStartPositionOfChar(0).x;
+       return [Math.abs(last - a.getComputedTextLength()) < 0.2,
+         [0, 1, 2, 3, 4].every(function (i) {
+           return Math.abs(a.getStartPositionOfChar(i).x - b.getStartPositionOfChar(i + 1).x) < 0.01; })];`,
+  )) as unknown[];
+  assert.deepEqual(out, [true, true]);
+
+  // and to the one beside it on the line, which bidi may have parted it from
+  // in the text: the space is by the `v` here, and no `A` is by a `T`
+  const beside = (await said(
+    `<g font-size="60"><text id="a" x="10" y="60">T vA</text>
+     <text id="b" x="10" y="160">T &#x202e;Av&#x202c;</text></g>`,
+    `var a = document.getElementById('a'), b = document.getElementById('b');
+     return Math.abs(a.getStartPositionOfChar(2).x - b.getStartPositionOfChar(4).x) < 0.01;`,
+  )) as unknown;
+  assert.deepEqual(beside, true);
+});
+
+test('textLength spreads the characters or stretches their glyphs, and a line may run down or up', async () => {
+  // SVG 2, 11.5 and 11.6: WPT's lengthadjust-char-positions,
+  // getrotationofchar and getstartpositionofchar. textLength stretched
+  // nothing, and a sideways glyph had no turn
+  assert.deepEqual(
+    await said(
+      '<text id="n" y="40">mmmm</text><text id="s" x="10" y="80" textLength="300">mmmm</text>' +
+        '<text id="g" x="10" y="120" textLength="300" lengthAdjust="spacingAndGlyphs">mmmm</text>' +
+        '<text id="v" x="100" y="20" style="writing-mode: vertical-rl">m月</text>' +
+        '<text id="u" x="100" y="200" style="writing-mode: sideways-lr">mm</text>',
+      `var n = document.getElementById('n'), s = document.getElementById('s'), g = document.getElementById('g');
+       var w = n.getComputedTextLength() / 4, near = function (a, b) { return Math.abs(a - b) < 0.05; };
+       return [near(s.getComputedTextLength(), 4 * w), near(ends('s', 3)[0], 310), near(at('s', 1)[0], 10 + w + (300 - 4 * w) / 3),
+         near(g.getComputedTextLength(), 300), near(at('g', 2)[0], 160), near(g.getExtentOfChar(0).width, 75),
+         near(g.getExtentOfChar(0).height, n.getExtentOfChar(0).height), near(g.getBBox().width, 300),
+         turn('v', 0), turn('v', 1), at('v', 0), at('v', 1)[0], at('v', 1)[1] > 20, turn('u', 0), ends('u', 0)[1] < 200, at('u', 1)[0]];`,
+    ),
+    [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      90,
+      0,
+      [100, 20],
+      100,
+      true,
+      -90,
+      true,
+      100,
+    ],
+  );
+});
+
+test('what reads from right to left is anchored by the side it starts at, and a mark goes with its base', async () => {
+  // WPT's text-bidi-controls-anchors-1 and -2 and
+  // text-positioning-list-combining-marks
+  assert.deepEqual(
+    await said(
+      '<text id="o" x="200" y="40">\u202eabc</text><text id="r" x="200" y="80" direction="rtl">\u202eabc</text>' +
+        '<text id="m" x="10 60 110" y="120">a\u0301b</text>',
+      `var o = document.getElementById('o').getBBox(), r = document.getElementById('r').getBBox();
+       return [Math.round(o.x), Math.round(r.x + r.width), at('o', 1)[0] > at('o', 3)[0], at('m', 2)[0]];`,
+    ),
+    [200, 200, true, 110],
+  );
+});
+
+test("a rounded rectangle's outline goes round its corners, from the end of its first", async () => {
+  // SVG 2, 10.2; WPT's svg/text/reftests/textpath-shape-001: it was a path
+  // of square corners, to `getTotalLength()` and a `textPath` alike
+  assert.deepEqual(
+    await said(
+      '<rect id="r" x="100" y="50" width="100" height="100" rx="20"/>' +
+        '<rect id="both" x="100" y="50" width="100" height="100" rx="80" ry="-1"/>' +
+        '<text><textPath id="a" href="#r">ab</textPath></text>',
+      `const r = document.getElementById('r'), both = document.getElementById('both');
+       const p = r.getPointAtLength(60 + Math.PI * 5);
+       return [Math.round(r.getTotalLength()), Math.round(p.x * 10), Math.round(p.y * 10),
+         Math.round(both.getTotalLength()), at('a', 0)];`,
+    ),
+    // four sides of 60 and a circle of 20; the middle of its first corner;
+    // a radius past half a side is half of it
+    [366, 1941, 559, 314, [120, 50]],
+  );
+});
+
+test('the box of a text that starts at a percentage or an em is where it is drawn', async () => {
+  // `<text x="50%" text-anchor="middle">`, as charts write it, was measured
+  // and hit as though it stood at 50, and is `25%` of 400 here
+  const out = (await said(
+    `<text id="b" x="100" y="90" font-size="40" text-anchor="middle">Hx</text>
+     <text id="a" x="25%" y="30%" font-size="40" text-anchor="middle">Hx</text>
+     <text id="c" y="250" font-size="40"><tspan id="d" x="1em">Hx</tspan></text>`,
+    `var box = function (id) { var b = document.getElementById(id).getBBox(); return [b.x, b.y, b.width, b.height].join(); };
+     var b = document.getElementById('b').getBBox(); b = [b.x];
+     return [box('a') === box('b'), Math.round(document.getElementById('d').getBBox().x),
+       document.elementFromPoint(b[0] + 6, 80).id];`,
+  )) as unknown[];
+  assert.deepEqual(out, [true, 40, 'a']);
+});
+
+test('letters spaced by a glyph of their font are as far apart on a line as on a path', async () => {
+  // `1ch` was half the size on a line (WPT's textpath-letter-spacing-01)
+  const { ctx } = await renderX11(
+    h(Html, {
+      source:
+        '<body style="margin:0"><svg width="200" height="120">' +
+        '<path id="p" d="M 10 40 H 190"/>' +
+        '<g style="font: 20px sans-serif; letter-spacing: 1ch">' +
+        '<text><textPath href="#p">Wide</textPath></text>' +
+        '<text x="10" y="100">Wide</text></g></svg>',
+    }),
+    { width: 200, height: 120, fonts: FONTS },
+  );
+  const at = async (y: number): Promise<Buffer> =>
+    Buffer.from((await ctx.getImageData(0, y, 200, 60)).data);
+  const path = await at(0);
+  assert.ok(
+    path.some((v, i) => i % 4 === 0 && v < 64),
+    'nothing drawn',
+  );
+  assert.ok(Buffer.compare(path, await at(60)) === 0, 'drawn otherwise');
+});
+
+test('font-size-adjust sets a drawing’s text at the size it comes to, and measures it so', async () => {
+  // WPT's font-size-adjust-scale-text: it was set at its font size. A value
+  // of twice the face's own aspect sets it twice as large, and an `em` is
+  // still of its font size
+  const out = (await said(
+    `<text id="a" x="10" y="100" font-size="40">Hx</text>
+     <text id="b" x="1em" y="250" font-size="40" style="font-size-adjust: cap-height 1">Hx</text>
+     <text id="c" x="10" y="250" font-size="40" style="font-size-adjust: cap-height 0.5">Hx</text>`,
+    `var box = function (id) { return document.getElementById(id).getBBox(); };
+     var a = box('a'), b = box('b'), c = box('c');
+     return [Math.round(100 * b.width / c.width), Math.round(100 * b.height / c.height),
+       Math.round(b.x), a.width !== b.width];`,
+  )) as unknown[];
+  assert.deepEqual(out, [200, 200, 40, true]);
+});
+
+test('a letter and its mark are the glyph the face has of the two, on a path or a line', async () => {
+  // WPT's svg/text/reftests/textpath-combining-marks: the mark was drawn
+  // where its own glyph puts it, over the letter's. On a line it still was,
+  // so text with a list of places, whose letters were drawn right, was not
+  // drawn as the same text with none (text-positioning-list-combining-marks)
+  const { ctx } = await renderX11(
+    h(Html, {
+      source:
+        '<body style="margin:0"><svg width="200" height="240">' +
+        '<path id="p" d="M 10 40 H 190"/><path id="q" d="M 10 100 H 190"/>' +
+        '<g font-size="30"><text><textPath href="#p">cafe\u0301</textPath></text>' +
+        '<text><textPath href="#q">caf\u00e9</textPath></text>' +
+        '<text x="10" y="160">e\u0301</text>' +
+        '<text x="10 190" y="220">e\u0301</text></g></svg>',
+    }),
+    { width: 200, height: 240, fonts: FONTS },
+  );
+  const at = async (y: number): Promise<Buffer> =>
+    Buffer.from((await ctx.getImageData(0, y, 200, 60)).data);
+  const marked = await at(0);
+  const plain = await at(120);
+  for (const drawn of [marked, plain]) {
+    assert.ok(
+      drawn.some((v, i) => i % 4 === 0 && v < 64),
+      'nothing drawn',
+    );
+  }
+  assert.ok(Buffer.compare(marked, await at(60)) === 0, 'drawn otherwise');
+  assert.ok(Buffer.compare(plain, await at(180)) === 0, 'a list changes it');
 });

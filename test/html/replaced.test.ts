@@ -5779,6 +5779,75 @@ metric(
 );
 
 metric(
+  "a drawing's text is drawn on its path, to its textLength, and turned with what it is in",
+  async () => {
+    // WPT's svg/text/reftests lengthAdjust-large-font, textpath-* and
+    // url-reference-local-textpath: ntk's `SvgView` sets a `<textPath>` as a
+    // line from the corner, no `textLength`, and glyphs level in a group
+    // that turns them
+    const { result } = await render(
+      ALONE +
+        '<svg width="200" height="100"><text font-size="20">' +
+        '<textPath path="M 50 0 V 100">MMMM</textPath></text></svg>' +
+        '<svg width="200" height="40"><text x="10" y="30" font-size="20"' +
+        ' textLength="180" lengthAdjust="spacingAndGlyphs">MM</text></svg>' +
+        '<svg width="200" height="100"><g transform="translate(50 0) rotate(90)">' +
+        '<text font-size="20">MMMM</text></g></svg>',
+      200,
+    );
+    const ink = (x: number, y: number, width: number, height: number) =>
+      pixelsNear(result.ctx, { x, y, width, height }, [0, 0, 0], 96);
+    // down the path, their tops to its right
+    assert.ok((await ink(50, 0, 16, 75)) > 100, 'on its path');
+    assert.equal(await ink(70, 0, 130, 100), 0, 'and not across');
+    assert.equal(await ink(0, 0, 48, 100), 0, 'on one side of it');
+    // each of two as wide as half its length
+    assert.ok((await ink(100, 100, 90, 40)) > 100, 'as long as it says');
+    // and as the first, by a transform
+    assert.ok((await ink(50, 140, 16, 75)) > 100, 'turned');
+    assert.equal(await ink(70, 140, 130, 100), 0, 'with its group');
+  },
+);
+
+metric(
+  "a drawing's text in more than one element is ordered as one line, a letter that runs from right to left in either",
+  async () => {
+    // WPT's tspan-opacity-mixed-direction: each element's run was ordered by
+    // itself, so the second's letter was drawn after its Latin
+    const drawn = async (text: string, style = '') => {
+      const { result, node } = await render(
+        `${ALONE}<svg width="200" height="60"><text x="20" y="40" font-size="30" style="${style}">${text}</text></svg>`,
+        200,
+      );
+      const pixels = await snapshot(result, view(node));
+      await cleanup();
+      return pixels;
+    };
+    const red = (s: string) => `<tspan fill="#ff0000">${s}</tspan>`;
+    const ours = await drawn(`${red('a\u05d1')}\u05d2b`);
+    // the same characters where the eye has them, each run set as written
+    const theirs = await drawn(
+      `${red('a')}\u05d2${red('\u05d1')}b`,
+      'unicode-bidi: bidi-override',
+    );
+    const single = await drawn(`a\u05d1\u05d2b`);
+    assert.ok(bytesApart(ours, single) > 0, 'in its colours');
+    assert.strictEqual(bytesApart(ours, theirs), 0, 'in the order it is read');
+    // and an element's own override orders what it holds
+    assert.strictEqual(
+      bytesApart(
+        await drawn(
+          'M<tspan style="unicode-bidi: bidi-override; direction: rtl">\u05d1ab</tspan>i',
+        ),
+        await drawn('M<tspan>ba\u05d1</tspan>i', 'unicode-bidi: bidi-override'),
+      ),
+      0,
+      'turned round by its style',
+    );
+  },
+);
+
+metric(
   "a foreignObject's HTML is cut to the object, and to a clip-path on it or a group around it",
   async (t) => {
     withForeignObjects(t);

@@ -80,6 +80,39 @@ export function embeddingLevelsOf(
   return bidiJs().getEmbeddingLevels(bidiText(text), direction).levels;
 }
 
+/**
+ * The order one line of a text is drawn in, from its left, an index of a code
+ * unit each (UAX #9, L1 and L2): what reads from right to left turned round,
+ * the white space at its end the paragraph's. Null where it is the order it
+ * is written in.
+ */
+export function visualOrder(
+  text: string,
+  direction: 'ltr' | 'rtl',
+): number[] | null {
+  const levels = Uint8Array.from(embeddingLevelsOf(text, direction));
+  const base = direction === 'rtl' ? 1 : 0;
+  for (let i = levels.length - 1; i >= 0 && /\s/.test(text[i]); i -= 1) {
+    levels[i] = base;
+  }
+  let top = 0;
+  for (const level of levels) top = Math.max(top, level);
+  if (!top) return null;
+  const order = Array.from(levels, (_, i) => i);
+  for (let level = top; level > 0; level -= 1) {
+    for (let from = 0; from < order.length; from += 1) {
+      if (levels[order[from]] < level) continue;
+      let to = from;
+      while (to < order.length && levels[order[to]] >= level) to += 1;
+      for (let a = from, b = to - 1; a < b; a += 1, b -= 1) {
+        [order[a], order[b]] = [order[b], order[a]];
+      }
+      from = to;
+    }
+  }
+  return order;
+}
+
 type Direction = 'ltr' | 'rtl';
 
 /** What a text's first strong letter makes of a direction, null for none. */

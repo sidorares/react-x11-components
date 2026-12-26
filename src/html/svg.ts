@@ -20,6 +20,7 @@ import {
   pathLines,
   totalLength,
 } from './scripts/svg-geometry.js';
+import type { PlacedChar } from './scripts/svg-geometry.js';
 import { SmilImage, holdsAnimations } from './svg-smil.js';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import * as ntk from 'react-x11/ntk';
@@ -693,6 +694,183 @@ export type FilterPainter = (
   /** What draws the element an `feImage` names, by its id, as `source`. */
   image: (id: string, on: unknown) => void,
 ) => void;
+
+/**
+ * What sets a drawing's text where `SvgView` would set it otherwise: on a
+ * path, to a `textLength`, turned a character at a time, down a line, or in
+ * the order the bidi algorithm has it (`placedChars`). The copy draws such a
+ * `<text>` as a group of its characters (`lettered`).
+ */
+export interface TextPlacer {
+  /** What its answers go by besides the drawing: the faces that are in. */
+  readonly key: string;
+  /** A `<text>`'s characters, and whether all of it is drawn turned; null
+   *  for one `SvgView` sets as they would be. `outlines` is whether the
+   *  context sets glyphs level whatever its matrix, as ntk's does. */
+  place(
+    text: Element,
+    outlines: boolean,
+  ): { chars: readonly PlacedChar[]; turned: boolean } | null;
+  /** A character of an element's text as the outlines of its glyphs, each a
+   *  flat list of points in user units from its origin, down positive; null
+   *  where its face hands none over. */
+  outline(owner: Element, text: string): readonly ArrayLike<number>[] | null;
+}
+
+/** A `writing-mode` whose lines run down, as an element says it. */
+const DOWN = /\b(?:vertical|sideways|tb)/;
+
+/** What places an element's text and is none of a group's. */
+const PLACING = [
+  'x',
+  'y',
+  'dx',
+  'dy',
+  'rotate',
+  'textLength',
+  'textlength',
+  'lengthAdjust',
+  'lengthadjust',
+  'path',
+  'href',
+  'xlink:href',
+];
+
+/**
+ * A `<text>` as its characters were placed (`TextPlacer`), a group of runs:
+ * each run of them that nothing parts a `<text>` of its own, and one that is
+ * turned or stretched under its own matrix, or as its glyphs' outlines on a
+ * context that would set them level. Each is in groups that stand for the
+ * elements around it, so that it is painted as they say.
+ */
+function lettered(
+  own: Record<string, string>,
+  root: Element,
+  chars: readonly PlacedChar[],
+  /** The copy of each element in it, whose attributes the rules are in. */
+  copies: ReadonlyMap<Element, Element>,
+  outline: TextPlacer['outline'] | null,
+  turned: boolean,
+): Element {
+  const n = (v: number): string => String(+v.toFixed(4));
+  const group = (attribs: Record<string, string>, held: boolean): Element => {
+    const kept = { ...attribs };
+    for (const name of PLACING) delete kept[name];
+    // no element in a `<text>` is transformed (SVG 2, 11.2)
+    if (held) delete kept.transform;
+    return new Element('g', kept, []);
+  };
+  const all = group(own, false);
+  let owner: Element | null = null;
+  let into = all.children;
+  let baseline: string | undefined;
+  /** The outlines being gathered, as path data. */
+  let data = '';
+  const flush = (): void => {
+    if (!data) return;
+    into.push(
+      new Element(
+        'path',
+        { d: data, style: 'fill-rule:nonzero;marker:none' },
+        [],
+      ),
+    );
+    data = '';
+  };
+  /** The run being gathered, and its last character. */
+  let run: Element | null = null;
+  let last: PlacedChar | null = null;
+  for (const c of chars) {
+    if (c.hidden || !c.text) continue;
+    if (c.owner !== owner) {
+      flush();
+      run = null;
+      owner = c.owner;
+      into = all.children;
+      baseline = undefined;
+      const chain: Element[] = [];
+      for (let at = owner; at !== root; at = at.parent as Element) {
+        chain.push(at);
+      }
+      for (const el of chain.reverse()) {
+        const attribs = copies.get(el)?.attribs ?? el.attribs;
+        const inner = group(attribs, true);
+        baseline = attribs['alignment-baseline'];
+        into.push(inner);
+        into = inner.children;
+      }
+    }
+    const plain = c.rotate === 0 && c.stretch[0] === 1 && c.stretch[1] === 1;
+    const [ox, oy] = c.origin;
+    const rad = (c.rotate * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    // the matrix its glyph is drawn through
+    const a = cos * c.stretch[0];
+    const b = sin * c.stretch[0];
+    const cc = -sin * c.stretch[1];
+    const d = cos * c.stretch[1];
+    if (outline && (turned || !plain)) {
+      const glyphs = outline(c.owner, c.text);
+      if (glyphs) {
+        run = null;
+        for (const points of glyphs) {
+          for (let i = 0; i + 1 < points.length; i += 2) {
+            const x = ox + points[i];
+            const y = oy + c.shift + points[i + 1];
+            data += `${i ? 'L' : 'M'}${n(c.x + a * x + cc * y)} ${n(c.y + b * x + d * y)}`;
+          }
+          if (points.length) data += 'Z';
+        }
+        continue;
+      }
+    }
+    flush();
+    if (run && last && plain && c.y === last.y && c.heading === 0) {
+      const text = run.children[0] as Text;
+      if (Math.abs(last.x + last.advance - c.x) < 1e-3) {
+        text.data += c.text;
+        last = c;
+        continue;
+      }
+      // letters of a script that reads from right to left are shaped, and
+      // ordered, as one run
+      if (
+        Math.abs(c.x + c.advance - last.x) < 1e-3 &&
+        RIGHT_TO_LEFT.test(c.text) &&
+        RIGHT_TO_LEFT.test(last.text)
+      ) {
+        text.data += c.text;
+        run.attribs.x = n(c.x + ox);
+        last = c;
+        continue;
+      }
+    }
+    const attribs: Record<string, string> = {
+      x: n(plain ? c.x + ox : ox),
+      y: n(plain ? c.y + oy : oy),
+      // placed already, and written as it is to be read
+      style:
+        'text-anchor:start;letter-spacing:0;word-spacing:0;white-space:pre;text-transform:none' +
+        (c.size === undefined ? '' : `;font-size:${n(c.size)}px`) +
+        (c.central ? ';dominant-baseline:auto' : ''),
+    };
+    if (!plain) {
+      attribs.transform = `matrix(${[a, b, cc, d].map((v) => +v.toFixed(8)).join(' ')} ${n(c.x)} ${n(c.y)})`;
+    }
+    if (baseline && !c.central) attribs['alignment-baseline'] = baseline;
+    const text = new Text(c.text);
+    const made = new Element('text', attribs, [text]);
+    into.push(made);
+    run = plain && c.heading === 0 ? made : null;
+    last = c;
+  }
+  flush();
+  return all;
+}
+
+/** A letter of a script that reads from right to left. */
+const RIGHT_TO_LEFT = /^[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
 
 /**
  * What draws an image layer of a drawing's element's CSS mask
@@ -1449,6 +1627,8 @@ export interface ClipContext {
   fill?: unknown;
   fillStyle?: unknown;
   fillRect?(x: number, y: number, w: number, h: number): void;
+  /** Whether glyphs are drawn through its matrix, as a native one's are. */
+  scalesText?: boolean;
 }
 
 /** A context as a drawing it is lent to sees it (`lend`). */
@@ -1607,6 +1787,8 @@ export class SvgDrawing {
   /** Whether a stroke in it does not scale (`nonScalingStroke`), which the
    *  copy works out for the size it is drawn at; null until asked. */
   private _nonScaling: boolean | null = null;
+  /** Whether it holds a `<text>`. */
+  private _texts = false;
   /** Whether it holds an `<image>` (`holdsImages`), which the copy stands an
    *  object for that the document draws the image into (`DrawingImage`). */
   private _images = false;
@@ -1871,6 +2053,9 @@ export class SvgDrawing {
     /** What draws its `<image>`s (`PicturePainter`); none draws nothing of
      *  them, as `SvgView` draws none. */
     pictures: PicturePainter | null = null,
+    /** What sets its text where `SvgView` would set it otherwise
+     *  (`TextPlacer`); none leaves it to that. */
+    texts: TextPlacer | null = null,
   ): void {
     if (this._failed || !(w > 0 && h > 0)) return;
     // the mock backend has no path API, and SvgView draws paths
@@ -1945,6 +2130,9 @@ export class SvgDrawing {
       lengths,
       images,
       box ? this._hostScale(box, w / scale, h / scale) : [kx, 0, 0, ky, 0, 0],
+      texts,
+      font ? `${font.family}|${font.size}|${font.weight}|${font.style}` : '',
+      ctx.scalesText !== true,
     );
     if (!view) return;
     ctx.save();
@@ -2558,6 +2746,11 @@ export class SvgDrawing {
     images: MaskImagePainter | null = null,
     /** The matrix from the root's user space to the host's (`copyTree`). */
     host: Matrix | null = null,
+    /** What sets its text (`draw`), the font it inherits, and whether the
+     *  context sets glyphs level whatever its matrix. */
+    texts: TextPlacer | null = null,
+    font = '',
+    outlines = false,
   ): SvgViewLike | null {
     const root = this._root;
     const isFailed = images?.failed;
@@ -2589,7 +2782,9 @@ export class SvgDrawing {
       this._filters = holdsFilters(root) && drawsForeignObjects();
       this._images = holdsImages(root) && drawsForeignObjects();
       this._nonScaling = strokesUnscaled(root);
+      this._texts = holdsText(root);
     }
+    const setter = this._texts ? texts : null;
     const unscaled = this._unscaled(shapes) ? host : null;
     // a filter's percentages in user space are of the viewport too
     const sized =
@@ -2610,7 +2805,7 @@ export class SvgDrawing {
     const smil = this._smil ?? null;
     // or, in the document, what the page's SMIL set (`ANIMATED`)
     const pageSmil = this._pageSmil ? animatedGeneration : null;
-    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}|${smil?.version ?? ''}|${pageSmil ?? ''}`;
+    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}|${smil?.version ?? ''}|${pageSmil ?? ''}${setter ? `|${setter.key}|${font}|${outlines}` : ''}`;
     if (
       this._view &&
       !grown &&
@@ -2627,6 +2822,7 @@ export class SvgDrawing {
     try {
       const view = this._view ?? new View(null);
       const named: Named = new Map();
+      const placed = setter && placedTexts(root, setter, outlines);
       const tree =
         sized ||
         shapes ||
@@ -2641,6 +2837,7 @@ export class SvgDrawing {
         this.filteredWith(shapes) ||
         smil ||
         pageSmil !== null ||
+        placed ||
         root.name.includes(':')
           ? copyTree(
               root,
@@ -2652,6 +2849,7 @@ export class SvgDrawing {
               failed.length ? new Set(failed) : null,
               !!smil || pageSmil !== null,
               unscaled,
+              placed,
             )
           : root;
       noteNamed(root, named);
@@ -2690,6 +2888,48 @@ export class SvgDrawing {
       return null;
     }
   }
+}
+
+/** How a drawing's texts are set, each asked of once a copy, and what it is
+ *  asked of (`TextPlacer`). */
+interface PlacedTexts {
+  of(text: Element): ReturnType<TextPlacer['place']>;
+  /** Null for a context that turns glyphs with its matrix. */
+  outline: TextPlacer['outline'] | null;
+}
+
+/** A drawing's texts as they are placed, or null where it holds none that
+ *  `SvgView` would set otherwise. */
+function placedTexts(
+  root: Element,
+  texts: TextPlacer,
+  outlines: boolean,
+): PlacedTexts | null {
+  const kept = new Map<Element, ReturnType<TextPlacer['place']>>();
+  const of = (text: Element): ReturnType<TextPlacer['place']> => {
+    let found = kept.get(text);
+    if (found === undefined)
+      kept.set(text, (found = texts.place(text, outlines)));
+    return found;
+  };
+  let any = false;
+  const walk = (el: Element): void => {
+    for (const child of el.children) {
+      if (child.type !== 'tag') continue;
+      const c = child as Element;
+      if (localName(c.name) === 'text') any = !!of(c) || any;
+      // and what a `<use>` names, wherever that is
+      else if (localName(c.name) === 'use') any = true;
+      else walk(c);
+    }
+  };
+  walk(root);
+  return any
+    ? {
+        of,
+        outline: outlines ? (el, text) => texts.outline(el, text) : null,
+      }
+    : null;
 }
 
 /** What `keptAs` keeps a drawing's raster by, of what it says itself. */
@@ -4539,6 +4779,8 @@ function copyTree(
    *  CSS pixel a unit, where a stroke in it does not scale
    *  (`nonScalingStroke`); null where none is asked for. */
   host: Matrix | null = null,
+  /** How its texts are set, where `SvgView` would set one otherwise. */
+  texts: PlacedTexts | null = null,
 ): Element {
   const colon = root.name.indexOf(':');
   const prefix = colon < 0 ? null : `${root.name.slice(0, colon)}:`;
@@ -4565,6 +4807,9 @@ function copyTree(
   /** The matrix from the user space of what is being copied to the host's,
    *  or null in what is drawn in a space of its own: a marker, a pattern. */
   let matrix = host;
+  /** The copy of each element in a `<text>` whose characters are placed one
+   *  by one, while it is copied (`lettered`). */
+  let inText: Map<Element, Element> | null = null;
   /** Whether the element being copied is in a `<symbol>`, whose viewport
    *  is the one each `<use>` of it is in, which the copy does not know. */
   let inSymbol = false;
@@ -5373,12 +5618,45 @@ function copyTree(
       viewport = nestedViewport(el, attribs, viewport);
     }
     if (el !== root && localName(el.name) === 'symbol') inSymbol = true;
+    // a `<clipPath>`'s text clips as a text and no group (CSS Masking 1,
+    // 6.3)
+    const placed =
+      texts &&
+      local === 'text' &&
+      !(
+        el.parent?.type === 'tag' &&
+        localName((el.parent as Element).name) === 'clippath'
+      )
+        ? texts.of(el)
+        : null;
+    const outerText = inText;
+    if (placed) inText = new Map();
     if (!object) copyInto(children, el, here, depth, hidden, styles, size);
     viewport = outer;
     matrix = outerMatrix;
     inSymbol = wasInSymbol;
     ancestry.pop();
+    const letters = inText;
+    inText = outerText;
+    if (
+      local === 'textpath' &&
+      !(ids ??= idsUnder(root)).has(useHref(el) ?? '')
+    ) {
+      // the path it is on, where that is outside the root
+      const id = useHref(el);
+      if (id) named.set(id, elementById(documentOf(root), id));
+    }
     const shape = (own: Record<string, string>): Element =>
+      (placed &&
+        letters &&
+        lettered(
+          own,
+          el,
+          placed.chars,
+          letters,
+          texts!.outline,
+          placed.turned,
+        )) ??
       (drawnBy &&
         nonScalingStroke(
           strip(el.name),
@@ -5446,6 +5724,7 @@ function copyTree(
     if (picture) return picture;
     const made = shape(attribs);
     if (object) FOREIGN_COPIES.set(made, el);
+    inText?.set(el, made);
     return made;
   };
   const tree = copy(root, true);
@@ -6344,7 +6623,9 @@ function reachOf(
       // as its letters could reach, at an em each
       const points: number[] = [];
       let letters = 0;
+      let longest: string | undefined;
       const read = (at: Element): void => {
+        longest = svgAttr(at, 'textLength') ?? longest;
         const xs = (svgAttr(at, 'x') ?? '').split(/[\s,]+/).filter(Boolean);
         const ys = (svgAttr(at, 'y') ?? '').split(/[\s,]+/).filter(Boolean);
         for (let i = 0; i < Math.max(xs.length, ys.length, 1); i += 1) {
@@ -6360,7 +6641,11 @@ function reachOf(
             if (localName(inner.name) === 'textpath') {
               const id = useHref(inner);
               const path = id === null ? null : ctx.find(id);
-              if (path) {
+              const own = svgAttr(inner, 'path');
+              if (own) {
+                const line = pathLines(own).flat();
+                for (const v of line) points.push(v);
+              } else if (path) {
                 edges = grow(edges, reachOf(path, ctx, inherited, depth + 1));
               }
             }
@@ -6369,14 +6654,23 @@ function reachOf(
         }
       };
       read(el);
-      const reach = Math.max(1, letters) * size + 2 * stroke;
+      // or as far as it is told to go, whichever way its lines run
+      const reach =
+        Math.max(1, letters) * size +
+        reachLength(longest, vw, size, ctx) +
+        2 * stroke;
+      const down = DOWN.test(
+        `${svgAttr(el, 'writing-mode') ?? ''} ${el.attribs.style ?? ''}`,
+      )
+        ? reach
+        : 2 * size + 2 * stroke;
       const at = around(points);
       if (at) {
         edges = grow(edges, {
           x1: at.x1 - reach,
-          y1: at.y1 - 2 * size - 2 * stroke,
+          y1: at.y1 - down,
           x2: at.x2 + reach,
-          y2: at.y2 + 2 * size + 2 * stroke,
+          y2: at.y2 + down,
         });
       }
       edges = padded(edges, 2 * size);

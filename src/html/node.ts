@@ -194,7 +194,7 @@ import type {
   MarkerGeometry,
   ScrollMarkerState,
 } from './scroll-target-group.js';
-import { directionHolder } from './direction.js';
+import { directionHolder, visualOrder } from './direction.js';
 import {
   controlValue as fieldValue,
   controlsReached,
@@ -502,6 +502,7 @@ import {
   quarterTurnsOf,
   reflects,
   turnsUp,
+  uprightInMixed,
 } from './layout/writing.js';
 import {
   endOrigins,
@@ -617,6 +618,7 @@ import { SpriteStore, SurfaceCache, newSurface } from './surfaces.js';
 import { FilterStore } from './filters.js';
 import type { SurfaceLike } from './surfaces.js';
 import {
+  bidiControls,
   faceExtentOf,
   faceLineHeight,
   fadeRun,
@@ -632,6 +634,7 @@ import {
   bboxOf,
   drawnBox,
   shapeSize,
+  placedText,
   strokeBoxOf,
   svgAnswer,
   svgElementAt,
@@ -711,6 +714,7 @@ import {
   brokenZIndex,
   svgDraws,
   topLayerBoxes,
+  glyphRunOf,
 } from './paint.js';
 import { cornersOf as boxCorners } from './paint.js';
 import type {
@@ -831,7 +835,7 @@ import type {
   ShownSource,
   StreamShown,
 } from './media-devices.js';
-import type { ClipContext, IntrinsicSize } from './svg.js';
+import type { ClipContext, IntrinsicSize, TextPlacer } from './svg.js';
 import { CanvasText } from './canvas-text.js';
 import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
@@ -13411,10 +13415,38 @@ export class HtmlViewNode extends Node {
           ? px / (this._scale * style.effectiveZoom)
           : null;
       },
-      vertical: (el) => {
-        const mode = this._styleOf(el)?.writingMode;
-        return !!mode && mode !== 'horizontal-tb';
+      flow: (el) => {
+        const style = this._styleOf(el);
+        const mode = style?.writingMode;
+        if (!mode || mode === 'horizontal-tb') return null;
+        const central = mode === 'vertical-rl' || mode === 'vertical-lr';
+        const orientation = style.textOrientation;
+        return {
+          turn: mode === 'sideways-lr' ? -90 : 90,
+          central,
+          upright: (ch) =>
+            central &&
+            orientation !== 'sideways' &&
+            !/\s/.test(ch) &&
+            (orientation === 'upright' || uprightInMixed(ch.codePointAt(0)!)),
+        };
       },
+      spacing: (el, ch) => {
+        const style = this._styleOf(el);
+        if (!style) return 0;
+        const { letterSpacing, wordSpacing } = style;
+        const by = letterSpacing + (/[ \u00a0]/.test(ch) ? wordSpacing : 0);
+        return by ? by / (this._scale * style.effectiveZoom) : 0;
+      },
+      controls: (el) => {
+        const style = this._styleOf(el);
+        return style && bidiControls(style, tagOf(el) === 'text');
+      },
+      order: (el, text) =>
+        visualOrder(
+          text,
+          this._styleOf(el)?.direction === 'rtl' ? 'rtl' : 'ltr',
+        ),
       imageSize: (el) => {
         const url = imageUrlOf(el);
         if (!url || this._resources.state(url) !== 'ready') return null;
@@ -13429,10 +13461,18 @@ export class HtmlViewNode extends Node {
         }
         return false;
       },
+      adjust: (el) => {
+        const style = this._styleOf(el);
+        return style && style.fontSize > 0
+          ? style.textSize / style.fontSize
+          : 1;
+      },
       text: (el, text) => {
-        const em = size(el);
         const fonts = this._fonts();
         const style = this._styleOf(el);
+        const em =
+          size(el) *
+          (style && style.fontSize > 0 ? style.textSize / style.fontSize : 1);
         if (!fonts || !style) {
           // an em's proportions, as a drawing's text has on no engine
           return {
@@ -13442,15 +13482,97 @@ export class HtmlViewNode extends Node {
           };
         }
         const face = { ...fontOf(style), size: em * this._scale };
-        const layout = fonts.layout([{ text, ...face }], face, {});
+        const across = (of: string): number =>
+          fonts.layout([{ text: of, ...face }], face, {}).width;
+        // the white space a line ends on is in no engine's width of it, so
+        // a space alone is as wide as it parts two letters
+        const width =
+          text && !text.trim()
+            ? across(`x${text}x`) - across('xx')
+            : across(text);
         const metrics = fonts.match(face.family ?? '', face).metrics(face.size);
         return {
-          width: layout.width / this._scale,
+          width: width / this._scale,
           ascent: metrics.ascent / this._scale,
           descent: metrics.descent / this._scale,
         };
       },
     };
+  }
+
+  /** `TextPlacer`: a drawing's text where ntk's `SvgView` would set it
+   *  otherwise, measured in the document's faces. */
+  private _drawingText: TextPlacer = ((node: HtmlViewNode): TextPlacer => ({
+    get key() {
+      return `${node._webFonts.generation} ${node._scale}`;
+    },
+    place(text, outlines) {
+      const placed = placedText(text, node._svgMeasureNow(), outlines);
+      return (
+        placed && {
+          ...placed,
+          chars: placed.chars.map((c) =>
+            c.text.length > 1
+              ? { ...c, text: node._oneGlyph(c.owner, c.text) }
+              : c,
+          ),
+        }
+      );
+    },
+    outline: (owner, text) => node._textOutline(owner, text),
+  }))(this);
+
+  /** A letter and its marks as the one character the face of its element
+   *  has of them, which every engine draws where there is one: the mark's
+   *  own glyph stands otherwise over it. */
+  private _oneGlyph(owner: Element, text: string): string {
+    const one = text.normalize('NFC');
+    const style = one === text ? null : this._styleOf(owner);
+    const face = style && fontOf(style);
+    const has = (face && this._fonts()?.match(face.family ?? '', face)) as {
+      hasGlyph?(point: number): boolean;
+    } | null;
+    return has && [...one].every((c) => has.hasGlyph?.(c.codePointAt(0)!))
+      ? one
+      : text;
+  }
+
+  /** `TextPlacer.outline`, of glyphs set large, so that their curves are
+   *  cut fine enough for whatever they are drawn through. */
+  private _textOutline(
+    owner: Element,
+    text: string,
+  ): readonly ArrayLike<number>[] | null {
+    const fonts = this._fonts();
+    const style = this._styleOf(owner);
+    if (!fonts || !style) return null;
+    const measure = this._svgMeasureNow();
+    const em = measure.fontSize(owner) * (measure.adjust?.(owner) ?? 1);
+    if (!(em > 0)) return [];
+    const by = Math.max(1, 200 / em, 2 * this._scale);
+    const face = { ...fontOf(style), size: em * by };
+    const out: ArrayLike<number>[] = [];
+    for (const line of fonts.layout([{ text, ...face }], face, {}).lines) {
+      for (const placed of line.runs) {
+        const run = glyphRunOf(placed.run);
+        if (!run) return null;
+        let pen = placed.x;
+        for (const g of run.glyphs) {
+          for (const points of run.font.outline(g.id, run.size)) {
+            const moved: number[] = [];
+            for (let i = 0; i + 1 < points.length; i += 2) {
+              moved.push(
+                (pen + g.dx + points[i]) / by,
+                (points[i + 1] - g.dy) / by,
+              );
+            }
+            out.push(moved);
+          }
+          pen += g.ax;
+        }
+      }
+    }
+    return out;
   }
 
   /** Settles once no face of the document's is on its way
@@ -28426,6 +28548,7 @@ export class HtmlViewNode extends Node {
         : null,
       selectionColor: this.selectionColor,
       svgSelection: this._pageRange ? this._svgSelected : null,
+      drawingText: this._drawingText,
       recolour: this._recolour,
       highlights: this._litRanges(),
       litReplaced: this._litReplaced(),

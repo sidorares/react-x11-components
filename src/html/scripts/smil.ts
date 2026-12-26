@@ -857,7 +857,8 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       return 'lengths';
     }
     if (attr === 'orient') return 'angle';
-    if (attr === 'd') return 'path';
+    // a `<textPath>`'s own path too
+    if (attr === 'd' || attr === 'path') return 'path';
     if (LENGTHS.has(attr)) return 'length';
     if (LENGTH_LISTS.has(attr)) return 'lengths';
     if (COLORS.has(attr)) return 'color';
