@@ -2112,10 +2112,11 @@ let touching = false;
  *  backend's do. */
 let contact: { width?: number; height?: number; pressure?: number } = {};
 const TAGGED = new Set(['mousedown', 'mouseup', 'mousemove']);
-/** The pixels the turn just injected is to say it scrolled, which the
- *  window's next `wheel` carries in notches of core's 48px
- *  (`WHEEL_NOTCH_PX`), with `smooth` as XI2's valuators have it. */
-let wheelOwed: { x: number; y: number } | null = null;
+/** The pixels each turn just injected is to say it scrolled, in order — two
+ *  wheel sources turn in one tick — which the window's next `wheel`s carry
+ *  in notches of core's 48px (`WHEEL_NOTCH_PX`), with `smooth` as XI2's
+ *  valuators have it. */
+let wheelsOwed: { x: number; y: number }[] = [];
 const WHEEL_NOTCH_PX = 48;
 const tagged = new WeakSet<object>();
 
@@ -2130,13 +2131,13 @@ function tagInput(win: unknown): void {
     if (touching && TAGGED.has(name) && ev && typeof ev === 'object') {
       Object.assign(ev, { pointerType: 'touch', touchId: 1, ...contact });
     }
-    if (name === 'wheel' && wheelOwed && ev && typeof ev === 'object') {
-      Object.assign(ev, {
-        deltaX: wheelOwed.x / WHEEL_NOTCH_PX,
-        deltaY: wheelOwed.y / WHEEL_NOTCH_PX,
+    const owed = name === 'wheel' && ev ? wheelsOwed.shift() : undefined;
+    if (owed) {
+      Object.assign(ev as object, {
+        deltaX: owed.x / WHEEL_NOTCH_PX,
+        deltaY: owed.y / WHEEL_NOTCH_PX,
         smooth: true,
       });
-      wheelOwed = null;
     }
     return emit.call(this, name, ev, ...rest);
   };
@@ -2241,7 +2242,7 @@ async function perform(
           // whole notches made 100px 96
           const button = dy ? (dy > 0 ? 5 : 4) : dx > 0 ? 7 : 6;
           if (dx || dy) {
-            wheelOwed = { x: dx, y: dy };
+            wheelsOwed.push({ x: dx, y: dy });
             server.injectButton(button, true);
             server.injectButton(button, false);
           }
@@ -2287,7 +2288,7 @@ async function perform(
     // the finger's release has been heard as one, and the turn as its
     // pixels
     if (lifted) touching = false;
-    wheelOwed = null;
+    wheelsOwed = [];
   }
   pointerX = px;
   pointerY = py;
