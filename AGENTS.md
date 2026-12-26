@@ -3266,7 +3266,9 @@ paths take nothing else it places, where they had been handed to
 `sans-serif` lost their breaks on every page whose first font lacks the
 script. So **anything new `finishLine` does to a line of text alone
 `restrutLines` does too**, or these paragraphs' lines come out another
-height than the same text broken by the loop. And
+height than the same text broken by the loop: the first fonts of the inline
+boxes a text is in, which hold its line open whatever its letters fell back
+to (`boxFonts`), are asked in both. And
 **`keep-all` and `nowrap` add no word**, as they add no other place. A
 paragraph that fits its room whole, with no forced break, takes none of it
 (`fitsWhole`): it breaks nowhere, which is the engine's one line, and

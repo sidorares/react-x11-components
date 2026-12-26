@@ -224,6 +224,41 @@ metric(
   },
 );
 
+metric(
+  'a line is held open by the first font of the inline box its text is in, whatever font the text falls back to',
+  async () => {
+    // CSS 2.1 10.8.1, as Blink and Gecko have it (WPT's size-adjust-unicode-
+    // range-system-fallback): the face is three ems tall and has no letter
+    const mono = new Uint8Array(readFileSync(FONTS!.monospace));
+    const { node } = await render(
+      '<style>@font-face { font-family: Tall; src: url(tall.ttf);' +
+        ' unicode-range: U+20; ascent-override: 300%; descent-override: 100%; line-gap-override: 0% }' +
+        ' div { font: 20px serif } span { font-family: Tall, serif }</style>' +
+        '<div><span>x x</span></div>' +
+        '<div id="plain">x</div><div id="in"><span id="s">x</span></div>' +
+        '<div id="nested"><span><b style="font: 10px serif">x</b></span></div>' +
+        '<div id="set"><span style="line-height: 20px">x</span></div>',
+      200,
+      {
+        baseUrl: 'https://example.test/',
+        onResource: ({ kind }: { kind: string }) =>
+          kind === 'font' ? { kind: 'font', bytes: mono } : null,
+      },
+    );
+    const el = view(node);
+    const height = (id: string) =>
+      (boxOf(el, id) as unknown as { height: number }).height;
+    await waitFor(() =>
+      assert.ok(Math.abs(height('in') - 80) <= 1, `a span's: ${height('in')}`),
+    );
+    assert.ok(Math.abs(height('nested') - 80) <= 1, `${height('nested')}`);
+    assert.ok(height('plain') < 30, `no span: ${height('plain')}`);
+    // a line height of its own says how tall the box is: 60 above the
+    // baseline and 20 below less 30 either side, and the block's descent
+    assert.ok(Math.abs(height('set') - 35) < 2, `${height('set')}`);
+  },
+);
+
 test("a from-font aspect is the element's own font's, which its children inherit", async () => {
   const { node } = await render(
     '<div id="p" style="font: 100px serif; font-size-adjust: from-font">' +
