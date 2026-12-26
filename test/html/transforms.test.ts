@@ -170,7 +170,7 @@ test('a transform is read as its functions, in the order written', async () => {
   assert.deepStrictEqual(matrix('e'), [1, 2, 3, 4, 5, 6]);
   assert.deepStrictEqual(
     list('f'),
-    [{ by: [0, 0] }],
+    [{ by: [0, 0], z: 0, along: 'z' }],
     'a transform, and a move by nothing',
   );
   // out of the plane: each a 4×4, and about the axis out of the page a
