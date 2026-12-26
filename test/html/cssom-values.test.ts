@@ -83,6 +83,27 @@ test('a value kept as written serializes its numbers, strings and urls as CSSOM 
   ]);
 });
 
+test("a custom property's name is written back with its escapes, in cssText and in the style attribute", async () => {
+  // CSSOM 6.7.2 (WPT's css/cssom/variable-names)
+  const out = await inPage(
+    '<p id="p"></p>',
+    String.raw`var e = document.getElementById('p'), r = [];
+     ['--a\\;b', '--\\\\', '--\\61 b', '--\\30 '].forEach(function (name) {
+       e.style = name + ':value';
+       var first = e.style[0];
+       e.style = e.style.cssText;
+       r.push([first, e.style.length, e.style[0] === first, e.style.getPropertyValue(first), e.getAttribute('style')]);
+     });
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    ['--a;b', 1, true, 'value', String.raw`--a\;b: value;`],
+    ['--\\', 1, true, 'value', String.raw`--\\: value;`],
+    ['--ab', 1, true, 'value', '--ab: value;'],
+    ['--0', 1, true, 'value', '--0: value;'],
+  ]);
+});
+
 test("a custom property's value is serialized exactly as it was written, its url() tokens, numbers and strings too", async () => {
   // CSS Variables 1, 2.4: what a property's value has canonical, a custom
   // property's keeps as written, so `url(image.png)` is no string and `.5`

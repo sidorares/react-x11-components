@@ -255,6 +255,7 @@ import {
   expandShorthand,
   highlightSelectorValid,
   declarationTaken,
+  serializeIdent,
   specifiedValue,
   transitionSelectorValid,
   withoutHighlights,
@@ -2952,7 +2953,12 @@ function serializeDeclarations(
       collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
     ),
   )
-    .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
+    .map(
+      // a custom property's name as an identifier, its escapes put back: a
+      // `--a\\;b` written `--a;b` read back as no property (CSSOM 6.7.2)
+      (d) =>
+        `${d.prop.startsWith('--') ? serializeIdent(d.prop) : d.prop}: ${d.value}${d.important ? ' !important' : ''};`,
+    )
     .join(' ');
 }
 
