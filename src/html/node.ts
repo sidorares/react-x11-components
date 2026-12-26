@@ -282,6 +282,7 @@ import type {
   Declaration,
   ImportLayer,
   ImportStep,
+  Keyframe,
   KeyframesRule,
   MediaCondition,
   SheetSource,
@@ -290,6 +291,7 @@ import type {
 } from './css/parse.js';
 import type { ShapeStyles } from './css/shapes.js';
 import { urlDocuments } from './css/shapes.js';
+import { specifiedValue } from './css/specified.js';
 import { uaStylesheet } from './css/ua.js';
 import { AnimationTimeline, animatedFieldsOf } from './css/timeline.js';
 import {
@@ -298,6 +300,7 @@ import {
   ease,
   easingText,
   overTiming,
+  parseEasing,
   timingAt,
 } from './css/animation.js';
 import type { TimingOverride } from './css/animation.js';
@@ -334,10 +337,12 @@ import {
   CONTAIN_LAYOUT,
   CONTAIN_SIZE,
   NO_SNAP_ALIGN,
+  animatedFields,
   copyStyle,
   inherit,
   physicalDeclarations,
   preferredSchemeOf,
+  propertyOfField,
   sameComputedOverflow,
   sameVisited,
   sameValue,
@@ -24034,11 +24039,14 @@ export class HtmlViewNode extends Node {
   /**
    * A CSS animation's keyframes as `getKeyframes()` lists them (CSS
    * Animations 2, 4.3): its `@keyframes`' frames in order of offset, each
-   * with its easing — `ease` where it gives none — and its properties'
-   * values as written, frames at one offset and of one easing merged, the
-   * later's values over the earlier's; and where the rule has no frame at
-   * 0 or at 1, one made of the values the element has there, which the
-   * animation runs from or to (`composite: 'replace'`). Of the element's
+   * with its easing — the animation's where it gives none — how it
+   * composites, and its longhands' computed values, frames at one offset,
+   * of one easing and one composite merged, the later's values over the
+   * earlier's. What the rule sets nowhere at 0 or at 1 is the value the
+   * element has there, which the animation runs from or to: in the frame
+   * there that gives no easing and no composite, or in one made for them
+   * (`composite: 'replace'`). No frame at all where the rule sets nothing;
+   * and a custom property is listed by no engine. Of the element's
    * own animation, its `::before`'s or `::after`'s, or a view transition's
    * pseudo-element's (`pseudo`, '' for its own); null where there is none.
    */
@@ -24051,7 +24059,7 @@ export class HtmlViewNode extends Node {
         offset: number | { rangeName: string; pct: number };
         computed: number | null;
         easing: string;
-        composite: 'auto' | 'replace';
+        composite: 'auto' | 'replace' | 'add' | 'accumulate';
         values: Record<string, string>;
       }[]
     | null {
@@ -24059,11 +24067,13 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     const rule = cascade?.keyframes(name) ?? null;
     if (!rule) return null;
+    // one that sets nothing an animation runs has no frames
+    if (!rule.frames.some((f) => f.declarations.length)) return [];
     type Frame = {
       offset: number | { rangeName: string; pct: number };
       computed: number | null;
       easing: string;
-      composite: 'auto' | 'replace';
+      composite: 'auto' | 'replace' | 'add' | 'accumulate';
       values: Record<string, string>;
     };
     const {
@@ -24100,27 +24110,53 @@ export class HtmlViewNode extends Node {
           writing.direction === 'rtl',
           writing.writingMode,
         )) || [[d.prop, d.value]];
+    // each frame's longhands and what they compute to for the element
+    const computedOf = (frame: Keyframe): [string, string][] => {
+      const own = frame.declarations.filter((d) => !d.custom);
+      if (!own.length) return [];
+      const read = this._frameRecord(element, pseudo, frame.declarations);
+      const values: [string, string][] = [];
+      for (const d of own) {
+        for (const [prop, value] of declared(d)) {
+          if (!read) values.push([prop, value]);
+          else if (Object.hasOwn(read, prop)) values.push([prop, read[prop]]);
+          else {
+            // a shorthand, as the longhands it sets
+            const names = new Set(
+              (animatedFields(prop) ?? []).map((f) => propertyOfField(f, prop)),
+            );
+            let any = false;
+            for (const longhand of names) {
+              if (!Object.hasOwn(read, longhand)) continue;
+              values.push([longhand, read[longhand]]);
+              any = true;
+            }
+            if (!any) values.push([prop, value]);
+          }
+        }
+      }
+      return values;
+    };
     for (const frame of rule.frames) {
-      const easing = frame.easing ?? animationEasing;
+      // one no engine reads as a function, a `var()` among them, is none
+      const own = frame.easing === null ? null : parseEasing(frame.easing);
+      const easing = own ? easingText(own) : animationEasing;
+      const composite = frame.composite ?? 'auto';
+      const values = computedOf(frame);
       for (const offset of frame.offsets) {
         let into = frames.find(
-          (f) => f.offset === offset && f.easing === easing,
+          (f) =>
+            f.offset === offset &&
+            f.easing === easing &&
+            f.composite === composite,
         );
         if (!into) {
-          into = {
-            offset,
-            computed: offset,
-            easing,
-            composite: 'auto',
-            values: {},
-          };
+          into = { offset, computed: offset, easing, composite, values: {} };
           frames.push(into);
         }
-        for (const d of frame.declarations) {
-          for (const [prop, value] of declared(d)) {
-            into.values[prop] = value;
-            animated.add(prop);
-          }
+        for (const [prop, value] of values) {
+          into.values[prop] = value;
+          animated.add(prop);
         }
       }
       // a timeline offset's frame merged into an earlier one of the same
@@ -24132,21 +24168,20 @@ export class HtmlViewNode extends Node {
             typeof f.offset === 'object' &&
             f.offset.rangeName === range.name &&
             f.offset.pct === range.pct &&
-            f.easing === easing,
+            f.easing === easing &&
+            f.composite === composite,
         );
         const was = at < 0 ? null : placed.splice(at, 1)[0];
         const into: Frame = {
           offset: { rangeName: range.name, pct: range.pct },
           computed: place?.(range) ?? null,
           easing,
-          composite: 'auto',
+          composite,
           values: { ...was?.values },
         };
-        for (const d of frame.declarations) {
-          for (const [prop, value] of declared(d)) {
-            into.values[prop] = value;
-            if (progress) animated.add(prop);
-          }
+        for (const [prop, value] of values) {
+          into.values[prop] = value;
+          if (progress) animated.add(prop);
         }
         placed.push(into);
       }
@@ -24176,6 +24211,19 @@ export class HtmlViewNode extends Node {
         values[prop] = record[prop];
         any = true;
       }
+      // in the frame there that says nothing of its own
+      const there = any
+        ? frames.find(
+            (f) =>
+              f.offset === at &&
+              f.easing === animationEasing &&
+              f.composite === 'auto',
+          )
+        : undefined;
+      if (there) {
+        Object.assign(there.values, values);
+        return null;
+      }
       return any
         ? {
             offset: at,
@@ -24188,7 +24236,10 @@ export class HtmlViewNode extends Node {
     };
     const first = implicit(0);
     const last = implicit(1);
-    if (first) frames.unshift(first);
+    // after those the rule has at 0
+    if (first) {
+      frames.splice(frames.filter((f) => f.offset === 0).length, 0, first);
+    }
     if (last) frames.push(last);
     return [...frames, ...order.map(([f]) => f)];
   }
@@ -24254,6 +24305,33 @@ export class HtmlViewNode extends Node {
         return span > 0 ? (there - from) / span : NaN;
       },
     };
+  }
+
+  /** What an element's style comes to with a keyframe's declarations over
+   *  it, as `getComputedStyle` writes it, a transform as its list: null for
+   *  a pseudo-element's, whose frames are read as they are written. */
+  private _frameRecord(
+    element: Element,
+    pseudo: string,
+    frame: readonly Declaration[],
+  ): Record<string, string> | null {
+    const tree = this._tree;
+    const cascade = this._cascade;
+    if (pseudo || !tree || !cascade) return null;
+    const parent = flatParentOf(element);
+    const parentStyle =
+      (parent && isElement(parent) ? this._styleOf(parent) : null) ??
+      tree.root.style;
+    const style = cascade.underlyingStyleFor(
+      element,
+      parentStyle,
+      parentStyle.display === 'flex' || parentStyle.display === 'inline-flex',
+      frame,
+    );
+    const read = cssomStyle(style, this._scale, null, true);
+    // a list as it is written back, `translate(100px)` for one of 0 down
+    const list = read.transform && specifiedValue('transform', read.transform);
+    return list ? { ...read, transform: list } : read;
   }
 
   /** An element's style under its animations, or a view transition's

@@ -13253,6 +13253,31 @@ test('a transform reads none from a page for as long as nothing renders its elem
   );
 });
 
+test('getKeyframes() lists the longhands a @keyframes sets as they compute, each frame by its easing and its composite', async () => {
+  // CSS Animations 2, 4.3 (WPT's css-animations/KeyframeEffect-getKeyframes):
+  // a frame's values, its shorthands and its easing were as written, its
+  // composite was none, and a frame that set nothing at 1 had another made
+  // beside it
+  const doc = await hosted(
+    '<style>@keyframes empty { from { } to { animation-timing-function: linear } } @keyframes short { from { margin: 1px 2px 2px } to { margin: 3px } } @keyframes vars { to { --x: 1; transform: translate(var(--w), 0) } } @keyframes says { from { color: black; animation-timing-function: step-end; animation-composition: add } to { color: blue } } @keyframes part { from { margin-top: 50px; margin-bottom: 100px } to { margin-top: 1px !important; margin-bottom: 200px } } @keyframes ends { from, to { animation-timing-function: linear } 50% { left: 10px } } #t { --w: 100px; margin-top: 7px }</style>' +
+      '<div id="t"></div><p id="out"></p><script>' +
+      'var t = document.getElementById("t");' +
+      'function frames(name) {' +
+      '  t.style.animation = name + " 100s";' +
+      '  return t.getAnimations()[0].effect.getKeyframes().map(function (f) {' +
+      '    return Object.keys(f).filter(function (k) { return k !== "computedOffset"; }).sort().map(function (k) { return f[k]; }).join(" ");' +
+      '  }).join(" / ");' +
+      '}' +
+      'document.getElementById("out").textContent = ["empty", "short", "vars", "says", "part", "ends"].map(frames).join(" | ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    ' | auto ease 2px 2px 2px 1px 0 / auto ease 3px 3px 3px 3px 1 | replace ease 0 none / auto ease 1 translate(100px) | rgb(0, 0, 0) add steps(1) 0 / rgb(0, 0, 255) auto ease 1 | auto ease 100px 50px 0 / auto ease 200px 7px 1 | auto linear 0 / replace ease auto 0 / auto ease 10px 0.5 / auto linear 1 / replace ease auto 1',
+    doc.logs.join('\n'),
+  );
+});
+
 test('getKeyframes() makes up a first frame of margins and padding as laid out, and the rest as computed', async () => {
   const doc = await hosted(
     '<!doctype html><html><head><style>' +

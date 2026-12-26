@@ -10989,12 +10989,16 @@ export class Cascade {
     el: Element,
     parentStyle: ComputedStyle,
     inFlexContainer: boolean,
+    /** A keyframe's declarations, at the animation origin over the rest:
+     *  what the frame's values compute to (`KeyframeEffect.getKeyframes`). */
+    frame: readonly Declaration[] | null = null,
   ): ComputedStyle {
+    const candidates = this._candidates(el);
     return this._cascadeStyle(
       el,
       parentStyle,
       inFlexContainer,
-      this._candidates(el),
+      frame ? withAnimations(candidates, [[...frame]]) : candidates,
       true,
     );
   }
