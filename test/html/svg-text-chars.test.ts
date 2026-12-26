@@ -9,7 +9,7 @@ import { cleanup, renderX11 } from 'react-x11/test';
 
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { FONTS, h, scriptedPage } from './harness.js';
+import { FONTS, h, pixelsIn, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -254,10 +254,10 @@ test('letters spaced by a glyph of their font are as far apart on a line as on a
         '<text><textPath href="#p">Wide</textPath></text>' +
         '<text x="10" y="100">Wide</text></g></svg>',
     }),
-    { width: 200, height: 120, fonts: FONTS },
+    { width: 200, height: 120, fonts: FONTS! },
   );
   const at = async (y: number): Promise<Buffer> =>
-    Buffer.from((await ctx.getImageData(0, y, 200, 60)).data);
+    Buffer.from(await pixelsIn(ctx, { x: 0, y, width: 200, height: 60 }));
   const path = await at(0);
   assert.ok(
     path.some((v, i) => i % 4 === 0 && v < 64),
@@ -297,10 +297,10 @@ test('a letter and its mark are the glyph the face has of the two, on a path or 
         '<text x="10" y="160">e\u0301</text>' +
         '<text x="10 190" y="220">e\u0301</text></g></svg>',
     }),
-    { width: 200, height: 240, fonts: FONTS },
+    { width: 200, height: 240, fonts: FONTS! },
   );
   const at = async (y: number): Promise<Buffer> =>
-    Buffer.from((await ctx.getImageData(0, y, 200, 60)).data);
+    Buffer.from(await pixelsIn(ctx, { x: 0, y, width: 200, height: 60 }));
   const marked = await at(0);
   const plain = await at(120);
   for (const drawn of [marked, plain]) {
