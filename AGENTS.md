@@ -5296,6 +5296,13 @@ origin. An inside one is in the line, and takes them there.
 (`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
 engine draws a tab, and a marker's white space is `pre`.
 
+**A style's `boxShadow` and `textShadow` are the list as written, and what
+draws one asks `drawnShadows`**, which leaves out the shadows in no colour.
+Tailwind writes `0 0 #0000` in the place of each shadow a box does not have,
+and dropped as the style was parsed, `getComputedStyle` read fewer than the page
+set and a ring that came in ran from the wrong shadow. Anything new that asks
+whether a box has a shadow asks it too, or every box on such a page has one.
+
 **What a style keeps beside a value, in a `WeakMap` by it, is compared
 with it** (`sameValue`): a `content`'s alternative text is kept by its
 items (`CONTENT_ALT`), so `open-quote` and `open-quote / "x"` are two

@@ -48,7 +48,7 @@ import type {
 } from './date-fields.js';
 import { browserSystemColor, fadeColor, rgbaOf } from './css/color.js';
 import { cursorKeyword, inkColor, parseColor, resolve } from './css/values.js';
-import { CONTAIN_SIZE, verticalMode } from './css/style.js';
+import { drawnShadows, CONTAIN_SIZE, verticalMode } from './css/style.js';
 import type { ComputedStyle } from './css/style.js';
 import type { WidgetPart } from './css/cascade.js';
 import { invert, mapRect, matrixOf } from './css/transform.js';
@@ -718,7 +718,7 @@ function rangePart(style: ComputedStyle, scale: number): RangePart {
   const height = px(style.height);
   // a share of the box, the round thumb's `50%`, which a slot has no word for
   const round = typeof radius === 'object' && radius.pct >= 50;
-  const shadow = style.boxShadow?.find((s) => !s.inset);
+  const shadow = drawnShadows(style.boxShadow)?.find((s) => !s.inset);
   // a `transform: translateY()` moves a thumb after Blink has put it at the
   // track's top, as its `margin-top` does, which is how a page centres one
   // (`translateY(calc(-50% + track / 2))`): percentages are of its own box

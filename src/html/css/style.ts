@@ -12049,8 +12049,8 @@ function parseAspectRatio(
  * back, each two offsets and then a blur and a spread, with a colour and
  * `inset` on either side of the lengths. Undefined where the value is none
  * of that, and the declaration is dropped. A shadow no colour can be seen
- * in is left out — Tailwind writes four of them, `0 0 #0000`, under every
- * one it means.
+ * in is kept, since a page reads the list back and a transition runs one to
+ * one with another, and is no part of what is drawn (`drawnShadows`).
  */
 /** `box-shadow`'s shadows, or with `text` `text-shadow`'s, which have no
  *  spread and are never inset (CSS Text Decoration 3, 4): null for none,
@@ -12092,7 +12092,6 @@ function parseBoxShadow(
     const [x, y, blur = 0, spread = 0] = lengths;
     if (blur < 0) return undefined;
     const ink = color ?? 'currentColor';
-    if (alphaOf(ink) === 0 || isTransparent(ink)) continue;
     out.push(
       source
         ? { x, y, blur, spread, color: ink, source, inset }
@@ -12101,6 +12100,27 @@ function parseBoxShadow(
   }
   return out.length ? out : null;
 }
+
+/**
+ * The shadows of a `box-shadow` or a `text-shadow` that draw anything, or
+ * null for none: Tailwind writes four in no colour, `0 0 #0000`, under every
+ * one it means, and most boxes on its pages have those alone.
+ */
+export function drawnShadows(shadows: BoxShadow[] | null): BoxShadow[] | null {
+  if (!shadows) return null;
+  let drawn = DRAWN_SHADOWS.get(shadows);
+  if (drawn === undefined) {
+    drawn = shadows.filter(
+      ({ color }) => alphaOf(color) !== 0 && !isTransparent(color),
+    );
+    if (!drawn.length) drawn = null;
+    else if (drawn.length === shadows.length) drawn = shadows;
+    DRAWN_SHADOWS.set(shadows, drawn);
+  }
+  return drawn;
+}
+
+const DRAWN_SHADOWS = new WeakMap<BoxShadow[], BoxShadow[] | null>();
 
 /** A corner's radius: a length or a percentage, and neither negative nor
  *  `auto`; null where it is none. */
