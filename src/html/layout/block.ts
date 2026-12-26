@@ -165,6 +165,8 @@ import {
   containingParent,
   joinedGeometry,
   noteItemRows,
+  lastRowTop,
+  noteLastRow,
   forgetStripStatic,
   restateStripStatic,
   setStripPlace,
@@ -174,6 +176,7 @@ import {
   cutFromSpanner,
   spannerStrip,
   stripReach,
+  throughRow,
   moveColumns,
   stripOf,
   stripStatic,
@@ -2363,15 +2366,17 @@ function layoutDocumentPass(
       reflectFrame(box, box.contentHeight, translate, moveLine, establishesBFC);
     }
     if (strip) {
+      const through = throughRow(box, containing, strip);
       stripReach.reach(
         box,
         containing,
         strip.geometry.container,
         containingBlockFor,
+        lastRowTop(box, strip.geometry),
       );
       cutIntoColumns(
         box,
-        strip.geometry,
+        through,
         (b, dx, dy) => translate(b, dx, dy, () => false),
         clipDownStrip(containing, strip.geometry.container),
         overflowAt(containing),
@@ -6801,6 +6806,9 @@ function layoutRows(
         );
         if (y > rowTop) parts.push([rowTop - box.y, y - box.y]);
         from += strip;
+        for (const [b, piece] of broken) {
+          if (r >= piece.first && r <= piece.last) noteLastRow(b, joined);
+        }
       }
       for (const [b, piece] of broken) {
         if (none || r < piece.first || r > piece.last) continue;
