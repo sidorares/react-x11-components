@@ -28102,36 +28102,6 @@ metric(
   },
 );
 
-test('an animation given to an element in no document runs once the element is in one, from where it has come to', async () => {
-  // WPT's web-animations/animation-model/keyframe-effects/
-  // effect-value-context, reparenting
-  const doc = await hosted(
-    '<div id="a" style="font-size: 10px"></div><div id="b" style="font-size: 20px"></div>' +
-      '<p id="out"></p><script>' +
-      'var r = [], $ = function (i) { return document.getElementById(i); };' +
-      'var read = function (el) { r.push(getComputedStyle(el).marginLeft); };' +
-      'var frames = [{ marginLeft: "10em" }, { marginLeft: "20em" }];' +
-      'onload = async function () {' +
-      '  var box = document.createElement("div"), el = document.createElement("div"); box.append(el);' +
-      '  var held = el.animate(frames, 1000); held.pause(); await held.ready; held.currentTime = 500;' +
-      '  $("a").append(box); read(el); $("b").append(box); read(el);' +
-      // one that plays is where its own time says
-      '  var on = document.createElement("div"), a = on.animate(frames, 1e6);' +
-      '  a.currentTime = 5e5; await new Promise(function (ok) { setTimeout(ok, 30); });' +
-      '  $("a").append(on); r.push(Math.round(parseFloat(getComputedStyle(on).marginLeft)));' +
-      // and one cancelled while it was out does nothing
-      '  var off = document.createElement("div"), c = off.animate(frames, 1e6); c.cancel();' +
-      '  $("a").append(off); read(off);' +
-      '  $("out").textContent = r.join("|"); };' +
-      '</script>',
-  );
-  assert.equal(
-    await settled(doc, 'out', (t) => t !== ''),
-    '150px|300px|150|0px',
-    doc.logs.join('\n'),
-  );
-});
-
 metric(
   'a drawing a script changes while it is out of the document is drawn as it is when it comes back',
   async () => {
@@ -31071,6 +31041,36 @@ test('a cancelled animation leaves the element its own style, and one finished w
     (await drawnUntil(doc, 'c', (s) => s.opacity === 0.2)).opacity,
     0.2,
     'cancelled',
+  );
+});
+
+test('an animation given to an element in no document runs once the element is in one, from where it has come to', async () => {
+  // WPT's web-animations/animation-model/keyframe-effects/
+  // effect-value-context, reparenting
+  const doc = await hosted(
+    '<div id="a" style="font-size: 10px"></div><div id="b" style="font-size: 20px"></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [], $ = function (i) { return document.getElementById(i); };' +
+      'var read = function (el) { r.push(getComputedStyle(el).marginLeft); };' +
+      'var frames = [{ marginLeft: "10em" }, { marginLeft: "20em" }];' +
+      'onload = async function () {' +
+      '  var box = document.createElement("div"), el = document.createElement("div"); box.append(el);' +
+      '  var held = el.animate(frames, 1000); held.pause(); await held.ready; held.currentTime = 500;' +
+      '  $("a").append(box); read(el); $("b").append(box); read(el);' +
+      // one that plays is where its own time says
+      '  var on = document.createElement("div"), a = on.animate(frames, 1e6);' +
+      '  a.currentTime = 5e5; await new Promise(function (ok) { setTimeout(ok, 30); });' +
+      '  $("a").append(on); r.push(Math.round(parseFloat(getComputedStyle(on).marginLeft)));' +
+      // and one cancelled while it was out does nothing
+      '  var off = document.createElement("div"), c = off.animate(frames, 1e6); c.cancel();' +
+      '  $("a").append(off); read(off);' +
+      '  $("out").textContent = r.join("|"); };' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '150px|300px|150|0px',
+    doc.logs.join('\n'),
   );
 });
 
