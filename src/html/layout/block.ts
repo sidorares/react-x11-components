@@ -259,6 +259,7 @@ import {
   aboveMoved,
   emBoxOfStyle,
   partReach,
+  pastLine,
   readsAbove,
   spaceAnnotated,
 } from './annotations.js';
@@ -4177,7 +4178,9 @@ function layoutInlineContent(
       establishesBFC,
     );
   }
-  if (clamp !== null) countLines(clamp, box, result, contentTop, options.clamp);
+  if (clamp !== null) {
+    countLines(clamp, box, result, contentTop, options.clamp, ctx.fonts);
+  }
   // a colour, a gradient or an image: with only the colour asked for, a
   // `::first-line`'s background image or gradient drew nothing (WPT's
   // background-image-first-line, linear-gradient-currentcolor-first-line)
@@ -4228,6 +4231,7 @@ function countLines(
   result: InlineResult,
   contentTop: number,
   cut: InlineOptions['clamp'],
+  fonts: FontsLike | null,
 ): void {
   const fit = clamp.fit;
   if (fit !== null) {
@@ -4236,7 +4240,10 @@ function countLines(
     // it in the box, so the container cut after it can end higher than cut
     // after the line before (WPT's `line-clamp-auto-063`)
     for (const line of result.lines) {
-      const bottom = contentTop + line.y + line.height;
+      // with an annotation past it, which the container holds as well
+      const past =
+        annotated.any && fonts ? (pastLine(line, box, fonts)?.end ?? 0) : 0;
+      const bottom = contentTop + line.y + line.height + past;
       fit.seen += 1;
       if (bottomIfCut(box, clamp.box, bottom) > fit.floor) fit.over = true;
       else fit.lines = fit.seen;

@@ -227,7 +227,9 @@ function shift(line: LineBox, by: number): void {
  * line before it, or the line after, and answer how much taller that makes
  * them: an annotation past the last line takes what the block's padding
  * there does not hold. The first line's has what is above the block
- * (`roomAbove`). In the block's own coordinates, before it is placed.
+ * (`roomAbove`). Neither takes room at an edge `text-box-trim` trims to the
+ * text (WPT's text-box-trim-ruby-end-001). In the block's own coordinates,
+ * before it is placed.
  */
 export function spaceAnnotated(
   box: Box,
@@ -263,7 +265,9 @@ export function spaceAnnotated(
           ? 0
           : i > 0
             ? roomAfter(lines[i - 1], box, fonts)
-            : roomAbove(box, fonts, bounds);
+            : trimmed(box, false)
+              ? Infinity
+              : roomAbove(box, fonts, bounds);
       by += Math.max(0, start - room);
     } else if (past > 0) by -= Math.min(past, Math.max(0, -start));
     shift(line, by);
@@ -271,7 +275,9 @@ export function spaceAnnotated(
     moved += by;
     past = ends ? Math.max(0, end) : 0;
   }
-  return moved + Math.max(0, past - box.padBottom);
+  if (past > box.padBottom && !trimmed(box, true))
+    moved += past - box.padBottom;
+  return moved;
 }
 
 /** How far each line was moved down for an annotation (`spaceAnnotated`),
@@ -299,8 +305,10 @@ export function pastLine(
 /**
  * The room above a block's first line for what is annotated on it: the
  * block's own padding, and past it the margin above the block and what the
- * last line of the block before it leaves. A border ends it, and so does a
- * formatting context, which keeps an annotation in as it does a float.
+ * last line of the block before it leaves, or where it is the first in a box
+ * that box's padding and what is above it in turn. A border ends it, and so
+ * does a formatting context, which keeps an annotation in as it does a
+ * float.
  */
 function roomAbove(
   box: Box,
@@ -315,7 +323,7 @@ function roomAbove(
     ABOVE.set(at, outside(at, fonts, bounds));
     const parent = at.parent;
     if (!parent || flowBefore(at)) break;
-    if (parent.borderTop > 0 || parent.padTop > 0 || bounds(parent)) break;
+    if (parent.borderTop > 0 || bounds(parent)) break;
     at = parent;
   }
   return box.padTop + ABOVE.get(box)!;
@@ -328,6 +336,8 @@ function outside(
   bounds: (box: Box) => boolean,
 ): number {
   let at = box;
+  /** The padding of the boxes it is the first of, past the margins there. */
+  let room = 0;
   let positive = Math.max(0, at.marginTop);
   let negative = Math.min(0, at.marginTop);
   for (;;) {
@@ -336,7 +346,6 @@ function outside(
     if (before) {
       positive = Math.max(positive, before.marginBottom);
       negative = Math.min(negative, before.marginBottom);
-      const gap = positive + negative;
       let left = 0;
       if (before.borderBottom > 0) left = 0;
       else if (before.lines?.length) {
@@ -346,20 +355,40 @@ function outside(
         const over = bounds(before) ? 0 : outside(before, fonts, bounds);
         left = over > 0 ? over + before.height : 0;
       }
-      return Math.max(0, gap + left);
+      return Math.max(0, room + positive + negative + left);
     }
-    if (
-      !parent ||
-      parent.borderTop > 0 ||
-      parent.padTop > 0 ||
-      bounds(parent)
-    ) {
-      return Math.max(0, positive + negative);
+    if (!parent || parent.borderTop > 0 || bounds(parent)) {
+      return Math.max(
+        0,
+        room + positive + negative + (parent ? parent.padTop : 0),
+      );
+    }
+    if (parent.padTop > 0) {
+      room += positive + negative + parent.padTop;
+      positive = negative = 0;
     }
     at = parent;
     positive = Math.max(positive, at.marginTop);
     negative = Math.min(negative, at.marginTop);
   }
+}
+
+/** Whether `text-box-trim` trims a block's first line, or its last: its own,
+ *  or that of a box it is the first or the last of. */
+function trimmed(box: Box, end: boolean): boolean {
+  for (let at: Box | null = box; at; at = at.parent) {
+    const trim = at.style.textBoxTrim;
+    if (trim === 'trim-both' || trim === (end ? 'trim-end' : 'trim-start')) {
+      return true;
+    }
+    const siblings: Box[] | undefined = at.parent?.children;
+    if (!siblings) return false;
+    const flows = (b: Box): boolean => !b.outOfFlow && !b.isFloat;
+    if ((end ? siblings.findLast(flows) : siblings.find(flows)) !== at) {
+      return false;
+    }
+  }
+  return false;
 }
 
 /** The box before another in the flow, a float and a positioned box passed
