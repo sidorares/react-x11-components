@@ -3230,6 +3230,9 @@ ends, as Chrome and Firefox put a reloaded page's fields back, and no
 A step or a reload the host takes itself, by `session.go` or
 `session.reload`, keeps them as well: the session tells the document shown
 before it goes.
+A step back puts each of its frames where it was left too, as Chrome and
+Firefox do, and `history.length` goes on counting the steps they took; a
+reload loads what their `src` names.
 A password, a file, a hidden input, a button and a control whose
 `autocomplete` is `off` are not kept.
 
