@@ -50,6 +50,44 @@ test("a keyframe-like object's getters are called for its animatable properties 
   assert.deepEqual(out, [order, order]);
 });
 
+test('a replaced animation tells remove after what replaced it finished, in composite order, and persists', async () => {
+  const page = await scriptedPage(
+    `<div id="d" style="opacity: 0.1"></div><script>
+     var d = document.getElementById('d');
+     var o = { duration: 1, fill: 'forwards' };
+     var told = [];
+     var all = ['A', 'B', 'C', 'D'].map(function (name, i) {
+       var a = d.animate({ opacity: 0.2 + i / 10 }, o);
+       a.onremove = function () { told.push('remove ' + name); };
+       a.onfinish = function () { told.push('finish ' + name); };
+       return a;
+     });
+     requestAnimationFrame(function wait() {
+       if (told.length < 7) return requestAnimationFrame(wait);
+       var before = getComputedStyle(d).opacity;
+       all[3].cancel();
+       var under = getComputedStyle(d).opacity;
+       all[1].persist();
+       console.log('out ' + JSON.stringify([told, before, under, getComputedStyle(d).opacity]));
+     });
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    [
+      'finish A',
+      'finish B',
+      'finish C',
+      'finish D',
+      'remove A',
+      'remove B',
+      'remove C',
+    ],
+    '0.5',
+    '0.1',
+    '0.3',
+  ]);
+});
+
 test('commitStyles writes the values of an element the script made a moment ago', async () => {
   const out = await inPage(
     `var d = document.createElement('div');

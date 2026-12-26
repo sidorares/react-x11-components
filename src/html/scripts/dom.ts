@@ -8882,6 +8882,31 @@ export function installDom(
    *  `getAnimations` lists, those that are relevant (Web Animations 1,
    *  5.4.4). */
   const liveAnimations = new Set<Any>();
+  /** The playback events animations owe, each told in a task of its own,
+   *  in the order of the times they were scheduled for — one on no clock's
+   *  timeline first — and then of the animations' composite order, and the
+   *  order they were queued in (Web Animations 1, 4.4.19): an animation
+   *  that finishes and replaces another tells `finish` ahead of the other's
+   *  `remove`, and three replaced at once tell theirs as they were made. */
+  interface PendingAnimationEvent {
+    at: number | null;
+    animation: Any;
+    tell: () => void;
+  }
+  const pendingAnimationEvents: PendingAnimationEvent[] = [];
+  const compositeRank = (a: Any): number =>
+    a instanceof CSSTransition ? 0 : a instanceof CSSAnimation ? 1 : 2;
+  const inEventOrder = (
+    a: PendingAnimationEvent,
+    b: PendingAnimationEvent,
+  ): number => {
+    if (a.at !== b.at) {
+      if (a.at === null) return -1;
+      return b.at === null ? 1 : a.at - b.at;
+    }
+    const rank = compositeRank(a.animation) - compositeRank(b.animation);
+    return rank || a.animation._hostId - b.animation._hostId;
+  };
   /** The animations a script made that came to their end since the last
    *  frame, whose finished state the frame updates (`runFrame`). */
   const dueAnimations = new Set<Any>();
@@ -9533,7 +9558,10 @@ export function installDom(
       this._ready = Promise.resolve(this);
     }
     persist(): void {
+      const removed = this.replaceState === 'removed';
       this.replaceState = 'persisted';
+      // one removed before is in its element's effect stack again
+      if (removed) this._changed();
     }
     /**
      * Its effect's values as they come to now, written into its target's
@@ -9723,7 +9751,13 @@ export function installDom(
       removeReplacedSoon();
       const settle = this._finishedSettle;
       settle?.resolve(this);
-      this._tell('finish', this._out(this._cur()));
+      // scheduled for when it reached its end, on a clock's timeline
+      let at: number | null = null;
+      if (this._timeline?._monotonic && this._start !== null) {
+        const end = this._rate > 0 ? this._effectEnd() : 0;
+        at = this._rate === 0 ? this._start : this._start + end / this._rate;
+      }
+      this._tell('finish', this._out(this._cur()), at);
     }
 
     // -- what it tells the host, and when it looks again
@@ -9870,11 +9904,19 @@ export function installDom(
       );
     }
     /** An event of its own, told in a task after the change, as the
-     *  document's pending animation events are (Web Animations 1, 4.4.18). */
-    _tell(type: string, currentTime: Any): void {
+     *  document's pending animation events are (Web Animations 1, 4.4.18):
+     *  `at` is the time on its timeline it is scheduled for, now where it
+     *  says none. */
+    _tell(
+      type: string,
+      currentTime: Any,
+      at: number | null = this._timeline?._monotonic ? this._tlTime() : null,
+    ): void {
       const timelineTime = this._timeline ? this._timeline.currentTime : null;
-      setTimer(
-        () => {
+      pendingAnimationEvents.push({
+        at: at === null ? null : at + (this._timeline?._origin ?? 0),
+        animation: this,
+        tell: () => {
           const ev = new AnimationPlaybackEvent(type, {
             currentTime,
             timelineTime,
@@ -9882,10 +9924,9 @@ export function installDom(
           ev.isTrusted = true;
           dispatch(this, ev);
         },
-        0,
-        [],
-        false,
-      );
+      });
+      pendingAnimationEvents.sort(inEventOrder);
+      setTimer(() => pendingAnimationEvents.shift()?.tell(), 0, [], false);
     }
   }
   for (const type of ['finish', 'cancel', 'remove']) {
