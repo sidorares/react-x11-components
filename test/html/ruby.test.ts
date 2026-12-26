@@ -125,9 +125,19 @@ metric(
     const starts = (id: string) => {
       const box = boxIn(el, id);
       const text = el.textContent();
-      return (box.lines as LineBox[]).map((line) =>
-        text.slice(line.textStart, line.textEnd).trim().slice(0, 1),
-      );
+      return (box.lines as LineBox[]).map((line) => {
+        const [first] = [
+          ...line.texts.map((t) => ({
+            x: t.drawX,
+            text: text.slice(t.textStart, t.textEnd).trim(),
+          })),
+          ...line.atomics.map(({ box: column }) => ({
+            x: column.x,
+            text: textIn(parts(column as never).base),
+          })),
+        ].sort((a, b) => a.x - b.x);
+        return first.text.slice(0, 1);
+      });
     };
     assert.deepStrictEqual(starts('open'), ['あ', '（', 'か']);
     assert.deepStrictEqual(starts('close'), ['あ', '漢', 'か']);
