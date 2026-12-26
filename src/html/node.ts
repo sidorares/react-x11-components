@@ -2435,6 +2435,10 @@ export class HtmlViewNode extends Node {
     clock.strokeBox = (el, styles) =>
       strokeBoxOf(el, this._svgMeasureNow(), styles);
     clock.onDue = () => this._armShapes();
+    clock.pageRun = (el, index, name) => {
+      this._timeline.now = animationClock.now();
+      return this._timeline.pageRun(el, index, name);
+    };
     return clock;
   })();
   private _shapeTimer: unknown = null;
@@ -18784,6 +18788,9 @@ export class HtmlViewNode extends Node {
     // that runs out waits at its end for the page to hear of it, where a
     // page hears (`_oweCssEvents`)
     timeline.startsAtPaint = true;
+    // a shape's is where its drawing's clock has it
+    timeline.startedAt = (el, index, name) =>
+      this._shapeMotion.startOf(el as Element, index, name);
     timeline.holdsEnds = !!this._props().onCssEventsOwed;
     timeline.eventsHeard ??= () => !!this._props().cssEventsHeard?.();
     return timeline;
@@ -18969,6 +18976,7 @@ export class HtmlViewNode extends Node {
         ? this._timeline.cancelAnimation(key)
         : this._timeline.cancelTransition(key);
     if (el) this._scheduleFrame();
+    this._shapeSought(el);
   }
 
   /** A page set where a CSS animation's time is, the same way, and held
@@ -18981,8 +18989,15 @@ export class HtmlViewNode extends Node {
   ): void {
     if (!this._animating()) return;
     this._timeline.now = animationClock.now();
-    if (this._timeline.seekAnimation(key, currentTime, paused, overrides)) {
+    const el = this._timeline.seekAnimation(
+      key,
+      currentTime,
+      paused,
+      overrides,
+    );
+    if (el) {
       this._scheduleFrame();
+      this._shapeSought(el);
       return;
     }
     // or one of a view transition's pseudo-elements, on its own timeline
@@ -19049,7 +19064,9 @@ export class HtmlViewNode extends Node {
       over.fill = fill;
     }
     this._timeline.now = animationClock.now();
-    if (this._timeline.timeAnimation(key, over)) this._scheduleFrame();
+    const el = this._timeline.timeAnimation(key, over);
+    if (el) this._scheduleFrame();
+    this._shapeSought(el);
   }
 
   /**
@@ -20054,6 +20071,49 @@ export class HtmlViewNode extends Node {
     if (!this._gifPainted) return;
     this._gifPainted = false;
     this._gifCost = this._gifCost ? this._gifCost * 0.6 + ms * 0.4 : ms;
+  }
+
+  /**
+   * The shapes of the drawings with animations of their own that a page's
+   * read lists (`cssAnimationsOf`): no build styles one, so each is styled
+   * here, which puts its animations on the document's timeline where the
+   * drawing's clock has them. In tree order, by the drawing they are in.
+   */
+  private _animatedShapes(
+    tree: BoxTree,
+    within: (el: Element) => boolean,
+  ): Map<Element, Element[]> {
+    const out = new Map<Element, Element[]>();
+    if (!tree.shapeStyler) return out;
+    const boxes = this._firstBoxesOf(tree);
+    for (const svg of this._source.facts().drawings) {
+      const box = boxes.get(svg);
+      if (!box) continue;
+      // asked of what the rules give them, as a paint asks, its animations
+      // start: a page may read them before there is one
+      tree.shapeStyler(box);
+      const found: Element[] = [];
+      const walk = (el: Element): void => {
+        for (const child of el.children) {
+          if (!isElement(child)) continue;
+          if (this._shapeMotion.animates(child) && within(child)) {
+            this._styleOf(child);
+            found.push(child);
+          }
+          walk(child);
+        }
+      };
+      walk(svg);
+      if (found.length) out.set(svg, found);
+    }
+    return out;
+  }
+
+  /** A page did something to an animation of a drawing's element, whose
+   *  drawing is asked again: no frame restyles one. */
+  private _shapeSought(el: object | null): void {
+    const svg = el && drawingAround(el as Element);
+    if (svg) this._askShapes(new Set([svg]));
   }
 
   /** A timer for the next drawing whose shapes animate, where none is due
@@ -24933,6 +24993,15 @@ export class HtmlViewNode extends Node {
     // place in `animation-name` (CSS Animations 2, 4.1)
     const order = new Map<object, number>();
     for (const el of tree.styles.keys()) order.set(el, order.size);
+    // a drawing's shapes, which no build styles, come after it
+    if (!element || subtree || drawingAround(element)) {
+      for (const [svg, shapes] of this._animatedShapes(tree, within)) {
+        const at = order.get(svg) ?? 0;
+        shapes.forEach((el, i) =>
+          order.set(el, at + (i + 1) / (shapes.length + 1)),
+        );
+      }
+    }
     const PSEUDO_ORDER = ['', 'marker', 'before', 'after'];
     const listed = this._timeline
       .cssAnimations()

@@ -23,6 +23,7 @@ import {
   NO_ANIMATIONS,
   animationLonghand,
   ANIMATION_LONGHANDS,
+  overTiming,
   parseAnimation,
   progressAt,
   spanAt,
@@ -30,6 +31,7 @@ import {
   tracksOf,
 } from './animation.js';
 import type { Animations } from './animation.js';
+import type { PageRun } from './timeline.js';
 import { blend } from './color.js';
 import { interpolateTransforms } from './interpolate.js';
 import type { KeyframesRule } from './parse.js';
@@ -194,6 +196,11 @@ export class ShapeAnimations {
     root: Element;
     of: ReadonlyMap<Element, ShapeStyle> | null;
   } | null = null;
+  /** What a page's script made of an element's animation (`getAnimations()`
+   *  hands it the one on the document's timeline): null where nothing. */
+  pageRun:
+    ((el: Element, index: number, name: string) => PageRun | null) | null =
+    null;
   /** Told when a drawing is noted with a time it next changes at. */
   onDue: (() => void) | null = null;
   private _starts = new WeakMap<Element, Map<string, number>>();
@@ -204,6 +211,16 @@ export class ShapeAnimations {
 
   constructor(now: () => number) {
     this.now = now;
+  }
+
+  /** Whether an element's animations have been drawn, under way or over. */
+  animates(el: Element): boolean {
+    return this._starts.has(el);
+  }
+
+  /** When one of them started; null for one never drawn. */
+  startOf(el: Element, index: number, name: string): number | null {
+    return this._starts.get(el)?.get(`${index}:${name}`) ?? null;
   }
 
   /** The drawings due to change by `at`, taken off the list: the element
@@ -299,16 +316,19 @@ export class ShapeAnimations {
       const id = `${i}:${name}`;
       const start = starts?.get(id) ?? now;
       kept.set(id, start);
-      const timing = timingAt(animations, i);
-      const paused =
-        animations.playStates[i % animations.playStates.length] === 'paused';
-      const time = running && !paused ? now - start : 0;
+      const page = copied ? null : (this.pageRun?.(el, i, name) ?? null);
+      if (page?.cancelled) continue;
+      const timing = overTiming(timingAt(animations, i), page?.timing);
+      const paused = page
+        ? page.held
+        : animations.playStates[i % animations.playStates.length] === 'paused';
+      const time = !running ? 0 : page ? page.time : paused ? 0 : now - start;
       const at = progressAt(timing, time);
       if (running && !paused) {
         // a frame from now while it runs, and the end of its delay before
         if (at.phase === 'active') next = Math.min(next, now + 16);
         else if (at.phase === 'before') {
-          next = Math.min(next, start + Math.max(timing.delay, 0));
+          next = Math.min(next, now - time + Math.max(timing.delay, 0));
         }
       }
       if (at.progress === null) continue;

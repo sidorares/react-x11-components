@@ -152,6 +152,9 @@ export interface Running {
    *  play-pending, as a browser's is until its next frame, and a frame is
    *  asked for (`HtmlViewNode.cssAnimationsOf`). */
   framed?: boolean;
+  /** Whether a page's script set where its time is, paused it or played it
+   *  (`AnimationTimeline.pageRun`). */
+  sought?: boolean;
   /** What a page's `updateTiming()` set on its effect, over the style's
    *  longhands (`AnimationTimeline.timeAnimation`). */
   timing?: TimingOverride;
@@ -164,6 +167,16 @@ export interface Running {
   /** The timeline it was last sampled on, which one a page took away holds
    *  it on (`timelineAnimation`). */
   seenTimeline?: TimelineRef;
+}
+
+/** An animation as a page's script left it (`AnimationTimeline.pageRun`). */
+export interface PageRun {
+  /** Its time, in milliseconds from its start. */
+  time: number;
+  /** Whether it is held there. */
+  held: boolean;
+  cancelled: boolean;
+  timing?: TimingOverride;
 }
 
 /**
@@ -376,6 +389,11 @@ export class AnimationTimeline {
    * a fade of 100ms was over before the menu was first drawn.
    */
   startsAtPaint = false;
+  /** When an element's animation that is new here started, where another
+   *  clock has drawn it already: a drawing's shapes' (`ShapeAnimations`).
+   *  Null where none has. */
+  startedAt:
+    ((el: object, index: number, name: string) => number | null) | null = null;
   /** Whether a page hears the CSS events the animations tell, which come
    *  of their frames (`startPending`). */
   eventsHeard: (() => boolean) | null = null;
@@ -507,8 +525,9 @@ export class AnimationTimeline {
       let run = was.find((r) => r !== null && r.name === name && !taken.has(r));
       let fresh = false;
       if (!run) {
-        run = { name, start: now, hold: null };
-        fresh = true;
+        const began = pseudo ? null : (this.startedAt?.(el, i, name) ?? null);
+        run = { name, start: began ?? now, hold: null };
+        fresh = began === null;
       }
       taken.add(run);
       running.push(run);
@@ -917,6 +936,23 @@ export class AnimationTimeline {
       }
     }
     return out;
+  }
+
+  /**
+   * An element's own animation as a page's script left it, where one set its
+   * time, paused it, timed it or cancelled it; null for one none did: what
+   * the clock that draws a drawing's shapes goes by from then on.
+   */
+  pageRun(el: object, index: number, name: string): PageRun | null {
+    const run = this._targets.get(el)?.get('')?.running[index];
+    if (!run || run.name !== name) return null;
+    if (!run.sought && !run.timing && !run.pageCancelled) return null;
+    return {
+      time: run.hold ?? this.now - run.start,
+      held: run.hold !== null,
+      cancelled: !!run.pageCancelled,
+      timing: run.timing,
+    };
   }
 
   /** Whether an animation waits for a trigger, or did. */
@@ -2092,6 +2128,7 @@ export class AnimationTimeline {
           if (!run || RUN_KEYS.get(run) !== key) continue;
           // played again after a cancel, it starts over from there
           run.pageCancelled = false;
+          run.sought = true;
           // a page's `play()`, `pause()`, `reverse()` or start time stands
           // over its `animation-play-state` from then on, and a seek does
           // not (CSS Animations 2, 4.2)

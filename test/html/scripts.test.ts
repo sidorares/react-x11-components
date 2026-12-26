@@ -28103,6 +28103,47 @@ metric(
 );
 
 metric(
+  "a CSS animation of a drawing's shape is one of document.getAnimations(), and a page's pause, seek and cancel are what the drawing shows",
+  async () => {
+    // WPT's web-animations/crashtests/stroke-animation-with-color-mix reads
+    // the first of them as the page loads
+    const doc = await hosted(
+      '<style>body { margin: 0 } svg { display: block }' +
+        ' #s { animation: c 100s linear infinite }' +
+        ' #p { animation: c 100s linear infinite }' +
+        ' @keyframes c { from { fill: #ff0000 } to { fill: #0000ff } }</style>' +
+        '<div id="a"><svg id="d" width="40" height="40"><g>' +
+        '<rect id="s" width="40" height="40"/></g></svg></div>' +
+        '<p id="p">after</p><p id="out"></p><script>' +
+        'var all = document.getAnimations(), a = all[0];' +
+        'var r = [all.map(function (x) { return x.effect.target.id; }).join(),' +
+        '  a.animationName, a.playState,' +
+        '  document.getElementById("d").getAnimations({ subtree: true })[0] === a,' +
+        '  document.getElementById("p").getAnimations({ subtree: true }).length];' +
+        'a.pause(); a.currentTime = 50000;' +
+        'a.ready.then(function () { r.push(a.playState, a.currentTime);' +
+        '  document.getElementById("out").textContent = r.join("|"); });' +
+        '</script>',
+    );
+    assert.equal(
+      await settled(doc, 'out', (t) => t !== ''),
+      's,p|c|running|true|1|paused|50000',
+      doc.logs.join('\n'),
+    );
+    await settle(60);
+    const box = doc.view.elementRect(doc.byId('d'))!;
+    const shown = () => colourAt(doc, box.x + 20, box.y + 20);
+    assert.match(await shown(), /^#(?:7f|80)00(?:7f|80)$/, 'half way, held');
+    doc.run('a.currentTime = 0');
+    await settle(60);
+    assert.equal(await shown(), '#ff0000', 'sought to its start');
+    doc.run('a.cancel()');
+    await settle(60);
+    assert.equal(await shown(), '#000000', 'cancelled: no fill of its own');
+  },
+);
+
+metric(
   'a drawing a script changes while it is out of the document is drawn as it is when it comes back',
   async () => {
     // What happens to a node in no document is told to nobody, so all the
