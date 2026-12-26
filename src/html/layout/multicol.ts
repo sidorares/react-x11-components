@@ -4133,6 +4133,38 @@ export function cutIntoColumns(
   COLUMN_PIECES.set(box, pieces);
   columned.any = true;
   forgetOwnLayout(box);
+  // what is out of the flow in it stands where the columns have the place it
+  // would have been in the flow, as in a block of theirs (`place`): kept
+  // from this box's corner, a box fixed to the viewport after what a
+  // positioned box holds stood as far under its first column as down the
+  // strip (WPT's css-multicol/fixedpos-static-pos-with-viewport-cb-001)
+  for (const child of box.children) {
+    const at = child.staticPosition;
+    if (!child.outOfFlow || !at || at.inside || at.from !== box) continue;
+    const y = was.y + at.y;
+    let k = 0;
+    if (lines.length) {
+      let on = lines[0];
+      let least = -Infinity;
+      for (const line of lines) {
+        // where it stood before it was moved to its column
+        const stood = line.y - geometry.dy(columnOf.get(line)!);
+        if (stood <= y + EPS && stood >= least) {
+          on = line;
+          least = stood;
+        }
+      }
+      k = columnOf.get(on)!;
+    } else {
+      // at a break it is in the column the break ends (`columnAt`)
+      while (k + 1 < MOST_COLUMNS && topOf(k + 1) < y - EPS) k += 1;
+    }
+    STRIP_STATIC.set(child, { x: at.x, y: at.y, right: at.right });
+    const width = at.right - at.x;
+    at.x = was.x + at.x + geometry.dx(k) - x1;
+    at.right = at.x + width;
+    at.y = y + geometry.dy(k) - y1;
+  }
   box.x = x1;
   box.y = y1;
   box.width = x2 - x1;
