@@ -136,7 +136,7 @@ export function allowsAttribute(
   if (
     elementNamespace === SVG_NS &&
     ANIMATING.has(elementName) &&
-    adjusted === 'attributeName' &&
+    local === 'attributeName' &&
     namespace === null &&
     (value === 'href' || value === 'xlink:href')
   ) {
