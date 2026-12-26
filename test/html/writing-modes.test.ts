@@ -882,7 +882,9 @@ metric(
     }
     const [la, lb, lc] = ['la', 'lb', 'lc'].map((id) => rectOf(el, id));
     assert.ok(la.x < lb.x && lb.x < lc.x, 'left to right');
-    assert.ok(Math.abs(la.x - lr.x) < 1, `${la.x} vs ${lr.x}`);
+    // but for the line gap, which goes under a face whose ascent and
+    // descent a vertical line takes in whole pixels (`ascentOnLine`)
+    assert.ok(Math.abs(la.x - lr.x) < 2, `${la.x} vs ${lr.x}`);
     for (const id of ['ra', 'rb', 'rc', 'la', 'lb', 'lc']) {
       assert.strictEqual(hitAtMiddleOf(el, id), id);
     }
@@ -1526,10 +1528,12 @@ metric(
       assert.ok(l.height > 2 * l.width, 'the label runs down the page');
       assert.ok(b.x >= a.x + a.width - 1, 'its lines left to right');
     }
+    // within the whole pixels a vertical line takes a face's ascent, its
+    // descent and its half leading in, which are half as large at 2x
     for (let i = 0; i < at1.length; i += 1) {
       for (const k of ['x', 'y', 'width', 'height'] as const) {
         assert.ok(
-          Math.abs(at1[i][k] - at2[i][k]) < 1,
+          Math.abs(at1[i][k] - at2[i][k]) <= 1.5,
           `${k} ${at1[i][k]} at 1x and ${at2[i][k]} at 2x`,
         );
       }
@@ -2388,12 +2392,14 @@ test('a vertical line lines up what is on it in another font by its central base
     return r.x + r.width / 2;
   };
   const big = middle('big');
+  // a face an odd number of pixels tall has its middle half a pixel off its
+  // central baseline
   assert.ok(
-    Math.abs(middle('small') - big) < 0.5,
+    Math.abs(middle('small') - big) <= 0.5,
     `small at ${middle('small')}, big at ${big}`,
   );
   assert.ok(
-    Math.abs(middle('table') - big) < 0.5,
+    Math.abs(middle('table') - big) <= 0.5,
     `table at ${middle('table')}, big at ${big}`,
   );
 });
@@ -2824,6 +2830,43 @@ test("a vertical flex box, grid and table line their items up by their lines' ce
     cleanup();
   }
 });
+test("a vertical line's central baseline is the middle of a line of whole pixels, in any size of font", async () => {
+  // Blink takes a face's ascent and descent in whole pixels about a
+  // central baseline, so half a `line-height` of a whole number of pixels
+  // is over it, whatever the font (`ascentOnLine`). With the half leading
+  // rounded about the exact alphabetic one, the middle of the face was up
+  // to a pixel off the line's, by another amount in each size, and so were
+  // the items lined up by it (WPT's css-flexbox/alignment/
+  // flex-align-baseline-001 to -003, css-grid/alignment/
+  // grid-justify-baseline-002). An empty inline-block is on the baseline
+  // by its middle.
+  const sizes = [13, 16, 17, 20, 25, 30];
+  const { node } = await render(
+    '<style>body{margin:0}.t{display:flex;writing-mode:vertical-rl;' +
+      'align-items:baseline;font-family:sans-serif}' +
+      'b{display:inline-block;width:10px;height:10px}</style><div class="t">' +
+      sizes
+        .map(
+          (size) =>
+            `<div id="i${size}" style="font-size:${size}px;` +
+            `line-height:${size + (size % 2)}px">x<b id="b${size}"></b></div>`,
+        )
+        .join('') +
+      '</div>',
+    400,
+  );
+  const el = view(node);
+  const middle = (id: string) => {
+    const r = rectOf(el, id);
+    return r.x + r.width / 2;
+  };
+  const at = middle('i30');
+  for (const size of sizes) {
+    assert.strictEqual(middle(`i${size}`), at, `the line of ${size}px`);
+    assert.strictEqual(middle(`b${size}`), at, `the square at ${size}px`);
+  }
+});
+
 test("a column flex box lines up the baselines of items whose lines run down it, a vertical-rl item's last with a vertical-lr one's first", async () => {
   // Yoga sees no baseline across a column, and the items stood at its
   // start (WPT's css-flexbox/alignment/flex-align-baseline-001 to -007).

@@ -243,6 +243,7 @@ import {
   lineRuns,
   widestPiece,
   strutOf,
+  withCentralLines,
   emphasisOf,
   marksOf,
   uncutWidth,
@@ -7070,7 +7071,9 @@ function layoutMarker(
     },
   );
   marker.layout = layout;
-  marker.marks = emphasis ? marksOf(fonts, layout, 0) : null;
+  marker.marks = emphasis
+    ? withCentralLines(style, () => marksOf(fonts, layout, 0))
+    : null;
   // a space between it and the content — the one its style's suffix ends
   // in, or its own text's — in its own face: a line measures without the
   // spaces it ends in, and with a no-break space, which `content: "1.\a0"`
