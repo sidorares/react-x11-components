@@ -10891,6 +10891,9 @@ interface ClipEdge {
   /** The shape a `border-shape` cuts it to as well, inside the
    *  rectangle; null for none. */
   shape: ShapeOutline | null;
+  /** The clip of each piece of a box the columns broke, which the rectangle
+   *  is around (`brokenClipEdge`). */
+  pieces?: Pick<ClipEdge, 'rect' | 'radii'>[];
 }
 
 /** How far past the ink a box's bounds say a glyph may still fall: its
@@ -10944,6 +10947,18 @@ function squaredFor(edge: ClipEdge, box: Box, options: PaintOptions): ClipEdge {
  *  traces one. False where the context cannot clip, and nothing was
  *  pushed. */
 function pushEdgeClip(ctx: PaintContext, edge: ClipEdge): boolean {
+  if (edge.pieces) {
+    if (!canClip(ctx)) return false;
+    ctx.save();
+    ctx.beginPath!();
+    for (const { rect, radii } of edge.pieces) {
+      const { x, y, w, h } = rect;
+      if (radii && ctx.roundRect) roundedRect(ctx, x, y, w, h, radii);
+      else ctx.rect!(x, y, w, h);
+    }
+    ctx.clip!();
+    return true;
+  }
   if (!pushClip(ctx, edge.rect, edge.radii)) return false;
   const shape = edge.shape;
   if (shape && ctx.moveTo && ctx.lineTo) {
@@ -10964,6 +10979,12 @@ function pushEdgeClip(ctx: PaintContext, edge: ClipEdge): boolean {
  * overflow show, nothing is cut.
  */
 function clipEdge(box: Box, options: ClipSpace): ClipEdge {
+  if (columned.any && !box.style.borderShape && clipsBothWays(box)) {
+    const pieces = COLUMN_PIECES.get(box);
+    if (pieces && pieces.length > 1) {
+      return brokenClipEdge(box, pieces, options);
+    }
+  }
   const edge = rectClipEdge(box, options);
   // and a border drawn as a shape cuts it to the inner shape, as its
   // radii would have (CSS Borders 4, 7.5.3) — a single shape's own
@@ -11004,6 +11025,84 @@ function clipEdge(box: Box, options: ClipSpace): ClipEdge {
   return edge;
 }
 
+/** Whether a box cuts what it holds across and down the page alike. */
+function clipsBothWays(box: Box): boolean {
+  const { overflowX, overflowY } = box.style;
+  return (
+    (overflowX !== 'visible' && overflowY !== 'visible') ||
+    contained(box, CONTAIN_PAINT)
+  );
+}
+
+/**
+ * The clip of a box the columns broke, a piece at a time: each piece cuts
+ * what is in its column at its own edges, with the corners of the box where
+ * it has them, and none at a break (CSS Fragmentation 3, 5.4). Cut at the
+ * rectangle around them all, what a box positioned in it draws above its
+ * start showed in the first column, and what it draws below its end in the
+ * last (WPT's css-break/clipping-001), and its corners were that
+ * rectangle's (css-break/rounded-clipped-border).
+ */
+function brokenClipEdge(
+  box: Box,
+  pieces: readonly ColumnPiece[],
+  options: ClipSpace,
+): ClipEdge {
+  const { x, y, width, height } = box;
+  const out: NonNullable<ClipEdge['pieces']> = [];
+  let x1 = Infinity;
+  let y1 = Infinity;
+  let x2 = -Infinity;
+  let y2 = -Infinity;
+  for (const piece of pieces) {
+    // the whole box it is cut from, for its edges and its corners
+    box.x = piece.x;
+    box.y = piece.wholeY;
+    box.width = piece.width;
+    box.height = piece.wholeHeight;
+    const { rect, radii } = rectClipEdge(box, options);
+    const end = piece.y + piece.height;
+    // which end of the box is in it, and not whether it is the first or the
+    // last: a `vertical-lr` flow's pieces run the other way
+    const starts = Math.abs(piece.y - piece.wholeY) < 0.01;
+    const ends = Math.abs(end - piece.wholeY - piece.wholeHeight) < 0.01;
+    const top = starts ? rect.y : Math.round(piece.y + options.originY);
+    const bottom = ends ? rect.y + rect.h : Math.round(end + options.originY);
+    const cut = (r: Corners['x']): Corners['x'] => [
+      starts ? r[0] : 0,
+      starts ? r[1] : 0,
+      ends ? r[2] : 0,
+      ends ? r[3] : 0,
+    ];
+    out.push({
+      rect: {
+        x: rect.x,
+        y: top,
+        w: Math.max(0, rect.w),
+        h: Math.max(0, bottom - top),
+      },
+      radii:
+        radii && (starts || ends)
+          ? { ...radii, x: cut(radii.x), y: cut(radii.y) }
+          : null,
+    });
+    x1 = Math.min(x1, rect.x);
+    y1 = Math.min(y1, top);
+    x2 = Math.max(x2, rect.x + rect.w);
+    y2 = Math.max(y2, bottom);
+  }
+  box.x = x;
+  box.y = y;
+  box.width = width;
+  box.height = height;
+  return {
+    rect: { x: x1, y: y1, w: x2 - x1, h: y2 - y1 },
+    radii: null,
+    shape: null,
+    pieces: out,
+  };
+}
+
 /**
  * Whether a point of the document is inside the edge a box that clips its
  * overflow cuts what it holds at (`clipEdge`): its padding box, or the box
@@ -11014,6 +11113,11 @@ function clipEdge(box: Box, options: ClipSpace): ClipEdge {
  */
 export function inOverflowClip(box: Box, x: number, y: number): boolean {
   const edge = clipEdge(box, DOCUMENT);
+  if (edge.pieces) {
+    return edge.pieces.some(
+      ({ rect: r }) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h,
+    );
+  }
   const { rect, shape } = edge;
   if (
     x < rect.x ||
@@ -12062,7 +12166,7 @@ export function clipFor(
       if (clipsOverflow(at)) {
         const edge = clipEdge(at, space);
         // a border's shape is no rectangle, nor a circle's corners
-        if (edge.shape && !rectangular) return null;
+        if ((edge.shape || edge.pieces) && !rectangular) return null;
         const rect = drawn(edge.rect, at);
         const radii = rectangular ? undefined : edge.radii;
         if (radii) {
@@ -12128,7 +12232,7 @@ export function contentClipFor(
   if (around === null) return null;
   if (!clipsOverflow(box)) return around?.rect;
   const edge = clipEdge(box, { originX: 0, originY: 0, scale, damage: null });
-  if (edge.shape) return null;
+  if (edge.shape || edge.pieces) return null;
   const { x, y, w, h } = edge.rect;
   const outer = around?.rect;
   if (!outer) return { x, y, width: w, height: h };
