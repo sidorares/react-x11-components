@@ -12044,6 +12044,11 @@ function noRule(medium: number): GapRule {
     width: medium,
     style: 'none',
     color: 'currentColor',
+    // with no list of any, said so as a declaration says it (`listed`), or
+    // the same rule is another where a transition compares the two
+    widths: undefined,
+    styles: undefined,
+    colors: undefined,
     break: 'normal',
     inset: NO_INSET,
     visibility: 'normal',
