@@ -6,9 +6,12 @@
 // their times itself, one after another (`SourceStore`, MSE's generate
 // timestamps flag), and each here is at 0.
 //
-// **The player is handed fragmented MP4 of them all the same** (`feeds.ts`):
-// a frame's bytes as they came, an ADTS frame's without its header, under a
-// sample entry made from the first header (`esds`). Nothing is decoded.
+// **The player is handed AAC's as fragmented MP4 all the same** (`feeds.ts`):
+// a frame's bytes without its header, under a sample entry made from the
+// first header (`esds`). **MP3's go as they came**, in HLS's packed audio
+// (RFC 8216, 3.4), each segment the frames after a tag that says when they
+// start (`packedStart`): AVFoundation refuses MP3 in an MP4 of HLS
+// (`-16170`). Nothing is decoded.
 
 import { box, fullBox, u16, u32, zeros } from './mp4.js';
 import type { Fmp4Item, Fmp4Track } from './fmp4.js';
@@ -30,6 +33,26 @@ interface Header {
   /** An encoder's note at the start of a file, `Xing` or `Info`, which is no
    *  sound: where in the frame it would be. */
   note: number;
+}
+
+/** MP3, as an HLS playlist and an `esds` name it. */
+export const MP3_CODEC = 'mp4a.40.34';
+
+/** What a segment of packed audio starts with (RFC 8216, 3.4): an ID3 tag
+ *  of one `PRIV` frame, when its first sample plays in MPEG-2's 90 kHz
+ *  ticks, 33 bits of them. */
+export function packedStart(seconds: number): Uint8Array {
+  const owner = 'com.apple.streaming.transportStreamTimestamp';
+  const ticks = Math.round(seconds * 90_000);
+  const held = owner.length + 1 + 8;
+  return Uint8Array.from([
+    ...[0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 10 + held],
+    ...[0x50, 0x52, 0x49, 0x56, 0, 0, 0, held, 0, 0],
+    ...Array.from(owner, (c) => c.charCodeAt(0)),
+    0,
+    ...u32(Math.floor(ticks / 0x1_0000_0000) & 1),
+    ...u32(ticks % 0x1_0000_0000),
+  ]);
 }
 
 /** Kilobits a second by a frame's bitrate index: MPEG-1's layers I to III,
@@ -83,7 +106,7 @@ function mpegHeader(b: Uint8Array, at: number): Header | null {
     channels: mono ? 1 : 2,
     oti: first ? 0x6b : 0x69,
     config: [],
-    codec: 'mp4a.40.34',
+    codec: MP3_CODEC,
     note:
       layer === 3 ? MPEG_HEAD + (first ? (mono ? 17 : 32) : mono ? 9 : 17) : 0,
   };

@@ -50,7 +50,7 @@
 import type { Element } from 'domhandler';
 
 import { Fmp4Reader, initSegment, mediaSegment } from './fmp4.js';
-import { MpegAudioReader } from './mpeg-audio.js';
+import { MP3_CODEC, MpegAudioReader, packedStart } from './mpeg-audio.js';
 import type { Fmp4Track, SegmentSample } from './fmp4.js';
 
 /** A segment's longest, in seconds: the playlist's target duration. */
@@ -1230,6 +1230,20 @@ export class Feed {
         body: [initSegment(config.track)],
       };
     }
+    m = /^a(\d+)\.mp3$/.exec(name);
+    if (m) {
+      const seg = s.segments[Number(m[1])];
+      const frames = seg?.audio?.frames;
+      if (!frames) return { status: seg ? 410 : 404 };
+      return {
+        status: 200,
+        type: 'audio/mpeg',
+        body: [
+          packedStart(Math.max(0, frames[0].pts - s.origin)),
+          ...frames.map((f) => f.data),
+        ],
+      };
+    }
     m = /^([va])(\d+)\.m4s$/.exec(name);
     if (m) {
       const seg = s.segments[Number(m[2])];
@@ -1335,14 +1349,18 @@ export class Feed {
     }
     s.segments.slice(0, count).forEach((seg, i) => {
       const part = kind === 'video' ? seg.video : seg.audio;
+      const packed = part?.config.track.codec === MP3_CODEC;
       if (!part) {
         // nothing of this kind in this span: a gap the player passes over
         lines.push('#EXT-X-GAP');
-      } else if (part.config.id !== map) {
+      } else if (!packed && part.config.id !== map) {
         map = part.config.id;
         lines.push(`#EXT-X-MAP:URI="${letter}i${map}.mp4"`);
       }
-      lines.push(`#EXTINF:${seg.duration.toFixed(6)},`, `${letter}${i}.m4s`);
+      lines.push(
+        `#EXTINF:${seg.duration.toFixed(6)},`,
+        `${letter}${i}.${packed ? 'mp3' : 'm4s'}`,
+      );
     });
     if (s.ended && count === s.segments.length) lines.push('#EXT-X-ENDLIST');
     lines.push('');
