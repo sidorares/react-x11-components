@@ -15830,11 +15830,13 @@ export class DomHost {
       'animation',
       function (op, a, b, c, d) {
         const el = this._element(a);
-        const effect = typeof c === 'string' ? c : null;
-        const play = typeof d === 'string' ? d : null;
-        const view = this._drawing(el);
-        view?.setScriptAnimation(el, Number(b), effect, play);
-        this._holdAnimation(el, Number(b), view ? null : effect, play);
+        this._drawing(el)?.setScriptAnimation(
+          el,
+          Number(b),
+          typeof c === 'string' ? c : null,
+          typeof d === 'string' ? d : null,
+        );
+        this._holdAnimation(el, Number(b), c, d);
         return null;
       },
     ],
@@ -23394,15 +23396,20 @@ export class DomHost {
   private _animationsHeld = 0;
 
   /** Keeps an animation for the view that comes to draw its element, or
-   *  lets go of it, where `effect` or `play` is null. */
+   *  lets go of it: one a view draws has been told, and one with no effect
+   *  is over. */
   private _holdAnimation(
     el: Element,
     id: number,
-    effect: string | null,
-    play: string | null,
+    effect: unknown,
+    play: unknown,
   ): void {
     let held = this._heldAnimations.get(el);
-    if (effect === null || play === null) {
+    if (
+      typeof effect !== 'string' ||
+      typeof play !== 'string' ||
+      this._drawing(el)
+    ) {
       if (held?.delete(id)) this._animationsHeld -= 1;
       return;
     }
