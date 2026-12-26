@@ -7182,6 +7182,11 @@ closes a way out a DOM binding opens by accident:
   the page, and a listener that checks `e.source` never heard it.
   **Anything new that answers who is calling reads `incumbentWindow`**
   before `G`.
+  What a frame's realm of its own posts to a window of another realm is copied
+  there, in that realm's classes, which know none of the poster's: a platform
+  object the copy finds no class for, a blob or an image's data, is serialized
+  by the realm that posted it (`foreignCloned`). A frame's
+  `parent.postMessage(new Blob([…]))` was a `DataCloneError`.
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,
@@ -8884,6 +8889,9 @@ scroll at a document's load does not yet.
   only the attribute, a traversal and a reload make a srcdoc document, and
   a `location` or a `window.open()` of `about:srcdoc` is a network error
   (WPT's about-srcdoc-navigation-blocked).
+  An entry of a frame's own session is at that address of the parent's, so
+  what loads one again goes by `entryAddress`, or a srcdoc frame that reloads
+  shows the page it is in.
   A srcdoc document's realm is at its parent's address, which is its base
   and its origin (`frames()`), and shows `about:srcdoc`: **what a page reads
   as its location or `URL` asks `shownLocation`, and what resolves or
@@ -9007,7 +9015,10 @@ scroll at a document's load does not yet.
   Navigation API disabled (`ctx.disabled`), where `navigation.reload()`
   does nothing, so **a `location` reloads through the API only where it is
   not disabled**, and through the host's `frameNavigate` otherwise: the
-  frame heard no `load` of its reload. **A host follows the session, and a
+  frame heard no `load` of its reload. A document of an opaque origin has it
+  disabled as well, and its `reload()` loads it again all the same, told to
+  nobody: **what the API does where it is disabled asks `ctx.initial`**, or a
+  sandbox's `location.reload()` does nothing. **A host follows the session, and a
   document with no scripts is the host's to show it**: `onChange` tells a
   host each change a microtask after it (`changed`, in `session.ts`), which
   is how the example browser's address bar follows a single-page app's
@@ -10723,6 +10734,7 @@ cannot say carries it as `slant`, in `RUN_FIELDS` as `stretch` is. **Anything
 that matches a face of the document's asks `bestFace` with a `Slant`**, or an
 italic under `oblique-only` is set in the oblique face, and an oblique in the
 italic one.
+And a style that has no bold made of a lighter face (`font-synthesis-weight: none`) says so on its run (`synthesizesBold`), since the setting otherwise leaves such a bold to the engine, which moves the weight axis past the rule (`emboldened`).
 Among oblique faces the angle decides, an upright face being one of 0deg, so an oblique falls back through the smaller angles to the upright before an italic, and an upright to the obliques before an italic (csswg-drafts#9389).
 So **anything that matches a face hands `bestFace` the angle too**, as `setting`, `note` and `arrivals` do, or the face a style is set in is not the one that was loaded for it; and an upright that fell to an oblique face sets its `slnt` at the angle of its rule nearest 0deg (`slantAxes`).
 A page's `font-variation-settings` is the run's own `variations` from the start (`runFor`), in any family, since it is what the page asked of whatever font sets the text, and one object a value (`variationSettingsOf`).

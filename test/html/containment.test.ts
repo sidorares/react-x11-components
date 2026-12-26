@@ -1338,6 +1338,35 @@ metric(
 );
 
 metric(
+  'an inline drawing that shows its overflow is cut under paint containment',
+  async () => {
+    // CSS Containment 2, 3.4: paint containment cuts it whatever its
+    // `overflow`, at the edge `overflow-clip-margin` moves (WPT's
+    // css-overflow/paint-containment-svg). It was drawn whole
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}svg{width:100px;' +
+        'height:100px;overflow:visible;contain:paint;display:block;' +
+        'overflow-clip-margin:10px}</style>' +
+        '<svg><rect width="150" height="150" fill="#00aa00"></rect></svg>',
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = async (x: number, y: number) =>
+      Array.from(
+        (
+          await pixelsIn(result.ctx, {
+            x: abs.x + x,
+            y: abs.y + y,
+            width: 1,
+            height: 1,
+          })
+        ).slice(0, 3),
+      );
+    assert.deepStrictEqual(await at(105, 50), [0, 170, 0], 'in the margin');
+    assert.deepStrictEqual(await at(115, 50), [255, 255, 255], 'past it');
+  },
+);
+
+metric(
   'a size-contained select is as large as one with no options',
   async () => {
     const options = '<option>One with a long label to it</option>';
