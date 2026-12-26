@@ -582,6 +582,9 @@ export interface PlacedLine {
   width: number;
   height: number;
   baseline: number;
+  /** Where its text starts and ends in the document's. */
+  textStart: number;
+  textEnd: number;
   texts: PlacedText[];
   atomics: { x: number; box: { width: number } }[];
   edges?: { side: 'start' | 'end'; x: number; width: number }[];
@@ -684,6 +687,9 @@ export type PaintOp =
       op: 'text';
       x: number;
       y: number;
+      /** The colour its first run is drawn in, where the layout was drawn
+       *  again in other colours than its own: a hard shadow's. */
+      color?: string;
       shadow?: Fill['shadow'];
       /** The matrix the layout was drawn under, where `transform` set one. */
       matrix?: number[];
@@ -993,12 +999,20 @@ export async function fillsOf(
     });
   }
   for (const layout of layouts) {
-    (layout as { draw: unknown }).draw = (_: unknown, x: number, y: number) => {
+    (layout as { draw: unknown }).draw = function (
+      this: { lines: { runs?: { span?: { color?: string } }[] }[] },
+      _: unknown,
+      x: number,
+      y: number,
+    ) {
       const shadow = shadowOf();
+      const color =
+        this === layout ? undefined : this.lines[0]?.runs?.[0]?.span?.color;
       ops?.push({
         op: 'text',
         x,
         y,
+        ...(color ? { color } : null),
         ...(shadow ? { shadow } : null),
         ...(matrix ? { matrix } : null),
       });
