@@ -863,6 +863,15 @@ export interface UprightCell {
   glyph: TextLayoutLike;
 }
 
+/** How far a face's central baseline is above its alphabetic one: half way
+ *  between its ascent and its descent, each a whole number of pixels, as
+ *  Blink takes them, and the odd one over the baseline (`ascentOnLine` in
+ *  `inline.ts`). */
+export function liftOf(face: { ascent: number; descent: number }): number {
+  const ascent = Math.round(face.ascent);
+  return ascent - Math.ceil((ascent + Math.round(face.descent)) / 2);
+}
+
 /** A layout's upright cells, a list for each of its lines — null for a
  *  layout with none — worked out once for the layout, which is kept across
  *  passes (`TextLayoutCache`). */
@@ -885,9 +894,7 @@ export function uprightCells(layout: TextLayoutLike): UprightCell[][] | null {
         x: line.x + run.x,
         shift: uprightShiftOf(run.span),
         width: run.width,
-        middle: own
-          ? line.baseline + (own.descent - own.ascent) / 2
-          : line.y + line.height / 2,
+        middle: own ? line.baseline - liftOf(own) : line.y + line.height / 2,
         glyph,
       });
     }
