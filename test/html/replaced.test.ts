@@ -1763,7 +1763,8 @@ test('a broken image that renders its alt text is an inline box, which its width
     'text 20',
   ]);
   // and in quirks mode one with both is a box of that size
-  assert.deepStrictEqual(await sizes(''), [
+  const old = '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2//EN">';
+  assert.deepStrictEqual(await sizes(old), [
     '300 200',
     '300 200',
     '300 200',
