@@ -432,7 +432,10 @@ test('a port a worker posts to itself is heard at both its ends, and one sent al
   // WPT's ServiceWorkerGlobalScope/postmessage: both ends of the wire were
   // kept in the worker's realm under one name, so neither heard the other.
   // And the page hears its own port while its document is still loading,
-  // which this one is throughout, as no message to the client waits before it
+  // which this one is throughout, as no message to the client waits before
+  // it. The worker posts to itself as it starts as well, whose view of it, of
+  // before its install began, is no state of its by then
+  // (global-serviceworker)
   const site = await serve(
     {
       '/page': `<!doctype html><p id="out"></p><script>
@@ -451,6 +454,9 @@ test('a port a worker posts to itself is heard at both its ends, and one sent al
         });
         </script>`,
       '/sw.js': `
+        var installing;
+        serviceWorker.postMessage({});
+        self.oninstall = function () { installing = serviceWorker.state; };
         self.onmessage = function (e) {
           if (e.data.port) {
             var page = e.data.port;
@@ -458,7 +464,7 @@ test('a port a worker posts to itself is heard at both its ends, and one sent al
             channel.port1.onmessage = function (e) {
               page.postMessage(e.data.said);
               if (e.data.inner) {
-                e.data.inner.onmessage = function (e) { page.postMessage(e.data); };
+                e.data.inner.onmessage = function (e) { page.postMessage(e.data + ' ' + installing); };
                 e.data.inner.postMessage('there');
               }
             };
@@ -467,6 +473,7 @@ test('a port a worker posts to itself is heard at both its ends, and one sent al
             return;
           }
           var far = e.data.ping;
+          if (!far) return;
           far.onmessage = function (e) {
             var inner = new MessageChannel();
             inner.port1.onmessage = function (e) { inner.port1.postMessage('back from ' + e.data); };
@@ -482,7 +489,7 @@ test('a port a worker posts to itself is heard at both its ends, and one sent al
   const page = await show(site.url('/page'), network, keeper);
   assert.equal(
     await page.text('out'),
-    'far heard near, a port, back from there',
+    'far heard near, a port, back from there installing',
     page.logs.join('\n'),
   );
 });

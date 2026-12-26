@@ -455,6 +455,12 @@ export function installServiceWorkers(
     return registration;
   };
 
+  /** What a message is from. A worker's view is of when it posted, and its
+   *  state may have moved on while the message waited, so one there is
+   *  already is left as it is. */
+  const sourceOf = (from: Any): Any =>
+    from.client ? clientOf(from) : (workers.get(from.i) ?? workerOf(from));
+
   // --- across: a message's way to what it is posted to ---------------------------
 
   const acrosses = new Map<string, Any>();
@@ -505,7 +511,7 @@ export function installServiceWorkers(
   const held: Any[] = [];
   let messagesOn = false;
   const deliver = (m: Any): void => {
-    const source = m.from.client ? clientOf(m.from) : workerOf(m.from);
+    const source = sourceOf(m.from);
     const name = `${m.from.client ? 'c' : 'w'}${m.from.client ? m.from.id : m.from.i}`;
     const across = acrossTo(name);
     if (D.wireMessage(across, m.text)) return;
@@ -1735,7 +1741,7 @@ export function installServiceWorkers(
       return;
     }
     if (m.event === 'message') {
-      const source = m.from.client ? clientOf(m.from) : workerOf(m.from);
+      const source = sourceOf(m.from);
       const name = `${m.from.client ? 'c' : 'w'}${m.from.client ? m.from.id : m.from.i}`;
       const looped = self !== null && name === `w${self.worker?._id}`;
       const near = looped && m.text[0] === 'N';
