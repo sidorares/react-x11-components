@@ -8573,7 +8573,16 @@ export class DomHost {
   }
   /** A document: the drawn one, or one a page made. */
   private _isDocument(node: AnyNode): boolean {
-    return node === this.document || this._documents.has(node as Document);
+    if (node === this.document || this._documents.has(node as Document)) {
+      return true;
+    }
+    // another realm's of the page, whose nodes this one can hold: a node a
+    // frame's script made and the page took is the page's document's. A
+    // fragment is a `Document` of the tree's as well, and never one of these
+    return (
+      node instanceof Document &&
+      (this._frameOf.has(node) || this._s.runs.has(node))
+    );
   }
 
   /** The element a script focused that no widget or stop has taken yet
@@ -11855,6 +11864,7 @@ export class DomHost {
     [
       'byId',
       function (op, a, b, c, d) {
+        if (!text(a)) return 0;
         return this.idOf(
           elementsIn(
             b ? (this._node(b) as ParentNode) : this.document,
@@ -11998,10 +12008,15 @@ export class DomHost {
           .filter(Boolean);
         const root = this._node(a) as ParentNode;
         if (!wanted.length) return '';
+        // in quirks mode, with no regard to ASCII case (DOM 4.2.6.2)
+        const of = isQuirksDocument(this._ownerOf(root))
+          ? asciiLower
+          : (name: string) => name;
+        const names = wanted.map(of);
         return this._handOut(
           elementsIn(root, (el) => {
-            const has = (el.attribs.class ?? '').split(/[\t\n\f\r ]+/);
-            return wanted.every((w) => has.includes(w));
+            const has = of(el.attribs.class ?? '').split(/[\t\n\f\r ]+/);
+            return names.every((w) => has.includes(w));
           }),
         );
       },
@@ -17751,6 +17766,12 @@ export class DomHost {
         return this._fullyActive();
       },
     ],
+    [
+      'documentActive',
+      function (op, a, b, c, d) {
+        return this._documentActive(this._node(a) as Document);
+      },
+    ],
     // a close request cancelled spent the user's activation it stood on,
     // in every window of the page (`_spentInPage`)
     [
@@ -19356,6 +19377,7 @@ export class DomHost {
             { ...options, pseudos } as Parameters<typeof compile>[1],
             keeps ? undefined : (scope as Element),
           ) as unknown as (el: Element) => boolean,
+        xml,
       );
     // what `:is()` and `:where()` forgive is taken out of them where the
     // selector does not compile as it is, and a `:has()` in a `:has()` is
@@ -26824,6 +26846,22 @@ export class DomHost {
   private _fullyActive(): boolean {
     const frame = this._frameOf.get(this.document);
     return !frame || shadowIncludingRoot(frame) instanceof Document;
+  }
+
+  /** Whether a document of a browsing context is fully active (HTML 7.3.3),
+   *  whichever realm runs it: the one its frame shows, that frame in a
+   *  document that is, up to a window's own. Null for one that has none. */
+  private _documentActive(doc: Document): boolean | null {
+    let at = doc;
+    for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
+      const frame = this._frameOf.get(at);
+      if (!frame) return this._realmOf(at)?.document === at ? true : null;
+      if (this._frames.get(frame) !== at) return false;
+      const around = shadowIncludingRoot(frame);
+      if (!(around instanceof Document)) return false;
+      at = around;
+    }
+    return true;
   }
 
   private _recordersHeld: PageRecorders | null = null;
