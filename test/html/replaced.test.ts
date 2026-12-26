@@ -44,6 +44,7 @@ import {
   fillsOf,
   drawnText,
   findById,
+  imagesIn,
   h,
   metric,
   pixelsIn,
@@ -105,6 +106,54 @@ test('a canvas is the size of its bitmap, and keeps its proportions', async () =
   assert.deepStrictEqual([b.width, b.height], [30, 60], 'its proportions');
   assert.ok(!el.textContent().includes('fallback'), 'a canvas is drawn');
 });
+
+metric(
+  'an image on its way draws nothing, and one that never came a frame where it would be',
+  async () => {
+    // WPT's image-loading-lazy-slow: a frame drawn for the source before it
+    // stayed while the next was on its way
+    let answer = (_: null): void => {};
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 100, height: 60, backgroundColor: '#ffffff' } },
+        h(Html, {
+          source:
+            '<body style="margin:0;color:#ff0000"><img id="i" width="40" height="30" src="none.png">',
+          partial: false,
+          'data-testname': 'doc',
+          onResource: (request: { url: string }) =>
+            request.url === 'slow.png'
+              ? new Promise<null>((go) => (answer = go))
+              : null,
+        }),
+      ),
+      { width: 100, height: 60, fonts: FONTS! },
+    );
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    const corner = async () => [
+      ...(
+        await pixelsIn(result.ctx, { x: 0, y: 0, width: 1, height: 1 })
+      ).slice(0, 3),
+    ];
+    assert.deepEqual(await corner(), [255, 0, 0], 'declined');
+    const img = findById(el.document, 'i')!;
+    img.attribs.src = 'slow.png';
+    el.touchDocument([
+      {
+        type: 'attributes',
+        target: img,
+        attributeName: 'src',
+        oldValue: 'none.png',
+      },
+    ]);
+    await act();
+    assert.deepEqual(await corner(), [255, 255, 255], 'on its way');
+    answer(null);
+    await imagesIn(el);
+    assert.deepEqual(await corner(), [255, 0, 0], 'and never came');
+  },
+);
 
 test("a canvas keeps its attributes' proportions where contain: size takes its natural ones away", async () => {
   // HTML 15.4.3: a canvas's `width` and `height` map to its `aspect-ratio`
@@ -913,6 +962,14 @@ test('image-orientation: none sizes and draws an image as its file stores it, wi
   ];
   // as the decoder turned it, with no `none`
   assert.deepStrictEqual(doc.size('from'), [2, 3]);
+  // a page's `naturalWidth` is the turned image's either way (HTML
+  // 4.8.4.3.15), as WPT's natural-size-orientation reads it
+  for (const id of ['from', 'o6', 'in']) {
+    const { naturalWidth, naturalHeight } = el.imageState(
+      findById(el.document, id)!,
+    );
+    assert.deepStrictEqual([naturalWidth, naturalHeight], [2, 3], id);
+  }
   assert.deepStrictEqual(at(shown('from'), 1, 2), colour(1, 2));
   // where each pixel of the image as stored is in the image as turned
   // (EXIF 2.32, 4.6.4): `width` and `height` are the stored image's

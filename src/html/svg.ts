@@ -1623,6 +1623,10 @@ export class SvgDrawing {
   /** The background an image's root gives its canvas; undefined until it
    *  is first read. */
   private _canvas: string | null | undefined = undefined;
+  /** The background its own sheets give its root while it is drawn as an
+   *  image that has any (`_drawOwn`), undefined where it has none and its
+   *  root's `style` says (`_canvas`). */
+  private _ground: string | null | undefined = undefined;
   /** An SVG image's own style sheets, its `<style>` elements': read at its
    *  first draw, and none for most images. */
   private _sheets: Stylesheet[] | null = null;
@@ -1880,10 +1884,13 @@ export class SvgDrawing {
       // all of the rectangle, wherever its viewport and `viewBox` put the
       // drawing (CSS 2.1 14.2): an inline one's is its box's, painted by
       // the document
-      this._canvas ??= canvasBackground(root);
-      if (this._canvas && ctx.fillRect) {
+      const ground =
+        this._ground !== undefined
+          ? this._ground
+          : (this._canvas ??= canvasBackground(root));
+      if (ground && ctx.fillRect) {
         ctx.save();
-        ctx.fillStyle = inkColor(this._canvas, color ?? '#000000');
+        ctx.fillStyle = inkColor(ground, color ?? '#000000');
         ctx.fillRect(x, y, w, h);
         ctx.restore();
       }
@@ -2331,10 +2338,12 @@ export class SvgDrawing {
     if (this._failed || !(w > 0 && h > 0)) return;
     const own = this._ownPaint(w, h, scale, scheme);
     this._fit = fit;
+    this._ground = own ? own.background : undefined;
     try {
       this._drawOwn(ctx, x, y, w, h, scale, scheme, surface, own, filtered);
     } finally {
       this._fit = null;
+      this._ground = undefined;
     }
   }
 
@@ -2529,6 +2538,10 @@ export class SvgDrawing {
           : inkColor(value, style.color);
       paint = {
         color: style.color,
+        background:
+          style.backgroundColor && !isTransparent(style.backgroundColor)
+            ? style.backgroundColor
+            : null,
         fill: ink(style.fill),
         stroke: ink(style.stroke),
         shapes: cascade.shapeStyles(root, style),
@@ -2883,9 +2896,10 @@ function withPaint(root: Element, paint: string, inherited = ''): Element {
 }
 
 /**
- * The colour an SVG image's root element sets as its background, in its
- * `style` attribute — the one place an image can say it, since
- * `background-color` is no presentation attribute — or null for none.
+ * The colour the root of an SVG image with no style sheet of its own sets as
+ * its background, in its `style` attribute, since `background-color` is no
+ * presentation attribute, or null for none. One with a sheet has it from its
+ * cascade (`ImagePaint.background`).
  */
 function canvasBackground(root: Element): string | null {
   const style = root.attribs.style;
@@ -2904,10 +2918,13 @@ function canvasBackground(root: Element): string | null {
 }
 
 /** What an SVG image's own style sheets give it (`SvgDrawing.drawImage`):
- *  its root's `color`, `fill` and `stroke`, and what they give the
- *  elements in it. */
+ *  its root's `color`, background, `fill` and `stroke`, and what they give
+ *  the elements in it. */
 interface ImagePaint {
   color: string;
+  /** The root's background, which covers the image's canvas: null for
+   *  none. */
+  background: string | null;
   fill: string | null;
   stroke: string | null;
   shapes: ShapeStyles | null;
