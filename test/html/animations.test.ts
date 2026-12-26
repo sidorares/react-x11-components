@@ -505,6 +505,38 @@ test('a logical property in a @keyframes runs on the physical ones it stands for
   assert.strictEqual(doc.style('c').height, 250);
 });
 
+test('a shorthand in a frame is its longhands, and one that goes over half-way leaves the rest to run', async (t) => {
+  // CSS Animations 1, 3: a longhand of `font` that goes over as its
+  // declaration set the whole `font` again, over the line height that ran
+  const doc = await running(
+    t,
+    '<style>@keyframes f { from { font: 100px/100px serif } to { font: 20px/40px monospace } }' +
+      '@keyframes b { from { border: 10px solid #000000 } to { border: 30px dashed #640000 } }' +
+      '#f { animation: f 160ms linear } #b { animation: b 160ms linear }</style>' +
+      '<p id="f">x</p><p id="b">x</p>',
+  );
+  await doc.at(48);
+  const font = doc.style('f');
+  assert.deepStrictEqual(
+    [font.fontSize, font.lineHeight, font.fontFamilyText],
+    [76, 82, 'serif'],
+  );
+  const border = doc.style('b');
+  assert.deepStrictEqual(
+    [border.borderTopWidth, border.borderTopStyle, border.borderTopColor],
+    [16, 'solid', '#1e0000'],
+  );
+  await doc.at(128);
+  assert.deepStrictEqual(
+    [doc.style('f').fontSize, doc.style('f').fontFamilyText],
+    [36, 'monospace'],
+  );
+  assert.deepStrictEqual(
+    [doc.style('b').borderLeftWidth, doc.style('b').borderLeftStyle],
+    [26, 'dashed'],
+  );
+});
+
 test('a script’s keyframe puts a longhand over a shorthand and a physical property over a logical one, whatever order their names come in', () => {
   const effect = readEffect(
     JSON.stringify([
