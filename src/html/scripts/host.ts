@@ -5123,7 +5123,8 @@ export class DomHost {
   private _leaving = false;
   /** Whether the document that is left goes by a view transition whose old
    *  state is yet to be captured (CSS View Transitions 2), which is of the
-   *  document as its `pageswap` and its last frame callbacks leave it. */
+   *  document as its `pageswap` and its last frame callbacks leave it, and
+   *  is still what its view shows. */
   private _outboundPending = false;
   /** An element the page focused that could not take the focus yet, which
    *  is asked again a frame on (`focus`). */
@@ -14442,7 +14443,12 @@ export class DomHost {
           : DomUtils.findOne(() => true, doc.children, false);
         const types =
           typeof b === 'string' ? (b ? b.split('\u0000') : []) : null;
-        if (this._leaving && !c) this._outboundPending = types !== null;
+        // not where its view has gone on to the next document, whose parse a
+        // refresh would be told in the middle of: its first script ran nowhere
+        if (this._leaving && !c) {
+          this._outboundPending =
+            types !== null && this._handle.document === this.document;
+        }
         if (setActiveTransition(c ? root! : doc, types) && root) {
           this._tell(root, {
             type: 'attributes',
