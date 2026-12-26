@@ -1890,6 +1890,42 @@ test('what fits in the first column stands in the one at the right, right to lef
   );
 });
 
+test("a multicol container's first baseline is its columns' topmost, and its last their lowest", async () => {
+  // WPT's css-multicol/baseline-002, and Chrome's numbers: how far down the
+  // container its baseline is, by a box of no height that sits on it
+  const box = '<div style="break-inside:avoid;height:40px"></div>';
+  const lines = (n: number) => '<div class="l"></div>'.repeat(n);
+  const at = async (wrap: string, style: string, html: string) => {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}.l{height:20px}' +
+        '.l::before{content:"";display:inline-block;height:16px}' +
+        '#r{width:50px;height:0;display:inline-block}' +
+        `</style><div style="line-height:0;${wrap}"><div id="r"></div>` +
+        '<div id="m" style="columns:3;gap:0;column-fill:auto;width:150px;' +
+        `${style}">${html}</div></div>`,
+    );
+    const n = view(node);
+    const [r] = n.elementRects(findById(n.document, 'r') as never)!;
+    const [m] = n.elementRects(findById(n.document, 'm') as never)!;
+    return Math.round((r.y + r.height - m.y) * 100) / 100;
+  };
+  const flex = 'display:flex;align-items:';
+  for (const [html, first, last] of [
+    [box + lines(4), 16, 56],
+    [`${box}<div>${lines(3)}</div>`, 16, 56],
+    [lines(2), 16, 36],
+    [`<div style="column-span:all">${lines(1)}</div>${lines(3)}`, 16, 56],
+  ] as const) {
+    const tall = 'height:60px';
+    assert.strictEqual(await at(`${flex}baseline`, tall, html), first, html);
+    assert.strictEqual(await at(`${flex}last baseline`, tall, html), last);
+    assert.strictEqual(
+      await at('', `display:inline-block;${tall}`, html),
+      last,
+    );
+  }
+});
+
 test('what is positioned after a spanner in a block it breaks stands where that row of columns starts', async () => {
   // the block is in the strip as its first row has it, and the box out of
   // the flow in its second row stood from where that row had the block:

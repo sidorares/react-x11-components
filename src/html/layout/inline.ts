@@ -69,6 +69,7 @@ import {
   containmentApplies,
   BOX_RAISES,
   CLAMPED,
+  COLUMN_BOXES,
   COLUMN_ROWS,
   columned,
   CONTROL_BASELINES,
@@ -6939,6 +6940,9 @@ function alignmentLast(box: Box): number | null {
   if ((framed.any && FRAMES.has(box)) || keptIn(box)) return null;
   if (box.kind === 'flex') return heldIn(box, flexBaseline(box, true));
   if (box.kind === 'table') return heldIn(box, tableBaseline(box, true));
+  if (box.style.columns && COLUMN_BOXES.has(box)) {
+    return heldIn(box, columnsBaseline(box, alignmentLast, false));
+  }
   if (box.lines?.length) {
     const line = box.lines[box.lines.length - 1];
     return heldIn(box, lineBaseline(box, line));
@@ -7013,6 +7017,9 @@ function lastBaselineIn(box: Box): number | null {
     if (math !== undefined) return box.y + math;
   }
   if (box.kind === 'flex') return heldIn(box, flexBaseline(box));
+  if (box.style.columns && COLUMN_BOXES.has(box)) {
+    return heldIn(box, columnsBaseline(box, lastOf, false));
+  }
   if (box.lines?.length) {
     const line = box.lines[box.lines.length - 1];
     return heldIn(box, lineBaseline(box, line));
@@ -7044,6 +7051,9 @@ export function firstBaselineIn(box: Box): number | null {
   if (box.kind === 'flex') return heldIn(box, flexBaseline(box));
   // a table's is its first row's, past any caption above it
   if (box.kind === 'table') return heldIn(box, tableBaseline(box));
+  if (box.style.columns && COLUMN_BOXES.has(box)) {
+    return heldIn(box, columnsBaseline(box, firstOf, true));
+  }
   if (box.lines?.length) {
     return heldIn(box, lineBaseline(box, box.lines[0]));
   }
@@ -7058,6 +7068,51 @@ export function firstBaselineIn(box: Box): number | null {
     if (found !== null) return heldIn(box, found);
   }
   return null;
+}
+
+const firstOf = (child: Box): number | null =>
+  childBaseline(child, firstBaselineIn);
+const lastOf = (child: Box): number | null =>
+  childBaseline(child, lastBaselineIn);
+
+/**
+ * A multicol container's baseline: its first is the topmost first baseline
+ * of its columns, and its last the lowest of their last ones, whichever
+ * column it is in (CSS Box Alignment 3, 9.1; WPT's css-multicol/
+ * baseline-002). Down a column a line is under the one before it, so it is
+ * the topmost, or the lowest, of all its lines.
+ */
+function columnsBaseline(
+  box: Box,
+  of: (child: Box) => number | null,
+  first: boolean,
+): number | null {
+  let best: number | null = null;
+  const take = (y: number | null): void => {
+    if (y === null) return;
+    best = best === null ? y : first ? Math.min(best, y) : Math.max(best, y);
+  };
+  const walk = (at: Box): void => {
+    if (at.lines?.length) {
+      for (const line of at.lines) take(lineBaseline(at, line));
+      return;
+    }
+    for (const child of at.children) {
+      const plain =
+        child.kind === 'block' &&
+        !child.outOfFlow &&
+        !child.isFloat &&
+        !child.style.columns &&
+        !scrolls(child.style) &&
+        !keptIn(child) &&
+        !(framed.any && FRAMES.has(child)) &&
+        !(mathml.any && MATH_BASELINES.has(child));
+      if (plain) walk(child);
+      else take(of(child));
+    }
+  };
+  walk(box);
+  return best;
 }
 
 /**
