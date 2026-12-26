@@ -225,6 +225,31 @@ metric(
   },
 );
 
+metric(
+  "a normal line height is the font's at the size font-size-adjust sets it, and a number the computed size's",
+  async () => {
+    // Blink, Gecko and WebKit read it off the primary font, which is the
+    // adjusted one (WPT's font-size-adjust-ic-height): read at the computed
+    // size, text adjusted smaller stood in a line of the size it was not
+    const { node } = await render(
+      '<style>div { font: 100px serif } .s { font-size-adjust: ic-height 0.5 }' +
+        ' .t { font-size-adjust: ic-height 2 }</style>' +
+        '<div id="a">x</div><div id="s" class="s">x</div><div id="t" class="t">x</div>' +
+        '<div id="n" class="s" style="line-height: 1.5">x</div>' +
+        '<div id="lh" class="s" style="width: 1lh">x</div>',
+    );
+    const el = view(node);
+    const box = (id: string) =>
+      boxOf(el, id) as unknown as { width: number; height: number };
+    const own = box('a').height;
+    assert.ok(own > 100, `a line of the font's: ${own}`);
+    assert.ok(Math.abs(box('s').height - own / 2) <= 1, `${box('s').height}`);
+    assert.ok(Math.abs(box('t').height - own * 2) <= 1, `${box('t').height}`);
+    assert.strictEqual(box('n').height, 150);
+    assert.ok(Math.abs(box('lh').width - own / 2) <= 1, `${box('lh').width}`);
+  },
+);
+
 test("a from-font aspect is the element's own font's, which its children inherit", async () => {
   const { node } = await render(
     '<div id="p" style="font: 100px serif; font-size-adjust: from-font">' +
@@ -1163,6 +1188,60 @@ test("a variable face whose rule names no weight is set across its file's weight
     { wght: 400 },
     'a weight the rule names holds it',
   );
+});
+
+test("no bold is made of a face declared at a lighter weight under font-synthesis: none, which holds it at its rule's", async () => {
+  // WPT's matching/style-ranges-over-weight-direction: with nothing to make
+  // a bold of, the engine was left to move the axis past the rule
+  const { variationsOf } = await import('../../src/html/fonts.js');
+  const rule = parseStylesheet(
+    '@font-face { font-family: f; src: url(f.ttf); font-weight: 500 }',
+  ).fontFaces![0];
+  const face = {
+    rule,
+    state: 'ready',
+    local: null,
+    wght: [100, 1000],
+    wdth: null,
+    slnt: null,
+    ital: false,
+  } as never;
+  const at = (emboldens: boolean) =>
+    variationsOf(face, 700, 100, false, null, emboldens);
+  assert.strictEqual(at(true), null, "the engine's to make");
+  assert.deepStrictEqual(at(false), { wght: 500 });
+
+  // and the run says so to what sets the face, in a style that asks for none
+  const { runFor } = await import('../../src/html/layout/inline.js');
+  const { node } = await render(
+    '<b id="a">x</b><b id="n" style="font-synthesis: none">x<i id="i">y</i></b>' +
+      '<b id="s" style="font-synthesis: style">x</b>' +
+      '<b id="w" style="font-synthesis: weight">x</b>',
+  );
+  const el = view(node);
+  const run = (id: string) =>
+    runFor('x', (boxOf(el, id) as unknown as { style: ComputedStyle }).style);
+  assert.deepStrictEqual(
+    ['a', 'n', 'i', 's', 'w'].map((id) => run(id).synthesizesBold),
+    [undefined, false, false, false, undefined],
+  );
+  const asked: unknown[] = [];
+  const engine = {
+    layout: () => ({ lines: [], width: 0, height: 0 }),
+    match: () => ({ metrics: () => ({ ascent: 1, descent: 0 }) }),
+  } as unknown as FontsLike;
+  const laid = fontAxes(engine, {
+    active: true,
+    ranged: false,
+    setting: (...args) => {
+      asked.push(args[5]);
+      return null;
+    },
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+  });
+  laid.layout([run('a'), run('n')], {}, {});
+  assert.deepStrictEqual(asked, [true, false]);
 });
 
 test("an oblique sets a face's slnt axis at its angle held to the rule, an italic its ital axis, and the rule's font-variation-settings goes over both", async () => {
