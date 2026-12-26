@@ -7325,6 +7325,19 @@ class Builder {
   ): (string | { url: string; density: number })[] {
     const pieces: (string | { url: string; density: number })[] = [];
     let text = '';
+    // `auto` is for the language around the element, as a quotation in
+    // another is set in the marks of the text it is quoted in (CSS Content 3,
+    // 2.4.1): its parent's, and further up for `match-parent`. The style is a
+    // pseudo-element's, a level under the element's own
+    const quoteLang = (up: number): string => {
+      let at: Element = el;
+      for (let i = 0; i < Math.max(1, up); i += 1) {
+        const parent = flatParentOf(at);
+        if (!parent) break;
+        at = parent;
+      }
+      return languageOf(at);
+    };
     for (const item of items) {
       switch (item.kind) {
         case 'string':
@@ -7358,7 +7371,7 @@ class Builder {
           this._counts = true;
           // the depth the quotes around it left, which a build apart has not
           this._quoteDepth = this._scopes.quoteDepth(this._quoteDepth);
-          text += quoteAt(style.quotes, this._quoteDepth, 0, languageOf(el));
+          text += quoteAt(style.quotes, this._quoteDepth, 0, quoteLang);
           this._quoteDepth += 1;
           break;
         case 'close-quote':
@@ -7368,7 +7381,7 @@ class Builder {
           // a close with nothing open writes nothing and closes nothing
           if (this._quoteDepth > 0) {
             this._quoteDepth -= 1;
-            text += quoteAt(style.quotes, this._quoteDepth, 1, languageOf(el));
+            text += quoteAt(style.quotes, this._quoteDepth, 1, quoteLang);
           }
           break;
         case 'no-open-quote':

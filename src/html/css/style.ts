@@ -88,8 +88,10 @@ import {
   parseCounterList,
   parseListStyleType,
   parseQuotes,
+  quotesInherited,
+  quotesOfParent,
 } from './content.js';
-import type { ContentItem, CounterChange } from './content.js';
+import type { ContentItem, CounterChange, Quotes } from './content.js';
 import {
   lengthIn,
   parseAngle,
@@ -1293,7 +1295,7 @@ export interface ComputedStyle {
    *  `text-align` on a `<table>` to behave. */
   tableTextAlignSet: boolean;
   /** The marks `open-quote` and `close-quote` write, pairs outermost first. */
-  quotes: readonly string[] | 'none' | 'auto';
+  quotes: Quotes;
   /** `math-depth`, computed (MathML Core, 4.5): the depth a formula's
    *  scripts are at, which `font-size: math` scales the text by. */
   mathDepth: number;
@@ -3029,7 +3031,7 @@ export function inherit(
   out.captionSide = parent.captionSide;
   out.emptyCells = parent.emptyCells;
   out.tableTextAlignSet = parent.tableTextAlignSet;
-  out.quotes = parent.quotes;
+  out.quotes = quotesInherited(parent.quotes);
   out.mathDepth = parent.mathDepth;
   out.custom = parent.custom;
   out.effectiveZoom = parent.effectiveZoom;
@@ -5719,7 +5721,10 @@ export function applyDeclaration(
     }
     case 'quotes': {
       const parsed = parseQuotes(value);
-      if (parsed !== null) style.quotes = parsed;
+      if (parsed !== null) {
+        style.quotes =
+          parsed === 'match-parent' ? quotesOfParent(parent.quotes) : parsed;
+      }
       return;
     }
 
@@ -13224,6 +13229,10 @@ function inheritOne(
 ): void {
   // a passive property is its record's entry, the parent's taken over
   const passive = PASSIVE[name];
+  if (name === 'quotes') {
+    style.quotes = quotesInherited(parent.quotes);
+    return;
+  }
   if (name === 'pointer-events') {
     svgPointerEvents(style, parent.passiveInherited['pointer-events']);
   }

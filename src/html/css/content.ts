@@ -474,14 +474,49 @@ export function parseListStyleType(value: string): string | null {
   return lower === 'none' ? 'none' : counterStyleName(token.name);
 }
 
-/** `quotes`: `none`, `auto`, or pairs of strings, outermost first. Null
- *  when the value cannot be read — an odd number of strings among them. */
-export function parseQuotes(value: string): string[] | 'none' | 'auto' | null {
+/** What `quotes` computes to: `none`, `auto`, pairs of strings, or for
+ *  `match-parent` what its parent's is. */
+export type Quotes = QuoteMarks | ParentQuotes;
+type QuoteMarks = readonly string[] | 'none' | 'auto';
+
+/** `match-parent` (CSS Content 3, 2.4.1): the value the nearest ancestor
+ *  with another has, and how many parents up from the element that is,
+ *  whose parent's language an `auto` there is of. */
+export interface ParentQuotes {
+  of: QuoteMarks;
+  up: number;
+}
+
+/** Whether a value is `match-parent`. */
+export function matchesParent(quotes: Quotes): quotes is ParentQuotes {
+  return typeof quotes === 'object' && 'up' in quotes;
+}
+
+/** A value as a child inherits it. */
+export function quotesInherited(parent: Quotes): Quotes {
+  return matchesParent(parent) ? { of: parent.of, up: parent.up + 1 } : parent;
+}
+
+/** `match-parent` in a child of an element whose value is `parent`. */
+export function quotesOfParent(parent: Quotes): ParentQuotes {
+  return matchesParent(parent)
+    ? { of: parent.of, up: parent.up + 1 }
+    : { of: parent, up: 1 };
+}
+
+/** `quotes`: `none`, `auto`, `match-parent`, or pairs of strings, outermost
+ *  first. Null when the value cannot be read — an odd number of strings
+ *  among them. */
+export function parseQuotes(
+  value: string,
+): string[] | 'none' | 'auto' | 'match-parent' | null {
   const tokens = tokenize(value);
   if (!tokens?.length) return null;
   if (tokens.length === 1 && tokens[0].kind === 'ident') {
     const name = tokens[0].name.toLowerCase();
-    return name === 'none' || name === 'auto' ? name : null;
+    return name === 'none' || name === 'auto' || name === 'match-parent'
+      ? name
+      : null;
   }
   if (tokens.length % 2 !== 0) return null;
   const out: string[] = [];
@@ -495,14 +530,16 @@ export function parseQuotes(value: string): string[] | 'none' | 'auto' | null {
 /** The mark an `open-quote` (side 0) or `close-quote` (side 1) at a nesting
  *  depth writes: the pair for that depth, or the innermost pair past it. */
 export function quoteAt(
-  quotes: readonly string[] | 'none' | 'auto',
+  value: Quotes,
   depth: number,
   side: 0 | 1,
-  /** The element's language, for `auto`. */
-  lang = '',
+  /** The language of the parent this many up from the element's, for
+   *  `auto`. */
+  lang: (up: number) => string = () => '',
 ): string {
+  const [quotes, up] = matchesParent(value) ? [value.of, value.up] : [value, 0];
   if (quotes === 'none') return '';
-  const marks = quotes === 'auto' ? languageQuotes(lang) : quotes;
+  const marks = quotes === 'auto' ? languageQuotes(lang(up)) : quotes;
   if (marks.length < 2) return '';
   const pair = Math.min(depth, marks.length / 2 - 1);
   return marks[pair * 2 + side];
