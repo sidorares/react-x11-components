@@ -1211,6 +1211,8 @@ export interface DocumentInteraction {
   /** Scroll a text area's widget as a page's `scrollLeft` and `scrollTop`
    *  do (`Forms.scrollField`): false where none is mounted that scrolls. */
   scrollControl?(el: Element, x?: number, y?: number): boolean;
+  /** How far a text field's widget has scrolled (`Forms.scrolled`). */
+  controlScrolled?(el: Element): { along: number; down: number } | null;
   showPicker(el: Element): boolean;
   /** Shut whatever control's picker is down (`Forms.hidePickers`). */
   hidePickers?(): void;
@@ -8071,6 +8073,8 @@ export class HtmlViewNode extends Node {
               look,
               this._scale,
               this._partOf,
+              undefined,
+              this._classicSizes(),
             ),
         });
         this._skipOptions = () => ({
@@ -9732,6 +9736,7 @@ export class HtmlViewNode extends Node {
       this._scale,
       this._partOf,
       at,
+      this._classicSizes(),
     );
   }
 
@@ -11385,20 +11390,30 @@ export class HtmlViewNode extends Node {
    *  next to start from. */
   private _classic: ClassicBars | null = null;
 
+  /** How thick the document's classic scrollbars are, in device pixels, or
+   *  null where it has overlay ones. */
+  private _classicSizes(): { thickness: number; thin: number } | null {
+    if (this._props().scrollbars !== 'classic') return null;
+    const s = this._scale;
+    return {
+      thickness: Math.round(CLASSIC_BAR * s),
+      thin: Math.round(CLASSIC_THIN_BAR * s),
+    };
+  }
+
   /** What a layout is handed of the document's scrollbars where they take
    *  room (`layout/gutters.ts`), or null where they are overlay ones: how
    *  thick they are, and what the root element says of the viewport's, which
    *  the pane that scrolls the document has. */
   private _classicBars(keeps: boolean): ClassicBars | null {
     const props = this._props();
-    if (props.scrollbars !== 'classic') return (this._classic = null);
+    const sizes = this._classicSizes();
+    if (!sizes) return (this._classic = null);
     const was = this._classic?.viewport;
     const root = this._rootBox();
-    const s = this._scale;
     const gutter = root && passiveValue(root.style.passive, 'scrollbar-gutter');
     return (this._classic = {
-      thickness: Math.round(CLASSIC_BAR * s),
-      thin: Math.round(CLASSIC_THIN_BAR * s),
+      ...sizes,
       hidden: this._barsHidden,
       keeps,
       viewport:
@@ -15554,18 +15569,13 @@ export class HtmlViewNode extends Node {
     }
     const shift = this._pageShift();
     const moved = shift && drawnAtViewport(box);
-    let px = x * s - (moved ? shift.x : 0);
-    let py = y * s - (moved ? shift.y : 0);
-    const matrices: ReturnType<typeof placedMatrix>[] = [];
-    for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
-      const matrix = placedMatrix(at);
-      if (matrix) matrices.push(matrix);
-    }
-    for (let i = matrices.length - 1; i >= 0; i -= 1) {
-      const back = invert(matrices[i]!);
-      if (!back) return null;
-      [px, py] = mapPoint(back, px, py);
-    }
+    const into = throughInverses(
+      box,
+      x * s - (moved ? shift.x : 0),
+      y * s - (moved ? shift.y : 0),
+    );
+    if (!into) return null;
+    const { x: px, y: py } = into;
     // an inline box has no corner of its own: from its containing block's,
     // less its own borders, as Chromium and WebKit measure it (WPT's
     // shadow-dom/MouseEvent-prototype-offsetX-offsetY)
@@ -16613,6 +16623,8 @@ export class HtmlViewNode extends Node {
      *  its layers: it may have come over a widget, or gone from over one
      *  (`controlRectsOf`). */
     let covers = false;
+    // whether the pointer comes to pass over a box, or not to (`passedOver`)
+    let passes = false;
     /** Whether `el`, or an element it is in, was `display: none`, and is
      *  with what this restyle made: none of it was drawn, nor is. */
     const unseenBefore = (el: Element): boolean => {
@@ -17040,6 +17052,7 @@ export class HtmlViewNode extends Node {
       next.set(box, style);
       restyled.push([box, style]);
       if (!covers && coverChange(box.style, style)) covers = true;
+      if (box.style.pointerEvents !== style.pointerEvents) passes = true;
       // a lifted box's pixels are its layer's: its hole needs no repaint
       if (ink && !(this._lifted.size && this._insideLifted(box))) {
         inked.add(box);
@@ -17314,7 +17327,11 @@ export class HtmlViewNode extends Node {
     // a box a drag's layout left where it was for drawing nothing, shown:
     // set aside, nothing finds it until a layout places it
     if (showsUnseen(tree)) relayout = true;
-    if (moved.length || widgets || (covers && tree.controls.length)) {
+    if (
+      moved.length ||
+      widgets ||
+      ((covers || passes) && tree.controls.length)
+    ) {
       this._reportControls();
     }
     // which areas are visible, and where the watched ones are
@@ -17338,7 +17355,7 @@ export class HtmlViewNode extends Node {
     // videos, placed every one of them again at each frame of its
     // translation
     const near = (boxes: readonly Box[]): boolean =>
-      reorders || reaches || boxesMeet(boxes, inks);
+      reorders || reaches || passes || boxesMeet(boxes, inks);
     if (tree.media.length && near(tree.media)) this._reportMedia();
     if (tree.embedded.length && near(tree.embedded)) this._reportEmbedded();
     // an anchor `visibility` hid or showed hides or shows what
@@ -23857,6 +23874,25 @@ export class HtmlViewNode extends Node {
     return user('x') || user('y');
   }
 
+  /**
+   * How far a text field's widget has scrolled what it holds, as a page's
+   * `scrollLeft` and `scrollTop` read it: from where the field's text starts,
+   * so negative where it runs left or up the page (CSSOM View 7). Null for
+   * what is no text field or has no widget.
+   */
+  controlScroll(element: Element): { x: number; y: number } | null {
+    const to = this.interactive?.controlScrolled?.(element);
+    if (!to) return null;
+    const style = this._styleOf(element);
+    const mode = style?.writingMode ?? 'horizontal-tb';
+    const back = style?.direction === 'rtl';
+    if (!verticalMode(mode))
+      return { x: back ? -to.along : to.along, y: to.down };
+    const up = back !== (mode === 'sideways-lr');
+    const left = mode === 'vertical-rl' || mode === 'sideways-rl';
+    return { x: left ? -to.down : to.down, y: up ? -to.along : to.along };
+  }
+
   scrollStateOf(element: Element): ElementScroll | null {
     this._prepare(this._width);
     let box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
@@ -26055,6 +26091,12 @@ export class HtmlViewNode extends Node {
       if (!box) continue;
       const own = box.style.touchAction;
       allowed = [...allowed].filter((axis) => own.includes(axis)).join('');
+      // a range's thumb goes along its own axis with the finger, so only
+      // the other pans, whatever its `touch-action` says
+      if (tagOf(el) === 'input' && inputType(el) === 'range') {
+        const along = box.style.writingMode === 'horizontal-tb' ? 'x' : 'y';
+        allowed = allowed.replace(along, '');
+      }
       if (isScroller(box)) break;
     }
     return allowed;
@@ -26073,11 +26115,19 @@ export class HtmlViewNode extends Node {
     const mx = pan.allowed.includes('x') ? dx : 0;
     const my = pan.allowed.includes('y') ? dy : 0;
     if (pan.key === undefined) {
+      // the way the finger set off says whether it pans at all: one across
+      // what pans down alone is the page's for as long as it is down, and
+      // drifts into no pan, as Chromium filters a touch (Pointer Events 3,
+      // 11.1)
+      const off = Math.abs(dx) - Math.abs(dy);
+      if (off && !pan.allowed.includes(off > 0 ? 'x' : 'y')) return false;
       if (!mx && !my) return false;
       pan.key = this._latch(pan.at, -mx, -my);
     }
     const key = pan.key;
-    if (!key) return true;
+    // where nothing can move the way it went, it pans nothing, and is the
+    // page's to go on hearing
+    if (!key) return false;
     const box = this._gestureBox(key);
     if (box === undefined) return true;
     if (!box) {
@@ -26810,11 +26860,13 @@ export class HtmlViewNode extends Node {
       const part = scrollBarHit(bar, x * s, y * s, s);
       if (part) return { box: null, bar, part };
     }
-    const local = this._toDocument(x, y);
     for (let el = this._drawnAt(x, y); el; el = flatParentOf(el)) {
       const box = this._scrollerOf(el);
       if (!box) continue;
-      for (const bar of this._barsOf(box)) {
+      const bars = this._barsOf(box);
+      const local = bars.length ? this._intoBox(box, x, y) : null;
+      if (!local) continue;
+      for (const bar of bars) {
         const part = scrollBarHit(bar, local.x, local.y, this._scale);
         if (part) return { box, bar, part };
       }
@@ -26822,13 +26874,31 @@ export class HtmlViewNode extends Node {
     return null;
   }
 
+  /** A container's bars as they are drawn: overlay ones are not in a box
+   *  drawn through a matrix (`paintBarsOf`), where classic ones are. */
   private _barsOf(box: Box): ScrollBar[] {
-    return scrollBarsOf(
-      box,
-      this._scale,
-      this._barsHidden,
-      !!this._tree?.classicBars,
-    );
+    const classic = !!this._tree?.classicBars;
+    if (!classic) {
+      for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
+        if (framed.any && FRAME_ROOTS.has(at)) continue;
+        if (placedMatrix(at)) return NO_BARS;
+      }
+    }
+    return scrollBarsOf(box, this._scale, this._barsHidden, classic);
+  }
+
+  /** A logical window point in the coordinates a box is laid out in, in
+   *  device pixels: through every matrix around it and its own, and where
+   *  the scroll has a box fixed to the viewport. Null where one of them is
+   *  edge on to the viewer. */
+  private _intoBox(
+    box: Box,
+    x: number,
+    y: number,
+  ): { x: number; y: number } | null {
+    const at = this._toDocument(x, y);
+    const shift = drawnAtViewport(box) ? this._fixedShift(this.abs) : null;
+    return throughInverses(box, at.x - (shift?.x ?? 0), at.y - (shift?.y ?? 0));
   }
 
   /** `_selectionSkip`'s last answer, by the tree and its clock. */
@@ -26892,7 +26962,10 @@ export class HtmlViewNode extends Node {
   }
 
   override defaultMouseDown(ev: X11MouseEvent): void {
-    const hit = ev.button === 1 ? this._barAt(ev.x, ev.y) : null;
+    // a bar is drawn over the content and is a mouse's: a finger presses
+    // what is under it, and pans that (`touchStart`)
+    const hit =
+      ev.button === 1 && this._pan === null ? this._barAt(ev.x, ev.y) : null;
     if (!hit) {
       this.interactive?.pressLanded(this.elementAtPoint(ev.x, ev.y));
       const refused = this._noSelection || this._pan !== null;
@@ -26904,8 +26977,9 @@ export class HtmlViewNode extends Node {
     }
     const s = this._scale;
     const local = hit.box
-      ? this._toDocument(ev.x, ev.y)
+      ? this._intoBox(hit.box, ev.x, ev.y)
       : { x: ev.x * s, y: ev.y * s };
+    if (!local) return;
     const along = hit.bar.axis === 'x' ? local.x : local.y;
     if (hit.part === 'thumb') {
       this._barDrag = {
@@ -26972,8 +27046,9 @@ export class HtmlViewNode extends Node {
     const bar = bars.find((b) => b.axis === drag.axis);
     if (!bar || bar.travel <= 0) return;
     const local = drag.box
-      ? this._toDocument(ev.x, ev.y)
+      ? this._intoBox(drag.box, ev.x, ev.y)
       : { x: ev.x * this._scale, y: ev.y * this._scale };
+    if (!local) return;
     const at =
       (drag.axis === 'x' ? local.x : local.y) - drag.grab - bar.trackStart;
     const s = this._scale;
@@ -30833,6 +30908,27 @@ function sameFieldHighlights(
   );
 }
 
+/** A point of the document in the coordinates a box is laid out in, back
+ *  through its own matrix and every one around it. Null where one has no
+ *  inverse. */
+function throughInverses(
+  box: Box,
+  x: number,
+  y: number,
+): { x: number; y: number } | null {
+  const matrices: ReturnType<typeof placedMatrix>[] = [];
+  for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
+    const matrix = placedMatrix(at);
+    if (matrix) matrices.push(matrix);
+  }
+  for (let i = matrices.length - 1; i >= 0; i -= 1) {
+    const back = invert(matrices[i]!);
+    if (!back) return null;
+    [x, y] = mapPoint(back, x, y);
+  }
+  return { x, y };
+}
+
 function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
@@ -30849,6 +30945,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.colorScheme !== q.colorScheme ||
       p.accent !== q.accent ||
       p.cursor !== q.cursor ||
+      p.passedOver !== q.passedOver ||
       p.textAlign !== q.textAlign ||
       p.direction !== q.direction ||
       p.textOverflow !== q.textOverflow ||
@@ -30884,6 +30981,7 @@ function sameMedia(a: MediaRect[], b: MediaRect[]): boolean {
     const q = b[i];
     if (
       p.element !== q.element ||
+      p.passedOver !== q.passedOver ||
       p.source !== q.source ||
       p.url !== q.url ||
       p.x !== q.x ||
@@ -30928,6 +31026,7 @@ function sameEmbedded(a: EmbeddedRect[], b: EmbeddedRect[]): boolean {
     const q = b[i];
     if (
       p.element !== q.element ||
+      p.passedOver !== q.passedOver ||
       p.colorScheme !== q.colorScheme ||
       p.preferredScheme !== q.preferredScheme ||
       p.x !== q.x ||
