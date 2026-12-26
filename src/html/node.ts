@@ -18121,6 +18121,15 @@ export class HtmlViewNode extends Node {
     return !!holder && this._styleOf(holder)?.contentVisibility !== 'auto';
   }
 
+  /** Whether an element has no box because a `content-visibility`, `auto`
+   *  as much as `hidden`, skips what it is in. Laid out first. */
+  skipsElement(element: Element): boolean {
+    this._prepare(this._width);
+    const tree = this._tree;
+    if (!tree || this._ownBoxOf(tree, element)) return false;
+    return !tree.styles.has(element) && inSkipped(tree, element);
+  }
+
   private _containersMoved(tree: BoxTree): Set<Element> | null {
     const cascade = this._cascade;
     if (!cascade?.readsContainers) return null;
