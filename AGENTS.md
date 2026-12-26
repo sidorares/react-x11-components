@@ -2524,6 +2524,16 @@ reported reaches React a layout and a render later, and a Tab straight after a
 page's script changed the document found none, and went nowhere. Anything new
 that steps through the stops from a key asks `stopsNow` and not the state.
 
+**A drawing's links and `tabindex` elements are stops with no box**
+(`drawnFocusables`, SVG 2, 15.6). `BoxTree.focusables` lists every inline
+drawing's box beside the elements that are focusable themselves, and a stop of
+an element in one has the drawing's box in `Candidates.boxes` and is in no
+`byElement`, which would hand `_boxOf` the drawing for it. Whether it is
+rendered is `unrendered`'s (svg-geometry.ts), asked at each report, since a
+style in a drawing changes with no build; `checkVisibility`, a client rect and
+a script's `focus()` ask the same. **An SVG element nothing draws joins
+`NEVER_DRAWN`**, or Tab stops in a `<defs>`.
+
 **Tab's order is not the document's: it is the scopes'** (`tabOrder`, HTML
 6.6.3). A document, each shadow host, each `<slot>` of a shadow tree and a
 popover shown with an invoker are focus navigation scopes. In each, what has a
@@ -5868,7 +5878,11 @@ and no slot, no retargeting and no closed tree. `invoke` takes a step and which
 of the two passes it is in, since a target runs its capturing listeners first.
 **Anything new that dispatches goes through `dispatch`, or `runPath` with steps
 of its own**, as IndexedDB's `fireAt` does: nothing else keeps `target`,
-`composedPath()` and `window.event` true. A step's `seen` is what its listeners
+`composedPath()` and `window.event` true. **What a host's task tells goes through
+`dispatchTask`**, whose every callback has the microtasks it queued run before
+the next (HTML 8.1.4.4), as a browser does where the script stack is empty; an
+event a page's script dispatches has the script under it, and runs none.
+A step's `seen` is what its listeners
 hear it as, the window for `windowTarget`. A touch event's touches are
 retargeted at each step as well (`touchesSeenAt`, a path's touch target list),
 and against the document once it is over, so a kept `Touch` names no node of a
@@ -7187,6 +7201,11 @@ closes a way out a DOM binding opens by accident:
   the page, and a listener that checks `e.source` never heard it.
   **Anything new that answers who is calling reads `incumbentWindow`**
   before `G`.
+  What a frame's realm of its own posts to a window of another realm is copied
+  there, in that realm's classes, which know none of the poster's: a platform
+  object the copy finds no class for, a blob or an image's data, is serialized
+  by the realm that posted it (`foreignCloned`). A frame's
+  `parent.postMessage(new Blob([…]))` was a `DataCloneError`.
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,
@@ -8475,31 +8494,50 @@ closes a way out a DOM binding opens by accident:
   no native object says, and which the prototype names as its
   `constructor`. So **anything new that constructs one of them inside the
   facade asks the proxy, `wasmTypes[name]`, or it has no `type()`**.
-- **Cross-origin isolation is "logical" at most, and that is a decision**
-  (`isolationModeOf`, HTML 7.1.2.1). A realm is a `node:vm` context in the
-  host's isolate, so only a process counts, and no process here qualifies yet:
-  inline `<Html>` shares the application's, and a browser tab's pane outlives
-  its documents, loads every site's cookies (`CookieJar`) and the shared HTTP
-  cache, and enforces no COEP. So `crossOriginIsolated` is false, and a
-  `SharedArrayBuffer` is no message's, whatever the headers: claiming it would
-  hand a page a shared-memory timer in a process holding other sites' secrets.
-  **`'concrete'` is a host's grant, never a page's and never a default**
-  (`HostSeams.crossOriginIsolation`, `docs/prd-cross-origin-isolation.md`,
-  designed and not built): a host says its process holds nothing of a site
-  that did not consent, and a realm is isolated only where that grant and its
-  group's COOP and COEP meet. The conformance runner, whose process holds only
-  WPT's, may grant it; the example browser only in a pane made fresh for the
-  group, with its cookies, cache and key secret narrowed; inline hosts never.
-  **`crossOriginIsolated` and shared memory crossing a thread or a realm are
-  one decision**: either alone changes nothing a page can time, or nothing it
-  can use. What the mode does decide today is the constructor: a
-  group whose top-level document sent COOP `same-origin` and COEP over a secure
-  context is `logical` and keeps it, and any other realm is `none` and has no
-  `SharedArrayBuffer` global (the facade deletes it as it installs). A dedicated
-  worker is its owner's mode (`WorkerInit.isolated`), and a shared and a service
-  worker `none`. **Anything in the facade that asks whether a value is a
-  `SharedArrayBuffer` asks its tag**, never `instanceof` behind a `typeof`: a
-  shared `WebAssembly.Memory`'s buffer is one where the global is gone.
+- **Cross-origin isolation is a host's grant about its process, never a
+  page's and never a default** (`HtmlScripts.crossOriginIsolation`,
+  `isolationModeOf`, HTML 7.1.2.1, docs/prd-cross-origin-isolation.md). A realm
+  is a `node:vm` context in the host's isolate, so only a process counts, and
+  nearly none qualifies: inline `<Html>` shares the application's, and a
+  browser tab's pane outlives its documents and loads every site's cookies
+  (`CookieJar`) and the shared HTTP cache. Two threads that share memory are a
+  clock, and one in a process holding other sites' secrets reads them. So a
+  host says `'concrete'` only of a process that holds nothing of anyone who
+  did not consent: the conformance runner's holds only WPT's, and says it;
+  the example browser may once a pane is made fresh for the group, with its
+  cookies, cache and key secret narrowed; an inline host never. A realm is
+  `concrete` where that grant and its group's COOP and COEP meet, `logical`
+  where only the headers do, which keeps the `SharedArrayBuffer` constructor
+  and shares nothing, and `none` elsewhere, with no such global. A dedicated
+  worker is of its owner's mode and cluster (`WorkerInit.isolation`), and a
+  shared or a service worker of its own, which its script's response says once
+  it is in (`workerIsolation`, `__workerIsolated`). **`crossOriginIsolated` and
+  shared memory crossing a thread or a realm are one decision**: either alone
+  changes nothing a page can time, or nothing it can use. **Anything in the
+  facade that asks whether a value is a `SharedArrayBuffer` asks its tag**,
+  never `instanceof` behind a `typeof`: a shared `WebAssembly.Memory`'s buffer
+  is one where the global is gone.
+- **Shared memory is the one object that crosses the bridge, and what comes
+  back was made in the page's realm** (`scripts/shared-memory.ts`, the
+  engine's `memory` op). A copy is a new object over the same memory, which no
+  script can make: the host posts the value through a port moved into the
+  realm's context (`moveMessagePortToContext`), so the runtime makes it there,
+  and it was never the host's, whose `constructor.constructor` is the host's
+  `Function`. A message is text, so memory crosses as a token (`SA`, `SM`), the
+  value waiting on the host for the realm the message is read in, and going to
+  another thread beside the text (`besideText`, `arrived`). Four things are
+  load-bearing. **The host decides who takes it**: a value is kept with the
+  agent cluster it was left by, and only a realm of that cluster collects it
+  (`memoryCluster`), whatever text it was handed. **Anything new that posts a
+  serialized message to a thread sends `besideText` with it, and what hears it
+  calls `arrived` first**, or a buffer in it is a `messageerror`. **A shared
+  `WebAssembly.Memory`'s `buffer` is the host's to answer** (`bufferOf`): V8
+  before 14 makes the buffer of a memory another thread grew in whichever
+  realm is running as it hears of it, the host's in a page that waits, so the
+  prototype's getter was a way out of the context. And **a memory that is not
+  shared is asked nothing by the host**, since its getter would make the
+  buffer the page has yet to read. Bun has no such port, so its realms are at
+  most `logical` (`SHARES_MEMORY`).
 - **A document's embedder policy is the host's, and a local document's is its
   creator's** (`DomHost.embedderPolicy`, `embedderPolicyOf`, HTML 7.1.4): its
   response's `Cross-Origin-Embedder-Policy` over a secure context, and for an
@@ -8870,6 +8908,9 @@ scroll at a document's load does not yet.
   only the attribute, a traversal and a reload make a srcdoc document, and
   a `location` or a `window.open()` of `about:srcdoc` is a network error
   (WPT's about-srcdoc-navigation-blocked).
+  An entry of a frame's own session is at that address of the parent's, so
+  what loads one again goes by `entryAddress`, or a srcdoc frame that reloads
+  shows the page it is in.
   A srcdoc document's realm is at its parent's address, which is its base
   and its origin (`frames()`), and shows `about:srcdoc`: **what a page reads
   as its location or `URL` asks `shownLocation`, and what resolves or
@@ -8993,7 +9034,10 @@ scroll at a document's load does not yet.
   Navigation API disabled (`ctx.disabled`), where `navigation.reload()`
   does nothing, so **a `location` reloads through the API only where it is
   not disabled**, and through the host's `frameNavigate` otherwise: the
-  frame heard no `load` of its reload. **A host follows the session, and a
+  frame heard no `load` of its reload. A document of an opaque origin has it
+  disabled as well, and its `reload()` loads it again all the same, told to
+  nobody: **what the API does where it is disabled asks `ctx.initial`**, or a
+  sandbox's `location.reload()` does nothing. **A host follows the session, and a
   document with no scripts is the host's to show it**: `onChange` tells a
   host each change a microtask after it (`changed`, in `session.ts`), which
   is how the example browser's address bar follows a single-page app's
@@ -10709,6 +10753,7 @@ cannot say carries it as `slant`, in `RUN_FIELDS` as `stretch` is. **Anything
 that matches a face of the document's asks `bestFace` with a `Slant`**, or an
 italic under `oblique-only` is set in the oblique face, and an oblique in the
 italic one.
+And a style that has no bold made of a lighter face (`font-synthesis-weight: none`) says so on its run (`synthesizesBold`), since the setting otherwise leaves such a bold to the engine, which moves the weight axis past the rule (`emboldened`).
 Among oblique faces the angle decides, an upright face being one of 0deg, so an oblique falls back through the smaller angles to the upright before an italic, and an upright to the obliques before an italic (csswg-drafts#9389).
 So **anything that matches a face hands `bestFace` the angle too**, as `setting`, `note` and `arrivals` do, or the face a style is set in is not the one that was loaded for it; and an upright that fell to an oblique face sets its `slnt` at the angle of its rule nearest 0deg (`slantAxes`).
 A page's `font-variation-settings` is the run's own `variations` from the start (`runFor`), in any family, since it is what the page asked of whatever font sets the text, and one object a value (`variationSettingsOf`).

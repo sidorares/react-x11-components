@@ -91,6 +91,32 @@ const BOXES =
 const LOGS = (types: string[], at = 'document') =>
   `<script>for (const n of ${JSON.stringify(types)}) ${at}.addEventListener(n, (e) => console.log(n + '@' + (e.target.id || e.target.localName)), true);</script>`;
 
+test('a user’s click runs the microtasks one listener queued before the next listener, and before its default action', async () => {
+  // HTML 8.1.4.4, "clean up after running script": the stack is empty once
+  // each callback of the user's event returns. A click a script makes has
+  // the script under it, and its microtasks wait for the script
+  const p = await page(
+    '<style>body{margin:0}form{height:100px;margin:0}button{width:100px;height:100px}</style>' +
+      '<form id="f"><button id="b"></button></form><script>' +
+      'var r = [], b = document.getElementById("b"), f = document.getElementById("f");' +
+      'function on(at, name) { at.addEventListener("click", function () {' +
+      '  r.push(name);' +
+      '  Promise.resolve().then(function () { r.push(name + " promise " + (window.event && window.event.type)); });' +
+      '}); }' +
+      'on(b, "button"); on(f, "form");' +
+      'f.addEventListener("submit", function (e) { e.preventDefault(); r.push("submit"); console.log(r.join(", ")); r = []; });' +
+      'b.click();' +
+      '</script>',
+  );
+  await p.move(20, 20);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, [
+    'button, form, submit',
+    'button promise undefined, form promise undefined, button, button promise click, form, form promise click, submit',
+  ]);
+});
+
 test('the boundary events go to what is under the pointer, the pointer’s before the mouse’s, and then the move', async () => {
   const p = await page(
     BOXES +
