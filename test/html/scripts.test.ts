@@ -8248,14 +8248,21 @@ test('a string handed to a timer is run as the script that set it, whose base UR
       '<base href="lib/"></head><body><p id="out"></p>' +
       '<script nonce="n">' +
       'window.all = [];' +
-      'window.told = (name) => { all.push(name); if (all.length === 4) ' +
+      'window.told = (name) => { all.push(name); if (all.length === 6) ' +
       "document.getElementById('out').textContent = all.sort().join(' '); };" +
       "document.querySelector('base').href = 'https://example.test/other/';" +
       // a global of its own, and an error the page's
       'setTimeout("let mine = 1; var ours = 2;");' +
+      // one a string sets has that string's script too
+      'setTimeout(\'setTimeout("import(`./v.js`).then((m) => told(m.name + 2), (e) => told(e.name))")\');' +
+      // and a function's is the script it is in, whichever calls it: the two
+      // are on one line of the page
+      'window.later = () => ' +
+      "setTimeout('import(`./v.js`).then((m) => told(m.name + 3), (e) => told(e.name))');" +
       'setTimeout("told(mine + ours + \' \' + window.ours)");' +
       timed +
       '</script>' +
+      '<script nonce="n">later();</script>' +
       '<script nonce="n" src="https://example.test/dir/far/loader.js"></script>' +
       '<script nonce="n" type="module" src="https://example.test/dir/mod/m.js"></script>',
     {
@@ -8273,7 +8280,11 @@ test('a string handed to a timer is run as the script that set it, whose base UR
     },
   );
   await settled(doc, 'out', (text) => text !== '');
-  assert.equal(doc.text('out'), '3 2 landed lib module', doc.logs.join('\n'));
+  assert.equal(
+    doc.text('out'),
+    '3 2 landed lib lib2 lib3 module',
+    doc.logs.join('\n'),
+  );
 });
 
 test("an import map's keys are URLs as specifiers are, and a key mapped to nothing or a step above a prefix is an error no other map is asked past", async () => {
