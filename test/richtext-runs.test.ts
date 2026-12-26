@@ -274,10 +274,11 @@ test('runs that touch and draw one rule are underlined in one stretch', () => {
   ]);
   const { ctx, fills } = recorder();
   paintRunRules(ctx, words, 3, 0);
+  // each ends on the pixel nearest its end, which is where the next starts
   assert.deepStrictEqual(fills, [
-    ['#00f', 3, 14, 76, 1],
-    ['#f00', 78, 14, 11, 1],
-    ['#f00', 88, 14, 11, 3],
+    ['#00f', 3, 14, 75, 1],
+    ['#f00', 78, 14, 10, 1],
+    ['#f00', 88, 14, 10, 3],
     ['#00f', 123, 14, 10, 1],
   ]);
   // a right-to-left stretch's runs come last first
@@ -512,9 +513,9 @@ test('runs that touch are struck through in one stretch, a font size at a time',
   const { ctx, fills } = recorder();
   paintRunRules(ctx, words, 3, 0);
   assert.deepStrictEqual(fills, [
-    ['#f00', 3, 26, 51, 2],
-    ['#f00', 53, 20, 61, 2],
-    ['#00f', 113, 26, 11, 2],
+    ['#f00', 3, 26, 50, 2],
+    ['#f00', 53, 20, 60, 2],
+    ['#00f', 113, 26, 10, 2],
   ]);
 
   // A word the face has no glyphs for is set in another at the same size,
