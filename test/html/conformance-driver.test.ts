@@ -83,6 +83,28 @@ const PAGES = {
     window.close();
     new BroadcastChannel('closing').postMessage([who, window.closed ? 'closed' : 'stays']);
   </script>`,
+  'presses.html': `${LOAD}<script>
+    onmessage = function (e) { end(e.data); };
+    window.open('framing.html');
+  </script>`,
+  // a frame of another origin well inside a window the test opened, one
+  // with an origin of none
+  'framing.html': `<!doctype html><div style="height: 300px"></div>
+    <iframe sandbox="allow-scripts" id="f"></iframe><script>
+    document.getElementById('f').src =
+      'http://not-web-platform.test:' + location.port + '/pressed.html';
+  </script>`,
+  'pressed.html': `<!doctype html><script>window.test_driver_internal = {};</script>
+    <script src="/resources/testdriver-vendor.js"></script>
+    <button id="b">press</button><script>
+    onload = function () {
+      var b = document.getElementById('b');
+      b.onclick = function (e) { top.opener.postMessage('pressed ' + e.isTrusted, '*'); };
+      test_driver_internal.click(b).catch(function (e) {
+        top.opener.postMessage('failed: ' + e, '*');
+      });
+    };
+  </script>`,
   'target.html': `<!doctype html><script>
     new BroadcastChannel('driver').postMessage('loaded at ' + location.pathname);
   </script>`,
@@ -156,6 +178,12 @@ test("Get All Cookies answers the document's cookies as WebDriver serializes the
 test('a window WebDriver made is not its own to close once it has a second entry, and one a page opened is', async () => {
   // HTML 7.2.2.1, "script-closable" (WPT's open-close/script-closable-webdriver)
   assert.deepEqual(await named('closes.html'), ['driver stays, page closed']);
+});
+
+test('a frame of another origin in a window the test opened presses its own button, a sandboxed one too', async () => {
+  // the vendor script cannot say what window it is in, nor how far into it
+  // (WPT's cross-origin-top-navigation-with-user-activation)
+  assert.deepEqual(await named('presses.html'), ['pressed true']);
 });
 
 test('a fragment the document went to is no load of it, where a popstate handler pushed past it before the runner heard', async () => {
