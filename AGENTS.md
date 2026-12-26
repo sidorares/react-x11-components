@@ -8974,7 +8974,10 @@ scroll at a document's load does not yet.
   Navigation API disabled (`ctx.disabled`), where `navigation.reload()`
   does nothing, so **a `location` reloads through the API only where it is
   not disabled**, and through the host's `frameNavigate` otherwise: the
-  frame heard no `load` of its reload. **A host follows the session, and a
+  frame heard no `load` of its reload. A document of an opaque origin has it
+  disabled as well, and its `reload()` loads it again all the same, told to
+  nobody: **what the API does where it is disabled asks `ctx.initial`**, or a
+  sandbox's `location.reload()` does nothing. **A host follows the session, and a
   document with no scripts is the host's to show it**: `onChange` tells a
   host each change a microtask after it (`changed`, in `session.ts`), which
   is how the example browser's address bar follows a single-page app's

@@ -766,6 +766,41 @@ test("a frame's marginwidth and marginheight are its document's body's, under th
   assert.equal(await until(s, 'blank'), '70px');
 });
 
+test('a document of an opaque origin loads again as it asks to, by its location and by its navigation, which hears nothing of it', async () => {
+  // its Navigation API is disabled (HTML 7.2.6.1), and `navigation.reload()`
+  // did nothing there, nor `location.reload()`, which goes through it: a
+  // sandboxed page never came back (WPT's origin-from-messageevent-opaque)
+  const reloads = (how: string): string =>
+    script(`
+      navigation.onnavigate = () => parent.postMessage('${how} told', '*');
+      parent.postMessage('${how} ran', '*');
+      onmessage = () => {
+        const p = ${how}.reload();
+        for (const x of [p?.committed, p?.finished]) {
+          x?.then(() => parent.postMessage('${how} settled', '*'),
+            () => parent.postMessage('${how} settled', '*'));
+        }
+      };
+    `);
+  const s = await scene(
+    `${script(`
+      const ran = {};
+      addEventListener('message', (e) => {
+        ran[e.data] = (ran[e.data] ?? 0) + 1;
+        if (!e.data.endsWith('ran')) console.log('unexpected', e.data);
+        else if (ran[e.data] === 1) e.source.postMessage('again', '*');
+        else console.log('again', e.data, ran[e.data]);
+      });
+    `)}<iframe sandbox="allow-scripts" srcdoc="${escapeQuotes(reloads('navigation'))}"></iframe>
+    <iframe sandbox="allow-scripts" src="${FRAME}"></iframe>`,
+    { [FRAME]: reloads('location') },
+  );
+  assert.equal(await until(s, 'again navigation ran'), '2');
+  assert.equal(await until(s, 'again location ran'), '2');
+  await settle();
+  assert.ok(!s.logs.some((l) => l.includes('unexpected')), s.logs.join('\n'));
+});
+
 test("a sandbox's srcdoc reads the origin it has, which its blob URLs say", async () => {
   const s = await scene(
     `<iframe sandbox="allow-scripts" srcdoc="${escapeQuotes(

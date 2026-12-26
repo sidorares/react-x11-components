@@ -62282,8 +62282,15 @@ export function installDom(
       const refused = unloadingRefusal(s, 'reload');
       if (refused) return earlyError(refused);
       // nothing is told of a reload of a document whose navigations go
-      // untold, and what it hands back never settles
-      if (s.ctx.disabled?.()) return resultOf(makeTracker());
+      // untold, and what it hands back never settles: an initial
+      // `about:blank` stays as it is, and one of an opaque origin, a
+      // sandbox's or a `data:` one, is loaded again all the same (WPT's
+      // origin-from-messageevent-opaque), as its `location.reload()` is,
+      // which comes through here
+      if (s.ctx.disabled?.()) {
+        if (!s.ctx.initial?.()) s.ctx.reload(navState);
+        return resultOf(makeTracker());
+      }
       const tracker = makeTracker();
       const url = currentOf(s).url;
       const went = navigateWith(
