@@ -34804,8 +34804,8 @@ test("what a frame's document scrolls to is scrolled to in the page around it, b
     () => `${text('page', 'out')} ${scrolled.length}`,
     (t) => t === 'done 2',
   );
-  // the second frame's content box to the top, and the third's to the end:
-  // its own viewport has 380px of the 420 above the element's end past it
+  // the second frame's content box at the top, and the foot of the third's,
+  // where its own viewport has the element, at the bottom
   assert.deepEqual(
     scrolled.sort((a, b) => a[1] - b[1]),
     [
