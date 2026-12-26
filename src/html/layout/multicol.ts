@@ -53,7 +53,9 @@ import {
 } from './block.js';
 import { lanesAreRows, rowSubgrid } from './css-grid.js';
 import type { FontsLike } from './inline.js';
+import { LINE_GAPS, pastLine } from './annotations.js';
 import {
+  annotated,
   CLEARED_FROM,
   PUSHED_FROM,
   COLUMN_BOXES,
@@ -713,9 +715,11 @@ function gather(
     let under = box.contentY;
     for (const line of lines) {
       // room a line was set below — a `<br clear>`, a line that did not
-      // fit beside a float — is no margin for a break to drop
-      if (line.y - under > EPS) {
-        const room = space(under, line.y, box, into);
+      // fit beside a float — is no margin for a break to drop, where what
+      // an annotation moved it down by is one
+      const gap = annotated.any ? (LINE_GAPS.get(line) ?? 0) : 0;
+      if (line.y - gap - under > EPS) {
+        const room = space(under, line.y - gap, box, into);
         first ??= room;
       }
       under = line.y + line.height;
@@ -3635,6 +3639,8 @@ export function rowGridOf(box: Box, limit: number): RowGrid | null {
  * the container's first formatted line alone, where it has one. The
  * innermost trim wins: a line a box in it trimmed already is left as it
  * is, and so is one in a box that trims that side and does not clone.
+ * An annotation past such a line takes room of the column instead, and so
+ * is a trim of less than nothing (`pastLine`).
  * Null where nothing trims: nothing is asked of the columns then.
  */
 function trimmedColumns(
@@ -3648,7 +3654,9 @@ function trimmedColumns(
     return trim === 'trim-both' || trim === (end ? 'trim-end' : 'trim-start');
   };
   const cloning = gathered.cloned.filter((b) => b.style.textBoxTrim !== 'none');
-  if (box.style.textBoxTrim === 'none' && !cloning.length) return null;
+  if (box.style.textBoxTrim === 'none' && !cloning.length && !annotated.any) {
+    return null;
+  }
   const lineOf = new Map<Group, LineBox>();
   for (const [line, unit] of gathered.lines) {
     if (unit.group.block === unit.block) lineOf.set(unit.group, line);
@@ -3684,6 +3692,15 @@ function trimmedColumns(
         const own =
           i === 0 && !end ? line === first : trimmedBy(group.block, end);
         if (own) by = columnLineTrim(fonts, line, group.block, end);
+        // and the room an annotation past the line takes of the column, as
+        // where a formatting context starts, but for what the line stands
+        // down in its group already
+        const past = annotated.any && pastLine(line, group.block, fonts);
+        if (past && !end && i > 0) {
+          by -= Math.max(0, past.start - (line.y - group.top));
+        } else if (past && end) {
+          by -= Math.max(0, past.end - (group.bottom - line.y - line.height));
+        }
       }
       memo.set(key, by);
     }
