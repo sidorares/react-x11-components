@@ -221,7 +221,7 @@ test("a list item's marker goes to the column its first line does, where the ite
       `${marker.x} before ${edge}, ${html}`,
     );
     assert.ok(
-      marker.y >= y && marker.y < y + 20,
+      marker.y >= y - 5 && marker.y < y + 15,
       `${marker.y} on the line at ${y}, ${html}`,
     );
   }
