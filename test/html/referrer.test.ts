@@ -49,6 +49,11 @@ test('each policy says what it says, of the same origin, another and an insecure
   }
   // nothing of a page that is not the web's
   assert.equal(determineReferrer('about:blank', same, 'unsafe-url'), null);
+  // a blank is trustworthy, and another origin (Secure Contexts 3.1)
+  assert.equal(
+    determineReferrer(PAGE, 'about:blank', 'strict-origin-when-cross-origin'),
+    `${new URL(PAGE).origin}/`,
+  );
   assert.equal(determineReferrer('data:,x', same, 'unsafe-url'), null);
   // a URL past 4096 goes as its origin
   const long = `https://a.example/${'x'.repeat(5000)}`;
@@ -341,7 +346,9 @@ test("<Html> asks for what an element loads under its referrerpolicy, else the d
       `<html><head>${head}</head><body>` +
         '<img src="https://a.example/plain.png">' +
         '<img src="https://a.example/own.png" referrerpolicy="unsafe-url">' +
-        '</body></html>',
+        // SVG 2, 12.3; WPT's svg/embedded/image-referrerpolicy
+        '<svg><image href="https://a.example/drawn.png" ' +
+        'referrerpolicy="same-origin" /></svg></body></html>',
       400,
       {
         baseUrl: 'https://a.example/',
@@ -355,12 +362,14 @@ test("<Html> asks for what an element loads under its referrerpolicy, else the d
     return [
       asked.get('https://a.example/plain.png'),
       asked.get('https://a.example/own.png'),
+      asked.get('https://a.example/drawn.png'),
     ];
   };
-  assert.deepEqual(await run(''), [undefined, 'unsafe-url']);
+  assert.deepEqual(await run(''), [undefined, 'unsafe-url', 'same-origin']);
   assert.deepEqual(await run('', [['referrer-policy', 'origin']]), [
     'origin',
     'unsafe-url',
+    'same-origin',
   ]);
   // a <meta> over the response's, the last that says one
   assert.deepEqual(
@@ -369,7 +378,7 @@ test("<Html> asks for what an element loads under its referrerpolicy, else the d
         '<meta name="referrer" content="nonsense">',
       [['referrer-policy', 'origin']],
     ),
-    ['no-referrer', 'unsafe-url'],
+    ['no-referrer', 'unsafe-url', 'same-origin'],
   );
 });
 

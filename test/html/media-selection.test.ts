@@ -13,58 +13,12 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { FetchRequest } from '../../src/html/scripts/host.js';
-import { FONTS, PAGE, h } from './harness.js';
+import { FONTS, PAGE, h, mp4 } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
 
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
-
-/** An MP4 of `seconds` whose `moov` is first, and some media after it:
- *  a track for each handler in `handlers`, or one that names none. */
-function mp4(seconds: number, handlers: string[] = []): Uint8Array {
-  const u32 = (n: number) => [
-    (n >>> 24) & 255,
-    (n >>> 16) & 255,
-    (n >>> 8) & 255,
-    n & 255,
-  ];
-  const box = (type: string, content: number[]) => [
-    ...u32(content.length + 8),
-    ...[...type].map((c) => c.charCodeAt(0)),
-    ...content,
-  ];
-  const mvhd = new Array<number>(100).fill(0);
-  mvhd.splice(12, 8, ...u32(1000), ...u32(seconds * 1000));
-  const tkhd = new Array<number>(84).fill(0);
-  tkhd.splice(76, 8, ...u32(320 * 65536), ...u32(240 * 65536));
-  const head = [
-    ...box('ftyp', [...'isom'].map((c) => c.charCodeAt(0)).concat(0, 0, 2, 0)),
-    ...box('moov', [
-      ...box('mvhd', mvhd),
-      ...(handlers.length ? handlers : ['']).flatMap((handler) =>
-        box('trak', [
-          ...box('tkhd', handler === 'soun' ? new Array(84).fill(0) : tkhd),
-          ...(handler
-            ? box(
-                'mdia',
-                box('hdlr', [
-                  ...new Array(8).fill(0),
-                  ...[...handler].map((c) => c.charCodeAt(0)),
-                  ...new Array(13).fill(0),
-                ]),
-              )
-            : []),
-        ]),
-      ),
-    ]),
-    ...u32(50_008),
-    ...[...'mdat'].map((c) => c.charCodeAt(0)),
-  ];
-  const bytes = new Uint8Array(head.length + 50_000);
-  bytes.set(head);
-  return bytes;
-}
 
 /** A page whose media loads over a network: `clip.mp4` plays, and
  *  `broken.mp4` fails a moment later, as WPT's `delayed-broken-video.py`
@@ -86,15 +40,19 @@ async function page(body: string, fetched: string[] = []): Promise<unknown> {
           void logs.push(`${level}: ${text}`),
         fetch: async (request: FetchRequest) => {
           fetched.push(request.url);
+          // `?to=` is a redirect there, told of as a network tells one
+          const to = new URL(request.url).searchParams.get('to');
+          if (to) request.nextHop?.(to);
+          const url = to ?? request.url;
           const clip =
-            clips[request.url.slice(request.url.lastIndexOf('/') + 1)];
+            clips[url.slice(url.lastIndexOf('/') + 1).replace(/#.*$/, '')];
           const ok = !!clip;
           if (!ok) await new Promise((r) => setTimeout(r, 60));
           return {
-            url: request.url,
+            url,
             status: ok ? 200 : 404,
             statusText: ok ? 'OK' : 'Not Found',
-            redirected: false,
+            redirected: !!to,
             headers: [
               ['content-type', 'video/mp4'],
               ['content-length', String(ok ? clip.length : 0)],
@@ -273,6 +231,35 @@ test("the document's load waits for a media element still choosing its source", 
   assert.deepEqual(told, [true, 3]);
 });
 
+test('a video that came by another origin on its way taints what it is drawn on, whichever way it went', async () => {
+  // WPT's createImageBitmap-origin ("redirected to cross-origin
+  // HTMLVideoElement"): it went by the address in `src` alone, so a redirect
+  // from the page's origin, or a `<source>`, was the page's to read
+  const other = 'https://other.example/clip.mp4';
+  const own = new URL('clip.mp4', PAGE).href;
+  const read = await page(
+    `<script>${OUT}
+       function read(set) { return new Promise(function (go) {
+         var v = document.createElement('video'); v.preload = 'auto';
+         v.oncanplaythrough = function () { createImageBitmap(v).then(function (b) {
+           var x = document.createElement('canvas').getContext('2d'); x.drawImage(b, 0, 0);
+           try { x.getImageData(0, 0, 1, 1); go('read'); } catch (e) { go(e.name); } }); };
+         set(v); }); }
+       function src(url) { return function (v) { v.src = url; }; }
+       Promise.all([read(src('clip.mp4')), read(src('${other}')), read(src('a?to=${other}')),
+         read(src('${other}?to=${own}')),
+         read(function (v) { var s = document.createElement('source'); s.src = '${other}'; v.append(s); })]).then(out);
+     </script>`,
+  );
+  assert.deepEqual(read, [
+    'read',
+    'SecurityError',
+    'SecurityError',
+    'SecurityError',
+    'SecurityError',
+  ]);
+});
+
 test('what a media element fetches is a resource timing entry of its own name, once the fetch is over, a failed one too', async () => {
   const entries = await page(
     `<script>${OUT}
@@ -308,4 +295,25 @@ test("a cue's enter is told before its exit where both fall at one time, a cue t
      v.play();</script>`,
   );
   assert.deepEqual(out, ['enter', 'exit']);
+});
+
+test('a seek before there is a source is where the media starts, over the start its URL names', async () => {
+  // HTML 4.8.11.5's default playback start position: kept through the load
+  // that finds the media, which is sought there once its metadata is in
+  const seeks = await page(
+    `<script>${OUT}
+       var v = document.createElement('video'), seen = [];
+       v.onseeked = function () {
+         seen.push(v.currentTime);
+         if (seen.length === 1) {
+           // the media it had started is not where the next one starts
+           v.onloadeddata = function () { out(seen.concat(v.currentTime)); };
+           v.src = 'av.mp4';
+         }
+       };
+       v.currentTime = 1.5;
+       v.src = 'clip.mp4#t=3';
+     </script>`,
+  );
+  assert.deepEqual(seeks, [1.5, 0]);
 });
