@@ -737,7 +737,13 @@ export class AnimationTimeline {
       const left = rate > 0 ? at.left : Math.max(0, time - timing.delay);
       // in its delay, under way, or filling forwards: what it sets acts as
       // named in `will-change` (Web Animations 1, 5.6)
-      if (phase !== 'after' || progress !== null) {
+      // — or ahead of its active phase the way it plays, which a page may
+      // have turned round
+      if (
+        progress !== null ||
+        phase === 'active' ||
+        (phase === 'before' ? rate > 0 : rate < 0)
+      ) {
         willChange |= animatedWillChange(rule);
         visibility ||= showsThrough(rule);
       }
@@ -866,6 +872,17 @@ export class AnimationTimeline {
       }
     }
     return any;
+  }
+
+  /** Whether a scroll or a layout moved the timeline of a scroll-driven
+   *  animation since a frame last sampled it (`restyleScrolled`). */
+  scrolledOwed(): boolean {
+    for (const targets of this._targets.values()) {
+      for (const target of targets.values()) {
+        if (target.scrolled && target.next === 0) return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1127,6 +1144,12 @@ export class AnimationTimeline {
     pseudo = '',
   ): readonly (Readonly<Running> | null)[] | null {
     return this._targets.get(el)?.get(pseudo)?.running ?? null;
+  }
+
+  /** When an element's own animations are next due a frame, as they were
+   *  last sampled; Infinity where none is. */
+  dueAt(el: object): number {
+    return this._targets.get(el)?.get('')?.next ?? Infinity;
   }
 
   /**
