@@ -10050,6 +10050,12 @@ in turn, eight deep, and the image is in once they are.
 An inline drawing's text is set in its box's font where it names none, as a
 browser sets it, so a family it gives as `var(--font-sans)`, which only the
 page could answer, is the page's.
+So are its `letter-spacing`, `word-spacing`, `text-transform` and
+`white-space`.
+Each of those, `text-anchor`, `dominant-baseline` and `alignment-baseline` is
+read from a rule as well as from an attribute or a `style`, and measured so by
+`getBBox`: a chart's `.label { text-anchor: middle }` centres its labels.
+A `font` in a `style` sets the text it is on, or in, as one in a rule does.
 A mask in a drawing is drawn on the surfaces the document's own masks are,
 which is what lets it mask on macOS, where the context has no surface of ntk's
 to make.

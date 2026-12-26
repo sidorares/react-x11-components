@@ -87,6 +87,22 @@ async function run(body: string, markup = ''): Promise<unknown> {
   return JSON.parse(logs[0]);
 }
 
+test("a text's box is anchored by the text-anchor a rule or its style gives it, as by its attribute", async () => {
+  // mermaid and every chart library measure a label by getBBox, and one a
+  // class centred was measured from its point on
+  const out = (await run(
+    'const box = (id) => { const b = document.getElementById(id).getBBox(); return [Math.round(b.x + b.width / 2), Math.round(b.x + b.width)]; };' +
+      'return ["a", "b", "c", "d"].map(box);',
+    '<style>#b { text-anchor: middle } .e { text-anchor: end }</style>' +
+      '<text id="a" x="100" y="20" text-anchor="middle">label</text>' +
+      '<text id="b" x="100" y="20">label</text>' +
+      '<g class="e"><text id="c" x="100" y="20">label</text></g>' +
+      '<text id="d" x="100" y="20" style="text-anchor: end">label</text>',
+  )) as number[][];
+  assert.deepEqual([out[0][0], out[1][0]], [100, 100], 'about its middle');
+  assert.deepEqual([out[2][1], out[3][1]], [100, 100], 'up to its end');
+});
+
 test("an SVG length in a container's units is of the nearest size container, and setting it writes user units", async () => {
   // CSS Conditional 5, 3.1: they were the viewport's, 400 wide (WPT's
   // container-units-svglength)

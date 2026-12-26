@@ -11440,6 +11440,15 @@ tells it the image's `<svg>` is `:root` (the cascade's own `:root` is
 the cascade, and the cascade must not import `svg.ts` back — which is why
 `svgSizeHint` lives in `cascade.ts`.
 
+**A property of a drawing's text is one `SvgView` reads, and reaches it by
+three ways** (`text-anchor`, `dominant-baseline`, `letter-spacing` and their
+kin in `shapes.ts`): a rule, which only a property in `PROPS` gives; the page
+around the drawing, for those its box inherits (`textInherited`, and
+`ROOT_BOX_PROPS` so the root takes no rule of them twice); and a `style`,
+which `SvgView` reads itself but for a `font`, whose shorthand has the element
+resolved (`INLINE_FONT`). What measures text reads each through
+`styledProperty`, or a label is measured where it is not drawn.
+
 **A custom property a rule sets on a drawing's element is the element's**
 (`_ruleCustoms`, `_customQueue`). The drawing's cascade asks the rules of its
 shapes' properties alone, so `rect { --length: 100px }` set nothing any

@@ -235,6 +235,60 @@ const blinking = (loops?: number) =>
     ],
   });
 
+/** `font: bold 24px monospace` as presentation attributes. */
+const FONT_ATTRIBUTES =
+  'font-weight="bold" font-size="24" font-family="monospace"';
+
+metric(
+  "a stylesheet's text-anchor, baseline, spacing and case reach a drawing's text, as does a font in a style, and what the page sets around it",
+  async () => {
+    // `.label { text-anchor: middle }` is how a chart centres its labels,
+    // and `<g style="font: 10px sans-serif">` how d3 sets them: neither
+    // reached the drawing, whose text started at its point at 16px
+    const drawn = async (body: string, css = '') => {
+      const { result, el } = await renderWithBytes(
+        `<style>body { margin: 0 } svg { display: block } ${css}</style>${body}`,
+        {},
+      );
+      const pixels = await snapshot(result, el);
+      await cleanup();
+      return pixels;
+    };
+    const svg = (inner: string) =>
+      `<svg width="300" height="60">${inner}</svg>`;
+    const text = (attrs: string) =>
+      svg(`<g ${attrs}><text class="t" x="150" y="30">Willing em</text></g>`);
+    const cases: Array<[string, string, string]> = [
+      ['text-anchor: middle', '', 'text-anchor="middle"'],
+      ['text-anchor: end', '', 'text-anchor="end"'],
+      ['dominant-baseline: hanging', '', 'dominant-baseline="hanging"'],
+      ['letter-spacing: 3px', '', 'letter-spacing="3"'],
+      ['letter-spacing: .5em', '', 'letter-spacing=".5em"'],
+      ['word-spacing: 12px', '', 'word-spacing="12"'],
+      ['text-transform: uppercase', '', 'text-transform="uppercase"'],
+      ['', 'style="font: bold 24px monospace"', FONT_ATTRIBUTES],
+    ];
+    const plain = await drawn(text(''));
+    for (const [rule, style, attributes] of cases) {
+      const ours = await drawn(text(style), rule && `.t { ${rule} }`);
+      const theirs = await drawn(text(attributes));
+      assert.strictEqual(bytesApart(ours, theirs), 0, rule || style);
+      assert.ok(bytesApart(ours, plain) > 0, `${rule || style} does something`);
+    }
+    // and what the page around the drawing sets its text by
+    assert.strictEqual(
+      bytesApart(
+        await drawn(
+          `<div style="letter-spacing: 3px; text-transform: uppercase">${text('')}</div>`,
+        ),
+        await drawn(text('letter-spacing="3" text-transform="uppercase"')),
+      ),
+      0,
+      'inherited from the page',
+    );
+  },
+);
+
 metric(
   'an image shows what object-fit draws past its box where its overflow is visible, and is cut to its content box where it is not',
   async () => {

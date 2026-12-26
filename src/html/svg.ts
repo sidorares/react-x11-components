@@ -49,7 +49,7 @@ import type { DrawingUnits, ShapeStyle, ShapeStyles } from './css/shapes.js';
 import { MASK_LAYERS } from './css/shape-masks.js';
 import type { ShapeMaskImage } from './css/shape-masks.js';
 import type { ShapeMask } from './css/shape-masks.js';
-import type { RootLook } from './css/style.js';
+import type { ComputedStyle, RootLook } from './css/style.js';
 import type { FilterFunction } from './css/filter.js';
 import { parseFilter } from './css/filter.js';
 import { parseMath } from './css/calc.js';
@@ -3108,6 +3108,22 @@ function withoutTransform(root: Element): Element {
  * its `style` — where `SvgView` reads a root's paint, over its presentation
  * attributes, for what is under it to inherit.
  */
+/** How an inline `<svg>`'s text is spaced and written where nothing in it
+ *  says: as its box's is, which inherits it from the page. In the
+ *  declarations its root starts from, a length in user units. */
+export function textInherited(style: ComputedStyle, scale: number): string {
+  let out = '';
+  if (style.letterSpacing) {
+    out += `letter-spacing:${style.letterSpacing / scale};`;
+  }
+  if (style.wordSpacing) out += `word-spacing:${style.wordSpacing / scale};`;
+  if (style.textTransform !== 'none') {
+    out += `text-transform:${style.textTransform};`;
+  }
+  if (style.whiteSpace !== 'normal') out += `white-space:${style.whiteSpace};`;
+  return out;
+}
+
 function withPaint(root: Element, paint: string, inherited = ''): Element {
   const style = root.attribs.style;
   const attribs: Record<string, string> = { ...root.attribs };

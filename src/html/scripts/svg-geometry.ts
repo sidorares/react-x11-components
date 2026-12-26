@@ -1215,15 +1215,9 @@ function textBox(el: Element, measure: SvgMeasure): Box | null {
     return box;
   }
   const pen: Pen = { x: 0, y: 0, box: null };
-  const anchorOf = (at: Element): string => {
-    for (let up: AnyNode | null = at; up; up = up.parent) {
-      if (up instanceof Element) {
-        const a = attr(up, 'text-anchor');
-        if (a) return a;
-      }
-    }
-    return 'start';
-  };
+  const styles = measure.shape && ((at: Element) => measure.shape?.(at));
+  const anchorOf = (at: Element): string =>
+    styledProperty(at, 'text-anchor', styles) ?? 'start';
   const place = (at: Element): void => {
     const em = measure.fontSize(at);
     const x = attr(at, 'x');
@@ -1267,15 +1261,9 @@ function textRuns(
 ): Array<{ el: Element; box: Box }> {
   const out: Array<{ el: Element; box: Box }> = [];
   const pen = { x: 0, y: 0 };
-  const anchorOf = (at: Element): string => {
-    for (let up: AnyNode | null = at; up; up = up.parent) {
-      if (up instanceof Element) {
-        const a = attr(up, 'text-anchor');
-        if (a) return a;
-      }
-    }
-    return 'start';
-  };
+  const styles = measure.shape && ((at: Element) => measure.shape?.(at));
+  const anchorOf = (at: Element): string =>
+    styledProperty(at, 'text-anchor', styles) ?? 'start';
   const place = (at: Element): void => {
     const em = measure.fontSize(at);
     const x = attr(at, 'x');

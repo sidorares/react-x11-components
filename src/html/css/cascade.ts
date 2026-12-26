@@ -14516,7 +14516,9 @@ export class Cascade {
           el !== root &&
           (presentedMotion(el) !== null ||
             (!!inline &&
-              (INLINE_MOTION.test(inline) || INLINE_MASK.test(inline))) ||
+              (INLINE_MOTION.test(inline) ||
+                INLINE_MASK.test(inline) ||
+                INLINE_FONT.test(inline))) ||
             clipsToShape(el));
         if (!ruled && !placed && !presented && !inlineVars && !moves) {
           each(el, null);
@@ -16708,7 +16710,9 @@ export function drawingVars(
     if (
       el !== root &&
       style &&
-      (INLINE_MOTION.test(style) || INLINE_MASK.test(style))
+      (INLINE_MOTION.test(style) ||
+        INLINE_MASK.test(style) ||
+        INLINE_FONT.test(style))
     ) {
       return true;
     }
@@ -16759,6 +16763,10 @@ function shapeClipAttribute(el: Element): string | undefined {
     ? svgAttributeLengths(attr)
     : undefined;
 }
+
+/** A `font` in a `style` attribute, a shorthand `SvgView` reads no part of:
+ *  a chart's `<g style="font: 10px sans-serif">` was set at 16px. */
+const INLINE_FONT = /(?:^|[;\s])font\s*:/i;
 
 const INLINE_MOTION =
   /(?:^|[;\s])(?:transform(?:-origin|-box)?|translate|rotate|scale|animation(?:-[a-z-]+)?|offset-(?:path|distance|rotate|anchor|position))\s*:/i;
