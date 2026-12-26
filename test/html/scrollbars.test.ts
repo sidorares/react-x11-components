@@ -173,27 +173,31 @@ test('a bar that comes to a right-to-left page leaves an anchored box where it w
     400,
     CLASSIC,
   );
+  // how far the box is from its anchor, on the page and as it was laid out
   const apart = () => {
     const at = (id: string) =>
       el.elementRect(findById(el.document, id) as never)!.x;
     return at('box') - at('anchor');
   };
+  const laidApart = () => boxOf(el, 'box').x - boxOf(el, 'anchor').x;
   assert.equal(apart(), 50, 'at its right');
   const wide = findById(el.document, 'wide')!;
   wide.attribs.style = 'width:4000px';
-  await act(() =>
-    el.touchDocument([
-      {
-        type: 'attributes',
-        target: wide,
-        attributeName: 'style',
-        oldValue: null,
-      },
-    ]),
-  );
-  await act();
+  el.touchDocument([
+    {
+      type: 'attributes',
+      target: wide,
+      attributeName: 'style',
+      oldValue: null,
+    },
+  ]);
   assert.deepEqual(el.viewportBarRoom(), { width: 0, height: BAR });
+  // the document is moved right by the 3600px that spill past its left, and
+  // what is fixed to the window is not: a rendering here keeps the option
+  assert.equal(laidApart() + 3600, 50, 'in the layout the bar came in');
   assert.equal(apart(), 50, 'and still');
+  await act();
+  assert.equal(apart(), 50, 'and once it is drawn');
 });
 
 test('a ::-webkit-scrollbar says how thick a classic bar is', async () => {
