@@ -123,6 +123,7 @@ import type { FontFaceInit, FontFaceRule } from './css/parse.js';
 import type { ComputedStyle } from './css/style.js';
 import type { ResourceRequest, ResourceResult } from './resources.js';
 import { isWoff2, readWoff2 } from './woff2.js';
+import { hasTable } from './font-tables.js';
 
 /** What the cascade asks of the document's families (`Cascade`). */
 export interface FontFamilies {
@@ -2112,6 +2113,8 @@ function emboldened(face: Face, weight: number): boolean {
 interface OpenedFace {
   variationAxes?: Record<string, { min: number; default: number; max: number }>;
   variation?(settings: Record<string, number>): unknown;
+  /** A glyph's outline, which an engine that draws through it fills. */
+  outline?(glyph: number, size: number): unknown;
 }
 
 /** The axes a style moves without naming one: ntk sets `wght` from the
@@ -2131,6 +2134,10 @@ const DRIVEN_AXES = ['wght', 'wdth', 'opsz', 'slnt', 'ital'];
  * so the throw came out of the first layout in the family, at whatever
  * weight was not the file's default.
  *
+ * And a face of CFF outlines is asked for one glyph's, since they are all in
+ * one table: where fontkit cannot decode it, as a small CJK subset fontTools
+ * wrote is, every glyph throws as it is drawn, out of the document's paint.
+ *
  * Only an engine that draws through the face is asked. CoreText and
  * DirectWrite move an axis themselves, and the face react-x11 opens there
  * is fontkit's, for an application to read: what it cannot do says nothing
@@ -2141,6 +2148,8 @@ export function refusal(
   font: OpenedFace,
   family: string,
 ): string | null {
+  const unread = outlinesUnread(font);
+  if (unread !== null && instantiates(app, family)) return unread;
   const axes = font.variationAxes;
   if (!axes || typeof font.variation !== 'function') return null;
   const settings: Record<string, number> = {};
@@ -2158,6 +2167,19 @@ export function refusal(
     return instantiates(app, family)
       ? String((error as Error)?.message ?? error)
       : null;
+  }
+}
+
+/** Why no glyph of a face of CFF outlines can be drawn, or null where its
+ *  first can, or its outlines are of another kind. */
+function outlinesUnread(font: OpenedFace): string | null {
+  if (typeof font.outline !== 'function') return null;
+  if (!hasTable(font, 'CFF ') && !hasTable(font, 'CFF2')) return null;
+  try {
+    font.outline(0, 16);
+    return null;
+  } catch (error) {
+    return String((error as Error)?.message ?? error);
   }
 }
 
