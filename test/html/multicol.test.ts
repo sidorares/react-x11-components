@@ -2045,6 +2045,80 @@ test('a forced break after a box of a height of its own that ends at the top of 
   assert.deepStrictEqual([b.x, b.y, b.width, b.height], [100, 10, 100, 50]);
 });
 
+test('a box of a height of its own is as tall in a column as what cannot break in it, and what is left of it goes on in the next', async () => {
+  // WPT's css-break/monolithic-overflow-005 and tall-line-in-short-
+  // fragmentainer-002, and Chrome's rectangles
+  const div = (id: string, style: string, held = '') =>
+    `<div id="${id}" style="${style}">${held}</div>`;
+  const solid = (id: string, height: number) =>
+    div(id, `contain:size;height:${height}px`);
+  const a = solid('a', 80);
+  const b = solid('b', 30);
+  const cases: [string, string, string, string][] = [
+    [
+      div('w', 'height:100px', solid('a', 300) + solid('b', 100)),
+      '0,0,50,100 50,0,50,0',
+      '50,0,50,100',
+      '50,0,50,5',
+    ],
+    [
+      div('w', 'height:100px', a + b),
+      '0,0,50,80 50,0,50,20',
+      '50,0,50,30',
+      '50,20,50,5',
+    ],
+    [
+      div('w', 'min-height:100px', a + solid('b', 10)),
+      '0,0,50,80 50,0,50,20',
+      '50,0,50,10',
+      '50,20,50,5',
+    ],
+    [
+      div('w', 'height:200px', a + b),
+      '0,0,50,80 50,0,50,60 100,0,50,60',
+      '50,0,50,30',
+      '150,0,50,5',
+    ],
+    [
+      div('w', 'height:200px', div('p', 'height:20px') + a + b),
+      '0,0,50,60 50,0,50,80 100,0,50,60',
+      '100,0,50,30',
+      '150,0,50,5',
+    ],
+    [
+      div('w', 'height:100px', div('v', 'height:90px', a) + b),
+      '0,0,50,80 50,0,50,20',
+      '50,10,50,30',
+      '50,20,50,5',
+    ],
+    [div('w', '', a + b), '0,0,50,80 50,0,50,30', '50,0,50,30', '50,30,50,5'],
+    [div('w', 'height:70px', a), '0,0,50,70', '', '50,0,50,5'],
+    [
+      div('w', 'height:100px;border:5px solid', a + solid('b', 10)),
+      '0,0,50,60 50,0,50,50 100,0,50,0',
+      '105,0,40,10',
+      '50,50,50,5',
+    ],
+  ];
+  const got: string[][] = [];
+  for (const [html] of cases) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:4;' +
+        `gap:0;column-fill:auto;width:200px;height:60px">${html}` +
+        `${div('z', 'height:5px')}</div>`,
+    );
+    const n = view(node);
+    const rects = (id: string) => {
+      const el = findById(n.document, id);
+      return (el ? n.elementRects(el as never)! : [])
+        .map((r) => [r.x, r.y, r.width, r.height].join())
+        .join(' ');
+    };
+    got.push([html, rects('w'), rects('b'), rects('z')]);
+  }
+  assert.deepStrictEqual(got, cases);
+});
+
 test('what cannot break inside a positioned box in the columns goes on whole to the next column, which the box grows to hold', async () => {
   // WPT's css-break/out-of-flow-in-multicolumn-012: a box positioned by
   // its bottom, its height its content's 190px, in two columns of 100px.
