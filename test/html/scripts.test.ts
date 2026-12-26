@@ -14620,16 +14620,16 @@ test('getSelection() of a document with no window is null, a frame’s that was 
   const doc = await hosted(
     '<p id="out"></p><iframe id="f"></iframe><script>' +
       'var f = document.getElementById("f"), d = f.contentDocument, r = [];' +
-      'r.push(document.implementation.createHTMLDocument("").getSelection());' +
-      'r.push(document.implementation.createDocument(null, "x", null).getSelection());' +
+      'r.push(document.implementation.createHTMLDocument("").getSelection() === null);' +
+      'r.push(document.implementation.createDocument(null, "x", null).getSelection() === null);' +
       'r.push(d.getSelection() === f.contentWindow.getSelection(), d.getSelection() === getSelection());' +
-      'f.remove(); r.push(d.getSelection());' +
+      'f.remove(); r.push(d.getSelection() === null);' +
       'document.getElementById("out").textContent = r.join("|");' +
       '</script>',
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    '||true|false|',
+    'true|true|true|false|true',
     doc.logs.join('\n'),
   );
 });
