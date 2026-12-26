@@ -4756,6 +4756,11 @@ export class DomShared {
    *  document with no script are the page realm's, since a page reaches
    *  into them at once, before a realm could be made. */
   readonly realms = new WeakSet<Document>();
+  /** The documents whose frame is hearing their `load` (HTML's "iframe load
+   *  in progress" flag), and those opened while it was, whose next `load`
+   *  their frame does not hear ("mute iframe load"). */
+  readonly loadsFiring = new Set<Document>();
+  readonly mutedLoads = new WeakSet<Document>();
   /** The documents of `<object>`s and `<embed>`s that are shown as they
    *  stand, in a view of their own, where a drawing is otherwise shown as
    *  the picture of it (`DomHost.framed`). */
@@ -7432,9 +7437,24 @@ export class DomHost {
    */
   frameLoaded(frame: Element, shown?: () => void): void {
     const told = !this._disposed && this.entries !== null;
-    if (told) this.entries!.call('__fire', [this.idOf(frame), 'load']);
+    if (told) this._fireFrameLoad(frame);
     shown?.();
     if (told && !this._disposed) this._frameDone(frame);
+  }
+
+  /** A frame hears `load` (HTML 4.8.5, "iframe load event steps"), but for
+   *  that of a document a listener of its last one opened and wrote, which
+   *  HTML has muted: a page whose `onload` writes the frame's document heard
+   *  it again for what it wrote, and wrote it again without end. */
+  private _fireFrameLoad(frame: Element): void {
+    const doc = this._frames.get(frame);
+    if (doc && this._s.mutedLoads.delete(doc)) return;
+    if (doc) this._s.loadsFiring.add(doc);
+    try {
+      this.entries?.call('__fire', [this.idOf(frame), 'load']);
+    } finally {
+      if (doc) this._s.loadsFiring.delete(doc);
+    }
   }
 
   /** The frames whose document is on its way, which hold the page's own
@@ -14493,6 +14513,10 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._openParsers.delete(this._node(a) as Document);
         this._writtenRealms.delete(this._node(a) as Document);
+        // HTML 8.4.2, step 12's "iframe load in progress"
+        if (this._s.loadsFiring.has(this._node(a) as Document)) {
+          this._s.mutedLoads.add(this._node(a) as Document);
+        }
         // and what its own parser had yet to read is read by nobody
         parseOf(this._node(a) as Document)?.stop();
         // no initial `about:blank` from here on (HTML 8.4.2, step 10), so
@@ -22178,7 +22202,7 @@ export class DomHost {
       if (doc && !this._s.realms.has(doc)) {
         this.entries.call('__frameWindowLoad', [this.idOf(frame)]);
       }
-      this.entries.call('__fire', [this.idOf(frame), 'load']);
+      this._fireFrameLoad(frame);
       this._frameDone(frame);
       if (owed) {
         setTimeout(() => {
@@ -23715,8 +23739,11 @@ export class DomHost {
       const el = left.shift();
       if (!el) {
         this._openParsers.delete(doc);
-        this._wroteFrame(doc);
-        if (doc === this.document) this.ownWritten?.();
+        // the realm's own comes to the end of its load as one it parsed
+        // does, which tells its frame (`frameLoaded`): told here as well, the
+        // frame heard two
+        if (doc === this.document && this.ownWritten) this.ownWritten();
+        else this._wroteFrame(doc);
         return;
       }
       this._frameFetch(doc, parser, el, next);
@@ -23914,7 +23941,7 @@ export class DomHost {
       if (this._frames.get(frame) !== doc) return;
       // and none where the frame was taken out since (`_discardNavigable`)
       if (this._frameLoads.get(frame) !== loads && !frame.parent) return;
-      this.entries.call('__fire', [this.idOf(frame), 'load']);
+      this._fireFrameLoad(frame);
     }, 0);
   }
   private readonly _writtenLoads = new WeakMap<Element, number>();

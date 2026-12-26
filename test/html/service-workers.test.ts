@@ -1642,6 +1642,43 @@ test("a worker's scripts are fetched as Service Workers 1 has them: past the HTT
   );
 });
 
+test("what a service worker imports through a redirect to another origin throws it a NetworkError, and nothing of the script's", async (t) => {
+  // HTML 8.1.4.6, a script's muted errors (WPT's importScripts/catch.sub.any
+  // in a service worker): whose it is, is where it landed
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': ANSWERED,
+      '/sw.js': [
+        'text/javascript',
+        `var said = [];
+         ['/moved.js', '/own.js'].forEach(function (url) {
+           try { importScripts(url); } catch (e) { said.push(e.name + ' ' + /secret/.test(e.message)); }
+         });
+         self.onfetch = function (e) {
+           if (new URL(e.request.url).pathname === '/made') e.respondWith(new Response(said.join(', ')));
+         };`,
+      ],
+      '/far.js': 'secret.of.another.origin;',
+      '/own.js': ['redirect', '/far.js'],
+    },
+    t,
+  );
+  site.pages.set('/moved.js', [
+    'redirect',
+    site.url('/far.js').replace('localhost', '127.0.0.1'),
+  ]);
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'NetworkError false, ReferenceError true',
+    page.logs.join('\n'),
+  );
+});
+
 test('an update of a script that redirects now rejects with a TypeError and leaves the worker there is, where a register() of one is a SecurityError', async (t) => {
   // WPT's update ("a response for the main script is redirect") and
   // registration-security-error ("Registering redirected script")
