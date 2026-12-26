@@ -170,6 +170,9 @@ export interface ControlRect {
    * palette's accent.
    */
   accent?: string;
+  /** A text field's caret, where its element's `caret-color` names a colour.
+   *  Missing for `auto`. */
+  caret?: string;
   /**
    * What the pointer shows over it: the element's computed `cursor`, as a
    * keyword (`shownCursor`). A widget is a node of core's that names its
@@ -453,6 +456,9 @@ export function controlRectsOf(
       fontSize: box.style.fontSize,
       colorScheme: box.style.colorScheme,
       ...(accentOf(box.style) && { accent: accentOf(box.style)! }),
+      ...(box.style.caretColor !== null && {
+        caret: inkColor(box.style.caretColor, box.style.color),
+      }),
       cursor: shownCursor(box.style.cursor, box.replaced),
       ...(passedOver(box, inert) && { passedOver: true as const }),
       ...((box.replaced === 'input' || box.replaced === 'textarea') &&

@@ -2348,8 +2348,10 @@ function renderControl(
         // (`HtmlViewNode._fieldHighlights`), drawn by core under its
         // selection
         ...(rect.highlights && { highlights: rect.highlights }),
-        // its caret is the field's text colour, as a text input's is
+        // its caret is the field's text colour, as a text input's is, but
+        // where its `caret-color` says another
         ...(rect.bare && { caretColor: rect.bare.color }),
+        ...(rect.caret && { caretColor: rect.caret }),
         // no thumb where the page hides its bars: core's prop, which its
         // declarations leave out
         ...(rect.noScrollbar && ({ scrollbar: false } as object)),
@@ -2422,8 +2424,10 @@ function renderControl(
         // a browser's caret is the field's text colour (`caret-color:
         // auto`), which is the page's where the page drew the field — the
         // palette's own field keeps the palette's caret — and not what its
-        // glyphs are filled with, which `-webkit-text-fill-color` may hide
+        // glyphs are filled with, which `-webkit-text-fill-color` may hide.
+        // One it names is its caret's either way, `transparent` for none
         ...(rect.bare && { caretColor: rect.bare.color }),
+        ...(rect.caret && { caretColor: rect.caret }),
         style: [
           field,
           FIELD_BOX,
