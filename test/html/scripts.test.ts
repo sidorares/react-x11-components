@@ -23520,6 +23520,27 @@ test('an empty <style>, and a <link> to an empty sheet, tell their load as any s
   assert.equal(doc.text('out'), 'empty full link');
 });
 
+test('a <style> that reads as the one just taken out did tells its own load', async () => {
+  // WPT's css/cssom/medialist-mutation-after-owner-gc: nothing was styled
+  // again for it, and its load never came
+  const doc = await hosted(
+    '<html><head></head><body><p id="out"></p><script>' +
+      'function put(text) { return new Promise(function (go) { var s = document.createElement("style");' +
+      '  s.textContent = text; s.onload = function () { s.remove(); go(); };' +
+      '  setTimeout(go, 1500, "never"); document.head.append(s); }); }' +
+      '(async function () { var said = [];' +
+      '  for (var text of ["p { color: red }", "p { color: red }", \'@import "a.css" screen;\', \'@import "a.css" screen;\', \'@import "a.css" screen;\'])' +
+      '    said.push(String(await put(text)));' +
+      '  document.getElementById("out").textContent = said.join(" "); })();' +
+      '</script></body></html>',
+    { sheets: { 'a.css': '' } },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 9000),
+    'undefined undefined undefined undefined undefined',
+  );
+});
+
 test("an @import's sheet is its rule's, which no page constructed", async () => {
   const doc = await hosted(
     '<html><head><style id="s">@import "sub/a.css";</style></head>' +
@@ -33641,6 +33662,35 @@ test('a refresh pragma a script puts in once its document has loaded runs from t
       8000,
     ),
     '1:/dir/r.html#section 2:/dir/t.txt',
+    logs.join('\n'),
+  );
+});
+
+test("the page's history is one with the documents its <object> and its <embed> show: a link followed there is a step, and a step back takes it back", async () => {
+  // HTML 7.3.3: each holds a child navigable (WPT's javascript-url-object-
+  // embed-history); neither was in the joint history, whose length stood
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'function gone(el, go) { return new Promise(function (ok) { el.onload = function () { setTimeout(ok, 0); }; go(); }); }' +
+      'onload = async function () { for (var tag of ["object", "embed"]) {' +
+      '  var el = document.createElement(tag); el[tag === "object" ? "data" : "src"] = "one.html";' +
+      '  await gone(el, function () { document.body.append(el); });' +
+      '  var w = window[window.length - 1], before = history.length;' +
+      '  await gone(el, function () { w.location.href = "two.html"; });' +
+      '  r.push(w.location.pathname.split("/").pop(), history.length - before);' +
+      '  await gone(el, function () { history.back(); });' +
+      '  r.push(w.location.pathname.split("/").pop(), history.length - before); el.remove();' +
+      '} document.getElementById("out").textContent = r.join(" "); };' +
+      '</script>',
+    { 'one.html': '<p>one</p>', 'two.html': '<p>two</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'two.html 1 one.html 1 two.html 1 one.html 1',
     logs.join('\n'),
   );
 });
