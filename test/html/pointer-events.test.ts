@@ -306,6 +306,35 @@ test('a promise a lostpointercapture listener settles runs before the capture go
   assert.deepEqual(p.log, ['gotpointercapture@c', 'lostpointercapture@c']);
 });
 
+test('a capture is kept through a moveBefore, and lost by a removal that puts its element straight back', async () => {
+  // Pointer Events 3, 10.5; WPT's dom/nodes/moveBefore/pointer-events
+  const p = await page(
+    BOXES +
+      `<div id="to"></div><script>
+        const has = () => c.hasPointerCapture(at), said = [];
+        let at = 0;
+        c.addEventListener('pointerdown', (e) => {
+          at = e.pointerId;
+          c.setPointerCapture(at);
+          to.moveBefore(c, null);
+          said.push(has());
+          a.append(c);
+          said.push(has());
+          c.setPointerCapture(at);
+          document.body.append(a);
+          said.push(has(), c.isConnected);
+          c.setPointerCapture(at);
+          said.push(has());
+          console.log(said.join(' '));
+        });
+      </script>`,
+  );
+  await p.move(20, 20);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, ['true false false true true']);
+});
+
 test('an element taken out as it hears it has the capture loses it at once, which the document hears before anything else of the pointer’s', async () => {
   // Pointer Events 3, 10.5; WPT's
   // pointerevent_lostpointercapture_for_disconnected_node

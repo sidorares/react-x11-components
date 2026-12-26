@@ -22,6 +22,7 @@ import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
 import type { ModuleType } from './script-origin.js';
+import { corsSetting } from './script-origin.js';
 import type { SharedThread } from './workers.js';
 import {
   FONT_LEGACY_NAMES,
@@ -130,6 +131,7 @@ import {
   notePreferredSet,
   frameInserted,
   frameOrderOf,
+  isElement,
   animateClass,
   classOf,
 } from '../dom.js';
@@ -527,6 +529,7 @@ import {
 } from './sandbox.js';
 import { framingRefused } from './framing.js';
 import {
+  frameSessionOf,
   inboundParams,
   outboundParams,
   planSession,
@@ -535,6 +538,7 @@ import {
   writeSession,
 } from './session.js';
 import type {
+  HtmlSessionHistory,
   SessionArrival,
   SessionInitiator,
   SessionRecord,
@@ -1029,6 +1033,12 @@ export interface FetchResponse {
    *  4.4, a navigation's manual redirect). */
   location?: string | null;
   redirectStatus?: number;
+  /** The `Referrer-Policy` that redirect said, which the rest of the way is
+   *  made under. */
+  redirectPolicy?: string;
+  /** What a navigation's last request was referred as, where a redirect a
+   *  service worker answered with worked it out again. */
+  referred?: string | null;
   /** That it answered a request with a `Range` header (Fetch 2.2.6, a
    *  response's range-requested flag): an opaque one is no answer
    *  to a request with none, which a worker can hand it to. */
@@ -1064,6 +1074,9 @@ interface PageRequest extends FetchRequest {
   /** What made it, which its resource timing entry says: `fetch`,
    *  `xmlhttprequest`, `beacon`, `other`. */
   initiator?: string;
+  /** The element that made it, which a policy's violation is told at: a
+   *  media element's CORS request. Never the page's to say. */
+  element?: Element;
   /** The user name and password of the URL an `XMLHttpRequest` was opened
    *  with, which its URL no longer has (Fetch 2.2.5, a request's
    *  use-URL-credentials flag): sent where a 401 asks for them. */
@@ -1313,6 +1326,9 @@ export interface HandleInternals {
    *  well, or in the whole document for null, as a page's
    *  `getAnimations()` lists them (`HtmlViewNode.cssAnimationsOf`). */
   cssAnimations(element: Element | null, subtree: boolean): CssAnimationInfo[];
+  /** What sets an element's style, or one's around it, that moves
+   *  (`HtmlViewNode.animatedAround`). */
+  animatedAround?(element: Element): 'running' | 'held' | null;
   /** The CSS transitions under way, the same way
    *  (`HtmlViewNode.cssTransitionsOf`). */
   cssTransitions(
@@ -1677,6 +1693,7 @@ export interface HandleInternals {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
+    frame: Element,
     canvasFallback: boolean,
   ): HtmlHandle | null;
   /** Where a press at a logical window point would put a text field's
@@ -2597,23 +2614,18 @@ const XML_QUERY = {
   adapter: { ...QUERY_ADAPTER, getName: localNameOf },
 };
 
-/** Whether an element the parser made stands in a drawing: the parser keeps
- *  a namespace only for what an HTML document reads otherwise, so what is
- *  around it says whose it is. A `<script>` is HTML's here, which is where
- *  a page's scripts are run from. */
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const XHTML_NS = 'http://www.w3.org/1999/xhtml';
 /** The namespace an element the parser made has where it stands, where
- *  that is SVG's or MathML's (HTML 13.2.6.5), by one walk up: a `<math>`
- *  and what is in one that is no HTML integration point's are MathML's,
- *  and in a drawing all but a `<script>` (`inDrawing`) are SVG's. */
+ *  that is SVG's or MathML's (HTML 13.2.6.5), by one walk up: the parser
+ *  keeps a namespace only for what an HTML document reads otherwise. A
+ *  drawing's `<script>` is SVG's as the rest are, with an animated `href`
+ *  and no part in `document.scripts`. */
 const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
 const foreignNamespace = (el: Element): string | undefined => {
   if (MADE_AS_HTML.has(el)) return undefined;
   const found = namespaceOf(el);
-  if (found === MATHML_NS) return found;
-  if (found === SVG_NS && el.name !== 'script') return found;
-  return undefined;
+  return found === MATHML_NS || found === SVG_NS ? found : undefined;
 };
 
 /** What a copy keeps of what was made of what it copies, which is a tree
@@ -2690,6 +2702,20 @@ function hasScripts(doc: Document): boolean {
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (!isTag(node)) continue;
     if (runs(node)) return true;
+    stack.push(...node.children);
+    const root = shadowRootOf(node);
+    if (root) stack.push(...root.children);
+  }
+  return false;
+}
+
+/** Whether a document holds a frame, an `<object>` or an `<embed>`, in its
+ *  shadow trees as much as in its own. */
+function hasFrames(doc: Document): boolean {
+  const stack: AnyNode[] = [...doc.children];
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if (!isTag(node)) continue;
+    if (/^(?:iframe|frame|object|embed)$/.test(tagOf(node))) return true;
     stack.push(...node.children);
     const root = shadowRootOf(node);
     if (root) stack.push(...root.children);
@@ -4559,9 +4585,30 @@ function registrableSuffix(value: string, host: string): string | null {
 export interface FrameSource {
   url: string | null;
   policy: ReferrerPolicy;
+  /** The document itself, whose policies a local document it sends the
+   *  frame to takes, and which says for certain what asked, whatever code is
+   *  running. */
+  policies?: PolicyContainer;
   /** The realm that runs that document. */
   host?: DomHost;
+  /** And the document, where it is not that realm's own: a frame's that has
+   *  none. */
+  document?: Document;
 }
+
+/** What a document of no response of its own takes of another's (HTML 7.1.5,
+ *  a policy container): its Content Security Policies as they stand, and its
+ *  embedder policy. */
+export interface PolicyContainer {
+  readonly policies: PageCsp['policies'];
+  readonly upgradeInherited: boolean;
+  readonly embedder: EmbedderPolicy;
+}
+
+/** Whose policies the document of a `blob:` response takes: those of the
+ *  document that made the blob (HTML 7.4.2.3, "determine navigation params
+ *  policy container"). */
+const BLOB_POLICIES = new WeakMap<FetchResponse, PolicyContainer>();
 
 /** How long the document shown in a frame in place of one that went may
  *  take to be revealed and still run its view transition, as a tab's has
@@ -4723,6 +4770,10 @@ export class DomShared {
    *  out from (`_policyInherited`): a page that changes `allow` after the
    *  navigation began changes nothing of the document it brought. */
   readonly containers = new WeakMap<Document, ContainerAttributes>();
+  /** Whose policies a frame's local document has, where that is not the
+   *  document its frame is in: what navigated the frame to a `data:` URL or
+   *  an `about:blank`, or made the blob it shows. */
+  readonly policyContainers = new WeakMap<Document, PolicyContainer>();
   /** An `<iframe>`'s `referrerpolicy` as each navigation of it began, and
    *  as the document it brought has it (HTML 7.4.2.2, "beginning
    *  navigation", step 16), which its `location.ancestorOrigins` reads
@@ -4827,6 +4878,10 @@ function treeRootOf(node: AnyNode): AnyNode {
 /** Attributes whose write to the value they had still means something to a
  *  control's state. */
 const SAME_VALUE_STATEFUL = new Set(['checked', 'value', 'selected', 'open']);
+
+/** The attributes of a drawing's root its natural size is read from
+ *  (`svgIntrinsics`), in lower case. */
+const SVG_SIZED_BY = new Set(['width', 'height', 'viewbox']);
 
 /** A string argument of an op, or '' for anything else. */
 const text = (v: Primitive): string => (typeof v === 'string' ? v : '');
@@ -4983,6 +5038,9 @@ export class DomHost {
     Element,
     InstanceType<AbortControllerClass>
   >();
+  /** Whether what a worker answered each media element's source with is the
+   *  page's to read, by its type: absent, its address says. */
+  private _mediaClean = new WeakMap<Element, boolean>();
   /** The bodies being handed to the page a chunk at a time (`_pump`). */
   private _bodies = new Map<number, AsyncIterator<Uint8Array>>();
   /** The document's map of preloaded resources (HTML 4.6.7.12), of the
@@ -5170,6 +5228,11 @@ export class DomHost {
   /** The document is being left: nothing its scripts change now is drawn
    *  (`leaving`). */
   private _leaving = false;
+  /** Whether the document that is left goes by a view transition whose old
+   *  state is yet to be captured (CSS View Transitions 2), which is of the
+   *  document as its `pageswap` and its last frame callbacks leave it, and
+   *  is still what its view shows. */
+  private _outboundPending = false;
   /** An element the page focused that could not take the focus yet, which
    *  is asked again a frame on (`focus`). */
   private _focusing: Element | null = null;
@@ -5465,8 +5528,9 @@ export class DomHost {
     // was in the middle of: `<Html>` makes the document's styles, boxes and
     // layout again rather than go on from what was left
     if (this.entries?.interruptedSince?.()) this._seams.handle.interrupted?.();
-    // a document being left changes nothing anyone sees
-    if (this._leaving) {
+    // a document being left changes nothing anyone sees, but in the old
+    // state of the view transition it goes by
+    if (this._leaving && !this._outboundPending) {
       this._changes = [];
       return;
     }
@@ -5810,7 +5874,12 @@ export class DomHost {
             const list = directiveFor(directives, 'script-src');
             return !list || evalMatches(list, wasm);
           });
-        return { strings: allows(false), wasm: allows(true) };
+        // nor a string at all where script takes a trusted type: a worklet's
+        // global has no `trustedTypes` to make one with (Trusted Types, 4.8)
+        const trusted = enforced.some((directives) =>
+          directives.get('require-trusted-types-for')?.includes("'script'"),
+        );
+        return { strings: !trusted && allows(false), wasm: allows(true) };
       },
     }));
   }
@@ -6897,11 +6966,52 @@ export class DomHost {
    * (`DomShared.live`). A drawing with nothing to change it stays a picture,
    * which `object-fit` reaches and a mount over the box would not: one with
    * a script is live from the start, and one a page's script writes into is
-   * from then on.
+   * from then on. And the document's root where it is a drawing, whose own
+   * size is the element's natural one, as it stands (CSS Images 3, 5.1).
+   * Null for an element with no document.
    */
-  framed(element: Element): boolean {
+  framed(element: Element): { live: boolean; root: Element | null } | null {
     const document = this._frames.get(element);
-    return !!document && this._s.live.has(document);
+    if (!document) return null;
+    const root = document.children.find(isElement) ?? null;
+    return {
+      live: this._s.live.has(document),
+      root: root && tagOf(root) === 'svg' ? root : null,
+    };
+  }
+
+  /** A drawing's root in an `<object>` or an `<embed>` says another size:
+   *  told as a change of an attribute nothing has, which sizes the element's
+   *  box by it. */
+  private _objectSized(doc: Document, change: HtmlChange): void {
+    if (
+      change.type !== 'attributes' ||
+      !SVG_SIZED_BY.has((change.attributeName ?? '').toLowerCase()) ||
+      (change.target as Element).parent !== doc
+    ) {
+      return;
+    }
+    const frame = this._frameOf.get(doc);
+    if (frame && this._s.live.has(doc)) this._sizeAnew(frame);
+  }
+
+  private _sizeAnew(frame: Element): void {
+    if (!this._loadsFrame(frame)) return;
+    this._tell(frame, {
+      type: 'attributes',
+      target: frame,
+      attributeName: '-rx-framed',
+    });
+  }
+
+  /** `frame` shows `doc` from here on. An `<object>` or an `<embed>` that
+   *  was the size of the drawing it showed is that no more. */
+  private _showDocument(frame: Element, doc: Document): void {
+    const sized =
+      (frame.name === 'object' || frame.name === 'embed') &&
+      this.framed(frame)?.root;
+    this._frames.set(frame, doc);
+    if (sized) this._sizeAnew(frame);
   }
 
   /** A placeholder canvas's bitmap is `width` by `height` now
@@ -7278,11 +7388,37 @@ export class DomHost {
     kind: 'state' | 'away' | 'replace',
     url: string,
     from = '',
+    /** A push of a frame in that document's, told on up. */
+    nested = false,
   ): void {
     setTimeout(() => {
       if (this._disposed || !this.entries) return;
-      this.entries.call('__frameStepped', [this.idOf(frame), kind, url, from]);
+      this.entries.call('__frameStepped', [
+        this.idOf(frame),
+        kind,
+        url,
+        from,
+        nested,
+      ]);
     }, 0);
+  }
+
+  /** This frame's session and its realm's place in the history of the page
+   *  it is in, where the page's realm keeps it: null for a document in no
+   *  frame, in a frame further down, whose steps the realms between tell
+   *  nothing of, or in a sandbox, whose steps the page's flags are asked of
+   *  (`stepAllowed`). */
+  private _historyAbove(): {
+    parent: DomHost;
+    frame: Element;
+    session: HtmlSessionHistory;
+  } | null {
+    const parent = this.frameParent;
+    const frame = parent?._frameOf.get(this.document);
+    if (!parent?.entries || !frame || parent.frameParent || this.sandbox) {
+      return null;
+    }
+    return { parent, frame, session: frameSessionOf(frame) };
   }
 
   /**
@@ -8997,6 +9133,18 @@ export class DomHost {
   private _clone(node: AnyNode, deep: boolean): ChildNode {
     const clone = node.cloneNode(deep) as ChildNode;
     copyMadeAsHtml(node, clone);
+    // what the parser made in a drawing is SVG's by where it stands, and a
+    // copy of it stands nowhere: a cloned `<animate>` was an unknown HTML
+    // element, and ran nothing where it was put (WPT's
+    // first-interval-in-the-past-contribute)
+    if (
+      node instanceof Element &&
+      clone instanceof Element &&
+      clone.namespace === undefined
+    ) {
+      const namespace = foreignNamespace(node);
+      if (namespace) clone.namespace = namespace;
+    }
     copyIsValues(node, clone, deep);
     this._copiedControls(node, clone, deep);
     this._cloneShadows(node, clone, deep);
@@ -9875,6 +10023,21 @@ export class DomHost {
         const cut = this._pointerCut.join(',');
         this._pointerCut = [-1, -1];
         return cut;
+      },
+    ],
+    // an element asked for the pointer's capture (`setPointerCapture`)
+    [
+      'capture',
+      function (op, a, b, c, d) {
+        this._captureOf = this._node(a);
+        return null;
+      },
+    ],
+    // whether what asked for it was not taken out of the document since
+    [
+      'captureKept',
+      function (op, a, b, c, d) {
+        return this._captureOf !== null;
       },
     ],
     // a page came to listen for its selection's changes
@@ -10935,6 +11098,32 @@ export class DomHost {
         let spaces = ATTRIBUTE_SPACES.get(el);
         if (!spaces) ATTRIBUTE_SPACES.set(el, (spaces = new Map()));
         spaces.set(text(b), text(c));
+        return null;
+      },
+    ],
+    // an attribute with no prefix `attribs` holds in a namespace, XLink's
+    // `href`, kept beside the others (`EXTRA_ATTRIBUTES`) from here on, for
+    // one of its name in none to have its place: no change to either
+    [
+      'attrAside',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const name = text(b);
+        const ns = attributeNamespaceOf(el, name);
+        if (ns === null || !(name in el.attribs)) return null;
+        const keys = Object.keys(el.attribs);
+        const at = keys.indexOf(name);
+        let extras = EXTRA_ATTRIBUTES.get(el);
+        if (!extras) EXTRA_ATTRIBUTES.set(el, (extras = []));
+        EXTRAS_MADE.any = true;
+        extras.push({
+          name,
+          ns,
+          value: el.attribs[name],
+          after: at > 0 ? keys[at - 1] : null,
+        });
+        delete el.attribs[name];
+        ATTRIBUTE_SPACES.get(el)?.delete(name);
         return null;
       },
     ],
@@ -14311,7 +14500,7 @@ export class DomHost {
           const shown = this._frames.get(frame);
           if (!shown) continue;
           if (this._s.realms.has(shown)) this.unloadRealm?.(shown);
-          else this._unloadFrameDocument(frame, true);
+          else this._unloadFrameDocument(frame, { gone: true });
         }
         return null;
       },
@@ -14554,6 +14743,12 @@ export class DomHost {
           : DomUtils.findOne(() => true, doc.children, false);
         const types =
           typeof b === 'string' ? (b ? b.split('\u0000') : []) : null;
+        // not where its view has gone on to the next document, whose parse a
+        // refresh would be told in the middle of: its first script ran nowhere
+        if (this._leaving && !c) {
+          this._outboundPending =
+            types !== null && this._handle.document === this.document;
+        }
         if (setActiveTransition(c ? root! : doc, types) && root) {
           this._tell(root, {
             type: 'attributes',
@@ -15758,8 +15953,9 @@ export class DomHost {
         this.cssEventsHeard = true;
         // what a script changed is styled before it is asked of
         this.flush();
-        const el = a ? this._element(a) : null;
-        const list = this._handle.cssAnimations?.(el, b === true) ?? [];
+        const list = this._cssListed(a, (view, el) =>
+          view.cssAnimations?.(el, b === true),
+        );
         const id = (e: Element | null) => (e ? this.idOf(e) : 0);
         return JSON.stringify(
           list.map((x) => ({
@@ -15782,14 +15978,14 @@ export class DomHost {
     [
       'seekTransition',
       function (op, a, b, c, d) {
-        this._handle.seekTransition?.(Number(a), Number(b), c === true);
+        this._cssView(a)?.seekTransition?.(Number(a), Number(b), c === true);
         return null;
       },
     ],
     [
       'cancelCss',
       function (op, a, b, c, d) {
-        this._handle.cancelCss?.(
+        this._cssView(b)?.cancelCss?.(
           a === 'animation' ? 'animation' : 'transition',
           Number(b),
         );
@@ -15800,7 +15996,7 @@ export class DomHost {
     [
       'timeAnimation',
       function (op, a, b, c, d) {
-        this._handle.timeAnimation?.(Number(a), String(b));
+        this._cssView(a)?.timeAnimation?.(Number(a), String(b));
         return null;
       },
     ],
@@ -15808,14 +16004,14 @@ export class DomHost {
     [
       'rangeAnimation',
       function (op, a, b, c, d) {
-        this._handle.rangeAnimation?.(Number(a), b === true, String(c));
+        this._cssView(a)?.rangeAnimation?.(Number(a), b === true, String(c));
         return null;
       },
     ],
     [
       'timelineAnimation',
       function (op, a, b, c, d) {
-        this._handle.timelineAnimation?.(
+        this._cssView(a)?.timelineAnimation?.(
           Number(a),
           String(b),
           c ? this._element(c) : null,
@@ -15827,7 +16023,7 @@ export class DomHost {
     [
       'seekAnimation',
       function (op, a, b, c, d) {
-        this._handle.seekAnimation?.(
+        this._cssView(a)?.seekAnimation?.(
           Number(a),
           Number(b),
           c === true,
@@ -15883,7 +16079,7 @@ export class DomHost {
       'seekScrolled',
       function (op, a, b, c, d) {
         const mode = text(b).replace(/-$/, '');
-        this._handle.seekScrolled?.(
+        this._cssView(a)?.seekScrolled?.(
           Number(a),
           mode === 'start' || mode === 'hold' ? mode : 'align',
           typeof c === 'number' && Number.isFinite(c) ? c : null,
@@ -15897,8 +16093,9 @@ export class DomHost {
       'cssTransitions',
       function (op, a, b, c, d) {
         this.flush();
-        const el = a ? this._element(a) : null;
-        const list = this._handle.cssTransitions?.(el, b === true) ?? [];
+        const list = this._cssListed(a, (view, el) =>
+          view.cssTransitions?.(el, b === true),
+        );
         return JSON.stringify(
           list.map((x) => ({ ...x, element: this.idOf(x.element) })),
         );
@@ -15909,7 +16106,8 @@ export class DomHost {
       'cssTransitionFrames',
       function (op, a, b, c, d) {
         this.flush();
-        const frames = this._handle.cssTransitionFrames?.(Number(a)) ?? null;
+        const frames =
+          this._cssView(a)?.cssTransitionFrames?.(Number(a)) ?? null;
         return frames ? JSON.stringify(frames) : '';
       },
     ],
@@ -16907,13 +17105,12 @@ export class DomHost {
     [
       'navigate',
       function (op, a, b, c, d) {
-        this._seams.navigate(
-          text(a),
-          b ? 'replace' : 'here',
-          null,
-          undefined,
-          this.navigationSource(text(a)),
-        );
+        this._seams.navigate(text(a), b ? 'replace' : 'here', null, undefined, {
+          ...this.navigationSource(text(a)),
+          // a followed link's, over the document's (HTML 7.4.2.2, "follow
+          // the hyperlink"): `no-referrer` for a `rel=noreferrer`
+          ...(text(c) && { referrerPolicy: referrerPolicyOf(text(c)) }),
+        });
         return null;
       },
     ],
@@ -16944,6 +17141,38 @@ export class DomHost {
         if (b === true) parent.replacesFrame(around);
         parent.navigateFrameFrom(around, to, null);
         return null;
+      },
+    ],
+    // a link's to a frame a document around this one's holds, by its name:
+    // a sibling of the frame this one is in, among them (HTML 7.3.1.7). Null
+    // where none has it
+    [
+      'navigateNamedAbove',
+      function (op, a, b, c, d) {
+        const from = this._node(d);
+        if (!(from instanceof Document)) return null;
+        const to = this._resolve(text(b));
+        // a `javascript:` URL only for a document of its origin-domain,
+        // whose script it runs in (`maySend`)
+        const found = this.frameNamedAbove(from, text(a));
+        const shown = found && this._s.frames.get(found.frame);
+        if (
+          shown &&
+          /^javascript:/i.test(to) &&
+          !this._sameOriginDomain(from, shown)
+        ) {
+          return true;
+        }
+        return this.navigateNamedAbove(
+          from,
+          text(a),
+          to,
+          null,
+          text(c),
+          from === this.document
+            ? this.sandbox
+            : (this._s.sandboxes.get(from) ?? 0),
+        );
       },
     ],
     [
@@ -17326,8 +17555,102 @@ export class DomHost {
             kind === 'away' || kind === 'replace' ? kind : 'state',
             text(b),
             this.url,
+            c === true,
           );
         }
+        return null;
+      },
+    ],
+    // a traversal of this frame's document, asked of the history above it:
+    // to one of its entries, or by a number of steps. Whether the realm that
+    // keeps that history takes it (`__frameTraverse`)
+    [
+      'stepAbove',
+      function (op, a, b, c, d) {
+        const above = this._historyAbove();
+        if (!above) return false;
+        const { entries } = above.session;
+        const at = entries.findIndex((e) => e.key === text(a));
+        if (at < 0) return false;
+        const far = entries.length - 1 - at;
+        return (
+          above.parent.entries!.call('__frameTraverse', [
+            above.parent.idOf(above.frame),
+            far,
+            0,
+          ]) === true
+        );
+      },
+    ],
+    [
+      'stepAboveBy',
+      function (op, a, b, c, d) {
+        const above = this._historyAbove();
+        if (!above || typeof a !== 'number' || !a) return false;
+        return (
+          above.parent.entries!.call('__frameTraverse', [
+            above.parent.idOf(above.frame),
+            0,
+            a,
+          ]) === true
+        );
+      },
+    ],
+    // this frame's document went to one of its entries itself, or leaves for
+    // it: where the history above it is (`__frameWent`)
+    [
+      'steppedTo',
+      function (op, a, b, c, d) {
+        const above = this._historyAbove();
+        if (!above) return null;
+        const { entries } = above.session;
+        const at = entries.findIndex((e) => e.key === text(a));
+        if (at < 0) return null;
+        above.parent.entries!.call('__frameWent', [
+          above.parent.idOf(above.frame),
+          entries.length - 1 - at,
+        ]);
+        return null;
+      },
+    ],
+    // a step takes a frame whose document runs in a realm of its own to an
+    // entry of its session, by how far from its last the entry is: one of the
+    // document it shows its realm goes to itself, 'same', and another's
+    // document is loaded, 'other'. Null where its session has no such entry
+    [
+      'frameStep',
+      function (op, a, b, c, d) {
+        const frame = this._element(a);
+        const doc = this._frames.get(frame);
+        if (!doc || !this._s.realms.has(doc)) return null;
+        const session = frameSessionOf(frame);
+        const at = session.entries.length - 1 - Number(b);
+        if (Number(b) < 0 || at < 0) return null;
+        if (at === session.index) return 'same';
+        const to = session.go(at - session.index);
+        if (!to) return 'same';
+        this.navigateFrame(frame, to.url, null, '', 'traverse');
+        return 'other';
+      },
+    ],
+    // whether that entry is another document's than the one it shows
+    [
+      'frameStepsAway',
+      function (op, a, b, c, d) {
+        const { entries, current } = frameSessionOf(this._element(a));
+        const to = entries[entries.length - 1 - Number(b)];
+        return !!to && to.document !== current?.document;
+      },
+    ],
+    // the step a frame's realm asked for was canceled above it
+    [
+      'frameStepCanceled',
+      function (op, a, b, c, d) {
+        const { entries } = frameSessionOf(this._element(a));
+        const to = entries[entries.length - 1 - Number(b)];
+        const doc = this._frames.get(this._element(a));
+        const host = doc && this._s.runs.get(doc);
+        if (to) host?.entries?.call('__stepCanceled', [to.key]);
         return null;
       },
     ],
@@ -17595,21 +17918,31 @@ export class DomHost {
       'vtOutbound',
       function (op, a, b, c, d) {
         const size = typeof a === 'string' && a ? a : null;
-        const handle = this._handle as Partial<HandleInternals> | null;
+        this._outboundPending = false;
+        // the realm's own document's, or a frame's it runs
+        const doc = b ? (this._node(b) as Document) : this.document;
+        const own = doc === this.document;
+        const handle = (
+          own ? this._handle : this._drawing(doc)
+        ) as Partial<HandleInternals> | null;
         const token = size ? (handle?.transitionOutbound?.() ?? null) : null;
         // a frame's by its element, which the document shown in the frame
         // in its place is in: each document a frame shows has a session
         // of its own, which the next does not share
-        if (this.ownFrame) {
-          if (size && !this.originless) {
-            this.shared.frameTransitions.set(this.ownFrame, {
-              origin: this.origin,
+        const frame = own ? this.ownFrame : (this._frameOf.get(doc) ?? null);
+        if (frame) {
+          const origin = own ? this.origin : this._originOfDocument(doc);
+          if (size && !this.originless && origin !== 'null') {
+            this.shared.frameTransitions.set(frame, {
+              origin,
               size,
               token,
               at: Date.now(),
             });
-          } else this.shared.frameTransitions.delete(this.ownFrame);
-        } else if (this.arrival) outboundParams(this.arrival, size, token);
+          } else this.shared.frameTransitions.delete(frame);
+        } else if (own && this.arrival) {
+          outboundParams(this.arrival, size, token);
+        }
         return null;
       },
     ],
@@ -17680,7 +18013,9 @@ export class DomHost {
           step: typeof plan?.step === 'number' ? plan.step : undefined,
           textDirective: this._sendTextDirective(),
           ...((type === 'push' || type === 'replace') && {
-            initiator: this._navigationInitiator(),
+            initiator: this._navigationInitiator(
+              typeof plan?.url === 'string' ? plan.url : '',
+            ),
           }),
         });
         return null;
@@ -19387,6 +19722,21 @@ export class DomHost {
     }
   }
 
+  /** What asked for the pointer's capture last, until a script takes it out
+   *  of the document: put back in the same call, it has lost the capture all
+   *  the same (Pointer Events 3, 10.5). */
+  private _captureOf: AnyNode | null = null;
+  private _captureOut(removed: readonly AnyNode[]): void {
+    let at = this._captureOf;
+    while (at) {
+      if (removed.includes(at)) {
+        this._captureOf = null;
+        return;
+      }
+      at = at instanceof ShadowRoot ? at.host : at.parent;
+    }
+  }
+
   /** Whether what a script took out held the focused element: it lost the
    *  focus as it went (`_focusFixedUp`). */
   private _focusRemoved(removed: readonly AnyNode[]): void {
@@ -19425,6 +19775,7 @@ export class DomHost {
     this._tell(parent, change);
     if (removed.length) {
       if (!this._moving) this._focusRemoved(removed);
+      if (!this._moving && this._captureOf) this._captureOut(removed);
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();
       for (const node of removed) forgetParsedForms(node);
@@ -20182,6 +20533,41 @@ export class DomHost {
     return null;
   }
 
+  /** The document in a frame each CSS animation and transition the page was
+   *  listed is of, by its run's key: what the page does to one is its own
+   *  view's to do. None for the realm's own document's. */
+  private readonly _cssDocuments = new Map<number, Document>();
+
+  /** The view that runs the animation or the transition of a key. */
+  private _cssView(key: Primitive): Partial<HandleInternals> | null {
+    const at = this._cssDocuments.get(Number(key));
+    return at
+      ? (this._drawing(at) as Partial<HandleInternals> | null)
+      : this._handle;
+  }
+
+  /** What the view that draws an element, or a document, lists of either:
+   *  the realm's own document's for none. */
+  private _cssListed<T extends { key: number }>(
+    id: Primitive,
+    ask: (
+      view: Partial<HandleInternals>,
+      el: Element | null,
+    ) => T[] | undefined,
+  ): T[] {
+    const node = id ? this._node(id) : null;
+    const el = node && isElement(node) ? node : null;
+    const at = node && treeRootOf(node);
+    const view = node
+      ? (this._drawing(node) as Partial<HandleInternals> | null)
+      : this._handle;
+    const list = (view && ask(view, el)) ?? [];
+    if (at instanceof Document && at !== this.document) {
+      for (const { key } of list) this._cssDocuments.set(key, at);
+    }
+    return list;
+  }
+
   private _drawing(node: AnyNode): HtmlHandle | null {
     const at = treeRootOf(node);
     if (at === this.document) return this._seams.handle;
@@ -20230,6 +20616,7 @@ export class DomHost {
         size,
         this._documentBase(at),
         this.encodingOfDocument(at),
+        frame,
         !!((this._s.sandboxes.get(at) ?? 0) & SB_SCRIPTS),
       ) ?? null;
     if (view) this._viewlessViews.set(at, { view, ...size });
@@ -20722,6 +21109,7 @@ export class DomHost {
       this._changes.push(change);
       return;
     }
+    if (this._xml.has(doc)) this._objectSized(doc, change);
     if (this._s.drawn.has(doc)) {
       let list = this._s.changes.get(doc);
       if (!list) this._s.changes.set(doc, (list = []));
@@ -20964,6 +21352,7 @@ export class DomHost {
      *  that runs in a realm of its own says of itself, its address as it
      *  stands — after a `pushState` — and its policy. */
     source: Document | FrameSource | null = null,
+    policies = how ? null : this._initiatorPolicies(url, source),
     /** The realm whose code asked, where it no longer runs: what an
      *  `about:blank` takes its origin from (`navigateFrameFrom`). */
     asked: DomHost | null = null,
@@ -20998,13 +21387,7 @@ export class DomHost {
     // what the referrer is made from, read before the frame lets the
     // document go
     if (source instanceof Document) {
-      this._frameSources.set(frame, {
-        url:
-          this._originOfDocument(source) === 'null'
-            ? null
-            : this._documentUrl(source) || null,
-        policy: this.referrerPolicyOfDocument(source),
-      });
+      this._frameSources.set(frame, this.frameSourceOf(source));
     } else if (source) this._frameSources.set(frame, source);
     else this._frameSources.delete(frame);
     this._carryStorageAccess(frame, url, source, how === 'reload');
@@ -21020,6 +21403,8 @@ export class DomHost {
     ) {
       this._frameSent.delete(frame);
     } else this._frameSent.set(frame, url === 'about:blank' ? null : url);
+    if (policies) this._policySources.set(frame, { url, policies });
+    else if (!how) this._policySources.delete(frame);
     // an `about:blank` takes the origin and the base URL of the document
     // that sent the frame there, as they are now (HTML 7.4.2.2, "navigate":
     // the initiator origin snapshot and the about base URL): the frame's own
@@ -21037,10 +21422,16 @@ export class DomHost {
       const by =
         source instanceof Document
           ? { host: this as DomHost, doc: source }
-          : (() => {
-              const host = asked ?? runningHost() ?? source?.host ?? this;
-              return { host, doc: host.document };
-            })();
+          : source?.policies && source.host
+            ? // a document that says it asked, as a link's does
+              {
+                host: source.host,
+                doc: source.document ?? source.host.document,
+              }
+            : (() => {
+                const host = asked ?? runningHost() ?? source?.host ?? this;
+                return { host, doc: host.document };
+              })();
       const initiator = by.host._blankInitiator(by.doc);
       this._blankInitiators.set(frame, initiator);
       this._blankInitiated.set(frame, initiator);
@@ -21063,15 +21454,18 @@ export class DomHost {
     post: FramePost | null,
     referrerPolicy = '',
     /** The frame's own document, where it is what asked: what its
-     *  referrer is made from, rather than this one. */
-    source: Document | null = null,
+     *  referrer is made from, rather than this one; or what a document that
+     *  is not this realm's says of itself. */
+    source: Document | FrameSource | null = null,
   ): void {
     const doc = this._frames.get(frame);
     if (!doc || !this._s.realms.has(doc) || !this.windows) {
       this.navigateFrame(frame, url, post, referrerPolicy, '', source);
       return;
     }
-    // whose code asked, which no longer runs in the task that goes on
+    // whose policies a local document has, as this is asked for, and whose
+    // code asked, which no longer runs in the task that goes on
+    const policies = this._initiatorPolicies(url, source);
     const asked = runningHost();
     setTimeout(() => {
       if (this._disposed) return;
@@ -21082,7 +21476,16 @@ export class DomHost {
           ? this.windows?.navigateFrame(this.idOf(frame), url, !!post)
           : undefined;
       if (said !== 'done') {
-        this.navigateFrame(frame, url, post, referrerPolicy, '', null, asked);
+        this.navigateFrame(
+          frame,
+          url,
+          post,
+          referrerPolicy,
+          '',
+          source instanceof Document ? null : source,
+          policies,
+          asked,
+        );
       }
     }, 0);
   }
@@ -21603,7 +22006,7 @@ export class DomHost {
     // 7.3.1.2)
     setQuirksDocument(doc, true);
     this._keepFocusIn(frame, doc);
-    this._frames.set(frame, doc);
+    this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
     this._takeContainer(frame, doc);
     this._s.sandboxes.set(doc, this._frameSandbox(frame));
@@ -21792,6 +22195,7 @@ export class DomHost {
     // navigation began, whatever a page sets after (Permissions Policy 9.4)
     this._s.startedContainers.set(frame, this._containerAttributes(frame));
     this._s.startedFramePolicies.set(frame, iframePolicyOf(frame));
+    this._startedPolicies.delete(frame);
     // and so are its sandboxing flags (HTML 7.4.2.2, "navigate": the
     // container's flags as the navigation begins), which a `sandbox` set
     // straight after the frame went in changes nothing of (WPT's
@@ -21994,6 +22398,17 @@ export class DomHost {
       : src && /^blob:/i.test(src)
         ? this._blobResponse(src)
         : null;
+    // whose policies a local document it brings has, where they are not this
+    // document's: what made the blob, or what sent the frame there
+    const sentBy = this._frameSent.has(frame)
+      ? this._policySources.get(frame)
+      : undefined;
+    const policies = blob
+      ? BLOB_POLICIES.get(blob)
+      : sentBy && sentBy.url === src
+        ? sentBy.policies
+        : undefined;
+    if (policies) this._startedPolicies.set(frame, policies);
     // another origin's frame is loaded where the browser draws frames, to
     // run in a realm of its own, at its own origin, which reaches this one
     // as one window of another origin reaches another; elsewhere nothing of
@@ -22375,13 +22790,15 @@ export class DomHost {
         // what its last request was referred as: worked out again for where
         // a redirect took it, under the same policy (Fetch 4.4, step 14)
         const landedReferrer =
-          referrer && response.url && response.url !== asked
-            ? determineReferrer(
-                referrer,
-                response.url,
-                referrerPolicy || 'strict-origin-when-cross-origin',
-              )
-            : referrer;
+          response.referred !== undefined
+            ? response.referred
+            : referrer && response.url && response.url !== asked
+              ? determineReferrer(
+                  referrer,
+                  response.url,
+                  referrerPolicy || 'strict-origin-when-cross-origin',
+                )
+              : referrer;
         this._s.referrers.set(doc, landedReferrer ?? '');
         // its own policy, which a frame's document with no realm of its own
         // has only from here
@@ -22500,7 +22917,7 @@ export class DomHost {
       const bytes = host.entries?.call('__blobBytes', [url]);
       if (typeof bytes !== 'string') return null;
       const type = host.entries?.call('__blobType', [url]);
-      return {
+      const answer: FetchResponse = {
         url: src,
         status: 200,
         statusText: 'OK',
@@ -22509,6 +22926,8 @@ export class DomHost {
         body: '',
         bytes: Buffer.from(bytes, 'base64'),
       };
+      BLOB_POLICIES.set(answer, host.policyContainerOf(host.document));
+      return answer;
     };
     for (let host: DomHost | null = this; host; host = host.frameParent) {
       if (host !== this && !this._sameOrigin(src)) break;
@@ -22800,16 +23219,26 @@ export class DomHost {
    * left the document — and unloads in this realm (HTML 7.4.2.4) while the
    * frame still shows it, where it is one of this realm's that the page has
    * reached: one with a realm of its own unloads as its runner goes, and a
-   * frame's initial `about:blank` is never shown.
+   * frame's initial `about:blank` is never shown. `next` is where the
+   * document shown in its place came from, where there is one, which its
+   * window's `pageswap` is told of.
    */
-  private _unloadFrameDocument(frame: Element, gone = false): void {
+  private _unloadFrameDocument(
+    frame: Element,
+    { gone = false, next }: { gone?: boolean; next?: string } = {},
+  ): void {
     const old = this._frames.get(frame);
+    for (const [key, at] of this._cssDocuments) {
+      if (at === old) this._cssDocuments.delete(key);
+    }
     if (!old || !this.entries || this._disposed || !this._ids.has(old)) return;
     if (this._initialBlank.has(old) || this._s.realms.has(old)) return;
     this._framesShown.delete(frame);
     // what it kept the screen on for goes with it, whatever it says
     this._wakeLetGo(old);
-    this.entries.call('__unloadDocument', [this.idOf(old), gone]);
+    const swap =
+      next === undefined ? null : { url: next, type: 'push', frame: true };
+    this.entries.call('__unloadDocument', [this.idOf(old), swap, gone]);
   }
 
   /** The frames in the document showing one of this realm's documents,
@@ -22823,7 +23252,8 @@ export class DomHost {
   private _framesLeft(): void {
     this._framesGone = false;
     for (const frame of [...this._framesShown]) {
-      if (!this._loadsFrame(frame)) this._unloadFrameDocument(frame, true);
+      if (!this._loadsFrame(frame))
+        this._unloadFrameDocument(frame, { gone: true });
     }
     // and its navigable is destroyed (HTML 4.8.5, the iframe's removing
     // steps): `frameList` is strong, and through `frames` and `runs` held
@@ -22877,6 +23307,10 @@ export class DomHost {
     // — and where a service worker can have it for a client, which a secure
     // page's frame of its own origin is, whether or not a scope holds it yet:
     // its `navigator` has to answer for it, and it can be claimed
+    // — and where it is another origin's and holds frames, which this realm
+    // loads none of (`_holdsFrames`): a scriptless page of another origin
+    // showed each frame in it blank (WPT's
+    // svg-filter-render-cross-origin-frame-in-cross-origin-frame)
     this._s.sandboxes.set(doc, sandbox);
     const read = this._frameMarkup.get(doc);
     this._frameMarkup.delete(doc);
@@ -22890,7 +23324,11 @@ export class DomHost {
         (!!this._seams.serviceWorkers &&
           this._secureContext() &&
           !(sandbox & SB_ORIGIN) &&
-          this._sameOrigin(address)));
+          this._sameOrigin(address)) ||
+        (!(sandbox & SB_ORIGIN) &&
+          address !== 'about:srcdoc' &&
+          !this._sameOrigin(address) &&
+          hasFrames(doc)));
     if (realm) this._s.realms.add(doc);
     // its scripts run as its parser meets them, seeing what came before
     // them and no more (HTML 13.2.6.4.8), so its markup is read by the view
@@ -22901,7 +23339,7 @@ export class DomHost {
       parseInto(doc, read.markup, read.srcdoc);
     }
     // the one it shows unloads first, while it is still the frame's
-    this._unloadFrameDocument(frame);
+    this._unloadFrameDocument(frame, { next: address });
     if (this._disposed) return;
     // HTML has a frame's `load` wait for its document to be completely
     // loaded (13.2.7, "the end"), images and all, which only the view the
@@ -22910,7 +23348,7 @@ export class DomHost {
     const owed = !realm && this._waitsForView(frame);
     if (owed) this._loadsOwed.set(doc, loaded);
     this._keepFocusIn(frame, doc);
-    this._frames.set(frame, doc);
+    this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
     this._takeContainer(frame, doc);
     this._frameAt.set(frame, address);
@@ -23173,6 +23611,10 @@ export class DomHost {
         this._frameParsed(doc, parser);
         const held = parser.source.held;
         if (!held) break;
+        if (!this._preparable(doc, held)) {
+          parser.source.resume(held);
+          continue;
+        }
         if (scriptUrlOf(held) !== null) {
           this._frameFetch(doc, parser, held, () => {
             parser.source.resume(held);
@@ -23328,6 +23770,19 @@ export class DomHost {
     next();
   }
 
+  /** Whether a script the parser of `doc` ended is one to prepare (HTML
+   *  4.12.1.1, "prepare the script element"): it is in the document. One an
+   *  earlier script took out with what it was in is not started, and runs
+   *  where a script puts it back; one moved to another document before its
+   *  end tag is started, and runs nowhere. */
+  private _preparable(doc: Document, el: Element): boolean {
+    const root = shadowIncludingRoot(el);
+    if (root === doc) return true;
+    if (this._isDocument(root)) this.inert.add(el);
+    else this._frameParserMade.delete(el);
+    return false;
+  }
+
   /** One of a frame's scripts run, in the page's realm with the frame's
    *  window and document for its globals (`__frameScript`), as a script
    *  of the frame's parser: what it writes goes in after it. */
@@ -23338,6 +23793,8 @@ export class DomHost {
     code: string | null,
     url = this.url,
   ): void {
+    // one with no source is prepared as it is run
+    if (code === null && !this._preparable(doc, el)) return;
     if (this.inert.has(el)) return;
     this.inert.add(el);
     if (!isClassicScriptType(scriptTypeOf(el))) return;
@@ -24736,7 +25193,7 @@ export class DomHost {
       tell: (v, target) => this._tellViolation(v, target),
       send: (to, body, type) => this._sendReport(to, body, type),
       headers: this.responseHeadersOf(doc),
-      inherited: local ? this.csp : null,
+      inherited: local ? (this._s.policyContainers.get(doc) ?? this.csp) : null,
       nonceOf: (el) => this.nonceOf(el),
       cssomWrote: (el) => this._styleByCssom.get(el),
     });
@@ -24960,13 +25417,21 @@ export class DomHost {
     // cssom/computed-style-002)
     const view = this._drawing(el);
     const used = view?.computedStyle(el, pseudo);
+    // and what an animation or a transition runs is the view's, which runs
+    // them: the cascade here has either at rest
+    const moves =
+      (view as Partial<HandleInternals> | null)?.animatedAround?.(el) ?? null;
     if (used) {
       for (const key of Object.keys(read)) {
         // only where the cascade could not say: a length it resolved is
         // current, where the view's box may be from before a page's seek or
         // resize it has not laid out yet (WPT's css-animations/responsive/
         // fill-forwards-viewport-units, a frame's filled `vw`)
-        if (comesFromBox(key) && key in used && !resolvedLength(read[key])) {
+        if (
+          key in used &&
+          (moves || comesFromBox(key)) &&
+          (moves === 'running' || !resolvedLength(read[key]))
+        ) {
           read[key] = used[key];
         }
       }
@@ -25613,10 +26078,13 @@ export class DomHost {
    *  `about:blank` that navigation makes takes its origin, its base, its
    *  `document.domain` and its policies (`SessionInitiator`). Another window
    *  of this one's origin-domain may be what asks, through its `location`. */
-  private _navigationInitiator(): SessionInitiator {
+  private _navigationInitiator(url: string): SessionInitiator {
     const found = runningHost();
     const by = found && !found._disposed ? found : this;
-    return by._blankInitiator(by.document).by;
+    const made = by._blankInitiator(by.document).by;
+    // a `blob:` document's policies are those of what made the blob
+    const blob = /^blob:/i.test(url) ? this._blobPolicies(url) : null;
+    return blob ? { ...made, csp: blob, embedderPolicy: blob.embedder } : made;
   }
 
   /** What a document of this realm's is as it navigates a window or a frame
@@ -27650,6 +28118,161 @@ export class DomHost {
     const policy = this._s.startedFramePolicies.get(frame);
     this._s.startedFramePolicies.delete(frame);
     this._s.framePolicies.set(doc, policy ?? iframePolicyOf(frame));
+    const policies = this._startedPolicies.get(frame);
+    this._startedPolicies.delete(frame);
+    if (policies) this._s.policyContainers.set(doc, policies);
+  }
+  /** Whose policies the local document a frame's navigation brings takes, as
+   *  the navigation begins (`_loadFrame`), and until its document is in. */
+  private readonly _startedPolicies = new WeakMap<Element, PolicyContainer>();
+  /** Whose policies the local URL each frame was last sent to brings: a step
+   *  back or a reload that comes to it again finds them too. */
+  private readonly _policySources = new WeakMap<
+    Element,
+    { url: string; policies: PolicyContainer }
+  >();
+
+  /** The policies of a document of this tree's, as they stand. */
+  policyContainerOf(doc: Document): PolicyContainer {
+    let csp: PageCsp<Element> = this.csp;
+    if (doc !== this.document) {
+      const realm = this._realmOf(doc);
+      if (realm && realm !== this && realm.document === doc) {
+        return realm.policyContainerOf(doc);
+      }
+      const own = this.frameStylePolicies(doc);
+      own?.policed();
+      csp = own?.csp ?? csp;
+    }
+    if (csp === this.csp) this.cspScan();
+    return {
+      policies: [...csp.policies],
+      upgradeInherited: csp.upgradeInherited,
+      embedder: this.embedderPolicy,
+    };
+  }
+
+  /** What a frame's document of this realm's says of itself to what it sends
+   *  elsewhere (`navigateFrame`). */
+  frameSourceOf(doc: Document): FrameSource {
+    if (doc === this.document) {
+      return {
+        url: this.referrerSourceUrl(),
+        policy: this.documentReferrerPolicy(),
+        policies: this.policyContainerOf(doc),
+        host: this,
+      };
+    }
+    return {
+      url:
+        this._originOfDocument(doc) === 'null'
+          ? null
+          : this._documentUrl(doc) || null,
+      policy: this.referrerPolicyOfDocument(doc),
+      policies: this.policyContainerOf(doc),
+      host: this,
+      document: doc,
+    };
+  }
+
+  /** Whose policies a frame sent to `url` takes them of, where the document
+   *  that brings has no response of its own: `source`, or the document of the
+   *  realm whose code is running (HTML 7.4.2.2, "navigate": the initiator
+   *  policy container). Null for a URL with a response, and a `blob:`, whose
+   *  creator's it has. */
+  private _initiatorPolicies(
+    url: string,
+    source: Document | FrameSource | null,
+  ): PolicyContainer | null {
+    if (!/^(?:about:blank(?:[?#]|$)|data:)/i.test(url)) return null;
+    if (source instanceof Document) return this.policyContainerOf(source);
+    if (source?.policies) return source.policies;
+    const host = runningHost() ?? source?.host ?? this;
+    return host.policyContainerOf(host.document);
+  }
+
+  /** The policies of the document that made the blob at `url`, or null. */
+  private _blobPolicies(url: string): PolicyContainer | null {
+    const blob = this._blobResponse(url);
+    return (blob && BLOB_POLICIES.get(blob)) ?? null;
+  }
+
+  /** Send a frame a document around this one holds, by its name, to `url`,
+   *  for a link or a form of `from`, a document of this realm's: whether
+   *  there is one. A sandbox navigates nothing but itself and what it holds
+   *  (HTML 7.4.2.1, "allowed by sandboxing to navigate"), so its link goes
+   *  nowhere there. */
+  navigateNamedAbove(
+    from: Document,
+    name: string,
+    url: string,
+    post: FramePost | null,
+    referrerPolicy: string,
+    sandbox: number,
+  ): boolean {
+    const found = this.frameNamedAbove(from, name);
+    if (!found) return false;
+    if (!(sandbox & SB_NAVIGATION)) {
+      const source = this.frameSourceOf(from);
+      found.host.navigateFrameFrom(
+        found.frame,
+        url,
+        post,
+        referrerPolicy,
+        source,
+      );
+    }
+    return true;
+  }
+
+  /** A frame a document around this one holds, by its name, which a link, a
+   *  form or `window.open()` in this one may choose (HTML 7.3.1.7, "find a
+   *  navigable by target name"): `from` is the document whose link it is, of
+   *  this realm's, and it has to be familiar with the frame, by the origin of
+   *  the frame's document or of the one that holds it. */
+  frameNamedAbove(
+    from: Document,
+    name: string,
+  ): { host: DomHost; frame: Element } | null {
+    if (!name || name.startsWith('_')) return null;
+    const origin = this._docOrigin(from);
+    if (origin === 'null') return null;
+    const search = (host: DomHost, doc: Document) => {
+      const frame = navigableFor(doc, name);
+      if (typeof frame === 'string') return null;
+      const shown = host._frames.get(frame);
+      return host._docOrigin(doc) === origin ||
+        (shown && host._docOrigin(shown) === origin)
+        ? { host, frame }
+        : null;
+    };
+    let host: DomHost = this;
+    let doc: Document | null = from;
+    for (;;) {
+      const frame: Element | undefined =
+        doc === host.document
+          ? host.frameParent?._frameOf.get(host.document)
+          : host._frameOf.get(doc);
+      if (!frame) return null;
+      if (doc === host.document) host = host.frameParent!;
+      doc = host._ownerOf(frame);
+      const found = search(host, doc);
+      if (found) return found;
+    }
+  }
+
+  /** The frame that shows the document a frame is in, and the realm that
+   *  loads it, or null where that document is in none: what `_parent` names
+   *  in a frame in a frame. */
+  frameAround(frame: Element): { host: DomHost; frame: Element } | null {
+    const doc = this._ownerOf(frame);
+    if (doc !== this.document) {
+      const around = this._frameOf.get(doc);
+      return around ? { host: this, frame: around } : null;
+    }
+    const parent = this.frameParent;
+    const around = parent?._frameOf.get(doc);
+    return parent && around ? { host: parent, frame: around } : null;
   }
 
   /** What a frame's container policy is read from (Permissions Policy
@@ -28199,6 +28822,8 @@ export class DomHost {
         this._ownImage(url),
       );
     }
+    const answered = this._mediaClean.get(el);
+    if (answered !== undefined) return answered;
     if (el.attribs.crossorigin !== undefined) return true;
     const way = this._mediaWay.get(el) ?? [this._resolve(el.attribs.src ?? '')];
     return way.every((url) => this._ownImage(url));
@@ -28802,30 +29427,23 @@ export class DomHost {
    *  null where none controls the document, or the worker lets it go to
    *  the network. */
   private async _mediaFromWorker(
-    url: string,
-    destination: string,
+    request: PageRequest,
     signal: AbortSignalLike,
   ): Promise<FetchResponse | null> {
-    if (!this.serviceClient?.controlled || !/^https?:/i.test(url)) return null;
-    const request: PageRequest = {
-      url,
-      method: 'GET',
-      headers: [
-        ['accept', '*/*'],
-        ['range', 'bytes=0-'],
-      ],
-      body: null,
-      mode: 'no-cors',
-      credentials: 'include',
-      destination,
-      uaHeaders: ['range'],
-    };
+    if (!this.serviceClient?.controlled || !/^https?:/i.test(request.url)) {
+      return null;
+    }
     const answered = await this.serviceClient.fetch(
       this._forWorker(request),
       signal,
     );
     if (!answered) return null;
-    if (answered.type === 'opaqueredirect') {
+    // an opaque answer is no answer to a CORS request (Fetch 4.3, "HTTP
+    // fetch", step 5.5): a video with a `crossorigin` fails to load by one
+    if (
+      answered.type === 'opaqueredirect' ||
+      (answered.type === 'opaque' && request.mode !== 'no-cors')
+    ) {
       release(answered);
       throw new TypeError('Failed to fetch');
     }
@@ -28834,6 +29452,7 @@ export class DomHost {
 
   private _mediaFetch(el: Element, load: number, url: string): void {
     this._mediaFetches.get(el)?.abort();
+    this._mediaClean.delete(el);
     const controller = new AbortController();
     this._mediaFetches.set(el, controller);
     const id = this.idOf(el);
@@ -28846,6 +29465,7 @@ export class DomHost {
     const run = async (): Promise<void> => {
       // held to `media-src` before it is asked for (CSP 3, 4.1.2)
       const destination = tagOf(el) === 'audio' ? 'audio' : 'video';
+      const cors = corsSetting(el.attribs.crossorigin);
       this.cspScan(el);
       // sent securely where the document's policies upgrade insecure
       // requests (Fetch 4.1, main fetch, step 4), and where it is mixed
@@ -28895,8 +29515,28 @@ export class DomHost {
         this._markTiming(clock, {
           name: first,
           initiatorType: tagOf(el),
-          mode: 'no-cors',
+          mode: cors ? 'cors' : 'no-cors',
         });
+      };
+      // a potential-CORS request by its `crossorigin` (HTML 2.5.4 and
+      // 4.8.11.5, the resource fetch algorithm), from its start, as a browser
+      // asks for a media resource, so the server answers a range it can go on
+      // with
+      const request: PageRequest = {
+        url,
+        method: 'GET',
+        headers: [
+          ['accept', '*/*'],
+          ['range', 'bytes=0-'],
+        ],
+        body: null,
+        stream: true,
+        mode: cors ? 'cors' : 'no-cors',
+        credentials: cors === 'anonymous' ? 'same-origin' : 'include',
+        redirect: 'follow',
+        destination,
+        uaHeaders: ['range'],
+        element: el,
       };
       let response: FetchResponse;
       // a `data:` or a `blob:` URL is read here, as a frame's document is:
@@ -28927,45 +29567,59 @@ export class DomHost {
           // page's `fetch` does (Fetch 4.3, "HTTP fetch"): its answer is
           // the media's, opaque or not, since only this host reads it
           const worker = await this._mediaFromWorker(
-            url,
-            destination,
+            request,
             controller.signal,
           );
-          // from its start, as a browser asks for a media resource, so the
-          // server answers a range it can go on with (HTML 4.8.11.5)
-          response =
-            worker ??
-            (await this._fetchSeam(
-              {
-                url,
-                method: 'GET',
-                headers: [
-                  ['accept', '*/*'],
-                  ['range', 'bytes=0-'],
-                ],
-                body: null,
-                stream: true,
-                // a media element's request is `no-cors`, with its cookies
-                credentials: 'include',
-                mode: 'no-cors',
-                destination,
-                nextHop,
-              },
-              controller.signal,
-            ));
+          if (cors && !worker) {
+            // each hop held to CORS, as a page's `fetch` is
+            const hops = this._hops(request);
+            let step = hops.next();
+            while (!step.done) {
+              const sent = performance.now();
+              const answered = await this._fetchSeam(
+                step.value,
+                controller.signal,
+              );
+              step = hops.next(
+                this._stamped(clock, step.value, sent, answered),
+              );
+            }
+            response = step.value;
+          } else {
+            response =
+              worker ??
+              (await this._fetchSeam(
+                {
+                  url,
+                  method: request.method,
+                  headers: request.headers,
+                  body: null,
+                  stream: true,
+                  // a media element's request is `no-cors`, with its cookies
+                  credentials: 'include',
+                  mode: 'no-cors',
+                  destination,
+                  nextHop,
+                },
+                controller.signal,
+              ));
+            clock.hops.push({
+              url: response.url || url,
+              sent: clock.start,
+              answered: performance.now(),
+              status: response.status,
+              headers: response.headers,
+            });
+          }
+          // what a canvas it is drawn in is told of it: a worker's answer by
+          // its type, whatever address it was asked for at
+          if (worker) this._mediaClean.set(el, worker.type !== 'opaque');
         } catch {
           timeIt(true);
           tell('failed');
           return;
         }
         way.push(response.url || url);
-        clock.hops.push({
-          url: response.url || url,
-          sent: clock.start,
-          answered: performance.now(),
-          status: response.status,
-          headers: response.headers,
-        });
         timeEnd = timeIt;
       }
       if (controller.signal.aborted) {
@@ -29164,6 +29818,7 @@ export class DomHost {
     // a controlled client's request goes to its worker before CORS asks
     // anything of it (Fetch 4.3, "HTTP fetch")
     if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
+      if (clock) clock.worker = performance.now();
       const answered = await this.serviceClient.fetch(
         this._forWorker(request),
         signal,
@@ -29253,7 +29908,7 @@ export class DomHost {
       if (
         !this.csp.request(
           { url: request.url, destination: request.destination ?? '' },
-          null,
+          request.element ?? null,
           hop.url === request.url ? [] : [hop.url],
         )
       ) {
@@ -29502,6 +30157,7 @@ export class DomHost {
           hop.url,
           headerOf(response.headers, 'location'),
           response.status,
+          referrerPolicyOfHeaders(response.headers),
         );
       }
       const next = nextHop(
@@ -29541,11 +30197,16 @@ export class DomHost {
     // the registrations of the key the frame's document will have, a third
     // party's apart from its first party's
     const storageKey = this.storageKeyOfFrame(request.url);
+    // the worker of the last hop alone, of a way with several
+    if (clock) delete clock.worker;
     // no origin of its own to be a client of any scope in
     if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url, storageKey)) {
       // what crosses to the worker's thread is data: the hop a redirect
       // makes is asked of again as its answer comes back
       const { nextHop: _hop, ...data } = request;
+      // timed from here as the worker's, and to the end of its answer
+      const asked = performance.now();
+      if (clock) clock.worker = asked;
       const answered = await keeper.navigation(
         {
           ...data,
@@ -29575,8 +30236,24 @@ export class DomHost {
         const location = opaque
           ? (answered.location ?? null)
           : redirectOf(answered.status, answered.headers);
+        clock?.hops.push({
+          url: answered.url || request.url,
+          sent: asked,
+          answered: performance.now(),
+          status,
+          headers: opaque ? [] : answered.headers,
+          worker: true,
+        });
         if (location !== null && isRedirectStatus(status)) {
           release(answered);
+          // which says what the rest of the way is referred under (Fetch
+          // 4.4, "HTTP-redirect fetch", step 15)
+          const policy = opaque
+            ? answered.redirectPolicy
+            : referrerPolicyOfHeaders(answered.headers);
+          const under: FetchRequest = policy
+            ? { ...request, referrerPolicy: policy as ReferrerPolicy }
+            : request;
           const next = nextHop(
             {
               url: answered.url || request.url,
@@ -29596,13 +30273,17 @@ export class DomHost {
           if (hash >= 0 && !next.url.includes('#')) {
             next.url += request.url.slice(hash);
           }
-          return this._navigationFetch(
-            { ...request, ...next, ...rereferred(request, next.url) },
+          const sent = { ...under, ...next, ...rereferred(under, next.url) };
+          const landed = await this._navigationFetch(
+            sent,
             signal,
             sandbox,
             hops + 1,
             clock,
           );
+          return landed.referred === undefined
+            ? { ...landed, referred: sent.referrer }
+            : landed;
         }
         const bytes = await wholeBytes(answered);
         return {
@@ -29727,7 +30408,7 @@ export class DomHost {
   private _forWorker(request: PageRequest): HtmlServiceWorkerRequest {
     // the URL's credentials are the network's to send, and no worker's to
     // read
-    const { userinfo: _userinfo, ...rest } = request;
+    const { userinfo: _userinfo, element: _element, ...rest } = request;
     // its referrer as main fetch determined it before the worker heard it,
     // under its own policy or its client's, which its `referrerPolicy` then
     // says (Fetch 4.1, steps 8 and 9): handed the client's address as it
@@ -29787,6 +30468,7 @@ export class DomHost {
         response.url || request.url,
         response.location ?? null,
         response.redirectStatus ?? 0,
+        response.redirectPolicy,
       );
     }
     return {
@@ -29837,6 +30519,7 @@ export class DomHost {
     url: string,
     location: string | null,
     status: number,
+    policy = '',
     /** Its body, which a navigation that is sent nowhere shows. */
     bytes?: Uint8Array,
   ): FetchResponse {
@@ -29857,6 +30540,7 @@ export class DomHost {
         ...(bytes ? { bytes } : {}),
         location,
         redirectStatus: status,
+        ...(policy && { redirectPolicy: policy }),
       }),
     };
   }
@@ -29879,6 +30563,7 @@ export class DomHost {
   private _heldHead(held: number): typeof OPAQUE_HEAD & {
     location?: string | null;
     redirectStatus?: number;
+    redirectPolicy?: string;
     rangeRequested?: boolean;
   } {
     const kept = this._opaques.get(held);
@@ -29894,6 +30579,7 @@ export class DomHost {
       url: kept.url,
       location: kept.location ?? null,
       redirectStatus: kept.redirectStatus ?? 0,
+      ...(kept.redirectPolicy && { redirectPolicy: kept.redirectPolicy }),
     };
   }
 
@@ -29940,6 +30626,7 @@ export class DomHost {
         redirect.url,
         redirect.location,
         redirect.status,
+        '',
         bytes,
       );
     }
@@ -29955,13 +30642,23 @@ export class DomHost {
       op: string;
       held?: number;
       f?: number;
-      head?: { location?: unknown; redirectStatus?: unknown };
+      head?: {
+        location?: unknown;
+        redirectStatus?: unknown;
+        redirectPolicy?: unknown;
+      };
     };
     if (m.op !== 'respond' || m.held === undefined) {
       // where a redirect goes is the host's to say, never a realm's
-      if (m.head && ('location' in m.head || 'redirectStatus' in m.head)) {
+      if (
+        m.head &&
+        ('location' in m.head ||
+          'redirectStatus' in m.head ||
+          'redirectPolicy' in m.head)
+      ) {
         delete m.head.location;
         delete m.head.redirectStatus;
+        delete m.head.redirectPolicy;
         scope.service(JSON.stringify(m));
       } else scope.service(said);
       return;
