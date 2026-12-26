@@ -5601,8 +5601,13 @@ function layoutBoxAt(
   // multicol container's as its columns are filled (`trimmedColumns`), but
   // for one a spanner breaks into rows: its first line and its last, on a
   // spanner or in a column (WPT's text-box-trim-multicol-013)
+  let trimmed = 0;
   if (box.style.textBoxTrim !== 'none' && (!columns || rows !== null)) {
-    if (ctx.fonts) height = trimTextBox(box, height, ctx.fonts);
+    if (ctx.fonts) {
+      const whole = height;
+      height = trimTextBox(box, height, ctx.fonts);
+      trimmed = whole - height;
+    }
   }
   // A box that establishes a formatting context contains its own floats, so
   // it has to be at least as tall as they are. One that does not, does not —
@@ -5620,7 +5625,7 @@ function layoutBoxAt(
           floats.bottom === -Infinity ? 0 : floats.bottom - box.contentY,
         )
       : height;
-  if (rows !== null) finishHeight(box, rows);
+  if (rows !== null) finishHeight(box, rows - trimmed);
   else if (columns) {
     finishHeight(
       box,
