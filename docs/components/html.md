@@ -11103,8 +11103,9 @@ Not yet: an inline box on the first line whose own background reads
 A block whose first line is a child's, as a `<div>`'s is its first
 paragraph's, hands the style down to it.
 An element on the line with a colour of its own, a link, keeps it.
-The line's font properties, spacing and `vertical-align` are not applied: each
-would change where the line ends.
+Its font properties, its line height and its letter and word spacing set the
+line, and move where it ends.
+Not yet: its `vertical-align`.
 
 **Selection:** `::selection` sets the band under selected text and the colour
 the text is drawn in (CSS Pseudo 4).
