@@ -65,6 +65,7 @@ import {
 } from './boxes.js';
 import type { Box, ColumnPiece, LineBox, LineText } from './boxes.js';
 import { LEGEND_PLACE, legendsPlaced } from './fieldset.js';
+import { clipsOverflow, containingBlockOf } from '../paint.js';
 
 /** A multicol container's columns: how many, how wide, and the gap. */
 export interface Columns {
@@ -4238,6 +4239,69 @@ export function stripShiftOf(
   line: LineBox,
 ): { dx: number; dy: number } | undefined {
   return LINE_SHIFTS.get(line);
+}
+
+/**
+ * How large a box in a multicol container's columns is, and how far what it
+ * holds reaches from its padding box's corner, down the strip they were cut
+ * from: as if nothing broke it, which is what a page reads as its client box
+ * and its scrolling area (CSSOM View 6; WPT's css-multicol/
+ * scroll-width-height.tentative). Its pieces come to its height one after
+ * another, and what it holds is where the strip had it. Null for a box in no
+ * columns.
+ */
+export function stripArea(box: Box): {
+  width: number;
+  height: number;
+  reachX: number;
+  reachY: number;
+} | null {
+  if (!columnsSet.any) return null;
+  const strip = stripOf(box);
+  if (!strip) return null;
+  const { container } = strip.geometry;
+  const pieces = COLUMN_PIECES.get(box);
+  const across = box.borderLeft + box.borderRight;
+  const down = box.borderTop + box.borderBottom;
+  const width = Math.max(0, (pieces ? pieces[0].width : box.width) - across);
+  const height = Math.max(
+    0,
+    (pieces?.reduce((sum, p) => sum + p.height, 0) ?? box.height) - down,
+  );
+  const x = strip.x + box.borderLeft;
+  const y = strip.y + box.borderTop;
+  let reachX = width;
+  let reachY = height;
+  const stack = [box];
+  while (stack.length) {
+    const at = stack.pop()!;
+    for (const line of at.lines ?? []) {
+      const moved = stripShiftOf(line);
+      reachX = Math.max(reachX, line.x + line.width - (moved?.dx ?? 0) - x);
+      reachY = Math.max(reachY, line.y + line.height - (moved?.dy ?? 0) - y);
+    }
+    // what a multicol container in it holds is in columns of its own
+    if (at !== box && at.style.columns) continue;
+    for (const child of at.children) {
+      if (child.kind === 'text' || child.kind === 'break') continue;
+      if (child.kind !== 'inline') {
+        // a box positioned against something outside it is no part of it
+        if (child.outOfFlow) {
+          let holder: Box | null = containingBlockOf(child);
+          while (holder && holder !== box) holder = holder.parent;
+          if (!holder) continue;
+        }
+        const s = stripOf(child);
+        if (s?.geometry.container !== container) continue;
+        reachX = Math.max(reachX, s.x + s.width - x);
+        reachY = Math.max(reachY, s.y + s.height - y);
+        // nor what a box in it clips
+        if (clipsOverflow(child)) continue;
+      }
+      stack.push(child);
+    }
+  }
+  return { width, height, reachX, reachY };
 }
 
 /** The column a point down the strip is in, between boxes: at a break it

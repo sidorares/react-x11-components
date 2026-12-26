@@ -358,6 +358,76 @@ test('a fieldset the columns broke is drawn with its own border in each, and rou
   }
 });
 
+test('the client box of a box the columns broke, and how far what it holds reaches, are as if they broke nothing', async () => {
+  // Chrome's scrollWidth, scrollHeight, clientWidth and clientHeight; WPT's
+  // css-multicol/scroll-width-height.tentative. But for a box positioned in
+  // one, which Chrome leaves out of a broken box's area and no other's
+  const sizes = async (columns: string, html: string) => {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div style="columns:4;gap:0;' +
+        `column-fill:auto;width:400px;height:100px;${columns}">${html}</div>`,
+    );
+    const n = view(node);
+    return ['a', 'b'].map((id) => {
+      const r = n.clientBoxOf(findById(n.document, id)!)!;
+      return [r.scrollWidth, r.scrollHeight, r.width, r.height];
+    });
+  };
+  for (const [name, html, want] of [
+    [
+      'a broken box, what it holds past its end and its side',
+      '<div id="a" style="height:250px;border:5px solid;padding:3px">' +
+        '<div id="b" style="height:330px;width:130px"></div></div>',
+      [
+        [133, 333, 90, 256],
+        [130, 330, 130, 330],
+      ],
+    ],
+    [
+      'a box in one column around one that is in three',
+      '<div id="a" style="height:40px">' +
+        '<div id="b" style="height:300px;width:50px"></div></div>',
+      [
+        [100, 300, 100, 40],
+        [50, 300, 50, 300],
+      ],
+    ],
+    [
+      'the room a break left counts',
+      '<div id="a"><div style="height:60px"></div>' +
+        '<div id="b" style="height:90px;contain:size"></div></div>',
+      [
+        [100, 190, 100, 190],
+        [100, 90, 100, 90],
+      ],
+    ],
+    [
+      'a box positioned in it',
+      '<div id="a" style="position:relative;height:150px"><div id="b" ' +
+        'style="position:absolute;top:140px;height:100px;width:10px"></div>' +
+        '</div>',
+      [
+        [100, 240, 100, 150],
+        [10, 100, 10, 100],
+      ],
+    ],
+  ] as const) {
+    assert.deepStrictEqual(await sizes('', html), want, name);
+  }
+  assert.deepStrictEqual(
+    await sizes(
+      'writing-mode:vertical-rl;width:100px;height:400px',
+      '<div id="a" style="block-size:250px">' +
+        '<div id="b" style="block-size:330px;inline-size:50px"></div></div>',
+    ),
+    [
+      [330, 100, 250, 100],
+      [330, 50, 330, 50],
+    ],
+    'a vertical flow',
+  );
+});
+
 test('what is positioned in a box that clips down the columns holds no columns past it, and draws no rule in them', async () => {
   // WPT's css-break/overflow-clip-024: an \`overflow: clip\` multicol box
   // two columns of 100px tall around a box positioned 4600px tall. What
