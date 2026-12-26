@@ -3828,7 +3828,7 @@ export class HtmlViewNode extends Node {
       // them (WPT's `preloader-link-media`)
       const sheet = !!applies && applies !== 'no' && !heldSheet(el);
       const preload = applies ? null : preloadKind(el);
-      if (!sheet && !preload) return;
+      if (!sheet && !(preload && this._preloadMatches(el))) return;
       if (!href && preload !== 'image') return;
       url = href;
       if (preload === 'image') {
@@ -3923,8 +3923,13 @@ export class HtmlViewNode extends Node {
       return;
     }
     // nothing reads it yet, so its arrival changes nothing, and the element
-    // finds it here as it asks
-    this._resources.request(request, true);
+    // finds it here as it asks; and what only a preload asked for is a
+    // preload's still, held to the policies of when something takes it
+    this._resources.request(
+      request,
+      true,
+      tagOf(el) === 'link' && !!preloadKind(el) && 'preload',
+    );
   }
 
   /** The base a speculated element's URLs are resolved against: the
