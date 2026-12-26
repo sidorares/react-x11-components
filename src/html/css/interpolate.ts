@@ -70,6 +70,7 @@ import {
   slerpQuaternions,
 } from './transform3d.js';
 import type { Mat4 } from './transform3d.js';
+import { snapBorderWidth } from './values.js';
 import type { Len, Pct } from './values.js';
 import { addPassive, mixPassive } from './passive-mix.js';
 import type { ShapeMix } from './passive-mix.js';
@@ -1180,8 +1181,8 @@ function interpolateGapRule(
   a: GapRule,
   b: GapRule,
   run: (x: unknown, y: unknown) => unknown,
-  /** Whether a width is held to no less than nothing: a sum is only once it
-   *  has been interpolated. */
+  /** Whether a width is held to what it computes to, no less than nothing
+   *  and whole pixels: a sum is only once it has been interpolated. */
   held: boolean,
 ): GapRule | undefined {
   if (
@@ -1197,7 +1198,8 @@ function interpolateGapRule(
     b.widths ?? listOfOne(b.width),
     (x, y) => {
       const w = run(x, y);
-      return typeof w === 'number' ? (held ? Math.max(0, w) : w) : undefined;
+      if (typeof w !== 'number') return undefined;
+      return held ? snapBorderWidth(Math.max(0, w)) : w;
     },
   );
   const colors = ruleListsRun(

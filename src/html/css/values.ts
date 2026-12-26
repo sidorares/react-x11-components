@@ -1127,3 +1127,16 @@ export function fontSizeBasis(
 // relative to the parent's size: a root-relative unit — an `rem`, an
 // `rlh` — is the root's whatever the parent's family, as Blink has it
 const RELATIVE_SIZE = new RegExp(`^${NUMBER_SRC}(?:em|ex|cap|ch|lh|%)$`);
+
+/**
+ * A border's or an outline's width in whole device pixels, as it computes
+ * (CSS Values 4, "snap as a border width"): down to the pixel, and a
+ * hairline narrower than one pixel up to it — so two borders of 49.75px
+ * leave the box between them its two pixels, and a 0.5px rule is drawn.
+ * The fraction a length in `em` comes to beside a whole number is not
+ * taken for less than it.
+ */
+export function snapBorderWidth(width: number): number {
+  if (width > 0 && width < 1) return 1;
+  return Math.floor(width + 1e-6);
+}

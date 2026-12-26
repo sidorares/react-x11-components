@@ -45,6 +45,7 @@ import {
   parseStretch,
   parseWeight,
   resolve,
+  snapBorderWidth,
   splitCommas,
   splitValue,
   trimValue,
@@ -7865,19 +7866,6 @@ function borderWidth(value: string, ctx: UnitContext): number | null {
   // to the range the property takes (CSS Values 4, 10.12)
   if (len < 0) return MATH_FUNCTION.test(value.trim()) ? 0 : null;
   return snapBorderWidth(len);
-}
-
-/**
- * A border's or an outline's width in whole device pixels, as it computes
- * (CSS Values 4, "snap as a border width"): down to the pixel, and a
- * hairline narrower than one pixel up to it — so two borders of 49.75px
- * leave the box between them its two pixels, and a 0.5px rule is drawn.
- * The fraction a length in `em` comes to beside a whole number is not
- * taken for less than it.
- */
-function snapBorderWidth(width: number): number {
-  if (width > 0 && width < 1) return 1;
-  return Math.floor(width + 1e-6);
 }
 
 const HORIZONTAL: Record<string, number> = { left: 0, center: 50, right: 100 };

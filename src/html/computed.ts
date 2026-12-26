@@ -98,6 +98,7 @@ import {
   resolutionOf,
 } from './css/parse.js';
 import { closingParen } from './css/vars.js';
+import { listText, mapList } from './css/gap-rule.js';
 import { gradientText } from './css/image-text.js';
 import { webkitRadiusText } from './css/borders-specified.js';
 
@@ -1407,22 +1408,22 @@ function ruleAndScrollProperties(
   scale: number,
 ): void {
   const color = style.color;
-  out['column-rule-width'] = px(style.columnRule.width, scale);
-  out['column-rule-style'] = style.columnRule.style;
-  out['column-rule-color'] = cssomColor(
-    style.columnRule.color,
-    null,
-    color,
-    style.colorSource,
-  );
-  out['row-rule-width'] = px(style.rowRule.width, scale);
-  out['row-rule-style'] = style.rowRule.style;
-  out['row-rule-color'] = cssomColor(
-    style.rowRule.color,
-    null,
-    color,
-    style.colorSource,
-  );
+  for (const [name, rule] of [
+    ['column-rule', style.columnRule],
+    ['row-rule', style.rowRule],
+  ] as const) {
+    const ink = (c: string): string =>
+      cssomColor(c, null, color, style.colorSource);
+    const width = (w: number): string => px(w, scale);
+    // each a list of the gaps' where it says more than one
+    out[`${name}-width`] = rule.widths
+      ? listText(mapList(rule.widths, width))
+      : width(rule.width);
+    out[`${name}-style`] = rule.styles ? listText(rule.styles) : rule.style;
+    out[`${name}-color`] = rule.colors
+      ? listText(mapList(rule.colors, ink))
+      : ink(rule.color);
+  }
   out['rule-overlap'] = style.ruleOverlap;
   out['scrollbar-width'] = style.scrollbarWidth;
   out['scroll-snap-type'] = scrollSnapTypeText(style.scrollSnapType);

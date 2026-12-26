@@ -5188,6 +5188,8 @@ test("a gap's rule runs its width and its colour, a list of them value by value,
       '#c{color:rgb(70,170,70);transition:all 1s linear}' +
       '@keyframes wide{to{column-rule-width:20px}}' +
       '@keyframes red{to{column-rule-color:rgb(170,70,70)}}' +
+      '@keyframes odd{from{column-rule-width:3px}' +
+      'to{column-rule-width:20px}}' +
       '@keyframes many{from{row-rule-width:10px}' +
       'to{row-rule-width:20px,repeat(2,30px)}}' +
       '@keyframes auto{from{row-rule-width:1px,repeat(auto,10px)}' +
@@ -5196,8 +5198,9 @@ test("a gap's rule runs its width and its colour, a list of them value by value,
       'to{row-rule-width:repeat(auto,20px)}}' +
       'p{color:rgb(70,170,70);column-rule-width:10px;animation:1s linear}' +
       '#w{animation-name:wide}#r{animation-name:red}#m{animation-name:many}' +
-      '#a{animation-name:auto}#p{animation-name:parts}</style>' +
-      '<p id="w"><p id="r"><p id="m"><p id="a"><p id="p">' +
+      '#a{animation-name:auto}#p{animation-name:parts}' +
+      '#o{animation-name:odd}</style>' +
+      '<p id="w"><p id="r"><p id="m"><p id="a"><p id="p"><p id="o">' +
       '<div id="c"></div>',
   );
   const read = (id: string, name: string) =>
@@ -5220,6 +5223,8 @@ test("a gap's rule runs its width and its colour, a list of them value by value,
     'repeat(auto, 20px)',
     'over at the middle, the parts of the lists not alike',
   );
+  // whole pixels, as a border's width computes: 11.57px
+  assert.strictEqual(read('o', 'column-rule-width'), '11px');
   // the same rule said again, and the colour it is drawn in alone
   const el = findById(doc.el.document, 'c')!;
   el.attribs.style = 'column-rule-width:medium;color:rgb(0,0,0)';
