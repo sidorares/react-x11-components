@@ -80,8 +80,9 @@
 // turn, as HTML's `<source>` list goes.
 import type { Element } from 'domhandler';
 
-import { covers, shownBy } from './controls.js';
+import { covers, passedOver, shownBy } from './controls.js';
 import { attr, isElement, tagOf } from './dom.js';
+import { inertTest } from './focus.js';
 import type { ComputedStyle } from './css/style.js';
 import { CONTAIN_SIZE, masked } from './css/style.js';
 import {
@@ -150,6 +151,8 @@ export interface MediaRect {
   /** What plays: the host's answer for the source the element chose, or
    *  the stream its `srcObject` is (`HtmlViewNode.showStream`). */
   source: VideoSource | StreamVideo;
+  /** Set where the pointer passes over the element (`passedOver`). */
+  passedOver?: true;
   /** That source, as the document wrote it: what a failure is told by. */
   url: string;
   /** Set where the page hears what the player says — its time, its end, a
@@ -401,6 +404,7 @@ export function mediaRectsOf(
   opaque: (el: Element) => boolean = () => false,
 ): MediaRect[] {
   const out: MediaRect[] = [];
+  const inert = inertTest();
   for (const box of tree.media) {
     if (skipsPicture(box)) continue;
     const over: Cover[] = [];
@@ -427,6 +431,7 @@ export function mediaRectsOf(
       loop: attr(el, 'loop') !== undefined,
       muted: attr(el, 'muted') !== undefined,
       controls: attr(el, 'controls') !== undefined,
+      ...(passedOver(box, inert) && { passedOver: true as const }),
       ...(label && { label }),
     };
     FIXED_OVER.set(rect, fixedOver(tree, box));
@@ -447,6 +452,8 @@ export interface EmbeddedRect {
   element: Element;
   /** Which embedded element it is. */
   kind: EmbeddedKind;
+  /** Set where the pointer passes over the element (`passedOver`). */
+  passedOver?: true;
   /** The used colour scheme of the element: a frame's document that is in
    *  another is on an opaque canvas of its own (CSS Color Adjust 1, 2.2). */
   colorScheme: 'light' | 'dark';
@@ -530,6 +537,7 @@ export function embeddedRectsOf(
   pictured?: Set<Element>,
 ): EmbeddedRect[] {
   const out: EmbeddedRect[] = [];
+  const inert = inertTest();
   for (const box of tree.embedded) {
     if (skipsPicture(box)) continue;
     const over: Cover[] = [];
@@ -559,6 +567,7 @@ export function embeddedRectsOf(
       ...(over.length && { over: around(over.map((c) => c.rect)) }),
       kind: tagOf(placed.element) as EmbeddedKind,
       preferredScheme: preferred(box.style),
+      ...(passedOver(box, inert) && { passedOver: true as const }),
     };
     FIXED_OVER.set(rect, fixedOver(tree, box));
     HELD_OVER.set(rect, heldOver(tree, box));

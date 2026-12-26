@@ -323,6 +323,46 @@ metric(
   },
 );
 
+metric(
+  "an inline box across two lines of a vertical-lr block holds what is positioned in it from its first line's start side to its last's end, as in vertical-rl",
+  async () => {
+    // CSS 2.1 10.1, item 4, and WPT's css-position/
+    // position-absolute-in-inline-vertical-lr: the block's lines go left to
+    // right, and the box was a line of nothing between the two
+    const block = (mode: string, side: string) =>
+      `<div style="writing-mode:${mode};position:relative;width:200px;` +
+      'height:200px;font:16px/20px serif">a<br>b <span id="' +
+      `${side}-s" style="position:relative">c<i id="${side}-a" ` +
+      'style="position:absolute;inset:0"></i><i id="' +
+      `${side}-first" style="position:absolute;width:3px;height:3px;` +
+      'inset-block-start:0;inset-inline-start:0"></i><br>d e</span></div>';
+    const { node } = await render(
+      `<!doctype html><style>body{margin:0}</style>${block('vertical-lr', 'lr')}${block('vertical-rl', 'rl')}`,
+    );
+    const el = view(node);
+    const find = (id: string) => findById(el.document, id)!;
+    for (const side of ['lr', 'rl']) {
+      const [first, last] = el.elementRects(find(`${side}-s`))!;
+      const all = el.elementRect(find(`${side}-a`))!;
+      const start = side === 'lr' ? first : last;
+      const end = side === 'lr' ? last : first;
+      assert.strictEqual(all.x, start.x, `${side}: its left`);
+      assert.strictEqual(
+        all.x + all.width,
+        end.x + end.width,
+        `${side}: right`,
+      );
+      assert.strictEqual(all.y, first.y, `${side}: where its first starts`);
+      const at = el.elementRect(find(`${side}-first`))!;
+      assert.strictEqual(
+        side === 'lr' ? at.x : at.x + at.width,
+        side === 'lr' ? first.x : first.x + first.width,
+        `${side}: at its first line's start side`,
+      );
+    }
+  },
+);
+
 metric('a relative box after an absolute one is painted over it', async () => {
   // both are positioned, and CSS paints positioned boxes in document order
   // after the flow (CSS 2.1 Appendix E); the relative one was painted with
