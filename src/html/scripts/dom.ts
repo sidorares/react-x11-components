@@ -52142,6 +52142,7 @@ export function installDom(
     windowTarget,
     dispatch,
     report: (error: Any) => report(error),
+    later: (fn: () => void) => setTimer(fn, 0, [], false),
     handlerProperty,
     idlAttributes,
     idlOperations,
@@ -76207,6 +76208,10 @@ export function installDom(
       const ev = new Event('DOMContentLoaded', { bubbles: true });
       ev.isTrusted = true;
       dispatchTask(document, ev);
+      // and its service worker's messages are the page's from here (HTML
+      // 13.2.7, "the end": the client message queue is enabled), which its
+      // listeners at the window have heard the event before
+      SW.contentLoaded();
       // revealed at its first frame, now that the scripts the parser met
       // have run and are listening (`revealOwed`)
       revealOwed = true;

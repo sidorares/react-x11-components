@@ -142,6 +142,8 @@ async function show(
   network: HtmlNetwork,
   keeper: HtmlServiceWorkers,
   extra: HtmlScripts = {},
+  /** Whether more of it may come, so that its parse never ends. */
+  partial = true,
 ): Promise<Shown> {
   const doc = await network.html(url);
   const logs: string[] = [];
@@ -152,6 +154,7 @@ async function show(
     const net = useHtmlNetwork(doc.url, network);
     return h(Html, {
       source: doc.source,
+      partial,
       baseUrl: doc.url,
       ref: handle.ref,
       onResource: net.onResource,
@@ -557,6 +560,71 @@ test('an undefined posted either way between a page and its worker is undefined 
     await page.text('out'),
     'page heard undefined, TypeError, redundant dropped',
     page.logs.join('\n'),
+  );
+});
+
+test("a page hears its service worker's messages from after its DOMContentLoaded, or in tasks after it asks for them", async (t) => {
+  // WPT's postmessage-to-client-message-queue: a message that came while the
+  // parse waited at a script was heard before the window's DOMContentLoaded
+  // listener, and one asked for inside the script that asked
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': `onmessage = function (e) { e.source.postMessage(e.data); };
+        onfetch = function (e) {
+          if (e.request.url.indexOf('slow.js') < 0) return;
+          e.respondWith(clients.get(e.clientId).then(function (c) {
+            c.postMessage('early');
+            c.postMessage('second');
+            return new Promise(function (go) { setTimeout(go, 50); });
+          }).then(function () {
+            return new Response('order.push(state); state = "parsed";',
+              { headers: { 'content-type': 'text/javascript' } });
+          }));
+        };`,
+      '/waits': `<!doctype html><p id="out"></p><script>
+        var state = 'init', order = [];
+        addEventListener('DOMContentLoaded', function () { state = 'loaded'; });
+        navigator.serviceWorker.addEventListener('message', function (e) {
+          order.push(e.data + ':' + state);
+          if (e.data === 'second') {
+            document.getElementById('out').textContent = order.join(' ');
+          }
+        });
+        </script><script src="/slow.js"></script>`,
+      '/asks': `<!doctype html><p id="out"></p><script>
+        var state = 'init', order = [];
+        navigator.serviceWorker.addEventListener('message', function (e) {
+          order.push(e.data + ':' + state);
+          Promise.resolve().then(function () { order.push('after ' + e.data); });
+          if (e.data === 'second') {
+            Promise.resolve().then(function () {
+              document.getElementById('out').textContent = order.join(' '); });
+          }
+        });
+        </script><script src="/slow.js"></script><script>
+        navigator.serviceWorker.startMessages();
+        state = 'asked';
+        Promise.resolve().then(function () { order.push('microtask'); });
+        </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const waits = await show(site.url('/waits'), network, keeper, {}, false);
+  assert.equal(
+    await waits.text('out'),
+    'init early:loaded second:loaded',
+    waits.logs.join('\n'),
+  );
+  const asks = await show(site.url('/asks'), network, keeper, {}, false);
+  assert.equal(
+    await asks.text('out'),
+    'init microtask early:asked after early second:asked after second',
+    asks.logs.join('\n'),
   );
 });
 
