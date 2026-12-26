@@ -824,13 +824,43 @@ export class AnimationTimeline {
     pseudo: string,
     ref: TimelineRef,
   ): ScrollProgress | null => {
-    const scrolled = this._targets.get(el)?.get(pseudo)?.scrolled;
-    if (scrolled) {
-      const i = scrolled.refs.findIndex((r) => r === ref || sameRef(r, ref));
-      if (i >= 0) return scrolled.progress[i];
-    }
+    const held = this._heldAt(el, pseudo, ref);
+    if (held !== undefined) return held;
     return this.scrollProgress?.(el, pseudo, ref) ?? null;
   };
+
+  /** Where a timeline was as an element was last styled with it, undefined
+   *  for one it was not. */
+  private _heldAt(
+    el: object,
+    pseudo: string,
+    ref: TimelineRef,
+  ): ScrollProgress | null | undefined {
+    const scrolled = this._targets.get(el)?.get(pseudo)?.scrolled;
+    if (!scrolled) return undefined;
+    const i = scrolled.refs.findIndex((r) => r === ref || sameRef(r, ref));
+    return i >= 0 ? scrolled.progress[i] : undefined;
+  }
+
+  /**
+   * What `style` works out with each scroll-driven timeline where its
+   * element was last styled with it: the styles of what a
+   * `content-visibility` skips, whose animations stand still until it shows
+   * (CSS Containment 2, 4.1).
+   */
+  holding<T>(style: () => T): T {
+    const live = this.scrollProgress;
+    if (!live) return style();
+    this.scrollProgress = (el, pseudo, ref) => {
+      const held = this._heldAt(el, pseudo, ref);
+      return held === undefined ? live(el, pseudo, ref) : held;
+    };
+    try {
+      return style();
+    } finally {
+      this.scrollProgress = live;
+    }
+  }
 
   /**
    * A scroll or a layout moved: each element whose scroll-driven

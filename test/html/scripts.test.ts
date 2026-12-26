@@ -31253,6 +31253,32 @@ test('a named timeline is never one a removed element declared, while the docume
   );
 });
 
+test('a scroll-driven animation in what content-visibility: hidden skips stands where it was, and follows the scroll once it shows', async () => {
+  // WPT's css-contain/content-visibility/content-visibility-animation-with-
+  // scroll-timeline-in-hidden-subtree: a read of it followed the scroll
+  const doc = await hosted(
+    '<style>@keyframes f { from { opacity: 1 } to { opacity: 0 } }' +
+      ' #s { height: 100px; overflow-y: scroll; scroll-timeline: --t }' +
+      ' #t { height: 10px; animation: f auto linear; animation-timeline: --t }</style>' +
+      '<div id="s"><div id="c"><div id="t"></div></div><div style="height: 500px"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var said = [], s = document.getElementById("s"), c = document.getElementById("c"), t = document.getElementById("t");' +
+      'function read() { said.push(getComputedStyle(t).opacity); }' +
+      'function frames(n, go) { if (!n) return go(); requestAnimationFrame(function () { frames(n - 1, go); }); }' +
+      's.scrollTop = 1000;' +
+      'frames(3, function () { read(); c.style.contentVisibility = "hidden";' +
+      '  frames(2, function () { read(); s.scrollTop = 0; read();' +
+      '    frames(2, function () { read(); c.style.contentVisibility = "";' +
+      '      frames(3, function () { read(); document.getElementById("out").textContent = said.join(" "); }); }); }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0 0 0 0 1',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a rate the page gave a CSS animation on the clock stays its own on a scroll timeline a style moves it to', async () => {
   // Web Animations 1, 4.4.3: a new timeline changes no playback rate; the
   // cascade's run on the scroll's timeline is told the page's (`carried`)

@@ -14378,17 +14378,27 @@ export class HtmlViewNode extends Node {
       at = parent;
     }
     if (!style) return null;
+    const above = style;
+    const down = (): ComputedStyle => {
+      let at = above;
+      for (let i = chain.length - 1; i >= 0; i -= 1) {
+        at = cascade.styleFor(
+          chain[i],
+          slotStyleAbove(cascade, chain[i], at),
+          false,
+        );
+        unboxed.set(chain[i], at);
+      }
+      return at;
+    };
     // nothing of it is rendered, so no starting style is asked of it
     cascade.unrendered = true;
     try {
-      for (let i = chain.length - 1; i >= 0; i -= 1) {
-        style = cascade.styleFor(
-          chain[i],
-          slotStyleAbove(cascade, chain[i], style),
-          false,
-        );
-        unboxed.set(chain[i], style);
-      }
+      // and a scroll moves none of what a `content-visibility` skips
+      style =
+        this._animating() && inSkipped(tree, chain[chain.length - 1])
+          ? this._timeline.holding(down)
+          : down();
     } finally {
       cascade.unrendered = false;
     }
