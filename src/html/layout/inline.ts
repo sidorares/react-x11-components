@@ -36,6 +36,7 @@ import { autospaceFlags } from '../css/autospace.js';
 import { fadeColor } from '../css/color.js';
 import type { BoxShadow, ComputedStyle } from '../css/style.js';
 import {
+  drawnShadows,
   CONTAIN_LAYOUT,
   copyStyle,
   holdsItems,
@@ -1990,7 +1991,8 @@ function layLinesOf(
   for (const item of items) {
     if (item.kind !== 'text' || item.control) continue;
     const style = item.box.style;
-    if (style.textShadow) (shadowed ??= new Set()).add(style.textShadow);
+    const shadows = drawnShadows(style.textShadow);
+    if (shadows) (shadowed ??= new Set()).add(shadows);
     if (style.whiteSpace === 'pre-wrap') keepsSpaces = true;
     // and ideographic spaces, which hang wherever white space collapses
     if ((item.run as IdeographicRun).ideographic !== undefined) {
@@ -8685,7 +8687,7 @@ export function inlineDecoration(
     s.backgroundImages !== null ||
     box.borderTop + box.borderRight + box.borderBottom + box.borderLeft > 0 ||
     s.outlineStyle !== 'none' ||
-    s.boxShadow !== null ||
+    drawnShadows(s.boxShadow) !== null ||
     // a clip-path is measured in its first fragment (`inlineClipPath`), and
     // a mask is laid down in its fragments (`maskAreas`)
     s.clipPath !== null ||

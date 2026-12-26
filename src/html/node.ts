@@ -336,6 +336,7 @@ import type {
 } from './css/style.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
 import {
+  drawnShadows,
   INLINE_BEFORE_ABSOLUTE,
   COLOR_SOURCE_FIELDS,
   CONTAIN_INLINE_SIZE,
@@ -35002,8 +35003,9 @@ function inkApartFromTop(box: Box, holding: ReadonlySet<Box>): Rect | null {
   let y0 = box.y;
   let x1 = box.x + box.width;
   let y1 = box.y + box.height;
-  if (style.boxShadow) {
-    const o = shadowOutsets(style.boxShadow);
+  const shadows = drawnShadows(style.boxShadow);
+  if (shadows) {
+    const o = shadowOutsets(shadows);
     x0 -= o.left;
     y0 -= o.top;
     x1 += o.right;

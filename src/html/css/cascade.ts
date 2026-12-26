@@ -206,6 +206,7 @@ import {
 import { sampleScripts } from './scripted.js';
 import type { ScriptAnimations } from './scripted.js';
 import {
+  drawnShadows,
   motionAgain,
   ANCHOR_SIZE_UNSET,
   animatedFields,
@@ -11833,9 +11834,8 @@ export class Cascade {
       : (parent?.decoration ?? null);
     let shadow = parent?.shadow ?? null;
     if (shadowed) {
-      shadow = own.textShadow?.length
-        ? { shadows: own.textShadow, color: own.color }
-        : null;
+      const shadows = drawnShadows(own.textShadow);
+      shadow = shadows && { shadows, color: own.color };
     }
     const ink = color ? own.color : (parent?.color ?? null);
     return {
