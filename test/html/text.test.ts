@@ -1670,8 +1670,8 @@ metric('text casts its shadows under it, the last first', async () => {
     ['#ff0000', at + 1, 3],
   );
   assert.ok(red.x + line.width < 0, 'the glyphs clear of the window');
-  // a paragraph that casts none draws once, and one whose span casts a
-  // shadow draws it clipped to the span
+  // a paragraph that casts none draws once, and so does one whose span
+  // casts a shadow
   const plain = texts.filter((op) => !op.shadow && !op.color);
   assert.strictEqual(plain.length, 4, 'each paragraph once');
   // a paragraph of the same runs shares the first's layout, and casts its
@@ -1680,19 +1680,13 @@ metric('text casts its shadows under it, the last first', async () => {
     texts.some((op) => op.color === '#00ff00'),
     "the second's own",
   );
-  // the span's shadow, which alone has a blur of 2
+  // the span's shadow, which alone has a blur of 2, is cast from the span's
+  // own glyphs, which need no clip
   const shadowed = ops.findIndex(
     (op) => op.op === 'text' && op.shadow?.blur === 2,
   );
-  const clip = ops[shadowed - 1];
-  assert.ok(clip?.op === 'clip', 'the span clipped');
-  const text = el.textContent();
-  const from = el.textCaretRect(text.indexOf('lit'))!.x;
-  const to = el.textCaretRect(text.indexOf('lit') + 3)!.x;
-  assert.ok(
-    clip.x <= from && clip.x + clip.w >= to && clip.w < to - from + 20,
-    `to the span and its blur: ${clip.x}..${clip.x + clip.w}, ${from}..${to}`,
-  );
+  assert.ok(shadowed > 0, "the span's");
+  assert.notStrictEqual(ops[shadowed - 1].op, 'clip');
 });
 
 metric(
@@ -1709,7 +1703,7 @@ metric(
       `<span style="color:${red};text-decoration:overline">red</span>`;
     const drawn = async (body: string) => {
       const { result, node } = await render(
-        '<style>body{margin:0;font:20px sans-serif}' +
+        '<style>body{margin:0;height:90px;font:20px sans-serif}' +
           'p{position:absolute;margin:0;left:10px;top:10.3px}' +
           `.s{left:16px;top:12.3px}</style>${body}`,
       );
@@ -1736,7 +1730,7 @@ metric('a hard text shadow is the same text drawn in its colour', async () => {
     'Hel<i>lo</i>, <b>fil</b>l<span>ing</span> <i>jaw</i>s <b>of</b> felt';
   const drawn = async (body: string) => {
     const { result, node } = await render(
-      '<style>body{margin:0;font:17px sans-serif}' +
+      '<style>body{margin:0;height:90px;font:17px sans-serif}' +
         'p{position:absolute;margin:0;left:10px;top:10px;color:#008000}' +
         `.s{left:13px;top:14px;color:#808080}</style>${body}`,
     );
