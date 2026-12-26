@@ -23416,6 +23416,27 @@ test('an empty <style>, and a <link> to an empty sheet, tell their load as any s
   assert.equal(doc.text('out'), 'empty full link');
 });
 
+test('a <style> that reads as the one just taken out did tells its own load', async () => {
+  // WPT's css/cssom/medialist-mutation-after-owner-gc: nothing was styled
+  // again for it, and its load never came
+  const doc = await hosted(
+    '<html><head></head><body><p id="out"></p><script>' +
+      'function put(text) { return new Promise(function (go) { var s = document.createElement("style");' +
+      '  s.textContent = text; s.onload = function () { s.remove(); go(); };' +
+      '  setTimeout(go, 1500, "never"); document.head.append(s); }); }' +
+      '(async function () { var said = [];' +
+      '  for (var text of ["p { color: red }", "p { color: red }", \'@import "a.css" screen;\', \'@import "a.css" screen;\', \'@import "a.css" screen;\'])' +
+      '    said.push(String(await put(text)));' +
+      '  document.getElementById("out").textContent = said.join(" "); })();' +
+      '</script></body></html>',
+    { sheets: { 'a.css': '' } },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 9000),
+    'undefined undefined undefined undefined undefined',
+  );
+});
+
 test("an @import's sheet is its rule's, which no page constructed", async () => {
   const doc = await hosted(
     '<html><head><style id="s">@import "sub/a.css";</style></head>' +
