@@ -5142,6 +5142,9 @@ function copyTree(
       }
       children.push(copy(target, within, depth + 1, hidden, styles, size));
       resizing = null;
+      // its parts are not what another `<use>` names, which `SvgView` finds
+      // by the last of an id: it drew the stroke of this one alone
+      if (orders) withoutIds(children);
     }
     matrix = outerMatrix;
     ancestry.pop();
@@ -5904,6 +5907,17 @@ function inOrder(
         ),
     ),
   );
+}
+
+/** The shapes in a copy, and its groups, by no id. */
+function withoutIds(nodes: readonly ChildNode[]): void {
+  for (const node of nodes) {
+    if (node.type !== 'tag') continue;
+    const el = node as Element;
+    const local = localName(el.name);
+    if (local === 'g' || PAINTED_IN_ORDER.has(local)) delete el.attribs.id;
+    withoutIds(el.children);
+  }
 }
 
 /** The shapes, each of which paints a fill, a stroke and its markers. */
