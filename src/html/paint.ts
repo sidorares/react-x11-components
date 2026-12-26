@@ -486,6 +486,9 @@ export interface SpriteSource {
     key: string,
     animated: boolean,
   ): Offscreen | null;
+  /** What is kept for `box` is short of something still to come: it is
+   *  drawn from now, and drawn again on at the next paint. */
+  unfinished?(box: Box): void;
   /** The context a kept surface is drawn through, held for its life
    *  (`SpriteStore.context`). Absent, one is made for each draw and
    *  destroyed after it. */
@@ -4710,8 +4713,13 @@ function spriteFor(
   if (through?.length === 6 && !fitsFixedPoint(through, x0, y0)) return null;
   const key = spriteKey(box, options, through, left - x0, top - y0);
   let surface = sprites.kept(box, w, h, key);
-  const on = (): PaintOptions =>
-    through ? onSurface(options, x0, y0, w, h) : inGroup(options, x0, y0, w, h);
+  const groupRead = { pending: false };
+  const on = (): PaintOptions => ({
+    ...(through
+      ? onSurface(options, x0, y0, w, h)
+      : inGroup(options, x0, y0, w, h)),
+    groupRead,
+  });
   if (surface) {
     const stale = sprites.stale?.(box);
     if (stale?.length) {
@@ -4730,6 +4738,12 @@ function spriteFor(
     surface = sprites.keep(box, w, h, key, animated);
     if (!surface) return null;
     drawOnKept(sprites, surface, (ctx) => paintUnfaded(ctx, box, on()));
+  }
+  // a backdrop in it that is still being read back is on it from the paint
+  // its arrival asks for: kept, the surface never had it
+  if (groupRead.pending) {
+    if (options.groupRead) options.groupRead.pending = true;
+    sprites.unfinished?.(box);
   }
   return { surface, x: x0, y: y0, width: w, height: h };
 }

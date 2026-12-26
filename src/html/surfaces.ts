@@ -321,6 +321,13 @@ export class SpriteStore {
     }
   }
 
+  /** The surface kept for `box` is what is drawn now, and what no later
+   *  paint finds: one painted short of a backdrop still being read back. */
+  unfinished(box: object): void {
+    const sprite = this.kept.get(box);
+    if (sprite) sprite.key = '';
+  }
+
   /** Give up the surface kept for `box`, where one is. */
   drop(box: object): void {
     const sprite = this.kept.get(box);

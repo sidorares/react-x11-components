@@ -1920,6 +1920,18 @@ test("a drop-shadow() in a backdrop-filter is cast by what is behind the box, in
   await expectPixel(result.ctx, 110, 50, '#ffffff');
 });
 
+test('a faded box with a border has its backdrop once that is read back', async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // the third box of WPT's filter-effects/backdrop-filter-basic-blur: the
+  // group a fade makes was kept as it was painted first, with no backdrop
+  const result = await drawn(
+    '<style>body{margin:0}div{width:60px;height:60px}</style>' +
+      '<div style="background:#ffff00;padding:10px"><div style="opacity:.5;' +
+      'border:2px solid #000000;backdrop-filter:invert(1)"></div></div>',
+  );
+  await waitForPixel(result.ctx, 40, 40, '#808080', { message: 'half blue' });
+});
+
 test('a box seen in perspective, or turned with text in it, has the backdrop it is drawn over, cut to it as it is drawn', async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // WPT's filter-effects/backdrop-filter-3d-transform-perspective: what was
