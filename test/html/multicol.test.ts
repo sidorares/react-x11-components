@@ -3761,6 +3761,61 @@ test('the columns shorthand takes a column-height after a slash', async () => {
   assert.deepStrictEqual(at(el, 'c', 'm'), [0, 40, 280, 20], 'a row down');
 });
 
+test('a multicol container in another’s columns that clones its edges leaves each piece room for them', async () => {
+  // CSS Fragmentation 3, 5.4, and WPT's css-multicol/multicol-breaking-004:
+  // its lines ran down over the border at the foot of its first piece. Every
+  // place is Chrome's
+  const places = async (style: string) => {
+    const { node } = await render(
+      '<style>body{margin:0;font:16px/20px monospace}</style>' +
+        '<div style="columns:3;column-gap:0;column-fill:auto;width:300px;' +
+        'height:125px"><div id="n" style="columns:2;column-gap:0;' +
+        `box-decoration-break:clone;${style}">${'x<br>'.repeat(17)}</div></div>`,
+    );
+    const box = boxOf(view(node), 'n') as unknown as Box;
+    const lines = box.lines!;
+    return [
+      (COLUMN_PIECES.get(box) ?? [box])
+        .map((piece) => `${piece.x},${piece.y},${piece.height}`)
+        .join(' '),
+      [0, 4, 5, 9, 10, 14, 16]
+        .map((i) => `${lines[i].x},${lines[i].y}`)
+        .join(' '),
+    ];
+  };
+  const rows = (top: number) =>
+    [
+      [0, 0],
+      [0, 80],
+      [50, 0],
+      [50, 80],
+      [100, 0],
+      [150, 0],
+      [150, 40],
+    ]
+      .map(([x, y]) => `${x},${top + y}`)
+      .join(' ');
+  assert.deepStrictEqual(await places('border-bottom:25px solid'), [
+    '0,0,125 100,0,105',
+    rows(0),
+  ]);
+  assert.deepStrictEqual(
+    await places('height:240px;border-bottom:25px solid'),
+    ['0,0,125 100,0,125 200,0,65', rows(0)],
+    'one of a height of its own',
+  );
+  assert.deepStrictEqual(
+    await places('border:solid;border-width:15px 0 10px'),
+    ['0,0,125 100,0,105', rows(15)],
+    'and at the head of each',
+  );
+  assert.deepStrictEqual(
+    await places('padding:15px 0 10px'),
+    ['0,0,125 100,0,105', rows(15)],
+    'padding as much as border',
+  );
+});
+
 test('a multicol container in another’s columns starts a row of its columns at each one it reaches', async () => {
   // The inner container starts 40px down a column 100px tall: a row 60px
   // tall there holds 120px of its 300px, and the rest goes to a row at
