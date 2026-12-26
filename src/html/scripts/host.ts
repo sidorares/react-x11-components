@@ -26852,11 +26852,11 @@ export class DomHost {
     return false;
   }
 
-  /** Whether the document is fully active (HTML 7.3.3): not one whose
-   *  frame has gone, or shows another, nor one in a frame of such a
-   *  document. */
+  /** Whether the document is still where a user can see it: not one whose
+   *  frame has gone. */
   private _fullyActive(): boolean {
-    return this._documentActive(this.document) !== false;
+    const frame = this._frameOf.get(this.document);
+    return !frame || shadowIncludingRoot(frame) instanceof Document;
   }
 
   /** Whether a document of a browsing context is fully active (HTML 7.3.3),

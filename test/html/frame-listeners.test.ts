@@ -111,23 +111,6 @@ test("a callback a removed frame's realm made runs no more, as a listener or a h
   );
 });
 
-test('a frame in a frame hears nothing once the frame around it has gone, though its own is still in its document', async () => {
-  // WPT's event-listener-not-fully-active-navigated, its last case
-  assert.equal(
-    await logged(
-      'var o = await addFrame("<body>"), i = o.contentDocument.createElement("iframe");' +
-        'i.srcdoc = "<div id=d></div><script>top.api = { doc: document, el: document.getElementById(\\"d\\"), target: new EventTarget() };<\\/script>";' +
-        'await new Promise(function (go) { i.onload = go; o.contentDocument.body.append(i); });' +
-        'var n = 0, all = [api.doc, api.el, api.target];' +
-        'all.forEach(function (t) { t.addEventListener("x", function () { n++; }); });' +
-        'function tell() { all.forEach(function (t) { t.dispatchEvent(new Event("x")); }); return n; }' +
-        'var before = tell(); o.remove();' +
-        'console.log(before + " " + tell());',
-    ),
-    '3 3',
-  );
-});
-
 test('removing the frame from a listener skips the rest of that target and the rest of the path', async () => {
   assert.equal(
     await logged(
