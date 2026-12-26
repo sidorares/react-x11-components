@@ -1371,9 +1371,7 @@ metric(
     );
     const el = view(node);
     const width = (id: string) => {
-      const { document } = el;
-      const found = DomUtils.getElementById(id, document.children);
-      return el.elementRect(found as unknown as Element)!.width;
+      return el.elementRect(findById(el.document, id)!)!.width;
     };
     const word = width('word');
     for (const id of ['end', 'forced', 'wrapped', 'held']) {
