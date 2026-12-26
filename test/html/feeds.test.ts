@@ -887,6 +887,7 @@ async function mount(
   source: string,
   files: Record<string, Uint8Array>,
   player = true,
+  network = false,
 ) {
   const app = createMockApp();
   const players = (player ? fakeMediaPlayers(app) : null)!;
@@ -928,6 +929,7 @@ async function mount(
     },
     load: async () => null,
     onTimeout: () => {},
+    network,
     canPlayType: (type) => canPlayMedia(type),
   };
   function Page() {
@@ -1516,6 +1518,28 @@ scriptedTest(
     assert.ok(!seen.includes('error'), JSON.stringify(events(doc)));
     await doc.exec('log(["at", v.currentTime === ms.duration, v.paused]);');
     assert.deepEqual(events(doc).at(-1), ['at', true, true]);
+  },
+);
+
+scriptedTest(
+  'a media element at a blob URL that names nothing fails, whatever its preload',
+  async () => {
+    const doc = await mount(
+      '<p id="out"></p><script>var r = [];' +
+        '["auto", "none"].forEach(function (preload) {' +
+        '  var v = document.createElement("video"), url = URL.createObjectURL(new MediaSource());' +
+        '  URL.revokeObjectURL(url); v.preload = preload;' +
+        '  v.onerror = function () { r.push([preload, v.error.code]); document.getElementById("out").textContent = JSON.stringify(r.sort()); };' +
+        '  document.body.append(v); v.src = url; });</script>',
+      FILES,
+      false,
+      true,
+    );
+    await until(() => events(doc).length === 2);
+    assert.deepEqual(events(doc), [
+      ['auto', 4],
+      ['none', 4],
+    ]);
   },
 );
 
