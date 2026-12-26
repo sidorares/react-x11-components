@@ -874,12 +874,12 @@ metric(
       { onControlChange: (_: unknown, value: unknown) => changes.push(value) },
     );
     const chosen = (id: string) =>
-      boxOf(el, id)
-        .children.filter((o) => o.el?.attribs.selected !== undefined)
-        .map((o) => (o.el as unknown as Element).children[0])
-        .map((text) => (text as unknown as { data: string }).data)
+      (findById(el.document, id)!.children as DocElement[])
+        .filter((option) => option.attribs?.selected !== undefined)
+        .map(
+          (option) => (option.children[0] as unknown as { data: string }).data,
+        )
         .join(' ');
-    type Element = { children: unknown[] };
     const scrolled = (id: string) =>
       el.scrollStateOf(findById(el.document, id)!)!;
     const focus = (id: string) =>
