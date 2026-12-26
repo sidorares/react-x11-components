@@ -20,13 +20,32 @@ const longhandsOf = (name: string, value: string) => {
 
 test('scale is one to three numbers or percentages, written as numbers and as few as say them', () => {
   // CSS Transforms 2, 4.2, as Chromium serializes it
-  for (const bad of ['100px', '100 200 300 400', '1 junk']) {
+  for (const bad of [
+    '100px',
+    '100 200 300 400',
+    '1 junk',
+    'calc(100px)',
+    'calc(1s) 2',
+    'calc(180deg) 2 3',
+    'calc(2) 1px',
+  ]) {
     assert.strictEqual(specifiedValue('scale', bad), null, bad);
   }
   assert.strictEqual(specifiedValue('scale', '100%'), '1');
   assert.strictEqual(specifiedValue('scale', '-100 -100 1'), '-100');
   assert.strictEqual(specifiedValue('scale', '100% 200% 1'), '1 2');
   assert.strictEqual(specifiedValue('scale', '1 2 3'), '1 2 3');
+  // a math function is simplified and stays the number or the percentage it
+  // was, each on its own; the value was kept as written, or taken whatever
+  // the function's type (WPT's css-transforms/parsing/scale-parsing-*)
+  assert.strictEqual(
+    specifiedValue('scale', 'calc(2 * 1) 3 calc(4 * 100%)'),
+    'calc(2) 3 calc(400%)',
+  );
+  assert.strictEqual(
+    specifiedValue('scale', 'calc(2 * sign(1em - 1px)) 50%'),
+    'calc(2 * sign(1em - 1px)) 0.5',
+  );
 });
 
 test('rotate is an angle and an axis either side of it, written axis first and by name where it can be', () => {
@@ -282,6 +301,11 @@ test('translate takes lengths and percentages, its depth a length, and drops wha
   assert.strictEqual(
     specifiedValue('translate', '100px 0px 300px'),
     '100px 0px 300px',
+  );
+  // and a math function simplified, as any length's is
+  assert.strictEqual(
+    specifiedValue('translate', '100px calc(10px - 10%)'),
+    '100px calc(-10% + 10px)',
   );
 });
 
