@@ -807,7 +807,11 @@ test('a selection the reader drags is told as it goes, and a page can turn one d
   await p.press();
   await p.move(60, 10);
   await p.move(120, 10);
-  assert.deepEqual([...new Set(p.log)], ['selectstart', 'change true']);
+  // the caret the press leaves first, and then what the drag selects
+  assert.deepEqual(
+    [...new Set(p.log)],
+    ['selectstart', 'change false', 'change true'],
+  );
   await p.release();
   const none = await page(
     text +

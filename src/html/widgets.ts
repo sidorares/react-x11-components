@@ -332,7 +332,7 @@ export interface Forms {
 
 /** How far a press may travel and still be a click — `useLinkClicks`'s
  *  rule, so a link and a button in one document agree about it. */
-const CLICK_SLOP = 4;
+export const CLICK_SLOP = 4;
 
 /** Whether core's window has a node focused, where the element is in one:
  *  its event manager is on its `root`, which core's declarations leave out. */

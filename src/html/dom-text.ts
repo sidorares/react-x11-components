@@ -93,8 +93,33 @@ function textOf(tree: BoxTree, s: TextSource): string {
   return tree.text.slice(s.start, Math.min(s.end, tree.text.length));
 }
 
-/** The next node after `node` in tree order, past what it holds where
- *  `skip`. */
+/** The stretch of the document's text around a unit that came from its
+ *  text nodes, one straight after another: null in generated content and a
+ *  control's label, which came from none. */
+export function nodeTextAround(
+  tree: BoxTree,
+  unit: number,
+): { start: number; end: number } | null {
+  const list = tree.textNodes ?? [];
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid].start <= unit) lo = mid + 1;
+    else hi = mid;
+  }
+  let first = lo - 1;
+  // of two that start at one unit, one has no text
+  while (first > 0 && list[first].end <= unit) first -= 1;
+  if (first < 0 || list[first].end <= unit) return null;
+  let last = first;
+  while (first > 0 && list[first - 1].end >= list[first].start) first -= 1;
+  while (last + 1 < list.length && list[last + 1].start <= list[last].end) {
+    last += 1;
+  }
+  return { start: list[first].start, end: list[last].end };
+}
+
 /**
  * The node after `node` in the flat tree, the order the document's text is
  * drawn in: into a host's shadow tree, a slot's assigned nodes, and out of
