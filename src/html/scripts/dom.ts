@@ -23295,7 +23295,10 @@ export function installDom(
       value instanceof HTMLCanvasElement ||
       value instanceof HTMLVideoElement ||
       value instanceof ImageBitmap ||
-      value instanceof OffscreenCanvas,
+      value instanceof OffscreenCanvas ||
+      !!webCodecsOf?.isFrame(value),
+    isClosed: (value: Any) =>
+      !!webCodecsOf?.isFrame(value) && webCodecsOf.closed(value),
     pixelsOf(source: Any) {
       if (source instanceof ImageData) {
         const { width, height, data } = source;

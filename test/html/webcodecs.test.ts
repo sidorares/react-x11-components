@@ -314,6 +314,26 @@ test('a frame turned and mirrored draws turned clockwise, then mirrored', async 
   ]);
 });
 
+test("a frame is a source of WebGL's texture uploads, and a closed one an INVALID_OPERATION", async () => {
+  const doc = await page(
+    'const frame = new VideoFrame(new Uint8Array(16).fill(200), { format: "RGBA", codedWidth: 2, codedHeight: 2, timestamp: 0 });' +
+      'const said = [];' +
+      'for (const kind of ["webgl", "webgl2"]) {' +
+      '  const gl = document.createElement("canvas").getContext(kind);' +
+      '  const image = (f) => { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, f); return gl.getError(); };' +
+      '  const sub = (f) => { gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, f); return gl.getError(); };' +
+      '  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());' +
+      '  const closed = frame.clone(); closed.close();' +
+      '  said.push([image(frame), sub(frame), image(closed) === gl.INVALID_OPERATION, sub(closed) === gl.INVALID_OPERATION]);' +
+      '}' +
+      'out(said);',
+  );
+  assert.deepEqual(await said(doc), [
+    [0, 0, true, true],
+    [0, 0, true, true],
+  ]);
+});
+
 test('an AudioData converts between its sample formats as it copies out', async () => {
   const doc = await page(`
     const data = new AudioData({ format: 's16', sampleRate: 8000, numberOfChannels: 2, numberOfFrames: 3,

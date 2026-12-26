@@ -74,6 +74,9 @@ export interface WebGLHost {
    *  `OffscreenCanvas` or a `VideoFrame`, which Web IDL takes no other
    *  object for. */
   isSource(value: unknown): boolean;
+  /** Whether a source holds nothing any more: a `VideoFrame` closed, whose
+   *  upload is an `INVALID_OPERATION` (WebCodecs 9.4.6). */
+  isClosed(value: unknown): boolean;
 }
 
 export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
@@ -1993,6 +1996,7 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
         // source (target, level, internalformat, format, type, source)
         const long = args.length >= 8;
         if (!typeTaken(s, n(long ? 7 : 4))) return K.INVALID_ENUM;
+        if (host.isClosed(args[args.length - 1])) return K.INVALID_OPERATION;
         if (!long) return 0;
         const target = n(0);
         if (CUBE_FACES.has(target)) {
@@ -2004,7 +2008,8 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
           : K.INVALID_VALUE;
       }
       case 'texSubImage2D':
-        return typeTaken(s, n(args.length >= 9 ? 7 : 5)) ? 0 : K.INVALID_ENUM;
+        if (!typeTaken(s, n(args.length >= 9 ? 7 : 5))) return K.INVALID_ENUM;
+        return host.isClosed(args[args.length - 1]) ? K.INVALID_OPERATION : 0;
       case 'texImage3D': {
         if (!typeTaken(s, n(8))) return K.INVALID_ENUM;
         const [level, width, height, depth] = [n(1), n(3), n(4), n(5)];
