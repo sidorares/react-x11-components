@@ -16,6 +16,7 @@ import { parseMathFactor, parseMathNumberWith } from './calc.js';
 import { AUTO, parseLength } from './values.js';
 import type { Len, UnitContext } from './values.js';
 import { mathAngle } from './math.js';
+import { fontPaletteComputed, fontPaletteText } from './palette-mix.js';
 import { parseAngle } from './transform.js';
 import { basicShapeSpecified, shapeOutsideSpecified } from './shape-outside.js';
 
@@ -626,16 +627,19 @@ function rangeWeight(w: string, lengths?: (t: string) => number | null) {
   return f === null ? null : f * 100;
 }
 
+/** A percentage as `rangeWeight` reads one, its lengths the element's. */
+function percentIn(w: string, ctx: UnitContext): number | null {
+  return rangeWeight(w, (token) => {
+    const len = parseLength(token, ctx);
+    return typeof len === 'number' ? len / ctx.scale : null;
+  });
+}
+
 /** What a `dynamic-range-limit` computes to: its weights, each keyword's
  *  share of the whole, a keyword alone where it has all of it, and a mix of
  *  those with any share in the order `RANGE_LIMITS` has them. */
 function rangeLimitComputed(taken: string, ctx: UnitContext): string {
-  const read = rangeLimit(taken, (w) =>
-    rangeWeight(w, (token) => {
-      const len = parseLength(token, ctx);
-      return typeof len === 'number' ? len / ctx.scale : null;
-    }),
-  );
+  const read = rangeLimit(taken, (w) => percentIn(w, ctx));
   if (!read) return taken;
   const kept = RANGE_LIMITS.map((name, i) => ({
     name,
@@ -726,11 +730,11 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // 3.1.2): read by the element view as it works out the active one
     // (`noteScrollMarkers`)
     'scroll-target-group': own('none', keyword('none', 'auto')),
-    'font-palette': inherited('normal', (v) => {
-      const w = v.trim();
-      if (/^(?:normal|light|dark)$/i.test(w)) return w.toLowerCase();
-      return /^--[\w-]+$/.test(w) ? w : null;
-    }),
+    'font-palette': {
+      ...inherited('normal', fontPaletteText),
+      computed: (v: string, ctx: UnitContext) =>
+        fontPaletteComputed(v, (math) => percentIn(math, ctx)),
+    },
     'font-synthesis-weight': inherited('auto', keyword('auto', 'none')),
     'font-synthesis-style': inherited(
       'auto',
