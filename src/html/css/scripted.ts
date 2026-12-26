@@ -545,7 +545,13 @@ export function sampleScripts(
     const at = scriptProgress(timing, local, rate < 0);
     const { progress, phase, directed, beforeActive, activeAfter, iteration } =
       at;
-    if (phase !== 'after' || progress !== null) {
+    // current, with its active phase under way or ahead of it the way it
+    // plays, or in effect (Web Animations 1, 4.5.2 and 4.5.3)
+    if (
+      progress !== null ||
+      phase === 'active' ||
+      (phase === 'before' ? rate > 0 : rate < 0)
+    ) {
       willChange |= animatedWillChange(rule);
     }
     let left = 0;
