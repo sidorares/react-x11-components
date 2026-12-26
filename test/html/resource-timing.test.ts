@@ -336,16 +336,16 @@ const ok = (url: string, headers: [string, string][] = []): FetchResponse => ({
 test("what a frame's document fetches is on the frame's own timeline, whether or not it runs a script", async () => {
   // WPT's srcset/avoid-reload-on-resize reads the entries of a frame with
   // no script in it
-  const inner = '<img src=in.png onerror=parent.told()>';
   const doc = await hosted(
-    '<script>var n = 0; function told() {' +
-      '  if (++n === 2) setTimeout(function () {' +
-      "    var names = function (w) { return w.performance.getEntriesByType('resource').map(function (e) {" +
-      "      return e.initiatorType + ':' + e.name.split('/').pop(); }).join(); };" +
-      "    console.log('plain[' + names(plain.contentWindow) + ']run[' + names(run.contentWindow) + ']page[' + names(window) + ']');" +
-      '  }, 20); }</script>' +
-      `<iframe id="plain" onload="told()" srcdoc="<img src=plain.png>"></iframe>` +
-      `<iframe id="run" srcdoc="<script>var here = 1;</script>${inner}"></iframe>`,
+    '<script>function names(w) { return w.performance.getEntriesByType("resource").map(function (e) {' +
+      '  return e.initiatorType + ":" + e.name.split("/").pop(); }).join(); }' +
+      'function look() {' +
+      '  var a = names(plain.contentWindow), b = names(run.contentWindow);' +
+      '  if (!a || !b) return void setTimeout(look, 20);' +
+      '  console.log("plain[" + a + "]run[" + b + "]page[" + names(window) + "]"); }' +
+      'onload = look;</script>' +
+      `<iframe id="plain" srcdoc="<img src=plain.png>"></iframe>` +
+      `<iframe id="run" srcdoc="<script>var here = 1;</script><img src=in.png>"></iframe>`,
     (url) => ok(url),
     (request) => {
       if (request.kind !== 'image') return null;
