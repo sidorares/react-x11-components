@@ -511,7 +511,7 @@ const DATA_DOCUMENTS = new Map<string, Map<string, Element> | null>();
  * into another document, and one written out in the URL needs no fetch).
  * Null where it names nothing, or the URL is no such document.
  */
-function dataElement(url: string): Element | null {
+export function dataElement(url: string): Element | null {
   const hash = url.lastIndexOf('#');
   if (hash < 0) return null;
   const doc = url.slice(0, hash);

@@ -1700,6 +1700,23 @@ test("a box's clip, clip-path and mask cut what its filter made, after it", asyn
   }
 });
 
+test('a filter named in a data: URL is run over a block and over an inline box', async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // WPT's filter-effects/blur-text, a paragraph blurred so: a url() was
+  // looked for in the document alone
+  const url =
+    "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'>" +
+    "<filter id='green'><feFlood flood-color='rgb(0,128,0)'/>" +
+    "<feComposite in2='SourceAlpha' operator='in'/></filter></svg>#green";
+  const result = await drawn(
+    `<style>.f{filter:url("${url}")}</style>` +
+      '<div class="f" style="width:40px;height:20px;background:#ff0000"></div>' +
+      '<span class="f" style="background:#ff0000">wide enough</span>',
+  );
+  await waitForPixel(result.ctx, 20, 10, '#008000', { message: 'a block' });
+  await waitForPixel(result.ctx, 2, 32, '#008000', { message: 'an inline' });
+});
+
 test('a box both filtered and blended blends what its filter made', async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // CSS Compositing 1, 3.2: the group is blended, after its filter. The
