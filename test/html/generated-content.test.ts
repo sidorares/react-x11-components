@@ -316,7 +316,7 @@ test('a counter style is looked for from the shadow tree whose rule named it, ou
     return h(Html, {
       source: html(rules),
       partial: false,
-      handle,
+      ref: handle.ref,
       'data-testname': 'doc',
     });
   }
