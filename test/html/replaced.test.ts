@@ -5679,6 +5679,37 @@ metric(
 );
 
 metric(
+  "a drawing's text is drawn on its path, to its textLength, and turned with what it is in",
+  async () => {
+    // WPT's svg/text/reftests lengthAdjust-large-font, textpath-* and
+    // url-reference-local-textpath: ntk's `SvgView` sets a `<textPath>` as a
+    // line from the corner, no `textLength`, and glyphs level in a group
+    // that turns them
+    const { result } = await render(
+      ALONE +
+        '<svg width="200" height="100"><text font-size="20">' +
+        '<textPath path="M 50 0 V 100">MMMM</textPath></text></svg>' +
+        '<svg width="200" height="40"><text x="10" y="30" font-size="20"' +
+        ' textLength="180" lengthAdjust="spacingAndGlyphs">MM</text></svg>' +
+        '<svg width="200" height="100"><g transform="translate(50 0) rotate(90)">' +
+        '<text font-size="20">MMMM</text></g></svg>',
+      200,
+    );
+    const ink = (x: number, y: number, width: number, height: number) =>
+      pixelsNear(result.ctx, { x, y, width, height }, [0, 0, 0], 96);
+    // down the path, their tops to its right
+    assert.ok((await ink(50, 0, 16, 75)) > 100, 'on its path');
+    assert.equal(await ink(70, 0, 130, 100), 0, 'and not across');
+    assert.equal(await ink(0, 0, 48, 100), 0, 'on one side of it');
+    // each of two as wide as half its length
+    assert.ok((await ink(100, 100, 90, 40)) > 100, 'as long as it says');
+    // and as the first, by a transform
+    assert.ok((await ink(50, 140, 16, 75)) > 100, 'turned');
+    assert.equal(await ink(70, 140, 130, 100), 0, 'with its group');
+  },
+);
+
+metric(
   "a foreignObject's HTML is cut to the object, and to a clip-path on it or a group around it",
   async (t) => {
     withForeignObjects(t);

@@ -51,3 +51,113 @@ test('a text element places its characters by its lists and its anchor', async (
     'IndexSizeError',
   ]);
 });
+
+/** What a script says of a drawing's text, once it has loaded. */
+async function said(markup: string, script: string): Promise<unknown> {
+  const page = await scriptedPage(
+    `<svg width="400" height="300">${markup}</svg>
+     <script>
+       function at(id, i) { var p = document.getElementById(id).getStartPositionOfChar(i); return [Math.round(p.x * 100) / 100, Math.round(p.y * 100) / 100]; }
+       function ends(id, i) { var p = document.getElementById(id).getEndPositionOfChar(i); return [Math.round(p.x * 100) / 100, Math.round(p.y * 100) / 100]; }
+       function turn(id, i) { return Math.round(document.getElementById(id).getRotationOfChar(i)); }
+       addEventListener('load', function () {
+         var out; try { out = (function () { ${script} })(); } catch (e) { out = 'threw ' + e; }
+         console.log('out ' + JSON.stringify(out));
+       });
+     </script>`,
+  );
+  try {
+    return JSON.parse(await page.until('out'));
+  } finally {
+    page.result.unmount();
+  }
+}
+
+test('a textPath’s characters are on its path: its href’s, its own path’s, from its startOffset', async () => {
+  // WPT's svg/text/scripted textpath-path-attr-* and textpath-pathlength-*:
+  // each was laid out as a line from (0, 0)
+  assert.deepEqual(
+    await said(
+      '<path id="down" d="M 50 10 V 290" pathLength="140"/><path id="slant" d="M 0 0 L 200 200"/>' +
+        '<path id="moved" d="M 0 0 H 300" transform="translate(5 40)"/><path id="nil" d="M 10 50 H 390" pathLength="0"/>' +
+        '<text><textPath id="a" href="#down">ab</textPath></text>' +
+        '<text><textPath id="b" href="#down" startOffset="50%">ab</textPath></text>' +
+        '<text><textPath id="c" href="#down" startOffset="70">ab</textPath></text>' +
+        '<text><textPath id="d" href="#slant">ab</textPath></text>' +
+        '<text><textPath id="e" href="#moved" path="M 7 9 H 300 L">ab</textPath></text>' +
+        '<text><textPath id="f" href="#moved" path="nonsense">ab</textPath></text>' +
+        '<text><textPath id="g" href="#nil" startOffset="0">ab</textPath></text>' +
+        '<text id="h"><textPath href="#moved">ab</textPath>c</text>' +
+        '<text><textPath id="i" href="#moved" side="right">ab</textPath></text>',
+      `return [at('a', 0), turn('a', 0), ends('a', 0)[1] === at('a', 1)[1], at('b', 0), at('c', 0), turn('d', 1),
+         at('e', 0), at('f', 0), at('g', 0), at('h', 2), at('i', 0), Math.abs(turn('i', 0))];`,
+    ),
+    [
+      [50, 10],
+      90,
+      true,
+      [50, 150],
+      [50, 150],
+      45,
+      [7, 9],
+      [5, 40],
+      [10, 50],
+      // what comes after it starts where the path ends
+      [305, 40],
+      [305, 40],
+      180,
+    ],
+  );
+});
+
+test('textLength spreads the characters or stretches their glyphs, and a line may run down or up', async () => {
+  // SVG 2, 11.5 and 11.6: WPT's lengthadjust-char-positions,
+  // getrotationofchar and getstartpositionofchar. textLength stretched
+  // nothing, and a sideways glyph had no turn
+  assert.deepEqual(
+    await said(
+      '<text id="n" y="40">mmmm</text><text id="s" x="10" y="80" textLength="300">mmmm</text>' +
+        '<text id="g" x="10" y="120" textLength="300" lengthAdjust="spacingAndGlyphs">mmmm</text>' +
+        '<text id="v" x="100" y="20" style="writing-mode: vertical-rl">m月</text>' +
+        '<text id="u" x="100" y="200" style="writing-mode: sideways-lr">mm</text>',
+      `var n = document.getElementById('n'), s = document.getElementById('s'), g = document.getElementById('g');
+       var w = n.getComputedTextLength() / 4, near = function (a, b) { return Math.abs(a - b) < 0.05; };
+       return [near(s.getComputedTextLength(), 4 * w), near(ends('s', 3)[0], 310), near(at('s', 1)[0], 10 + w + (300 - 4 * w) / 3),
+         near(g.getComputedTextLength(), 300), near(at('g', 2)[0], 160), near(g.getExtentOfChar(0).width, 75),
+         near(g.getExtentOfChar(0).height, n.getExtentOfChar(0).height), near(g.getBBox().width, 300),
+         turn('v', 0), turn('v', 1), at('v', 0), at('v', 1)[0], at('v', 1)[1] > 20, turn('u', 0), ends('u', 0)[1] < 200, at('u', 1)[0]];`,
+    ),
+    [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      90,
+      0,
+      [100, 20],
+      100,
+      true,
+      -90,
+      true,
+      100,
+    ],
+  );
+});
+
+test('what reads from right to left is anchored by the side it starts at, and a mark goes with its base', async () => {
+  // WPT's text-bidi-controls-anchors-1 and -2 and
+  // text-positioning-list-combining-marks
+  assert.deepEqual(
+    await said(
+      '<text id="o" x="200" y="40">\u202eabc</text><text id="r" x="200" y="80" direction="rtl">\u202eabc</text>' +
+        '<text id="m" x="10 60 110" y="120">a\u0301b</text>',
+      `var o = document.getElementById('o').getBBox(), r = document.getElementById('r').getBBox();
+       return [Math.round(o.x), Math.round(r.x + r.width), at('o', 1)[0] > at('o', 3)[0], at('m', 2)[0]];`,
+    ),
+    [200, 200, true, 110],
+  );
+});

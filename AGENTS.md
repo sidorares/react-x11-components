@@ -6023,6 +6023,22 @@ coordinates, those of the nearest box drawn through a matrix: a vertical
 frame's lines are across the page from where their numbers say, and a
 `vertical-lr` frame's run up its numbers (`reflectFrame`).
 
+**A drawing's text is laid out once, for a script and for the eye**
+(`placedChars` in `svg-geometry.ts`, SVG 2, 11.8). ntk's `SvgView` sets a
+`<text>` with lists of places and anchors, and that is what draws one that
+needs no more. One on a path, with a `textLength` or a `rotate`, down a line,
+with a bidi control or a list over combining marks (`needsPlacing`), and on
+X11 any the drawing turns or stretches, is a group of its placed characters in
+the copy (`lettered` in `svg.ts`, over `TextPlacer`), glyphs as outlines where
+the context would set them level (`outlines`, for one with no `scalesText`).
+Three things are load-bearing. **What `needsPlacing` leaves to `SvgView` has to
+come to the places `placedChars` gives**, or a script is told of another text
+than the one drawn. **Anything new that changes where a character is, or what
+is drawn for it, goes in `placedChars`**, with the line's own two axes apart
+until its end, so a line that runs down gets it as well. And **the copy is
+made again by `TextPlacer.key`**, so anything else a placement comes to read
+of the document joins it.
+
 **What the page selects of a drawing's text is painted from its nodes**
 (`_svgSelected`, `svgSelectionPaint`, `withSelected` in `paintSvg`). A
 drawing's text is in no line of the document's, so the selection's places in

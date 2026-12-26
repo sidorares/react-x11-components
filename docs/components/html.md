@@ -4387,8 +4387,14 @@ and `y` its element's lists give it or where the one before ended, moved by
 `getNumberOfChars()`, `getSubStringLength()`, `getStartPositionOfChar()`,
 `getEndPositionOfChar()`, `getExtentOfChar()`, `getRotationOfChar()` and
 `getCharNumAtPosition()` read them, down the line where `writing-mode` runs
-it down. A `textPath` is laid out as a line, and `textLength` stretches
-nothing.
+it down.
+What a `<textPath>` holds is on its path, its own `path`'s or that of the
+shape its `href` names, from its `startOffset`, on its `side`, and what falls
+past the path's end is not drawn.
+`textLength` spreads an element's characters or, with `lengthAdjust`,
+stretches their glyphs; what reads from right to left is in its order on the
+line and anchored by the side it starts at; and a mark that combines with a
+letter goes with it.
 
 **A path's `d` is segments to a script** (SVG Paths, `SVGPathData`,
 `src/html/scripts/path-data.ts`). `getPathData()` reads the attribute as
@@ -10031,6 +10037,9 @@ which is what lets it mask on macOS, where the context has no surface of ntk's
 to make.
 A drawing with text in it that a `transform` turns is drawn on a surface on
 X11, as a box with text is, since ntk sets glyphs level.
+Text that a drawing turns itself, by a group's `transform`, a path or a
+`rotate`, is filled there from its glyphs' outlines, and so is text a
+`textLength` stretches.
 Spans and masks are `SvgView`'s: an ntk from before them
 ([sidorares/ntk#523](https://github.com/sidorares/ntk/pull/523)) draws a
 text's spans as one string and a masked element unmasked.
