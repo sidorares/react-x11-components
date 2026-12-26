@@ -5476,6 +5476,7 @@ for `appearance: auto`, with what Chromium adds:
 | An enabled image button, and an `<area>` with an `href`                                                                    | `pointer` |
 
 `cursor` inherits, so these keep a control from taking the page's.
+A `cursor` takes a `url()`, an `image-set()` and a `light-dark()` of them, and no gradient, each with a hot spot whose numbers may be calculations, which it computes; none of the images is loaded, so the keyword at its end is what shows.
 `<button>` and `<label>` had `pointer` here, as `<summary>` did, which no
 engine gives a cursor. A summary's text shows the I-beam. The resolution's
 rules for `appearance: base` wait for it: `pointer` over a control clicked

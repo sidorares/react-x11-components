@@ -159,6 +159,7 @@ import {
   validRandoms,
 } from './random.js';
 import { contentSpecified } from './content-specified.js';
+import { cursorSpecified } from './cursor.js';
 import { MARKER_LONGHANDS, SVG_PROPERTIES } from './svg-properties.js';
 import type { UnitContext } from './values.js';
 
@@ -519,6 +520,10 @@ export function specifiedValue(
     !ALIGN_SPECIFIED.has(name)
   ) {
     return specifiedMath(name, value);
+  }
+  // `cursor`, its images and its hot spots (`cursor.ts`)
+  if (name === 'cursor' && !CSS_WIDE.test(value.trim().toLowerCase())) {
+    return cursorSpecified(value.trim(), specifiedValue);
   }
   // a number of pixels with no unit, where WebKit took one
   // (`webkitLengths`)

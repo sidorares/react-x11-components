@@ -6242,6 +6242,51 @@ test('a length left at its initial value is at the element’s zoom, as one an i
   assert.strictEqual(css('b')['border-top-width'], '3px');
 });
 
+test('a cursor takes a url(), an image-set() and a light-dark() of images and no gradient, and its hot spots may be calculations', async () => {
+  // WPT's css-ui/cursor-calc-hotspot and parsing/cursor-valid and -invalid:
+  // a calculation dropped the declaration, and a gradient inside another
+  // image was kept
+  const kept = (value: string) => specifiedValue('cursor', value);
+  const url = 'url("https://e.test/a.png")';
+  assert.strictEqual(kept('POINTER'), 'pointer');
+  assert.strictEqual(
+    kept(`${url} 1 calc(2 + 0), copy`),
+    `${url} 1 calc(2), copy`,
+  );
+  assert.strictEqual(
+    kept('image-set("https://e.test/a.png" 1x) 5 6, grab'),
+    `image-set(${url} 1x) 5 6, grab`,
+  );
+  assert.strictEqual(
+    kept(`light-dark(image-set("https://e.test/a.png" 1x), ${url}) 5 6, grab`),
+    `light-dark(image-set(${url} 1x), ${url}) 5 6, grab`,
+  );
+  for (const bad of [
+    'bogus',
+    url,
+    `${url} 1, copy`,
+    `${url} 1 2 3, copy`,
+    `${url} 1px 2px, copy`,
+    'linear-gradient(red), copy',
+    'image-set(linear-gradient(red) 1x), copy',
+    `light-dark(${url}, linear-gradient(red)), copy`,
+    'light-dark(linear-gradient(red), none), copy',
+  ]) {
+    assert.strictEqual(kept(bad), null, bad);
+  }
+  const { node } = await render(
+    '<style>#a{font-size:20px;cursor:url(data:image/x-icon,) calc(7 * sign(1em - 18px)) 0,auto}' +
+      '#b{cursor:url(data:image/x-icon,) calc(4 * sibling-index()) 0,auto}</style>' +
+      '<div id="a"></div><div id="b"></div>',
+  );
+  const el = view(node);
+  const css = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!['cursor'];
+  assert.strictEqual(css('a'), 'url("data:image/x-icon,") 7 0, auto');
+  // the third child of the body, after the `<style>` and `#a`
+  assert.strictEqual(css('b'), 'url("data:image/x-icon,") 12 0, auto');
+});
+
 test('what only an inherit takes from a parent is zoomed as an inherited length is: corners, scroll margins, a shape, a column rule, a border image’s outset', async () => {
   const { node } = await render(
     '<body style="margin:0"><div style="border-radius:10px;scroll-margin:3px;column-rule-width:4px;' +
