@@ -278,6 +278,59 @@ test("a frame window's eval runs with the frame's names, so location.replace in 
   result.unmount();
 });
 
+test("a frame given its document's own address with a fragment as its src goes to the fragment, and loads nothing", async () => {
+  // WPT's frame-src-cross-origin-same-document-navigation: a policy that
+  // refuses every frame is not asked of it
+  const logs: string[] = [];
+  const sent: string[] = [];
+  const result = await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><head></head><body><script>' +
+        'var f = document.createElement("iframe");' +
+        'f.src = "https://other.test/f.html";' +
+        'onmessage = function (e) {' +
+        '  console.log(e.data);' +
+        '  if (e.data !== "loaded") return;' +
+        '  var m = document.createElement("meta");' +
+        '  m.httpEquiv = "Content-Security-Policy"; m.content = "frame-src \'none\'";' +
+        '  document.head.append(m);' +
+        '  document.addEventListener("securitypolicyviolation", function () { console.log("refused"); });' +
+        '  f.src += "#there";' +
+        '};' +
+        'document.body.append(f);' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => {
+          sent.push(request.url);
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body:
+              '<script>onload = function () { parent.postMessage("loaded", "*"); };' +
+              'onpopstate = function () { parent.postMessage("went " + location.hash, "*"); };</script>',
+          };
+        },
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.some((l) => l.startsWith('went')) && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['loaded', 'went #there']);
+  assert.deepEqual(sent, ['https://other.test/f.html']);
+  result.unmount();
+});
+
 test("a form a page's script submits in a frame's about:blank before the page lays the frame out still sends its frame there", async () => {
   const logs: string[] = [];
   const sent: string[] = [];
