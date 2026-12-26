@@ -59,6 +59,10 @@ export interface SvgMeasure {
   /** The way an element's text runs where it is not across, by its
    *  `writing-mode`; null where it is. */
   flow?(el: Element): TextFlow | null;
+  /** What `font-size-adjust` multiplies the size an element's text is set
+   *  at by (CSS Fonts 5, 2.5), and nothing else its font size decides: 1
+   *  where it does nothing. */
+  adjust?(el: Element): number;
   /** What `letter-spacing` and `word-spacing` put after a character. */
   spacing?(el: Element, ch: string): number;
   /** The order a text's characters are drawn in from its line's start, an
@@ -1165,6 +1169,22 @@ const through = (m: Matrix, box: Box): Box => {
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 };
 
+/** The first of a text's list of places along an axis, 0 across and 1 down,
+ *  in its user units: a percentage is of the viewport. */
+function firstLength(
+  el: Element,
+  list: string,
+  em: number,
+  axis: 0 | 1,
+  measure: SvgMeasure,
+): number {
+  const first = list.includes('(') ? list : list.trim().split(/[\s,]+/)[0];
+  if (!/[a-z%]/i.test(first)) return numbers(list)[0] ?? 0;
+  const svg = viewportOf(el);
+  const of = svg ? viewportSize(svg, measure)[axis] : 0;
+  return length(first, em, of, relativeTo(el, measure));
+}
+
 /** The pen a `<text>` writes with: where it is, moved by each `<tspan>`. */
 interface Pen {
   x: number;
@@ -1208,8 +1228,8 @@ function textBox(el: Element, measure: SvgMeasure): Box | null {
     const em = measure.fontSize(at);
     const x = attr(at, 'x');
     const y = attr(at, 'y');
-    if (x !== undefined) pen.x = numbers(x)[0] ?? 0;
-    if (y !== undefined) pen.y = numbers(y)[0] ?? 0;
+    if (x !== undefined) pen.x = firstLength(at, x, em, 0, measure);
+    if (y !== undefined) pen.y = firstLength(at, y, em, 1, measure);
     pen.x += length(attr(at, 'dx')?.split(/[\s,]+/)[0], em, 0);
     pen.y += length(attr(at, 'dy')?.split(/[\s,]+/)[0], em, 0);
     for (const kid of at.children) {
@@ -1260,8 +1280,8 @@ function textRuns(
     const em = measure.fontSize(at);
     const x = attr(at, 'x');
     const y = attr(at, 'y');
-    if (x !== undefined) pen.x = numbers(x)[0] ?? 0;
-    if (y !== undefined) pen.y = numbers(y)[0] ?? 0;
+    if (x !== undefined) pen.x = firstLength(at, x, em, 0, measure);
+    if (y !== undefined) pen.y = firstLength(at, y, em, 1, measure);
     pen.x += length(attr(at, 'dx')?.split(/[\s,]+/)[0], em, 0);
     pen.y += length(attr(at, 'dy')?.split(/[\s,]+/)[0], em, 0);
     for (const kid of at.children) {
@@ -1658,6 +1678,9 @@ export interface PlacedChar {
   node: Text;
   at: number;
   units: number;
+  /** The size it is set at in user units, where that is not its element's
+   *  font size (`SvgMeasure.adjust`). */
+  size?: number;
 }
 /** The text element an element of text is in. */
 function textRootOf(el: Element): Element | null {
@@ -2329,8 +2352,10 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     const shift = central
       ? (m.ascent - m.descent) / 2
       : baselineShift(baseline, m.ascent, m.descent, em);
+    const adjust = measure.adjust?.(owner) ?? 1;
     out.push({
       owner,
+      ...(adjust !== 1 && { size: em * adjust }),
       text: texts[i],
       x,
       y,
@@ -2405,6 +2430,7 @@ function needsPlacing(text: Element, measure: SvgMeasure): boolean {
     attr(el, 'rotate') !== undefined ||
     attr(el, 'textLength') !== undefined ||
     glyphSpaced(el) ||
+    (measure.adjust?.(el) ?? 1) !== 1 ||
     kids(el).some(said);
   if (said(text)) return true;
   // which it inherits

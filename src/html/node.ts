@@ -13461,10 +13461,18 @@ export class HtmlViewNode extends Node {
         }
         return false;
       },
+      adjust: (el) => {
+        const style = this._styleOf(el);
+        return style && style.fontSize > 0
+          ? style.textSize / style.fontSize
+          : 1;
+      },
       text: (el, text) => {
-        const em = size(el);
         const fonts = this._fonts();
         const style = this._styleOf(el);
+        const em =
+          size(el) *
+          (style && style.fontSize > 0 ? style.textSize / style.fontSize : 1);
         if (!fonts || !style) {
           // an em's proportions, as a drawing's text has on no engine
           return {
@@ -13538,7 +13546,8 @@ export class HtmlViewNode extends Node {
     const fonts = this._fonts();
     const style = this._styleOf(owner);
     if (!fonts || !style) return null;
-    const em = this._svgMeasureNow().fontSize(owner);
+    const measure = this._svgMeasureNow();
+    const em = measure.fontSize(owner) * (measure.adjust?.(owner) ?? 1);
     if (!(em > 0)) return [];
     const by = Math.max(1, 200 / em, 2 * this._scale);
     const face = { ...fontOf(style), size: em * by };

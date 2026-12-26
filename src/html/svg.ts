@@ -852,6 +852,7 @@ function lettered(
       // placed already, and written as it is to be read
       style:
         'text-anchor:start;letter-spacing:0;word-spacing:0;white-space:pre;text-transform:none' +
+        (c.size === undefined ? '' : `;font-size:${n(c.size)}px`) +
         (c.central ? ';dominant-baseline:auto' : ''),
     };
     if (!plain) {

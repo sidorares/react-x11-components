@@ -228,6 +228,21 @@ test("a rounded rectangle's outline goes round its corners, from the end of its 
   );
 });
 
+test('the box of a text that starts at a percentage or an em is where it is drawn', async () => {
+  // `<text x="50%" text-anchor="middle">`, as charts write it, was measured
+  // and hit as though it stood at 50, and is `25%` of 400 here
+  const out = (await said(
+    `<text id="b" x="100" y="90" font-size="40" text-anchor="middle">Hx</text>
+     <text id="a" x="25%" y="30%" font-size="40" text-anchor="middle">Hx</text>
+     <text id="c" y="250" font-size="40"><tspan id="d" x="1em">Hx</tspan></text>`,
+    `var box = function (id) { var b = document.getElementById(id).getBBox(); return [b.x, b.y, b.width, b.height].join(); };
+     var b = document.getElementById('b').getBBox(); b = [b.x];
+     return [box('a') === box('b'), Math.round(document.getElementById('d').getBBox().x),
+       document.elementFromPoint(b[0] + 6, 80).id];`,
+  )) as unknown[];
+  assert.deepEqual(out, [true, 40, 'a']);
+});
+
 test('letters spaced by a glyph of their font are as far apart on a line as on a path', async () => {
   // `1ch` was half the size on a line (WPT's textpath-letter-spacing-01)
   const { ctx } = await renderX11(
@@ -249,6 +264,22 @@ test('letters spaced by a glyph of their font are as far apart on a line as on a
     'nothing drawn',
   );
   assert.ok(Buffer.compare(path, await at(60)) === 0, 'drawn otherwise');
+});
+
+test('font-size-adjust sets a drawing’s text at the size it comes to, and measures it so', async () => {
+  // WPT's font-size-adjust-scale-text: it was set at its font size. A value
+  // of twice the face's own aspect sets it twice as large, and an `em` is
+  // still of its font size
+  const out = (await said(
+    `<text id="a" x="10" y="100" font-size="40">Hx</text>
+     <text id="b" x="1em" y="250" font-size="40" style="font-size-adjust: cap-height 1">Hx</text>
+     <text id="c" x="10" y="250" font-size="40" style="font-size-adjust: cap-height 0.5">Hx</text>`,
+    `var box = function (id) { return document.getElementById(id).getBBox(); };
+     var a = box('a'), b = box('b'), c = box('c');
+     return [Math.round(100 * b.width / c.width), Math.round(100 * b.height / c.height),
+       Math.round(b.x), a.width !== b.width];`,
+  )) as unknown[];
+  assert.deepEqual(out, [200, 200, 40, true]);
 });
 
 test('a letter and its mark are the glyph the face has of the two, on a path or a line', async () => {
