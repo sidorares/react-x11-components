@@ -21058,10 +21058,50 @@ function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
         'none',
       );
     } else if (ctx.drawImage) {
-      drawImageSized(ctx, loaded.image, dx, dy, dw, dh);
+      const at = enlargedAt(ctx, loaded.image, dx, dy, dw, dh);
+      if (at) ctx.setTransform!(1, 0, 0, 1, 0, 0);
+      drawImageSized(ctx, loaded.image, ...(at ?? [dx, dy, dw, dh]));
     }
     ctx.restore();
   };
+}
+
+/**
+ * Where on the context's own pixels an image drawn larger than it is goes,
+ * under a transform that only moves and scales it: null for any other draw.
+ * ntk blends the edge of an image it draws through a transform with nothing,
+ * half of one of the image's pixels in, which is most of an icon a few pixels
+ * wide drawn at two hundred (WPT's transform-box/fill-box-mutation-002, one
+ * pixel), and draws one with none to its edge, as a browser does. On whole
+ * pixels, as the document's own images are.
+ */
+function enlargedAt(
+  ctx: PaintContext,
+  image: unknown,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): [number, number, number, number] | null {
+  const m = ctx.getTransform?.();
+  if (!m || !ctx.setTransform || m.b || m.c || !(m.a > 0 && m.d > 0)) {
+    return null;
+  }
+  const own = image as { width?: number; height?: number };
+  if (
+    !(width * m.a > (own.width ?? Infinity)) &&
+    !(height * m.d > (own.height ?? Infinity))
+  ) {
+    return null;
+  }
+  const left = Math.round(m.a * x + m.e);
+  const top = Math.round(m.d * y + m.f);
+  return [
+    left,
+    top,
+    Math.max(1, Math.round(m.a * (x + width) + m.e) - left),
+    Math.max(1, Math.round(m.d * (y + height) + m.f) - top),
+  ];
 }
 
 /**
