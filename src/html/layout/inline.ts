@@ -5781,6 +5781,12 @@ function isControl(c: number): boolean {
   );
 }
 
+/** Whether a character opens or closes an isolate, which has a level of its
+ *  own though it is a control (`isolateBetween`). */
+function isIsolate(c: number): boolean {
+  return c >= 0x2066 && c <= 0x2069;
+}
+
 /** The paired brackets UAX #9 resolves together (N0), which may pair
  *  across a piece's end. */
 const BRACKETS =
@@ -5980,7 +5986,8 @@ function orderedAlone(
     for (let at = 0; at < end; at += 1) {
       if (segment.spans.isGap(at)) continue;
       if (levels[at] === bidi.levels[para + at]) continue;
-      if (!isControl(text.charCodeAt(at))) return false;
+      const c = text.charCodeAt(at);
+      if (!isControl(c) || isIsolate(c)) return false;
     }
     return true;
   };
@@ -6083,8 +6090,7 @@ function isolateBetween(
 ): number | undefined {
   let lowest: number | undefined;
   for (let at = from; at < to; at += 1) {
-    const c = text.charCodeAt(at);
-    if (c < 0x2066 || c > 0x2069) continue;
+    if (!isIsolate(text.charCodeAt(at))) continue;
     const level = levelAt(at);
     if (lowest === undefined || level < lowest) lowest = level;
   }
@@ -6129,7 +6135,7 @@ function levelled(
     levelAt(para + first) === lowest &&
     levelAt(para + last) === lowest &&
     (plainlyLevelled(line.bidi, p.from, first, last, levelAt) ||
-      laidAsLevelled(p.from, natural, levelAt, base))
+      laidAsLevelled(p.from, natural, first, last, levelAt, base))
   ) {
     const letters: [number, number] = [para + first, para + last + 1];
     return [{ ...p, level: lowest, letters }];
@@ -6302,12 +6308,18 @@ function plainlyLevelled(
   );
 }
 
-/** Whether the engine, laying a fragment out alone, gave its letters the
- *  levels the paragraph gives them: with its line's end white space back
- *  at the paragraph's level (L1), as the engine's own line ends there. */
+/** Whether the engine, laying a fragment out alone, gave its letters, and the
+ *  isolates' marks between them, the levels the paragraph gives them: with
+ *  its line's end white space back at the paragraph's level (L1), as the
+ *  engine's own line ends there. A mark is a neutral, whose level turns on
+ *  the letters either side of the isolate, and the one after it may be in
+ *  the piece after. */
 function laidAsLevelled(
   from: NonNullable<TextPlaced['from']>,
   natural: TextLayoutLike['lines'][number],
+  /** Where its first letter and its last are. */
+  first: number,
+  last: number,
   levelAt: (at: number) => number,
   base: number,
 ): boolean {
@@ -6323,7 +6335,10 @@ function laidAsLevelled(
     hung -= 1;
   }
   for (let at = natural.start; at < natural.end; at += 1) {
-    if (quiet(at)) continue;
+    if (quiet(at)) {
+      const mark = isIsolate(text.charCodeAt(at));
+      if (!mark || at < first || at > last) continue;
+    }
     const alone = at >= hung ? base : levels[at];
     if (alone !== levelAt(from.para + at)) return false;
   }
