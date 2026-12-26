@@ -73,7 +73,7 @@ import {
   readFamilies,
   resolutionOf,
 } from './parse.js';
-import { requestKeyed } from '../url.js';
+import { corsOfKey, requestKeyed } from '../url.js';
 import { readString } from './grammars.js';
 import type { FamilyName } from './parse.js';
 import { decodesImageType } from '../image-types.js';
@@ -4342,7 +4342,7 @@ export function applyDeclaration(
         style.shapeImage = null;
       } else if (isShapeImage(v)) {
         style.shapeOutside = absoluteImageText(v, ctx);
-        style.shapeImage = backgroundImageOf(v, ctx) ?? null;
+        style.shapeImage = askedByCors(backgroundImageOf(v, ctx) ?? null);
       } else if (shapeOutsideSpecified(v)) {
         style.shapeImage = null;
         const shape = parseClipPath(v, ctx);
@@ -8180,7 +8180,8 @@ function maskImageOf(
   text: string,
   ctx: UnitContext,
 ): BackgroundImage | undefined {
-  return backgroundImageOf(text, ctx);
+  const image = backgroundImageOf(text, ctx);
+  return image && askedByCors(image);
 }
 
 /**
@@ -8834,6 +8835,27 @@ function imageUrlOf(text: string): string | null | undefined {
     integrity: modifiers.integrity,
     referrerPolicy: modifiers.referrerPolicy,
   });
+}
+
+/**
+ * An image of a mask layer or of a `shape-outside`, asked for by CORS with no
+ * credentials unless its `url()` says a mode of its own (CSS Masking 1, 7.1,
+ * CSS Shapes 1, 3.2): what another origin's image holds is told by what it
+ * lets through and by where the lines beside it go, which a page can read, so
+ * only one its origin lets this page have is either's. A key apart from the
+ * URL's as it is (`requestKeyed`), as a background of the same URL is another
+ * request in a browser. A `url(#id)` names an element, and a `data:` URL
+ * nothing of another origin's.
+ */
+function askedByCors(image: BackgroundImage): BackgroundImage {
+  const key = urlOf(image);
+  if (key === null || key === '' || /^(?:#|data:)/i.test(key)) return image;
+  const { url, ...request } = corsOfKey(key);
+  if (request.mode) return image;
+  const asked = requestKeyed(url, { ...request, mode: 'anonymous' });
+  return typeof image === 'string'
+    ? asked
+    : { ...(image as ImageSource), url: asked };
 }
 
 /** Whether a background's part is an image's start: a `url()`, or a
