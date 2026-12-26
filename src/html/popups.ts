@@ -231,15 +231,19 @@ export function popupRequested(tokens: Map<string, string>): boolean {
 }
 
 /** A feature's value in pixels, no less than `least`: 100 for a size and 0
- *  for a place, as browsers keep a window usable. */
+ *  for a place, as browsers keep a window usable. A size of 0 asks for
+ *  none, as an absent one does: the window is the size it would be (WPT's
+ *  open-features-non-integer-width, which every browser passes). */
 function pixels(
   tokens: Map<string, string>,
   name: string,
   least = -Infinity,
+  zeroIsNone = false,
 ): number | undefined {
   const value = tokens.get(name);
   const n = value === undefined ? undefined : featureInteger(value);
-  return n === undefined ? undefined : Math.max(n, least);
+  if (n === undefined || (zeroIsNone && n === 0)) return undefined;
+  return Math.max(n, least);
 }
 
 /** `window.open`'s third argument, read. */
@@ -264,8 +268,8 @@ export function parseWindowFeatures(features: string): WindowFeatures {
     noreferrer,
     popup: popupRequested(tokens),
   };
-  const width = pixels(tokens, 'width', 100);
-  const height = pixels(tokens, 'height', 100);
+  const width = pixels(tokens, 'width', 100, true);
+  const height = pixels(tokens, 'height', 100, true);
   const left = pixels(tokens, 'left', 0);
   const top = pixels(tokens, 'top', 0);
   if (width !== undefined) read.width = width;

@@ -744,6 +744,32 @@ test('selectorText is serialized as CSSOM writes a selector: quoted attribute va
   ]);
 });
 
+test('a selectorText takes a namespace prefix its sheet declares, and none it does not', async () => {
+  // CSS Namespaces 3, 5 (WPT's css/cssom/CSSStyleRule-set-selectorText-
+  // namespace): a query knows no prefix, so every one was refused
+  const out = await inPage(
+    '<style id="s">@namespace url(http://www.w3.org/1999/xhtml); @namespace svg url(http://www.w3.org/2000/svg); .none { color: red }</style><svg id="g" class="a"></svg>',
+    `var rule = document.getElementById('s').sheet.cssRules[2], r = [];
+     function set(text) {
+       rule.selectorText = text;
+       r.push(rule.selectorText + ' ' + (getComputedStyle(document.getElementById('g')).color === 'rgb(255, 0, 0)'));
+     }
+     set('svg|*.a ');
+     set('.a');
+     set('*|*.a');
+     set('html|*.a');
+     set('svg|svg:is(.a, svg|b), [svg|x="p|q"]');
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'svg|*.a true',
+    '.a false',
+    '*|*.a true',
+    '*|*.a true',
+    'svg|svg:is(.a, svg|b), [svg|x="p|q"] true',
+  ]);
+});
+
 test("a rule's selectorText set keeps the rules nested in it, which go on relative to the new selector", async () => {
   // WPT's css-nesting/set-selector-text and invalidation-004: the rule was
   // written back with its own declarations alone
@@ -1280,6 +1306,10 @@ test("an @import's prelude reads as its URL, its layer, its supports() and its m
     "url('q\"q') layer(foo.bar) supports(display: grid) screen",
     'url( b.css ) supports((font-family: layer))',
     '"c.css" screen and (foo: layer(bar))',
+    // a `layer()` with no layer's name in it is a query of the media list
+    // that never holds, and takes what follows it with it
+    '"d.css" layer() screen, print',
+    '"e.css" layer(foo bar) supports((display: grid)) screen',
   ];
   const out = await inPage(
     '<style id="s"></style>',
@@ -1320,6 +1350,14 @@ test("an @import's prelude reads as its URL, its layer, its supports() and its m
       'screen and (foo: layer(bar))',
       '@import url("c.css") screen and (foo: layer(bar));',
     ],
+    [
+      'd.css',
+      null,
+      null,
+      'not all, print',
+      '@import url("d.css") not all, print;',
+    ],
+    ['e.css', null, null, 'not all', '@import url("e.css") not all;'],
   ]);
 });
 

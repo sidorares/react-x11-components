@@ -1541,6 +1541,8 @@ export interface BoxTree {
   /** Every box of an element whose markup makes it focusable — a link, a
    *  control, a summary, a `tabindex` — in document order, controls
    *  included: the order Tab goes through it in (`focus.ts`). */
+  /** And the box of each inline drawing, which may hold some of its own
+   *  (`drawnFocusables`). */
   focusables: Box[];
   /** The style of an anonymous box under a parent's (`anonymousStyles`):
    *  the one the fix-up gave each it made, and what such a box takes when
@@ -5453,6 +5455,17 @@ class Builder {
     );
     this._styles.set(el, { style, inFlex });
     if (style.display === 'none') return;
+    // an `<embed>` with neither a `src` nor a `type` represents nothing
+    // (HTML 4.8.6), and is drawn as nothing, its box and background
+    // included, as every browser draws it (WPT's embed-represent-nothing)
+    if (
+      tag === 'embed' &&
+      !isForeign(el) &&
+      el.attribs.src === undefined &&
+      el.attribs.type === undefined
+    ) {
+      return;
+    }
     if (onlyColumns && style.display !== 'table-column') return;
     // what an element counts is in scope for it and what it holds, and for
     // what follows it where its parent has no such counter
@@ -6032,7 +6045,9 @@ class Builder {
     into.append(box);
     if (tag === 'video') this._media.push(box);
     else if (replaced === 'frame') this._embedded.push(box);
-    if (focusableElement(el, tag)) this._focusables.push(box);
+    if (replaced === 'svg' || focusableElement(el, tag)) {
+      this._focusables.push(box);
+    }
     if (namesImages(style)) this._backgrounds.push(box);
     placeInFlow(box, style, into);
     if (style.overlay === 'auto') box.topLayer = true;

@@ -42,6 +42,11 @@ export interface HtmlCacheResponse {
   /** An opaque answer a ranged request had, which says nothing else of itself
    *  and is no answer to a request with no `Range` (Fetch 2.2.6). */
   rangeRequested?: boolean;
+  /** What a `match` holds an opaque answer to under an embedder policy
+   *  (Service Workers 1, "Query Cache"; Fetch 3.7): where it came from, its
+   *  `Cross-Origin-Resource-Policy`, and whether its request carried
+   *  credentials. The host's alone, and never told to a page. */
+  corp?: { url: string; policy: string | null; credentialed: boolean };
 }
 
 /** One request and its response, as a store lists them. */

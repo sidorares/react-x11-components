@@ -42,12 +42,14 @@ import type {
   HtmlServiceWorkerVersion,
   HtmlServiceWorkers,
 } from '../service-workers.js';
-import { contentType, resourceResult } from '../network.js';
+import { contentType, readDataUrl, resourceResult } from '../network.js';
 import type { ResourceKind } from '../network.js';
 import type { ResourceResult } from '../resources.js';
 import type { CorsMode } from '../url.js';
 import { wholeBytes } from './host.js';
 import { askCaches, memoryCaches } from '../cache-storage.js';
+import { embedderPolicyOf } from './coop.js';
+import type { EmbedderPolicy } from './coop.js';
 import type {
   HtmlCacheAnswer,
   HtmlCacheAsk,
@@ -103,6 +105,9 @@ function tainting(type: FetchResponse['type']): 'basic' | 'cors' | 'opaque' {
       : 'basic';
 }
 
+/** How long a registration goes without its scripts asked for past the HTTP
+ *  cache (Service Workers 1, "stale"). */
+const UPDATE_EVERY_MS = 86_400_000;
 const JS_MIME =
   /^(?:application\/(?:javascript|x-javascript|ecmascript|x-ecmascript)|text\/(?:javascript|ecmascript|jscript|livescript|x-javascript|x-ecmascript|javascript1\.[0-5]))$/;
 
@@ -130,7 +135,11 @@ export interface ServiceClientSeams {
   fetch(request: FetchRequest, signal: AbortSignalLike): Promise<FetchResponse>;
   navigate(url: string, how: 'here' | 'tab'): void;
   /** What a worker started while it is the latest is given of the page. */
-  workerSeams(): Partial<PageWorkersSeams> & { keySecrets?: Uint8Array[] };
+  workerSeams(): Partial<PageWorkersSeams> & {
+    keySecrets?: Uint8Array[];
+    /** `WorkerInit.mayIsolate`. */
+    mayIsolate?: boolean;
+  };
   caches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer;
   /** A blob URL its realm made, for a worker of its origin that reads it. */
   blob?(url: string): { type: string; base64: string } | null;
@@ -160,6 +169,9 @@ interface Version {
   /** What its main script's response said in `Content-Security-Policy`
    *  and its report-only kin, as the headers: its realm's policies. */
   csp: [string, string][];
+  /** What its main script's response said in `Cross-Origin-Embedder-Policy`:
+   *  its realm's embedder policy, as a worker fetched has its response's. */
+  embedder: EmbedderPolicy;
   /** Null until its script has run once. */
   handlesFetch: boolean | null;
   skipWaiting: boolean;
@@ -609,6 +621,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     version.handlesFetch = record.handlesFetch;
     version.referrerPolicy = record.referrerPolicy ?? '';
     version.csp = record.csp ?? [];
+    version.embedder = record.embedder ?? 'unsafe-none';
     version.routes = (record.routes as RouterRule[] | undefined) ?? [];
     for (const script of record.scripts) {
       version.scripts.set(script.url, script);
@@ -631,6 +644,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       scripts: new Map(),
       referrerPolicy: '',
       csp: [],
+      embedder: 'unsafe-none',
       handlesFetch: null,
       skipWaiting: false,
       thread: null,
@@ -666,6 +680,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         scripts: [...v.scripts.values()],
         ...(v.referrerPolicy ? { referrerPolicy: v.referrerPolicy } : {}),
         ...(v.csp.length ? { csp: v.csp } : {}),
+        ...(v.embedder !== 'unsafe-none' ? { embedder: v.embedder } : {}),
         ...(v.routes.length ? { routes: v.routes } : {}),
       };
     this._keeper.store.save({
@@ -995,8 +1010,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         storage: registration.key,
         secure: true,
         keySecrets: this._latest?.seams.workerSeams().keySecrets ?? [],
+        ...(this._latest?.seams.workerSeams().mayIsolate && {
+          mayIsolate: true,
+        }),
         referrerPolicy: version.referrerPolicy,
         csp: version.csp,
+        embedder: version.embedder,
         service: {
           scope: registration.scope,
           worker: this._workerView(version),
@@ -1156,7 +1175,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         false,
         type,
       );
-      const { referrerPolicy: _policy, csp: _csp, ...kept } = script;
+      const {
+        referrerPolicy: _policy,
+        csp: _csp,
+        embedder: _embedder,
+        ...kept
+      } = script;
       version.scripts.set(url, kept);
       return textOf(script.body);
     } catch {
@@ -1242,7 +1266,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         this._resolve(job, registration);
         return;
       }
-      registration.updateViaCache = job.updateViaCache;
+      if (registration.updateViaCache !== job.updateViaCache) {
+        // told whether or not a new worker comes of it, or another document's
+        // object for the registration reads the mode it had
+        registration.updateViaCache = job.updateViaCache;
+        this._tellOrigin(registration.key, { reg: this._view(registration) });
+      }
     } else {
       registration = {
         id: uuid(),
@@ -1307,6 +1336,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     let main: HtmlServiceWorkerScript & {
       referrerPolicy?: string;
       csp?: [string, string][];
+      embedder?: EmbedderPolicy;
     };
     try {
       main = await this._fetchScript(
@@ -1334,9 +1364,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     const version = this._makeVersion(job.script, type, registration);
     // its policy container is its main script's response's (Service
     // Workers 1, "Run Service Worker"), and its script what is kept
-    const { referrerPolicy, csp, ...script } = main;
+    const { referrerPolicy, csp, embedder, ...script } = main;
     version.referrerPolicy = referrerPolicy ?? '';
     version.csp = csp ?? [];
+    version.embedder = embedder ?? 'unsafe-none';
     version.scripts.set(job.script, script);
     version.allows = job.allows;
     const ran = await this._start(version);
@@ -1372,7 +1403,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         );
         if (!sameBytes(now.body, script.body)) return false;
       } catch {
-        return false;
+        // one that is there no more is no change (Service Workers 1,
+        // "Update", a bad import script response is passed over)
       }
     }
     return true;
@@ -1391,8 +1423,29 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     HtmlServiceWorkerScript & {
       referrerPolicy: string;
       csp: [string, string][];
+      embedder: EmbedderPolicy;
     }
   > {
+    // a `data:` URL's is its own response, as any script's is (Fetch,
+    // "scheme fetch"), which no network is asked for
+    if (!main && /^data:/i.test(url)) {
+      const read = readDataUrl(url);
+      const type = read?.type ?? '';
+      if (
+        !read ||
+        !(module ? moduleTypeAllows(type, module) : JS_MIME.test(type))
+      ) {
+        throw new JobError('TypeError', `The script '${url}' is no script.`);
+      }
+      return {
+        url,
+        type,
+        body: read.bytes,
+        referrerPolicy: '',
+        csp: [],
+        embedder: 'unsafe-none',
+      };
+    }
     let response: FetchResponse;
     try {
       response = await this._network(
@@ -1400,6 +1453,17 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         {
           url,
           method: 'GET',
+          // the HTTP cache's word is asked again of the server for the main
+          // script but under `all`, for an import under `none` alone, and for
+          // either once a day has gone by (Service Workers 1, "Update", and
+          // "importScripts")
+          ...((main
+            ? registration.updateViaCache !== 'all'
+            : registration.updateViaCache === 'none') ||
+          (registration.lastCheck > 0 &&
+            Date.now() - registration.lastCheck > UPDATE_EVERY_MS)
+            ? { cache: 'no-cache' }
+            : {}),
           // the main script's alone: an import is any other script, or the
           // JSON or text module it names
           headers: main
@@ -1428,16 +1492,18 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): An unknown error occurred when fetching the script.`,
       );
     }
+    // the main script's alone: what it imports may be redirected, whatever
+    // its scope (WPT's registration-scope-module-static-import)
+    if (main && response.redirected) {
+      throw new JobError(
+        'SecurityError',
+        `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The script resource is behind a redirect, which is disallowed.`,
+      );
+    }
     if (response.status < 200 || response.status > 299) {
       throw new JobError(
         'TypeError',
         `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): A bad HTTP response code (${response.status}) was received when fetching the script.`,
-      );
-    }
-    if (response.redirected) {
-      throw new JobError(
-        'TypeError',
-        `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The script resource is behind a redirect, which is disallowed.`,
       );
     }
     const type = headerIn(response.headers, 'content-type') ?? '';
@@ -1454,15 +1520,22 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     if (main) {
       const allowed = headerIn(response.headers, 'service-worker-allowed');
       const script = new URL(url);
-      const max =
-        allowed === null
-          ? script.pathname.replace(/[^/]*$/, '')
-          : new URL(allowed, script).pathname;
+      let max: string | null;
+      if (allowed === null) max = script.pathname.replace(/[^/]*$/, '');
+      else {
+        // another origin's path allows nothing, nor does what is no URL
+        // (Service Workers 1, "Update", the max scope string null)
+        let limit: { origin: string; pathname: string } | null = null;
+        try {
+          limit = new URL(allowed, script);
+        } catch {}
+        max = limit?.origin === script.origin ? limit.pathname : null;
+      }
       const path = new URL(registration.scope).pathname;
-      if (!path.startsWith(max)) {
+      if (max === null || !path.startsWith(max)) {
         throw new JobError(
           'SecurityError',
-          `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The path of the provided scope ('${path}') is not under the max scope allowed ('${max}'). Adjust the scope, move the Service Worker script, or use the Service-Worker-Allowed HTTP header to allow the scope.`,
+          `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The path of the provided scope ('${path}') is not under the max scope allowed ('${max ?? allowed}'). Adjust the scope, move the Service Worker script, or use the Service-Worker-Allowed HTTP header to allow the scope.`,
         );
       }
     }
@@ -1474,6 +1547,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       // its Content Security Policies, which its realm is held to as one
       // fetched from its response is
       csp: cspHeadersOf(response.headers),
+      // and its embedder policy, which a service worker's realm is under
+      embedder: embedderPolicyOf(response.headers, true),
     };
   }
 
@@ -2331,11 +2406,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       }
       case 'matchAll': {
         const type = m.type ?? 'window';
+        // this worker's own clients, and none of another version's of the
+        // registration: a waiting worker has none (Service Workers 1, 4.3.2)
         const list = reachable().filter(
           (client) =>
             (type === 'all' || client.seams.type === type) &&
-            (m.includeUncontrolled ||
-              client.controller?.registration === registration),
+            (m.includeUncontrolled || client.controller === version),
         );
         answer({ clients: list.map((c) => this._clientView(c)) });
         return;
@@ -2378,7 +2454,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       }
       case 'navigate': {
         const client = this._clients.get(m.id!);
-        if (client?.controller?.registration !== registration) {
+        if (!client || client.controller !== version) {
           answer({
             error: {
               name: 'TypeError',
