@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import React from 'react';
-import { cleanup, renderX11, screen } from 'react-x11/test';
+import { cleanup, renderX11, screen, waitFor } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
 import type { Box } from '../../src/html/layout/boxes.js';
@@ -675,6 +675,100 @@ metric(
     );
     const a = boxIn(node, 'a');
     assert.ok(Math.abs(a.width - 30) < 0.5, `the cell is ${a.width} wide`);
+  },
+);
+
+/** A TrueType file with a GSUB table of its own: one feature, `rtlm`, which
+ *  gives every glyph the one after it. */
+function withMirrors(file: Uint8Array): Uint8Array {
+  const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
+  const tables: { tag: string; bytes: Uint8Array }[] = [];
+  let glyphs = 1;
+  for (let i = 0; i < view.getUint16(4); i += 1) {
+    const at = 12 + 16 * i;
+    const tag = String.fromCharCode(...file.subarray(at, at + 4));
+    const offset = view.getUint32(at + 8);
+    const bytes = file.subarray(offset, offset + view.getUint32(at + 12));
+    if (tag === 'maxp') glyphs = (bytes[4] << 8) | bytes[5];
+    if (tag !== 'GSUB') tables.push({ tag, bytes });
+  }
+  const tag4 = (text: string) => [...text].map((c) => c.charCodeAt(0));
+  const u16 = (...values: number[]) =>
+    values.flatMap((v) => [(v >> 8) & 255, v & 255]);
+  const gsub = new Uint8Array([
+    // the header: its script, feature and lookup lists
+    ...u16(1, 0, 10, 30, 44),
+    // DFLT, whose default language has feature 0
+    ...u16(1),
+    ...tag4('DFLT'),
+    ...u16(8, 4, 0, 0, 0xffff, 1, 0),
+    // rtlm, which is lookup 0
+    ...u16(1),
+    ...tag4('rtlm'),
+    ...u16(8, 0, 1, 0),
+    // a single substitution of every glyph but the last by the next
+    ...u16(1, 4, 1, 0, 1, 8, 1, 6, 1),
+    ...u16(2, 1, 0, glyphs - 2, 0),
+  ]);
+  tables.push({ tag: 'GSUB', bytes: gsub });
+  tables.sort((a, b) => (a.tag < b.tag ? -1 : 1));
+  const head = 12 + 16 * tables.length;
+  let size = head;
+  for (const t of tables) size += (t.bytes.byteLength + 3) & ~3;
+  const out = new Uint8Array(size);
+  const write = new DataView(out.buffer);
+  out.set(file.subarray(0, 4));
+  write.setUint16(4, tables.length);
+  let offset = head;
+  tables.forEach((t, i) => {
+    const at = 12 + 16 * i;
+    out.set(tag4(t.tag), at);
+    write.setUint32(at + 8, offset);
+    write.setUint32(at + 12, t.bytes.byteLength);
+    out.set(t.bytes, offset);
+    offset += (t.bytes.byteLength + 3) & ~3;
+  });
+  return out;
+}
+
+metric(
+  "a radical's sign in a right-to-left formula is the face's mirrored one, where it has one",
+  async () => {
+    // MathML Core 5.3; WPT's radicals/glyph-level-mirroring
+    const plain = new Uint8Array(readFileSync(FONTS!['sans-serif']));
+    const files: Record<string, Uint8Array> = {
+      'plain.ttf': plain,
+      'mirrors.ttf': withMirrors(plain),
+    };
+    const root = (id: string, family: string, dir: string) =>
+      `<math dir="${dir}" style="font-family: ${family}"><msqrt id="${id}">` +
+      '<mspace width="10px" height="4px"/></msqrt></math>';
+    const { node } = await render(
+      '<style>@font-face { font-family: Plain; src: url(plain.ttf) }' +
+        ' @font-face { font-family: Mirrors; src: url(mirrors.ttf) }</style>' +
+        root('pl', 'Plain', 'ltr') +
+        root('pr', 'Plain', 'rtl') +
+        root('ml', 'Mirrors', 'ltr') +
+        root('mr', 'Mirrors', 'rtl'),
+      400,
+      {
+        baseUrl: 'https://example.test/',
+        onResource: ({ url, kind }: { url: string; kind: string }) => {
+          const bytes = files[url.slice(url.lastIndexOf('/') + 1)];
+          return kind === 'font' && bytes ? { kind: 'font', bytes } : null;
+        },
+      },
+    );
+    const sign = (id: string) => {
+      const mark = MATH_MARKS.get(boxIn(node, id))?.find(
+        (m) => m.kind === 'glyphs',
+      ) as { glyphs: { id: number }[] } | undefined;
+      return mark?.glyphs[0]?.id;
+    };
+    await waitFor(() =>
+      assert.strictEqual(sign('mr'), sign('ml')! + 1, 'its own mirrored form'),
+    );
+    assert.strictEqual(sign('pr'), sign('pl'), 'a face with none');
   },
 );
 

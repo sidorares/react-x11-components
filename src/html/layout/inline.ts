@@ -10136,7 +10136,7 @@ const SMALL_CAPS = new WeakMap<FontsLike, Map<string, boolean>>();
 /** Whether a face's file lists an OpenType substitution feature in its
  *  GSUB table, under any script; null where the engine hands over no file
  *  to read, as CoreText's and DirectWrite's faces hand over none. */
-function gsubLists(face: unknown, tag: string): boolean | null {
+export function gsubLists(face: unknown, tag: string): boolean | null {
   const file = (face as { fk?: unknown } | null | undefined)?.fk as
     | { GSUB?: { featureList?: readonly { tag?: unknown }[] } | null }
     | undefined;

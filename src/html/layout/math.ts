@@ -54,7 +54,7 @@ import {
   translate,
 } from './block.js';
 import type { LayoutContext } from './block.js';
-import { firstBaselineIn } from './inline.js';
+import { firstBaselineIn, gsubLists } from './inline.js';
 
 /** A child's margin box as its parent's algorithm reads it: an inline size,
  *  and about its alphabetic baseline its ascent and descent, those of its
@@ -762,20 +762,67 @@ function preferredWidth(c: Constants, text: string, id: number): number {
 }
 
 /** The glyph a single character is drawn with in the face, mirrored in a
- *  right-to-left formula where Unicode mirrors it (5.3, "get a glyph"). */
+ *  right-to-left formula: as the character Unicode mirrors it to, or where
+ *  it has none by the face's own mirrored form (5.3, "get a glyph"). */
 function glyphFor(
   c: Constants,
   text: string,
-  mirrored: boolean,
+  style: ComputedStyle,
+  ctx: LayoutContext,
 ): number | null {
   if (!glyphFace(c.face)) return null;
   const cps = [...text];
   if (cps.length !== 1) return null;
   let cp = cps[0].codePointAt(0)!;
-  if (mirrored) cp = MIRRORS[cp] ?? cp;
+  if (rtl(style)) {
+    const other = MIRRORS[cp];
+    if (other !== undefined) cp = other;
+    else {
+      const own = mirroredGlyph(c.face!, text, style, ctx);
+      if (own !== null) return own;
+    }
+  }
   const id = asGlyphFace(c.face!).glyphIdFor(cp);
   return id === null || id === undefined ? null : id;
 }
+
+/** The glyph a face's `rtlm` feature gives a character no other mirrors, a
+ *  radical's sign say (WPT's radicals/glyph-level-mirroring), or null where
+ *  its file lists none, or changes nothing by it. Asked of the engine once a
+ *  face and character. */
+function mirroredGlyph(
+  face: object,
+  text: string,
+  style: ComputedStyle,
+  ctx: LayoutContext,
+): number | null {
+  let kept = MIRRORED.get(face);
+  if (!kept) MIRRORED.set(face, (kept = new Map()));
+  let glyph = kept.get(text);
+  if (glyph === undefined) {
+    glyph = null;
+    if (ctx.fonts && gsubLists(face, 'rtlm')) {
+      const run = {
+        family: style.fontFamily,
+        size: style.fontSize,
+        weight: style.fontWeight,
+        style: style.fontStyle === 'normal' ? 'normal' : 'italic',
+      } as const;
+      const layout = ctx.fonts.layout(
+        [{ ...run, text, features: { rtlm: 1 } }],
+        run,
+        {},
+      );
+      const shaped = layout.lines[0]?.runs[0]?.run as unknown as
+        { glyphs?: readonly { id: number }[] } | undefined;
+      if (shaped?.glyphs?.length === 1) glyph = shaped.glyphs[0].id;
+    }
+    kept.set(text, glyph);
+  }
+  return glyph;
+}
+
+const MIRRORED = new WeakMap<object, Map<string, number | null>>();
 
 const MIRRORS: Record<number, number> = {
   0x28: 0x29,
@@ -1387,7 +1434,7 @@ function operatorContent(
   if (text === null) return token;
   const c = constantsOf(box.style, ctx);
   if (!glyphFace(c.face)) return token;
-  const id = glyphFor(c, text, rtl(box.style));
+  const id = glyphFor(c, text, box.style, ctx);
   if (id === null) return token;
   const axis = inlineAxis(text) ? 'inline' : 'block';
   const axisHeight = k(c, 'axisHeight');
@@ -1651,7 +1698,7 @@ function radicalContent(
   const target = rule + gap + base.inkAscent + base.inkDescent;
   // the sign, stretched where its face can, and otherwise as it is
   let sign: Shaped | null = null;
-  const id = glyphFor(c, '√', rtl(box.style));
+  const id = glyphFor(c, '√', box.style, ctx);
   if (id !== null) {
     sign =
       shapeStretchy(c, '√', id, true, target) ??

@@ -10963,6 +10963,9 @@ across the widest of an under-over's children, from the variants and the
 assembly its MATH table gives, and a large one is set at
 `displayOperatorMinHeight` in display style; its glyphs are drawn from their
 outlines by id, in place of its text.
+In a right-to-left formula a character is drawn as the one Unicode mirrors it
+to, and one it mirrors to none, a radical's sign, in the face's own mirrored
+form (`rtlm`) where it has one.
 A fraction's bar, a radical's overbar and its sign, stretched as an operator
 is, are drawn after the text, in the element's colour, where it is visible.
 A formula's elements are the box tree's blocks, so their backgrounds,
