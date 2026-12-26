@@ -28429,32 +28429,52 @@ export function installDom(
   const mediaAsks = new WeakMap<Any, MediaAsk>();
   /** What a page set `preservesPitch` to, by element. */
   const mediaPitch = new WeakMap<Any, boolean>();
-  /** A `TimeRanges` of the ranges given. */
-  const timeRanges = (ranges: [number, number][]): Any => {
-    if (!ranges.length) return noTimeRanges;
-    const at = (i: number): [number, number] => {
-      const r = ranges[Number(i)];
-      if (!r) throw noTimeRanges.start();
-      return r;
-    };
-    return {
-      length: ranges.length,
-      start: (i: number) => at(i)[0],
-      end: (i: number) => at(i)[1],
-    };
+  /** What each `TimeRanges` holds, `[start, end]` in order. */
+  const rangesHeld = new WeakMap<Any, readonly [number, number][]>();
+  /** HTML 4.8.11.14: ranges of time that do not move once handed out. */
+  class TimeRanges {
+    constructor(...args: Any[]) {
+      if (args[0] !== MADE) throw new TypeError('Illegal constructor');
+      rangesHeld.set(this, args[1]);
+    }
+    get length(): number {
+      return heldOf(this).length;
+    }
+    start(index: Any): number {
+      return rangeAt(this, 'start', arguments.length, index)[0];
+    }
+    end(index: Any): number {
+      return rangeAt(this, 'end', arguments.length, index)[1];
+    }
+  }
+  const heldOf = (ranges: Any): readonly [number, number][] => {
+    const held = rangesHeld.get(ranges);
+    if (!held) throw new TypeError('Illegal invocation');
+    return held;
   };
-  /** A `TimeRanges` of one range, from `start` to `end`. */
-  const oneTimeRange = (start: number, end: number): Any => ({
-    length: 1,
-    start: (i: number) => {
-      if (Number(i) !== 0) throw noTimeRanges.start();
-      return start;
-    },
-    end: (i: number) => {
-      if (Number(i) !== 0) throw noTimeRanges.end();
-      return end;
-    },
-  });
+  const rangeAt = (
+    ranges: Any,
+    method: string,
+    given: number,
+    index: Any,
+  ): [number, number] => {
+    const held = heldOf(ranges);
+    const where = `Failed to execute '${method}' on 'TimeRanges'`;
+    if (!given) {
+      throw new TypeError(`${where}: 1 argument required, but only 0 present.`);
+    }
+    const i = +index >>> 0;
+    if (i >= held.length) {
+      throw new DOMException(
+        `${where}: The index provided (${i}) is greater than or equal to the maximum bound (${held.length}).`,
+        'IndexSizeError',
+      );
+    }
+    return held[i];
+  };
+  /** A `TimeRanges` of the ranges given, `[start, end]` in order. */
+  const timeRanges = (ranges: readonly [number, number][]): Any =>
+    new (TimeRanges as Any)(MADE, ranges);
   /** The `sinkId` each element was given (`setSinkId`). */
   const mediaSinks = new WeakMap<Any, string>();
   const askOf = (el: Any): MediaAsk => {
@@ -30212,14 +30232,14 @@ export function installDom(
     }
     get buffered(): Any {
       const { source } = askOf(this);
-      return source ? MSE.buffered(source) : noTimeRanges;
+      return source ? MSE.buffered(source) : timeRanges([]);
     }
     /** A stream's timeline is one range, from 0 to where its clock is
      *  (Media Capture 6.2), once it has run. */
     get played(): Any {
       const ask = askOf(this);
       if (ask.stream) {
-        return ask.played ? oneTimeRange(0, mediaTime(ask)) : noTimeRanges;
+        return timeRanges(ask.played ? [[0, mediaTime(ask)]] : []);
       }
       const ranges =
         ask.runFrom !== null && mediaTime(ask) > ask.runFrom
@@ -30287,9 +30307,9 @@ export function installDom(
       // a `MediaSource`'s is its own (MSE's extension of `seekable`)
       if (ask.source) return MSE.seekable(ask.source);
       if (ask.stream || ask.ready < 1 || !Number.isFinite(ask.duration)) {
-        return noTimeRanges;
+        return timeRanges([]);
       }
-      return oneTimeRange(0, ask.duration);
+      return timeRanges([[0, ask.duration]]);
     }
     /** Whether a rate other than 1 keeps the pitch (HTML 4.8.11.8): kept
      *  for the page, since nothing here plays a sound at another rate. */
@@ -30695,16 +30715,6 @@ export function installDom(
     let list = lists.get(Kind);
     if (!list) lists.set(Kind, (list = new Kind()));
     return list;
-  };
-  /** A `TimeRanges` with no range in it. */
-  const noTimeRanges: Any = {
-    length: 0,
-    start: () => {
-      throw new DOMException('There is no range.', 'IndexSizeError');
-    },
-    end: () => {
-      throw new DOMException('There is no range.', 'IndexSizeError');
-    },
   };
   class HTMLSourceElement extends HTMLElement {}
   class HTMLTrackElement extends HTMLElement {
@@ -50819,6 +50829,9 @@ export function installDom(
   const WINDOW_ONLY = new Set([
     // HTML's legacy `find()`, a window's alone
     'find',
+    // nothing in a worker holds any: it has no media element, and no
+    // `MediaSource`
+    'TimeRanges',
     // a video's window of its own (Picture-in-Picture, `[Exposed=Window]`)
     'PictureInPictureWindow',
     'PictureInPictureEvent',
@@ -69001,6 +69014,7 @@ export function installDom(
     HTMLCanvasElement,
     HTMLMediaElement,
     MediaError,
+    TimeRanges,
     HTMLVideoElement,
     VideoPlaybackQuality,
     HTMLAudioElement,
@@ -71447,6 +71461,7 @@ export function installDom(
     task: mediaTask,
     host: call,
     base64: base64OfBytes,
+    timeRanges,
   });
   for (const name of Object.getOwnPropertyNames(MSE.interfaces)) {
     define(name, MSE.interfaces[name]);

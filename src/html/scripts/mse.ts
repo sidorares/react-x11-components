@@ -49,6 +49,8 @@ export interface MseDeps {
   host(op: string, a?: unknown, b?: unknown, c?: unknown): unknown;
   /** Bytes as base64, the form they cross to the host in. */
   base64(bytes: Uint8Array): string;
+  /** A `TimeRanges` of `[start, end]` pairs, which it holds from then on. */
+  timeRanges(ranges: readonly (readonly [number, number])[]): unknown;
 }
 
 /** The media element a source is attached to, as the source tells it. */
@@ -238,24 +240,7 @@ export function installMse(deps: MseDeps): MseInstalled {
     task(() => fire(list, new Event('removesourcebuffer')));
   };
 
-  /** A `TimeRanges` of `[start, end]` pairs. */
-  const timeRanges = (ranges: Any): Any => {
-    const bound = (i: Any, at: number): number => {
-      const n = +i >>> 0;
-      if (n >= ranges.length) {
-        throw new DOMException(
-          `The index provided (${n}) is greater than the maximum bound (${ranges.length}).`,
-          'IndexSizeError',
-        );
-      }
-      return ranges[n][at];
-    };
-    return {
-      length: ranges.length,
-      start: (i: Any) => bound(i, 0),
-      end: (i: Any) => bound(i, 1),
-    };
-  };
+  const timeRanges: Any = D.timeRanges;
 
   const sbFailed = (method: string, message: string): string =>
     `Failed to execute '${method}' on 'SourceBuffer': ${message}`;
