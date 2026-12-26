@@ -38,6 +38,7 @@ import {
   findById,
   h,
   metric,
+  scriptedPage,
   view,
 } from './harness.js';
 
@@ -839,6 +840,63 @@ for (const [name, style, at, not] of [
     assert.deepStrictEqual([rect.width, rect.height], [100, 100]);
     assert.ok(isNear(await pixel(at[0], at[1]), [0, 0, 0], 8), 'its square');
     assert.ok(isNear(await pixel(not[0], not[1]), [255, 255, 255], 8), 'moved');
+  });
+}
+
+const sandboxed = (style: string, held: string) =>
+  `<iframe sandbox style="${style}" srcdoc="${held.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`;
+
+for (const [name, style, wraps] of [
+  ['turned', 'transform:rotate(180deg)', null],
+  ['cut by a path', 'clip-path:circle(20px)', null],
+  ['blurred', 'filter:blur(1px)', null],
+  ['turned, with a frame of its own', 'transform:rotate(180deg)', 'sandboxed'],
+  ['in a turned frame of the page', 'transform:rotate(180deg)', 'same origin'],
+] as const) {
+  (SCRIPTS_CONTAINED && FONTS ? test : test.skip)(
+    `a page that runs scripts draws a sandboxed frame ${name}`,
+    async () => {
+      // the page threw "Maximum call stack size exceeded" as it was drawn
+      const size = 'border:0;display:block;width:80px;height:60px;';
+      const blue = '<body style="margin:0;background:#0000ff">';
+      const body = (held: string) => `<body style="margin:0">${held}`;
+      const frame =
+        wraps === null
+          ? sandboxed(size + style, blue)
+          : wraps === 'sandboxed'
+            ? sandboxed(size + style, body(sandboxed(size, blue)))
+            : sandboxed(size + style, body(sandboxed(size, blue))).replace(
+                '<iframe sandbox ',
+                '<iframe ',
+              );
+      const page = await scriptedPage(
+        `${frame}<script>console.log('ran')</script>`,
+      );
+      await page.until('ran');
+      let at: Awaited<ReturnType<typeof pixelAt>> = [0, 0, 0];
+      for (let i = 0; i < 100 && !isNear(at, [0, 0, 255], 8); i += 1) {
+        await act(() => new Promise((r) => setTimeout(r, 20)));
+        at = await pixelAt(page.result.ctx, 40, 30);
+      }
+      assert.ok(isNear(at, [0, 0, 255], 8), `its middle is drawn: ${at}`);
+    },
+  );
+}
+
+for (const [name, style, x, grey] of [
+  ['turned', 'transform:rotate(90deg)', 95, 0],
+  ['under a filter', 'filter:invert(0.5)', 5, 128],
+] as const) {
+  test(`a sandboxed frame ${name} is drawn as a picture, and looked at again once a time`, async () => {
+    // of another origin, it was reported again each time it was looked at,
+    // which looked at it again, till the stack ran out and nothing was drawn
+    const { asked, at } = await framedUnder(style, ' sandbox=""', '', [
+      x,
+      5,
+      [grey, grey, grey],
+    ]);
+    assert.ok(asked.at(-1)?.veiled, 'its mount shows nothing');
+    assert.ok(isNear(await at(x, 5), [grey, grey, grey], 8), 'its square');
   });
 }
 
@@ -2240,6 +2298,33 @@ scripted(
   },
 );
 
+scripted(
+  'a drawing that holds HTML, or gives its root a background, is drawn as the document it is in an object',
+  async () => {
+    // WPT's svg/extensibility/foreignObject/foreign-object-containing-svg-
+    // in-svg-in-object and svg/as-image/external-resource-inline-sheet: the
+    // picture of it had neither
+    const { drawn, paints, until } = await framing(
+      `<object data="html.svg" style="display:block"></object>
+       <object data="ground.svg" style="display:block"></object>${HEARS}`,
+      {
+        'html.svg': {
+          type: SVG_TYPE,
+          body: `<svg ${SVG} width="60" height="40"><foreignObject width="60" height="40"><div xmlns="http://www.w3.org/1999/xhtml" style="height:40px;background:#00ff00"></div></foreignObject></svg>`,
+        },
+        'ground.svg': {
+          type: SVG_TYPE,
+          body: `<svg ${SVG} width="60" height="40"><style>svg { background-color: #0000ff }</style></svg>`,
+        },
+      },
+    );
+    await until('loaded');
+    await paints(30, 20, '#00ff00', 'the HTML in it');
+    await paints(30, 60, '#0000ff', 'the background of its root');
+    assert.strictEqual(drawn(), 2, 'a frame is mounted over each');
+  },
+);
+
 for (const scale of [1, 2]) {
   for (const [tag, attribute] of [
     ['object', 'data'],
@@ -2623,6 +2708,53 @@ scripted(
     await paints(10, 10, '#00ff00', 'what it wrote in the object');
     await paints(10, 60, '#0000ff', 'what it wrote in the embed');
     assert.strictEqual(drawn(), 3, 'each is mounted');
+  },
+);
+
+scripted(
+  "a page has the CSS animations and transitions of a frame's document, and drives them",
+  async () => {
+    // WPT's css-view-transitions/iframe-transition-with-compositor-animation:
+    // the frame's own view runs them, and the page's was asked
+    const { logs, until } = await framing(
+      `<iframe id="f" srcdoc="<style>@keyframes s{to{transform:translateX(100px)}}
+         #t{animation:s 100s linear}#u{transition:opacity 100s linear}</style>
+         <div id=t>a</div><div id=u>b</div>"></iframe>
+       <script>onload = () => {
+         const d = document.getElementById('f').contentDocument;
+         const t = d.getElementById('t'), u = d.getElementById('u');
+         const [a] = d.getAnimations();
+         const said = [a && a.animationName, a && a.effect.target === t,
+           t.getAnimations()[0] === a, document.getAnimations().length,
+           a && a.timeline === d.timeline];
+         a.pause();
+         a.currentTime = 50000;
+         said.push(getComputedStyle(t).transform);
+         getComputedStyle(u).opacity;
+         u.style.opacity = 0;
+         const [b] = u.getAnimations();
+         said.push(b.transitionProperty, d.getAnimations().length);
+         b.currentTime = 25000;
+         said.push(getComputedStyle(u).opacity, d.getAnimations().includes(a));
+         a.cancel();
+         said.push(d.getAnimations().length, getComputedStyle(t).transform);
+         // and a script's, whose lengths only the view has
+         const c = t.animate({ width: ['0px', '80px'] }, 1000);
+         c.pause();
+         c.currentTime = 250;
+         said.push(getComputedStyle(t).width);
+         console.log('runs ' + said.join(' | '));
+       }</script>`,
+      {},
+    );
+    await until('runs ').catch(() => {});
+    assert.ok(
+      logs.includes(
+        'runs s | true | true | 0 | true | matrix(1, 0, 0, 1, 50, 0) | ' +
+          'opacity | 2 | 0.75 | true | 1 | none | 20px',
+      ),
+      logs.join('; '),
+    );
   },
 );
 

@@ -48,13 +48,14 @@ import {
 } from './frame-sizing.js';
 import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
-import { connected as elementConnected } from './layout/boxes.js';
+import { connected as elementConnected, laidApart } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import {
   isInputButton,
   isMathMLElement,
   modalBlockerOf,
   topLayerOf,
+  classOf,
 } from './dom.js';
 import type { Videos } from './videos.js';
 import {
@@ -165,6 +166,7 @@ import {
   scriptUrlOf,
   styleGateOf,
   isMove,
+  parseOf,
   isQuirksDocument,
   userActionParentOf,
 } from './dom.js';
@@ -336,6 +338,7 @@ import type {
 } from './css/style.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
 import {
+  masked,
   INLINE_BEFORE_ABSOLUTE,
   COLOR_SOURCE_FIELDS,
   CONTAIN_INLINE_SIZE,
@@ -711,6 +714,7 @@ import {
   paintCapture,
   paintCover,
   recolouredRuns,
+  imageObjectPainter,
   paintDocument,
   paintLiftedBox,
   paintOrderOf,
@@ -743,6 +747,7 @@ import {
   HELD_AT_VIEWPORT,
   SIZES_CONTROL,
   controlRectsOf,
+  fieldOverflow,
   heldAtRest,
   measureControl,
   shiftedBack,
@@ -806,6 +811,7 @@ import type { SourceChanges, SourceEnv } from './srcset.js';
 import {
   atDensity,
   drawingsNaming,
+  foreignObjectsUnder,
   forgetDrawings,
   namedBy,
   namersOf,
@@ -848,7 +854,7 @@ import type {
   ShownSource,
   StreamShown,
 } from './media-devices.js';
-import type { ClipContext, IntrinsicSize } from './svg.js';
+import type { ClipContext, ForeignPainter, IntrinsicSize } from './svg.js';
 import { CanvasText } from './canvas-text.js';
 import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
@@ -1041,6 +1047,8 @@ export interface HtmlViewProps {
   /** Whether an `<object>` or an `<embed>` shows its document as it stands,
    *  over its box, where an image of it could otherwise be drawn. */
   framed?: (element: Element) => boolean;
+  /** Whether a `<canvas>` is its fallback content (`BuildOptions`). */
+  canvasFallback?: boolean;
   /** The parsed document, once per parse — the DOM handle. */
   onDocument?: (document: Document) => void;
   /** Bumped by the component to force a re-read of a mutated DOM. */
@@ -1212,6 +1220,8 @@ export interface DocumentInteraction {
   /** Scroll a text area's widget as a page's `scrollLeft` and `scrollTop`
    *  do (`Forms.scrollField`): false where none is mounted that scrolls. */
   scrollControl?(el: Element, x?: number, y?: number): boolean;
+  /** How far a text field's widget has scrolled (`Forms.scrolled`). */
+  controlScrolled?(el: Element): { along: number; down: number } | null;
   showPicker(el: Element): boolean;
   /** Shut whatever control's picker is down (`Forms.hidePickers`). */
   hidePickers?(): void;
@@ -1804,6 +1814,13 @@ const PICTURES_KEPT = 4;
  *  (`_svgRasterFor`): a raster is kept for the document's life. */
 const SVG_RASTER_MOST = 2048 * 2048;
 
+/** An SVG image's drawing as pixels, straight RGBA. */
+interface DrawingRaster {
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
 /** Straight RGBA, as a 2D context's `getImageData` hands it over. */
 interface RasterPixels {
   width: number;
@@ -2128,6 +2145,8 @@ export class HtmlViewNode extends Node {
    *  held, with no frame of their own, and a read styles (`_styleOf`); and
    *  those that draw nothing (`_drawsNothing`). */
   private readonly _skipLifted = (el: object, pseudo: string): boolean =>
+    // a drawing's element's, which `_shapeFrame` asks for
+    this._shapeMotion.runs(el as Element) ||
     (this._liftedTargets.get(el as Element)?.has(pseudo as Pseudo) ?? false) ||
     (!!this._tree &&
       (this._tree.styles.has(el as Element)
@@ -2434,6 +2453,8 @@ export class HtmlViewNode extends Node {
     clock.strokeBox = (el, styles) =>
       strokeBoxOf(el, this._svgMeasureNow(), styles);
     clock.onDue = () => this._armShapes();
+    clock.timeline = () => this._cascade?.timeline ?? null;
+    clock.scripted = (el) => this._scripts.of(el, '');
     return clock;
   })();
   private _shapeTimer: unknown = null;
@@ -2496,6 +2517,9 @@ export class HtmlViewNode extends Node {
   /** The frames under a filter whose documents this one draws in their
    *  boxes, their mounts veiled (`embeddedRectsOf`'s `filtered`). */
   private _picturedFrames = new Set<Element>();
+  /** Which of them were of another origin as they were last reported
+   *  (`_frameForeign`): what a look at one again compares with. */
+  private readonly _picturedForeign = new Set<Element>();
   /** The document whose picture of this one's is drawn in a frame's box
    *  under a filter, told when this one changes (`_framePictureChanged`). */
   private _picturedBy: HtmlViewNode | null = null;
@@ -2660,6 +2684,7 @@ export class HtmlViewNode extends Node {
       this._imageSettled(key);
       this._lifecycle();
     };
+    this._resources.imageDocument = (svg) => this._imageDocument(svg);
     this._images = new ImageSources({
       request: (url, element) => {
         if (this._waitsLazily(element, url)) return;
@@ -2714,19 +2739,107 @@ export class HtmlViewNode extends Node {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
+    canvasFallback: boolean,
   ): HtmlViewNode {
     HtmlViewNode.viewlessMade += 1;
+    return this._detached(
+      { source: '', document, baseUrl, charset, canvasFallback },
+      this._props().onResource,
+      size,
+    );
+  }
+
+  /**
+   * The HTML an SVG image's `<foreignObject>`s hold (`SvgDrawing.objects`),
+   * and the faces its own sheets load (`SvgDrawing.setFamilies`), by a view of
+   * the image as the document it is, which no window draws: a page that draws a part of itself on a canvas puts that part's
+   * markup in such an image. Its document loads what a `data:` URL holds and
+   * nothing else, as an image's does (HTML 2.5), and the image is in once
+   * that is, which the promise says; null where it loads nothing.
+   */
+  private _imageDocument(svg: SvgDrawing): Promise<void> | null {
+    const ask = this._props().onResource;
+    const size = svg.intrinsics;
+    const view = this._detached(
+      { source: svg.markup!, contentType: 'image/svg+xml' },
+      ask && ((r) => (/^data:/i.test(r.url) ? ask(r) : null)),
+      { width: size.width ?? 300, height: size.height ?? 150 },
+    );
+    const ours = svg.foreignObjects();
+    const objects = (): ForeignPainter | null => {
+      view._prepare(view.abs.width);
+      const laid = view._tree?.foreign;
+      const root = view._source.document.children.find(isElement);
+      const theirs = laid && root ? foreignObjectsUnder(root) : [];
+      if (!laid || theirs.length !== ours.length) return null;
+      const found = new Map<Element, ForeignObject>();
+      ours.forEach((el, i) => {
+        const object = laid.get(theirs[i]);
+        if (object) found.set(el, object);
+      });
+      return imageObjectPainter(found, view._paintOptions(null, null));
+    };
+    if (ours.length) svg.objects = objects;
+    // laid out, it has asked for all it shows, and what comes may ask more
+    const settled = (): boolean => {
+      view._looked = null;
+      view._prepare(view.abs.width);
+      // its text wants the faces its sheets load, and is set in what came
+      if (view._webFonts.any) {
+        const { width, height } = view.abs;
+        svg.setFamilies(view._webFonts, width, height, view._scale);
+        if (view._webFonts.request(svg.text)) {
+          svg.setFamilies(view._webFonts, width, height, view._scale);
+        }
+      }
+      return !view._resources.pending && !view._webFonts.loading;
+    };
+    if (settled()) return null;
+    return new Promise((done) => {
+      let over = false;
+      const look = (): void => {
+        if (over) return;
+        over = settled();
+        if (over) done();
+        else wait();
+      };
+      // a face that comes is told of by no lifecycle of a view that draws
+      // nothing, which its frame would run
+      const wait = (): void => {
+        view._looked = look;
+        if (view._webFonts.loading) void view._webFonts.settled().then(look);
+      };
+      wait();
+    });
+  }
+
+  /** Told each time the document looks at what it waits for
+   *  (`_lifecycle`), once. */
+  private _looked: (() => void) | null = null;
+
+  /** A view no window draws, `size` CSS pixels, in this one's look and with
+   *  none of its callbacks. */
+  private _detached(
+    of: Pick<
+      HtmlViewProps,
+      | 'source'
+      | 'document'
+      | 'contentType'
+      | 'baseUrl'
+      | 'charset'
+      | 'canvasFallback'
+    >,
+    onResource: HtmlViewProps['onResource'],
+    size: { width: number; height: number },
+  ): HtmlViewNode {
     const own = this._props();
     const props: HtmlViewProps = {
-      source: '',
-      document,
+      ...of,
       complete: true,
-      baseUrl,
-      charset,
       look: own.look,
       selectionColor: own.selectionColor,
       scrollbars: own.scrollbars,
-      onResource: own.onResource,
+      onResource,
       animate: false,
       scripting: false,
     };
@@ -3090,6 +3203,9 @@ export class HtmlViewNode extends Node {
     const owners = new Map<Box, Box>();
     const aside = asideOf(tree);
     let shapesAsked: Set<Element> | null = null;
+    // and a box cut or masked by text, which is in no box of its own
+    const cut: Box[] | null =
+      affects && tree.maskType?.forgetFamilies?.() ? [] : null;
     const stack: Box[] = [tree.root];
     while (stack.length) {
       const box = stack.pop()!;
@@ -3120,6 +3236,9 @@ export class HtmlViewNode extends Node {
             (shapesAsked ??= new Set()).add(box.el);
           }
         }
+        if (cut && (box.style.clipPath?.url || masked(box.style))) {
+          cut.push(box);
+        }
       }
       const children = aside?.get(box) ?? box.children;
       for (let i = children.length - 1; i >= 0; i -= 1) stack.push(children[i]);
@@ -3138,6 +3257,11 @@ export class HtmlViewNode extends Node {
       }
     }
     if (shapesAsked) this._askShapes(shapesAsked);
+    if (cut?.length) {
+      const inks: Rect[] = [];
+      for (const box of cut) this._drawnOtherwise(box, inks);
+      this._repaintInk(inks);
+    }
     this._warmFaces(tree);
     this._owedTop = this._seenTop();
     this._owedAsk ||= this._owedChunk;
@@ -3630,6 +3754,19 @@ export class HtmlViewNode extends Node {
    *  an append when the new source extends the old — see `HtmlSource`. */
   private _read(): void {
     const props = this._props();
+    // a frame's document handed over unread goes on being parsed whichever
+    // view draws it (`parseInto`), and any other is this view's own
+    const parse = props.document ? parseOf(props.document) : null;
+    const taken = parse !== null && parse !== this._source;
+    if (taken) {
+      this._source = parse;
+      // what changed while nothing drew it was told to nobody
+      parse.touch();
+    } else if (!parse && parseOf(this._source.document) === this._source) {
+      this._source = new HtmlSource();
+      this._source.setScripting(props.scripting ?? false);
+      this._source.setDocument(props.scripting ?? false);
+    }
     // a parse that waits for its scripts, where a host runs them: turned
     // off while it waits, it reads on to the end of what it has
     const released = this._source.setYields(!!props.onParserBlocked);
@@ -3639,16 +3776,22 @@ export class HtmlViewNode extends Node {
     // it (HTML 7.5.5, 7.5.6), whatever its bytes read as text
     const media =
       !props.document && !!props.contentType && showsMedia(props.contentType);
-    const changed = props.document
-      ? this._source.adopt(props.document)
-      : media
-        ? this._source.setSource(
-            mediaDocumentHtml(props.baseUrl ?? '', props.contentType!),
-            true,
-          )
-        : props.contentType && isXmlType(props.contentType)
-          ? this._source.setXml(props.source ?? '', props.contentType, complete)
-          : this._source.setSource(props.source ?? '', complete);
+    const changed = parse
+      ? parse.begin() || taken
+      : props.document
+        ? this._source.adopt(props.document)
+        : media
+          ? this._source.setSource(
+              mediaDocumentHtml(props.baseUrl ?? '', props.contentType!),
+              true,
+            )
+          : props.contentType && isXmlType(props.contentType)
+            ? this._source.setXml(
+                props.source ?? '',
+                props.contentType,
+                complete,
+              )
+            : this._source.setSource(props.source ?? '', complete);
     if (media && changed) {
       MEDIA_DOCUMENTS.set(
         this._source.document,
@@ -4400,7 +4543,8 @@ export class HtmlViewNode extends Node {
       }
       // what a `<link rel=preload>` fetches is nobody's yet: its arrival
       // changes nothing, until a sheet's link or an image asks for it too
-      if (tag !== 'img' || !this._waitsLazily(el, url)) {
+      if (tag === 'use') this._askUse(el, url);
+      else if (tag !== 'img' || !this._waitsLazily(el, url)) {
         this._resources.request(
           {
             url,
@@ -4415,7 +4559,7 @@ export class HtmlViewNode extends Node {
       // the markup's own, the first time it is seen: what a page's script
       // changes after that it says (`askImage`)
       if (
-        (tag === 'img' || isSvgImage(el)) &&
+        (tag === 'img' || tag === 'use' || isSvgImage(el)) &&
         props.onImage &&
         !this._imageKeys.has(el)
       ) {
@@ -4752,7 +4896,8 @@ export class HtmlViewNode extends Node {
         );
       } else {
         const url = imageUrlOf(el);
-        if (url && !this._waitsLazily(el, url)) {
+        if (url && tagOf(el) === 'use') this._askUse(el, url);
+        else if (url && !this._waitsLazily(el, url)) {
           this._resources.request(
             { url, kind: 'image', element: el },
             false,
@@ -4952,6 +5097,28 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /** Ask for the document a `<use>` names an element of, which is read
+   *  whatever type its markup is served as and which only a paint reads. One
+   *  at a `data:` URL is not asked for: no browser draws one. */
+  private _askUse(el: Element, url: string): void {
+    if (/^data:/i.test(url)) return;
+    this._resources.request(
+      { url, kind: 'image', element: el, markup: true },
+      true,
+      true,
+    );
+  }
+
+  /** What an image, or the document a `<use>` names an element of, came to:
+   *  the second a drawing the page may read, or an error. */
+  private _imageOutcome(el: Element, key: string): 'load' | 'error' {
+    const image = this._resources.image(key);
+    if (tagOf(el) !== 'use') return image ? 'load' : 'error';
+    return image instanceof SvgDrawing && this._resources.readable(key)
+      ? 'load'
+      : 'error';
+  }
+
   /** Watch what an `<img>` shows now, unless that is what it was watched
    *  for: told at once of what is here, or as it settles
    *  (`_imageSettled`). */
@@ -4988,19 +5155,26 @@ export class HtmlViewNode extends Node {
       // nothing to show is news only where a source was named, as in every
       // engine: an empty `srcset`, or a `<picture>` with nothing to offer,
       // is told nothing, which HTML's "uses srcset or picture" would tell
+      // — and a `<use>` of its own document fetches nothing
       if (
-        isSvgImage(el)
-          ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
-          : attr(el, 'src') !== undefined
+        tagOf(el) === 'use'
+          ? false
+          : isSvgImage(el)
+            ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
+            : attr(el, 'src') !== undefined
       ) {
         this._tellImage(el, 'error');
       }
       return;
     }
+    if (tagOf(el) === 'use' && /^data:/i.test(url)) {
+      this._tellImage(el, 'error');
+      return;
+    }
     const state = this._resources.state(url);
     if (state === 'ready' || state === 'failed') {
       this._imageShown.set(el, key);
-      this._tellImage(el, this._resources.image(url) ? 'load' : 'error');
+      this._tellImage(el, this._imageOutcome(el, url));
       return;
     }
     const waiting = this._imagesWaiting.get(key);
@@ -5014,10 +5188,9 @@ export class HtmlViewNode extends Node {
     if (!waiting) return;
     this._imagesWaiting.delete(key);
     if (this._imagesOf !== this._source.document) return;
-    const outcome = this._resources.image(key) ? 'load' : 'error';
     for (const el of waiting) {
       this._imageShown.set(el, key);
-      this._tellImage(el, outcome);
+      this._tellImage(el, this._imageOutcome(el, key));
     }
   }
 
@@ -5039,7 +5212,7 @@ export class HtmlViewNode extends Node {
   private _tellImage(el: Element, outcome: 'load' | 'error'): void {
     // a drawing a page's canvas may draw is a raster first, which its
     // `load` waits for (`_svgRaster`)
-    if (outcome === 'load') {
+    if (outcome === 'load' && tagOf(el) !== 'use') {
       const waiting = this._svgRasterFor(el);
       if (waiting) {
         void waiting.then(() => {
@@ -5170,6 +5343,8 @@ export class HtmlViewNode extends Node {
   imagePixels(
     el: Element,
     wide = false,
+    /** Turned as its EXIF orientation says whatever the element's style. */
+    unstyled = false,
   ): {
     width: number;
     height: number;
@@ -5182,7 +5357,7 @@ export class HtmlViewNode extends Node {
     // as its file stores it where the element says `image-orientation:
     // none`, which a canvas draws it by as Blink does (csswg-drafts#4666;
     // WPT's image-orientation-none-cross-origin-canvas)
-    const style = url ? this._styleOf(el) : null;
+    const style = url && !unstyled ? this._styleOf(el) : null;
     const image = url
       ? (this._resources.image(url, !!style && storedAsWritten(style)) as {
           width?: number;
@@ -5226,7 +5401,7 @@ export class HtmlViewNode extends Node {
   private _svgRastersWaiting = 0;
   private readonly _svgRasters = new Map<
     string,
-    { width: number; height: number; data: Uint8Array } | Promise<void> | null
+    DrawingRaster | Promise<void> | null
   >();
 
   /**
@@ -5253,16 +5428,57 @@ export class HtmlViewNode extends Node {
     const drawing = this._resources.image(url);
     if (!(drawing instanceof SvgDrawing)) return null;
     const size = this._resources.imageSize(url);
-    const width = Math.round(size?.width ?? 300);
-    const height = Math.round(size?.height ?? 150);
+    const answer = this._drawingRaster(
+      drawing,
+      Math.round(size?.width ?? 300),
+      Math.round(size?.height ?? 150),
+    );
+    if (answer instanceof Promise) {
+      this._svgRastersWaiting += 1;
+      const waiting = answer.then((raster) => {
+        this._svgRastersWaiting -= 1;
+        this._svgRasters.set(url, raster);
+        if (!this.destroyed) this._lifecycle();
+      });
+      this._svgRasters.set(url, waiting);
+      return waiting;
+    }
+    this._svgRasters.set(url, answer);
+    return null;
+  }
+
+  /**
+   * What an image element shows, where that is a drawing, drawn `width` by
+   * `height` and read back: `createImageBitmap` resizes one so, from its
+   * paths and not from the raster of its natural size. Null where it shows
+   * no drawing, or there is no surface to draw one on.
+   */
+  imagePixelsAt(
+    el: Element,
+    width: number,
+    height: number,
+  ): Promise<DrawingRaster | null> | null {
+    const url = choosesSource(el)
+      ? this._images.chosen(el)?.url
+      : imageUrlOf(el);
+    const drawing = url ? this._resources.image(url) : null;
+    if (!(drawing instanceof SvgDrawing)) return null;
+    const answer = this._drawingRaster(drawing, width, height);
+    return answer && Promise.resolve(answer);
+  }
+
+  /** A drawing `width` by `height` as straight RGBA, once it is read back;
+   *  null where none can be made. */
+  private _drawingRaster(
+    drawing: SvgDrawing,
+    width: number,
+    height: number,
+  ): Promise<DrawingRaster | null> | DrawingRaster | null {
     const surface =
       width > 0 && height > 0 && width * height <= SVG_RASTER_MOST
         ? this._surface(width, height)
         : null;
-    if (!surface) {
-      this._svgRasters.set(url, null);
-      return null;
-    }
+    if (!surface) return null;
     // an element a `filter` reaches is drawn as a paint draws it, read
     // back and filtered (`rasterFilterPainter`): a first draw asks for the
     // reads, and the raster is drawn once they are in
@@ -5328,22 +5544,19 @@ export class HtmlViewNode extends Node {
         ctx?.destroy?.();
       }
     };
-    const land = (pixels: RasterPixels | undefined): void => {
+    const land = (pixels: RasterPixels | undefined): DrawingRaster | null => {
       surface.destroy?.();
       const data = pixels?.data;
-      this._svgRasters.set(
-        url,
-        data &&
-          pixels.width === width &&
-          pixels.height === height &&
-          data.length === width * height * 4
-          ? {
-              width,
-              height,
-              data: new Uint8Array(data.buffer, data.byteOffset, data.length),
-            }
-          : null,
-      );
+      return data &&
+        pixels.width === width &&
+        pixels.height === height &&
+        data.length === width * height * 4
+        ? {
+            width,
+            height,
+            data: new Uint8Array(data.buffer, data.byteOffset, data.length),
+          }
+        : null;
     };
     let answer: Promise<RasterPixels> | RasterPixels | undefined;
     if (filtered) {
@@ -5364,20 +5577,11 @@ export class HtmlViewNode extends Node {
       answer &&
       typeof (answer as Promise<RasterPixels>).then === 'function'
     ) {
-      this._svgRastersWaiting += 1;
-      const landed = (pixels: RasterPixels | undefined): void => {
-        this._svgRastersWaiting -= 1;
-        land(pixels);
-        if (!this.destroyed) this._lifecycle();
-      };
-      const waiting = (answer as Promise<RasterPixels>).then(landed, () =>
-        landed(undefined),
+      return Promise.resolve(answer as Promise<RasterPixels>).then(land, () =>
+        land(undefined),
       );
-      this._svgRasters.set(url, waiting);
-      return waiting;
     }
-    land(answer as RasterPixels | undefined);
-    return null;
+    return land(answer as RasterPixels | undefined);
   }
 
   /** Whether `el` is in the document this view draws. */
@@ -7232,6 +7436,7 @@ export class HtmlViewNode extends Node {
    */
   private _lifecycle(): void {
     if (this.destroyed) return;
+    this._looked?.();
     const complete = this._source.complete;
     // a stream's parse, where the parse waits at no script, has nothing to
     // tell yet; one that waits tells its sheets, and lets go the script it
@@ -8022,6 +8227,7 @@ export class HtmlViewNode extends Node {
           holdsDocument: (el) =>
             this._resources.holdsDocument(imageUrlOf(el) ?? ''),
           framed: (el) => this._props().framed?.(el) ?? false,
+          canvasFallback: this._props().canvasFallback,
           sizePending: (el) => this._sizePending(el),
           urlSize: (url, style) =>
             this._resources.imageSize(url, !!style && storedAsWritten(style)),
@@ -8033,6 +8239,10 @@ export class HtmlViewNode extends Node {
             const fonts = this._fonts();
             return fonts ? faceExtentOf(fonts, style) : undefined;
           },
+          lineHeight: (style) => {
+            const fonts = this._fonts();
+            return fonts ? lineHeightOf(fonts, style) : undefined;
+          },
           controlSize: (el, kind, style) =>
             measureControl(
               el,
@@ -8042,6 +8252,8 @@ export class HtmlViewNode extends Node {
               look,
               this._scale,
               this._partOf,
+              undefined,
+              this._classicSizes(),
             ),
         });
         this._skipOptions = () => ({
@@ -8092,6 +8304,7 @@ export class HtmlViewNode extends Node {
           // and a drawing's elements, which no build styles: their
           // animations are a read's (`_styleOf`)
           const skipped = (el: object): boolean =>
+            this._shapeMotion.runs(el as Element) ||
             inSkipped(tree, el) ||
             (!tree.styles.has(el as Element) &&
               drawingAround(el as Element) !== null);
@@ -9703,6 +9916,7 @@ export class HtmlViewNode extends Node {
       this._scale,
       this._partOf,
       at,
+      this._classicSizes(),
     );
   }
 
@@ -10259,6 +10473,10 @@ export class HtmlViewNode extends Node {
     }
 
     this._picturedFrames = pictured;
+    this._picturedForeign.clear();
+    for (const el of pictured) {
+      if (this._frameForeign(el)) this._picturedForeign.add(el);
+    }
     this._publishEmbedded();
     if (unpictured) this.invalidate(false, this);
     if (pictured.size) this._linkPictured();
@@ -10317,8 +10535,12 @@ export class HtmlViewNode extends Node {
         view._picturedBy = this;
         changed = true;
       }
-      // or one that has come to hold a frame of another origin
-      else if (this._frameForeign(el)) changed = true;
+      // or one that has come to hold a frame of another origin, or holds
+      // none now: not one that is of another as it was when it was
+      // reported, which reported again would be looked at again, for good
+      else if (this._frameForeign(el) !== this._picturedForeign.has(el)) {
+        changed = true;
+      }
       // and the frames in it, which its picture draws, tell it in turn
       if (view._linkInner()) changed = true;
     }
@@ -10905,6 +11127,19 @@ export class HtmlViewNode extends Node {
         return;
       }
     }
+    // a drawing's element has no style of the document's: its drawing is
+    // asked again, and at each frame that changes it (`_shapeFrame`)
+    const drawing = drawingAround(element);
+    if (drawing && this._tree && !this._tree.styles.has(element)) {
+      this._unboxed = null;
+      // and each that copies it with a `<use>`
+      const asks = new Set([drawing]);
+      namersOf(new Set([element]), this._source.facts().drawings, asks);
+      this._tree.shapeCopies?.forget();
+      this._askShapes(asks);
+      this._armShapes();
+      return;
+    }
     // and an element no script animates any more is styled again now: a
     // frame would restyle it, and a page that reads it before then reads
     // what no animation gives it (`_timedNow` asks the scripts)
@@ -11356,20 +11591,30 @@ export class HtmlViewNode extends Node {
    *  next to start from. */
   private _classic: ClassicBars | null = null;
 
+  /** How thick the document's classic scrollbars are, in device pixels, or
+   *  null where it has overlay ones. */
+  private _classicSizes(): { thickness: number; thin: number } | null {
+    if (this._props().scrollbars !== 'classic') return null;
+    const s = this._scale;
+    return {
+      thickness: Math.round(CLASSIC_BAR * s),
+      thin: Math.round(CLASSIC_THIN_BAR * s),
+    };
+  }
+
   /** What a layout is handed of the document's scrollbars where they take
    *  room (`layout/gutters.ts`), or null where they are overlay ones: how
    *  thick they are, and what the root element says of the viewport's, which
    *  the pane that scrolls the document has. */
   private _classicBars(keeps: boolean): ClassicBars | null {
     const props = this._props();
-    if (props.scrollbars !== 'classic') return (this._classic = null);
+    const sizes = this._classicSizes();
+    if (!sizes) return (this._classic = null);
     const was = this._classic?.viewport;
     const root = this._rootBox();
-    const s = this._scale;
     const gutter = root && passiveValue(root.style.passive, 'scrollbar-gutter');
     return (this._classic = {
-      thickness: Math.round(CLASSIC_BAR * s),
-      thin: Math.round(CLASSIC_THIN_BAR * s),
+      ...sizes,
       hidden: this._barsHidden,
       keeps,
       viewport:
@@ -11826,7 +12071,8 @@ export class HtmlViewNode extends Node {
     this._disarmFrame();
     this._resources.destroy();
     this._webFonts.destroy();
-    this._source.destroy();
+    // a frame's own parse goes on for the view that takes this one's place
+    if (parseOf(this._source.document) !== this._source) this._source.destroy();
     this._shadowCache?.destroy();
     this._shadowCache = null;
     this._drawings?.destroy();
@@ -13039,24 +13285,44 @@ export class HtmlViewNode extends Node {
    */
   foreignRect(element: Element): { object: Element; rect: Rect } | null {
     this._settle();
+    const found = this._foreignBoxOf(element);
+    const rect = found && this._drawnRect(found.tree, found.box, false);
+    if (!found || !rect) return null;
+    const unit = found.scale;
+    return {
+      object: found.object,
+      rect: {
+        x: rect.x / unit,
+        y: rect.y / unit,
+        width: rect.width / unit,
+        height: rect.height / unit,
+      },
+    };
+  }
+
+  /**
+   * The box an element in a `<foreignObject>` has, in the object's tree of
+   * boxes, which starts at the object's corner, and the device pixels a user
+   * unit of it was laid out at. Null for one in no object, or with no box
+   * there.
+   */
+  private _foreignBoxOf(
+    element: Element,
+  ): { tree: BoxTree; box: Box; scale: number; object: Element } | null {
     const objects = this._tree?.foreign;
     if (!objects) return null;
     for (let at = elementParent(element); at; at = elementParent(at)) {
       const object = objects.get(at);
       if (!object) continue;
       const box = boxFor(object.tree.root, element);
-      const rect = box && this._drawnRect(object.tree, box, false);
-      if (!rect) return null;
-      const unit = object.scale || 1;
-      return {
-        object: at,
-        rect: {
-          x: rect.x / unit,
-          y: rect.y / unit,
-          width: rect.width / unit,
-          height: rect.height / unit,
-        },
-      };
+      return (
+        box && {
+          tree: object.tree,
+          box,
+          scale: object.scale || 1,
+          object: at,
+        }
+      );
     }
     return null;
   }
@@ -13260,6 +13526,13 @@ export class HtmlViewNode extends Node {
   /** Load faces by key, as `FontFace.load()` does (`WebFonts.load`). */
   loadFonts(keys: readonly string[]): Promise<boolean[]> {
     return this._webFonts.load(keys);
+  }
+
+  /** Each system colour as this document has it (`systemColorTable`), for
+   *  a canvas's colours, which are no element's. */
+  systemColors(): Map<string, string> | undefined {
+    if (!this._cascade) this._prepare(this._width);
+    return this._cascade?.systemColors;
   }
 
   /** What a canvas's context asks of the fonts (`canvas-text.ts`). */
@@ -13971,6 +14244,10 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     if (!cascade) return null;
     const memo = new Map<Element, Record<string, string>>();
+    // the colours an element's own `currentcolor` finished: the keyword is
+    // what a child inherits, for its own colour to finish (CSS Color 4,
+    // 9.2; WPT's stop-color-inheritance-currentcolor)
+    const waits = new Map<Record<string, string>, Map<string, string>>();
     const initial: Record<string, string> = {};
     for (const name in SVG_PROPERTIES)
       initial[name] = SVG_PROPERTIES[name].initial;
@@ -14014,8 +14291,8 @@ export class HtmlViewNode extends Node {
           v = done.trim();
         }
         const word = v.toLowerCase();
+        // an attribute takes them as a declaration does (SVG 2, 6.6)
         if (
-          !attribute &&
           /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/.test(word)
         ) {
           return `\u0000${word}`;
@@ -14025,18 +14302,29 @@ export class HtmlViewNode extends Node {
           : property.specified;
         return read(v) ?? undefined;
       };
+      const above = waits.get(parent);
+      const own = new Map<string, string>();
       // and what it computes to
       const resolve = (name: string, w: string | undefined): string => {
         const property = SVG_PROPERTIES[name];
-        const inherit = property.inherited ? parent[name] : property.initial;
-        if (w === undefined) return inherit;
-        if (w[0] !== '\u0000') return property.computed(w, units);
-        const word = w.slice(1);
-        return word === 'inherit'
-          ? parent[name]
-          : word === 'initial'
-            ? property.initial
-            : inherit;
+        const word =
+          w === undefined ? 'unset' : w[0] === '\u0000' && w.slice(1);
+        own.delete(name);
+        let said = w;
+        if (word) {
+          if (
+            word === 'initial' ||
+            (word !== 'inherit' && !property.inherited)
+          ) {
+            return property.initial;
+          }
+          said = above?.get(name);
+          if (said === undefined) return parent[name];
+        }
+        if (/^(?:color|paint)$/.test(property.kind ?? '')) {
+          if (/\bcurrentcolor\b/i.test(said!)) own.set(name, said!);
+        }
+        return property.computed(said!, units);
       };
       const won: Record<string, string> = {};
       const take = (
@@ -14092,6 +14380,7 @@ export class HtmlViewNode extends Node {
           step.q,
           units.colorText,
         );
+        own.delete(step.prop);
       }
       if (important.length) {
         const over: Record<string, string> = {};
@@ -14099,8 +14388,16 @@ export class HtmlViewNode extends Node {
         for (const name in over) out[name] = resolve(name, over[name]);
       }
       // and its transitions, over everything else (CSS Cascade 5, 6.1)
-      if (style) this._svgTransitions(el, style, out, units.colorText);
+      if (style) {
+        const ran = [...own.keys()].map((name) => [name, out[name]] as const);
+        this._svgTransitions(el, style, out, units.colorText);
+        for (const [name, was] of ran) if (out[name] !== was) own.delete(name);
+      }
+      // the shorthand reads as its three where they are one (SVG 2, 11.6.4)
+      const [start, ...others] = MARKER_LONGHANDS.map((side) => out[side]);
+      out.marker = others.every((side) => side === start) ? start : '';
       memo.set(el, out);
+      if (own.size) waits.set(out, own);
       return out;
     };
     return of(element);
@@ -15207,12 +15504,14 @@ export class HtmlViewNode extends Node {
    */
   offsetRect(element: Element): OffsetRect | null {
     this._settleRead();
-    const found = this._tree && this._measuredBoxOf(this._tree, element);
+    const found =
+      (this._tree && this._measuredBoxOf(this._tree, element)) ??
+      this._foreignBoxOf(element);
     const tree = found?.tree;
     const box = found?.box;
     const own = tree && box ? this._laidOutAt(tree, box) : null;
     if (!tree || !box || !own) return null;
-    const s = this._scale;
+    const s = found.scale ?? this._scale;
     const width = own.all.width / s;
     const height = own.all.height / s;
     const pageX = own.first.x / s;
@@ -15404,11 +15703,20 @@ export class HtmlViewNode extends Node {
       kept.add(el);
       if (out[out.length - 1] !== el) out.push(el);
     };
-    add(top);
-    // a shape in a drawing has no box, and nor has what holds it there
+    // the topmost is its element's `::before` or `::after` where that is
+    // what was hit, and the element is listed again under what is between
+    // them (WPT's css/cssom-view/elementsFromPoint-simple)
+    add(top, order[0]?.el === top && order[0].pseudo);
+    // a shape in a drawing has no box: every shape there, topmost first, and
+    // what holds them only where its `pointer-events` say so
     let from: Element = top;
     while (!tree.styles.has(from) && from.parent && isElement(from.parent)) {
       from = from.parent;
+    }
+    if (from !== top) {
+      const shapes: Element[] = [];
+      this._drawnShapeAt(tree, from, local, shapes);
+      for (const shape of shapes.reverse()) add(shape);
       add(from);
     }
     // what holds the topmost on its line: its inline boxes
@@ -15492,18 +15800,13 @@ export class HtmlViewNode extends Node {
     }
     const shift = this._pageShift();
     const moved = shift && drawnAtViewport(box);
-    let px = x * s - (moved ? shift.x : 0);
-    let py = y * s - (moved ? shift.y : 0);
-    const matrices: ReturnType<typeof placedMatrix>[] = [];
-    for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
-      const matrix = placedMatrix(at);
-      if (matrix) matrices.push(matrix);
-    }
-    for (let i = matrices.length - 1; i >= 0; i -= 1) {
-      const back = invert(matrices[i]!);
-      if (!back) return null;
-      [px, py] = mapPoint(back, px, py);
-    }
+    const into = throughInverses(
+      box,
+      x * s - (moved ? shift.x : 0),
+      y * s - (moved ? shift.y : 0),
+    );
+    if (!into) return null;
+    const { x: px, y: py } = into;
     // an inline box has no corner of its own: from its containing block's,
     // less its own borders, as Chromium and WebKit measure it (WPT's
     // shadow-dom/MouseEvent-prototype-offsetX-offsetY)
@@ -15518,6 +15821,35 @@ export class HtmlViewNode extends Node {
       (px - corner.x - box.borderLeft) / s,
       (py - corner.y - box.borderTop) / s,
     ];
+  }
+
+  /** The shape of an inline drawing drawn topmost at a document point, and
+   *  `every` one there in the order they are painted, where it is asked for;
+   *  null for another element, and where the point is over none. */
+  private _drawnShapeAt(
+    tree: BoxTree,
+    svg: Element,
+    local: { x: number; y: number },
+    every?: Element[],
+  ): Element | null {
+    if (tagOf(svg) !== 'svg' || !svg.children.length) return null;
+    const box = this._ownBoxOf(tree, svg);
+    if (!box) return null;
+    // in its user units, which a `zoom` makes larger
+    const s = this._scale * box.style.effectiveZoom;
+    const left = box.borderLeft + box.padLeft;
+    const top = box.borderTop + box.padTop;
+    return svgElementAt(
+      svg,
+      (local.x - box.x - left) / s,
+      (local.y - box.y - top) / s,
+      this._svgMeasureNow(),
+      {
+        width: (box.width - left - box.borderRight - box.padRight) / s,
+        height: (box.height - top - box.borderBottom - box.padBottom) / s,
+      },
+      every,
+    );
   }
 
   /**
@@ -15557,26 +15889,8 @@ export class HtmlViewNode extends Node {
     if (hit) {
       // an inline drawing is the shape drawn topmost at the point, by its
       // geometry and `pointer-events` (SVG 2, 15.6), and otherwise itself
-      if (tagOf(hit) === 'svg' && hit.children.length) {
-        const box = this._ownBoxOf(tree, hit);
-        if (box) {
-          // in its user units, which a `zoom` makes larger
-          const s = this._scale * box.style.effectiveZoom;
-          const left = box.borderLeft + box.padLeft;
-          const top = box.borderTop + box.padTop;
-          const shape = svgElementAt(
-            hit,
-            (local.x - box.x - left) / s,
-            (local.y - box.y - top) / s,
-            this._svgMeasureNow(),
-            {
-              width: (box.width - left - box.borderRight - box.padRight) / s,
-              height: (box.height - top - box.borderBottom - box.padBottom) / s,
-            },
-          );
-          if (shape) return shape;
-        }
-      }
+      const shape = this._drawnShapeAt(tree, hit, local);
+      if (shape) return shape;
       // an image with a map is its areas (HTML 4.8.14), where a point of it
       // is in one, and otherwise the image
       if (tagOf(hit) === 'img' && attr(hit, 'usemap')) {
@@ -15682,7 +15996,10 @@ export class HtmlViewNode extends Node {
     if (!box) return null;
     const s = this._scale;
     const width = bare ? box.contentWidth : box.width;
-    const height = bare ? box.contentHeight : box.height;
+    const fonts = bare ? this._fonts() : null;
+    const height = bare
+      ? box.contentHeight + (fonts ? 2 * fieldOverflow(box, fonts, s) : 0)
+      : box.height;
     return {
       width: Math.round(width / s) * s,
       height: Math.round(height / s) * s,
@@ -16540,6 +16857,8 @@ export class HtmlViewNode extends Node {
      *  its layers: it may have come over a widget, or gone from over one
      *  (`controlRectsOf`). */
     let covers = false;
+    // whether the pointer comes to pass over a box, or not to (`passedOver`)
+    let passes = false;
     /** Whether `el`, or an element it is in, was `display: none`, and is
      *  with what this restyle made: none of it was drawn, nor is. */
     const unseenBefore = (el: Element): boolean => {
@@ -16967,6 +17286,7 @@ export class HtmlViewNode extends Node {
       next.set(box, style);
       restyled.push([box, style]);
       if (!covers && coverChange(box.style, style)) covers = true;
+      if (box.style.pointerEvents !== style.pointerEvents) passes = true;
       // a lifted box's pixels are its layer's: its hole needs no repaint
       if (ink && !(this._lifted.size && this._insideLifted(box))) {
         inked.add(box);
@@ -17241,7 +17561,11 @@ export class HtmlViewNode extends Node {
     // a box a drag's layout left where it was for drawing nothing, shown:
     // set aside, nothing finds it until a layout places it
     if (showsUnseen(tree)) relayout = true;
-    if (moved.length || widgets || (covers && tree.controls.length)) {
+    if (
+      moved.length ||
+      widgets ||
+      ((covers || passes) && tree.controls.length)
+    ) {
       this._reportControls();
     }
     // which areas are visible, and where the watched ones are
@@ -17265,7 +17589,7 @@ export class HtmlViewNode extends Node {
     // videos, placed every one of them again at each frame of its
     // translation
     const near = (boxes: readonly Box[]): boolean =>
-      reorders || reaches || boxesMeet(boxes, inks);
+      reorders || reaches || passes || boxesMeet(boxes, inks);
     if (tree.media.length && near(tree.media)) this._reportMedia();
     if (tree.embedded.length && near(tree.embedded)) this._reportEmbedded();
     // an anchor `visibility` hid or showed hides or shows what
@@ -18200,7 +18524,7 @@ export class HtmlViewNode extends Node {
   private _measuredBoxOf(
     tree: BoxTree,
     element: Element,
-  ): { tree: BoxTree; box: Box } | null {
+  ): { tree: BoxTree; box: Box; scale?: undefined } | null {
     const own = this._ownBoxOf(tree, element);
     if (own) return { tree, box: own };
     if (this._boxedAsContents(element)) return null;
@@ -18546,10 +18870,19 @@ export class HtmlViewNode extends Node {
    * itself where `self` (`paintSprite`): what it draws is not what they
    * hold.
    */
-  private _dropSprites(box: Box, self: boolean, coloursOnly = false): void {
+  private _dropSprites(
+    box: Box,
+    self: boolean,
+    coloursOnly = false,
+    /** Whether the page behind the boxes over it is another now: not where
+     *  a read of it has only landed, which two backdrops that meet would
+     *  have ask for each other's again without end. */
+    behind = true,
+  ): void {
     const sprites = this._sprites?.size ? this._sprites : null;
     const filtered = this._filtered?.size ? this._filtered : null;
     if (!sprites && !filtered) return;
+    if (behind) this._staleBehind(box);
     for (let at = self ? box : box.parent; at; at = at.parent) {
       sprites?.drop(at);
       filtered?.stale(at.el ?? at, at.pseudo ?? '', coloursOnly);
@@ -18566,7 +18899,7 @@ export class HtmlViewNode extends Node {
   private readonly _filterArrived = (of: object): void => {
     if (this.destroyed) return;
     const box = of as Box;
-    this._dropSprites(box, false);
+    this._dropSprites(box, false, false, false);
     if (this._lifted.size && this._insideLifted(box)) {
       this._spriteGen += 1;
       this.spritesChanged();
@@ -18574,6 +18907,29 @@ export class HtmlViewNode extends Node {
     const ink = this._inkOf(box);
     if (ink) this._repaintInk([ink]);
   };
+
+  /**
+   * Marks what was read of the page behind each box with a `backdrop-filter`
+   * that `box` may be behind out of date, where what `box` draws changes
+   * with no change to the tree, which a read is kept by: an image that
+   * arrives, a frame of one, a canvas, a hover. The page under a frosted
+   * card was blurred as it was before its photograph came (WPT's
+   * filter-effects/backdrop-filter-boundary). What a card holds is over its
+   * own backdrop and no part of it.
+   */
+  private _staleBehind(box: Box): void {
+    const filtered = this._filtered;
+    if (!filtered?.size) return;
+    let ink: Rect | null | undefined;
+    filtered.staleBackdrops((over) => {
+      for (let at: Box | null = box; at; at = at.parent) {
+        if (at === over) return false;
+      }
+      ink ??= this._inkOf(box);
+      const card = ink && this._inkOf(over as Box);
+      return !!card && !!rectWithin(card, ink!);
+    });
+  }
 
   /**
    * What a restyle of `box` from `was` to `now` leaves of the surfaces kept
@@ -18597,6 +18953,7 @@ export class HtmlViewNode extends Node {
   ): void {
     const sprites = this._sprites;
     const filtered = this._filtered;
+    this._staleBehind(box);
     let kept = false;
     for (let at: Box | null = box; at && !kept; at = at.parent) {
       kept =
@@ -18791,6 +19148,8 @@ export class HtmlViewNode extends Node {
     const events =
       taken.length && this._tree
         ? taken.filter((e) => {
+            // a `<use>`'s copy's are no element's of the page's
+            if (this._shapeMotion.isCopy(e.el)) return false;
             const held = this.skippedContent(e.el as Element);
             if (held) this._cssEventsHeld.push(e);
             return !held;
@@ -19771,6 +20130,42 @@ export class HtmlViewNode extends Node {
     return { reach, own, generated, markers };
   }
 
+  /** Where the document and its pane were as a page's frame last asked
+   *  after its scroll-driven animations (`updateScrollAnimations`). */
+  private _timelinesAt = '';
+
+  /**
+   * The scroll-driven animations brought to where their timelines are, for
+   * a page's frame that has callbacks to run: HTML's rendering update runs
+   * the scroll steps, then updates animations, then runs the animation frame
+   * callbacks (8.1.7.3), so what a callback reads is styled where the scroll
+   * is. The document's own frame does this on a clock of its own, and waits
+   * for a paint that is late (`_makeFrame`), while a page's callbacks go on:
+   * on a slow machine two of them ran, and read the style, before it. So it
+   * is made here and now, whatever paint is owed, and only where a timeline
+   * moved. With a change still to be built there is nothing to do: what
+   * reads a style builds it, at its timelines as they are.
+   */
+  updateScrollAnimations(): void {
+    if (
+      this.destroyed ||
+      !this._animating() ||
+      this._cheap ||
+      this._stale !== Stale.Nothing
+    ) {
+      return;
+    }
+    const pane = this._pane();
+    const at = `${this._geometry} ${pane?.scrollX} ${pane?.scrollY} ${this.abs.width} ${this._viewportHeight()}`;
+    if (at !== this._timelinesAt) {
+      this._timelinesAt = at;
+      this._restyleScrolled();
+    }
+    if (!this._timeline.scrolledOwed()) return;
+    this._disarmFrame();
+    this._counted(() => this._makeFrame(true));
+  }
+
   /** The elements a build that keeps styles styles again, and every one an
    *  animation is under way on: a kept style is one at a time gone by. */
   private _withAnimated(
@@ -19795,6 +20190,7 @@ export class HtmlViewNode extends Node {
       this._timeline.startPending(animationClock.now());
       this._anchoredTimeline.startPending(animationClock.now());
     }
+    this._shapeMotion.oweChanged();
     // the surfaces kept for an animation that is over: a box drawn on one
     // keeps one from now on only where it is small enough to keep still
     this._sprites?.sweep((box) => {
@@ -21190,11 +21586,12 @@ export class HtmlViewNode extends Node {
     this._frameTimer = null;
     this._frameAt = Infinity;
     if (this.destroyed || !this._animating() || this._cheap) return;
-    this._counted(this._makeFrame);
+    this._counted(() => this._makeFrame());
   };
 
-  /** What a frame of the animations does, timed (`_counted`). */
-  private readonly _makeFrame = (): void => {
+  /** What a frame of the animations does, timed (`_counted`); `atOnce` for
+   *  a page's frame, which waits for no paint (`updateScrollAnimations`). */
+  private readonly _makeFrame = (atOnce = false): void => {
     // an animation no paint has shown for long — nothing draws the
     // document, or not where it is — starts anyway, and runs to its end
     const now = animationClock.now();
@@ -21219,7 +21616,7 @@ export class HtmlViewNode extends Node {
     // window nothing draws, paints nothing, and runs on at that pace.
     const owed = this._owedSince;
     const late = owed >= 0 ? animationClock.now() - owed : 0;
-    if (late >= PAINT_LATE_MS && late < PAINT_WAIT_MS) {
+    if (!atOnce && late >= PAINT_LATE_MS && late < PAINT_WAIT_MS) {
       this._waitingForPaint = true;
       this._frameAt = owed + PAINT_WAIT_MS;
       this._frameTimer = animationClock.arm(
@@ -21727,6 +22124,7 @@ export class HtmlViewNode extends Node {
       this._invalidate(Stale.Style);
       return;
     }
+    if (scope.sheetsAsRead && !scope.sheets) this._noteSameSheets();
     for (const el of named) scope.drawings.add(el);
     // a `<use>` copies what it names, and what its copy matched goes with it,
     // for whichever drawing asks next: one that has read nothing since it
@@ -21764,6 +22162,7 @@ export class HtmlViewNode extends Node {
           const el = stack.pop()!;
           const style = tree.styles.get(el)?.style;
           if (!style) continue;
+          if (tagOf(el) === 'svg') this._shapeMotion.forget(el);
           this._movedOut.set(el, style);
           for (const pseudo of ['', 'before', 'after']) {
             timeline.dropTransitions(el, pseudo);
@@ -22170,7 +22569,10 @@ export class HtmlViewNode extends Node {
       const reach = cascade.attributeChange(
         name,
         change.oldValue,
-        attr(el, name) ?? null,
+        // (a drawing's keeps its case)
+        (name === 'class'
+          ? classOf(el)
+          : (attr(el, name) ?? attr(el, change.attributeName))) ?? null,
       );
       if (!reach) return false;
       let bits = reach.bits;
@@ -23017,6 +23419,32 @@ export class HtmlViewNode extends Node {
       : extras;
   }
 
+  /** The elements a change put in for sheets that read as the ones it took
+   *  out did are the sheets' now, and tell their `load` though no cascade is
+   *  made for them: a `<style>` put in in the task that took its like out
+   *  never told one, and a loader that waits on it waited for good. */
+  private _noteSameSheets(): void {
+    const kept = this._sheetsRead;
+    if (!kept) return;
+    const all = this._readSheets(this._source.facts().sheets);
+    const read = inPreferredSet(all);
+    for (let i = 0; i < read.length; i += 1) {
+      const { element, href, constructed } = read[i];
+      if (constructed) continue;
+      const source = kept.sheets[i]?.source;
+      if (source) source.element = element;
+      this._sheetsInForce.set(element, {
+        href,
+        imports: kept.imports[i] ?? [],
+      });
+    }
+    for (const { element, href } of all) {
+      if (this._sheetsInForce.has(element)) continue;
+      this._sheetsInForce.set(element, { href, imports: [] });
+    }
+    this._tellSheets();
+  }
+
   /** Whether the document's sheets read as the cascade's were read
    *  (`_sheetsKept`). */
   private _sheetsAsRead(): boolean {
@@ -23720,6 +24148,25 @@ export class HtmlViewNode extends Node {
     return user('x') || user('y');
   }
 
+  /**
+   * How far a text field's widget has scrolled what it holds, as a page's
+   * `scrollLeft` and `scrollTop` read it: from where the field's text starts,
+   * so negative where it runs left or up the page (CSSOM View 7). Null for
+   * what is no text field or has no widget.
+   */
+  controlScroll(element: Element): { x: number; y: number } | null {
+    const to = this.interactive?.controlScrolled?.(element);
+    if (!to) return null;
+    const style = this._styleOf(element);
+    const mode = style?.writingMode ?? 'horizontal-tb';
+    const back = style?.direction === 'rtl';
+    if (!verticalMode(mode))
+      return { x: back ? -to.along : to.along, y: to.down };
+    const up = back !== (mode === 'sideways-lr');
+    const left = mode === 'vertical-rl' || mode === 'sideways-rl';
+    return { x: left ? -to.down : to.down, y: up ? -to.along : to.along };
+  }
+
   scrollStateOf(element: Element): ElementScroll | null {
     this._prepare(this._width);
     let box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
@@ -23769,9 +24216,12 @@ export class HtmlViewNode extends Node {
   } | null {
     this._settle();
     const tree = this._tree;
-    const box = tree ? this._measuredBoxOf(tree, element)?.box : null;
+    const inside = tree
+      ? (this._measuredBoxOf(tree, element) ?? this._foreignBoxOf(element))
+      : null;
+    const box = inside?.box;
     if (!box || box.kind === 'inline') return null;
-    const s = this._scale;
+    const s = inside.scale ?? this._scale;
     // what it holds reaches as far as it reaches, scroll container or not
     // (CSSOM View 6: `scrollWidth` and `scrollHeight` are of the scrolling
     // area, which an `overflow: visible` box has too): a box of no height
@@ -24714,6 +25164,40 @@ export class HtmlViewNode extends Node {
     return style && style.display === 'none' ? style : undefined;
   }
 
+  /** Whether a transition or an animation sets anything of an element, or of
+   *  one around it, whose value it may inherit: `'running'` where only this
+   *  view can say what, and `'held'` for a CSS animation that changes no
+   *  more with time, paused or filling. */
+  animatedAround(element: Element): 'running' | 'held' | null {
+    let found: 'held' | null = null;
+    for (let at: Element | null = element; at;) {
+      if (
+        this._timeline.transiting(at) ||
+        this._timeline.hasScripts(at, '') ||
+        this._timeline.isLive(at, '')
+      ) {
+        return 'running';
+      }
+      if (this._timeline.animates(at)) found = 'held';
+      const parent = flatParentOf(at);
+      at = parent && isElement(parent) ? parent : null;
+    }
+    return found;
+  }
+
+  /** The drawings a paint has not asked of yet are asked, so that what
+   *  their elements animate by CSS is under way for a page that lists its
+   *  animations, as an unpainted box's are. */
+  private _startShapes(tree: BoxTree): void {
+    const styler = tree.shapeStyler;
+    if (!styler || !this._cascade?.hasKeyframes) return;
+    const boxes = this._firstBoxesOf(tree);
+    for (const el of this._source.facts().drawings) {
+      const box = boxes.get(el);
+      if (box && !SHAPE_STYLES.has(box)) styler(box);
+    }
+  }
+
   cssAnimationsOf(
     element: Element | null,
     subtree: boolean,
@@ -24721,6 +25205,7 @@ export class HtmlViewNode extends Node {
     this._prepare(this._width);
     const tree = this._tree;
     if (!tree || !this._animating()) return [];
+    this._startShapes(tree);
     // one a build does not style, which `content-visibility` skips, is
     // styled for the read, which starts what it runs
     if (element && !tree.styles.has(element)) this._styleOf(element);
@@ -24760,9 +25245,18 @@ export class HtmlViewNode extends Node {
     // place in `animation-name` (CSS Animations 2, 4.1)
     const order = new Map<object, number>();
     for (const el of tree.styles.keys()) order.set(el, order.size);
+    // a drawing's elements after it, and before what comes next
+    for (const [root, all] of this._shapeMotion.drawings()) {
+      let i = 0;
+      for (const el of all) {
+        i += 1;
+        order.set(el, (order.get(root) ?? 0) + i / (all.size + 1));
+      }
+    }
     const PSEUDO_ORDER = ['', 'marker', 'before', 'after'];
     const listed = this._timeline
       .cssAnimations()
+      .filter((a) => !this._shapeMotion.isCopy(a.el))
       .sort(
         (x, y) =>
           (order.get(x.el) ?? 0) - (order.get(y.el) ?? 0) ||
@@ -25918,6 +26412,12 @@ export class HtmlViewNode extends Node {
       if (!box) continue;
       const own = box.style.touchAction;
       allowed = [...allowed].filter((axis) => own.includes(axis)).join('');
+      // a range's thumb goes along its own axis with the finger, so only
+      // the other pans, whatever its `touch-action` says
+      if (tagOf(el) === 'input' && inputType(el) === 'range') {
+        const along = box.style.writingMode === 'horizontal-tb' ? 'x' : 'y';
+        allowed = allowed.replace(along, '');
+      }
       if (isScroller(box)) break;
     }
     return allowed;
@@ -25936,11 +26436,19 @@ export class HtmlViewNode extends Node {
     const mx = pan.allowed.includes('x') ? dx : 0;
     const my = pan.allowed.includes('y') ? dy : 0;
     if (pan.key === undefined) {
+      // the way the finger set off says whether it pans at all: one across
+      // what pans down alone is the page's for as long as it is down, and
+      // drifts into no pan, as Chromium filters a touch (Pointer Events 3,
+      // 11.1)
+      const off = Math.abs(dx) - Math.abs(dy);
+      if (off && !pan.allowed.includes(off > 0 ? 'x' : 'y')) return false;
       if (!mx && !my) return false;
       pan.key = this._latch(pan.at, -mx, -my);
     }
     const key = pan.key;
-    if (!key) return true;
+    // where nothing can move the way it went, it pans nothing, and is the
+    // page's to go on hearing
+    if (!key) return false;
     const box = this._gestureBox(key);
     if (box === undefined) return true;
     if (!box) {
@@ -26673,11 +27181,13 @@ export class HtmlViewNode extends Node {
       const part = scrollBarHit(bar, x * s, y * s, s);
       if (part) return { box: null, bar, part };
     }
-    const local = this._toDocument(x, y);
     for (let el = this._drawnAt(x, y); el; el = flatParentOf(el)) {
       const box = this._scrollerOf(el);
       if (!box) continue;
-      for (const bar of this._barsOf(box)) {
+      const bars = this._barsOf(box);
+      const local = bars.length ? this._intoBox(box, x, y) : null;
+      if (!local) continue;
+      for (const bar of bars) {
         const part = scrollBarHit(bar, local.x, local.y, this._scale);
         if (part) return { box, bar, part };
       }
@@ -26685,13 +27195,31 @@ export class HtmlViewNode extends Node {
     return null;
   }
 
+  /** A container's bars as they are drawn: overlay ones are not in a box
+   *  drawn through a matrix (`paintBarsOf`), where classic ones are. */
   private _barsOf(box: Box): ScrollBar[] {
-    return scrollBarsOf(
-      box,
-      this._scale,
-      this._barsHidden,
-      !!this._tree?.classicBars,
-    );
+    const classic = !!this._tree?.classicBars;
+    if (!classic) {
+      for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
+        if (framed.any && FRAME_ROOTS.has(at)) continue;
+        if (placedMatrix(at)) return NO_BARS;
+      }
+    }
+    return scrollBarsOf(box, this._scale, this._barsHidden, classic);
+  }
+
+  /** A logical window point in the coordinates a box is laid out in, in
+   *  device pixels: through every matrix around it and its own, and where
+   *  the scroll has a box fixed to the viewport. Null where one of them is
+   *  edge on to the viewer. */
+  private _intoBox(
+    box: Box,
+    x: number,
+    y: number,
+  ): { x: number; y: number } | null {
+    const at = this._toDocument(x, y);
+    const shift = drawnAtViewport(box) ? this._fixedShift(this.abs) : null;
+    return throughInverses(box, at.x - (shift?.x ?? 0), at.y - (shift?.y ?? 0));
   }
 
   /** `_selectionSkip`'s last answer, by the tree and its clock. */
@@ -26755,7 +27283,10 @@ export class HtmlViewNode extends Node {
   }
 
   override defaultMouseDown(ev: X11MouseEvent): void {
-    const hit = ev.button === 1 ? this._barAt(ev.x, ev.y) : null;
+    // a bar is drawn over the content and is a mouse's: a finger presses
+    // what is under it, and pans that (`touchStart`)
+    const hit =
+      ev.button === 1 && this._pan === null ? this._barAt(ev.x, ev.y) : null;
     if (!hit) {
       this.interactive?.pressLanded(this.elementAtPoint(ev.x, ev.y));
       const refused = this._noSelection || this._pan !== null;
@@ -26767,8 +27298,9 @@ export class HtmlViewNode extends Node {
     }
     const s = this._scale;
     const local = hit.box
-      ? this._toDocument(ev.x, ev.y)
+      ? this._intoBox(hit.box, ev.x, ev.y)
       : { x: ev.x * s, y: ev.y * s };
+    if (!local) return;
     const along = hit.bar.axis === 'x' ? local.x : local.y;
     if (hit.part === 'thumb') {
       this._barDrag = {
@@ -26835,8 +27367,9 @@ export class HtmlViewNode extends Node {
     const bar = bars.find((b) => b.axis === drag.axis);
     if (!bar || bar.travel <= 0) return;
     const local = drag.box
-      ? this._toDocument(ev.x, ev.y)
+      ? this._intoBox(drag.box, ev.x, ev.y)
       : { x: ev.x * this._scale, y: ev.y * this._scale };
+    if (!local) return;
     const at =
       (drag.axis === 'x' ? local.x : local.y) - drag.grab - bar.trackStart;
     const s = this._scale;
@@ -27183,6 +27716,18 @@ export class HtmlViewNode extends Node {
   }
 
   override opaqueRect(): Rect | null {
+    // a box around it that fades fades all of it, which covers nothing:
+    // core asks only the element, and drew each repaint of a frame in a
+    // half-transparent box over the one before it (WPT's
+    // paint-holding-in-iframe-ancestor-opacity)
+    for (
+      let at = this as unknown as FadedNode | null;
+      at;
+      at = at.parent ?? null
+    ) {
+      const opacity = at.style?.opacity;
+      if (typeof opacity === 'number' && opacity < 1) return null;
+    }
     this._prepare(this._width);
     const tree = this._tree;
     if (!tree || !opaqueCanvas(tree, this._props().embedderScheme)) return null;
@@ -27363,6 +27908,9 @@ export class HtmlViewNode extends Node {
     const run = new ViewTransitionRun(scope);
     const parents = containingGroups(named, flatParentOf);
     const boxes = new Set(named.map((n) => n.box));
+    const foreign = this._holdingForeign(
+      named.filter((n) => !n.pseudo).map((n) => n.el),
+    );
     for (const { name, el, pseudo, box, classes } of named) {
       const others = new Set(boxes);
       others.delete(box);
@@ -27391,6 +27939,7 @@ export class HtmlViewNode extends Node {
         inkY: shot?.inkY ?? 0,
         inkWidth: shot?.inkWidth ?? 0,
         inkHeight: shot?.inkHeight ?? 0,
+        foreign: !pseudo && !!foreign?.has(el),
       };
       run.entries.set(name, {
         name,
@@ -28185,6 +28734,21 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /** The captured elements whose image holds a frame of another origin
+   *  (`_frameForeign`), each frame in that of the nearest around it; null
+   *  for none. */
+  private _holdingForeign(captured: readonly Element[]): Set<Element> | null {
+    let found: Set<Element> | null = null;
+    for (const { el } of this._tree?.embedded ?? []) {
+      let at: Element | null = el;
+      while (at && !captured.includes(at)) at = flatParentOf(at);
+      if (at && !found?.has(at) && this._frameForeign(el!)) {
+        (found ??= new Set()).add(at);
+      }
+    }
+    return found;
+  }
+
   /**
    * A view transition's tree, as the builder makes it (`TransitionTree`):
    * `::view-transition` over the root element, and for each name its group
@@ -28373,7 +28937,36 @@ export class HtmlViewNode extends Node {
       });
     }
     run.endsAt = run.started + end;
-    return { style, groups };
+    // a filter naming an SVG `<filter>` is left off the images of a frame of
+    // another origin, and off what holds them, as it is off the frame itself
+    // (`_frameForeign`): its pixels would be read through it (WPT's
+    // iframe-cross-origin-svg-filter)
+    const now = this._holdingForeign(
+      [...run.entries.values()].flatMap((e) => (e.el && !e.pseudo ? e.el : [])),
+    );
+    const tainted = new Set<string>();
+    for (const entry of run.entries.values()) {
+      if (!entry.old?.foreign && !(entry.el && now?.has(entry.el))) continue;
+      let at: string | null = entry.name;
+      while (at !== null && !tainted.has(at)) {
+        tainted.add(at);
+        at = hosts.get(at) ?? null;
+      }
+    }
+    if (!tainted.size) return { style, groups };
+    const unread = (of: ComputedStyle): ComputedStyle =>
+      of.filter?.some((f) => f.fn === 'url')
+        ? Object.assign(copyStyle(of), { filter: null })
+        : of;
+    for (const g of groups) {
+      if (!tainted.has(g.name)) continue;
+      g.group = unread(g.group);
+      g.pair = unread(g.pair);
+      if (g.children) g.children = unread(g.children);
+      if (g.old) g.old = { ...g.old, style: unread(g.old.style) };
+      if (g.new) g.new = { ...g.new, style: unread(g.new.style) };
+    }
+    return { style: unread(style), groups };
   };
 
   /**
@@ -28842,6 +29435,12 @@ function elementParent(el: Element): Element | null {
 /** Device pixels as a CSS length, for a style the transition writes. */
 function cssPx(device: number, scale: number): string {
   return `${Math.round((device / scale) * 1e4) / 1e4}px`;
+}
+
+/** What `opaqueRect` reads of the nodes around the element. */
+interface FadedNode {
+  parent?: FadedNode | null;
+  style?: { opacity?: unknown };
 }
 
 /** The most pixels a view transition's capture of one element takes: a
@@ -30696,6 +31295,27 @@ function sameFieldHighlights(
   );
 }
 
+/** A point of the document in the coordinates a box is laid out in, back
+ *  through its own matrix and every one around it. Null where one has no
+ *  inverse. */
+function throughInverses(
+  box: Box,
+  x: number,
+  y: number,
+): { x: number; y: number } | null {
+  const matrices: ReturnType<typeof placedMatrix>[] = [];
+  for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
+    const matrix = placedMatrix(at);
+    if (matrix) matrices.push(matrix);
+  }
+  for (let i = matrices.length - 1; i >= 0; i -= 1) {
+    const back = invert(matrices[i]!);
+    if (!back) return null;
+    [x, y] = mapPoint(back, x, y);
+  }
+  return { x, y };
+}
+
 function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
@@ -30712,6 +31332,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.colorScheme !== q.colorScheme ||
       p.accent !== q.accent ||
       p.cursor !== q.cursor ||
+      p.passedOver !== q.passedOver ||
       p.textAlign !== q.textAlign ||
       p.direction !== q.direction ||
       p.textOverflow !== q.textOverflow ||
@@ -30747,6 +31368,7 @@ function sameMedia(a: MediaRect[], b: MediaRect[]): boolean {
     const q = b[i];
     if (
       p.element !== q.element ||
+      p.passedOver !== q.passedOver ||
       p.source !== q.source ||
       p.url !== q.url ||
       p.x !== q.x ||
@@ -30791,6 +31413,7 @@ function sameEmbedded(a: EmbeddedRect[], b: EmbeddedRect[]): boolean {
     const q = b[i];
     if (
       p.element !== q.element ||
+      p.passedOver !== q.passedOver ||
       p.colorScheme !== q.colorScheme ||
       p.preferredScheme !== q.preferredScheme ||
       p.x !== q.x ||
@@ -34859,6 +35482,7 @@ function takesInPlace(
   now: ComputedStyle,
   diff: HoverChange,
 ): boolean {
+  if (box.kind === 'inline' && laidApart(was) !== laidApart(now)) return false;
   if (!diff.wills && !diff.stacks) return true;
   if (box.kind === 'inline') return false;
   const before = askedIn(box, was, stacksLayers);
