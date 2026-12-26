@@ -647,6 +647,26 @@ metric('text in an mrow is not rendered, and a float is none', async () => {
   assert.equal(boxIn(node, 'x').isFloat, false);
 });
 
+metric(
+  'what CSS lays out in a formula is as wide as its content at its widest, with a float beside its line',
+  async () => {
+    // WPT's floating-inside-mathml-with-block-display: laid out in no width,
+    // it was its longest word wide, and the float was under the line
+    const node = await renderMath(
+      '<math><mrow id="r" style="display:block">' +
+        '<mspace id="m" style="display:inline-block;width:50px;height:50px"/>' +
+        '<mspace id="f" style="float:left;width:100px;height:100px"/></mrow></math>' +
+        '<math><mrow id="w" style="display:block">one two three</mrow></math>',
+    );
+    const row = boxIn(node, 'r');
+    assert.equal(row.width, 150);
+    assert.equal(row.height, 100);
+    assert.equal(boxIn(node, 'f').x, row.x);
+    assert.equal(boxIn(node, 'm').x, row.x + 100);
+    assert.equal(boxIn(node, 'w').children[0].parent!.lines?.length ?? 1, 1);
+  },
+);
+
 metric('mtd lays its children out in a row, by columnspan', async () => {
   const { node } = await render(
     '<math><mtable><mtr><mtd id=a columnspan=2><mi>a</mi><mi>b</mi></mtd></mtr>' +
