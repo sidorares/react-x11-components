@@ -54,3 +54,36 @@ test('a paragraph in a host laid out inline is a line break, and one in an inlin
     '<div><p data-at="" style="display:inline-block">a</p></div><div><p data-at="" style="display:inline-block">bc</p></div>',
   ]);
 });
+
+test('the empty half of a paragraph split at the edge of its inline elements goes on in them, and what is typed there with it', async () => {
+  // Enter at the end of a bold line started a plain one (WPT's
+  // `editing/run/insertparagraph`)
+  const out = await inPage(
+    `var at = function (html, where, text) {
+       host.innerHTML = html;
+       var node = host.querySelector('[data-at]').firstChild;
+       getSelection().collapse(node, where);
+       document.execCommand('insertParagraph');
+       var split = host.innerHTML;
+       if (text) document.execCommand('insertText', false, text);
+       return text ? host.innerHTML : split;
+     };
+     return [
+       at('<p><i><b data-at id="x">foo</b></i></p>', 3),
+       at('<p><b data-at>foo</b></p>', 3, 'a'),
+       at('<p><b data-at>foo</b></p>', 0),
+       at('<p><b data-at>foo</b></p>', 0, 'a'),
+       at('<p><b data-at>foo</b></p>', 1, 'a'),
+       at('<p><a href="x" data-at>foo</a></p>', 3),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    '<p><i><b data-at="" id="x">foo</b></i></p><p><i><b data-at=""><br></b></i></p>',
+    '<p><b data-at="">foo</b></p><p><b data-at="">a</b></p>',
+    '<p><b data-at=""><br></b></p><p><b data-at="">foo</b></p>',
+    '<p><b data-at=""><br></b></p><p><b data-at="">afoo</b></p>',
+    '<p><b data-at="">f</b></p><p><b data-at="">aoo</b></p>',
+    // a link ends with its text
+    '<p><a href="x" data-at="">foo</a></p><p><br></p>',
+  ]);
+});

@@ -8990,6 +8990,19 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     range.collapse(true);
   }
 
+  /** A `<br>` that holds an empty block's line, in copies of the inline
+   *  elements `carried`, innermost first. */
+  function holdLineIn(block: Any, carried: Any[]): void {
+    var held: Any = document.createElement('br');
+    carried.forEach(function (element: Any) {
+      var copy = element.cloneNode(false);
+      copy.removeAttribute('id');
+      copy.appendChild(held);
+      held = copy;
+    });
+    block.appendChild(held);
+  }
+
   /** The white space around `offset` in `text` alone rebalanced, as
    *  Chromium rebalances a text node's after an insertion at a caret, which
    *  the selection's deletion left alone (`inserting`), and Gecko follows
@@ -9798,6 +9811,21 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         return true;
       }
 
+      // the inline elements the caret is in, innermost first, which the
+      // half of the split that holds nothing goes on in, as Chromium and
+      // Gecko have it and `editing/data` expects: Enter at the end of a bold
+      // line starts a bold one. Not a link, which ends with its text.
+      var carried: Any[] = [];
+      for (
+        var inlineAt: Any = getActiveRange().startContainer;
+        inlineAt && inlineAt != container && !isBlockNode(inlineAt);
+        inlineAt = inlineAt.parentNode
+      ) {
+        if (inlineAt.nodeType == 1 && !isHtmlElement(inlineAt, 'a')) {
+          carried.push(inlineAt);
+        }
+      }
+
       // "Let new line range be a new range whose start is the same as
       // the active range's, and whose end is (container, length of
       // container)."
@@ -9933,20 +9961,36 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // the context object, and append the result as the last child of
       // container."
       if (!Array.prototype.some.call(container.childNodes, isVisible)) {
-        container.appendChild(document.createElement('br'));
+        holdLineIn(container, carried);
       }
 
       // "If new container has no visible children, call createElement("br")
       // on the context object, and append the result as the last child of
       // new container."
       if (!Array.prototype.some.call(newContainer.childNodes, isVisible)) {
-        newContainer.appendChild(document.createElement('br'));
+        holdLineIn(newContainer, carried);
       }
 
       // "Call collapse(new container, 0) on the context object's Selection."
-      getSelection().collapse(newContainer, 0);
-      getActiveRange().setStart(newContainer, 0);
-      getActiveRange().setEnd(newContainer, 0);
+      //
+      // In the inline elements the line goes on in, where what is typed next
+      // keeps their style.
+      var caretIn = newContainer;
+      while (
+        carried.length &&
+        caretIn.firstChild &&
+        caretIn.firstChild.nodeType == 1 &&
+        isEditable(caretIn.firstChild) &&
+        isInlineNode(caretIn.firstChild) &&
+        caretIn.firstChild.hasChildNodes() &&
+        !holdsItsOwn(caretIn.firstChild) &&
+        !isHtmlElement(caretIn.firstChild, 'a')
+      ) {
+        caretIn = caretIn.firstChild;
+      }
+      getSelection().collapse(caretIn, 0);
+      getActiveRange().setStart(caretIn, 0);
+      getActiveRange().setEnd(caretIn, 0);
 
       // "Return true."
       return true;
