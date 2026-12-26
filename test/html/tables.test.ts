@@ -1919,6 +1919,40 @@ test("cells aligned on the baseline hang their first lines from the row's", asyn
   assert.strictEqual(b.y, a.y, 'and the other hangs from it');
 });
 
+test("a cell's height takes its padding in where the document is in quirks mode", async () => {
+  // the table cell height box sizing quirk (Quirks Mode Standard 3): a page
+  // or a mail with no doctype gives a `<td height="40">` 40 pixels, padding
+  // and all, where it came out taller by it (WPT's css-tables/tentative/
+  // table-quirks)
+  const page =
+    '<html><head><style>body{margin:0}table{border-spacing:0}td{padding:10px;' +
+    'border:0}td div{width:10px;height:5px}</style></head><body>' +
+    '<table id="t"><tr><td id="a" height="40"><div></div></td></tr>' +
+    '<tr><td id="b" style="height:60px;box-sizing:content-box"><div></div></td></tr>' +
+    '<tr><td id="c" style="height:60px;box-sizing:border-box"><div></div></td></tr>' +
+    // no shorter than what it holds
+    '<tr><td id="d" height="10"><div></div></td></tr>' +
+    // and what takes a percentage of it takes it of what the padding leaves
+    '<tr><td id="e" height="50"><div id="p" style="height:100%"></div></td></tr>' +
+    '</table></body></html>';
+  const heights = async (doctype: string) => {
+    const { node, result } = await render(doctype + page, 400, {
+      scripting: true,
+    });
+    const el = view(node);
+    const out = ['a', 'b', 'c', 'd', 'e', 'p', 't'].map(
+      (id) => boxOf(el, id).height,
+    );
+    result.unmount();
+    return out;
+  };
+  assert.deepStrictEqual(await heights(''), [40, 60, 60, 25, 50, 30, 235]);
+  assert.deepStrictEqual(
+    await heights('<!doctype html>'),
+    [60, 80, 60, 30, 70, 50, 300],
+  );
+});
+
 test('a height a cell on the baseline sets is a least one, not room under its lift', async () => {
   // CSS 2.1 17.5.3: a cell's height "does not increase the height of the
   // cell box", and the row is the greatest of the heights its cells set and
