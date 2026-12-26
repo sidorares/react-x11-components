@@ -190,6 +190,33 @@ metric(
 );
 
 metric(
+  'text-justify: inter-character spaces a line with images on it, a run of them as one letter',
+  async () => {
+    // a line with an image on it was spaced at its words alone, which it may
+    // have none of (WPT's text-justify-inter-character-atomic-inline)
+    const image = '<i style="display:inline-block;width:20px;height:9px"></i>';
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;width:200px;text-align-last:justify;' +
+        'text-justify:inter-character}</style>' +
+        `<p id="p">X${image}${image}XX</p><b id="x">X</b>`,
+    );
+    const el = view(node);
+    const x = el.elementRect(findById(el.document, 'x')!)!.width;
+    const [line] = linesOf(el, 'p');
+    const [first, last] = line.texts.map((text) => extentOf(text));
+    const gap = (200 - 3 * x - 40) / 3;
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) < 0.5, `${what}: ${a}, not ${b}`);
+    near(first[0], 0, 'the first letter');
+    const at = line.atomics.map((one) => one.x);
+    near(at[0], x + gap, 'the images');
+    near(at[1], x + gap + 20, 'the two of them together');
+    near(last[0], at[1] + 20 + gap, 'the letter after them');
+    near(last[1], 200, 'the last letter');
+  },
+);
+
+metric(
   'text-align-last sets the last line, and each a forced break ends, apart',
   async () => {
     // CSS Text 3, 7.2; it was not read, and every line was set as
@@ -348,6 +375,81 @@ metric('a justified line beside a float is set from its own text', async () => {
     assert.ok(to > 199.5 && from >= 0, `a full line: ${from}..${to}`);
   }
 });
+
+metric(
+  'a justified line is spaced between its ideographs too, once between two, and not at the spaces of what is text-justify: none',
+  async () => {
+    // CSS Text 3, 7.4: Chinese and Japanese have no spaces to share a
+    // line's room out at, and stayed short of the edge (WPT's
+    // text-align-last-justify-br, text-align-justify-bidi-control), and
+    // `text-justify` applies to inline boxes (text-justify-006)
+    const plain = async (text: string): Promise<number[]> => {
+      const probe = await render(
+        `<p id="p" style="margin:0;font:20px sans-serif">${text}</p>`,
+        600,
+      );
+      const xs = carets(view(probe.node), 'p');
+      await probe.result.unmount();
+      return xs;
+    };
+    const carets = (el: ReturnType<typeof view>, id: string): number[] => {
+      const text = el.textContent();
+      const [line] = linesOf(el, id);
+      const out: number[] = [];
+      for (let at = line.textStart; at < line.textEnd; at += 1) {
+        if (/[\p{Cf}\n]/u.test(text[at])) continue;
+        out.push(el.textCaretRect(at)!.x - line.x);
+      }
+      return out;
+    };
+    const cases: [string, string, number[]][] = [
+      // how many shares are ahead of each character, and then in all
+      ['\u6771\u4eac\u90fd', '', [0, 1, 2, 2]],
+      // the break a line ends at is no letter
+      ['\u6771\u4eac<br>x', '', [0, 1, 1]],
+      ['a\u6771b', '', [0, 1, 2, 2]],
+      ['a \u6771', '', [0, 0, 1, 1]],
+      ['\u6771\u2066\u4eac\u90fd\u2069', '', [0, 1, 2, 2]],
+      ['\u6771<b>\u4eac</b>\u90fd', '', [0, 1, 2, 2]],
+      ['\u6771 \u4eac\u90fd', 'text-justify:inter-word', [0, 0, 1, 1, 1]],
+      [
+        'a <span style="text-justify:none">b c</span> d',
+        '',
+        [0, 0, 1, 1, 1, 1, 2, 2],
+      ],
+    ];
+    for (const [text, style, shares] of cases) {
+      for (const beside of ['', '<i></i>']) {
+        const from = await plain(text);
+        const { node, result } = await render(
+          '<style>body{margin:0}i{float:left;width:50px;height:50px}</style>' +
+            `<p id="p" style="margin:0;font:20px sans-serif;` +
+            `text-align-last:justify;width:300px;${style}">${beside}${text}</p>`,
+          600,
+        );
+        const el = view(node);
+        const room = beside ? 250 : 300;
+        const got = carets(el, 'p');
+        const [, right] = extentOf(linesOf(el, 'p')[0].texts.at(-1)!);
+        assert.ok(
+          Math.abs(right - 300) < 0.6,
+          `${text}${beside}: to ${right}, of ${room}`,
+        );
+        const by = shares.map((n) => n / shares.at(-1)!);
+        const last = got.length - 1;
+        const free = got[last] - got[0] - (from[last] - from[0]);
+        got.forEach((x, i) => {
+          const want = from[i] - from[0] + free * by[i];
+          assert.ok(
+            Math.abs(x - got[0] - want) < 0.6,
+            `${text}${beside} at ${i}: ${x - got[0]}, not ${want}`,
+          );
+        });
+        await result.unmount();
+      }
+    }
+  },
+);
 
 metric(
   'a paragraph an engine justifies is laid out justified once, from the text as it is',

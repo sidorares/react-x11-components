@@ -108,6 +108,7 @@ export class TextLayoutCache {
         engine.justifies === true || engine.justifies === 'rest'
           ? engine.justifies
           : false,
+      justifiesIdeographs: engine.justifiesIdeographs === true,
     };
   }
 
