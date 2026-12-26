@@ -26969,14 +26969,20 @@ test('a delete beside a line break takes the break, Delete on an empty last line
   assert.equal(html(), 'b');
 });
 
-for (const scale of [1, 2]) {
+for (const [scale, indent] of [
+  [1, 0],
+  [2, 0],
+  // where the first letter typed would be (WPT's text-indent-caret-001)
+  [1, 50],
+]) {
   metric(
-    `an empty editing host draws its caret at the start of its content, in its text colour where its caret-color is auto, at ${scale}x`,
+    `an empty editing host draws its caret at the start of its content, in its text colour where its caret-color is auto, at ${scale}x and indented ${indent}px`,
     async (t) => {
       holdClock(t, caretClock);
       const doc = await hosted(
         '<div id="ed" contenteditable style="font: 20px monospace; margin: 0;' +
-          ' padding: 10px 30px; height: 40px; color: rgb(0, 0, 255)"></div>' +
+          ' padding: 10px 30px; height: 40px; color: rgb(0, 0, 255);' +
+          ` text-indent: ${indent}px"></div>` +
           '<script>var ed = document.getElementById("ed");</script>',
         { scale },
       );
@@ -26996,7 +27002,7 @@ for (const scale of [1, 2]) {
         drawn.count >= 15 * scale * scale,
         `a line tall: ${drawn.count}`,
       );
-      const at = region.x + 30 * scale;
+      const at = region.x + (30 + indent) * scale;
       assert.ok(
         drawn.left >= at - 1 && drawn.right <= at + 2 * scale,
         `inside the padding, at ${at}: ${drawn.left}..${drawn.right}`,
