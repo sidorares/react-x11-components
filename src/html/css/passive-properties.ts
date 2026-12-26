@@ -1079,6 +1079,43 @@ function interestDelayTake(value: string): string | null {
   return m ? `${m[1]}${m[2].toLowerCase()}` : null;
 }
 
+/**
+ * The legacy shorthands of CSS 2.1's page breaks (CSS Fragmentation 3, 3.4),
+ * each of one longhand, with the values it takes: CSS 2.1's own, `always`
+ * the longhand's `page`.
+ */
+export const PAGE_BREAKS: Readonly<
+  Record<string, { of: string; takes: RegExp }>
+> = Object.assign(Object.create(null), {
+  'page-break-before': {
+    of: 'break-before',
+    takes: /^(?:auto|always|avoid|left|right)$/,
+  },
+  'page-break-after': {
+    of: 'break-after',
+    takes: /^(?:auto|always|avoid|left|right)$/,
+  },
+  'page-break-inside': { of: 'break-inside', takes: /^(?:auto|avoid)$/ },
+});
+
+/** A legacy page break as its longhand: null for a value it does not take. */
+export function pageBreakLonghand(
+  name: string,
+  value: string,
+): [string, string] | null {
+  const { of, takes } = PAGE_BREAKS[name];
+  const v = value.trim().toLowerCase();
+  if (!takes.test(v)) return null;
+  return [of, v === 'always' ? 'page' : v];
+}
+
+/** A legacy page break written back from its longhand's value, and '' for
+ *  one it cannot say. */
+export function pageBreakText(name: string, value: string): string {
+  if (value === 'page') return name === 'page-break-inside' ? '' : 'always';
+  return value !== 'always' && PAGE_BREAKS[name].takes.test(value) ? value : '';
+}
+
 /** `interest-delay` as its two longhands, the end the start where it says
  *  one: null for a value the shorthand does not take. */
 export function interestDelayLonghands(

@@ -114,6 +114,41 @@ test("a custom property's value is serialized exactly as it was written, its url
   ]);
 });
 
+test("CSS 2.1's page breaks are shorthands of the break properties, and in no cssText", async () => {
+  // CSS Fragmentation 3, 3.4; csswg-drafts#3332. Each answer is Chrome's: the
+  // block's text, both properties of it, and both as computed
+  const out = (await inPage(
+    '<div id="e"></div>',
+    `var e = document.getElementById('e'), cs = getComputedStyle(e);
+     return ['page-break-before: ALWAYS', 'page-break-before: page',
+       'page-break-before: avoid', 'break-before: column',
+       'break-before: page', 'page-break-before: inherit',
+       'break-before: left; page-break-before: always !important',
+       '--a: always; page-break-before: var(--a)'].map(function (css) {
+       e.style.cssText = css;
+       return [e.style.cssText, e.style.pageBreakBefore, e.style.breakBefore,
+         cs.pageBreakBefore, cs.breakBefore].join('|');
+     }).concat([
+       [].slice.call(cs).indexOf('page-break-inside'),
+       CSS.supports('page-break-inside', 'avoid-page'),
+       CSS.supports('page-break-after', 'always')
+     ]);`,
+  )) as unknown[];
+  assert.deepEqual(out, [
+    'break-before: page;|always|page|always|page',
+    '|||auto|auto',
+    'break-before: avoid;|avoid|avoid|avoid|avoid',
+    'break-before: column;||column||column',
+    'break-before: page;|always|page|always|page',
+    'break-before: inherit;|inherit|inherit|auto|auto',
+    'break-before: page !important;|always|page|always|page',
+    '--a: always; break-before: ;|var(--a)||always|page',
+    -1,
+    false,
+    true,
+  ]);
+});
+
 test("a style attribute's url() and a script's keyframe's compute against the document's base, as a sheet's do", async () => {
   // CSSOM's base URI is the document's (WPT's css/cssom/base-uri): what
   // the element's style keeps is as written, and its computed value

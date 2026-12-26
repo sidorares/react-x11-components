@@ -2995,6 +2995,14 @@ function declarationsIn(block: string | null | undefined) {
         return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
       }
     }
+    // a legacy page break is its longhand, but where a substitution is to
+    // say which
+    if (PAGE_BREAKS[d.prop]) {
+      const longhand = CSS_WIDE_VALUE.test(value)
+        ? [PAGE_BREAKS[d.prop].of, value]
+        : pageBreakLonghand(d.prop, value);
+      if (longhand) return [{ ...d, prop: longhand[0], value: longhand[1] }];
+    }
     // a border shorthand is its longhands, as `cssText` and the attribute
     // write them back (`collapseBorders`)
     const border = borderDeclared(d.prop, value, borderImageSource);
@@ -3636,7 +3644,18 @@ function undeclaredPrefix(selector: string, rules: readonly string[]): boolean {
 
 /** A block as CSSOM serializes it (`serializeDeclarations`). */
 function declarationText(block: string | null | undefined): string {
-  return serializeDeclarations(withAlignShorthands(declarationsIn(block)));
+  return serializeDeclarations(
+    withAlignShorthands(
+      // a legacy page break waiting for a substitution is written as its
+      // longhand with no value, as Chrome writes one: it is in no `cssText`
+      // (csswg-drafts#3332)
+      declarationsIn(block).map((d) =>
+        PAGE_BREAKS[d.prop]
+          ? { ...d, prop: PAGE_BREAKS[d.prop].of, value: '' }
+          : d,
+      ),
+    ),
+  );
 }
 
 /**

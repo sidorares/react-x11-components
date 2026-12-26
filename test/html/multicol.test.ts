@@ -2830,6 +2830,24 @@ test('balanced columns a forced break parts are as short as lets each run fill w
   assert.strictEqual(boxOf(view(node), 'm').height, 100);
 });
 
+test("a page break breaks no column, by its own name or by CSS 2.1's", async () => {
+  // CSS Fragmentation 3, 3.1: Chrome has only `column` break a column
+  for (const [css, x] of [
+    ['break-before:column', 100],
+    ['break-before:page', 0],
+    ['break-before:left', 0],
+    ['page-break-before:always', 0],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div style="columns:3;column-gap:0;' +
+        'column-fill:auto;width:300px;height:100px">' +
+        '<div style="height:10px"></div>' +
+        `<div id="a" style="height:10px;${css}"></div></div>`,
+    );
+    assert.strictEqual(boxOf(view(node), 'a').x, x, css);
+  }
+});
+
 test('a forced break goes before the box it is on, and keeps its margin', async () => {
   // single-line-row-flex-fragmentation-015: the first item's break before
   // is the flex box's

@@ -33,6 +33,9 @@ import {
   PASSIVE,
   interestDelayComposed,
   interestDelayLonghands,
+  PAGE_BREAKS,
+  pageBreakLonghand,
+  pageBreakText,
   offsetComposed,
   offsetLonghands,
 } from './passive-properties.js';
@@ -600,6 +603,12 @@ export function specifiedValue(
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     const font = fontSpecified(name, word);
     if (font !== undefined) return font;
+  }
+  // CSS 2.1's page breaks, legacy shorthands of one longhand each
+  if (PAGE_BREAKS[name]) {
+    const word = value.trim().toLowerCase();
+    if (CSS_WIDE.test(word)) return undefined;
+    return pageBreakLonghand(name, word) && word;
   }
   // `interest-delay`, read as its two longhands and written back from them
   if (name === 'interest-delay') {
@@ -1939,6 +1948,13 @@ export function expandShorthand(
   if (rule) return rule;
   if (name === 'offset') return offsetLonghands(value);
   if (name === 'interest-delay') return interestDelayLonghands(value);
+  if (PAGE_BREAKS[name]) {
+    // a value it does not take is a keyword every property does, or asked
+    // for the longhand's name alone
+    return [
+      pageBreakLonghand(name, value) ?? [PAGE_BREAKS[name].of, value.trim()],
+    ];
+  }
   if (name === 'animation') return animationLonghandsOf(value);
   if (name === 'animation-range') {
     // `none` is no range, and is asked here only for the longhands' names,
@@ -2114,6 +2130,10 @@ export function composeShorthand(
   }
   if (name === 'offset') return offsetComposed(longhand);
   if (name === 'interest-delay') return interestDelayComposed(longhand);
+  if (PAGE_BREAKS[name]) {
+    const v = longhand(PAGE_BREAKS[name].of);
+    return v === null || CSS_WIDE.test(v) ? v : pageBreakText(name, v);
+  }
   if (name === 'position-try') {
     const order = longhand('position-try-order');
     const fallbacks = longhand('position-try-fallbacks');

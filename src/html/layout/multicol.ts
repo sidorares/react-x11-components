@@ -413,15 +413,11 @@ function flows(child: Box): boolean {
   }
 }
 
-/** Whether a `break-before` or `break-after` value forces a break (CSS
- *  Fragmentation 3, 3.1): in columns, a column break and a page break do. */
+/** Whether a `break-before` or `break-after` value forces a break in columns
+ *  (CSS Fragmentation 3, 3.1): `column` does, and `page` and its kin, which
+ *  CSS 2.1's `page-break-before: always` is one of, break pages alone. */
 function forces(value: string | undefined): boolean {
-  return (
-    value !== undefined &&
-    value !== 'auto' &&
-    value !== 'avoid' &&
-    !value.startsWith('avoid-')
-  );
+  return value === 'column';
 }
 
 /** Whether a `break-before` or `break-after` value avoids a break in

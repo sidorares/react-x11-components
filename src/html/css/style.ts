@@ -20,6 +20,8 @@ import {
   OFFSET_LONGHANDS,
   PASSIVE,
   interestDelayLonghands,
+  PAGE_BREAKS,
+  pageBreakLonghand,
   offsetLonghands,
 } from './passive-properties.js';
 import { MIXED_PASSIVE, MIXED_PASSIVE_INHERITED } from './passive-mix.js';
@@ -3675,6 +3677,18 @@ export function applyDeclaration(
     );
     return;
   }
+  // CSS 2.1's page breaks (CSS Fragmentation 3, 3.4): each its longhand
+  if (name.startsWith('page-break-') && PAGE_BREAKS[name]) {
+    const bare = value.replace(/\s*!\s*important$/i, '').trim();
+    const longhand =
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(bare)
+        ? [PAGE_BREAKS[name].of, bare]
+        : pageBreakLonghand(name, bare);
+    if (longhand) {
+      applyDeclaration(style, parent, longhand[0], longhand[1], ctx);
+    }
+    return;
+  }
   // `interest-delay`: its two longhands, the end the start where it says one
   if (name === 'interest-delay') {
     const bare = value.replace(/\s*!\s*important$/i, '').trim();
@@ -4101,13 +4115,10 @@ export function applyDeclaration(
       }
       return;
     }
-    case 'break-inside':
-    case 'page-break-inside': {
+    case 'break-inside': {
       const v = value.trim().toLowerCase();
       if (v === 'auto') style.breakInside = 'auto';
       else if (/^avoid(?:-page|-column|-region)?$/.test(v)) {
-        // the legacy property knows `avoid` alone
-        if (name === 'page-break-inside' && v !== 'avoid') return;
         style.breakInside = 'avoid';
       } else return;
       // the keyword itself, which a page reads back (`computed.ts`): only
@@ -13943,7 +13954,6 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'column-fill': ['columnFill'],
   'column-span': ['columnSpan'],
   '-webkit-column-span': ['columnSpan'],
-  'page-break-inside': ['breakInside'],
   'text-overflow': ['textOverflow', 'textOverflowMark'],
   // a flex box's and its items', and a grid's
   'flex-direction': ['flexDirection'],

@@ -2959,6 +2959,12 @@ const SHORTHANDS: Record<string, Composer> = {
     const y = all['overscroll-behavior-y'];
     return x === y ? x : `${x} ${y}`;
   },
+  ...Object.fromEntries(
+    Object.entries(PAGE_BREAKS).map(([name, { of }]): [string, Composer] => [
+      name,
+      (all) => pageBreakText(name, all[of]),
+    ]),
+  ),
   'max-lines': (_, style) => maxLinesText(style),
   'block-ellipsis': (_, style) => style.blockEllipsisText,
   continue: (_, style) => continueText(style),
@@ -3238,7 +3244,6 @@ const SHORTHANDS: Record<string, Composer> = {
         : style.whiteSpace === 'pre-line'
           ? 'preserve-breaks'
           : 'collapse',
-  'page-break-inside': (_, style) => style.breakInside,
   'font-kerning': (_, style) =>
     style.fontKerning === 'kern=1'
       ? 'normal'
