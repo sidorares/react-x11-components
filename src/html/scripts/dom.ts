@@ -38634,6 +38634,26 @@ export function installDom(
       while (at && !(at instanceof Element)) at = at.parentNode;
       return at && at.isConnected ? at : null;
     }
+    /** Blink's and WebKit's, which grows the range to the `word`, the
+     *  `sentence`, the `block` or the `document` around each of its ends
+     *  (`range-expand.ts`). Any other unit, and a range with no text around
+     *  it, leaves it as it is. */
+    expand(unit: Any = ''): void {
+      const by = asciiLower(str(unit));
+      if (this._attr || !['word', 'sentence', 'block', 'document'].includes(by))
+        return;
+      const found = call(
+        'expandRange',
+        idOf(this.startContainer),
+        this.startOffset,
+        by,
+        JSON.stringify([idOf(this.endContainer), this.endOffset]),
+      );
+      if (!found) return;
+      const [a, from, b, to] = JSON.parse(str(found));
+      this.setStart(wrap(a), from);
+      this.setEnd(wrap(b), to);
+    }
     createContextualFragment(html: Any): Any {
       // its one argument is required (Web IDL 3.6.8)
       if (arguments.length === 0) {

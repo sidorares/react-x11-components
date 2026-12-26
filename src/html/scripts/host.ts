@@ -471,6 +471,8 @@ import { linkOpener, linkTarget, navigableFor } from './target.js';
 import { parseWindowFeatures } from '../popups.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
+import { expandRange } from './range-expand.js';
+import type { ExpandUnit } from './range-expand.js';
 import {
   CorsError,
   PolicyRefusal,
@@ -13015,6 +13017,25 @@ export class DomHost {
     ],
     // a boundary point moved through the drawn text, as `modify` moves
     // the selection's focus
+    // `Range.expand()`, whose blocks are what the styles make of them
+    [
+      'expandRange',
+      function (op, a, b, c, d) {
+        this.flush();
+        const start = this._node(a);
+        const [end, offset] = JSON.parse(text(d)) as [number, number];
+        const found = expandRange(
+          [start, Number(b) || 0],
+          [this._node(end), offset],
+          text(c) as ExpandUnit,
+          (el) => this._drawing(el)?.computedStyle(el, null)?.display ?? null,
+        );
+        return (
+          found &&
+          JSON.stringify(found.flatMap(([node, at]) => [this.idOf(node), at]))
+        );
+      },
+    ],
     [
       'movePoint',
       function (op, a, b, c, d) {
