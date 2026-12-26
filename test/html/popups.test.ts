@@ -1437,7 +1437,8 @@ test('close is told at once and done in a task, and a name goes with it', async 
       const b = window.open('', 'same');
       console.log('another', b !== a, a.closed, b.closed);
       setTimeout(() => {
-        console.log('gone', a.closed, a.opener, a.document);
+        // its last document is still its WindowProxy's (HTML 7.2.3)
+        console.log('gone', a.closed, a.opener, a.document.nodeType);
         b.close();
       }, 20);
     `),
@@ -1448,7 +1449,7 @@ test('close is told at once and done in a task, and a name goes with it', async 
   assert.equal(await s.until('open'), 'false true');
   assert.equal(await s.until('closing'), 'true true');
   assert.equal(await s.until('another'), 'true true false');
-  assert.equal(await s.until('gone'), 'true null undefined');
+  assert.equal(await s.until('gone'), 'true null 9');
   await s.when(() => s.shown().length === 1, 'a window still showed');
 });
 
@@ -2871,7 +2872,9 @@ test('a document with COOP takes its window from its opener: closed, no opener, 
       const timer = setInterval(() => {
         if (!w.closed) return;
         clearInterval(timer);
-        console.log('severed', w.closed, w.length, w.opener, w.name, w.document);
+        // no name, with no navigable, and the document it left, of this
+        // origin, as Chromium has it (WPT's coop-csp-sandbox-navigate)
+        console.log('severed', w.closed, w.length, w.opener, JSON.stringify(w.name), w.document.nodeType);
         w.postMessage('to the popup', '*');
         w.close();
         // a name finds no window of another group, which it would go to
@@ -2895,7 +2898,7 @@ test('a document with COOP takes its window from its opener: closed, no opener, 
   await s.press();
   assert.equal(await s.until('opened'), 'false true');
   assert.equal(await s.until('inside'), 'null ""');
-  assert.equal(await s.until('severed'), 'true 0 null undefined undefined');
+  assert.equal(await s.until('severed'), 'true 0 null "" 9');
   assert.equal(await s.until('found'), 'false false');
   await s.until('waited');
   assert.ok(!s.logs.some((l) => l.startsWith('log: told')), s.logs.join('\n'));
@@ -4277,6 +4280,16 @@ test('features read as HTML reads them', () => {
   assert.equal(parseWindowFeatures('noopener=0').noopener, false);
   assert.equal(parseWindowFeatures('noopener=yes').noopener, true);
   assert.equal(parseWindowFeatures('noopener=abc').noopener, false);
+});
+
+test('a size of 0 asks for no size, as an absent one does, where a small one is held at 100', () => {
+  // WPT's open-features-non-integer-width and -height, which every browser
+  // passes: a size of 0 is the window an absent one opens
+  assert.equal(parseWindowFeatures('width=0,height=0').width, undefined);
+  assert.equal(parseWindowFeatures('width=0,height=0').height, undefined);
+  assert.equal(parseWindowFeatures('width=1').width, 100);
+  assert.equal(parseWindowFeatures('height=-5').height, 100);
+  assert.equal(parseWindowFeatures('width=/404').width, undefined);
 });
 
 test('a window a page opens takes the focus from it, and gives it back as it closes, to what it had focused', async () => {

@@ -1573,6 +1573,57 @@ test("a page cannot read another origin's opaque body by writing the number it i
   assert.equal(await page.text('out'), 'opaque::0');
 });
 
+test("a cache's match under an embedder policy rejects another origin's opaque answer that policy keeps out, and gives one whose CORP lets it in", async (t) => {
+  // WPT's credentialless/cache-storage: a require-corp document matched what
+  // an unsafe-none one had put
+  const images = await serve(
+    {
+      '/plain': ['text/plain', 'plain'],
+      '/open': [
+        'text/plain',
+        'open',
+        { 'cross-origin-resource-policy': 'cross-origin' },
+      ],
+    },
+    t,
+  );
+  const other = (path: string) =>
+    images.url(path).replace('localhost', '127.0.0.1');
+  const site = await serve(
+    {
+      '/store': `<!doctype html><p id="out"></p><script>
+        caches.open('c').then(function (c) {
+          return Promise.all(${JSON.stringify([other('/plain'), other('/open')])}.map(function (url) {
+            var request = new Request(url, { mode: 'no-cors' });
+            return fetch(request).then(function (r) { return c.put(request, r); });
+          }));
+        }).then(function () { document.getElementById('out').textContent = 'stored'; },
+          function (e) { document.getElementById('out').textContent = 'threw ' + e; });
+        </script>`,
+      '/read': [
+        'text/html',
+        `<!doctype html><p id="out"></p><script>
+        caches.open('c').then(function (c) {
+          return Promise.all(${JSON.stringify([other('/plain'), other('/open')])}.map(function (url) {
+            return c.match(url).then(function (r) { return r.type; }, function (e) { return e.name; });
+          }));
+        }).then(function (said) { document.getElementById('out').textContent = said.join(' '); });
+        </script>`,
+        { 'cross-origin-embedder-policy': 'require-corp' },
+      ],
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const store = await show(site.url('/store'), network, keeper);
+  assert.equal(await store.text('out'), 'stored');
+  const read = await show(site.url('/read'), network, keeper, {
+    headers: [['cross-origin-embedder-policy', 'require-corp']],
+  });
+  assert.equal(await read.text('out'), 'TypeError opaque');
+});
+
 test("a registration's cookie change subscriptions are kept with it, held to its scope, and gone with it", async (t) => {
   // WPT's cookiestore/cookieStoreManager_getSubscriptions_*,
   // cookieStore_subscribe_arguments and the subscriptions' reset:
