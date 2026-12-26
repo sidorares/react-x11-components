@@ -1331,6 +1331,34 @@ test('a kept document whose worker holds a lock is let go as another asks for it
   assert.deepEqual(doc.session.kept, []);
 });
 
+test('a kept document with a BroadcastChannel is let go as another posts to it, and one of another name leaves it kept', async () => {
+  // WPT's back-forward-cache/broadcastchannel/evict-on-message
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'window.c = new BroadcastChannel("news"); c.onmessage = function (e) { say("heard " + e.data); };',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a pageshow false 1');
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  assert.ok(doc.runnerAt(`${SITE}a.html`)?.engine.frozen);
+  doc.run('new BroadcastChannel("other").postMessage(1);');
+  await settle();
+  assert.equal(doc.session.kept.length, 1);
+  doc.run('new BroadcastChannel("news").postMessage(1);');
+  await settle();
+  assert.deepEqual(doc.session.kept, []);
+  doc.run('history.back();');
+  await until(doc, 'a loaded', 2);
+  assert.ok(!doc.logs.includes('a heard 1'), doc.logs.join('\n'));
+});
+
 test('a kept document holding a lock stays kept where another asks for a lock of another name', async () => {
   const doc = await tab(
     {

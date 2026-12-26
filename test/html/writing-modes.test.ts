@@ -34,7 +34,11 @@ import {
   view,
 } from './harness.js';
 import type { PaintOp, Region } from './harness.js';
-import { FRAMES, uprightCells } from '../../src/html/layout/writing.js';
+import {
+  FRAMES,
+  uprightCells,
+  uprightInMixed,
+} from '../../src/html/layout/writing.js';
 
 afterEach(cleanup);
 
@@ -478,6 +482,43 @@ test('a horizontal block in a vertical root, with no width to go by, is as wide 
   }
 });
 
+test('an orthogonal item its row stretches sets its lines along all of that height, in a grid and a flex box', async () => {
+  // CSS Grid 1, 11.1 and CSS Flexbox 1, 9.4 step 11: a stretched item is
+  // laid out at the size it is stretched to. Its lines kept the length its
+  // content came to, so text that starts at the bottom, or is centred,
+  // stayed at the top (WPT's subgrid/orthogonal-writing-mode-002 and -004).
+  // Every place is Chrome's.
+  const item = (id: string, style: string) =>
+    `<p style="${style}"><b id="${id}"></b></p>`;
+  const up = 'writing-mode:vertical-lr;direction:rtl';
+  const centred = 'writing-mode:vertical-rl;text-align:center';
+  const { node } = await render(
+    '<style>body{margin:0;font:0/0 serif}p{margin:0}.g{display:grid;' +
+      'grid:auto/auto auto}.f{display:flex}.g,.f{width:max-content;' +
+      'height:max-content}b{display:inline-block;width:12px;height:14px}' +
+      'i{display:block;width:9px;height:44px}</style>' +
+      `<div class="g">${item('a', up)}<i></i></div>` +
+      `<div class="g">${item('b', centred)}<i></i></div>` +
+      `<div class="f">${item('c', up)}<i></i></div>` +
+      `<div class="f">${item('d', centred)}<i></i></div>` +
+      '<div class="g" style="writing-mode:vertical-rl">' +
+      `${item('e', 'writing-mode:horizontal-tb')}` +
+      '<i style="width:60px;height:9px"></i></div>',
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const r = el.elementRect(findById(el.document, id)!)!;
+    return [r.x, r.y % 44];
+  };
+  assert.deepStrictEqual(['a', 'b', 'c', 'd'].map(at), [
+    [0, 30],
+    [0, 15],
+    [0, 30],
+    [0, 15],
+  ]);
+  assert.strictEqual(at('e')[0], 0, 'the left of an item 60 across');
+});
+
 test("an orthogonal flow's percentage of a size its containing block does not have is of the room it falls back to", async () => {
   // CSS Writing Modes 4, 7.3.1: `height: 50%` on a vertical box whose
   // containing block's height is `auto` is half the initial containing
@@ -882,7 +923,9 @@ metric(
     }
     const [la, lb, lc] = ['la', 'lb', 'lc'].map((id) => rectOf(el, id));
     assert.ok(la.x < lb.x && lb.x < lc.x, 'left to right');
-    assert.ok(Math.abs(la.x - lr.x) < 1, `${la.x} vs ${lr.x}`);
+    // but for the line gap, which goes under a face whose ascent and
+    // descent a vertical line takes in whole pixels (`ascentOnLine`)
+    assert.ok(Math.abs(la.x - lr.x) < 2, `${la.x} vs ${lr.x}`);
     for (const id of ['ra', 'rb', 'rc', 'la', 'lb', 'lc']) {
       assert.strictEqual(hitAtMiddleOf(el, id), id);
     }
@@ -1126,7 +1169,10 @@ metric(
         'span{display:inline-block;writing-mode:vertical-rl;' +
         'text-orientation:upright;font-size:40px;line-height:1}</style>' +
         '<span id="short" style="font-family:Short">ABCD</span>' +
-        '<span id="plain" style="font-family:Plain">ABCD</span>',
+        '<span id="plain" style="font-family:Plain">ABCD</span>' +
+        '<span id="spaced" style="font-family:Short">A B</span>' +
+        '<span id="held" style="font-family:Short">&nbsp;B</span>' +
+        '<span id="across" style="font-family:Plain">A B</span>',
       400,
       {
         baseUrl: 'https://example.test/',
@@ -1152,8 +1198,50 @@ metric(
         `an em: ${rectOf(el, 'short').height}`,
       ),
     );
+    // a space among them, which a face says nothing of is as long as it is
+    // across (WPT's text-orientation-upright-vrl-100)
+    const { height: spaced } = rectOf(el, 'spaced');
+    assert.ok(Math.abs(spaced - 30) < 1, `three quarters: ${spaced}`);
+    const { height: held } = rectOf(el, 'held');
+    assert.ok(Math.abs(held - 20) < 1, `a no-break one too: ${held}`);
+    const { height: across } = rectOf(el, 'across');
+    assert.ok(across > 90 && across < 115, `two ems and a space: ${across}`);
+    // and drawn from the space's own glyph, not a no-break one's
+    const drawn: number[] = [];
+    type Laid = {
+      lines?: { texts: { layout: never; layoutLine: number }[] }[];
+      children: Laid[];
+    };
+    const walk = (box: Laid) => {
+      for (const line of box.lines ?? []) {
+        for (const text of line.texts) {
+          const cells = uprightCells(text.layout);
+          for (const { glyph } of cells?.[text.layoutLine] ?? []) {
+            for (const { run } of glyph.lines[0].runs) {
+              const { glyphs } = run as unknown as {
+                glyphs: { codePoints: number[] }[];
+              };
+              drawn.push(...glyphs.flatMap((g) => g.codePoints));
+            }
+          }
+        }
+      }
+      for (const child of box.children) walk(child);
+    };
+    walk(boxOf(el, 'spaced') as unknown as Laid);
+    assert.deepStrictEqual(drawn, [0x41, 0x20, 0x42]);
   },
 );
+
+test('a mixed vertical line turns the fullwidth hyphen and comparison signs, and no other fullwidth form', () => {
+  // Unicode's Vertical_Orientation has them R, where the forms around them
+  // are U, Tu or Tr (WPT's text-orientation-mixed-vrl-100)
+  const turned: string[] = [];
+  for (let cp = 0xff01; cp <= 0xff60; cp += 1) {
+    if (!uprightInMixed(cp)) turned.push(String.fromCodePoint(cp));
+  }
+  assert.strictEqual(turned.join(''), '－＜＝＞');
+});
 
 metric(
   "a ch set upright, and an ic in a vertical line, is its glyph's vertical advance, an em where the face has none",
@@ -1489,6 +1577,33 @@ metric(
 );
 
 metric(
+  'text combined upright is as far down the page as a horizontal box of it an em square is, in every size',
+  async () => {
+    // WPT's text-combine-upright-compression-001 and its reference: the
+    // cell's middle came of the face's own ascent and descent, where the
+    // line's is of whole pixels, and its glyph was rounded by its top and
+    // again by its baseline
+    const line = (size: number, inner: string) =>
+      `<div style="font-size:${size}px;line-height:1;` +
+      `writing-mode:vertical-rl">${inner}</div>`;
+    const place = ({ y, height }: Region) => [y, height];
+    for (let size = 40; size < 76; size += 5) {
+      const combined = await inkOf(
+        line(size, '<b style="text-combine-upright:all">0</b>'),
+      );
+      const level = await inkOf(
+        line(
+          size,
+          '<b style="display:inline-block;writing-mode:horizontal-tb;' +
+            'width:1em;height:1em;text-align:center;line-height:1em">0</b>',
+        ),
+      );
+      assert.deepStrictEqual(place(combined), place(level), `${size}px`);
+    }
+  },
+);
+
+metric(
   'getComputedStyle reads a box laid out in a vertical flow by the sides of the page',
   async () => {
     const { node } = await render(
@@ -1526,10 +1641,12 @@ metric(
       assert.ok(l.height > 2 * l.width, 'the label runs down the page');
       assert.ok(b.x >= a.x + a.width - 1, 'its lines left to right');
     }
+    // within the whole pixels a vertical line takes a face's ascent, its
+    // descent and its half leading in, which are half as large at 2x
     for (let i = 0; i < at1.length; i += 1) {
       for (const k of ['x', 'y', 'width', 'height'] as const) {
         assert.ok(
-          Math.abs(at1[i][k] - at2[i][k]) < 1,
+          Math.abs(at1[i][k] - at2[i][k]) <= 1.5,
           `${k} ${at1[i][k]} at 1x and ${at2[i][k]} at 2x`,
         );
       }
@@ -1817,6 +1934,112 @@ test('a horizontal grid in a vertical flow is a frame of its own, which turns ba
     [30, 10, 40, 10],
   );
   assert.deepStrictEqual([b.x - a.x, b.y - a.y], [30, 0]);
+});
+
+for (const mode of ['vertical-rl', 'vertical-lr']) {
+  test(`a horizontal table in a ${mode} flow is laid out in the page's axes, its rows down the page`, async () => {
+    // It was laid out in the axes of the flow around it, as a vertical one:
+    // its cells ran down the page, and its width, a vertical table's block
+    // size, grew to its cells' where a horizontal one's is what the table is
+    // (WPT's css-tables/absolute-tables-003 and -005)
+    const { node } = await render(
+      '<style>body{margin:0}.cb{position:relative;height:200px;width:200px;' +
+        `writing-mode:${mode}}table{writing-mode:horizontal-tb;` +
+        'border-spacing:2px}td{padding:0}.abs{position:absolute;right:0}' +
+        '.abs td{border:1px solid}</style>' +
+        '<div class="cb"><table><tr><td id="a"><div style="width:30px;' +
+        'height:10px"></div></td><td id="b"><div style="width:40px"></div>' +
+        '</td></tr><tr><td id="c"></td></tr></table></div>' +
+        '<div class="cb"><table class="abs" id="w" style="width:50px"><tr>' +
+        '<td id="wc" style="width:100px"><div style="width:20px"></div></td>' +
+        '</tr></table></div>' +
+        '<div class="cb"><table class="abs" id="h" style="height:50px"><tr>' +
+        '<td style="height:100px"><div style="height:20px"></div></td></tr>' +
+        '</table></div>',
+    );
+    const el = view(node);
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    const [a, b, c] = ['a', 'b', 'c'].map(rect);
+    assert.deepStrictEqual(
+      [a.width, a.height, b.width, b.x - a.x, b.y - a.y],
+      [30, 10, 40, 32, 0],
+      'the cells of a row side by side',
+    );
+    assert.deepStrictEqual(
+      [c.x - a.x, c.y - a.y],
+      [0, 12],
+      'and the rows down',
+    );
+    const w = rect('w');
+    assert.deepStrictEqual([w.x, w.width, rect('wc').width], [150, 50, 46]);
+    const tall = rect('h');
+    assert.deepStrictEqual([tall.x, tall.width, tall.height], [194, 6, 106]);
+  });
+}
+
+test('a positioned table across the flow it is in is as large as its content but where its alignment stretches it, and its auto margins share the rest', async () => {
+  // Its root is a block, which its insets stretched both ways (WPT's
+  // css-align/abspos/table-align-self-stretch and table-justify-self-stretch,
+  // and css-position/position-absolute-fit-content-auto-margin)
+  const item = (style: string, inner = 'width:10px;height:20px') =>
+    `<div class="t" style="${style}"><div style="${inner}"></div></div>`;
+  const big = 'width:50px;height:60px';
+  const { node } = await render(
+    '<style>body{margin:0}.c{position:relative;width:40px;height:40px}' +
+      '.t{position:absolute;inset:5px;display:table}</style>' +
+      ['horizontal-tb', 'vertical-rl', 'vertical-lr']
+        .map((mode) => {
+          const across =
+            mode === 'horizontal-tb'
+              ? 'writing-mode:vertical-rl'
+              : 'writing-mode:horizontal-tb';
+          return ['align-self', 'justify-self']
+            .flatMap((self) => [
+              item(`${across};${self}:stretch`),
+              item(`${across};${self}:stretch`, big),
+            ])
+            .concat(item(`${across};margin:auto`))
+            .map(
+              (t) => `<div class="c" style="writing-mode:${mode}">${t}</div>`,
+            )
+            .join('');
+        })
+        .join(''),
+  );
+  const el = view(node);
+  const sizes: number[][] = [];
+  const walk = (n: unknown): void => {
+    const at = n as { attribs?: { class?: string }; children?: unknown[] };
+    if (at.attribs?.class === 't') {
+      const box = el.elementRect(at as never)!;
+      const around = el.elementRect(
+        (at as unknown as { parent: never }).parent,
+      )!;
+      sizes.push([box.x - around.x, box.y - around.y, box.width, box.height]);
+    }
+    for (const child of at.children ?? []) walk(child);
+  };
+  walk(el.document);
+  const size = ([, , w, h]: number[]) => [w, h];
+  // in a horizontal block, `align-self` is down the page
+  assert.deepStrictEqual(sizes.slice(0, 4).map(size), [
+    [10, 30],
+    [50, 60],
+    [30, 20],
+    [50, 60],
+  ]);
+  // and across it in a vertical one
+  for (const from of [5, 10]) {
+    assert.deepStrictEqual(sizes.slice(from, from + 4).map(size), [
+      [30, 20],
+      [50, 60],
+      [10, 30],
+      [50, 60],
+    ]);
+  }
+  for (const at of [4, 9, 14]) {
+    assert.deepStrictEqual(sizes[at], [15, 10, 10, 20], `centred, ${at}`);
+  }
 });
 
 test('vertical grid lanes run their lanes down the page and stack across it', async () => {
@@ -2413,6 +2636,41 @@ test('a vertical line lines an inline flex box up by the middle of an item that 
   assert.deepStrictEqual([x('a'), x('b')], [0, 0]);
 });
 
+metric(
+  'a vertical line as tall as its face keeps its text in it at every size, though the face is taller in whole pixels',
+  async () => {
+    // `line-height: normal` is a line as tall as its face, 14.95px of Arial
+    // at 13px and 18.625px of DejaVu Sans at 16px, and the ascent and
+    // descent about a central baseline are whole pixels, 15 and 19 of them:
+    // no leading for the line to take back, where the text went a pixel out
+    // of it on its over side. What the two round up by is under the text
+    const sizes = Array.from({ length: 24 }, (_, i) => i + 9);
+    for (const mode of ['vertical-rl', 'vertical-lr']) {
+      const { node } = await render(
+        PAGE +
+          `<style>div{writing-mode:${mode}}</style>` +
+          sizes
+            .map(
+              (n) =>
+                `<div id="v${n}" style="font-size:${n}px">` +
+                `<span id="t${n}">Hxg</span></div>`,
+            )
+            .join(''),
+      );
+      const el = view(node);
+      for (const n of sizes) {
+        const v = rectOf(el, `v${n}`);
+        const t = rectOf(el, `t${n}`);
+        const over = t.x + t.width - (v.x + v.width);
+        const under = v.x - t.x;
+        assert.ok(over < 0.01, `${mode} at ${n}px: ${over} past its right`);
+        assert.ok(under < 1, `${mode} at ${n}px: ${under} past its left`);
+      }
+      cleanup();
+    }
+  },
+);
+
 test('a vertical line lines up what is on it in another font by its central baseline', async () => {
   // CSS Writing Modes 4, 4.2: a vertical line's dominant baseline is the
   // central one where its text is not set sideways, so a smaller span and
@@ -2430,12 +2688,14 @@ test('a vertical line lines up what is on it in another font by its central base
     return r.x + r.width / 2;
   };
   const big = middle('big');
+  // a face an odd number of pixels tall has its middle half a pixel off its
+  // central baseline
   assert.ok(
-    Math.abs(middle('small') - big) < 0.5,
+    Math.abs(middle('small') - big) <= 0.5,
     `small at ${middle('small')}, big at ${big}`,
   );
   assert.ok(
-    Math.abs(middle('table') - big) < 0.5,
+    Math.abs(middle('table') - big) <= 0.5,
     `table at ${middle('table')}, big at ${big}`,
   );
 });
@@ -2866,6 +3126,43 @@ test("a vertical flex box, grid and table line their items up by their lines' ce
     cleanup();
   }
 });
+test("a vertical line's central baseline is the middle of a line of whole pixels, in any size of font", async () => {
+  // Blink takes a face's ascent and descent in whole pixels about a
+  // central baseline, so half a `line-height` of a whole number of pixels
+  // is over it, whatever the font (`ascentOnLine`). With the half leading
+  // rounded about the exact alphabetic one, the middle of the face was up
+  // to a pixel off the line's, by another amount in each size, and so were
+  // the items lined up by it (WPT's css-flexbox/alignment/
+  // flex-align-baseline-001 to -003, css-grid/alignment/
+  // grid-justify-baseline-002). An empty inline-block is on the baseline
+  // by its middle.
+  const sizes = [13, 16, 17, 20, 25, 30];
+  const { node } = await render(
+    '<style>body{margin:0}.t{display:flex;writing-mode:vertical-rl;' +
+      'align-items:baseline;font-family:sans-serif}' +
+      'b{display:inline-block;width:10px;height:10px}</style><div class="t">' +
+      sizes
+        .map(
+          (size) =>
+            `<div id="i${size}" style="font-size:${size}px;` +
+            `line-height:${size + (size % 2)}px">x<b id="b${size}"></b></div>`,
+        )
+        .join('') +
+      '</div>',
+    400,
+  );
+  const el = view(node);
+  const middle = (id: string) => {
+    const r = rectOf(el, id);
+    return r.x + r.width / 2;
+  };
+  const at = middle('i30');
+  for (const size of sizes) {
+    assert.strictEqual(middle(`i${size}`), at, `the line of ${size}px`);
+    assert.strictEqual(middle(`b${size}`), at, `the square at ${size}px`);
+  }
+});
+
 test("a column flex box lines up the baselines of items whose lines run down it, a vertical-rl item's last with a vertical-lr one's first", async () => {
   // Yoga sees no baseline across a column, and the items stood at its
   // start (WPT's css-flexbox/alignment/flex-align-baseline-001 to -007).
