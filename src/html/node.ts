@@ -13699,9 +13699,10 @@ export class HtmlViewNode extends Node {
     // inheriting from the select, and never the select's own style, whose
     // `appearance` is not its. A list box, by its `size` or `multiple`, has
     // no picker, and reads as itself (WPT's select-picker-pseudo-box-type)
-    if (pseudo === 'picker(select)' && !isDropDown(element)) {
-      if (tagOf(element) !== 'select') return null;
-    } else if (pseudo === 'picker(select)') {
+    // Of any other element it is what its rules make of it too, though it
+    // is never one's box (WPT's cssom/getComputedStyle-pseudo-picker)
+    const listBox = tagOf(element) === 'select' && !isDropDown(element);
+    if (pseudo === 'picker(select)' && !listBox) {
       const own = cascade.selectPartStyleFor(element, 'picker', style);
       return cssomStyle(
         own ?? inherit(style, cascade.initial),
@@ -23666,10 +23667,11 @@ export class HtmlViewNode extends Node {
     // CSS Tables 3's table wrapper box): what `offsetWidth` and
     // `offsetHeight` read, and as far as what it holds reaches past it
     if (box.kind === 'table' && tree) {
+      // on the page already (`_laidOutAt`)
       const all = this._laidOutAt(tree, box)?.all;
       if (all) {
-        const width = (turned ? all.height : all.width) / s;
-        const height = (turned ? all.width : all.height) / s;
+        const width = all.width / s;
+        const height = all.height / s;
         return {
           width,
           height,

@@ -1287,6 +1287,16 @@ HTTP/1.1. Node 20 cannot run undici 8 (it asks for 22.19), so HTTP/2 is Node
 22.19's and later. A page's `wss:` sockets are its too, from a later floor
 of their own (`socketsVersion`, "A page's WebSocket" below).
 
+`src/html/layout/hyphenation.ts` is the sixth: `hyphen`, TeX's hyphenation
+patterns, is an **optional peer** and a devDependency, nine megabytes with
+every language's table. It is **required and not imported**, a language at a
+time as a paragraph first asks: a table that came a turn later would lay the
+page out twice. **Its package says ISC and its patterns are not all so**: each
+of TeX's files names its own licence, and the package leaves the headers out.
+`LANGUAGES` holds the ones under MIT, the LPPL or terms as free, so **a
+language added there has its file's header read first**
+(hyphenation/tex-hyphen's `hyph-<tag>.tex`).
+
 `src/html/compression-dictionary.ts` is Compression Dictionary Transport
 (RFC 9842), in `HtmlNetwork._send`, where every hop goes: a response with
 `Use-As-Dictionary` is kept as a dictionary once its body has been read, a
@@ -3212,6 +3222,19 @@ whole and the lines are made again (`untrimmedAt`), as `text-wrap: pretty`
 makes them again. And **anything new that splits a paragraph's text items
 before `uprightItems` keeps the features object a value** (`withFeature`),
 or two runs alike are two layouts.
+
+**A word `hyphens: auto` may break has soft hyphens in it that only the
+engine sees** (`hyphenated`, `Item.hyphens`): put into its run as the last
+pass over a paragraph's items, into items of their own, since they are at no
+place of the document's. So **anything that maps a text item into the laid-out
+text goes through `SpanMap.addText`**, never `add` with the item's start and
+length, or every place after the first hyphen of a word is one out; and **a new
+pass over the items goes before `hyphenated`**. They are in the run and not
+runs of their own, because a line's width is its runs' parts of it each rounded
+up, and a word that fits its room exactly was broken. A native engine draws no
+hyphen where it breaks at one, so nothing is hyphenated there
+(`drawsHyphens`). And ntk justifies at a soft hyphen as at a space, so text
+with one in it is justified here on every engine (`engineJustifies`).
 
 **An ideographic space a line may end on is a space to the engine**
 (`hangIdeographic`, CSS Text 3, 4.1.3). Other space separators at a line's
@@ -7097,7 +7120,10 @@ closes a way out a DOM binding opens by accident:
   in its place with no load of its own (`writeWindow`), so `close()` runs
   the declarative refresh there, which otherwise runs at a document's
   `load`: **anything new a document does as it loads is done for a written
-  `about:blank` at its `close()` too**. **What reads as a window through a proxy goes through `seen`**:
+  `about:blank` at its `close()` too**. And one the page sends to
+  `about:blank` before its host mounted anything is loaded by no host, so its
+  runner tells the `load` in the window it keeps (`blankLoaded`).
+  **What reads as a window through a proxy goes through `seen`**:
   `popup.opener === window` needs this realm's name for it, since a proxy is a
   realm's own. **A slot is found by what a window's
   documents share** (`windowKey`): a host's `session`, a frame's element, so an
@@ -8283,7 +8309,8 @@ closes a way out a DOM binding opens by accident:
   not the realm whose window it went by: a frame linked to its page by
   `document.domain` reaches a sibling through the page's `frames`, and its
   message is from the frame, named back to it as the page names it
-  (`siblingOf`, by `siblingIndex`). So **anything new that says who sent
+  (`farWindowOf`, by `windowHeld`, as it names any frame of a document
+  another realm of its origin-domain runs). So **anything new that says who sent
   something across realms asks `incumbentRunner`**. Three things are
   load-bearing. **Anything that reaches another document is refused on the host
   by origin**: `frameDocument`, `frameLocation`, `setFrameLocation`,
@@ -8303,20 +8330,27 @@ closes a way out a DOM binding opens by accident:
   another realm is an op on its number, refused on the host**, and a window
   moving between origins links or unlinks in `adopt`, so nothing keeps a global
   past it.
-- **A frame reaches the frames beside it through a parent of another origin
-  by their numbers in the parent's document** (`siblingOf`, `parentFrame`,
-  HTML 7.2.3.3). The parent's stub answers `length` and an index from the
-  host, which hands back the frame's number there; the window made of it is
-  made once a number, so a message's `source` is the window the page reached
-  it by. It posts as any window of another origin does, to `SIBLING` plus
-  the number (`realmAt`), and its `location` takes a set of `href` and
-  `replace()` and nothing else. An index past the parent's frames is a
-  `SecurityError`, not `undefined`, since the window is not same origin.
-  **`SIBLING` is written in the facade and in `popups.ts`, and the two must
-  agree.**
-  Of this realm's origin-domain the window is the frame's own global,
-  handed at each reach (`siblingGlobal`, the runner's `handSibling`), so
-  `document.domain` parts the two and joins them as it moves.
+- **A window of another origin answers for its frames, and the host says what
+  this realm calls each** (`DomHost._calls`, HTML 7.2.3.3). `framesAcross`
+  asks how many a window has, which one an index or a name is, and
+  `windowByName` makes the window of the name it is told: a frame's id for
+  one in a document of this realm's, `SIBLING` and its id there for one beside
+  this realm's in the parent's document, 0 for the parent, `TOP_REALM` for
+  the top, and `DEEP_REALM` plus the frame's number (`frameNumberOf`) for any
+  other, in whichever window of the group. **A frame has one name in a realm,
+  however the page came to it**, a message's `source` among the ways, or
+  `e.source === frames[0][1]` is false: so anything new that names a window
+  goes by `_calls` on the host and `nameFor` in `popups.ts`, which have to
+  agree. A frame's number is its element's, so its window stays the same
+  across the documents it shows, and the realm there now is found as it is
+  reached (`realmAt`). The numbers are written in the facade and in `host.ts`,
+  and the two must agree.
+  Of this realm's origin-domain the window is the frame's own global, handed
+  at each reach (`windowGlobal`, `WindowOps.hand`), so `document.domain` parts
+  the two and joins them as it moves; of another, a window that posts, whose
+  `location` takes a set of `href` and `replace()` and nothing else. An index
+  past its frames is a `SecurityError`, not `undefined`, since the window is
+  not same origin, and so is a name it has nothing of, `in` included.
 - **And its top is the host's to say** (`ScriptRunner.linkTop`,
   `__linkTop`): a window of another origin says nothing of what is above it,
   so behind a parent of another origin that is not the top, the parent's
@@ -8324,11 +8358,8 @@ closes a way out a DOM binding opens by accident:
   `top.postMessage` went to the frame between, which IntersectionObserver's
   nested-frame tests wait on. Of the frame's origin-domain the top is handed
   its global, as a parent is; of another, it is a window that posts to
-  `TOP_REALM`. The top calls such a frame `DEEP_REALM` plus its realm's
-  number (`realmNumber`), since it has no frame for it, and answers it
-  through a window of another origin whatever its origin. **Those two are
-  written in the facade and in `popups.ts` too**, and anything new that links
-  a frame to its parent calls `linkTop` after, as `relinkFrames` does.
+  `TOP_REALM`. **Anything new that links a frame to its parent calls
+  `linkTop` after**, as `relinkFrames` does.
   A frame's realm is no window of the group either, so nothing links it to
   the window that opened its top: `topOpener` links it as it is read, handed
   the opener's global where the two are of one origin-domain and the link
@@ -8371,7 +8402,7 @@ closes a way out a DOM binding opens by accident:
   its members' brand check (`__aliasLocation`), since a proxy cannot stand a
   wrapper in for a method its target holds non-configurable. Its `replace()` is
   told to the host as a replace (`acrossOnly`'s `go(url, true)`), through
-  `frameNavigate`, `siblingNavigate`, `navigateParent` and `navigateTop`
+  `frameNavigate`, `windowGo`, `navigateParent` and `navigateTop`
   alike: the realm that asks plans nothing in the history of the window it
   navigates, so the host marks the frame (`replacesFrame`, taken as its next
   document arrives in `bindFrame`) or plans the replace on the window's
@@ -9286,6 +9317,10 @@ scroll at a document's load does not yet.
 - **What a thread is told it hears as a task, and a thread keeps no process
   alive.** `PageWorkers`' `background` unrefs a service worker's thread: it has no
   page to answer for it, and held the process 30 seconds past its last client.
+- **Whether a worker started is its script's end to say, and its thread's**
+  (`started`, `_threadGone`), never an error it reported: one whose queued
+  microtask threw as its script ran is registered in every engine, where any
+  error heard before `started` had failed the registration.
 - **A frame a worker can have for a client has a realm.** A secure page's frame of
   its own origin has one whatever it holds (`_frameLoaded`), a script or none, a
   page or a 404's JSON, since its `navigator` has to answer for it and a claim
@@ -10783,7 +10818,8 @@ picks the face joins `FONT_PARENT_UNITS`.**
 **An element's `font-size-adjust` sets its text at a size of its own, and
 nothing an `em` reads** (CSS Fonts 5, 2.5; `ComputedStyle.textSize`).
 The cascade works it out as a style is finished (`_settleAdjust`): the first available font's metric over `font-size`, against the aspect the property says, a `from-font` made the number it is so that a child inherits it.
-`ex`, `ch`, `cap` and `ic` are scaled by the same factor (`_adjustFactor`), and an `em`, a number's line height and `fontSize` itself are not, as all three engines have it.
+`ex`, `ch`, `cap`, `ic` and a `normal` line's `lh` are scaled by the same factor (`_adjustFactor`), and an `em`, a number's line height and `fontSize` itself are not, as all three engines have it.
+A `normal` line height is that font's too, so what asks a face for a line's metrics asks at `textSize` as well (`naturalLineHeight`, `faceExtent`).
 So **anything new that makes a run of the document's text from a style takes `textSize`, never `fontSize`** — `runFor`, `fontOf`, a paragraph's base, a marker's face — or that text is set at the size the page asked to be adjusted.
 A style that is no cascade's copies it with the rest (`inherit`, `zoomedBy`), and a restyle in place that moves it lays the text out again (`FONT_FIELDS`).
 And the value holds every face the text is set in, not the first alone, as all three engines have it: a run carries the metric (`DocumentRun.adjustBy`), and below the layout cache `adjustedByFace` cuts it where a later family of the list draws a character, the first whose file has it, and sets that piece at the size that makes its face's metric the first available font's at `textSize`.

@@ -32,6 +32,7 @@ import {
   h,
   metric,
   paneOf,
+  pixelsIn,
   renderScrolled,
   solidPng,
   treeLines,
@@ -1329,13 +1330,14 @@ metric(
       await act();
       for (let i = 0; i < 5; i += 1) await act();
       assert.deepStrictEqual(faces.held, ['regular.ttf']);
-      const before = await rendered.ctx.getImageData(0, 0, 120, 40);
+      const box = { x: 0, y: 0, width: 120, height: 40 };
+      const before = await pixelsIn(rendered.ctx, box);
       await faces.arrive('regular.ttf');
       for (let i = 0; i < 5; i += 1) {
         await act(() => new Promise((r) => setTimeout(r, 10)));
       }
-      const { data } = await rendered.ctx.getImageData(0, 0, 120, 40);
-      const moved = data.some((v, i) => v !== before.data[i]);
+      const after = await pixelsIn(rendered.ctx, box);
+      const moved = after.some((v, i) => v !== before[i]);
       rendered.unmount();
       return moved ? 'set again' : 'as it was';
     };
