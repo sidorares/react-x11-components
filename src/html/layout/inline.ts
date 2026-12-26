@@ -7322,6 +7322,16 @@ function collect(
           if (run.underline && fonts) {
             underlineFromFont(run, child, fonts, upright);
           }
+          // and what a highlight's underline of this text is placed by
+          // there, since paint has no font engine to ask
+          const position =
+            child.style.passiveInherited['text-underline-position'];
+          if (fonts && (upright || position)) {
+            if (underneath(position ?? 'auto', upright)) {
+              const { descent } = faceExtent(fonts, child.style);
+              UNDER_DESCENTS.set(child, descent);
+            } else UNDER_DESCENTS.delete(child);
+          }
           if ((run.underline || run.overline) && fonts && upright) {
             sideRules(run, child, fonts);
           }
@@ -10426,6 +10436,31 @@ function placeUnderline(run: TextRun, band: number, top: number): void {
   }
 }
 
+/** Whether a `text-underline-position` puts an underline under the content
+ *  area: `under`, and `auto` in an `upright` vertical line. */
+const underneath = (said: string, upright: boolean): boolean =>
+  said.includes('under') || (upright && !said.includes('from-font'));
+
+/** A run's underline as `style` has it, under a content area that ends
+ *  `descent` under the baseline: `text-underline-offset` from there, and
+ *  `auto` a pixel clear of it. */
+export function underlineUnder(
+  run: TextRun,
+  style: ComputedStyle,
+  descent: number,
+): void {
+  placeUnderline(
+    run,
+    style.underlineThickness ?? autoThickness(style),
+    Math.round(descent + (style.underlineOffset ?? 1)),
+  );
+}
+
+/** How far under its baseline the content area of a text box ends, where an
+ *  underline of it goes under that: what a highlight's is placed by
+ *  (`highlightRuled`). */
+export const UNDER_DESCENTS = new WeakMap<Box, number>();
+
 /**
  * A run's underline where the element that set it takes it from its font
  * (CSS Text Decoration 4, 2.7 and 2.4): `text-underline-position:
@@ -10456,14 +10491,8 @@ function underlineFromFont(
   const style = at.style;
   const said = passiveValue(style.passiveInherited, 'text-underline-position');
   const position = said.includes('from-font');
-  if (said.includes('under') || (upright && !position)) {
-    placeUnderline(
-      run,
-      style.underlineThickness ?? autoThickness(style),
-      Math.round(
-        faceExtent(fonts, style).descent + (style.underlineOffset ?? 1),
-      ),
-    );
+  if (underneath(said, upright)) {
+    underlineUnder(run, style, faceExtent(fonts, style).descent);
     return;
   }
   const thick =

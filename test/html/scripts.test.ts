@@ -27343,6 +27343,40 @@ metric(
 );
 
 metric(
+  "a highlight's underline goes under the text where the element's does: on a vertical line, and where text-underline-position says so",
+  async () => {
+    // WPT's custom-highlight-logical-metrics-002, whose reference is the
+    // element's own underline
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/40px sans-serif }' +
+        ' p { margin: 0; height: 100px }' +
+        ' ::highlight(lines), .r { text-decoration: underline #008000 2px }' +
+        ' .far::highlight(lines), .r.far { text-underline-offset: 6px }' +
+        ' .v { writing-mode: vertical-lr }' +
+        ' .u { text-underline-position: under }</style>' +
+        '<p id="t1" class="v">one two</p><p id="r1" class="v r">one two</p>' +
+        '<p id="t2" class="v far">one two</p>' +
+        '<p id="r2" class="v r far">one two</p>' +
+        '<p id="t3" class="u">one two</p><p id="r3" class="u r">one two</p>' +
+        '<p id="out"></p><script>' +
+        'var h = new Highlight();' +
+        'for (var id of ["t1", "t2", "t3"]) {' +
+        '  var r = new Range(); var p = document.getElementById(id);' +
+        '  r.setStart(p.firstChild, 0); r.setEnd(p.firstChild, 7); h.add(r); }' +
+        'CSS.highlights.set("lines", h);' +
+        'document.getElementById("out").textContent = "set";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === 'set');
+    await settle(40);
+    assert.equal(await differing(doc, 't1', 'r1'), 0, 'vertical');
+    assert.equal(await differing(doc, 't2', 'r2'), 0, 'as far from it');
+    assert.equal(await differing(doc, 't3', 'r3'), 0, 'under');
+    assert.notEqual(await differing(doc, 't1', 't2'), 0, 'the two differ');
+  },
+);
+
+metric(
   'a change that turns a ::highlight() rule on paints its text again in the new look',
   async () => {
     // the class tests only a highlight's rule, and restyles no element
