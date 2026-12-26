@@ -276,3 +276,15 @@ test('a deletion that leaves a line ending in a no-break space, or nothing on a 
     '<p>ac</p>',
   ]);
 });
+
+test('a tab a page inserts as text stays a tab, though it is drawn as a space', async () => {
+  // WPT's editing/run/inserttext: a join in indented markup reads one as a
+  // space, and an insertion put a space in its place
+  const out = await inPage(
+    `host.innerHTML = 'foobar';
+     getSelection().collapse(host.firstChild, 3);
+     document.execCommand('insertText', false, '\\t');
+     return [host.innerHTML];`,
+  );
+  assert.deepEqual(out, ['foo\tbar']);
+});

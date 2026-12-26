@@ -6923,7 +6923,13 @@ export function installEditing(deps: EditingDeps): EditingInternals {
    *  leaves a run that holds no space (0x0020), which nothing collapses, as
    *  it is, and `breakingEnd` ends the run with a non-breaking space
    *  whatever follows (`rebalanceInText`). */
-  type CanonicalOptions = { spaced?: boolean; breakingEnd?: boolean };
+  type CanonicalOptions = {
+    spaced?: boolean;
+    breakingEnd?: boolean;
+    /** A tab and a line feed are letters, as the reference has them: a tab
+     *  a page inserts as text stays the tab it is. */
+    tabsKept?: boolean;
+  };
 
   /** Whether a text's letter at `at` is a space to what is drawn: a space
    *  (0x0020), or a tab or a line feed where the white space collapses one
@@ -6956,6 +6962,13 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     if (!isEditable(node) && !isEditingHost(node)) {
       return;
     }
+
+    var isSpace = function (text: Any, at: number, nbsp?: boolean): boolean {
+      if (options && options.tabsKept && /[\t\n\f\r]/.test(text.data[at])) {
+        return false;
+      }
+      return isSpaceAt(text, at, nbsp);
+    };
 
     // "Let start node equal node and let start offset equal offset."
     var startNode = node;
@@ -6996,7 +7009,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
           computedStyle(startNode.parentNode, 'whiteSpace'),
         ) == -1 &&
         startOffset != 0 &&
-        isSpaceAt(startNode, startOffset - 1, true)
+        isSpace(startNode, startOffset - 1, true)
       ) {
         startOffset--;
 
@@ -7053,7 +7066,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
           computedStyle(endNode.parentNode, 'whiteSpace'),
         ) == -1 &&
         endOffset != getNodeLength(endNode) &&
-        isSpaceAt(endNode, endOffset, true)
+        isSpace(endNode, endOffset, true)
       ) {
         // "If fix collapsed space is true, and collapse spaces is true,
         // and the end offsetth code unit of end node's data is a space
@@ -7062,7 +7075,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         if (
           fixCollapsedSpace &&
           collapseSpaces &&
-          isSpaceAt(endNode, endOffset)
+          isSpace(endNode, endOffset)
         ) {
           endNode.deleteData(endOffset, 1);
           continue;
@@ -7070,7 +7083,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
         // "Set collapse spaces to true if the end offsetth element of end
         // node's data is a space (0x0020), false otherwise."
-        collapseSpaces = isSpaceAt(endNode, endOffset);
+        collapseSpaces = isSpace(endNode, endOffset);
         if (collapseSpaces) holdsSpace = true;
 
         // "Add one to end offset."
@@ -7122,7 +7135,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
             computedStyle(endNode.parentNode, 'whiteSpace'),
           ) == -1 &&
           endOffset == getNodeLength(endNode) &&
-          isSpaceAt(endNode, endNode.data.length - 1) &&
+          isSpace(endNode, endNode.data.length - 1) &&
           precedesLineBreak(endNode)
         ) {
           // "Subtract one from end offset."
@@ -10450,7 +10463,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         followsLineBreak(node) ||
         precedesLineBreak(node)
       ) {
-        canonicalizeWhitespace(node, offset);
+        canonicalizeWhitespace(node, offset, true, { tabsKept: true });
       }
 
       // "Let (node, offset) be the active range's start."
@@ -10527,11 +10540,13 @@ export function installEditing(deps: EditingDeps): EditingInternals {
           getActiveRange().startContainer,
           getActiveRange().startOffset,
           false,
+          { tabsKept: true },
         );
         canonicalizeWhitespace(
           getActiveRange().endContainer,
           getActiveRange().endOffset,
           false,
+          { tabsKept: true },
         );
       }
 
