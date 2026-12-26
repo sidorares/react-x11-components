@@ -8113,6 +8113,26 @@ engine's pick where nothing names one, U+2010 where the font has it, and the
 string `hyphenate-character` names where a sheet does, an empty one showing
 nothing.
 That needs ntk 8.30.0's engine; the native engines draw none yet.
+`hyphens: auto` hyphenates a word where its language's patterns say, for an
+element with a `lang`, or one its document says it is in, where the optional
+peer `hyphen` is installed (`npm install hyphen`) and the engine draws the
+hyphen.
+Without the package, for a language it has no patterns for and on a native
+engine, a line breaks at the soft hyphens a page wrote and nowhere else in a
+word, as `manual` has it.
+A word that has a soft hyphen in it is broken there alone (CSS Text 3, 5.4),
+and `hyphenate-limit-chars` says how long a word has to be and how many
+letters it keeps on each line, five and two by themselves, and three after the
+hyphen in English and a few more.
+What a copy reads of the text has no hyphen in it.
+The patterns are TeX's, and `hyphen` ships them with no word of their
+licences, which their files name one by one: MIT, the LPPL and other free
+terms for most.
+Those with a copyleft licence alone (Czech, Hungarian, Armenian, Indonesian,
+Latvian, Macedonian, Cyrillic Serbian), and Romanian, which names none, are
+not used.
+`hyphenate-limit-lines` is read back and does nothing, and vertical text,
+Chinese, Japanese and Thai are not hyphenated.
 `dynamic-range-limit` (CSS Color HDR 1) is held the same way, since nothing here draws past SDR white: a `dynamic-range-limit-mix()` computes to each keyword's share of the whole, nested mixes and math functions worked out, a keyword alone where it has all of it.
 A computed style answers them by name as it answers its shorthands, so they
 are no items of its list, which a computed style made a dictionary would
