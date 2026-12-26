@@ -20,6 +20,7 @@ import {
   XK_ESCAPE,
   XK_HOME,
   XK_LEFT,
+  XK_PAGE_DOWN,
   XK_RETURN,
   XK_RIGHT,
   XK_SHIFT_L,
@@ -698,6 +699,30 @@ metric(
 );
 
 metric(
+  "Tab reaches a drawing's links and tabindex elements where it draws them, and none in a <defs> or that a style hides",
+  async () => {
+    // SVG 2, 15.6: none was a stop at all (WPT's
+    // focus-inside-hidden-svg-containers-01 to -04)
+    const { focused } = await renderBetween(
+      '<style>.off{display:none}</style><p><a id="a" href="#a">a</a></p>' +
+        '<svg width="100" height="20">' +
+        '<a id="b" href="#b"><rect width="10" height="10"/></a>' +
+        '<defs><rect id="defs" tabindex="0" width="10" height="10"/></defs>' +
+        '<g display="none"><a id="none" href="#n"><rect width="5" height="5"/></a></g>' +
+        '<g class="off"><rect id="ruled" tabindex="0" width="5" height="5"/></g>' +
+        '<rect id="c" tabindex="0" x="20" width="10" height="10"/>' +
+        '<rect id="d" tabindex="-1" x="40" width="10" height="10"/></svg>',
+    );
+    await tabs(2, focused);
+    assert.strictEqual(focused(), 'a');
+    for (const next of ['b', 'c', 'after']) {
+      await userEvent.tab();
+      assert.strictEqual(focused(), next);
+    }
+  },
+);
+
+metric(
   'a ring that stands past its line is drawn whole by a focus restyled in place',
   async () => {
     // The palette's ring stands two pixels round the link, past the line
@@ -829,6 +854,76 @@ metric(
     await act();
     assert.strictEqual(el.focusedElement?.attribs.id, 's15');
     assert.strictEqual(outlineOf(el, 's15')[0], 'auto', 'kept by a press');
+  },
+);
+
+metric(
+  "a list box's arrows, Page Up and Down, Home and End move its selection and show it, and Shift extends it",
+  async () => {
+    // Its keys did nothing (WPT's select-multiple-keyboard-selection)
+    const changes: unknown[] = [];
+    const options = Array.from(
+      { length: 7 },
+      (_, i) => `<option${i === 2 ? ' disabled' : ''}>${i + 1}`,
+    ).join('');
+    const { el } = await renderBetween(
+      `<select id="one" size="3">${options}</select>` +
+        `<select id="many" multiple>${options}</select>` +
+        `<select id="rl" size="3" style="writing-mode:vertical-rl">${options}` +
+        '</select>',
+      { onControlChange: (_: unknown, value: unknown) => changes.push(value) },
+    );
+    const chosen = (id: string) =>
+      (findById(el.document, id)!.children as DocElement[])
+        .filter((option) => option.attribs?.selected !== undefined)
+        .map(
+          (option) => (option.children[0] as unknown as { data: string }).data,
+        )
+        .join(' ');
+    const scrolled = (id: string) =>
+      el.scrollStateOf(findById(el.document, id)!)!;
+    const focus = (id: string) =>
+      act(async () => {
+        el.interactive!.focus(findById(el.document, id)!);
+      });
+    const key = (keysym: number, shift = false) =>
+      userEvent.key(keysym, { modifiers: shift ? ['Shift'] : [] });
+    await focus('one');
+    await key(XK_DOWN);
+    assert.strictEqual(chosen('one'), '1', 'the first, where none was');
+    await key(XK_UP);
+    assert.strictEqual(chosen('one'), '1', 'and no further');
+    await key(XK_DOWN);
+    await key(XK_DOWN);
+    assert.strictEqual(chosen('one'), '4', 'past a disabled one');
+    assert.ok(scrolled('one').y > 0, 'scrolled to show it');
+    await key(XK_END);
+    assert.strictEqual(chosen('one'), '7');
+    await key(XK_HOME);
+    assert.strictEqual(chosen('one'), '1');
+    assert.strictEqual(scrolled('one').y, 0);
+    await key(XK_PAGE_DOWN);
+    assert.strictEqual(chosen('one'), '4', 'as many rows as show, less one');
+    await key(XK_DOWN, true);
+    assert.strictEqual(chosen('one'), '5', 'one at a time');
+    assert.deepStrictEqual(changes, ['1', '2', '4', '7', '1', '4', '5']);
+
+    await focus('many');
+    await key(XK_DOWN);
+    await key(XK_DOWN, true);
+    await key(XK_DOWN, true);
+    assert.strictEqual(chosen('many'), '1 2 4', 'from the first to it');
+    await key(XK_UP, true);
+    assert.strictEqual(chosen('many'), '1 2', 'and back');
+    await key(XK_DOWN);
+    assert.strictEqual(chosen('many'), '4', 'alone again');
+
+    await focus('rl');
+    await key(XK_LEFT);
+    await key(XK_LEFT);
+    assert.strictEqual(chosen('rl'), '2', 'its rows go to the left');
+    await key(XK_RIGHT);
+    assert.strictEqual(chosen('rl'), '1');
   },
 );
 
