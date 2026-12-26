@@ -2059,15 +2059,21 @@ function fill(
       // — but a pixel of it at least in each column, where the edges a
       // break clones leave no room for it, or it would go on without end
       // (WPT's css-multicol/multicol-zero-height-003)
-      const start = goesOn ? tops[tops.length - 1] : from;
+      const end = bottom - foot;
+      const start = goesOn
+        ? tops[tops.length - 1]
+        : from +
+          (clones && end > 0
+            ? clones.start(i, true, from) - clones.start(i, false, from)
+            : 0);
       if (
         fixed &&
         foot - start < 1 - EPS &&
         (goesOn || i === head || bare(i, true))
       ) {
         over = true;
-        if (group.bottom - start > 1 + EPS) {
-          next(i, start + 1, true, start + 1 + bottom - foot);
+        if (group.bottom - end - start > 1 + EPS) {
+          next(i, start + 1, true, start + 1 + end);
         } else {
           i += 1;
           goesOn = false;
