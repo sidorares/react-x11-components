@@ -6433,6 +6433,10 @@ each styled all of the page again. Six things are load-bearing:
   a node, and its custom elements connected, from the handler's `addNode`.
   `<Html>` parsed it and restyles for it itself, so none of it goes
   through `_tell`.
+  **All of it is recorded before the observers hear of any** (`_moHeld`):
+  telling the realm enters it, whose microtasks run as the entry ends, so
+  told at the first record, an observer that set a script's `type` refreshed
+  the document, and the scripts after it were prepared as written.
 - **A frame's document with a script in it is parsed by the view that draws
   it, as a page's is** (`parseInto`, `HtmlSource.readInto`). The page's realm
   reads its markup once, for whether it has a script and so takes a realm of
