@@ -22486,7 +22486,9 @@ export function installDom(
       try {
         global.__message(
           message,
-          location.origin,
+          // the document's, which an `about:blank` window's address and a
+          // sandbox's do not say
+          documentOrigin(),
           from,
           moving,
           named,
@@ -72278,7 +72280,7 @@ export function installDom(
   /** Whether a message may go where `options` says it is meant for: any
    *  origin, this one, or one written as this one is (HTML 9.4.3). Every
    *  realm a message goes to here is this page's origin's. */
-  function originAllowed(options?: Any, to: string = location.origin): boolean {
+  function originAllowed(options?: Any, to = documentOrigin()): boolean {
     const target =
       options && typeof options === 'object'
         ? (options.targetOrigin ?? '/')
@@ -72315,11 +72317,13 @@ export function installDom(
     giveUp(list);
     if (!allowed) return;
     const source = incumbentWindow ?? G;
+    // the document's own (`deliverInto`)
+    const origin = documentOrigin();
     setTimer(
       () => {
         const ev = deliveredMessage('message', {
           data,
-          origin: location.origin,
+          origin,
           source,
           ports,
         });

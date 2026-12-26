@@ -952,6 +952,31 @@ test('a frame of another origin in a window a page opens answers the page, not t
   assert.equal(await s.until('heard re hello'), `true ${provider}`);
 });
 
+test("a message from an about:blank window is from its opener's origin, and a sandbox's from none", async () => {
+  const s = await scene(
+    pressed(`
+      const popup = window.open();
+      addEventListener('message', (e) => console.log('heard ' + e.data, e.origin));
+      const script = popup.document.createElement('script');
+      script.text = 'addEventListener("message", (e) => opener.postMessage("own " + e.origin, "*"));' +
+        'opener.postMessage("blank", "*");' +
+        'postMessage(1, "${APP}");';
+      popup.document.body.append(script);
+      const f = document.createElement('iframe');
+      f.sandbox = 'allow-scripts';
+      f.srcdoc = '<script>onmessage = (e) => parent.postMessage("sandbox " + e.origin, "*"); postMessage(1, "*");<\\/script>';
+      document.body.append(f);
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  const app = APP.slice(0, -1);
+  assert.equal(await s.until('heard blank'), app);
+  assert.equal(await s.until('heard own'), `${app} ${app}`);
+  assert.equal(await s.until('heard sandbox'), 'null null');
+});
+
 test('the host hears focus, and closing it by hand tells the opener', async () => {
   const s = await scene(
     pressed(`
