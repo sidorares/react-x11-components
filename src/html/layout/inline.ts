@@ -2281,8 +2281,7 @@ function linesOf(
       !clamp &&
       !cut &&
       !pretty &&
-      style.textJustify !== 'inter-character' &&
-      engineShares(fonts, runs, style.textJustify !== 'inter-word') &&
+      engineShares(fonts, runs, justification(style).between) &&
       engineJustifies(
         fonts,
         layoutOptions,

@@ -204,7 +204,7 @@ metric(
     const near = (a: number, b: number, what: string) =>
       assert.ok(Math.abs(a - b) < 0.5, `${what}: ${a}, not ${b}`);
     near(first[0], 0, 'the first letter');
-    const at = line.atomics.map((one) => one.box.x);
+    const at = line.atomics.map((one) => one.x);
     near(at[0], x + gap, 'the images');
     near(at[1], x + gap + 20, 'the two of them together');
     near(last[0], at[1] + 20 + gap, 'the letter after them');
