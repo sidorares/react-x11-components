@@ -2950,6 +2950,56 @@ withFonts(
   },
 );
 
+withFonts(
+  'a face whose outlines cannot be read is passed over, and the document is drawn',
+  async (t) => {
+    // a CFF table fontkit cannot decode opens as a font, and threw at the
+    // first glyph drawn: the document was left blank for one word in it
+    // (WPT's css-overflow/text-overflow-string-015, whose Hangul is a subset
+    // fontTools wrote). Here it is a TrueType's `glyf`, by the other's name.
+    const said = quiet(t);
+    const broken = woff2ToSfnt(REGULAR!, brotli)!.slice();
+    const tag = Buffer.from(broken.buffer, broken.byteOffset).indexOf('glyf');
+    assert.ok(tag > 0 && tag < 300, 'in the table directory');
+    broken.set(Buffer.from('CFF '), tag);
+    const asked: string[] = [];
+    const host: Answer = (r) => {
+      asked.push(r.url);
+      if (r.kind !== 'font') return null;
+      return { kind: 'font', bytes: r.url === 'b.woff2' ? BOLD! : broken };
+    };
+    const { node, result } = await mount(
+      '<style>@font-face { font-family: Doc;' +
+        '  src: url(c.otf), url(b.woff2) format("woff2") }' +
+        '@font-face { font-family: Alone; src: url(d.otf) }' +
+        '#p { font-family: Doc, monospace }' +
+        '#q { font-family: Alone, monospace }</style>' +
+        '<p id="p">x</p><p id="q">x</p>',
+      host,
+      {},
+      true,
+    );
+    await settle(node);
+    assert.deepStrictEqual(asked.sort(), ['b.woff2', 'c.otf', 'd.otf']);
+    assert.match(
+      boxOf(node, 'p').style.fontFamily,
+      /^html webfont [a-z]+, monospace$/,
+      'the next source',
+    );
+    assert.strictEqual(
+      familyOf(result.app as never, boxOf(node, 'p').style, 400),
+      'KaTeX_Main',
+    );
+    assert.match(
+      boxOf(node, 'q').style.fontFamily,
+      /^monospace\b/,
+      'and none, where there is no other',
+    );
+    assert.deepStrictEqual(said.errors, []);
+    assert.strictEqual(said.warned.length, 1, 'said once');
+  },
+);
+
 test('a face is asked for the instance a layout will ask it for', () => {
   const axis = (min: number, def: number, max: number) => ({
     min,

@@ -653,6 +653,65 @@ test('an underline reaches the text of what is inside, in its own colour', async
 });
 
 metric(
+  'each element that decorates a text draws its own lines through it',
+  async () => {
+    // CSS Text Decoration 3, 2.1: an underlined word in an underlined
+    // paragraph is underlined twice, the paragraph's line going on under it
+    // on the paragraph's baseline. A run said one line of each kind, so the
+    // word's took the place of the paragraph's (WPT's
+    // text-decoration-subelements-003,
+    // text-decoration-thickness-linethrough-descendant-004)
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;font:20px sans-serif;' +
+        'text-decoration-skip-ink:none}</style>' +
+        '<p id="u" style="text-decoration:underline #0000ff">over the ' +
+        '<sup id="s" style="text-decoration:underline #008000">raised</sup>' +
+        ' word</p>' +
+        '<p id="t" style="text-decoration:line-through #ff0000 6px">out ' +
+        '<b id="b" style="text-decoration:line-through #00ff00 1px">and</b>' +
+        ' out</p>',
+    );
+    const el = view(node);
+    const fills = await fillsOf(el);
+    const of = (color: string) => fills.filter((f) => f.style === color);
+    const across = (id: string): [number, number] => {
+      const texts = linesOf(el, id).flatMap((line) => line.texts);
+      const ends = texts.map(extentOf);
+      return [
+        Math.min(...ends.map((e) => e[0])),
+        Math.max(...ends.map((e) => e[1])),
+      ];
+    };
+    const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+    // the paragraph's line, one height from end to end
+    const blue = of('#0000ff').sort((a, b) => a.x - b.x);
+    const [from, to] = across('u');
+    assert.ok(blue.length > 0 && near(blue[0].x, from), 'from its start');
+    assert.ok(new Set(blue.map((f) => f.y)).size === 1, 'at one height');
+    blue.slice(1).forEach((f, i) => {
+      assert.ok(near(f.x, blue[i].x + blue[i].w), `unbroken at ${f.x}`);
+    });
+    const end = blue[blue.length - 1];
+    assert.ok(near(end.x + end.w, to), 'to its end');
+    // and the raised word's own, higher and under it alone
+    const [green] = of('#008000');
+    assert.ok(green && green.y < blue[0].y, 'on the raised baseline');
+    // a thick line through goes on behind a thin one inside it
+    const [first, last] = across('t');
+    const red = of('#ff0000');
+    assert.strictEqual(
+      red.reduce((sum, f) => sum + f.w, 0),
+      Math.ceil(last - first),
+      'across all of it',
+    );
+    const thin = fills.findIndex((f) => f.style === '#00ff00');
+    const thick = fills.map((f) => f.style).lastIndexOf('#ff0000');
+    assert.ok(thin > thick, 'the inner over the outer');
+    assert.strictEqual(fills[thin].h, 1);
+  },
+);
+
+metric(
   "a link's underline goes on under the space it ends on, and not where its line ends there",
   async () => {
     // the space white space collapses to is the first, in the element it
@@ -1363,10 +1422,9 @@ metric(
       a.some((line) => line.includes('aaa bbb')),
       `aaa and bbb on one line: ${JSON.stringify(a)}`,
     );
-    // the space the element ends on is its block's to break after, at the
-    // space of no advance that stands for the one after it
+    // the space the element ends on is its block's to break after
     assert.deepStrictEqual(
-      lineTextsOf(el, 'b').map((line) => line.replace(/\u200b/g, '').trim()),
+      lineTextsOf(el, 'b').map((line) => line.trim()),
       ['AA', 'BB'],
     );
   },
@@ -1419,11 +1477,7 @@ metric(
       '<style>p{margin:0;font:10px monospace}</style>' +
         `<p id="a" style="width:100px">${spans.join(' ')}</p>`,
     );
-    // the space of no advance a line may break at, where a space after
-    // the element's own collapsed, is none a line shows
-    const lines = lineTextsOf(view(node), 'a').map((line) =>
-      line.replace(/\u200b/g, '').trim(),
-    );
+    const lines = lineTextsOf(view(node), 'a').map((line) => line.trim());
     assert.ok(lines.length > 1, JSON.stringify(lines));
     for (const line of lines) {
       assert.match(line, /^w\d(\sw\d)*$/, JSON.stringify(lines));
@@ -1453,24 +1507,54 @@ metric(
     );
     const el = view(node);
     const lines = (id: string) =>
-      lineTextsOf(el, id).map((line) => line.replace(/[\s\u200b]+$/, ''));
+      lineTextsOf(el, id).map((line) => line.trimEnd());
     assert.deepStrictEqual(lines('a'), ['12345', '67890']);
     assert.deepStrictEqual(lines('b'), ['12345 67890']);
-    // the space of no advance that stands for it is no space a line shows
-    assert.deepStrictEqual(
-      lineTextsOf(el, 'c').map((line) => line.replace(/\u200b/g, '')),
-      ['12345 67890'],
+    assert.deepStrictEqual(lineTextsOf(el, 'c'), ['12345 67890']);
+  },
+);
+
+metric(
+  'a nowrap element’s space at a line’s end takes no room, with a collapsed space after it',
+  async () => {
+    // a line's last space goes (CSS Text 3, 4.1.2), whatever its own white
+    // space, and so its element is as wide as the text before it. With a
+    // space after it that collapsed it was drawn, the element's background
+    // with it: at the end of a block (WPT's CSS2 white-space-processing-044),
+    // before a forced break, and where the line breaks after it
+    const { node } = await render(
+      '<style>div{margin:0;font:10px monospace}span{white-space:nowrap}</style>' +
+        '<div><span id="word">12345</span></div>' +
+        '<div>\n<span id="end">12345 </span>\n</div>' +
+        '<div><span id="forced">12345 </span> <br>67890</div>' +
+        '<div style="width:7ch"><span id="wrapped">12345 </span> 67890</div>' +
+        '<div style="width:7ch"><span id="held">12345 </span> ' +
+        '<span>67890</span></div>' +
+        '<div><span id="inside">12345 </span> 67890</div>',
     );
+    const el = view(node);
+    const width = (id: string) => {
+      return el.elementRect(findById(el.document, id)!)!.width;
+    };
+    const word = width('word');
+    for (const id of ['end', 'forced', 'wrapped', 'held']) {
+      assert.ok(
+        Math.abs(width(id) - word) < 0.1,
+        `${id}: ${width(id)} for ${word}`,
+      );
+    }
+    // and in a line it is there, and the element's
+    assert.ok(width('inside') > word + 3, `inside: ${width('inside')}`);
   },
 );
 
 metric(
   'a copy across a collapsed space after nowrap text takes the space alone',
   async () => {
-    // the space of no advance a line breaks at, where the space after a
-    // `nowrap` element's own collapsed, is the engine's: what the document
-    // holds, and a copy of all of it, is the text as written, with no
-    // U+200B (WPT's white-space-wrap-after-nowrap-001 breaks there)
+    // a line breaks where the space after a `nowrap` element's own
+    // collapsed, and what the document holds, and a copy of all of it, is
+    // the text with that space gone and nothing in its place (WPT's
+    // white-space-wrap-after-nowrap-001 breaks there)
     const { node } = await render(
       '<style>div{margin:0;font:10px monospace;width:10ch}</style>' +
         '<div id="a" style="white-space:nowrap"><span style="white-space:normal">' +
@@ -1478,7 +1562,7 @@ metric(
     );
     const el = view(node);
     assert.deepStrictEqual(
-      lineTextsOf(el, 'a').map((line) => line.replace(/[\s\u200b]+$/, '')),
+      lineTextsOf(el, 'a').map((line) => line.trimEnd()),
       ['12345', '67890'],
       'still a break',
     );
