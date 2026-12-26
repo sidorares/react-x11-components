@@ -26,7 +26,7 @@
 // put back in the other order down the frame afterwards (`reflectFrame`),
 // each moved and none mirrored, so that its glyphs stay the right way up.
 import type { Box, LineBox, TextLayoutLike } from './boxes.js';
-import { COLUMN_PIECES, columned } from './boxes.js';
+import { COLUMN_PIECES, RUBY_COLUMNS, columned } from './boxes.js';
 import { LEGEND_PLACE, legendsPlaced } from './fieldset.js';
 import type { BoxShadow, ComputedStyle, WritingMode } from '../css/style.js';
 import { copyStyle, INLINE_BEFORE_ABSOLUTE } from '../css/style.js';
@@ -1021,7 +1021,16 @@ export function reflectFrame(
       REFLECTED.set(box, box.layoutSerial);
       reflectTable(box, move);
     }
-    if (container && leftToRight && REFLECTED.get(box) !== box.layoutSerial) {
+    // a ruby column's base and its annotations are placed about the line,
+    // whose over side is at the right in this flow too, and stack no way: put
+    // back across, an annotation was under its base, and the base off the
+    // line's middle (WPT's ruby-overhang-spaces-vertical-006)
+    if (
+      container &&
+      leftToRight &&
+      !RUBY_COLUMNS.has(box) &&
+      REFLECTED.get(box) !== box.layoutSerial
+    ) {
       REFLECTED.set(box, box.layoutSerial);
       const top = box.contentY;
       const bottom = top + (box === frame ? extent : box.contentHeight);
