@@ -116,6 +116,7 @@ import {
   requestsOriginKeying,
 } from './agent-cluster.js';
 import type {
+  HtmlSessionEntry,
   HtmlSessionHistory,
   SessionArrival,
   SessionRecord,
@@ -321,6 +322,22 @@ export function openWindowApart(
   );
 }
 
+/** The documents of each frame's session that were its `srcdoc`, by their
+ *  numbers: at their parent's address, which their entries have, and loaded
+ *  again from the attribute (`entryAddress`). */
+const SRCDOCS = new WeakMap<HtmlSessionHistory, Set<number>>();
+
+/** What an entry of a frame's session is loaded again from: its address, or
+ *  `about:srcdoc` for one of a `srcdoc` document (HTML 7.4.1.2, the entry's
+ *  document state's resource). Sent to its address, the frame showed the page
+ *  it is in. */
+function entryAddress(
+  session: HtmlSessionHistory,
+  entry: HtmlSessionEntry,
+): string {
+  return SRCDOCS.get(session)?.has(entry.document) ? 'about:srcdoc' : entry.url;
+}
+
 /**
  * What a frame's document's seams take of the page's and what is the
  * frame's own: where its `location` goes and its history steps (in the
@@ -387,9 +404,10 @@ export function frameSeams(
     },
     reload: () => {
       session.reload();
+      const { current } = session;
       host.navigateFrame(
         frame,
-        session.current?.url ?? url,
+        current ? entryAddress(session, current) : url,
         null,
         '',
         'reload',
@@ -401,7 +419,10 @@ export function frameSeams(
       const to = session.go(delta);
       // a step to another document's entry, which keeps what that entry was
       // made with: a blank's origin is not the stepping document's
-      if (to) host.navigateFrame(frame, to.url, null, '', 'traverse');
+      if (to) {
+        const at = entryAddress(session, to);
+        host.navigateFrame(frame, at, null, '', 'traverse');
+      }
     },
     // nothing of the window it is in is a frame's
     popup: null,
@@ -523,16 +544,21 @@ export class ScriptRunner {
     // window's opener, or the document a tab was opened from — or nothing,
     // the host's own navigation
     const sentBy = popup?.source ?? _options.sentBy;
-    // a document in a window of no opener is referred by what sent the
-    // window here, under that document's policy (HTML 7.4.2.2; Referrer
-    // Policy 3, 8.3): a tab a page opened, or the page's own window sent on.
-    // A popup's is its opener's (`WindowSlot`), and a frame's its own
-    if (!popup && !_link && _options.sentBy?.referrer) {
+    // a document is referred by what sent the window here, under that
+    // document's policy (HTML 7.4.2.2; Referrer Policy 3, 8.3): a tab a page
+    // opened, or a page's own window sent on; one a step or a reload makes
+    // again by what first did. A window's first document is its opener's
+    // (`WindowSlot.adopt`), and a frame's its own
+    const referring =
+      arrival?.type === 'traverse' || arrival?.type === 'reload'
+        ? arrival.sentBy
+        : _options.sentBy;
+    if (!_link && (!popup || popup.referred) && referring?.referrer) {
       this.host.referrer =
         determineReferrer(
-          _options.sentBy.referrer,
+          referring.referrer,
           url,
-          _options.sentBy.referrerPolicy ?? '',
+          referring.referrerPolicy ?? '',
         ) ?? '';
     }
     const sent =
@@ -1449,6 +1475,14 @@ export class ScriptRunner {
       // takes the place of its last entry (`takeFrameReplace`)
       if (session && this.host.takeFrameReplace(frame)) session.replace();
       const arrival = session ? arriveAt(session, url, seams.redirects) : null;
+      if (
+        session &&
+        arrival &&
+        this.host.frameAddressOf(frame) === 'about:srcdoc'
+      ) {
+        const kept = SRCDOCS.get(session) ?? new Set<number>();
+        SRCDOCS.set(session, kept.add(arrival.doc));
+      }
       seat = Object.assign(made, {
         runner: new ScriptRunner(
           document,
@@ -2383,6 +2417,13 @@ export class ScriptRunner {
     this.host.pauseTimers();
     this.host.contextCleanup();
     this._workers?.freeze();
+  }
+
+  /** The documents the window's session keeps to show again go, and are
+   *  loaded again where they are gone back to (`./session.ts`). */
+  forgetKept(): void {
+    const { session } = this.topmost._options;
+    if (session) forgetKept(session);
   }
 
   /** Something a frozen document cannot go on with came to it: it goes, as

@@ -211,3 +211,41 @@ test("requestResize gives a frame its document's size again, and a window in no 
     '200 320 NotAllowedError NotAllowedError',
   );
 });
+
+test('a frame hidden and shown again is where it was scrolled to', async () => {
+  // its pane is its view's, which goes with its box: shown again, the
+  // document started at its top (dom/events/scrolling/save-iframe-scroll-
+  // offset-when-display-none)
+  const doc = (script: string) =>
+    '<style>body{margin:0}</style>' +
+    `<div style='width:400px;height:900px'></div>${script}`;
+  const page = await scriptedPage(
+    // one with a realm of its own, and one of the page's
+    ['<script>1</script>', '']
+      .map(
+        (script, i) =>
+          `<iframe id="f${i}" style="border:0;width:100px;height:50px"` +
+          ` srcdoc="${doc(script)}"></iframe>`,
+      )
+      .join('') +
+      '<script>onload = async function () {' +
+      '  var frame = function () {' +
+      '    return new Promise(function (r) { requestAnimationFrame(r); }); };' +
+      '  var said = [];' +
+      '  for (var id of ["f0", "f1"]) {' +
+      '    var f = document.getElementById(id), w = f.contentWindow;' +
+      '    w.scrollTo(60, 300);' +
+      '    for (var i = 0; i < 40 && w.scrollX !== 60; i++) await frame();' +
+      '    said.push(w.scrollX, w.scrollY);' +
+      '    f.style.display = "none"; f.offsetTop;' +
+      '    for (i = 0; i < 5; i++) await frame();' +
+      '    f.style.display = "";' +
+      '    for (i = 0; i < 5; i++) await frame();' +
+      '    for (i = 0; i < 40 && w.scrollX !== 60; i++) await frame();' +
+      '    said.push(w.scrollX, w.scrollY);' +
+      '  }' +
+      '  console.log("at " + said.join(" "));' +
+      '};</script>',
+  );
+  assert.equal(await page.until('at'), '60 300 60 300 60 300 60 300');
+});

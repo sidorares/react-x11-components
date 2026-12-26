@@ -11980,6 +11980,35 @@ test("a page's scroll of the viewport there and back in one task is told, scroll
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'scroll|end');
 });
 
+test("the user's wheel ends a smooth scroll under way, where the page lets it scroll", async () => {
+  // CSSOM View 7 (WPT's css/cssom-view/user-scroll-interrupts-smooth-scroll,
+  // whose key starts one in its own `keydown` too): it went on to its end
+  // against the user
+  const doc = await hosted(
+    '<body style="margin: 0; height: 5000px"><p id="out"></p><script>' +
+      'var said = document.getElementById("out"), keep = false;' +
+      'addEventListener("wheel", function (e) {' +
+      '  if (keep) e.preventDefault();' +
+      '  scrollTo({ top: 1000, behavior: "smooth" });' +
+      '  var n = 0; requestAnimationFrame(function f() {' +
+      '    if (++n < 60 && scrollY < 1000) return requestAnimationFrame(f);' +
+      '    said.textContent += (scrollY < 1000 ? "ended" : "there") + "|";' +
+      '    scrollTo(0, 0); keep = true;' +
+      '  });' +
+      '}, { passive: false });</script>',
+    { pane: 300 },
+  );
+  const node = doc.view as unknown as DrawnNode;
+  const at = { dx: 0, dy: 100 - node.abs.height / 2, deltaY: 1 };
+  await act(async () => fireEvent.wheel(node, at));
+  assert.equal(await settled(doc, 'out', (t) => t !== '', 8000), 'ended|');
+  await act(async () => fireEvent.wheel(node, at));
+  assert.equal(
+    await settled(doc, 'out', (t) => t.length > 6, 8000),
+    'ended|there|',
+  );
+});
+
 test('a scroll container scrolls as a script sets it, reads back where it is, and is told its scroll', async () => {
   const doc = await hosted(
     '<style>body{margin:0}#s{height:100px;overflow:auto;border:2px solid;padding:3px}' +
@@ -23499,6 +23528,25 @@ test('a range out of the document, or collapsed where no text is, has no client 
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '0|0|true|0|true');
 });
 
+test('a range that ends between the halves of a character measures all of it', async () => {
+  // as every engine has it (WPT's cssom-view/range-client-rects-surrogate-
+  // indexing)
+  const doc = await hosted(
+    '<div id="a">\u{1F320}a\u{1F320}</div><p id="out"></p><script>' +
+      'var t = document.getElementById("a").firstChild, r = document.createRange();' +
+      'function w(s, e) { r.setStart(t, s); r.setEnd(t, e);' +
+      '  return r.getClientRects()[0].width; }' +
+      'var all = w(0, 5), out = [all > 0, w(1, 5) === all, w(0, 4) === all, w(1, 4) === all,' +
+      '  w(0, 1) === w(0, 2), w(0, 1) > 0, w(2, 3) < all];' +
+      'document.getElementById("out").textContent = out.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true true true true true true true',
+  );
+});
+
 test('a range follows the tree it is in, and takes and copies what it holds as DOM’s ranges do', async () => {
   const doc = await hosted(
     '<div id="box"><p id="p">12345</p><h1 id="h">Hello <em>Wonderful</em> Kitty</h1><p id="q">How?</p></div>' +
@@ -30650,9 +30698,11 @@ test("an animation's delay, iterations, direction and easing are drawn as Web An
     await frames(clock, 1);
     return drawnStyle(doc, 'd').opacity;
   };
-  // its delay filled backwards from a quarter in, then the first iteration
-  // forwards, the second backwards, part of a third, and held there
-  assert.equal(await at(0), 0.25);
+  // its delay filled backwards from a quarter in, where the step to a
+  // quarter has not been made yet (CSS Easing 2's "before flag"), then the
+  // first iteration forwards, the second backwards, part of a third, and
+  // held there
+  assert.equal(await at(0), 0);
   assert.equal(await at(750), 0.5);
   assert.equal(await at(1500), 0.75);
   assert.equal(await at(2400), 0);

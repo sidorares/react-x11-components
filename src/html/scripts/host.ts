@@ -255,6 +255,7 @@ import {
   expandShorthand,
   highlightSelectorValid,
   declarationTaken,
+  serializeIdent,
   specifiedValue,
   transitionSelectorValid,
   withoutHighlights,
@@ -272,6 +273,7 @@ import {
   BACKGROUND_LONGHANDS,
   backgroundLonghands,
   collapseBackgrounds,
+  positionLonghands,
 } from '../css/background-shorthand.js';
 import { eventPath, retarget, shadowIncludingHolds } from './event-path.js';
 import { NO_MODIFIERS } from '../dom-events.js';
@@ -1021,6 +1023,13 @@ export interface FetchResponse {
    *  response's range-requested flag): an opaque one is no answer
    *  to a request with none, which a worker can hand it to. */
   rangeRequested?: boolean;
+  /** Where the network answered it from, where that is a cache, a 304's
+   *  answer to one it asked about among them: what a page's resource timing
+   *  entry says. */
+  cached?: 'memory' | 'disk' | 'revalidated';
+  /** When the first informational (1xx) response to it came, on the clock a
+   *  page reads (`performance.now()`), if any. */
+  interimAt?: number;
 }
 
 /** A page's request as the facade hands it over, with what decides
@@ -2972,7 +2981,12 @@ function serializeDeclarations(
       collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
     ),
   )
-    .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
+    .map(
+      // a custom property's name as an identifier, its escapes put back: a
+      // `--a\;b` written `--a;b` read back as no property (CSSOM 6.7.2)
+      (d) =>
+        `${d.prop.startsWith('--') ? serializeIdent(d.prop) : d.prop}: ${d.value}${d.important ? ' !important' : ''};`,
+    )
     .join(' ');
 }
 
@@ -3032,6 +3046,13 @@ function declarationsIn(block: string | null | undefined) {
           : backgroundLonghands(specified ?? value);
       if (background) {
         return background.map(([prop, v]) => ({ ...d, prop, value: v }));
+      }
+    }
+    // and a position its two axes, where it says one
+    if (d.prop === 'background-position') {
+      const position = positionLonghands(value);
+      if (position) {
+        return position.map(([prop, v]) => ({ ...d, prop, value: v }));
       }
     }
     // and `mask`, where the layers' grammar reads it (`collapseMasks`)
@@ -3127,6 +3148,7 @@ function supersededBackgrounds<D extends { prop: string; important: boolean }>(
   decls: D[],
 ): D[] {
   const longhand = (prop: string) =>
+    prop === 'background-position' ||
     (BACKGROUND_LONGHANDS as readonly string[]).includes(prop);
   if (!decls.some((d) => d.prop === 'background')) return decls;
   const covers = (d: D) => d.prop === 'background' || longhand(d.prop);
@@ -8596,7 +8618,16 @@ export class DomHost {
   }
   /** A document: the drawn one, or one a page made. */
   private _isDocument(node: AnyNode): boolean {
-    return node === this.document || this._documents.has(node as Document);
+    if (node === this.document || this._documents.has(node as Document)) {
+      return true;
+    }
+    // another realm's of the page, whose nodes this one can hold: a node a
+    // frame's script made and the page took is the page's document's. A
+    // fragment is a `Document` of the tree's as well, and never one of these
+    return (
+      node instanceof Document &&
+      (this._frameOf.has(node) || this._s.runs.has(node))
+    );
   }
 
   /** The element a script focused that no widget or stop has taken yet
@@ -11875,6 +11906,7 @@ export class DomHost {
     [
       'byId',
       function (op, a, b, c, d) {
+        if (!text(a)) return 0;
         return this.idOf(
           elementsIn(
             b ? (this._node(b) as ParentNode) : this.document,
@@ -12018,10 +12050,15 @@ export class DomHost {
           .filter(Boolean);
         const root = this._node(a) as ParentNode;
         if (!wanted.length) return '';
+        // in quirks mode, with no regard to ASCII case (DOM 4.2.6.2)
+        const of = isQuirksDocument(this._ownerOf(root))
+          ? asciiLower
+          : (name: string) => name;
+        const names = wanted.map(of);
         return this._handOut(
           elementsIn(root, (el) => {
-            const has = (el.attribs.class ?? '').split(/[\t\n\f\r ]+/);
-            return wanted.every((w) => has.includes(w));
+            const has = of(el.attribs.class ?? '').split(/[\t\n\f\r ]+/);
+            return names.every((w) => has.includes(w));
           }),
         );
       },
@@ -16489,6 +16526,23 @@ export class DomHost {
       },
     ],
     [
+      // `top.close()` from a frame of another origin's (HTML 7.2.2.3): where
+      // it may send the top elsewhere, by its sandboxing flags or, with
+      // none, by a gesture behind it, and the window is a script's to close
+      'closeTop',
+      function (op, a, b, c, d) {
+        let top = this.frameParent;
+        if (!top) return null;
+        const gesture = this.entries?.call('__windowActivation', null) === true;
+        if (!this.mayNavigateTop(gesture) || (!this.sandbox && !gesture)) {
+          return null;
+        }
+        while (top.frameParent) top = top.frameParent;
+        top.windows?.close(0);
+        return null;
+      },
+    ],
+    [
       'navigateTop',
       function (op, a, b, c, d) {
         const to = this._resolve(text(a));
@@ -16998,6 +17052,16 @@ export class DomHost {
         return (
           doc instanceof Document &&
           ((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS) !== 0
+        );
+      },
+    ],
+    [
+      'downloadsSandboxed',
+      function (op, a, b, c, d) {
+        const doc = this._node(a);
+        return (
+          doc instanceof Document &&
+          ((this._s.sandboxes.get(doc) ?? 0) & SB_DOWNLOADS) !== 0
         );
       },
     ],
@@ -17782,6 +17846,12 @@ export class DomHost {
       'fullyActive',
       function (op, a, b, c, d) {
         return this._fullyActive();
+      },
+    ],
+    [
+      'documentActive',
+      function (op, a, b, c, d) {
+        return this._documentActive(this._node(a) as Document);
       },
     ],
     // a close request cancelled spent the user's activation it stood on,
@@ -19389,6 +19459,7 @@ export class DomHost {
             { ...options, pseudos } as Parameters<typeof compile>[1],
             keeps ? undefined : (scope as Element),
           ) as unknown as (el: Element) => boolean,
+        xml,
       );
     // what `:is()` and `:where()` forgive is taken out of them where the
     // selector does not compile as it is, and a `:has()` in a `:has()` is
@@ -26770,7 +26841,14 @@ export class DomHost {
         this._s.containers.get(doc) ?? parentRealm._containerAttributes(frame);
       const list = containerPolicy(container, parentOrigin).get(feature);
       value = list
-        ? allowlistMatches(list, origin)
+        ? allowlistMatches(list, origin) ||
+          // `'src'` of a `data:` URL is the document it brought, which no
+          // origin says, and none the frame went to after (WPT's
+          // iframe-allow)
+          (origin === 'null' &&
+            list.src === 'null' &&
+            container.data !== undefined &&
+            parentRealm._frameAt.get(frame) === container.data)
         : defaultAllowlist(feature) === '*' ||
           (origin !== 'null' && origin === parentOrigin);
     }
@@ -26830,11 +26908,14 @@ export class DomHost {
     const iframe = frame.name === 'iframe';
     const ownerOrigin = this._docOrigin(this._ownerOf(frame));
     let declared = ownerOrigin;
+    let data: string | undefined;
     if (this._frameSandbox(frame) & SB_ORIGIN) declared = 'null';
     else if (iframe && frame.attribs.srcdoc === undefined) {
       const raw = frame.attribs.src;
       if (raw !== undefined) {
-        declared = originOf(this._resolve(raw.trim(), frame, true)) || declared;
+        const url = this._resolve(raw.trim(), frame, true);
+        declared = originOf(url) || declared;
+        if (/^data:/i.test(url)) data = url;
       }
     }
     return {
@@ -26842,6 +26923,7 @@ export class DomHost {
       allow: frame.attribs.allow ?? '',
       allowfullscreen: frame.attribs.allowfullscreen !== undefined,
       declared,
+      data,
     };
   }
 
@@ -26894,6 +26976,22 @@ export class DomHost {
   private _fullyActive(): boolean {
     const frame = this._frameOf.get(this.document);
     return !frame || shadowIncludingRoot(frame) instanceof Document;
+  }
+
+  /** Whether a document of a browsing context is fully active (HTML 7.3.3),
+   *  whichever realm runs it: the one its frame shows, that frame in a
+   *  document that is, up to a window's own. Null for one that has none. */
+  private _documentActive(doc: Document): boolean | null {
+    let at = doc;
+    for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
+      const frame = this._frameOf.get(at);
+      if (!frame) return this._realmOf(at)?.document === at ? true : null;
+      if (this._frames.get(frame) !== at) return false;
+      const around = shadowIncludingRoot(frame);
+      if (!(around instanceof Document)) return false;
+      at = around;
+    }
+    return true;
   }
 
   private _recordersHeld: PageRecorders | null = null;
@@ -27689,7 +27787,16 @@ export class DomHost {
       status: response.status,
       headers: response.headers,
       ...(isPreflight(request) ? { preflight: true } : {}),
+      ...(response.interimAt !== undefined && {
+        interimAt: response.interimAt,
+      }),
     });
+    // the last hop's, which the entry tells of
+    if (clock) {
+      const { cached } = response;
+      clock.revalidated = cached === 'revalidated';
+      clock.cache = cached === 'revalidated' ? undefined : cached;
+    }
     return response;
   }
 
@@ -28824,6 +28931,7 @@ export class DomHost {
       hop.answered = performance.now();
       hop.status = fetched.status;
       hop.headers = fetched.headers;
+      hop.interimAt = fetched.interimAt;
     }
     if (cuts) {
       const disposition = headerOf(fetched.headers, 'content-disposition');

@@ -1154,6 +1154,12 @@ export default function Page(props: PageProps): ReactElement {
         // and the request goes on as a download, which only its shelf can
         // stop now
         download: (source) => {
+          // a window its sandbox lets save nothing stays as it was
+          if (props.popup?.downloads === false) {
+            controller.abort();
+            live.current.onFinish(seq);
+            return;
+          }
           saving = true;
           live.current.onFinish(seq);
           save(source, nextDownload(), controller);
