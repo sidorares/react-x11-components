@@ -46,6 +46,7 @@ import {
   columnLineTrim,
   contained,
   establishesBFC,
+  firstLineIn,
   firstFormattedLine,
   forgetOwnLayout,
   moveTo,
@@ -4652,6 +4653,9 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     }
   }
   const was = { x: box.x, y: box.y, width: box.width, height: box.height };
+  // the line an outside marker stands on, and where the strip has it
+  const line = box.marker ? firstLineIn(box) : null;
+  const marked = line && { line, x: line.x, y: line.y };
   // A box whose height is not what it holds came to — one of its own, or
   // one its content runs out of — is that tall across its pieces, the room
   // a break leaves at a column's foot taken out of it, as Blink consumes
@@ -4919,8 +4923,10 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       height: was.height,
     });
     if (box.marker) {
-      box.marker.x += to.dx(first);
-      box.marker.y += to.dy(first);
+      // with the line it stands on, which may be in a column after the
+      // one the item starts in (WPT's css-multicol/multicol-list-item-008)
+      box.marker.x += marked ? marked.line.x - marked.x : to.dx(first);
+      box.marker.y += marked ? marked.line.y - marked.y : to.dy(first);
     }
     box.x = x1;
     box.y = y1;

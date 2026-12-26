@@ -195,6 +195,36 @@ test('what is positioned in the columns is clipped in each by the box around it 
   }
 });
 
+test("a list item's marker goes to the column its first line does, where the item starts in the one before", async () => {
+  // WPT's css-multicol/multicol-list-item-008: an item whose first box,
+  // with no line in it, is at the foot of the first column, and its text at
+  // the top of the second. And one whose first line stays, a line after it
+  // going on
+  for (const [html, column, y] of [
+    ['<div style="height:10px"></div><div>one</div>', 1, 0],
+    ['one<br>two', 0, 40],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="' +
+        'font-size:10px;line-height:20px;columns:2;gap:0;column-fill:auto;' +
+        'width:200px;height:60px;orphans:1;widows:1">' +
+        `<div style="height:40px"></div><div id="i" style="display:` +
+        `list-item;margin-left:20px">${html}</div></div>`,
+    );
+    const { marker } = boxOf(view(node), 'i');
+    assert.ok(marker, 'a marker');
+    const edge = column * 100 + 20;
+    assert.ok(
+      marker.x < edge && marker.x > edge - 20,
+      `${marker.x} before ${edge}, ${html}`,
+    );
+    assert.ok(
+      marker.y >= y && marker.y < y + 20,
+      `${marker.y} on the line at ${y}, ${html}`,
+    );
+  }
+});
+
 test('what a box the columns cut holds past its last piece is clipped in each column it runs on into, as its pieces clip it', async () => {
   // WPT's css-break/overflow-clip-008: an `overflow-x: clip` box 200px
   // tall, cut into two of four columns of 25px, around a box 100px wide

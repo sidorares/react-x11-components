@@ -6926,7 +6926,7 @@ function whiteSpaceAlone(box: Box): boolean {
   );
 }
 
-function firstLineIn(box: Box): LineBox | null {
+export function firstLineIn(box: Box): LineBox | null {
   if (box.lines?.length) return box.lines[0];
   for (const child of box.children) {
     if (child.outOfFlow || child.isFloat) continue;
