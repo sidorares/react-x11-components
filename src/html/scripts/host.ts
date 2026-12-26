@@ -1127,6 +1127,9 @@ export interface HandleInternals {
    *  in CSS pixels (`HtmlViewNode.documentSize`): the root's
    *  `scrollWidth` and `scrollHeight`, laid out first. */
   documentSize(): { width: number; height: number };
+  /** What the viewport's classic scrollbars take of it, in CSS pixels
+   *  (`HtmlViewNode.viewportBarRoom`). */
+  viewportBarRoom?(): { width: number; height: number };
   /** The window's `requestResize()` (`HtmlViewNode.requestResize`): the
    *  `<iframe>` the document is shown in given its size, false where the
    *  document is shown in none or did not opt in. */
@@ -14621,6 +14624,24 @@ export class DomHost {
         this.flush();
         const size = this._handle.documentSize?.();
         return size ? `${size.width},${size.height}` : '';
+      },
+    ],
+    // what the viewport's scrollbars take of it, where they take room: the
+    // page's, or that of a frame's document of this realm's, or '' for
+    // none, which the root element's client box leaves out
+    [
+      'viewportBars',
+      function (op, a, b, c, d) {
+        this.flush();
+        const handle = a
+          ? (this._s.drawn.get(this._node(a) as Document) as
+              | { viewportBarRoom?(): { width: number; height: number } }
+              | undefined)
+          : this._handle;
+        const room = handle?.viewportBarRoom?.();
+        return room && (room.width || room.height)
+          ? `${room.width},${room.height}`
+          : '';
       },
     ],
     // a window's `requestResize()` (CSS Sizing 4, 5.3.2): its document's,

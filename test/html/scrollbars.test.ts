@@ -1,0 +1,263 @@
+// Classic scrollbars, which take room beside what they scroll
+// (`<Html scrollbars="classic">`, `layout/gutters.ts`; CSS Overflow 3, 3.2
+// and 3.3, CSS Scrollbars 1). The overlay ones, the default, are drawn over
+// it, and are `scroll.test.ts`'s.
+import { afterEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { act, cleanup, fireEvent, screen } from 'react-x11/test';
+import type { DrawnNode } from 'react-x11';
+
+import { Html } from '../../src/html/index.js';
+import type { HtmlViewNode } from '../../src/html/index.js';
+import { parseColor } from '../../src/html/css/values.js';
+import {
+  boxOf,
+  fillsOf,
+  findById,
+  h,
+  render,
+  renderScrolled,
+  view,
+} from './harness.js';
+
+afterEach(cleanup);
+
+const CLASSIC = { scrollbars: 'classic' };
+/** A bar's thickness, and a thin one's, in CSS pixels. */
+const BAR = 15;
+const THIN = 11;
+
+/** A box's border box's width and height, and its content box's. */
+function sizes(el: HtmlViewNode, id: string): number[] {
+  const box = boxOf(el, id);
+  return [box.width, box.height, box.contentWidth, box.contentHeight];
+}
+
+test('a classic scrollbar takes its room out of the content, and an overlay one none', async () => {
+  const source =
+    '<style>body{margin:0}.s{width:200px;height:100px;padding:5px;' +
+    'border:2px solid;overflow:scroll}.b{box-sizing:border-box}</style>' +
+    '<div class="s" id="content"><div id="in">x</div></div>' +
+    '<div class="s b" id="border"></div>';
+  const classic = view((await render(source, 400, CLASSIC)).node);
+  // the box is as wide and as tall as it says it is, and what it holds is in
+  // what the bars leave
+  assert.deepEqual(sizes(classic, 'content'), [214, 114, 185, 85]);
+  assert.equal(boxOf(classic, 'in').width, 185);
+  assert.deepEqual(sizes(classic, 'border'), [200, 100, 171, 71]);
+  const state = classic.scrollStateOf(findById(classic, 'content') as never)!;
+  assert.deepEqual([state.clientWidth, state.clientHeight], [195, 95]);
+  cleanup();
+  const overlay = view((await render(source, 400)).node);
+  assert.deepEqual(sizes(overlay, 'content'), [214, 114, 200, 100]);
+});
+
+test('an auto box has the bars what it holds overflows along, one where it brings the other, and neither once it fits', async () => {
+  const doc = (height: number, width = '100%') =>
+    '<style>body{margin:0}#s{width:200px;height:100px;overflow:auto}</style>' +
+    `<div id="s"><div id="in" style="width:${width};height:${height}px"></div></div>`;
+  const { node, result } = await render(doc(300), 400, CLASSIC);
+  const el = view(node);
+  const show = async (source: string) => {
+    await act(() =>
+      result.rerender(
+        h(
+          'box',
+          { style: { width: 400, flexDirection: 'column' } },
+          h(Html, {
+            source,
+            partial: false,
+            'data-testname': 'doc',
+            scrollbars: 'classic',
+          }),
+        ),
+      ),
+    );
+    await act();
+    return sizes(view(screen.getByTestName('doc') as DrawnNode), 's').slice(2);
+  };
+  assert.deepEqual(sizes(el, 's').slice(2), [200 - BAR, 100], 'down its side');
+  assert.equal(boxOf(el, 'in').width, 200 - BAR);
+  assert.deepEqual(await show(doc(50)), [200, 100], 'gone where it fits');
+  assert.deepEqual(await show(doc(50, '300px')), [200, 100 - BAR], 'along it');
+  // 195px fits across until the bar down the side is there
+  assert.deepEqual(
+    await show(doc(300, '195px')),
+    [200 - BAR, 100 - BAR],
+    'one brings the other',
+  );
+  // and with room for all of it but for the bars themselves, neither stays
+  assert.deepEqual(await show(doc(95, '195px')), [200, 100], 'neither');
+});
+
+test("a box its content sizes has room for its bars as well, and a box's limits are the box's", async () => {
+  const { node } = await render(
+    '<style>body{margin:0}i{display:block;width:80px;height:40px}' +
+      '.f{float:left;clear:both}</style>' +
+      '<div class="f" id="wide" style="overflow-y:scroll"><i></i></div>' +
+      '<div class="f" id="tall" style="overflow-x:scroll"><i></i></div>' +
+      '<div class="f" id="max" style="overflow-y:auto;max-height:30px"><i></i></div>' +
+      '<div class="f" id="most" style="overflow:scroll;max-width:60px;max-height:30px"><i></i></div>' +
+      '<div style="display:flex;clear:both"><div id="item" ' +
+      'style="overflow-y:scroll;flex:0 0 100px"><i></i></div></div>' +
+      '<div style="display:grid;grid-template-columns:120px"><div id="cell" ' +
+      'style="overflow-y:scroll;height:20px"><i></i></div></div>',
+    400,
+    CLASSIC,
+  );
+  const el = view(node);
+  assert.deepEqual(sizes(el, 'wide'), [80 + BAR, 40, 80, 40]);
+  assert.deepEqual(sizes(el, 'tall'), [80, 40 + BAR, 80, 40]);
+  assert.deepEqual(sizes(el, 'max'), [80 + BAR, 30, 80, 30]);
+  assert.deepEqual(sizes(el, 'most'), [60, 30, 60 - BAR, 30 - BAR]);
+  assert.deepEqual(sizes(el, 'item'), [100, 40, 100 - BAR, 40]);
+  assert.deepEqual(sizes(el, 'cell'), [120, 20, 120 - BAR, 20]);
+});
+
+test('scrollbar-gutter keeps the room of a bar that does not show, on both sides where it says so, and scrollbar-width and ::-webkit-scrollbar say how much', async () => {
+  const boxes: [string, string, number, number][] = [
+    // its width, and where what it holds starts across it
+    ['auto', '', 200, 0],
+    ['stable', 'scrollbar-gutter:stable', 200 - BAR, 0],
+    ['both', 'scrollbar-gutter:stable both-edges', 200 - 2 * BAR, BAR],
+    ['hidden', 'scrollbar-gutter:stable;overflow:hidden', 200 - BAR, 0],
+    ['clip', 'scrollbar-gutter:stable;overflow:clip', 200, 0],
+    ['rtl', 'overflow-y:scroll;direction:rtl', 200 - BAR, BAR],
+    ['thin', 'overflow-y:scroll;scrollbar-width:thin', 200 - THIN, 0],
+    ['none', 'overflow-y:scroll;scrollbar-width:none', 200, 0],
+    ['webkit', 'overflow-y:scroll', 200, 0],
+    // which the standard's own property overrides
+    ['colored', 'overflow-y:scroll;scrollbar-color:red blue', 200 - BAR, 0],
+  ];
+  const { node } = await render(
+    '<style>body{margin:0}.s{width:200px;height:20px;overflow:auto}' +
+      '#webkit::-webkit-scrollbar,#colored::-webkit-scrollbar{display:none}' +
+      '</style>' +
+      boxes
+        .map(
+          ([id, style]) =>
+            `<div class="s" id="${id}" style="${style}"><p id="${id}-in" ` +
+            'style="margin:0;height:5px"></p></div>',
+        )
+        .join('') +
+      // across a vertical box's lines is its bar along its bottom
+      '<div class="s" id="vertical" style="writing-mode:vertical-rl;' +
+      'height:100px;scrollbar-gutter:stable"></div>',
+    400,
+    CLASSIC,
+  );
+  const el = view(node);
+  for (const [id, , width, left] of boxes) {
+    const inner = boxOf(el, `${id}-in`);
+    assert.deepEqual([inner.width, inner.x], [width, left], id);
+  }
+  assert.deepEqual(sizes(el, 'vertical'), [200, 100, 200, 100 - BAR]);
+});
+
+test('the viewport has classic bars where the document is taller than the pane that scrolls it, and its root is laid out beside them', async () => {
+  const doc = (height: number, style = '') =>
+    `<!doctype html><style>html{${style}}body{margin:0}</style>` +
+    `<div id="tall" style="height:${height}px"></div>`;
+  const props = { ...CLASSIC };
+  const width = async (source: string) => {
+    const { el } = await renderScrolled(source, 200, 400, props);
+    const at = boxOf(el, 'tall').width;
+    const room = el.viewportBarRoom();
+    cleanup();
+    return [at, room.width, room.height];
+  };
+  assert.deepEqual(await width(doc(500)), [400 - BAR, BAR, 0]);
+  assert.deepEqual(await width(doc(100)), [400, 0, 0], 'none where it fits');
+  assert.deepEqual(await width(doc(500, 'overflow:hidden')), [400, 0, 0]);
+  assert.deepEqual(
+    await width(doc(100, 'overflow:scroll')),
+    [400 - BAR, BAR, BAR],
+    'both where it says scroll',
+  );
+  assert.deepEqual(await width(doc(500, 'scrollbar-width:none')), [400, 0, 0]);
+  assert.deepEqual(await width(doc(500, 'scrollbar-width:thin')), [
+    400 - THIN,
+    THIN,
+    0,
+  ]);
+  // a gutter with no bar in it is no part of the scrollbars' room, which is
+  // what the root's `clientWidth` leaves out
+  assert.deepEqual(await width(doc(100, 'scrollbar-gutter:stable')), [
+    400 - BAR,
+    0,
+    0,
+  ]);
+  // and overlay ones take none
+  const { el } = await renderScrolled(doc(500), 200, 400);
+  assert.equal(boxOf(el, 'tall').width, 400);
+});
+
+test("a classic bar is a track beside the content with a thumb in it, in scrollbar-color's colours, and the box's border is its own", async () => {
+  const { node } = await render(
+    '<style>body{margin:0}#s{width:100px;height:100px;overflow:scroll;' +
+      'border:4px solid #0000ff;background:#00ff00;' +
+      'scrollbar-color:#ff0000 #ffff00}#s div{height:170px}</style>' +
+      '<div id="s"><div></div></div>',
+    400,
+    CLASSIC,
+  );
+  const fills = await fillsOf(view(node));
+  const of = (color: string) =>
+    fills
+      .filter((f) => f.style === parseColor(color))
+      .map((f) => [f.x, f.y, f.w, f.h]);
+  // down its right, along its bottom and the corner between
+  assert.deepEqual(of('#ffff00'), [
+    [89, 4, BAR, 85],
+    [4, 89, 85, BAR],
+    [89, 89, BAR, BAR],
+  ]);
+  // one thumb, half as long as the track, 3px inside it: nothing overflows
+  // across
+  assert.deepEqual(of('#ff0000'), [[92, 4, BAR - 6, 42.5]]);
+  // its background is under the bars, to its border
+  const [ground] = of('#00ff00');
+  assert.deepEqual(ground.slice(2), [108, 108]);
+});
+
+test("a press on a classic bar's track pages what it scrolls and a drag of its thumb scrolls it, the viewport's as much as a box's", async () => {
+  const { el } = await renderScrolled(
+    '<!doctype html><style>body{margin:0}#s{height:100px;overflow-y:scroll}' +
+      '#s div{height:400px}#after{height:500px}</style>' +
+      '<div id="s"><div></div></div><div id="after"></div>',
+    200,
+    400,
+    CLASSIC,
+  );
+  const target = el as unknown as DrawnNode;
+  const box = findById(el, 's') as never;
+  const pane = (): number => {
+    let at = target.parent as unknown as { scrollY?: number; parent: never };
+    while (typeof at.scrollY !== 'number') at = at.parent;
+    return at.scrollY;
+  };
+  const at = (x: number, y: number) => ({
+    dx: x - (el.abs.x + el.abs.width / 2),
+    dy: y - (el.abs.y + el.abs.height / 2),
+  });
+  const press = async (x: number, y: number, to?: number) => {
+    await act(async () => fireEvent.mouseDown(target, at(x, y)));
+    if (to !== undefined) {
+      await act(async () => fireEvent.mouseMove(target, at(x, to)));
+    }
+    await act(async () => fireEvent.mouseUp(target, at(x, to ?? y)));
+    await act();
+  };
+  // the box's bar is beside the viewport's: its track, below its thumb
+  const inner = 400 - BAR - BAR / 2;
+  await press(inner, 90);
+  assert.equal(el.scrollStateOf(box)!.y, 100, 'a page');
+  await press(inner, 40, 15);
+  assert.equal(el.scrollStateOf(box)!.y, 0, 'its thumb dragged back');
+  assert.equal(pane(), 0);
+  const outer = 400 - BAR / 2;
+  await press(outer, 190);
+  assert.equal(pane(), 200, 'a page of the document');
+  await press(outer, 75, 250);
+  assert.equal(pane(), 400, 'its thumb dragged to the end');
+});

@@ -1181,6 +1181,10 @@ function Tab(props: {
       key: n,
       source: doc.source,
       contentType: doc.contentType,
+      // the bars wpt.fyi's browsers run the suite with, which take room:
+      // WPT's scrollbar tests measure it
+      scrollbars:
+        process.env.WPT_SCROLLBARS === 'overlay' ? 'overlay' : 'classic',
       charset: doc.charset,
       partial: false,
       ...(main && display && { foldingScreen: display }),

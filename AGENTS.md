@@ -14948,6 +14948,26 @@ in-flow bounds, is taken where the flow has it and never cut, so **anything
 new `reachOf` takes of what a child draws is plain or out of the flow**,
 which the group holds, and only its margin box is not.
 
+**A classic scrollbar's room is in its box's border while the box is laid
+out** (`<Html scrollbars="classic">`, `layout/gutters.ts`, `takeGutter` in
+`resolveEdges`). So whatever is measured from the padding box — the
+content's width, the clip, what a positioned box is placed against,
+`clientWidth` — leaves the bar out with no reader knowing, and overlay bars,
+the default, take none of it. Four things are load-bearing. **A width or a
+height of the box's own adds `setExtraX` and `setExtraY`, never
+`horizontalExtra` and `verticalExtra`**: `width: 200px` is 200 with the bar in
+it, so anything new that turns a `content-box` size into a border box, or the
+other way, asks them. **What draws the box's own background or border goes
+through `ownBorders`**, or its right border is as wide as the bar. **Which
+`auto` bars show is a layout's to say** (`settleBars`), and the document is
+laid out again for each that came or went, kept by element so that the next
+layout starts from it; a bar goes only the first time round, or one that
+fits without itself comes and goes for good. And **the viewport's bars are the
+document's to draw** (`_viewportBars`), pinned as the pane's scroll blits, its
+layout width less the bar while `_laidOutWidth`, media queries and `vw` stay
+the pane's. WPT's runner lays out with them, as wpt.fyi's browsers do
+(`WPT_SCROLLBARS=overlay` turns them off).
+
 Three things sit on that. **A sticky box is placed again at every scroll
 of its container and after every layout** (`restickWithin`,
 `restickAll`), from where the flow has it: `STUCK` holds how far it was

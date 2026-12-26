@@ -781,6 +781,9 @@ export interface InternalHtmlProps extends HtmlProps {
   /** The scheme a frame's document is told the reader prefers, its
    *  `<iframe>`'s (`RootLook.preferredScheme`). */
   _preferredScheme?: 'light' | 'dark';
+  /** False where the viewport shows no classic scrollbars whatever its
+   *  document says: an `<iframe scrolling="no">`'s. */
+  _viewportBars?: false;
   /** The `<iframe>` a frame's document is drawn in (`Cascade.frameElement`). */
   _frameElement?: Element;
   /** The origin of the document the `<iframe>` is in, which a document's
@@ -1262,6 +1265,7 @@ export function useScriptedHtml(
         animate: p.animate,
         reducedMotion: p.reducedMotion,
         selectionColor: p.selectionColor,
+        scrollbars: p.scrollbars,
         onPickFiles: p.onPickFiles,
       },
     };

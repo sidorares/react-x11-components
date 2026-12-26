@@ -11950,12 +11950,18 @@ export class Cascade {
    * both at `display: none`, and the vertical one at `width: 0` and the
    * horizontal one at `height: 0`, as Chrome and Safari have it. Pages
    * hide a carousel's bar so, often beside `scrollbar-width: none`, which
-   * the computed style holds. Kept by element, as a placeholder's is.
+   * the computed style holds. It hides nothing where `scrollbar-width` or
+   * `scrollbar-color` is set. Kept by element, as a placeholder's is.
    */
   scrollbarHidden(
     el: Element,
     style: ComputedStyle,
   ): { x: boolean; y: boolean } {
+    // which says nothing where the standard's own properties do (CSS
+    // Scrollbars 1, and WPT's scrollbar-width-016)
+    if (style.scrollbarWidth !== 'auto' || style.scrollbarThumbColor !== null) {
+      return SHOWN;
+    }
     const index = this._pseudo.scrollbar;
     if (!index.size || !index.reaches(el)) return SHOWN;
     const candidates: Candidate[] = [];

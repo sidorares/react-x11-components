@@ -56,6 +56,8 @@ import {
   turnsUp,
 } from './writing.js';
 import type { Box, BoxTree, LineBox } from './boxes.js';
+import { GUTTERS, NO_GUTTER, gutters } from './gutters.js';
+import type { Gutter } from './gutters.js';
 import { clipsOverflow, containingBlockOf, hasRect, holds } from '../paint.js';
 
 /** Where a scroll container is scrolled to, in CSS pixels from the start
@@ -1597,6 +1599,213 @@ export interface ScrollBar {
   /** How far the thumb and the content can travel. */
   travel: number;
   range: number;
+  /** The track of a classic bar, as wide as the room it takes
+   *  (`gutters.ts`), which is drawn under the thumb; none for one that is
+   *  drawn over the content. */
+  track?: { x: number; y: number; width: number; height: number };
+}
+
+/** Which bars an `auto` box showed as it was last laid out, 1 for the one
+ *  along its bottom and 2 for the one down its side: by its element, which a
+ *  build keeps. */
+const AUTO_BARS = new WeakMap<Element, number>();
+
+/** The boxes laid out in the pass under way that show a bar only where what
+ *  they hold overflows (`settleBars`). */
+let autoBarred = new Set<Box>();
+
+/**
+ * Take the room a box's classic scrollbars need out of it, inside its border
+ * (`gutters.ts`; CSS Overflow 3, 3.2 and 3.3), as its edges are resolved: a
+ * bar down the side the page has at its right, or its left where it reads
+ * right to left, and one along its bottom, each where its `overflow` is
+ * `scroll`, or is `auto` and what it held overflowed as it was last laid
+ * out; and what `scrollbar-gutter: stable` keeps for the bar its content's
+ * lines run up to, on both sides under `both-edges`.
+ */
+export function takeGutter(box: Box): void {
+  const bars = gutters.bars;
+  const style = box.style;
+  if (!bars || !scrolls(style)) return;
+  const was = gutters.any ? GUTTERS.get(box) : undefined;
+  let gutter: Gutter | null = null;
+  if (
+    style.scrollbarWidth !== 'none' &&
+    box.kind !== 'replaced' &&
+    isScroller(box)
+  ) {
+    const auto = style.overflowX === 'auto' || style.overflowY === 'auto';
+    if (auto) autoBarred.add(box);
+    const shown = auto ? (AUTO_BARS.get(box.el!) ?? 0) : 0;
+    let x = style.overflowX === 'scroll' || (shown & 1) !== 0;
+    let y = style.overflowY === 'scroll' || (shown & 2) !== 0;
+    const turns = framed.any ? quarterTurnsOf(box) : 0;
+    const keeps = style.passive?.['scrollbar-gutter'];
+    // the bar at the end of its lines: down its side where they run across
+    // the page, and along its bottom where they run down it
+    const across = style.writingMode === 'horizontal-tb';
+    const stable =
+      typeof keeps === 'string' && keeps.startsWith('stable')
+        ? across === (turns % 2 === 0)
+          ? 'y'
+          : 'x'
+        : null;
+    if (x || y || stable) {
+      const hidden = bars.hidden(box);
+      if (hidden.x) x = false;
+      if (hidden.y) y = false;
+      const size = style.scrollbarWidth === 'thin' ? bars.thin : bars.thickness;
+      const takesX = x || (stable === 'x' && !hidden.x);
+      const takesY = y || (stable === 'y' && !hidden.y);
+      if (takesX || takesY) {
+        gutter = { ...NO_GUTTER, x, y };
+        const both = keeps === 'stable both-edges';
+        // the page's right for the bar that runs down the page and its
+        // bottom for the other, on whichever side of the box a frame of a
+        // writing mode has them (`scrollBarsOf`)
+        if (takesY) {
+          const left =
+            turns === 0
+              ? across && style.direction === 'rtl'
+              : turns === 2 || turns === 3;
+          gutter.atLeft = left;
+          if (left || (both && stable === 'y')) gutter.left = size;
+          if (!left || (both && stable === 'y')) gutter.right = size;
+        }
+        if (takesX) {
+          const top = turns === 1 || turns === 2;
+          gutter.atTop = top;
+          if (top || (both && stable === 'x')) gutter.top = size;
+          if (!top || (both && stable === 'x')) gutter.bottom = size;
+        }
+      }
+    }
+  }
+  if (!gutter) {
+    if (was) GUTTERS.delete(box);
+    return;
+  }
+  gutters.any = true;
+  GUTTERS.set(box, gutter);
+  box.borderTop += gutter.top;
+  box.borderRight += gutter.right;
+  box.borderBottom += gutter.bottom;
+  box.borderLeft += gutter.left;
+}
+
+/** Whether a bar shows where `content` is what is scrolled along it,
+ *  `client` the scrollport's size with the bars there are, `other` the room
+ *  the bar across from it takes, and `shows` whether it shows now. One that
+ *  shows goes only where `drops` says. */
+function barNeeded(
+  shows: boolean,
+  content: number,
+  client: number,
+  drops: boolean,
+): boolean {
+  if (content > client + 0.5) return true;
+  return shows && !drops;
+}
+
+/**
+ * Work out again which bars the boxes the last pass laid out show, and the
+ * viewport, where their `overflow` is `auto`: the ones that overflow, on
+ * either axis, and not one that is there only because the other is. The
+ * boxes whose bars changed, for the document to be laid out again with, or
+ * null where none did. A bar that shows goes only where `drops` is true.
+ */
+export function settleBars(
+  tree: BoxTree,
+  document: { width: number; height: number },
+  viewportHeight: number,
+  drops: boolean,
+): Box[] | null {
+  const seen = autoBarred;
+  autoBarred = new Set();
+  const moved: Box[] = [];
+  for (const box of seen) {
+    const state = scrollStateOf(box);
+    const gutter = GUTTERS.get(box) ?? NO_GUTTER;
+    const was = AUTO_BARS.get(box.el!) ?? 0;
+    const autoX = box.style.overflowX === 'auto';
+    const autoY = box.style.overflowY === 'auto';
+    let x =
+      autoX &&
+      barNeeded((was & 1) !== 0, state.width, state.clientWidth, drops);
+    let y =
+      autoY &&
+      barNeeded((was & 2) !== 0, state.height, state.clientHeight, drops);
+    if (
+      was === 3 &&
+      drops &&
+      state.width <= state.clientWidth + gutter.left + gutter.right + 0.5 &&
+      state.height <= state.clientHeight + gutter.top + gutter.bottom + 0.5
+    ) {
+      x = false;
+      y = false;
+    }
+    const now = (x ? 1 : 0) | (y ? 2 : 0);
+    if (now === was) continue;
+    AUTO_BARS.set(box.el!, now);
+    moved.push(box);
+  }
+  const viewport = tree.classicBars?.viewport;
+  let turned = false;
+  if (viewport) {
+    const gutter = viewportGutter(tree);
+    const flow = tree.viewportOverflow;
+    const across = viewportAcross(tree) - gutter.left - gutter.right;
+    const down = viewportHeight - gutter.bottom;
+    const x =
+      flow.x === 'auto' &&
+      barNeeded(viewport.overflowsX, document.width, across, drops);
+    const y =
+      flow.y === 'auto' &&
+      barNeeded(viewport.overflowsY, document.height, down, drops);
+    if (x !== viewport.overflowsX || y !== viewport.overflowsY) {
+      viewport.overflowsX = x;
+      viewport.overflowsY = y;
+      turned = true;
+    }
+  }
+  return moved.length || turned ? moved : null;
+}
+
+/** How wide the viewport a tree was last laid out in is, its bars in it. */
+const VIEWPORT_ACROSS = new WeakMap<BoxTree, number>();
+
+function viewportAcross(tree: BoxTree): number {
+  return VIEWPORT_ACROSS.get(tree) ?? 0;
+}
+
+/** The room the viewport's classic bars take of a layout `width` across,
+ *  noted for `settleBars`. */
+export function takeViewportGutter(tree: BoxTree, width: number): Gutter {
+  if (!tree.classicBars) return NO_GUTTER;
+  VIEWPORT_ACROSS.set(tree, width);
+  return viewportGutter(tree);
+}
+
+/** The room the viewport's classic scrollbars take, and which show: what
+ *  its root element's `overflow`, or its body's, `scrollbar-gutter` and
+ *  `scrollbar-width` say (CSS Overflow 3, 3.3; CSS Scrollbars 1). */
+export function viewportGutter(tree: BoxTree): Gutter {
+  const bars = tree.classicBars;
+  const viewport = bars?.viewport;
+  if (!bars || !viewport || viewport.width === 'none') return NO_GUTTER;
+  const flow = tree.viewportOverflow;
+  const x = (flow.x === 'scroll' || viewport.overflowsX) && !viewport.hidden.x;
+  const y = (flow.y === 'scroll' || viewport.overflowsY) && !viewport.hidden.y;
+  const stable = viewport.gutter.startsWith('stable') && !viewport.hidden.y;
+  if (!x && !y && !stable) return NO_GUTTER;
+  const size = viewport.width === 'thin' ? bars.thin : bars.thickness;
+  return {
+    ...NO_GUTTER,
+    x,
+    y,
+    right: y || stable ? size : 0,
+    bottom: x ? size : 0,
+  };
 }
 
 /** Core's bar: 6 logical pixels thick (4 where `scrollbar-width: thin`),
@@ -1625,11 +1834,24 @@ export function barStrips(
 ): { x: number; y: number; width: number; height: number }[] {
   if (!isScroller(box) || box.style.scrollbarWidth === 'none') return [];
   if (!wheelScrolls(box, 'x') && !wheelScrolls(box, 'y')) return [];
-  const t = (BAR + BAR_INSET + 1) * scale;
-  const x = box.x + box.borderLeft;
-  const y = box.y + box.borderTop;
-  const w = Math.max(0, box.width - box.borderLeft - box.borderRight);
-  const h = Math.max(0, box.height - box.borderTop - box.borderBottom);
+  // and a classic one's room is outside what its border leaves
+  const gutter = (gutters.any && GUTTERS.get(box)) || NO_GUTTER;
+  const t =
+    1 * scale +
+    Math.max(
+      (BAR + BAR_INSET) * scale,
+      gutter.top,
+      gutter.right,
+      gutter.bottom,
+      gutter.left,
+    );
+  const x = box.x + box.borderLeft - gutter.left;
+  const y = box.y + box.borderTop - gutter.top;
+  const w = Math.max(0, box.x + box.width - box.borderRight + gutter.right - x);
+  const h = Math.max(
+    0,
+    box.y + box.height - box.borderBottom + gutter.bottom - y,
+  );
   if (!(w > 0 && h > 0)) return [];
   const a = Math.min(t, w);
   const b = Math.min(t, h);
@@ -1657,7 +1879,28 @@ export function scrollBarsOf(
   box: Box,
   scale: number,
   hiddenOf?: (box: Box) => { x: boolean; y: boolean },
+  /** Whether the document's bars are classic, which its layout made room
+   *  for: what shows is what took it. */
+  classic = false,
 ): ScrollBar[] {
+  if (classic) {
+    const gutter = gutters.any ? GUTTERS.get(box) : undefined;
+    if (!gutter || (!gutter.x && !gutter.y)) return [];
+    const state = scrollStateOf(box);
+    const turns = framed.any ? quarterTurnsOf(box) : 0;
+    return classicBarsIn(
+      {
+        x: box.x + box.borderLeft - gutter.left,
+        y: box.y + box.borderTop - gutter.top,
+        width: box.width - box.borderLeft - box.borderRight,
+        height: box.height - box.borderTop - box.borderBottom,
+      },
+      gutter,
+      state,
+      scale,
+      { x: turns === 2 || turns === 3, y: turns === 1 || turns === 2 },
+    );
+  }
   const wheelX = wheelScrolls(box, 'x');
   const wheelY = wheelScrolls(box, 'y');
   if (!wheelX && !wheelY) return [];
@@ -1734,6 +1977,81 @@ export function scrollBarsOf(
     }
   }
   return bars;
+}
+
+/** How far inside a classic bar's track its thumb is. */
+const CLASSIC_INSET = 3;
+
+/**
+ * The classic bars around a scrollport: `port` its corner with the room at
+ * its left and top taken off, and the size of what shows its content, and
+ * `gutter` that room. Each is a track beside the content, there whether or
+ * not there is anything to scroll, and a thumb in it where there is. `back`
+ * says which run from their far end, in a frame of a writing mode whose turn
+ * draws them so.
+ */
+export function classicBarsIn(
+  port: { x: number; y: number; width: number; height: number },
+  gutter: Gutter,
+  state: { x: number; y: number; width: number; height: number },
+  scale: number,
+  back: { x: boolean; y: boolean } = { x: false, y: false },
+): ScrollBar[] {
+  const left = port.x + gutter.left;
+  const top = port.y + gutter.top;
+  const width = Math.max(0, port.width);
+  const height = Math.max(0, port.height);
+  const out: ScrollBar[] = [];
+  const add = (
+    axis: 'x' | 'y',
+    track: { x: number; y: number; width: number; height: number },
+  ): void => {
+    const along = axis === 'x';
+    const length = along ? track.width : track.height;
+    const across = along ? track.height : track.width;
+    if (!(length > 0 && across > 0)) return;
+    const content = along ? state.width : state.height;
+    const range = Math.max(0, content - length);
+    const thumbLength =
+      range > 0.5
+        ? Math.min(length, Math.max(MIN_THUMB * scale, length ** 2 / content))
+        : 0;
+    const travel = length - thumbLength;
+    const at = range > 0.5 ? ((along ? state.x : state.y) / range) * travel : 0;
+    const trackStart = along ? track.x : track.y;
+    const inset = Math.min(CLASSIC_INSET * scale, across / 3);
+    out.push({
+      axis,
+      trackStart,
+      trackLength: length,
+      thumbStart: trackStart + ((along ? back.x : back.y) ? travel - at : at),
+      thumbLength,
+      crossStart: (along ? track.y : track.x) + inset,
+      thickness: across - 2 * inset,
+      travel,
+      range,
+      track,
+    });
+  };
+  if (gutter.y) {
+    const size = gutter.atLeft ? gutter.left : gutter.right;
+    add('y', {
+      x: gutter.atLeft ? port.x : left + width,
+      y: top,
+      width: size,
+      height,
+    });
+  }
+  if (gutter.x) {
+    const size = gutter.atTop ? gutter.top : gutter.bottom;
+    add('x', {
+      x: left,
+      y: gutter.atTop ? port.y : top + height,
+      width,
+      height: size,
+    });
+  }
+  return out;
 }
 
 /** A bar's thumb as a rectangle. */

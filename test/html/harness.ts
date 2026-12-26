@@ -966,6 +966,7 @@ export async function fillsOf(
       selection: null,
       selectionColor: null,
       imageFor: () => null,
+      classicBars: !!(tree as { classicBars?: unknown }).classicBars,
       ...options,
     });
   } finally {

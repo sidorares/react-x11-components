@@ -64,6 +64,7 @@ a document's scripts on. See [The seams](#the-seams) and
 | `fontFamily`           | `string`                                         | Default `'sans-serif'`. Form controls stay in the theme's.                                                                                                                                                                                                                                                     |
 | `monoFamily`           | `string`                                         | Code font, and a `<textarea>`'s: the generic `monospace` where the UA sheet names it — see [Fonts](#fonts). Default `'monospace'` — there is no theme token for it.                                                                                                                                            |
 | `selectionColor`       | `string`                                         | Selection band fill where no `::selection` rule reaches the text. Default: theme accent at 35% opacity.                                                                                                                                                                                                        |
+| `scrollbars`           | `'overlay' \| 'classic'`                         | `'overlay'` (default): a thin bar drawn over what scrolls, which takes no room. `'classic'`: a bar 15px wide beside it, as a browser's with its scrollbars always shown. See [Scroll containers](#scroll-containers).                                                                                          |
 | `style`                | `Style \| Style[]`                               | The root `<box>`'s style.                                                                                                                                                                                                                                                                                      |
 
 ## The handle
@@ -13007,6 +13008,32 @@ has them.
 Pressing a link scrolls to its target where the page's scripts run, which
 scroll every container around it into view; where none run, that is the
 host's, and the example browser scrolls the pane alone.
+
+**Scrollbars are overlay ones by default, and classic ones where
+`scrollbars="classic"`.**
+An overlay bar is drawn over the content and takes no room, so
+`scrollbar-gutter` keeps none, as CSS has it.
+A classic one is 15 CSS pixels wide, or 11 where `scrollbar-width: thin`,
+beside the content, which is laid out in what it leaves (CSS Overflow 3,
+3.2):
+
+- down the side a box's `overflow-y` scrolls, at its left where the box
+  reads right to left, and along its bottom;
+- always where `overflow` is `scroll`, and where it is `auto` only while the
+  content overflows, each bar's room counted for the other;
+- kept room for where `scrollbar-gutter: stable` says so, on both sides under
+  `both-edges`, though not yet on both sides of the viewport;
+- with a track and a thumb in `scrollbar-color`'s colours, and none where
+  `scrollbar-width: none` or a `::-webkit-scrollbar` of no size hides it.
+
+The viewport has them too, as the root element's `overflow`, or its body's,
+`scrollbar-gutter`, `scrollbar-width` and `scrollbar-color` say.
+The document draws them, at the edges of the pane that scrolls it, so give
+that pane `scrollbar={false}`, or it draws its own over them.
+`window.innerWidth`, media queries and `vw` count the viewport's bar, and the
+root's `clientWidth` does not.
+A page laid out in a browser on Linux or Windows is laid out so; one on a Mac
+with a trackpad has overlay bars, which is why they are the default here.
 
 ## Shadow DOM
 

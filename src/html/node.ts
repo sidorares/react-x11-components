@@ -326,7 +326,7 @@ import type {
   RootLook,
   TimelineRef,
 } from './css/style.js';
-import { storedAsWritten } from './css/passive-properties.js';
+import { passiveValue, storedAsWritten } from './css/passive-properties.js';
 import {
   INLINE_BEFORE_ABSOLUTE,
   COLOR_SOURCE_FIELDS,
@@ -502,6 +502,8 @@ import {
   scrollBarHit,
   scrollBarsOf,
   barStrips,
+  classicBarsIn,
+  viewportGutter,
   anchoredAcross,
   anchorScrollsOf,
   movesAnchors,
@@ -548,7 +550,16 @@ import type {
 
 /** Both of a scroll container's bars, hidden by nothing. */
 const BARS_SHOWN = { x: false, y: false };
+const NO_BARS: ScrollBar[] = [];
 import { layoutShape, shapesEqual } from './layout/shape.js';
+import {
+  CLASSIC_BAR,
+  CLASSIC_THIN_BAR,
+  GUTTERS,
+  NO_GUTTER,
+  gutters,
+} from './layout/gutters.js';
+import type { ClassicBars, Gutter } from './layout/gutters.js';
 import {
   drawnThrough,
   invert,
@@ -642,6 +653,7 @@ import {
   boundsAfterMove,
   inkAfterMove,
   clipFor,
+  drawBars,
   clipsFor,
   clipsOverflow,
   computePaintBounds,
@@ -945,6 +957,12 @@ export interface HtmlViewProps {
    *  (`BoxTree.viewportOverflow`): reported after the first layout, and
    *  after a build that changed it. */
   onViewportOverflow?: (overflow: ViewportOverflow) => void;
+  /** Whether scrollbars take room beside what they scroll
+   *  (`layout/gutters.ts`) or are drawn over it, `overlay` by default. */
+  scrollbars?: 'overlay' | 'classic';
+  /** False where the viewport shows no classic bars whatever its document
+   *  says: a frame's, `scrolling="no"`. */
+  viewportBars?: boolean;
   /** How far across the viewport's scrollable overflow reaches, in CSS
    *  pixels, past the element's own width (`LayoutResult.width`): what the
    *  component mounts a box at, so the pane around it scrolls across to it.
@@ -2659,6 +2677,7 @@ export class HtmlViewNode extends Node {
       charset,
       look: own.look,
       selectionColor: own.selectionColor,
+      scrollbars: own.scrollbars,
       onResource: own.onResource,
       animate: false,
       scripting: false,
@@ -6484,7 +6503,8 @@ export class HtmlViewNode extends Node {
     const viewport = tree && this._viewport();
     if (!tree || !viewport) return null;
     if (hasFixedBackground(tree)) return [viewport];
-    const out: Rect[] = [];
+    // and its classic bars, whose thumbs move the other way
+    const out: Rect[] = this._viewportBars().map((bar) => bar.track!);
     // what of a pinned rect the viewport shows: ink a 3D transform threw
     // past it is no part of what the copy drags, and a pin larger than
     // the viewport made every scroll a repaint
@@ -8137,6 +8157,8 @@ export class HtmlViewNode extends Node {
           this._tree,
           this._animating() ? this._placedTransition : null,
         );
+        // and its scrollbars, where they take room
+        this._tree.classicBars = this._classicBars();
         // An owed layout of lengths taken by boxes out of the flow lays
         // those out alone, against their containing blocks, where the
         // tree, the width and the viewport are the last layout's
@@ -10374,6 +10396,7 @@ export class HtmlViewNode extends Node {
       groundCanvas: !!vt && this._rootCaptured(vt) && this._groundsRoot(),
       transitionImage: live ? this._transitionImage : undefined,
     });
+    this._paintViewportBars(ctx, dx, dy);
   }
 
   /** A mounted rect as it shows now: cut by the boxes fixed to the
@@ -11211,12 +11234,93 @@ export class HtmlViewNode extends Node {
   /** Tell `onScrollReach` how far across the viewport's scrollable
    *  overflow reaches, where that moved: nothing past the element's width
    *  is 0. A layout that stopped reaches no less than the last whole one. */
+  /** The document's classic scrollbars, as its last layout had them: kept
+   *  for whether the viewport's own show, which one layout leaves for the
+   *  next to start from. */
+  private _classic: ClassicBars | null = null;
+
+  /** What a layout is handed of the document's scrollbars where they take
+   *  room (`layout/gutters.ts`), or null where they are overlay ones: how
+   *  thick they are, and what the root element says of the viewport's, which
+   *  the pane that scrolls the document has. */
+  private _classicBars(): ClassicBars | null {
+    const props = this._props();
+    if (props.scrollbars !== 'classic') return (this._classic = null);
+    const was = this._classic?.viewport;
+    const root = this._rootBox();
+    const s = this._scale;
+    const gutter = root && passiveValue(root.style, 'scrollbar-gutter');
+    return (this._classic = {
+      thickness: Math.round(CLASSIC_BAR * s),
+      thin: Math.round(CLASSIC_THIN_BAR * s),
+      hidden: this._barsHidden,
+      viewport:
+        props.viewportBars !== false && this._pane()
+          ? {
+              gutter: gutter || 'auto',
+              width: root?.style.scrollbarWidth ?? 'auto',
+              hidden: root ? this._barsHidden(root) : BARS_SHOWN,
+              overflowsX: was?.overflowsX ?? false,
+              overflowsY: was?.overflowsY ?? false,
+            }
+          : null,
+    });
+  }
+
+  /** The room the viewport's classic bars take, none where they are overlay
+   *  ones (`viewportGutter`). */
+  private _viewportGutter(): Gutter {
+    return this._tree?.classicBars ? viewportGutter(this._tree) : NO_GUTTER;
+  }
+
+  /** The viewport's classic bars in window pixels, where the pane is
+   *  scrolled to: drawn over the document's paint, since the pane that
+   *  scrolls it draws its own over what it scrolls (`<Html scrollbars>`). */
+  private _viewportBars(): ScrollBar[] {
+    const gutter = this._viewportGutter();
+    if (!gutter.x && !gutter.y) return NO_BARS;
+    const port = this._viewport();
+    if (!port) return NO_BARS;
+    const at = this._scrolledOrigin();
+    return classicBarsIn(
+      {
+        x: port.x,
+        y: port.y,
+        width: port.width - gutter.right,
+        height: port.height - gutter.bottom,
+      },
+      gutter,
+      {
+        x: port.x - at.x,
+        y: port.y - at.y,
+        width: this._documentWidth,
+        height: this._documentHeight,
+      },
+      this._scale,
+    );
+  }
+
+  /** What the viewport's classic bars take of it, in CSS pixels, laid out
+   *  first: what the root element's `clientWidth` and `clientHeight` leave
+   *  out (CSSOM View 6). */
+  viewportBarRoom(): { width: number; height: number } {
+    if (this._props().scrollbars !== 'classic') return { width: 0, height: 0 };
+    this._settle();
+    const gutter = this._viewportGutter();
+    const s = this._scale;
+    // the room a bar takes and not a gutter with none in it, as CSSOM has
+    // the root's client box
+    return {
+      width: gutter.y ? gutter.right / s : 0,
+      height: gutter.x ? gutter.bottom / s : 0,
+    };
+  }
+
   private _reportReach(partial: boolean): void {
     const s = this._scale;
-    const right =
-      this._documentWidth > this._laidOutWidth + 0.5
-        ? this._documentWidth / s
-        : 0;
+    // what a classic bar beside it takes is past what it reaches
+    const across = this._documentWidth + this._viewportGutter().right;
+    const right = across > this._laidOutWidth + 0.5 ? across / s : 0;
     const reach = partial ? Math.max(right, this._scrollReach) : right;
     if (Math.abs(reach - this._scrollReach) < 0.5) {
       // width unchanged, but a scroll across may have been owed before any
@@ -11448,7 +11552,9 @@ export class HtmlViewNode extends Node {
     const finite = (n: number): number => (Number.isFinite(n) ? n : 0);
     return {
       width: wholePixels(Math.min(finite(size.width), offered)),
-      height: wholePixels(finite(size.height)),
+      // and the room under it of a classic bar along the viewport's bottom,
+      // or the pane would stop with its last lines under the bar
+      height: wholePixels(finite(size.height) + this._viewportGutter().bottom),
     };
   }
 
@@ -25963,12 +26069,14 @@ export class HtmlViewNode extends Node {
     this._spriteGen += 1;
     this.spritesChanged();
     const after = anchored.map((b) => this._inkOf(b));
+    const gutter = (gutters.any && GUTTERS.get(box)) || NO_GUTTER;
     this._repaintInk([
       {
-        x: box.x + box.borderLeft,
-        y: box.y + box.borderTop,
-        width: was.clientWidth,
-        height: was.clientHeight,
+        // with the classic bars beside what shows its content
+        x: box.x + box.borderLeft - gutter.left,
+        y: box.y + box.borderTop - gutter.top,
+        width: was.clientWidth + gutter.left + gutter.right,
+        height: was.clientHeight + gutter.top + gutter.bottom,
       },
       ...[...before, ...after].filter((r): r is Rect => r !== null),
     ]);
@@ -26111,7 +26219,12 @@ export class HtmlViewNode extends Node {
 
   /** The thumb a press took, and how far along it: dragged until the
    *  release (`defaultMouseDrag`). */
-  private _barDrag: { box: Box; axis: 'x' | 'y'; grab: number } | null = null;
+  private _barDrag: {
+    /** Null for one of the viewport's. */
+    box: Box | null;
+    axis: 'x' | 'y';
+    grab: number;
+  } | null = null;
 
   /** Whether a logical window point is on a bar of a scroll container in
    *  the document: a press there is the bar's, and no link's, no
@@ -26131,8 +26244,13 @@ export class HtmlViewNode extends Node {
   private _barAt(
     x: number,
     y: number,
-  ): { box: Box; bar: ScrollBar; part: 'thumb' | 'track' } | null {
+  ): { box: Box | null; bar: ScrollBar; part: 'thumb' | 'track' } | null {
     if (!this._tree) return null;
+    const s = this._scale;
+    for (const bar of this._viewportBars()) {
+      const part = scrollBarHit(bar, x * s, y * s, s);
+      if (part) return { box: null, bar, part };
+    }
     const local = this._toDocument(x, y);
     for (let el = this._drawnAt(x, y); el; el = flatParentOf(el)) {
       const box = this._scrollerOf(el);
@@ -26146,7 +26264,12 @@ export class HtmlViewNode extends Node {
   }
 
   private _barsOf(box: Box): ScrollBar[] {
-    return scrollBarsOf(box, this._scale, this._barsHidden);
+    return scrollBarsOf(
+      box,
+      this._scale,
+      this._barsHidden,
+      !!this._tree?.classicBars,
+    );
   }
 
   /** `_selectionSkip`'s last answer, by the tree and its clock. */
@@ -26220,7 +26343,10 @@ export class HtmlViewNode extends Node {
       }
       return;
     }
-    const local = this._toDocument(ev.x, ev.y);
+    const s = this._scale;
+    const local = hit.box
+      ? this._toDocument(ev.x, ev.y)
+      : { x: ev.x * s, y: ev.y * s };
     const along = hit.bar.axis === 'x' ? local.x : local.y;
     if (hit.part === 'thumb') {
       this._barDrag = {
@@ -26229,11 +26355,18 @@ export class HtmlViewNode extends Node {
         grab: along - hit.bar.thumbStart,
       };
       // the user's scroll of it, which comes to rest at its release
-      if (hit.box.el) this._holdGesture(hit.box.el, scrollStateOf(hit.box));
+      if (hit.box?.el) this._holdGesture(hit.box.el, scrollStateOf(hit.box));
       ev.capturePointer();
       return;
     }
-    const s = this._scale;
+    if (!hit.box) {
+      this._scrollBarTo(
+        hit.bar,
+        along < hit.bar.thumbStart ? -hit.bar.trackLength : hit.bar.trackLength,
+        true,
+      );
+      return;
+    }
     const state = scrollStateOf(hit.box);
     const page =
       (hit.bar.axis === 'x' ? state.clientWidth : state.clientHeight) / s;
@@ -26242,6 +26375,25 @@ export class HtmlViewNode extends Node {
       hit.box,
       state.x / s + (hit.bar.axis === 'x' ? by : 0),
       state.y / s + (hit.bar.axis === 'y' ? by : 0),
+    );
+  }
+
+  /** Scroll the pane along one of the viewport's bars, in device pixels: to
+   *  a place, or by one. */
+  private _scrollBarTo(bar: ScrollBar, to: number, relative = false): void {
+    const pane = this._pane();
+    if (!pane) return;
+    const across = bar.axis === 'x';
+    // the pane counts from its content's start edge, the bar from the left
+    const back = across && pane.direction === 'rtl';
+    const range = bar.range;
+    const from = across ? pane.scrollX : pane.scrollY;
+    const at = relative ? from + (back ? -to : to) : back ? range - to : to;
+    const kept = Math.min(range, Math.max(0, at));
+    this._scrollPaneTo(
+      pane,
+      across ? kept : pane.scrollX,
+      across ? pane.scrollY : kept,
     );
   }
 
@@ -26257,17 +26409,24 @@ export class HtmlViewNode extends Node {
       this.setHover(ev.x, ev.y);
       return;
     }
-    const bar = this._barsOf(drag.box).find((b) => b.axis === drag.axis);
+    const bars = drag.box ? this._barsOf(drag.box) : this._viewportBars();
+    const bar = bars.find((b) => b.axis === drag.axis);
     if (!bar || bar.travel <= 0) return;
-    const local = this._toDocument(ev.x, ev.y);
+    const local = drag.box
+      ? this._toDocument(ev.x, ev.y)
+      : { x: ev.x * this._scale, y: ev.y * this._scale };
     const at =
       (drag.axis === 'x' ? local.x : local.y) - drag.grab - bar.trackStart;
     const s = this._scale;
     // whole device pixels, as core's thumb moves a pane
-    const to =
-      Math.round(
-        (Math.min(bar.travel, Math.max(0, at)) / bar.travel) * bar.range,
-      ) / s;
+    const whole = Math.round(
+      (Math.min(bar.travel, Math.max(0, at)) / bar.travel) * bar.range,
+    );
+    if (!drag.box) {
+      this._scrollBarTo(bar, whole);
+      return;
+    }
+    const to = whole / s;
     const state = scrollStateOf(drag.box);
     this._scrollBox(
       drag.box,
@@ -26281,7 +26440,7 @@ export class HtmlViewNode extends Node {
     if (drag) {
       this._barDrag = null;
       // a thumb let go of snaps, as a finger that stopped does
-      if (drag.box.el) this._comeToRest(drag.box.el, 0, 0);
+      if (drag.box?.el) this._comeToRest(drag.box.el, 0, 0);
       return;
     }
     super.defaultMouseUp?.(ev);
@@ -27974,6 +28133,15 @@ export class HtmlViewNode extends Node {
           }
         : null,
     });
+    this._paintViewportBars(ctx as PaintContext, 0, 0);
+  }
+
+  /** The viewport's classic bars, in the colours the root element gives
+   *  them (CSS Scrollbars 1), moved by `dx` and `dy`. */
+  private _paintViewportBars(ctx: PaintContext, dx: number, dy: number): void {
+    const bars = this._viewportBars();
+    const style = bars.length ? this._rootBox()?.style : null;
+    if (style) drawBars(ctx, bars, style, dx, dy);
   }
 
   /** `DragPaint.moved`: a background layer's tile size, the first it was
@@ -28063,8 +28231,12 @@ export class HtmlViewNode extends Node {
       // document: an element grown past its content is canvas too, and so
       // is what the document reaches past its width (`paintOverhang`)
       canvas:
-        this._documentWidth > this.abs.width + 0.5
-          ? { ...this.abs, width: this._documentWidth }
+        this._documentWidth + this._viewportGutter().right >
+        this.abs.width + 0.5
+          ? {
+              ...this.abs,
+              width: this._documentWidth + this._viewportGutter().right,
+            }
           : this.abs,
       embedderScheme: this._props().embedderScheme,
       viewport: this._viewport() ?? undefined,
@@ -28083,6 +28255,7 @@ export class HtmlViewNode extends Node {
       highlights: this._litRanges(),
       litReplaced: this._litReplaced(),
       scrollbarHidden: this._barsHidden,
+      classicBars: !!this._tree?.classicBars,
       reframe: AnimatedImage.reframe,
       framePicture: !this._props().embeddedView
         ? undefined

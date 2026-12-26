@@ -164,6 +164,7 @@ import {
   REPEATED,
 } from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
+import { ownBorders } from './layout/gutters.js';
 import { gapSegments, ruled } from './gap-rules.js';
 import type { FlexFrame, RuleEnd, RuleSegment } from './gap-rules.js';
 import { ruleValue } from './css/gap-rule.js';
@@ -597,6 +598,9 @@ export interface PaintOptions {
   /** Which of a scroll container's bars a page's `::-webkit-scrollbar`
    *  hides (`Cascade.scrollbarHidden`). */
   scrollbarHidden?(box: Box): { x: boolean; y: boolean };
+  /** Whether the document's scrollbars are classic, laid out beside what
+   *  they scroll (`layout/gutters.ts`). */
+  classicBars?: boolean;
   /** The `<video>`s a player is mounted over (`media.ts`), which draw no
    *  frame where they have no poster: the player's picture is what goes
    *  there. */
@@ -8297,7 +8301,12 @@ function paintBarsOf(
   /** Whether the context is turned through the frames around it already. */
   turned = false,
 ): void {
-  const bars = scrollBarsOf(box, scale, options.scrollbarHidden);
+  const bars = scrollBarsOf(
+    box,
+    scale,
+    options.scrollbarHidden,
+    options.classicBars,
+  );
   if (!bars.length) return;
   // a frame of a writing mode turns them with what they scroll, and any
   // other transform keeps them off
@@ -8329,8 +8338,6 @@ function paintBarsOf(
     scale,
   );
   if (cut === null) return;
-  const style = box.style;
-  const own = style.scrollbarThumbColor;
   ctx.save!();
   if (cut) {
     ctx.beginPath!();
@@ -8342,15 +8349,56 @@ function paintBarsOf(
     );
     ctx.clip!();
   }
-  ctx.fillStyle =
+  drawBars(ctx, bars, box.style, ox, oy);
+  ctx.restore!();
+}
+
+/**
+ * Bars in the colours a style gives them: a classic one's track, and the
+ * corner where two meet, in `scrollbar-color`'s second colour or a pale
+ * grey, and each one's thumb in its first or in core's grey, lightened on a
+ * dark scheme, where it would not show.
+ */
+export function drawBars(
+  ctx: PaintContext,
+  bars: readonly ScrollBar[],
+  style: ComputedStyle,
+  ox: number,
+  oy: number,
+): void {
+  const dark = style.colorScheme === 'dark';
+  const inked = (own: string | null, plain: string): string =>
     own === null
-      ? style.colorScheme === 'dark'
-        ? 'rgba(255, 255, 255, 0.3)'
-        : 'rgba(0, 0, 0, 0.25)'
+      ? plain
       : own.toLowerCase() === 'currentcolor'
         ? style.color
         : own;
+  const tracks = bars.flatMap((bar) => (bar.track ? [bar.track] : []));
+  if (tracks.length) {
+    ctx.fillStyle = inked(
+      style.scrollbarTrackColor,
+      dark ? '#2c2c2c' : '#f1f1f1',
+    );
+    if (tracks.length === 2) {
+      // down the side first, then along the bottom
+      const [down, along] = tracks;
+      tracks.push({
+        x: down.x,
+        y: along.y,
+        width: down.width,
+        height: along.height,
+      });
+    }
+    for (const track of tracks) {
+      ctx.fillRect(track.x + ox, track.y + oy, track.width, track.height);
+    }
+  }
+  ctx.fillStyle = inked(
+    style.scrollbarThumbColor,
+    dark ? 'rgba(255, 255, 255, 0.3)' : 'rgba(0, 0, 0, 0.25)',
+  );
   for (const bar of bars) {
+    if (!(bar.thumbLength > 0)) continue;
     const r = thumbRect(bar);
     const x = r.x + ox;
     const y = r.y + oy;
@@ -8360,7 +8408,6 @@ function paintBarsOf(
       ctx.fill();
     } else ctx.fillRect(x, y, r.width, r.height);
   }
-  ctx.restore!();
 }
 
 /** A box's own background, background image and borders, and a table's
@@ -8505,9 +8552,13 @@ function paintBackgroundOf(
       box.borderTop = borderTop;
       box.borderBottom = borderBottom;
     }
-  } else if (style.borderShape && !box.bordersCollapsed) {
-    paintShapedBorder(ctx, box, options);
-  } else paintEdges(ctx, box, options, null);
+  } else {
+    ownBorders(box, () => {
+      if (style.borderShape && !box.bordersCollapsed) {
+        paintShapedBorder(ctx, box, options);
+      } else paintEdges(ctx, box, options, null);
+    });
+  }
   // just above the border, under everything the box holds
   if (ruled(style.columnRule) || ruled(style.rowRule)) {
     // in what it holds: cut to its padding box where it clips its

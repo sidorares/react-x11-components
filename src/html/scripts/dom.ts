@@ -642,6 +642,7 @@ export function installDom(
     'viewport',
     'scrollState',
     'clientBox',
+    'viewportBars',
     'visible',
     'skipped',
     'value',
@@ -13597,6 +13598,14 @@ export function installDom(
    *  none (`HtmlHandle.scrollState`). */
   /** How far the viewport's scrollable overflow reaches, across and down,
    *  or null where the host cannot say. */
+  /** What the scrollbars of a document's viewport take of it, across and
+   *  down: none where they are drawn over it, which is `<Html>`'s default. */
+  const barRoom = (doc: Any): [number, number] => {
+    const r = call('viewportBars', doc === document ? '' : doc._id);
+    if (!r) return [0, 0];
+    const [width, height] = String(r).split(',').map(Number);
+    return [width, height];
+  };
   const documentSize = (): number[] | null => {
     const r = call('documentSize');
     return typeof r === 'string' && r ? r.split(',').map(Number) : null;
@@ -14651,13 +14660,17 @@ export function installDom(
     get clientWidth(): number {
       const s = scrollStateOf(this);
       if (s) return Math.round(s[4]);
-      if (this._viewport()) return this._ownViewport().width;
+      if (this._viewport()) {
+        return this._ownViewport().width - barRoom(this.ownerDocument)[0];
+      }
       return Math.round(clientBoxOf(this)?.[0] ?? 0);
     }
     get clientHeight(): number {
       const s = scrollStateOf(this);
       if (s) return Math.round(s[5]);
-      if (this._viewport()) return this._ownViewport().height;
+      if (this._viewport()) {
+        return this._ownViewport().height - barRoom(this.ownerDocument)[1];
+      }
       return Math.round(clientBoxOf(this)?.[1] ?? 0);
     }
     get clientTop(): number {
@@ -14675,7 +14688,7 @@ export function installDom(
         // the viewport's scrollable overflow, where the host can say it
         const d = this.ownerDocument === document ? documentSize() : null;
         return Math.max(
-          this._ownViewport().width,
+          this.clientWidth,
           Math.round(d ? d[0] : (docRect(this)?.[2] ?? 0)),
         );
       }
@@ -14694,7 +14707,7 @@ export function installDom(
         // is positioned out of the flow below the root included
         const d = this.ownerDocument === document ? documentSize() : null;
         return Math.max(
-          this._ownViewport().height,
+          this.clientHeight,
           Math.round(d ? d[1] : (docRect(this)?.[3] ?? 0)),
         );
       }
@@ -48329,10 +48342,14 @@ export function installDom(
     /** The viewport it is of: the page's, or a frame's (`visualOf`). */
     _of: Viewport | null = null;
     get width(): number {
-      return this._of?.frame ? sizeOf(this._of)[0] : viewport().width;
+      return this._of?.frame
+        ? sizeOf(this._of)[0]
+        : viewport().width - barRoom(document)[0];
     }
     get height(): number {
-      return this._of?.frame ? sizeOf(this._of)[1] : viewport().height;
+      return this._of?.frame
+        ? sizeOf(this._of)[1]
+        : viewport().height - barRoom(document)[1];
     }
     get offsetLeft(): number {
       return 0;
