@@ -96,6 +96,7 @@ import { containmentApplies } from './layout/boxes.js';
 import {
   clipFor,
   contentCorners,
+  coveredIn3d,
   coverersOver,
   drawnAtViewport,
   evenScaleOf,
@@ -739,6 +740,7 @@ function placementOf(
   const zoom = zoomBetween(box);
   if (!zoom) return null;
   const zoomed = zoom !== NO_ZOOM;
+  if (coveredIn3d(box)) return null;
   const picture = pixelsOf(box, zoom);
   if (!(picture.width > 0 && picture.height > 0)) return null;
   const corner = radiusOf(box);

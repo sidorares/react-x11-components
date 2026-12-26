@@ -532,6 +532,35 @@ test('a frame in a box that turns, skews, flips, scales one way more than the ot
   }
 });
 
+test('a frame behind a nearer plane of its 3D rendering context is no mount, and one in front of it is', async () => {
+  // the green plane is painted over the frame's, being nearer, whichever is
+  // first in the document (WPT's css-transforms/3d-scene-with-iframe-001)
+  const { asked } = await renderEmbedded(
+    '<style>body{margin:0}iframe{border:0;display:block}' +
+      '.p{perspective:400px;perspective-origin:0 0;width:200px;height:60px}' +
+      '.s{transform-style:preserve-3d}.s>*{position:absolute;top:0;left:0;' +
+      'width:40px;height:20px}</style>' +
+      [
+        ['behind', 100, 200],
+        ['before', 200, 100],
+      ]
+        .map(
+          ([id, frame, plane]) =>
+            '<div class="p"><div class="s">' +
+            `<div style="background:green;transform:translateZ(${plane}px)">` +
+            `</div><div style="transform:translateZ(${frame}px)">` +
+            `<iframe id="${id}" width="40" height="20"></iframe></div>` +
+            '</div></div>',
+        )
+        .join(''),
+  );
+  const last = new Map(asked.map((r) => [r.element.attribs.id, r]));
+  assert.deepStrictEqual(
+    [last.get('behind')?.hidden, last.get('before')?.hidden],
+    [true, undefined],
+  );
+});
+
 test('a mount and a focus stop a scroll container holds out of sight make the document no taller', async () => {
   // up.com.au: the whole page in a `main` a viewport tall that scrolls,
   // with a canvas in a section that clips it and a link at the end, far
