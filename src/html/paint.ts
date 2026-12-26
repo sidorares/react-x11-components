@@ -11378,12 +11378,16 @@ function planesOf(root: Box): { hoisted: Set<Box>; order: Box[] } {
 }
 
 /**
- * Whether a nearer plane of the 3D rendering context a box is in reaches
- * over it: what the context's root paints after the plane the box is in,
- * which no walk of the layers finds (`paintedAfter`), and a mount over the
- * document would be drawn over (WPT's 3d-scene-with-iframe-001).
+ * The planes of the 3D rendering context a box is in: whether a nearer one
+ * reaches over it (`covered`), which the context's root paints after the
+ * plane the box is in, where no walk of the layers finds it
+ * (`paintedAfter`), and a mount over the document would be drawn over it
+ * (WPT's 3d-scene-with-iframe-001); and the others (`under`), which are not
+ * over it, wherever they are in the document. Null for a box in none.
  */
-export function coveredIn3d(box: Box): boolean {
+export function planesAround(
+  box: Box,
+): { covered: boolean; under: ReadonlySet<Box> } | null {
   let plane: Box | null = null;
   let root: Box | null = null;
   for (let at: Box | null = box; at && !at.topLayer; at = at.parent) {
@@ -11392,16 +11396,17 @@ export function coveredIn3d(box: Box): boolean {
     plane = sortsApart(at) ? at : null;
     if (plane) break;
   }
-  if (!root) return false;
-  const { order } = planesOf(root);
+  if (!root) return null;
+  const { order, hoisted: under } = planesOf(root);
   const from = order.indexOf(plane ?? root);
-  if (from < 0 || from === order.length - 1) return false;
+  if (plane) under.delete(plane);
+  if (from < 0) return null;
   const drawn = (of: Box, r: Rect): Rect => {
     const matrix = placed3d(of);
     return matrix ? mapRect(matrix, r.x, r.y, r.width, r.height) : r;
   };
   const shown = drawn(plane ?? root, box);
-  return order.slice(from + 1).some((nearer) => {
+  const covered = order.slice(from + 1).some((nearer) => {
     if (drawsNothing(nearer)) return false;
     const over = drawn(nearer, ownBounds(nearer));
     return (
@@ -11411,6 +11416,7 @@ export function coveredIn3d(box: Box): boolean {
       shown.y + 1 < over.y + over.height
     );
   });
+  return { covered, under };
 }
 
 /**

@@ -96,7 +96,6 @@ import { containmentApplies } from './layout/boxes.js';
 import {
   clipFor,
   contentCorners,
-  coveredIn3d,
   coverersOver,
   drawnAtViewport,
   evenScaleOf,
@@ -106,6 +105,7 @@ import {
   opaqueWithin,
   paintedAfter,
   paintOrderOf,
+  planesAround,
   unzoomRect,
   scaleAround,
   zoomBetween,
@@ -740,7 +740,10 @@ function placementOf(
   const zoom = zoomBetween(box);
   if (!zoom) return null;
   const zoomed = zoom !== NO_ZOOM;
-  if (coveredIn3d(box)) return null;
+  // the planes of a 3D rendering context it is in, which are over it by how
+  // near they are and not by where they stand
+  const planes = planesAround(box);
+  if (planes?.covered) return null;
   const picture = pixelsOf(box, zoom);
   if (!(picture.width > 0 && picture.height > 0)) return null;
   const corner = radiusOf(box);
@@ -769,7 +772,10 @@ function placementOf(
     // and below it. A player's covers paint one over it where it is held
     // (`coversOf`). And not for a box at the viewport, which `_viewportRect`
     // cuts by nothing
-    const held = drawnOver || atViewport ? null : heldSet(tree);
+    const sticky = drawnOver || atViewport ? null : heldSet(tree);
+    const held = planes?.under.size
+      ? new Set([...(sticky ?? []), ...planes.under])
+      : sticky;
     if (drawnOver && !zoomed) {
       // what the document paints after it, where a sibling after the
       // player can paint it again — from the box it is painted with, where
@@ -781,7 +787,9 @@ function placementOf(
       // the same terms, since no scroll moves one against the other: the
       // controls m.youtube.com lays over its player in the fixed box it
       // keeps it in, and a header fixed over that
-      const found = coverersOver(box, reach, atViewport ? reach : null);
+      const found = coverersOver(box, reach, atViewport ? reach : null)?.filter(
+        (later) => !held?.has(later),
+      );
       if (found) {
         // nothing of it shows, so nothing need be painted over it again:
         // at the end of Apple's scrubbed clip a WebGL canvas fills the
@@ -793,7 +801,7 @@ function placementOf(
           : coversOf(tree, found, shows, scale, atViewport, cut);
         if (!over) return null;
         drawnOver.push(...over);
-      } else if (crowded(tree, box, reach)) return null;
+      } else if (crowded(tree, box, reach, null, held)) return null;
     } else {
       // asked in the box's own coordinates where a scale is around it,
       // which the walk takes up through each context's

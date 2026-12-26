@@ -14845,7 +14845,7 @@ state through it before it has a `_vt`, so the gate is the paint's
 **A frame no mount can stand for is drawn the same way, its mount hidden**
 (`unmountedOf` in `media.ts`): one drawn through a turn, a skew or a
 perspective, cut by a path, a mask or corners of several radii, behind a
-nearer plane of its 3D rendering context (`coveredIn3d`), or under more than
+nearer plane of its 3D rendering context (`planesAround`), or under more than
 can be painted over it again. The document draws the picture in
 the frame's box, through whatever is around it and in its place in the
 paint order, a 3D rendering context's among them, where the frame was

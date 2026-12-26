@@ -544,20 +544,22 @@ test('a frame behind a nearer plane of its 3D rendering context is no mount, and
         ['behind', 100, 200],
         ['before', 200, 100],
       ]
-        .map(
-          ([id, frame, plane]) =>
-            '<div class="p"><div class="s">' +
-            `<div style="background:green;transform:translateZ(${plane}px)">` +
-            `</div><div style="transform:translateZ(${frame}px)">` +
-            `<iframe id="${id}" width="40" height="20"></iframe></div>` +
-            '</div></div>',
-        )
+        .flatMap(([id, frame, plane]) => {
+          const green = `<div style="background:green;transform:translateZ(${plane}px)"></div>`;
+          const framed = (n: number) =>
+            `<div style="transform:translateZ(${frame}px)">` +
+            `<iframe id="${id}${n}" width="40" height="20"></iframe></div>`;
+          return [green + framed(1), framed(2) + green];
+        })
+        .map((held) => `<div class="p"><div class="s">${held}</div></div>`)
         .join(''),
   );
   const last = new Map(asked.map((r) => [r.element.attribs.id, r]));
   assert.deepStrictEqual(
-    [last.get('behind')?.hidden, last.get('before')?.hidden],
-    [true, undefined],
+    ['behind1', 'behind2', 'before1', 'before2'].map(
+      (id) => last.get(id)?.hidden,
+    ),
+    [true, true, undefined, undefined],
   );
 });
 
