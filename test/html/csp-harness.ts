@@ -13,7 +13,10 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { FetchRequest } from '../../src/html/scripts/host.js';
-import type { ResourceRequest, ResourceResult } from '../../src/html/resources.js';
+import type {
+  ResourceRequest,
+  ResourceResult,
+} from '../../src/html/resources.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
