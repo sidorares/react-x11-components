@@ -8096,6 +8096,9 @@ item's placement drops an end line that is its start (CSS Grid 1, 8.3.1).
 Only where the grid is that containing block: in a vertical grid nothing
 positions, it is at its static position, though the frame the grid is laid
 out in is what holds it.
+A box positioned in a vertical block, grid or flex box that nothing positions
+is placed against the next containing block out, whatever writing modes are
+between the two (CSS 2.1, 10.1).
 A grid's or a flex box's child is where it would be as
 the box's one item: in a grid, the sole item of an area whose edges are the
 grid's content edges (CSS Grid 2, 10.1), aligned by its `justify-self` and

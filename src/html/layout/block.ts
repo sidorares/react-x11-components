@@ -1000,7 +1000,7 @@ function escapes(tree: BoxTree): boolean {
     if (!heldBack(tree, box)) continue;
     if (box.style.position === 'fixed' || box.topLayer) return true;
     if (box.style.top === AUTO && box.style.bottom === AUTO) continue;
-    const containing = containingBlockFor(box);
+    const containing = placedAgainstBlock(box);
     if (containing && !heldBack(tree, containing)) return true;
   }
   return false;
@@ -1558,7 +1558,7 @@ function noteBlockers(
         !box.topLayer &&
         box.style.position !== 'fixed' &&
         !placedByAnchor(box.style)
-          ? containingBlockFor(box)
+          ? placedAgainstBlock(box)
           : null;
       if (!placed || !movesWithFlow(box, containing)) {
         let at: Box | null = box;
@@ -2018,7 +2018,7 @@ function escapingHolders(tree: BoxTree): Set<Box> {
     if (!fixed && box.style.top === AUTO && box.style.bottom === AUTO) {
       continue;
     }
-    const containing = fixed ? null : containingBlockFor(box);
+    const containing = fixed ? null : placedAgainstBlock(box);
     for (let at = box.parent; at && at !== containing; at = at.parent) {
       if (holders.has(at)) break;
       holders.add(at);
@@ -13734,6 +13734,9 @@ function positionedContaining(
   const local =
     (grid ? gridArea(box, containing, ctx) : null) ??
     viewportInRootFrame(box, containing, ctx) ??
+    beyondTurn(box, containing, (outer) =>
+      positionedContaining(box, outer, ctx, grid),
+    ) ??
     containingRect(containing, ctx);
   return isScroller(containing) && defaultAnchorBox(box, box.style, ctx)
     ? scrollableRect(containing, local)
@@ -14670,6 +14673,42 @@ function byTurnAlone(containing: Box, box: Box): boolean {
   const root = containing.parent;
   if (!root || FRAMES.get(root) !== containing) return false;
   return !containsOutOfFlow(root, box.style.position === 'fixed');
+}
+
+/**
+ * The rectangle of the box a positioned box is placed against where only a
+ * frame's turn holds it (`byTurnAlone`): the next containing block out, as
+ * `rectOf` has it, in the frame's axes. The frame draws the box, whose own
+ * containing block no writing mode changes (CSS 2.1, 10.1): `block-size:
+ * stretch` in a static vertical block in a `position: relative` one filled
+ * the vertical block, which had nothing in it (WPT's css-sizing/stretch/
+ * stretch-block-size-002). Null where the frame's root contains the box.
+ */
+function beyondTurn(
+  box: Box,
+  frame: Box,
+  rectOf: (outer: Box) => CbRect,
+): CbRect | null {
+  if (!byTurnAlone(frame, box)) return null;
+  const outer = containingFrom(
+    containingParent(frame.parent!),
+    box.style.position === 'fixed',
+  );
+  return outer && frameRectOf(frame, rectOf(outer), frameTurn(frame));
+}
+
+/** The box a positioned box is placed against, past the frames that hold
+ *  it by their turn alone (`beyondTurn`), or null for none. */
+function placedAgainstBlock(box: Box): Box | null {
+  let at = containingBlockFor(box);
+  if (!framed.any) return at;
+  while (at && byTurnAlone(at, box)) {
+    at = containingFrom(
+      containingParent(at.parent!),
+      box.style.position === 'fixed',
+    );
+  }
+  return at;
 }
 
 function gridArea(
@@ -15972,6 +16011,12 @@ function containingBlockFor(box: Box): Box | null {
     while (node?.parent) node = node.parent;
     return node;
   }
+  return containingFrom(node, fixed);
+}
+
+/** The nearest box from `node` out that contains what is out of the flow
+ *  in it, a fixed box or an absolute one. */
+function containingFrom(node: Box | null, fixed: boolean): Box | null {
   while (node) {
     if (containsOutOfFlow(node, fixed) || node.parent === null) return node;
     // nothing around a box in the top layer is one, as paint has it
@@ -17623,7 +17668,10 @@ function placedIn(
       own: { width: own.width, height: own.height },
     };
   }
-  const pad = paddingRectOf(containing, viewportWidth, viewportHeight, true);
+  const rectOf = (of: Box): CbRect =>
+    beyondTurn(box, of, rectOf) ??
+    paddingRectOf(of, viewportWidth, viewportHeight, true);
+  const pad = rectOf(containing);
   // a grid's area, where it was placed in one (WPT's
   // css/cssom/getComputedStyle-insets-grid)
   const area = GRID_AREA_IN.get(box);

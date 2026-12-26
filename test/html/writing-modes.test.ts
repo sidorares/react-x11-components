@@ -3344,6 +3344,80 @@ test("a column flex box lines up the baselines of items whose lines run down it,
   assert.ok(Math.abs(a - 25) < 0.5, `${a}`);
 });
 
+test('an absolute box in a static block of another writing mode is placed against the positioned block around it', async () => {
+  // A frame is drawn through a turn, a transform, which made it the
+  // containing block of what is absolute in it: `inset: 0` filled the static
+  // block, and `block-size: stretch` came to nothing (WPT's css-sizing/
+  // stretch/stretch-block-size-002). Every rect is Chrome's.
+  const modes = ['horizontal-tb', 'vertical-lr', 'vertical-rl', 'sideways-lr'];
+  const cases: [string, number[]][] = [
+    ['inset:0', [2, 2, 66, 90]],
+    ['top:4px;left:6px;width:20px;height:10px', [8, 6, 20, 10]],
+    ['right:4px;bottom:6px;width:50%;height:25%', [31, 63.5, 33, 22.5]],
+    ['margin:auto;inset:0;width:10px;height:20px', [30, 37, 10, 20]],
+    ['left:0;top:0;width:stretch;height:stretch', [2, 2, 66, 90]],
+  ];
+  for (const outer of modes) {
+    for (const inner of modes) {
+      const { node } = await render(
+        '<style>body{margin:0}.c{position:relative;margin:5px;' +
+          'border:2px solid;width:60px;height:80px;padding:5px 3px}' +
+          `.c>div{writing-mode:${inner}}.i{position:absolute}</style>` +
+          cases
+            .map(
+              ([style], n) =>
+                `<div class="c" id="c${n}" style="writing-mode:${outer}">` +
+                ['', 'display:grid', 'display:flex']
+                  .map(
+                    (kind, k) =>
+                      `<div style="${kind}"><div class="i" id="i${n}${k}" ` +
+                      `style="${style}"></div></div>`,
+                  )
+                  .join('') +
+                '</div>',
+            )
+            .join(''),
+        200,
+      );
+      const el = view(node);
+      cases.forEach(([style, expected], n) => {
+        const c = rectOf(el, `c${n}`);
+        for (const k of [0, 1, 2]) {
+          const r = rectOf(el, `i${n}${k}`);
+          assert.deepStrictEqual(
+            [r.x - c.x, r.y - c.y, r.width, r.height],
+            expected,
+            `${style} in ${inner} in ${outer}, ${k}`,
+          );
+        }
+      });
+      cleanup();
+    }
+  }
+});
+
+test('an absolute box past a static vertical block follows the positioned block around it when only that one changes', async () => {
+  // the block between the two is laid out as it was, and kept, but not the
+  // box in it, which is of the outer block's height
+  const { node } = await render(
+    '<style>body{margin:0}.c{position:relative;height:40px}' +
+      '.v{writing-mode:vertical-rl;width:30px;height:20px}' +
+      '#i{position:absolute;inset:0}</style><div id="c" class="c">' +
+      '<div><div class="v"><div id="i"></div></div></div></div>',
+    200,
+  );
+  const el = view(node);
+  assert.strictEqual(rectOf(el, 'i').height, 40);
+  const c = findById(el.document, 'c')!;
+  c.attribs.style = 'height:70px';
+  await act(() =>
+    el.touchDocument([
+      { type: 'attributes', target: c, attributeName: 'style', oldValue: null },
+    ]),
+  );
+  assert.strictEqual(rectOf(el, 'i').height, 70);
+});
+
 test('a block-level absolute box in an inline box of a vertical-lr flow goes on the line after it, put back across with the lines', async () => {
   // Its static position is under the line it would have broken, and the
   // flow is put back across after it is laid out (`reflectFrame`); only an
