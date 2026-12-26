@@ -6811,6 +6811,39 @@ test('updateCurrentEntry() keeps the state for the entry current as it was calle
   );
 });
 
+test("the microtasks a listener queues run before the next listener of a user agent's event, and before the next animation frame callback, but not inside a script's dispatch", async () => {
+  // HTML 8.1.4.4, "clean up after running script": a microtask checkpoint
+  // where a callback returns with nothing of the page's under it. They ran
+  // once every listener had, so a promise chain went on after a later
+  // listener had changed what it read.
+  const doc = await hosted(
+    '<p id="out"></p><b id="b"></b><script>var r = [];' +
+      'function say(name) { return function () { r.push(name);' +
+      '  Promise.resolve().then(function () {' +
+      '    r.push(name + "+" + (window.event ? window.event.type : "none")); }); }; }' +
+      'window.addEventListener("load", say("a"));' +
+      'window.onload = say("b");' +
+      'window.addEventListener("load", say("c"));' +
+      'window.addEventListener("load", function () { setTimeout(function () {' +
+      '  var b = document.getElementById("b");' +
+      '  b.addEventListener("click", say("d")); b.addEventListener("click", say("e"));' +
+      '  b.click(); r.push("clicked");' +
+      '  requestAnimationFrame(say("f")); requestAnimationFrame(say("g"));' +
+      '  requestAnimationFrame(function () { setTimeout(function () {' +
+      '    document.getElementById("out").textContent = r.join(" "); }); });' +
+      '}); });</script>',
+  );
+  const until = Date.now() + 5000;
+  while (!doc.text('out') && Date.now() < until) await settle();
+  assert.equal(
+    doc.text('out'),
+    'a a+load b b+load c c+load ' +
+      'd e clicked d+none e+none ' +
+      'f f+none g g+none',
+    doc.logs.join('\n'),
+  );
+});
+
 test('queueMicrotask is a TypeError for what is no function, where it failed later, as an uncaught error in the task after', async () => {
   // and a service worker whose script did that at evaluation was no worker
   const doc = await hosted(
