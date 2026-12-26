@@ -3726,7 +3726,12 @@ content, and where Hangul meets Latin letters.
 By a line it goes to the nearest line below or above, wherever its box is, into a table's caption or cell and out again, and onto a flex or grid item's, at the same place across.
 A line in a vertical block is one across the page, the way the block stacks them.
 By a paragraph it goes a line at a time until it is in another paragraph, past a `<br>` or out of its block, and by a line's boundary to where its line begins or ends: to the left is the end in a block that runs right to left.
+An empty line a `<br>` holds is a place of its own, before the `<br>`, a letter past a block's end is the start of the next block, and a word ends with its block.
 A move never leaves the editing host the focus is in.
+What an editing host holds that is not editable is passed over whole.
+The arrow keys, Home and End move the caret of a focused editing host so, and with Shift the selection's focus: an arrow by a letter or a line, or with Ctrl (Option on a Mac) by a word, Home and End to the line's ends, or with Ctrl the host's, and Command and an arrow there on a Mac.
+Up and Down keep to the place across the page they set out from, over a shorter line between.
+A selection collapses to the end an arrow points at, and a press past the end of a wrapped line puts the caret at that line's end and not at the start of the next.
 A sentence, and a paragraph's or the document's boundary, move nothing yet.
 A text field's selection is its own widget's, as below.
 
@@ -4230,6 +4235,7 @@ keeps, in a `<span>` with that white space, where an element of its own does
 not already keep it, and leaves the rest where it was, while a `<pre>`'s
 white space, its element's, joins as the specification has it; and a delete
 never removes the `<body>`.
+A line that joins the one before it ends at its `<br>` wherever that is: one inside an inline element splits it, `<b>def<br>ghi</b>` giving up its `<b>def</b>`, as Chromium and Gecko have it, where the specification's reference moves every line the element holds.
 A run of white space an edit makes canonical, typed in a rich editing host or
 made by `execCommand`, is the sequence Chromium makes and Gecko follows, where
 the specification's differs: a no-break space first, alternating, and one
@@ -5468,6 +5474,9 @@ shown, hidden or faded in over it, and as a scroll moves a fixed or sticky
 box over it. A translucent veil leaves the widget whole, drawn over it
 rather than seen through it, and so does a box wholly inside the field — an
 icon the page sets in it, which is drawn under the widget.
+A label that a negative margin pulls back over the control before it on its
+line covers it the same way.
+In a vertical flow a widget is placed and cut where the page draws its box.
 
 **Encoded as a browser encodes it.** A form goes in the first encoding its
 `accept-charset` names, UTF-8 where it names none, and with no `accept-charset`
@@ -7536,6 +7545,8 @@ built again at each frame of it, since a marker is drawn in its item's box.
 A list item counts with the `list-item` counter, which `<ol>`, `<ul>` and
 `<menu>` reset, and which `start`, `value`, `reversed` and `type` set as HTML
 has them: an `<ol reversed>` counts down to 1.
+An `inline list-item` counts too, and has its marker inside it, at the start
+of its text, whatever `list-style-position` says.
 A `list-style-type` is any counter style of CSS Counter Styles 3 — the numeric
 ones of twenty-odd scripts, the kana, the Chinese, Japanese and Korean
 longhands to 10¹⁶, `ethiopic-numeric` — one an `@counter-style` rule defines, over
@@ -9834,6 +9845,11 @@ A custom property that runs from or to no value, its guaranteed-invalid value,
 has none through that half of a discrete run, as one that is an `attr()` of a
 type its attribute is no value of.
 An element whose `display` goes to `none` starts no transition, but where
+A property nothing here lays out, `baseline-source` or
+`text-underline-position`, runs so by its own name as well as by `all`.
+`text-indent` is one value, its length and its keywords: from `0px each-line`
+to `50px hanging` nothing runs, and a frame that adds one onto a value with
+other keywords replaces it.
 `display` itself runs with `allow-discrete`, which keeps its box, and what
 runs beside it, to the end of the run: a popover or a menu faded out as it is
 hidden.
@@ -10727,6 +10743,8 @@ shorthand or the longhand, or `-webkit-mask-composite`'s `source-over`,
 place, cut to the mask painting area.
 `exclude` is how a page draws a ring: a layer in its content box over one in
 its border box leaves the padding between.
+A drawing's element's layers are combined so too, but where one of them is a
+`<mask>`, which is only ever added to the others.
 That is how Wikipedia and every design system that draws its icons with CSS
 writes an icon: a `background-color` masked by an SVG.
 An image is asked for by CORS, as every browser asks for a mask's, so another
@@ -10868,6 +10886,9 @@ has its header row at the left with the rows under it.
   since spacing is in addition to kerning, while the text of an element with
   its own `letter-spacing` is shaped apart from its neighbours, as a browser
   shapes it (on ntk's engine; CoreText drops a spaced glyph's pairs)
+- no `letter-spacing` in a word of a script whose letters join, Arabic among
+  them (CSS Text 4, 8.2.1), which a gap would break; the text around it is
+  spaced
 - `white-space` (including collapsed white space with a line break in it,
   which is a space but where a zero width space is beside it, or the
   characters either side of it are both East Asian full-width, wide or
@@ -11000,14 +11021,16 @@ has its header row at the left with the rows under it.
   a height of its own on a block between, or a flex box or a table on the way
   holds a side, and the innermost trim wins; a block in a vertical writing
   mode trims its lines across the page, at its block-start and block-end, as
-  its frame trims them; an outside marker on a trimmed first line reaches as
+  its frame trims them, `vertical-lr`'s starting at its lines' under side; an outside marker on a trimmed first line reaches as
   high as its face and not its half-leading, so a nested list trims as a list
   of one level; a `<br>` that clears floats after the last line is passed over
   for it, and the box ends no higher than the floats it cleared; a face that
   says no capital or x height has one of 0.7em or 0.5em; the ideographic edges
   are an em box centred on the text, as no face here says where its
-  ideographic baselines are; trimming an inline box's content area, and a
-  multicol container's columns, are not done)
+  ideographic baselines are; an inline box's trims its content area, which is
+  what it draws and measures; a multicol container trims the lines each
+  column starts and ends with, and one a spanner breaks into rows its first
+  line and its last)
 - `text-decoration` in all five rule styles, with `text-decoration-thickness`
   and `text-underline-offset`.
 
@@ -11016,6 +11039,9 @@ that under the baseline, a pixel each at the least — the font size of the
 element that set it, so one line runs through whatever is inside (CSS Text
 Decoration 4, 2.4 and 2.9; neither text engine reports a face's own underline,
 so `from-font` is `auto`).
+`text-underline-position: under` puts it a pixel under the element's content
+area, or as far under as `text-underline-offset` says, and `auto` does so on a
+vertical line.
 Each element that decorates a text draws its own lines through it, the
 outermost's under the rest: an underlined word in an underlined paragraph is
 underlined twice, the paragraph's line on the paragraph's own baseline.
@@ -11039,7 +11065,9 @@ over whatever smaller or raised text is inside.
 A vertical line's underline goes on its right where `text-underline-position`
 says `right`, or names no side and the element is in Japanese, Korean or
 Mongolian, and on its left otherwise; its overline goes on the side the
-underline leaves (CSS Text Decoration 3, 2.4).
+underline leaves (CSS Text Decoration 3, 2.4), `text-underline-offset` counting
+from the text on either side.
+A ruby's annotation takes no decoration from around it.
 A line set sideways, by its writing mode or its `text-orientation`, keeps its
 underline under it.
 `text-decoration-skip-spaces` (CSS Text Decoration 4, 2.4) leaves spaces out
@@ -11162,6 +11190,8 @@ passes the base on that side and no further than the space is wide, so the
 text beside it closes up.
 White space between two bases or two segments is a space between their
 columns, and any other is dropped.
+What a ruby holds is inline-level: a block in one is an inline block, and a
+`block ruby` a ruby.
 An annotation outside a ruby is in an anonymous one over an empty base.
 The UA sheet sets an annotation at half its base's size, on a line of
 `line-height: normal`, with `rp` hidden.
@@ -11327,8 +11357,9 @@ Not yet: an inline box on the first line whose own background reads
 A block whose first line is a child's, as a `<div>`'s is its first
 paragraph's, hands the style down to it.
 An element on the line with a colour of its own, a link, keeps it.
-The line's font properties, spacing and `vertical-align` are not applied: each
-would change where the line ends.
+Its font properties, its line height and its letter and word spacing set the
+line, and move where it ends.
+Not yet: its `vertical-align`.
 
 **Selection:** `::selection` sets the band under selected text and the colour
 the text is drawn in (CSS Pseudo 4).

@@ -1133,6 +1133,42 @@ metric(
 );
 
 metric(
+  'Selection.modify stops a word at the end of its block, puts a letter past a block at the next one, and a press or a move past the end of a wrapped line stays on it',
+  async () => {
+    // two blocks' texts meet with nothing between them, so `abc` and `def`
+    // were one word, and a wrapped line's end one place with the next's
+    // start (editing/whitespaces/forwarddelete-chars-following-collapsible-
+    // white-space, editing/run/caret-navigation-around-line-break)
+    const page = await scriptedPage(
+      '<div style="font: 16px/20px monospace">' +
+        '<p id="a" style="margin:0">abc</p><p id="b" style="margin:0">def</p>' +
+        '<p id="w" style="margin:0;width:5.5ch;overflow-wrap:break-word">line1<span></span>line2</p>' +
+        '<p id="z" style="margin:0">x<br><br>y</p>' +
+        '</div><script>' +
+        'var s = getSelection(), r = [];' +
+        'function at() { var n = s.focusNode; return (n.nodeType === 3 ? n.data : n.id) + ":" + s.focusOffset; }' +
+        'function go(n, o, way, unit) { s.collapse(n, o); s.modify("move", way, unit); r.push(at()); }' +
+        'var a = document.getElementById("a").firstChild, b = document.getElementById("b").firstChild;' +
+        'var w = document.getElementById("w"), z = document.getElementById("z");' +
+        'go(a, 0, "forward", "word"); go(b, 3, "backward", "word");' +
+        'go(a, 3, "forward", "character"); go(b, 0, "backward", "character");' +
+        'go(w.firstChild, 5, "forward", "line"); go(w.lastChild, 5, "backward", "line");' +
+        'go(z.firstChild, 1, "forward", "character"); go(z.lastChild, 0, "backward", "line");' +
+        'go(z.firstChild, 0, "forward", "lineboundary");' +
+        'var box = w.getBoundingClientRect();' +
+        'var p = document.caretPositionFromPoint(box.right - 1, box.top + 10);' +
+        'r.push(p.offsetNode.data + ":" + p.offset);' +
+        'console.log("stops " + r.join(" "));' +
+        '</script>',
+    );
+    assert.strictEqual(
+      await page.until('stops'),
+      'abc:3 def:0 def:0 abc:3 line2:5 line1:5 z:2 z:2 x:1 line1:5',
+    );
+  },
+);
+
+metric(
   'Selection.modify by a line goes the way a vertical block stacks its lines, and by a paragraph past a break or out of a block',
   async () => {
     // a `vertical-lr` frame is laid out from the bottom up and put back,
