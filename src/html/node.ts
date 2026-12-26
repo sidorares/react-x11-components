@@ -1189,6 +1189,8 @@ export interface DocumentInteraction {
   /** Scroll a text area's widget as a page's `scrollLeft` and `scrollTop`
    *  do (`Forms.scrollField`): false where none is mounted that scrolls. */
   scrollControl?(el: Element, x?: number, y?: number): boolean;
+  /** How far a text field's widget has scrolled (`Forms.scrolled`). */
+  controlScrolled?(el: Element): { along: number; down: number } | null;
   showPicker(el: Element): boolean;
   /** Shut whatever control's picker is down (`Forms.hidePickers`). */
   hidePickers?(): void;
@@ -23534,6 +23536,25 @@ export class HtmlViewNode extends Node {
       return (v === 'auto' || v === 'scroll') && scrollsAlong(box.style, axis);
     };
     return user('x') || user('y');
+  }
+
+  /**
+   * How far a text field's widget has scrolled what it holds, as a page's
+   * `scrollLeft` and `scrollTop` read it: from where the field's text starts,
+   * so negative where it runs left or up the page (CSSOM View 7). Null for
+   * what is no text field or has no widget.
+   */
+  controlScroll(element: Element): { x: number; y: number } | null {
+    const to = this.interactive?.controlScrolled?.(element);
+    if (!to) return null;
+    const style = this._styleOf(element);
+    const mode = style?.writingMode ?? 'horizontal-tb';
+    const back = style?.direction === 'rtl';
+    if (!verticalMode(mode))
+      return { x: back ? -to.along : to.along, y: to.down };
+    const up = back !== (mode === 'sideways-lr');
+    const left = mode === 'vertical-rl' || mode === 'sideways-rl';
+    return { x: left ? -to.down : to.down, y: up ? -to.along : to.along };
   }
 
   scrollStateOf(element: Element): ElementScroll | null {

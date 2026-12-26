@@ -2931,6 +2931,7 @@ const NODE_READS = new Set([
   'scrollInsets',
   'scrollMoves',
   'scrollState',
+  'controlScroll',
   'selection',
   'fieldText',
   'setSelection',
@@ -14828,6 +14829,18 @@ export class DomHost {
               { requestResize?(): boolean } | undefined)
           : undefined;
         return view?.requestResize?.() ? '1' : '';
+      },
+    ],
+    // how far a text field's widget has scrolled what it holds, in the
+    // element's own CSS pixels, or '' for what is none or has no widget
+    [
+      'controlScroll',
+      function (op, a, b, c, d) {
+        this.flush();
+        const el = this._element(a);
+        const to = this._handle.controlScroll?.(el);
+        const z = this._zoomOf(el);
+        return to ? `${to.x / z},${to.y / z}` : '';
       },
     ],
     // a scroll container in the document: where it is scrolled to, how

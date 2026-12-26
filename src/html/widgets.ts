@@ -34,6 +34,7 @@ import type {
   KeyboardEvent as X11KeyboardEvent,
   MouseEvent as X11MouseEvent,
 } from 'react-x11';
+import type { Node as ElementNode } from 'react-x11/node';
 import type { Style } from 'react-x11/style';
 
 import type {} from 'react-x11/jsx-runtime';
@@ -305,6 +306,10 @@ export interface Forms {
    *  do, to `x` and `y` from its start, each left as it is where it is
    *  undefined: false where no widget that scrolls is mounted for it. */
   scrollField(el: Element, x?: number, y?: number): boolean;
+  /** How far a text field's widget has scrolled what it holds, in logical
+   *  pixels from its start: `along` its lines, and `down` them in a text
+   *  area. Null for what is no text field or has no widget. */
+  scrolled(el: Element): { along: number; down: number } | null;
   /** Drop a `<select>`'s menu as a script's `showPicker()` does, where its
    *  widget can be asked to (`holdsOpen`): false where nothing opens — a
    *  list box, a disabled one, what has no picker here. */
@@ -1519,6 +1524,32 @@ export function useForms(options: FormsOptions): Forms {
       });
       field.scrollBy({ x: x ?? 0, y: y ?? 0 });
       return true;
+    },
+    scrolled: (el) => {
+      if (!isTextField(el)) return null;
+      // `contentBox` is core's `Node`'s, which its `TextInputNode` declares
+      // nothing of
+      const field = widgets.fieldOf(el) as
+        (TextInputNode & Pick<ElementNode, 'contentBox'>) | null;
+      if (!field) return null;
+      // core keeps how far it has scrolled to itself, and says where it draws
+      // what the field holds: past the start edge by as far as it scrolled
+      const area = tagOf(el) === 'textarea';
+      const rects = field.textRangeRects(
+        0,
+        area ? 1 : (field.textContent() ?? '').length,
+      );
+      if (!rects.length) return { along: 0, down: 0 };
+      const { x, y, width } = field.contentBox();
+      const over =
+        field.direction === 'rtl'
+          ? Math.max(...rects.map((r) => r.x + r.width)) - x - width
+          : x - Math.min(...rects.map((r) => r.x));
+      const scale = field.scale || 1;
+      return {
+        along: Math.max(0, over / scale),
+        down: area ? Math.max(0, (y - rects[0].y) / scale) : 0,
+      };
     },
     showPicker: (el) => {
       // a date field's picker is the widget's own popup, dropped from its

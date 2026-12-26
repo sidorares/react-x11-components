@@ -1283,6 +1283,13 @@ export interface HtmlHandle {
    * widget that scrolls is mounted for it.
    */
   scrollControl(element: Element, x?: number, y?: number): boolean;
+  /**
+   * How far a text field has scrolled what it holds, as a page's
+   * `scrollLeft` and `scrollTop` read it: from where its text starts, and
+   * negative where that runs left or up the page. An unfocused field of one
+   * line shows its start. Null for what is no text field, or has no widget.
+   */
+  controlScroll(element: Element): { x: number; y: number } | null;
   /** What another application is dragging over the document, for a host
    *  that takes drops for it, as one of a `<Frame>` pane does: whether what
    *  is under it takes the drop. A drag from another application reaches the
@@ -2478,6 +2485,8 @@ export function makeHtmlHandle(
       }) ?? false,
     scrollControl: (element: Element, x?: number, y?: number) =>
       nodeRef.current?.interactive?.scrollControl?.(element, x, y) ?? false,
+    controlScroll: (element: Element) =>
+      nodeRef.current?.controlScroll(element) ?? null,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
     hidePickers: () => nodeRef.current?.interactive?.hidePickers?.(),
@@ -2675,6 +2684,7 @@ function documentInteraction(
       live.current?.forms.setSelection(el, selection) ?? false,
     scrollControl: (el, x, y) =>
       live.current?.forms.scrollField(el, x, y) ?? false,
+    controlScrolled: (el) => live.current?.forms.scrolled(el) ?? null,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
     hidePickers: () => live.current?.forms.hidePickers(),
     download: (request) => {
