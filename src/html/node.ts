@@ -21359,6 +21359,7 @@ export class HtmlViewNode extends Node {
       this._invalidate(Stale.Style);
       return;
     }
+    if (scope.sheetsAsRead && !scope.sheets) this._noteSameSheets();
     for (const el of named) scope.drawings.add(el);
     // a `<use>` copies what it names, and what its copy matched goes with it,
     // for whichever drawing asks next: one that has read nothing since it
@@ -22627,6 +22628,32 @@ export class HtmlViewNode extends Node {
     return this._registeredProperties
       ? [...extras, this._registeredProperties]
       : extras;
+  }
+
+  /** The elements a change put in for sheets that read as the ones it took
+   *  out did are the sheets' now, and tell their `load` though no cascade is
+   *  made for them: a `<style>` put in in the task that took its like out
+   *  never told one, and a loader that waits on it waited for good. */
+  private _noteSameSheets(): void {
+    const kept = this._sheetsRead;
+    if (!kept) return;
+    const all = this._readSheets(this._source.facts().sheets);
+    const read = inPreferredSet(all);
+    for (let i = 0; i < read.length; i += 1) {
+      const { element, href, constructed } = read[i];
+      if (constructed) continue;
+      const source = kept.sheets[i]?.source;
+      if (source) source.element = element;
+      this._sheetsInForce.set(element, {
+        href,
+        imports: kept.imports[i] ?? [],
+      });
+    }
+    for (const { element, href } of all) {
+      if (this._sheetsInForce.has(element)) continue;
+      this._sheetsInForce.set(element, { href, imports: [] });
+    }
+    this._tellSheets();
   }
 
   /** Whether the document's sheets read as the cascade's were read
