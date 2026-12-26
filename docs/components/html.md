@@ -8651,7 +8651,8 @@ from it.
 On X11 and Wayland, whose contexts run no filter, the backdrop is read back
 and the colour functions and the blur are run over its pixels here, a round
 trip late: it shows from the paint after the read lands.
-A `drop-shadow()` in a backdrop list is not run there.
+So is one with a `drop-shadow()` in its list on every backend, a shadow cast by
+what is behind the box and cut to the box.
 It is not drawn where the box's own background is opaque, which hides it, or
 the box is drawn through a transform.
 A box with a backdrop filter is never lifted onto a layer of its own —

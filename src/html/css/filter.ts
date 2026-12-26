@@ -490,12 +490,13 @@ export function filterOutsets(
  * their squares, in device pixels, and the rest of it, its colour functions
  * and an `opacity()`, as a list (`colours`). Null for a list that draws
  * nothing, or names a `url()`, which has the whole list ignored (Filter
- * Effects 1, 4); a `drop-shadow()`, which reaches past the backdrop, is
- * left out.
+ * Effects 1, 4). A `drop-shadow()` in it, of what the backdrop itself has
+ * under it, no context's `filter` runs: such a list has its `steps` too, to
+ * run over the backdrop read back.
  */
 export function backdropFilter(
   list: readonly FilterFunction[],
-): { colours: string; blur: number } | null {
+): { colours: string; blur: number; steps?: FilterStep[] } | null {
   if (list.some((f) => f.fn === 'url')) return null;
   const colour = colourFilter(
     list.filter((f) => f.fn !== 'blur' && f.fn !== 'drop-shadow'),
@@ -506,8 +507,12 @@ export function backdropFilter(
   const parts: string[] = [];
   if (colour?.css) parts.push(colour.css);
   if (colour && colour.alpha < 1) parts.push(`opacity(${colour.alpha})`);
-  if (!(blur > 0) && !parts.length) return null;
-  return { colours: parts.join(' '), blur };
+  const steps = list.some((f) => f.fn === 'drop-shadow')
+    ? colourFilter(list)?.steps
+    : null;
+  if (!(blur > 0) && !parts.length && !steps) return null;
+  const made = { colours: parts.join(' '), blur };
+  return steps ? { ...made, steps } : made;
 }
 
 /** One colour function's matrix, null where it leaves every colour as it

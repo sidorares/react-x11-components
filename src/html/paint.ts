@@ -5847,6 +5847,8 @@ interface BackdropFilter {
   colours: string;
   blur: number;
   url?: { step: FilterStep; key: string };
+  /** The list's steps, where a `drop-shadow()` is among them. */
+  steps?: FilterStep[];
 }
 
 /**
@@ -6237,9 +6239,12 @@ function makeBackdrop(
   // where none runs it, what is behind is read back and filtered here
   // a `url()` is its `<filter>` run over the pixels read back, which no
   // context's `filter` runs
+  // and no more does a `drop-shadow()` of the backdrop
   const reading =
-    (filter.url ? true : to.filter !== css) && !!store && !!on.transform;
-  if (filter.url && !reading) {
+    (filter.url || filter.steps ? true : to.filter !== css) &&
+    !!store &&
+    !!on.transform;
+  if ((filter.url || !css) && !reading) {
     for (const s of surfaces) s.destroy?.();
     return null;
   }
@@ -6266,7 +6271,8 @@ function makeBackdrop(
     }
     const key =
       `backdrop ${x},${y},${w},${h} ${k} ${treeGeneration()} ` +
-      `${filter.colours} ${filter.blur} ${ready} ${filter.url?.key ?? ''}`;
+      `${filter.colours} ${filter.blur} ${ready} ${filter.url?.key ?? ''}` +
+      (filter.steps ? stepsKey(filter.steps) : '');
     kept = store!.at(box.el ?? box, 'backdrop', box, outW, outH, key);
     if (kept.fresh || kept.reading) {
       for (const s of surfaces) s.destroy?.();
@@ -6285,6 +6291,7 @@ function makeBackdrop(
           outH,
           filter.blur / k,
           filter.url,
+          filter.steps,
         ),
         kept,
         at,
@@ -6364,6 +6371,7 @@ function makeBackdrop(
       outH,
       filter.blur / k,
       filter.url,
+      filter.steps,
     );
     if (!read && !kept.raw) {
       (bp.waiting ??= []).push({ x, y, width: w, height: h });
@@ -6421,8 +6429,32 @@ function readBackdrop(
   /** The `<filter>` a list of one `url()` is, compiled for the box
    *  (`backdropUrl`). */
   url?: BackdropFilter['url'],
+  /** The list's steps where a `drop-shadow()` is among them, which the
+   *  shadow's place in the list decides what of. */
+  shadowed?: FilterStep[],
 ): Backdrop | null {
   if (!kept.raw) return null;
+  if (shadowed) {
+    const steps = resolvedSteps(shadowed, box.style.color).map((step) =>
+      step.kind === 'shadow'
+        ? { ...step, x: step.x / kx, y: step.y / ky, blur: step.blur / kx }
+        : step.kind === 'colour'
+          ? { ...step, blur: step.blur / kx }
+          : step,
+    );
+    const surface = store.filtered(kept, [], stepsKey(steps), 0, steps);
+    if (!surface) return null;
+    return {
+      surface,
+      kept: true,
+      across: outW,
+      down: outH,
+      x: x - pad * kx,
+      y: y - pad * ky,
+      width: outW * kx,
+      height: outH * ky,
+    };
+  }
   if (url) {
     const surface = store.filtered(kept, [], `graph ${url.key}`, 0, [url.step]);
     if (!surface) return null;
