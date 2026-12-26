@@ -5974,7 +5974,8 @@ export class DomHost {
     origin: () => this._cspSelf(),
     referrer: () => this.referrer,
     status: () => (/^https?:/i.test(this.url) ? 200 : 0),
-    tell: (v, target) => this._tellViolation(v, target, this.document),
+    tell: (v, target) =>
+      this._tellViolation(v, target, target && this._ownerOf(target)),
     send: (url, body, type) => this._sendReport(url, body, type),
     endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
     // at once where nothing of the page's is running, so the next script is
@@ -26537,9 +26538,10 @@ export class DomHost {
   private _tellViolation(
     v: CspViolation,
     target: Element | null,
-    /** The document whose policy it is, where one it left is no target of
-     *  it: told of an element moved into a frame since, it is the
-     *  document's (CSP 3, 5.5, "report a violation", step 3). */
+    /** The document its element was of as it was refused, where one it left
+     *  is no target of it: told of an element moved into a frame since, it is
+     *  the document's (CSP 3, 5.5, "report a violation", step 3). One of a
+     *  frame's own document, which this realm runs, has left nothing. */
     of: Document | null = null,
   ): void {
     const id = target ? this.idOf(target) : 0;
