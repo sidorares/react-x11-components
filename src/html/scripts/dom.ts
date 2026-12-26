@@ -21480,6 +21480,43 @@ export function installDom(
     'removeEventListener',
     'dispatchEvent',
   ];
+  /** Whether code starts with a `"use strict"` of its own, which a `with`
+   *  around it would be an error to. */
+  const STRICT_CODE = /^(?:\s|\/\/[^\n]*\n|\/\*[^]*?\*\/)*(["'])use strict\1/;
+  /**
+   * Code run at the top of a frame's window this realm makes, as a script or
+   * an indirect `eval` of a realm of its own would be: its names are the
+   * window's before the page's, and what it declares — a `var`, a function,
+   * a name it only assigns — is the window's, where run in a function it was
+   * that function's and gone. It runs at this realm's global scope, inside a
+   * `with` over the window, and what it left on this global is moved to the
+   * window. Hands back its completion value. Strict code takes no `with`,
+   * and is run by its callers as it was.
+   */
+  const runAtWindow = (win: Any, code: string): Any => {
+    const before = new Set(Object.getOwnPropertyNames(G));
+    const held = '\u0275window';
+    const outer = Object.getOwnPropertyDescriptor(G, held);
+    Object.defineProperty(G, held, {
+      value: win,
+      configurable: true,
+      enumerable: false,
+    });
+    try {
+      return NativeEval(`with (${held}) {\n${code}\n}`);
+    } finally {
+      if (outer) Object.defineProperty(G, held, outer);
+      else delete G[held];
+      for (const name of Object.getOwnPropertyNames(G)) {
+        if (before.has(name) || name === held) continue;
+        const { value } = Object.getOwnPropertyDescriptor(G, name)!;
+        if (!Reflect.deleteProperty(G, name)) continue;
+        // a `var` whose name the window had was set there, through the
+        // `with`, and left nothing here
+        if (value !== undefined || !(name in win)) win[name] = value;
+      }
+    }
+  };
   /** A script run here with a frame's window and document for the names it
    *  reaches them by, as `__frameScript` runs one, and its completion value
    *  handed back: what a `javascript:` URL in the frame comes to. Undefined
@@ -21871,6 +21908,7 @@ export function installDom(
       value: {
         eval(code: Any): Any {
           if (typeof code !== 'string') return code;
+          if (!STRICT_CODE.test(code)) return runAtWindow(proxy, code);
           // the window's own `eval` under `with` would be this one again:
           // the realm's is bound inside it, which keeps the call direct
           return new NativeFunction(
@@ -77578,6 +77616,7 @@ export function installDom(
     // what that document's own scripts set on its window first
     // (`DomHost._frameRun`): a testlib loaded in the frame defines `log`
     // there, which the frame's next script calls by name
+    const strict = STRICT_CODE.test(given);
     const code = scoped ? `with (window) {\n${given}\n}` : given;
     const doc = wrap(id);
     if (!doc) return false;
@@ -77587,6 +77626,13 @@ export function installDom(
     const was = entryFrameDocument;
     entryFrameDocument = doc;
     try {
+      if (!strict) {
+        runAtWindow(
+          win,
+          `${given}\n//# sourceURL=${String(url).replace(/\s/g, '%20')}`,
+        );
+        return true;
+      }
       new NativeFunction(
         'window',
         'self',
@@ -77742,6 +77788,8 @@ export function installDom(
     },
     encodingParse,
   });
+  // made by the windows, after what a frame's window shares was taken
+  realmGlobals.push(['BarProp', G.BarProp]);
   // a frame of this page's runs in its own realm: its window here is that
   // realm's global from now on
   entry('__linkFrame', () => {

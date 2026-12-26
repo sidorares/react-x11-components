@@ -34110,6 +34110,33 @@ test("a frame's push clears the page's forward entries, each disposed, and the p
   );
 });
 
+test("what a script run at a frame's window declares is that window's, and not the page's", async () => {
+  // WPT's opening-the-input-stream/tasks and multiple-globals: run in a
+  // function, a `var` and a function were gone, and a name only assigned the
+  // page's
+  const doc = await hosted(
+    '<!doctype html><p id="out"></p><iframe id="f"></iframe><script>' +
+      'var r = [], w = document.getElementById("f").contentWindow;' +
+      'window.shared = "page";' +
+      'r.push(w.eval("var a = 1; function go() { return a + b; } b = 2; ({ c, d } = { c: 3, d: 4 }); window === self && a + b"));' +
+      'r.push([w.a, w.b, w.c, w.d, w.go()].join(","), typeof a, typeof b, typeof go);' +
+      'r.push(w.eval("a = 5; var a; go()"), w.a);' +
+      'r.push(w.eval("\'use strict\'; typeof window.document"));' +
+      'r.push(w.eval("shared"), w.locationbar instanceof w.BarProp);' +
+      'var s = w.document.createElement("script");' +
+      's.text = "function said() { return kept + document.URL; } var kept = 7;";' +
+      'w.document.body.append(s);' +
+      'r.push(w.said(), w.kept, typeof said);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '3|1,2,3,4,3|undefined|undefined|undefined|7|5|object|page|true|7about:blank|7|undefined',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a frame the page sends from a document of another origin to one of its own by a push is one more step of the history, and a step back loads the document it left', async () => {
   // WPT's traverseTo-with-cross-origin-in-history and
   // cross-document-away-and-back: the page cannot see the frame's history
