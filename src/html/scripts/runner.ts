@@ -1260,7 +1260,8 @@ export class ScriptRunner {
       worker && this.host.csp.policies.length
         ? {
             ...request,
-            // each request a redirect makes, before it is sent
+            // each request a redirect makes, before it is sent, and to what
+            // the request itself is held to
             nextHop: (url) => {
               const upgraded = this.host.csp.upgrade(url);
               return this.host.csp.request(
@@ -1268,7 +1269,9 @@ export class ScriptRunner {
                 null,
                 [upgraded],
               )
-                ? upgraded
+                ? request.nextHop
+                  ? request.nextHop(upgraded)
+                  : upgraded
                 : null;
             },
           }
@@ -1309,7 +1312,8 @@ export class ScriptRunner {
         },
         {
           name: request.url,
-          initiatorType: request.mode === 'cors' ? 'script' : 'other',
+          initiatorType:
+            request.module || request.mode === 'cors' ? 'script' : 'other',
           mode: request.mode === 'cors' ? 'cors' : 'same-origin',
         },
       );

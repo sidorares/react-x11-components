@@ -797,6 +797,9 @@ export interface FetchRequest {
   /** Its request mode (Fetch): `navigate` for a frame's document. Absent,
    *  `cors`, a script's `fetch`'s. What `Sec-Fetch-Mode` says. */
   mode?: FetchMode;
+  /** Whether it is a module worker's own script, which goes in a classic
+   *  one's mode and is a `script`'s to resource timing. */
+  module?: boolean;
   /** Its destination (Fetch): `iframe`, `worker`, `script`… Absent, none,
    *  a script's `fetch`'s. What `Sec-Fetch-Dest` says. */
   destination?: string;

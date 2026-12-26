@@ -722,7 +722,10 @@ const OWN_SCRIPT = {
     : init.shared
       ? 'sharedworker'
       : 'worker',
-  mode: init.type === 'module' ? 'cors' : 'same-origin',
+  // a module's as much as a classic script's, a top-level module of a
+  // worker's destination (HTML 8.1.4.2, "fetch a single module script")
+  mode: 'same-origin',
+  module: init.type === 'module',
   // a module worker's own script with the credentials its options name
   ...(init.type === 'module' && init.credentials
     ? { credentials: init.credentials }

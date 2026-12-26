@@ -325,6 +325,8 @@ type SyncAsk =
        *  (`Sec-Fetch-Dest`, `-Mode`). */
       destination?: string;
       mode?: FetchMode;
+      /** Whether it is a module's, whose type is judged with its graph. */
+      module?: boolean;
       credentials?: 'omit' | 'same-origin' | 'include';
     }
   | { id: number; request: FetchRequest }
@@ -984,6 +986,7 @@ export class PageWorkers implements PageWorkersLike {
           own,
           m.credentials,
           referrer,
+          m.module,
         )
       ).then((loaded) =>
         answer(
@@ -1290,6 +1293,7 @@ export class PageWorkers implements PageWorkersLike {
     /** Where its `Referer` is made from, and under what policy: the owner's,
      *  for the worker's own script. Absent, the network's client's. */
     referrer?: { from: string | null; policy: ReferrerPolicy },
+    module = false,
   ): Promise<
     | string
     | null
@@ -1313,13 +1317,18 @@ export class PageWorkers implements PageWorkersLike {
       // so, whatever its scheme (HTML 8.1.5.1, "fetch a classic
       // worker-imported script"), where the worker's own script is held to
       // its type over HTTP(S) alone
-      const typed =
-        own || mode === 'cors' || !read || isClassicScriptType(read.type);
+      const typed = own || !read || isClassicScriptType(read.type);
       const source =
         read && typed ? new TextDecoder().decode(read.bytes) : null;
       return own ? { source, policy: '' } : source;
     }
     try {
+      // the worker's own script is a `same-origin` request, a module's root
+      // as much as a classic one (HTML 8.1.4.2, "fetch a classic worker
+      // script" and "fetch a single module script"), and so are the requests
+      // its redirects make: one that leaves the origin is a network error,
+      // though it come back (Fetch 4.4, step 7, and 4.1)
+      const home = originOf(url);
       const response = await this._seams.fetch(
         {
           url,
@@ -1328,6 +1337,10 @@ export class PageWorkers implements PageWorkersLike {
           body: null,
           mode,
           destination,
+          ...(module && { module }),
+          ...(own && {
+            nextHop: (to: string) => (originOf(to) === home ? to : null),
+          }),
           ...(credentials ? { credentials } : {}),
           // worked out for the first hop, and again at each redirect the
           // network follows (Fetch 4.1, step 9; 4.4)
@@ -1344,13 +1357,18 @@ export class PageWorkers implements PageWorkersLike {
         new AbortController().signal,
         id,
       );
+      // and by where it landed, where the network could not ask
+      if (own && response.url && originOf(response.url) !== home) {
+        void response.chunks?.[Symbol.asyncIterator]().return?.();
+        return null;
+      }
       // a classic worker's script and what it imports, over HTTP(S), are
       // scripts only where their response says so (HTML 8.1.5.1, "fetch a
       // classic worker script" and "fetch a classic worker-imported
       // script"): `text/plain` is a network error, as a 404 is. A module's
       // type is judged where its graph is (`judgeScript`)
       const typed =
-        mode === 'cors' ||
+        module ||
         !/^https?:/i.test(response.url || url) ||
         isClassicScriptType(
           (response.headers.find(([k]) => /^content-type$/i.test(k))?.[1] ?? '')
