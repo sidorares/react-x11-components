@@ -15046,6 +15046,9 @@ export function installDom(
           typeof arg === 'object' &&
           (arg.block !== undefined || arg.inline !== undefined)
         ),
+        undefined,
+        !!(arg && typeof arg === 'object') &&
+          str(arg.container ?? 'all') === 'nearest',
       );
     }
     /** WebKit's, which Chrome and Firefox have and pages call: nothing
@@ -15071,6 +15074,13 @@ export function installDom(
       /** Whether the page named the alignment, which no snap area's own
        *  lines it up over. */
       named = false,
+      /** What is brought into view in place of this element, a frame: part
+       *  of its document's viewport, from its content box's corner. */
+      part?: number[],
+      /** Whether the nearest scroll container around it alone is scrolled,
+       *  as `container: 'nearest'` asks (CSSOM View 7.1), and nothing past
+       *  its document's viewport where it has none. */
+      nearest = false,
     ): void {
       // what a `content-visibility: auto` element skips is laid out to be
       // scrolled to, and the element relevant to the user (CSS Containment
@@ -15128,10 +15138,15 @@ export function installDom(
       // `scroll-margin`, in the scrollport inset by the container's
       // `scroll-padding` (CSS Scroll Snap 1, 6.1 and 6.2), each read once
       // there is a container to scroll
-      const insets = (port: Any): number[] =>
-        String(call('scrollInsets', this._id, port ? port._id : undefined))
+      const insets = (port: Any): number[] => {
+        const all = String(
+          call('scrollInsets', this._id, port ? port._id : undefined),
+        )
           .split(',')
           .map(Number);
+        // the margins are the frame's, and none of what is in it
+        return part ? [0, 0, 0, 0, ...all.slice(4)] : all;
+      };
       // what a container further out lines up is the element as the scroll
       // containers it has come through show it, their scrollports clipping
       // its border box, as Chromium has it — the whole of it where they
@@ -15191,8 +15206,23 @@ export function installDom(
       // lines it up where they leave it
       let pendX = 0;
       let pendY = 0;
-      const moved = (r: number[] | null): number[] | null =>
-        r && (pendX || pendY) ? [r[0] - pendX, r[1] - pendY, r[2], r[3]] : r;
+      const moved = (r: number[] | null): number[] | null => {
+        if (r && part) {
+          const cs = getComputedStyle(this);
+          r = [
+            r[0] +
+              this.clientLeft +
+              (parseFloat(cs.paddingLeft) || 0) +
+              part[0],
+            r[1] + this.clientTop + (parseFloat(cs.paddingTop) || 0) + part[1],
+            part[2],
+            part[3],
+          ];
+        }
+        return r && (pendX || pendY)
+          ? [r[0] - pendX, r[1] - pendY, r[2], r[3]]
+          : r;
+      };
       // the element a snap container lines up as its `scroll-snap-align`
       // says: a scroll into view's, and not the focus's, which comes to
       // rest at the snap position nearest where it brought the element, as
@@ -15246,6 +15276,7 @@ export function installDom(
           smoothScroll(at, [s[0], s[1]], [toX, toY], (x, y, last) =>
             call('scrollElement', at._id, x, y, last ? lined : undefined),
           );
+          if (nearest) return;
           continue;
         }
         smoothRuns.delete(at);
@@ -15256,17 +15287,44 @@ export function installDom(
           byY ? s[1] + byY : undefined,
           lined,
         );
+        if (nearest) return;
       }
       // the axes a scroll of the viewport moves it on: none for what is
       // fixed to it, and for a fixed box that follows its anchor, those
       const moves = String(call('atViewport', this._id) ?? 'xy');
-      if (!moves) return;
       const r = shown(moved(target()));
       if (!r) return;
       // the viewport of the document it is in: a frame's of this realm's,
       // which its own view scrolls, where it is not this one's
       const own = this.ownerDocument;
       const v = own === document ? viewport() : frameViewport(own);
+      // and on through the frame the document is in, of its origin, whose
+      // own document's containers line up what its viewport comes to show
+      // of the element (CSSOM View 7.1, "scroll a target into view")
+      const onward = (sx: number, sy: number): void => {
+        if (nearest) return;
+        const frame =
+          own === document
+            ? frameElementNow()
+            : wrap(Number(call('frameElement', own._id)));
+        if (typeof frame?._intoView !== 'function') return;
+        const x = r[0] - sx;
+        const y = r[1] - sy;
+        const x1 = Math.max(0, x);
+        const y1 = Math.max(0, y);
+        const x2 = Math.min(v.width, x + r[2]);
+        const y2 = Math.min(v.height, y + r[3]);
+        const seen = x2 >= x1 && y2 >= y1;
+        frame._intoView(
+          block,
+          inline,
+          quiet,
+          behavior,
+          false,
+          seen ? [x1, y1, x2 - x1, y2 - y1] : [x, y, r[2], r[3]],
+        );
+      };
+      if (!moves) return onward(v.scrollX, v.scrollY);
       const [mt, mr, mb, ml, pt, pr, pb, pl] = insets(null);
       const how = axes(own.documentElement);
       let byX = place(
@@ -15283,7 +15341,16 @@ export function installDom(
       );
       if (!moves.includes('x')) byX = 0;
       if (!moves.includes('y')) byY = 0;
-      if (quiet && !byX && !byY) return;
+      if (quiet && !byX && !byY) return onward(v.scrollX, v.scrollY);
+      const page = own.documentElement;
+      const pageX = own === document ? pageScrollX(v) : v.scrollX;
+      const pageY = own === document ? pageScrollY(v) : v.scrollY;
+      if (page && scrollsSmoothly(page, behavior) && (byX || byY)) {
+        page._scrollTo(pageX + byX, pageY + byY, false, behavior);
+        // lined up where the glide is going
+        return onward(v.scrollX + byX, v.scrollY + byY);
+      }
+      if (page) smoothRuns.delete(page);
       if (own !== document) {
         call(
           'viewScrollTo',
@@ -15292,20 +15359,9 @@ export function installDom(
           undefined,
           lined,
         );
-        return;
-      }
-      const page = document.documentElement;
-      if (page && scrollsSmoothly(page, behavior) && (byX || byY)) {
-        page._scrollTo(
-          pageScrollX(v) + byX,
-          pageScrollY(v) + byY,
-          false,
-          behavior,
-        );
-        return;
-      }
-      if (page) smoothRuns.delete(page);
-      call('scrollTo', pageScrollX(v) + byX, pageScrollY(v) + byY, lined);
+      } else call('scrollTo', pageX + byX, pageY + byY, lined);
+      const now = own === document ? viewport() : frameViewport(own);
+      onward(now.scrollX, now.scrollY);
     }
     /** A shadow root `<Html>` draws, as it draws a declarative one: the
      *  host's boxes are the tree's, with the host's children in its
