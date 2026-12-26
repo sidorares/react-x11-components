@@ -28181,13 +28181,6 @@ export class DomHost {
     }
   }
 
-  /**
-   * A page's request a hop at a time, as one body for both ways of waiting
-   * for it: this yields each request the network has to make and is resumed
-   * with what it answered. So a synchronous request (`_fetchNow`) is held to
-   * every rule an asynchronous one (`_fetchFor`) is, at every hop, and the
-   * two differ only in how they wait.
-   */
   /** Holds a page's request to what its document lets it ask for, at `url`:
    *  the URL it was first asked for, a redirect's, or where a worker's answer
    *  came from. Throws a `PolicyRefusal` where it may not. */
@@ -28215,6 +28208,13 @@ export class DomHost {
     }
   }
 
+  /**
+   * A page's request a hop at a time, as one body for both ways of waiting
+   * for it: this yields each request the network has to make and is resumed
+   * with what it answered. So a synchronous request (`_fetchNow`) is held to
+   * every rule an asynchronous one (`_fetchFor`) is, at every hop, and the
+   * two differ only in how they wait.
+   */
   private *_hops(
     request: PageRequest,
     /** Whether the first hop was held to the document's policies already,

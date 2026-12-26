@@ -1658,6 +1658,77 @@ test('what a worker answers an image with taints a canvas by its type, whatever 
   );
 });
 
+test("a page's Content Security Policy is asked before its worker hears a request, and of where the worker's answer came from", async (t) => {
+  // WPT's fetch-csp: an image of the page's own address answered with
+  // another origin's was drawn under `img-src 'self'`, and the worker heard
+  // of a request the policy refuses
+  const pixel = Uint8Array.from(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  );
+  const images = await serve({ '/pixel.png': ['image/png', pixel] }, t);
+  const other = images.url('/pixel.png').replace('localhost', '127.0.0.1');
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/pixel.png': ['image/png', pixel],
+      '/page': `<!doctype html>
+        <meta http-equiv="Content-Security-Policy"
+          content="img-src 'self'; connect-src 'self'; script-src 'unsafe-inline'">
+        <p id="out"></p><script>
+        function image(src) {
+          return new Promise(function (go) {
+            var i = new Image();
+            i.onload = function () { go('drawn'); };
+            i.onerror = function () { go('refused'); };
+            i.src = src;
+          });
+        }
+        function asked(url) {
+          return fetch(url, { mode: 'no-cors' }).then(
+            function () { return 'answered'; },
+            function () { return 'refused'; });
+        }
+        Promise.all([
+          image('/own.png'), image('/theirs.png'),
+          asked('/own.txt'), asked('/theirs.txt'),
+          asked(${JSON.stringify(other + '?never')}),
+        ]).then(function (said) {
+          return fetch('/heard').then(function (r) { return r.text(); })
+            .then(function (heard) {
+              document.getElementById('out').textContent =
+                said.join(', ') + '; never ' + heard;
+            });
+        });
+        </script>`,
+      '/sw.js': `
+        var never = 'unheard';
+        self.onfetch = function (e) {
+          var url = new URL(e.request.url);
+          if (url.search === '?never') never = 'heard';
+          if (url.pathname === '/heard') e.respondWith(new Response(never));
+          else if (url.pathname.indexOf('/own.') === 0) {
+            e.respondWith(fetch('/pixel.png'));
+          } else if (url.pathname.indexOf('/theirs.') === 0) {
+            e.respondWith(fetch(${JSON.stringify(other)}, { mode: 'no-cors' }));
+          }
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'drawn, refused, answered, refused, refused; never unheard',
+    page.logs.join('\n'),
+  );
+});
+
 test("a page cannot read another origin's opaque body by writing the number it is held by", async (t) => {
   const images = await serve({ '/secret': ['text/plain', 'the secret'] }, t);
   const other = images.url('/secret').replace('localhost', '127.0.0.1');
