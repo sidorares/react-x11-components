@@ -5,10 +5,12 @@
 import { afterEach, test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import React from 'react';
 import { act, cleanup, renderX11 } from 'react-x11/test';
 
-import { Html } from '../../src/html/index.js';
+import { Html, HtmlNetwork } from '../../src/html/index.js';
 import type { ResourceRequest } from '../../src/html/index.js';
 import {
   contentEncodingOf,
@@ -506,6 +508,82 @@ test('a frame’s document’s navigation entry tells of the fetch that brought 
     await doc.until((l) => l.includes('navs:')),
     'navs:a.html:true:true:true,c.html:true:true:true',
   );
+});
+
+test('a frame’s redirects are timed where every response on the way lets the page see its timing, and not where one does not', async (t) => {
+  // WPT's object-not-found-after-TAO-cross-origin-redirect: the redirects'
+  // headers never reached what makes the entry, so none let the page see it
+  const serve = async (): Promise<string> => {
+    const made = createServer((req, res) => {
+      const at = new URL(req.url!, 'http://x.test');
+      const [next, ...rest] = at.searchParams.getAll('to');
+      const allow = at.searchParams.has('allow')
+        ? { 'timing-allow-origin': '*' }
+        : {};
+      if (!next) {
+        res.writeHead(at.pathname === '/gone' ? 404 : 200, {
+          'content-type': 'text/html',
+          ...allow,
+        });
+        res.end('<p>here</p>');
+        return;
+      }
+      const url = new URL(next);
+      for (const to of rest) url.searchParams.append('to', to);
+      res.writeHead(302, { location: url.href, ...allow });
+      res.end();
+    });
+    await new Promise<void>((go) => made.listen(0, '127.0.0.1', go));
+    t.after(() => made.close());
+    return `http://127.0.0.1:${(made.address() as AddressInfo).port}`;
+  };
+  const [own, other] = await Promise.all([serve(), serve()]);
+  const through = (first: string, ...then: string[]): string =>
+    first + then.map((to) => `&to=${encodeURIComponent(to)}`).join('');
+  const allowed = through(
+    `${other}/a?allow`,
+    `${own}/b?allow`,
+    `${own}/end?allow`,
+  );
+  const gone = through(
+    `${other}/c?allow`,
+    `${own}/d?allow`,
+    `${own}/gone?allow`,
+  );
+  // the redirect in the middle says nothing of who may see it
+  const shut = through(`${other}/e?allow`, `${other}/f?`, `${own}/end?allow`);
+  const network = new HtmlNetwork();
+  const logs: string[] = [];
+  const page = `${own}/page`;
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        `var urls = ${JSON.stringify([allowed, gone, shut])}, left = 3;` +
+        'function done() { if (--left) return; console.log("entries " + urls.map(function (url) {' +
+        ' var all = performance.getEntriesByName(url, "resource"), e = all[0];' +
+        ' return all.length + ":" + (e.redirectStart > 0 && e.redirectStart === e.startTime) + ":" +' +
+        ' (e.redirectEnd > e.redirectStart && e.fetchStart >= e.redirectEnd); }).join(" ")); }' +
+        'var a = document.createElement("iframe"); a.onload = done; a.src = urls[0];' +
+        'var b = document.createElement("object"); b.onload = b.onerror = done; b.data = urls[1];' +
+        'var c = document.createElement("iframe"); c.onload = done; c.src = urls[2];' +
+        'document.body.append(a, b, c);' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: page,
+      onResource: network.resources(page),
+      scripts: {
+        log: (_level: string, line: string) => void logs.push(line),
+        fetch: network.fetcher(page),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.length && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['entries 1:true:true 1:true:true 1:false:false']);
 });
 
 test('a frame taken out while its document is on its way holds its container’s load no more', async () => {

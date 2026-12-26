@@ -188,6 +188,10 @@ declare const TextDecoder: new (
 declare const atob: (data: string) => string;
 declare const DOMException: new (message: string, name: string) => Error;
 
+/** Where a redirect is followed to, or null where it may not be, asked with
+ *  the redirect's own headers (`FetchRequest.nextHop`). */
+type NextHop = (url: string, headers?: [string, string][]) => string | null;
+
 /** The slice of a `fetch` response read here. */
 interface ResponseLike {
   readonly url: string;
@@ -1370,7 +1374,7 @@ export class HtmlNetwork {
     hops: HtmlDocumentHop[] | null = null,
     cors: { origin: string; credentials: string } | null = null,
     metadata: FetchMetadata | null = null,
-    nextHop: ((url: string) => string | null) | null = null,
+    nextHop: NextHop | null = null,
     authenticate = false,
   ): Promise<ResponseLike> {
     const once = () =>
@@ -1408,7 +1412,9 @@ export class HtmlNetwork {
         init.clock?.hops.push(...held.stamps.map((hop) => ({ ...hop })));
         // and a caller that times the redirects itself is told of each,
         // as `_exchangeOnce` tells it as it follows them
-        for (const hop of held.stamps.slice(1)) nextHop?.(hop.url);
+        for (const [i, hop] of held.stamps.slice(1).entries()) {
+          nextHop?.(hop.url, held.stamps[i].headers);
+        }
         return held.copy();
       });
     }
@@ -1473,7 +1479,7 @@ export class HtmlNetwork {
     metadata: FetchMetadata | null = null,
     /** Where a redirect is followed to, or null where it may not be, asked
      *  before the next hop is sent (`FetchRequest.nextHop`). */
-    nextHop: ((url: string) => string | null) | null = null,
+    nextHop: NextHop | null = null,
     /** Whether it is an HTTP-network-or-cache fetch of a document's
      *  subresource (Fetch 4.5): a credential in its URL goes as Basic where a
      *  401 asks for it, and an authentication entry for where a hop goes is
@@ -1683,7 +1689,7 @@ export class HtmlNetwork {
       }
       // what the page's policies refuse is never asked for (Fetch 4.1,
       // "main fetch", step 7, for each request a redirect makes)
-      const to = nextHop ? nextHop(next) : next;
+      const to = nextHop ? nextHop(next, entries) : next;
       if (to === null) {
         throw new TypeError('Failed to fetch: a redirect the page refuses.');
       }
@@ -2149,10 +2155,10 @@ export class HtmlNetwork {
       const then = asker.nextHop;
       asker = {
         ...asker,
-        nextHop: (to) => {
+        nextHop: (to, headers) => {
           const held = mixedContent(to, kind, page, tag);
-          if (held !== null) return then ? then(held) : held;
-          const asked = then ? then(to) : null;
+          if (held !== null) return then ? then(held, headers) : held;
+          const asked = then ? then(to, headers) : null;
           return asked === null ? null : mixedContent(asked, kind, page, tag);
         },
       };
@@ -2422,7 +2428,7 @@ export class HtmlNetwork {
     opaque = false,
     metadata?: FetchMetadata,
     /** Where a redirect is followed to (`ResourceRequest.nextHop`). */
-    nextHop?: (url: string) => string | null,
+    nextHop?: NextHop,
     /** What it is timed on (`ResourceRequest.timing`). */
     clock?: ResourceClock,
     /** The revalidation a `stale-while-revalidate` set going behind a
@@ -3064,7 +3070,7 @@ export class HtmlNetwork {
        *  works it out again under (`FetchRequest.referrerPolicy`). */
       referrerPolicy?: string;
       /** Where a redirect is followed to (`FetchRequest.nextHop`). */
-      nextHop?: (url: string) => string | null;
+      nextHop?: NextHop;
       /** The revalidation a stale response's `stale-while-revalidate` set
        *  going behind it: the server is asked, whatever is kept. */
       revalidating?: boolean;
@@ -3682,7 +3688,7 @@ export class HtmlNetwork {
       cors?: ResourceCors;
       opaque?: boolean;
       metadata?: FetchMetadata;
-      nextHop?: (url: string) => string | null;
+      nextHop?: NextHop;
       clock?: ResourceClock;
     },
   ): Promise<Answer> {
@@ -3706,7 +3712,7 @@ export class HtmlNetwork {
       cors?: ResourceCors;
       opaque?: boolean;
       metadata?: FetchMetadata;
-      nextHop?: (url: string) => string | null;
+      nextHop?: NextHop;
       clock?: ResourceClock;
     },
   ): Promise<Answer> {

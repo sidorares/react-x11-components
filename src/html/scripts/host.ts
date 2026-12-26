@@ -785,9 +785,12 @@ export interface FetchRequest {
    * followed. A document's Content Security Policy is held to each request a
    * redirect makes (Fetch 4.1, "main fetch", step 7), and a server should not
    * hear of one the policy refuses. A network that cannot ask is answered
-   * after it landed, held to every URL on its way.
+   * after it landed, held to every URL on its way. The second argument is
+   * the headers of the redirect that leads there, which the resource timing
+   * entry of a frame's fetch is worked out from: whether the redirect lets
+   * the page's origin see its timing. No page is told them.
    */
-  nextHop?: (url: string) => string | null;
+  nextHop?: (url: string, headers?: [string, string][]) => string | null;
   /** Whether a redirect to an insecure URL is refused, as Mixed Content
    *  holds a blockable request from a secure context at each hop: what a
    *  worker's thread says where no `nextHop` can cross to the page. */
@@ -28659,8 +28662,9 @@ export class DomHost {
     const cuts = !!(sandbox & SB_DOWNLOADS);
     const stop = new AbortController();
     // a hop the network follows is answered as it goes on to the next, with
-    // nothing known of the redirect's own response, which no timing allow
-    // check then passes but where it is the document's own origin
+    // the redirect's own headers, whose timing allow check decides what the
+    // entry says of it; a network that says none passes no check but where
+    // the redirect is the document's own origin's
     let hop: ResourceHop | null = clock
       ? { url: request.url, sent: performance.now() }
       : null;
@@ -28680,15 +28684,15 @@ export class DomHost {
       (clock && hop) || intercepts
         ? {
             ...request,
-            nextHop: (to: string) => {
-              const go = then ? then(to) : to;
+            nextHop: (to: string, headers?: [string, string][]) => {
+              const go = then ? then(to, headers) : to;
               if (go !== null && intercepts && keeper!.controls(go)) {
                 throw new WorkerHop(go);
               }
               if (!clock || !hop) return go;
               const now = performance.now();
               hop.answered = now;
-              hop.headers = [];
+              hop.headers = headers ?? [];
               if (go !== null) {
                 hop = { url: go, sent: now };
                 clock.hops.push(hop);
