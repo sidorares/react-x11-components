@@ -125,6 +125,55 @@ test("innerText separates a table's cells with tabs and its rows with line feeds
   assert.deepEqual(out, ['a\tb\nc\td', 'one\ntwo']);
 });
 
+test("a formula's text is in innerText, and in a selection as it is drawn", async () => {
+  // as Chrome has it, a line for each of its boxes, and an <mi>'s one letter
+  // in italic (WPT's mathvariant-auto-selection): it was left out whole
+  const out = await innerTexts([
+    '<p>x <math><mi>a</mi><mo>+</mo><mfrac><mi>b</mi><mn>2</mn></mfrac></math> y</p>',
+    '<div><math><mrow>stray<mi> sin  x </mi></mrow><mtext>two words</mtext></math>end</div>',
+    '<div><math><semantics><mi>a</mi><annotation>a</annotation></semantics></math></div>',
+  ]);
+  assert.deepEqual(out, [
+    'x \n\u{1d44e}\n+\n\u{1d44f}\n2\n y',
+    'sin x\ntwo words\nend',
+    '\u{1d44e}',
+  ]);
+  const page = await scriptedPage(
+    `<math><mi id="m">A</mi></math><script>
+      var m = document.getElementById('m');
+      getSelection().setBaseAndExtent(m.firstChild, 0, m.firstChild, 1);
+      console.log('selected ' + getSelection());
+    </script>`,
+  );
+  assert.equal(await page.until('selected'), '\u{1d434}');
+  page.result.unmount();
+});
+
+test('a selection beside a table has none of its tabs and line feeds', async () => {
+  // Chrome's answers. Every cell's tab and every row's line feed was in a
+  // selection wherever it was: a paragraph before the table read "before"
+  // and four of them
+  const page = await scriptedPage(
+    `<p id="a">before</p><table><tr><td id="c1">one<td id="c2">two<tr><td id="c3">three<td>four</table><p id="z">after</p><script>
+      var text = function (id) { return document.getElementById(id).firstChild; };
+      var out = [['a', 0, 'a', 6], ['z', 0, 'z', 5], ['c1', 0, 'c1', 3],
+        ['c1', 1, 'c2', 2], ['c2', 1, 'c3', 2]].map(function (r) {
+        getSelection().setBaseAndExtent(text(r[0]), r[1], text(r[2]), r[3]);
+        return String(getSelection());
+      });
+      console.log('selected ' + JSON.stringify(out));
+    </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('selected')), [
+    'before',
+    'after',
+    'one',
+    'ne\ttw',
+    'wo\nth',
+  ]);
+  page.result.unmount();
+});
+
 test('innerText and outerText set line breaks as <br>s', async () => {
   const page = await scriptedPage(
     `<div id="a"></div><p>x<span id="b">y</span>z</p><script>

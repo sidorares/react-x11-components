@@ -13429,6 +13429,15 @@ export class HtmlViewNode extends Node {
       holds: (node) =>
         comparePoints(sc, so, node, 0) <= 0 &&
         comparePoints(ec, eo, node, 0) > 0,
+      // nor is what comes after a table's cell or its row, where the range
+      // goes on to no other or starts past it
+      ends: (node) => {
+        const at = node.children.length;
+        return (
+          comparePoints(sc, so, node, at) <= 0 &&
+          comparePoints(ec, eo, node, at) > 0
+        );
+      },
       skip: (node) => {
         const parent = node.parent;
         if (!parent || !isElement(parent)) return false;
