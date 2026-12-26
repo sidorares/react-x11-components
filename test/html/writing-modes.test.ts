@@ -3358,6 +3358,38 @@ test("a modal dialog in a vertical root element's frame keeps the page's axes, c
   }
 });
 
+test("a vertical box's ratio makes its height no less than its content's narrowest, unless it clips it", async () => {
+  // CSS Sizing 4, 5.2 (WPT's css-sizing/aspect-ratio/block-aspect-ratio-017):
+  // the automatic minimum of a box with a ratio, which held only where its
+  // lines ran across the page. Every height is Chrome's.
+  const cases: [string, number][] = [
+    ['writing-mode:vertical-lr', 100],
+    ['writing-mode:vertical-rl', 100],
+    ['writing-mode:horizontal-tb', 100],
+    ['writing-mode:vertical-lr;overflow:hidden', 50],
+    ['writing-mode:vertical-lr;min-height:0', 50],
+    ['writing-mode:vertical-lr;max-height:70px', 70],
+    ['writing-mode:vertical-lr;padding:5px', 110],
+    ['writing-mode:vertical-lr;padding:5px;box-sizing:border-box', 110],
+    ['writing-mode:vertical-lr;display:grid', 100],
+  ];
+  const { node } = await render(
+    '<style>body{margin:0}.r{width:100px;aspect-ratio:2/1}' +
+      '.r>i{display:block;width:20px;height:100px}</style>' +
+      cases
+        .map(
+          ([css], i) =>
+            `<div class="r" id="r${i}" style="${css}"><i></i></div>`,
+        )
+        .join(''),
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    cases.map(([css], i) => [css, boxOf(el, `r${i}`).height]),
+    cases,
+  );
+});
+
 test("a vertical box's min-height: min-content is what its frame holds at its narrowest, a fieldset's UA min-inline-size among it", async () => {
   // its content down the page is what its frame holds along its lines
   // (WPT's fieldset min-inline-size): a vertical box `height: 0` came out
