@@ -6784,7 +6784,7 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
       const { line, holder, path } = found;
       // in the font `::first-line` gives the line, where it gives one
       const style = firstLineOf(holder) ?? holder.style;
-      const by = line.baseline - edgeMetric(fonts, style, true);
+      const by = roomPast(fonts, line, style, !startsUnder(holder));
       if (by) {
         moveContent(box, -by);
         for (const between of path) {
@@ -6799,8 +6799,7 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
     const found = edgeLine(box, true);
     if (found && !END_TRIMMED.has(found.line)) {
       const { line, holder, path } = found;
-      const by =
-        line.height - line.baseline - edgeMetric(fonts, holder.style, false);
+      const by = roomPast(fonts, line, holder.style, startsUnder(holder));
       END_TRIMMED.set(line, by);
       if (by) {
         for (const between of path) between.height -= by;
@@ -6836,9 +6835,30 @@ export function columnLineTrim(
   end: boolean,
 ): number {
   if ((end ? END_TRIMMED : START_TRIMMED).has(line)) return 0;
-  return end
-    ? line.height - line.baseline - edgeMetric(fonts, block.style, false)
-    : line.baseline - edgeMetric(fonts, block.style, true);
+  return roomPast(fonts, line, block.style, end === startsUnder(block));
+}
+
+/** The room a line has past the edge `text-box-edge` names, on its over side
+ *  or its under one. */
+function roomPast(
+  fonts: FontsLike,
+  line: LineBox,
+  style: ComputedStyle,
+  over: boolean,
+): number {
+  const metric = edgeMetric(fonts, style, over);
+  return over ? line.baseline - metric : line.height - line.baseline - metric;
+}
+
+/** Whether a block's lines stack from their under side: in `vertical-lr`,
+ *  whose lines have their over side at the right as `vertical-rl`'s do and
+ *  go on to the right from there (CSS Writing Modes 4, 6.3). Its frame lays
+ *  them out top to bottom as any and is put back across after
+ *  (`reflectFrame`), each line whole. */
+function startsUnder(block: Box): boolean {
+  return (
+    framed.any && block.style.writingMode === 'vertical-lr' && inFrame(block)
+  );
 }
 
 /** A block container's first formatted line, which its `text-box-trim`

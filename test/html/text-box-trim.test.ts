@@ -183,6 +183,45 @@ metric(
 );
 
 metric(
+  "vertical-lr's lines stack from their under side, which is what trim-start trims there",
+  async () => {
+    // their over side is at the right in both flows, vertical-rl's
+    // block-start and vertical-lr's block-end (WPT's
+    // text-box-trim-end-001?class=vlr,cap and ?class=vlr,ex,
+    // text-box-trim-start-001?class=vlr,alphabetic)
+    const of = (mode: string) =>
+      ['start', 'end']
+        .map(
+          (side) =>
+            `<div id="${mode}-${side}" style="writing-mode:vertical-${mode};` +
+            `text-box:trim-${side} cap text">x</div>`,
+        )
+        .join('');
+    const { node } = await render(
+      '<style>body{margin:0} div{font:40px/2 monospace}</style>' +
+        of('rl') +
+        of('lr') +
+        '<div style="columns:1;writing-mode:vertical-lr;' +
+        'text-box:trim-end cap text" id="columns">x</div>',
+    );
+    const el = view(node);
+    await act();
+    const width = (id: string) =>
+      el.elementRect(findById(el.document, id)!)!.width;
+    const near = (a: string, b: string) =>
+      assert.ok(
+        Math.abs(width(a) - width(b)) < 0.6,
+        `${a} ${width(a)}, ${b} ${width(b)}`,
+      );
+    // down to a capital, which is more than down to the text's descent
+    assert.ok(width('rl-start') < width('rl-end') - 3, 'the two differ');
+    near('lr-end', 'rl-start');
+    near('lr-start', 'rl-end');
+    near('columns', 'lr-end');
+  },
+);
+
+metric(
   "a list item's marker reaches no higher than the trimmed line it is on",
   async () => {
     // an outside marker on the first line of a nested list pushed that
