@@ -1082,6 +1082,20 @@ export function installEditing(deps: EditingDeps): EditingInternals {
    *  after wherever it is. */
   var typedAt: Any = null;
 
+  /** The line break that does nothing but hold the empty line a caret is on:
+   *  a `<br>`, or a line feed its white space keeps, with nothing before it
+   *  on its line and a block or its block's end after it. What is typed there
+   *  holds the line, and the break goes, as Chromium and Gecko take it out
+   *  (WPT's inserttext-before-unnecessary-linebreak). */
+  function paddingAt(range: Any): Any {
+    var brk = besidePoint(range.startContainer, range.startOffset, false);
+    if (!breaksEmptyLine(brk)) return null;
+    if (brk.kind == 'br' && !isEditable(brk.node)) return null;
+    var past = pointBeside(brk, true);
+    var then = besidePoint(past[0], past[1], false).kind;
+    return then == 'block' || then == 'end' ? brk : null;
+  }
+
   /** Whether a letter typed over `replaced` goes out of a link whose edge
    *  it comes to: not where it takes the place of what a link held, which
    *  it goes on holding, nor where it follows the letter typed before it,
@@ -9139,20 +9153,6 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     }
     range.setStart(node, offset);
     range.collapse(true);
-  }
-
-  /** The line break that does nothing but hold the empty line a caret is on:
-   *  a `<br>`, or a line feed its white space keeps, with nothing before it
-   *  on its line and a block or its block's end after it. What is typed there
-   *  holds the line, and the break goes, as Chromium and Gecko take it out
-   *  (WPT's inserttext-before-unnecessary-linebreak). */
-  function paddingAt(range: Any): Any {
-    var brk = besidePoint(range.startContainer, range.startOffset, false);
-    if (!breaksEmptyLine(brk)) return null;
-    if (brk.kind == 'br' && !isEditable(brk.node)) return null;
-    var past = pointBeside(brk, true);
-    var then = besidePoint(past[0], past[1], false).kind;
-    return then == 'block' || then == 'end' ? brk : null;
   }
 
   /** The white space around `offset` in `text` alone rebalanced, as

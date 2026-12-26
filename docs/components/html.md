@@ -4163,10 +4163,10 @@ WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
 An insertion at a caret, by a key or by `execCommand`, leaves a run of no-break
 spaces around it as it is, where the specification rebalances the whole run
 first.
-A run with a space in it, which may collapse, is made canonical as the
-specification has it.
 A space typed between inline elements rebalances the text it goes in alone, and ends it with a no-break space, so it shows whatever becomes of what is after it.
 Text typed on an empty line takes the place of the `<br>`, or the line feed, that held the line, and one after what it replaces stays.
+A run with a space in it, which may collapse, is made canonical as the
+specification has it.
 Of the halves it leaves, a line break rebalances the line it starts, an image
 or markup put in rebalances the text before it, ending it with a no-break
 space, and a paragraph rebalances neither, as Chromium does and Gecko follows.
