@@ -3713,12 +3713,14 @@ metric('word-spacing goes after the marks on a space', async () => {
       '<p id="p">a \u0301b c</p>',
   );
   const [line] = linesOf(view(node), 'p');
-  const spaced = line.texts.flatMap((text) =>
-    text.layout.lines[text.layoutLine].runs
-      .map((run) => (run as unknown as { span?: TextRun }).span)
-      .filter((span) => span?.letterSpacing)
-      .map((span) => span!.text),
-  );
+  const spaced = line.texts.flatMap((text) => {
+    const { lines } = text.layout as unknown as {
+      lines: { runs: { span?: TextRun }[] }[];
+    };
+    return lines[text.layoutLine].runs.flatMap(({ span }) =>
+      span?.letterSpacing ? [span.text] : [],
+    );
+  });
   assert.deepStrictEqual([...new Set(spaced)], [' \u0301', ' ']);
 });
 
