@@ -1179,6 +1179,28 @@ test('a border shape that reaches past its box is ink there', async () => {
 });
 
 metric(
+  'a border thick enough for its scooped corners to meet inside it has no hole, and stays in its outer curve',
+  async () => {
+    // WPT's css-borders/corner-shape/inner-corner-collapse001: each corner
+    // is cut from the padding box, and what two of them cut was put back,
+    // which punched the border and drew outside it
+    const { result } = await render(
+      '<style>body{margin:0}div{width:150px;height:150px;box-sizing:border-box;' +
+        'border:35px solid #008000;border-radius:50%;corner-shape:scoop}</style><div></div>',
+    );
+    const { ctx } = result;
+    const green = '#008000';
+    await expectPixel(ctx, 75, 75, green, { message: 'the middle' });
+    await expectPixel(ctx, 75, 40, green, { message: 'by an edge' });
+    await expectPixel(ctx, 60, 60, green, { message: 'by a corner' });
+    await expectPixel(ctx, 25, 75, green, { message: 'near a tip' });
+    // the outer curve is 75 from the corner: (40, 40) is 57 from it
+    await expectPixel(ctx, 40, 40, '#ffffff', { message: 'outside' });
+    await expectPixel(ctx, 110, 38, '#ffffff', { message: 'outside, right' });
+  },
+);
+
+metric(
   'a shaped corner is drawn on a real server as its path says',
   async () => {
     // red on white: a bevel leaves the corner's tip white and a scoop the

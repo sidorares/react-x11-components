@@ -10188,6 +10188,30 @@ function fillRing(
     canCurve(ctx) &&
     (!circlesFit(outerCorners, outer.width, outer.height) ||
       !circlesFit(innerCorners, inner.width, inner.height));
+  // An inside whose corners reach each other fills the outside's rectangle
+  // less itself, cut to the outside: there, what is taken from it twice is
+  // still taken from it, and out past the outer curve it is not drawn
+  if (
+    curves &&
+    ctx.save &&
+    ctx.restore &&
+    ctx.clip &&
+    ctx.rect &&
+    cornersMeet(inner, innerCorners)
+  ) {
+    ctx.save();
+    ctx.beginPath!();
+    const { x, y, width, height } = outer;
+    roundedRect(ctx, x, y, width, height, outerCorners, true);
+    ctx.clip();
+    ctx.beginPath!();
+    ctx.rect(x, y, width, height);
+    const at = inner;
+    roundedRect(ctx, at.x, at.y, at.width, at.height, innerCorners, true, true);
+    ctx.fill!('nonzero');
+    ctx.restore();
+    return;
+  }
   ctx.beginPath!();
   roundedRect(
     ctx,
@@ -13836,14 +13860,7 @@ function offsetEdge(
   edge: CornerEdge,
   reverse: boolean,
 ): void {
-  const right = x + w;
-  const bottom = y + h;
-  const outer: Pt[] = [
-    [x, y],
-    [right, y],
-    [right, bottom],
-    [x, bottom],
-  ];
+  const outer = rectPoints(x, y, w, h);
   const subpath = (points: readonly Pt[]) => {
     ctx.moveTo!(points[0][0], points[0][1]);
     for (let i = 1; i < points.length; i += 1) {
@@ -13853,6 +13870,33 @@ function offsetEdge(
   };
   // the rectangle clockwise, or anticlockwise to cut a hole
   subpath(reverse ? [...outer].reverse() : outer);
+  for (const cut of cornerRegions(x, y, w, h, shape, edge)) {
+    // against the rectangle's way round: clockwise is a positive area
+    // here, with y down
+    if (signedArea(cut) > 0 !== reverse) cut.reverse();
+    subpath(cut);
+  }
+}
+
+const rectPoints = (x: number, y: number, w: number, h: number): Pt[] => [
+  [x, y],
+  [x + w, y],
+  [x + w, y + h],
+  [x, y + h],
+];
+
+/** What of a rectangle is outside a moved edge's curve at each corner that
+ *  has any (`offsetEdge`). */
+function cornerRegions(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  shape: CornerShapes,
+  edge: CornerEdge,
+): Pt[][] {
+  const outer = rectPoints(x, y, w, h);
+  const out: Pt[][] = [];
   for (let i = 0; i < 4; i += 1) {
     const a = CORNER_AXES[i];
     const curve = offsetCorner(
@@ -13866,15 +13910,42 @@ function offsetEdge(
       shape[i],
     );
     if (!curve) continue;
-    const cut = clipPolygon([...curve, outer[i]], x, y, right, bottom);
-    if (cut.length < 3) continue;
-    const area = signedArea(cut);
-    if (Math.abs(area) < 1e-3) continue;
-    // against the rectangle's way round: clockwise is a positive area
-    // here, with y down
-    if (area > 0 !== reverse) cut.reverse();
-    subpath(cut);
+    const cut = clipPolygon([...curve, outer[i]], x, y, x + w, y + h);
+    if (cut.length < 3 || Math.abs(signedArea(cut)) < 1e-3) continue;
+    out.push(cut);
   }
+  return out;
+}
+
+/**
+ * Whether two corners of a moved edge may reach each other: a scoop's
+ * border thick for its box, whose inner curves meet across the padding box
+ * and leave nothing of it. What two of them take away is counted twice by
+ * a fill rule, so such an edge is no hole in another path (`fillRing`).
+ */
+function cornersMeet({ x, y, width, height }: Rect, c: Corners): boolean {
+  if (!c.shape || !c.edge) return false;
+  const boxes = cornerRegions(x, y, width, height, c.shape, c.edge).map(
+    (points) => {
+      const xs = points.map((p) => p[0]);
+      const ys = points.map((p) => p[1]);
+      return [
+        Math.min(...xs),
+        Math.min(...ys),
+        Math.max(...xs),
+        Math.max(...ys),
+      ];
+    },
+  );
+  return boxes.some((a, i) =>
+    boxes
+      .slice(i + 1)
+      .some(
+        (b) =>
+          Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > 1e-3 &&
+          Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > 1e-3,
+      ),
+  );
 }
 
 /** Twice a polygon's signed area, positive where it runs clockwise on a
