@@ -3761,6 +3761,35 @@ test('the columns shorthand takes a column-height after a slash', async () => {
   assert.deepStrictEqual(at(el, 'c', 'm'), [0, 40, 280, 20], 'a row down');
 });
 
+test('balanced columns about a multicol container are balanced over what is positioned in it too', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-096, and Chrome's
+  // rectangles: the two boxes take a column each of 100px, which leaves the
+  // positioned one after them none, so the columns are 200px
+  for (const [outer, columns] of [
+    ['columns:1;gap:0', 1],
+    ['', 0],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}.u{contain:size;height:100px}' +
+        `</style><div id="a" style="width:200px;${outer}"><div id="b" ` +
+        'style="columns:2;gap:0"><div class="u"></div><div class="u"></div>' +
+        '<div style="position:relative"><div id="d" style="position:absolute;' +
+        'width:10px;height:100px"></div></div></div></div>',
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      ['a', 'b', 'd'].map((id) =>
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join())
+          .join(' '),
+      ),
+      ['0,0,200,200', '0,0,200,200', '100,0,10,100'],
+      `${columns} columns about it`,
+    );
+  }
+});
+
 test('a multicol container balanced about another is as short as its columns can cut that one', async () => {
   // WPT's css-multicol/multicol-breaking-005, multicol-rule-nested-balancing-
   // 003, multicol-fill-balance-026, multicol-nested-030 and -031. The inner

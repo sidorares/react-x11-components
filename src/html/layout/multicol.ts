@@ -2613,6 +2613,13 @@ export function layoutColumns(
     filled = fill(groups, from, room(0), true, clones?.edges, heights, jump);
     const about = columnsTried.current;
     if (nested && about) about.short = Math.min(about.short, filled.shortage);
+    // how far what is positioned in it reached the last time, which its last
+    // row is balanced over too, while the columns about it are tried
+    // (WPT's css-break/out-of-flow-in-multicolumn-096)
+    const reached =
+      nested && about && about.box !== box && (!row || row.grid === null)
+        ? stripReach.hintOf(box, stripReach.countOf(box))
+        : 0;
     const rowCount = rowOf(Math.max(1, filled.starts.length) - 1) + 1;
     if (groups.length && (box.style.columnFill !== 'auto' || beforeSpanner)) {
       for (let j = 0; j < rowCount; j += 1) {
@@ -2652,6 +2659,31 @@ export function layoutColumns(
           if (holds(tried)) break;
           if (short[j] >= most || !Number.isFinite(tried.shortage)) break;
           short[j] = Math.min(most, short[j] + tried.shortage);
+          tried = fill(
+            groups,
+            from,
+            room(0),
+            true,
+            clones?.edges,
+            heights,
+            jump,
+          );
+        }
+        for (let pass = 0; lastRow && pass < 64 && reached > EPS; pass += 1) {
+          const used = Math.max(
+            1,
+            Math.min(count, tried.starts.length - first),
+          );
+          const over =
+            reached -
+            (tried.tops[first + used - 1] +
+              short[j] * (count - used + 1) -
+              from);
+          if (over <= EPS || short[j] >= most) break;
+          short[j] = Math.min(
+            most,
+            short[j] + Math.max(over / (count - used + 1), 1 / 64),
+          );
           tried = fill(
             groups,
             from,
@@ -2738,10 +2770,23 @@ export function layoutColumns(
   // how far down the strip what is positioned in the row reached the last
   // time, where it is balanced over that
   let reached = 0;
-  if (!filled && (!row || row.grid === null) && (balanced || row)) {
+  // — and one whose rows the columns about it cut, while those are tried
+  // taller: how far what is positioned in it reached is what it is balanced
+  // over the first time, which says how tall they are tried (WPT's css-break/
+  // out-of-flow-in-multicolumn-096)
+  const cutTried =
+    !!filled &&
+    nested &&
+    !!columnsTried.current &&
+    columnsTried.current.box !== box;
+  if (
+    (!filled || cutTried) &&
+    (!row || row.grid === null) &&
+    (balanced || row)
+  ) {
     const flow = strip;
     const index = stripReach.note(box, from, flow, balanced);
-    if (balanced) {
+    if (balanced && !filled) {
       reached = stripReach.hintOf(box, index);
       strip = Math.max(strip, reached);
     }
@@ -3114,10 +3159,15 @@ export const stripReach = {
   hintOf(box: Box, index: number): number {
     return this.hints.get(box)?.[index] ?? 0;
   },
+  /** How many of a container's rows of columns are noted so far. */
+  countOf(box: Box): number {
+    let count = 0;
+    for (const d of this.decided) if (d.box === box) count += 1;
+    return count;
+  },
   /** A row of a container's columns, balanced or not: which of its rows. */
   note(box: Box, from: number, flow: number, balanced: boolean): number {
-    let index = 0;
-    for (const d of this.decided) if (d.box === box) index += 1;
+    const index = this.countOf(box);
     this.decided.push({
       box,
       index,
