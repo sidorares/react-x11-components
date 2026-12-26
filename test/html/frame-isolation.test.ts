@@ -381,7 +381,7 @@ test("the page's load waits for a script it wrote into a frame, and what that wr
       const order = ['page'];
       window.mark = (what) => order.push(what);
       const d = document.getElementById('f').contentDocument;
-      d.write("<script src='${APP}slow.js'><\/script>");
+      d.write("<script src='${APP}slow.js'><\\/script>");
       d.close();
       order.push('closed');
       onload = () => console.log('order', order.join(', '));
