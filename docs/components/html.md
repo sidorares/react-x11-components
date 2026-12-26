@@ -3226,8 +3226,12 @@ other captured.
 The old state's pictures are handed across with it, so the new document's
 transition runs from them, its rendering showing the old document until
 its new state is captured.
+The old state is captured in the last rendering update of the document that
+goes, after the `requestAnimationFrame` callbacks a `pageswap` listener asked
+for, and the new document's transition is `ready` before its first ones.
 A frame's documents run one too, where the page sends the frame from one
-of its origin's documents to another.
+of its origin's documents to another; one with no script of its own, whose
+window is the page's to listen on, hears its `pageswap` as any does.
 Also not yet: where a document was scrolled to restored when it is shown
 again, and its `history.scrollRestoration`, which are its own; a traversal
 the host starts with `session.go` told as a `navigate` in the document it
@@ -3439,6 +3443,8 @@ in them and no other tree; and `document.timeline` answers from the realm's
 animations. Under `animate={false}` one that fills
 forwards is drawn at its end and any other not at all, as a CSS animation
 at rest is.
+A frame's document that has no script of its own lists its own the same way,
+and a page seeks, pauses and cancels them, on `contentDocument.timeline`.
 
 **A CSS animation is a `CSSAnimation` in `getAnimations()`** (CSS
 Animations 2, 4.1), listed before a script's, in its element's tree order
@@ -3711,7 +3717,10 @@ A text field's selection is its own widget's, as below.
 Transitions 1). `document.startViewTransition()` captures the old state
 at the next frame and calls its update; once what the update returns
 settles, it captures the new state, is ready, and `<Html>` draws its tree
-until its animations are over, when it is finished.
+until its animations are over.
+It is finished at the start of the rendering update after that, ahead of the
+animation frame callbacks: till then it is the active one and its
+pseudo-elements are there.
 
 - **What a state captures.** Each element with a `view-transition-name` and
   a box is captured by that name, the root element among them by the user
@@ -3725,7 +3734,8 @@ until its animations are over, when it is finished.
   element's border box, where it is from the viewport's corner — its
   transform and those around it included — and a picture of it and all it
   holds, as laid out, with its opacity, filter, mask and clip, past its
-  border box as far as it draws and the viewport reaches again, leaving out
+  border box as far as it draws and the viewport reaches again — or, of one
+  that is off the viewport, a viewport's worth from its edge nearest —, leaving out
   the elements in it captured on their own. A named element is a stacking
   context, as in a browser. An inline element's border box is the box
   around its fragments, and it is captured alone: its text is laid out and
@@ -4367,6 +4377,18 @@ HTML `<a>`'s hyperlink members, followed when it is clicked. What a script
 makes keeps the namespace it was made in. How MathML is laid out is under
 "What renders".
 
+**A drawing's attributes keep SVG's case** (HTML 13.2.6.1).
+A page reads and writes `viewBox`, `preserveAspectRatio` and `gradientTransform` by those names on an inline `<svg>` and what it holds, as in a browser, and `[viewBox]` finds them in a stylesheet and in `querySelector`.
+A copy of an element of a drawing, by `cloneNode()` or `importNode()`, is SVG's as well, wherever it is put.
+
+**A `<script>` in a drawing is an `SVGScriptElement`**, one the markup wrote as
+much as one a script made, with an animated `href` and no place in
+`document.scripts`.
+A link a script follows, a drawing's `<a>` among them, goes under its own
+`referrerpolicy` or `rel=noreferrer`.
+An `href` in XLink's namespace with no prefix stays beside one in none, and is
+what a drawing's `href` reads once the other is gone.
+
 **A drawing's geometry is worked out from its styles and its attributes.** No
 box stands for what an inline `<svg>` holds, so `getBBox`, `getCTM`,
 `getScreenCTM`, `getBoundingClientRect` and a shape's `getTotalLength` and
@@ -4633,8 +4655,8 @@ opener, so `<a target=side>` opens a window as `window.open(url, 'side')` does,
 and a form's `target` carries its POST there (`navigate`'s third argument).
 
 **A name finds the window it names**: this window, `_parent`, `_top`, a frame of
-the document, then any window of its group, by `window.name`. It never reaches
-another tab. With `noopener` a name still finds its window and sends it there,
+the document or of one around it of its origin, then any window of its group, by
+`window.name`. It never reaches another tab. With `noopener` a name still finds its window and sends it there,
 and `window.open` answers null, which is what WPT holds.
 
 **A window needs a press or a key behind it**, read from the page's activation.
@@ -10534,6 +10556,8 @@ neighbours, its colours mixed in the space its interpolation method names
 (`in oklab`, as Tailwind 4 writes it, or `in hsl longer hue`), in oklab where
 a stop is no legacy colour (CSS Color 4's own functions, a relative colour, a
 component left `none`), and in sRGB otherwise (CSS Images 4, 3.5.2).
+A transition round the hue is drawn as its two halves are, stopped at the
+colour it has between them.
 A transition mixed in another space, or eased by a hint between two stops, is
 drawn as many straight runs between colours worked out in that space; one stop
 fills the box with its colour.
