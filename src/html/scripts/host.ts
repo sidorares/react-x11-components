@@ -20680,8 +20680,6 @@ export class DomHost {
         if (realm) {
           this.windows?.navigateFrame(this.idOf(frame), url, false);
           this._javascriptRan(frame);
-        } else if (!this._runsJavascript(doc, source)) {
-          this._javascriptRan(frame);
         } else if (
           this.entries?.call('__javascriptUrl', [this.idOf(frame), url]) !==
           true
@@ -20693,14 +20691,6 @@ export class DomHost {
       }
     }, 0);
     return true;
-  }
-
-  /** Whether a frame's document with no realm of its own lets the script of
-   *  a `javascript:` URL it is sent run, by its own policies, as inline
-   *  script (CSP 3, 4.2.4): one with a realm asks them there. */
-  private _runsJavascript(doc: Document, source: string): boolean {
-    const own = this.frameStylePolicies(doc);
-    return !own?.policed() || own.csp.inline('navigation', source, '', null);
   }
 
   /** The `load` a frame's first `javascript:` URL held, let go (`javascriptRan`). */
@@ -25356,6 +25346,17 @@ export class DomHost {
           doc instanceof Document ? this.frameStylePolicies(doc) : null;
         held?.cspScan();
         return held ? held.csp.compile(text(b), where) : true;
+      }
+      // the script of a `javascript:` URL such a document is sent to, as
+      // inline script (CSP 3, 4.2.4): one with a realm asks its own there
+      case 'navIn': {
+        const doc = this._node(a);
+        const held =
+          doc instanceof Document ? this.frameStylePolicies(doc) : null;
+        return (
+          !held?.policed() ||
+          held.csp.inline('navigation', text(b), '', null, where)
+        );
       }
       case 'wasm':
         return this.csp.compile(null, where);

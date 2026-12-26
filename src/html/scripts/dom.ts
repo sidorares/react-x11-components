@@ -61174,6 +61174,16 @@ export function installDom(
       s.ctx.ran?.();
       return;
     }
+    // nor where those of the document it would run in do, where that is a
+    // frame's this realm runs: any other's are the ones just asked
+    if (
+      owner !== document &&
+      call('csp', 'navIn', owner._id, `javascript:${javascriptSource(url)}`) ===
+        false
+    ) {
+      s.ctx.ran?.();
+      return;
+    }
     // it is part of what the document's `load` waits for, as a frame's
     // first navigation to one runs before its parent's `load` in every
     // engine (WPT's `iframe_javascript_url_initial_insertion`)
