@@ -32698,6 +32698,26 @@ test('an IntersectionObserver in a frame measures against the top-level viewport
   );
 });
 
+test('a ResizeObserver tells device pixels as the box is painted, each edge on a pixel, and an SVG shape at the zoom around it', async () => {
+  // Resize Observer 1, 3.4.8 (WPT's resize-observer/devicepixel2 and svg):
+  // three thirds of 100 were 33 each, and left a column between two of them
+  const doc = await hosted(
+    '<body style="margin: 0"><div style="display: flex; width: 100px"><i style="flex: 1; height: 20px"></i>' +
+      '<i style="flex: 1; height: 20px"></i><i style="flex: 1; height: 20px"></i></div>' +
+      '<div style="zoom: 2"><svg><rect width="50" height="30"/></svg></div><p id="out"></p><script>' +
+      'var all = Array.from(document.querySelectorAll("i")).concat(document.querySelector("rect"));' +
+      'var ro = new ResizeObserver(function (es) { ro.disconnect();' +
+      '  document.getElementById("out").textContent = es.map(function (e) { var s = e.devicePixelContentBoxSize[0];' +
+      '    return s.inlineSize + "x" + s.blockSize; }).join(" "); });' +
+      'all.forEach(function (el) { ro.observe(el, { box: "device-pixel-content-box" }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '33x20 34x20 33x20 100x60',
+  );
+});
+
 test('an IntersectionObserver reports what it was asked to observe in one callback, once', async () => {
   // Wikipedia's contents observe every heading and mark the one closest
   // above the top from all their entries; a callback a heading marked each
