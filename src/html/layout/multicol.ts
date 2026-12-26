@@ -232,6 +232,8 @@ interface Group {
  * break leaves to the user agent): the room is shorter by what the breaks
  * in it left at the columns' feet, down to nothing, and what follows it
  * starts that much higher. Its content goes on from where each break fell.
+ * And longer by what a break dropped, a margin or a gap past the foot, in a
+ * box of a height of its own: it is as tall for being broken there.
  */
 interface Room {
   box: Box;
@@ -245,6 +247,8 @@ interface Room {
   /** How much taller the breaks may make the box before they take any: a
    *  `max-height` it is under (`heldTo`). */
   grow?: number;
+  /** Whether the box is no shorter for a margin a break in it dropped. */
+  gives?: boolean;
 }
 
 /** A box's room taken in a column: the column, and where the column's top
@@ -1771,7 +1775,12 @@ function fill(
   const ats = [top];
   /** What each break left at the foot of its column, and how far up what
    *  follows a box was moved for it (`Room`). */
-  const slacks: { y: number; slack: number }[] = [];
+  const slacks: {
+    y: number;
+    slack: number;
+    foot: number;
+    dropped: number;
+  }[] = [];
   const shifts: { y: number; shift: number }[] = [];
   const taken: Taken[] = [];
   const lanes = new Map<Unit, LanePlace>();
@@ -1808,7 +1817,16 @@ function fill(
   };
   const next = (at: number, from: number, inside: boolean, y = from): void => {
     if (!inside) {
-      slacks.push({ y: from, slack: Math.max(0, columnTop + height - from) });
+      const foot = columnTop + height;
+      // what of the strip is between what the column holds, or its foot, and
+      // the break: a margin or a gap the break drops
+      const under = at > head ? Math.max(foot, groups[at - 1].bottom) : foot;
+      slacks.push({
+        y: from,
+        slack: Math.max(0, foot - from),
+        foot: under,
+        dropped: Math.max(0, from - under),
+      });
     }
     const lift = clones ? clones.start(at, inside, y) : 0;
     const trim = inside ? 0 : trimStart(at);
@@ -2052,7 +2070,13 @@ function fill(
     // inside it left, but what a box in it was moved up by already
     let left = 0;
     for (const b of slacks) {
-      if (b.y > room.top + EPS && b.y < room.bottom - EPS) left += b.slack;
+      if (b.y <= room.top + EPS) continue;
+      if (b.y < room.bottom - EPS) left += b.slack;
+      if (room.gives) {
+        // as much of what the break dropped as is in the box
+        const dropped = Math.min(b.y, room.bottom) - Math.max(b.foot, room.top);
+        if (b.dropped > 0 && dropped > 0) left -= dropped;
+      }
     }
     for (const t of shifts) {
       if (t.y > room.top + EPS && t.y <= room.from + EPS) left -= t.shift;
@@ -2063,8 +2087,27 @@ function fill(
     if (room.spare === Infinity) {
       left = Math.min(left, Math.max(0, room.bottom - columnTop));
     }
-    const shift = Math.min(left, room.spare);
-    if (shift <= EPS) return;
+    let shift = Math.min(left, room.spare);
+    if (Math.abs(shift) <= EPS || (shift < 0 && !room.gives)) return;
+    // a room the breaks made longer is cut at the foot of each column it
+    // reaches
+    while (
+      shift < 0 &&
+      room.from - shift - columnTop > height + EPS &&
+      room.from - columnTop < height - EPS &&
+      starts.length < MOST_COLUMNS
+    ) {
+      const fits = height - (room.from - columnTop);
+      shift += fits;
+      // in its room, or after it and before what follows
+      const inside = room.spare !== Infinity;
+      if (inside) {
+        const at = { y: room.from, slack: fits, dropped: 0 };
+        slacks.push({ ...at, foot: columnTop + height });
+      }
+      next(i, room.from, inside);
+    }
+    if (shift >= -EPS && shift <= EPS) return;
     const last = tops.length - 1;
     taken.push({ box: room.box, column: last, top: tops[last] });
     tops[last] += shift;
@@ -2512,6 +2555,7 @@ export function layoutColumns(
       bottom: room.y + room.height,
       from: unit.top,
       spare,
+      gives: Number.isFinite(heldTo(room)) && room.style.height !== AUTO,
     });
   }
   // a box with a height of its own: a break inside it uses up what is left
@@ -2550,6 +2594,7 @@ export function layoutColumns(
       bottom,
       from: bottom,
       spare: Infinity,
+      gives: Number.isFinite(most) && item.style.height !== AUTO,
       grow: ofFlex || heightOwn(item) ? 0 : Math.max(0, most - item.height),
     });
   }
@@ -4936,6 +4981,42 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       x2 = Math.max(x2, piece.x + piece.width);
       y2 = Math.max(y2, piece.y + piece.height);
     }
+    // a box of a height of its own is as tall for a margin a break in it
+    // dropped (`Room.gives`): it fills each column it is in to the foot,
+    // and ends where its height is used up
+    const filled =
+      left > EPS &&
+      !laned &&
+      !clone &&
+      !to.breaks &&
+      pieces.length > 0 &&
+      box.style.height !== AUTO &&
+      Number.isFinite(heldTo(box));
+    if (filled) {
+      const [head] = pieces;
+      const on = beyond(to, to.tops[last] + most);
+      left = most;
+      pieces.length = 0;
+      for (let c = first; left > EPS && c < on.tops.length; c += 1) {
+        const from = c === first ? was.y : on.tops[c];
+        const foot = c <= last ? to.room(c) : on.tops[c] + to.geometry.height;
+        const height = Math.min(left, Math.max(0, foot - from));
+        const y = from + on.dy(c);
+        pieces.push({
+          ...head,
+          x: was.x + on.dx(c),
+          y,
+          height,
+          wholeY: y - (most - left),
+          wholeHeight: was.height,
+        });
+        left -= height;
+      }
+      x1 = Math.min(...pieces.map((p) => p.x));
+      y1 = Math.min(...pieces.map((p) => p.y));
+      x2 = Math.max(...pieces.map((p) => p.x + p.width));
+      y2 = Math.max(...pieces.map((p) => p.y + p.height));
+    }
     // what runs on past the foot of the last column the flow came to goes
     // on at the top of the columns after it, as a browser makes columns
     // for an item's overflow (WPT's css-break/flexbox/multi-line-row-flex-
@@ -4951,6 +5032,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       tail &&
       last === to.tops.length - 1 &&
       !strict &&
+      !filled &&
       !toRowEnd &&
       !clone &&
       !to.breaks &&
