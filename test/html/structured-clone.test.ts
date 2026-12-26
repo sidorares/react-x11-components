@@ -123,9 +123,12 @@ test('a view that tracks a resizable buffer still tracks its copy, and a view ou
     },
   );
   const want = '32,32,8';
+  // `ArrayBuffer.prototype.transfer` is Node 21's: on Node 20 nothing
+  // detaches a page's buffer, so a transferred one is a copy
+  const detaches = 'transfer' in ArrayBuffer.prototype;
   assert.deepEqual(logs, [
-    `here ${want} DataCloneError,DataCloneError,DataCloneError`,
-    'sent 0 DataCloneError',
+    `here ${want} DataCloneError,DataCloneError,${detaches ? 'DataCloneError' : 'taken'}`,
+    `sent ${detaches ? 0 : 16} DataCloneError`,
     `back ${want}`,
     'done',
   ]);
