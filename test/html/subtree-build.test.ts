@@ -25,7 +25,11 @@ import {
   boxLayoutsMade,
   standsMade,
 } from '../../src/html/layout/block.js';
-import { inkKept, layersWalked } from '../../src/html/paint.js';
+import {
+  computePaintBounds,
+  inkKept,
+  layersWalked,
+} from '../../src/html/paint.js';
 import { attachShadow, shadowRootOf } from '../../src/html/dom.js';
 import {
   boxOf,
@@ -3333,6 +3337,32 @@ function inkLines(tree: BoxTree): string[] {
   return out;
 }
 
+/** A tree's lines (`treeLines`) without each box's ink, which `inkLines`
+ *  has. */
+const withoutInk = (lines: readonly string[]): string[] =>
+  lines.map((line) => {
+    if (!/^ *\w+\|/.test(line)) return line;
+    const fields = line.split('|');
+    fields[19] = '';
+    return fields.join('|');
+  });
+
+/** Whether the ink on one of `inkLines`' lines holds all of another's. */
+function inkHolds(outer: string, inner: string): boolean {
+  const rect = (line: string): number[] =>
+    /(\S+),(\S+) (\S+)x(\S+)$/.exec(line)!.slice(1).map(Number);
+  const [x, y, width, height] = rect(inner);
+  if (!(width > 0 && height > 0)) return true;
+  const [ox, oy, across, down] = rect(outer);
+  const slack = 0.002;
+  return (
+    x >= ox - slack &&
+    y >= oy - slack &&
+    x + width <= ox + across + slack &&
+    y + height <= oy + down + slack
+  );
+}
+
 metric(
   'a layout keeps blocks that hold sticky, relative, transformed and scrolled boxes, and places them and keeps their ink as a layout of all new boxes does',
   async () => {
@@ -3458,20 +3488,33 @@ metric(
         for (const [e, serial] of before) {
           if (after.get(e) === serial) stickyKept += 1;
         }
-        const kept = treeLines(internals._tree);
+        const kept = withoutInk(treeLines(internals._tree));
         const keptInk = inkLines(internals._tree);
         internals._invalidate(2);
         await act();
-        const whole = treeLines(internals._tree);
+        const whole = withoutInk(treeLines(internals._tree));
         const at = kept.findIndex((line, i) => line !== whole[i]);
         assert.ok(
           at < 0 && kept.length === whole.length,
           `seed ${seed}, step ${step} (${what}): line ${at}\n` +
             `kept  ${kept[at]}\nwhole ${whole[at]}\n${markup}`,
         );
-        // and the ink a walk kept is the ink a walk of all of it finds
+        // and the ink a walk kept is the ink a walk of all of it finds. A
+        // layout inks a box the viewport holds where the flow put it, and
+        // the pane's scroll then moves the box and leaves the ones around
+        // it that large (`boundsAfterMove`): where that is more than there
+        // is, the ink kept may be less, as long as it holds what there is
         const wholeInk = inkLines(internals._tree);
-        const inkAt = keptInk.findIndex((line, i) => line !== wholeInk[i]);
+        let exact: string[] | null = null;
+        const inkAt = keptInk.findIndex((line, i) => {
+          if (line === wholeInk[i]) return false;
+          if (!exact) {
+            const tree = internals._tree;
+            computePaintBounds(tree.root, tree.movedInline);
+            exact = inkLines(tree);
+          }
+          return !inkHolds(wholeInk[i], line) || !inkHolds(line, exact[i]);
+        });
         assert.ok(
           inkAt < 0 && keptInk.length === wholeInk.length,
           `seed ${seed}, step ${step} (${what}): ink ${inkAt}\n` +
