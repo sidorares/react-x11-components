@@ -7429,7 +7429,7 @@ A list item counts with the `list-item` counter, which `<ol>`, `<ul>` and
 has them: an `<ol reversed>` counts down to 1.
 A `list-style-type` is any counter style of CSS Counter Styles 3 — the numeric
 ones of twenty-odd scripts, the kana, the Chinese, Japanese and Korean
-longhands, `ethiopic-numeric` — one an `@counter-style` rule defines, over
+longhands to 10¹⁶, `ethiopic-numeric` — one an `@counter-style` rule defines, over
 them or extending them, or `symbols()`; the marker is the style's prefix,
 number and suffix, set off by the suffix's space in its own face, or against
 the text where the suffix has none, as `、` does, and its direction is its own.
