@@ -9340,7 +9340,10 @@ function parseRadialGradient(
         out.extent = word as RadialExtent;
         continue;
       }
-      const len = parseLength(word, ctx);
+      const read = parseLength(word, ctx);
+      // a calculation below nought is nought (CSS Values 4, 10.12)
+      const len =
+        typeof read === 'number' && read < 0 && isMathFunction(word) ? 0 : read;
       if (len === null || len === AUTO || !notNegative(len)) return null;
       sizes.push(len);
     }

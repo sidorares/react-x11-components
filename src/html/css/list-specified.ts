@@ -103,7 +103,7 @@ const LONGHANDS = [
  *  type, a `none` for both the image and the type written once, and
  *  `outside` where everything is initial; a position before a type that
  *  is named `inside` or `outside`, or it reads back as the position. */
-function composed(parts: ListStyle): string {
+export function listStyleText(parts: ListStyle): string {
   const out: string[] = [];
   // a type named as a position is one only after a position
   if (parts.position !== 'outside' || /^(?:in|out)side$/i.test(parts.type)) {
@@ -121,7 +121,7 @@ export function listStyleSpecified(
   takes: Takes,
 ): string | null {
   const parts = partsOf(value, specify, takes);
-  return parts ? composed(parts) : null;
+  return parts ? listStyleText(parts) : null;
 }
 
 /** The longhands `list-style` sets; null for another name. A value it
@@ -156,5 +156,5 @@ export function listStyleShorthand(
   if (wide.length) {
     return wide.length === 3 && new Set(wide).size === 1 ? wide[0] : '';
   }
-  return composed({ position, image, type });
+  return listStyleText({ position, image, type });
 }

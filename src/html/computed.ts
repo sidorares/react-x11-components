@@ -99,6 +99,7 @@ import {
 } from './css/parse.js';
 import { closingParen } from './css/vars.js';
 import { gradientText } from './css/image-text.js';
+import { listStyleText } from './css/list-specified.js';
 import { webkitRadiusText } from './css/borders-specified.js';
 
 /** What a layout made of an element's principal box, in device pixels:
@@ -2305,7 +2306,7 @@ function contentItemsText(content: ContentItem[]): string {
         case 'url':
           return urlText(item.url);
         case 'gradient':
-          return item.image.text;
+          return backgroundImageText(item.image.text);
         case 'attr':
           return `attr(${item.name})`;
         case 'counter':
@@ -3187,8 +3188,13 @@ const SHORTHANDS: Record<string, Composer> = {
       (all, style) => all[physicalCorner(style, i)],
     ]),
   ),
+  // what is not initial, as `el.style` writes it
   'list-style': (all, style) =>
-    `${style.listStylePosition} ${listImageText(style)} ${all['list-style-type']}`,
+    listStyleText({
+      position: style.listStylePosition,
+      image: listImageText(style),
+      type: all['list-style-type'],
+    }),
   gap: (all) => pair(all['row-gap'], all['column-gap']),
   'contain-intrinsic-size': (all) =>
     pair(all['contain-intrinsic-width'], all['contain-intrinsic-height']),

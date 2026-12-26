@@ -448,6 +448,11 @@ function stopText(
   }
   if (colour === null) return positions.length === 1 ? positions[0] : null;
   if (positions.length > 2) return null;
+  // two positions are two stops of the colour, as it computes (CSS Images 4,
+  // 3.5.1), which every engine writes out
+  if (words.computed && positions.length === 2) {
+    return positions.map((at) => `${colour} ${at}`).join(', ');
+  }
   return [colour, ...positions].join(' ');
 }
 
