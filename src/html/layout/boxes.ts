@@ -1131,6 +1131,11 @@ export interface ColumnPiece {
  *  browser's bounding rect of it is. */
 export const COLUMN_PIECES = new WeakMap<Box, ColumnPiece[]>();
 
+/** What `text-box-trim` took off a line's end where it is the last of the
+ *  box it trims (`trimTextBox`): room past the box the line still reaches
+ *  into, and no overflow of a scroll container's. */
+export const END_TRIMMED = new WeakMap<LineBox, number>();
+
 /** The lines of a box that columns took apart: they are not one under
  *  another, and a search that counts on their tops rising reads them all
  *  instead. */
