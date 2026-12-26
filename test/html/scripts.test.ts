@@ -23343,6 +23343,22 @@ test('a range reads the border box of each element it holds whole whose parent i
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '6|4');
 });
 
+test('a range reads the boxes in a display: contents element it holds whole, which has none', async () => {
+  // as browsers do (WPT's range-bounding-client-rect-with-display-
+  // contents): the text alone is shorter than the two boxes it is in
+  const doc = await hosted(
+    '<style>#c div div { height: 30px } .n { display: contents }</style>' +
+      '<div id="c"><p id="a">before</p><div class="n"><div>one</div>' +
+      '<div class="n"><div class="n"><div>two</div></div></div></div><p id="b">after</p></div>' +
+      '<p id="out"></p><script>' +
+      'var r = document.createRange(); r.setStartAfter(document.getElementById("a"));' +
+      'r.setEndBefore(document.getElementById("b"));' +
+      'document.getElementById("out").textContent = r.getBoundingClientRect().height;' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '60');
+});
+
 test('normalize moves a live range in a text it merges, or just before one, into the text it merges into', async () => {
   // DOM 4.4, normalize() steps 6.4.1 to 6.4.4 (WPT's Node-normalize-2 and
   // Range-mutations-normalize)

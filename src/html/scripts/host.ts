@@ -10113,10 +10113,18 @@ export class DomHost {
         // were left out (WPT's range-bounding-client-rect-with-nested-text)
         const boxes: Rect[] = [];
         if (rects && this._handle.elementRects) {
-          for (const el of this._ranges.selectedElements(r)) {
-            const own = this._handle.elementRects(el as Element);
-            if (own) boxes.push(...own);
-          }
+          // an element of `display: contents` has no box, and what it holds
+          // has the box's place, as in browsers (WPT's range-bounding-
+          // client-rect-with-display-contents)
+          const add = (el: AnyNode): void => {
+            if (!(el instanceof Element)) return;
+            const own = this._handle.elementRects?.(el);
+            if (own?.length) boxes.push(...own);
+            else if (this._handle.computedStyle(el)?.display === 'contents') {
+              el.children.forEach(add);
+            }
+          };
+          this._ranges.selectedElements(r).forEach(add);
         }
         const all = rects ? [...boxes, ...rects] : null;
         return all
