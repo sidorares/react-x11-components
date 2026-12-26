@@ -192,6 +192,28 @@ metric(
     // as far either way, so as far as the smaller padding
     assert.deepStrictEqual(await place('tight'), [30 + 11, 18]);
     assert.deepStrictEqual(await place('room'), [60 + 3, 24]);
+    // and its letters are drawn over the padding: taller than the 8px
+    // between them
+    const { result } = await render(
+      '<style>body{margin:0}input{display:block;margin:0;height:30px;' +
+        'width:100px;box-sizing:border-box;border:1px solid #0000ff;' +
+        'background:#ffffff;color:#000000;font-size:20px;padding:10px}' +
+        '</style><input value="MMM">',
+    );
+    await screen.findByDisplayValue('MMM');
+    await waitFor(async () => {
+      const data = await pixelsIn(result.ctx, {
+        x: 12,
+        y: 2,
+        width: 40,
+        height: 26,
+      });
+      const rows = new Set<number>();
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 2] < 100) rows.add(Math.floor(i / 4 / 40));
+      }
+      assert.ok(rows.size > 10, `rows of ink: ${[...rows]}`);
+    });
   },
 );
 
