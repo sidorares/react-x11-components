@@ -555,7 +555,7 @@ test("an element's strings, a marker's orient and a filter's numbers reflect the
       '2|3|57.2958|1rad',
       '2|4|9|10grad',
       '2|0|180|0.5turn',
-      '0|1|0|0',
+      '3|1|0|0',
       '2|1|0|0',
       '0',
       '30',
