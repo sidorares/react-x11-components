@@ -2586,6 +2586,11 @@ scripted(
          said.push(getComputedStyle(u).opacity, d.getAnimations().includes(a));
          a.cancel();
          said.push(d.getAnimations().length, getComputedStyle(t).transform);
+         // and a script's, whose lengths only the view has
+         const c = t.animate({ width: ['0px', '80px'] }, 1000);
+         c.pause();
+         c.currentTime = 250;
+         said.push(getComputedStyle(t).width);
          console.log('runs ' + said.join(' | '));
        }</script>`,
       {},
@@ -2594,7 +2599,7 @@ scripted(
     assert.ok(
       logs.includes(
         'runs s | true | true | 0 | true | matrix(1, 0, 0, 1, 50, 0) | ' +
-          'opacity | 2 | 0.75 | true | 1 | none',
+          'opacity | 2 | 0.75 | true | 1 | none | 20px',
       ),
       logs.join('; '),
     );

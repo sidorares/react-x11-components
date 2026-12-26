@@ -24433,13 +24433,21 @@ export class HtmlViewNode extends Node {
     return style && style.display === 'none' ? style : undefined;
   }
 
-  /** Whether a transition or an animation runs on an element, or on one
-   *  around it, whose value it may inherit. */
-  animatedAround(element: Element): 'transition' | 'animation' | null {
-    let found: 'animation' | null = null;
+  /** Whether a transition or an animation sets anything of an element, or of
+   *  one around it, whose value it may inherit: `'running'` where only this
+   *  view can say what, and `'held'` for a CSS animation that changes no
+   *  more with time, paused or filling. */
+  animatedAround(element: Element): 'running' | 'held' | null {
+    let found: 'held' | null = null;
     for (let at: Element | null = element; at;) {
-      if (this._timeline.transiting(at)) return 'transition';
-      if (this._timeline.animates(at)) found = 'animation';
+      if (
+        this._timeline.transiting(at) ||
+        this._timeline.hasScripts(at, '') ||
+        this._timeline.isLive(at, '')
+      ) {
+        return 'running';
+      }
+      if (this._timeline.animates(at)) found = 'held';
       const parent = flatParentOf(at);
       at = parent && isElement(parent) ? parent : null;
     }

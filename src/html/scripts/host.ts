@@ -1288,7 +1288,7 @@ export interface HandleInternals {
   cssAnimations(element: Element | null, subtree: boolean): CssAnimationInfo[];
   /** What sets an element's style, or one's around it, that moves
    *  (`HtmlViewNode.animatedAround`). */
-  animatedAround?(element: Element): 'transition' | 'animation' | null;
+  animatedAround?(element: Element): 'running' | 'held' | null;
   /** The CSS transitions under way, the same way
    *  (`HtmlViewNode.cssTransitionsOf`). */
   cssTransitions(
@@ -24335,7 +24335,7 @@ export class DomHost {
         if (
           key in used &&
           (moves || comesFromBox(key)) &&
-          (moves === 'transition' || !resolvedLength(read[key]))
+          (moves === 'running' || !resolvedLength(read[key]))
         ) {
           read[key] = used[key];
         }
