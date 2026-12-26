@@ -8,8 +8,10 @@ import { act, cleanup } from 'react-x11/test';
 
 import {
   baselinesOf,
+  boxOf,
   fillsOf,
   findById,
+  linesOf,
   metric,
   render,
   view,
@@ -322,5 +324,45 @@ metric(
       Math.abs(rect('b').y - rect('a').y - 40) < 0.5,
       `${rect('b').y - rect('a').y}`,
     );
+  },
+);
+
+metric(
+  'a trimmed box takes its floats with it, and one after its last line starts where the line is trimmed to',
+  async () => {
+    // its floats' places were left behind, so the box was as tall as they had
+    // been and text beside it went round them where they were (WPT's
+    // text-box-trim/out-of-flow-002)
+    const { node } = await render(
+      '<style>div{font-size:20px;line-height:80px;width:200px}' +
+        'i{float:right;width:20px;height:20px}</style>' +
+        '<div id="a" style="text-box:trim-both cap alphabetic;' +
+        'display:flow-root"><i id="up" style="float:left"></i>xx<br>xx<br>' +
+        '<i id="last" style="margin-top:-20px"></i></div>' +
+        '<div id="b" style="text-box:trim-start cap alphabetic">' +
+        '<i id="tall" style="height:120px"></i>xx</div><p id="p">after</p>' +
+        '<div id="c" style="text-box:trim-end cap alphabetic;' +
+        'display:flow-root"><i style="height:150px"></i>xx<br>xx<br>' +
+        '<i id="under" style="width:190px"></i></div>',
+    );
+    const el = view(node);
+    const at = (id: string) => boxOf(el, id);
+    const foot = (id: string) => at(id).y + at(id).height;
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) < 0.01, `${what}: ${a}, not ${b}`);
+    // the box is its two lines from the first's capitals to the last's
+    // baseline, and neither float holds it open past that
+    const [first, last] = linesOf(el, 'a');
+    near(at('up').y, first.y, 'a float beside the first line');
+    near(foot('a'), last.y + last.baseline, "the trimmed line's baseline");
+    near(foot('last'), foot('a'), 'a float set up into the last line');
+    // text after a box a float hangs out of goes beside where the float is
+    const under = foot('tall');
+    assert.ok(foot('b') < under, 'it hangs out');
+    for (const line of linesOf(el, 'p')) {
+      if (line.y < under) assert.ok(line.x + line.width <= at('tall').x + 0.01);
+    }
+    // and one with no room beside an earlier float stays under it
+    near(at('under').y, at('c').y + 150, 'no higher than there is room');
   },
 );

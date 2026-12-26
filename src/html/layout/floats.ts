@@ -11,6 +11,7 @@
 // Coordinates are the BFC's own: `x` from its content-box left edge, `y`
 // growing down from its content-box top.
 
+import type { Box } from './boxes.js';
 import type { FloatShape } from './float-shape.js';
 
 export interface FloatBox {
@@ -23,6 +24,8 @@ export interface FloatBox {
    *  left, which lines go around in place of the margin box (CSS Shapes
    *  1, 6); absent for the margin box. */
   shape?: FloatShape | null;
+  /** The box it is. */
+  box?: Box;
 }
 
 /** The horizontal band available at a height. */
@@ -38,6 +41,9 @@ export interface Band {
  * and the tenth went under the other nine.
  */
 const FIT_SLACK = 1e-6;
+
+/** How near a line's foot a float starts that was placed at it. */
+const SAME_TOP = 1e-3;
 
 export class FloatContext {
   private _boxes: FloatBox[] = [];
@@ -216,6 +222,44 @@ export class FloatContext {
         bottom: float.bottom + dy,
       };
     }
+    this._note();
+  }
+
+  /** Take up by as much as `by` the floats placed since `mark` that start at
+   *  `top`, each no higher than the floats before it start, nor than the
+   *  ones it is under end: what comes after a block's last line, once the
+   *  line's end is trimmed (`trimTextBox`). Each moved is told with how
+   *  far. */
+  raise(
+    mark: number,
+    top: number,
+    by: number,
+    moved: (box: Box, up: number) => void,
+  ): void {
+    let any = false;
+    for (let i = mark; i < this._boxes.length; i += 1) {
+      const float = this._boxes[i];
+      if (!float.box || Math.abs(float.top - top) > SAME_TOP) continue;
+      let to = float.top - by;
+      for (let k = 0; k < i; k += 1) {
+        const before = this._boxes[k];
+        to = Math.max(to, before.top);
+        if (before.left < float.right && before.right > float.left) {
+          to = Math.max(to, before.bottom);
+        }
+      }
+      const up = float.top - to;
+      if (!(up > 0)) continue;
+      this._boxes[i] = { ...float, top: to, bottom: float.bottom - up };
+      moved(float.box, up);
+      any = true;
+    }
+    if (any) this._note();
+  }
+
+  /** Notes how low the floats reach and where the last is, once some have
+   *  moved. */
+  private _note(): void {
     this._lowestLeft = -Infinity;
     this._lowestRight = -Infinity;
     this._lastTop = -Infinity;

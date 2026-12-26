@@ -5428,6 +5428,14 @@ line keeps the height it had. A line's over side is the frame's top in both
 vertical flows, since `reflectFrame` moves lines whole, so in `vertical-lr`
 the start trims the under side.
 
+**A trim moves the floats' record with the floats** (`trimTextBox`,
+`FloatContext.moveSince` and `raise`). A start trim takes everything in the box
+up, and a float after the last line starts where an end trim leaves that line,
+no higher than the floats before it leave room for. Text beside a float and a
+box's own height go by the `FloatContext`, so **anything new that moves a
+block's content once its floats are placed moves the context's as well**, or the
+box is as tall as they were.
+
 **A multicol container's `text-box-trim` is the columns', and is decided as
 they are filled** (`trimmedColumns`, CSS Inline 3, 5.1). `trimTextBox` leaves
 a multicol container alone, since the strip is laid out before it is cut:

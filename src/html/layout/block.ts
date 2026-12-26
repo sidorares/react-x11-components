@@ -5732,7 +5732,9 @@ function layoutBoxAt(
   }
   // its first and last lines trimmed to their text (CSS Inline 3, 5.1)
   if (box.style.textBoxTrim !== 'none' && rows === null && !columns) {
-    if (ctx.fonts) height = trimTextBox(box, height, ctx.fonts);
+    if (ctx.fonts) {
+      height = trimTextBox(box, height, ctx.fonts, floats, floatsBefore);
+    }
   }
   // A box that establishes a formatting context contains its own floats, so
   // it has to be at least as tall as they are. One that does not, does not —
@@ -6938,7 +6940,15 @@ const END_TRIMMED = new WeakSet<LineBox>();
  * padding between the box and its line, or a box that is no block
  * container on the way, a flex box or a table, keeps it.
  */
-function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
+function trimTextBox(
+  box: Box,
+  height: number,
+  fonts: FontsLike,
+  /** The floats it is among, and how many were there before what it holds,
+   *  which are moved with what they are placed by. */
+  floats: FloatContext | null,
+  floatsBefore: number,
+): number {
   const trim = box.style.textBoxTrim;
   if (trim !== 'trim-end') {
     const found = edgeLine(box, false);
@@ -6950,6 +6960,7 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
       const by = line.baseline - edgeMetric(fonts, style, true);
       if (by) {
         moveContent(box, -by);
+        floats?.moveSince(floatsBefore, -by);
         for (const between of path) {
           between.y += by;
           between.height -= by;
@@ -6968,6 +6979,11 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
       if (by) {
         for (const between of path) between.height -= by;
         height -= by;
+        // a float after the line starts where the line now ends (WPT's
+        // text-box-trim/out-of-flow-002)
+        floats?.raise(floatsBefore, line.y + line.height, by, (float, up) =>
+          translate(float, 0, -up),
+        );
         // a `<br>` that clears the floats after the line still clears
         // them: the box ends no higher than the floats it cleared, where
         // that is less than the trim took (WPT's
@@ -11477,6 +11493,7 @@ function placeFloat(
     top,
     bottom: top + box.height + box.marginTop + box.marginBottom,
     side: box.style.float === 'right' ? 'right' : 'left',
+    box,
     shape: box.style.shapeOutside
       ? floatShapeOf(box, containingWidth, ctx.shapeImages)
       : null,
