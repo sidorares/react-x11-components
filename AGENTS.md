@@ -5292,6 +5292,16 @@ text takes (`placeMarks`) never reached it. Its run carries its style's
 emphasis, and its marks are placed as a line's are, from its layout's
 origin. An inside one is in the line, and takes them there.
 
+**A tab's stops are the block's, and the tab is at the paragraph's own bidi
+level** (`setTabs`, `tabsApart`, `TAB_ORIGINS`). A tab is laid out as a space,
+which is a neutral where a tab is a segment separator (UAX #9, L1), so in a
+paragraph that may turn the embeddings and isolates open at it are closed
+before it and opened after, with a mark of the paragraph's direction before
+it. A ruby column's base is laid out on its own before its line places it, so
+`placeRubyTabs` lays it out again from where it came to be. **Anything new
+that is an atomic here and part of the line in CSS gives its block a
+`TAB_ORIGINS`**, or a tab in it is set from its own start.
+
 **An outside marker's tabs are spaces to the next stop of its `tab-size`**
 (`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
 engine draws a tab, and a marker's white space is `pre`.
