@@ -302,6 +302,29 @@ export function readInit(b: Uint8Array): Fmp4Init | null {
   return tracks.length ? { tracks, duration } : null;
 }
 
+/** The boxes a byte stream may have at its top (ISO/IEC 14496-12, table 1,
+ *  and what was added since), Chrome's list: anything else is no box, and
+ *  what follows it is not where a box says it is. */
+const TOP_BOXES = new Set([
+  'ftyp',
+  'styp',
+  'moov',
+  'moof',
+  'mdat',
+  'mfra',
+  'pdin',
+  'bloc',
+  'free',
+  'skip',
+  'meta',
+  'meco',
+  'sidx',
+  'ssix',
+  'prft',
+  'uuid',
+  'emsg',
+]);
+
 export class Fmp4Reader {
   /** The last initialization segment read. */
   init: Fmp4Init | null = null;
@@ -388,6 +411,7 @@ export class Fmp4Reader {
     const at = this._from;
     let size = u32At(b, at);
     const type = typeAt(b, at + 4);
+    if (!TOP_BOXES.has(type)) return this._fail('a box of no known type');
     let head = 8;
     if (size === 1) {
       if (held < 16) return false;

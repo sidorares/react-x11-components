@@ -17991,6 +17991,17 @@ export class DomHost {
         return true;
       },
     ],
+    // what a feed's buffer holds with its stream ended or not, and how far
+    // its frames go; a clip's says nothing more than its ranges
+    [
+      'mseMeasure',
+      function (op, a, b, c, d) {
+        const held = this._mse.get(Number(a));
+        return held?.feed
+          ? JSON.stringify(this._feeds.measure(held.id, b === true))
+          : null;
+      },
+    ],
     [
       'mseEnd',
       function (op, a, b, c, d) {

@@ -28996,7 +28996,13 @@ export function installDom(
       src: ask.src,
       time: () => mediaTime(ask),
       durationChanged(duration: number): void {
+        const past = mediaTime(ask) > duration;
         ask.duration = duration;
+        // HTML 4.8.11.6: a clock past the new end is sought there
+        if (past) {
+          call('mediaState', el._id, 'currentTime', duration);
+          mediaSeek(el, duration);
+        }
         mediaTask(() => {
           if (ask.load === load) fireMedia(el, 'durationchange');
         });

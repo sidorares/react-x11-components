@@ -181,6 +181,19 @@ test('a fragment with no tfdt goes on from where the last ended', () => {
   assert.equal(samples[GOP].dts, GOP * FRAME - FRAME);
 });
 
+test("what follows a segment that is no box's head fails the stream, where a box nobody reads is passed over", () => {
+  const box = (type: string) =>
+    new Uint8Array([0, 0, 0, 12, ...Buffer.from(type), 1, 2, 3, 4]);
+  const whole = [fmp4Init(VIDEO), videoSegment(0)];
+  const over = read(join([...whole, box('emsg'), box('prft')]));
+  assert.equal(over.reader.failed, null);
+  const { reader, samples } = read(
+    join([...whole, box('\u0001\u0002\u0003a')]),
+  );
+  assert.equal(samples.length, GOP);
+  assert.equal(reader.failed, 'a box of no known type');
+});
+
 test('what no stream is fails it, and says why', () => {
   assert.match(
     read(videoSegment(0)).reader.failed ?? '',
@@ -351,6 +364,38 @@ test("what is buffered grows a frame at a time, and a track's buffer is what its
   );
   const rest = f.feeds.append(v, segment.subarray(segment.length / 3), PARAMS);
   sameRanges(rest.ranges, [[0, (GOP * FRAME) / 15360]]);
+});
+
+/** A group of ten frames with B-frames that others are decoded from, as
+ *  WPT's fixtures have them: shown 0, 4, 2, 1, 3, 8, 6, 5, 7 and 9. */
+const pyramid = (k: number) =>
+  fmp4Segment(
+    k + 1,
+    k * 10 * FRAME,
+    [2, 5, 2, 0, 1, 5, 2, 0, 1, 2].map((ahead, i) => ({
+      data: new Uint8Array([k, i]),
+      duration: FRAME,
+      cto: ahead * FRAME,
+      sync: i === 0,
+    })),
+  );
+
+test('a frame shown before one decoded ahead of it closes what was between them, so a B-pyramid is one range', () => {
+  const f = feedFor();
+  const v = f.open();
+  f.feeds.append(v, fmp4Init(VIDEO), PARAMS);
+  const s = (frames: number) => (frames * FRAME) / 15360;
+  for (const k of [0, 1, 2]) {
+    // its first is shown two frames in, less the edit list's one
+    sameRanges(f.feeds.append(v, pyramid(k), PARAMS).ranges, [
+      [s(1), s(1 + (k + 1) * 10)],
+    ]);
+  }
+  // and how far they go: where the last to show starts, and ends
+  const { ranges, last, end } = f.feeds.measure(v, false);
+  sameRanges(ranges, [[s(1), s(31)]]);
+  assert.ok(Math.abs(last! - s(30)) < 1e-6, `${last}`);
+  assert.ok(Math.abs(end! - s(31)) < 1e-6, `${end}`);
 });
 
 test('a gap is two ranges; a removal takes what shows in it and on to the next key frame', () => {
@@ -965,5 +1010,94 @@ scriptedTest(
       .filter((e) => e[0] === 't')
       .at(-1)![1] as number;
     assert.ok(t >= 41 && t <= 41.5, `${t}`);
+  },
+);
+
+/** A page with a `MediaSource` of both, to be driven by a test: `files`
+ *  read as `f`, and `log`. */
+const BUFFER_PAGE =
+  '<video id="v" style="display:block;width:320px;height:180px"></video><p id="out"></p><script>' +
+  'var v = document.getElementById("v"), r = [], f = {}, ms = new MediaSource(), vb, ab;' +
+  'function log(x) { r.push(x); document.getElementById("out").textContent = JSON.stringify(r); }' +
+  'function append(sb, name) { return new Promise(function (go) {' +
+  '  sb.addEventListener("updateend", go, { once: true }); sb.appendBuffer(f[name]); }); }' +
+  'function name(fn) { try { fn(); return "none"; } catch (e) { return e.name; } }' +
+  'Promise.all(["v-init", "a-init", "v-0", "v-1", "a-0"].map(function (n) {' +
+  '  return fetch(n).then(function (x) { return x.arrayBuffer(); }).then(function (b) { f[n] = b; }); }))' +
+  '  .then(function () { v.src = URL.createObjectURL(ms); });' +
+  'ms.addEventListener("sourceopen", function () {' +
+  '  vb = ms.addSourceBuffer(\'video/mp4; codecs="avc1.4D401F"\');' +
+  '  ab = ms.addSourceBuffer(\'audio/mp4; codecs="mp4a.40.2"\');' +
+  '  log(["open"]); }, { once: true });' +
+  '</script>';
+
+scriptedTest(
+  'an append stopped by abort(), as it is made or as updatestart is told, or with its buffer taken out, tells updatestart, abort and updateend',
+  async () => {
+    const doc = await mount(BUFFER_PAGE, FILES);
+    await until(() => events(doc).some((e) => e[0] === 'open'));
+    await doc.exec(
+      'var e = [];' +
+        '["updatestart", "update", "abort", "error", "updateend"].forEach(function (t) {' +
+        '  vb.addEventListener(t, function () { e.push(t); if (t === "updatestart" && window.again) { again = false; vb.abort(); e.push(vb.updating); } }); });' +
+        'var tell = function () { log(["events", e]); e = []; };' +
+        'vb.appendBuffer(f["v-init"]); vb.abort(); e.push(vb.updating);' +
+        'vb.addEventListener("updateend", function () { setTimeout(function () { tell();' +
+        '  window.again = true; vb.addEventListener("updateend", function () { setTimeout(function () { tell();' +
+        '    vb.addEventListener("updateend", function () { setTimeout(tell); }, { once: true });' +
+        '    vb.appendBuffer(f["v-init"]); ms.removeSourceBuffer(vb); e.push(vb.updating);' +
+        '  }); }, { once: true });' +
+        '  vb.appendBuffer(f["v-init"]);' +
+        '}); }, { once: true });',
+    );
+    await until(
+      () => events(doc).filter((e) => e[0] === 'events').length === 3,
+    );
+    assert.deepEqual(
+      events(doc)
+        .filter((e) => e[0] === 'events')
+        .map((e) => e[1]),
+      [
+        [false, 'updatestart', 'abort', 'updateend'],
+        ['updatestart', false, 'abort', 'updateend'],
+        [false, 'updatestart', 'abort', 'updateend'],
+      ],
+    );
+  },
+);
+
+scriptedTest(
+  "a stream's duration goes no lower than its frames, takes the clock with it, and is the longest track's once the stream ends",
+  async () => {
+    const doc = await mount(BUFFER_PAGE, FILES);
+    await until(() => events(doc).some((e) => e[0] === 'open'));
+    await doc.exec(
+      '(async function () {' +
+        // the audio first: the active buffers are still in the source's order
+        '  await append(ab, "a-init"); await append(ab, "a-0");' +
+        '  await append(vb, "v-init"); await append(vb, "v-0"); await append(vb, "v-1");' +
+        '  log(["active", ms.activeSourceBuffers[0] === vb, ms.activeSourceBuffers[1] === ab]);' +
+        '  ms.duration = 60;' +
+        '  log(["below", name(function () { ms.duration = 5; }), ms.duration]);' +
+        '  v.currentTime = 8;' +
+        '  for (const sb of [vb, ab]) { await new Promise(function (go) {' +
+        '    sb.addEventListener("updateend", go, { once: true }); sb.remove(4, Infinity); }); }' +
+        '  var most = Math.max(vb.buffered.end(0), ab.buffered.end(0));' +
+        // inside the last audio frame, which lasts 23 ms
+        '  ms.duration = most - 0.01;' +
+        '  log(["cut", ms.duration === most, v.duration === most, v.seeking, v.currentTime === most]);' +
+        '  ms.endOfStream();' +
+        '  log(["ended", ms.duration === most, v.buffered.end(0) === most]);' +
+        '})().catch(function (e) { log(["failed", String(e)]); });',
+    );
+    await until(() =>
+      events(doc).some((e) => e[0] === 'ended' || e[0] === 'failed'),
+    );
+    assert.deepEqual(events(doc).slice(1), [
+      ['active', true, true],
+      ['below', 'InvalidStateError', 60],
+      ['cut', true, true, true, true],
+      ['ended', true, true],
+    ]);
   },
 );
