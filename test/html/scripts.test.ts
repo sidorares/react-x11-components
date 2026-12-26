@@ -32393,6 +32393,35 @@ test('an IntersectionObserver in a frame measures against the top-level viewport
   );
 });
 
+test('what a page selects of content-visibility: auto far off shows as it is selected, all the selection holds, and is skipped again once let go', async () => {
+  // CSS Containment 2, 4.1.1 (WPT's css-contain/content-visibility/content-
+  // visibility-071): only the elements the selection's ends were in, and a
+  // frame later
+  const doc = await hosted(
+    '<style>body { margin: 0 } .c { contain-intrinsic-size: 10px 20px; content-visibility: auto } .k { height: 10px }</style>' +
+      '<div style="height: 3000px"></div>' +
+      [1, 2, 3, 4, 5]
+        .map(
+          (n) => `<div class="c"><div class="k" id="k${n}">hello</div></div>`,
+        )
+        .join('') +
+      '<p id="out"></p><script>' +
+      'var said = [], s = getSelection();' +
+      'function read() { said.push(Array.from(document.querySelectorAll(".c")).map(function (c) { return c.getBoundingClientRect().height; }).join()); }' +
+      'function k(n) { return document.getElementById("k" + n); }' +
+      'requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '  read(); var r = document.createRange(); r.selectNodeContents(k(2)); s.addRange(r); read();' +
+      '  s.extend(k(4), 0); read(); s.extend(k(2), 1); read(); s.removeAllRanges(); read();' +
+      '  document.getElementById("out").textContent = said.join("|"); }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '20,20,20,20,20|20,10,20,20,20|20,10,10,10,20|20,10,20,20,20|20,20,20,20,20',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an IntersectionObserver reports what it was asked to observe in one callback, once', async () => {
   // Wikipedia's contents observe every heading and mark the one closest
   // above the top from all their entries; a callback a heading marked each

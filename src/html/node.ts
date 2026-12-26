@@ -11863,6 +11863,10 @@ export class HtmlViewNode extends Node {
   selectPoints(
     points: { sc: AnyNode; so: number; ec: AnyNode; eo: number } | null,
   ): void {
+    // what it holds is relevant to the user, skipped or not, and shows as it
+    // is selected (`_relevantToUser`)
+    this._pageSelection = points;
+    if (this._autoElements.size) this._selectionRelevance();
     // what a point is in the document's text is the boxes', and where they
     // are is the frame's: ProseMirror sets the selection at every edit
     this._prepareBoxes(this._width);
@@ -11874,9 +11878,6 @@ export class HtmlViewNode extends Node {
       surface = surface.parent as DrawnNode | null;
     }
     if (!surface) return;
-    // its ends make what they are in relevant to the user, skipped or not
-    // (`_relevantToUser`)
-    this._pageSelection = points && { sc: points.sc, ec: points.ec };
     this._pageRange = points;
     if (!points || !tree) {
       if (this.selectionRange) surface.clearSelection();
@@ -17219,9 +17220,56 @@ export class HtmlViewNode extends Node {
   /** Whether a decision waits for the paint that asked for it to end. */
   private _autoAfterPaint = false;
 
-  /** What a page selected last, as DOM points, whose ends make what they
-   *  are in relevant to the user (`selectPoints`). */
-  private _pageSelection: { sc: AnyNode; ec: AnyNode } | null = null;
+  /** What a page selected last, as DOM points, which makes what it holds
+   *  relevant to the user (`selectPoints`). */
+  private _pageSelection: {
+    sc: AnyNode;
+    so: number;
+    ec: AnyNode;
+    eo: number;
+  } | null = null;
+
+  /** The `content-visibility: auto` elements the selection reached last. */
+  private _autoSelected: Element[] = [];
+
+  /** Whether the page's selection holds an element, or an end of it is in
+   *  the element, a shadow tree's in its host. */
+  private _selectionReaches(el: Element): boolean {
+    const at = this._pageSelection;
+    if (!at) return false;
+    for (const end of [at.sc, at.ec]) {
+      for (let n = end as Element | null; n; n = flatParentOf(n)) {
+        if (n === el) return true;
+      }
+    }
+    return (
+      topOf(at.sc) === topOf(el) &&
+      topOf(at.ec) === topOf(el) &&
+      comparePoints(at.sc, at.so, el, 0) < 0 &&
+      comparePoints(at.ec, at.eo, el, 0) > 0
+    );
+  }
+
+  /** What `content-visibility: auto` skips and the page selects shows as it
+   *  is selected, and what it lets go of is skipped again where nothing
+   *  else keeps it (CSS Containment 2, 4.1.1), at once, as Blink has it: a
+   *  page reads the size of what it selected straight after. */
+  private _selectionRelevance(): void {
+    const was = this._autoSelected;
+    const reached: Element[] = [];
+    for (const el of this._autoElements) {
+      if (this._selectionReaches(el)) reached.push(el);
+    }
+    this._autoSelected = reached;
+    if (
+      reached.length === was.length &&
+      reached.every((el, i) => el === was[i])
+    ) {
+      return;
+    }
+    this._prepare(this._width);
+    this.updateContentVisibility();
+  }
 
   /**
    * Decide which `content-visibility: auto` elements are relevant to the
@@ -17312,8 +17360,7 @@ export class HtmlViewNode extends Node {
       return false;
     };
     if (within(this._focus.element)) return true;
-    const selected = this._pageSelection;
-    if (selected && (within(selected.sc) || within(selected.ec))) return true;
+    if (this._selectionReaches(el)) return true;
     for (const top of topLayerOf(el)) if (within(top)) return true;
     // and while it holds an anchor a box outside it was last placed by,
     // which skipping it would take away (`anchorsFoundIn`)
