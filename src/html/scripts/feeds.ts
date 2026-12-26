@@ -314,6 +314,13 @@ class TrackBuffer {
     } else if (start >= last[0] - fudge && start <= last[1] + fudge) {
       last[0] = Math.min(last[0], start);
       last[1] = Math.max(last[1], end);
+      // a frame that shows before one decoded ahead of it closes what was
+      // between them: a B-frame between its two references
+      const before = ranges[ranges.length - 2];
+      if (before && last[0] <= before[1] + fudge) {
+        before[1] = Math.max(before[1], last[1]);
+        ranges.pop();
+      }
     } else if (start > last[1]) {
       ranges.push([start, end]);
     } else {
@@ -336,6 +343,14 @@ class TrackBuffer {
     }
     this._ranges = out;
     return out;
+  }
+
+  /** Where its last frame to show starts, and where its frames end: what
+   *  MSE's duration change asks (3.15.6). */
+  extent(): { last: number; end: number } {
+    let last = -Infinity;
+    for (const f of this.frames) if (f.pts > last) last = f.pts;
+    return { last, end: this._end };
   }
 
   /** Whether `time` is buffered, and where what it is in ends. */
@@ -383,6 +398,9 @@ export interface FeedAnswer {
   init?: { width: number; height: number; duration: number | null };
   /** `timestampOffset`, where a `sequence` buffer moved it. */
   offset?: number;
+  /** Where the frames it added end, at most: MSE's group end timestamp,
+   *  which makes a shorter stream longer (3.5.8). */
+  end?: number;
   /** The buffer is too full to take the bytes, and took none of them:
    *  `appendBuffer` throws `QuotaExceededError` (MSE 3.5.10). */
   refused?: true;
@@ -459,6 +477,7 @@ class SourceStore {
       }
       buffer.add(frame);
       this._groupEnd = Math.max(this._groupEnd, end);
+      out.end = Math.max(out.end ?? 0, end);
     }
     if (this.reader.failed) out.failed = true;
     out.ranges = this.ranges();
@@ -542,13 +561,34 @@ class SourceStore {
     for (const t of this.tracks.values()) t.resetGroup();
   }
 
-  /** A `SourceBuffer`'s `buffered`: what all its tracks have. */
-  ranges(): [number, number][] {
+  /** A `SourceBuffer`'s `buffered` (MSE 3.2): what all its tracks have,
+   *  and once the stream has `ended`, each track's last range as long as
+   *  the longest of them. */
+  ranges(ended = false): [number, number][] {
+    const highest = ended ? this.extent().end : 0;
     let out: [number, number][] | null = null;
     for (const t of this.tracks.values()) {
-      out = out ? intersect(out, t.ranges()) : t.ranges().slice();
+      let ranges = t.ranges();
+      const last = ranges[ranges.length - 1];
+      if (ended && last && last[1] < highest) {
+        ranges = [...ranges.slice(0, -1), [last[0], highest]];
+      }
+      out = out ? intersect(out, ranges) : ranges.slice();
     }
     return out ?? [];
+  }
+
+  /** Its tracks' furthest: the last frame to show, and where the last
+   *  ends. */
+  extent(): { last: number; end: number } {
+    let last = -Infinity;
+    let end = -Infinity;
+    for (const t of this.tracks.values()) {
+      const of = t.extent();
+      last = Math.max(last, of.last);
+      end = Math.max(end, of.end);
+    }
+    return { last, end };
   }
 }
 
@@ -1328,6 +1368,19 @@ export class Feeds {
     const out = store.remove(start, end);
     store.feed.changed();
     return out;
+  }
+
+  /** What a buffer holds, as it reads with its stream `ended` or not, and
+   *  its tracks' furthest, where there is any (`SourceStore.extent`). */
+  measure(
+    id: number,
+    ended: boolean,
+  ): { ranges: [number, number][]; last?: number; end?: number } {
+    const store = this._stores.get(id);
+    if (!store) return { ranges: [] };
+    const { last, end } = store.extent();
+    const ranges = store.ranges(ended);
+    return Number.isFinite(end) ? { ranges, last, end } : { ranges };
   }
 
   /** `abort()`, and `changeType()` to a type a feed takes. */

@@ -224,8 +224,9 @@ export function installMse(deps: MseDeps): MseInstalled {
       });
     });
   };
-  const addTo = (list: Any, item: Any): void => {
-    slotOf(list, 'list').items.push(item);
+  const addTo = (list: Any, item: Any, at?: number): void => {
+    const { items } = slotOf(list, 'list');
+    items.splice(at ?? items.length, 0, item);
     listed(list);
     task(() => fire(list, new Event('addsourcebuffer')));
   };
@@ -300,7 +301,61 @@ export function installMse(deps: MseDeps): MseInstalled {
     const media = slotOf(source, 'source');
     if (media.state !== 'ended') return;
     media.state = 'open';
+    measure(media, false);
     task(() => fire(source, new Event('sourceopen')));
+  };
+
+  /** Each buffer's `buffered` as it reads with the stream `ended` or not
+   *  (MSE 3.2), and how far their frames go: where the last to show starts,
+   *  and where the last ends. */
+  const measure = (
+    media: Any,
+    ended: boolean,
+  ): { last: number; end: number } => {
+    let last = -Infinity;
+    let end = 0;
+    for (const b of slotOf(media.buffers, 'list').items) {
+      const s = apply(wmGet, slots, [b]);
+      const told = s.stream ? parse(host('mseMeasure', s.id, ended)) : null;
+      // the same `buffered` object while it says the same
+      if (told && stringify(told.ranges) !== stringify(s.ranges)) {
+        s.ranges = told.ranges;
+      }
+      if (told?.last !== undefined) last = Math.max(last, told.last);
+      const until = told
+        ? told.end
+        : s.ranges.length
+          ? s.ranges[s.ranges.length - 1][1]
+          : undefined;
+      if (until !== undefined) end = Math.max(end, until);
+    }
+    return { last, end };
+  };
+  /** MSE 3.5.8's last step: frames past the end of a stream make it that
+   *  much longer. The element hears of it, once it has its metadata. */
+  const longer = (media: Any, end: Any): void => {
+    if (!(end > media.duration)) return;
+    media.duration = end;
+    if (media.metadata) media.element?.durationChanged(end);
+  };
+  /** The append or the removal under way stopped, by `abort()` or with its
+   *  buffer taken out of its source: `abort`, and no `update` (MSE 3.5). */
+  const stop = (buffer: Any, s: Any): void => {
+    s.updating = false;
+    s.aborted = s.run;
+    task(() => {
+      fire(buffer, new Event('abort'));
+      fire(buffer, new Event('updateend'));
+    });
+  };
+  /** A buffer with a selected track, in `activeSourceBuffers`, whose order is
+   *  `sourceBuffers`' (MSE 3.3). */
+  const activate = (media: Any, buffer: Any): void => {
+    const { items } = slotOf(media.active, 'list');
+    const order = slotOf(media.buffers, 'list').items;
+    const at = order.indexOf(buffer);
+    const before = items.findIndex((b: Any) => order.indexOf(b) > at);
+    addTo(media.active, buffer, before < 0 ? items.length : before);
   };
 
   class SourceBuffer extends EventTarget {
@@ -488,36 +543,45 @@ export function installMse(deps: MseDeps): MseInstalled {
       // one task for all of it: a page that reads and appends as a stream
       // arrives has a few hundred of these, each a turn of a busy thread
       task(() => {
+        if (s.removed && s.aborted !== run) return;
+        // whatever stopped it since, `updatestart` was owed from the start,
+        // and an `abort()` as it is told stops it as well
+        fire(this, new Event('updatestart'));
         if (s.removed) return;
         const aborted = s.aborted === run;
-        if (!aborted) {
-          fire(this, new Event('updatestart'));
-          s.updating = false;
-        }
+        if (!aborted) s.updating = false;
         s.ranges = told.ranges;
         if (told.offset !== undefined) s.offset = told.offset;
         if (told.failed) {
           if (aborted) return;
           fire(this, new Event('error'));
           fire(this, new Event('updateend'));
-          if (media.state === 'open') s.source.endOfStream('decode');
+          if (media.state === 'open') endStream(s.source, 'decode');
           return;
         }
         // MSE 3.5.7, the initialization segment received algorithm: the
         // first selects its tracks, so the buffer is active from then
         if ((told.init || told.width !== undefined) && !s.activeFlag) {
           s.activeFlag = true;
-          addTo(media.active, this);
+          activate(media, this);
         }
         if (told.init && !s.initialized) {
           s.initialized = true;
           s.init = told.init;
+          // MSE 3.5.7, step 1: the stream's length is its first
+          // initialization segment's, or no end where that says none
+          if (media.duration !== media.duration) {
+            media.duration =
+              told.init.duration > 0 ? told.init.duration : Infinity;
+          }
+          longer(media, told.end);
           initialized(media);
         }
         if (told.width !== undefined) {
           media.duration = told.duration;
           media.element?.metadata(told.duration, told.width, told.height);
         }
+        longer(media, told.end);
         media.element?.buffered();
         if (aborted) return;
         fire(this, new Event('update'));
@@ -541,15 +605,7 @@ export function installMse(deps: MseDeps): MseInstalled {
           "This SourceBuffer is still processing a 'remove' operation.",
         );
       }
-      if (s.updating) {
-        s.updating = false;
-        s.aborted = s.run;
-        task(() => {
-          if (s.removed) return;
-          fire(this, new Event('abort'));
-          fire(this, new Event('updateend'));
-        });
-      }
+      if (s.updating) stop(this, s);
       if (s.stream) host('mseAbort', s.id);
       s.windowStart = 0;
       s.windowEnd = Infinity;
@@ -622,11 +678,14 @@ export function installMse(deps: MseDeps): MseInstalled {
       reopen(s.source);
       s.updating = true;
       s.removing = true;
+      s.run += 1;
+      const run = s.run;
       const told = parse(host('mseRemove', s.id, from, to));
       task(() => {
         s.removing = false;
-        if (s.removed) return;
+        if (s.removed && s.aborted !== run) return;
         fire(this, new Event('updatestart'));
+        if (s.removed) return;
         s.updating = false;
         s.ranges = told.ranges;
         media.element?.buffered();
@@ -640,8 +699,8 @@ export function installMse(deps: MseDeps): MseInstalled {
   }
 
   /** MSE 3.5.7's last step: once every buffer has had an initialization
-   *  segment, the element has its metadata — the length the page set, or
-   *  the stream's own, or no end — and the picture's size. */
+   *  segment, the element has its metadata, the stream's length and the
+   *  picture's size. */
   const initialized = (media: Any): void => {
     if (media.metadata) return;
     const buffers = slotOf(media.buffers, 'list').items.map((b: Any) =>
@@ -650,10 +709,6 @@ export function installMse(deps: MseDeps): MseInstalled {
     if (!buffers.length || buffers.some((b: Any) => !b.initialized)) return;
     media.metadata = true;
     const sized = buffers.find((b: Any) => b.init.width > 0)?.init;
-    if (media.duration !== media.duration) {
-      const said = buffers.find((b: Any) => b.init.duration)?.init.duration;
-      media.duration = said > 0 ? said : Infinity;
-    }
     media.element?.metadata(
       media.duration,
       sized ? sized.width : 0,
@@ -693,6 +748,35 @@ export function installMse(deps: MseDeps): MseInstalled {
       out[out.length - 1][1] = Math.max(out[out.length - 1][1], highest);
     }
     return out;
+  };
+
+  /** The end of stream algorithm (MSE 3.15.7), which an append that failed
+   *  runs too, whatever its source's other buffers are doing. */
+  const endStream = (source: Any, error?: string): void => {
+    const s = slotOf(source, 'source');
+    s.state = 'ended';
+    const { element } = s;
+    task(() => fire(source, new Event('sourceended')));
+    if (error !== undefined) {
+      task(() => element.failed(error));
+      return;
+    }
+    const buffers = slotOf(s.buffers, 'list').items;
+    if (!buffers.length) {
+      // the duration is where nothing ends, 0; the element, with no
+      // tracks, fails, as Chrome's does, and hears of no new duration
+      s.duration = 0;
+      task(() => element.failed());
+      return;
+    }
+    // the duration change algorithm, to the end of what is buffered
+    for (const b of buffers) host('mseEnd', apply(wmGet, slots, [b]).id);
+    const { end } = measure(s, true);
+    if (end !== s.duration) {
+      s.duration = end;
+      element.durationChanged(end);
+    }
+    task(() => element.ended());
   };
 
   class MediaSource extends EventTarget {
@@ -750,9 +834,20 @@ export function installMse(deps: MseDeps): MseInstalled {
           'InvalidStateError',
         );
       }
+      // MSE 3.15.6, the duration change algorithm: never below where a
+      // buffered frame starts, and no shorter than the frames last
       if (duration === s.duration) return;
-      s.duration = duration;
-      s.element.durationChanged(duration);
+      const { last, end } = measure(s, false);
+      if (duration < last) {
+        throw new DOMException(
+          `${context}: Setting duration below highest presentation timestamp of any buffered coded frames is disallowed. Instead, first do asynchronous remove(newDuration, oldDuration) on all sourceBuffers, where newDuration < oldDuration.`,
+          'InvalidStateError',
+        );
+      }
+      const until = Math.max(duration, end);
+      if (until === s.duration) return;
+      s.duration = until;
+      s.element.durationChanged(until);
     }
     /** MSE 3.3: a type the host keeps a clip of (`clips.ts`), and no other. */
     addSourceBuffer(type: Any): Any {
@@ -835,7 +930,7 @@ export function installMse(deps: MseDeps): MseInstalled {
         );
       }
       held.removed = true;
-      held.updating = false;
+      if (held.updating) stop(sourceBuffer, held);
       removeFrom(s.active, sourceBuffer);
       removeFrom(s.buffers, sourceBuffer);
       host('mseClose', held.id);
@@ -870,32 +965,7 @@ export function installMse(deps: MseDeps): MseInstalled {
           'InvalidStateError',
         );
       }
-      s.state = 'ended';
-      const { element } = s;
-      task(() => fire(this, new Event('sourceended')));
-      if (error !== undefined) {
-        task(() => element.failed(error));
-        return;
-      }
-      if (!buffers.length) {
-        // the duration is where nothing ends, 0; the element, with no
-        // tracks, fails, as Chrome's does, and hears of no new duration
-        s.duration = 0;
-        task(() => element.failed());
-        return;
-      }
-      // the duration change algorithm, to the end of what is buffered
-      let end = 0;
-      for (const b of buffers) {
-        const buffer = apply(wmGet, slots, [b]);
-        for (const range of buffer.ranges) end = Math.max(end, range[1]);
-        host('mseEnd', buffer.id);
-      }
-      if (end !== s.duration) {
-        s.duration = end;
-        element.durationChanged(end);
-      }
-      task(() => element.ended());
+      endStream(this, error);
     }
     /** MSE 3.3: what an infinite stream's element can seek in, with what
      *  it has buffered (`seekable`). */
