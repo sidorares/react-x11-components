@@ -13,6 +13,9 @@ import {
   HtmlViewNode,
   preloadHtmlScripts,
 } from '../../src/html/index.js';
+import { HtmlSource } from '../../src/html/dom.js';
+import type { Element } from '../../src/html/dom.js';
+import { areaAt } from '../../src/html/image-map.js';
 import { FONTS } from './harness.js';
 
 afterEach(cleanup);
@@ -437,6 +440,44 @@ test('an image’s map is what a pointer over the image is over', async () => {
   p.log.length = 0;
   await p.move(95, 10);
   assert.equal(p.log[0], 'pointerover@i');
+});
+
+test('an area’s coordinates are HTML’s list of numbers: apart by white space, commas and semicolons alone, and a polygon holds its edges', () => {
+  // HTML 2.3.4.5 and 4.8.15.1; WPT's area-coords
+  const hits = (shape: string, coords: string, x: number, y: number) => {
+    const source = new HtmlSource();
+    source.setSource('<img usemap="#x"><map name="x"><area></map>', true);
+    const [img, map] = source.document.children as Element[];
+    Object.assign((map.children[0] as Element).attribs, { shape, coords });
+    return areaAt(img, source.document, x, y) === map.children[0];
+  };
+  for (const [coords, holds] of [
+    ['2,2,10,10', true],
+    ['2;2 10\t10', true],
+    [',,2;,;2,;,10 \r\n10;;', true],
+    ["='2,2,10,10' ", true],
+    ['2in,2in,10cm,10cm', true],
+    // a letter ends its number, and what is after it is no other
+    ['2a2b20c20,2,10,10', true],
+    ['2\v2\v10\v10', false],
+    ['2\u20002\u200010\u200010', false],
+    ['2,2,10ls/holidays/10/Canary+Islands', false],
+    ['2,,10,10', false],
+  ] as const) {
+    assert.equal(hits('rect', coords, 3, 3), holds, coords);
+    assert.equal(hits('rect', coords, 11, 9), false, coords);
+  }
+  const triangle = '100,100,120,100,100,120,300,';
+  assert.deepEqual(
+    [
+      [101, 101],
+      [119, 101],
+      [100, 100],
+      [118, 118],
+      [121, 99],
+    ].map(([x, y]) => hits('poly', triangle, x, y)),
+    [true, true, true, false, false],
+  );
 });
 
 test('offsets are from the target’s padding edge, through what turns it, and held as they were told', async () => {

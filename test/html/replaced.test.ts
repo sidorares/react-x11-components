@@ -913,6 +913,14 @@ test('image-orientation: none sizes and draws an image as its file stores it, wi
   ];
   // as the decoder turned it, with no `none`
   assert.deepStrictEqual(doc.size('from'), [2, 3]);
+  // a page's `naturalWidth` is the turned image's either way (HTML
+  // 4.8.4.3.15), as WPT's natural-size-orientation reads it
+  for (const id of ['from', 'o6', 'in']) {
+    const { naturalWidth, naturalHeight } = el.imageState(
+      findById(el.document, id)!,
+    );
+    assert.deepStrictEqual([naturalWidth, naturalHeight], [2, 3], id);
+  }
   assert.deepStrictEqual(at(shown('from'), 1, 2), colour(1, 2));
   // where each pixel of the image as stored is in the image as turned
   // (EXIF 2.32, 4.6.4): `width` and `height` are the stored image's
