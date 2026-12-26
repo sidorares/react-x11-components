@@ -28102,6 +28102,28 @@ metric(
   },
 );
 
+test("baseline-shift computes its lengths, so an animation of it in em runs and follows its element's font", async () => {
+  // WPT's web-animations/responsive/baselineShift
+  const doc = await hosted(
+    '<p id="d" style="font-size: 10px">x</p><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'var read = function () { r.push(getComputedStyle(d).baselineShift); };' +
+      'd.style.baselineShift = "2em"; read();' +
+      'd.style.baselineShift = "super"; read();' +
+      'd.style.baselineShift = "50%"; read();' +
+      'var a = d.animate([{ baselineShift: "3em" }, { baselineShift: "5em" }], 10);' +
+      'a.pause(); a.currentTime = 5; read();' +
+      'd.style.fontSize = "20px"; read();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '20px|super|50%|40px|80px',
+    doc.logs.join('\n'),
+  );
+});
+
 metric(
   'a drawing a script changes while it is out of the document is drawn as it is when it comes back',
   async () => {
