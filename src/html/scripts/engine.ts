@@ -105,6 +105,7 @@ import { installWebGL } from './webgl.js';
 import { installGeometry } from './geometry.js';
 import { installSvgDom } from './svg-dom.js';
 import { FACADE, lockStacks } from './stacks.js';
+import { RealmMemory, collect, leave } from './shared-memory.js';
 import type { Bridge, Primitive } from './dom.js';
 import { blobModuleAllowed, isValueModule } from './script-origin.js';
 import type { ModuleType, ValueModule } from './script-origin.js';
@@ -222,6 +223,11 @@ export interface EngineOptions {
   ceiling?: number;
   /** A task ran past it and was stopped. */
   onTimeout(): void;
+  /** The agent cluster the realm shares memory in, where its cluster's
+   *  cross-origin isolation mode is "concrete" (HTML 7.1.2.1), and null
+   *  where it is not, or where there is none of this: what the realm's
+   *  `memory` ops are held to (`shared-memory.ts`). */
+  sharedMemory?(): string | null;
   /** Where the engine says what went wrong. */
   log(level: string, text: string): void;
   /** The outermost entry is done: the moment to hand the tree's changes
@@ -2258,6 +2264,21 @@ export class ScriptEngine {
     return this._run(name, input, bare);
   }
 
+  /**
+   * HTML's microtask checkpoint after a callback of the page's returns to a
+   * task of the host's (8.1.4.4, "clean up after running script"), asked by
+   * the facade from inside that task's entry (`dispatchTask`). The context
+   * runs its microtasks as every script run in it ends, so `__drain`, run as
+   * one from in here, is the checkpoint. Not where that entry is inside
+   * another, of this realm or of any: a `focus()` telling its `focusin` has
+   * the page's code under it still.
+   */
+  checkpoint(): void {
+    if (this._depth === 1 && ScriptEngine._entered.length === 1) {
+      this.call('__drain', null);
+    }
+  }
+
   /** How long a turn of host work may run under one watchdog: a task's
    *  ceiling, and a page's time past it, in which another task of the turn
    *  may start with none of its own (`_run`). */
@@ -2467,6 +2488,7 @@ export class ScriptEngine {
         schedulingStore?.enterWith(id ? `${this._serial}:${id}` : undefined);
         return null;
       }
+      if (op === 'memory') return this._sharedMemory(a, b, c);
       if (!this._depth) return bridge(op, a, b, c, d);
       const was = this._stretch(false);
       if (this._spent() && !UNREFUSED.has(op)) {
@@ -2482,6 +2504,39 @@ export class ScriptEngine {
       }
     };
   }
+
+  /**
+   * The realm's shared memory (`shared-memory.ts`), the one op that takes an
+   * object and answers one: `copy` a value of this realm's or a linked one's,
+   * `leave` it for the realm a message is read in and answer its token,
+   * `collect` what a message's token names, and the `buffer` of a shared
+   * `WebAssembly.Memory`. What it answers was made in the
+   * realm's context and is no object of the host's; what it takes is looked
+   * at by the runtime's own tests alone, and its message by none of a page's
+   * code. Nothing for a realm that shares no memory, whatever it asks.
+   */
+  private _sharedMemory(
+    what: Primitive,
+    value: unknown,
+    flag: Primitive,
+  ): Primitive {
+    const cluster = this._options.sharedMemory?.() ?? null;
+    if (what === 'collect') {
+      const left = collect(String(value), cluster);
+      if (!left) return null;
+      this._memory ??= new RealmMemory(this._context);
+      return this._memory.again(left, String(flag).includes('m')) as Primitive;
+    }
+    if (cluster === null) return null;
+    this._memory ??= new RealmMemory(this._context);
+    if (what === 'buffer') return this._memory.bufferOf(value) as Primitive;
+    // a new object of this realm's either way, so what is left for another
+    // is one the page has no hold on
+    const again = this._memory.again(value, String(flag).includes('m'));
+    if (what === 'copy' || !again) return again as Primitive;
+    return leave(value as object, cluster, String(flag).includes('k'));
+  }
+  private _memory: RealmMemory | null = null;
 
   /** How long the task under way may still wait on an op: the watchdog
    *  counts the wait and cannot be paused, and a little past this the page's
@@ -2965,6 +3020,8 @@ export class ScriptEngine {
   dispose(): void {
     this._disposed = true;
     this._held = null;
+    this._memory?.dispose();
+    this._memory = null;
     this._realms.delete(this);
     this._modules.clear();
     ENGINES.delete(this._promises);
@@ -3021,6 +3078,7 @@ const UNREFUSED = new Set([
   'rangeDrop',
   'iterDrop',
   'ceTake',
+  'microtaskCheckpoint',
 ]);
 
 /** What an entry found as it began, which it puts back as it ends. */
