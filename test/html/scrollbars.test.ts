@@ -359,6 +359,29 @@ test('a scroll container that is a stacking context draws its classic bars, besi
   assert.deepEqual(sizes(el, 'none').slice(0, 2), [300, 0]);
 });
 
+test("a classic bar is painted with its box's background, under what comes after the box and over nothing it holds", async () => {
+  // WPT's CSS2 overflow-scroll-paint-order, overflow-scroll-float-paint-order
+  // and css-position's position-fixed-scroll-nested-fixed
+  const { node } = await render(
+    '<style>body{margin:0}.s{width:100px;height:100px;overflow-y:scroll;' +
+      'scrollbar-color:#ff0000 #ffff00}.s>div{height:200px}' +
+      '.over{height:100px;margin-top:-100px;background:#008000}</style>' +
+      '<div class="s"><div></div></div><div class="over"></div>' +
+      '<div class="s" style="position:relative"><div></div>' +
+      '<div style="position:absolute;inset:0;background:#0000ff"></div></div>',
+    400,
+    CLASSIC,
+  );
+  const order = (await fillsOf(view(node)))
+    .filter((f) => f.w > 0 && f.h > 0)
+    .map((f) => f.style);
+  const at = (c: string) => order.indexOf(parseColor(c)!);
+  const last = (c: string) => order.lastIndexOf(parseColor(c)!);
+  assert.equal(order.filter((c) => c === parseColor('#ffff00')).length, 2);
+  assert.ok(at('#ffff00') < at('#008000'), 'under the box after it');
+  assert.ok(last('#ffff00') < at('#0000ff'), 'under a layer it holds');
+});
+
 test("a press on a classic bar's track pages what it scrolls and a drag of its thumb scrolls it, the viewport's as much as a box's", async () => {
   const { el } = await renderScrolled(
     '<!doctype html><style>body{margin:0}#s{height:100px;overflow-y:scroll}' +
