@@ -331,12 +331,15 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
       return policy;
     }
     isHTML(value: Any): boolean {
+      stateOf(this);
       return DATA.get(value)?.kind === 'html';
     }
     isScript(value: Any): boolean {
+      stateOf(this);
       return DATA.get(value)?.kind === 'script';
     }
     isScriptURL(value: Any): boolean {
+      stateOf(this);
       return DATA.get(value)?.kind === 'url';
     }
     get emptyHTML(): Any {
@@ -551,19 +554,21 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     namespace: string,
     attribute: string,
     attributeNs: string | null,
-    iface: string,
   ): [string, string] | null => {
     // the local name as it is kept, compared as written (Trusted Types,
     // "get Trusted Type data for attribute"): `setAttribute` lowercased an
     // HTML element's already, and `setAttributeNS` writes it as it is
     const type = attributeType(local, namespace, attribute, attributeNs);
     if (!type) return null;
-    const name = attribute;
+    // named by the interface the attribute is a sink of, whatever class of
+    // a page's the element is
     return [
       type,
-      type === 'TrustedScript' && name.startsWith('on')
-        ? `Element ${name}`
-        : `${iface} ${name}`,
+      type === 'TrustedScript'
+        ? `Element ${attribute}`
+        : type === 'TrustedHTML'
+          ? `HTMLIFrameElement ${attribute}`
+          : `${namespace === SVG_NS ? 'SVG' : 'HTML'}ScriptElement ${attribute}`,
     ];
   };
 
@@ -583,6 +588,11 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     javascriptUrl,
     sinkOfAttribute,
     isHTML: (value: Any): boolean => DATA.get(value)?.kind === 'html',
+    /** The string of a value of a type, or undefined for any other. */
+    dataOfType: (value: Any, type: string): string | undefined => {
+      const held = DATA.get(value);
+      return held && held.kind === KINDS[type][0] ? held.data : undefined;
+    },
     /** Whether a value is one a policy made, of any of the three types. */
     isTrusted: (value: Any): boolean => DATA.has(value),
     /** A TrustedScript's string, or undefined for anything else. */

@@ -2,7 +2,10 @@
 // require-trusted-types-for holds to them.
 
 import assert from 'node:assert/strict';
+import { act } from 'react-x11/test';
+import type { FetchRequest } from '../../src/html/scripts/host.js';
 import { LISTEN, policed, scripted } from './csp-harness.js';
+import { scriptedPage } from './harness.js';
 
 scripted(
   'Trusted Types: a policy makes each type from its callbacks, a value is told apart by what made it, and trusted-types holds the names',
@@ -631,5 +634,163 @@ scripted(
       ].join('|'),
     );
     page.unmount();
+  },
+);
+
+scripted(
+  'require-trusted-types-for: a <meta> a script puts in holds the line after it, and each sink is named by its interface, a null text and a command among them',
+  async () => {
+    const page = await policed(
+      LISTEN,
+      `<div id="d" contenteditable>x</div><script nonce="n">
+      var out = [];
+      var tried = function (f) { try { f(); return 'ok'; } catch (e) { return e.name; } };
+      class Mine extends HTMLScriptElement {}
+      customElements.define('my-script', Mine, { extends: 'script' });
+      var d = document.getElementById('d');
+      out.push(tried(function () { d.innerHTML = 'y'; }));
+      var meta = document.createElement('meta');
+      meta.httpEquiv = 'Content-Security-Policy';
+      meta.content = "require-trusted-types-for 'script'";
+      document.head.appendChild(meta);
+      var s = document.createElement('script');
+      out.push(tried(function () { d.innerHTML = 'z'; }), d.innerHTML,
+        tried(function () { s.textContent = null; }),
+        tried(function () { s.innerText = null; }),
+        tried(function () { new Mine().src = 'a.js'; }),
+        tried(function () { document.execCommand('insertHTML', false, '<b>b</b>'); }),
+        tried(function () { document.execCommand('insertText', false, 't'); }),
+        tried(function () { Object.getPrototypeOf(function* () {}).constructor('1'); }),
+        tried(function () { d.innerHTML = 'H' + '\u{1D407}'.repeat(30); }));
+      setTimeout(function () {
+        console.log('out ' + JSON.stringify([out, seen.map(function (v) { return v[8]; })]));
+      }, 50);
+    </script>`,
+    );
+    assert.deepEqual(JSON.parse(await page.until('out')), [
+      [
+        'ok',
+        'TypeError',
+        'y',
+        'TypeError',
+        'TypeError',
+        'TypeError',
+        'TypeError',
+        'ok',
+        'EvalError',
+        'TypeError',
+      ],
+      [
+        'Element innerHTML|z',
+        'HTMLScriptElement textContent|',
+        'HTMLScriptElement innerText|',
+        'HTMLScriptElement src|a.js',
+        'Document execCommand|<b>b</b>',
+        'Function|(\n) {\n1\n}',
+        `Element innerHTML|H${'\u{1D407}'.repeat(20)}`,
+      ],
+    ]);
+    page.unmount();
+  },
+);
+
+scripted(
+  "trusted-types: 'allow-duplicates' is in any case, and a name no directive can list is allowed by '*' alone",
+  async () => {
+    const made = async (policy: string, names: string[]): Promise<string> => {
+      const page = await policed(
+        '',
+        `<script>
+        console.log('out ' + ${JSON.stringify(names)}.map(function (name) {
+          try { return trustedTypes.createPolicy(name, {}).name; } catch (e) { return e.name; }
+        }).join('|'));
+      </script>`,
+        [['Content-Security-Policy', policy]],
+      );
+      const out = await page.until('out');
+      page.unmount();
+      return out;
+    };
+    assert.equal(
+      await made("trusted-types one 'aLLow-dUPLIcates'", ['one', 'one', 'One']),
+      'one|one|TypeError',
+    );
+    assert.equal(
+      await made('trusted-types a*b a?b a!b a-#=_/@.%b', [
+        'a*b',
+        'a?b',
+        'a!b',
+        'a-#=_/@.%b',
+      ]),
+      'TypeError|TypeError|TypeError|a-#=_/@.%b',
+    );
+    assert.equal(await made('trusted-types *', ['a*b']), 'a*b');
+  },
+);
+
+scripted(
+  "an attribute is held to the policies of its element's document, whichever realm runs it, and an attribute node of another realm's is taken",
+  async () => {
+    const logs: string[] = [];
+    const page = await scriptedPage(
+      `<iframe id="f" src="/f.html"></iframe><script>
+      var tried = function (f) { try { f(); return 'ok'; } catch (e) { return e.name; } };
+      var meta = document.createElement('meta');
+      meta.httpEquiv = 'Content-Security-Policy';
+      meta.content = "require-trusted-types-for 'script'";
+      document.head.appendChild(meta);
+      onload = function () {
+        var out = [], doc = f.contentDocument;
+        // an element of the frame's, whose page requires none
+        var theirs = doc.querySelector('iframe');
+        var node = document.createAttribute('srcdoc');
+        node.value = 'a';
+        out.push(tried(function () { theirs.setAttributeNode(node); }),
+          theirs.getAttribute('srcdoc'), node.ownerElement,
+          tried(function () { theirs.setAttribute('srcdoc', 'b'); }));
+        var attr = theirs.getAttributeNode('srcdoc');
+        out.push(tried(function () { document.createElement('iframe').setAttributeNode(attr); }));
+        document.body.append(theirs);
+        out.push(tried(function () { theirs.setAttribute('srcdoc', 'c'); }), theirs.getAttribute('srcdoc'));
+        // and one of the page's, moved into the frame's document
+        var ours = document.createElement('iframe');
+        out.push(tried(function () { ours.setAttribute('srcdoc', 'd'); }));
+        doc.body.append(ours);
+        out.push(tried(function () { ours.setAttribute('srcdoc', 'e'); }), ours.getAttribute('srcdoc'));
+        console.log('out ' + out.join('|'));
+      };
+    </script>`,
+      0,
+      {},
+      1,
+      '<!doctype html>',
+      {},
+      {
+        scripts: {
+          log: (level: string, text: string) =>
+            void logs.push(`${level}: ${text}`),
+          fetch: async (request: FetchRequest) => ({
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body: '<!doctype html><body><iframe></iframe><script>window.x = 1;</script>',
+          }),
+        },
+      },
+    );
+    const found = (): string | undefined =>
+      logs.find((l) => l.startsWith('log: out '))?.slice(9);
+    const end = Date.now() + 10_000;
+    while (!found() && Date.now() < end) {
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+    }
+    page.result.unmount();
+    assert.equal(
+      found(),
+      'ok|a||ok|InUseAttributeError|TypeError|b|TypeError|ok|e',
+      logs.join('\n'),
+    );
   },
 );

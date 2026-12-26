@@ -13794,6 +13794,34 @@ export function installDom(
   }
   // an attribute is a node (DOM 4.9): `Attr` inherits `Node`
   Object.setPrototypeOf(Attr.prototype, Node.prototype);
+  /** An `Attr` a page handed over, as this realm has one: another realm's
+   *  is no instance of this class and has no node behind it, so one that is
+   *  no element's is made here again, of its name and its value. Null for
+   *  what is none. */
+  const ownAttr = (given: Any): Any => {
+    if (given instanceof Attr) return given;
+    if (
+      given === null ||
+      typeof given !== 'object' ||
+      given.nodeType !== 2 ||
+      Object.prototype.toString.call(given) !== '[object Attr]' ||
+      typeof given.name !== 'string'
+    ) {
+      return null;
+    }
+    if (given.ownerElement) {
+      throw new DOMException(
+        'The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.',
+        'InUseAttributeError',
+      );
+    }
+    const made = document.createAttributeNS(
+      given.namespaceURI ?? null,
+      given.name,
+    );
+    made.value = given.value;
+    return made;
+  };
   Object.setPrototypeOf(Attr, Node);
   const attrNodes = new WeakMap<object, Map<string, Any>>();
   const attrsOf = (el: Any): Map<string, Any> => {
@@ -14073,8 +14101,9 @@ export function installDom(
       const key = this._attrNS(ns, name);
       return key === null ? null : attrOf(this, key);
     }
-    setAttributeNode(attr: Any): Any {
-      if (!(attr instanceof Attr)) {
+    setAttributeNode(given: Any): Any {
+      const attr = ownAttr(given);
+      if (!attr) {
         throw new TypeError("parameter 1 is not of type 'Attr'.");
       }
       // DOM's "set an attribute", in its order: the value Trusted Types
@@ -14119,15 +14148,43 @@ export function installDom(
      *  its own, a DOMParser's: one moved into another window's document is
      *  that window's to hold. */
     _trustedAttrValue(local: string, ns: string | null, value: Any): Any {
-      if (!ttOf?.required || !ttHoldsHere(this)) return value;
+      // what can be a sink of one: an `on…` of any element, and a frame's
+      // or a script's own, asked first, as every attribute set comes here
+      if (
+        !ttOf ||
+        !(
+          (local[0] === 'o' && local[1] === 'n') ||
+          this instanceof HTMLScriptElement ||
+          this instanceof HTMLIFrameElement ||
+          this instanceof SVGScriptElement
+        )
+      ) {
+        return value;
+      }
       const sink = ttOf.sinkOfAttribute(
         this.localName,
         this.namespaceURI ?? HTML_NS,
         local,
         ns,
-        this.constructor?.name ?? 'Element',
       );
-      return sink ? trustedString(value, sink[0], sink[1]) : value;
+      if (!sink) return value;
+      if (this.ownerDocument === document) {
+        return trustedString(value, sink[0], sink[1]);
+      }
+      // a document another realm runs is that realm's to ask
+      const [type, name] = sink;
+      const held = ttOf.dataOfType(value, type);
+      if (held !== undefined) return held;
+      const said = call('ttElsewhere', this._id, type, name, str(value));
+      if (typeof said === 'string') return said.slice(1);
+      if (said === null) {
+        throw new TypeError(
+          `${name}: This document requires '${type}' assignment.`,
+        );
+      }
+      return said && ttHoldsHere(this)
+        ? trustedString(value, type, name)
+        : value;
     }
     setAttributeNodeNS(attr: Any): Any {
       return this.setAttributeNode(attr);
@@ -17204,10 +17261,12 @@ export function installDom(
       return call('text', this._id);
     }
     override set textContent(v: Any) {
-      const text =
-        v === null
-          ? ''
-          : trustedString(v, 'TrustedScript', 'HTMLScriptElement textContent');
+      // null is the empty string, which is no `TrustedScript` either
+      const text = trustedString(
+        v ?? '',
+        'TrustedScript',
+        'HTMLScriptElement textContent',
+      );
       // first, as a connected script is prepared as its text changes
       call('scriptText', this._id, text);
       call('setText', this._id, text);
@@ -17216,10 +17275,11 @@ export function installDom(
       return super.innerText;
     }
     override set innerText(v: Any) {
-      const text =
-        v === null
-          ? ''
-          : trustedString(v, 'TrustedScript', 'HTMLScriptElement innerText');
+      const text = trustedString(
+        v === null ? '' : v,
+        'TrustedScript',
+        'HTMLScriptElement innerText',
+      );
       call('scriptText', this._id, text);
       super.innerText = text;
     }
@@ -36822,6 +36882,10 @@ export function installDom(
     execCommand(id: Any, _showUI?: Any, value: Any = ''): boolean {
       htmlCommands(this, 'execCommand');
       const name = commandName(id);
+      // markup a command puts in is a sink of Trusted Types'
+      if (name === 'inserthtml') {
+        value = trustedString(value, 'TrustedHTML', 'Document execCommand');
+      }
       if (CLIPBOARD_COMMANDS.has(name)) return clipboardCommand(name);
       const field = fieldFor(name);
       if (field) return fieldCommand(field, name, str(value));
@@ -67985,6 +68049,8 @@ export function installDom(
     getAttr: svgAttr,
     animAttr: (el: Any, name: string) => SMIL.animAttr(el, name),
     animEpoch: () => SMIL.generation(),
+    isTrusted: (value: Any) =>
+      value !== null && typeof value === 'object' && !!ttOf?.isTrusted(value),
     setAttr: (el: Any, name: string, value: string) => {
       let kept = reflectApply(attrNameOwn, el, [name]);
       const lower = kept.toLowerCase();
@@ -76918,6 +76984,17 @@ export function installDom(
           : (el?.ownerDocument ?? document);
     cspOf?.violation(str(json), target);
     return true;
+  });
+  // what an attribute of an element in this realm's document is set to by
+  // another realm's code, as this one's policies have it: the string it
+  // may be, or null where it may be none (`_trustedAttrValue`)
+  entry('__ttComply', () => {
+    const [text, type, sink] = input();
+    try {
+      return `=${ttOf ? ttOf.comply(str(text), str(type), str(sink), true) : str(text)}`;
+    } catch {
+      return null;
+    }
   });
   // a script's text as it is prepared where it is not its `[[ScriptText]]`
   // (Trusted Types, 4.9.1): what the default policy makes of it under the

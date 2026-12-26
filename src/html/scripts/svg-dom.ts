@@ -50,6 +50,8 @@ export interface SvgDomDeps {
   animEpoch?(): number;
   /** An attribute set by the name it is kept under, as `setAttribute`. */
   setAttr(el: unknown, name: string, value: string): void;
+  /** Whether a value is one a Trusted Types policy made. */
+  isTrusted(value: unknown): boolean;
   /** What moves wherever an attribute may have changed since. */
   epoch(): number;
   /** What one of a relative unit comes to for an element, in CSS pixels:
@@ -1820,8 +1822,9 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
     setAttr(s.el, s.attr, v ? 'true' : 'false');
   });
   const booleanRead = (s: Any): boolean => getAttr(s.el, s.attr) === 'true';
+  // `(DOMString or TrustedScriptURL)`, which a script's `href` is a sink of
   const SVGAnimatedString = primitiveClass('SVGAnimatedString', (s, v) => {
-    s.write(s, `${v}`);
+    s.write(s, deps.isTrusted(v) ? v : `${v}`);
   });
   const stringRead = (s: Any): string => getAttr(s.el, s.attr) ?? '';
   const stringWrite = (s: Any, v: string): void => setAttr(s.el, s.attr, v);

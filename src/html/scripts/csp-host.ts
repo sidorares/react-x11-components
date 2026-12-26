@@ -68,9 +68,25 @@ const digest = digestOf;
  *  Policy?"): a `Function`'s text less the `function anonymous` it starts
  *  with. */
 const sampleOfSink = (sink: string, value: string): string =>
-  sink === 'Function' && value.startsWith('function anonymous')
-    ? value.slice('function anonymous'.length)
+  sink === 'Function'
+    ? value.replace(/^(?:async )?function\*? anonymous/, '')
     : value;
+
+/** A violation's sample, its text as far as `SAMPLE_LENGTH` and no half of
+ *  a character past it (WPT's `trusted-types-reporting-clipping-of-sample`,
+ *  as Gecko clips one). */
+const clipped = (value: string): string =>
+  value.slice(
+    0,
+    /[\uD800-\uDBFF]/.test(value[SAMPLE_LENGTH - 1] ?? '') &&
+      /[\uDC00-\uDFFF]/.test(value[SAMPLE_LENGTH] ?? '')
+      ? SAMPLE_LENGTH + 1
+      : SAMPLE_LENGTH,
+  );
+
+/** A name a `trusted-types` directive can list (Trusted Types, 4.1.2,
+ *  `tt-policy-name`): any other is no source expression, and lists none. */
+const POLICY_NAME = /^[A-Za-z0-9\-#=_/@.%]+$/;
 
 /** What a violation tells, as `SecurityPolicyViolationEvent` has it. */
 export interface CspViolation {
@@ -257,6 +273,12 @@ export class PageCsp<T = unknown> {
     this._add(parsePolicyList(text, 'enforce', 'meta'));
   }
 
+  /** Whether a policy, enforced or reported, requires Trusted Types of the
+   *  sinks that take script. */
+  get requiresTrustedTypes(): boolean {
+    return this._said.includes('t');
+  }
+
   private _add(policies: CspPolicyEntry[]): void {
     if (!policies.length) return;
     this.policies.push(...policies);
@@ -352,7 +374,7 @@ export class PageCsp<T = unknown> {
         policy,
         'require-trusted-types-for',
         'trusted-types-sink',
-        `${sink}|${sampleOfSink(sink, value).slice(0, SAMPLE_LENGTH)}`,
+        `${sink}|${clipped(sampleOfSink(sink, value))}`,
         null,
         {},
       );
@@ -373,15 +395,18 @@ export class PageCsp<T = unknown> {
     for (const policy of this.policies) {
       const list = policy.directives.get('trusted-types');
       if (!list) continue;
+      // its keywords are in any case (RFC 5234, 2.3), its names as written
       const again =
-        created.includes(name) && !list.includes("'allow-duplicates'");
-      const named = list.includes('*') || list.includes(name);
+        created.includes(name) &&
+        !list.some((source) => source.toLowerCase() === "'allow-duplicates'");
+      const named =
+        list.includes('*') || (POLICY_NAME.test(name) && list.includes(name));
       if (named && !again) continue;
       this._violate(
         policy,
         'trusted-types',
         'trusted-types-policy',
-        name.slice(0, SAMPLE_LENGTH),
+        clipped(name),
         null,
         {},
       );
