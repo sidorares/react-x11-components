@@ -4177,6 +4177,7 @@ function layoutInlineContent(
       result.height,
       ctx.fonts,
       establishesBFC,
+      clearedAfter(box),
     );
   }
   if (clamp !== null) {
@@ -5696,7 +5697,14 @@ function layoutBoxAt(
     }
   } else {
     if (box.style.columns) forgetColumns(box);
-    finishHeight(box, emptyHostLine(box, withFloats, ctx.fonts));
+    const past =
+      annotated.any && ctx.fonts && clearingBreak(box)
+        ? pastBreak(box, ctx.fonts)
+        : 0;
+    finishHeight(
+      box,
+      Math.max(past, emptyHostLine(box, withFloats, ctx.fonts)),
+    );
   }
   // The margin that escaped through this box's bottom edge becomes part of
   // its own: the parent's flow loop reads `child.marginBottom` for the next
@@ -6901,6 +6909,36 @@ function clearingBreak(box: Box): boolean {
     !!box.el &&
     tagOf(box.el) === 'br'
   );
+}
+
+/** The box beside another in the flow of the box they are in, before it or
+ *  after it. */
+function besideInFlow(box: Box, step: 1 | -1): Box | null {
+  const siblings = box.parent?.children ?? [];
+  for (let i = siblings.indexOf(box) + step; siblings[i]; i += step) {
+    if (!siblings[i].outOfFlow && !siblings[i].isFloat) return siblings[i];
+  }
+  return null;
+}
+
+/** Whether what is after a block of lines is the `<br>` that ended its last
+ *  and cleared the floats, a block of its own here and none of a browser's. */
+function clearedAfter(box: Box): boolean {
+  const after = box.el ? null : besideInFlow(box, 1);
+  return after !== null && clearingBreak(after);
+}
+
+/** How tall a `<br>` that clears the floats is for an annotation that hangs
+ *  past the line it ended: by what the clearance has not made room for, nor
+ *  the padding below it where nothing else is (WPT's css-ruby/
+ *  br-clear-all-001 and -002). */
+function pastBreak(box: Box, fonts: FontsLike): number {
+  const before = besideInFlow(box, -1);
+  const line = before && !before.el ? before.lines?.at(-1) : undefined;
+  const past = line && pastLine(line, before!, fonts)?.end;
+  if (!line || !past) return 0;
+  const held = besideInFlow(box, 1) ? 0 : box.parent!.padBottom;
+  return Math.max(0, line.y + line.height + past - held - box.contentY);
 }
 
 /**

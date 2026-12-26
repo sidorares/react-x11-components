@@ -253,6 +253,9 @@ export function spaceAnnotated(
   height: number,
   fonts: FontsLike,
   bounds: (box: Box) => boolean,
+  /** Whether what is after the block takes what hangs past its last line
+   *  (`pastBreak`). */
+  hangs = false,
 ): number {
   ABOVE.delete(box);
   // a ruby's own parts reach past themselves, and its line makes the room
@@ -292,7 +295,7 @@ export function spaceAnnotated(
     past = ends ? Math.max(0, end) : 0;
   }
   const tall = height + moved;
-  if (past === 0 || trimmed(box, true)) return tall;
+  if (past === 0 || hangs || trimmed(box, true)) return tall;
   // below the last line there may be room already: what a `<br clear>` left
   const last = lines[lines.length - 1];
   return Math.max(tall, last.y + last.height + past - box.padBottom);
