@@ -11072,6 +11072,8 @@ parent and its place among its siblings; text and elements of another
 language in an element that lays out MathML children are not rendered, a
 float in one is none, and `::first-line` and `::first-letter` do not reach
 into one.
+A MathML child of such an element is a box of its own whatever its `display`,
+so an `<annotation>` shown with `display: initial` is a block.
 `font-family: math` is the text engine's generic family: the face an
 application registers under `math` sets a formula, and the conformance
 runners register STIX Two Math, as Chrome sets one on a Mac.
