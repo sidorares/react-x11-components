@@ -32358,6 +32358,24 @@ function textChangedAt(change: HtmlChange): AnyNode | null {
 }
 
 /**
+ * The other `<body>`s of a root element one was put into or taken out of:
+ * the first one's `overflow` is the viewport's and the rest keep theirs
+ * (`propagateOverflow`, CSS Overflow 3, 3.3), which no key says.
+ */
+function bodiesMovedIn(change: HtmlChange): Element[] {
+  if (change.type !== 'childList') return [];
+  const { target } = change;
+  if (!isElement(target) || !isRootElement(target)) return [];
+  const body = (node: AnyNode): boolean =>
+    isElement(node) && tagOf(node) === 'body';
+  const moved = [...change.addedNodes, ...change.removedNodes];
+  if (!moved.some(body)) return [];
+  return target.children.filter(
+    (node): node is Element => body(node) && !moved.includes(node),
+  );
+}
+
+/**
  * What a list of changes changed that no record says, as records of the
  * attributes nothing has that `:valid` and its kin and `:dir()` read: an
  * answer read from other elements than the one a change was made to
@@ -32382,6 +32400,9 @@ function derivedChanges(
   for (const change of changes) {
     const fieldset = legendMovedIn(change);
     if (fieldset) disabled.push(told(fieldset, 'disabled'));
+    // read of the `style` alone, which restyles the body and no more
+    for (const body of bodiesMovedIn(change))
+      disabled.push(told(body, 'style'));
   }
   if (!controls && !direction) return disabled;
   const reached = new Set<Element>();
