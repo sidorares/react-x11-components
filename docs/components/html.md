@@ -64,6 +64,7 @@ a document's scripts on. See [The seams](#the-seams) and
 | `fontFamily`           | `string`                                         | Default `'sans-serif'`. Form controls stay in the theme's.                                                                                                                                                                                                                                                     |
 | `monoFamily`           | `string`                                         | Code font, and a `<textarea>`'s: the generic `monospace` where the UA sheet names it — see [Fonts](#fonts). Default `'monospace'` — there is no theme token for it.                                                                                                                                            |
 | `selectionColor`       | `string`                                         | Selection band fill where no `::selection` rule reaches the text. Default: theme accent at 35% opacity.                                                                                                                                                                                                        |
+| `scrollbars`           | `'overlay' \| 'classic'`                         | `'overlay'` (default): a thin bar drawn over what scrolls, which takes no room. `'classic'`: a bar 15px wide beside it, as a browser's with its scrollbars always shown. See [Scroll containers](#scroll-containers).                                                                                          |
 | `style`                | `Style \| Style[]`                               | The root `<box>`'s style.                                                                                                                                                                                                                                                                                      |
 
 ## The handle
@@ -3004,6 +3005,15 @@ runs only where the document shown is of one origin-domain with the one
 that sent it, so a frame that set `document.domain` runs none of a page's
 that did not. A frame's first `src`, as it goes into the document, still
 shows `about:blank` and runs nothing.
+
+**A removed frame's window stays as long as the page holds anything of its
+realm.**
+A page that keeps a frame's `window` across the frame's removal reads the
+document it had there, as HTML has it.
+Where the frame runs in a realm of its own, the window alone does not keep that
+realm: a page that holds nothing else of it may find the window empty after a
+garbage collection, where a browser keeps it.
+Held by the window, every frame a page had ever taken out stayed in memory.
 
 **The page's history and its frames' are one** (HTML 7.4.1, a top-level
 traversable's joint session history). Each entry of the page's and of each
@@ -6471,6 +6481,12 @@ something after, over its box, is given nothing, and so is one a transform
 turns, skews, flips or scales one way more than the other, or a
 `clip-path` or a mask cuts. Answering null leaves the box the empty one the
 document laid out.
+An `<iframe>`, or an `<embed>` or an `<object>` of a document, is drawn there
+all the same where `renderEmbedded` returned an `<Html>`: the document draws
+that document's picture in the box, through the turn and under what is over it.
+`renderEmbedded` is asked for one with `hidden` and `veiled` set, and what it
+returns is mounted out of sight at the element's size.
+It takes no input: a press on the picture is the `<iframe>` element's.
 
 **A scale the same both ways is a rectangle still, and the mount is drawn
 at it.** Where every transform on the element and around it is a scale the
@@ -8154,6 +8170,25 @@ engine's pick where nothing names one, U+2010 where the font has it, and the
 string `hyphenate-character` names where a sheet does, an empty one showing
 nothing.
 That needs ntk 8.30.0's engine; the native engines draw none yet.
+`hyphens: auto` hyphenates a word where its language's patterns say, for an
+element with a `lang`, or one its document says it is in, where the optional
+peer `hyphen` is installed (`npm install hyphen`) and the engine draws the
+hyphen.
+Without the package, for a language it has no patterns for and on a native
+engine, a line breaks at the soft hyphens a page wrote and nowhere else in a
+word, as `manual` has it.
+A word that has a soft hyphen in it is broken there alone (CSS Text 3, 5.4),
+and `hyphenate-limit-chars` says how long a word has to be and how many
+letters it keeps on each line, five and two by themselves, and three after the
+hyphen in English and a few more.
+What a copy reads of the text has no hyphen in it.
+The patterns are TeX's, and `hyphen` ships them with no word of their
+licences, which their files name one by one: MIT, the LPPL and other free
+terms for most.
+Those with a copyleft licence alone (Czech, Hungarian, Armenian, Indonesian,
+Latvian, Macedonian), and Romanian, which names none, are not used.
+`hyphenate-limit-lines` is read back and does nothing, and vertical text,
+Chinese, Japanese and Thai are not hyphenated.
 `dynamic-range-limit` (CSS Color HDR 1) is held the same way, since nothing here draws past SDR white: a `dynamic-range-limit-mix()` computes to each keyword's share of the whole, nested mixes and math functions worked out, a keyword alone where it has all of it.
 A computed style answers them by name as it answers its shorthands, so they
 are no items of its list, which a computed style made a dictionary would
@@ -8422,8 +8457,8 @@ Neither applies in a vertical writing mode yet, where the block fills its line
 and its content starts at the top as before.
 A block that makes a formatting context of its own — an `overflow` that
 scrolls (any but `visible` and `clip`), a table, `display: flow-root`, a list
-item written `flow-root list-item` (an inline one,
-`inline flow-root list-item`, is not drawn yet, and is dropped) — holds its
+item written `flow-root list-item`, or an inline one written
+`inline flow-root list-item` — holds its
 floats and sits beside another block's rather than under them, its margins its
 containing block's: a column with `overflow: hidden` and a 220px margin beside
 a 200px sidebar starts 220px in, the margin overlapping the float, and one the
@@ -10648,7 +10683,8 @@ has its header row at the left with the rows under it.
   features: small capitals where the font has them, none synthesized; a
   setting may be a math function, rounded to an integer and held at nought)
 - `text-shadow` (any number, blurred or hard)
-- `line-height`
+- `line-height` (`normal` is the first available font's own line at the size
+  `font-size-adjust` sets it)
 - `font-variation-settings`, read back as an animation or a transition runs it
 - `text-align` (with `justify`: a line but a paragraph's last, or one a forced
   break ends, is widened at its spaces to fill its box — by the text engine
@@ -11308,6 +11344,8 @@ length, a length over a length a number, and a division by nought an infinity.
 A length in the calculation of a number, an angle or a factor is in the
 element's units, so `calc(sign(1em - 1px) * 2)` is a `scale`, a `zoom` or a
 `z-index`, and `calc(90deg * sign(1em - 1px))` a `rotate`.
+So is one in a colour's component, whatever type the component is:
+`rgb(calc(50% + sign(1em - 10px) * 10%) 0 0)`.
 A percentage times anything but a number is no value yet, since it is a
 different value at every width, and so is a length in a time.
 A value that is one math function is read, as a page's `el.style` keeps it,
@@ -13088,6 +13126,39 @@ has them.
 Pressing a link scrolls to its target where the page's scripts run, which
 scroll every container around it into view; where none run, that is the
 host's, and the example browser scrolls the pane alone.
+
+**Scrollbars are overlay ones by default, and classic ones where
+`scrollbars="classic"`.**
+An overlay bar is drawn over the content and takes no room, so
+`scrollbar-gutter` keeps none, as CSS has it.
+A classic one is 15 CSS pixels wide, or 11 where `scrollbar-width: thin`,
+beside the content, which is laid out in what it leaves (CSS Overflow 3,
+3.2):
+
+- down the side a box's `overflow-y` scrolls, at its left where the box
+  reads right to left, and along its bottom;
+- always where `overflow` is `scroll`, and where it is `auto` only while the
+  content overflows, each bar's room counted for the other;
+- kept room for where `scrollbar-gutter: stable` says so, on both sides under
+  `both-edges`, though not yet on both sides of the viewport;
+- with a track and a thumb in `scrollbar-color`'s colours, and none where
+  `scrollbar-width: none` or a `::-webkit-scrollbar` of no size hides it;
+- as thick as a `::-webkit-scrollbar`'s `width` and `height` say, in lengths,
+  though drawn as the others are.
+
+The viewport has them too, as the root element's `overflow`, or its body's,
+`scrollbar-gutter`, `scrollbar-width` and `scrollbar-color` say.
+The document draws them, at the edges of the pane that scrolls it, so give
+that pane `scrollbar={false}`, or it draws its own over them.
+`window.innerWidth` and media queries count the viewport's bar, and the root's
+`clientWidth` does not.
+`vw` and `vh` leave out a bar the root always shows (`overflow: scroll`) and a
+gutter it always keeps (`scrollbar-gutter: stable`), as in Chrome, and count
+one that comes and goes.
+`getComputedStyle(el).width` counts the box's bar, as in Firefox, so a page
+that writes back what it read keeps the box as it was.
+A page laid out in a browser on Linux or Windows is laid out so; one on a Mac
+with a trackpad has overlay bars, which is why they are the default here.
 
 ## Shadow DOM
 

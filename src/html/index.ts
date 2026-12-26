@@ -909,6 +909,18 @@ export interface HtmlProps {
   monoFamily?: string;
   /** Selection band fill. Default: theme accent at 35% opacity. */
   selectionColor?: string;
+  /**
+   * How the document's scrollbars are laid out. `'overlay'`, the default,
+   * draws a thin bar over what scrolls and takes no room, as core draws a
+   * pane's. `'classic'` is a browser's with its scrollbars always shown: a
+   * bar 15 CSS pixels wide beside the content, which is laid out in what it
+   * leaves, with a track of its own, `scrollbar-gutter` keeping room for one
+   * that does not show. The viewport has them too, drawn by the document at
+   * the edges of the pane that scrolls it, so give that pane
+   * `scrollbar={false}`. See [Scroll
+   * containers](docs/components/html.md#scroll-containers).
+   */
+  scrollbars?: 'overlay' | 'classic';
   /** The root `<box>`'s style. */
   style?: Style | Style[];
   /**
@@ -1868,6 +1880,10 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onFocusStops: stops.onFocusStops,
     watchStops: stops.watch,
     onViewportOverflow,
+    ...(props.scrollbars && { scrollbars: props.scrollbars }),
+    ...((props as InternalHtmlProps)._viewportBars === false && {
+      viewportBars: false,
+    }),
     onScrollReach: setScrollReach,
     onElementScroll: props.onElementScroll,
     onViewportScroll: props._onViewportScroll,
@@ -2307,6 +2323,8 @@ export function makeHtmlHandle(
       (nodeRef.current?.settle(), nodeRef.current?.elementsAtPoint(x, y)) ?? [],
     documentSize: () =>
       nodeRef.current?.documentSize() ?? { width: 0, height: 0 },
+    viewportBarRoom: () =>
+      nodeRef.current?.viewportBarRoom() ?? { width: 0, height: 0 },
     requestResize: () => nodeRef.current?.requestResize() ?? false,
     interrupted: () => nodeRef.current?.interrupted(),
     cssAnimations: (element, subtree) =>
