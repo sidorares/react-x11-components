@@ -13498,8 +13498,11 @@ takes many, Ctrl or Cmd adds it or takes it away, and Shift selects every
 option from the one last pressed. Each change is told as `input` and
 `change`. A single-select list box selects none of its options until one is
 pressed, where a drop-down box shows its first. It has no widget, and the
-palette has no look for it, so one the page leaves alone is the web's. The
-keyboard does not move its selection, and an `<optgroup>` draws no label.
+palette has no look for it, so one the page leaves alone is the web's.
+The arrow keys, Page Up, Page Down, Home and End move its selection and
+scroll to show it, and Shift extends it in one that takes many.
+In a vertical writing mode the arrows are the left and right ones.
+Typing does not find an option, and an `<optgroup>` draws no label.
 
 **A list box at `appearance: base-select` is a customizable select's**
 (CSS UI 4), as Chrome 158 draws one.
