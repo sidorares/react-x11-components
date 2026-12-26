@@ -43,6 +43,9 @@ export interface SvgMeasure {
   foreignPlace?(svg: Element): SvgPlace | null;
   /** Whether a style hides an element, and all it holds, from the drawing. */
   hidden(el: Element): boolean;
+  /** What the rules declare of an element, by property: its fill, its
+   *  `pointer-events`, its `text-anchor`. */
+  declared?: ShapeStylesOf;
   /** What one of a relative unit comes to in an element's style, or the
    *  initial style's for none, in CSS pixels; null where there is none. */
   unit(el: Element | null, unit: string): number | null;
@@ -720,7 +723,8 @@ export function pointInFill(
   y: number,
 ): boolean {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
-  const evenodd = inheritedProperty(el, 'fill-rule') === 'evenodd';
+  const evenodd =
+    styledProperty(el, 'fill-rule', measure.declared) === 'evenodd';
   let winding = 0;
   let crossings = 0;
   for (const line of shapeLines(el, measure)) {
@@ -772,7 +776,11 @@ export function pointInStroke(
 ): boolean {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
   const em = measure.fontSize(el);
-  let width = length(inheritedProperty(el, 'stroke-width') ?? '1', em, 0);
+  let width = length(
+    styledProperty(el, 'stroke-width', measure.declared) ?? '1',
+    em,
+    0,
+  );
   // a stroke that does not scale is as wide on the screen as it says, so
   // in user units as much narrower as they are drawn larger (SVG 2, 13.6)
   if (ownProperty(el, 'vector-effect') === 'non-scaling-stroke') {
@@ -782,23 +790,28 @@ export function pointInStroke(
   }
   if (!(width > 0)) return false;
   const half = width / 2;
-  const cap = inheritedProperty(el, 'stroke-linecap') ?? 'butt';
-  const join = inheritedProperty(el, 'stroke-linejoin') ?? 'miter';
+  const cap = styledProperty(el, 'stroke-linecap', measure.declared) ?? 'butt';
+  const join =
+    styledProperty(el, 'stroke-linejoin', measure.declared) ?? 'miter';
   const limit = Math.max(
     1,
-    Number(inheritedProperty(el, 'stroke-miterlimit') ?? 4) || 4,
+    Number(styledProperty(el, 'stroke-miterlimit', measure.declared) ?? 4) || 4,
   );
   const lines = shapeLines(el, measure);
-  const dashes = numbers(inheritedProperty(el, 'stroke-dasharray')).map((d) =>
-    Math.abs(d),
-  );
+  const dashes = numbers(
+    styledProperty(el, 'stroke-dasharray', measure.declared),
+  ).map((d) => Math.abs(d));
   if (dashes.length % 2) dashes.push(...dashes);
   const period = dashes.reduce((a, b) => a + b, 0);
   // a dash is a length along the path as `pathLength` measures it
   const declared = Number(attr(el, 'pathLength'));
   const scale = declared > 0 ? totalLength(lines) / declared : 1;
   const offset =
-    length(inheritedProperty(el, 'stroke-dashoffset') ?? '0', em, 0) * scale;
+    length(
+      styledProperty(el, 'stroke-dashoffset', measure.declared) ?? '0',
+      em,
+      0,
+    ) * scale;
   const dashed = (at: number): boolean => {
     if (!(period > 0)) return true;
     const p = period * scale;
@@ -1032,7 +1045,7 @@ function textBox(el: Element, measure: SvgMeasure): Box | null {
   const anchorOf = (at: Element): string => {
     for (let up: AnyNode | null = at; up; up = up.parent) {
       if (up instanceof Element) {
-        const a = attr(up, 'text-anchor');
+        const a = styledProperty(up, 'text-anchor', measure.declared);
         if (a) return a;
       }
     }
@@ -1084,7 +1097,7 @@ function textRuns(
   const anchorOf = (at: Element): string => {
     for (let up: AnyNode | null = at; up; up = up.parent) {
       if (up instanceof Element) {
-        const a = attr(up, 'text-anchor');
+        const a = styledProperty(up, 'text-anchor', measure.declared);
         if (a) return a;
       }
     }
@@ -1158,6 +1171,9 @@ export function svgElementAt(
   x: number,
   y: number,
   measure: SvgMeasure,
+  /** Every element the point is over, in the order they are painted, where
+   *  a page asks for all of them (`elementsFromPoint`). */
+  every?: Element[],
 ): Element | null {
   const outer = measure.box(svg);
   // matrices to the drawing's own corner rather than the document's
@@ -1170,6 +1186,21 @@ export function svgElementAt(
         : measure.box(at),
   };
   let hit: Element | null = null;
+  const over = (el: Element): void => {
+    hit = el;
+    // a text's runs are one after another, and their element is there once
+    if (every && !every.includes(el)) every.push(el);
+  };
+  const inBox = (el: Element): boolean => {
+    const m = screenCtmOf(el, own);
+    const inv = m && invert(m);
+    const b = inv && bboxOf(el, measure);
+    if (!inv || !b) return false;
+    const [px, py] = mapPoint(inv, x, y);
+    return (
+      px >= b.x && px <= b.x + b.width && py >= b.y && py <= b.y + b.height
+    );
+  };
   const visit = (el: Element): void => {
     for (const kid of el.children) {
       if (!(kid instanceof Element)) continue;
@@ -1177,7 +1208,8 @@ export function svgElementAt(
       if (NEVER_DRAWN.test(name)) continue;
       if (attr(kid, 'display') === 'none' || measure.hidden(kid)) continue;
       const pe = (
-        inheritedProperty(kid, 'pointer-events') ?? 'visiblepainted'
+        styledProperty(kid, 'pointer-events', measure.declared) ??
+        'visiblepainted'
       ).toLowerCase();
       if (pe === 'none') {
         // what it holds may answer for itself
@@ -1186,12 +1218,15 @@ export function svgElementAt(
         continue;
       }
       if (name === 'g' || name === 'a' || name === 'svg' || name === 'switch') {
+        // a container is under a point of its bounding box where it says so
+        // (SVG 2, 15.6), and under what it holds
+        if (pe === 'bounding-box' && inBox(kid)) over(kid);
         visit(kid);
         continue;
       }
       const rule = POINTER[pe] ?? POINTER.visiblepainted;
       const visibility = (
-        inheritedProperty(kid, 'visibility') ?? 'visible'
+        styledProperty(kid, 'visibility', measure.declared) ?? 'visible'
       ).toLowerCase();
       const m = screenCtmOf(kid, own);
       const inv = m && invert(m);
@@ -1200,9 +1235,11 @@ export function svgElementAt(
       if (SHAPES.test(name)) {
         const seen = !rule.visible || visibility === 'visible';
         if (!seen) continue;
-        const fill = (inheritedProperty(kid, 'fill') ?? 'black').toLowerCase();
+        const fill = (
+          styledProperty(kid, 'fill', measure.declared) ?? 'black'
+        ).toLowerCase();
         const stroke = (
-          inheritedProperty(kid, 'stroke') ?? 'none'
+          styledProperty(kid, 'stroke', measure.declared) ?? 'none'
         ).toLowerCase();
         const fills = rule.fill === 1 || (rule.fill === 2 && fill !== 'none');
         const strokes =
@@ -1211,14 +1248,15 @@ export function svgElementAt(
           (fills && pointInFill(kid, measure, px, py)) ||
           (strokes && pointInStroke(kid, measure, px, py))
         ) {
-          hit = kid;
+          over(kid);
         }
       } else if (name === 'text') {
         for (const run of textRuns(kid, measure)) {
           const b = run.box;
           const runVisible =
             (
-              inheritedProperty(run.el, 'visibility') ?? 'visible'
+              styledProperty(run.el, 'visibility', measure.declared) ??
+              'visible'
             ).toLowerCase() === 'visible';
           if (rule.visible && !runVisible) continue;
           if (
@@ -1227,7 +1265,7 @@ export function svgElementAt(
             py >= b.y &&
             py <= b.y + b.height
           ) {
-            hit = run.el;
+            over(run.el);
           }
         }
       } else if (
@@ -1244,7 +1282,7 @@ export function svgElementAt(
           py >= b.y &&
           py <= b.y + b.height
         ) {
-          hit = kid;
+          over(kid);
         }
       }
     }
@@ -1397,7 +1435,7 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
       up instanceof Element;
       up = up.parent
     ) {
-      const a = inheritedProperty(up, 'text-anchor');
+      const a = styledProperty(up, 'text-anchor', measure.declared);
       if (a) {
         anchor = a;
         break;
@@ -1670,11 +1708,11 @@ export function hitBox(el: Element, measure: SvgMeasure): Box | null {
     if (isSvg(at) && !viewportOf(at)) break;
   }
   const events = (
-    inheritedProperty(el, 'pointer-events') ?? 'visiblepainted'
+    styledProperty(el, 'pointer-events', measure.declared) ?? 'visiblepainted'
   ).toLowerCase();
   if (events === 'none') return null;
   const visibility = (
-    inheritedProperty(el, 'visibility') ?? 'visible'
+    styledProperty(el, 'visibility', measure.declared) ?? 'visible'
   ).toLowerCase();
   if (VISIBLE_HITS.test(events) && visibility !== 'visible') return null;
   let box = drawnBox(el, measure);

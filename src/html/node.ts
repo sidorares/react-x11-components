@@ -13245,6 +13245,32 @@ export class HtmlViewNode extends Node {
   }
 
   /** `svgMeasure` of the document as it stands, which a paint asks. */
+  /** What the rules declare of each element of a drawing a hit test or a
+   *  measure asked (`SvgMeasure.declared`), good until the document's nodes
+   *  or its cascade change: a pointer over a chart asks of every shape. */
+  private _shapesDeclared: {
+    cascade: Cascade;
+    at: number;
+    of: WeakMap<Element, Record<string, string>>;
+  } | null = null;
+  private _declaredOf(el: Element): Record<string, string> | null {
+    const cascade = this._cascade;
+    if (!cascade) return null;
+    let kept = this._shapesDeclared;
+    const at = treeGeneration();
+    if (!kept || kept.cascade !== cascade || kept.at !== at) {
+      kept = this._shapesDeclared = { cascade, at, of: new WeakMap() };
+    }
+    let own = kept.of.get(el);
+    if (!own) {
+      own = Object.create(null) as Record<string, string>;
+      const { normal, important } = cascade.declarationsOf(el);
+      for (const d of [...normal, ...important]) own[d.prop] = d.value;
+      kept.of.set(el, own);
+    }
+    return own;
+  }
+
   private _svgMeasureNow(): SvgMeasure {
     const size = (el: Element): number => {
       for (let at: AnyNode | null = el; at; at = at.parent) {
@@ -13293,6 +13319,7 @@ export class HtmlViewNode extends Node {
           ? px / (this._scale * style.effectiveZoom)
           : null;
       },
+      declared: (el) => this._declaredOf(el),
       vertical: (el) => {
         const mode = this._styleOf(el)?.writingMode;
         return !!mode && mode !== 'horizontal-tb';
@@ -15045,10 +15072,16 @@ export class HtmlViewNode extends Node {
       if (out[out.length - 1] !== el) out.push(el);
     };
     add(top);
-    // a shape in a drawing has no box, and nor has what holds it there
+    // a shape in a drawing has no box: every shape there, topmost first, and
+    // what holds them only where its `pointer-events` say so
     let from: Element = top;
     while (!tree.styles.has(from) && from.parent && isElement(from.parent)) {
       from = from.parent;
+    }
+    if (from !== top) {
+      const shapes: Element[] = [];
+      this._drawnShapeAt(tree, from, local, shapes);
+      for (const shape of shapes.reverse()) add(shape);
       add(from);
     }
     // what holds the topmost on its line: its inline boxes
@@ -15160,6 +15193,28 @@ export class HtmlViewNode extends Node {
     ];
   }
 
+  /** The shape of an inline drawing drawn topmost at a document point, and
+   *  `every` one there in the order they are painted, where it is asked for;
+   *  null for another element, and where the point is over none. */
+  private _drawnShapeAt(
+    tree: BoxTree,
+    svg: Element,
+    local: { x: number; y: number },
+    every?: Element[],
+  ): Element | null {
+    if (tagOf(svg) !== 'svg' || !svg.children.length) return null;
+    const box = this._ownBoxOf(tree, svg);
+    if (!box) return null;
+    const s = this._scale;
+    return svgElementAt(
+      svg,
+      (local.x - box.x - box.borderLeft - box.padLeft) / s,
+      (local.y - box.y - box.borderTop - box.padTop) / s,
+      this._svgMeasureNow(),
+      every,
+    );
+  }
+
   /**
    * The deepest element under a logical window point as the document was
    * last laid out — what the hover asks (`setHover`). Laid out first, each
@@ -15195,19 +15250,8 @@ export class HtmlViewNode extends Node {
     if (hit) {
       // an inline drawing is the shape drawn topmost at the point, by its
       // geometry and `pointer-events` (SVG 2, 15.6), and otherwise itself
-      if (tagOf(hit) === 'svg' && hit.children.length) {
-        const box = this._ownBoxOf(tree, hit);
-        if (box) {
-          const s = this._scale;
-          const shape = svgElementAt(
-            hit,
-            (local.x - box.x - box.borderLeft - box.padLeft) / s,
-            (local.y - box.y - box.borderTop - box.padTop) / s,
-            this._svgMeasureNow(),
-          );
-          if (shape) return shape;
-        }
-      }
+      const shape = this._drawnShapeAt(tree, hit, local);
+      if (shape) return shape;
       // an image with a map is its areas (HTML 4.8.14), where a point of it
       // is in one, and otherwise the image
       if (tagOf(hit) === 'img' && attr(hit, 'usemap')) {
