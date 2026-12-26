@@ -2597,6 +2597,18 @@ export function layoutColumns(
           if (need <= rowHeight(j) + EPS) return 0;
           if (rowAt(j + 1) === rowAt(j)) return 0;
           if (!(rowHeight(j + 1) > rowHeight(j) + EPS)) return 0;
+          // which leaves the container's start edges alone in the column it
+          // starts: no break falls between them and its first content, and
+          // where nothing is before it there, columns of that height do not
+          // hold it
+          const about = columnsTried.current;
+          if (c === 0 && about && outer) {
+            const down = (box.y - outer.base + EPS) % outer.height;
+            if (down < 2 * EPS) {
+              about.over = true;
+              about.short = Math.min(about.short, need - rowHeight(0));
+            }
+          }
           return (j + 1) * count - c;
         }
       : undefined;
@@ -2612,7 +2624,23 @@ export function layoutColumns(
     heights = (c) => short[rowOf!(c)] ?? room(rowOf!(c));
     filled = fill(groups, from, room(0), true, clones?.edges, heights, jump);
     const about = columnsTried.current;
-    if (nested && about) about.short = Math.min(about.short, filled.shortage);
+    if (nested && about) {
+      about.short = Math.min(about.short, filled.shortage);
+      // and what hangs out of its columns wants taller ones about it (WPT's
+      // css-multicol/multicol-fill-balance-022) — but in one of a height of
+      // its own, only as tall as what cannot break is, since they give its
+      // columns no more
+      if (filled.over) {
+        if (!ownRows && !Number.isFinite(ownBottom)) about.over = true;
+        else if (outer) {
+          const more = tallestOf(groups) - outer.height;
+          if (more > EPS) {
+            about.over = true;
+            about.short = Math.min(about.short, more);
+          }
+        }
+      }
+    }
     // how far what is positioned in it reached the last time, which its last
     // row is balanced over too, while the columns about it are tried
     // (WPT's css-break/out-of-flow-in-multicolumn-096)
@@ -2847,7 +2875,9 @@ export function layoutColumns(
       } else {
         tried.fits =
           height >= limit ||
-          (filled.starts.length <= columns.count && !filled.over);
+          (filled.starts.length <= columns.count &&
+            !filled.over &&
+            !tried.over);
         const by = Math.min(filled.shortage, tried.short);
         tried.next = Math.min(limit, Number.isFinite(by) ? height + by : at);
       }
@@ -3090,6 +3120,9 @@ export const columnsTried: {
     /** The least a break inside a container in them missed fitting what
      *  came after it by. */
     short: number;
+    /** Whether something no break may fall inside hangs out of a column of
+     *  a container in them, which taller ones of theirs would hold. */
+    over: boolean;
   } | null;
 } = { current: null };
 

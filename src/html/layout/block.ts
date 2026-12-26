@@ -5297,7 +5297,11 @@ function layoutBalanced(
     fits: true,
     next: NaN,
     short: Infinity,
+    over: false,
   };
+  // what it holds is laid out again at each height, and none of it kept from
+  // the one before (`inMulticol`), though it is the first of the process
+  columned.any = true;
   const positioned = ctx.positioned.length;
   const decided = stripReach.decided.length;
   columnsTried.current = tried;
@@ -5307,6 +5311,7 @@ function layoutBalanced(
       stripReach.decided.length = decided;
       tried.fits = true;
       tried.short = Infinity;
+      tried.over = false;
       layoutBox(box, ctx, borderBoxWidth, x, y, outerFloats);
       if (tried.fits || !(tried.next >= 1)) break;
       if (tried.next <= tried.height) break;
