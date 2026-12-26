@@ -737,7 +737,13 @@ export class AnimationTimeline {
       const left = rate > 0 ? at.left : Math.max(0, time - timing.delay);
       // in its delay, under way, or filling forwards: what it sets acts as
       // named in `will-change` (Web Animations 1, 5.6)
-      if (phase !== 'after' || progress !== null) {
+      // — or ahead of its active phase the way it plays, which a page may
+      // have turned round
+      if (
+        progress !== null ||
+        phase === 'active' ||
+        (phase === 'before' ? rate > 0 : rate < 0)
+      ) {
         willChange |= animatedWillChange(rule);
         visibility ||= showsThrough(rule);
       }
@@ -866,6 +872,17 @@ export class AnimationTimeline {
       }
     }
     return any;
+  }
+
+  /** Whether a scroll or a layout moved the timeline of a scroll-driven
+   *  animation since a frame last sampled it (`restyleScrolled`). */
+  scrolledOwed(): boolean {
+    for (const targets of this._targets.values()) {
+      for (const target of targets.values()) {
+        if (target.scrolled && target.next === 0) return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -2495,6 +2512,10 @@ function keptCurrentColor(
   now: Record<string, unknown>,
   field: string,
 ): boolean {
+  // a gap's rule has its colour in it, and is the same with the keyword in it
+  if (field === 'columnRule' || field === 'rowRule') {
+    return !!was && same(was[field], now[field]);
+  }
   return (
     field !== 'color' &&
     was?.[field] === 'currentColor' &&
