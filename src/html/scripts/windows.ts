@@ -58,7 +58,11 @@ export interface WindowDeps {
     quiet(): boolean;
     /** A property reached, got or set (`coopAccess`). */
     reached?(key: PropertyKey, set: boolean): void;
+    /** Its child navigables, where it is of another origin. */
+    frames?: FramesAcross;
   }): any;
+  /** The child navigables of a window, by its name here. */
+  framesAcross(name: number): FramesAcross;
   /** A report to this document's observers (Reporting API 1). */
   queueReport?(type: string, url: string, body: unknown): void;
   /** The window a name's frame is, sent to `href` where there is one: this
@@ -83,6 +87,14 @@ export interface WindowDeps {
     args: unknown[],
     repeat: boolean,
   ): unknown;
+}
+
+/** The child navigables a window of another origin answers for (HTML
+ *  7.2.3.3), each a window this realm has for it, undefined for none. */
+export interface FramesAcross {
+  count(): number;
+  at(index: number): any;
+  named(name: string): any;
 }
 
 /** What `installDom` has of this. */
@@ -228,7 +240,7 @@ export function installWindows(deps: WindowDeps): WindowInternals {
       return closing.has(id);
     },
     get length() {
-      return gone.has(id) ? 0 : Number(call('windowLength', id));
+      return gone.has(id) ? 0 : deps.framesAcross(-id).count();
     },
     close() {
       call('windowClose', id);
@@ -272,6 +284,12 @@ export function installWindows(deps: WindowDeps): WindowInternals {
         return global;
       },
       across: () => (cross ??= crossWindow(id, () => proxy)),
+      frames: {
+        count: () => (gone.has(id) ? 0 : deps.framesAcross(-id).count()),
+        at: (i) => (gone.has(id) ? undefined : deps.framesAcross(-id).at(i)),
+        named: (name) =>
+          gone.has(id) ? undefined : deps.framesAcross(-id).named(name),
+      },
       post() {
         const global = held();
         return global
