@@ -12815,6 +12815,13 @@ rest. **Anything new that hands an SVG image to paint passes it through
 `_svgFrameOf`**, or it is drawn as written; and a drawing that animates
 keeps no raster, an inline one as much as an image (`keptAs`).
 
+**A rounded box draws no colour under an image that hides it**
+(`hiddenByImage`): opaque, repeated both ways, at its own size or its area's.
+Each draw covers the edge's pixels in part, so the colour and the image
+together left a rim of the colour round the corners. **Anything new that
+draws a layer over another through the same rounded edge asks whether the
+lower one shows at all.**
+
 **On macOS a clip that is not a rectangle of whole pixels is a mask**, and
 CoreGraphics draws through one at some four times the cost of a
 rectangle, over everything the draw covers: a rounded box cut out of a

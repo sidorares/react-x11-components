@@ -2692,7 +2692,7 @@ function paintLayer(
     // painted over the border box, inside what the border paints
     const area = layer.backgroundClip === 'border-area';
     if (area && !pushBorderArea(ctx, box, options)) return;
-    paintBackground(ctx, box, options, layer);
+    paintBackground(ctx, box, options, layer, !!image);
     if (image && layer.backgroundImage) image(layer);
     if (area) ctx.restore();
   } finally {
@@ -15916,11 +15916,78 @@ function curvesPast({ x, y }: Corners, by: number): boolean {
   return false;
 }
 
+/** The most pixels an image is read of to say whether it is opaque: past
+ *  it, it is taken to be translucent. */
+const OPAQUE_READ = 1 << 18;
+const OPAQUE_IMAGES = new WeakMap<object, boolean>();
+
+/** Whether every pixel of a decoded image is opaque, read once. */
+function opaqueImage(image: unknown): boolean {
+  if (typeof image !== 'object' || image === null) return false;
+  let known = OPAQUE_IMAGES.get(image);
+  if (known === undefined) {
+    const { data, width, height } = image as {
+      data?: ArrayLike<number>;
+      width?: number;
+      height?: number;
+    };
+    const n = (width ?? 0) * (height ?? 0) * 4;
+    known = n > 0 && n <= OPAQUE_READ * 4 && data?.length === n;
+    for (let i = 3; known && i < n; i += 4) known = data![i] === 255;
+    OPAQUE_IMAGES.set(image, known);
+  }
+  return known;
+}
+
+/**
+ * Whether a layer's image hides all of the colour under it: opaque, and
+ * repeated both ways at a size of its own or its area's. Drawn under one in a
+ * rounded box, the colour covers the edge's pixels a second time, a rim of it
+ * round the corners; browsers draw no colour there (WPT's css-borders/
+ * border-radius-clip-002).
+ */
+function hiddenByImage(
+  ctx: PaintContext,
+  box: Frame,
+  style: ComputedStyle,
+  options: PaintOptions,
+): boolean {
+  const image = urlImageOf(style.backgroundImage);
+  const url = urlOf(style.backgroundImage);
+  if (url === null || (typeof image === 'object' && image?.filter)) {
+    return false;
+  }
+  // and what blends with the colour is no colour of its own
+  if ((style.passive['background-blend-mode'] ?? 'normal') !== 'normal') {
+    return false;
+  }
+  // one of an area with no size is no image to hide anything
+  const area = originBox(box, options, style);
+  if (
+    !ctx.drawImage ||
+    (style.backgroundSize !== 'auto' && style.backgroundSize !== 'cover') ||
+    !(area.width > 0 && area.height > 0)
+  ) {
+    return false;
+  }
+  if (!style.backgroundRepeat.every((r) => r === 'repeat' || r === 'round')) {
+    return false;
+  }
+  const loaded = options.backgroundImageFor?.(url, painting);
+  return (
+    !!loaded &&
+    !(loaded.image instanceof SvgDrawing) &&
+    opaqueImage(loaded.image)
+  );
+}
+
 function paintBackground(
   ctx: PaintContext,
   box: Frame,
   options: PaintOptions,
   style: ComputedStyle,
+  /** Whether the layer's image is drawn over it next. */
+  imaged = false,
 ): void {
   const color = style.backgroundColor;
   const gradient = style.backgroundGradient;
@@ -15941,7 +16008,10 @@ function paintBackground(
       ctx.fill!();
     } else ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
   };
-  if (solid) {
+  if (
+    solid &&
+    !(imaged && rounded && hiddenByImage(ctx, box, style, options))
+  ) {
     ctx.fillStyle = inkColor(color as string, style.color);
     fill();
   }
