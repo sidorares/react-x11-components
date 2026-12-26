@@ -1022,6 +1022,7 @@ const NOT_NEGATIVE = new Set([
   'fontSize',
   'fontStretch',
   'lineHeight',
+  'tabSize',
   'width',
   'height',
   'minWidth',

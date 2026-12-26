@@ -8268,6 +8268,44 @@ test("a classic script's import() is fetched under its fetch options, its nonce 
   assert.equal(doc.text('out'), 'v eval', doc.logs.join('\n'));
 });
 
+test('one text two documents compile, or two scripts of one, is each its own: its import() is no other document’s, nor resolved against another’s URL', async () => {
+  // V8 keeps a compiled `eval` and `Function` by its text, across contexts.
+  // WPT's dynamic-import/code-cache-base-url and code-cache-nonce
+  const compiled =
+    'for (const make of [() => Function("return import(\'./v.js\')")(),' +
+    ' () => (0, eval)("import(\'./v.js\')"),' +
+    ' () => (async () => {}).constructor("return import(\'./v.js\')")()])' +
+    ' window.all.push(make().then((m) => m.name, (e) => e.name));';
+  const value = (name: string) =>
+    `window.ranIn = document.title; export const name = '${name}';`;
+  for (const title of ['first', 'second']) {
+    const doc = await hosted(
+      `<title>${title}</title><p id="out"></p>` +
+        '<script>window.all = [];</script>' +
+        '<script src="https://example.test/dir/alpha/s.js"></script>' +
+        '<script src="https://example.test/dir/beta/s.js"></script>' +
+        '<script>Promise.all(window.all).then((names) => {' +
+        "document.getElementById('out').textContent = window.ranIn + ' ' + names.join(' '); });" +
+        '</script>',
+      {
+        scripts: {
+          'https://example.test/dir/alpha/s.js': compiled,
+          'https://example.test/dir/beta/s.js': compiled,
+          'https://example.test/dir/alpha/v.js': value(`${title}-alpha`),
+          'https://example.test/dir/beta/v.js': value(`${title}-beta`),
+        },
+      },
+    );
+    await settled(doc, 'out', (text) => text !== '');
+    assert.equal(
+      doc.text('out'),
+      `${title} ${Array(3).fill(`${title}-alpha`).join(' ')} ${Array(3).fill(`${title}-beta`).join(' ')}`,
+      doc.logs.join('\n'),
+    );
+    cleanup();
+  }
+});
+
 test("an import map's keys are URLs as specifiers are, and a key mapped to nothing or a step above a prefix is an error no other map is asked past", async () => {
   const doc = await hosted(
     '<p id="out"></p>' +
@@ -27996,6 +28034,40 @@ metric(
     await settle(40);
     assert.equal(await differing(doc, 't1', 'r1'), 0, 'cut by the glyphs');
     assert.equal(await differing(doc, 't2', 'r2'), 0, 'whole where none');
+    assert.notEqual(await differing(doc, 't1', 't2'), 0, 'the two differ');
+  },
+);
+
+metric(
+  "a highlight's underline goes under the text where the element's does: on a vertical line, and where text-underline-position says so",
+  async () => {
+    // WPT's custom-highlight-logical-metrics-002, whose reference is the
+    // element's own underline
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/40px sans-serif }' +
+        ' p { margin: 0 }' +
+        ' ::highlight(lines), .r { text-decoration: underline #008000 2px }' +
+        ' .far::highlight(lines), .r.far { text-underline-offset: 6px }' +
+        ' .v { writing-mode: vertical-lr; height: 100px }' +
+        ' .u { text-underline-position: under }</style>' +
+        '<p id="t1" class="v">one two</p><p id="r1" class="v r">one two</p>' +
+        '<p id="t2" class="v far">one two</p>' +
+        '<p id="r2" class="v r far">one two</p>' +
+        '<p id="t3" class="u">one two</p><p id="r3" class="u r">one two</p>' +
+        '<p id="out"></p><script>' +
+        'var h = new Highlight();' +
+        'for (var id of ["t1", "t2", "t3"]) {' +
+        '  var r = new Range(); var p = document.getElementById(id);' +
+        '  r.setStart(p.firstChild, 0); r.setEnd(p.firstChild, 7); h.add(r); }' +
+        'CSS.highlights.set("lines", h);' +
+        'document.getElementById("out").textContent = "set";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === 'set');
+    await settle(40);
+    assert.equal(await differing(doc, 't1', 'r1'), 0, 'vertical');
+    assert.equal(await differing(doc, 't2', 'r2'), 0, 'as far from it');
+    assert.equal(await differing(doc, 't3', 'r3'), 0, 'under');
     assert.notEqual(await differing(doc, 't1', 't2'), 0, 'the two differ');
   },
 );
