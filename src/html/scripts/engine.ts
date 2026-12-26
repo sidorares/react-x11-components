@@ -1468,13 +1468,30 @@ export class ScriptEngine {
    * A `<link rel=modulepreload>`'s module, fetched into the module map as an
    * `import()` of it would be, so the two are one fetch (HTML 4.6.7.13):
    * whether it came. One that came and did not parse came, and is the
-   * failure an `import()` of it finds.
+   * failure an `import()` of it finds. `options` are its fetch options, its
+   * link's, which what it imports is fetched under too (`ModuleReferrer`).
    */
   preloadModule(
     url: string,
     type: ModuleType = 'javascript',
+    options: unknown = null,
   ): Promise<boolean> {
-    return this._fetch(url, type).then(
+    return this._came(this._fetch(url, type, false, { url: '', options }));
+  }
+
+  /**
+   * Whether the module at a URL came, where the module map has it or it is
+   * on its way there, and null where it has not been asked for: a `<script
+   * type=module src>` of it is that module, with no request of its own
+   * (HTML 8.1.4.2, "fetch a single module script", step 5).
+   */
+  mappedModule(url: string): Promise<boolean> | null {
+    const module = this._modules.get(url);
+    return module ? this._came(module) : null;
+  }
+
+  private _came(module: Promise<PageModule>): Promise<boolean> {
+    return module.then(
       () => true,
       (error: unknown) => !UNFETCHED.has(error as object),
     );

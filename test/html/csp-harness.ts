@@ -27,6 +27,8 @@ export async function policed(
   head: string,
   body: string,
   headers: [string, string][] = [],
+  /** What its scripts answer with, by the URL it asks for. */
+  scripts: Record<string, string> = {},
 ): Promise<{
   logs: string[];
   sent: FetchRequest[];
@@ -47,7 +49,9 @@ export async function policed(
       onResource: (request: ResourceRequest) => {
         asked.push(request.url);
         requests.push(request);
-        return null;
+        return request.kind === 'script' && scripts[request.url] !== undefined
+          ? { kind: 'script', text: scripts[request.url] }
+          : null;
       },
       scripts: {
         headers,

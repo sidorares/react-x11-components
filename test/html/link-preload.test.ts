@@ -98,3 +98,66 @@ scripted(
     assert.ok(preloadTypeSupported('style', 'text/css; charset=utf-8'));
   },
 );
+
+scripted(
+  'a module preload is asked for under its link’s referrerpolicy, crossorigin and integrity, none where its media holds nowhere, and is the module a script of its URL runs',
+  async () => {
+    // HTML 4.6.7.13; WPT's modulepreload-referrerpolicy and preload/modulepreload
+    const at = (name: string): string => `https://example.test/${name}.js`;
+    const page = await policed(
+      '',
+      `<script>
+      function preload(name, set) {
+        return new Promise(function (done) {
+          var l = document.createElement('link');
+          l.rel = 'modulepreload';
+          for (var key in set) l[key] = set[key];
+          l.href = 'https://example.test/' + name + '.js';
+          l.onload = function () { done('load'); };
+          l.onerror = function () { done('error'); };
+          document.head.append(l);
+          setTimeout(function () { done('none'); }, 300);
+        });
+      }
+      Promise.all([
+        preload('quiet', { referrerPolicy: 'no-referrer' }),
+        preload('named', { crossOrigin: 'use-credentials' }),
+        preload('held', { integrity: 'sha256-doesnotmatch' }),
+        preload('unseen', { media: 'not all' }),
+      ]).then(function (r) {
+        console.log('preloaded ' + r.join('|'));
+        var s = document.createElement('script');
+        s.type = 'module';
+        s.src = 'https://example.test/quiet.js';
+        s.onload = function () { console.log('ran ' + window.ran); };
+        document.head.append(s);
+      });
+    </script>`,
+      [],
+      {
+        [at('quiet')]:
+          'import "./child.js"; window.ran = (window.ran || 0) + 1;',
+        [at('child')]: '',
+        [at('named')]: '',
+        [at('held')]: '',
+        [at('unseen')]: '',
+      },
+    );
+    assert.equal(await page.until('preloaded'), 'load|load|error|none');
+    assert.equal(await page.until('ran'), '1');
+    const of = (name: string) =>
+      page.requests.filter((r) => r.url === at(name));
+    assert.equal(of('unseen').length, 0);
+    assert.deepEqual(
+      ['quiet', 'child', 'named'].map((name) =>
+        of(name).map((r) => [r.referrerPolicy, r.cors?.mode]),
+      ),
+      [
+        [['no-referrer', 'anonymous']],
+        [['no-referrer', 'anonymous']],
+        [['', 'use-credentials']],
+      ],
+    );
+    page.unmount();
+  },
+);
