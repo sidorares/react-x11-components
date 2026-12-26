@@ -68,16 +68,18 @@ async function said(
   return out;
 }
 
-test("a data: URL's module worker imports its page's modules and data: ones, and an import() of its own reaches no page's module", async () => {
+test("a data: URL's module worker imports its page's modules and data: ones, and an import() of its own reaches none it has not got", async () => {
   assert.equal(
     await said(
       `<script>
         const at = new URL('/a.js', location.href).href;
+        const other = new URL('/c.js', location.href).href;
         const inner = 'data:text/javascript,' + encodeURIComponent('export const d = "data";');
         const code = 'import { a } from "' + at + '"; import { d } from "' + inner + '";' +
-          'import("' + at + '").then(() => "read", () => "refused").then((own) =>' +
+          'const own = (u) => import(u).then(() => "read", () => "refused");' +
+          'Promise.all([own("' + at + '"), own("' + other + '")]).then((own) =>' +
           '  import("' + inner + '").then((m) => m.d, () => "none").then((late) =>' +
-          '    postMessage([a, d, own, late, self.origin].join("|"))));';
+          '    postMessage([a, d, ...own, late, self.origin].join("|"))));';
         const w = new Worker('data:text/javascript,' + encodeURIComponent(code), { type: 'module' });
         w.onmessage = (e) => console.log('out ' + e.data);
         w.onerror = () => console.log('out error');
@@ -85,9 +87,11 @@ test("a data: URL's module worker imports its page's modules and data: ones, and
       {
         '/a.js': 'export { b as a } from "./b.js";',
         '/b.js': 'export const b = "page";',
+        '/c.js': 'export const c = "page";',
       },
     ),
-    'page|data|refused|data|null',
+    // what its own graph brought is in its module map, whoever asks
+    'page|data|read|refused|data|null',
   );
 });
 
