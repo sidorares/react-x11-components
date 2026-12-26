@@ -1278,12 +1278,15 @@ const placesText = (text: Element, measure: SvgMeasure): boolean =>
 const BIDI =
   /[\u0590-\u08ff\u200e\u200f\u202a-\u202e\u2066-\u2069\ufb1d-\ufdff\ufe70-\ufefc]|[\ud802\ud803\ud83a\ud83b]/;
 
+/** A control of the bidi algorithm's, which draws nothing. */
+const CONTROLS = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+
 /** Whether a `<text>` holds a bidi control, or runs from right to left. */
 function turnsAbout(text: Element, measure: SvgMeasure): boolean {
   return (
     !!measure.order &&
     (styledProperty(text, 'direction', (at) => measure.shape?.(at)) === 'rtl' ||
-      /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(textOf(text)))
+      CONTROLS.test(textOf(text)))
   );
 }
 
@@ -1588,8 +1591,11 @@ export interface PlacedChar {
   /** Whether it is on a path and past its end, or on none there is, where
    *  it is drawn nowhere. */
   hidden: boolean;
-  /** Whether its line's baseline is its own, and no `dominant-baseline`
-   *  moves its glyph: the middle of a line that runs down. */
+  /** How far its `dominant-baseline` puts its glyph's baseline below its
+   *  line, along the glyph's own axis: none in a line that runs down, whose
+   *  text is about its middle (`origin`). */
+  shift: number;
+  /** Whether it is in such a line. */
   central: boolean;
 }
 /** The text element an element of text is in. */
@@ -1908,7 +1914,18 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
       before !== ' ' &&
       (COMBINES.test(chars[i].ch) || before === '\u200d');
     middle.push(joins);
-    texts.push(joins ? '' : chars[i].ch);
+    const { ch, chain } = chars[i];
+    // what `text-transform` makes of it, a word's first letter being one
+    // after a space
+    const how = property(chain[chain.length - 1], 'text-transform');
+    const shown =
+      how === 'uppercase' || (how === 'capitalize' && /^\s?$/.test(before))
+        ? ch.toUpperCase()
+        : how === 'lowercase'
+          ? ch.toLowerCase()
+          : ch;
+    // and a control that orders the others is nothing to see
+    texts.push(joins || CONTROLS.test(ch) ? '' : shown);
     if (joins) {
       let base = i - 1;
       while (base > 0 && middle[base]) base -= 1;
@@ -1934,7 +1951,7 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
       chars[i - 1].chain === chain;
     if (!goesOn) run = i;
     let advance = 0;
-    if (!middle[i]) {
+    if (texts[i]) {
       if (stands) advance = measure.fontSize(owner);
       else if (goesOn) {
         // as far as the run of it comes to with it, less without
@@ -1947,16 +1964,17 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
       } else advance = sized(owner, texts[i]).width;
     }
     advances.push(advance);
-    after.push(middle[i] ? 0 : (measure.spacing?.(owner, ch) ?? 0));
+    after.push(texts[i] ? (measure.spacing?.(owner, ch) ?? 0) : 0);
   }
 
   // where the bidi algorithm has each on one line
   const along = new Array<number>(n).fill(0);
   const across = new Array<number>(n).fill(0);
   const all = chars.map((c) => c.ch).join('');
-  const order = BIDI.test(all) || turnsAbout(root, measure)
-    ? (measure.order?.(root, all) ?? null)
-    : null;
+  const order =
+    BIDI.test(all) || turnsAbout(root, measure)
+      ? (measure.order?.(root, all) ?? null)
+      : null;
   let pen = 0;
   if (order) {
     // an index of a code unit each, of which the characters here are points
@@ -2196,12 +2214,51 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
         : [0, central ? shift : 0],
       stretch: upright[i] ? [1, stretch[i]] : [stretch[i], 1],
       hidden,
+      shift: central ? 0 : shift,
       central,
     });
   }
   if (root === el) return out;
   // an element's own: the characters it holds, those of what is in it too
   return out.filter((_, i) => chars[i].chain.includes(el));
+}
+
+/** Whether a `<text>` is drawn turned, or stretched one way more than the
+ *  other, by the transforms and the viewports around it. */
+function turnedText(text: Element, measure: SvgMeasure): boolean {
+  const [a, b, c, d] = ctmOf(text, measure);
+  const near = 1e-3 * Math.max(Math.abs(a), Math.abs(d), 1e-6);
+  return Math.abs(b) > near || Math.abs(c) > near || Math.abs(a - d) > near;
+}
+
+/**
+ * A `<text>`'s characters where `SvgView` would set them otherwise: placed
+ * one by one, or, for a context that sets glyphs level however it is turned
+ * (`outlines`), in a drawing that turns them. Null for one it sets as this
+ * would.
+ */
+export function placedText(
+  text: Element,
+  measure: SvgMeasure,
+  outlines: boolean,
+): { chars: PlacedChar[]; turned: boolean } | null {
+  const turned = outlines && turnedText(text, measure);
+  return turned || needsPlacing(text, measure)
+    ? { chars: placedChars(text, measure), turned }
+    : null;
+}
+
+/** Whether `SvgView`, which has a list of places and no more, sets a
+ *  `<text>` otherwise than `placedChars`. */
+function needsPlacing(text: Element, measure: SvgMeasure): boolean {
+  if (measure.flow?.(text) || turnsAbout(text, measure)) return true;
+  const said = (el: Element): boolean =>
+    tag(el) === 'textpath' ||
+    attr(el, 'rotate') !== undefined ||
+    attr(el, 'textLength') !== undefined ||
+    kids(el).some(said);
+  // and a list would part a mark from what it combines with
+  return said(text) || (placesChars(text) && /\p{M}/u.test(textOf(text)));
 }
 
 /** `getBBox` (SVG 2, 8.10): what an element takes up in its own user units,

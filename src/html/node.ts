@@ -189,7 +189,7 @@ import type {
   MarkerGeometry,
   ScrollMarkerState,
 } from './scroll-target-group.js';
-import { directionHolder } from './direction.js';
+import { directionHolder, visualOrder } from './direction.js';
 import {
   controlValue as fieldValue,
   controlsReached,
@@ -496,6 +496,7 @@ import {
   quarterTurnsOf,
   reflects,
   turnsUp,
+  uprightInMixed,
 } from './layout/writing.js';
 import {
   endOrigins,
@@ -625,6 +626,7 @@ import {
   bboxOf,
   drawnBox,
   shapeSize,
+  placedText,
   strokeBoxOf,
   svgAnswer,
   svgElementAt,
@@ -703,6 +705,7 @@ import {
   brokenZIndex,
   svgDraws,
   topLayerBoxes,
+  glyphRunOf,
 } from './paint.js';
 import { cornersOf as boxCorners } from './paint.js';
 import type {
@@ -822,7 +825,7 @@ import type {
   ShownSource,
   StreamShown,
 } from './media-devices.js';
-import type { ClipContext, IntrinsicSize } from './svg.js';
+import type { ClipContext, IntrinsicSize, TextPlacer } from './svg.js';
 import { CanvasText } from './canvas-text.js';
 import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
@@ -13356,10 +13359,34 @@ export class HtmlViewNode extends Node {
           ? px / (this._scale * style.effectiveZoom)
           : null;
       },
-      vertical: (el) => {
-        const mode = this._styleOf(el)?.writingMode;
-        return !!mode && mode !== 'horizontal-tb';
+      flow: (el) => {
+        const style = this._styleOf(el);
+        const mode = style?.writingMode;
+        if (!mode || mode === 'horizontal-tb') return null;
+        const central = mode === 'vertical-rl' || mode === 'vertical-lr';
+        const orientation = style.textOrientation;
+        return {
+          turn: mode === 'sideways-lr' ? -90 : 90,
+          central,
+          upright: (ch) =>
+            central &&
+            orientation !== 'sideways' &&
+            !/\s/.test(ch) &&
+            (orientation === 'upright' || uprightInMixed(ch.codePointAt(0)!)),
+        };
       },
+      spacing: (el, ch) => {
+        const style = this._styleOf(el);
+        if (!style) return 0;
+        const { letterSpacing, wordSpacing } = style;
+        const by = letterSpacing + (/[ \u00a0]/.test(ch) ? wordSpacing : 0);
+        return by ? by / (this._scale * style.effectiveZoom) : 0;
+      },
+      order: (el, text) =>
+        visualOrder(
+          text,
+          this._styleOf(el)?.direction === 'rtl' ? 'rtl' : 'ltr',
+        ),
       imageSize: (el) => {
         const url = imageUrlOf(el);
         if (!url || this._resources.state(url) !== 'ready') return null;
@@ -13396,6 +13423,54 @@ export class HtmlViewNode extends Node {
         };
       },
     };
+  }
+
+  /** `TextPlacer`: a drawing's text where ntk's `SvgView` would set it
+   *  otherwise, measured in the document's faces. */
+  private _drawingText: TextPlacer = ((node: HtmlViewNode): TextPlacer => ({
+    get key() {
+      return `${node._webFonts.generation} ${node._scale}`;
+    },
+    place: (text, outlines) =>
+      placedText(text, node._svgMeasureNow(), outlines),
+    outline: (owner, text) => node._textOutline(owner, text),
+  }))(this);
+
+  /** `TextPlacer.outline`, of glyphs set large, so that their curves are
+   *  cut fine enough for whatever they are drawn through. */
+  private _textOutline(
+    owner: Element,
+    text: string,
+  ): readonly ArrayLike<number>[] | null {
+    const fonts = this._fonts();
+    const style = this._styleOf(owner);
+    if (!fonts || !style) return null;
+    const em = this._svgMeasureNow().fontSize(owner);
+    if (!(em > 0)) return [];
+    const by = Math.max(1, 200 / em, 2 * this._scale);
+    const face = { ...fontOf(style), size: em * by };
+    const out: ArrayLike<number>[] = [];
+    for (const line of fonts.layout([{ text, ...face }], face, {}).lines) {
+      for (const placed of line.runs) {
+        const run = glyphRunOf(placed.run);
+        if (!run) return null;
+        let pen = placed.x;
+        for (const g of run.glyphs) {
+          for (const points of run.font.outline(g.id, run.size)) {
+            const moved: number[] = [];
+            for (let i = 0; i + 1 < points.length; i += 2) {
+              moved.push(
+                (pen + g.dx + points[i]) / by,
+                (points[i + 1] - g.dy) / by,
+              );
+            }
+            out.push(moved);
+          }
+          pen += g.ax;
+        }
+      }
+    }
+    return out;
   }
 
   /** Settles once no face of the document's is on its way
@@ -28230,6 +28305,7 @@ export class HtmlViewNode extends Node {
         : null,
       selectionColor: this.selectionColor,
       svgSelection: this._pageRange ? this._svgSelected : null,
+      drawingText: this._drawingText,
       recolour: this._recolour,
       highlights: this._litRanges(),
       litReplaced: this._litReplaced(),
