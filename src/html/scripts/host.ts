@@ -2955,7 +2955,7 @@ function serializeDeclarations(
   )
     .map(
       // a custom property's name as an identifier, its escapes put back: a
-      // `--a\\;b` written `--a;b` read back as no property (CSSOM 6.7.2)
+      // `--a\;b` written `--a;b` read back as no property (CSSOM 6.7.2)
       (d) =>
         `${d.prop.startsWith('--') ? serializeIdent(d.prop) : d.prop}: ${d.value}${d.important ? ' !important' : ''};`,
     )
