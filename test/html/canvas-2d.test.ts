@@ -814,6 +814,23 @@ test('an arc from 0 to a whole turn anticlockwise is a circle, a stop of no lega
   assert.deepEqual(missing, ['TypeError', 'TypeError', 2]);
 });
 
+test('a filled ring is as round as the circle a wide pen strokes', async () => {
+  // WPT's 2d.strokeStyle.gradient.arc: a filled curve was cut into chords a
+  // quarter of a pixel off it, a polygon up to 61 levels from the stroke
+  const worst = (await inPage(
+    `c.width = 200; c.height = 200;
+     x.lineWidth = 20; x.beginPath(); x.arc(100, 100, 60, 0, 2 * Math.PI); x.stroke();
+     var stroked = x.getImageData(0, 0, 200, 200).data;
+     x.clearRect(0, 0, 200, 200);
+     x.beginPath(); x.arc(100, 100, 70, 0, 2 * Math.PI); x.arc(100, 100, 50, 0, 2 * Math.PI, true); x.fill();
+     var filled = x.getImageData(0, 0, 200, 200).data;
+     var worst = 0;
+     for (var i = 3; i < filled.length; i += 4) worst = Math.max(worst, Math.abs(filled[i] - stroked[i]));
+     return worst;`,
+  )) as number;
+  assert.ok(worst > 0 && worst <= 16, `${worst} levels apart`);
+});
+
 test('a sprite drawn at a device scale, clipped, is the copy the general path makes', async () => {
   // a page at 2x draws a bitmap its own size through scale(2), under a
   // rounded clip: a row copy, which is every pixel the resampling path
@@ -966,6 +983,29 @@ test("a context's filter runs over what a draw paints, before its alpha, its sha
     true,
     [0, 255, 0, 255],
   ]);
+});
+
+test("a context's filter takes a system colour and a light-dark(), as its fill does", async () => {
+  // WPT's canvas_shadows_system_colors: a list with one was no filter, and
+  // was ignored
+  const out = await inPage(
+    `var seen = [];
+     x.filter = 'drop-shadow(0px 30px 0 GrayText)'; seen.push(x.filter);
+     x.fillRect(0, 0, 20, 20); seen.push(at(10, 40));
+     x.filter = 'none'; x.fillStyle = 'GrayText'; x.fillRect(50, 0, 10, 10); seen.push(at(55, 5));
+     x.filter = 'drop-shadow(0px 30px 0 light-dark(red, blue))';
+     x.fillRect(70, 0, 20, 20); seen.push(at(80, 40));
+     var e = document.createElement('i'); e.style.color = 'GrayText';
+     document.body.appendChild(e);
+     seen.push(getComputedStyle(e).color.match(/\\d+/g).map(Number));
+     return seen;`,
+  );
+  const [text, shadow, fill, picked, css] = out as unknown[];
+  assert.equal(text, 'drop-shadow(0px 30px 0 GrayText)');
+  assert.deepEqual(shadow, fill);
+  // the one the page's text is set in, which is the palette's
+  assert.deepEqual((fill as number[]).slice(0, 3), css);
+  assert.deepEqual(picked, [255, 0, 0, 255]);
 });
 
 test('a layer is drawn as one with the alpha, the operator and the filter there were, which are set back in it', async () => {
