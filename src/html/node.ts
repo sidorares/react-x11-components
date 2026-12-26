@@ -301,7 +301,6 @@ import type {
 } from './css/parse.js';
 import type { ShapeStyles } from './css/shapes.js';
 import { urlDocuments } from './css/shapes.js';
-import { specifiedValue } from './css/specified.js';
 import { uaStylesheet } from './css/ua.js';
 import { AnimationTimeline, animatedFieldsOf } from './css/timeline.js';
 import {
@@ -25205,8 +25204,12 @@ export class HtmlViewNode extends Node {
       frame,
     );
     const read = cssomStyle(style, this._scale, null, true);
-    // a list as it is written back, `translate(100px)` for one of 0 down
-    const list = read.transform && specifiedValue('transform', read.transform);
+    // a translation of nothing down is written across alone, as each engine
+    // writes a frame's
+    const list = read.transform?.replace(
+      /\b(translate\([^(),]*), 0px\)/g,
+      '$1)',
+    );
     return list ? { ...read, transform: list } : read;
   }
 
