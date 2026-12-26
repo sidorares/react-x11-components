@@ -8665,7 +8665,9 @@ export class DomHost {
    * `display: none` on it or between it and the canvas keeps it from the
    * focus whether or not scripts run, as in every engine (WPT's
    * canvas-descendants-focusability-003); nothing here draws that content,
-   * so the styles say, a container query of the canvas's among them.
+   * so the styles say, a container query of the canvas's among them. Where a
+   * sandbox takes the scripts away the canvas is that content, boxes and all
+   * (`BuildOptions.canvasFallback`).
    */
   private _renderedForFocus(el: Element): boolean {
     const visible = this._handle.checkVisibility;
@@ -8676,13 +8678,14 @@ export class DomHost {
     const asks = { opacity: false, visibility: false };
     if (visible(el, asks) || tagOf(el) === 'area') return true;
     const between: Element[] = [el];
+    const scriptless = !!((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS);
     let canvas: Element | null = null;
     // what a drawing holds, and the HTML its `<foreignObject>` does, has no
     // box of the document's: the drawing's outermost `<svg>` says
     let drawing: Element | null = namespaceOf(el) === SVG_NS ? el : null;
     for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
       if (namespaceOf(at) === SVG_NS) drawing = at;
-      if (!canvas && tagOf(at) === 'canvas') canvas = at;
+      if (!canvas && !scriptless && tagOf(at) === 'canvas') canvas = at;
       if (!canvas) between.push(at);
     }
     if (drawing) return visible(drawing, asks);

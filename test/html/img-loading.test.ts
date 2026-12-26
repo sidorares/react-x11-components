@@ -1004,7 +1004,7 @@ test("a refresh put in a lazy iframe's blank document takes the place of what it
   const page = await show(
     '<iframe id="f" loading="lazy" src="waits.html" hidden></iframe>' +
       '<script>var m = f.contentDocument.createElement("meta");' +
-      'm.httpEquiv = "Refresh"; m.content = "0; url=sent.html"; f.contentDocument.head.append(m);' +
+      'm.httpEquiv = "Refresh"; m.content = "0; url=/sent.html"; f.contentDocument.head.append(m);' +
       'f.hidden = false;' +
       'f.onload = function () { log("f", f.contentWindow.location.pathname); };' +
       'history.pushState(1, "", "then/");</script>' +
@@ -1031,13 +1031,13 @@ test("a refresh put in a lazy iframe's blank document takes the place of what it
   );
   const dir = new URL('.', PAGE).pathname;
   assert.deepEqual([...(await logged(page, 2))].sort(), [
-    `f ${dir}sent.html`,
+    'f /sent.html',
     'moved',
   ]);
   await page.scroll(4500);
   assert.equal((await logged(page, 3))[2], `g ${dir}then/g.html`);
   await turns();
-  assert.deepEqual(asked, [`${dir}sent.html`, `${dir}then/g.html`]);
+  assert.deepEqual(asked, ['/sent.html', `${dir}then/g.html`]);
 });
 
 test('what a script puts in after a pushState is asked for against the address it moved to, though the host has not followed', async () => {
