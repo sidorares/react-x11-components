@@ -4410,8 +4410,11 @@ under them.
 `getComputedStyle` reads the used `width` and `height` of a `<rect>`, an
 `<image>` and a `<foreignObject>`, `auto` of an image its natural size, or
 300 by 150 where it has none.
-What a script's `animate()` sets on a drawing's element is in none of it
-yet.
+What a script's `animate()` sets on a drawing's element is drawn and read
+with the rest, a neutral keyframe starting from what the element inherits.
+Its CSS animations are listed by `getAnimations()`, paused, sought and heard
+as a box's are, and each `<use>` runs its own in its copy, which no page
+lists.
 A text's characters are laid out as SVG 2's text
 layout has them (`placedChars`), white space collapsed, each at the `x`
 and `y` its element's lists give it or where the one before ended, moved by
@@ -11680,8 +11683,10 @@ it to nothing of its own; and one a `var()` makes invalid where it is computed
 is as though `unset`.
 One under an `@media` block registers only where the block holds, and a
 resize that turns the block over registers again.
-A rule with no `syntax` or no `inherits`, or with no `initial-value` and a
-syntax other than `*`, registers nothing.
+Each descriptor may be left out: `syntax` is then `*`, as it is where it is
+none, `inherits` is `true`, and the initial value the guaranteed-invalid one.
+A rule whose `initial-value` is not of its syntax, or is a length in a font's
+or a container's unit under any but `*`, registers nothing.
 An `initial-value` written with nothing, `initial-value: ;`, is the empty
 value, which `*` takes (csswg-drafts#9078) and no other syntax does.
 A page reads one as a `CSSPropertyRule` (4.2): its `name`, its `syntax` as
@@ -13673,7 +13678,10 @@ over 1, is a list box (HTML 15.5.17), drawn as Blink draws one: a box with a
 1px border, its options the document's boxes, a row each, and as many rows
 tall as its `size` says, four where it says none, unless the page sets its
 height. It scrolls down what does not fit. A row is an option's line and a
-pixel under it, and no less than `1.2em`. What is selected is grey, and the
+pixel under it, and no less than `1.2em`.
+In a vertical writing mode its rows go across the page, so it is as many
+wide as its `size` says and scrolls that way.
+What is selected is grey, and the
 selection's colour while the list box has the focus, as `option:checked`
 rules in the UA sheet say, so a page restyles them as it restyles anything.
 A press selects an option as the button goes down, and only it. In one that
