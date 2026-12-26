@@ -286,27 +286,54 @@ test("an inline grid holding a text field stands on the field's text, as a line 
   );
 });
 
-test('a checkbox, a radio button and a range stretch across a grid area and down it under `normal`, and a text field keeps its width', async () => {
+test('a form control stretches across a grid area and down it under `normal`, but a colour well, a meter and a progress bar', async () => {
   // CSS Grid 1, 6.2: `normal` keeps a replaced element at its own size and
-  // stretches any other box. A checkbox, a radio button and a range are no
-  // replaced elements in Chromium and Firefox, and fill their area; they
-  // were kept at their own size (WPT's stretch-grid-item-checkbox-input,
-  // -radio-input, and grid-self-alignment-stretch-input-range). A text
-  // field keeps its own width (stretch-grid-item-text-input-overflow)
-  const cell = (control: string, column = 80) =>
-    `<div style="display:grid;grid-template:50px/${column}px">` +
-    `<input id="i" type="${control}" style="margin:0"></div>`;
-  for (const control of ['checkbox', 'radio', 'range']) {
-    const { node } = await render(
-      '<style>body{margin:0}</style>' + cell(control),
+  // stretches any other box, which most form controls are, whatever draws
+  // them. A field kept its own width, 153 of a 300px column (WPT's
+  // grid-align-baseline-nested-intrinsic-sizing-001). As Chrome has each.
+  const page = (control: string, grid: string) =>
+    `<style>body{margin:0}.g{display:grid;${grid}}.g>*{margin:0}</style>` +
+    `<div class="g">${control.replace(/^<\w+/, '$& id="i"')}</div>`;
+  const size = async (control: string, grid: string) => {
+    const { node } = await render(page(control, grid), 400);
+    const { width, height } = boxOf(view(node), 'i');
+    cleanup();
+    return [width, height];
+  };
+  const fills = [
+    ...['text', 'search', 'number', 'date', 'file', 'submit'],
+    ...['checkbox', 'radio', 'range'],
+  ].map((type) => `<input type="${type}">`);
+  fills.push('<select><option>One</option></select>', '<textarea></textarea>');
+  for (const control of fills) {
+    assert.deepStrictEqual(
+      await size(control, 'grid-template:80px/300px'),
+      [300, 80],
+      control,
     );
-    const i = boxOf(view(node), 'i');
-    assert.deepStrictEqual([i.width, i.height], [80, 50], control);
   }
-  const { node } = await render(
-    '<style>body{margin:0}</style>' + cell('text', 400),
-  );
-  assert.ok(boxOf(view(node), 'i').width < 400, 'a text field keeps its width');
+  for (const control of [
+    '<input type="color">',
+    '<meter></meter>',
+    '<progress></progress>',
+  ]) {
+    const [width] = await size(control, 'grid-template:80px/300px');
+    assert.ok(width < 300, `${control} keeps its width: ${width}`);
+  }
+  // one no smaller than its content is, in a grid too narrow for it: a
+  // field and a drop-down whatever their `overflow`, and a range not
+  const small = 'width:20px';
+  for (const [control, own] of [
+    ['<input>', true],
+    ['<select><option>One hundred</option></select>', true],
+    ['<input type="range">', false],
+  ] as const) {
+    const [natural] = await size(control, small);
+    assert.ok(natural > 20, control);
+    const hidden = control.replace('>', ' style="overflow:hidden">');
+    const [width] = await size(hidden, small);
+    assert.strictEqual(width, own ? natural : 20, hidden);
+  }
 });
 
 test("a subgrid in a writing mode orthogonal to its grid's takes its grid's rows for its columns", async () => {
