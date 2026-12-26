@@ -30752,8 +30752,8 @@ export function installDom(
         );
       }
       // a stream loads as a fetched source does, whether there is a network
-      // or not
-      const loads = mediaLoads() || !!ask.stream;
+      // or not, and so does a `MediaSource`
+      const loads = mediaLoads() || !!ask.stream || !!ask.source;
       if (loads && ask.error?.code === 4) {
         return Promise.reject(
           new DOMException(

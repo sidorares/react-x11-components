@@ -18338,7 +18338,11 @@ export class DomHost {
         return JSON.stringify({
           ...told,
           ...(initData && {
-            initData: initData.map((d) => Buffer.from(d).toString('base64')),
+            initData: initData.map((d) =>
+              Buffer.from(d.buffer, d.byteOffset, d.byteLength).toString(
+                'base64',
+              ),
+            ),
           }),
         });
       },
@@ -18356,7 +18360,7 @@ export class DomHost {
               .filter(([, key]) => /^[0-9a-f]{32}$/.test(key))
               .map(([id, key]) => [
                 id,
-                new Uint8Array(Buffer.from(key, 'hex')),
+                Uint8Array.from(key.match(/../g)!, (h) => parseInt(h, 16)),
               ]),
           ),
         );
