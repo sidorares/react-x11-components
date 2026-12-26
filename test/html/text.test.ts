@@ -3457,7 +3457,9 @@ metric(
     assert.deepStrictEqual(marks, [5, undefined]);
     // the highlight ends where what is shown of the text does, short of the
     // mark beside it
-    await act(() => el.selectAll());
+    await act(async () => {
+      (node as unknown as { selectAll(): void }).selectAll();
+    });
     await act();
     const [c] = linesOf(el, 'c');
     const [from, to] = drawn(c.texts.find((text) => text.shown)!);
