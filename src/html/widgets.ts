@@ -1870,7 +1870,7 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
       // on interactive content in it, the press is that content's (HTML
       // 4.10.4)
       const control = interactive ? null : labeledControl(node);
-      if (control) return { kind: 'label', element: node, control };
+      return control ? { kind: 'label', element: node, control } : null;
     }
     if (tag === 'summary' && isSummaryOf(node)) {
       return { kind: 'summary', element: node };

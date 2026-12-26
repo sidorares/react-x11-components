@@ -2801,6 +2801,34 @@ test('what a box clips is under no point past the curve of its corners', async (
   assert.strictEqual(at(5, 150), 'q', 'on the border over what is cut');
 });
 
+test("a press on a label with no control in a summary is no press of the summary's", async () => {
+  // a label is interactive content (WPT's the-summary-element/
+  // interactive-content), and the rest of the summary opens its details
+  const { node } = await render(
+    '<style>body{margin:0}</style><details id="d"><summary id="s">' +
+      '<label id="l" style="display:block;height:20px">a</label>' +
+      '<div id="r" style="height:20px">b</div></summary>c</details>',
+  );
+  const el = view(node);
+  const press = async (id: string): Promise<void> => {
+    const rect = el.elementRect(findById(el.document, id)!)!;
+    const { abs } = node;
+    const at = {
+      dx: rect.x + rect.width / 2 - abs.width / 2,
+      dy: rect.y + rect.height / 2 - abs.height / 2,
+    };
+    await act(async () => {
+      fireEvent.mouseDown(node, at);
+      fireEvent.mouseUp(node, at);
+    });
+  };
+  const opened = () => findById(el.document, 'd')!.attribs.open !== undefined;
+  await press('l');
+  assert.strictEqual(opened(), false);
+  await press('r');
+  assert.strictEqual(opened(), true);
+});
+
 test("a point in an inline box's padding is its own, but where a corner rounds off", async () => {
   // WPT's css-break hit-test-inline-fragmentation-with-border-radius: a
   // fragment is a border box on each line, its corners rounded where the
