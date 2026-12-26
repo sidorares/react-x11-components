@@ -1032,11 +1032,11 @@ test('the commands and the keys edit a document a frame shows, with a selection 
       [false, true, '<p>a<b>b</b>c</p>'],
     ],
   );
-  // and what is typed there
+  // and what is typed there, at the selection it had before it was focused
   await p.run(`
     f.contentDocument.body.innerHTML = '<p>abc</p>';
-    f.contentWindow.focus(); f.contentDocument.body.focus();
-    f.contentWindow.getSelection().collapse(f.contentDocument.querySelector('p').firstChild, 1);`);
+    f.contentWindow.getSelection().collapse(f.contentDocument.querySelector('p').firstChild, 1);
+    f.contentWindow.focus(); f.contentDocument.body.focus();`);
   await p.type('x', ' ', 'Enter');
   assert.deepEqual(
     await p.run(`report(${html}, document.getElementById('e').innerHTML)`),

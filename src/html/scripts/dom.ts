@@ -15830,7 +15830,7 @@ export function installDom(
       // among it, as a driver's keys focus what they are sent to (WPT's
       // no-beforeinput-when-no-selection)
       if (!had && focusedIn(doc) === this && editingHostOf(this) === this) {
-        const r = selection._range;
+        const r = selectionOf(doc)._range;
         if (!r || !this.contains(r.startContainer)) caretAtStart(this);
       }
       // a text field focused collapses its document's selection to just
