@@ -333,6 +333,39 @@ const ok = (url: string, headers: [string, string][] = []): FetchResponse => ({
   body: 'hello',
 });
 
+test("what a frame's document fetches is on the frame's own timeline, whether or not it runs a script", async () => {
+  // WPT's srcset/avoid-reload-on-resize reads the entries of a frame with
+  // no script in it
+  const doc = await hosted(
+    '<script>function names(w) { return w.performance.getEntriesByType("resource").map(function (e) {' +
+      '  return e.initiatorType + ":" + e.name.split("/").pop(); }).join(); }' +
+      'function look() {' +
+      '  var a = names(plain.contentWindow), b = names(run.contentWindow);' +
+      '  if (!a || !b) return void setTimeout(look, 20);' +
+      '  console.log("plain[" + a + "]run[" + b + "]page[" + names(window) + "]"); }' +
+      'onload = look;</script>' +
+      `<iframe id="plain" srcdoc="<img src=plain.png>"></iframe>` +
+      `<iframe id="run" srcdoc="<script>var here = 1;</script><img src=in.png>"></iframe>`,
+    (url) => ok(url),
+    (request) => {
+      if (request.kind !== 'image') return null;
+      const at = performance.now();
+      request.timing?.hops.push({
+        url: request.url,
+        sent: at,
+        answered: at,
+        status: 200,
+        headers: [],
+      });
+      return null;
+    },
+  );
+  assert.match(
+    await doc.until((log) => log.includes('page[')),
+    /plain\[img:plain\.png\]run\[img:in\.png\]page\[\]/,
+  );
+});
+
 test("an Early Hints response's preload is the entry of what the document asks for, by early-hints, and the final response's same link no second one", async () => {
   const asked: string[] = [];
   const doc = await hosted(
