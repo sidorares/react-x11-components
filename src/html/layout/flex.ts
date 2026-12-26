@@ -1701,9 +1701,15 @@ function applyItem(
   // of a height that is not definite (CSS Flexbox 7.2.3) — is its content's
   // height, whatever height it has of its own (9.2.3, E), and Yoga takes
   // the height of its own for a basis where it has one. So that is kept
-  // from Yoga, and the measure function answers with the content's.
+  // from Yoga, and the measure function answers with the content's. So is a
+  // basis a keyword names, each of which is the content's height there
+  // (WPT's css-break/flexbox/multi-line-column-flex-fragmentation-048).
   const contentColumn =
-    !row && (style.flexBasis === 'content' || (isPct(style.flexBasis) && !own));
+    !row &&
+    (style.flexBasis === 'content' ||
+      (style.flexBasisKeyword !== null &&
+        style.flexBasisKeyword !== 'stretch') ||
+      (isPct(style.flexBasis) && !own));
   // a percentage of a height that is not definite is `auto` (CSS 2.1 10.5),
   // and is not handed to Yoga, which makes one of the height of a flex box
   // with none of its own but limits on one — and the height set on its
