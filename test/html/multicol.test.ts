@@ -2,7 +2,7 @@
 // pieces of what a break falls inside.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { act, cleanup, renderX11, screen } from 'react-x11/test';
+import { act, cleanup, expectPixel, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
 import { parseColor } from '../../src/html/css/values.js';

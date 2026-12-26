@@ -3313,6 +3313,15 @@ export function cutClipColumns(clipper: Box): number[] | null {
   if (!own?.length) return null;
   const lefts = own.map((p) => p.x);
   const first = own[0].x;
+  // where the strip had the box, across
+  const strip = STRIP.get(clipper);
+  const base = strip ? clipper.x - strip.dx : NaN;
+  const add = (left: number): void => {
+    if (!lefts.some((l) => Math.abs(l - left) < EPS)) {
+      lefts.push(left);
+      more = true;
+    }
+  };
   // the pieces of what it holds, each moved back to where it would be in
   // the box's first column, by how far its first piece is from the box's
   const stack = [...clipper.children];
@@ -3322,17 +3331,15 @@ export function cutClipColumns(clipper: Box): number[] | null {
     if (at.outOfFlow) continue;
     const pieces = COLUMN_PIECES.get(at);
     if (!pieces) {
+      // one that stands whole in a column, by how far the columns moved it
+      // (WPT's css-break/grid/grid-lanes/overflow-clip-005)
+      const by = STRIP.get(at)?.dx;
+      if (by !== undefined && !Number.isNaN(base)) add(base + by);
       for (const child of at.children) stack.push(child);
       continue;
     }
     const offset = pieces[0].x - first;
-    for (const piece of pieces) {
-      const left = piece.x - offset;
-      if (!lefts.some((l) => Math.abs(l - left) < EPS)) {
-        lefts.push(left);
-        more = true;
-      }
-    }
+    for (const piece of pieces) add(piece.x - offset);
   }
   return more ? lefts.sort((a, b) => a - b) : null;
 }
@@ -4346,12 +4353,6 @@ export function stripShiftOf(
   line: LineBox,
 ): { dx: number; dy: number } | undefined {
   return LINE_SHIFTS.get(line);
-}
-
-/** How far across the columns moved a box from where the strip had it — the
- *  leftmost of its pieces, where they cut it — or null where none did. */
-export function movedAcross(box: Box): number | null {
-  return STRIP.get(box)?.dx ?? null;
 }
 
 /** The column a point down the strip is in, between boxes: at a break it
