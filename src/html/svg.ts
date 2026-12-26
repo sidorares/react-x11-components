@@ -48,12 +48,17 @@ import {
   quotedFamilies,
   urlDocuments,
   urlIds,
+  decodedId,
   useHref,
 } from './css/shapes.js';
 import type { DrawingUnits, ShapeStyle, ShapeStyles } from './css/shapes.js';
 import { MASK_LAYERS } from './css/shape-masks.js';
-import type { ShapeMaskImage } from './css/shape-masks.js';
-import type { ShapeMask } from './css/shape-masks.js';
+import type {
+  Rect4,
+  ShapeMask,
+  ShapeMaskImage,
+  ShapeMaskStack,
+} from './css/shape-masks.js';
 import { SVG_INHERITED } from './css/style.js';
 import type { ComputedStyle, RootLook } from './css/style.js';
 import type { FontFamilies } from './fonts.js';
@@ -604,20 +609,25 @@ const EXTERNAL = new WeakMap<
  *  each drawing is read again, as one that `<use>`s it may draw it now. */
 let externalGeneration = 0;
 
+/** Whether a `<use>` names an element by a percent-encoded id. */
+const encodedHref = (use: Element): boolean =>
+  (use.attribs.href ?? use.attribs['xlink:href'] ?? '').includes('%');
+
 /**
  * Where a `<use>` names an element of another document: its `href` as the
- * URL of the document and the id its fragment names. Null for one into its
- * own document, `#id`, or with no fragment, which names no element.
+ * URL of the document and the id its fragment names, empty where it has no
+ * fragment and names the document's root (SVG 2, 5.6; `SvgDrawing.ids`).
+ * Null for one into its own document, `#id`, or with an empty fragment.
  */
 export function externalHref(use: Element): { url: string; id: string } | null {
   const href = (use.attribs.href ?? use.attribs['xlink:href'] ?? '').trim();
   if (!href || href.startsWith('#')) return null;
-  const hash = href.indexOf('#');
-  if (hash <= 0 || hash === href.length - 1) return null;
-  const url = href.slice(0, hash);
   // what a `data:` URL holds is read where it stands (`dataElement`)
-  if (/^data:/i.test(url)) return null;
-  return { url, id: decodedId(href.slice(hash + 1)) };
+  if (/^data:/i.test(href)) return null;
+  const hash = href.indexOf('#');
+  if (hash < 0) return { url: href, id: '' };
+  if (hash <= 0 || hash === href.length - 1) return null;
+  return { url: href.slice(0, hash), id: decodedId(href.slice(hash + 1)) };
 }
 
 /** A URL written in another document, as the document that has that one at
@@ -736,11 +746,12 @@ export type FilterPainter = (
  * What draws an image layer of a drawing's element's CSS mask
  * (`ShapeMaskImage`), on the context the copy's `<mask>` is drawn on, its
  * matrix the element's user space: the image's tiles, cut to where the
- * layer may paint. The copy stands a `<foreignObject>` for the layer in the
+ * layer may paint. Or all of its layers, where they are combined otherwise
+ * than by adding them together (`ShapeMaskStack`). The copy stands a `<foreignObject>` for the layer in the
  * `<mask>`, which `SvgView` hands over as it reaches it (`MASK_IMAGES`).
  */
 export interface MaskImagePainter {
-  (layer: ShapeMaskImage, ctx: ClipContext): void;
+  (layer: ShapeMaskImage | ShapeMaskStack, ctx: ClipContext): void;
   /** Whether an image came to nothing, where it is known: such a layer is
    *  left out of the copy's `<mask>`, and a mask of such a layer alone is
    *  none (CSS Masking 1, 7.1, as every engine has it). */
@@ -749,27 +760,35 @@ export interface MaskImagePainter {
 
 /** The objects `copyTree` stood in for a mask's image layers, by the
  *  object. */
-const MASK_IMAGES = new WeakMap<Element, ShapeMaskImage>();
+const MASK_IMAGES = new WeakMap<Element, ShapeMaskImage | ShapeMaskStack>();
 
 /** Whether the rules give an element of a drawing a CSS mask with an image
  *  layer in it, which only the document can draw (`MaskImagePainter`). */
 const SHAPES_MASK_IMAGE = new WeakMap<ShapeStyles, readonly string[]>();
 
 export function shapesMaskImage(shapes: ShapeStyles | null): boolean {
-  return maskImageUrls(shapes).length > 0;
+  return maskImageUrls(shapes) !== NO_URLS;
 }
 
+/** The images of a drawing with no mask the document draws. */
+const NO_URLS: readonly string[] = [];
+
 /** The images the image layers of a drawing's elements' CSS masks are of
- *  (`shapesMaskImage`), none where nothing can draw them. */
+ *  (`shapesMaskImage`), `NO_URLS` where nothing can draw them, or where no
+ *  mask has a layer the document draws: one of an image, or combined
+ *  otherwise than by being added (`ShapeMaskStack`). */
 function maskImageUrls(shapes: ShapeStyles | null): readonly string[] {
-  if (!shapes) return [];
+  if (!shapes) return NO_URLS;
   let known = SHAPES_MASK_IMAGE.get(shapes);
   if (known === undefined) {
     const urls = new Set<string>();
+    let drawn = false;
     const images = (of: ReadonlyMap<Element, ShapeStyle>) => {
       for (const style of of.values()) {
         const m = style.mask;
-        if (!m?.startsWith(MASK_LAYERS) || !m.includes('"image":')) continue;
+        if (!m?.startsWith(MASK_LAYERS)) continue;
+        if (!m.includes('"image":') && !m.includes('"composite":')) continue;
+        drawn = true;
         try {
           const spec = JSON.parse(m.slice(MASK_LAYERS.length)) as ShapeMask;
           for (const layer of spec.layers) {
@@ -782,7 +801,7 @@ function maskImageUrls(shapes: ShapeStyles | null): readonly string[] {
     };
     images(shapes.of);
     for (const of of shapes.used?.values() ?? []) images(of);
-    known = urls.size && drawsForeignObjects() ? [...urls] : [];
+    known = drawn && drawsForeignObjects() ? [...urls] : NO_URLS;
     SHAPES_MASK_IMAGE.set(shapes, known);
   }
   return known;
@@ -1134,8 +1153,17 @@ const SERVER_TRANSFORM: Record<string, string> = {
  * reads the attribute alone, and takes any value of it, an empty one
  * among them, for the server's own.
  */
-function serverTransform(el: Element, attribs: Record<string, string>): void {
+function serverTransform(
+  el: Element,
+  attribs: Record<string, string>,
+  /** What the rules and its `style` come to (`ShapeStyles`), a matrix. */
+  ruled: string | undefined,
+): void {
   const name = SERVER_TRANSFORM[localName(el.name)];
+  if (ruled) {
+    attribs[name] = ruled;
+    return;
+  }
   const css = declared(attribs, 'transform');
   const fromCss = css === undefined ? null : cssToSvgTransform(css);
   if (fromCss !== null) {
@@ -1787,6 +1815,10 @@ export class SvgDrawing {
   /** The background an image's root gives its canvas; undefined until it
    *  is first read. */
   private _canvas: string | null | undefined = undefined;
+  /** The background its own sheets give its root while it is drawn as an
+   *  image that has any (`_drawOwn`), undefined where it has none and its
+   *  root's `style` says (`_canvas`). */
+  private _ground: string | null | undefined = undefined;
   /** An SVG image's own style sheets, its `<style>` elements': read at its
    *  first draw, and none for most images. */
   private _sheets: Stylesheet[] | null = null;
@@ -1863,7 +1895,12 @@ export class SvgDrawing {
    *  what a `<use>` in another document finds by a fragment of this one's
    *  URL. An image is never changed once it is read, so this is read once. */
   ids(): Map<string, Element> {
-    return (this._ids ??= idsUnder(this._root));
+    if (!this._ids) {
+      this._ids = idsUnder(this._root);
+      // and the root, which a `<use>` with no fragment names
+      this._ids.set('', this._root);
+    }
+    return this._ids;
   }
 
   private _external: string[] | null = null;
@@ -2077,10 +2114,13 @@ export class SvgDrawing {
       // all of the rectangle, wherever its viewport and `viewBox` put the
       // drawing (CSS 2.1 14.2): an inline one's is its box's, painted by
       // the document
-      this._canvas ??= canvasBackground(root);
-      if (this._canvas && ctx.fillRect) {
+      const ground =
+        this._ground !== undefined
+          ? this._ground
+          : (this._canvas ??= canvasBackground(root));
+      if (ground && ctx.fillRect) {
         ctx.save();
-        ctx.fillStyle = inkColor(this._canvas, color ?? '#000000');
+        ctx.fillStyle = inkColor(ground, color ?? '#000000');
         ctx.fillRect(x, y, w, h);
         ctx.restore();
       }
@@ -2591,11 +2631,13 @@ export class SvgDrawing {
     if (this._failed || !(w > 0 && h > 0)) return;
     const own = this._ownPaint(w, h, scale, scheme);
     this._fit = fit;
+    this._ground = own ? own.background : undefined;
     this._laid = laid && laid[0] > 0 && laid[1] > 0 ? laid : null;
     try {
       this._drawOwn(ctx, x, y, w, h, scale, scheme, surface, own, filtered);
     } finally {
       this._fit = null;
+      this._ground = undefined;
       this._laid = null;
     }
   }
@@ -2824,6 +2866,10 @@ export class SvgDrawing {
           : inkColor(value, style.color);
       paint = {
         color: style.color,
+        background:
+          style.backgroundColor && !isTransparent(style.backgroundColor)
+            ? style.backgroundColor
+            : null,
         fill: ink(style.fill),
         stroke: ink(style.stroke),
         shapes: cascade.shapeStyles(root, style),
@@ -3228,9 +3274,10 @@ function withPaint(root: Element, paint: string, inherited = ''): Element {
 }
 
 /**
- * The colour an SVG image's root element sets as its background, in its
- * `style` attribute — the one place an image can say it, since
- * `background-color` is no presentation attribute — or null for none.
+ * The colour the root of an SVG image with no style sheet of its own sets as
+ * its background, in its `style` attribute, since `background-color` is no
+ * presentation attribute, or null for none. One with a sheet has it from its
+ * cascade (`ImagePaint.background`).
  */
 function canvasBackground(root: Element): string | null {
   const style = root.attribs.style;
@@ -3248,9 +3295,6 @@ function canvasBackground(root: Element): string | null {
   return found;
 }
 
-/** What an SVG image's own style sheets give it (`SvgDrawing.drawImage`):
- *  its root's `color`, `fill` and `stroke`, and what they give the
- *  elements in it. */
 /** What an inline `<svg>`'s drawing inherits from its box besides its
  *  paint — `stroke-width` set on a `<div>` around it, say — as the
  *  declarations its root starts from (SVG 2, 13.5). */
@@ -3263,8 +3307,14 @@ export function svgInherited(style: ComputedStyle): string {
   return out;
 }
 
+/** What an SVG image's own style sheets give it (`SvgDrawing.drawImage`):
+ *  its root's `color`, background, `fill` and `stroke`, and what they give
+ *  the elements in it. */
 interface ImagePaint {
   color: string;
+  /** The root's background, which covers the image's canvas: null for
+   *  none. */
+  background: string | null;
   fill: string | null;
   stroke: string | null;
   shapes: ShapeStyles | null;
@@ -4537,6 +4587,8 @@ function needsExpanding(root: Element): boolean {
         if (externalHref(tag)) return true;
         const id = useHref(tag);
         if (id !== null) {
+          // an encoded id is no id `SvgView` finds
+          if (encodedHref(tag)) return true;
           ids ??= idsUnder(root);
           const target = ids.get(id);
           if (!target) return true;
@@ -4590,17 +4642,6 @@ const URL_REF = /^\s*url\(\s*(['"]?)#([^'")]*)\1\s*\)\s*(.*)$/is;
 
 /** Any other `url()`, and what follows it. */
 const FAR_URL_REF = /^\s*url\(\s*(?:"[^"]*"|'[^']*'|[^'")]*)\s*\)\s*(.*)$/is;
-
-/** A fragment's id as an element has it: percent-decoded (URL's
- *  "percent-decode"), as a browser looks one up. */
-function decodedId(id: string): string {
-  if (!id.includes('%')) return id;
-  try {
-    return decodeURIComponent(id);
-  } catch {
-    return id;
-  }
-}
 
 /**
  * A paint `SvgView` draws (SVG 2, 13.2): a `url()` to a paint server stays,
@@ -5336,6 +5377,7 @@ function copyTree(
       !kept &&
       !shapes &&
       !placesHere &&
+      !encodedHref(use) &&
       !blendDeclared(target.attribs) &&
       !blendsUnder(target, null) &&
       // nor a stroke that is worked out where the copy is
@@ -5485,7 +5527,11 @@ function copyTree(
     // of that one layer alone is none: every engine draws the element
     // whole, and an element of two such layers not at all (WPT
     // bad-mask-image-svg, bad-mask-image-svg-2)
-    if (failedImages) {
+    const stacked =
+      spec.layers.some((layer) => layer.composite) &&
+      !spec.layers.some((layer) => layer.mask) &&
+      drawsForeignObjects();
+    if (failedImages && !stacked) {
       const layers = spec.layers.filter(
         (layer) => !layer.image || !failedImages.has(layer.image),
       );
@@ -5507,7 +5553,28 @@ function copyTree(
       x1 = Math.max(x1, x + w);
       y1 = Math.max(y1, y + h);
     };
-    for (const layer of spec.layers) {
+    if (stacked) {
+      // every layer on one object, which the document composites
+      // (`MaskImagePainter`): what a `<mask>` holds is only ever added
+      for (const layer of spec.layers) {
+        const at = layer.clip ?? layer.area;
+        if (at && at[2] > 0 && at[3] > 0) reach(...at);
+        for (const tile of layer.clip ? [] : (layer.tiles ?? [])) {
+          reach(...tile);
+        }
+      }
+      if (x1 > x0 && y1 > y0) {
+        const bounds: Rect4 = [x0, y0, x1 - x0, y1 - y0];
+        const object = new Element(
+          'foreignObject',
+          { x: n(x0), y: n(y0), width: n(x1 - x0), height: n(y1 - y0) },
+          [],
+        );
+        MASK_IMAGES.set(object, { stack: spec.layers, bounds });
+        content.push(object);
+      }
+    }
+    for (const layer of stacked ? [] : spec.layers) {
       if (layer.mask && layer.fill) {
         // the `<mask>` over the element's fill box, as the `mask` property
         // would draw it; a copy of it where the layer says its type
@@ -5854,7 +5921,9 @@ function copyTree(
     // where `SvgView` would read it otherwise
     // a paint server's transform as `SvgView` is to read it, and a paint
     // through one that is none as its fallback (`serverTransform`)
-    if (SERVER_TRANSFORM[localName(el.name)]) serverTransform(el, attribs);
+    if (SERVER_TRANSFORM[localName(el.name)]) {
+      serverTransform(el, attribs, own?.transform);
+    }
     if (
       attribs.fill !== undefined ||
       attribs.stroke !== undefined ||
