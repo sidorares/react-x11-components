@@ -2399,11 +2399,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       }
       case 'matchAll': {
         const type = m.type ?? 'window';
+        // this worker's own clients, and none of another version's of the
+        // registration: a waiting worker has none (Service Workers 1, 4.3.2)
         const list = reachable().filter(
           (client) =>
             (type === 'all' || client.seams.type === type) &&
-            (m.includeUncontrolled ||
-              client.controller?.registration === registration),
+            (m.includeUncontrolled || client.controller === version),
         );
         answer({ clients: list.map((c) => this._clientView(c)) });
         return;
@@ -2446,7 +2447,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       }
       case 'navigate': {
         const client = this._clients.get(m.id!);
-        if (client?.controller?.registration !== registration) {
+        if (!client || client.controller !== version) {
           answer({
             error: {
               name: 'TypeError',
