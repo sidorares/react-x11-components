@@ -2157,9 +2157,20 @@ them, and to another peer the host can reach.
   and for an `<img>` in no document; elsewhere it draws nothing.
   Its `:target` is the fragment its request carried to where it landed, a
   redirect's own where its `Location` had one (Fetch 4.4).
-  Drawn larger than its natural size it is that raster scaled, so a
-  `createImageBitmap` with a `resizeWidth` past it comes out soft, where a
-  browser draws the drawing again at that size.
+  Drawn larger than its natural size it is that raster scaled.
+  `createImageBitmap` with a `resizeWidth` or a `resizeHeight` draws the
+  drawing again at that size, as browsers do.
+- **`createImageBitmap` resizes smoothly** unless `resizeQuality` is
+  `pixelated`: the crop's own pixels and none past it, each of a much smaller
+  bitmap the mean of those it covers at `medium` and `high`.
+- **A placeholder canvas is the size of its last frame**
+  (`transferControlToOffscreen`): setting `width` on the `OffscreenCanvas`
+  resizes the element once a frame of that size is shown.
+  A canvas transferred to a worker keeps the `lang` and `direction` its
+  element had, for a context's `lang = 'inherit'` and `direction = 'inherit'`.
+- **A canvas filter's colours are CSS's** (`ctx.filter`): a `drop-shadow()` in
+  a system colour or a `light-dark()` is the canvas's own, where the whole
+  list was ignored.
 - **A context's colours are CSS's** (`css/color.ts`, through the host's
   `color` and `canvasColor` ops): what the cascade refuses a context
   ignores, `currentColor` is the canvas's `color` as it is set and black
@@ -2350,7 +2361,9 @@ them, and to another peer the host can reach.
   transform, clip and compositing operator a path goes through. A `font`
   names what the document's `@font-face` rules and `new FontFace` do, and a
   face not loaded yet is asked for and drawn in what the list has until it
-  lands, as a browser draws it. `strokeText` is a band along the glyphs'
+  lands, as a browser draws it.
+  A string of two directions is drawn as its runs are, side by side.
+  `strokeText` is a band along the glyphs'
   edges, so its joins are round and it draws no dash, and a worker has no
   fonts, so an `OffscreenCanvas` there draws no text and measures it as a
   guess. The tentative parts of `TextMetrics`, `getSelectionRects` and its
@@ -3254,6 +3267,9 @@ ends, as Chrome and Firefox put a reloaded page's fields back, and no
 A step or a reload the host takes itself, by `session.go` or
 `session.reload`, keeps them as well: the session tells the document shown
 before it goes.
+A step back puts each of its frames where it was left too, as Chrome and
+Firefox do, and `history.length` goes on counting the steps they took; a
+reload loads what their `src` names.
 A password, a file, a hidden input, a button and a control whose
 `autocomplete` is `off` are not kept.
 
@@ -4030,6 +4046,11 @@ later, and text the user selects with a key or the pointer is told as
 no selection answers null and refuses one, and `select()` also selects in
 an `email` or a `number` field. Offsets are UTF-16 code units, as the
 DOM's are.
+`select()` gives the field the focus and scrolls nothing for it, as every
+engine has it.
+`getSelection().toString()` is the selected text of the last field the focus
+came into, whatever has the focus since, until the page or the reader selects
+elsewhere.
 
 The widget's half is core's (`selectionStart`, `selectionEnd`,
 `selectionDirection` and `setSelectionRange()` on its fields,
@@ -4397,8 +4418,11 @@ under them.
 `getComputedStyle` reads the used `width` and `height` of a `<rect>`, an
 `<image>` and a `<foreignObject>`, `auto` of an image its natural size, or
 300 by 150 where it has none.
-What a script's `animate()` sets on a drawing's element is in none of it
-yet.
+What a script's `animate()` sets on a drawing's element is drawn and read
+with the rest, a neutral keyframe starting from what the element inherits.
+Its CSS animations are listed by `getAnimations()`, paused, sought and heard
+as a box's are, and each `<use>` runs its own in its copy, which no page
+lists.
 A text's characters are laid out as SVG 2's text
 layout has them (`placedChars`), white space collapsed, each at the `x`
 and `y` its element's lists give it or where the one before ended, moved by
@@ -4455,7 +4479,7 @@ What an SVG
 property's value is while a CSS animation or transition runs on it is not
 worked out: it reads the value at rest.
 
-**SMIL runs for a page's scripts, and is drawn at rest.** `<animate>`,
+**SMIL runs for a page's scripts, and is drawn.** `<animate>`,
 `<set>`, `<animateTransform>` and `<animateMotion>` keep time on their
 outermost `<svg>`'s clock, which starts at the document's `load` and which
 `pauseAnimations()`, `unpauseAnimations()` and `setCurrentTime()` drive
@@ -4475,10 +4499,16 @@ tells only what began or ended across it, and nothing it passed over. Nothing
 is kept but the instance times events and `beginElement()` add: each read
 works the intervals out again from the attributes, once for a time and a
 change to the tree, so an attribute a script changes is in the next read.
-Two things are not done: what animation sets in a page's own drawing is not
-drawn, so an inline drawing shows its attributes as written, and an animated
-`color` does not reach a `fill` of `currentColor` under it, nor an animated
-`class` the rules it selects.
+Animations that begin by each other, `begin="0s; b.end"` beside
+`begin="a.end"`, or by their own end, go round for as long as the clock runs.
+An `onbegin` runs for any `beginEvent`, one a page dispatches as much as one
+the clock tells.
+A `by` of a keyword, a boolean or a string has no effect, and values that
+cannot run between go over at the middle.
+An animated `class` is what the rules match an element by, while
+`getAttribute()` and `classList` answer what is written.
+One thing is not done: an animated `color` does not reach a `fill` of
+`currentColor` under it.
 
 **An SVG image's SMIL runs, and is drawn.** An `<img>`, a background or a
 marker that is an SVG with `<animate>`, `<set>`, `<animateTransform>` or
@@ -4859,7 +4889,7 @@ origin.
 | without                | the document                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `allow-same-origin`    | has an opaque origin, whatever its address, so the page has it by a number, as any other origin's frame, and it has the page so. `self.origin` is `null`, `location.origin` still its address's. `document.cookie`, `localStorage` and `navigator.locks` are a `SecurityError`, every permission is `denied` and no user is asked, a request says `Origin: null` and carries no `same-origin` cookies, and no service worker has it. |
-| `allow-scripts`        | runs nothing, whoever puts a script in, shows its `<noscript>`, and focuses nothing by `autofocus`.                                                                                                                                                                                                                                                                                                                                  |
+| `allow-scripts`        | runs nothing, whoever puts a script in, shows its `<noscript>` and what a `<canvas>` holds, and focuses nothing by `autofocus`.                                                                                                                                                                                                                                                                                                      |
 | `allow-forms`          | submits no form.                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `allow-popups`         | opens no window or tab. With it a window it opens has its flags, unless `allow-popups-to-escape-sandbox` lets the window out, and is never a tab, which cannot carry them: one with no opener is a window of `popups.open` in a group of its own, and with no `popups`, or where it refuses, nothing opens.                                                                                                                          |
 | `allow-top-navigation` | sends the top window nowhere. `allow-top-navigation-by-user-activation` lets a press do it.                                                                                                                                                                                                                                                                                                                                          |
@@ -7274,10 +7304,9 @@ cache answers: `HtmlNetwork`'s memory while it is on its way.
 
 The parse yields only where `scripts` is on and the document has a script
 that blocks it. A document without one is parsed whole at once, as one with
-scripts off is, and so is the document a frame shows, which the page's realm
-parsed before its scripts ran: a frame's classic scripts run after its parse,
-in order, and what one writes goes in after it, parsed as a fragment, where
-an inline script it writes runs once the script that wrote it has ended.
+scripts off is.
+The document a frame shows is parsed the same way, each script seeing what came
+before it.
 
 An `on…` attribute is a handler only where the element has that handler, so
 `onreadystatechange` on a `<div>` is an attribute like any, and none is
@@ -7466,7 +7495,7 @@ A list item counts with the `list-item` counter, which `<ol>`, `<ul>` and
 has them: an `<ol reversed>` counts down to 1.
 A `list-style-type` is any counter style of CSS Counter Styles 3 — the numeric
 ones of twenty-odd scripts, the kana, the Chinese, Japanese and Korean
-longhands, `ethiopic-numeric` — one an `@counter-style` rule defines, over
+longhands to 10¹⁶, `ethiopic-numeric` — one an `@counter-style` rule defines, over
 them or extending them, or `symbols()`; the marker is the style's prefix,
 number and suffix, set off by the suffix's space in its own face, or against
 the text where the suffix has none, as `、` does, and its direction is its own.
@@ -9208,7 +9237,9 @@ its `poster`, contained in its box as HTML's style sheet has it, and core's
 in them, because nothing is loaded, and what a host mounts over them where it
 gives one — see [Embedded content](#embedded-content).
 Where `scripts` runs, that is the document a frame holds, and a drawing in an
-`<object>` or an `<embed>` comes to be one where something can change it.
+`<object>` or an `<embed>` comes to be one where something can change it, or
+where it holds HTML in a `<foreignObject>` or gives its root a background or a
+border, which a picture of it has none of.
 
 **`calc-size()`** (CSS Values 5): `width`, `height`, their `min-` and `max-`
 limits, their logical names and `flex-basis` take a size worked out from the
@@ -10284,6 +10315,11 @@ rule's.
 A shape's `pathLength` scales its `stroke-dasharray` and
 `stroke-dashoffset`, in an attribute or a rule, by its outline's length over
 it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
+A pattern with no tile, one with no `width` or `height`, a `viewBox` of no
+area or nothing in it, paints what a paint server that is not there does.
+A gradient's stop may be `currentcolor`, its stops are mixed in linear light
+under `color-interpolation: linearRGB`, and a radial one's start at its `fr`.
+A shape is painted in its `paint-order`, where a text's is not read yet.
 A `fill` or a `stroke` whose `url()` names no paint server is its fallback,
 `url(#x) green`, or `none` where it has none (SVG 2, 13.2), and a `url()`'s
 fragment is percent-decoded before the element it names is looked up.
@@ -10382,6 +10418,16 @@ On X11, whose glyphs are set as they were shaped, an object the drawing
 scales, turns or skews is drawn on a surface as it was laid out and the
 surface through the matrix, as a box with a `transform` is: a `viewBox` that
 enlarges a drawing enlarges a picture of its labels.
+It is a stacking context, so a `mix-blend-mode` inside it blends with what it
+holds and nothing behind it, and one on it blends all of it.
+A page reads `offsetLeft`, `offsetTop`, `offsetWidth`, `clientWidth` and their
+kin of an element in one in the object's user units, from the object's corner.
+An SVG image, an `<img>`'s, a background's or one a canvas draws, draws the HTML
+in its own the same way, styled by its own sheets and with the images and fonts
+its markup holds as `data:` URLs, which are all an image may load.
+Its text is set in the faces its own `@font-face` rules load that way, and in the
+font a rule gives its root, and the image is in once they are.
+A page that makes a picture of a part of itself puts that part in such an image.
 Under a `<switch>`, an object, or a group around it, that asks for SVG 1.1's
 `Extensibility` in `requiredFeatures` is drawn, and the fallback after it is
 not, as a browser draws draw.io's exports.
@@ -10700,6 +10746,10 @@ has its header row at the left with the rows under it.
 - `font-kerning` and `font-feature-settings` (the font's own OpenType
   features: small capitals where the font has them, none synthesized; a
   setting may be a math function, rounded to an integer and held at nought)
+- the system fonts `font` names (`caption`, `icon`, `menu`, `message-box`,
+  `small-caption`, `status-bar`, and Blink's `-webkit-control` and its small
+  and mini kin): the family and the size the palette's widgets are set in,
+  smaller for the small ones, with every other longhand at its initial value
 - `text-shadow` (any number, blurred or hard)
 - `line-height` (`normal` is the first available font's own line at the size
   `font-size-adjust` sets it)
@@ -10714,6 +10764,11 @@ has its header row at the left with the rows under it.
   aligned in its box as well, and one too long for it starts at its start edge
   and overflows its end, the left of a right-to-left one, whether it holds
   text or inline-blocks)
+- `text-justify`: `auto` shares a justified line's room out at its spaces and
+  between the letters of Chinese and Japanese, `inter-word` at the spaces
+  alone, `inter-character` between every two letters, images side by side
+  one of them, and `none` nowhere, the spaces
+  of an inline element of `none` in a justified block among them
 - `text-indent` (with `hanging`, which indents every line but those that would
   be, and `each-line`, which indents a line after a forced break or a
   block-level box as the first; CSS Text 3, 7.1; an anonymous flex or grid
@@ -11537,6 +11592,8 @@ them all.
 An upright character takes an em down the line, whatever its width across, and
 is drawn in the face's vertical forms (`vert`), so a full stop sits in the top
 right of its cell.
+Its text's `font-feature-settings` go over that: `"vert" 0` draws the form it
+has across the page, and `"vert" 2` a face's second alternate.
 What a vertical flow holds is drawn turned with it: on X11 it is drawn on a
 surface of its own and the surface turned, as any box with text in it that
 turns is, and its upright characters drawn over it level with the page, so
@@ -11637,8 +11694,10 @@ it to nothing of its own; and one a `var()` makes invalid where it is computed
 is as though `unset`.
 One under an `@media` block registers only where the block holds, and a
 resize that turns the block over registers again.
-A rule with no `syntax` or no `inherits`, or with no `initial-value` and a
-syntax other than `*`, registers nothing.
+Each descriptor may be left out: `syntax` is then `*`, as it is where it is
+none, `inherits` is `true`, and the initial value the guaranteed-invalid one.
+A rule whose `initial-value` is not of its syntax, or is a length in a font's
+or a container's unit under any but `*`, registers nothing.
 An `initial-value` written with nothing, `initial-value: ;`, is the empty
 value, which `*` takes (csswg-drafts#9078) and no other syntax does.
 A page reads one as a `CSSPropertyRule` (4.2): its `name`, its `syntax` as
@@ -13630,7 +13689,10 @@ over 1, is a list box (HTML 15.5.17), drawn as Blink draws one: a box with a
 1px border, its options the document's boxes, a row each, and as many rows
 tall as its `size` says, four where it says none, unless the page sets its
 height. It scrolls down what does not fit. A row is an option's line and a
-pixel under it, and no less than `1.2em`. What is selected is grey, and the
+pixel under it, and no less than `1.2em`.
+In a vertical writing mode its rows go across the page, so it is as many
+wide as its `size` says and scrolls that way.
+What is selected is grey, and the
 selection's colour while the list box has the focus, as `option:checked`
 rules in the UA sheet say, so a page restyles them as it restyles anything.
 A press selects an option as the button goes down, and only it. In one that
@@ -14190,9 +14252,8 @@ in a realm of its own, as HTML's does, where `<Html scripts>` draws frames: a
 drawing's `<script>` and a `src` run there, and what it declares is its
 window's. With `frames: false` it stays as it was, the inline scripts of
 XHTML's in the page's realm, each its own function, and none of a drawing's.
-A frame's document is parsed whole before its scripts run, as an HTML frame's
-is, so a script in one sees all of it, where one at the top sees what came
-before it.
+A frame's XML document is parsed whole before its scripts run, so a script in
+one sees all of it, where one at the top sees what came before it.
 
 Not here: XSLT, which a `text/xsl` instruction asks for and nothing does.
 
