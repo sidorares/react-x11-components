@@ -15322,7 +15322,7 @@ export function installDom(
       // own document's containers line up what its viewport comes to show
       // of the element (CSSOM View 7.1, "scroll a target into view")
       const onward = (sx: number, sy: number): void => {
-        if (nearest) return;
+        if (nearest || fragmentKeepsIn) return;
         const frame =
           own === document
             ? frameElementNow()
@@ -37698,6 +37698,7 @@ export function installDom(
         this._ready = 'loading';
         // it starts again from nothing (HTML 8.4.2): a loader tldraw uses
         // builds an `<html>` of its own in a frame's document after `open`
+        call('unloadFrames', this._id);
         this.replaceChildren();
       } else if (
         this === document &&
@@ -37717,6 +37718,7 @@ export function installDom(
         this._written = '';
         this._parsing = undefined;
         eraseListeners(this);
+        call('unloadFrames', this._id);
         this.replaceChildren();
       }
       return this;
@@ -61486,6 +61488,9 @@ export function installDom(
   const untilFound = (el: Any): boolean =>
     el.nodeType === 1 &&
     asciiLower(String(el.getAttribute('hidden') ?? '')) === 'until-found';
+  /** Set while an SVG document's fragment is scrolled to, which scrolls
+   *  nothing around the document (`_intoView`). */
+  let fragmentKeepsIn = false;
   /** Scroll to a fragment's element, or to the top for none (HTML
    *  7.4.6.4, "scroll to the fragment"). */
   const scrollToFragment = (
@@ -61517,7 +61522,14 @@ export function installDom(
     // what hides it until it is found is revealed first (7.4.6.4, step 3)
     if (el) revealAncestors(el);
     if (el?.isConnected) {
-      el.scrollIntoView?.();
+      // an SVG document's scrolls none of those around it, as browsers have
+      // it (svgwg#1219; WPT's embedded-svg-document-fragment)
+      fragmentKeepsIn = doc.documentElement?.localName === 'svg';
+      try {
+        el.scrollIntoView?.();
+      } finally {
+        fragmentKeepsIn = false;
+      }
       if (focus) focusFragment(doc, el);
     } else if (!name || name.toLowerCase() === 'top') {
       // the top of the document is what an empty fragment or `top`
@@ -76339,7 +76351,10 @@ export function installDom(
   entry('__unload', () => {
     // the document shown in its place, where there is one: what its
     // `pageswap` is told
-    const [swap] = input() ?? [];
+    const [swap, gone] = input() ?? [];
+    // a frame's whose frame was taken out is asked nothing: a `beforeunload`
+    // is a navigation's (HTML 7.4.2.4, "check if unloading is canceled")
+    if (gone) document._leaveChecked = true;
     // the navigation that took the document to the one shown in its place
     // leaves its promises as they are, never to settle; anything else still
     // under way as the document goes — its frame taken out of the page —
@@ -76502,9 +76517,11 @@ export function installDom(
   // a frame's document in this realm is going: the host puts another in
   // its place, or its frame left the document
   entry('__unloadDocument', () => {
-    const [id] = input();
+    const [id, gone] = input();
     const doc = wrap(id);
     if (!doc) return false;
+    // its frame taken out, nothing navigated it, and it is asked nothing
+    if (gone) doc._leaveChecked = true;
     const target = frameTargets.get(doc);
     if (target) unloadTree(doc, target);
     else doc._unloaded = true;

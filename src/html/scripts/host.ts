@@ -5773,6 +5773,9 @@ export class DomHost {
    *  8.4.2), whose parse and `load` are to come again: set by the runner,
    *  which forgets that it was parsed and loaded. */
   reopenOwn: (() => void) | null = null;
+  /** The document of a frame's own realm unloads now, its frame about to be
+   *  taken out (`ScriptRunner.unloadNow`): set by the runner. */
+  unloadRealm: ((doc: Document) => void) | null = null;
   /** The host of a realm of its own made now for a frame's document a
    *  script is writing a script into (`ScriptRunner.takeWrittenFrame`):
    *  set by the runner. Null where none can be made. */
@@ -14062,6 +14065,24 @@ export class DomHost {
       'frameClose',
       function (op, a, b, c, d) {
         return this._frameClose(this._node(a) as Document);
+      },
+    ],
+    // the frames of a document a script is opening, whose documents unload
+    // as it is emptied and before `open` returns (HTML 8.4.2, step 9, and
+    // 7.3.1.6, "destroy a child navigable"), where a frame any other way
+    // taken out unloads at the end of the task (`_framesLeft`)
+    [
+      'unloadFrames',
+      function (op, a, b, c, d) {
+        const doc = this._node(a);
+        for (const frame of [...this._s.frameList]) {
+          if (documentHolding(frame) !== doc) continue;
+          const shown = this._frames.get(frame);
+          if (!shown) continue;
+          if (this._s.realms.has(shown)) this.unloadRealm?.(shown);
+          else this._unloadFrameDocument(frame, true);
+        }
+        return null;
       },
     ],
     [
@@ -22388,14 +22409,14 @@ export class DomHost {
    * reached: one with a realm of its own unloads as its runner goes, and a
    * frame's initial `about:blank` is never shown.
    */
-  private _unloadFrameDocument(frame: Element): void {
+  private _unloadFrameDocument(frame: Element, gone = false): void {
     const old = this._frames.get(frame);
     if (!old || !this.entries || this._disposed || !this._ids.has(old)) return;
     if (this._initialBlank.has(old) || this._s.realms.has(old)) return;
     this._framesShown.delete(frame);
     // what it kept the screen on for goes with it, whatever it says
     this._wakeLetGo(old);
-    this.entries.call('__unloadDocument', [this.idOf(old)]);
+    this.entries.call('__unloadDocument', [this.idOf(old), gone]);
   }
 
   /** The frames in the document showing one of this realm's documents,
@@ -22409,7 +22430,7 @@ export class DomHost {
   private _framesLeft(): void {
     this._framesGone = false;
     for (const frame of [...this._framesShown]) {
-      if (!this._loadsFrame(frame)) this._unloadFrameDocument(frame);
+      if (!this._loadsFrame(frame)) this._unloadFrameDocument(frame, true);
     }
     // and its navigable is destroyed (HTML 4.8.5, the iframe's removing
     // steps): `frameList` is strong, and through `frames` and `runs` held
