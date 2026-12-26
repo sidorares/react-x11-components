@@ -4006,6 +4006,11 @@ later, and text the user selects with a key or the pointer is told as
 no selection answers null and refuses one, and `select()` also selects in
 an `email` or a `number` field. Offsets are UTF-16 code units, as the
 DOM's are.
+`select()` gives the field the focus and scrolls nothing for it, as every
+engine has it.
+`getSelection().toString()` is the selected text of the last field the focus
+came into, whatever has the focus since, until the page or the reader selects
+elsewhere.
 
 The widget's half is core's (`selectionStart`, `selectionEnd`,
 `selectionDirection` and `setSelectionRange()` on its fields,

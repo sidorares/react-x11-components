@@ -103,3 +103,24 @@ test('a script’s focus of a field and what it selects there tell one selection
   await p.step(100);
   assert.deepEqual(p.log, ['a']);
 });
+
+test('the page’s selection is in the last field the focus came into, whatever has the focus since, and select() gives a field the focus', async () => {
+  // WPT's selection/stringifier_editable_element
+  const p = await page(
+    'const says = () => console.log((document.activeElement.id || "body") + ":" + getSelection());' +
+      'const c = document.createElement("button"); c.id = "c"; document.body.append(c);' +
+      'a.select(); says(); c.focus(); says(); b.focus(); says();' +
+      // one in a field the focus is not in is its own
+      'a.setSelectionRange(1, 4); says(); a.focus(); says(); c.focus();' +
+      'getSelection().removeAllRanges(); says(); a.select(); a.remove(); says();',
+  );
+  assert.deepEqual(p.log, [
+    'a:some text',
+    'c:some text',
+    'b:',
+    'b:',
+    'a:ome',
+    'c:',
+    'body:',
+  ]);
+});
