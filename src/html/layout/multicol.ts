@@ -2367,7 +2367,13 @@ export function layoutColumns(
   // a box `break-inside: avoid` keeps whole that is taller than a column
   // can be is broken after all, as a last resort: where the columns' height
   // is known before the content is set (WPT's multicol-nested-028)
-  const known = knownHeight(box, limit, row ? row.grid : undefined);
+  // — or that of the columns about it, which cut its rows shorter (WPT's
+  // multicol-nested-031)
+  const about = columnsAround.current;
+  const known = Math.min(
+    knownHeight(box, limit, row ? row.grid : undefined),
+    about && cutAbout(box, about.box) ? about.height : Infinity,
+  );
   if (Number.isFinite(known)) {
     const tall = new Set<Box>();
     for (let pass = 0; pass < 8; pass += 1) {
@@ -2409,12 +2415,7 @@ export function layoutColumns(
   const ownBottom = !grid && Number.isFinite(limit) ? top + limit : Infinity;
   let nested =
     outer !== null &&
-    // a block in the flow: a float, an item and what is out of the flow
-    // are placed some other way, which moves none of what it holds
-    box.parent?.kind === 'block' &&
-    !box.isFloat &&
-    !box.outOfFlow &&
-    !wholeBetween(box, outer.box) &&
+    cutAbout(box, outer.box) &&
     (grid
       ? Number.isFinite(grid.height)
       : !Number.isFinite(limit) || ownBottom > outerEnd(top) + EPS);
@@ -2610,6 +2611,8 @@ export function layoutColumns(
     const short: number[] = [];
     heights = (c) => short[rowOf!(c)] ?? room(rowOf!(c));
     filled = fill(groups, from, room(0), true, clones?.edges, heights, jump);
+    const about = columnsTried.current;
+    if (nested && about) about.short = Math.min(about.short, filled.shortage);
     const rowCount = rowOf(Math.max(1, filled.starts.length) - 1) + 1;
     if (groups.length && (box.style.columnFill !== 'auto' || beforeSpanner)) {
       for (let j = 0; j < rowCount; j += 1) {
@@ -2745,7 +2748,19 @@ export function layoutColumns(
   }
   if (filled) {
     // set in rows, above
-  } else if (box.style.columnFill === 'auto' && !beforeSpanner) {
+  } else if (
+    box.style.columnFill === 'auto' &&
+    !beforeSpanner &&
+    // but while a container about it asks how tall its content is, to share
+    // out between its columns (`columnsTried`): what this one holds is
+    // shared between its own too
+    !(
+      columnsTried.current &&
+      columnsTried.current.box !== box &&
+      Number.isNaN(columnsTried.current.height) &&
+      !Number.isFinite(limit)
+    )
+  ) {
     height = Number.isFinite(limit) ? limit : strip;
     columnHeight = height;
     filled = fill(groups, from, height, height >= limit, clones?.edges);
@@ -2764,16 +2779,35 @@ export function layoutColumns(
     // balanced: the strip shared out, and no shorter than the tallest
     // thing that cannot break; then as much taller as lets the next thing
     // in, until the columns there are hold it all
+    const tried =
+      columnsTried.current?.box === box && !row ? columnsTried.current : null;
+    const at = tried ? tried.height : NaN;
     height = Math.min(
       limit,
-      Math.max(
-        strip / columns.count,
-        tallestOf(groups),
-        forcedLeast(groups, from, strip, columns.count),
-      ),
+      Number.isNaN(at)
+        ? Math.max(
+            strip / columns.count,
+            tallestOf(groups),
+            forcedLeast(groups, from, strip, columns.count),
+          )
+        : at,
     );
     filled = fill(groups, from, height, height >= limit, clones?.edges);
-    for (let pass = 0; pass < 4096; pass += 1) {
+    if (tried) {
+      // at the height it was laid out at, or not at all: a taller column
+      // cuts what is in it somewhere else (`columnsTried`)
+      if (Number.isNaN(at)) {
+        tried.fits = false;
+        tried.next = Math.min(limit, strip / columns.count);
+      } else {
+        tried.fits =
+          height >= limit ||
+          (filled.starts.length <= columns.count && !filled.over);
+        const by = Math.min(filled.shortage, tried.short);
+        tried.next = Math.min(limit, Number.isFinite(by) ? height + by : at);
+      }
+    }
+    for (let pass = 0; pass < 4096 && !tried; pass += 1) {
       if (filled.starts.length <= columns.count && !filled.over) break;
       if (height >= limit || !Number.isFinite(filled.shortage)) break;
       height = Math.min(limit, height + filled.shortage);
@@ -2988,6 +3022,56 @@ function knownHeight(box: Box, limit: number, grid?: RowGrid | null): number {
 export const columnsAround: {
   current: { box: Box; base: number; height: number } | null;
 } = { current: null };
+
+/**
+ * The multicol container being balanced about a multicol container in its
+ * flow, and the height its columns are tried at. The one inside is cut
+ * where the columns about it end, which only their height says, and that
+ * is what balancing is to find: so the content is laid out at a height, set
+ * in columns of it, and laid out again in taller ones until they hold it all
+ * (`layoutBalanced`), as Blink balances (WPT's css-multicol/
+ * multicol-breaking-005 and multicol-rule-nested-balancing-003).
+ */
+export const columnsTried: {
+  current: {
+    box: Box;
+    /** How tall the columns are this time; not a number the first time,
+     *  where the content's height is asked for with nothing in it cut. */
+    height: number;
+    /** Whether they hold it all, or can be no taller, and how tall they are
+     *  to be tried next where they do not. */
+    fits: boolean;
+    next: number;
+    /** The least a break inside a container in them missed fitting what
+     *  came after it by. */
+    short: number;
+  } | null;
+} = { current: null };
+
+/** Whether a multicol container holds another in its flow, which its columns
+ *  cut where they end: through blocks a break may fall inside alone. */
+export function holdsMulticol(box: Box): boolean {
+  return box.children.some(
+    (child) =>
+      child.kind === 'block' &&
+      flows(child) &&
+      (child.style.columns
+        ? columnsOf(child, 1) !== null
+        : !whole(child, false) && holdsMulticol(child)),
+  );
+}
+
+/** Whether the columns about a multicol container can cut its rows: it is a
+ *  block in their flow, where a float, an item and what is out of the flow
+ *  are placed some other way, which moves none of what it holds. */
+function cutAbout(box: Box, outer: Box): boolean {
+  return (
+    box.parent?.kind === 'block' &&
+    !box.isFloat &&
+    !box.outOfFlow &&
+    !wholeBetween(box, outer)
+  );
+}
 
 /** Whether a box between a multicol container and the one whose columns
  *  it is in goes whole, which carries the container with it whole. */

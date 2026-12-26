@@ -153,8 +153,10 @@ import {
   rowGridOf,
   stripShiftOf,
   columnsAround,
+  columnsTried,
   cutRowsNested,
   spannerRow,
+  holdsMulticol,
   isSpanner,
   containingParent,
   joinedGeometry,
@@ -5128,6 +5130,17 @@ function layoutInternals(
   }
   if (
     lines === null &&
+    box.style.columns &&
+    !ctx.probing &&
+    balancesAbout(box)
+  ) {
+    ctx.clamp = null;
+    layoutBalanced(box, ctx, borderBoxWidth, x, y, outerFloats);
+    ctx.clamp = outer;
+    return;
+  }
+  if (
+    lines === null &&
     (outer === null || !establishesBFC(box) || framesClamp(outer, box))
   ) {
     layoutBox(box, ctx, borderBoxWidth, x, y, outerFloats);
@@ -5225,6 +5238,64 @@ function layoutDiscarded(
   ctx.positioned.length = positioned;
   ctx.clamp = clampFromFit(box, fit);
   layoutBox(box, ctx, borderBoxWidth, x, y, outerFloats);
+}
+
+/** Whether a multicol container is balanced about one in its flow, whose
+ *  rows its columns cut: at the outermost of a few nested ones, or each
+ *  height tried of one would try every height of the one inside. */
+function balancesAbout(box: Box): boolean {
+  return (
+    columnsTried.current === null &&
+    box.kind === 'block' &&
+    box.style.columnFill !== 'auto' &&
+    box.style.columnHeight === null &&
+    columnsAround.current === null &&
+    holdsMulticol(box) &&
+    spannedRows(box) === null
+  );
+}
+
+/** The most heights a multicol container's columns are tried at. */
+const MOST_TRIED = 64;
+
+/**
+ * A multicol container balanced about another in its flow: laid out once to
+ * say how tall its content is, and then with its columns as tall as a share
+ * of that, and as much taller as lets the next thing in, until they hold it
+ * all (`columnsTried`).
+ */
+function layoutBalanced(
+  box: Box,
+  ctx: LayoutContext,
+  borderBoxWidth: number,
+  x: number,
+  y: number,
+  outerFloats?: FloatContext,
+): void {
+  const tried = {
+    box,
+    height: NaN,
+    fits: true,
+    next: NaN,
+    short: Infinity,
+  };
+  const positioned = ctx.positioned.length;
+  const decided = stripReach.decided.length;
+  columnsTried.current = tried;
+  try {
+    for (let pass = 0; pass < MOST_TRIED; pass += 1) {
+      ctx.positioned.length = positioned;
+      stripReach.decided.length = decided;
+      tried.fits = true;
+      tried.short = Infinity;
+      layoutBox(box, ctx, borderBoxWidth, x, y, outerFloats);
+      if (tried.fits || !(tried.next >= 1)) break;
+      if (tried.next <= tried.height) break;
+      tried.height = tried.next;
+    }
+  } finally {
+    columnsTried.current = null;
+  }
 }
 
 /** Whether a box is the frame of a line-clamp container in a vertical
@@ -6667,6 +6738,12 @@ function notePiece(
 function columnsHeightOf(
   box: Box,
 ): { box: Box; base: number; height: number } | null {
+  // the height a container balanced about one in it is tried at
+  const tried = columnsTried.current;
+  if (tried?.box === box) {
+    if (!(tried.height >= 1)) return null;
+    return { box, base: box.contentY, height: tried.height };
+  }
   const limit = columnLimit(box);
   const grid = rowGridOf(box, limit);
   let height = grid ? grid.height : NaN;
