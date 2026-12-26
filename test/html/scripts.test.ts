@@ -35128,6 +35128,32 @@ test("a page's function a frame's realm calls moves the page's own port and stre
   );
 });
 
+test("a blob of a frame's realm, alone and inside an object, is a blob of the page's where the frame posts it to its parent", async () => {
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'addEventListener("message", function (e) {' +
+      '  var b = e.data.b || e.data;' +
+      '  var from = e.source === document.getElementById("f").contentWindow;' +
+      '  if (!(b instanceof Blob)) { r.push(String(b)); return; }' +
+      '  b.text().then(function (t) { r.push(t + " " + b.type + " " + from);' +
+      '    if (r.length === 2) document.getElementById("out").textContent = r.join("|"); }); });' +
+      '</script><iframe id="f" src="a.html"></iframe>',
+    {
+      'a.html':
+        '<script>parent.postMessage(new Blob(["one"], { type: "text/a" }), "*");' +
+        'parent.postMessage({ b: new Blob(["two"], { type: "text/b" }) }, "*");</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'one text/a true|two text/b true',
+    logs.join('\n'),
+  );
+});
+
 test('a frame in a realm of its own is shown after its load, and the document it leaves for another is asked first and unloads in that realm as it goes', async () => {
   const lifecycle =
     'var tell = function (s) { parent.r.push(s); };' +
