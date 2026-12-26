@@ -5638,6 +5638,7 @@ has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 - `navigator.getBattery()` (Battery Status API): `devices.battery`, else the specification's default values, what a user agent answers that cannot tell.
 - `navigator.share()` and `canShare()` (Web Share API): `devices.share`, handed the data and each file's bytes after a press of the user's; with none, a share passes every check and is aborted.
 - `navigator.install()` (Web Install, tentative): every check, then aborted, since nothing here installs a web app.
+- `navigator.getGamepads()` (Gamepad): no gamepad is read, so the list is empty and `gamepadconnected` never fires; `Gamepad`, `GamepadButton`, `GamepadHapticActuator` and `GamepadEvent` are there to be found.
 - `window.viewport` (CSS Viewport 1): one segment, the viewport, and null in a frame.
 
 A folding screen is `foldingScreen` (`HtmlDisplay`): its `posture`, and the `features` across the viewport, each a fold or hinge `vertical` or `horizontal` at an `offset` with a `maskLength`, in CSS pixels.
@@ -6694,6 +6695,12 @@ An owner with no role of its own takes its behavior's, and an item with a generi
 `focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements.
 `grid`, whose navigation is in two dimensions, owns no focusgroup yet.
 
+An inline `<svg>`'s links and its elements with a `tabindex` are stops too, in
+the markup's order and where they are drawn.
+One in a `<defs>`, a `<mask>` or another element that draws nothing of its own,
+or in what a style hides, is none: it takes no focus from a script either, and
+`getClientRects()` answers no rectangle for it.
+
 **The focus is the document's to draw.** The element Tab reaches is
 `:focus` and `:focus-visible`, and every element around it `:focus-within`,
 so a page's focus styles show — the Zen Garden's `a:focus`, a 5px outline
@@ -6909,6 +6916,9 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   joshwcomeau.com waited behind a preload that was never told, and every
   later update of the page with it. A preload of anything else is asked for
   nothing and told nothing, as nothing waits on one.
+- **A preload holds no `load` of the window's**, but for a URL an element
+  shows or reads too, and what it came to is told once the script the parse
+  waits at has run, which may set the handler that hears it.
 - **A `<link rel=preload as=fetch>` or `as=track` is the document's own
   request**, a potential-CORS one by its `crossorigin`, timed with the link
   for its initiator, and told by its `load` or its `error`.
@@ -8927,6 +8937,9 @@ The root's `overscroll-behavior` is the viewport's: `contain` or `none` on an
 axis keeps a wheel the viewport has no room for on that axis from scrolling
 what is around the document, a frame's page around a frame among them.
 A scroll container's own is not acted on yet: a wheel goes on past it.
+`scroll-axis-lock: none` lets a wheel move a scroll container on both axes at
+once, and the root element's the viewport, where a gesture mostly along one
+axis is kept to it under `auto`, its initial value.
 `overflow-clip-margin` moves the edge `clip` and paint containment cut at: out
 from the box it names by its length, or in where the length is negative, the
 rounded corners moving out as a browser's do.

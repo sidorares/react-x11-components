@@ -744,6 +744,32 @@ test('selectorText is serialized as CSSOM writes a selector: quoted attribute va
   ]);
 });
 
+test('a selectorText takes a namespace prefix its sheet declares, and none it does not', async () => {
+  // CSS Namespaces 3, 5 (WPT's css/cssom/CSSStyleRule-set-selectorText-
+  // namespace): a query knows no prefix, so every one was refused
+  const out = await inPage(
+    '<style id="s">@namespace url(http://www.w3.org/1999/xhtml); @namespace svg url(http://www.w3.org/2000/svg); .none { color: red }</style><svg id="g" class="a"></svg>',
+    `var rule = document.getElementById('s').sheet.cssRules[2], r = [];
+     function set(text) {
+       rule.selectorText = text;
+       r.push(rule.selectorText + ' ' + (getComputedStyle(document.getElementById('g')).color === 'rgb(255, 0, 0)'));
+     }
+     set('svg|*.a ');
+     set('.a');
+     set('*|*.a');
+     set('html|*.a');
+     set('svg|svg:is(.a, svg|b), [svg|x="p|q"]');
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'svg|*.a true',
+    '.a false',
+    '*|*.a true',
+    '*|*.a true',
+    'svg|svg:is(.a, svg|b), [svg|x="p|q"] true',
+  ]);
+});
+
 test("a rule's selectorText set keeps the rules nested in it, which go on relative to the new selector", async () => {
   // WPT's css-nesting/set-selector-text and invalidation-004: the rule was
   // written back with its own declarations alone
@@ -1280,6 +1306,10 @@ test("an @import's prelude reads as its URL, its layer, its supports() and its m
     "url('q\"q') layer(foo.bar) supports(display: grid) screen",
     'url( b.css ) supports((font-family: layer))',
     '"c.css" screen and (foo: layer(bar))',
+    // a `layer()` with no layer's name in it is a query of the media list
+    // that never holds, and takes what follows it with it
+    '"d.css" layer() screen, print',
+    '"e.css" layer(foo bar) supports((display: grid)) screen',
   ];
   const out = await inPage(
     '<style id="s"></style>',
@@ -1320,6 +1350,14 @@ test("an @import's prelude reads as its URL, its layer, its supports() and its m
       'screen and (foo: layer(bar))',
       '@import url("c.css") screen and (foo: layer(bar));',
     ],
+    [
+      'd.css',
+      null,
+      null,
+      'not all, print',
+      '@import url("d.css") not all, print;',
+    ],
+    ['e.css', null, null, 'not all', '@import url("e.css") not all;'],
   ]);
 });
 
@@ -1692,6 +1730,35 @@ test('a media rule and a supports rule say whether their condition holds, and CS
      return [rules[0].matches, rules[1].matches, rules[2].matches, rules[3].matches, 'matches' in CSSMediaRule.prototype, CSS.supports.length];`,
   );
   assert.deepEqual(out, [true, false, true, false, true, 1]);
+});
+
+test("a style's background-position is read from its axes and sets them, and a background's position is theirs", async () => {
+  const out = await inPage(
+    '<div id="e"></div>',
+    `var e = document.getElementById('e'), r = [];
+     e.style.backgroundPosition = 'left 10px top 20px';
+     r.push(e.style.backgroundPositionX, e.style.backgroundPositionY, e.style.cssText, e.style.length);
+     e.style.backgroundPositionX = 'right 5px';
+     r.push(e.style.backgroundPosition);
+     e.style.backgroundPosition = '';
+     r.push(e.style.length);
+     e.style.background = 'url(a.png) 10px 20px / 30px 40px no-repeat';
+     r.push(e.style.backgroundPosition, e.style.backgroundPositionY);
+     e.style.backgroundPositionY = 'bottom';
+     r.push(e.style.background);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'left 10px',
+    'top 20px',
+    'background-position: left 10px top 20px;',
+    2,
+    'right 5px top 20px',
+    0,
+    '10px 20px',
+    '20px',
+    'url("a.png") 10px bottom / 30px 40px no-repeat',
+  ]);
 });
 
 test('a shorthand declared with a var() reads as written only while no later declaration sets a longhand of it', async () => {

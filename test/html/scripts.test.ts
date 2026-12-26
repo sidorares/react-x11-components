@@ -11930,6 +11930,31 @@ test('a box that is no scroll container has the scrollable overflow of what it h
   assert.equal(text, '0|32|114|20|50|32');
 });
 
+test("a text field's client box leaves its inline padding out, and its scrollWidth is its text's", async () => {
+  // w3c/csswg-drafts#13502 (WPT's css/cssom-view/client-props-input and
+  // client-scroll-props-input): it clips to its content box across and to
+  // its padding box down, where a text area clips to its padding box
+  const doc = await hosted(
+    '<style>input, textarea { appearance: none; box-sizing: content-box;' +
+      ' width: 100px; height: 60px; border: 5px solid; padding: 10px 20px }' +
+      ' #v { writing-mode: vertical-rl; padding: 20px 10px }</style>' +
+      '<input id="i"><input id="v"><textarea id="t"></textarea><p id="out"></p><script>' +
+      'function read(id) { var e = document.getElementById(id);' +
+      '  return [e.clientLeft, e.clientTop, e.clientWidth, e.clientHeight].join(); }' +
+      'var i = document.getElementById("i"), v = document.getElementById("v");' +
+      'var r = [read("i"), read("v"), read("t"), i.scrollWidth, i.scrollHeight];' +
+      'i.value = v.value = "a long value, some way past its field";' +
+      'r.push(i.scrollWidth > 150, i.scrollHeight, v.scrollHeight > 150, v.scrollWidth);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t.split('|').length > 8);
+  assert.equal(
+    text,
+    '25,5,100,80|5,25,120,60|5,5,140,80|100|80|true|80|true|120',
+  );
+});
+
 test("a page's scroll of the viewport there and back in one task is told, scroll and scrollend", async () => {
   // each move is a pending scroll event target (CSSOM View 13.1), though
   // the pane comes to where it was by its next pass (WPT's
@@ -13994,6 +14019,29 @@ test("a control's form attribute names a form in its own tree, only while it is 
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '|||true');
 });
 
+test('scrollIntoView brings what an svg holds into view, where it is drawn', async () => {
+  // CSSOM View 7.1 (WPT's css/cssom-view/scrollIntoView-svg-shape and
+  // -svg-container): a shape has no box, and nothing scrolled for one
+  const doc = await hosted(
+    '<style>body { margin: 0 } #s { overflow: auto; width: 200px; height: 200px }</style>' +
+      '<div id="s"><svg width="4000" height="4000" style="display: block">' +
+      '<rect id="r" x="1000" y="1200" width="100" height="100"/>' +
+      '<g id="g" transform="translate(2000 100)"><rect width="50" height="50"/></g>' +
+      '</svg></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      'function to(id, how) { document.getElementById(id).scrollIntoView(how);' +
+      '  r.push(s.scrollLeft + "," + s.scrollTop); }' +
+      'to("r", { block: "start", inline: "start" });' +
+      'to("r", { block: "end", inline: "end" });' +
+      'to("r", { block: "nearest", inline: "nearest" });' +
+      'to("g", { block: "start", inline: "start" });' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t.split('|').length > 3);
+  assert.equal(text, '1000,1200|900,1100|900,1100|2000,100');
+});
+
 test("scrollIntoView lines an element up by its scroller's direction: start is the right edge in rtl", async () => {
   const doc = await hosted(
     '<div id="s" style="direction:rtl;overflow:hidden;width:100px;height:50px">' +
@@ -14007,6 +14055,26 @@ test("scrollIntoView lines an element up by its scroller's direction: start is t
       '</script>',
   );
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '-200|-150');
+});
+
+test('scrollIntoView goes up the flat tree: a slot that scrolls, and what scrolls around a shadow host', async () => {
+  // CSSOM View 7.1 (WPT's css/cssom-view/scrollIntoView-should-treat-slot-
+  // as-scroll-container): the DOM's parents alone were asked
+  const doc = await hosted(
+    '<style>#s { overflow: hidden; width: 100px; height: 100px }</style>' +
+      '<div id="s"><div style="height: 300px"></div><div id="h">' +
+      '<div style="height: 200px"></div><div id="t" style="height: 100px"></div>' +
+      '</div></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s"), h = document.getElementById("h");' +
+      'var root = h.attachShadow({ mode: "closed" });' +
+      'root.innerHTML = "<slot style=display:block;overflow:hidden;height:100px></slot><p style=margin:0;height:100px></p>";' +
+      'var slot = root.firstChild, r = [];' +
+      'document.getElementById("t").scrollIntoView(); r.push(slot.scrollTop, s.scrollTop);' +
+      's.scrollTop = 0; root.lastChild.scrollIntoView(); r.push(s.scrollTop);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '200|300|400');
 });
 
 test('scrollIntoViewIfNeeded scrolls nothing for what shows already, and centres what does not, or shows as little where it is told false', async () => {
@@ -23366,6 +23434,26 @@ test('an async script waits for no sheet, and a deferred one or a module for eve
   assert.equal(
     await rootLog(doc, (t) => t.includes('module')),
     'defer:rgb(0, 0, 255) module:rgb(0, 0, 255)',
+  );
+});
+
+test("a tspan's box is where its text is written, after the text before it", async () => {
+  // SVG 2, 8.10 (WPT's css/cssom-view/cssom-getBoundingClientRect-003): it
+  // was laid out alone, from the text's corner
+  const doc = await hosted(
+    '<svg width="400" height="100"><text id="t" y="50" font-size="20">ab<tspan id="s">cd<tspan id="n">e</tspan></tspan></text></svg>' +
+      '<p id="out"></p><script>' +
+      'var box = function (id) { return document.getElementById(id).getBBox(); };' +
+      'var t = box("t"), s = box("s"), n = box("n");' +
+      'var close = function (a, b) { return Math.abs(a - b) < 0.01; };' +
+      'document.getElementById("out").textContent = [s.x > 0, close(s.x + s.width, t.x + t.width),' +
+      '  n.x > s.x, close(n.x + n.width, t.x + t.width), s.y === t.y,' +
+      '  close(document.getElementById("s").getBoundingClientRect().x - document.getElementById("t").getBoundingClientRect().x, s.x)].join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|true|true|true|true|true',
   );
 });
 

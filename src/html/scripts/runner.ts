@@ -86,6 +86,7 @@ import type {
   FetchResponse,
   FramePost,
   HostSeams,
+  ModuleOptions,
   WorkerInit,
 } from './host.js';
 import type { Popup, PopupAsk } from './popups.js';
@@ -252,16 +253,6 @@ interface Queued {
   /** An inline script whose policies are asked as its turn comes, the
    *  scripts before it having run (`_preparesLater`). */
   checkInline?: boolean;
-}
-
-/** A module's fetch options as this runner hands them to the engine, which
- *  keeps them by module (`ModuleReferrer`): the element of its graph's root,
- *  whose CORS setting and nonce its imports are fetched with, and the
- *  referrer policy they are fetched under — the root's `referrerpolicy`, or
- *  what a module's response set in its place. */
-interface ModuleOptions {
-  element: Element | null;
-  policy: string;
 }
 
 /** A script in the in-order list, and its source once it is here. */
@@ -768,6 +759,7 @@ export class ScriptRunner {
         return this._scriptFrom(url, null, true, type, element, null, {
           referrer: from?.url,
           policy: held?.policy ?? '',
+          integrity: held?.integrity,
         }).then(
           (s) =>
             s && {
@@ -1723,7 +1715,14 @@ export class ScriptRunner {
       };
       if (!this._preparedLater(request, prepare)) prepare();
     }
-    if (request.src) {
+    // a module the realm's map has, an `import()`'s or a preload's, is this
+    // script's with no request of its own, and the engine takes it from there
+    const mapped =
+      module && request.src ? this.engine.mappedModule(request.src) : null;
+    if (mapped) {
+      queued.base = request.src!;
+      queued.source = mapped.then((came) => (came ? '' : null));
+    } else if (request.src) {
       queued.base = request.src;
       queued.source = request.src.startsWith('blob:')
         ? Promise.resolve(
@@ -2663,8 +2662,13 @@ export class ScriptRunner {
     worklet: { destination: string; credentials: string } | null = null,
     /** A module another imports: the importer's URL, its referrer, and the
      *  referrer policy the importer's response set, if any, which its own
-     *  `referrerpolicy` gives way to. */
-    imported: { referrer?: string; policy: string } | null = null,
+     *  `referrerpolicy` gives way to; or one a link preloads, with the
+     *  `integrity` its body is held to. */
+    imported: {
+      referrer?: string;
+      policy: string;
+      integrity?: string;
+    } | null = null,
   ): Promise<{
     text: string;
     muted: boolean;
@@ -2672,6 +2676,7 @@ export class ScriptRunner {
     url: string;
   } | null> {
     const origin = this.host.origin;
+    const metadata = element?.attribs.integrity ?? imported?.integrity ?? '';
     // a module imported is fetched with its graph's root's CORS setting
     // (HTML's "descendant script fetch options")
     const set = corsSetting((element ?? referring)?.attribs.crossorigin);
@@ -2712,7 +2717,7 @@ export class ScriptRunner {
         (type === 'javascript' ? 'script' : type === 'css' ? 'style' : type),
       nonce:
         element || referring ? this.host.nonceOf((element ?? referring)!) : '',
-      integrity: element?.attribs.integrity ?? '',
+      integrity: metadata,
       parserInserted: !!element && !!parserDocumentOf(element),
     };
     if (!this.host.csp.request(csp, element)) return null;
@@ -2759,8 +2764,7 @@ export class ScriptRunner {
     // error (SRI 3.3.5), as is one that cannot be checked, another origin's
     // with no CORS; a script's that is is reported by hash where a policy
     // asks (CSP 3, "potentially report hash")
-    const integrity = element?.attribs.integrity ?? '';
-    if (integrity && !integrityMatches(integrity, judged.text, !judged.muted)) {
+    if (metadata && !integrityMatches(metadata, judged.text, !judged.muted)) {
       return null;
     }
     if (csp.destination === 'script' && this.host.csp.policies.length) {
