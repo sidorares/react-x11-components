@@ -44,8 +44,12 @@ import {
 } from './css/shapes.js';
 import type { DrawingUnits, ShapeStyle, ShapeStyles } from './css/shapes.js';
 import { MASK_LAYERS } from './css/shape-masks.js';
-import type { ShapeMaskImage } from './css/shape-masks.js';
-import type { ShapeMask } from './css/shape-masks.js';
+import type {
+  Rect4,
+  ShapeMask,
+  ShapeMaskImage,
+  ShapeMaskStack,
+} from './css/shape-masks.js';
 import type { RootLook } from './css/style.js';
 import type { FilterFunction } from './css/filter.js';
 import { parseFilter } from './css/filter.js';
@@ -696,11 +700,12 @@ export type FilterPainter = (
  * What draws an image layer of a drawing's element's CSS mask
  * (`ShapeMaskImage`), on the context the copy's `<mask>` is drawn on, its
  * matrix the element's user space: the image's tiles, cut to where the
- * layer may paint. The copy stands a `<foreignObject>` for the layer in the
+ * layer may paint. Or all of its layers, where they are combined otherwise
+ * than by adding them together (`ShapeMaskStack`). The copy stands a `<foreignObject>` for the layer in the
  * `<mask>`, which `SvgView` hands over as it reaches it (`MASK_IMAGES`).
  */
 export interface MaskImagePainter {
-  (layer: ShapeMaskImage, ctx: ClipContext): void;
+  (layer: ShapeMaskImage | ShapeMaskStack, ctx: ClipContext): void;
   /** Whether an image came to nothing, where it is known: such a layer is
    *  left out of the copy's `<mask>`, and a mask of such a layer alone is
    *  none (CSS Masking 1, 7.1, as every engine has it). */
@@ -709,27 +714,35 @@ export interface MaskImagePainter {
 
 /** The objects `copyTree` stood in for a mask's image layers, by the
  *  object. */
-const MASK_IMAGES = new WeakMap<Element, ShapeMaskImage>();
+const MASK_IMAGES = new WeakMap<Element, ShapeMaskImage | ShapeMaskStack>();
 
 /** Whether the rules give an element of a drawing a CSS mask with an image
  *  layer in it, which only the document can draw (`MaskImagePainter`). */
 const SHAPES_MASK_IMAGE = new WeakMap<ShapeStyles, readonly string[]>();
 
 export function shapesMaskImage(shapes: ShapeStyles | null): boolean {
-  return maskImageUrls(shapes).length > 0;
+  return maskImageUrls(shapes) !== NO_URLS;
 }
 
+/** The images of a drawing with no mask the document draws. */
+const NO_URLS: readonly string[] = [];
+
 /** The images the image layers of a drawing's elements' CSS masks are of
- *  (`shapesMaskImage`), none where nothing can draw them. */
+ *  (`shapesMaskImage`), `NO_URLS` where nothing can draw them, or where no
+ *  mask has a layer the document draws: one of an image, or combined
+ *  otherwise than by being added (`ShapeMaskStack`). */
 function maskImageUrls(shapes: ShapeStyles | null): readonly string[] {
-  if (!shapes) return [];
+  if (!shapes) return NO_URLS;
   let known = SHAPES_MASK_IMAGE.get(shapes);
   if (known === undefined) {
     const urls = new Set<string>();
+    let drawn = false;
     const images = (of: ReadonlyMap<Element, ShapeStyle>) => {
       for (const style of of.values()) {
         const m = style.mask;
-        if (!m?.startsWith(MASK_LAYERS) || !m.includes('"image":')) continue;
+        if (!m?.startsWith(MASK_LAYERS)) continue;
+        if (!m.includes('"image":') && !m.includes('"composite":')) continue;
+        drawn = true;
         try {
           const spec = JSON.parse(m.slice(MASK_LAYERS.length)) as ShapeMask;
           for (const layer of spec.layers) {
@@ -742,7 +755,7 @@ function maskImageUrls(shapes: ShapeStyles | null): readonly string[] {
     };
     images(shapes.of);
     for (const of of shapes.used?.values() ?? []) images(of);
-    known = urls.size && drawsForeignObjects() ? [...urls] : [];
+    known = drawn && drawsForeignObjects() ? [...urls] : NO_URLS;
     SHAPES_MASK_IMAGE.set(shapes, known);
   }
   return known;
@@ -4854,7 +4867,11 @@ function copyTree(
     // of that one layer alone is none: every engine draws the element
     // whole, and an element of two such layers not at all (WPT
     // bad-mask-image-svg, bad-mask-image-svg-2)
-    if (failedImages) {
+    const stacked =
+      spec.layers.some((layer) => layer.composite) &&
+      !spec.layers.some((layer) => layer.mask) &&
+      drawsForeignObjects();
+    if (failedImages && !stacked) {
       const layers = spec.layers.filter(
         (layer) => !layer.image || !failedImages.has(layer.image),
       );
@@ -4876,7 +4893,28 @@ function copyTree(
       x1 = Math.max(x1, x + w);
       y1 = Math.max(y1, y + h);
     };
-    for (const layer of spec.layers) {
+    if (stacked) {
+      // every layer on one object, which the document composites
+      // (`MaskImagePainter`): what a `<mask>` holds is only ever added
+      for (const layer of spec.layers) {
+        const at = layer.clip ?? layer.area;
+        if (at && at[2] > 0 && at[3] > 0) reach(...at);
+        for (const tile of layer.clip ? [] : (layer.tiles ?? [])) {
+          reach(...tile);
+        }
+      }
+      if (x1 > x0 && y1 > y0) {
+        const bounds: Rect4 = [x0, y0, x1 - x0, y1 - y0];
+        const object = new Element(
+          'foreignObject',
+          { x: n(x0), y: n(y0), width: n(x1 - x0), height: n(y1 - y0) },
+          [],
+        );
+        MASK_IMAGES.set(object, { stack: spec.layers, bounds });
+        content.push(object);
+      }
+    }
+    for (const layer of stacked ? [] : spec.layers) {
       if (layer.mask && layer.fill) {
         // the `<mask>` over the element's fill box, as the `mask` property
         // would draw it; a copy of it where the layer says its type

@@ -10,9 +10,13 @@
 // can hold, and its size is the store's and not the cascade's, so its layer
 // goes to the copy as its area, size, position and repetition, and the copy
 // stands a `<foreignObject>` for it that the document draws the tiles of
-// (`MaskImageJob` in `svg.ts`); until the image is in, it is a transparent
-// layer, as an image that cannot be had is (7.2). Layers are added
-// together, whatever `mask-composite` says.
+// (`MaskImagePainter` in `svg.ts`); until the image is in, it is a
+// transparent layer, as an image that cannot be had is (7.2).
+//
+// What a `<mask>` holds is added together, so layers `mask-composite`
+// combines any other way are one object the document draws, each layer on a
+// surface of its own (`ShapeMaskStack`). A `<mask>` among them is the one
+// layer the document cannot draw so, and there they are added.
 
 import type { Element } from 'domhandler';
 import type { ShapeAnimations, ShapeBox } from './shape-animations.js';
@@ -25,7 +29,13 @@ import {
   stopOffsets,
   urlOf,
 } from './style.js';
-import type { Gradient, MaskClip, MaskLayers, RepeatMode } from './style.js';
+import type {
+  Gradient,
+  MaskClip,
+  MaskComposite,
+  MaskLayers,
+  RepeatMode,
+} from './style.js';
 import { rgbaOf } from './color.js';
 import { inkColor, resolve } from './values.js';
 import type { Len } from './values.js';
@@ -69,7 +79,7 @@ export const INLINE_MASK = /(?:^|[;\s])(?:-webkit-)?mask(?:-image)?\s*:/i;
 export type Rect4 = [number, number, number, number];
 
 /** One layer of a drawing's CSS mask, as its copy draws it. */
-interface ShapeMaskLayer {
+export interface ShapeMaskLayer {
   /** Where it may paint, or null for anywhere (`no-clip`). */
   clip: Rect4 | null;
   /** A `<mask>` it is, by its id, drawn over the element's fill box
@@ -86,13 +96,16 @@ interface ShapeMaskLayer {
   stops?: [number, string, number][];
   /** Or a fetched image, by its url, laid down as a background's is in its
    *  positioning area `area` by its `size`, `position` and `repeat`, which
-   *  the copy hands the document to draw (`MaskImageJob`). */
+   *  the copy hands the document to draw (`MaskImagePainter`). */
   image?: string;
   area?: Rect4;
   size?: MaskLayers['sizes'][number];
   position?: readonly [Len, Len];
   repeat?: readonly [RepeatMode, RepeatMode];
   scale?: number;
+  /** How it is combined with the layers under it (7.8), where it is not
+   *  added to them. */
+  composite?: Exclude<MaskComposite, 'add'>;
 }
 
 /** A drawing's element's CSS mask as its copy draws it: its layers, the
@@ -140,10 +153,24 @@ export function drawingMask(
   const box = (which: MaskClip): ShapeBox =>
     clock.referenceBox(el, root, svgBox(which), own);
   const out: ShapeMaskLayer[] = [];
+  let i = count - 1;
+  // the operator of a layer is that of what is made of it and the layers
+  // under it; the bottom one has none under it
+  const add = (layer: ShapeMaskLayer): void => {
+    const composite = nth(layers.composites, i);
+    out.push(
+      composite === 'add' || i === count - 1 ? layer : { ...layer, composite },
+    );
+  };
   // the bottom layer first, as the copy paints them
-  for (let i = count - 1; i >= 0; i -= 1) {
+  for (; i >= 0; i -= 1) {
     const image = layers.images[i];
-    if (image === null) continue;
+    if (image === null) {
+      // `none` is a transparent layer all the same (7.1), which is what is
+      // left under an intersection
+      if (nth(layers.composites, i) !== 'add') add({ clip: null });
+      continue;
+    }
     const clipBox = nth(layers.clips, i);
     const clip: Rect4 | null =
       clipBox === 'no-clip' ? null : rect4(box(clipBox));
@@ -152,7 +179,7 @@ export function drawingMask(
       // a `<mask>` in the document, over the element's fill box
       if (url[0] === '#') {
         const mode = nth(layers.modes, i);
-        out.push({
+        add({
           clip,
           mask: url.slice(1),
           fill: rect4(box('fill-box')),
@@ -161,7 +188,7 @@ export function drawingMask(
       } else if (nth(layers.modes, i) !== 'luminance') {
         // a fetched image, by its alpha: what the document draws of it
         // in the copy's `<mask>`, which is composited by alpha
-        out.push({
+        add({
           clip,
           image: url,
           area: rect4(box(nth(layers.origins, i))),
@@ -191,7 +218,7 @@ export function drawingMask(
       for (const tx of xs.starts) tiles.push([tx, ty, xs.size, ys.size]);
     }
     const luminance = nth(layers.modes, i) === 'luminance';
-    out.push({
+    add({
       clip,
       tiles,
       ...linearLine(gradient, xs.size, ys.size, scale, ctx.color, luminance),
@@ -326,8 +353,17 @@ function linearLine(
   return { line, stops };
 }
 
+/** The layers of a drawing's CSS mask that are combined otherwise than by
+ *  adding them together, the bottom first, as the copy hands the document
+ *  to draw (`MaskImagePainter` in `svg.ts`), and the rectangle all of them
+ *  are in, in user units. */
+export interface ShapeMaskStack {
+  stack: readonly ShapeMaskLayer[];
+  bounds: Rect4;
+}
+
 /** An image layer of a drawing's CSS mask, as the copy hands the document
- *  to draw (`MaskImageJob` in `svg.ts`): its url, the scale its lengths are
+ *  to draw (`MaskImagePainter` in `svg.ts`): its url, the scale its lengths are
  *  device pixels at, and what lays its tiles down. */
 export type ShapeMaskImage = Required<
   Pick<ShapeMaskLayer, 'image' | 'area' | 'size' | 'position' | 'repeat'>

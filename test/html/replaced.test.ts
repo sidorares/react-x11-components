@@ -2416,6 +2416,71 @@ metric(
 );
 
 metric(
+  "a drawing's element's mask layers are combined as mask-composite says",
+  async () => {
+    // CSS Masking 1, 7.8: each layer with what those under it came to. They
+    // were added together whatever it said (WPT's mask-composite-2d)
+    const left = svgBytes(
+      `<svg ${SVG_NS} width="30" height="10">` +
+        '<rect width="20" height="10" fill="#0000ff"/></svg>',
+    );
+    const right = svgBytes(
+      `<svg ${SVG_NS} width="30" height="10">` +
+        '<rect x="10" width="20" height="10" fill="#0000ff"/></svg>',
+    );
+    const rects = (y: number, cls: string) =>
+      ['add', 'subtract', 'intersect', 'exclude']
+        .map(
+          (op, i) =>
+            `<rect class="${cls}" style="mask-composite:${op}" x="${i * 30}" ` +
+            `y="${y}" width="30" height="10" fill="#00ff00"/>`,
+        )
+        .join('');
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        'rect{mask-image:url(left.svg),url(right.svg)}' +
+        '.g{mask-image:linear-gradient(to right,#000 20px,transparent 20px),' +
+        'linear-gradient(to right,transparent 10px,#000 10px)}' +
+        '.none{mask-image:linear-gradient(#000,#000),none;' +
+        'mask-composite:intersect}</style>' +
+        `<svg width="120" height="30">${rects(0, 'i')}${rects(10, 'g')}` +
+        '<rect class="none" y="20" width="30" height="10" fill="#00ff00"/>' +
+        '</svg>',
+      { 'left.svg': left, 'right.svg': right },
+      130,
+    );
+    await act();
+    await act();
+    await act();
+    const shown = {
+      add: [true, true, true],
+      subtract: [true, false, false],
+      intersect: [false, true, false],
+      exclude: [true, false, true],
+    };
+    for (const [row, of] of [
+      [5, 'images'],
+      [15, 'gradients'],
+    ] as const) {
+      for (const [i, [op, parts]] of Object.entries(shown).entries()) {
+        for (const [k, there] of parts.entries()) {
+          await expectPixel(
+            result.ctx,
+            i * 30 + k * 10 + 5,
+            row,
+            there ? '#00ff00' : '#ffffff',
+            { message: `${op} of ${of}, part ${k}` },
+          );
+        }
+      }
+    }
+    await expectPixel(result.ctx, 15, 25, '#ffffff', {
+      message: 'nothing is in both a layer and none',
+    });
+  },
+);
+
+metric(
   "a drawing's element masked by an image that comes to nothing is drawn whole",
   async () => {
     // CSS Masking 1, 7.1: a layer whose image fails to load is ignored, and
