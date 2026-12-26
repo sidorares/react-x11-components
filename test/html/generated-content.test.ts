@@ -1648,8 +1648,9 @@ metric(
     assert.ok(Math.abs(width('i') - width('u')) < 0.1, `${width('i')}`);
     // none on the line, where the block has some
     assert.deepStrictEqual(linesIn('n'), ['aa bb cc dd ee ', 'ff gg hh']);
-    // `aa bb cc dd` fits the 240px, and `aa bb cc` over `dd eeee` is evener
-    assert.deepStrictEqual(linesIn('b'), ['aa bb cc ', 'dd eeee']);
+    // `aa bb cc dd` fits the 240px, and `aa bb`, 90px, over the 120px of the
+    // rest is evener
+    assert.deepStrictEqual(linesIn('b'), ['aa bb ', 'cc dd eeee']);
   },
 );
 
