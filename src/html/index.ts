@@ -2156,8 +2156,10 @@ export function makeHtmlHandle(
       nodeRef.current?.accessibility(element) ?? null,
     askImage: (element) => nodeRef.current?.askImage(element),
     imageSelected: (element) => nodeRef.current?.imageSelected(element) ?? '',
-    imagePixels: (element, wide) =>
-      nodeRef.current?.imagePixels(element, wide) ?? null,
+    imagePixels: (element, wide, unstyled) =>
+      nodeRef.current?.imagePixels(element, wide, unstyled) ?? null,
+    imagePixelsAt: (element, width, height) =>
+      nodeRef.current?.imagePixelsAt(element, width, height) ?? null,
     sheetResponse: (element) => nodeRef.current?.sheetResponse(element) ?? null,
     imageState: (element) =>
       nodeRef.current?.imageState(element) ?? {
@@ -2420,6 +2422,7 @@ export function makeHtmlHandle(
     svgMeasure: () => nodeRef.current?.svgMeasure() ?? null,
     svgComputed: (el: Element) => nodeRef.current?.svgComputed(el) ?? null,
     canvasText: () => nodeRef.current?.canvasText() ?? null,
+    systemColors: () => nodeRef.current?.systemColors(),
     foreignRect: (element) => nodeRef.current?.foreignRect(element) ?? null,
     mediaEnvironment: () => nodeRef.current?.mediaEnvironment() ?? '',
     pictureOf: (element: Element) =>

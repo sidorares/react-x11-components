@@ -996,14 +996,21 @@ test('a canvas draws an image with image-orientation: none as its file stores it
   );
   const el = doc.el() as unknown as {
     document: never;
-    imagePixels(img: unknown): { width: number; height: number } | null;
+    imagePixels(
+      img: unknown,
+      wide?: boolean,
+      unstyled?: boolean,
+    ): { width: number; height: number } | null;
   };
-  const size = (id: string) => {
-    const px = el.imagePixels(findById(el.document, id));
+  const size = (id: string, unstyled = false) => {
+    const px = el.imagePixels(findById(el.document, id), false, unstyled);
     return px && [px.width, px.height];
   };
   assert.deepStrictEqual(size('from'), [2, 3]);
   assert.deepStrictEqual(size('none'), [3, 2]);
+  // and `createImageBitmap` copies the image, not the element's drawing of it
+  // (WPT's imagebitmap-replication-exif-orientation)
+  assert.deepStrictEqual(size('none', true), [2, 3]);
 });
 
 /** A PNG with an `eXIf` chunk that says `orientation` put in before its
