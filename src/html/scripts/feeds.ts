@@ -942,8 +942,7 @@ export class Feed {
       const f =
         audio.frames.find(
           (g) => g.pts <= time + 0.0005 && time < g.pts + g.duration,
-        ) ??
-        audio.frames.find((g) => g.pts > time && g.pts <= time + slack);
+        ) ?? audio.frames.find((g) => g.pts > time && g.pts <= time + slack);
       if (!f) return;
       origin = f.pts;
       decodeOrigin = f.pts;
