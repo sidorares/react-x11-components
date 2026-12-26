@@ -7977,6 +7977,10 @@ export class HtmlViewNode extends Node {
             const fonts = this._fonts();
             return fonts ? faceExtentOf(fonts, style) : undefined;
           },
+          lineHeight: (style) => {
+            const fonts = this._fonts();
+            return fonts ? lineHeightOf(fonts, style) : undefined;
+          },
           controlSize: (el, kind, style) =>
             measureControl(
               el,
