@@ -2060,6 +2060,47 @@ metric(
 );
 
 metric(
+  'a gradient in user space has its percentages, and the ends it does not say, of the viewport',
+  async () => {
+    // SVG 2, 14.2.2: `x2` is 100% where nothing says, of the viewport for
+    // `userSpaceOnUse`. `SvgView` reads one user unit, so all but the first
+    // pixel of each shape was the last stop's colour (WPT's css-transforms/
+    // gradientTransform/svg-gradientTransform-combination-001)
+    const stops =
+      '<stop offset="50%" stop-color="#00ff00"/>' +
+      '<stop offset="50%" stop-color="#ff0000"/>';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="80" height="80"><defs>' +
+        `<linearGradient id="a" gradientUnits="userSpaceOnUse">${stops}</linearGradient>` +
+        '<linearGradient id="b" gradientUnits="userSpaceOnUse"' +
+        ` gradientTransform="translate(20 0) translate(20 0)">${stops}</linearGradient>` +
+        // a percentage its template says, in the units it says itself
+        `<linearGradient id="c" x2="50%">${stops}</linearGradient>` +
+        '<linearGradient id="d" gradientUnits="userSpaceOnUse" href="#c"/>' +
+        `<radialGradient id="e" gradientUnits="userSpaceOnUse">${stops}</radialGradient>` +
+        '</defs>' +
+        '<rect fill="url(#a)" width="80" height="10"/>' +
+        '<rect fill="url(#b)" y="10" width="80" height="10"/>' +
+        '<rect fill="url(#d)" y="20" width="80" height="10"/>' +
+        '<rect fill="url(#e)" y="30" width="80" height="20"/></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    const [green, red] = ['#00ff00', '#ff0000'];
+    await expectPixel(ctx, 35, 5, green, { message: 'the first half' });
+    await expectPixel(ctx, 45, 5, red, { message: 'and the second' });
+    await expectPixel(ctx, 75, 15, green, { message: 'moved by half' });
+    await expectPixel(ctx, 15, 25, green, { message: 'a quarter' });
+    await expectPixel(ctx, 25, 25, red, { message: 'and past it' });
+    // a circle of half the viewport's diagonal about its middle
+    await expectPixel(ctx, 40, 40, green, { message: 'its middle' });
+    await expectPixel(ctx, 55, 40, green, { message: 'in its half' });
+    await expectPixel(ctx, 65, 40, red, { message: 'past its half' });
+  },
+);
+
+metric(
   "a shape's transform attribute turns about its transform-origin, in its transform-box, and one that is no list of SVG's moves nothing",
   async () => {
     // CSS Transforms 1, 6 and SVG 2, 6.2: `SvgView` read no

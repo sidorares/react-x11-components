@@ -1229,6 +1229,66 @@ function singularServer(
   return false;
 }
 
+/** A gradient's coordinates and what each is where nothing says (SVG 2,
+ *  14.2.2 and 14.2.3), the viewport's side or its diagonal it is of. */
+const GRADIENT_LINES: Record<string, readonly [string, string, string][]> = {
+  lineargradient: [
+    ['x1', '0%', 'x'],
+    ['y1', '0%', 'y'],
+    ['x2', '100%', 'x'],
+    ['y2', '0%', 'y'],
+  ],
+  radialgradient: [
+    ['cx', '50%', 'x'],
+    ['cy', '50%', 'y'],
+    ['r', '50%', 'd'],
+  ],
+};
+
+/**
+ * The coordinates of a gradient in user space (`gradientUnits=
+ * "userSpaceOnUse"`, its own or its templates') that `SvgView` reads
+ * otherwise than SVG: a percentage of the viewport, which it takes for a
+ * fraction of a user unit, and one nothing says, whose default is such a
+ * percentage — `x2`, 100%, was one user unit, and all of the shape past it
+ * the last stop's colour (WPT's css-transforms/gradientTransform/
+ * svg-gradientTransform-combination-001). Each by its name with its value as
+ * written; none for a gradient in its shape's box, whose percentages
+ * `SvgView` reads as they are.
+ */
+function userSpaceCoordinates(
+  el: Element,
+  find: (id: string) => Element | null | undefined,
+): [name: string, value: string, of: string][] {
+  const names = GRADIENT_LINES[localName(el.name)];
+  if (!names) return [];
+  const chain: Element[] = [];
+  for (let at: Element | null | undefined = el; at && !chain.includes(at);) {
+    if (!GRADIENT_LINES[localName(at.name)]) break;
+    chain.push(at);
+    const href = (at.attribs.href ?? at.attribs['xlink:href'] ?? '').trim();
+    at = href.startsWith('#') ? find(href.slice(1)) : null;
+  }
+  const said = (name: string): string | undefined => {
+    for (const { attribs } of chain) {
+      const value = attribs[name] ?? attribs[name.toLowerCase()];
+      if (value !== undefined) return value.trim();
+    }
+    return undefined;
+  };
+  if (said('gradientUnits') !== 'userSpaceOnUse') return [];
+  const out: [string, string, string][] = [];
+  for (const [name, initial, of] of names) {
+    const value = said(name) ?? initial;
+    // a default of nothing is nothing either way
+    if (value === '0%') continue;
+    if (value.endsWith('%') || MATH_FUNCTION.test(value)) {
+      out.push([name, value, of]);
+    }
+  }
+  return out;
+}
+
 /** Whether something under an element blends, by its `style` or by what
  *  the rules give it. */
 export function blendsUnder(
@@ -3710,12 +3770,17 @@ function autoRadii(attribs: Record<string, string>): void {
 }
 
 function lengthsToWorkOut(root: Element): boolean {
+  const find = (id: string): Element | null =>
+    elementById(documentOf(root), id);
   const walk = (el: Element): boolean => {
     for (const child of el.children) {
       if (child.type !== 'tag') continue;
       const tag = child as Element;
       const local = localName(tag.name);
-      if (OWN_UNITS.has(local)) continue;
+      if (OWN_UNITS.has(local)) {
+        if (userSpaceCoordinates(tag, find).length) return true;
+        continue;
+      }
       // a dash pattern a `pathLength` scales (`scaleDashes`)
       if (
         tag.attribs.pathLength !== undefined ||
@@ -5280,9 +5345,22 @@ function copyTree(
         attribs.style = strokeStyle(attribs.style, diagonal(), size, lengths);
       }
     }
+    // a gradient in user space has its line of the viewport too
+    const local = localName(el.name);
+    if (resolve && viewport && GRADIENT_LINES[local]) {
+      const line = userSpaceCoordinates(el, (id) => {
+        ids ??= idsUnder(root);
+        return ids.get(id) ?? elementById(documentOf(root), id);
+      });
+      for (const [name, value, axis] of line) {
+        const of =
+          axis === 'x' ? viewport[0] : axis === 'y' ? viewport[1] : diagonal();
+        const length = geometryLength(value, of, size, lengths);
+        if (length !== null) attribs[name] = String(length);
+      }
+    }
     // an ellipse's radius that is `auto`, none or negative is its other one,
     // and so is a rectangle's corner's (SVG 2, 10.3 and 10.4)
-    const local = localName(el.name);
     if (local === 'ellipse' || local === 'rect') autoRadii(attribs);
     // a path is drawn up to its data's first error, and ntk's parser is
     // handed nothing past it (`pathDataPrefix`)
