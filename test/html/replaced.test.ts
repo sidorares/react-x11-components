@@ -3655,6 +3655,50 @@ metric(
 );
 
 metric(
+  "a paint naming another document's paint server that is not to be had is its fallback",
+  async () => {
+    // WPT's svg/linking/reftests/url-processing-fetch-properties-002, whose
+    // server is another origin's: nothing was drawn
+    const paints = svgBytes(
+      '<svg xmlns="http://www.w3.org/2000/svg"><linearGradient id="g">' +
+        '<stop stop-color="#ff0000"/></linearGradient></svg>',
+    );
+    const square = (attributes: string): string =>
+      `<svg width="20" height="20" style="display:block"><rect width="20" height="20" ${attributes}/></svg>`;
+    const far = "url('https://other.test/paints.svg#g')";
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 200, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0}.r{fill:url(gone.svg#g) #008000}</style>' +
+            square(`fill="${far} #008000"`) +
+            square(`style="fill:${far} #008000"`) +
+            square('class="r"'),
+          baseUrl: 'https://app.test/',
+          partial: false,
+          onResource: (r: { url: string; kind: string }) =>
+            r.url.startsWith('https://other.test/')
+              ? { kind: 'image' as const, bytes: paints, url: r.url }
+              : null,
+        }),
+      ),
+      { width: 240, height: 100, fonts: FONTS ?? undefined },
+    );
+    await act(() => new Promise((ok) => setTimeout(ok, 20)));
+    await act();
+    for (const [y, what] of [
+      [10, 'an attribute'],
+      [30, 'a style'],
+      [50, 'a rule'],
+    ] as const) {
+      await expectPixel(result.ctx, 10, y, '#008000', { message: what });
+    }
+  },
+);
+
+metric(
   'a drawing asks for the image a rule masks its element by, though the element draws nothing',
   async () => {
     // a browser fetches what a style names; this asks as the drawing is
@@ -5775,6 +5819,63 @@ metric(
       96,
     );
     assert.ok(text > 20, `turned: its text, beside the block (${text})`);
+  },
+);
+
+metric(
+  "a gradient's stops are its own colour, mixed in the space it says from its focal radius out, a pattern with no tile paints nothing, and a shape is painted in its paint-order",
+  async () => {
+    // WPT's svg/pservers stop-color-currentcolor-dynamic-001,
+    // gradient-color-interpolation, gradient-objectBoundingBox-absolute-units,
+    // radialgradient-basic-002 and pattern-inheritance-template-pattern-removed
+    // and svg/painting paint-order-001: ntk's `SvgView` reads none of it
+    const { result } = await render(
+      ALONE +
+        '<style>svg{color:#0000ff}.o{paint-order:stroke}</style>' +
+        '<svg width="200" height="140"><defs>' +
+        '<linearGradient id="ink" color="#00ff00"><stop stop-color="currentcolor"/></linearGradient>' +
+        '<linearGradient id="light" color-interpolation="linearRGB"><stop stop-color="#000000"/><stop offset="1" stop-color="#ffffff"/></linearGradient>' +
+        '<linearGradient id="inch" x2="1in"><stop stop-color="#ff0000"/><stop offset="1" stop-color="#ffffff"/></linearGradient>' +
+        '<radialGradient id="focal" fr="25%"><stop stop-color="#ff00ff"/><stop offset="0" stop-color="#00ff00"/><stop offset="1" stop-color="#00ff00"/></radialGradient>' +
+        '<pattern id="none" href="#gone"/>' +
+        '<pattern id="flat" width="10" height="10" viewBox="0 0 0 5"><rect width="9" height="9" fill="#ff0000"/></pattern>' +
+        '</defs>' +
+        '<rect width="20" height="20" fill="url(#ink)"/>' +
+        '<rect x="40" width="100" height="20" fill="url(#light)"/>' +
+        '<rect y="40" width="20" height="20" fill="url(#inch)"/>' +
+        '<rect x="40" y="40" width="40" height="40" fill="url(#focal)"/>' +
+        '<rect y="100" width="20" height="20" fill="url(#none) #00ff00"/>' +
+        '<rect x="40" y="100" width="20" height="20" fill="url(#flat)"/>' +
+        '<rect class="o" x="110" y="50" width="20" height="20" fill="#00ff00" stroke="#ff0000" stroke-width="20"/>' +
+        '<rect x="160" y="50" width="20" height="20" fill="color-mix(in srgb, currentColor 100%, transparent 0%)"/>' +
+        '</svg>' +
+        // and in the order its `<use>` says, with no rule in the drawing
+        // beside one that says none
+        '<svg width="100" height="40"><defs><rect id="u" x="10" y="10" width="20" height="20" fill="#00ff00" stroke="#ff0000" stroke-width="20"/></defs>' +
+        '<use href="#u" x="50"/><use href="#u" style="paint-order:stroke"/></svg>',
+      200,
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00ff00', { message: 'its own colour' });
+    // half way from black to white is 188 in light, where it is 128 in sRGB
+    await expectPixel(ctx, 90, 10, '#bcbcbc', {
+      tolerance: 6,
+      message: 'mixed in light',
+    });
+    await expectPixel(ctx, 18, 50, '#ff0303', {
+      tolerance: 4,
+      message: 'ninety-six boxes wide',
+    });
+    await expectPixel(ctx, 56, 60, '#ff00ff', { message: 'in the focus' });
+    await expectPixel(ctx, 74, 60, '#00ff00', { message: 'and out of it' });
+    await expectPixel(ctx, 10, 110, '#00ff00', { message: 'the fallback' });
+    await expectPixel(ctx, 45, 105, '#ffffff', { message: 'no tile' });
+    await expectPixel(ctx, 113, 60, '#00ff00', { message: 'fill over stroke' });
+    await expectPixel(ctx, 105, 60, '#ff0000', { message: 'and its stroke' });
+    await expectPixel(ctx, 170, 60, '#0000ff', { message: 'a mix of ink' });
+    await expectPixel(ctx, 13, 160, '#00ff00', { message: "a use's order" });
+    await expectPixel(ctx, 5, 160, '#ff0000', { message: 'and stroke' });
+    await expectPixel(ctx, 63, 160, '#ff0000', { message: 'the usual one' });
   },
 );
 

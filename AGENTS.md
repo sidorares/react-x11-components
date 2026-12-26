@@ -11510,6 +11510,12 @@ the server's own transform or its templates', is its fallback in the copy,
 or `none`. **Anything new `SvgView` reads of a paint server that the cascade
 decides is written into the copy the same way**, and joins `serversToRead`,
 or the drawing is drawn from the tree as it stands.
+A gradient's lengths in a unit, its `fr`, its stops of `currentcolor` and its
+`color-interpolation` go the same way, as stops of its own
+(`settleGradient`), and so does a shape's `paint-order`, the shape once for
+each thing it paints (`inOrder`). What is inherited there, the ink and the
+order, is kept as the copy goes down (`ink`, `order`), so **a return from
+`copy` before its end puts both back**.
 
 **A colour no context reads is worked out in the drawing's copy**
 (`coloursToWorkOut`, `workOutColours`). `SvgView` hands a paint to the context as
