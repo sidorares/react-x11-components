@@ -1877,7 +1877,7 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
       load: (m: Any, raw: string | null) => {
         const angle =
           raw === 'auto' || raw === 'auto-start-reverse' ? null : angleOf(raw);
-        m.type = raw === 'auto' ? 1 : raw === 'auto-start-reverse' ? 0 : 2;
+        m.type = raw === 'auto' ? 1 : raw === 'auto-start-reverse' ? 3 : 2;
         for (const a of m.angles) {
           a.n = angle ? angle[0] : 0;
           a.unit = angle ? angle[1] : '';
@@ -1886,7 +1886,7 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
       text: (m: Any) =>
         m.type === 1
           ? 'auto'
-          : m.type === 0
+          : m.type === 3
             ? 'auto-start-reverse'
             : m.angles.length
               ? angleText(markerAngle(m))
@@ -2231,6 +2231,7 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
     SVG_MARKER_ORIENT_UNKNOWN: 0,
     SVG_MARKER_ORIENT_AUTO: 1,
     SVG_MARKER_ORIENT_ANGLE: 2,
+    SVG_MARKER_ORIENT_AUTO_START_REVERSE: 3,
   });
   lengthAttr(E.SVGMarkerElement, 'refX');
   lengthAttr(E.SVGMarkerElement, 'refY');
@@ -2258,7 +2259,7 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
         {
           el: this,
           special: (s: Any, n: number) => {
-            if (n !== 1 && n !== 2) {
+            if (n !== 1 && n !== 2 && n !== 3) {
               throw new TypeError(
                 "Failed to set the 'baseVal' property on 'SVGAnimatedEnumeration': The enumeration value provided is invalid.",
               );

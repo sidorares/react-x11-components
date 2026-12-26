@@ -130,6 +130,8 @@ import {
   notePreferredSet,
   frameInserted,
   frameOrderOf,
+  animateClass,
+  classOf,
 } from '../dom.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -15325,13 +15327,29 @@ export class DomHost {
             continue;
           }
           let own = ANIMATED.get(el);
+          const classWas = classOf(el) ?? null;
           for (const name in attrs) {
             const v = attrs[name];
             if (v === null) own?.delete(name);
             else (own ??= new Map()).set(name, v);
+            if (name === 'class') animateClass(el, v);
           }
           if (own?.size) ANIMATED.set(el, own);
           else ANIMATED.delete(el);
+          // a class it is put in is the rules', as one a script gives it is,
+          // and `getAttribute` still answers what is written
+          if (
+            'class' in attrs &&
+            classWas !== (classOf(el) ?? null) &&
+            this._isDocument(shadowIncludingRoot(el))
+          ) {
+            this._tell(el, {
+              type: 'attributes',
+              target: el,
+              attributeName: 'class',
+              oldValue: classWas,
+            });
+          }
           // and the drawing it is in is drawn again with it, as a change
           // of an attribute nothing has, which reaches the drawing and
           // those that name it (`inlineDrawing`)
@@ -20314,7 +20332,9 @@ export class DomHost {
       change.oldValue !== undefined &&
       change.attributeName !== undefined &&
       !SAME_VALUE_STATEFUL.has(change.attributeName) &&
-      (change.target as Element).attribs?.[change.attributeName] ===
+      (change.attributeName === 'class'
+        ? classOf(change.target as Element)
+        : (change.target as Element).attribs?.[change.attributeName]) ===
         change.oldValue
     ) {
       return;

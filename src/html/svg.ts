@@ -1589,6 +1589,9 @@ export class SvgDrawing {
   /** Whether it is the document's and holds an animation of a page's
    *  SMIL, whose values it is drawn with (`ANIMATED`). */
   private _pageSmil = false;
+  /** The same, as `keptAs` is to ask it, before a first draw has read the
+   *  tree. */
+  private _animates = false;
   /** Whether a paint server in it has a transform `SvgView` would read
    *  otherwise than the copy says (`serversToRead`). */
   private _servers = false;
@@ -2247,12 +2250,19 @@ export class SvgDrawing {
     if (this._failed || !(w > 0 && h > 0)) return null;
     if (!this._from || this._from.ends.some(moved)) {
       this._from = drawnFrom(this._root);
+      this._animates =
+        !this._standalone &&
+        (holdsAnimations(this._root) || usesAnimated(this._root));
     }
     const from = this._from;
     // a rule may name what is outside the drawing, which no key here holds
     if (!from.source || shapes?.key.includes('url(')) return null;
-    // and what the page's SMIL set is in none of what it says
-    if (this._pageSmil) return null;
+    // and what the page's SMIL set is in none of what it says: asked of the
+    // tree and not of the last draw, since a drawing told of a change is made
+    // again, and one drawn by nobody yet found the raster of another moment
+    // of its animations, which it showed for good (WPT's
+    // animateMotion-animated-line)
+    if (this._animates) return null;
     let key =
       `inline|${from.source}|${w}x${h}|${scale}|${color}|${fill}|${stroke}` +
       `|${em}|${inherited}|${scheme}|${shapes?.key ?? ''}`;
