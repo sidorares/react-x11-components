@@ -2977,6 +2977,28 @@ test("an inline box's filter is run over what it has on its lines", async (t: Te
   );
 });
 
+test('a filter runs over a box in which something that draws nothing reaches past the viewer', async (t: TestContext) => {
+  // WPT's filter-unbounded-child-in-layer-plane: a child faded to nothing,
+  // turned through its perspective's eye, has no end on the page, and the
+  // filter of all the box shows was dropped as too large to run
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  const { result, node } = await render(
+    '<style>body { margin: 0 } #f { position: relative; width: 200px;' +
+      ' height: 100px; perspective: 100px; filter: drop-shadow(60px 0 #0000ff) }' +
+      ' #f i { position: absolute; top: 0; left: 0; width: 2000px; height: 100px;' +
+      ' background: red; transform: rotateY(70deg); opacity: 0 }' +
+      ' #f b { position: absolute; top: 20px; left: 20px; width: 40px;' +
+      ' height: 40px; background: #00ff00 }</style>' +
+      '<div id="f"><i></i><b></b></div>',
+  );
+  const { x, y } = view(node).abs;
+  await waitForPixel(result.ctx, x + 100, y + 40, '#0000ff', {
+    message: 'its shadow',
+  });
+  await expectPixel(result.ctx, x + 40, y + 40, '#00ff00');
+  await expectPixel(result.ctx, x + 150, y + 40, '#ffffff');
+});
+
 test('a hidden drawing draws what is visible in it again, and what a filter makes of what is not', async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   const { result } = await render(

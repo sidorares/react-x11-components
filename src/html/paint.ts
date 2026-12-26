@@ -4969,6 +4969,14 @@ function filteredFor(
           width: box.boundsWidth,
           height: box.boundsHeight,
         });
+  if (
+    own.width >= RASTER_SIDE ||
+    own.height >= RASTER_SIDE ||
+    own.width * own.height >= RASTER_LIMIT
+  ) {
+    const drawn = filteredInkDrawn(box);
+    own = (drawn && meet(own, drawn)) ?? own;
+  }
   const under = FILTERED_CANVAS.get(box);
   const area = under && !through ? canvasExtent(under.tree, options) : null;
   if (area) {
@@ -12014,7 +12022,31 @@ function drawnInk(box: Box): { ink: Rect | null; whole: boolean } {
   return { ink, whole: drawn.whole && same };
 }
 
-function unmaskedInk(box: Box): { ink: Rect | null; whole: boolean } {
+/**
+ * What a filtered box draws in its own coordinates where its ink is too large
+ * for a surface (`filteredFor`): its ink less what in it draws nothing, grown
+ * by what its filter reaches past it. A child faded to nothing that a turn
+ * takes past the viewer reaches no end of the way, and the filter of all the
+ * box shows was dropped for it. Null where that is no smaller.
+ */
+function filteredInkDrawn(box: Box): Rect | null {
+  const { ink, whole } = unmaskedInk(box, true);
+  if (!ink || whole) return null;
+  const out = filterOutsets(box.style.filter);
+  if (!out) return ink;
+  return {
+    x: ink.x - out.left,
+    y: ink.y - out.top,
+    width: ink.width + out.left + out.right,
+    height: ink.height + out.top + out.bottom,
+  };
+}
+
+function unmaskedInk(
+  box: Box,
+  /** Whether what is asked is what the box draws before its own matrix. */
+  within = false,
+): { ink: Rect | null; whole: boolean } {
   if (drawsNothing(box)) return { ink: null, whole: false };
   let whole = true;
   let parts: Rect[] | null = null;
@@ -12025,7 +12057,7 @@ function unmaskedInk(box: Box): { ink: Rect | null; whole: boolean } {
     if (!drawn.whole) whole = false;
     if (drawn.ink) (parts ??= []).push(drawn.ink);
   }
-  if (whole || box.kind === 'inline' || placedMatrix(box)) {
+  if (whole || box.kind === 'inline' || (!within && placedMatrix(box))) {
     return { ink: inkOf(box), whole };
   }
   let x1 = Infinity;
