@@ -57,6 +57,7 @@ const LIST =
   `<div id="head"></div><div id="s">${ROWS}</div><div id="foot"></div>`;
 
 const el = (node: HtmlViewNode, id: string) => findById(node.document, id)!;
+type El = ReturnType<typeof el>;
 
 /** The pane around the document: what scrolls it. */
 function paneOf(node: HtmlViewNode): { scrollY: number } {
@@ -158,6 +159,52 @@ test('the wheel goes on to the pane around the document where the scroll contain
   assert.equal(node.scrollStateOf(list)?.y, 300 - 48);
 });
 
+test('scroll-axis-lock: none scrolls a container, or the viewport where the root says it, on both axes under a wheel mostly along one', async () => {
+  // CSS Overflow 5, scroll axis locking: a gesture mostly along one axis is
+  // kept to it, as core keeps it, but where what it scrolls says `none`
+  // (WPT's css-overflow/scroll-axis-lock-none-wheel*)
+  const turn = (node: HtmlViewNode, deltaX: number, deltaY: number) =>
+    act(async () =>
+      fireEvent.wheel(node as unknown as DrawnNode, {
+        dx: 50 - node.abs.width / 2,
+        dy: 50 - node.abs.height / 2,
+        deltaX,
+        deltaY,
+        smooth: true,
+      }),
+    );
+  const list = (style: string) =>
+    '<!doctype html><style>body{margin:0}#s{width:200px;height:100px;' +
+    `overflow:scroll;${style}}#w{width:900px;height:900px}</style>` +
+    '<div id="s"><div id="w"></div></div>';
+  const scrolled = async (style: string) => {
+    const { el: node } = await renderScrolled(list(style), 300);
+    // a quarter of a notch across, two down, then on in the same gesture
+    await turn(node, 0.25, 2);
+    await turn(node, 0.25, 0);
+    const { x, y } = node.scrollStateOf(el(node, 's'))!;
+    cleanup();
+    return [x, y];
+  };
+  assert.deepEqual(await scrolled(''), [0, 96], 'kept to the axis');
+  assert.deepEqual(await scrolled('scroll-axis-lock:none'), [24, 96]);
+  // the viewport's is the root element's, and not the body's
+  const page = async (style: string) => {
+    const { el: node } = await renderScrolled(
+      `<!doctype html><html><head><style>${style}body{margin:0;width:2000px;` +
+        'height:2000px}</style></head><body></body></html>',
+      300,
+    );
+    await turn(node, 0.25, 2);
+    const pane = paneOf(node) as unknown as { scrollX: number };
+    const at = [pane.scrollX, paneOf(node).scrollY];
+    cleanup();
+    return at;
+  };
+  assert.deepEqual(await page('html{scroll-axis-lock:none}'), [12, 96]);
+  assert.deepEqual(await page('body{scroll-axis-lock:none}'), [0, 96]);
+});
+
 test('a scroll container whose origin is at its end scrolls to whole pixels at both ends, where what it holds spills a fraction past the other', async () => {
   // Chromium's: scrollLeft 0 as far right as an `rtl` container goes, and
   // -(scrollWidth - clientWidth) as far left, each a whole pixel, as
@@ -225,6 +272,28 @@ metric(
     assert.deepEqual(await thumbAt(), [255, 255, 255], 'and none after');
   },
 );
+
+test('the wheel over a field in a scroll container scrolls the container, and goes on to the page past its end', async () => {
+  // the field's widget is mounted beside the document, where core's walk
+  // out from it met nothing of the document's but the page's pane
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#s{height:100px;overflow-y:auto}</style>' +
+      '<div id="s"><input id="f" style="display:block;width:200px;height:40px">' +
+      '<div style="height:90px"></div></div><div style="height:900px"></div>',
+    300,
+  );
+  const turn = async () => {
+    const field = screen.getByRole('textbox') as unknown as DrawnNode;
+    await act(async () => fireEvent.wheel(field, { deltaY: 1 }));
+  };
+  const list = el(node, 's');
+  await turn();
+  assert.equal(node.scrollStateOf(list)?.y, 30, 'as far as the list goes');
+  assert.equal(paneOf(node).scrollY, 0, 'and the page stays');
+  await turn();
+  assert.equal(node.scrollStateOf(list)?.y, 30);
+  assert.ok(paneOf(node).scrollY > 0, 'and then the page');
+});
 
 test("the root's overscroll-behavior keeps a wheel the viewport has no room for from the box around the document", async () => {
   // CSS Overscroll Behavior 1, 3: the root's value is the viewport's, and
@@ -2274,6 +2343,57 @@ test("a sticky box keeps inside its scroll container's padding", async () => {
   }
 });
 
+test("a sticky box in a vertical flow is held by the page's sides of what scrolls it", async () => {
+  // The box is laid out in its flow's axes, a quarter turned from its
+  // scroll container's: compared as they stood, `top: 50px` held it 50px
+  // from the container's right (WPT's position-sticky-writing-modes)
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}.s{width:130px;height:200px;overflow:hidden}' +
+      '.c{width:200px;height:500px}.t{position:sticky;top:50px;width:30px;' +
+      'height:90px}</style>' +
+      '<div id="a" class="s" style="writing-mode:vertical-lr">' +
+      '<div class="c"><div id="at" class="t" style="left:20px"></div></div></div>' +
+      '<div id="b" class="s" style="writing-mode:vertical-rl">' +
+      '<div class="c"><div id="bt" class="t" style="right:20px"></div></div></div>' +
+      // straight in the scroll container, whose content is all it scrolls
+      '<div id="d" class="s" style="writing-mode:vertical-rl">' +
+      '<div id="dt" class="t"></div><div class="c"></div></div>',
+    700,
+  );
+  node.scrollElementTo(el(node, 'a'), { x: 20, y: 50 });
+  node.scrollElementTo(el(node, 'b'), { x: -25, y: 50 });
+  node.scrollElementTo(el(node, 'd'), { y: 250 });
+  await act();
+  const at = (id: string): number[] => {
+    const rect = node.elementRect(el(node, id))!;
+    return [rect.x, rect.y].map(Math.round);
+  };
+  assert.deepEqual(at('at'), [20, 50], 'left and top of a vertical-lr one');
+  assert.deepEqual(at('bt'), [80, 250], 'right and top of a vertical-rl one');
+  assert.deepEqual(at('dt'), [100, 450], 'with all it scrolls to move in');
+});
+
+test("a sticky box in a vertical flow is held by the page's sides of the viewport", async () => {
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}</style>' +
+      '<div style="writing-mode:vertical-rl;width:200px;height:900px">' +
+      '<div id="t" style="position:sticky;top:10px;width:30px;height:90px">' +
+      '</div></div>',
+    300,
+  );
+  const pane = paneOf(node) as unknown as { scrollTo(to: { y: number }): void };
+  for (const y of [0, 100, 500]) {
+    await act(() => pane.scrollTo({ y }));
+    await act();
+    const rect = node.elementRect(el(node, 't'))!;
+    assert.deepEqual(
+      [rect.x, rect.y].map(Math.round),
+      [170, y + 10],
+      `scrolled to ${y}`,
+    );
+  }
+});
+
 test('a sticky table cell keeps inside its table, not its row', async () => {
   // WPT's position-sticky-table-td-top: rows of 50px from 100px down, the
   // third row's cell sticky at 25px, its table ending at 300px
@@ -3190,4 +3310,34 @@ test('a scroll across held where the pane was short is handed over once the box 
   await act(() => node.reachMarked());
   await act();
   assert.equal(pane.scrollX, 2400, 'taken at the paint the box asked for');
+});
+
+test('a layout that leaves a scroll container less to scroll keeps it where that put it, and tells a scroll', async () => {
+  // Chromium and Firefox clamp the scroll as the layout ends, and tell it
+  // (dom/events/scrolling/scrollend-event-fired-after-layout-clamping)
+  const told: string[] = [];
+  // with no anchor to keep where it is, which would scroll it as well
+  const { el: node } = await renderScrolled(
+    LIST.replace('#s{', '#s{overflow-anchor:none;'),
+    300,
+    400,
+    { onElementScroll: (element: El) => void told.push(element.attribs.id) },
+  );
+  const list = el(node, 's');
+  node.scrollElementTo(list, { y: 200 });
+  assert.equal(node.scrollStateOf(list)?.y, 200);
+  told.length = 0;
+  const rows = [...list.children] as El[];
+  const heights = (px: number) => {
+    for (const row of rows) row.attribs.style = `height:${px}px`;
+    node.touchDocument(null);
+  };
+  heights(15);
+  assert.equal(node.scrollStateOf(list)?.y, 50, 'as far as it goes');
+  await act();
+  assert.deepEqual(told, ['s']);
+  heights(40);
+  assert.equal(node.scrollStateOf(list)?.y, 50, 'and stays there');
+  await act();
+  assert.deepEqual(told, ['s'], 'nothing more to tell');
 });
