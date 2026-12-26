@@ -57,6 +57,8 @@ const APP = 'https://app.test/';
 const OTHER = 'https://other.test/';
 
 interface Answer {
+  /** How long a script's answer takes. */
+  after?: number;
   body?: string;
   headers?: [string, string][];
 }
@@ -141,9 +143,17 @@ async function scene(
       onResource: (request: ResourceRequest) => {
         out.resources.push(request);
         const found = pages[request.url];
-        return request.kind === 'script' && typeof found === 'string'
-          ? { kind: 'script' as const, text: found }
-          : null;
+        if (request.kind !== 'script' || !found) return null;
+        if (typeof found === 'string') {
+          return { kind: 'script' as const, text: found };
+        }
+        const text = found.body ?? '';
+        // no `settle`, whose `act` begun inside a render stays open for every
+        // test after this one
+        return new Promise((r) => setTimeout(r, found.after ?? 0)).then(() => ({
+          kind: 'script' as const,
+          text,
+        }));
       },
       style: { flexGrow: 1 },
     });
@@ -366,6 +376,30 @@ test("a frame's document a script writes a script into runs it in its own realm 
   assert.equal(await until(s, 'frame load'), '');
 });
 
+test("the page's load waits for a script it wrote into a frame, and what that writes runs where it is written", async () => {
+  // WPT's document-write/iframe_005
+  const s = await scene(
+    `<iframe id=f></iframe>${script(`
+      const order = ['page'];
+      window.mark = (what) => order.push(what);
+      const d = document.getElementById('f').contentDocument;
+      d.write("<script src='${APP}slow.js'><\\/script>");
+      d.close();
+      order.push('closed');
+      onload = () => console.log('order', order.join(', '));
+    `)}`,
+    {
+      [`${APP}slow.js`]: {
+        after: 150,
+        body:
+          'parent.mark(\'slow\'); document.write("<script>parent.mark(\'written\')</" + "script>");' +
+          "parent.mark('after');",
+      },
+    },
+  );
+  assert.equal(await until(s, 'order'), 'page, closed, slow, written, after');
+});
+
 test("a frame's about:blank a script wrote a script into keeps the page's policies, its address moved or not", async () => {
   // WPT's content-security-policy/unsafe-eval/eval-blocked-in-about-blank-iframe
   // and upgrade-insecure-requests/gen/iframe-blank-inherit.meta: `open` moves
@@ -422,6 +456,27 @@ test('a sandbox with no allow-scripts runs nothing, and its noscript is what it 
   await settle();
   assert.ok(!s.logs.join('\n').includes('frame ran'), s.logs.join('\n'));
   assert.ok(!s.logs.join('\n').includes('put in ran'), s.logs.join('\n'));
+});
+
+test('a canvas in a sandbox with no allow-scripts is its fallback content, drawn and focused as any content is', async () => {
+  // HTML 4.12.5; WPT's canvas-descendants-focusability-005 and -006
+  const canvas =
+    '<canvas id=c width=20 height=20><b id=b>shown</b>' +
+    '<select><option id=o tabindex=-1>one</select></canvas>';
+  const s = await scene(
+    `<iframe id=f sandbox="allow-same-origin" srcdoc="${canvas}"></iframe>` +
+      `<iframe id=g srcdoc="${canvas}"></iframe>${script(`
+      const said = (id) => {
+        const doc = document.getElementById(id).contentDocument;
+        const b = doc.getElementById('b').getBoundingClientRect();
+        const o = doc.getElementById('o');
+        o.focus();
+        return b.width > 0 ? 'shown ' + (doc.activeElement === o) : 'canvas';
+      };
+      onload = () => console.log('drawn', said('f') + ', ' + said('g'));
+    `)}`,
+  );
+  assert.equal(await until(s, 'drawn'), 'shown false, canvas');
 });
 
 /** A frame's document with no script of its own, around a frame that runs
@@ -944,6 +999,22 @@ test("a sandbox's request says it is of no origin, and carries no cookies of the
   const asked = s.asked.find((r) => r.url === `${APP}data`)!;
   assert.equal(asked.opaqueOrigin, true);
   assert.equal(asked.credentials, 'omit');
+});
+
+test('storage access a frame has with nobody asked is told while the document that asked is still its', async () => {
+  // WPT's srcdoc-lifecycle-crash-crbug-1472607
+  const s = await scene(
+    script(`
+      const f = document.createElement('iframe');
+      f.srcdoc = 'later';
+      document.body.append(f);
+      f.contentDocument.requestStorageAccess().then(
+        () => console.log('told', f.contentDocument.URL),
+        (e) => console.log('told', e.name),
+      );
+    `),
+  );
+  assert.equal(await until(s, 'told'), 'about:blank');
 });
 
 test("a frame's document is asked for with the cookies of wherever it goes, another origin's as much as its page's", async () => {
@@ -2849,10 +2920,10 @@ test("a frame's document written with a script whose source is slow runs it, tho
 
 test("an inline script a frame's policies refuse is refused once the scripts before it ran, so one of them hears the violation", async () => {
   // WPT's content-security-policy/script-src/srcdoc-doesnt-bypass-script-src:
-  // a frame's document is parsed whole before its scripts run, and every
-  // inline script was asked of its policies as the page swept it, so the
-  // second was refused, and its violation told, before the first had added
-  // the listener that reports it
+  // every inline script of a frame parsed whole before its scripts ran was
+  // asked of its policies as the page swept it, so the second was refused,
+  // and its violation told, before the first had added the listener that
+  // reports it
   const s = await scene(
     `${`<script nonce="abc">
       const f = document.createElement('iframe');

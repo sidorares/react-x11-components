@@ -192,6 +192,33 @@ metric(
 );
 
 metric(
+  'text-justify: inter-character spaces a line with images on it, a run of them as one letter',
+  async () => {
+    // a line with an image on it was spaced at its words alone, which it may
+    // have none of (WPT's text-justify-inter-character-atomic-inline)
+    const image = '<i style="display:inline-block;width:20px;height:9px"></i>';
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;width:200px;text-align-last:justify;' +
+        'text-justify:inter-character}</style>' +
+        `<p id="p">X${image}${image}XX</p><b id="x">X</b>`,
+    );
+    const el = view(node);
+    const x = el.elementRect(findById(el.document, 'x')!)!.width;
+    const [line] = linesOf(el, 'p');
+    const [first, last] = line.texts.map((text) => extentOf(text));
+    const gap = (200 - 3 * x - 40) / 3;
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) < 0.5, `${what}: ${a}, not ${b}`);
+    near(first[0], 0, 'the first letter');
+    const at = line.atomics.map((one) => one.x);
+    near(at[0], x + gap, 'the images');
+    near(at[1], x + gap + 20, 'the two of them together');
+    near(last[0], at[1] + 20 + gap, 'the letter after them');
+    near(last[1], 200, 'the last letter');
+  },
+);
+
+metric(
   'text-align-last sets the last line, and each a forced break ends, apart',
   async () => {
     // CSS Text 3, 7.2; it was not read, and every line was set as
@@ -350,6 +377,81 @@ metric('a justified line beside a float is set from its own text', async () => {
     assert.ok(to > 199.5 && from >= 0, `a full line: ${from}..${to}`);
   }
 });
+
+metric(
+  'a justified line is spaced between its ideographs too, once between two, and not at the spaces of what is text-justify: none',
+  async () => {
+    // CSS Text 3, 7.4: Chinese and Japanese have no spaces to share a
+    // line's room out at, and stayed short of the edge (WPT's
+    // text-align-last-justify-br, text-align-justify-bidi-control), and
+    // `text-justify` applies to inline boxes (text-justify-006)
+    const plain = async (text: string): Promise<number[]> => {
+      const probe = await render(
+        `<p id="p" style="margin:0;font:20px sans-serif">${text}</p>`,
+        600,
+      );
+      const xs = carets(view(probe.node), 'p');
+      await probe.result.unmount();
+      return xs;
+    };
+    const carets = (el: ReturnType<typeof view>, id: string): number[] => {
+      const text = el.textContent();
+      const [line] = linesOf(el, id);
+      const out: number[] = [];
+      for (let at = line.textStart; at < line.textEnd; at += 1) {
+        if (/[\p{Cf}\n]/u.test(text[at])) continue;
+        out.push(el.textCaretRect(at)!.x - line.x);
+      }
+      return out;
+    };
+    const cases: [string, string, number[]][] = [
+      // how many shares are ahead of each character, and then in all
+      ['\u6771\u4eac\u90fd', '', [0, 1, 2, 2]],
+      // the break a line ends at is no letter
+      ['\u6771\u4eac<br>x', '', [0, 1, 1]],
+      ['a\u6771b', '', [0, 1, 2, 2]],
+      ['a \u6771', '', [0, 0, 1, 1]],
+      ['\u6771\u2066\u4eac\u90fd\u2069', '', [0, 1, 2, 2]],
+      ['\u6771<b>\u4eac</b>\u90fd', '', [0, 1, 2, 2]],
+      ['\u6771 \u4eac\u90fd', 'text-justify:inter-word', [0, 0, 1, 1, 1]],
+      [
+        'a <span style="text-justify:none">b c</span> d',
+        '',
+        [0, 0, 1, 1, 1, 1, 2, 2],
+      ],
+    ];
+    for (const [text, style, shares] of cases) {
+      for (const beside of ['', '<i></i>']) {
+        const from = await plain(text);
+        const { node, result } = await render(
+          '<style>body{margin:0}i{float:left;width:50px;height:50px}</style>' +
+            `<p id="p" style="margin:0;font:20px sans-serif;` +
+            `text-align-last:justify;width:300px;${style}">${beside}${text}</p>`,
+          600,
+        );
+        const el = view(node);
+        const room = beside ? 250 : 300;
+        const got = carets(el, 'p');
+        const [, right] = extentOf(linesOf(el, 'p')[0].texts.at(-1)!);
+        assert.ok(
+          Math.abs(right - 300) < 0.6,
+          `${text}${beside}: to ${right}, of ${room}`,
+        );
+        const by = shares.map((n) => n / shares.at(-1)!);
+        const last = got.length - 1;
+        const free = got[last] - got[0] - (from[last] - from[0]);
+        got.forEach((x, i) => {
+          const want = from[i] - from[0] + free * by[i];
+          assert.ok(
+            Math.abs(x - got[0] - want) < 0.6,
+            `${text}${beside} at ${i}: ${x - got[0]}, not ${want}`,
+          );
+        });
+        await result.unmount();
+      }
+    }
+  },
+);
 
 metric(
   'a paragraph an engine justifies is laid out justified once, from the text as it is',
@@ -1261,10 +1363,9 @@ metric(
       a.some((line) => line.includes('aaa bbb')),
       `aaa and bbb on one line: ${JSON.stringify(a)}`,
     );
-    // the space the element ends on is its block's to break after, at the
-    // space of no advance that stands for the one after it
+    // the space the element ends on is its block's to break after
     assert.deepStrictEqual(
-      lineTextsOf(el, 'b').map((line) => line.replace(/\u200b/g, '').trim()),
+      lineTextsOf(el, 'b').map((line) => line.trim()),
       ['AA', 'BB'],
     );
   },
@@ -1317,11 +1418,7 @@ metric(
       '<style>p{margin:0;font:10px monospace}</style>' +
         `<p id="a" style="width:100px">${spans.join(' ')}</p>`,
     );
-    // the space of no advance a line may break at, where a space after
-    // the element's own collapsed, is none a line shows
-    const lines = lineTextsOf(view(node), 'a').map((line) =>
-      line.replace(/\u200b/g, '').trim(),
-    );
+    const lines = lineTextsOf(view(node), 'a').map((line) => line.trim());
     assert.ok(lines.length > 1, JSON.stringify(lines));
     for (const line of lines) {
       assert.match(line, /^w\d(\sw\d)*$/, JSON.stringify(lines));
@@ -1351,24 +1448,54 @@ metric(
     );
     const el = view(node);
     const lines = (id: string) =>
-      lineTextsOf(el, id).map((line) => line.replace(/[\s\u200b]+$/, ''));
+      lineTextsOf(el, id).map((line) => line.trimEnd());
     assert.deepStrictEqual(lines('a'), ['12345', '67890']);
     assert.deepStrictEqual(lines('b'), ['12345 67890']);
-    // the space of no advance that stands for it is no space a line shows
-    assert.deepStrictEqual(
-      lineTextsOf(el, 'c').map((line) => line.replace(/\u200b/g, '')),
-      ['12345 67890'],
+    assert.deepStrictEqual(lineTextsOf(el, 'c'), ['12345 67890']);
+  },
+);
+
+metric(
+  'a nowrap element’s space at a line’s end takes no room, with a collapsed space after it',
+  async () => {
+    // a line's last space goes (CSS Text 3, 4.1.2), whatever its own white
+    // space, and so its element is as wide as the text before it. With a
+    // space after it that collapsed it was drawn, the element's background
+    // with it: at the end of a block (WPT's CSS2 white-space-processing-044),
+    // before a forced break, and where the line breaks after it
+    const { node } = await render(
+      '<style>div{margin:0;font:10px monospace}span{white-space:nowrap}</style>' +
+        '<div><span id="word">12345</span></div>' +
+        '<div>\n<span id="end">12345 </span>\n</div>' +
+        '<div><span id="forced">12345 </span> <br>67890</div>' +
+        '<div style="width:7ch"><span id="wrapped">12345 </span> 67890</div>' +
+        '<div style="width:7ch"><span id="held">12345 </span> ' +
+        '<span>67890</span></div>' +
+        '<div><span id="inside">12345 </span> 67890</div>',
     );
+    const el = view(node);
+    const width = (id: string) => {
+      return el.elementRect(findById(el.document, id)!)!.width;
+    };
+    const word = width('word');
+    for (const id of ['end', 'forced', 'wrapped', 'held']) {
+      assert.ok(
+        Math.abs(width(id) - word) < 0.1,
+        `${id}: ${width(id)} for ${word}`,
+      );
+    }
+    // and in a line it is there, and the element's
+    assert.ok(width('inside') > word + 3, `inside: ${width('inside')}`);
   },
 );
 
 metric(
   'a copy across a collapsed space after nowrap text takes the space alone',
   async () => {
-    // the space of no advance a line breaks at, where the space after a
-    // `nowrap` element's own collapsed, is the engine's: what the document
-    // holds, and a copy of all of it, is the text as written, with no
-    // U+200B (WPT's white-space-wrap-after-nowrap-001 breaks there)
+    // a line breaks where the space after a `nowrap` element's own
+    // collapsed, and what the document holds, and a copy of all of it, is
+    // the text with that space gone and nothing in its place (WPT's
+    // white-space-wrap-after-nowrap-001 breaks there)
     const { node } = await render(
       '<style>div{margin:0;font:10px monospace;width:10ch}</style>' +
         '<div id="a" style="white-space:nowrap"><span style="white-space:normal">' +
@@ -1376,7 +1503,7 @@ metric(
     );
     const el = view(node);
     assert.deepStrictEqual(
-      lineTextsOf(el, 'a').map((line) => line.replace(/[\s\u200b]+$/, '')),
+      lineTextsOf(el, 'a').map((line) => line.trimEnd()),
       ['12345', '67890'],
       'still a break',
     );

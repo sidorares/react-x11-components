@@ -97,7 +97,6 @@ import {
   masked,
   ROUND_CORNERS,
   scrolls,
-  SVG_INHERITED,
   urlImageOf,
   urlOf,
   WILL_CONTAIN,
@@ -282,6 +281,7 @@ import {
   shapeDocuments,
   shapeMaskImages,
   quotedFamilies,
+  svgInherited,
   shapesMaskImage,
   svgImagePlace,
   blendsUnder,
@@ -686,6 +686,9 @@ export interface PaintOptions {
    *  read back and run through its colour functions (`paintFiltered`).
    *  Absent, a filter's colour functions are not drawn. */
   filters?: FilterStore | null;
+  /** On a context that draws nothing, to ask what a drawing fills
+   *  (`svgDraws`): nothing the document keeps is asked for or changed. */
+  recording?: boolean;
   /** An element of an inline drawing's bounding box, in its user units
    *  (`svg-geometry.ts`'s `bboxOf`): what a `<filter>`'s units are of. */
   svgBox?:
@@ -10752,6 +10755,30 @@ function fillRing(
     canCurve(ctx) &&
     (!circlesFit(outerCorners, outer.width, outer.height) ||
       !circlesFit(innerCorners, inner.width, inner.height));
+  // An inside whose corners reach each other fills the outside's rectangle
+  // less itself, cut to the outside: there, what is taken from it twice is
+  // still taken from it, and out past the outer curve it is not drawn
+  if (
+    curves &&
+    ctx.save &&
+    ctx.restore &&
+    ctx.clip &&
+    ctx.rect &&
+    cornersMeet(inner, innerCorners)
+  ) {
+    ctx.save();
+    ctx.beginPath!();
+    const { x, y, width, height } = outer;
+    roundedRect(ctx, x, y, width, height, outerCorners, true);
+    ctx.clip();
+    ctx.beginPath!();
+    ctx.rect(x, y, width, height);
+    const at = inner;
+    roundedRect(ctx, at.x, at.y, at.width, at.height, innerCorners, true, true);
+    ctx.fill!('nonzero');
+    ctx.restore();
+    return;
+  }
   ctx.beginPath!();
   roundedRect(
     ctx,
@@ -14488,14 +14515,7 @@ function offsetEdge(
   edge: CornerEdge,
   reverse: boolean,
 ): void {
-  const right = x + w;
-  const bottom = y + h;
-  const outer: Pt[] = [
-    [x, y],
-    [right, y],
-    [right, bottom],
-    [x, bottom],
-  ];
+  const outer = rectPoints(x, y, w, h);
   const subpath = (points: readonly Pt[]) => {
     ctx.moveTo!(points[0][0], points[0][1]);
     for (let i = 1; i < points.length; i += 1) {
@@ -14505,6 +14525,33 @@ function offsetEdge(
   };
   // the rectangle clockwise, or anticlockwise to cut a hole
   subpath(reverse ? [...outer].reverse() : outer);
+  for (const cut of cornerRegions(x, y, w, h, shape, edge)) {
+    // against the rectangle's way round: clockwise is a positive area
+    // here, with y down
+    if (signedArea(cut) > 0 !== reverse) cut.reverse();
+    subpath(cut);
+  }
+}
+
+const rectPoints = (x: number, y: number, w: number, h: number): Pt[] => [
+  [x, y],
+  [x + w, y],
+  [x + w, y + h],
+  [x, y + h],
+];
+
+/** What of a rectangle is outside a moved edge's curve at each corner that
+ *  has any (`offsetEdge`). */
+function cornerRegions(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  shape: CornerShapes,
+  edge: CornerEdge,
+): Pt[][] {
+  const outer = rectPoints(x, y, w, h);
+  const out: Pt[][] = [];
   for (let i = 0; i < 4; i += 1) {
     const a = CORNER_AXES[i];
     const curve = offsetCorner(
@@ -14518,15 +14565,42 @@ function offsetEdge(
       shape[i],
     );
     if (!curve) continue;
-    const cut = clipPolygon([...curve, outer[i]], x, y, right, bottom);
-    if (cut.length < 3) continue;
-    const area = signedArea(cut);
-    if (Math.abs(area) < 1e-3) continue;
-    // against the rectangle's way round: clockwise is a positive area
-    // here, with y down
-    if (area > 0 !== reverse) cut.reverse();
-    subpath(cut);
+    const cut = clipPolygon([...curve, outer[i]], x, y, x + w, y + h);
+    if (cut.length < 3 || Math.abs(signedArea(cut)) < 1e-3) continue;
+    out.push(cut);
   }
+  return out;
+}
+
+/**
+ * Whether two corners of a moved edge may reach each other: a scoop's
+ * border thick for its box, whose inner curves meet across the padding box
+ * and leave nothing of it. What two of them take away is counted twice by
+ * a fill rule, so such an edge is no hole in another path (`fillRing`).
+ */
+function cornersMeet({ x, y, width, height }: Rect, c: Corners): boolean {
+  if (!c.shape || !c.edge) return false;
+  const boxes = cornerRegions(x, y, width, height, c.shape, c.edge).map(
+    (points) => {
+      const xs = points.map((p) => p[0]);
+      const ys = points.map((p) => p[1]);
+      return [
+        Math.min(...xs),
+        Math.min(...ys),
+        Math.max(...xs),
+        Math.max(...ys),
+      ];
+    },
+  );
+  return boxes.some((a, i) =>
+    boxes
+      .slice(i + 1)
+      .some(
+        (b) =>
+          Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > 1e-3 &&
+          Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > 1e-3,
+      ),
+  );
 }
 
 /** Twice a polygon's signed area, positive where it runs clockwise on a
@@ -21564,7 +21638,12 @@ function fittedTo(
  * of `display: none` is not.
  */
 export function svgDraws(box: Box, options: PaintOptions): boolean {
-  const drawn = { ...options, drawingKept: undefined, matrix: undefined };
+  const drawn = {
+    ...options,
+    drawingKept: undefined,
+    matrix: undefined,
+    recording: true,
+  };
   return (
     recordFills((ctx) => paintSvg(ctx as PaintContext, box, drawn), -1).length >
     0
@@ -21942,6 +22021,13 @@ function drawingFilterPainter(
       ): void;
     };
     const store = options.filters;
+    // what an element fills is all a recorder is asked for: a read asked
+    // for here is of an element without the HTML it holds, which this paint
+    // has none of, and was kept for the next paint to draw
+    if (options.recording) {
+      source(on);
+      return;
+    }
     const t = ctx.getTransform?.();
     if (!job.list.length) {
       if (t && ctx.setTransform) drawnAlone(ctx, job, t, options, source);
@@ -22630,10 +22716,45 @@ function foreignPainter(
   objects: ReadonlyMap<Element, ForeignObject>,
   options: PaintOptions,
 ): ForeignPainter {
-  return (el, ctx, box) => {
+  return (el, ctx, box, apart) => {
     const object = objects.get(el);
-    if (object) paintForeign(ctx as PaintContext, object, box, options);
+    if (!object) return;
+    // on a surface of the drawing's, a masked object's, the window's damage
+    // is of other pixels: cut by it, what a mask is laid over was not
+    // painted but where the two happened to meet (WPT's mask-clip-5)
+    const on = apart ? { ...options, damage: null } : options;
+    paintForeign(ctx as PaintContext, object, box, on);
   };
+}
+
+/** Whether something in a `<foreignObject>`'s tree blends: a box, or an
+ *  element of a drawing in it. Asked once a tree, which is made anew where
+ *  anything in it changes. */
+const BLENDS_INSIDE = new WeakMap<BoxTree, boolean>();
+function blendsInside(tree: BoxTree): boolean {
+  let known = BLENDS_INSIDE.get(tree);
+  if (known === undefined) {
+    const walk = (box: Box): boolean =>
+      box.style.mixBlendMode !== 'normal' ||
+      (box.replaced === 'svg' &&
+        !!box.el &&
+        blendsUnder(box.el, tree.shapeStyler?.(box)?.of ?? null)) ||
+      box.children.some(walk);
+    known = walk(tree.root);
+    BLENDS_INSIDE.set(tree, known);
+  }
+  return known;
+}
+
+/** What paints the HTML an SVG image's `<foreignObject>`s hold, laid out by
+ *  the view of the image's own document (`HtmlViewNode._imageDocument`),
+ *  whose `options` those are: all of it, whatever the paint around the image
+ *  repaints. */
+export function imageObjectPainter(
+  objects: ReadonlyMap<Element, ForeignObject>,
+  options: PaintOptions,
+): ForeignPainter {
+  return foreignPainter(objects, { ...options, damage: null });
 }
 
 /** How near a matrix's terms are to a translation's for the paint through
@@ -22695,7 +22816,9 @@ function paintForeign(
       Math.abs(m.b) < LEVEL &&
       Math.abs(m.c) < LEVEL;
     const through = level || ctx.scalesText === true || drawnAsPaths(tree.root);
-    if (alpha >= 1 && through) {
+    // an object is a stacking context, so what blends in it meets what it
+    // holds and not the drawing behind it (CSS Compositing 1, 3.2)
+    if (alpha >= 1 && through && !blendsInside(tree)) {
       if (level && ctx.setTransform) {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         paintDocument(
@@ -22785,18 +22908,6 @@ function foreignOptions(
     viewport: box,
     ...(matrix && { matrix }),
   };
-}
-
-/** What an inline `<svg>`'s drawing inherits from its box besides its
- *  paint — `stroke-width` set on a `<div>` around it, say — as the
- *  declarations its root starts from (SVG 2, 13.5). */
-function svgInherited(style: ComputedStyle): string {
-  let out = '';
-  for (const name in SVG_INHERITED) {
-    const value = style[SVG_INHERITED[name]];
-    if (value !== null) out += `${name}:${value};`;
-  }
-  return out;
 }
 
 /** A number for an SVG image, the same while it lives: its part in the key
