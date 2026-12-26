@@ -5878,7 +5878,11 @@ and no slot, no retargeting and no closed tree. `invoke` takes a step and which
 of the two passes it is in, since a target runs its capturing listeners first.
 **Anything new that dispatches goes through `dispatch`, or `runPath` with steps
 of its own**, as IndexedDB's `fireAt` does: nothing else keeps `target`,
-`composedPath()` and `window.event` true. A step's `seen` is what its listeners
+`composedPath()` and `window.event` true. **What a host's task tells goes through
+`dispatchTask`**, whose every callback has the microtasks it queued run before
+the next (HTML 8.1.4.4), as a browser does where the script stack is empty; an
+event a page's script dispatches has the script under it, and runs none.
+A step's `seen` is what its listeners
 hear it as, the window for `windowTarget`. A touch event's touches are
 retargeted at each step as well (`touchesSeenAt`, a path's touch target list),
 and against the document once it is over, so a kept `Touch` names no node of a
