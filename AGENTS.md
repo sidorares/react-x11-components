@@ -7175,6 +7175,14 @@ closes a way out a DOM binding opens by accident:
   post (`__postInto`), whose classes its streams and its ports are. Copied in
   the page's, a frame's `parent.postMessage(stream, '*', [stream])` was a
   `DataCloneError`, and `e.source` the page.
+  A function of the page's own that the frame's code called posts as the page,
+  the incumbent being the innermost script's: which it is is read off the
+  host's stack, by the file each realm compiled (`runningFile`,
+  `ScriptEngine.ranFile`), and where both ran one file it is taken for the
+  realm that was entered. **Anything new that asks whose code reached into this
+  realm asks the same**, not which realm was entered alone. And a platform
+  object of the poster's that this realm's copy finds no class for, a blob or
+  an image's data, is serialized by the poster (`foreignCloned`).
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,
