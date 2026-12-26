@@ -3281,6 +3281,20 @@ CoreText layouts, and held Speedometer's TipTap task past its time on a Mac.
 breaks as ntk does**: CJK and a dictionary's letters are `word-break.ts`'s
 and another breaker's, and stay with the probe.
 
+**`break-spaces` is read the same way, off its text as written**
+(`asWritten`, `keptRun`). Its lines are laid out with their spaces as
+no-break spaces, which an engine never hangs, so read as they are a
+line is one word. Refused instead, the block was probed a word a line, and
+Speedometer's TipTap, a book in a flex item, never finished a step. So
+**anything new that makes a kept space a no-break space goes through
+`keptRun`**, and anything that cuts a run cuts `asWritten` with it
+(`slicedRun`). Two things differ from `pre-wrap`: a kept space takes room
+and a line may break after it, two of them among them, and a word
+`break-word` cut between two lines is one word, since each line is a layout
+of its own — so `cutMidWord` takes any end but white space for a cut, and
+the lines are one text to `widestPiece`, their runs joined again
+(`joinedRuns`), each of which rounds up to a 64th on its own.
+
 **A line breaks between the words a dictionary finds in Thai, Lao, Khmer
 and Myanmar, and the engine finds none** (`DICTIONARY_LETTERS`,
 `breakOpportunities`, CSS Text 3, 5.1). UAX #14 reads their letters as SA,
