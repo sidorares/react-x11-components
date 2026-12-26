@@ -28103,6 +28103,48 @@ metric(
 );
 
 metric(
+  'an image the page selects is lit in its ::selection, which it shows through, and let go with the selection',
+  async () => {
+    // CSS Pseudo 4, 3.4: a replaced element's piece of the selection is the
+    // replaced object (WPT's active-selection-041, selection-paint-image)
+    const doc = await hosted(
+      '<style>body { margin: 0 } div { line-height: 0 } svg { display: block }' +
+        ' #a::selection, #a ::selection { background-color: #0000ff }</style>' +
+        ['a', 'b', 'c']
+          .map(
+            (id) =>
+              `<div id="${id}"><svg width="40" height="40"><rect width="40" height="40" fill="#ffff00"/></svg></div>`,
+          )
+          .join('') +
+        '<p id="out"></p><script>' +
+        'getSelection().selectAllChildren(document.getElementById("a"));' +
+        'document.getElementById("out").textContent = "set";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === 'set');
+    await settle(40);
+    const at = (id: string) => {
+      const box = doc.view.elementRect(doc.byId(id))!;
+      return colourAt(doc, box.x + 20, box.y + 20);
+    };
+    assert.match(await at('a'), /^#[78][0f][78][0f][78][0f]$/, 'half blue');
+    assert.equal(await at('b'), '#ffff00', 'not in the selection');
+    // the palette's where no rule styles it, and the other let go
+    doc.run('getSelection().selectAllChildren(document.getElementById("b"))');
+    await settle(40);
+    assert.equal(await at('a'), '#ffff00', 'no longer');
+    assert.notEqual(await at('b'), '#ffff00', "in the palette's");
+    // and with text around it, a part of one range
+    doc.run('getSelection().selectAllChildren(document.body)');
+    await settle(40);
+    assert.notEqual(await at('c'), '#ffff00', 'all of the body');
+    doc.run('getSelection().removeAllRanges()');
+    await settle(40);
+    for (const id of ['a', 'b', 'c']) assert.equal(await at(id), '#ffff00');
+  },
+);
+
+metric(
   'a drawing a script changes while it is out of the document is drawn as it is when it comes back',
   async () => {
     // What happens to a node in no document is told to nobody, so all the
