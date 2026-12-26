@@ -3632,6 +3632,43 @@ test('a vertical-lr item of a flex column keeps its lines left to right once its
   assert.strictEqual(rectOf(el, 'b').x, 10);
 });
 
+test('a field in a vertical inline grid or flex box is lined up by the middle of its text, in its own font, as in an inline block', async () => {
+  // A vertical line's baseline is the central one (CSS Inline 3), and the
+  // box's is its field's: lined up by the field's alphabetic baseline, in
+  // the box's font, it stood beside the text around it (WPT's css-align/
+  // baseline-rules/grid-item-input-type-text, whose reference is the inline
+  // block)
+  const at = async (box: string, mode: string, big: string) => {
+    const { node } = await render(
+      `<style>body{margin:0;font:16px sans-serif}.v{writing-mode:${mode}}` +
+        `.g{${box};border:5px solid;padding:1px 0 3px;margin:11px 0}` +
+        'input{appearance:none;inline-size:40px}.big{font-size:64px}</style>' +
+        `<div class="v"><span id="s" class="${big === 's' ? 'big' : ''}">B` +
+        `</span><div id="g" class="g"><input id="i" value="9" class="` +
+        `${big === 'i' ? 'big' : ''}"></div></div>`,
+      400,
+    );
+    const el = view(node);
+    const [s, g, i] = ['s', 'g', 'i'].map((id) => rectOf(el, id));
+    cleanup();
+    return [g.x - s.x, i.x - s.x, i.width];
+  };
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    for (const big of ['i', 's']) {
+      const wanted = await at('display:inline-block;line-height:0', mode, big);
+      for (const display of ['inline-grid', 'inline-flex']) {
+        const found = await at(`display:${display}`, mode, big);
+        found.forEach((x, n) =>
+          assert.ok(
+            Math.abs(x - wanted[n]) <= 0.5,
+            `${display} in ${mode}, ${big} big: ${found} for ${wanted}`,
+          ),
+        );
+      }
+    }
+  }
+});
+
 test('a block-level absolute box in an inline box of a vertical-lr flow goes on the line after it, put back across with the lines', async () => {
   // Its static position is under the line it would have broken, and the
   // flow is put back across after it is laid out (`reflectFrame`); only an

@@ -6401,7 +6401,17 @@ function atomicRaise(
         if (middle !== null && middle !== own) {
           return centralLift(fonts, parent) - own + middle;
         }
-        return centralLift(fonts, parent) - centralLift(fonts, box.style);
+        // the line it is on may be in another font than the box, as a
+        // field's text in an inline grid is (WPT's css-align/baseline-
+        // rules/grid-item-input-type-text)
+        const from = contentBaseline(box);
+        const lift =
+          from === null || box.kind === 'replaced'
+            ? 0
+            : from - withDominant(fonts, () => contentBaseline(box))!;
+        return (
+          centralLift(fonts, parent) - (lift || centralLift(fonts, box.style))
+        );
       }
     case 'top':
     case 'bottom':
@@ -6590,20 +6600,24 @@ function ownBaseline(box: Box): number | null {
     return null;
   }
   madeUpBy = null;
-  const baseline =
-    source === 'first'
-      ? firstBaselineIn(box)
-      : source === 'last'
-        ? alignmentLast(box)
-        : box.kind === 'table'
-          ? tableBaseline(box)
-          : // an inline flex box sits on its first (CSS Flexbox 8.5), where an
-            // inline block sits on its last line's
-            box.kind === 'flex'
-            ? firstBaselineIn(box)
-            : lastBaselineIn(box);
+  const baseline = contentBaseline(box);
   if (baseline === null) return null;
   return box.marginTop + (putBack(box, baseline) - box.y);
+}
+
+/** The baseline an atomic takes from what is in it, in document coordinates,
+ *  each line's its dominant one where `withDominant` asks (`ownBaseline`). */
+function contentBaseline(box: Box): number | null {
+  switch (passiveValue(box.style.passive, 'baseline-source')) {
+    case 'first':
+      return firstBaselineIn(box);
+    case 'last':
+      return alignmentLast(box);
+  }
+  if (box.kind === 'table') return tableBaseline(box);
+  // an inline flex box sits on its first (CSS Flexbox 8.5), where an inline
+  // block sits on its last line's
+  return box.kind === 'flex' ? firstBaselineIn(box) : lastBaselineIn(box);
 }
 
 /**
@@ -7232,15 +7246,21 @@ function firstLineOf(
  * it shows, as on a line (`ownBaseline`), and anything else replaced has
  * none, and has one made up from its border box. Taken for one with none,
  * an `<input>` in an inline grid stood the grid on its bottom edge, where
- * every engine stands it on the field's text.
+ * every engine stands it on the field's text. In a vertical line it is that
+ * text's central baseline where its dominant one is asked for, by `fonts` or
+ * around it (`withDominant`).
  */
-export function replacedBaseline(box: Box): number | null {
+export function replacedBaseline(
+  box: Box,
+  fonts: FontsLike | null = dominantFonts,
+): number | null {
   if (box.style.contain & CONTAIN_LAYOUT) return null;
   const control = CONTROL_BASELINES.get(box);
   if (!control || control === 'border') return null;
   // `baseline-source` is an inline-level box's
   if (control.line !== undefined) return null;
-  return box.y + controlTextBaseline(box, control);
+  const at = box.y + controlTextBaseline(box, control);
+  return fonts ? at - dominantLift(fonts, box.style) : at;
 }
 
 function childBaseline(

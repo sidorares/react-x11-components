@@ -5435,7 +5435,7 @@ function itemBaseline(
     if (found !== null) return found - item.y;
   } else {
     // a field's text (`replacedBaseline`)
-    const found = replacedBaseline(item);
+    const found = replacedBaseline(item, fonts);
     if (found !== null) return found - item.y;
   }
   return central ? item.height / 2 : item.height;
