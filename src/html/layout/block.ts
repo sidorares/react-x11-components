@@ -157,8 +157,10 @@ import {
   rowGridOf,
   stripShiftOf,
   columnsAround,
+  columnsTried,
   cutRowsNested,
   spannerRow,
+  holdsMulticol,
   isSpanner,
   containingParent,
   joinedGeometry,
@@ -257,6 +259,7 @@ import {
   combinedMarkerRun,
   advanceOf,
   fontOf,
+  TAB_ORIGINS,
 } from './inline.js';
 import type {
   DocumentRun,
@@ -4166,10 +4169,18 @@ function layoutInlineContent(
     firstLine && ctx.firstLineStyler && setsFonts(firstLine, box.style)
       ? { style: firstLine, styler: ctx.firstLineStyler }
       : undefined;
-  let result = layoutInline(
-    box,
-    restyled ? { ...options, firstLineStyle: restyled } : options,
-  );
+  const lay = () =>
+    layoutInline(
+      box,
+      restyled ? { ...options, firstLineStyle: restyled } : options,
+    );
+  let result = lay();
+  // a tab in a ruby on these lines, laid out again from where its line has
+  // it; where a float was placed with them they are left as they came
+  for (let round = 0; round < 4 && !floated; round += 1) {
+    if (!placeRubyTabs(box, ctx, result, contentWidth)) break;
+    result = lay();
+  }
   if (
     firstLine &&
     !restyled &&
@@ -4596,6 +4607,73 @@ function sizeAtomics(box: Box, ctx: LayoutContext, contentWidth: number): void {
     resolveEdges(child, contentWidth);
     layoutAtomic(child, ctx, contentWidth);
   }
+}
+
+/** Whether a ruby column's base holds a tab its white space keeps, in it or
+ *  in a ruby in it. Kept by the box, whose text is one for its life. */
+const RUBY_TABS = new WeakMap<Box, boolean>();
+function rubyTabbed(base: Box): boolean {
+  let tabbed = RUBY_TABS.get(base);
+  if (tabbed === undefined) {
+    tabbed = false;
+    const stack = [...base.children];
+    while (!tabbed && stack.length) {
+      const at = stack.pop()!;
+      if (at.kind === 'text') {
+        const { whiteSpace } = at.style;
+        tabbed =
+          (whiteSpace === 'pre' || whiteSpace === 'pre-wrap') &&
+          at.text.includes('\t');
+        continue;
+      }
+      const ruby = RUBY_COLUMNS.get(at);
+      if (ruby) stack.push(...ruby.base.children);
+      else if (at.kind === 'inline') stack.push(...at.children);
+    }
+    RUBY_TABS.set(base, tabbed);
+  }
+  return tabbed;
+}
+
+/**
+ * The ruby columns of a block's lines whose bases hold a tab, laid out
+ * again with the stops of the line they are on (CSS Text 3, 4.2, whose tab
+ * stops are the block container's): a column is an atomic inline here, laid
+ * out before the line places it, from whose own start its tabs were set
+ * (WPT's ruby-tab-in-base-001 to -003). Whether any moved, and the lines are
+ * to be made again.
+ */
+function placeRubyTabs(
+  block: Box,
+  ctx: LayoutContext,
+  result: InlineResult,
+  contentWidth: number,
+): boolean {
+  let moved = false;
+  const rtl = block.style.direction === 'rtl';
+  for (const line of result.lines) {
+    for (const placed of line.atomics) {
+      const column = placed.box;
+      const base = RUBY_COLUMNS.get(column)?.base;
+      if (!base || !rubyTabbed(base)) continue;
+      // from the edge the block's own stops are counted from to the base's
+      const within = rtl
+        ? contentWidth -
+          placed.x -
+          (base.contentX + base.contentWidth - column.x)
+        : placed.x + base.contentX - column.x;
+      const origin = (TAB_ORIGINS.get(block) ?? 0) + within;
+      if (!Number.isFinite(origin)) continue;
+      if (Math.abs((TAB_ORIGINS.get(base) ?? 0) - origin) < 1e-6) continue;
+      TAB_ORIGINS.set(base, origin);
+      LAID_OWN.delete(column);
+      forgetSizes(base);
+      resolveEdges(column, contentWidth);
+      layoutAtomic(column, ctx, contentWidth);
+      moved = true;
+    }
+  }
+  return moved;
 }
 
 /** An inline-level box that lays out as a block inside: `inline-block`, a
@@ -5186,6 +5264,17 @@ function layoutInternals(
   }
   if (
     lines === null &&
+    box.style.columns &&
+    !ctx.probing &&
+    balancesAbout(box)
+  ) {
+    ctx.clamp = null;
+    layoutBalanced(box, ctx, borderBoxWidth, x, y, outerFloats);
+    ctx.clamp = outer;
+    return;
+  }
+  if (
+    lines === null &&
     (outer === null || !establishesBFC(box) || framesClamp(outer, box))
   ) {
     layoutBox(box, ctx, borderBoxWidth, x, y, outerFloats);
@@ -5283,6 +5372,69 @@ function layoutDiscarded(
   ctx.positioned.length = positioned;
   ctx.clamp = clampFromFit(box, fit);
   layoutBox(box, ctx, borderBoxWidth, x, y, outerFloats);
+}
+
+/** Whether a multicol container is balanced about one in its flow, whose
+ *  rows its columns cut: at the outermost of a few nested ones, or each
+ *  height tried of one would try every height of the one inside. */
+function balancesAbout(box: Box): boolean {
+  return (
+    columnsTried.current === null &&
+    box.kind === 'block' &&
+    box.style.columnFill !== 'auto' &&
+    box.style.columnHeight === null &&
+    columnsAround.current === null &&
+    holdsMulticol(box) &&
+    spannedRows(box) === null
+  );
+}
+
+/** The most heights a multicol container's columns are tried at. */
+const MOST_TRIED = 64;
+
+/**
+ * A multicol container balanced about another in its flow: laid out once to
+ * say how tall its content is, and then with its columns as tall as a share
+ * of that, and as much taller as lets the next thing in, until they hold it
+ * all (`columnsTried`).
+ */
+function layoutBalanced(
+  box: Box,
+  ctx: LayoutContext,
+  borderBoxWidth: number,
+  x: number,
+  y: number,
+  outerFloats?: FloatContext,
+): void {
+  const tried = {
+    box,
+    height: NaN,
+    fits: true,
+    next: NaN,
+    short: Infinity,
+    over: false,
+  };
+  // what it holds is laid out again at each height, and none of it kept from
+  // the one before (`inMulticol`), though it is the first of the process
+  columned.any = true;
+  const positioned = ctx.positioned.length;
+  const decided = stripReach.decided.length;
+  columnsTried.current = tried;
+  try {
+    for (let pass = 0; pass < MOST_TRIED; pass += 1) {
+      ctx.positioned.length = positioned;
+      stripReach.decided.length = decided;
+      tried.fits = true;
+      tried.short = Infinity;
+      tried.over = false;
+      layoutBox(box, ctx, borderBoxWidth, x, y, outerFloats);
+      if (tried.fits || !(tried.next >= 1)) break;
+      if (tried.next <= tried.height) break;
+      tried.height = tried.next;
+    }
+  } finally {
+    columnsTried.current = null;
+  }
 }
 
 /** Whether a box is the frame of a line-clamp container in a vertical
@@ -6121,11 +6273,53 @@ function limitedByFrame(
   return out;
 }
 
+/**
+ * A frame's inline size where the root's ratio makes one of its width: no
+ * less than what the frame holds at its narrowest, unless the root clips it
+ * or has a least height of its own — the automatic minimum of a box with a
+ * ratio (CSS Sizing 4, 5.2), which down a horizontal box is its content's
+ * height (`finishHeight`). A vertical box `width: 100px; aspect-ratio: 2/1`
+ * around one 100px long was 50 (WPT's css-sizing/aspect-ratio/
+ * block-aspect-ratio-017).
+ */
+function ratioFloor(
+  box: Box,
+  frame: Box,
+  ctx: LayoutContext,
+  given: number,
+): number {
+  const { style } = box;
+  if (
+    !style.aspectRatio ||
+    style.minHeight !== AUTO ||
+    style.minHeightKeyword !== null ||
+    scrolls(style) ||
+    FLEXED_HEIGHT.has(box) ||
+    INSET_HEIGHT.has(box) ||
+    specifiedHeight(box) !== null ||
+    ratioHeight(box) === null
+  ) {
+    return given;
+  }
+  if (frame.intrinsicMinContent < 0) {
+    frame.intrinsicMinContent = measureIntrinsicWidth(
+      frame,
+      ctx,
+      MIN_CONTENT_PROBE,
+    );
+  }
+  if (frame.intrinsicMinContent <= given) return given;
+  return (
+    clampHeight(box, frame.intrinsicMinContent + box.verticalExtra) -
+    box.verticalExtra
+  );
+}
+
 /** How wide a frame is laid out, which is how tall its root's content box
  *  is (`layoutFramed`). */
 function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
   const given = frameGiven(box);
-  if (given !== null) return given;
+  if (given !== null) return ratioFloor(box, frame, ctx, given);
   // the initial containing block's, which is the viewport's height, read
   // as a percentage height on the root reads it (`readsViewportHeight`)
   let base = box.percentHeightBase;
@@ -6750,6 +6944,12 @@ function notePiece(
 function columnsHeightOf(
   box: Box,
 ): { box: Box; base: number; height: number } | null {
+  // the height a container balanced about one in it is tried at
+  const tried = columnsTried.current;
+  if (tried?.box === box) {
+    if (!(tried.height >= 1)) return null;
+    return { box, base: box.contentY, height: tried.height };
+  }
   const limit = columnLimit(box);
   const grid = rowGridOf(box, limit);
   let height = grid ? grid.height : NaN;
@@ -17484,6 +17684,17 @@ function stickyOffset(
   // its own transform has moved it, and none around it has yet: this pass
   // comes up from the leaves (`movedByTransforms`)
   const [tx, ty] = movedByTransforms(box, box.parent);
+  // in a vertical flow's frame, whose axes are not its scrollport's: what
+  // places it again after every layout reads one in the other's
+  // (`portInFrame`)
+  if (
+    framed.any &&
+    [insideX ? portX : null, insideY ? portY : null].some(
+      (port) => frameOf(box) !== (port ? frameOf(port) : null),
+    )
+  ) {
+    return [0, 0];
+  }
   // the scrollport, at its start: a scroll container's padding box, or
   // the viewport, which the document's top is at
   const px = insideX ? portX.x + portX.borderLeft : 0;
@@ -17920,19 +18131,25 @@ export function restickToViewport(
   for (const box of boxes) {
     const cb = stickyContainer(box);
     if (!cb) continue;
+    const { view, axes } = portInFrame(
+      box,
+      null,
+      port,
+      VIEWPORT_AXES.get(box) ?? 3,
+    );
     const at = placeSticky(
       box,
       cb,
       null,
-      port.x,
-      port.y,
-      port.width,
-      port.height,
+      view.x,
+      view.y,
+      view.width,
+      view.height,
       cb.contentX,
       cb.contentY,
       cb.contentWidth,
       cb.contentHeight,
-      VIEWPORT_AXES.get(box) ?? 3,
+      axes,
     );
     if (at) (moved ??= []).push(box);
   }
@@ -17945,44 +18162,97 @@ export function restickToViewport(
 function restick(box: Box, port: Box, axes = 3): boolean {
   const cb = stickyContainer(box);
   if (!cb) return false;
+  let within: CbRect = {
+    x: cb.contentX,
+    y: cb.contentY,
+    width: cb.contentWidth,
+    height: cb.contentHeight,
+  };
   // the containing block where it is the scroll container is all it
-  // scrolls, from where the scroll has its start
-  let cbx = cb.contentX;
-  let cby = cb.contentY;
-  let cbw = cb.contentWidth;
-  let cbh = cb.contentHeight;
-  if (cb === port) {
+  // scrolls, from where the scroll has its start; and so where the box is
+  // straight in the frame of one in a vertical writing mode, which stands
+  // for it
+  if (
+    cb === port ||
+    (framed.any && FRAME_ROOTS.has(cb) && cb.parent === port)
+  ) {
     const state = scrollStateOf(port);
-    cbx -= state.x;
-    cby -= state.y;
-    cbw = Math.max(cbw, state.width - port.padLeft - port.padRight);
-    cbh = Math.max(cbh, state.height - port.padTop - port.padBottom);
+    within = {
+      x: port.contentX - state.x,
+      y: port.contentY - state.y,
+      width: Math.max(
+        port.contentWidth,
+        state.width - port.padLeft - port.padRight,
+      ),
+      height: Math.max(
+        port.contentHeight,
+        state.height - port.padTop - port.padBottom,
+      ),
+    };
+    if (cb !== port) within = inFrameOf(within, port, box);
   }
   // the scrollport less the container's padding (CSS Position 3, 3.4,
   // "sticky view rectangle"): a header stuck to `top: 0` in a list with
   // padding stands below the padding
+  const { view, axes: own } = portInFrame(
+    box,
+    port,
+    {
+      x: port.x + port.borderLeft + port.padLeft,
+      y: port.y + port.borderTop + port.padTop,
+      width:
+        port.width -
+        port.borderLeft -
+        port.borderRight -
+        port.padLeft -
+        port.padRight,
+      height:
+        port.height -
+        port.borderTop -
+        port.borderBottom -
+        port.padTop -
+        port.padBottom,
+    },
+    axes,
+  );
   return placeSticky(
     box,
     cb,
     port,
-    port.x + port.borderLeft + port.padLeft,
-    port.y + port.borderTop + port.padTop,
-    port.width -
-      port.borderLeft -
-      port.borderRight -
-      port.padLeft -
-      port.padRight,
-    port.height -
-      port.borderTop -
-      port.borderBottom -
-      port.padTop -
-      port.padBottom,
-    cbx,
-    cby,
-    cbw,
-    cbh,
-    axes,
+    view.x,
+    view.y,
+    view.width,
+    view.height,
+    within.x,
+    within.y,
+    within.width,
+    within.height,
+    own,
   );
+}
+
+/**
+ * A scrollport in the axes a sticky box is laid out in, with the axes it
+ * holds the box on: those of the frame of a vertical writing mode the box is
+ * in and the scroll container, or the viewport (`port` null), is not, which
+ * is where the box's own insets are turned to (`framedStyle`). Read as they
+ * stood, a box `top: 50px` in a `vertical-rl` scroller was held 50px from
+ * its right (WPT's position-sticky-writing-modes).
+ */
+function portInFrame(
+  box: Box,
+  port: Box | null,
+  view: CbRect,
+  axes: number,
+): { view: CbRect; axes: number } {
+  if (!framed.any || frameOf(box) === (port ? frameOf(port) : null)) {
+    return { view, axes };
+  }
+  const turned = (quarterTurnsOf(box) - (port ? quarterTurnsOf(port) : 0)) & 1;
+  return {
+    view: offPage(box, port ? onPage(port, view) : view),
+    axes: turned ? ((axes & 1) << 1) | (axes >> 1) : axes,
+  };
 }
 
 /** A sticky box placed against a scrollport (`px`…`ph`) within its
@@ -18012,7 +18282,12 @@ function placeSticky(
   const was = STUCK.get(box) ?? [0, 0];
   const style = box.style;
   const [ownX, ownY] = movedByTransforms(box, cb);
-  const [withX, withY] = movedByTransforms(cb, scroller);
+  // no further than the frame it is in, past which the axes are another's
+  const frame = framed.any ? frameOf(box) : null;
+  const [withX, withY] = movedByTransforms(
+    cb,
+    frame && !(scroller && frameOf(scroller) === frame) ? frame : scroller,
+  );
   const dx = !(axes & 1)
     ? was[0]
     : stuck(
@@ -18041,7 +18316,8 @@ function placeSticky(
         ph,
         resolveOrNull(style.top, ph),
         resolveOrNull(style.bottom, ph),
-        true,
+        // a `vertical-lr` flow's block start is its frame's bottom
+        !putBackAcross(box),
       );
   const mx = dx - was[0];
   const my = dy - was[1];

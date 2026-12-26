@@ -34,6 +34,7 @@ import type {
   KeyboardEvent as X11KeyboardEvent,
   MouseEvent as X11MouseEvent,
 } from 'react-x11';
+import type { Node as ElementNode } from 'react-x11/node';
 import type { Style } from 'react-x11/style';
 
 import type {} from 'react-x11/jsx-runtime';
@@ -305,6 +306,10 @@ export interface Forms {
    *  do, to `x` and `y` from its start, each left as it is where it is
    *  undefined: false where no widget that scrolls is mounted for it. */
   scrollField(el: Element, x?: number, y?: number): boolean;
+  /** How far a text field's widget has scrolled what it holds, in logical
+   *  pixels from its start: `along` its lines, and `down` them in a text
+   *  area. Null for what is no text field or has no widget. */
+  scrolled(el: Element): { along: number; down: number } | null;
   /** Drop a `<select>`'s menu as a script's `showPicker()` does, where its
    *  widget can be asked to (`holdsOpen`): false where nothing opens — a
    *  list box, a disabled one, what has no picker here. */
@@ -585,6 +590,8 @@ export function useForms(options: FormsOptions): Forms {
   // this after the focus. And a text field that lost the focus with
   // another value than it took it with has a `change` (HTML 4.10.5.5).
   const blurred = React.useRef<Element | null>(null);
+  /** The field a page's script last selected in. */
+  const pageSelected = React.useRef<Element | null>(null);
   const holder = React.useRef<Element | null>(null);
   // What a script focused before a widget or a stop was there to take it,
   // which may be a good while on a page still loading (`owe`). The page was
@@ -613,8 +620,30 @@ export function useForms(options: FormsOptions): Forms {
     commit(el);
     fire('focusout', el, { relatedTarget: to });
   };
+  // Each field has a selection of its own, where core keeps one range lit in
+  // a window and lets a field's go, its caret left where the range ended, as
+  // another's is: what a field had as it lost the focus, or a script gave it
+  // then, is its until either of them moves.
+  const rangesHad = React.useRef(
+    new WeakMap<Element, FieldSelection>(),
+  ).current;
+  const noteRange = (el: Element): void => {
+    const field = isTextField(el) ? selectingField(widgets.fieldOf(el)) : null;
+    const now = field && selectionOf(field);
+    if (now && now.start !== now.end) rangesHad.set(el, now);
+    else rangesHad.delete(el);
+  };
+  const lostRange = (el: Element): FieldSelection | null => {
+    const had = rangesHad.get(el);
+    const field = had && selectingField(widgets.fieldOf(el));
+    if (!had || !field) return null;
+    const now = selectionOf(field);
+    const caret = had.direction === 'backward' ? had.start : had.end;
+    return now.start === caret && now.end === caret ? had : null;
+  };
   const focused = (el: Element, on: boolean) => {
     if (on) {
+      const first = !SELECTED_IN.has(el);
       SELECTED_IN.add(el);
       blurred.current = null;
       owedTo.current = null;
@@ -650,12 +679,37 @@ export function useForms(options: FormsOptions): Forms {
         if (isTextField(el)) {
           values.current.set(el, forms.value(el));
           userEdited.current.delete(el);
+          // a field nothing has selected in yet has its caret at its start
+          // as it takes the focus, as every engine has it, where core's
+          // widget mounts with it at the end; a press puts it where it lands
+          // and one core let a range of go has it again
+          const at = first ? AT_START : lostRange(el);
+          const field = selectingField(widgets.fieldOf(el));
+          if (at && (ask?.el === el || lastInput.current !== 'pointer')) {
+            if (first) forms.keepSelection(el, at);
+            field?.setSelectionRange(at.start, at.end, at.direction);
+            if (field) seen.current.set(el, selectionOf(field));
+          }
         }
+        pageSelected.current = null;
         fire('focusin', el, { relatedTarget: was });
+        // a field that selects its text as it hears of the focus keeps it
+        // selected through the press that brought it, as in Chromium and
+        // Gecko: core's press puts its caret there after this
+        if (pageSelected.current === el && lastInput.current === 'pointer') {
+          const chosen = forms.selection(el);
+          void Promise.resolve().then(() => {
+            const field = selectingField(widgets.fieldOf(el));
+            if (!chosen || !field || holder.current !== el) return;
+            field.setSelectionRange(chosen.start, chosen.end, chosen.direction);
+            seen.current.set(el, selectionOf(field));
+          });
+        }
       }
       return;
     }
     blurred.current = el;
+    noteRange(el);
     void Promise.resolve().then(() => {
       if (blurred.current !== el) return;
       blurred.current = null;
@@ -1435,6 +1489,8 @@ export function useForms(options: FormsOptions): Forms {
       // its caret at its start, as a browser's has, whatever core's widget
       // mounted with: that caret is where a user's focus puts it
       if (!SELECTED_IN.has(el)) return AT_START;
+      const lost = holder.current === el ? null : lostRange(el);
+      if (lost) return lost;
       const field = selectingField(widgets.fieldOf(el));
       if (field) return selectionOf(field);
       const end = shownText(el).length;
@@ -1489,6 +1545,7 @@ export function useForms(options: FormsOptions): Forms {
     setSelection: (el, selection) => {
       if (!isTextField(el)) return false;
       SELECTED_IN.add(el);
+      pageSelected.current = el;
       // offsets into what its widget shows, an email's white space and all
       const length = shownText(el).length;
       const end = clampOffset(selection.end, length);
@@ -1501,6 +1558,7 @@ export function useForms(options: FormsOptions): Forms {
       const field = selectingField(widgets.fieldOf(el));
       if (field) field.setSelectionRange(kept.start, kept.end, kept.direction);
       seen.current.set(el, field ? selectionOf(field) : kept);
+      noteRange(el);
       return true;
     },
     scrollField: (el, x, y) => {
@@ -1519,6 +1577,32 @@ export function useForms(options: FormsOptions): Forms {
       });
       field.scrollBy({ x: x ?? 0, y: y ?? 0 });
       return true;
+    },
+    scrolled: (el) => {
+      if (!isTextField(el)) return null;
+      // `contentBox` is core's `Node`'s, which its `TextInputNode` declares
+      // nothing of
+      const field = widgets.fieldOf(el) as
+        (TextInputNode & Pick<ElementNode, 'contentBox'>) | null;
+      if (!field) return null;
+      // core keeps how far it has scrolled to itself, and says where it draws
+      // what the field holds: past the start edge by as far as it scrolled
+      const area = tagOf(el) === 'textarea';
+      const rects = field.textRangeRects(
+        0,
+        area ? 1 : (field.textContent() ?? '').length,
+      );
+      if (!rects.length) return { along: 0, down: 0 };
+      const { x, y, width } = field.contentBox();
+      const over =
+        field.direction === 'rtl'
+          ? Math.max(...rects.map((r) => r.x + r.width)) - x - width
+          : x - Math.min(...rects.map((r) => r.x));
+      const scale = field.scale || 1;
+      return {
+        along: Math.max(0, over / scale),
+        down: area ? Math.max(0, (y - rects[0].y) / scale) : 0,
+      };
     },
     showPicker: (el) => {
       // a date field's picker is the widget's own popup, dropped from its
@@ -2324,7 +2408,10 @@ function renderControl(
         ...(rect.noScrollbar && ({ scrollbar: false } as object)),
         style: [
           field,
-          FIELD_BOX,
+          // a line of one that does not wrap is set flush by core
+          rect.bare && rect.direction === 'rtl' && !rect.noWrap
+            ? RTL_FIELD_BOX
+            : FIELD_BOX,
           {
             cursor,
             ...(rect.textAlign && { textAlign: rect.textAlign }),
@@ -2395,7 +2482,7 @@ function renderControl(
         ...(rect.bare && { caretColor: rect.bare.color }),
         style: [
           field,
-          FIELD_BOX,
+          rect.bare && rect.direction === 'rtl' ? RTL_FIELD_BOX : FIELD_BOX,
           {
             cursor,
             ...(rect.textAlign && { textAlign: rect.textAlign }),
@@ -2467,6 +2554,7 @@ function renderControl(
           // cut to it, and nothing itself: a press beside the widget is the
           // document's
           ...(rect.clip && { overflow: 'hidden', pointerEvents: 'box-none' }),
+          ...(rect.passedOver && { pointerEvents: 'none' }),
         },
       },
       hx(
@@ -2821,6 +2909,24 @@ const SELECTED_IN = new WeakSet<Element>();
  * border of a field the page drew, where the widget is only the content box.
  */
 const FIELD_BOX: Style = { width: '100%', height: '100%', outlineWidth: 0 };
+
+/**
+ * A right-to-left field the page drew is its widget and the caret's room.
+ * Core keeps two pixels at the right of such a field (`CARET_RESERVE`), where
+ * its lines start and its caret is drawn, and wrapped and set them in the
+ * rest: a text area `width: 3ch` held two letters a line. A browser draws the
+ * caret over the padding, and so does this.
+ */
+const RTL_FIELD_BOX: Style = {
+  position: 'absolute',
+  left: 0,
+  right: -2,
+  top: 0,
+  bottom: 0,
+  width: 'auto',
+  height: 'auto',
+  outlineWidth: 0,
+};
 
 /** A field's `maxlength`, which the widget enforces as it is typed into:
  *  none where it does not apply, as to a number's (HTML 4.10.5). */
