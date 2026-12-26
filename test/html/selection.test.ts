@@ -1000,7 +1000,7 @@ metric(
       '<style>::selection{background-color:transparent}text::selection{color:#00ff00}</style>' +
         '<svg width="100" height="40"><text id="t" x="0" y="30" fill="#ff0000" font-size="40">WW</text></svg>' +
         '<script>addEventListener("mousemove",(e)=>{const s=getSelection();' +
-        'if(e.clientY<80)s.selectAllChildren(document.getElementById("t"));' +
+        'if(e.clientY<20)s.selectAllChildren(document.getElementById("t"));' +
         'else s.removeAllRanges();});console.log("ready");</script>',
     );
     await page.until('ready');
@@ -1027,14 +1027,26 @@ metric(
       }
       assert.strictEqual(seen, want, why);
     };
-    const move = (dy: number): Promise<void> =>
+    const find = (n: unknown): DrawnNode | null => {
+      if (n instanceof HtmlViewNode) return n as unknown as DrawnNode;
+      for (const child of (n as { children?: unknown[] }).children ?? []) {
+        const found = find(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    const doc = find(page.result.windowNode)!;
+    const move = (y: number): Promise<void> =>
       act(async () => {
-        fireEvent.mouseMove(page.result.windowNode, { dx: 0, dy });
+        fireEvent.mouseMove(doc, {
+          dx: 50 - (doc.abs.x + doc.abs.width / 2),
+          dy: y - (doc.abs.y + doc.abs.height / 2),
+        });
       });
     await until('red', 'drawn before anything is selected');
-    await move(0);
+    await move(10);
     await until('green', 'selected');
-    await move(40);
+    await move(30);
     await until('red', 'let go of');
   },
 );
