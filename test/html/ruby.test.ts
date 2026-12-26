@@ -492,16 +492,14 @@ metric(
     const of = async (display: string) => {
       const { node } = await render(page(display));
       const el = view(node);
-      const read = (id: string) => {
-        const style = el.computedStyle(findById(el.document, id)!)!;
-        return `${style.display} ${style.rubyKind}`;
-      };
+      const read = (id: string) =>
+        el.computedStyle(findById(el.document, id)!)!.display;
       const at = { t: read('t'), c: read('c'), x: boxIn(el, 'f').x };
       cleanup();
       return at;
     };
     const ruby = await of('ruby');
-    assert.deepEqual(ruby, { t: 'inline ruby', c: 'inline ruby', x: ruby.x });
+    assert.deepEqual(ruby, { t: 'ruby', c: 'ruby', x: ruby.x });
     assert.deepEqual(await of('block ruby'), ruby);
   },
 );
