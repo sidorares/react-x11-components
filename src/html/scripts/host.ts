@@ -1022,6 +1022,13 @@ export interface FetchResponse {
    *  response's range-requested flag): an opaque one is no answer
    *  to a request with none, which a worker can hand it to. */
   rangeRequested?: boolean;
+  /** Where the network answered it from, where that is a cache, a 304's
+   *  answer to one it asked about among them: what a page's resource timing
+   *  entry says. */
+  cached?: 'memory' | 'disk' | 'revalidated';
+  /** When the first informational (1xx) response to it came, on the clock a
+   *  page reads (`performance.now()`), if any. */
+  interimAt?: number;
 }
 
 /** A page's request as the facade hands it over, with what decides
@@ -27709,7 +27716,16 @@ export class DomHost {
       status: response.status,
       headers: response.headers,
       ...(isPreflight(request) ? { preflight: true } : {}),
+      ...(response.interimAt !== undefined && {
+        interimAt: response.interimAt,
+      }),
     });
+    // the last hop's, which the entry tells of
+    if (clock) {
+      const { cached } = response;
+      clock.revalidated = cached === 'revalidated';
+      clock.cache = cached === 'revalidated' ? undefined : cached;
+    }
     return response;
   }
 
@@ -28844,6 +28860,7 @@ export class DomHost {
       hop.answered = performance.now();
       hop.status = fetched.status;
       hop.headers = fetched.headers;
+      hop.interimAt = fetched.interimAt;
     }
     if (cuts) {
       const disposition = headerOf(fetched.headers, 'content-disposition');
