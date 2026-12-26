@@ -551,6 +551,47 @@ metric(
   },
 );
 
+test('a turned box columns broke has the edges its fragments would have as boxes of their own', async () => {
+  // WPT's css-break/transform-006: an edge a matrix turns is half covered
+  // pixels, and the clip along it covered them by half again
+  const turned = (height: number) =>
+    `<div style="transform:rotate(25deg);background:#0000ff;` +
+    `height:${height}px"></div>`;
+  const draw = async (html: string) => {
+    const { node, result } = await render(
+      '<!DOCTYPE html><style>body{margin:0;background:#fff}</style>' +
+        `<div style="padding:40px">${html}</div>`,
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    return Array.from(
+      await pixelsIn(result.ctx, {
+        x: abs.x,
+        y: abs.y,
+        width: 220,
+        height: 140,
+      }),
+    );
+  };
+  const broken = await draw(
+    '<div style="columns:2;gap:40px;column-fill:auto;width:140px;' +
+      `height:50px">${turned(80)}</div>`,
+  );
+  await cleanup();
+  const apart = await draw(
+    '<div style="display:flex;gap:40px;width:140px;height:50px">' +
+      `<div style="width:50px">${turned(50)}</div>` +
+      `<div style="width:50px">${turned(30)}</div></div>`,
+  );
+  let off = 0;
+  for (let i = 0; i < apart.length; i += 1)
+    if (apart[i] !== broken[i]) off += 1;
+  assert.ok(
+    apart.some((v) => v !== 255),
+    'something is drawn',
+  );
+  assert.strictEqual(off, 0, 'the same pixels');
+});
+
 metric(
   'a fragment scaled from a fraction of a pixel down is cut where its pieces are, and leaves no line at its head',
   async () => {

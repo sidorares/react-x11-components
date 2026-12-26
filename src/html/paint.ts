@@ -3410,7 +3410,7 @@ function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
           box,
           options,
           each[i]!,
-          fragmentRegion(box, pieces, piece),
+          fragmentRegion(box, pieces, piece, !squareOn(each[i]!)),
           piece,
         );
       });
@@ -3497,6 +3497,8 @@ function fragmentRegion(
   box: Box,
   pieces: readonly ColumnPiece[],
   piece: ColumnPiece,
+  /** Whether its matrix leaves its sides level with the page's no more. */
+  turned: boolean,
 ): { x: number; y: number; width: number; height: number } {
   const x = piece.x;
   const right = piece.x + piece.width;
@@ -3515,7 +3517,19 @@ function fragmentRegion(
       bottom = Math.max(bottom, child.boundsY + child.boundsHeight);
     }
   }
-  return { x, y: top, width: right - x, height: bottom - top };
+  // and a pixel of the room on each side of the column where there is room,
+  // so that an edge the matrix leaves half covered is not halved again
+  const alone = (from: number, to: number): boolean =>
+    !pieces.some((o) => o !== piece && o.x < to && o.x + o.width > from);
+  const before = turned && alone(x - 2, x) ? 1 : 0;
+  const after = turned && alone(right, right + 2) ? 1 : 0;
+  const down = turned ? 1 : 0;
+  return {
+    x: x - before,
+    y: top - down,
+    width: right - x + before + after,
+    height: bottom - top + 2 * down,
+  };
 }
 
 /** `paintTurned`'s box through `matrix`, and only what `region` holds of it
@@ -9096,6 +9110,11 @@ function pieceRules(
   };
 }
 
+/** Whether a matrix keeps a rectangle's sides level with the page's. */
+function squareOn([a, b, c, d]: Matrix): boolean {
+  return (b === 0 && c === 0) || (a === 0 && d === 0);
+}
+
 /**
  * The background and the borders of a block a column break falls inside
  * (CSS Multi-column 1), a piece at a time: drawn in each column as the
@@ -9206,7 +9225,21 @@ function paintColumnPieces(
     }
     ctx.save();
     ctx.beginPath();
-    ctx.rect(left, top, right - left, bottom - top);
+    // through a matrix that turns the box its own edges are half covered
+    // pixels, which a clip along them would halve again: the cut is only
+    // where a break is
+    const past = options.matrix && !squareOn(options.matrix) ? 1 : 0;
+    const over = past && piece.y <= piece.wholeY + 0.5 ? past : 0;
+    const under =
+      past && piece.y + piece.height >= piece.wholeY + piece.wholeHeight - 0.5
+        ? past
+        : 0;
+    ctx.rect(
+      left - past,
+      top - over,
+      right - left + 2 * past,
+      bottom - top + over + under,
+    );
     ctx.clip();
     paintLayers(ctx, frame, options, frameImages(ctx, frame, options));
     if (shadows) paintShadows(ctx, frame, options, true);
