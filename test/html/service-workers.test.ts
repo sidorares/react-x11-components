@@ -428,6 +428,40 @@ test('an undefined posted either way between a page and its worker is undefined 
   );
 });
 
+test("a container's method called on a frame's container goes by the frame's address, and on what is none rejects", async (t) => {
+  // WPT's multi-globals/url-parsing: the script was looked for beside the page
+  const site = await serve(
+    {
+      '/sub/sw.js': 'onfetch = null;',
+      '/sub/frame': '<!doctype html><p>a frame</p>',
+      '/page': `<!doctype html><p id="out"></p><script>
+        var f = document.createElement('iframe'); f.src = '/sub/frame';
+        f.onload = async function () {
+          var mine = navigator.serviceWorker, theirs = f.contentWindow.navigator.serviceWorker, said = [];
+          var r = await mine.register.call(theirs, 'sw.js');
+          said.push(new URL((r.installing || r.waiting || r.active).scriptURL).pathname, new URL(r.scope).pathname);
+          var got = await mine.getRegistration.call(theirs, 'sw.js');
+          said.push(got && new URL(got.scope).pathname, String(await mine.getRegistration('sw.js')));
+          await mine.register.call({}, 'sw.js').catch(function (e) { said.push(e.name); });
+          said.push(mine.register.length, mine.register.name);
+          document.getElementById('out').textContent = said.join(' ');
+        };
+        document.body.append(f);
+        </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    '/sub/sw.js /sub/ /sub/ undefined TypeError 1 register',
+    page.logs.join('\n'),
+  );
+});
+
 test('a port a worker posts to itself is heard at both its ends, and one sent along it too', async (t) => {
   // WPT's ServiceWorkerGlobalScope/postmessage: both ends of the wire were
   // kept in the worker's realm under one name, so neither heard the other.

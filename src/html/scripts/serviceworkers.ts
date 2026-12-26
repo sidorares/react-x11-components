@@ -720,6 +720,32 @@ export function installServiceWorkers(
       configurable: true,
     });
   }
+  // called on another window's container — a frame's, through this one's
+  // method — each is that window's to do: its URLs are parsed against its
+  // address (Service Workers 1, "register": the relevant settings object of
+  // `this`)
+  for (const name of ['register', 'getRegistration', 'getRegistrations']) {
+    const proto: Any = ServiceWorkerContainer.prototype;
+    const own = proto[name];
+    const made = {
+      [name](this: Any, ...args: Any[]): Any {
+        if (this === container) return own.apply(this, args);
+        const theirs =
+          Object.prototype.toString.call(this) ===
+          '[object ServiceWorkerContainer]'
+            ? this[name]
+            : null;
+        return typeof theirs === 'function' && theirs !== made
+          ? theirs.apply(this, args)
+          : rejected(new TypeError('Illegal invocation'));
+      },
+    }[name] as Any;
+    Object.defineProperty(made, 'length', {
+      value: own.length,
+      configurable: true,
+    });
+    Object.defineProperty(proto, name, { value: made });
+  }
   idlAttributes(ServiceWorkerContainer);
   const container = new ServiceWorkerContainer(KEY);
 
