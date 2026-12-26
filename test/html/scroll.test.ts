@@ -158,6 +158,52 @@ test('the wheel goes on to the pane around the document where the scroll contain
   assert.equal(node.scrollStateOf(list)?.y, 300 - 48);
 });
 
+test('scroll-axis-lock: none scrolls a container, or the viewport where the root says it, on both axes under a wheel mostly along one', async () => {
+  // CSS Overflow 5, scroll axis locking: a gesture mostly along one axis is
+  // kept to it, as core keeps it, but where what it scrolls says `none`
+  // (WPT's css-overflow/scroll-axis-lock-none-wheel*)
+  const turn = (node: HtmlViewNode, deltaX: number, deltaY: number) =>
+    act(async () =>
+      fireEvent.wheel(node as unknown as DrawnNode, {
+        dx: 50 - node.abs.width / 2,
+        dy: 50 - node.abs.height / 2,
+        deltaX,
+        deltaY,
+        smooth: true,
+      }),
+    );
+  const list = (style: string) =>
+    '<!doctype html><style>body{margin:0}#s{width:200px;height:100px;' +
+    `overflow:scroll;${style}}#w{width:900px;height:900px}</style>` +
+    '<div id="s"><div id="w"></div></div>';
+  const scrolled = async (style: string) => {
+    const { el: node } = await renderScrolled(list(style), 300);
+    // a quarter of a notch across, two down, then on in the same gesture
+    await turn(node, 0.25, 2);
+    await turn(node, 0.25, 0);
+    const { x, y } = node.scrollStateOf(el(node, 's'))!;
+    cleanup();
+    return [x, y];
+  };
+  assert.deepEqual(await scrolled(''), [0, 96], 'kept to the axis');
+  assert.deepEqual(await scrolled('scroll-axis-lock:none'), [24, 96]);
+  // the viewport's is the root element's, and not the body's
+  const page = async (style: string) => {
+    const { el: node } = await renderScrolled(
+      `<!doctype html><html><head><style>${style}body{margin:0;width:2000px;` +
+        'height:2000px}</style></head><body></body></html>',
+      300,
+    );
+    await turn(node, 0.25, 2);
+    const pane = paneOf(node) as unknown as { scrollX: number };
+    const at = [pane.scrollX, paneOf(node).scrollY];
+    cleanup();
+    return at;
+  };
+  assert.deepEqual(await page('html{scroll-axis-lock:none}'), [12, 96]);
+  assert.deepEqual(await page('body{scroll-axis-lock:none}'), [0, 96]);
+});
+
 test('a scroll container whose origin is at its end scrolls to whole pixels at both ends, where what it holds spills a fraction past the other', async () => {
   // Chromium's: scrollLeft 0 as far right as an `rtl` container goes, and
   // -(scrollWidth - clientWidth) as far left, each a whole pixel, as

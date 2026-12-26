@@ -8936,6 +8936,9 @@ The root's `overscroll-behavior` is the viewport's: `contain` or `none` on an
 axis keeps a wheel the viewport has no room for on that axis from scrolling
 what is around the document, a frame's page around a frame among them.
 A scroll container's own is not acted on yet: a wheel goes on past it.
+`scroll-axis-lock: none` lets a wheel move a scroll container on both axes at
+once, and the root element's the viewport, where a gesture mostly along one
+axis is kept to it under `auto`, its initial value.
 `overflow-clip-margin` moves the edge `clip` and paint containment cut at: out
 from the box it names by its length, or in where the length is negative, the
 rounded corners moving out as a browser's do.

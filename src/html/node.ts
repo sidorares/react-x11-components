@@ -86,7 +86,12 @@ import type {
   MeasureConstraints,
   MeasuredSize,
 } from 'react-x11/node';
-import type { DrawnNode, MouseEvent as X11MouseEvent, Rect } from 'react-x11';
+import type {
+  DrawnNode,
+  MouseEvent as X11MouseEvent,
+  Rect,
+  WheelEvent as X11WheelEvent,
+} from 'react-x11';
 import type { Style } from 'react-x11/style';
 import { Element, Text } from 'domhandler';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
@@ -2487,6 +2492,14 @@ export class HtmlViewNode extends Node {
   /** Where the wheel last turned over the document, in logical window
    *  pixels: what `canScroll` finds a scroll container under. */
   private _wheelAt: { x: number; y: number } | null = null;
+  /** The wheel's gesture under way over the document (`defaultWheel`): when
+   *  it last turned, what of a pixel it owes, and what it scrolls freely on
+   *  both axes, null where the scroll is core's. */
+  private _wheelGoing: {
+    at: number;
+    owed: { x: number; y: number };
+    free: Element | Document | null;
+  } | null = null;
   private _widgets: ReadonlySet<Element> = new Set();
   private _widgetsOf: ControlRect[] | null = null;
   private _reportedDomRevision = -1;
@@ -25309,6 +25322,64 @@ export class HtmlViewNode extends Node {
     return stops('x', dx) || stops('y', dy);
   }
 
+  /**
+   * The wheel over what the document draws, ahead of core's own scroll. Core
+   * keeps a gesture that starts mostly along one axis to that axis, which is
+   * `scroll-axis-lock: auto`; under `none` (CSS Overflow 5) the wheel moves
+   * the scroll container on both, so the element scrolls it itself: the
+   * innermost under the pointer with room either way, or the viewport, whose
+   * value is the root element's. A gesture is one or the other from its
+   * first turn, as core's keeps what it first moved, so a page flicked past
+   * such a container goes on scrolling.
+   */
+  override defaultWheel(ev: X11WheelEvent<DrawnNode>): void {
+    const now = wheelClock.now();
+    const was = this._wheelGoing;
+    const going = was !== null && now - was.at <= WHEEL_LATCH_MS;
+    const dx = ev.deltaX ?? 0;
+    const dy = ev.deltaY ?? 0;
+    let free = going ? was.free : null;
+    if (!going) {
+      const box = this._wheelScroller(dx, dy);
+      const key = box ? box.el : this._source.document;
+      const style = box ? box.style : this._rootBox()?.style;
+      if (key && style?.passive?.['scroll-axis-lock'] === 'none') free = key;
+    }
+    const s = this._scale;
+    const owed = {
+      x: (going ? was.owed.x : 0) + dx * s,
+      y: (going ? was.owed.y : 0) + dy * s,
+    };
+    // whole device pixels, and the rest owed to the next turn, as core has it
+    const x = Math.trunc(owed.x);
+    const y = Math.trunc(owed.y);
+    this._wheelGoing = {
+      at: now,
+      owed: { x: owed.x - x, y: owed.y - y },
+      free,
+    };
+    if (!free) return;
+    const box = this._gestureBox(free);
+    if (box) {
+      const state = scrollStateOf(box);
+      if (box.style.scrollSnapType) this._armWheelSnap(free, state.x, state.y);
+      this._scrollBox(
+        box,
+        (state.x + (wheelScrolls(box, 'x') ? x : 0)) / s,
+        (state.y + (wheelScrolls(box, 'y') ? y : 0)) / s,
+      );
+    } else if (box === null) {
+      const pane = this._pane();
+      if (!pane || !this._paneRoom(x, y)) return;
+      this._scrolledBy.add(this._source.document);
+      if (this._rootBox()?.style.scrollSnapType) {
+        this._armWheelSnap(free, pane.scrollX, pane.scrollY);
+      }
+      this._panePanBy(x / s, y / s);
+    }
+    ev.preventDefault();
+  }
+
   /** Scroll the scroll container `canScroll` found, by logical pixels. */
   scrollBy(by: { x?: number; y?: number }): void {
     const box = this._wheelScroller(by.x ?? 0, by.y ?? 0);
@@ -33159,6 +33230,10 @@ const timers = globalThis as {
  * elsewhere.
  */
 export const wheelClock = { now: (): number => Date.now() };
+
+/** How long after a turn of the wheel the next is of its gesture, as core
+ *  has it for its own scrolls. */
+const WHEEL_LATCH_MS = 250;
 
 export const hoverClock = {
   now(): number {
