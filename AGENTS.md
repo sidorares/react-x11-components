@@ -2791,7 +2791,12 @@ control (`layersOver`, which places a box in the flow where its layer, or
 its context's own flow, is painted) what they fill with an opaque
 background (`opaqueWithin`), takes the band off the widget that a box
 across it from a side covers, and hides it with a clip of no area where
-what covers it leaves no rectangle. Two things are load-bearing. **What is
+what covers it leaves no rectangle. An inline box a negative margin pulls
+back over the control before it on its line is asked too (`inlineFillsAfter`).
+Three things are load-bearing. **A control in a vertical flow is laid out
+across the page, and everything here compares rectangles on it** (`onPage`,
+`offPage`): its own place, what clips it and what covers it, each through
+every flow's turn around it, or a box it is nowhere near hides it. **What is
 translucent, or wholly inside the field, does not count**: a veil would
 take every field under a dimmed page away, and an icon a page sets in a
 field would take the field. And **anything new that can put a box over a
@@ -3002,7 +3007,10 @@ which no other inline block's is, so a `flow-root` block made inline in a ruby
 lets the flag go (`inlinify`), and one made a block for being a float or an
 item is a `list-item` (`blockify`). So **anything that asks whether a style is
 a list item's asks `isItemStyle`**, never `display === 'list-item'`, or an
-inline one counts nothing or draws no marker.
+inline one counts nothing or draws no marker. An `inline list-item`
+(`INLINE_ITEM`) is the same flag on an `inline` style, an inline box to
+everything else, whose marker is inside it whatever `list-style-position`
+says: **anything that asks where a marker goes asks `marksInside`**.
 
 **A `display: contents` element's `::before` and `::after` are items of the
 flex or grid box around it**, as its children are. A pseudo-element is styled
@@ -5458,8 +5466,9 @@ trims, a box inside that clones its edges trims, and one that trims the
 side and does not clone keeps the line whole, as Blink and Gecko have it
 (WPT's text-box-trim-multicol-004 and -005). And **a line a box in it
 trimmed already is trimmed no more** (`columnLineTrim` asks
-`START_TRIMMED` and `END_TRIMMED`). A row about a spanner trims nothing
-yet.
+`START_TRIMMED` and `END_TRIMMED`). One a spanner breaks into rows trims its first
+line and its last alone, as a block does (`trimTextBox`), whether a spanner
+or a column has them.
 
 **A block's `justify-self` and a block container's `align-content` are
 read from their texts, and the content they move goes the way a button's
@@ -6749,7 +6758,11 @@ elements decorate is drawn a pass an element, each on its element's baseline
 (`ruleDrop`) and inset at its own ends. So **anything new a rule reads of the
 element that set it is read of the pass's element**, never of the nearest one
 that sets such a line, and anything that asks how far rules reach asks
-`coveredRules` too, or a repaint cuts the outer line.
+`coveredRules` too, or a repaint cuts the outer line. What it needs of the
+element's font is noted by its style as the text is collected
+(`OVERLINE_ASCENTS`, `UNDERLINE_DESCENTS`), since paint has no engine to ask.
+And **what takes no decoration from around it is `undecorated`'s to say**, for
+the styles and for this walk alike.
 
 **An underline leaves out the glyphs it crosses, glyph by glyph**
 (`text-decoration-skip-ink`, `inkGapsOf` in `paint.ts`, the `InkGaps`
@@ -11620,6 +11633,12 @@ which `SvgView` reads itself but for a `font`, whose shorthand has the element
 resolved (`INLINE_FONT`). What measures text reads each through
 `styledProperty`, or a label is measured where it is not drawn.
 
+**A rule by type alone reaches a drawing's element only where its type is in
+`SHAPE_TAGS`** (`css/shapes.ts`), which files a bare `feFlood { … }` or
+`foreignObject { … }` for drawings. The gradients, `pattern`, `marker`,
+`filter` and its primitives and `textPath` were not in it, so such a rule did
+nothing. **Anything new a drawing's copy reads a rule's property of joins it.**
+
 **A custom property a rule sets on a drawing's element is the element's**
 (`_ruleCustoms`, `_customQueue`). The drawing's cascade asks the rules of its
 shapes' properties alone, so `rect { --length: 100px }` set nothing any
@@ -11764,8 +11783,18 @@ for what a paint asked for), and the copy leaves its layer out
 engine draws the element whole there, and none at all under two such layers.
 **The boxes are of the geometry a rule gives** (`placedBox`): a rectangle
 `rect { width: 100px }` sizes has no size by its attributes, and its fill
-box was the viewport, so every tile was placed in the wrong area. And
-**layers are added whatever `mask-composite` says**.
+box was the viewport, so every tile was placed in the wrong area. And **what a
+`<mask>` holds is only ever added together**, so layers `mask-composite`
+combines any other way are one object of the copy's the document draws
+(`ShapeMaskStack`, `paintMaskStack`), each layer on a surface of its own; with
+a `<mask>` among them, which the document cannot draw so, they are added.
+
+**What a drawing draws on a surface of its own is no part of the window**
+(`ForeignPainter`'s `apart`): a masked `<foreignObject>` is painted on the
+surface its mask is laid over, from that surface's corner, and cut to the
+window's damage it was drawn only where the two happened to meet. **Anything
+new that a drawing hands over to be painted takes no `damage` where it is
+`apart`.**
 
 **A `<use>`'s copy is matched in a tree of its own.** A selector sees
 nothing above the element the `<use>` names and nothing beside it, and the
@@ -13083,6 +13112,13 @@ of syncbases are run through together, in time order** (`Ring` in `smil.ts`),
 from where the last pass stopped for as long as their attributes and the
 times events gave them stand: worked out one at a time, an element in the
 middle of its own list has no intervals, and each ran once.
+
+**A rounded box draws no colour under an image that hides it**
+(`hiddenByImage`): opaque, repeated both ways, at its own size or its area's.
+Each draw covers the edge's pixels in part, so the colour and the image
+together left a rim of the colour round the corners. **Anything new that
+draws a layer over another through the same rounded edge asks whether the
+lower one shows at all.**
 
 **On macOS a clip that is not a rectangle of whole pixels is a mask**, and
 CoreGraphics draws through one at some four times the cost of a
@@ -15946,6 +15982,22 @@ margin's width off, on the wrong side, in `vertical-lr` alone. And
 **`self-start`, `self-end`, `left` and `right` are read from the alignment's
 text** (`selfFlips`, `staticAlignment`, `selfAligned`): the keyword layout
 keeps holds them as a start and an end.
+
+**A margin in a `vertical-lr` flow meets the border on its own side of the
+page, which its frame has at the other end** (`startEdge`, `endEdge` in
+`layout/block.ts`). The flow is laid out as `vertical-rl` and put back across,
+its blocks' margins the other way round for that and its borders and padding
+not, so a box's start edge is its frame's bottom one. **Anything new that asks
+whether a border or padding parts two margins asks `startEdge` and
+`endEdge`**, never `borderTop`, or a left margin leaks out past a left border.
+
+**An absolute box a frame holds for its turn alone is placed against what is
+around the frame's root** (`heldByTurn`, `placedAround`): a turn is a
+transform, which contains, and a writing mode is not. The frame still draws
+and clips it, and only its rectangle is the outer one's, turned
+(`positionedContaining`). So **anything new that asks what an absolute box is
+placed against, to keep a block or to set one aside, asks `placedAround`**,
+and `containingBlockFor` only for what draws it.
 
 **A ruby is columns the fix-up makes, and an emphasis mark is drawn where
 an annotation of it would be** (`fixUpRuby`, `placeRuby`, `placeMarks`).
