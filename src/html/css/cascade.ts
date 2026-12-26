@@ -212,6 +212,8 @@ import {
   blockify,
   inlinify,
   inlinifiesChildren,
+  isShorthandProperty,
+  longhandOfField,
   holdsItems,
   settleAlign,
   settleButton,
@@ -12939,7 +12941,6 @@ export class Cascade {
           }
         }
         const computed: Record<string, unknown> = {};
-        let flips = false;
         // an inset or a size with an `anchor()` or an `anchor-size()` at
         // either end runs between where each end puts the box, which
         // layout knows (`mixAnchored`); one with neither leaves no anchor
@@ -12987,7 +12988,14 @@ export class Cascade {
           a = ends(a, from?.frame, fromMode);
           b = ends(b, to?.frame, toMode);
         }
+        // the longhands of the property that go over half-way, as one does
+        // where any field of it cannot run
+        const partOf =
+          !anchored && isShorthandProperty(prop) ? longhandOfField : null;
+        const flips = new Set<string>();
         for (const key of fields) {
+          const part = partOf ? partOf(key) : prop;
+          if (flips.has(part)) continue;
           if (anchored?.mixed.has(key)) {
             computed[key] = q < 0.5 ? a[key] : b[key];
             continue;
@@ -12999,8 +13007,8 @@ export class Cascade {
             q,
           );
           if (value === undefined) {
-            flips = true;
-            break;
+            flips.add(part);
+            continue;
           }
           // each iteration past the first adds the last frame's value again
           // (4.4.9, `iterationComposite: 'accumulate'`)
@@ -13024,12 +13032,15 @@ export class Cascade {
           if (colour) Object.assign(computed, colour);
           else computed[key] = value;
         }
-        if (!flips && anchored) Object.assign(computed, anchored.patch);
-        if (flips) {
-          const at = visibilityLike(fields[0], a, b, q) ?? discrete(a, b, q);
-          for (const key of fields) computed[key] = at[key];
+        if (!flips.size && anchored) Object.assign(computed, anchored.patch);
+        if (flips.size) {
+          const over = partOf
+            ? fields.filter((key) => flips.has(partOf(key)))
+            : fields;
+          const at = visibilityLike(over[0], a, b, q) ?? discrete(a, b, q);
+          for (const key of over) computed[key] = at[key];
           const end = (at === a ? a : b) as unknown as ComputedStyle;
-          Object.assign(computed, anchorsOf(fields, end));
+          Object.assign(computed, anchorsOf(over, end));
           unchanged = 0;
         } else if (anchored?.mixed.size) {
           // where it is next is layout's to say, a frame from now

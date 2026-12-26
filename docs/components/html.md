@@ -9475,6 +9475,8 @@ lengths and its colour as a colour, the shorter list padded with shadows of
 nothing in transparent (CSS Backgrounds 3, 7.2), so a card's small shadow
 becomes a glow of three that keeps its hue as it fades in; a pair inset at one
 end and not the other goes over whole.
+A shorthand in a frame is its longhands, each run apart: the size of a `font`
+runs while its family goes over half-way.
 What none of that reads goes over half-way, as CSS has a discrete value go; so
 does a shorthand any of whose longhands does, a custom property — but for one
 registered as a type that interpolates (below) — and a logical one.

@@ -12574,6 +12574,30 @@ function shorthandNames(): ReadonlySet<string> {
   return out;
 }
 
+/**
+ * The longhand a field of a shorthand's is of. A shorthand in a frame is
+ * its longhands, each run apart (CSS Animations 1, 3), so where one of them
+ * goes over half-way the rest still run: the family of a `font` flips and
+ * its size does not.
+ */
+export function longhandOfField(field: string): string {
+  if (!FIELD_LONGHANDS) {
+    FIELD_LONGHANDS = new Map();
+    for (const name of [
+      ...Object.keys(INHERIT_TARGETS),
+      ...Object.keys(COLOR_PROPS),
+    ]) {
+      if (name.startsWith('-') || isShorthandProperty(name)) continue;
+      for (const own of animatedFields(name) ?? []) {
+        if (!FIELD_LONGHANDS.has(own)) FIELD_LONGHANDS.set(own, name);
+      }
+    }
+  }
+  return FIELD_LONGHANDS.get(field) ?? '';
+}
+
+let FIELD_LONGHANDS: Map<string, string> | null = null;
+
 /** Whether a property is a logical one (CSS Logical Properties 1), which
  *  stands for physical ones by the element's writing mode and direction. */
 export function isLogicalProperty(name: string): boolean {
