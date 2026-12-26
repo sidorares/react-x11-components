@@ -1212,7 +1212,17 @@ class RuleIndex {
 }
 
 /** Both bars, hidden by nothing (`scrollbarHidden`). */
-const SHOWN = { x: false, y: false };
+/** What a page's `::-webkit-scrollbar` makes of an element's scrollbars
+ *  (`Cascade.scrollbarHidden`): which it hides, whether it styles them at
+ *  all, and how thick it makes them. */
+export interface OwnScrollbars {
+  x: boolean;
+  y: boolean;
+  own?: boolean;
+  width?: number;
+  height?: number;
+}
+const SHOWN: OwnScrollbars = { x: false, y: false };
 
 /** The pseudo-elements a rule can style here. */
 type PseudoElement =
@@ -6094,6 +6104,28 @@ export class Cascade {
   }
   private _viewportWidth = 0;
   private _viewportHeight = 0;
+  /** The room the viewport's classic scrollbars always take, whatever the
+   *  document comes to (`viewportReserve`): what a `vw` and a `vh` are of
+   *  less, where a media query is asked of all of the viewport (CSS Values
+   *  4, 6.1.2). */
+  get reserved(): { width: number; height: number } {
+    return this._reserved;
+  }
+  set reserved(room: { width: number; height: number }) {
+    const was = this._reserved;
+    if (room.width === was.width && room.height === was.height) return;
+    this._reserved = room;
+    this.highlightGeneration += 1;
+    this._reregister();
+  }
+  private _reserved = { width: 0, height: 0 };
+  /** What `100vw` and `100vh` come to, in device pixels. */
+  get unitWidth(): number {
+    return Math.max(0, this._viewportWidth - this._reserved.width);
+  }
+  get unitHeight(): number {
+    return Math.max(0, this._viewportHeight - this._reserved.height);
+  }
   /** Whether the desktop has asked for less motion, which
    *  `prefers-reduced-motion` is answered from: set before a restyle, as
    *  the viewport is, so a change of it restyles over the sheets as they
@@ -6907,8 +6939,8 @@ export class Cascade {
             ? (computeRegistered(initial, syntax, {
                 em: this.initial.fontSize,
                 rem: this.initial.fontSize,
-                vw: this.viewportWidth,
-                vh: this.viewportHeight,
+                vw: this.unitWidth,
+                vh: this.unitHeight,
                 scale: this.scale,
               }) ?? lengthZero(initial, syntax))
             : initial,
@@ -9561,7 +9593,7 @@ export class Cascade {
     const inline = UNIT_AXIS.get(query) === 'inline';
     if (size) return inline ? size.width : size.height;
     this._viewportRead(inline ? 'vw' : 'vh');
-    return inline ? this.viewportWidth : this.viewportHeight;
+    return inline ? this.unitWidth : this.unitHeight;
   }
 
   /**
@@ -9589,7 +9621,7 @@ export class Cascade {
         )
       : null;
     const size = found ? this._sizeOf(found[0]) : null;
-    const viewport = inline ? this.viewportWidth : this.viewportHeight;
+    const viewport = inline ? this.unitWidth : this.unitHeight;
     if (found && reader) {
       let reads = this._containerReads.get(reader);
       if (!reads) this._containerReads.set(reader, (reads = new Map()));
@@ -9759,8 +9791,8 @@ export class Cascade {
             this._rootFace(this._chIn(root ?? style, root ?? style) * rootZoom),
           ric: () =>
             this._rootFace(this._icIn(root ?? style, root ?? style) * rootZoom),
-          vw: this.viewportWidth * zoom,
-          vh: this.viewportHeight * zoom,
+          vw: this.unitWidth * zoom,
+          vh: this.unitHeight * zoom,
           viewport: this._queryViewportRead,
           cq: (axis) => this._queryUnit(container, axis, zoom, reader),
           // and its `cqi` and `cqb` are of the container's writing mode,
@@ -10335,8 +10367,8 @@ export class Cascade {
       lh: () =>
         parent ? this._lineHeightOf(parent) / unit : above.fontSize * 1.2,
       rlh: () => this._lineHeightOf(root) / rootUnit,
-      vw: this.viewportWidth / this.scale,
-      vh: this.viewportHeight / this.scale,
+      vw: this.unitWidth / this.scale,
+      vh: this.unitHeight / this.scale,
       scale: 1,
       initial: this.initial,
       fallbackFamily: () => this.initial.fontFamily,
@@ -12063,12 +12095,18 @@ export class Cascade {
    * both at `display: none`, and the vertical one at `width: 0` and the
    * horizontal one at `height: 0`, as Chrome and Safari have it. Pages
    * hide a carousel's bar so, often beside `scrollbar-width: none`, which
-   * the computed style holds. Kept by element, as a placeholder's is.
+   * the computed style holds. It hides nothing where `scrollbar-width` or
+   * `scrollbar-color` is set. And how thick it makes the ones it leaves, in
+   * device pixels, where it says so in a length: `width` the one down the
+   * side, and `height` the one along the bottom. Kept by element, as a
+   * placeholder's is.
    */
-  scrollbarHidden(
-    el: Element,
-    style: ComputedStyle,
-  ): { x: boolean; y: boolean } {
+  scrollbarHidden(el: Element, style: ComputedStyle): OwnScrollbars {
+    // which says nothing where the standard's own properties do (CSS
+    // Scrollbars 1, and WPT's scrollbar-width-016)
+    if (style.scrollbarWidth !== 'auto' || style.scrollbarThumbColor !== null) {
+      return SHOWN;
+    }
     const index = this._pseudo.scrollbar;
     if (!index.size || !index.reaches(el)) return SHOWN;
     const candidates: Candidate[] = [];
@@ -12081,7 +12119,13 @@ export class Cascade {
     candidates.sort(byCascade);
     const out = this._computeStyle(el, style, false, candidates);
     const none = out.display === 'none';
-    const hidden = { x: none || out.height === 0, y: none || out.width === 0 };
+    const hidden: OwnScrollbars = {
+      x: none || out.height === 0,
+      y: none || out.width === 0,
+      own: true,
+      ...(typeof out.width === 'number' && { width: out.width }),
+      ...(typeof out.height === 'number' && { height: out.height }),
+    };
     this._scrollbars.set(el, { from: style, key, hidden });
     return hidden;
   }
@@ -12089,7 +12133,7 @@ export class Cascade {
   /** What `scrollbarHidden` keeps, by element. */
   private _scrollbars = new WeakMap<
     Element,
-    { from: ComputedStyle; key: string; hidden: { x: boolean; y: boolean } }
+    { from: ComputedStyle; key: string; hidden: OwnScrollbars }
   >();
 
   /** What `_widgetPart` keeps, by element. */
@@ -12173,8 +12217,8 @@ export class Cascade {
     const ctx: UnitContext = {
       em: style.fontSize,
       rem: root.fontSize * rootZoom,
-      vw: this.viewportWidth * zoom,
-      vh: this.viewportHeight * zoom,
+      vw: this.unitWidth * zoom,
+      vh: this.unitHeight * zoom,
       scale: this.scale * zoom,
       zoom,
       ex: () => this._exOf(style),
@@ -12408,7 +12452,8 @@ export class Cascade {
       if (!(line > 0)) line = style.fontSize * 1.2;
       this._normalLines.set(key, line);
     }
-    return line;
+    // and that font is set at the size `font-size-adjust` says
+    return line * this._adjustFactor(style);
   }
 
   /**
@@ -13183,8 +13228,8 @@ export class Cascade {
     return {
       em: style.fontSize,
       rem: style.fontSize,
-      vw: this.viewportWidth * zoom,
-      vh: this.viewportHeight * zoom,
+      vw: this.unitWidth * zoom,
+      vh: this.unitHeight * zoom,
       scale: this.scale * zoom,
       zoom,
     };
@@ -13285,8 +13330,8 @@ export class Cascade {
       revertedRule: roll ? () => this._revertedRule(roll) : undefined,
       fallbackFamily: () => (authored ? this.initial.fontFamily : null),
       codeFamily: () => (authored ? null : this._codeFamily),
-      vw: this.viewportWidth * zoom,
-      vh: this.viewportHeight * zoom,
+      vw: this.unitWidth * zoom,
+      vh: this.unitHeight * zoom,
       vertical: () => (writingAhead ?? style.writingMode) !== 'horizontal-tb',
       viewport: this._viewportRead,
       cq: (axis) => this._containerUnit(el, !own, axis),
@@ -13868,8 +13913,8 @@ export class Cascade {
         ctx ??= {
           em: parentStyle.fontSize,
           rem: parentStyle.fontSize,
-          vw: this.viewportWidth,
-          vh: this.viewportHeight,
+          vw: this.unitWidth,
+          vh: this.unitHeight,
           scale: this.scale,
           initial: this.initial,
         };
@@ -14368,8 +14413,8 @@ export class Cascade {
       Number.isFinite(device) && device > 0 ? device / this.scale : 0;
     return {
       rem: css(root.fontSize / root.effectiveZoom),
-      vw: css(this.viewportWidth),
-      vh: css(this.viewportHeight),
+      vw: css(this.unitWidth),
+      vh: css(this.unitHeight),
     };
   }
 
@@ -14657,8 +14702,8 @@ export class Cascade {
           em: style.fontSize,
           rem: (rootStyle.fontSize * zoom) / rootStyle.effectiveZoom,
           remRead: this._remRead,
-          vw: this.viewportWidth * zoom,
-          vh: this.viewportHeight * zoom,
+          vw: this.unitWidth * zoom,
+          vh: this.unitHeight * zoom,
           viewport: this._viewportRead,
           scale: this.scale * zoom,
           zoom,
