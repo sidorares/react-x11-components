@@ -523,16 +523,21 @@ export class ScriptRunner {
     // window's opener, or the document a tab was opened from — or nothing,
     // the host's own navigation
     const sentBy = popup?.source ?? _options.sentBy;
-    // a document in a window of no opener is referred by what sent the
-    // window here, under that document's policy (HTML 7.4.2.2; Referrer
-    // Policy 3, 8.3): a tab a page opened, or the page's own window sent on.
-    // A popup's is its opener's (`WindowSlot`), and a frame's its own
-    if (!popup && !_link && _options.sentBy?.referrer) {
+    // a document is referred by what sent the window here, under that
+    // document's policy (HTML 7.4.2.2; Referrer Policy 3, 8.3): a tab a page
+    // opened, or a page's own window sent on; one a step or a reload makes
+    // again by what first did. A window's first document is its opener's
+    // (`WindowSlot.adopt`), and a frame's its own
+    const referring =
+      arrival?.type === 'traverse' || arrival?.type === 'reload'
+        ? arrival.sentBy
+        : _options.sentBy;
+    if (!_link && (!popup || popup.referred) && referring?.referrer) {
       this.host.referrer =
         determineReferrer(
-          _options.sentBy.referrer,
+          referring.referrer,
           url,
-          _options.sentBy.referrerPolicy ?? '',
+          referring.referrerPolicy ?? '',
         ) ?? '';
     }
     const sent =

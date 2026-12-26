@@ -376,9 +376,11 @@ export class WindowSlot {
           this.popup?.features.pictureInPicture ?? false,
         ]) ?? this.name,
       ) || this.name;
-    if (this.popup && this._shown) {
+    if (this.popup && this._shown && !this.popup.referred) {
       // its opener's address under its opener's policy, as the request
-      // for it went: an origin alone across origins
+      // for it went: an origin alone across origins. A document after its
+      // first is referred by what sent the window to it, as any window's is
+      // (`ScriptRunner`)
       const from = this.popup.takeReferrer();
       runner.host.referrer = from
         ? (determineReferrer(
@@ -387,7 +389,7 @@ export class WindowSlot {
             this.popup.creatorReferrerPolicy,
           ) ?? '')
         : '';
-    } else if (this.popup && this.popup.referrer) {
+    } else if (this.popup && !this._shown && this.popup.referrer) {
       // its initial `about:blank`, whose referrer is its creator's URL,
       // unredacted by any policy (HTML 7.3.1.2, "create a new browsing
       // context", step 13), and leaves the first document it goes to its own
@@ -972,9 +974,13 @@ export class Popup implements HtmlPopup {
     return this.initial?.host.document ?? null;
   }
 
+  /** Whether its first document has come, which its opener refers. */
+  get referred(): boolean {
+    return this._referred;
+  }
+
   /** `document.referrer` of the first document it shows, and of no other. */
   takeReferrer(): string {
-    if (this._referred) return '';
     this._referred = true;
     return this.referrer ?? '';
   }
