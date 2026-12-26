@@ -13870,7 +13870,11 @@ export class DomHost {
     [
       'frameDocument',
       function (op, a, b, c, d) {
-        const doc = this._frameDocument(this._element(a));
+        const frame = this._element(a);
+        // an `<object>` or an `<embed>` that waits to be rendered has no
+        // navigable, and a page that asks for its document loads nothing
+        if (this._embedsWaiting.has(frame)) return 0;
+        const doc = this._frameDocument(frame);
         return doc ? this.idOf(doc) : 0;
       },
     ],
@@ -24081,8 +24085,12 @@ export class DomHost {
    *  is looked at again after each paint. */
   private _plugInRendered(el: Element): boolean {
     this._embedsWaiting.delete(el);
-    // a handle that cannot say has no document to hold it back
-    const rendered = this._seams.handle.embedRendered?.(el);
+    // the view that draws its document says, a frame's as much as the page's,
+    // which has no style for what is in a frame; a handle that cannot say
+    // has no document to hold it back
+    const view = this._drawing(el) as
+      (HtmlHandle & Partial<HandleInternals>) | null;
+    const rendered = view?.embedRendered?.(el);
     if (rendered === undefined || rendered) return true;
     this._embedsWaiting.add(el);
     return false;
