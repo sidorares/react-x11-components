@@ -235,7 +235,6 @@ metric(
       '<style>@font-face { font-family: Tall; src: url(tall.ttf);' +
         ' unicode-range: U+20; ascent-override: 300%; descent-override: 100%; line-gap-override: 0% }' +
         ' div { font: 20px serif } span { font-family: Tall, serif }</style>' +
-        '<div><span>x x</span></div>' +
         '<div id="plain">x</div><div id="in"><span id="s">x</span></div>' +
         '<div id="nested"><span><b style="font: 10px serif">x</b></span></div>' +
         '<div id="set"><span style="line-height: 20px">x</span></div>',

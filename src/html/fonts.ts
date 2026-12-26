@@ -1420,6 +1420,10 @@ export class WebFonts implements FontFamilies {
         : 0;
     if (from === 0) this._seen.clear();
     const seen = this._seen;
+    // a family's first available font is the one whose range has the space
+    // (CSS Fonts 4, 5.1), and holds its lines open whether or not a space
+    // is drawn: one at a line's start is collapsed out of the text
+    if (text) seen.add(0x20);
     const size = seen.size;
     for (let i = from; i < text.length; i += 1) {
       const code = text.charCodeAt(i);
