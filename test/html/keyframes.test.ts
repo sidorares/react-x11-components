@@ -50,6 +50,54 @@ test("a keyframe-like object's getters are called for its animatable properties 
   assert.deepEqual(out, [order, order]);
 });
 
+test('Web Animations’ interfaces are in Web IDL’s shape', async () => {
+  const out = await inPage(
+    `function threw(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+     var A = Animation.prototype;
+     var a = e.animate(null, { duration: 100, id: 'x' });
+     var ev = new AnimationPlaybackEvent('finish', { currentTime: 5 });
+     return [
+       ['id', 'effect', 'replaceState', 'ready', 'onfinish', 'play', 'commitStyles'].filter(function (k) {
+         return Object.keys(A).indexOf(k) < 0;
+       }),
+       ['getTiming', 'getComputedTiming', 'updateTiming'].filter(function (k) {
+         return Object.keys(AnimationEffect.prototype).indexOf(k) < 0;
+       }),
+       Object.keys(KeyframeEffect.prototype).sort(),
+       [a.id, a.replaceState, Object.keys(a).filter(function (k) { return k[0] !== '_'; })],
+       threw(function () { return A.playState; }),
+       threw(function () { return AnimationTimeline.prototype.currentTime; }),
+       threw(function () { return Document.prototype.timeline; }),
+       threw(function () { new AnimationEffect(); }),
+       threw(function () { new KeyframeEffect(null, null).setKeyframes(); }),
+       KeyframeEffect.length,
+       A.ready instanceof Promise && (A.ready.catch(function () {}), true),
+       [ev.currentTime, ev.timelineTime, Object.keys(ev).join()],
+     ];`,
+  );
+  assert.deepEqual(out, [
+    [],
+    [],
+    [
+      'composite',
+      'getKeyframes',
+      'iterationComposite',
+      'pseudoElement',
+      'setKeyframes',
+      'target',
+    ],
+    ['x', 'active', []],
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    1,
+    true,
+    [5, null, 'isTrusted'],
+  ]);
+});
+
 test('commitStyles writes the values of an element the script made a moment ago', async () => {
   const out = await inPage(
     `var d = document.createElement('div');
@@ -103,6 +151,87 @@ test('a keyframe’s composite is its enum, repeated over the frames, and its ea
     'TypeError',
     'TypeError',
     true,
+  ]);
+});
+
+test('of several keyframes at one offset, a span ends on the first and starts on the last', async () => {
+  const out = await inPage(
+    `var read = function () { return Number(getComputedStyle(e).opacity).toFixed(3); };
+     var a = e.animate([{ offset: 0, opacity: 0 }, { offset: 0.5, opacity: 0.3 },
+       { offset: 0.5, opacity: 0.7 }, { offset: 1, opacity: 1 }], 1000);
+     var got = [250, 500, 750].map(function (t) { a.currentTime = t; return read(); });
+     a.cancel();
+     a = e.animate([{ offset: 0, opacity: 0 }, { offset: 0, opacity: 0.2 },
+       { offset: 1, opacity: 0.8 }, { offset: 1, opacity: 1 }],
+       { duration: 1000, easing: 'cubic-bezier(0.5, -0.5, 0.5, 1.5)' });
+     // an overshoot past an end is the outermost keyframe there, and no
+     // extrapolation of the span between the two
+     return got.concat([0, 150, 850].map(function (t) { a.currentTime = t; return read(); }));`,
+  );
+  assert.deepEqual(out, ['0.150', '0.700', '0.850', '0.200', '0.000', '1.000']);
+});
+
+test('a step has not been made outside the active phase on the side an animation plays from', async () => {
+  const out = await inPage(
+    `var at = function (frames, options, t) {
+       var a = e.animate(frames, Object.assign({ duration: 1000, fill: 'both' }, options));
+       a.currentTime = t;
+       var v = getComputedStyle(e).opacity;
+       a.cancel();
+       return v;
+     };
+     var start = [{ easing: 'steps(1, start)', opacity: 0 }, { opacity: 1 }];
+     return [
+       at(start, { direction: 'reverse' }, 1001),
+       at(start, { direction: 'reverse' }, 999),
+       at(start, { delay: 500 }, 1),
+       at(start, { delay: 500 }, 501),
+       at([{ opacity: 0 }, { opacity: 1 }], { delay: 500, easing: 'steps(1, start)' }, 1),
+     ];`,
+  );
+  assert.deepEqual(out, ['0', '1', '0', '1', '0']);
+});
+
+test('a position left out at one end, or added to what is there, is mixed once and not once a side', async () => {
+  // WPT's web-animations/responsive/background-position-responsive
+  const out = await inPage(
+    `var s = getComputedStyle(e);
+     e.style.backgroundPosition = '20px 60px';
+     var a = e.animate({ backgroundPosition: '100px 100px' }, 1000);
+     a.currentTime = 250;
+     var got = [s.backgroundPosition];
+     a.cancel();
+     a = e.animate({ backgroundPosition: ['0px 0px', '40px 80px'] }, { duration: 1000, composite: 'add' });
+     a.currentTime = 500;
+     return got.concat(s.backgroundPosition);`,
+  );
+  assert.deepEqual(out, ['40px 70px', '40px 100px']);
+});
+
+test('a shorthand’s keyframes run as its longhands’, each beside the longhand’s own', async () => {
+  const out = await inPage(
+    `var s = getComputedStyle(e);
+     var a = e.animate([{ background: 'red' }, { backgroundPositionY: '10px', background: 'blue' }], 1000);
+     a.currentTime = 200;
+     var got = [s.backgroundPositionX, s.backgroundPositionY];
+     a.cancel();
+     // the image goes over half-way, and the colour runs all the same
+     a = e.animate([{ background: 'rgb(0, 0, 0)' }, { background: 'linear-gradient(red, red) rgb(100, 0, 0)' }], 1000);
+     a.currentTime = 200;
+     got.push(s.backgroundColor, s.backgroundImage);
+     a.cancel();
+     e.style.opacity = '0';
+     a = e.animate({ all: 'initial' }, 1000);
+     a.currentTime = 500;
+     got.push(s.opacity);
+     return got;`,
+  );
+  assert.deepEqual(out, [
+    '0%',
+    'calc(0% + 2px)',
+    'rgb(20, 0, 0)',
+    'none',
+    '0.5',
   ]);
 });
 
