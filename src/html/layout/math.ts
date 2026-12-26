@@ -935,7 +935,11 @@ function layoutChild(
       accent: null,
     };
   }
-  layoutAtomicAt(child, ctx, avail);
+  // a formula wraps nowhere, and neither does a block of text in one: at its
+  // row's width again, less what floating point lost of it, an annotation
+  // broke at its hyphen
+  const own = child.kind === 'block' && child.style.width === AUTO;
+  layoutAtomicAt(child, ctx, own ? Infinity : avail);
   const height = child.height;
   let ascent: number;
   if (child.kind === 'table' && child.el && tagOf(child.el) === 'mtable') {
