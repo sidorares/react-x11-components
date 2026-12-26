@@ -12493,6 +12493,9 @@ not sticky.
 towards — or `x` and `y` for either side — and for the root element, the pane
 the document is in; `scrolled` for the way it was scrolled last, so a header
 can hide as a page scrolls down and come back as it scrolls up.
+A scroll to a place goes no way, and leaves it as it was: `scrollTo()` and
+`scrollTop`, an element brought into view, the Home and End keys, and a scroll
+bar's thumb dragged.
 Each in a boolean context holds for any, and `none` for none.
 `snapped` is only ever `none`: nothing here snaps.
 A scroll moves no layout, so after one the answers are asked again, and the
