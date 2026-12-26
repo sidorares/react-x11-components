@@ -1280,6 +1280,10 @@ test("an @import's prelude reads as its URL, its layer, its supports() and its m
     "url('q\"q') layer(foo.bar) supports(display: grid) screen",
     'url( b.css ) supports((font-family: layer))',
     '"c.css" screen and (foo: layer(bar))',
+    // a `layer()` with no layer's name in it is a query of the media list
+    // that never holds, and takes what follows it with it
+    '"d.css" layer() screen, print',
+    '"e.css" layer(foo bar) supports((display: grid)) screen',
   ];
   const out = await inPage(
     '<style id="s"></style>',
@@ -1320,6 +1324,14 @@ test("an @import's prelude reads as its URL, its layer, its supports() and its m
       'screen and (foo: layer(bar))',
       '@import url("c.css") screen and (foo: layer(bar));',
     ],
+    [
+      'd.css',
+      null,
+      null,
+      'not all, print',
+      '@import url("d.css") not all, print;',
+    ],
+    ['e.css', null, null, 'not all', '@import url("e.css") not all;'],
   ]);
 });
 

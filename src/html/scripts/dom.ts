@@ -32303,7 +32303,13 @@ export function installDom(
       return importPrelude(conditionOf(this._text)).supports;
     }
     override get cssText(): string {
-      return importText(importPrelude(conditionOf(this._text)));
+      const prelude = importPrelude(conditionOf(this._text));
+      // the media as the list serializes them: a query that is none, a
+      // `layer()` with no layer's name in it among them, is `not all`
+      return importText({
+        ...prelude,
+        media: prelude.media && String(this.media.mediaText),
+      });
     }
     override set cssText(_v: Any) {}
     _mediaList: Any = null;
