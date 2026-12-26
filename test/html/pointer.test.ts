@@ -309,6 +309,45 @@ metric(
 );
 
 metric(
+  "an inline box is under the pointer over all of its fragment, its padding too, and not over its line's leading",
+  async () => {
+    // CSS 2.1 10.6.1 (WPT's css/cssom-view/elementFromPoint-mixed-font-sizes):
+    // an inline box was found by its text alone, and by that over all of the
+    // line. A link's padding above and below pressed what was behind it, and
+    // over small text in a taller box the small one was found.
+    const { node } = await render(
+      '<style>body{margin:0;font-size:16px} p{margin:0}</style>' +
+        '<p id="p" style="padding:20px 0">a <a id="a" style="padding:12px 30px">' +
+        'link</a> b</p>' +
+        '<p id="q" style="line-height:80px">c <a id="b">link</a> d</p>' +
+        '<p id="r" style="font-size:40px"><span id="big">XX <b id="small" ' +
+        'style="font-size:10px">small</b> YY</span></p>' +
+        '<p id="s">e <i id="up" style="position:relative;top:-10px;' +
+        'padding:4px 0">moved</i></p>',
+    );
+    const el = view(node);
+    const { abs } = el as unknown as DrawnNode;
+    const at = (id: string, x: number, y: number) => {
+      const r = el.elementRect(findById(el.document, id)!)!;
+      return el.elementAtPoint(
+        abs.x + r.x + x * r.width,
+        abs.y + r.y + y * r.height,
+      )?.attribs.id;
+    };
+    assert.strictEqual(at('a', 0.5, 0.5), 'a');
+    assert.strictEqual(at('a', 0.5, 0.05), 'a', 'the padding over its text');
+    assert.strictEqual(at('a', 0.5, 0.95), 'a', 'and under it');
+    assert.strictEqual(at('a', 0.02, 0.05), 'a', 'and at its corner');
+    assert.strictEqual(at('a', 0.5, -0.1), 'p', 'and no further');
+    assert.strictEqual(at('b', 0.5, 0.5), 'b');
+    assert.strictEqual(at('b', 0.5, -0.5), 'q', "its line's leading");
+    assert.strictEqual(at('small', 0.5, 0.5), 'small');
+    assert.strictEqual(at('small', 0.5, -0.5), 'big', 'a taller one around it');
+    assert.strictEqual(at('up', 0.5, 0.05), 'up', 'where an offset moved it');
+  },
+);
+
+metric(
   'the pointer is over the text drawn over an inline-block, in the order the lines paint them',
   async () => {
     // What is under a point is what was painted there last, and a line
@@ -2722,6 +2761,62 @@ test('a point in the margin of a block an inline box broke around is the inline 
   assert.strictEqual(at(80, 150), 'a', 'in its left margin');
   assert.strictEqual(at(350, 150), 'a', 'across from it');
   assert.strictEqual(at(150, 150), 't', 'and the block itself');
+});
+
+test('what a box clips is under no point past the curve of its corners', async () => {
+  // CSS Backgrounds 3, 5.3: `overflow` clips to the padding edge's curve, so
+  // neither the child there nor the text in it is drawn (WPT's css-overflow
+  // hit-test-stacking-context-parent-border-radius), and what the clip cuts
+  // under the border is the border's. The clip was a rectangle
+  const { node } = await render(
+    '<style>body{margin:0}#p{width:100px;height:100px;overflow:hidden}' +
+      '#c{height:100px}</style>' +
+      '<div id="w"><div id="p" style="border-radius:50%">' +
+      '<div id="c"></div></div></div>' +
+      '<div id="q" style="width:80px;height:80px;overflow:hidden;' +
+      'border:10px solid"><div id="d" style="margin:-10px;height:100px">' +
+      '</div></div>',
+  );
+  const el = view(node);
+  const { abs } = el as unknown as DrawnNode;
+  const at = (x: number, y: number) =>
+    el.elementAtPoint(abs.x + x, abs.y + y)?.attribs.id ?? null;
+  assert.strictEqual(at(5, 5), 'w', 'off the top left of the circle');
+  assert.strictEqual(at(27, 95), 'w', 'and off its bottom left');
+  assert.strictEqual(at(32, 90), 'c', 'inside the curve');
+  assert.strictEqual(at(50, 150), 'd', 'in the padding box');
+  assert.strictEqual(at(5, 150), 'q', 'on the border over what is cut');
+});
+
+test("a point in an inline box's padding is its own, but where a corner rounds off", async () => {
+  // WPT's css-break hit-test-inline-fragmentation-with-border-radius: a
+  // fragment is a border box on each line, its corners rounded where the
+  // box starts and ends. Only the words were the inline box's
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="d" style="font-size:20px;line-height:80px">' +
+      '<a id="a" style="padding:20px;border-radius:20px">one<br>two</a>' +
+      '</div>',
+  );
+  const el = view(node);
+  const { abs } = el as unknown as DrawnNode;
+  const at = (x: number, y: number) =>
+    el.elementAtPoint(abs.x + x, abs.y + y)?.attribs.id ?? null;
+  const rects = el.elementRects(boxOf(el, 'a').el as DocElement)!;
+  assert.strictEqual(rects.length, 2, 'a fragment on each line');
+  const [one, two] = rects.map((r) => ({
+    left: r.x - abs.x,
+    top: r.y - abs.y,
+    right: r.x - abs.x + r.width,
+    bottom: r.y - abs.y + r.height,
+  }));
+  assert.strictEqual(at(one.left + 10, one.top + 30), 'a', 'its left padding');
+  assert.strictEqual(at(one.left + 30, one.top + 4), 'a', 'over its words');
+  assert.strictEqual(at(one.left + 2, one.top + 2), 'd', 'off its start');
+  assert.strictEqual(at(one.right - 2, one.top + 2), 'a', 'it goes on there');
+  assert.strictEqual(at(two.left + 2, two.bottom - 2), 'a', 'from the first');
+  assert.strictEqual(at(two.right - 2, two.bottom - 2), 'd', 'off its end');
+  assert.strictEqual(at(two.right + 5, two.top + 30), 'd', 'and past it');
 });
 
 test('a point in a corner a box rounds off is no point of the box', async () => {

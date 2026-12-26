@@ -109,6 +109,52 @@ export async function scriptedPage(
   };
 }
 
+/** An MP4 of `seconds` whose `moov` is first, and some media after it:
+ *  a track for each handler in `handlers`, or one that names none. */
+export function mp4(seconds: number, handlers: string[] = []): Uint8Array {
+  const u32 = (n: number) => [
+    (n >>> 24) & 255,
+    (n >>> 16) & 255,
+    (n >>> 8) & 255,
+    n & 255,
+  ];
+  const box = (type: string, content: number[]) => [
+    ...u32(content.length + 8),
+    ...[...type].map((c) => c.charCodeAt(0)),
+    ...content,
+  ];
+  const mvhd = new Array<number>(100).fill(0);
+  mvhd.splice(12, 8, ...u32(1000), ...u32(seconds * 1000));
+  const tkhd = new Array<number>(84).fill(0);
+  tkhd.splice(76, 8, ...u32(320 * 65536), ...u32(240 * 65536));
+  const head = [
+    ...box('ftyp', [...'isom'].map((c) => c.charCodeAt(0)).concat(0, 0, 2, 0)),
+    ...box('moov', [
+      ...box('mvhd', mvhd),
+      ...(handlers.length ? handlers : ['']).flatMap((handler) =>
+        box('trak', [
+          ...box('tkhd', handler === 'soun' ? new Array(84).fill(0) : tkhd),
+          ...(handler
+            ? box(
+                'mdia',
+                box('hdlr', [
+                  ...new Array(8).fill(0),
+                  ...[...handler].map((c) => c.charCodeAt(0)),
+                  ...new Array(13).fill(0),
+                ]),
+              )
+            : []),
+        ]),
+      ),
+    ]),
+    ...u32(50_008),
+    ...[...'mdat'].map((c) => c.charCodeAt(0)),
+  ];
+  const bytes = new Uint8Array(head.length + 50_000);
+  bytes.set(head);
+  return bytes;
+}
+
 export function view(node: DrawnNode): HtmlViewNode {
   return (node as unknown as { children: HtmlViewNode[] }).children[0];
 }
@@ -536,6 +582,9 @@ export interface PlacedLine {
   width: number;
   height: number;
   baseline: number;
+  /** Where its text starts and ends in the document's. */
+  textStart: number;
+  textEnd: number;
   texts: PlacedText[];
   atomics: { x: number; box: { width: number } }[];
   edges?: { side: 'start' | 'end'; x: number; width: number }[];
@@ -638,6 +687,9 @@ export type PaintOp =
       op: 'text';
       x: number;
       y: number;
+      /** The colour its first run is drawn in, where the layout was drawn
+       *  again in other colours than its own: a hard shadow's. */
+      color?: string;
       shadow?: Fill['shadow'];
       /** The matrix the layout was drawn under, where `transform` set one. */
       matrix?: number[];
@@ -947,12 +999,20 @@ export async function fillsOf(
     });
   }
   for (const layout of layouts) {
-    (layout as { draw: unknown }).draw = (_: unknown, x: number, y: number) => {
+    (layout as { draw: unknown }).draw = function (
+      this: { lines: { runs?: { span?: { color?: string } }[] }[] },
+      _: unknown,
+      x: number,
+      y: number,
+    ) {
       const shadow = shadowOf();
+      const color =
+        this === layout ? undefined : this.lines[0]?.runs?.[0]?.span?.color;
       ops?.push({
         op: 'text',
         x,
         y,
+        ...(color ? { color } : null),
         ...(shadow ? { shadow } : null),
         ...(matrix ? { matrix } : null),
       });
@@ -966,6 +1026,7 @@ export async function fillsOf(
       selection: null,
       selectionColor: null,
       imageFor: () => null,
+      classicBars: !!(tree as { classicBars?: unknown }).classicBars,
       ...options,
     });
   } finally {
@@ -998,7 +1059,11 @@ export async function renderScrolled(
       { style: { width, height, flexDirection: 'column' } },
       h(
         'box',
-        { style: { flexGrow: 1, overflow: 'scroll' } },
+        {
+          style: { flexGrow: 1, overflow: 'scroll' },
+          // classic bars are the document's to draw, in place of the pane's
+          ...(props.scrollbars === 'classic' && { scrollbar: false }),
+        },
         h(Html, { source, partial: false, 'data-testname': 'doc', ...props }),
       ),
     );

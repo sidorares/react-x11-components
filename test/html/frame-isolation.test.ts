@@ -57,6 +57,8 @@ const APP = 'https://app.test/';
 const OTHER = 'https://other.test/';
 
 interface Answer {
+  /** How long a script's answer takes. */
+  after?: number;
   body?: string;
   headers?: [string, string][];
 }
@@ -141,9 +143,17 @@ async function scene(
       onResource: (request: ResourceRequest) => {
         out.resources.push(request);
         const found = pages[request.url];
-        return request.kind === 'script' && typeof found === 'string'
-          ? { kind: 'script' as const, text: found }
-          : null;
+        if (request.kind !== 'script' || !found) return null;
+        if (typeof found === 'string') {
+          return { kind: 'script' as const, text: found };
+        }
+        const text = found.body ?? '';
+        // no `settle`, whose `act` begun inside a render stays open for every
+        // test after this one
+        return new Promise((r) => setTimeout(r, found.after ?? 0)).then(() => ({
+          kind: 'script' as const,
+          text,
+        }));
       },
       style: { flexGrow: 1 },
     });
@@ -366,6 +376,30 @@ test("a frame's document a script writes a script into runs it in its own realm 
   assert.equal(await until(s, 'frame load'), '');
 });
 
+test("the page's load waits for a script it wrote into a frame, and what that writes runs where it is written", async () => {
+  // WPT's document-write/iframe_005
+  const s = await scene(
+    `<iframe id=f></iframe>${script(`
+      const order = ['page'];
+      window.mark = (what) => order.push(what);
+      const d = document.getElementById('f').contentDocument;
+      d.write("<script src='${APP}slow.js'><\\/script>");
+      d.close();
+      order.push('closed');
+      onload = () => console.log('order', order.join(', '));
+    `)}`,
+    {
+      [`${APP}slow.js`]: {
+        after: 150,
+        body:
+          'parent.mark(\'slow\'); document.write("<script>parent.mark(\'written\')</" + "script>");' +
+          "parent.mark('after');",
+      },
+    },
+  );
+  assert.equal(await until(s, 'order'), 'page, closed, slow, written, after');
+});
+
 test("a frame's about:blank a script wrote a script into keeps the page's policies, its address moved or not", async () => {
   // WPT's content-security-policy/unsafe-eval/eval-blocked-in-about-blank-iframe
   // and upgrade-insecure-requests/gen/iframe-blank-inherit.meta: `open` moves
@@ -422,6 +456,27 @@ test('a sandbox with no allow-scripts runs nothing, and its noscript is what it 
   await settle();
   assert.ok(!s.logs.join('\n').includes('frame ran'), s.logs.join('\n'));
   assert.ok(!s.logs.join('\n').includes('put in ran'), s.logs.join('\n'));
+});
+
+test('a canvas in a sandbox with no allow-scripts is its fallback content, drawn and focused as any content is', async () => {
+  // HTML 4.12.5; WPT's canvas-descendants-focusability-005 and -006
+  const canvas =
+    '<canvas id=c width=20 height=20><b id=b>shown</b>' +
+    '<select><option id=o tabindex=-1>one</select></canvas>';
+  const s = await scene(
+    `<iframe id=f sandbox="allow-same-origin" srcdoc="${canvas}"></iframe>` +
+      `<iframe id=g srcdoc="${canvas}"></iframe>${script(`
+      const said = (id) => {
+        const doc = document.getElementById(id).contentDocument;
+        const b = doc.getElementById('b').getBoundingClientRect();
+        const o = doc.getElementById('o');
+        o.focus();
+        return b.width > 0 ? 'shown ' + (doc.activeElement === o) : 'canvas';
+      };
+      onload = () => console.log('drawn', said('f') + ', ' + said('g'));
+    `)}`,
+  );
+  assert.equal(await until(s, 'drawn'), 'shown false, canvas');
 });
 
 /** A frame's document with no script of its own, around a frame that runs
@@ -690,6 +745,10 @@ test('a sandbox opens no window, unless it may, and what it opens is sandboxed t
     (opened.get(url) as unknown as { sandbox: number }).sandbox;
   assert.ok(sandboxOf(`${APP}b1`) & SB_ORIGIN);
   assert.equal(sandboxOf(`${APP}c1`), 0);
+  // nor may it save a file, which the host that loads its documents reads
+  // (WPT's iframe_sandbox_anchor_download_block_downloads)
+  assert.equal(opened.get(`${APP}b1`)!.downloads, false);
+  assert.equal(opened.get(`${APP}c1`)!.downloads, true);
 });
 
 test('a window a sandbox lets out is of the opaque origin that opened it, and no real one', async () => {
@@ -764,6 +823,72 @@ test("a frame's marginwidth and marginheight are its document's body's, under th
   assert.equal(await until(s, '/a'), '60px 70px');
   assert.equal(await until(s, '/b'), '8px 30px');
   assert.equal(await until(s, 'blank'), '70px');
+});
+
+test('a document of an opaque origin loads again as it asks to, by its location and by its navigation, which hears nothing of it', async () => {
+  // its Navigation API is disabled (HTML 7.2.6.1), and `navigation.reload()`
+  // did nothing there, nor `location.reload()`, which goes through it: a
+  // sandboxed page never came back (WPT's origin-from-messageevent-opaque)
+  const reloads = (how: string): string =>
+    script(`
+      navigation.onnavigate = () => parent.postMessage('${how} told', '*');
+      parent.postMessage('${how} ran', '*');
+      onmessage = () => {
+        const p = ${how}.reload();
+        for (const x of [p?.committed, p?.finished]) {
+          x?.then(() => parent.postMessage('${how} settled', '*'),
+            () => parent.postMessage('${how} settled', '*'));
+        }
+      };
+    `);
+  const s = await scene(
+    `${script(`
+      const ran = {};
+      addEventListener('message', (e) => {
+        ran[e.data] = (ran[e.data] ?? 0) + 1;
+        if (!e.data.endsWith('ran')) console.log('unexpected', e.data);
+        else if (ran[e.data] === 1) e.source.postMessage('again', '*');
+        else console.log('again', e.data, ran[e.data]);
+      });
+    `)}<iframe sandbox="allow-scripts" srcdoc="${escapeQuotes(reloads('navigation'))}"></iframe>
+    <iframe sandbox="allow-scripts" src="${FRAME}"></iframe>`,
+    { [FRAME]: reloads('location') },
+  );
+  assert.equal(await until(s, 'again navigation ran'), '2');
+  assert.equal(await until(s, 'again location ran'), '2');
+  await settle();
+  assert.ok(!s.logs.some((l) => l.includes('unexpected')), s.logs.join('\n'));
+});
+
+test('a srcdoc frame that reloads, or steps back to its srcdoc from where it went, shows its srcdoc again and not the page it is in', async () => {
+  // its document is at its parent's address, which its entry has, and which
+  // the frame was sent to (HTML 7.4.1.2: an entry's document state keeps the
+  // resource)
+  const s = await scene(
+    `${script(`
+      const said = [];
+      window.ran = (what) => {
+        said.push(what);
+        console.log('ran ' + said.length, said.join(' '));
+        return said.length;
+      };
+    `)}<iframe srcdoc="${escapeQuotes(
+      script(`
+        const n = parent.ran('srcdoc');
+        onload = () => setTimeout(() => {
+          if (n === 1) location.reload();
+          if (n === 2) location.href = '${APP}b';
+        }, 0);
+      `),
+    )}"></iframe>`,
+    {
+      [`${APP}b`]: script(`
+        parent.ran('b');
+        onload = () => setTimeout(() => history.back(), 0);
+      `),
+    },
+  );
+  assert.equal(await until(s, 'ran 4'), 'srcdoc srcdoc b srcdoc');
 });
 
 test("a sandbox's srcdoc reads the origin it has, which its blob URLs say", async () => {
@@ -874,6 +999,22 @@ test("a sandbox's request says it is of no origin, and carries no cookies of the
   const asked = s.asked.find((r) => r.url === `${APP}data`)!;
   assert.equal(asked.opaqueOrigin, true);
   assert.equal(asked.credentials, 'omit');
+});
+
+test('storage access a frame has with nobody asked is told while the document that asked is still its', async () => {
+  // WPT's srcdoc-lifecycle-crash-crbug-1472607
+  const s = await scene(
+    script(`
+      const f = document.createElement('iframe');
+      f.srcdoc = 'later';
+      document.body.append(f);
+      f.contentDocument.requestStorageAccess().then(
+        () => console.log('told', f.contentDocument.URL),
+        (e) => console.log('told', e.name),
+      );
+    `),
+  );
+  assert.equal(await until(s, 'told'), 'about:blank');
 });
 
 test("a frame's document is asked for with the cookies of wherever it goes, another origin's as much as its page's", async () => {
@@ -1011,6 +1152,29 @@ test('a sandbox that saves no file goes nowhere where it is sent to a download, 
     true,
     'not asked for a piece at a time, so not to be cut off',
   );
+});
+
+test('a download link in a sandbox saves nothing without allow-downloads, though the page around it clicks it', async () => {
+  // HTML 4.6.5, "allowed to download"; WPT's iframe_sandbox_anchor_download_*
+  const frame = (name: string, tokens: string) =>
+    `<iframe id="${name}" sandbox="allow-same-origin ${tokens}"
+       srcdoc="<a download href='${APP}${name}'>save</a>"></iframe>`;
+  const s = await scene(
+    frame('kept', '') +
+      frame('saved', 'allow-downloads') +
+      script(`
+        addEventListener('load', () => {
+          for (const id of ['kept', 'saved']) {
+            document.getElementById(id).contentDocument.querySelector('a').click();
+          }
+          console.log('clicked');
+        });
+      `),
+    {},
+  );
+  await until(s, 'clicked');
+  await settle();
+  assert.deepEqual(s.downloads, [`${APP}saved`]);
 });
 
 test('a page of a sandbox is told by its origin what it may answer to', async () => {
@@ -2756,10 +2920,10 @@ test("a frame's document written with a script whose source is slow runs it, tho
 
 test("an inline script a frame's policies refuse is refused once the scripts before it ran, so one of them hears the violation", async () => {
   // WPT's content-security-policy/script-src/srcdoc-doesnt-bypass-script-src:
-  // a frame's document is parsed whole before its scripts run, and every
-  // inline script was asked of its policies as the page swept it, so the
-  // second was refused, and its violation told, before the first had added
-  // the listener that reports it
+  // every inline script of a frame parsed whole before its scripts ran was
+  // asked of its policies as the page swept it, so the second was refused,
+  // and its violation told, before the first had added the listener that
+  // reports it
   const s = await scene(
     `${`<script nonce="abc">
       const f = document.createElement('iframe');

@@ -40,6 +40,7 @@ import type {
 import type { ScriptsOptions } from './runner.js';
 import type { Popup, PopupAsk } from './popups.js';
 import { arriveAt } from './session.js';
+import { madeByParser, tagOf } from '../dom.js';
 import { fireDomEvent } from '../dom-events.js';
 import { HtmlServiceWorkers } from '../service-workers.js';
 import { readyFor } from '../encoding.js';
@@ -47,7 +48,7 @@ import { decodeText } from '../network.js';
 import type { ResourceKind } from '../network.js';
 import type { ResourceRequest, ResourceResult } from '../resources.js';
 import type { CorsMode } from '../url.js';
-import type { ValueModule } from './script-origin.js';
+import type { ResourceAsked } from './sw-registry.js';
 
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 
@@ -179,9 +180,7 @@ export interface ScriptProps {
     url: string,
     kind: ResourceKind,
     cors: CorsMode | null,
-    /** Its destination where it is not its kind's: a module of a type
-     *  that is no script's (`MODULE_DESTINATIONS`). */
-    destination?: string,
+    asked?: ResourceAsked,
   ) => Promise<ResourceResult | null | undefined>;
   /** Whether a service worker controls the document, or may once its
    *  engine is up: where its subresources are its worker's to answer.
@@ -212,7 +211,7 @@ export async function throughWorker(
     request = { ...request, client: now };
   }
   // held to the document's policies before it is asked for, and by where it
-  // landed after (CSP 3, 4.1.2 and 4.1.3); a script's are the runner's
+  // landed after (CSP 3, 4.1.2 and 4.1.3); a `<script>`'s are the runner's
   const doc = policed ?? scripts.runner?.()?.host;
   const destination = destinationOf(request);
   // what a speculative parse asks for is asked for nowhere a policy holds
@@ -227,6 +226,11 @@ export async function throughWorker(
       url: sent,
       destination,
       nonce: request.element ? doc.nonceOf(request.element) : '',
+      // what a script directive asks of a script's preload, as of a script
+      ...(destination === 'script' && {
+        integrity: request.element?.attribs.integrity ?? '',
+        parserInserted: !!request.element && madeByParser(request.element),
+      }),
     };
     // what a request is refused is told at the document, which the
     // violation is of, and not at the element that asked (CSP 3, 4.1.2,
@@ -313,7 +317,9 @@ export function speculationRefused(doc: DomHost | null | undefined): boolean {
 }
 
 /** The destination a resource is fetched as (Fetch 2.2.5), by its kind and
- *  its element: what a policy holds it to. A script's is none here. */
+ *  its element: what a policy holds it to. A `<script>`'s is none here, as
+ *  its runner holds it, and a preload's is, which no runner sees: one with
+ *  no nonce was fetched under a `script-src` that names one. */
 function destinationOf(request: ResourceRequest): string | null {
   switch (request.kind) {
     case 'image': {
@@ -327,6 +333,10 @@ function destinationOf(request: ResourceRequest): string | null {
     case 'video':
     case 'audio':
       return request.kind;
+    case 'script':
+      return request.element && tagOf(request.element) === 'link'
+        ? 'script'
+        : null;
     default:
       return null;
   }
@@ -350,6 +360,16 @@ async function answer(
           : raw.toLowerCase() === 'use-credentials'
             ? 'use-credentials'
             : 'anonymous'),
+      {
+        // a sheet's link's, and none of what the sheet itself names
+        ...(kind === 'stylesheet' &&
+          !request.referrer && {
+            integrity: request.element?.attribs?.integrity,
+          }),
+        referrer: request.referrer,
+        referrerPolicy: request.referrerPolicy,
+        destination: request.destination,
+      },
     );
     if (answered !== undefined) return answered;
   }
@@ -358,14 +378,6 @@ async function answer(
 
 /** No sheet adopted: one array, so that a page that adopts none renders
  *  nothing again (`runner.ts` has the same one). */
-/** The destination a module of each type that is no script is asked for
- *  as (HTML 8.1.5.2, "fetch a single module script"). */
-const MODULE_DESTINATIONS: Record<ValueModule, string> = {
-  json: 'json',
-  css: 'style',
-  text: 'text',
-};
-
 const NO_SHEETS: string[] = [];
 
 /** Said once a process: this runtime keeps no page's `import()` in. */
@@ -430,6 +442,9 @@ export function useScripts(
     get globalPrivacyControl() {
       return latest.current.globalPrivacyControl;
     },
+    get crossOriginIsolation() {
+      return latest.current.crossOriginIsolation;
+    },
     get language() {
       return latest.current.language;
     },
@@ -460,12 +475,13 @@ export function useScripts(
       // a JSON, a CSS or a text module is asked for as its type's
       // destination, which its worker reads (HTML's "fetch a single module
       // script": `json`, `style`, `text`)
-      const answered = await workerResource(
-        src,
-        'script',
-        cors?.mode ?? null,
-        type ? MODULE_DESTINATIONS[type] : undefined,
-      );
+      const answered = await workerResource(src, 'script', cors?.mode ?? null, {
+        module: type,
+        integrity: element?.attribs.integrity,
+        referrer: asker?.referrer,
+        referrerPolicy: asker?.referrerPolicy,
+        destination: asker?.destination,
+      });
       if (answered === undefined) {
         return latest.current.load(src, element, cors, type, asker, encoding);
       }
@@ -478,11 +494,12 @@ export function useScripts(
         };
       }
       // a JSON or a text module is UTF-8, whatever the response names
-      if (!type) await readyFor(answered.charset);
+      const charset = answered.charset ?? encoding;
+      if (!type) await readyFor(charset);
       return {
         text: type
           ? new TextDecoder().decode(answered.bytes)
-          : decodeText(answered.bytes, answered.charset ?? null),
+          : decodeText(answered.bytes, charset ?? null),
         url: answered.url,
         headers: answered.headers,
       };
@@ -756,7 +773,7 @@ export function useScripts(
       url: string,
       kind: ResourceKind,
       cors: CorsMode | null,
-      destination?: string,
+      asked?: ResourceAsked,
     ): Promise<ResourceResult | null | undefined> => {
       const workers = keeper();
       if (!workers || !/^https?:/i.test(url)) return undefined;
@@ -766,7 +783,7 @@ export function useScripts(
       }
       const client = runner.current?.host.serviceClient;
       if (!client?.controlled) return undefined;
-      return client.resource(url, kind, cors, destination);
+      return client.resource(url, kind, cors, asked);
     },
     [],
   );
