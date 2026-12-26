@@ -2066,6 +2066,21 @@ export class ScriptRunner {
     if (this._ready === 'interactive') this._complete();
   }
 
+  /**
+   * The `about:blank` a window opened with is what the page sent the window
+   * to before its host loaded anything else: the document of that navigation
+   * keeps the window it had, as HTML has it of an initial `about:blank` left
+   * for a document of its origin (7.4.2.3.3, "create and initialize a
+   * Document object"), so what the opener set on the window hears its
+   * `load`, a task later, unless it is on its way elsewhere by then
+   * (`still`).
+   */
+  blankLoaded(still: () => boolean): void {
+    setTimeout(() => {
+      if (!this._disposed && still()) this.engine.call('__blankLoaded', null);
+    }, 0);
+  }
+
   /** `load`, once the frames the document is loading are in, which hold it
    *  (HTML 7.4.5, "delay the load event"): a test that waits for the
    *  page's `load` finds its iframe's document there. */
@@ -2417,6 +2432,13 @@ export class ScriptRunner {
     this.host.pauseTimers();
     this.host.contextCleanup();
     this._workers?.freeze();
+  }
+
+  /** The documents the window's session keeps to show again go, and are
+   *  loaded again where they are gone back to (`./session.ts`). */
+  forgetKept(): void {
+    const { session } = this.topmost._options;
+    if (session) forgetKept(session);
   }
 
   /** Something a frozen document cannot go on with came to it: it goes, as
