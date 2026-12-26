@@ -990,6 +990,71 @@ test('a gradient mixed in another space is drawn within a level or two of the mi
   assert.ok(worst <= 2, `${worst.toFixed(1)} levels from the mix`);
 });
 
+test('a gradient with currentcolor in it mixes in its space, by its hints, with the colour of the element that draws it', async () => {
+  // CSS Images 4, 3.5.2: its stops were mixed in sRGB with no hint, for want
+  // of the colour as it is parsed (WPT's css-backgrounds
+  // background-image-gradient-currentcolor-self-repaint)
+  const ink = '#003f80';
+  const images = (color: string) => [
+    `linear-gradient(to right in lch,#ff0000,${color})`,
+    `linear-gradient(to right,color-mix(in srgb,${color} 0%,transparent),color-mix(in srgb,${color} 100%,transparent))`,
+    `linear-gradient(to right,${color},25%,#00ff00)`,
+    `repeating-linear-gradient(to right in oklab,${color},#ffffff 50px)`,
+  ];
+  const { node } = await render(
+    '<style>body{margin:0}div{width:200px;height:10px}' +
+      '#own div{color:#003f80}</style>' +
+      [...images(ink)]
+        .map((i) => `<div style="background-image:${i}"></div>`)
+        .join('') +
+      '<section id="own">' +
+      [...images('currentcolor')]
+        .map((i) => `<div style="background-image:${i}"></div>`)
+        .join('') +
+      '</section>',
+  );
+  const gradients = (await fillsOf(view(node)))
+    .map((f) => f.style as { line?: number[]; stops?: [number, string][] })
+    .filter((g) => g && g.line);
+  assert.strictEqual(gradients.length % 2, 0);
+  const half = gradients.length / 2;
+  assert.ok(half >= 4, `${half} gradients`);
+  for (let i = 0; i < half; i += 1) {
+    const want = gradients[i].stops!;
+    const got = gradients[half + i].stops!;
+    assert.ok(want.length > 2, `gradient ${i} is mixed`);
+    assert.deepStrictEqual(got, want, `gradient ${i}`);
+  }
+});
+
+test("an inline box on a first line draws currentcolor in the ::first-line's colour, as its text is set, and in its own on the next", async () => {
+  // CSS Pseudo 4, 2.1.2: what is on the line inherits from it (WPT's
+  // css-backgrounds/linear-gradient-currentcolor-first-line)
+  const { node } = await render(
+    '<style>div{color:#ff0000}div::first-line{color:#00ff00}' +
+      'span{background-image:linear-gradient(currentcolor,currentcolor);' +
+      'border-bottom:3px solid}' +
+      '#blue{color:#0000ff}</style>' +
+      '<div><span>one<br>two</span></div>' +
+      '<div><span id="blue">three</span></div>',
+  );
+  const fills = await fillsOf(view(node));
+  const colors = fills
+    .map((f) => f.style as { stops?: [number, string][] })
+    .filter((g) => g?.stops)
+    .map((g) => parseColor(g.stops![0][1]));
+  const [red, green, blue] = ['#ff0000', '#00ff00', '#0000ff'].map((c) =>
+    parseColor(c),
+  );
+  // each once, its tiles repeated under its border left out
+  assert.deepStrictEqual([...new Set(colors)], [green, red, blue]);
+  // and its borders with it
+  const borders = fills
+    .filter((f) => f.h === 3 && f.style !== null && typeof f.style === 'string')
+    .map((f) => parseColor(f.style as string));
+  assert.deepStrictEqual(borders, [green, red, blue]);
+});
+
 /** A colour's channels, 0 to 255, from a hex or an rgb()/rgba() string. */
 function parseRgb(color: string): number[] {
   const hex = /^#([0-9a-f]{6})$/i.exec(color);

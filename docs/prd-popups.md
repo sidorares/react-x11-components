@@ -397,8 +397,9 @@ decision of `coop.ts`:
   of what it answers.
 - `blob-popup` and `coep-blob-popup`: no host can load a `blob:` document, as
   nothing hands it the bytes.
-- `coep-with-*`, three: each passes but for `crossOriginIsolated`, which is false
-  here on purpose.
+- `coep-with-*`, three: each passed but for `crossOriginIsolated`, which is true
+  since for a host that grants it, as the conformance runner does
+  (docs/prd-cross-origin-isolation.md).
 - `coop-navigated-popup`: a relative address set on another window's `location` is
   resolved against that window, where HTML resolves it against the page that set it.
 - `coop-same-origin-allow-popups-document-write`: `<meta http-equiv=refresh>` does

@@ -309,6 +309,45 @@ metric(
 );
 
 metric(
+  "an inline box is under the pointer over all of its fragment, its padding too, and not over its line's leading",
+  async () => {
+    // CSS 2.1 10.6.1 (WPT's css/cssom-view/elementFromPoint-mixed-font-sizes):
+    // an inline box was found by its text alone, and by that over all of the
+    // line. A link's padding above and below pressed what was behind it, and
+    // over small text in a taller box the small one was found.
+    const { node } = await render(
+      '<style>body{margin:0;font-size:16px} p{margin:0}</style>' +
+        '<p id="p" style="padding:20px 0">a <a id="a" style="padding:12px 30px">' +
+        'link</a> b</p>' +
+        '<p id="q" style="line-height:80px">c <a id="b">link</a> d</p>' +
+        '<p id="r" style="font-size:40px"><span id="big">XX <b id="small" ' +
+        'style="font-size:10px">small</b> YY</span></p>' +
+        '<p id="s">e <i id="up" style="position:relative;top:-10px;' +
+        'padding:4px 0">moved</i></p>',
+    );
+    const el = view(node);
+    const { abs } = el as unknown as DrawnNode;
+    const at = (id: string, x: number, y: number) => {
+      const r = el.elementRect(findById(el.document, id)!)!;
+      return el.elementAtPoint(
+        abs.x + r.x + x * r.width,
+        abs.y + r.y + y * r.height,
+      )?.attribs.id;
+    };
+    assert.strictEqual(at('a', 0.5, 0.5), 'a');
+    assert.strictEqual(at('a', 0.5, 0.05), 'a', 'the padding over its text');
+    assert.strictEqual(at('a', 0.5, 0.95), 'a', 'and under it');
+    assert.strictEqual(at('a', 0.02, 0.05), 'a', 'and at its corner');
+    assert.strictEqual(at('a', 0.5, -0.1), 'p', 'and no further');
+    assert.strictEqual(at('b', 0.5, 0.5), 'b');
+    assert.strictEqual(at('b', 0.5, -0.5), 'q', "its line's leading");
+    assert.strictEqual(at('small', 0.5, 0.5), 'small');
+    assert.strictEqual(at('small', 0.5, -0.5), 'big', 'a taller one around it');
+    assert.strictEqual(at('up', 0.5, 0.05), 'up', 'where an offset moved it');
+  },
+);
+
+metric(
   'the pointer is over the text drawn over an inline-block, in the order the lines paint them',
   async () => {
     // What is under a point is what was painted there last, and a line

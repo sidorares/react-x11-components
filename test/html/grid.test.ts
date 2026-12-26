@@ -338,6 +338,106 @@ test("a subgrid in a writing mode orthogonal to its grid's takes its grid's rows
   ]);
 });
 
+test("a vertical subgrid whose lines stack the other way takes its grid's rows from its own start", async () => {
+  // CSS Grid 2, 9: a `vertical-lr` subgrid of a `vertical-rl` grid has its
+  // first row on the left, where the grid's last is, and as tall as that.
+  // It was as tall as the grid's first. And the start of a flow that runs
+  // left to right is the left, for its border and padding there. Every
+  // rect is Chrome's.
+  const grid = (outer: string, inner: string, [a, b]: string[]) =>
+    `<div style="display:grid;grid:20px 30px 50px/40px 60px;gap:2px;` +
+    `width:max-content;height:max-content;writing-mode:${outer}">` +
+    '<div style="display:grid;grid:subgrid/subgrid;grid-area:1/1/4/3;' +
+    'border-style:solid;border-width:1px 2px 3px 4px;padding:3px 0 0 5px;' +
+    `writing-mode:${inner}"><i id="${a}"></i>` +
+    `<i id="${b}" style="grid-row:3"></i></div></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}i{display:block}</style>' +
+      grid('vertical-rl', 'vertical-lr', ['a', 'b']) +
+      grid('vertical-lr', 'vertical-rl', ['c', 'd']) +
+      grid('vertical-lr', 'vertical-lr', ['e', 'f']),
+  );
+  const el = view(node);
+  const across = (id: string) => {
+    const r = el.elementRect(findById(el.document, id)!)!;
+    return [r.x, r.width];
+  };
+  assert.deepStrictEqual(['a', 'b', 'c', 'd', 'e', 'f'].map(across), [
+    [9, 41],
+    [84, 18],
+    [54, 48],
+    [9, 11],
+    [9, 11],
+    [54, 48],
+  ]);
+});
+
+test('a horizontal subgrid in a vertical one whose columns run up has its first row at the top', async () => {
+  // which way a subgrid's rows run is the frame's to say, not the subgrid
+  // around it (WPT's subgrid/orthogonal-writing-mode-001): its border, at
+  // the bottom, was in the grid's first row, and its item in the last two
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:grid;grid:repeat(4,auto)/repeat(3,auto);' +
+      'place-content:start">' +
+      [2, 3, 4]
+        .map((r) => `<i id="r${r}" style="grid-area:${r}/1"></i>`)
+        .join('') +
+      '<div style="display:grid;writing-mode:vertical-lr;direction:rtl;' +
+      'grid:auto/subgrid;grid-area:2/2/5/3">' +
+      '<div style="display:grid;writing-mode:horizontal-tb;direction:ltr;' +
+      'grid:subgrid/auto;grid-column:1/4;border-bottom:7px solid">' +
+      '<p id="p" style="margin:0;width:9px;height:40px;grid-row:1/span 2">' +
+      '</p></div></div></div>',
+  );
+  const el = view(node);
+  const down = (id: string) => {
+    const r = el.elementRect(findById(el.document, id)!)!;
+    return [r.y, r.height];
+  };
+  assert.deepStrictEqual(['r2', 'r3', 'r4', 'p'].map(down), [
+    [0, 20],
+    [20, 20],
+    [40, 7],
+    [0, 40],
+  ]);
+});
+
+test('a subgrid whose columns run up starts them at the bottom of the height it is stretched to', async () => {
+  // WPT's subgrid/grid-gap-009: they were put back across their own 50px,
+  // at the top of an area 400px tall
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:grid;grid:100px auto/200px auto;width:300px;' +
+      'height:400px"><div style="display:grid;grid:subgrid/50px;' +
+      'grid-area:span 2/span 2;writing-mode:vertical-lr;direction:rtl">' +
+      '<b id="b" style="display:block;width:30px;height:20px"></b>' +
+      '</div></div>',
+  );
+  const el = view(node);
+  const r = el.elementRect(findById(el.document, 'b')!)!;
+  assert.deepStrictEqual([r.x, r.y], [0, 380]);
+});
+
+test("a subgrid orthogonal to its grid reads its own lines' names from getComputedStyle", async () => {
+  // CSS Grid 2, 9 (WPT's subgrid/repeat-auto-fill-006): its rows are its
+  // grid's columns, which it is laid out along, and it read its template
+  // back as written
+  const { node } = await render(
+    '<div style="display:inline-grid;grid-auto-columns:20px">' +
+      '<div id="s" style="display:grid;grid-column:2/span 4;' +
+      'writing-mode:vertical-lr;grid-template-columns:9px;' +
+      'grid-template-rows:subgrid [] [] repeat(auto-fill,[x]) []">' +
+      '<i style="width:5px;height:5px"></i></div></div>',
+  );
+  const el = view(node);
+  const style = el.computedStyle(findById(el.document, 's')!)!;
+  assert.deepStrictEqual(
+    [style['grid-template-rows'], style['grid-template-columns']],
+    ['subgrid [] [] [x] [x] []', '9px'],
+  );
+});
+
 test('an absolute box in a subgrid placed at a line past its ends is at that end', async () => {
   // CSS Grid 2, 9: a subgrid has no lines past its ends, and a line its
   // placement names past one is that end, as an item's is. An absolutely

@@ -51,18 +51,27 @@ export function requestsOriginKeying(
   return raw !== null && itemIsTrue(raw);
 }
 
-/** A group whose top-level document asked for cross-origin isolation, which
- *  the "logical" mode has here (`crossOriginIsolated` stays false). */
+/** A group's cross-origin isolation mode (HTML 7.1.2.1). */
+export type IsolationMode = 'none' | 'logical' | 'concrete';
+
+/** A group whose top-level document asked for cross-origin isolation. */
 export function markIsolated(group: object): void {
   ISOLATED.add(group);
 }
 
-/** The cross-origin isolation mode of a group (HTML 7.1.2.1): `logical`
- *  where its top-level document asked for isolation (`markIsolated`), which
- *  is all a process that every realm shares can give, and `none` otherwise,
- *  where no realm of the group has the `SharedArrayBuffer` constructor. */
-export function isolationModeOf(group: object): 'none' | 'logical' {
-  return ISOLATED.has(group) ? 'logical' : 'none';
+/** The cross-origin isolation mode of a group (HTML 7.1.2.1): `none` unless
+ *  its top-level document asked for isolation (`markIsolated`), where no realm
+ *  of the group has the `SharedArrayBuffer` constructor. One that asked is
+ *  `logical`, which is all a process that other sites' documents share can
+ *  give, and `concrete` only where the host says of its process that it holds
+ *  nothing of anyone who did not consent (docs/prd-cross-origin-isolation.md):
+ *  it is then that `crossOriginIsolated` is true and memory is shared. */
+export function isolationModeOf(
+  group: object,
+  granted: boolean,
+): IsolationMode {
+  if (!ISOLATED.has(group)) return 'none';
+  return granted ? 'concrete' : 'logical';
 }
 
 /**

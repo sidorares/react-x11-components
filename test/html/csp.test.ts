@@ -400,6 +400,35 @@ scripted(
 );
 
 scripted(
+  "a script's preload is held to script-src by its own nonce, whoever made its link",
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-n'">
+     <link rel="preload" as="script" href="parsed.js">
+     <link rel="preload" as="script" href="parsed-nonced.js" nonce="n">`,
+      `<script nonce="n">
+       let left = 2;
+       for (const [href, nonce] of [['made.js', ''], ['made-nonced.js', 'n']]) {
+         const link = document.createElement('link');
+         link.rel = 'preload';
+         link.as = 'script';
+         link.href = href;
+         if (nonce) link.nonce = nonce;
+         link.onload = link.onerror = () => { if (!--left) console.log('told'); };
+         document.head.append(link);
+       }
+     </script>`,
+    );
+    await page.until('told');
+    assert.deepEqual(page.asked.map((url) => url.split('/').pop()).sort(), [
+      'made-nonced.js',
+      'parsed-nonced.js',
+    ]);
+    page.unmount();
+  },
+);
+
+scripted(
   'an inline script without the nonce does not run, and its violation is told at it',
   async () => {
     const page = await policed(

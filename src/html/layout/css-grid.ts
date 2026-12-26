@@ -103,9 +103,7 @@ import type { FontsLike } from './inline.js';
 import {
   centralBaseline,
   dominantBaselineOf,
-  dominantLift,
   firstAlignedBaselineIn,
-  firstBaselineIn,
   lastAlignedBaselineIn,
   itemBaselineOf,
   mirroredBaselineIn,
@@ -488,7 +486,7 @@ export function alignColumnBaselines(
    *  lane it was placed in. */
   columnOf: (item: Item) => number = (item) => item.col,
   /** The text engine, which a vertical item's central baseline is worked
-   *  out with (`dominantLift`); none lines it up by its alphabetic one. */
+   *  out with (`firstAlignedBaselineIn`); none lines it up by its alphabetic one. */
   fonts: FontsLike | null = null,
   /** Whether an item's width turns on a column its content sizes, which its
    *  baseline would size in turn: it takes no part (CSS Grid 1, 11.5). */
@@ -536,14 +534,13 @@ export function alignColumnBaselines(
       ? null
       : last
         ? lastAlignedBaselineIn(frame, fonts)
-        : firstBaselineIn(frame);
+        : firstAlignedBaselineIn(frame, fonts);
     if (frame) {
       const turn = frameTurn(frame);
       if (found !== null) {
-        const lift = fonts && !last ? dominantLift(fonts, own) : 0;
         at = pageRectOf(
           frame,
-          { x: frame.x, y: found - lift, width: 0, height: 0 },
+          { x: frame.x, y: found, width: 0, height: 0 },
           turn,
         ).x;
       }
@@ -606,8 +603,20 @@ export function layoutGrid(
   const height = layoutGridDown(box, ctx, contentWidth);
   if (ROWS_UP.has(box)) {
     const top = box.contentY;
+    // across all of the height it is given, where that is more than its
+    // tracks (WPT's subgrid/grid-gap-009)
+    const given = percentBaseInside(box);
+    const extent = Number.isFinite(given) ? given : height;
     for (const child of box.children) {
-      translate(child, 0, 2 * top + height - 2 * child.y - child.height);
+      // a margin box is put back, its margins the page's sides' already
+      const margins = child.outOfFlow
+        ? 0
+        : child.marginTop - child.marginBottom;
+      translate(
+        child,
+        0,
+        2 * top + extent - 2 * child.y - child.height + margins,
+      );
     }
   }
   return height;
@@ -1248,7 +1257,7 @@ function layoutGridDown(
           ? sizeFrom(
               sized,
               inArea,
-              child.verticalExtra,
+              child.setExtraY,
               child.style.boxSizing,
               tall,
             )
@@ -1282,6 +1291,10 @@ function layoutGridDown(
           takesPercentHeights(child) ||
           itemsTakeHeight(child, height, ctx) ||
           (child.kind === 'flex' && height !== child.height) ||
+          // and an orthogonal flow, whose lines run that way, along all of
+          // that height: laid out at its content's, its text stayed at the
+          // top of an item that starts it at the bottom, or centres it
+          (framed.any && FRAMES.has(child) && height !== child.height) ||
           (child.kind === 'table' && height > child.height + 0.01))
       ) {
         FLEXED_HEIGHT.set(child, Math.max(0, height - child.verticalExtra));
@@ -1820,7 +1833,7 @@ export function laneSubgrid(
     return false;
   }
   const which = axis === 'cols' ? 'columns' : 'rows';
-  const flipped = axis === 'cols' ? runsAgainst(child) : ROWS_UP.has(child);
+  const flipped = axis === 'cols' ? runsAgainst(child) : rowsAgainst(child);
   const sub: SubgridAxis = {
     lines: subgridLines(
       lines,
@@ -2040,7 +2053,7 @@ function subgridOf(
     which: 'columns' | 'rows',
   ): SubgridAxis => {
     const flipped =
-      which === 'columns' ? runsAgainst(child) : ROWS_UP.has(child);
+      which === 'columns' ? runsAgainst(child) : rowsAgainst(child);
     return {
       lines: subgridLines(
         lines,
@@ -2176,11 +2189,18 @@ function subgridRowEdges(
 
 /** A subgrid's margin, border and padding at the start and at the end of
  *  its own rows: its top and its bottom, or its bottom and its top where
- *  its rows run up (`ROWS_UP`). */
+ *  its rows run up (`rowsRunUp`). Its margins are the other way round in a
+ *  flow that runs left to right, which takes them so (`REFLECTED_MARGINS`). */
 function blockEdges(box: Box): [number, number] {
-  const top = box.marginTop + box.borderTop + box.padTop;
-  const bottom = box.marginBottom + box.borderBottom + box.padBottom;
-  return ROWS_UP.has(box) ? [bottom, top] : [top, bottom];
+  const mode = box.parent?.style.writingMode;
+  const reflected = mode === 'vertical-lr' || mode === 'sideways-lr';
+  const top =
+    (reflected ? box.marginBottom : box.marginTop) + box.borderTop + box.padTop;
+  const bottom =
+    (reflected ? box.marginTop : box.marginBottom) +
+    box.borderBottom +
+    box.padBottom;
+  return rowsRunUp(box) ? [bottom, top] : [top, bottom];
 }
 
 /**
@@ -2218,6 +2238,21 @@ function inlineEdges(box: Box): [number, number] {
 function runsAgainst(child: Box): boolean {
   const parent = child.parent?.style.direction ?? 'ltr';
   return child.style.direction !== parent;
+}
+
+/** Whether a grid's rows run up the frame it is laid out in: laid out from
+ *  the frame's top and put back across after, by its own layout where it is
+ *  an orthogonal subgrid (`ROWS_UP`), and with the rest of the flow where it
+ *  is a vertical one that runs left to right (`reflectFrame`). */
+function rowsRunUp(box: Box): boolean {
+  const mode = box.style.writingMode;
+  return ROWS_UP.has(box) || mode === 'vertical-lr' || mode === 'sideways-lr';
+}
+
+/** Whether a subgrid's rows run the other way from its grid's: its first is
+ *  its grid's last of those it spans, as tall as the one at the other end. */
+function rowsAgainst(child: Box): boolean {
+  return !!child.parent && rowsRunUp(child) !== rowsRunUp(child.parent);
 }
 
 /** The parent's tracks a subgrid spans, the other way round where it
@@ -2804,7 +2839,7 @@ export function layoutItem(
       : null;
   let width: number;
   if (style.width !== AUTO) {
-    const extra = style.boxSizing === 'border-box' ? 0 : child.horizontalExtra;
+    const extra = style.boxSizing === 'border-box' ? 0 : child.setExtraX;
     width = resolve(style.width, area, room - extra) + extra;
   } else if (through !== null) {
     width = clampWidth(child, through, area, ctx);
@@ -3295,7 +3330,7 @@ export function rowItem(
       const style = box.style;
       if (style.height !== AUTO && !isPct(style.height)) return outer();
       if (style.minHeight !== AUTO) {
-        const extra = style.boxSizing === 'border-box' ? 0 : box.verticalExtra;
+        const extra = style.boxSizing === 'border-box' ? 0 : box.setExtraY;
         const least =
           typeof style.minHeight === 'number' ? style.minHeight + extra : 0;
         return least + margins;
@@ -3409,7 +3444,10 @@ export function leastWidthInside(box: Box): number {
   }
   const least = minWidth === AUTO ? null : resolveOrNull(minWidth, base);
   if (least === null || !Number.isFinite(least)) return 0;
-  const edges = boxSizing === 'border-box' ? box.horizontalExtra : 0;
+  const edges =
+    boxSizing === 'border-box'
+      ? box.horizontalExtra
+      : box.horizontalExtra - box.setExtraX;
   return Math.max(0, least - edges);
 }
 
@@ -3442,7 +3480,10 @@ export function mostAlong(box: Box, rows: boolean): number {
   if (rows) return greatestHeight(box) ?? NaN;
   const { maxWidth, boxSizing } = box.style;
   if (typeof maxWidth !== 'number') return NaN;
-  const edges = boxSizing === 'border-box' ? box.horizontalExtra : 0;
+  const edges =
+    boxSizing === 'border-box'
+      ? box.horizontalExtra
+      : box.horizontalExtra - box.setExtraX;
   return Math.max(0, maxWidth - edges);
 }
 
@@ -3455,7 +3496,9 @@ export function greatestHeight(box: Box): number | null {
   if (px === null || !Number.isFinite(px)) return null;
   return Math.max(
     0,
-    style.boxSizing === 'border-box' ? px - box.verticalExtra : px,
+    style.boxSizing === 'border-box'
+      ? px - box.verticalExtra
+      : px + box.setExtraY - box.verticalExtra,
   );
 }
 
@@ -3468,7 +3511,9 @@ export function leastHeight(box: Box): number {
   if (px === null || !Number.isFinite(px)) return 0;
   return Math.max(
     0,
-    style.boxSizing === 'border-box' ? px - box.verticalExtra : px,
+    style.boxSizing === 'border-box'
+      ? px - box.verticalExtra
+      : px + box.setExtraY - box.verticalExtra,
   );
 }
 

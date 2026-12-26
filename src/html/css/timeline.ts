@@ -17,6 +17,7 @@
 // what it restyles on the next one (`live`, `nextFrame`).
 
 import {
+  addTrackFrame,
   ease,
   overTiming,
   parseEasing,
@@ -50,6 +51,7 @@ import {
   copyStyle,
   isInherited,
   isLogicalProperty,
+  longhandNames,
   physicalNames,
   transitionableFields,
   willChangeOf,
@@ -116,6 +118,9 @@ export interface Sample {
   duration: number;
   forwards: boolean;
   left: number;
+  /** The "before flag" its frames' easings take (`ease`), where it is
+   *  set. */
+  before?: boolean;
 }
 
 export interface Running {
@@ -630,6 +635,7 @@ export class AnimationTimeline {
           forwards: s.rate < 0 ? !at.forwards : at.forwards,
           // it moves as the scroll does, which asks for its frames
           left: 0,
+          ...(at.before ? { before: true } : {}),
         });
         continue;
       }
@@ -771,6 +777,7 @@ export class AnimationTimeline {
         forwards,
         // a paused one, or one before or after its active phase, holds
         left: !held && phase === 'active' ? left : 0,
+        ...(at.before ? { before: true } : {}),
       });
     }
     // one the list no longer names is cancelled
@@ -1928,7 +1935,23 @@ export class AnimationTimeline {
   private _animationCancelled(el: object, pseudo: string, run: Running): void {
     this._endsHeld.delete(run);
     const was = this._runPhases.get(run);
-    if (!was || was.phase === 'after') return;
+    if (!was) {
+      // no frame has had it in a phase: its element hears nothing of it,
+      // and its object, which a page may hold, that it is cancelled
+      if (!this.eventsHeard?.()) return;
+      this._cssEvents.push({
+        el,
+        pseudo,
+        type: 'cancelled',
+        name: run.name,
+        key: runKey(run),
+        at: this.now,
+        elapsed: 0,
+      });
+      this.onCssEvent?.();
+      return;
+    }
+    if (was.phase === 'after') return;
     this._runPhases.delete(run);
     // where the clock has it now, or where the scroll last had it
     const time =
@@ -2574,7 +2597,9 @@ export interface CssEventRecord {
     | 'animationstart'
     | 'animationiteration'
     | 'animationend'
-    | 'animationcancel';
+    | 'animationcancel'
+    // no CSS event: what the animation's object alone hears, as `cancel`
+    | 'cancelled';
   /** The longhand a transition is of, or an animation's name. */
   name: string;
   elapsed: number;
@@ -2791,6 +2816,22 @@ function namesLogical(rule: KeyframesRule): boolean {
 
 const NAMES_LOGICAL = new WeakMap<KeyframesRule, boolean>();
 
+/** Whether a `@keyframes` sets a shorthand that runs as its longhands
+ *  (`longhandNames`). Kept by the rule. */
+function namesShorthand(rule: KeyframesRule): boolean {
+  let shorthand = NAMES_SHORTHAND.get(rule);
+  if (shorthand === undefined) {
+    shorthand = false;
+    for (const prop of tracksOf(rule).keys()) {
+      if (longhandNames(prop)) shorthand = true;
+    }
+    NAMES_SHORTHAND.set(rule, shorthand);
+  }
+  return shorthand;
+}
+
+const NAMES_SHORTHAND = new WeakMap<KeyframesRule, boolean>();
+
 /**
  * A `@keyframes` by the physical properties its frames set, for an element
  * of this writing mode and direction: a logical property's frames are the
@@ -2799,41 +2840,42 @@ const NAMES_LOGICAL = new WeakMap<KeyframesRule, boolean>();
  * are one track of `height` between them, and a later declaration at an
  * offset over an earlier one, of either kind. A frame's values are its
  * style's, which its declarations come to in their order: the logical ones
- * among them resolved as the element's own are (`applyLogical`). A rule
- * that names no logical property is its own tracks (`tracksOf`). Kept by
- * the rule and the writing mode.
+ * among them resolved as the element's own are (`applyLogical`). A
+ * shorthand's are its longhands' in the same way, so each runs by itself —
+ * a `background` whose image goes over half-way still runs its colour —
+ * and `background` at 0 with `background-position-y` at 1 is one track of
+ * that between them. A rule that names neither is its own tracks
+ * (`tracksOf`). Kept by the rule and the writing mode.
  */
 export function tracksFor(
   rule: KeyframesRule,
   rtl: boolean,
   mode: WritingMode,
 ): ReadonlyMap<string, readonly TrackFrame[]> {
-  if (!namesLogical(rule)) return tracksOf(rule);
-  const key = `${rtl ? 'rtl' : 'ltr'} ${mode}`;
+  const logical = namesLogical(rule);
+  if (!logical && !namesShorthand(rule)) return tracksOf(rule);
+  const key = logical ? `${rtl ? 'rtl' : 'ltr'} ${mode}` : '';
   let kept = WRITTEN_TRACKS.get(rule);
   const known = kept?.get(key);
   if (known) return known;
-  const byProp = new Map<string, Map<number, TrackFrame>>();
+  const tracks = new Map<string, TrackFrame[]>();
   for (const frame of rule.frames) {
     const easing = frame.easing === null ? null : parseEasing(frame.easing);
     for (const offset of frame.offsets) {
       for (const declaration of frame.declarations) {
+        const given = { offset, declaration, frame, easing };
         for (const prop of physicalNames(declaration.prop, rtl, mode) ?? [
           declaration.prop,
         ]) {
-          let at = byProp.get(prop);
-          if (!at) byProp.set(prop, (at = new Map()));
-          at.set(offset, { offset, declaration, frame, easing });
+          for (const name of longhandNames(prop) ?? [prop]) {
+            addTrackFrame(tracks, name, given, !!rule.script);
+          }
         }
       }
     }
   }
-  const tracks = new Map<string, readonly TrackFrame[]>();
-  for (const [prop, at] of byProp) {
-    tracks.set(
-      prop,
-      [...at.values()].sort((a, b) => a.offset - b.offset),
-    );
+  for (const track of tracks.values()) {
+    track.sort((a, b) => a.offset - b.offset);
   }
   if (!kept) WRITTEN_TRACKS.set(rule, (kept = new Map()));
   kept.set(key, tracks);
