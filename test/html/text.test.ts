@@ -3424,11 +3424,13 @@ metric(
         '<p id="p" dir="rtl" style="width:60px;text-indent:40px hanging">' +
         'a<br>bcdefgh</p>',
     );
-    const lines = linesOf(view(node), 'p');
+    const el = view(node);
+    const lines = linesOf(el, 'p');
     assert.strictEqual(lines.length, 2);
     const [from, to] = extentOf(lines[1].texts[0]);
     assert.ok(to - from > 20, 'wider than the 20px beside its indent');
-    assert.ok(Math.abs(to - 20) < 0.5, `it ends at ${to}`);
+    const right = to - boxOf(el, 'p').x;
+    assert.ok(Math.abs(right - 20) < 0.5, `it ends at ${right}`);
   },
 );
 
