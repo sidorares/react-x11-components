@@ -2987,11 +2987,13 @@ And **whether its picker is down is the document's** (`pickerChanged`), as a
 `<select>`'s is, so `showPicker()` drops it, `:open` and `:closed` read it
 (`hasPicker`), and a widget that goes takes it up.
 
-**`display: inline flow-root list-item` is an inline block whose marker is not
-drawn yet** (`INLINE_FLOW_ROOT_ITEM`): a `flowRoot` style, which
-`getComputedStyle` reads back as written. Refused, it stayed inline and took
-no `::first-letter`. Anything new that reads `flowRoot` tells an inline block
-from a list item by `display`.
+**`display: inline flow-root list-item` is an inline block that counts and has
+a marker** (`INLINE_FLOW_ROOT_ITEM`): `inline-block` in a `flowRoot` style,
+which no other inline block's is, so a `flow-root` block made inline in a ruby
+lets the flag go (`inlinify`), and one made a block for being a float or an
+item is a `list-item` (`blockify`). So **anything that asks whether a style is
+a list item's asks `isItemStyle`**, never `display === 'list-item'`, or an
+inline one counts nothing or draws no marker.
 
 **A `display: contents` element's `::before` and `::after` are items of the
 flex or grid box around it**, as its children are. A pseudo-element is styled
@@ -6954,7 +6956,10 @@ closes a way out a DOM binding opens by accident:
   `getComputedStyle`. So **anything new that calls the host from the page
   goes through the bridge, and anything new that runs the page's code from
   the host goes through `_enter` and `_leave`**, or the clock counts one's
-  time as the other's. A cut inside an op still runs no `finally` under it,
+  time as the other's. Making the context is on neither clock, nor under a
+  watchdog: all it runs is the facade, before there is any page code, and
+  under the page's ceiling a slow machine cut it half way, with nobody to
+  catch the throw. A cut inside an op still runs no `finally` under it,
   and the host has `<Html>` make the document again
   (`interruptedSince`, `HtmlViewNode.interrupted`): **a flag of `<Html>`'s
   that a `finally` puts back is put back in `interrupted()` too.**
@@ -7783,6 +7788,9 @@ closes a way out a DOM binding opens by accident:
   stop of what is fixed is cut to the viewport (`_stopRectOf`), so core's
   own scroll of what it focuses into view never scrolls for one: the
   page's focusing steps do, on those axes.
+  A scroll into view goes on through the frames of its origin around the
+  document (`onward` in `_intoView`), but for the fragment of an SVG document,
+  which scrolls nothing outside it (`fragmentKeepsIn`, svgwg#1219).
   `scrollIntoView` scrolled the page 30px on for that header, and a list
   300px for a box absolute in a `position: relative` wrapper around it,
   where Chrome scrolls neither: no scroll moves a box positioned against
@@ -8962,7 +8970,10 @@ scroll at a document's load does not yet.
   the host puts another in its place, while the frame still shows it, or as
   the task that took the frame out of the document ends
   (`_unloadFrameDocument`) — never from inside an op, since what it tells
-  runs the page's listeners. And a navigation to another document asks the
+  runs the page's listeners, but for the op that does nothing else, which
+  `document.open()` asks before it empties the document (`unloadFrames`). A
+  frame taken out is asked no `beforeunload` (`gone`), which is a
+  navigation's. And a navigation to another document asks the
   one it leaves first, after its `navigate` (`unloadAllowed`). **Anything
   new that swaps a frame's document, drops a runner or hands the host a
   navigation goes through these**, or a page never hears its `pagehide`,
@@ -10525,7 +10536,12 @@ not before. Three things are load-bearing:
   host is disposed** (`DomHost.dispose` clears `runs` and the style gate, a
   runner's dispose its session arrival's closure), and **no closure a
   runner hands something longer-lived is made in a scope that holds a seat
-  or a frame** (`_watchSeats`, `incumbentEngine`). **A window's child navigables are in the order their frames were put
+  or a frame** (`_watchSeats`, `incumbentEngine`).
+  A window proxy is one of those longer-lived things: the frame element and
+  the frame's first document reach it for as long as the page lives, so
+  **`frameProxyOf` holds another realm's window weakly**. Held strongly, it
+  kept the realm of every frame ever taken out, and Speedometer's tab ran out
+  of heap again. **A window's child navigables are in the order their frames were put
   in** (`frameInserted`, stamped by the parser's `addNode` and by a
   script's insertion in `_connected`), as every browser has them, and not
   in tree order: anything new that puts a frame in a tree stamps it.

@@ -2658,6 +2658,35 @@ metric(
 );
 
 metric(
+  "a drawing's <image> drawn larger than its picture is its colour to its edges, moved and scaled as much as not",
+  async () => {
+    // ntk blends an image it draws through a transform with nothing at its
+    // edge, half of one of its pixels in: a picture a pixel wide was faded
+    // nearly to its middle (WPT's transform-box/fill-box-mutation-002)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="100" height="40"><g transform="translate(10,0) scale(2)">' +
+        '<image width="40" height="20" preserveAspectRatio="none" ' +
+        'href="dot.png"/></g></svg>',
+      { 'dot.png': solidPng(1, 1, [0, 0, 255]) },
+      130,
+    );
+    await act();
+    await act();
+    const ctx = result.ctx;
+    for (const [x, y] of [
+      [11, 1],
+      [50, 20],
+      [88, 38],
+    ]) {
+      await expectPixel(ctx, x, y, '#0000ff', { message: `at ${x},${y}` });
+    }
+    await expectPixel(ctx, 91, 20, '#ffffff', { message: 'and no further' });
+    await expectPixel(ctx, 8, 20, '#ffffff', { message: 'nor before' });
+  },
+);
+
+metric(
   "a group's stroke-box is what it holds with their strokes, through their transforms",
   async () => {
     // SVG 2, 8.10: a container's stroke bounding box is the union of what

@@ -346,6 +346,7 @@ import {
   SVG_INHERITED,
   copyStyle,
   inherit,
+  isItemStyle,
   physicalDeclarations,
   preferredSchemeOf,
   sameComputedOverflow,
@@ -5606,10 +5607,9 @@ export class HtmlViewNode extends Node {
       // what a style names that a browser asks for as it is computed: a
       // list image on what is no list item (WPT's fetch/metadata
       // css-images); a cursor's are `_cursorsAsked`'s
-      const list =
-        box.style.display === 'list-item'
-          ? null
-          : urlOf(box.style.listStyleImage);
+      const list = isItemStyle(box.style)
+        ? null
+        : urlOf(box.style.listStyleImage);
       if (list !== null) {
         this._resources.request({ url: list, kind: 'image', element }, true);
       }
@@ -15568,11 +15568,20 @@ export class HtmlViewNode extends Node {
       kept.add(el);
       if (out[out.length - 1] !== el) out.push(el);
     };
-    add(top);
-    // a shape in a drawing has no box, and nor has what holds it there
+    // the topmost is its element's `::before` or `::after` where that is
+    // what was hit, and the element is listed again under what is between
+    // them (WPT's css/cssom-view/elementsFromPoint-simple)
+    add(top, order[0]?.el === top && order[0].pseudo);
+    // a shape in a drawing has no box: every shape there, topmost first, and
+    // what holds them only where its `pointer-events` say so
     let from: Element = top;
     while (!tree.styles.has(from) && from.parent && isElement(from.parent)) {
       from = from.parent;
+    }
+    if (from !== top) {
+      const shapes: Element[] = [];
+      this._drawnShapeAt(tree, from, local, shapes);
+      for (const shape of shapes.reverse()) add(shape);
       add(from);
     }
     // what holds the topmost on its line: its inline boxes
@@ -15684,6 +15693,35 @@ export class HtmlViewNode extends Node {
     ];
   }
 
+  /** The shape of an inline drawing drawn topmost at a document point, and
+   *  `every` one there in the order they are painted, where it is asked for;
+   *  null for another element, and where the point is over none. */
+  private _drawnShapeAt(
+    tree: BoxTree,
+    svg: Element,
+    local: { x: number; y: number },
+    every?: Element[],
+  ): Element | null {
+    if (tagOf(svg) !== 'svg' || !svg.children.length) return null;
+    const box = this._ownBoxOf(tree, svg);
+    if (!box) return null;
+    // in its user units, which a `zoom` makes larger
+    const s = this._scale * box.style.effectiveZoom;
+    const left = box.borderLeft + box.padLeft;
+    const top = box.borderTop + box.padTop;
+    return svgElementAt(
+      svg,
+      (local.x - box.x - left) / s,
+      (local.y - box.y - top) / s,
+      this._svgMeasureNow(),
+      {
+        width: (box.width - left - box.borderRight - box.padRight) / s,
+        height: (box.height - top - box.borderBottom - box.padBottom) / s,
+      },
+      every,
+    );
+  }
+
   /**
    * The deepest element under a logical window point as the document was
    * last laid out — what the hover asks (`setHover`). Laid out first, each
@@ -15721,26 +15759,8 @@ export class HtmlViewNode extends Node {
     if (hit) {
       // an inline drawing is the shape drawn topmost at the point, by its
       // geometry and `pointer-events` (SVG 2, 15.6), and otherwise itself
-      if (tagOf(hit) === 'svg' && hit.children.length) {
-        const box = this._ownBoxOf(tree, hit);
-        if (box) {
-          // in its user units, which a `zoom` makes larger
-          const s = this._scale * box.style.effectiveZoom;
-          const left = box.borderLeft + box.padLeft;
-          const top = box.borderTop + box.padTop;
-          const shape = svgElementAt(
-            hit,
-            (local.x - box.x - left) / s,
-            (local.y - box.y - top) / s,
-            this._svgMeasureNow(),
-            {
-              width: (box.width - left - box.borderRight - box.padRight) / s,
-              height: (box.height - top - box.borderBottom - box.padBottom) / s,
-            },
-          );
-          if (shape) return shape;
-        }
-      }
+      const shape = this._drawnShapeAt(tree, hit, local);
+      if (shape) return shape;
       // an image with a map is its areas (HTML 4.8.14), where a point of it
       // is in one, and otherwise the image
       if (tagOf(hit) === 'img' && attr(hit, 'usemap')) {
@@ -32052,13 +32072,21 @@ function onMarker(marker: Marker, x: number, y: number): boolean {
 /** Whether a point in a box's border box is in a corner its radii round
  *  off (CSS Backgrounds 3, 5.3): no point of the box's own, which is what
  *  hit testing asks. A corner of another shape is taken as round. */
-function outsideCorners(box: Box, x: number, y: number): boolean {
-  const corners = boxCorners(box.style, box.width, box.height);
+function outsideCorners(
+  style: ComputedStyle,
+  rect: Rect,
+  x: number,
+  y: number,
+  /** Whether its left and its right corners are its own: a fragment of an
+   *  inline box that goes on to another line has none on that side. */
+  ends: { left: boolean; right: boolean } | null = null,
+): boolean {
+  const corners = boxCorners(style, rect.width, rect.height);
   if (!corners) return false;
-  const lx = x - box.x;
-  const ly = y - box.y;
-  const w = box.width;
-  const h = box.height;
+  const lx = x - rect.x;
+  const ly = y - rect.y;
+  const w = rect.width;
+  const h = rect.height;
   // each corner's centre and radii, from the top left round
   const out = (rx: number, ry: number, cx: number, cy: number): boolean => {
     if (rx <= 0 || ry <= 0) return false;
@@ -32068,11 +32096,47 @@ function outsideCorners(box: Box, x: number, y: number): boolean {
   };
   const [x0, x1, x2, x3] = corners.x;
   const [y0, y1, y2, y3] = corners.y;
+  if (ends && !(lx < w / 2 ? ends.left : ends.right)) return false;
   if (lx < x0 && ly < y0) return out(x0, y0, x0, y0);
   if (lx > w - x1 && ly < y1) return out(x1, y1, w - x1, y1);
   if (lx > w - x2 && ly > h - y2) return out(x2, y2, w - x2, h - y2);
   if (lx < x3 && ly > h - y3) return out(x3, y3, x3, h - y3);
   return false;
+}
+
+/** Whether a point on an inline box's fragment on a line is in a corner its
+ *  radii round off, where the box starts or ends on that line (CSS
+ *  Fragmentation 3, 5.4): a side it goes on from has none. */
+function offInlineCorner(
+  box: Box,
+  line: LineBox,
+  rows: { top: number; bottom: number },
+  x: number,
+  y: number,
+): boolean {
+  const { style } = box;
+  if (style.borderRadius.every((r) => r === 0)) return false;
+  let left: number | null = null;
+  let right: number | null = null;
+  for (const edge of line.edges ?? []) {
+    if (edge.box !== box) continue;
+    if ((edge.side === 'start') !== (style.direction === 'rtl')) {
+      left = edge.x + box.marginLeft;
+    } else right = edge.x + edge.width - box.marginRight;
+  }
+  if (left === null && right === null) return false;
+  const from = left ?? Math.min(line.x, right!);
+  const to = right ?? Math.max(line.x + line.width, left!);
+  const rect = {
+    x: from,
+    y: rows.top,
+    width: to - from,
+    height: rows.bottom - rows.top,
+  };
+  return outsideCorners(style, rect, x, y, {
+    left: left !== null,
+    right: right !== null,
+  });
 }
 
 function deepestAt(
@@ -32406,7 +32470,7 @@ function deepestAt(
         y < child.y + child.height;
     // and not in a corner its `border-radius` rounds off, which neither
     // its background nor its border is drawn in (CSS Backgrounds 3, 5.3)
-    const own = inside && hasRect(child) && !outsideCorners(child, x, y);
+    const own = inside && hasRect(child) && !outsideCorners(style, child, x, y);
     // a block an inline box broke around is in that box, which has a
     // fragment around it across the box it is in and as tall as its border
     // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline
@@ -32452,11 +32516,19 @@ function deepestAt(
         // under the pointer only where the page had not scrolled.
         if (!fixedShift || atViewport || !aroundFixed?.has(child)) return;
         cut = true;
-      } else if (clipsOverflow(child) && !inOverflowClip(child, x, y)) {
-        cut = true;
       }
     }
-    if (cut) {
+    // What the box holds is cut at its overflow clip edge, which is not the
+    // box's own: its padding box, in the curve of its corners. A point on its
+    // border, or between the curve of its border and of its clip, is the box's
+    // and nothing's it holds. In a box columns broke, what is in one of its
+    // pieces is that piece's.
+    const contentCut =
+      !cut &&
+      !(own && pieces) &&
+      clipsOverflow(child) &&
+      !inOverflowClip(child, x, y);
+    if (cut || (contentCut && !own)) {
       if (!holdsAbsolute(child)) return;
       clipped = [...clipped, child];
     }
@@ -32473,6 +32545,7 @@ function deepestAt(
     } else if (
       named &&
       clipped.length === 0 &&
+      !contentCut &&
       child.marker &&
       onMarker(child.marker, x, y)
     ) {
@@ -32481,6 +32554,10 @@ function deepestAt(
       // css-pseudo/marker-hit-testing)
       const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
       take(named, style, key, false, null, child);
+    }
+    if (contentCut && own) {
+      if (!holdsAbsolute(child)) return;
+      clipped = [...clipped, child];
     }
     visit(child, context, stack, clipped);
   };
@@ -32609,6 +32686,15 @@ function deepestAt(
       const top = line.y + (TEXT_SHIFTS.get(text)?.y ?? 0);
       if (y < top || y >= top + line.height) return;
     }
+    // the room an inline box's edges take on the line is a run of the
+    // layout's and no text: its margin is nobody's, and its border and its
+    // padding are its own no further than they are drawn (`inlinesAt`).
+    // On a line whose text an offset moved, the edges are where they were
+    if (line.edges && !shifted) {
+      for (const edge of line.edges) {
+        if (x >= edge.x && x < edge.x + edge.width) return;
+      }
+    }
     for (const run of natural.runs) {
       const left = text.drawX + natural.x + run.x;
       if (x >= left && x < left + run.width) {
@@ -32659,7 +32745,13 @@ function deepestAt(
         if (px < left || px >= right) continue;
         const rows = fragmentRows(at, line, fonts!);
         const py = y - (moved?.y ?? 0);
-        if (py >= rows.top && py < rows.bottom) (hits ??= []).push(at);
+        if (
+          py >= rows.top &&
+          py < rows.bottom &&
+          !offInlineCorner(at, line, rows, px, py)
+        ) {
+          (hits ??= []).push(at);
+        }
       }
     };
     for (const text of line.texts) {
