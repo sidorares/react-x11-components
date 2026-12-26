@@ -3281,6 +3281,20 @@ CoreText layouts, and held Speedometer's TipTap task past its time on a Mac.
 breaks as ntk does**: CJK and a dictionary's letters are `word-break.ts`'s
 and another breaker's, and stay with the probe.
 
+**`break-spaces` is read the same way, off its text as written**
+(`asWritten`, `keptRun`). Its lines are laid out with their spaces as
+no-break spaces, which an engine never hangs, so read as they are a
+line is one word. Refused instead, the block was probed a word a line, and
+Speedometer's TipTap, a book in a flex item, never finished a step. So
+**anything new that makes a kept space a no-break space goes through
+`keptRun`**, and anything that cuts a run cuts `asWritten` with it
+(`slicedRun`). Two things differ from `pre-wrap`: a kept space takes room
+and a line may break after it, two of them among them, and a word
+`break-word` cut between two lines is one word, since each line is a layout
+of its own — so `cutMidWord` takes any end but white space for a cut, and
+the lines are one text to `widestPiece`, their runs joined again
+(`joinedRuns`), each of which rounds up to a 64th on its own.
+
 **A line breaks between the words a dictionary finds in Thai, Lao, Khmer
 and Myanmar, and the engine finds none** (`DICTIONARY_LETTERS`,
 `breakOpportunities`, CSS Text 3, 5.1). UAX #14 reads their letters as SA,
@@ -14901,6 +14915,20 @@ on its way, the blurred picture stayed round the frame's mount. And
 state through it before it has a `_vt`, so the gate is the paint's
 (`_filteredFramePicture`).
 
+**A frame no mount can stand for is drawn the same way, its mount hidden**
+(`unmountedOf` in `media.ts`): one drawn through a turn, a skew or a
+perspective, cut by a path, a mask or corners of several radii, behind a
+nearer plane of its 3D rendering context (`planesAround`), or under more than
+can be painted over it again. The document draws the picture in
+the frame's box, through whatever is around it and in its place in the
+paint order, a 3D rendering context's among them, where the frame was
+blank. The view that draws it is mounted at the document's corner, cut to
+nothing, at the frame's size: at the frame's own place it could make the
+document scroll further than it does. It takes no input, so a press on the
+picture is the `<iframe>`'s, as in a browser it is not. So **anything new
+that keeps a frame from being mounted returns null from `placementOf`**, and
+the frame is still drawn.
+
 **Between the two captures the document's rendering is suppressed**
 (7.4): the realm runs no frame (`renderingSuppressed`, beside
 `renderOpportunitiesBlocked`), and the element draws the picture of the
@@ -15057,6 +15085,32 @@ each one (`frameBounds`' `origin`). A child's margin box, the container's
 in-flow bounds, is taken where the flow has it and never cut, so **anything
 new `reachOf` takes of what a child draws is plain or out of the flow**,
 which the group holds, and only its margin box is not.
+
+**A classic scrollbar's room is in its box's border while the box is laid
+out** (`<Html scrollbars="classic">`, `layout/gutters.ts`, `takeGutter` in
+`resolveEdges`). So whatever is measured from the padding box — the
+content's width, the clip, what a positioned box is placed against,
+`clientWidth` — leaves the bar out with no reader knowing, and overlay bars,
+the default, take none of it. Five things are load-bearing. **A width or a
+height of the box's own adds `setExtraX` and `setExtraY`, never
+`horizontalExtra` and `verticalExtra`**: `width: 200px` is 200 with the bar in
+it, so anything new that turns a `content-box` size into a border box, or the
+other way, asks them. **What draws the box's own background or border goes
+through `ownBorders`**, or its right border is as wide as the bar. **Which
+`auto` bars show is a layout's to say** (`settleBars`), and the document is
+laid out again for each that came or went, kept by element so that the next
+layout starts from it; a bar goes only the first time round, or one that
+fits without itself comes and goes for good. And **the viewport's bars are the
+document's to draw** (`_viewportBars`), pinned as the pane's scroll blits, its
+layout width less the bar while `_laidOutWidth` and media queries stay the
+pane's. A `vw` leaves out only what the bars always take (`viewportReserve`,
+`Cascade.unitWidth`), so **anything new that resolves a viewport unit reads
+`unitWidth` and `unitHeight`**, and what asks a media query `viewportWidth`.
+And **anything new that scrolls the viewport, or asks what it shows, goes by
+`_scrollportSize`** in the view and by the root's `clientWidth` or `barRoom` in
+the realm, never by the pane's size: a sticky box, a snap, a scroll into view
+and an observer's root each ran under the bar. WPT's runner lays out with them, as wpt.fyi's browsers do
+(`WPT_SCROLLBARS=overlay` turns them off).
 
 Three things sit on that. **A sticky box is placed again at every scroll
 of its container and after every layout** (`restickWithin`,

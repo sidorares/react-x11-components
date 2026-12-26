@@ -651,6 +651,7 @@ export function installDom(
     'viewport',
     'scrollState',
     'clientBox',
+    'viewportBars',
     'visible',
     'skipped',
     'value',
@@ -7487,10 +7488,10 @@ export function installDom(
       return {
         x: v.scrollX,
         y: v.scrollY,
-        maxX: Math.max(0, width - v.width),
-        maxY: Math.max(0, height - v.height),
-        width: v.width,
-        height: v.height,
+        maxX: Math.max(0, width - el.clientWidth),
+        maxY: Math.max(0, height - el.clientHeight),
+        width: el.clientWidth,
+        height: el.clientHeight,
         originX: 0,
         originY: 0,
       };
@@ -13749,6 +13750,14 @@ export function installDom(
    *  none (`HtmlHandle.scrollState`). */
   /** How far the viewport's scrollable overflow reaches, across and down,
    *  or null where the host cannot say. */
+  /** What the scrollbars of a document's viewport take of it, across and
+   *  down: none where they are drawn over it, which is `<Html>`'s default. */
+  const barRoom = (doc: Any): [number, number] => {
+    const r = call('viewportBars', doc === document ? '' : doc._id);
+    if (!r) return [0, 0];
+    const [width, height] = String(r).split(',').map(Number);
+    return [width, height];
+  };
   const documentSize = (): number[] | null => {
     const r = call('documentSize');
     return typeof r === 'string' && r ? r.split(',').map(Number) : null;
@@ -14803,13 +14812,17 @@ export function installDom(
     get clientWidth(): number {
       const s = scrollStateOf(this);
       if (s) return Math.round(s[4]);
-      if (this._viewport()) return this._ownViewport().width;
+      if (this._viewport()) {
+        return this._ownViewport().width - barRoom(this.ownerDocument)[0];
+      }
       return Math.round(clientBoxOf(this)?.[0] ?? 0);
     }
     get clientHeight(): number {
       const s = scrollStateOf(this);
       if (s) return Math.round(s[5]);
-      if (this._viewport()) return this._ownViewport().height;
+      if (this._viewport()) {
+        return this._ownViewport().height - barRoom(this.ownerDocument)[1];
+      }
       return Math.round(clientBoxOf(this)?.[1] ?? 0);
     }
     get clientTop(): number {
@@ -14827,7 +14840,7 @@ export function installDom(
         // the viewport's scrollable overflow, where the host can say it
         const d = this.ownerDocument === document ? documentSize() : null;
         return Math.max(
-          this._ownViewport().width,
+          this.clientWidth,
           Math.round(d ? d[0] : (docRect(this)?.[2] ?? 0)),
         );
       }
@@ -14846,7 +14859,7 @@ export function installDom(
         // is positioned out of the flow below the root included
         const d = this.ownerDocument === document ? documentSize() : null;
         return Math.max(
-          this._ownViewport().height,
+          this.clientHeight,
           Math.round(d ? d[1] : (docRect(this)?.[3] ?? 0)),
         );
       }
@@ -15304,6 +15317,7 @@ export function installDom(
       // which its own view scrolls, where it is not this one's
       const own = this.ownerDocument;
       const v = own === document ? viewport() : frameViewport(own);
+      const [barX, barY] = barRoom(own);
       // and on through the frame the document is in, of its origin, whose
       // own document's containers line up what its viewport comes to show
       // of the element (CSSOM View 7.1, "scroll a target into view")
@@ -15318,8 +15332,8 @@ export function installDom(
         const y = r[1] - sy;
         const x1 = Math.max(0, x);
         const y1 = Math.max(0, y);
-        const x2 = Math.min(v.width, x + r[2]);
-        const y2 = Math.min(v.height, y + r[3]);
+        const x2 = Math.min(v.width - barX, x + r[2]);
+        const y2 = Math.min(v.height - barY, y + r[3]);
         const seen = x2 >= x1 && y2 >= y1;
         frame._intoView(
           block,
@@ -15337,13 +15351,13 @@ export function installDom(
         how.x,
         r[0] - ml - (v.scrollX + pl),
         r[2] + ml + mr,
-        v.width - pl - pr,
+        v.width - barX - pl - pr,
       );
       let byY = place(
         how.y,
         r[1] - mt - (v.scrollY + pt),
         r[3] + mt + mb,
-        v.height - pt - pb,
+        v.height - barY - pt - pb,
       );
       if (!moves.includes('x')) byX = 0;
       if (!moves.includes('y')) byY = 0;
@@ -39003,6 +39017,26 @@ export function installDom(
       while (at && !(at instanceof Element)) at = at.parentNode;
       return at && at.isConnected ? at : null;
     }
+    /** Blink's and WebKit's, which grows the range to the `word`, the
+     *  `sentence`, the `block` or the `document` around each of its ends
+     *  (`range-expand.ts`). Any other unit, and a range with no text around
+     *  it, leaves it as it is. */
+    expand(unit: Any = ''): void {
+      const by = asciiLower(str(unit));
+      if (this._attr || !['word', 'sentence', 'block', 'document'].includes(by))
+        return;
+      const found = call(
+        'expandRange',
+        idOf(this.startContainer),
+        this.startOffset,
+        by,
+        JSON.stringify([idOf(this.endContainer), this.endOffset]),
+      );
+      if (!found) return;
+      const [a, from, b, to] = JSON.parse(str(found));
+      this.setStart(wrap(a), from);
+      this.setEnd(wrap(b), to);
+    }
     createContextualFragment(html: Any): Any {
       // its one argument is required (Web IDL 3.6.8)
       if (arguments.length === 0) {
@@ -42333,6 +42367,11 @@ export function installDom(
     /** Its width and height as the resize steps last saw them, null
      *  before they first did. */
     size: number[] | null;
+    /** And what of it its visual viewport is, less its classic scrollbars,
+     *  where something hears that resized. */
+    shown: number[] | null;
+    /** Whether a read since found it another size. */
+    barred: boolean;
     /** And its device pixels a CSS pixel, which a `zoom` on its frame
      *  changes with its size as it was. */
     dpr: number;
@@ -42358,6 +42397,11 @@ export function installDom(
     }
     return String(call('frameSize', v.doc()._id)).split(' ').map(Number);
   };
+  /** Its visual viewport's: what its classic scrollbars leave of it. */
+  const visualSizeOf = (v: Viewport, size = sizeOf(v)): number[] => {
+    const [width, height] = barRoom(v.doc());
+    return [size[0] - width, size[1] - height];
+  };
   /** Its device pixels a CSS pixel now. */
   const dprOf = (v: Viewport): number =>
     v.frame ? Number(call('frameDpr', v.doc()._id)) || 1 : viewport().dpr;
@@ -42373,6 +42417,8 @@ export function installDom(
       target,
       visual: null,
       size: null,
+      shown: null,
+      barred: false,
       dpr: 0,
       media: '',
       lists: [],
@@ -42397,6 +42443,7 @@ export function installDom(
    *  is not measured at every frame after. */
   const watchedFrames = new Set<Viewport>();
   const watchViewport = (v: Viewport): void => {
+    if (heard(v.visual, 'resize')) v.shown ??= visualSizeOf(v);
     if (!v.frame) {
       if (v.size === null) {
         v.size = sizeOf(v);
@@ -42542,6 +42589,17 @@ export function installDom(
       // display's, and every browser tells a `resize` for it
       const zoomed = was !== null && v.dpr !== 0 && dpr > 0 && v.dpr !== dpr;
       if (dpr > 0) v.dpr = dpr;
+      // a scrollbar that comes or goes resizes the visual viewport alone
+      const saw = v.shown;
+      const shows = heard(v.visual, 'resize')
+        ? visualSizeOf(v, [width, height])
+        : null;
+      const barred =
+        !!saw &&
+        !!shows &&
+        (v.barred || saw[0] !== shows[0] || saw[1] !== shows[1]);
+      v.shown = shows;
+      v.barred = false;
       if (was && (was[0] !== width || was[1] !== height || zoomed)) {
         fireTrusted(v.target, 'resize');
         if (v.visual) fireTrusted(v.visual, 'resize');
@@ -42550,7 +42608,7 @@ export function installDom(
         // another size (CSS View Transitions 1, 7.9)
         const active = activeOf(v.doc());
         if (active?._phase === 'animating') sizeMoved(active);
-      }
+      } else if (barred) fireTrusted(v.visual, 'resize');
     });
     if (scrollOwed) tellScroll();
     tellScrolls();
@@ -48777,10 +48835,21 @@ export function installDom(
     /** The viewport it is of: the page's, or a frame's (`visualOf`). */
     _of: Viewport | null = null;
     get width(): number {
-      return this._of?.frame ? sizeOf(this._of)[0] : viewport().width;
+      return this._size()[0];
     }
     get height(): number {
-      return this._of?.frame ? sizeOf(this._of)[1] : viewport().height;
+      return this._size()[1];
+    }
+    _size(): number[] {
+      const v = this._of ?? ownViewport;
+      const { width, height } = v.frame ? { width: 0, height: 0 } : viewport();
+      const size = visualSizeOf(v, v.frame ? undefined : [width, height]);
+      // a read lays the document out, so a scrollbar it finds come or gone
+      // is told of at the next frame, whatever happens to it by then
+      if (v.shown && (v.shown[0] !== size[0] || v.shown[1] !== size[1])) {
+        v.barred = true;
+      }
+      return size;
     }
     get offsetLeft(): number {
       return 0;
@@ -57396,8 +57465,10 @@ export function installDom(
       // grown by the margin, for the viewport or a document as its root
       let rx = 0;
       let ry = 0;
-      let rw = v.width;
-      let rh = v.height;
+      // and less a classic scrollbar's room, which clips what is under it
+      const [barX, barY] = barRoom(document);
+      let rw = v.width - barX;
+      let rh = v.height - barY;
       // a frame's document for the root answers in its own viewport, which
       // no scroll of this one's moves
       let sx = v.scrollX;

@@ -149,6 +149,7 @@ import {
   backHidden,
   drawn4,
   threeDParent,
+  threeDRootOf,
   preserves3d,
   threeDRoot,
   fragmentMatrix,
@@ -168,7 +169,8 @@ import {
 } from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
 import { paintOrder } from './layout/planes.js';
-import type { Corner, Plane } from './layout/planes.js';
+import type { Corner, Piece, Plane } from './layout/planes.js';
+import { ownBorders } from './layout/gutters.js';
 import { gapSegments, ruled } from './gap-rules.js';
 import type { FlexFrame, RuleEnd, RuleSegment } from './gap-rules.js';
 import { ruleValue } from './css/gap-rule.js';
@@ -180,6 +182,7 @@ import {
   thumbRect,
   wheelScrolls,
 } from './layout/scroll.js';
+import type { ScrollBar } from './layout/scroll.js';
 import {
   FRAME_ROOTS,
   allUpright,
@@ -603,6 +606,9 @@ export interface PaintOptions {
   /** Which of a scroll container's bars a page's `::-webkit-scrollbar`
    *  hides (`Cascade.scrollbarHidden`). */
   scrollbarHidden?(box: Box): { x: boolean; y: boolean };
+  /** Whether the document's scrollbars are classic, laid out beside what
+   *  they scroll (`layout/gutters.ts`). */
+  classicBars?: boolean;
   /** The `<video>`s a player is mounted over (`media.ts`), which draw no
    *  frame where they have no poster: the player's picture is what goes
    *  there. */
@@ -4591,7 +4597,10 @@ function drawnAsPaths(box: Box): boolean {
   const stack: Box[] = [box];
   while (stack.length) {
     const at = stack.pop()!;
-    if (at.marker || at.replaced === 'image') return false;
+    // nor of what a frame's document or a canvas's picture is
+    if (at.marker || at.replaced === 'image' || at.replaced === 'frame') {
+      return false;
+    }
     // a drawing's text is glyphs too: bun.sh's badge turned and its
     // words stayed level
     if (at.replaced === 'svg' && at.el && inlineDrawing(at.el).hasText()) {
@@ -7942,6 +7951,7 @@ function paintContent(
   box: Box,
   options: PaintOptions,
 ): void {
+  if (bars) bars.ran.add(box);
   // a box past a clamp point that is the group of what escapes it paints
   // those and nothing of its own (`escapeGroup`)
   if (CLAMPED.has(box)) {
@@ -8075,6 +8085,22 @@ function paintContent(
     options.clips!.pop();
     for (const child of level.deferred) paintPositioned(ctx, child, options);
   }
+  // its own bars, where it is a stacking context (`barsPlace`)
+  if (bars?.own.has(box) && !bars.painted.has(box)) {
+    // classic ones have room of their own that nothing else draws in, under
+    // whatever transform the box is painted through, which the context is
+    // under here with the clips around the box
+    if (options.classicBars) {
+      bars.painted.add(box);
+      drawBars(
+        ctx,
+        scrollBarsOf(box, options.scale ?? 1, options.scrollbarHidden, true),
+        box.style,
+        options.originX,
+        options.originY,
+      );
+    } else paintBarsAt(ctx, [box], options);
+  }
   // over all of it, outside the box's own clip; an inline box's is drawn a
   // fragment at a time, on its lines
   if (box.style.outlineStyle !== 'none' && box.kind !== 'inline') {
@@ -8097,8 +8123,17 @@ interface BarsOrder {
   after: Map<Box, Box[]>;
   /** By stacking context, the containers whose bars go after its flow. */
   flow: Map<Box, Box[]>;
+  /** The containers that are stacking contexts, whose bars go at the end of
+   *  their own group, outside the clip of what they scroll: a classic bar
+   *  is beside it. */
+  own: Set<Box>;
   /** The containers whose bars have been painted in this paint. */
   painted: Set<Box>;
+  /** The stacking context each container's bars are in the group of. */
+  contexts: Map<Box, Box>;
+  /** The boxes whose content this paint painted, and did not draw from a
+   *  surface kept of them. */
+  ran: Set<Box>;
 }
 
 /** The bars' places in the paint under way (`arrangeBars`), or null. */
@@ -8150,12 +8185,23 @@ function arrangeBars(tree: BoxTree, options: PaintOptions): BarsOrder | null {
     ) {
       const place = barsPlace(box, tree.root);
       if (place) {
-        order ??= { after: new Map(), flow: new Map(), painted: new Set() };
-        const map = place.after ? order.after : order.flow;
-        const key = place.after ?? place.flow!;
-        const list = map.get(key);
-        if (list) list.push(box);
-        else map.set(key, [box]);
+        order ??= {
+          after: new Map(),
+          flow: new Map(),
+          own: new Set(),
+          painted: new Set(),
+          contexts: new Map(),
+          ran: new Set(),
+        };
+        order.contexts.set(box, place.context);
+        if (place.own) order.own.add(box);
+        else {
+          const map = place.after ? order.after : order.flow;
+          const key = place.after ?? place.flow!;
+          const list = map.get(key);
+          if (list) list.push(box);
+          else map.set(key, [box]);
+        }
       }
     }
     for (let i = box.children.length - 1; i >= 0; i -= 1) {
@@ -8174,14 +8220,13 @@ function arrangeBars(tree: BoxTree, options: PaintOptions): BarsOrder | null {
 function barsPlace(
   scroller: Box,
   root: Box,
-): { after?: Box; flow?: Box } | null {
+): { after?: Box; flow?: Box; own?: true; context: Box } | null {
   // one that is a stacking context of its own paints them in it, over all
   // it holds and under its opacity, its filter, its mask and the like, which
   // are its group's, as Chrome draws them: two scrollers at `opacity: 0`
   // showed their thumbs (WPT's `deferred-timeline-composited`)
   if (scroller !== root && stacksLayers(scroller)) {
-    const own = STACKED.get(scroller);
-    return own?.length ? { after: own[own.length - 1] } : { flow: scroller };
+    return { own: true, context: scroller };
   }
   // the stacking context it is painted in
   let context: Box | null = null;
@@ -8206,15 +8251,15 @@ function barsPlace(
       }
     }
   }
-  if (last) return { after: last };
+  if (last) return { after: last, context };
   // a container in a layer that is no stacking context — a positioned box
   // of `z-index: auto` — is painted in that layer's flow, after the
   // context's, so its bars go after that flow: after the context's, the
   // layer painted what it scrolls over them
   for (let at = scroller.parent; at && at !== context; at = at.parent) {
-    if (layers.includes(at)) return { flow: at };
+    if (layers.includes(at)) return { flow: at, context };
   }
-  return { flow: context };
+  return { flow: context, context };
 }
 
 /** Paint the bars of containers whose place in the paint order this is. */
@@ -8270,6 +8315,17 @@ function paintScrollBars(
   const stack: [Box, number, number, boolean, boolean][] = [
     [top ?? tree.root, options.originX, options.originY, false, false],
   ];
+  /** Whether the group a container's bars are in was drawn and what is in it
+   *  was not painted: from a surface kept of it, whose picture has them. */
+  const keptWithBars = (box: Box): boolean => {
+    const context = bars?.contexts.get(box);
+    return (
+      !!context &&
+      context !== tree.root &&
+      !bars!.ran.has(context) &&
+      !options.lifted?.has(context)
+    );
+  };
   while (stack.length) {
     const entry = stack.pop()!;
     const box = entry[0];
@@ -8297,10 +8353,12 @@ function paintScrollBars(
       continue;
     }
     // a box's ink is all it holds, clipped or not, and its bars are inside it
+    // and one in a group drawn from a surface kept of it has its bars there
     if (
       isScroller(box) &&
       box.style.visibility === 'visible' &&
       !bars?.painted.has(box) &&
+      !keptWithBars(box) &&
       (turned || inDamage(box.x + ox, box.y + oy, box.width, box.height))
     ) {
       paintBarsOf(ctx, box, ox, oy, scale, options);
@@ -8347,7 +8405,12 @@ function paintBarsOf(
   /** Whether the context is turned through the frames around it already. */
   turned = false,
 ): void {
-  const bars = scrollBarsOf(box, scale, options.scrollbarHidden);
+  const bars = scrollBarsOf(
+    box,
+    scale,
+    options.scrollbarHidden,
+    options.classicBars,
+  );
   if (!bars.length) return;
   // a frame of a writing mode turns them with what they scroll, and any
   // other transform keeps them off
@@ -8379,8 +8442,6 @@ function paintBarsOf(
     scale,
   );
   if (cut === null) return;
-  const style = box.style;
-  const own = style.scrollbarThumbColor;
   ctx.save!();
   if (cut) {
     ctx.beginPath!();
@@ -8392,15 +8453,64 @@ function paintBarsOf(
     );
     ctx.clip!();
   }
-  ctx.fillStyle =
+  drawBars(ctx, bars, box.style, ox, oy);
+  ctx.restore!();
+}
+
+/**
+ * Bars in the colours a style gives them: a classic one's track, and the
+ * corner where two meet, in `scrollbar-color`'s second colour or a pale
+ * grey, and each one's thumb in its first or in core's grey, lightened on a
+ * dark scheme, where it would not show.
+ */
+export function drawBars(
+  ctx: PaintContext,
+  bars: readonly ScrollBar[],
+  style: ComputedStyle,
+  ox: number,
+  oy: number,
+): void {
+  const dark = style.colorScheme === 'dark';
+  const inked = (own: string | null, plain: string): string =>
     own === null
-      ? style.colorScheme === 'dark'
-        ? 'rgba(255, 255, 255, 0.3)'
-        : 'rgba(0, 0, 0, 0.25)'
+      ? plain
       : own.toLowerCase() === 'currentcolor'
         ? style.color
         : own;
+  const tracks = bars.flatMap((bar) => (bar.track ? [bar.track] : []));
+  if (tracks.length) {
+    ctx.fillStyle = inked(
+      style.scrollbarTrackColor,
+      dark ? '#2c2c2c' : '#f1f1f1',
+    );
+    if (tracks.length === 2) {
+      // down the side first, then along the bottom
+      const [down, along] = tracks;
+      tracks.push({
+        x: down.x,
+        y: along.y,
+        width: down.width,
+        height: along.height,
+      });
+    }
+    for (const track of tracks) {
+      // on whole pixels, as a background beside it is
+      const x = Math.round(track.x + ox);
+      const y = Math.round(track.y + oy);
+      ctx.fillRect(
+        x,
+        y,
+        Math.round(track.x + ox + track.width) - x,
+        Math.round(track.y + oy + track.height) - y,
+      );
+    }
+  }
+  ctx.fillStyle = inked(
+    style.scrollbarThumbColor,
+    dark ? 'rgba(255, 255, 255, 0.3)' : 'rgba(0, 0, 0, 0.25)',
+  );
   for (const bar of bars) {
+    if (!(bar.thumbLength > 0)) continue;
     const r = thumbRect(bar);
     const x = r.x + ox;
     const y = r.y + oy;
@@ -8410,7 +8520,6 @@ function paintBarsOf(
       ctx.fill();
     } else ctx.fillRect(x, y, r.width, r.height);
   }
-  ctx.restore!();
 }
 
 /** A box's own background, background image and borders, and a table's
@@ -8555,9 +8664,13 @@ function paintBackgroundOf(
       box.borderTop = borderTop;
       box.borderBottom = borderBottom;
     }
-  } else if (style.borderShape && !box.bordersCollapsed) {
-    paintShapedBorder(ctx, box, options);
-  } else paintEdges(ctx, box, options, null);
+  } else {
+    ownBorders(box, () => {
+      if (style.borderShape && !box.bordersCollapsed) {
+        paintShapedBorder(ctx, box, options);
+      } else paintEdges(ctx, box, options, null);
+    });
+  }
   // just above the border, under everything the box holds
   if (ruled(style.columnRule) || ruled(style.rowRule)) {
     // in what it holds: cut to its padding box where it clips its
@@ -11357,50 +11470,20 @@ function paintPositioned(
  * time (`paintOrder`).
  */
 function paint3d(ctx: PaintContext, root: Box, options: PaintOptions): void {
-  const items: Box[] = [root];
-  const hoisted = new Set<Box>();
-  const gather = (context: Box) => {
-    for (const list of [NEGATIVE.get(context), STACKED.get(context)]) {
-      if (!list) continue;
-      for (const child of list) {
-        if (hoisted.has(child) || !threeDParent(child)) continue;
-        // one in the plane of the box it is in is painted where it stands,
-        // in that box's paint order, and what it holds is still sorted
-        if (sortsApart(child)) {
-          hoisted.add(child);
-          items.push(child);
-        }
-        gather(child);
-      }
-    }
-  };
-  gather(root);
+  const { hoisted, order } = planesOf(root);
   if (!hoisted.size) {
     if (turns(root)) paintTransformed(ctx, root, options);
     else paintBox(ctx, root, options);
     return;
   }
-  const depth = new Map<Box, number>();
-  for (const box of items) depth.set(box, depth3d(box));
-  const order = items
-    .map((box, i) => ({ box, i }))
-    .sort((a, b) => depth.get(a.box)! - depth.get(b.box)! || a.i - b.i);
   const within: PaintOptions = { ...options, hoisted };
-  const pieces =
-    canClip(ctx) && ctx.moveTo && ctx.lineTo && ctx.closePath
-      ? paintOrder(
-          items.map((box) => planeOf(box, hoisted)),
-          order.map(({ i }) => i),
-        )
-      : null;
-  if (!pieces) {
-    for (const { box } of order) paintIn3d(ctx, box, root, within);
-    return;
-  }
-  for (const { index, parts } of pieces) {
-    const box = items[index];
-    if (!parts) {
-      paintIn3d(ctx, box, root, within);
+  // whole, where nothing is cut to a part
+  const cuts = canClip(ctx) && ctx.moveTo && ctx.lineTo && ctx.closePath;
+  const seen = new Set<Box>();
+  for (const { box, parts } of order) {
+    if (!parts || !cuts) {
+      if (!seen.has(box)) paintIn3d(ctx, box, root, within);
+      seen.add(box);
       continue;
     }
     // A box in perspective is drawn a tile at a time, and a clip that is no
@@ -11573,6 +11656,94 @@ function planeInk(box: Box, hoisted: ReadonlySet<Box>): Rect | null {
     if (own) ink = ink ? union(ink, own) : own;
   }
   return ink;
+}
+
+/** A box of a 3D rendering context where it is in the order its root paints,
+ *  and the part of it that is: all of it where `parts` is null. */
+interface PlacedPlane {
+  box: Box;
+  parts: Piece['parts'];
+}
+
+/** The boxes the root of a 3D rendering context paints apart from where
+ *  they stand, and those with the root itself in the order it paints them,
+ *  the furthest first, one that crosses another a piece at a time. */
+function planesOf(root: Box): { hoisted: Set<Box>; order: PlacedPlane[] } {
+  const items: Box[] = [root];
+  const hoisted = new Set<Box>();
+  const gather = (context: Box) => {
+    for (const list of [NEGATIVE.get(context), STACKED.get(context)]) {
+      if (!list) continue;
+      for (const child of list) {
+        if (hoisted.has(child) || !threeDParent(child)) continue;
+        // one in the plane of the box it is in is painted where it stands,
+        // in that box's paint order, and what it holds is still sorted
+        if (sortsApart(child)) {
+          hoisted.add(child);
+          items.push(child);
+        }
+        gather(child);
+      }
+    }
+  };
+  gather(root);
+  if (!hoisted.size) return { hoisted, order: [{ box: root, parts: null }] };
+  const depth = new Map<Box, number>();
+  for (const box of items) depth.set(box, depth3d(box));
+  const byDepth = items
+    .map((box, i) => ({ box, i }))
+    .sort((a, b) => depth.get(a.box)! - depth.get(b.box)! || a.i - b.i)
+    .map(({ i }) => i);
+  const pieces = paintOrder(
+    items.map((box) => planeOf(box, hoisted)),
+    byDepth,
+  );
+  const order = pieces
+    ? pieces.map(({ index, parts }) => ({ box: items[index], parts }))
+    : byDepth.map((i) => ({ box: items[i], parts: null }));
+  return { hoisted, order };
+}
+
+/**
+ * The planes of the 3D rendering context a box is in: whether a nearer one
+ * reaches over it (`covered`), which the context's root paints after the
+ * plane the box is in, where no walk of the layers finds it
+ * (`paintedAfter`), and a mount over the document would be drawn over it
+ * (WPT's 3d-scene-with-iframe-001); and the others (`under`), which are not
+ * over it, wherever they are in the document. Null for a box in none.
+ */
+export function planesAround(
+  box: Box,
+): { covered: boolean; under: ReadonlySet<Box> } | null {
+  let plane: Box | null = null;
+  let root: Box | null = null;
+  for (let at: Box | null = box; at && !at.topLayer; at = at.parent) {
+    if (!threeDParent(at)) continue;
+    root = threeDRootOf(at);
+    plane = sortsApart(at) ? at : null;
+    if (plane) break;
+  }
+  if (!root) return null;
+  const { order, hoisted: under } = planesOf(root);
+  const from = order.findIndex(({ box: at }) => at === (plane ?? root));
+  if (plane) under.delete(plane);
+  if (from < 0) return null;
+  const drawn = (of: Box, r: Rect): Rect => {
+    const matrix = placed3d(of);
+    return matrix ? mapRect(matrix, r.x, r.y, r.width, r.height) : r;
+  };
+  const shown = drawn(plane ?? root, box);
+  const covered = order.slice(from + 1).some(({ box: nearer }) => {
+    if (nearer === (plane ?? root) || drawsNothing(nearer)) return false;
+    const over = drawn(nearer, ownBounds(nearer));
+    return (
+      over.x + 1 < shown.x + shown.width &&
+      shown.x + 1 < over.x + over.width &&
+      over.y + 1 < shown.y + shown.height &&
+      shown.y + 1 < over.y + over.height
+    );
+  });
+  return { covered, under };
 }
 
 /**
