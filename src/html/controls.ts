@@ -1591,7 +1591,7 @@ export function fieldOverflow(
   const over = (naturalLineHeight(fonts, box.style) - box.contentHeight) / 2;
   // a line a fraction of a pixel over its box has no ink there
   if (over < scale / 2) return 0;
-  const room = Math.min(box.paddingTop, box.paddingBottom);
+  const room = Math.min(box.padTop, box.padBottom);
   return Math.min(Math.ceil(over / scale), Math.floor(room / scale)) * scale;
 }
 
