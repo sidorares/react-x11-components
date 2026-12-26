@@ -5619,6 +5619,7 @@ has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 - `navigator.getBattery()` (Battery Status API): `devices.battery`, else the specification's default values, what a user agent answers that cannot tell.
 - `navigator.share()` and `canShare()` (Web Share API): `devices.share`, handed the data and each file's bytes after a press of the user's; with none, a share passes every check and is aborted.
 - `navigator.install()` (Web Install, tentative): every check, then aborted, since nothing here installs a web app.
+- `navigator.getGamepads()` (Gamepad): no gamepad is read, so the list is empty and `gamepadconnected` never fires; `Gamepad`, `GamepadButton`, `GamepadHapticActuator` and `GamepadEvent` are there to be found.
 - `window.viewport` (CSS Viewport 1): one segment, the viewport, and null in a frame.
 
 A folding screen is `foldingScreen` (`HtmlDisplay`): its `posture`, and the `features` across the viewport, each a fold or hinge `vertical` or `horizontal` at an `offset` with a `maskLength`, in CSS pixels.

@@ -2584,6 +2584,8 @@ export function installDom(
     'blur',
     'error',
     'focus',
+    'gamepadconnected',
+    'gamepaddisconnected',
     'hashchange',
     'languagechange',
     'load',
@@ -71054,6 +71056,8 @@ export function installDom(
     'close',
     'invalid',
     'languagechange',
+    'gamepadconnected',
+    'gamepaddisconnected',
   ]) {
     Object.defineProperty(G, `on${type}`, windowHandler(type));
     windowHandlerTypes.add(type);
