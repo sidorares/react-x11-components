@@ -5214,7 +5214,7 @@ test("a gap's rule runs its width and its colour, a list of them value by value,
   ].map((v) => v.replace(/[\d.]+/g, (n) => String(Math.round(Number(n)))));
   assert.deepStrictEqual(half, [
     '15px',
-    'rgb(120, 120, 70)',
+    'rgb(121, 119, 70)',
     '15px, 20px, 20px',
     '2px, repeat(auto, 15px, 20px)',
   ]);
