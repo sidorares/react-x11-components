@@ -545,6 +545,65 @@ test('an underline reaches the text of what is inside, in its own colour', async
 });
 
 metric(
+  'each element that decorates a text draws its own lines through it',
+  async () => {
+    // CSS Text Decoration 3, 2.1: an underlined word in an underlined
+    // paragraph is underlined twice, the paragraph's line going on under it
+    // on the paragraph's baseline. A run said one line of each kind, so the
+    // word's took the place of the paragraph's (WPT's
+    // text-decoration-subelements-003,
+    // text-decoration-thickness-linethrough-descendant-004)
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;font:20px sans-serif;' +
+        'text-decoration-skip-ink:none}</style>' +
+        '<p id="u" style="text-decoration:underline #0000ff">over the ' +
+        '<sup id="s" style="text-decoration:underline #008000">raised</sup>' +
+        ' word</p>' +
+        '<p id="t" style="text-decoration:line-through #ff0000 6px">out ' +
+        '<b id="b" style="text-decoration:line-through #00ff00 1px">and</b>' +
+        ' out</p>',
+    );
+    const el = view(node);
+    const fills = await fillsOf(el);
+    const of = (color: string) => fills.filter((f) => f.style === color);
+    const across = (id: string): [number, number] => {
+      const texts = linesOf(el, id).flatMap((line) => line.texts);
+      const ends = texts.map(extentOf);
+      return [
+        Math.min(...ends.map((e) => e[0])),
+        Math.max(...ends.map((e) => e[1])),
+      ];
+    };
+    const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+    // the paragraph's line, one height from end to end
+    const blue = of('#0000ff').sort((a, b) => a.x - b.x);
+    const [from, to] = across('u');
+    assert.ok(blue.length > 0 && near(blue[0].x, from), 'from its start');
+    assert.ok(new Set(blue.map((f) => f.y)).size === 1, 'at one height');
+    blue.slice(1).forEach((f, i) => {
+      assert.ok(near(f.x, blue[i].x + blue[i].w), `unbroken at ${f.x}`);
+    });
+    const end = blue[blue.length - 1];
+    assert.ok(near(end.x + end.w, to), 'to its end');
+    // and the raised word's own, higher and under it alone
+    const [green] = of('#008000');
+    assert.ok(green && green.y < blue[0].y, 'on the raised baseline');
+    // a thick line through goes on behind a thin one inside it
+    const [first, last] = across('t');
+    const red = of('#ff0000');
+    assert.strictEqual(
+      red.reduce((sum, f) => sum + f.w, 0),
+      Math.ceil(last - first),
+      'across all of it',
+    );
+    const thin = fills.findIndex((f) => f.style === '#00ff00');
+    const thick = fills.map((f) => f.style).lastIndexOf('#ff0000');
+    assert.ok(thin > thick, 'the inner over the outer');
+    assert.strictEqual(fills[thin].h, 1);
+  },
+);
+
+metric(
   "a link's underline goes on under the space it ends on, and not where its line ends there",
   async () => {
     // the space white space collapses to is the first, in the element it
