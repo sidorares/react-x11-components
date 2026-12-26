@@ -12,8 +12,15 @@ import {
   hyphenPackage,
   hyphenPlaces,
 } from '../../src/html/layout/hyphenation.js';
-import { drawnText, lineTextsOf, linesOf, metric } from './harness.js';
-import { render, view } from './harness.js';
+import {
+  boxOf,
+  drawnText,
+  lineTextsOf,
+  linesOf,
+  metric,
+  render,
+  view,
+} from './harness.js';
 
 afterEach(cleanup);
 
@@ -107,6 +114,38 @@ metric(
     const [after] = el.textRangeRects(at, at + 1);
     assert.ok(after.y > before.y, 'on the next line');
     assert.ok(Math.abs(after.x - linesOf(el, 'en')[1].x) < 1, 'at its start');
+  },
+);
+
+metric(
+  'a justified line opens no gap at the places its words may be hyphenated',
+  async () => {
+    // WPT's text-align-justify-shy-001, for a soft hyphen the page wrote:
+    // ntk took one for a space, and shared the line's room out there too
+    const text = 'the engineering of it all';
+    const { node } = await render(
+      '<style>body{margin:0}div{font:20px monospace;width:22.5ch;text-align:justify}</style>' +
+        `<div id="plain" style="text-align:left">${text}</div>` +
+        `<div id="auto" lang="en" style="hyphens:auto">${text}</div>` +
+        '<div id="soft">the engi&shy;neering of it all</div>',
+    );
+    const el = view(node);
+    const drawn = drawnText(el);
+    /** How wide a word is, from its first letter's left to its last's right. */
+    const width = (from: number, word: string) => {
+      const at = drawn.indexOf(word, from);
+      const [first] = el.textRangeRects(at, at + 1);
+      const [last] = el.textRangeRects(at + word.length - 1, at + word.length);
+      return last.x + last.width - first.x;
+    };
+    const plain = width(0, 'engineering');
+    const auto = drawn.indexOf('the', drawn.indexOf('all'));
+    assert.ok(Math.abs(width(auto, 'engineering') - plain) < 0.1, 'auto');
+    const soft = drawn.indexOf('the', drawn.indexOf('all', auto));
+    assert.ok(Math.abs(width(soft, 'engi\u00adneering') - plain) < 0.1, 'soft');
+    // and the line is filled
+    const [line] = linesOf(el, 'auto');
+    assert.ok(Math.abs(line.width - boxOf(el, 'auto').width) < 0.1);
   },
 );
 

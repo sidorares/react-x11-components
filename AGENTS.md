@@ -3233,7 +3233,8 @@ pass over the items goes before `hyphenated`**. They are in the run and not
 runs of their own, because a line's width is its runs' parts of it each rounded
 up, and a word that fits its room exactly was broken. A native engine draws no
 hyphen where it breaks at one, so nothing is hyphenated there
-(`drawsHyphens`).
+(`drawsHyphens`). And ntk justifies at a soft hyphen as at a space, so text
+with one in it is justified here on every engine (`engineJustifies`).
 
 **An ideographic space a line may end on is a space to the engine**
 (`hangIdeographic`, CSS Text 3, 4.1.3). Other space separators at a line's

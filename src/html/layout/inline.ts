@@ -2296,6 +2296,7 @@ function linesOf(
       style.textJustify !== 'inter-character' &&
       engineJustifies(
         fonts,
+        runs,
         layoutOptions,
         options.width,
         justifyOption(justifyRest, justifyLast),
@@ -12773,7 +12774,11 @@ function justifiedLayout(
   // separators, from the shaping the paragraph keeps — where spacing every
   // space through letter spacing shaped the text again at every width
   const mode = justifyOption(rest, last);
-  if (!chars && engineJustifies(fonts, options, width, mode) && !skip?.size) {
+  if (
+    !chars &&
+    engineJustifies(fonts, runs, options, width, mode) &&
+    !skip?.size
+  ) {
     const out = fonts.layout(runs, base, { ...options, justify: mode });
     LAYOUT_RUNS.set(out, runs);
     return { layout: out, runs };
@@ -12796,9 +12801,12 @@ function justifiedLayout(
 }
 
 /** Whether the engine sets a layout's lines to fill `width` itself: one
- *  that says it takes `justify`, laying out at that width. */
+ *  that says it takes `justify`, laying out at that width. Not text with a
+ *  soft hyphen in it, whose glyph is a space's to ntk 8.31: it opened a gap
+ *  there as between two words (WPT's text-align-justify-shy-001). */
 function engineJustifies(
   fonts: FontsLike,
+  runs: readonly TextRun[],
   options: Parameters<FontsLike['layout']>[2],
   width: number,
   mode: true | 'last' | 'all',
@@ -12807,7 +12815,8 @@ function engineJustifies(
     (fonts.justifies === true ||
       (fonts.justifies === 'rest' && mode === true)) &&
     options.maxWidth !== undefined &&
-    Math.abs(options.maxWidth - width) < 1e-9
+    Math.abs(options.maxWidth - width) < 1e-9 &&
+    !runs.some((run) => run.text.includes('\u00ad'))
   );
 }
 
