@@ -301,12 +301,12 @@ test('a counter style is looked for from the shadow tree whose rule named it, ou
     '<div id="p"><template shadowrootmode="open"><style id="own">' +
     inner +
     '</style><style>ol{list-style:inside}.f{list-style-type:foo}' +
-    '.b{list-style-type:bar}.z{list-style-type:baz}' +
+    '.b{list-style-type:bar}.z{list-style-type:baz}.k{list-style-type:circle}' +
     'p::before{counter-increment:c;content:counter(c,foo) " "}' +
     '::slotted(i){display:list-item;list-style:inside foo}</style>' +
     '<ol class="f"><li>own</li></ol><ol class="b"><li>outer</li></ol>' +
     '<ol class="z"><li>fallen</li></ol><ol part="l"><li>part</li></ol>' +
-    '<p>text</p><slot></slot></template><i>slotted</i></div>';
+    '<p>text</p><b class="k"></b><slot></slot></template><i>slotted</i></div>';
   const rules =
     "@counter-style foo{system:cyclic;symbols:X Y;suffix:' '}" +
     "@counter-style baz{system:fixed 9;symbols:R;fallback:foo;suffix:' '}";
@@ -326,9 +326,25 @@ test('a counter style is looked for from the shadow tree whose rule named it, ou
     drawnText(el),
     'A docX ownA outerX fallenA partX textY slotted',
   );
+  // a name no rule may define is the same from every tree: what names it
+  // moving to another is no change (WPT's
+  // list-style-type-transition-tree-scope-keyword)
+  const root = shadowRootOf(findById(el.document, 'p')!)!;
+  const treeOf = (cls: string) => {
+    const found = root.children.find(
+      (n) => (n as DomElement).attribs?.class === cls,
+    ) as DomElement;
+    const { styles } = (
+      el as unknown as {
+        _tree: { styles: Map<DomElement, { style: ComputedStyle }> };
+      }
+    )._tree;
+    return styles.get(found)!.style.listStyleTypeTree;
+  };
+  assert.ok(treeOf('f') === root, 'foo is of the tree');
+  assert.ok(treeOf('k') === null, 'circle is of none');
   // a page's script writes the tree's sheet again
-  const own = shadowRootOf(findById(el.document, 'p')!)!
-    .children[0] as DomElement;
+  const own = root.children[0] as DomElement;
   const text = own.children[0] as unknown as { data: string };
   text.data = "@counter-style foo{system:cyclic;symbols:M N;suffix:' '}";
   await act(() =>

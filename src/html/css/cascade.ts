@@ -253,7 +253,11 @@ import type {
 } from './style.js';
 import type { FontFamilies } from '../fonts.js';
 import { absoluteUrls, parseDeclarations } from './parse.js';
-import { CounterStyles, counterStyleRule } from './counter-styles.js';
+import {
+  counterStyleNameAllowed,
+  CounterStyles,
+  counterStyleRule,
+} from './counter-styles.js';
 import type { CounterStyleRule } from './counter-styles.js';
 import { PALETTE_CHROME } from './ua.js';
 import {
@@ -15897,9 +15901,11 @@ function noteTree(
     case 'list-style':
       // a keyword took the tree with the name, from where it took that
       if (!CSS_WIDE_NAME.test(d.value)) {
-        style.listStyleTypeTree = /^["']|^none$/.test(style.listStyleType)
-          ? null
-          : tree;
+        // and a string, a `symbols()` and a style no rule may define are the
+        // same from every tree
+        style.listStyleTypeTree = counterStyleNameAllowed(style.listStyleType)
+          ? tree
+          : null;
       }
       return;
     case 'content':
