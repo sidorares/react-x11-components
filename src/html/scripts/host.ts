@@ -15521,6 +15521,11 @@ export class DomHost {
       'animation',
       function (op, a, b, c, d) {
         const el = this._element(a);
+        const running = this._animated.get(el) ?? new Set();
+        if (typeof c === 'string') running.add(Number(b));
+        else running.delete(Number(b));
+        if (running.size) this._animated.set(el, running);
+        else this._animated.delete(el);
         this._drawing(el)?.setScriptAnimation(
           el,
           Number(b),
@@ -24222,7 +24227,14 @@ export class DomHost {
     const view = this._drawing(el);
     const used = view?.computedStyle(el, pseudo);
     if (used) {
+      // and all of it, where a script animates the element or what it
+      // inherits from: the view alone has its effects
+      const animated = this._scriptAnimates(el);
       for (const key of Object.keys(read)) {
+        if (animated && key in used) {
+          read[key] = used[key];
+          continue;
+        }
         // only where the cascade could not say: a length it resolved is
         // current, where the view's box may be from before a page's seek or
         // resize it has not laid out yet (WPT's css-animations/responsive/
@@ -24233,6 +24245,17 @@ export class DomHost {
       }
     }
     return read;
+  }
+
+  /** The effects of a script's animations by the element each is of, as the
+   *  page's realm numbers them. */
+  private readonly _animated = new WeakMap<Element, Set<number>>();
+
+  private _scriptAnimates(el: Element): boolean {
+    for (let at: AnyNode | null = el; at; at = at.parent) {
+      if (at instanceof Element && this._animated.has(at)) return true;
+    }
+    return false;
   }
 
   /** `_frameStyle`, as the cascade computed it. */

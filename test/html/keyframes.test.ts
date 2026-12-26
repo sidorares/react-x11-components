@@ -50,6 +50,27 @@ test("a keyframe-like object's getters are called for its animatable properties 
   assert.deepEqual(out, [order, order]);
 });
 
+test('an animation a page starts in a frame’s document is in what getComputedStyle reads there', async () => {
+  // WPT's web-animations/responsive/fill-forwards-viewport-units: a length
+  // was read from the frame's sheets, which know of no script's animation
+  const page = await scriptedPage(
+    '<iframe id="f" style="width:200px" srcdoc="<style>div{width:0;opacity:1}</style><div id=e><b id=b>x</b></div>"></iframe>' +
+      `<script>onload = () => { const d = f.contentDocument, e = d.getElementById('e');
+       const read = () => { const s = f.contentWindow.getComputedStyle(e); return s.width + ' ' + s.opacity; };
+       const out = [read()];
+       const a = e.animate([{ width: '10vw', opacity: 0, color: 'red' }, { width: '50vw', opacity: 0.5, color: 'blue' }], { duration: 1000, fill: 'forwards' });
+       a.currentTime = 500; out.push(read());
+       a.finish(); out.push(read(), getComputedStyle(d.getElementById('b')).color);
+       a.cancel(); out.push(read());
+       console.log('out ' + out.join('|')); };</script>`,
+  );
+  assert.equal(
+    await page.until('out'),
+    '0px 1|60px 0.25|100px 0.5|rgb(0, 0, 255)|0px 1',
+  );
+  page.result.unmount();
+});
+
 test('commitStyles writes the values of an element the script made a moment ago', async () => {
   const out = await inPage(
     `var d = document.createElement('div');
