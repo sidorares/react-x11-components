@@ -14900,6 +14900,9 @@ export function installDom(
           typeof arg === 'object' &&
           (arg.block !== undefined || arg.inline !== undefined)
         ),
+        undefined,
+        !!(arg && typeof arg === 'object') &&
+          str(arg.container ?? 'all') === 'nearest',
       );
     }
     /** WebKit's, which Chrome and Firefox have and pages call: nothing
@@ -14928,6 +14931,10 @@ export function installDom(
       /** What is brought into view in place of this element, a frame: part
        *  of its document's viewport, from its content box's corner. */
       part?: number[],
+      /** Whether the nearest scroll container around it alone is scrolled,
+       *  as `container: 'nearest'` asks (CSSOM View 7.1), and nothing past
+       *  its document's viewport where it has none. */
+      nearest = false,
     ): void {
       // what a `content-visibility: auto` element skips is laid out to be
       // scrolled to, and the element relevant to the user (CSS Containment
@@ -15110,6 +15117,7 @@ export function installDom(
           smoothScroll(at, [s[0], s[1]], [toX, toY], (x, y, last) =>
             call('scrollElement', at._id, x, y, last ? lined : undefined),
           );
+          if (nearest) return;
           continue;
         }
         smoothRuns.delete(at);
@@ -15120,6 +15128,7 @@ export function installDom(
           byY ? s[1] + byY : undefined,
           lined,
         );
+        if (nearest) return;
       }
       // the axes a scroll of the viewport moves it on: none for what is
       // fixed to it, and for a fixed box that follows its anchor, those
@@ -15134,6 +15143,7 @@ export function installDom(
       // own document's containers line up what its viewport comes to show
       // of the element (CSSOM View 7.1, "scroll a target into view")
       const onward = (sx: number, sy: number): void => {
+        if (nearest) return;
         const frame =
           own === document
             ? frameElementNow()

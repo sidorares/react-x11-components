@@ -34713,6 +34713,29 @@ test("a scriptless frame's window hears its own scroll, from its document, and i
   assert.equal(page, 'doc true|win true|end 40', logs.join('\n'));
 });
 
+test("scrollIntoView({ container: 'nearest' }) scrolls the nearest scroll container alone, and nothing around a frame", async () => {
+  // WPT's cssom-view/scrollIntoView-container
+  const doc = await hosted(
+    '<style>.s { overflow: auto; height: 100px } .g { height: 200px } #t { height: 100px }</style><div id="o" class="s"><div class="g"></div><div id="i" class="s"><div class="g"></div><div id="t"></div><iframe id="f" height="100"></iframe></div></div><p id="out"></p><script>' +
+      'var o = document.getElementById("o"), i = document.getElementById("i"), t = document.getElementById("t"), said = [];' +
+      'function at() { said.push(o.scrollTop + "," + i.scrollTop); o.scrollTop = i.scrollTop = 0; }' +
+      't.scrollIntoView({ container: "nearest" }); at();' +
+      'i.scrollIntoView({ container: "nearest" }); at();' +
+      't.scrollIntoView({ container: "all" }); at();' +
+      'var d = document.getElementById("f").contentDocument;' +
+      'd.body.innerHTML = \'<div style="height: 400px"></div><p id="p">x</p>\';' +
+      'd.getElementById("p").scrollIntoView({ container: "nearest" });' +
+      'said.push(d.scrollingElement.scrollTop > 0); at();' +
+      'document.getElementById("out").textContent = said.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0,200 200,0 200,200 true 0,0',
+    doc.logs.join('\n'),
+  );
+});
+
 test('scrollIntoView in a frame goes on through what scrolls around it, in a realm of its own or none, and stops at a sandbox', async () => {
   // CSSOM View 7.1 (WPT's css/cssom-view/scrollIntoView-iframes and
   // scroll-target-into-view-fragment-in-same-origin-subframe): only the
