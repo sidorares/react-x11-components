@@ -2254,8 +2254,11 @@ function isSelector(s: string, supports = false): boolean {
             ? // no pseudo-class follows a `::slotted()` (CSS Scoping 1,
               // 3.2.2), not a user action's either: WPT's parse-slotted.
               // Nor a highlight, whose pseudo-element is no box a pointer
-              // is over (CSS Pseudo 4, 3.1): WPT's parsing/highlight-pseudos
+              // is over (CSS Pseudo 4, 3.1): WPT's parsing/highlight-pseudos.
+              // Nor a `::column`, which is no element's box to point at
+              // (WPT's css-multicol/parsing/column-pseudo-invalid)
               (shadowed !== 'slotted' &&
+                endedBy !== 'column' &&
                 !HIGHLIGHTS.test(endedBy) &&
                 USER_ACTIONS.test(readIdent(s, i + 1).value)) ||
               (shadowed !== null && followsShadow(shadowed, s, i, supports)) ||
