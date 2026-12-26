@@ -290,8 +290,8 @@ when:
   entry's since the epoch, and `performance.toJSON()` holds it and
   `performance.navigation` by their own `toJSON`.
   A frame whose document has no realm of its own has a `performance` of its
-  own, whose navigation entry is its document's and whose marks and
-  measures are the page's.
+  own, whose navigation entry and resource entries are its document's and
+  whose marks and measures are the page's.
 - **What a document fetches over HTTP is a resource timing entry**
   (Resource Timing 2): a `PerformanceResourceTiming` for each `fetch`,
   `XMLHttpRequest`, beacon and `EventSource` of the page's — a synchronous

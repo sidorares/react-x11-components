@@ -42,6 +42,8 @@ import {
   SB_PROPAGATES,
   SB_TOP_GESTURE,
 } from './sandbox.js';
+import { timedResource } from './scripted.js';
+import type { TimingReporter } from './scripted.js';
 import { frameSessionOf, showBare } from './session.js';
 import { linkOpener, linkTarget, navigableFor } from './target.js';
 
@@ -251,8 +253,21 @@ function FrameDocument({
   // a document of the page realm's has its own policies held to its styles,
   // before its view first styles it (`frameStylePolicies`): made once
   if (!realm) host.frameStylePolicies(document);
+  // what this document fetches is an entry of its own window's and no other
+  // (Resource Timing 2, 4.4), which the page's realm holds where the
+  // document has none of its own
+  const timing: TimingReporter = () => {
+    if (!realm) {
+      return (clock, context) =>
+        host.frameResourceTimed(document, clock, context);
+    }
+    const own = scripts.runner?.()?.host;
+    return own ? (clock, context) => own.resourceTimed(clock, context) : null;
+  };
   const seams: ScriptsOptions = {
     ...outer,
+    load: (src, element, cors, type, asker, encoding, inner) =>
+      outer.load(src, element, cors, type, asker, encoding, inner ?? timing),
     // what its own response said of it — its policies, its sandbox — and
     // never the page's (`headers` is the response the page came in)
     // a frame of a page that is no secure context is none either, and its
@@ -484,16 +499,24 @@ function FrameDocument({
       // and for a sandbox no cookie that is the site's alone, where the
       // page's own had the page's
       onResource: (request: ResourceRequest) =>
-        throughWorker(
-          scripts,
+        timedResource(
+          timing,
           asked(request),
-          look.onResource,
-          // a local document of no realm of its own has the policies of the
-          // one it is in (CSP 3, 4.2.1)
-          !realm && /^(about:|blob:|data:)/i.test(url)
-            ? context.parent.host
-            : null,
-        ) as Promise<ResourceResult | null>,
+          (timed) =>
+            throughWorker(
+              scripts,
+              timed,
+              look.onResource,
+              // a local document of no realm of its own has the policies of
+              // the one it is in (CSP 3, 4.2.1)
+              !realm && /^(about:|blob:|data:)/i.test(url)
+                ? context.parent.host
+                : null,
+            ) as Promise<ResourceResult | null>,
+          (element) =>
+            (realm && scripts.runner?.()?.host.rendersBlockedBy(element)) ===
+            true,
+        ),
       onLink: (href, ev) => {
         let link = handle.elementAt(ev.x, ev.y);
         while (link && link.name !== 'a' && link.name !== 'area') {

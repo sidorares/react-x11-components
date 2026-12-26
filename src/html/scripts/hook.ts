@@ -469,7 +469,7 @@ export function useScripts(
     get network() {
       return latest.current.network;
     },
-    load: async (src, element, cors, type, asker, encoding) => {
+    load: async (src, element, cors, type, asker, encoding, reporter) => {
       // by CORS where it is asked by CORS: a module, or a script whose
       // element says so
       // a JSON, a CSS or a text module is asked for as its type's
@@ -482,7 +482,15 @@ export function useScripts(
         type ? MODULE_DESTINATIONS[type] : undefined,
       );
       if (answered === undefined) {
-        return latest.current.load(src, element, cors, type, asker, encoding);
+        return latest.current.load(
+          src,
+          element,
+          cors,
+          type,
+          asker,
+          encoding,
+          reporter,
+        );
       }
       if (answered?.kind !== 'script') return null;
       if ('text' in answered) {

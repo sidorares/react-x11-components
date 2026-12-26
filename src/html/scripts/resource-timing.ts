@@ -53,6 +53,9 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     buffer(): unknown[];
     /** An entry the host made of a fetch the document made. */
     add(record: Record<string, unknown>): void;
+    /** The same, of a fetch a frame's document of this realm's made, which
+     *  is no part of the page's buffer. */
+    make(record: Record<string, unknown>): unknown;
     /** A Paint Timing entry, `first-paint` or `first-contentful-paint`,
      *  marked at a rendering update's time. */
     paint(name: string, paintTime: number): unknown;
@@ -728,6 +731,11 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       buffer: () => primary,
       serverTimings,
       add(record) {
+        const entry = this.make(record);
+        addToBuffer(entry);
+        D.queue(entry);
+      },
+      make(record) {
         const entry = new PerformanceResourceTiming(KEY);
         const metrics = serverTimings(record.serverTiming as Any[]);
         slots.set(entry, {
@@ -739,8 +747,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
           entryType: 'resource',
           serverTiming: metrics,
         });
-        addToBuffer(entry);
-        D.queue(entry);
+        return entry;
       },
       paint(name, paintTime) {
         const entry = new PerformancePaintTiming(KEY);

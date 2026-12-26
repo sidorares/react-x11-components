@@ -188,6 +188,12 @@ function integrityOf(request: ResourceRequest): string {
   return (element.attribs.integrity ?? '').trim();
 }
 
+/** Where the fetches of a document are told for its resource timing entries,
+ *  or null while nothing hears them. */
+export type TimingReporter = () =>
+  | ((clock: ResourceClock, context: Omit<ResourceContext, 'origin'>) => void)
+  | null;
+
 /**
  * A resource the document asks its host for, timed for the resource timing
  * entry its page reads: a clock on the request (`ResourceRequest.timing`),
@@ -195,12 +201,10 @@ function integrityOf(request: ResourceRequest): string {
  * request the host declined without asking anything is no fetch, and makes
  * none; a `<video>`'s and an `<audio>`'s are the player's.
  */
-async function timedResource<T>(
+export async function timedResource<T>(
   /** Where the page is told, asked once the fetch is over: a document's
    *  first resources may be asked for before its engine is up. */
-  reporter: () =>
-    | ((clock: ResourceClock, context: Omit<ResourceContext, 'origin'>) => void)
-    | null,
+  reporter: TimingReporter,
   request: ResourceRequest,
   ask: (request: ResourceRequest) => T | Promise<T>,
   /** Whether the element's fetch blocks rendering, asked as it starts. */
@@ -1144,7 +1148,7 @@ export function useScriptedHtml(
     network: config.fetch !== undefined,
     load:
       config.load ??
-      (async (url, element, cors, type, asker, encoding) => {
+      (async (url, element, cors, type, asker, encoding, reporter) => {
         // a `no-cors` script is held to the document's embedder policy, as
         // what `<Html>` asks for itself is (`HtmlDocument`'s `onResource`,
         // HTML 7.1.4): asked for past that, a page under `require-corp`
@@ -1185,7 +1189,13 @@ export function useScriptedHtml(
         };
         return loadedScript(
           await preloaded(request, () =>
-            timedResource(timingReport, request, ask, renderBlockingOf),
+            // a frame's script is its own window's entry, and no page's
+            timedResource(
+              reporter ?? timingReport,
+              request,
+              ask,
+              renderBlockingOf,
+            ),
           ),
           charset,
           utf8,

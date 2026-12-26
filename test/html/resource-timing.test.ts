@@ -454,6 +454,45 @@ test("an image the document asks for is an entry, and another origin's says none
   assert.equal(await doc.until((l) => l.includes('img')), 'img:0:0');
 });
 
+test("what a frame's document fetches is an entry of the frame's window and not the page's, in a realm of its own or not, and none of a cross-origin sheet's own", async () => {
+  // WPT's no-entries-for-cached-import and load-from-mem-cache-transfer-size:
+  // a frame's sheets, images and fonts were timed nowhere, and its scripts
+  // were the page's entries
+  const doc = await hosted(
+    '<script>' +
+      "var names = function (w) { return w.performance.getEntriesByType('resource').map(function (e) { return e.initiatorType + ':' + e.name.split('/').pop() + ':' + e.responseStatus }).sort().join(',') };" +
+      'var frame = function (src) { return new Promise(function (go) {' +
+      "  var f = document.createElement('iframe'); f.srcdoc = src; f.onload = function () { go(f.contentWindow) }; document.body.appendChild(f); }) };" +
+      '(async function () {' +
+      "  var bare = await frame('<link rel=stylesheet href=/a.css><img src=/a.png>');" +
+      "  var own = await frame('<link rel=stylesheet href=/b.css><script src=/b.js></' + 'script>');" +
+      "  console.log('bare ' + names(bare) + ' own ' + names(own) + ' page ' + names(window));" +
+      '  bare.performance.clearResourceTimings();' +
+      "  console.log('cleared ' + names(bare) + ' ' + bare.performance.getEntriesByType('navigation').length + ' ' + (names(own) !== ''));" +
+      '})();' +
+      '</script>',
+    (url) => ok(url),
+    (request) => {
+      request.timing?.hops.push({
+        url: request.url,
+        sent: performance.now(),
+        answered: performance.now(),
+        status: 200,
+        headers: [],
+      });
+      return request.kind === 'script'
+        ? { kind: 'script', text: 'var ran = true;' }
+        : request.kind === 'stylesheet'
+          ? { kind: 'stylesheet', text: 'p { color: red }' }
+          : null;
+    },
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('cleared')),
+    'bare img:a.png:200,link:a.css:200 own link:b.css:200,script:b.js:200 page  cleared  1 true',
+  );
+});
+
 test('a response the host answers with no body still settles the fetch, and is timed', async () => {
   // what a service worker's answer may be: a head and nothing else
   const doc = await hosted(

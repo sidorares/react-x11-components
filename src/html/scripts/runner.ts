@@ -169,6 +169,9 @@ export interface ScriptsOptions extends Omit<
      *  script its response names none for is decoded in
      *  (`HtmlScripts.load`). */
     encoding?: string,
+    /** Where the fetch is told, where that is a frame's window and not the
+     *  page this is the seam of. */
+    reporter?: TimingReporter,
   ): Promise<LoadedScript | null>;
   /** The headers of the response the document came in
    *  (`HtmlScripts.headers`). */

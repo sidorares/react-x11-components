@@ -47621,6 +47621,8 @@ export function installDom(
   /** A frame's `performance` where its document has no realm of its own:
    *  the page's, but for the navigation entry, which is its document's. */
   const framePerformances = new WeakMap<object, Any>();
+  /** The resource timing entries of a frame's document of this realm's. */
+  const frameResources = new WeakMap<object, Any[]>();
   const framePerformanceOf = (frame: Any, doc: Any): Any => {
     let made = framePerformances.get(doc);
     if (made) return made;
@@ -47632,9 +47634,15 @@ export function installDom(
         session?.arrived?.type ?? null,
       );
     };
-    const own = (): Any[] => [nav()];
+    // and what its document fetched, whose entries are its own window's
+    const own = (): Any[] =>
+      byStartTime([nav(), ...(frameResources.get(doc) ?? [])]);
     made = Object.create(G.performance, {
       getEntries: { value: own, configurable: true },
+      clearResourceTimings: {
+        value: () => void frameResources.delete(doc),
+        configurable: true,
+      },
       getEntriesByType: {
         value: (type: Any) => entryList(own()).getEntriesByType(type),
         configurable: true,
@@ -75324,7 +75332,15 @@ export function installDom(
   });
   // an entry the host made of a fetch the document made (`resource-timing.ts`)
   entry('__resourceTiming', () => {
-    const [record] = input();
+    const [record, docId] = input();
+    if (docId !== undefined) {
+      const doc = wrap(docId);
+      const made = resourceTiming.internals.make(record);
+      const list = frameResources.get(doc);
+      if (list) list.push(made);
+      else frameResources.set(doc, [made]);
+      return true;
+    }
     resourceTiming.internals.add(record);
     return true;
   });

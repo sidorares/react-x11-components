@@ -27531,6 +27531,8 @@ export class DomHost {
   private _markTiming(
     clock: ResourceClock,
     context: Omit<ResourceContext, 'origin'>,
+    /** A frame's document of this realm's that made it, where one did. */
+    doc: Document | null = null,
   ): void {
     if (this._disposed) return;
     // an entry is a page's record of a fetch, and nothing the fetch itself
@@ -27538,9 +27540,14 @@ export class DomHost {
     try {
       const record = resourceEntry(clock, {
         ...context,
-        origin: this._origin(),
+        origin: doc ? this._originOfDocument(doc) : this._origin(),
       });
-      if (record) this.entries?.call('__resourceTiming', [record]);
+      if (record) {
+        this.entries?.call(
+          '__resourceTiming',
+          doc ? [record, this.idOf(doc)] : [record],
+        );
+      }
     } catch (error) {
       this._seams.log('warn', `A resource timing entry was not made: ${error}`);
     }
@@ -27562,6 +27569,16 @@ export class DomHost {
       context = { ...context, renderBlocking: true };
     }
     this._markTiming(clock, context);
+  }
+
+  /** What the view of a frame's document of this realm's fetched for it,
+   *  whose entry its own window's `performance` holds. */
+  frameResourceTimed(
+    doc: Document,
+    clock: ResourceClock,
+    context: Omit<ResourceContext, 'origin'>,
+  ): void {
+    this._markTiming(clock, context, doc);
   }
 
   /** Whether a render-blocking stylesheet or script names `url`. */
