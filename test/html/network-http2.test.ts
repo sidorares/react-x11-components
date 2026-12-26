@@ -238,7 +238,12 @@ test('what a 103 preloads is asked for as it arrives, by a server that holds its
     asked.push(req.url!);
     if (req.url === '/page' || req.url === '/policed') {
       res.writeEarlyHints({
-        link: '</a.js>; rel=preload; as=script, </b.css>; rel=preload; as=style; media=print, </c>; rel=preload',
+        // each its own, as Node takes them, and one header on the wire
+        link: [
+          '</a.js>; rel=preload; as=script',
+          '</b.css>; rel=preload; as=style; media=print',
+          '</c>; rel=preload',
+        ],
         ...(req.url === '/policed' && {
           'content-security-policy': "script-src 'none'",
         }),
