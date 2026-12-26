@@ -1713,10 +1713,18 @@ function containerSizer(
     // a box in a vertical flow's frame is laid out in the frame's axes,
     // which a quarter turn makes the page's other way round: a query's
     // `height` is the page's, its inline size in `vertical-rl`
-    if (tree.vertical && quarterTurnsOf(box) % 2) {
-      return { width: box.contentHeight, height: box.contentWidth };
+    const turned = tree.vertical && quarterTurnsOf(box) % 2 === 1;
+    const size: ContainerSize = turned
+      ? { width: box.contentHeight, height: box.contentWidth }
+      : { width: box.contentWidth, height: box.contentHeight };
+    const gutter = gutters.any ? GUTTERS.get(box) : undefined;
+    if (gutter?.comesX || gutter?.comesY) {
+      const across = gutter.comesY ? gutter.left + gutter.right : 0;
+      const down = gutter.comesX ? gutter.top + gutter.bottom : 0;
+      size.barsWidth = turned ? down : across;
+      size.barsHeight = turned ? across : down;
     }
-    return { width: box.contentWidth, height: box.contentHeight };
+    return size;
   };
 }
 
@@ -18319,7 +18327,13 @@ export class HtmlViewNode extends Node {
     const size = this._laidOutSize(element);
     if (!size) return size;
     const s = this._scale;
-    return { ...size, width: size.width / s, height: size.height / s };
+    return {
+      ...size,
+      width: size.width / s,
+      height: size.height / s,
+      barsWidth: (size.barsWidth ?? 0) / s,
+      barsHeight: (size.barsHeight ?? 0) / s,
+    };
   }
 
   /** …and a scroll-state container's scroll states, for the same reason
