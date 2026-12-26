@@ -5874,7 +5874,7 @@ class Builder {
       const written = markerFor(
         style,
         this._listItemValue(style),
-        this._options.cascade.counterStyles,
+        this._options.cascade.counterStylesOf(style.listStyleTypeTree, el),
       );
       let text = written.text;
       let flush = written.flush;
@@ -6955,7 +6955,7 @@ class Builder {
         ? markerFor(
             style,
             this._listItemValue(style),
-            this._options.cascade.counterStyles,
+            this._options.cascade.counterStylesOf(style.listStyleTypeTree, el),
           )
         : null;
     let marker = written?.text ?? '';
@@ -7284,13 +7284,16 @@ class Builder {
 
   /** A counter's value in a style the document can name, as `counter()`
    *  writes it; `none` writes nothing. */
-  private _counterText(n: number, name: string, style: ComputedStyle): string {
+  private _counterText(
+    n: number,
+    name: string,
+    style: ComputedStyle,
+    el: Element,
+  ): string {
     if (name === 'none') return '';
-    return this._options.cascade.counterStyles.text(
-      n,
-      name,
-      style.direction === 'rtl',
-    );
+    return this._options.cascade
+      .counterStylesOf(style.contentTree, el)
+      .text(n, name, style);
   }
 
   /** What `content` comes to here, in document order: its text, broken
@@ -7322,13 +7325,14 @@ class Builder {
             this._scopes.value(item.name),
             item.style,
             style,
+            el,
           );
           break;
         case 'counters':
           this._counts = true;
           text += this._scopes
             .values(item.name)
-            .map((v) => this._counterText(v, item.style, style))
+            .map((v) => this._counterText(v, item.style, style, el))
             .join(item.separator);
           break;
         case 'open-quote':
@@ -8979,11 +8983,7 @@ function markerFor(
   const type = style.listStyleType;
   if (type === 'none') return { text: '', flush: false };
   if (type.startsWith('"')) return { text: type.slice(1), flush: true };
-  const { prefix, text, suffix } = styles.marker(
-    n,
-    type,
-    style.direction === 'rtl',
-  );
+  const { prefix, text, suffix } = styles.marker(n, type, style);
   const spaced = /\s$/.test(suffix);
   return {
     text: prefix + text + (spaced ? suffix.trimEnd() : suffix),

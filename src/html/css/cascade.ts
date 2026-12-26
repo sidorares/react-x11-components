@@ -711,6 +711,15 @@ interface TreeRules {
     string,
     { declarations: Declaration[]; layer: readonly number[] | null }
   >;
+  /** Its `@counter-style` rules, in their order (`counterStylesOf`). */
+  counters: CounterRule[];
+}
+
+interface CounterRule {
+  name: string;
+  rule: CounterStyleRule;
+  media: MediaCondition[][] | null;
+  layer: readonly number[] | null;
 }
 
 function newTreeRules(id: number): TreeRules {
@@ -721,6 +730,7 @@ function newTreeRules(id: number): TreeRules {
     parts: [],
     keyframes: new Map(),
     positionTries: new Map(),
+    counters: [],
   };
 }
 
@@ -6149,15 +6159,20 @@ export class Cascade {
   /** Every width at which some `@media` rule changes its mind, in CSS
    *  pixels — the unit the author wrote them in. */
   readonly breakpoints: number[];
-  /** The sheets' `@counter-style` rules, in their order, and the styles
-   *  they come to where the media in force are `key`'s. */
-  private _counterRules: {
-    name: string;
-    rule: CounterStyleRule;
-    media: MediaCondition[][] | null;
-    layer: readonly number[] | null;
-  }[] = [];
-  private _counterStyles: { key: string; styles: CounterStyles } | null = null;
+  /** The styles a tree's `@counter-style` rules come to where the media in
+   *  force are `key`'s, by its root, null for the document's
+   *  (`_countersIn`). */
+  private _counterStyles = new Map<
+    ShadowRoot | null,
+    {
+      key: string;
+      rules: readonly CounterRule[];
+      outer: CounterStyles | null;
+      styles: CounterStyles;
+    }
+  >();
+  /** Whether a shadow tree has a `@counter-style` rule. */
+  private _treeCounters = false;
   /** What the sheets' `@font-feature-values` rules give each family's
    *  names, null where they have none (`settleAlternates`). */
   featureValues: FeatureValues | null = null;
@@ -6761,20 +6776,7 @@ export class Cascade {
       }
     }
     for (const sheet of sheets) {
-      // a counter style's rule whole over any before it of its name in
-      // its layer or an earlier one (`counterStyles`)
-      for (const {
-        prelude,
-        declarations,
-        media,
-        layer,
-      } of sheet.counterStyles ?? []) {
-        const style = counterStyleRule(prelude, declarations);
-        if (!style) continue;
-        this._counterRules.push({ ...style, media, layer });
-        if (media) this._keyframeMedia.push(media);
-      }
-      // and its registrations, made once every sheet is read (`_register`)
+      // its registrations, made once every sheet is read (`_register`)
       for (const rule of sheet.properties ?? []) {
         this._propertyRules.push(rule);
         if (rule.media) this._propertyMedia.push(rule.media);
@@ -6797,28 +6799,53 @@ export class Cascade {
     // elements alone (`_matchInto`): one look in a bucket for every
     // element, whichever tree it is in, and the trees whose sheets read
     // the same — a component's, stamped out on every card — share one set
-    // of rules, parsed and indexed once. Its `@counter-style` and
-    // `@font-face` rules are not read: the document's are what count.
+    // of rules, parsed and indexed once. Its `@font-face`
+    // rules are not read: the document's are what count.
     for (const { key, sheets: own } of shadows) {
       const rules = this._treeRules(key);
       for (const sheet of own) this._addSheet(sheet, rules, breakpoints);
     }
     this._scoped = shadows.length > 0;
+    this._treeCounters = [...this._byKey.values()].some(
+      (rules) => rules.counters.length > 0,
+    );
     this.breakpoints = [...breakpoints].sort((a, b) => a - b);
   }
 
-  /** The counter styles the sheets define whose media hold, over the
-   *  predefined ones. */
-  get counterStyles(): CounterStyles {
+  /** The counter styles a name written in a tree finds (CSS Scoping 1, 3.5):
+   *  `tree` is the shadow root the rule that named one is in, null for the
+   *  document's, noted on the style of `el` or of what it inherits from
+   *  (`noteTree`). One that is in the document no more, whose style another
+   *  element took, is the element's own tree. */
+  counterStylesOf(tree: object | null, el: Element): CounterStyles {
+    if (!this._treeCounters || !tree) return this._countersIn(null);
+    const root = tree as ShadowRoot;
+    return this._countersIn(
+      this._bound.has(root) ? root : shadowRootAround(el),
+    );
+  }
+
+  /** The counter styles a tree's sheets define whose media hold, over those
+   *  of the tree around it, the predefined ones past the document's. */
+  private _countersIn(root: ShadowRoot | null): CounterStyles {
+    const rulesIn = root ? this._rootInfo(root).rules : this._document;
+    const outer = root ? this._countersIn(shadowRootAround(root.host)) : null;
+    if (outer && !rulesIn.counters.length) return outer;
     let key = '';
-    for (const { media } of this._counterRules) {
+    for (const { media } of rulesIn.counters) {
       if (media) key += this._mediaHold(media) ? '1' : '0';
     }
-    const kept = this._counterStyles;
-    if (kept?.key === key) return kept.styles;
+    const kept = this._counterStyles.get(root);
+    if (
+      kept?.key === key &&
+      kept.rules === rulesIn.counters &&
+      kept.outer === outer
+    ) {
+      return kept.styles;
+    }
     const rules = new Map<string, CounterStyleRule>();
     const layers = new Map<string, readonly number[] | null>();
-    for (const { name, rule, media, layer } of this._counterRules) {
+    for (const { name, rule, media, layer } of rulesIn.counters) {
       if (media && !this._mediaHold(media)) continue;
       // the latest layer's, a rule in no layer over every layer's (CSS
       // Cascade 5, 6.4.3), and of those the last
@@ -6827,8 +6854,13 @@ export class Cascade {
       layers.set(name, layer);
       rules.set(name, rule);
     }
-    const styles = new CounterStyles(rules);
-    this._counterStyles = { key, styles };
+    const styles = new CounterStyles(rules, outer);
+    this._counterStyles.set(root, {
+      key,
+      rules: rulesIn.counters,
+      outer,
+      styles,
+    });
     return styles;
   }
 
@@ -7074,6 +7106,7 @@ export class Cascade {
     // listed in the order of the sheets, which may have one between them now
     for (const rules of [this._document, ...this._byKey.values()]) {
       rules.keyframes.clear();
+      rules.counters = [];
     }
   }
 
@@ -7101,6 +7134,15 @@ export class Cascade {
       }
       this._positionTries = true;
       if (!this._reverts) this._reverts = usesRevert(rule.declarations);
+    }
+    // a counter style's rule whole over any before it of its name in its
+    // layer or an earlier one (`_countersIn`)
+    for (const { prelude, declarations, media, layer } of sheet.counterStyles ??
+      []) {
+      const style = counterStyleRule(prelude, declarations);
+      if (!style) continue;
+      rules.counters.push({ ...style, media, layer });
+      if (media) this._keyframeMedia.push(media);
     }
     // what a function comes to is its caller's declaration
     if (sheet.functions?.length) this._reverts = true;
@@ -15798,6 +15840,9 @@ const ANIMATION_NAMES = new Set([
  *  tree-scoped names, for anchor positioning and view transitions
  *  (`noteTree`). */
 const TREE_SCOPED = new Set([
+  'list-style-type',
+  'list-style',
+  'content',
   'scroll-timeline-name',
   'scroll-timeline',
   'view-timeline-name',
@@ -15835,6 +15880,10 @@ const TREE_SCOPED = new Set([
   'max-inline-size',
 ]);
 
+/** A keyword every property takes, which names nothing. */
+const CSS_WIDE_NAME =
+  /^\s*(?:inherit|initial|unset|revert|revert-layer|revert-rule)\s*$/i;
+
 /** Note the tree of the rule a declaration came from beside what it set,
  *  where it names anchors or `@position-try` rules: what a name matches is
  *  a name of the same tree (CSS Anchor Positioning 1, 2.1). */
@@ -15844,6 +15893,23 @@ function noteTree(
   tree: ShadowRoot | null,
 ): void {
   switch (d.prop) {
+    case 'list-style-type':
+    case 'list-style':
+      // a keyword took the tree with the name, from where it took that
+      if (!CSS_WIDE_NAME.test(d.value)) {
+        style.listStyleTypeTree = /^["']|^none$/.test(style.listStyleType)
+          ? null
+          : tree;
+      }
+      return;
+    case 'content':
+      if (!CSS_WIDE_NAME.test(d.value)) {
+        const counts =
+          Array.isArray(style.content) &&
+          style.content.some((item) => /^counters?$/.test(item.kind));
+        style.contentTree = counts ? tree : null;
+      }
+      return;
     case 'scroll-timeline-name':
     case 'scroll-timeline':
       style.scrollTimelineNameTree = tree;

@@ -8,7 +8,10 @@
 import { tokenize } from './content.js';
 import type { Token } from './content.js';
 import type { Declaration } from './parse.js';
-import { parseNumber } from './values.js';
+import { parseMathFactor } from './calc.js';
+import { lengthIn } from './transform.js';
+import { closingParen } from './vars.js';
+import { isMathFunction } from './values.js';
 
 type System =
   'cyclic' | 'numeric' | 'alphabetic' | 'symbolic' | 'additive' | 'fixed';
@@ -33,6 +36,16 @@ export interface CounterStyleRule {
   pad?: [number, string];
   fallback?: string;
   algorithm?: (n: number) => string;
+  /** Which of the disclosure styles it is, whose triangle points along the
+   *  lines or across them (6.3). */
+  disclosure?: 'open' | 'closed';
+}
+
+/** The flow a counter is written in, which a disclosure triangle points by:
+ *  a style, or nothing for left-to-right text across the page. */
+export interface CounterFlow {
+  direction?: string;
+  writingMode?: string;
 }
 
 /** A counter style with every descriptor settled. */
@@ -48,6 +61,7 @@ interface CounterStyle {
   pad: [number, string];
   fallback: string;
   algorithm?: (n: number) => string;
+  disclosure?: 'open' | 'closed';
 }
 
 /** The names no `@counter-style` may take (3). */
@@ -73,20 +87,27 @@ export function counterStyleName(name: string): string {
 }
 
 /**
- * The counter styles of a document: the predefined ones and its
- * `@counter-style` rules', each rule whole over any before it of its name.
+ * The counter styles of a tree: its `@counter-style` rules', each rule whole
+ * over any before it of its name, then those of the tree around it, and the
+ * predefined ones past the document's (3.1, CSS Scoping 1, 3.5).
  */
 export class CounterStyles {
   private readonly _rules: Map<string, CounterStyleRule>;
+  /** The styles of the tree this one's host is in, for a shadow tree's. */
+  private readonly _outer: CounterStyles | null;
   private readonly _resolved = new Map<string, CounterStyle>();
 
-  constructor(rules: Map<string, CounterStyleRule> = new Map()) {
+  constructor(
+    rules: Map<string, CounterStyleRule> = new Map(),
+    outer: CounterStyles | null = null,
+  ) {
     this._rules = rules;
+    this._outer = outer;
   }
 
   /** Whether a name names a counter style. */
   has(name: string): boolean {
-    return this._rule(name) !== undefined;
+    return this._find(name) !== undefined;
   }
 
   /**
@@ -94,8 +115,8 @@ export class CounterStyles {
    * without the style's prefix and suffix. An unknown style is `decimal`,
    * and a value the style cannot write is its fallback's.
    */
-  text(n: number, name: string, rtl = false): string {
-    return this._represent(n, name, new Set(), rtl);
+  text(n: number, name: string, flow: CounterFlow = {}): string {
+    return this._represent(n, name, new Set(), flow);
   }
 
   /** A list item's marker: its value written in the style, between the
@@ -103,34 +124,46 @@ export class CounterStyles {
   marker(
     n: number,
     name: string,
-    rtl = false,
+    flow: CounterFlow = {},
   ): { prefix: string; text: string; suffix: string } {
     const style = this._resolve(name);
     return {
       prefix: style.prefix,
-      text: this._represent(n, name, new Set(), rtl),
+      text: this._represent(n, name, new Set(), flow),
       suffix: style.suffix,
     };
   }
 
-  private _rule(name: string): CounterStyleRule | undefined {
-    if (name.startsWith('symbols(')) return anonymous(name);
-    return this._rules.get(name) ?? PREDEFINED.get(name);
+  /** The rule a name finds from this tree, and the styles of the tree it is
+   *  in, where the names it says itself are looked for. */
+  private _find(
+    name: string,
+  ): { rule: CounterStyleRule; at: CounterStyles } | undefined {
+    if (name.startsWith('symbols(')) {
+      const rule = anonymous(name);
+      return rule && { rule, at: this };
+    }
+    const own = this._rules.get(name);
+    if (own) return { rule: own, at: this };
+    if (this._outer) return this._outer._find(name);
+    const rule = PREDEFINED.get(name);
+    return rule && { rule, at: this };
   }
 
   private _represent(
     n: number,
     name: string,
-    tried: Set<string>,
-    rtl: boolean,
+    tried: Set<CounterStyle>,
+    flow: CounterFlow,
   ): string {
     const style = this._resolve(name);
-    const out = written(n, style, rtl);
+    const out = written(n, style, flow);
     if (out !== null) return out;
     // a loop of fallbacks ends at `decimal` (3.7)
-    if (tried.has(name)) return String(n);
-    tried.add(name);
-    return this._represent(n, style.fallback, tried, rtl);
+    if (tried.has(style)) return String(n);
+    tried.add(style);
+    const at = this._find(name)?.at ?? this;
+    return at._represent(n, style.fallback, tried, flow);
   }
 
   /** A style with every descriptor settled: what it extends followed to a
@@ -138,31 +171,34 @@ export class CounterStyles {
   private _resolve(name: string): CounterStyle {
     const known = this._resolved.get(name);
     if (known) return known;
-    const rule = this._rule(name);
+    const found = this._find(name);
+    if (found && found.at !== this) return found.at._resolve(name);
+    const rule = found?.rule;
     let style: CounterStyle;
     if (!rule) style = this._resolve('decimal');
     else if (rule.extends === undefined) style = settle(rule);
     else {
       // the chain of styles it extends, to one that extends nothing or
-      // back into itself
-      const path: string[] = [name];
-      let next = counterStyleName(rule.extends);
+      // back into itself, each looked for from the tree the last is in
+      const path: CounterStyleRule[] = [rule];
+      const first = counterStyleName(rule.extends);
+      let next = first;
+      let from: CounterStyles = this;
       let inLoop = false;
       for (;;) {
-        const at = this._rule(next);
-        if (!at || at.extends === undefined) break;
-        const seen = path.indexOf(next);
+        const at = from._find(next);
+        if (!at || at.rule.extends === undefined) break;
+        const seen = path.indexOf(at.rule);
         if (seen >= 0) {
-          inLoop = path.slice(seen).includes(name);
+          inLoop = seen === 0;
           break;
         }
-        path.push(next);
-        next = counterStyleName(at.extends);
+        path.push(at.rule);
+        next = counterStyleName(at.rule.extends);
+        from = at.at;
       }
-      const base =
-        inLoop || !this._rule(next) || next === name
-          ? this._resolve('decimal')
-          : this._resolve(next);
+      // the one it extends, with what that has of its own over its base
+      const base = this._resolve(inLoop ? 'decimal' : first);
       style = {
         ...base,
         negative: rule.negative ?? base.negative,
@@ -203,6 +239,7 @@ function settle(rule: CounterStyleRule): CounterStyle {
     pad: rule.pad ?? [0, ''],
     fallback: rule.fallback ?? 'decimal',
     algorithm: rule.algorithm,
+    disclosure: rule.disclosure,
   };
 }
 
@@ -218,10 +255,14 @@ function autoRange(system: CounterStyle['system']): [number, number][] {
  * it: out of its range, a value its system has no representation for, or
  * one longer than there is any use for.
  */
-function written(n: number, style: CounterStyle, rtl: boolean): string | null {
+function written(
+  n: number,
+  style: CounterStyle,
+  flow: CounterFlow,
+): string | null {
   if (!style.range.some(([lo, hi]) => n >= lo && n <= hi)) return null;
   const signed = n < 0 && style.system !== 'cyclic' && style.system !== 'fixed';
-  let text = generate(signed ? -n : n, style, rtl);
+  let text = generate(signed ? -n : n, style, flow);
   if (text === null) return null;
   // the clusters are counted only where a style pads: a segmenter walk for
   // every bullet of every list was a fifth of building a long document
@@ -253,8 +294,25 @@ function graphemes(text: string): number {
   return count;
 }
 
+/** A disclosure triangle (6.3): a closed one points the way its text runs,
+ *  and an open one the way its lines stack. */
+function triangle(kind: 'open' | 'closed', flow: CounterFlow): string {
+  const mode = flow.writingMode ?? 'horizontal-tb';
+  const rtl = flow.direction === 'rtl';
+  if (mode === 'horizontal-tb') {
+    return kind === 'open' ? '▾' : rtl ? '◂' : '▸';
+  }
+  if (kind === 'open') return mode.endsWith('-lr') ? '▸' : '◂';
+  // `sideways-lr` runs its text up the page
+  return (mode === 'sideways-lr') === rtl ? '▾' : '▴';
+}
+
 /** The counter algorithm of a style's system (3.1). */
-function generate(n: number, style: CounterStyle, rtl: boolean): string | null {
+function generate(
+  n: number,
+  style: CounterStyle,
+  flow: CounterFlow,
+): string | null {
   const symbols = style.symbols;
   const count = symbols.length;
   switch (style.system) {
@@ -262,9 +320,8 @@ function generate(n: number, style: CounterStyle, rtl: boolean): string | null {
       return style.algorithm!(n);
     case 'cyclic': {
       if (!count) return null;
-      const symbol = symbols[(((n - 1) % count) + count) % count];
-      // a closed disclosure points the way its text runs (6.3)
-      return rtl && symbol === '▸' ? '◂' : symbol;
+      if (style.disclosure) return triangle(style.disclosure, flow);
+      return symbols[(((n - 1) % count) + count) % count];
     }
     case 'fixed': {
       const at = n - style.first;
@@ -596,8 +653,14 @@ const PREDEFINED = new Map<string, CounterStyleRule>([
   ['disc', { system: 'cyclic', symbols: ['•'], suffix: ' ' }],
   ['circle', { system: 'cyclic', symbols: ['◦'], suffix: ' ' }],
   ['square', { system: 'cyclic', symbols: ['▪'], suffix: ' ' }],
-  ['disclosure-open', { system: 'cyclic', symbols: ['▾'], suffix: ' ' }],
-  ['disclosure-closed', { system: 'cyclic', symbols: ['▸'], suffix: ' ' }],
+  [
+    'disclosure-open',
+    { system: 'cyclic', symbols: ['▾'], suffix: ' ', disclosure: 'open' },
+  ],
+  [
+    'disclosure-closed',
+    { system: 'cyclic', symbols: ['▸'], suffix: ' ', disclosure: 'closed' },
+  ],
   [
     'cjk-earthly-branch',
     {
@@ -820,19 +883,39 @@ function readDescriptor(
   }
 }
 
+/** What a relative length in a descriptor is of: no element's, so the
+ *  initial font's (CSS Values 4, 6.1). */
+const INITIAL_UNITS = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 };
+
 /**
- * A value with each `calc()` in it that comes to a number written as the
- * integer it rounds to — and, where the descriptor takes no negative one,
- * as 0 where it is negative: a `calc()` is clamped to what it may be,
- * where the number written as itself is refused.
+ * A value with each math function in it that comes to a number written as
+ * the integer it rounds to — and, where the descriptor takes no negative
+ * one, as 0 where it is negative: a calculation is clamped to what it may
+ * be, where the number written as itself is refused.
  */
 function integers(value: string, clamp: boolean): string {
-  return value.replace(/calc\((?:[^()]|\([^()]*\))*\)/gi, (expr) => {
-    const n = parseNumber(expr);
-    if (n === null || !Number.isFinite(n)) return expr;
-    const whole = Math.round(n);
-    return String(clamp ? Math.max(0, whole) : whole);
-  });
+  if (!value.includes('(')) return value;
+  let out = '';
+  let from = 0;
+  for (const m of value.matchAll(
+    /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[-\w]+\(/g,
+  )) {
+    if (m.index < from || !m[0].endsWith('(')) continue;
+    if (!isMathFunction(m[0])) continue;
+    const open = m.index + m[0].length - 1;
+    const end = closingParen(value, open + 1);
+    if (end < 0) break;
+    const n = parseMathFactor(
+      value.slice(m.index, end + 1),
+      lengthIn(INITIAL_UNITS),
+    );
+    if (n !== null && Number.isFinite(n)) {
+      const whole = Math.round(n);
+      out += `${value.slice(from, m.index)}${clamp ? Math.max(0, whole) : whole}`;
+      from = end + 1;
+    }
+  }
+  return out + value.slice(from);
 }
 
 /** A `<symbol>`: a string, or an identifier written as itself — which a
