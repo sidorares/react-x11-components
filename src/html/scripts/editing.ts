@@ -10133,8 +10133,15 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         inlineAt = inlineAt.parentNode
       ) {
         if (inlineAt.nodeType != 1) continue;
-        if (isHtmlElement(inlineAt, 'a')) carried = [];
-        else if (
+        // nor a widget, whose contents are its own: one half of a
+        // `<meter>` is the meter, and the other a line of text
+        if (
+          isHtmlElement(inlineAt, 'a') ||
+          holdsItsOwn(inlineAt) ||
+          isHtmlElement(inlineAt, drawnAtoms)
+        ) {
+          carried = [];
+        } else if (
           !isHtmlElement(inlineAt, ['script', 'style']) &&
           !(isHtmlElement(inlineAt, 'span') && !inlineAt.attributes.length)
         ) {

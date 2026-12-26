@@ -110,6 +110,7 @@ test('the empty half of a paragraph split at the edge of its inline elements goe
        at('<p><b data-at>foo</b></p>', 1, 'a'),
        at('<p><a href="x" data-at>foo</a></p>', 3),
        at('<p><a href="x"><b data-at>foo</b></a></p>', 3),
+       at('<p><b><meter data-at>foo</meter></b></p>', 0),
      ];`,
   );
   assert.deepEqual(out, [
@@ -121,5 +122,8 @@ test('the empty half of a paragraph split at the edge of its inline elements goe
     // a link ends with its text, and what is in it with it
     '<p><a href="x" data-at="">foo</a></p><p><br></p>',
     '<p><a href="x"><b data-at="">foo</b></a></p><p><br></p>',
+    // and a widget is in one half alone (WPT's
+    // insertparagraph-in-non-splittable-element)
+    '<p><b><br></b></p><p><b><meter data-at="">foo</meter></b></p>',
   ]);
 });
