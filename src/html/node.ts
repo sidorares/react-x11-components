@@ -219,6 +219,7 @@ import type { Len } from './css/values.js';
 import {
   cssomColor,
   cssomStyle,
+  px as cssomPx,
   cssomTransform,
   filterText,
 } from './computed.js';
@@ -339,6 +340,7 @@ import {
   CONTAIN_LAYOUT,
   CONTAIN_SIZE,
   NO_SNAP_ALIGN,
+  SVG_INHERITED,
   copyStyle,
   inherit,
   physicalDeclarations,
@@ -388,6 +390,7 @@ import {
   COLUMN_BOXES,
   GENERATED_ON,
   GRID_TRACKS,
+  TRANSPOSED,
   generatedStyle,
   INLINE_OFFSETS,
   LINE_BOX_RAISES,
@@ -628,6 +631,7 @@ import type { SvgMeasure } from './scripts/svg-geometry.js';
 import {
   bboxOf,
   drawnBox,
+  shapeSize,
   strokeBoxOf,
   svgAnswer,
   svgElementAt,
@@ -1808,6 +1812,21 @@ interface FrameClock {
   indexAt(now: number): number;
   /** When to look again, or null once it shows what it will for good. */
   nextChange(now: number): number | null;
+}
+
+/** A grid's tracks as its layout left them, on its own axes: a subgrid laid
+ *  out with them turned has its rows for the layout's columns. */
+function ownTracks(box: Box): ReturnType<typeof GRID_TRACKS.get> {
+  const tracks = GRID_TRACKS.get(box);
+  if (!tracks || !TRANSPOSED.has(box)) return tracks;
+  const { cols, rows, colLines, rowLines } = tracks;
+  return {
+    ...tracks,
+    cols: rows,
+    rows: cols,
+    colLines: rowLines,
+    rowLines: colLines,
+  };
 }
 
 export class HtmlViewNode extends Node {
@@ -8389,6 +8408,7 @@ export class HtmlViewNode extends Node {
     }
     this._stale = Stale.Nothing;
     this._keepAnchors();
+    if (!this._partial && !this._questioned) this._settleClamped();
     if (askShapes.size) this._askShapes(askShapes);
     if (!this._owed.size && this._measureOwed) {
       this._measureOwed = false;
@@ -11086,7 +11106,10 @@ export class HtmlViewNode extends Node {
     // document is (an end-of-body `scrollIntoView` on a `vertical-lr`
     // page, WPT `massive-element-left-of-viewport-*`): keep it until that
     // width lands, then hold it for the reach marker as below
-    if (this._documentWidth <= this._laidOutWidth + 0.5) {
+    if (
+      this._laidOutWidth < 0 ||
+      this._documentWidth <= this._laidOutWidth + 0.5
+    ) {
       this._owedScrollX = x;
       return;
     }
@@ -12542,8 +12565,15 @@ export class HtmlViewNode extends Node {
     this._followViewport();
     const tree = this._tree;
     if (!tree?.textNodes?.length) return null;
-    const from = unitOfPoint(tree, start, startOffset);
-    const to = unitOfPoint(tree, end, endOffset);
+    let from = unitOfPoint(tree, start, startOffset);
+    let to = unitOfPoint(tree, end, endOffset);
+    // a point between the two halves of a character takes in all of it, as
+    // every engine measures it: half a character is drawn nowhere (WPT's
+    // cssom-view/range-client-rects-surrogate-indexing)
+    if (to > from) {
+      if (splitsPair(tree.text, from)) from -= 1;
+      if (splitsPair(tree.text, to)) to += 1;
+    }
     const shift = this._pageShift();
     const s = this._scale;
     const out: Rect[] = [];
@@ -13357,6 +13387,31 @@ export class HtmlViewNode extends Node {
       box: (svg) => this.elementRect(svg),
       place: (svg) => this._svgPlace(svg),
       foreignPlace: (svg) => this._foreignSvgPlace(svg),
+      shape: (el) => {
+        const tree = this._tree;
+        if (!tree?.shapeStyler) return null;
+        const svg = outermostSvg(el);
+        if (svg === el) {
+          // the root's paint is its box's, which its shapes inherit
+          const style = this._styleOf(el);
+          return style && rootPaint(style);
+        }
+        // asked as they are worked out, they are what is so far
+        const styling = this._shapeMotion.styling;
+        if (styling && styling.root === svg) return styling.of?.get(el) ?? null;
+        const box = svg && this._ownBoxOf(tree, svg);
+        return (box && tree.shapeStyler(box)?.of.get(el)) || null;
+      },
+      pointed: (el) => {
+        const style = this._styleOf(el);
+        return (
+          style && {
+            events:
+              style.passiveInherited['pointer-events'] ?? style.pointerEvents,
+            visible: style.visibility === 'visible',
+          }
+        );
+      },
       // a path's `d` a rule or its `style` declares, over its attribute:
       // asked of the cascade only where a rule gives a drawing anything
       // (`stylesShapes`) or the path's own `style` may, since a hit test
@@ -13725,7 +13780,7 @@ export class HtmlViewNode extends Node {
       (parent && this._styleOf(parent)) ?? tree.root.style,
     );
     if (!box) {
-      return cssomStyle(
+      const out = cssomStyle(
         read,
         this._scale,
         null,
@@ -13733,6 +13788,12 @@ export class HtmlViewNode extends Node {
         !!style.transform && this._unrendered(element, style),
         this._drawingReference(element, read),
       );
+      const size = computed ? null : this._drawnSize(element, style);
+      if (size) {
+        out.width = cssomPx(size[0], 1);
+        out.height = cssomPx(size[1], 1);
+      }
+      return out;
     }
     // its computed values, which Typed OM reifies: no box, so its insets,
     // sizes and margins read as they compute, a percentage as one, and an
@@ -14043,6 +14104,30 @@ export class HtmlViewNode extends Node {
     return { width: box.width, height: box.height };
   }
 
+  /** The width and height a drawing's `<rect>`, `<image>` or
+   *  `<foreignObject>` is drawn at, in user units: what `getComputedStyle`
+   *  answers for the two of them, as it does of a box (CSSOM, "resolved
+   *  values"; SVG 2, 7.10). Null for an element of any other kind, which has
+   *  the properties and no use for them, and where none is rendered. */
+  private _drawnSize(
+    element: Element,
+    style: ComputedStyle,
+  ): [number, number] | null {
+    if (!SIZED_SHAPES.has(tagOf(element).toLowerCase())) return null;
+    if (!outermostSvg(element) || this._unrendered(element, style)) return null;
+    const size = shapeSize(element, this._svgMeasureNow());
+    // an object is laid out by its attributes, and reads as its style says
+    if (tagOf(element).toLowerCase() !== 'foreignobject') return size;
+    const of = this._drawingReference(element, style);
+    const k = this._scale * style.effectiveZoom;
+    const side = (len: Len, drawn: number, whole: number): number =>
+      len === AUTO ? drawn : Math.max(0, resolveLen(len, whole * k) / k);
+    return [
+      side(style.width, 0, of?.width ?? 0),
+      side(style.height, 0, of?.height ?? 0),
+    ];
+  }
+
   private _unrendered(element: Element, style: ComputedStyle): boolean {
     if (style.display === 'none' || style.display === 'contents') return true;
     for (let at = flatParentOf(element); at; at = flatParentOf(at)) {
@@ -14107,8 +14192,8 @@ export class HtmlViewNode extends Node {
    * spans where it subgrids them (CSS Grid 2, 9); `'none'` where it is
    * known to subgrid nothing there — no grid around it, or one it keeps
    * its layout apart from, or the stacking axis of grid lanes; and null
-   * where it may and the layout does not say, which is across writing
-   * modes, which no subgrid here is laid out across.
+   * where it may and the layout does not say. One across writing modes is
+   * laid out with its axes turned (`TRANSPOSED`).
    */
   private _subgridSpans(
     box: Box,
@@ -14124,7 +14209,9 @@ export class HtmlViewNode extends Node {
       if (sub) return sub.lines.tracks;
       return across && around?.grid ? null : 'none';
     };
-    return { cols: span('cols'), rows: span('rows') };
+    return TRANSPOSED.has(box)
+      ? { cols: span('rows'), rows: span('cols') }
+      : { cols: span('cols'), rows: span('rows') };
   }
 
   private _usedBox(box: Box, style: ComputedStyle): UsedBox {
@@ -14147,7 +14234,7 @@ export class HtmlViewNode extends Node {
       replaced: box.replaced !== 'none',
       // a grid's tracks as its layout left them, which its templates read
       // as (CSS Grid 1, 7.2.6)
-      grid: box.style.grid ? GRID_TRACKS.get(box) : undefined,
+      grid: box.style.grid ? ownTracks(box) : undefined,
       // and what its `subgrid` on each axis came to (CSS Grid 2, 9)
       subgrid: box.style.grid ? this._subgridSpans(box, style) : undefined,
     };
@@ -15342,12 +15429,19 @@ export class HtmlViewNode extends Node {
       if (tagOf(hit) === 'svg' && hit.children.length) {
         const box = this._ownBoxOf(tree, hit);
         if (box) {
-          const s = this._scale;
+          // in its user units, which a `zoom` makes larger
+          const s = this._scale * box.style.effectiveZoom;
+          const left = box.borderLeft + box.padLeft;
+          const top = box.borderTop + box.padTop;
           const shape = svgElementAt(
             hit,
-            (local.x - box.x - box.borderLeft - box.padLeft) / s,
-            (local.y - box.y - box.borderTop - box.padTop) / s,
+            (local.x - box.x - left) / s,
+            (local.y - box.y - top) / s,
             this._svgMeasureNow(),
+            {
+              width: (box.width - left - box.borderRight - box.padRight) / s,
+              height: (box.height - top - box.borderBottom - box.padBottom) / s,
+            },
           );
           if (shape) return shape;
         }
@@ -23588,10 +23682,11 @@ export class HtmlViewNode extends Node {
     // CSS Tables 3's table wrapper box): what `offsetWidth` and
     // `offsetHeight` read, and as far as what it holds reaches past it
     if (box.kind === 'table' && tree) {
+      // on the page already (`_laidOutAt`)
       const all = this._laidOutAt(tree, box)?.all;
       if (all) {
-        const width = (turned ? all.height : all.width) / s;
-        const height = (turned ? all.width : all.height) / s;
+        const width = all.width / s;
+        const height = all.height / s;
         return {
           width,
           height,
@@ -26151,11 +26246,36 @@ export class HtmlViewNode extends Node {
   }
 
   /**
-   * Scroll a scroll container's content to an offset in CSS pixels: the
-   * boxes moved by the difference, the ink worked out again, the
-   * scrollport repainted, and what is mounted beside the document told
-   * where its element went. Answers where it came to.
+   * Each scroll container a layout left with less to scroll than it was
+   * scrolled by stays where that layout put it, and its element hears a
+   * `scroll`, as Chromium and Firefox tell one the layout clamped: a list
+   * whose rows went is at its start, and is not back down it once they
+   * return.
    */
+  private _settleClamped(): void {
+    if (!this._scrollOffsets.size) return;
+    const s = this._scale;
+    for (const [el, want] of [...this._scrollOffsets]) {
+      const box = this._scrollerOf(el);
+      if (!box) continue;
+      const state = scrollStateOf(box);
+      const is = {
+        x: (state.x - state.originX) / s,
+        y: (state.y - state.originY) / s,
+      };
+      // but for the fraction of a pixel its place was rounded by
+      if (
+        Math.abs(want.x) - Math.abs(is.x) < 1 / s &&
+        Math.abs(want.y) - Math.abs(is.y) < 1 / s
+      ) {
+        continue;
+      }
+      if (is.x || is.y) this._scrollOffsets.set(el, is);
+      else this._scrollOffsets.delete(el);
+      this._props().onElementScroll?.(el);
+    }
+  }
+
   /** Each scroll container scrolled past how far it can go now, scrolled
    *  back to as far as it can (`scrollContent` clamps). */
   private _clampScrolls(boxes: ReadonlySet<Box>): void {
@@ -26173,6 +26293,12 @@ export class HtmlViewNode extends Node {
     }
   }
 
+  /**
+   * Scroll a scroll container's content to an offset in CSS pixels: the
+   * boxes moved by the difference, the ink worked out again, the
+   * scrollport repainted, and what is mounted beside the document told
+   * where its element went. Answers where it came to.
+   */
   private _scrollBox(box: Box, x: number, y: number): ScrollOffset {
     this._geometry += 1;
     this._scrollBumps += 1;
@@ -29028,6 +29154,7 @@ function offsetParentOf(box: Box, element: Element): Box | null {
   const position = box.style.position;
   const fixed = position === 'fixed';
   if (fixed && !containingBlockOf(box)) return null;
+  const zoom = box.style.effectiveZoom;
   // up its containing blocks, as Blink goes: what is in a spanner has the
   // multicol container it spans next, past the boxes it is laid out through,
   // and a block an inline box was broken around has that box, which the
@@ -29045,6 +29172,10 @@ function offsetParentOf(box: Box, element: Element): Box | null {
     ) {
       return at;
     }
+    // and one drawn at another zoom, so that the offsets are all in one
+    // measure, as Blink and WebKit stop there (WPT's cssom-view/
+    // offsetTop-offsetLeft-with-zoom)
+    if (at.style.effectiveZoom !== zoom) return at;
   }
   return null;
 }
@@ -29294,6 +29425,14 @@ function relativeOffsetOf(box: Box): { x: number; y: number } {
   return { x, y };
 }
 
+/** Whether a place in a text is between the halves of a surrogate pair. */
+function splitsPair(text: string, at: number): boolean {
+  const low = text.charCodeAt(at);
+  if (!(low >= 0xdc00 && low <= 0xdfff) || at === 0) return false;
+  const high = text.charCodeAt(at - 1);
+  return high >= 0xd800 && high <= 0xdbff;
+}
+
 /** Whether a document offset is inside one of a list of runs: sorted,
  *  disjoint `[start, end)` pairs, flat (`BoxTree.unselectable`). */
 function withinRuns(runs: readonly number[], at: number): boolean {
@@ -29482,6 +29621,22 @@ function textOf(el: Element): string {
   }
   return out;
 }
+
+/** What an outermost `<svg>`'s style paints its shapes with where they say
+ *  nothing, by the properties' names. */
+function rootPaint(style: ComputedStyle): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (style.fill !== null) out.fill = style.fill;
+  if (style.stroke !== null) out.stroke = style.stroke;
+  for (const name in SVG_INHERITED) {
+    const value = style[SVG_INHERITED[name]];
+    if (value !== null) out[name] = value;
+  }
+  return out;
+}
+
+/** The elements of a drawing whose `width` and `height` size them. */
+const SIZED_SHAPES = new Set(['rect', 'image', 'foreignobject']);
 
 function sameChain(a: Element[], b: Element[]): boolean {
   if (a.length !== b.length) return false;
@@ -33854,6 +34009,7 @@ const FACE_FIELDS = [
   'features',
   // which of a family's faces sets the text (`axes.ts`)
   'slant',
+  'synthesizesBold',
   // marks take room on the line (`finishLine`)
   'emphasis',
   // and so does the hyphen a line wraps with
