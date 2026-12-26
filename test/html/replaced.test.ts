@@ -63,7 +63,6 @@ import {
   svgBytes,
   view,
   withForeignObjects,
-  imagesIn,
 } from './harness.js';
 import type { LaidBox, PaintOp, ReplacedBox } from './harness.js';
 import { animationClock } from '../../src/html/node.js';
