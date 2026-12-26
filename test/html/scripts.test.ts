@@ -32389,39 +32389,6 @@ test('an IntersectionObserver in a frame measures against the top-level viewport
   );
 });
 
-<<<<<<< .merge_file_rIVGYj
-||||||| .merge_file_ZamwSq
-test('an IntersectionObserver in a frame of a frame with a realm of its own measures through both to the top-level viewport', async () => {
-  // WPT's intersection-observer/same-origin-grand-child-iframe: the frame
-  // between was drawn by no view the realm below looked in
-  const { text, logs } = await hostedFrames(
-    '<style>body{margin:0} iframe{display:block;border:0;margin:7px 0 0 11px;width:200px;height:90px}</style>' +
-      '<iframe src="mid.html"></iframe><p id="out"></p><script>' +
-      'function tell(what) { document.getElementById("out").textContent = what; }' +
-      '</script>',
-    {
-      'mid.html':
-        '<style>body{margin:0} iframe{display:block;border:0;width:100px;height:50px}</style>' +
-        '<iframe src="in.html"></iframe><script>var mine = 1;</script>',
-      'in.html':
-        '<style>body{margin:0}</style><div style="height:30px"></div><div id="t" style="width:40px;height:40px"></div><script>' +
-        'new IntersectionObserver(function (es) { var e = es[es.length - 1], i = e.intersectionRect;' +
-        ' if (e.isIntersecting) top.tell([i.x, i.y, i.width, i.height, e.rootBounds.width].join(" ")); }).observe(t);' +
-        '</script>',
-    },
-    true,
-  );
-  assert.equal(
-    await until(
-      () => text('page', 'out'),
-      (t) => t !== '',
-    ),
-    '0 30 40 20 400',
-    logs.join('\n'),
-  );
-});
-
-=======
 test("an IntersectionObserver's scrollMargin grows a frame's viewport, one of its origin and no other", async () => {
   // Intersection Observer, 3.2.7 (WPT's scroll-margin-iframe and
   // scroll-margin-propagation): the frame cut the target at its own edge
@@ -32462,37 +32429,6 @@ test("an IntersectionObserver's scrollMargin grows a frame's viewport, one of it
   );
 });
 
-test('an IntersectionObserver in a frame of a frame with a realm of its own measures through both to the top-level viewport', async () => {
-  // WPT's intersection-observer/same-origin-grand-child-iframe: the frame
-  // between was drawn by no view the realm below looked in
-  const { text, logs } = await hostedFrames(
-    '<style>body{margin:0} iframe{display:block;border:0;margin:7px 0 0 11px;width:200px;height:90px}</style>' +
-      '<iframe src="mid.html"></iframe><p id="out"></p><script>' +
-      'function tell(what) { document.getElementById("out").textContent = what; }' +
-      '</script>',
-    {
-      'mid.html':
-        '<style>body{margin:0} iframe{display:block;border:0;width:100px;height:50px}</style>' +
-        '<iframe src="in.html"></iframe><script>var mine = 1;</script>',
-      'in.html':
-        '<style>body{margin:0}</style><div style="height:30px"></div><div id="t" style="width:40px;height:40px"></div><script>' +
-        'new IntersectionObserver(function (es) { var e = es[es.length - 1], i = e.intersectionRect;' +
-        ' if (e.isIntersecting) top.tell([i.x, i.y, i.width, i.height, e.rootBounds.width].join(" ")); }).observe(t);' +
-        '</script>',
-    },
-    true,
-  );
-  assert.equal(
-    await until(
-      () => text('page', 'out'),
-      (t) => t !== '',
-    ),
-    '0 30 40 20 400',
-    logs.join('\n'),
-  );
-});
-
->>>>>>> .merge_file_zuxRmZ
 test('an IntersectionObserver reports what it was asked to observe in one callback, once', async () => {
   // Wikipedia's contents observe every heading and mark the one closest
   // above the top from all their entries; a callback a heading marked each
