@@ -10932,11 +10932,18 @@ annotation over several bases spanning them, and a `ruby-base-container` or a
 A column is an atomic inline, so a line breaks between columns and never
 inside one, as wide as the widest of what it holds, each part centred in it
 but where `ruby-align: start` says otherwise.
-An annotation is set against the edge of what its base holds, above its text's
-ascent or a box on its line, or below by `ruby-position`, whatever the ruby's
-own font.
-A line grows only by what an annotation reaches past it: one the line's leading
-has room for grows nothing, as in Blink.
+An annotation is set against what its base holds, over it or under it by
+`ruby-position`: its em box on the em box of the base's text, or on a box on
+the base's line, whatever the ruby's own font.
+A line is no taller for one, as in Chrome and Firefox: an annotation reaches
+into the leading of the line beside it, and the two lines are set apart only
+by what that has no room for, so a paragraph spaced for its ruby has every
+line where it would be without it.
+On a block's first line it has the block's top padding, the margin above the
+block and the leading of the line before it, up to a border or the edge of a
+formatting context or a column, which keeps it in.
+Past the last line it makes the block taller, by what its bottom padding does
+not hold.
 Under `ruby-overhang: spaces` an annotation wider than its base hangs over a
 space beside its ruby, a plain, no-break or ideographic one, as far as it
 passes the base on that side and no further than the space is wide, so the
@@ -11047,10 +11054,9 @@ being no face's to draw by id.
 A mark is drawn over or under each character but a space, a separator, a
 punctuation mark and a control or format character, centred on it and not on
 the `letter-spacing` after it, and where a ruby annotation of the mark would
-be: at half the text's size, on a line of `line-height: normal` against the
-edge of the text's face (`placeMarks`).
-A line makes room for its marks as for an annotation, so a paragraph with
-marks is laid out a line at a time.
+be: at half the text's size, its em box against the text's (`placeMarks`).
+Marks take the room annotations take between lines, so a paragraph with marks
+is laid out a line at a time.
 The five shapes filled and open, and a string's first character; a shape left
 out is a circle across and a sesame down.
 Set down, `right` is over the text and `left` under it.

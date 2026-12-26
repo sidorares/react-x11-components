@@ -15558,11 +15558,11 @@ a column (`RUBY_COLUMNS`): an anonymous block for the base and one for
 each annotation level, the base first. So the box tree, the line breaker
 and the intrinsic widths know nothing of ruby; only three things do. A
 column is laid out as any inline-block and then `placeRuby` moves its
-annotations against the edge of what the base holds, its text's own fonts
-and not the ruby's (`baseReach`), and makes it as tall as they reach, after
-every `layoutAtomic`, the one `layoutOwn` keeps among them, which is why it
-moves each block by how far it is from where it goes. `ownBaseline` asks the base for a column's, since its last line is
-an annotation's. And an annotation that is in no ruby is wrapped in one
+annotations past its base, em box against em box (`partReach`), and makes it
+as tall as the base alone, after every `layoutAtomic`, the one `layoutOwn`
+keeps among them, which is why it moves each block by how far it is from
+where it goes. `ownBaseline` asks the base for a column's, since its last
+line is an annotation's. And an annotation that is in no ruby is wrapped in one
 (`wrapAnnotations`), but in a column's own blocks (`ANNOTATION_HOLDERS`)
 and in a `ruby-text-container`, or the fix-up wraps its own work for good.
 Three things are load-bearing. **The base is before its annotations in a
@@ -15570,17 +15570,36 @@ column, and a column of one pair keeps the tree's text in the document's
 order**: a segment of several pairs does not, and is the one place it is
 not. **Emphasis is that geometry and no other**: every reference WPT has
 for `text-emphasis` is drawn with `<ruby><rt>`, so `emphasisRoom` sets a
-mark's line as the UA sheet sets an annotation's, its strut's ascent from
-`ascentOnLine`, and anything new that moves an annotation in `placeRuby`
-moves a mark in `placeMarks` the same way, or the two come apart by a
-fraction of a pixel and every reference fails. And **a run's marks are a
+mark's em box on its text's as an annotation's is on its base's, and
+anything new that moves an annotation in `placeRuby` moves a mark in
+`placeMarks` the same way, or the two come apart by a fraction of a pixel
+and every reference fails. And **a run's marks are a
 field of it** (`DocumentRun.emphasis`), in `RUN_FIELDS`, `sameRun` and the
-restyle's `FACE_FIELDS`, since they take room on the line; a paragraph
+restyle's `FACE_FIELDS`, since they take room by the line; a paragraph
 with any is laid out a line at a time (`strutted`), where `finishLine`
-makes the room and keeps the marks by their `LineText`
-(`EMPHASIS_MARKS`) for paint. `ruby-position`, `ruby-align` and
-`text-emphasis-style` are read from the passive records, though they are
-laid out by.
+keeps the marks by their `LineText` (`EMPHASIS_MARKS`) for paint.
+`ruby-position`, `ruby-align` and `text-emphasis-style` are read from the
+passive records, though they are laid out by.
+
+**A line is no taller for its annotations, and is moved only where they
+would meet the line beside it** (`layout/annotations.ts`, CSS Ruby 1, 4.3,
+Blink's `ComputeAnnotationOverflow`). An annotation reaches past its line
+into the half-leading of the one before, and only what that has no room for
+sets the two apart, so a paragraph spaced for its ruby has its lines where
+they would be without it. `spaceAnnotated` moves the lines once they are
+made, before the block places them; the line breaker knows nothing of it. A
+first line has its block's top padding, and past it the margin above and
+what the last line of the block before leaves (`roomAbove`); a border or a
+formatting context ends that, and a column does (`pastLine`, a trim of less
+than nothing in `trimmedColumns`). Three things are load-bearing. **A block
+whose first line read what is above it is laid out by more than its own
+room**, so it is kept only where that reads the same (`aboveMoved`, in
+`reuseLaid`) and never stands for a probe: anything new that keeps a block
+of a flow asks it too. **What reaches past a line is ink and no part of the
+line's height**, so anything new that draws an annotation joins `boundsOf`,
+as the marks do. And **a line moved down for one has a gap before it that is
+no room of the document's** (`LINE_GAPS`), which a break drops as it does a
+margin.
 
 **What a ruby holds is inlinified as its style is computed** (`inlinify`,
 after `blockify`; CSS Ruby 1, 2.1): a block an inline-block, a table and a
