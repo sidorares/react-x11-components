@@ -891,6 +891,69 @@ test("a gradient stop's channel may be a calculation of the element's lengths, a
   }
 });
 
+test("a colour's component may be a calculation of the element's lengths, in whatever type it is and however deep", async () => {
+  // CSS Values 4, 10.13: only the style knows an `em` or a `cqw`, and the
+  // colour was dropped (WPT's color-computed-rgb, -hwb, -lab and
+  // contrast-color-function-calc-container)
+  const rows: [string, string, string][] = [
+    [
+      'color',
+      'rgb(calc(50% + (sign(1em - 10px) * 10%)) 0% 0% / 50%)',
+      'rgba(153, 0, 0, 0.5)',
+    ],
+    [
+      'color',
+      'rgba(calc(50 + (sign(1em - 10px) * 10)), 0, 0, 0.5)',
+      'rgba(60, 0, 0, 0.5)',
+    ],
+    [
+      'background-color',
+      'hwb(calc(110deg + (sign(1em - 10px) * 10deg)) 30% 50% / 0.5)',
+      'rgba(77, 128, 77, 0.5)',
+    ],
+    [
+      'border-top-color',
+      'lab(calc(50 + (sign(1em - 10px) * 10)) 30 50 / 50%)',
+      'lab(60 30 50 / 0.5)',
+    ],
+    [
+      'outline-color',
+      'color(srgb 0.5 0 0 / calc(50% + (sign(1em - 30px) * 10%)))',
+      'color(srgb 0.5 0 0 / 0.4)',
+    ],
+    [
+      'background-color',
+      'contrast-color(color(srgb calc(1 + (sign(20cqw - 10px) * 1)) 0 0))',
+      'rgb(255, 255, 255)',
+    ],
+    // the length is in a part of a sum the colour alone can finish
+    [
+      'color',
+      'rgb(from rgb(100 0 0) calc(r + sign(1em - 1px)) g b)',
+      'color(srgb 0.396078 0 0)',
+    ],
+    [
+      'border-bottom',
+      '2px solid rgb(0 calc(50% * sign(1em)) 0)',
+      '2px solid rgb(0, 128, 0)',
+    ],
+  ];
+  const { node } = await render(
+    '<style>#c { container-type: inline-size; width: 10px } #c div { font-size: 20px }</style>' +
+      `<div id="c">${rows
+        .map(
+          ([name, value], i) =>
+            `<div id="r${i}" style="${name}: ${value}">x</div>`,
+        )
+        .join('')}</div>`,
+  );
+  const el = view(node);
+  rows.forEach(([name, value, want], i) => {
+    const read = el.computedStyle(findById(el.document, `r${i}`)!)!;
+    assert.strictEqual(read[name], want, value);
+  });
+});
+
 test('a gradient mixes in a predefined space whose name has a digit in it', async () => {
   // `in display-p3`, `in rec2020`, `in xyz-d50`: the method was cut from
   // the first argument at its first digit, and what was left of it was no
@@ -988,6 +1051,71 @@ test('a gradient mixed in another space is drawn within a level or two of the mi
     }
   }
   assert.ok(worst <= 2, `${worst.toFixed(1)} levels from the mix`);
+});
+
+test('a gradient with currentcolor in it mixes in its space, by its hints, with the colour of the element that draws it', async () => {
+  // CSS Images 4, 3.5.2: its stops were mixed in sRGB with no hint, for want
+  // of the colour as it is parsed (WPT's css-backgrounds
+  // background-image-gradient-currentcolor-self-repaint)
+  const ink = '#003f80';
+  const images = (color: string) => [
+    `linear-gradient(to right in lch,#ff0000,${color})`,
+    `linear-gradient(to right,color-mix(in srgb,${color} 0%,transparent),color-mix(in srgb,${color} 100%,transparent))`,
+    `linear-gradient(to right,${color},25%,#00ff00)`,
+    `repeating-linear-gradient(to right in oklab,${color},#ffffff 50px)`,
+  ];
+  const { node } = await render(
+    '<style>body{margin:0}div{width:200px;height:10px}' +
+      '#own div{color:#003f80}</style>' +
+      [...images(ink)]
+        .map((i) => `<div style="background-image:${i}"></div>`)
+        .join('') +
+      '<section id="own">' +
+      [...images('currentcolor')]
+        .map((i) => `<div style="background-image:${i}"></div>`)
+        .join('') +
+      '</section>',
+  );
+  const gradients = (await fillsOf(view(node)))
+    .map((f) => f.style as { line?: number[]; stops?: [number, string][] })
+    .filter((g) => g && g.line);
+  assert.strictEqual(gradients.length % 2, 0);
+  const half = gradients.length / 2;
+  assert.ok(half >= 4, `${half} gradients`);
+  for (let i = 0; i < half; i += 1) {
+    const want = gradients[i].stops!;
+    const got = gradients[half + i].stops!;
+    assert.ok(want.length > 2, `gradient ${i} is mixed`);
+    assert.deepStrictEqual(got, want, `gradient ${i}`);
+  }
+});
+
+test("an inline box on a first line draws currentcolor in the ::first-line's colour, as its text is set, and in its own on the next", async () => {
+  // CSS Pseudo 4, 2.1.2: what is on the line inherits from it (WPT's
+  // css-backgrounds/linear-gradient-currentcolor-first-line)
+  const { node } = await render(
+    '<style>div{color:#ff0000}div::first-line{color:#00ff00}' +
+      'span{background-image:linear-gradient(currentcolor,currentcolor);' +
+      'border-bottom:3px solid}' +
+      '#blue{color:#0000ff}</style>' +
+      '<div><span>one<br>two</span></div>' +
+      '<div><span id="blue">three</span></div>',
+  );
+  const fills = await fillsOf(view(node));
+  const colors = fills
+    .map((f) => f.style as { stops?: [number, string][] })
+    .filter((g) => g?.stops)
+    .map((g) => parseColor(g.stops![0][1]));
+  const [red, green, blue] = ['#ff0000', '#00ff00', '#0000ff'].map((c) =>
+    parseColor(c),
+  );
+  // each once, its tiles repeated under its border left out
+  assert.deepStrictEqual([...new Set(colors)], [green, red, blue]);
+  // and its borders with it
+  const borders = fills
+    .filter((f) => f.h === 3 && f.style !== null && typeof f.style === 'string')
+    .map((f) => parseColor(f.style as string));
+  assert.deepStrictEqual(borders, [green, red, blue]);
 });
 
 /** A colour's channels, 0 to 255, from a hex or an rgb()/rgba() string. */
