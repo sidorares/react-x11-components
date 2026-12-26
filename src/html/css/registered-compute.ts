@@ -11,6 +11,8 @@
 import { parseLength, parseNumber, splitCommas, splitValue } from './values.js';
 import type { UnitContext } from './values.js';
 import { syntaxMatch } from './syntax.js';
+import { readString } from './grammars.js';
+import { cssString } from './vars.js';
 import { lengthIn, parseAngle } from './transform.js';
 import { parseMath, parseMathNumberWith } from './calc.js';
 import { parseTime } from './animation.js';
@@ -96,6 +98,11 @@ function computeType(
     }
     case 'resolution':
       return resolution(value);
+    // written as CSSOM writes a string, in double quotes
+    case 'string': {
+      const read = readString(value.trim());
+      return read && cssString(read.value);
+    }
     case 'color': {
       // a system colour is the `light-dark()` of its two, as in a property
       // that takes a colour (WPT's registered-property-computation-color-

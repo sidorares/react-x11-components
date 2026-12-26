@@ -59,6 +59,26 @@ test('a synthetic document’s base URL is about:blank, or an absolute <base> in
   ]);
 });
 
+test('a URL attribute in a synthetic document is as it is written where its base makes it no URL', async () => {
+  // HTML 2.4.2 and 2.6.1: relative to the element's node document; WPT's
+  // img-src-in-synthetic-document
+  const logs = await logged(
+    '<script>' +
+      'var d = document.implementation.createHTMLDocument(), at = function (name, attr, value) {' +
+      '  var el = d.createElement(name); el.setAttribute(attr, value); d.body.appendChild(el); return el[attr]; };' +
+      'console.log([at("img", "src", "/test"), at("a", "href", "b.html"), at("iframe", "src", "https://example.com/x y"),' +
+      ' new DOMParser().parseFromString("<img src=c.png>", "text/html").images[0].src].join(" "));' +
+      'd.head.innerHTML = "<base href=https://example.com/dir/>";' +
+      'console.log([at("img", "src", "/test"), at("link", "href", "b.css")].join(" "));' +
+      '</script>',
+    2,
+  );
+  assert.deepEqual(logs, [
+    '/test b.html https://example.com/x%20y https://example.test/c.png',
+    'https://example.com/test https://example.com/dir/b.css',
+  ]);
+});
+
 test('Document.parseHTMLUnsafe and parseHTML attach the shadow roots a template declares, and DOMParser none', async () => {
   // HTML 8.5.1: the two statics parse with declarative shadow roots
   // allowed, and DOMParser with them not

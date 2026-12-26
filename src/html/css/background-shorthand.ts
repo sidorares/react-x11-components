@@ -13,13 +13,20 @@ import { splitCommas, splitValue } from './values.js';
 /** The longhands `background` sets, in the order `el.style` lists them. */
 export const BACKGROUND_LONGHANDS = [
   'background-image',
-  'background-position',
+  'background-position-x',
+  'background-position-y',
   'background-size',
   'background-repeat',
   'background-attachment',
   'background-origin',
   'background-clip',
   'background-color',
+] as const;
+
+/** The longhands `background-position` sets (CSS Backgrounds 4, 2.4). */
+const POSITION_LONGHANDS = [
+  'background-position-x',
+  'background-position-y',
 ] as const;
 
 const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
@@ -199,6 +206,65 @@ function readLayer(
   return { layer: { ...INITIAL, ...layer }, color };
 }
 
+/** A layer's position, as it is written back, as its two axes: a side and
+ *  its offset together (`positionSpecified`). */
+function axesOf(position: string): [string, string] {
+  const words = splitValue(position).filter(Boolean);
+  const across =
+    words.length > 2 &&
+    /^(?:left|right)$/.test(words[0]) &&
+    !POSITION_KEYWORD.test(words[1])
+      ? 2
+      : 1;
+  return [words.slice(0, across).join(' '), words.slice(across).join(' ')];
+}
+
+/** A layer's two axes as one position: '' where no `background-position`
+ *  says them, as none has `x-start`. */
+function positionText(x: string, y: string): string {
+  const offset = (v: string) => splitValue(v).filter(Boolean).length > 1;
+  // a length alone beside a side and its offset is from its own start
+  const from = (v: string, side: string) =>
+    offset(v) || POSITION_KEYWORD.test(v) ? v : `${side} ${v}`;
+  const text =
+    offset(x) || offset(y)
+      ? `${from(x, 'left')} ${from(y, 'top')}`
+      : `${x} ${y}`;
+  return backgroundSpecified('background-position', text) ?? '';
+}
+
+/** The longhands `background-position: value` sets, each layer's joined by
+ *  commas; null for a value it does not take, or that is none yet. */
+export function positionLonghands(value: string): [string, string][] | null {
+  const v = value.trim();
+  if (CSS_WIDE.test(v)) {
+    return POSITION_LONGHANDS.map((n) => [n, v.toLowerCase()]);
+  }
+  if (!v || PENDING.test(v)) return null;
+  const position = backgroundSpecified('background-position', v);
+  if (!position) return null;
+  const layers = splitCommas(position).map((l) => axesOf(l));
+  return POSITION_LONGHANDS.map((n, i) => [
+    n,
+    layers.map((l) => l[i]).join(', '),
+  ]);
+}
+
+/** `background-position` from its longhands: '' where one is missing or
+ *  waits for a substitution, or the lists are not as long as each other. */
+export function positionComposed(
+  longhand: (name: string) => string | null,
+): string {
+  const [x, y] = POSITION_LONGHANDS.map((n) => longhand(n)?.trim() ?? null);
+  if (x === null || y === null || PENDING.test(x) || PENDING.test(y)) return '';
+  if (CSS_WIDE.test(x) || CSS_WIDE.test(y)) return x === y ? x : '';
+  const xs = splitCommas(x);
+  const ys = splitCommas(y);
+  if (xs.length !== ys.length) return '';
+  const layers = xs.map((v, i) => positionText(v.trim(), ys[i].trim()));
+  return layers.some((l) => !l) ? '' : layers.join(', ');
+}
+
 /** Whether the shorthand takes `value`: true, false, or undefined for one
  *  it cannot say of yet (a CSS-wide keyword, a substitution). */
 export function backgroundTakes(value: string): boolean | undefined {
@@ -229,7 +295,10 @@ export function backgroundLonghands(value: string): [string, string][] | null {
     layers.map((l) => l[key]).join(', ');
   return [
     ['background-image', join('image')],
-    ['background-position', join('position')],
+    ...POSITION_LONGHANDS.map((n, i): [string, string] => [
+      n,
+      layers.map((l) => axesOf(l.position)[i]).join(', '),
+    ]),
     ['background-size', join('size')],
     ['background-repeat', join('repeat')],
     ['background-attachment', join('attachment')],
@@ -252,15 +321,16 @@ export function backgroundComposed(
   if (v.some((x) => CSS_WIDE.test(x))) {
     return v.every((x) => x === v[0]) ? v[0] : '';
   }
-  const lists = v.slice(0, 7).map((x) => splitCommas(x).map((y) => y.trim()));
+  const lists = v.slice(0, 8).map((x) => splitCommas(x).map((y) => y.trim()));
   const count = lists[0].length;
   if (lists.some((l) => l.length !== count)) return '';
-  const color = v[7];
+  const color = v[8];
   const out: string[] = [];
   for (let i = 0; i < count; i += 1) {
-    const [image, position, size, repeat, attachment, origin, clip] = lists.map(
-      (l) => l[i],
-    );
+    const [image, across, down, size, repeat, attachment, origin, clip] =
+      lists.map((l) => l[i]);
+    const position = positionText(across, down);
+    if (!position) return '';
     const words: string[] = [];
     if (image !== 'none') words.push(image);
     if (size !== 'auto') words.push(`${position} / ${twoSizes(size)}`);
@@ -289,25 +359,51 @@ function twoSizes(size: string): string {
 
 /** A block's declarations with the background longhands, where all are
  *  there with one priority and compose, written as the shorthand where the
- *  first of them stood, as `cssText` writes it (CSSOM 6.7.2). */
+ *  first of them stood, as `cssText` writes it (CSSOM 6.7.2), and the two
+ *  of a position alone as `background-position`. */
 export function collapseBackgrounds<
   D extends { prop: string; value: string; important: boolean },
 >(
   declarations: readonly D[],
-): (D | { prop: string; value: string; important: boolean })[] {
-  if (!declarations.some((d) => d.prop === 'background-color')) {
-    return declarations as D[];
+): readonly (D | { prop: string; value: string; important: boolean })[] {
+  if (!declarations.some((d) => d.prop.startsWith('background-'))) {
+    return declarations;
   }
-  const names: readonly string[] = BACKGROUND_LONGHANDS;
+  const whole = collapsed(
+    declarations,
+    'background',
+    BACKGROUND_LONGHANDS,
+    backgroundComposed,
+  );
+  return whole === declarations
+    ? collapsed(
+        declarations,
+        'background-position',
+        POSITION_LONGHANDS,
+        positionComposed,
+      )
+    : whole;
+}
+
+/** Declarations with a shorthand's longhands written as it, where the
+ *  first of them stood; as they came where it does not say them. */
+function collapsed<
+  D extends { prop: string; value: string; important: boolean },
+>(
+  declarations: readonly D[],
+  prop: string,
+  names: readonly string[],
+  compose: (longhand: (name: string) => string | null) => string,
+): readonly (D | { prop: string; value: string; important: boolean })[] {
   const last = new Map<string, D>();
   for (const d of declarations) if (names.includes(d.prop)) last.set(d.prop, d);
-  if (last.size !== names.length) return declarations as D[];
+  if (last.size !== names.length) return declarations;
   const important = last.get(names[0])!.important;
   if ([...last.values()].some((d) => d.important !== important)) {
-    return declarations as D[];
+    return declarations;
   }
-  const value = backgroundComposed((n) => last.get(n)?.value ?? null);
-  if (!value) return declarations as D[];
+  const value = compose((n) => last.get(n)?.value ?? null);
+  if (!value) return declarations;
   const out: (D | { prop: string; value: string; important: boolean })[] = [];
   let placed = false;
   for (const d of declarations) {
@@ -316,7 +412,7 @@ export function collapseBackgrounds<
       continue;
     }
     if (!placed) {
-      out.push({ prop: 'background', value, important });
+      out.push({ prop, value, important });
       placed = true;
     }
   }
