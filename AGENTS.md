@@ -12274,6 +12274,17 @@ forwards holds its end (`Transit.holds`) until a change of the style
 replaces it, where it had gone with its duration and read the after-change
 style's.
 
+**A mask's lists are one field, `mask`, and a transition runs only those its
+`transition-property` names** (`maskFrom`, `transitionedFields`): what it
+starts from is the named lists as they were and the rest as they are now, or
+a `mask-size` changed beside the `mask-position` in transition stops it, or
+goes with it. `animatedFields` still says a mask's other lists are no field,
+since two animations of two of them would each set the whole record. **Two
+shapes run as what they compute to** (`mixShapes`, `insetEdges`), a `rect()`
+and an `xywh()` as the `inset()` they are, so anything new that computes to
+another shape is made that shape before it is asked whether the two are one
+kind.
+
 **An `aspect-ratio` runs by the logarithm of its ratio, in both its
 fields** (`interpolateRatios`, CSS Values 4, 5.9.1): `aspectRatio`, which
 layout reads, and `aspectRatioWritten`, which a page does, each come to a

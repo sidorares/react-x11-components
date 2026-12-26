@@ -12907,12 +12907,57 @@ export function animatedFields(
   return INHERIT_TARGETS[prop] ?? null;
 }
 
+/** The fields a transition of `name` runs on: `animatedFields`, and for a
+ *  list of the mask's layers the one field they all are in, which only
+ *  `mask-position` interpolates and any other goes over in under
+ *  `allow-discrete`. */
+export function transitionedFields(
+  name: string,
+): readonly (keyof ComputedStyle)[] | null {
+  return maskListOf(name) ? ['mask'] : animatedFields(name);
+}
+
+/** The list of a mask's layers a longhand is, or undefined. */
+export function maskListOf(name: string): keyof MaskLayers | undefined {
+  return MASK_LISTS[name];
+}
+
+/**
+ * What a transition of a mask starts from, from `was` to `to`: the lists
+ * its `transition-property` names as they were, and the rest as they are
+ * now, since one field holds them all — run whole, a `mask-size` changed
+ * beside it went with the `mask-position` a page put in transition.
+ */
+export function maskFrom(
+  properties: readonly string[],
+  was: unknown,
+  to: unknown,
+): unknown {
+  if (!was || !to || typeof was !== 'object' || typeof to !== 'object') {
+    return was;
+  }
+  const from: Record<string, unknown> = { ...to };
+  for (const name of properties) {
+    const list = maskListOf(name);
+    if (!list) {
+      if (name === 'all' || transitionedFields(name)?.includes('mask')) {
+        return was;
+      }
+      continue;
+    }
+    from[list] = (was as MaskLayers)[list];
+    const beside = MASK_COMPANIONS[list];
+    if (beside) from[beside] = (was as MaskLayers)[beside];
+  }
+  return from;
+}
+
 /** The longhand a transition on `field` is of, as `transitionProperty`
  *  names it (CSS Transitions 2, 6.1): `named` where that sets the field
  *  alone, and otherwise the first longhand that does — the one a shorthand
  *  or `all` stands for. */
 export function propertyOfField(field: string, named: string): string {
-  const own = animatedFields(named);
+  const own = transitionedFields(named);
   if (own?.length === 1 && own[0] === field) return named;
   if (!FIELD_PROPERTIES) {
     FIELD_PROPERTIES = new Map();
