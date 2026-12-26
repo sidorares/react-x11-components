@@ -1635,6 +1635,7 @@ export interface HandleInternals {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
+    canvasFallback: boolean,
   ): HtmlHandle | null;
   /** Where a press at a logical window point would put a text field's
    *  caret, an offset into what it shows; null where it has no widget. */
@@ -19715,6 +19716,7 @@ export class DomHost {
         size,
         this._documentBase(at),
         this.encodingOfDocument(at),
+        !!((this._s.sandboxes.get(at) ?? 0) & SB_SCRIPTS),
       ) ?? null;
     if (view) this._viewlessViews.set(at, { view, ...size });
     else this._viewlessViews.delete(at);

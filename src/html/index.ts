@@ -132,6 +132,7 @@ import {
   SB_ORIGIN,
   SB_POPUPS,
   SB_PROPAGATES,
+  SB_SCRIPTS,
   sandboxOfPolicy,
 } from './scripts/sandbox.js';
 import { linkTarget, navigableFor } from './scripts/target.js';
@@ -1884,6 +1885,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     canvasOpaque: props.canvasOpaque,
     canvasLayer: props.canvasLayer,
     framed: props._framed,
+    canvasFallback: !!(sandbox & SB_SCRIPTS),
     domRevision,
     animate,
     reducedMotion,
@@ -2255,10 +2257,16 @@ export function makeHtmlHandle(
       root: Element | null,
       margin: readonly MarginLength[] | null,
     ) => nodeRef.current?.intersectionsOf(elements, root, margin) ?? null,
-    viewless: (document, size, baseUrl, charset) => {
+    viewless: (document, size, baseUrl, charset, canvasFallback) => {
       const page = nodeRef.current;
       if (!page) return null;
-      const node = page.viewlessOf(document, size, baseUrl, charset);
+      const node = page.viewlessOf(
+        document,
+        size,
+        baseUrl,
+        charset,
+        canvasFallback,
+      );
       return makeHtmlHandle({ current: node }, () => {});
     },
     textPointAt: (x: number, y: number) =>

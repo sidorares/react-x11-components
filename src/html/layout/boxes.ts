@@ -1710,6 +1710,11 @@ export interface ForeignObject {
 
 export interface BuildOptions {
   cascade: Cascade;
+  /** Whether a `<canvas>` shows its fallback content, an inline box as any
+   *  element's, since nothing may ever draw in it: a document whose sandbox
+   *  takes its scripts away (HTML 4.12.5, "the element instead represents
+   *  its fallback content"). */
+  canvasFallback?: boolean;
   /** A view transition's tree, where one is under way: what hangs off the
    *  root element in the top layer (`TransitionTree`). */
   transition?:
@@ -5633,7 +5638,9 @@ class Builder {
             ? this._options.imageSize(el)
               ? 'image'
               : 'button'
-            : replacedKind(el, tag);
+            : tag === 'canvas' && this._options.canvasFallback
+              ? 'none'
+              : replacedKind(el, tag);
     // An `<img>` whose image could not be had and that says what it is
     // (HTML 15.4.2, "images"): a phrasing element of its alt text, as
     // Chromium and Gecko draw one, where it was an empty box of no size
