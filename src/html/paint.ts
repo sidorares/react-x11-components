@@ -740,6 +740,9 @@ export interface PaintOptions {
    *  the flow's first pass drew (`blockReplaced`), which its content's
    *  pass leaves out. */
   ownPainted?: Box;
+  /** @internal A box whose backdrop is drawn already, under the surface it
+   *  is being painted on (`paintBackdropThrough`). */
+  backdropPainted?: Box;
   /** @internal Where the surface being painted on is in the window, for
    *  one painted on a surface of its own (`onSurface`). */
   surfaceX?: number;
@@ -3669,12 +3672,14 @@ function paintThroughInside(
   // shape-outside-polygon-020, whose reference holds no text)
   const turnedFrame =
     framed.any && FRAME_ROOTS.has(box) && axisAligned(a, b, c, d) && a === 0;
-  if (
-    ctx.scalesText !== true &&
-    (turnedFrame || !drawnAsPaths(box)) &&
-    paintRaster(ctx, box, inside, through)
-  ) {
-    return;
+  if (ctx.scalesText !== true && (turnedFrame || !drawnAsPaths(box))) {
+    const under =
+      !options.matrix &&
+      blendOf(ctx, box) === null &&
+      opacityOf(box) > 0 &&
+      paintBackdropThrough(ctx, box, options, through, opacityOf(box));
+    if (under) inside.backdropPainted = box;
+    if (paintRaster(ctx, box, inside, through)) return;
   }
   const opacity = opacityOf(box);
   if (opacity <= 0) return;
@@ -3982,13 +3987,19 @@ function paintProjected(
       ctx.transform!(undo[0], undo[1], undo[2], undo[3], undo[4], undo[5]);
     }
     const colour = box.style.filter && colourOf(box.style.filter);
+    // under the box and faded with it; one a filter runs over is in what
+    // the filter is handed
+    const under =
+      !runsOverPixels(colour) &&
+      paintBackdropThrough(ctx, box, options, total, opacity);
+    const inside = under ? { ...options, backdropPainted: box } : options;
     const filtered = runsOverPixels(colour)
       ? filteredFor(ctx, box, options, total, colour!)
       : null;
     // a filtered box with nothing read for it yet draws nothing
     if (filtered === undefined) return;
     const kept =
-      filtered ?? (options.sprites ? spriteFor(box, options, total) : null);
+      filtered ?? (options.sprites ? spriteFor(box, inside, total) : null);
     if (kept) {
       const { surface, x, y, width, height } = kept;
       drawProjected(
@@ -4052,7 +4063,7 @@ function paintProjected(
       paintUnfaded(
         surface.getContext('2d') as PaintContext,
         box,
-        onSurface(options, x0, y0, w, h),
+        onSurface(inside, x0, y0, w, h),
       );
       drawProjected(
         ctx,
@@ -5991,6 +6002,164 @@ function paintBackdrop(
       backdrop.height,
     ),
   );
+}
+
+/**
+ * The backdrop of a box that is painted on a surface of its own and drawn
+ * from there through `through`, which takes its coordinates to those being
+ * painted in: drawn first, where the box lands and cut to its border box as
+ * it is drawn, in the pixels it was read in. True where the box's own paint
+ * is to leave it out. Painted with the box on its surface, it was what is
+ * behind the box as it was laid out, turned with it, and a surface kept
+ * while the backdrop's pixels were on their way never got it (WPT's
+ * filter-effects/backdrop-filter-3d-transform-perspective).
+ */
+function paintBackdropThrough(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+  through: Placed,
+  opacity: number,
+): boolean {
+  const bp = options.backdrop;
+  const list = box.style.backdropFilter;
+  if (
+    !list ||
+    !bp ||
+    bp.matrix ||
+    !options.surface ||
+    !ctx.drawImage ||
+    !ctx.moveTo ||
+    !ctx.lineTo ||
+    !canClip(ctx) ||
+    hidesBackdrop(box.style)
+  ) {
+    return false;
+  }
+  if (box.style.visibility !== 'visible' || ownBackShown(box)) return true;
+  const own = backdropFilter(list) ?? backdropUrl(box);
+  if (!own) return true;
+  const left = box.x + options.originX;
+  const top = box.y + options.originY;
+  const x = Math.round(left);
+  const y = Math.round(top);
+  const w = Math.round(left + box.width) - x;
+  const h = Math.round(top + box.height) - y;
+  const placed = projectionOf(through);
+  const outline = inFront(placed, outlineOf(x, y, w, h, box.style))
+    .map(([px, py]) => project(placed, px, py))
+    .filter((at) => at !== null);
+  if (!(w > 0 && h > 0) || outline.length < 3) return true;
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const [px, py] of outline) {
+    x0 = Math.min(x0, px);
+    y0 = Math.min(y0, py);
+    x1 = Math.max(x1, px);
+    y1 = Math.max(y1, py);
+  }
+  x0 = Math.floor(x0);
+  y0 = Math.floor(y0);
+  const sx = options.surfaceX ?? 0;
+  const sy = options.surfaceY ?? 0;
+  let made = bp.made.get(box);
+  if (made === undefined) {
+    // blurred as far as the box's own blur is at its middle, since the
+    // filter runs in the box's coordinates
+    const near = tangentAt(placed, x + w / 2, y + h / 2);
+    const scale = near
+      ? Math.sqrt(Math.abs(near[0] * near[3] - near[1] * near[2]))
+      : 1;
+    made = makeBackdrop(
+      box,
+      bp,
+      x0 + sx,
+      y0 + sy,
+      Math.ceil(x1) - x0,
+      Math.ceil(y1) - y0,
+      { ...own, blur: own.blur * scale },
+      options,
+    );
+    bp.made.set(box, made);
+  }
+  if (!made) return true;
+  ctx.save();
+  if (opacity < 1 && typeof ctx.globalAlpha === 'number') {
+    ctx.globalAlpha *= opacity;
+  }
+  ctx.beginPath!();
+  outline.forEach(([px, py], i) => {
+    if (i) ctx.lineTo!(px, py);
+    else ctx.moveTo!(px, py);
+  });
+  ctx.closePath?.();
+  ctx.clip!();
+  ctx.drawImage(
+    made.surface,
+    0,
+    0,
+    made.across,
+    made.down,
+    made.x - sx,
+    made.y - sy,
+    made.width,
+    made.height,
+  );
+  ctx.restore();
+  return true;
+}
+
+/** How many chords a rounded corner is cut into where what it rounds is
+ *  drawn through a projection (`outlineOf`). */
+const OUTLINE_CHORDS = 16;
+
+/** A border box's outline as points round it, its rounded corners among
+ *  them. */
+function outlineOf(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  style: ComputedStyle,
+): [number, number][] {
+  const corners = cornersOf(style, w, h);
+  if (!corners) {
+    return [
+      [x, y],
+      [x + w, y],
+      [x + w, y + h],
+      [x, y + h],
+    ];
+  }
+  const out: [number, number][] = [];
+  // each corner's circle from where the edge before it ends, clockwise
+  // from the top left
+  const at = [
+    [x, y, 1, 1],
+    [x + w, y, -1, 1],
+    [x + w, y + h, -1, -1],
+    [x, y + h, 1, -1],
+  ];
+  at.forEach(([cx, cy, dx, dy], i) => {
+    const rx = corners.x[i];
+    const ry = corners.y[i];
+    if (!(rx > 0 && ry > 0)) {
+      out.push([cx, cy]);
+      return;
+    }
+    for (let k = 0; k <= OUTLINE_CHORDS; k += 1) {
+      // along the edge's curve the way the outline goes round
+      const t =
+        ((i % 2 ? k : OUTLINE_CHORDS - k) / OUTLINE_CHORDS) * (Math.PI / 2);
+      out.push([
+        cx + dx * rx * (1 - Math.sin(t)),
+        cy + dy * ry * (1 - Math.cos(t)),
+      ]);
+    }
+  });
+  return out;
 }
 
 /**
@@ -8120,7 +8289,7 @@ function paintContent(
   // a box that shows the back it hides draws what it holds and nothing of
   // its own (`ownBackShown`)
   const visible = box.style.visibility === 'visible' && !ownBackShown(box);
-  if (visible && box.style.backdropFilter) {
+  if (visible && box.style.backdropFilter && options.backdropPainted !== box) {
     paintBackdrop(ctx, box, options);
   }
   if (visible && options.ownPainted !== box) {

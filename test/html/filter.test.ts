@@ -1700,6 +1700,29 @@ test("a box's clip, clip-path and mask cut what its filter made, after it", asyn
   }
 });
 
+test('a store past its budget gives up what the last paint did not draw, and nothing it did', () => {
+  // a page whose nested blurs read more than the budget between them gave
+  // up one read for another at every paint, and painted for good (the
+  // reference of WPT's filter-effects/backdrop-filter-basic-blur)
+  const store = new FilterStore(null, () => {}, 1000);
+  const owners = [{}, {}, {}, {}];
+  const draw = (owner: object): void => {
+    const kept = store.at(owner, '', {}, 30, 20, 'k');
+    if (kept.fresh) return;
+    const data = new Uint8ClampedArray(30 * 20 * 4);
+    const ctx = { getImageData: () => ({ width: 30, height: 20, data }) };
+    store.read(kept, { getContext: () => ctx } as never, ctx);
+  };
+  const held = () => owners.map((owner) => store.has(owner, ''));
+  store.painting();
+  owners.slice(0, 3).forEach(draw);
+  assert.deepStrictEqual(held(), [true, true, true, false]);
+  store.painting();
+  draw(owners[1]);
+  draw(owners[3]);
+  assert.deepStrictEqual(held(), [false, true, false, true]);
+});
+
 test('a box both filtered and blended blends what its filter made', async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // CSS Compositing 1, 3.2: the group is blended, after its filter. The
@@ -1895,6 +1918,33 @@ test("a drop-shadow() in a backdrop-filter is cast by what is behind the box, in
   });
   await expectPixel(result.ctx, 25, 50, '#80c080');
   await expectPixel(result.ctx, 110, 50, '#ffffff');
+});
+
+test('a box seen in perspective, or turned with text in it, has the backdrop it is drawn over, cut to it as it is drawn', async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // WPT's filter-effects/backdrop-filter-3d-transform-perspective: what was
+  // behind the box as laid out was painted with it on its surface, which
+  // was kept while that was still being read back, and never had it
+  const result = await drawn(
+    '<style>body{margin:0;color:transparent}.p{position:absolute;left:0;' +
+      'top:0;width:100px;height:100px;background:#ffff00;perspective:600px}' +
+      '.p div{width:100px;height:100px;border-radius:50%;' +
+      'backdrop-filter:invert(1);transform:rotateY(60deg)}' +
+      '.t{position:absolute;left:100px;top:0;width:100px;height:100px;' +
+      'background:linear-gradient(#ff0000 50%,#00ff00 50%)}' +
+      '.t div{position:absolute;left:10px;top:40px;width:80px;height:20px;' +
+      'backdrop-filter:invert(1);transform:rotate(90deg)}</style>' +
+      '<div class="p"><div></div></div><div class="t"><div>x</div></div>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 50, 50, '#0000ff', { message: 'its middle' });
+  await expectPixel(ctx, 12, 50, '#ffff00');
+  // in the corner its radius leaves, and out of it at the middle
+  await expectPixel(ctx, 28, 8, '#ffff00');
+  await expectPixel(ctx, 50, 8, '#0000ff');
+  await waitForPixel(ctx, 143, 20, '#00ffff', { message: 'over the red' });
+  await expectPixel(ctx, 143, 80, '#ff00ff');
+  await expectPixel(ctx, 115, 48, '#ff0000');
 });
 
 test("a box's backdrop is read from the nearest backdrop root around it, and nothing painted outside that", async (t: TestContext) => {
