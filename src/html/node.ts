@@ -12182,8 +12182,11 @@ export class HtmlViewNode extends Node {
     // (`_relevantToUser`)
     this._pageSelection = points && { sc: points.sc, ec: points.ec };
     this._pageRange = points;
-    this._surfaceColor =
-      surface.props.selectionColor ?? surface.theme.selection;
+    const { props, theme } = surface as unknown as {
+      props: { selectionColor?: string };
+      theme: { selection: string };
+    };
+    this._surfaceColor = props.selectionColor ?? theme.selection;
     if (!points || !tree) {
       if (this.selectionRange) surface.clearSelection();
       this._pageRangeKey = '';
@@ -12813,6 +12816,9 @@ export class HtmlViewNode extends Node {
           span.root !== root ||
           comparePaths(span.start, before) > 0 ||
           comparePaths(after, span.end) > 0 ||
+          // an inline drawing's text is what is selected of it, and is drawn
+          // so (`_svgSelected`)
+          box.replaced === 'svg' ||
           box.style.userSelect === 'none'
         ) {
           continue;

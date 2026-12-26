@@ -28108,12 +28108,12 @@ metric(
     // CSS Pseudo 4, 3.4: a replaced element's piece of the selection is the
     // replaced object (WPT's active-selection-041, selection-paint-image)
     const doc = await hosted(
-      '<style>body { margin: 0 } div { line-height: 0 } svg { display: block }' +
-        ' #a::selection, #a ::selection { background-color: #0000ff }</style>' +
+      '<style>body { margin: 0 } div { line-height: 0 } img { display: block }' +
+        ' #a ::selection { background-color: #0000ff }</style>' +
         ['a', 'b', 'c']
           .map(
             (id) =>
-              `<div id="${id}"><svg width="40" height="40"><rect width="40" height="40" fill="#ffff00"/></svg></div>`,
+              `<div id="${id}"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='40' height='40' fill='%23ff0'/%3E%3C/svg%3E"></div>`,
           )
           .join('') +
         '<p id="out"></p><script>' +
