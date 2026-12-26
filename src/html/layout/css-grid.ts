@@ -102,10 +102,8 @@ import type { LaidUnder, LayoutContext } from './block.js';
 import type { FontsLike } from './inline.js';
 import {
   centralBaseline,
-  dominantBaselineOf,
   firstAlignedBaselineIn,
   lastAlignedBaselineIn,
-  itemBaselineOf,
   mirroredBaselineIn,
   mirroredLastBaselineIn,
 } from './inline.js';
@@ -119,6 +117,7 @@ import {
   quarterTurnsOf,
   reflects,
   turnsUp,
+  stacksAgainst,
 } from './writing.js';
 import { gridLines, placement, subgridLines, withLead } from './grid-lines.js';
 import type { GridLines } from './grid-lines.js';
@@ -295,6 +294,7 @@ function alignBaselines(
     handed: Item;
   }
   type Entry = { item: Item; offset: number; held?: Held };
+  const central = fonts !== null && centralBaseline(style);
   const rows = new Map<number, Entry[]>();
   // and those aligned by their last baselines, each group by the row it
   // ends in, which it is set at the end of: how far each is from its
@@ -302,40 +302,43 @@ function alignBaselines(
   const ends = new Map<number, Entry[]>();
   const join = (item: Item, text: string, edge = 0, held?: Held) => {
     const child = item.box;
-    if (text.startsWith('last')) {
-      if (!lastBaselines) return;
-      // put back across, its lines are moved whole as for a first
-      // baseline (`mirroredLastBaselineIn`), and one with none is taken as
-      // mirrored whole
-      const found = across ? mirroredLastBaselineIn(child, fonts) : null;
-      const at = across
-        ? (found ?? child.y)
-        : fonts
-          ? dominantBaselineOf(child, fonts, true)
-          : itemBaselineOf(child, true);
-      const offset = child.y + child.height - at + child.marginBottom + edge;
-      const row = item.row + item.rows - 1;
-      const list = ends.get(row);
-      const entry = { item, offset, held };
-      if (list) list.push(entry);
-      else ends.set(row, [entry]);
-      return;
+    const last = text.startsWith('last');
+    // One whose lines stack the other way across the grid is in its row's
+    // other group, its first baseline with the last ones, as a flex box's
+    // is (`baselineGroup`)
+    const against = stacksAgainst(style, child.style);
+    const toEnd = last !== against;
+    if (toEnd && !lastBaselines) return;
+    // How far its baseline will be from its border box's start across the
+    // grid, the bottom of one put back across. Its lines are put back
+    // across it where they run left to right, each whole
+    // (`mirroredBaselineIn`), wherever the grid's items are; and one with
+    // no baseline has one made up in its middle where the grid's dominant
+    // baseline is the central one, and at its line-under edge otherwise.
+    const flipped = across !== against;
+    const found = flipped
+      ? last
+        ? mirroredLastBaselineIn(child, fonts)
+        : mirroredBaselineIn(child, fonts)
+      : last
+        ? lastAlignedBaselineIn(child, fonts)
+        : firstAlignedBaselineIn(child, fonts);
+    let at: number;
+    if (found === null) {
+      at = central ? child.height / 2 : across ? 0 : child.height;
+    } else {
+      at = found - child.y;
+      if (against) at = child.height - at;
     }
-    // An item put back across moves its lines with it, each whole
-    // (`mirroredBaselineIn`); one with no baseline of its own is taken as
-    // mirrored whole
-    const found = across
-      ? mirroredBaselineIn(child, fonts)
-      : firstAlignedBaselineIn(child, fonts);
-    const at = found === null ? child.y + child.height : found;
     const offset =
-      (across && found === null ? child.y + child.height - at : at - child.y) +
-      child.marginTop +
-      edge;
-    const list = rows.get(item.row);
+      edge +
+      (toEnd ? child.height - at + child.marginBottom : at + child.marginTop);
+    const groups = toEnd ? ends : rows;
+    const row = toEnd ? item.row + item.rows - 1 : item.row;
+    const list = groups.get(row);
     const entry = { item, offset, held };
     if (list) list.push(entry);
-    else rows.set(item.row, [entry]);
+    else groups.set(row, [entry]);
   };
   for (const item of items) {
     item.shim = undefined;
@@ -1206,17 +1209,20 @@ function layoutGridDown(
       child.height = height;
     } else if (top || bottom) {
       dy = (tall - outerHeight) * (top && bottom ? 0.5 : top ? 1 : 0);
+    }
+    // one aligned by its baseline meets its row's, and is not stretched: as
+    // far from the row's start, or in the last group from its end, as that
+    // takes
+    else if (item.shim !== undefined) dy = item.shim;
+    else if (item.shimEnd !== undefined) {
+      dy = tall - outerHeight - item.shimEnd;
     } else if (align === 'center') {
       dy = (tall - outerHeight) / 2;
       safeY = keptIn(alignText);
     } else if (align === 'flex-end') {
-      // at the end, or for one aligned by its last baseline as far above
-      // it as meets its row's
-      dy = tall - outerHeight - (item.shimEnd ?? 0);
-      safeY = item.shimEnd !== undefined || keptIn(alignText);
+      dy = tall - outerHeight;
+      safeY = keptIn(alignText);
     }
-    // one aligned by its baseline meets its row's, and is not stretched
-    else if (item.shim !== undefined) dy = item.shim;
     // and one that takes no part aligns to the start, its fallback, and
     // is not stretched either
     else if (

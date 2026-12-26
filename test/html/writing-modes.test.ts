@@ -1841,6 +1841,46 @@ test('vertical grid lanes run their lanes down the page and stack across it', as
   assert.deepStrictEqual(at('c'), [0, 0, 10, 20]);
 });
 
+test("a vertical grid's item whose lines stack the other way is in its row's other baseline group", async () => {
+  // CSS Box Alignment 3, 9.1: from the grid's side, a `vertical-rl` item's
+  // last line is where a `vertical-lr` one's first is, so its first
+  // baseline is in the row's last group and its last in the first, as a
+  // flex box pairs them. In its own keyword's group it was lined up with
+  // lines at its other end (WPT's css-grid/alignment/
+  // grid-align-baseline-001 and -002). Each line is as tall as its font,
+  // which puts its central baseline in its middle.
+  const item = (id: string, mode: string, size: number, kind: string) =>
+    `<div id="${id}" style="writing-mode:${mode};font-size:${size}px;` +
+    `align-self:${kind} baseline">x<br>x</div>`;
+  for (const mode of ['vertical-rl', 'vertical-lr']) {
+    const { node } = await render(
+      '<style>body{margin:0}#t{display:grid;grid-auto-flow:column;' +
+        `width:200px;line-height:1;writing-mode:${mode}}</style><div id="t">` +
+        item('a', 'vertical-lr', 30, 'first') +
+        item('b', 'vertical-rl', 20, 'last') +
+        item('c', 'vertical-rl', 30, 'first') +
+        item('d', 'vertical-lr', 20, 'last') +
+        '</div>',
+      400,
+    );
+    const el = view(node);
+    // a's first line is at its left, as b's last is; c's first is at its
+    // right, as d's last is
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((id) => rectOf(el, id));
+    assert.deepStrictEqual(
+      [a.x, b.x],
+      [0, 5],
+      `${mode}: the lines at the left of theirs`,
+    );
+    assert.deepStrictEqual(
+      [c.x + c.width, d.x + d.width],
+      [200, 195],
+      `${mode}: the lines at the right of theirs`,
+    );
+    cleanup();
+  }
+});
+
 test("a vertical-lr grid's items aligned by their baselines meet at them, though its rows are put back across", async () => {
   // Laid out as vertical-rl's and moved whole to the other side, an item's
   // baseline is as far from its far edge as it was from its near one. A

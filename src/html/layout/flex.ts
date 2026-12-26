@@ -102,6 +102,7 @@ import {
   pageRectOf,
   reflects,
   turnsUp,
+  stacksAgainst,
 } from './writing.js';
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FlexNode } from './flex-line.js';
@@ -4843,22 +4844,12 @@ function baselineGroup(
   return kind === 'first' ? 'last' : 'first';
 }
 
-/** Whether an item's lines stack the other way across a vertical flex box
- *  from the box's own: the one left to right, the other right to left. */
 /** Whether a vertical box runs left to right, and is put back across its
  *  frame once laid out (`reflectFrame`). */
 function leftToRight(style: ComputedStyle): boolean {
   return (
     style.writingMode === 'vertical-lr' || style.writingMode === 'sideways-lr'
   );
-}
-
-function stacksAgainst(container: ComputedStyle, item: ComputedStyle): boolean {
-  const c = container.writingMode;
-  const i = item.writingMode;
-  if (c === 'horizontal-tb' || i === 'horizontal-tb') return false;
-  const ltr = (m: string) => m === 'vertical-lr' || m === 'sideways-lr';
-  return ltr(c) !== ltr(i);
 }
 
 /** Whether an item takes part in aligning its line by baselines (CSS
