@@ -1394,6 +1394,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         true,
         undefined,
         job.referrer,
+        job.kind === 'update',
       );
     } catch (error) {
       if (job.kind === 'register') this._dropEmpty(registration);
@@ -1468,6 +1469,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     module?: ValueModule,
     /** The job's referrer, for its main script. */
     referrer?: string,
+    /** That the job is an update's and no `register()`'s. */
+    updating = false,
   ): Promise<
     HtmlServiceWorkerScript & {
       referrerPolicy: string;
@@ -1542,11 +1545,14 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       );
     }
     // the main script's alone: what it imports may be redirected, whatever
-    // its scope (WPT's registration-scope-module-static-import)
+    // its scope (WPT's registration-scope-module-static-import). A
+    // `register()` is refused by a `SecurityError`, and an update fails as
+    // any script that did not come does (WPT's registration-security-error
+    // and update)
     if (main && response.redirected) {
       throw new JobError(
-        'SecurityError',
-        `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The script resource is behind a redirect, which is disallowed.`,
+        updating ? 'TypeError' : 'SecurityError',
+        `Failed to ${updating ? 'update' : 'register'} a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The script resource is behind a redirect, which is disallowed.`,
       );
     }
     if (response.status < 200 || response.status > 299) {
