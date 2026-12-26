@@ -440,6 +440,43 @@ metric(
 );
 
 metric(
+  "a press on a scroll marker takes the page's selection away, as in Chrome",
+  async () => {
+    const page = await scriptedPage(
+      '<style>#s{width:100px;height:40px;overflow:scroll;' +
+        'scroll-marker-group:before}#s div{height:60px}' +
+        '#s::scroll-marker-group{display:block;height:20px}' +
+        '#s div::scroll-marker{content:"";display:inline-block;width:20px;' +
+        'height:20px}</style><div id="s"><div id="a">one</div><div>two</div>' +
+        '</div><script>getSelection().selectAllChildren(a);' +
+        'const say = (t) => console.log(t, String(getSelection()), ' +
+        'getSelection().anchorNode === null);' +
+        "addEventListener('mouseup', () => say('up'));say('ready')</script>",
+    );
+    assert.strictEqual(await page.until('ready'), 'log: ready one false');
+    const find = (n: unknown): DrawnNode | null => {
+      if (n instanceof HtmlViewNode) return n as unknown as DrawnNode;
+      for (const child of (n as { children?: unknown[] }).children ?? []) {
+        const found = find(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    const doc = find(page.result.windowNode)!;
+    const at = {
+      dx: 10 - (doc.abs.x + doc.abs.width / 2),
+      dy: 10 - (doc.abs.y + doc.abs.height / 2),
+    };
+    await act(async () => {
+      fireEvent.mouseMove(doc, at);
+      fireEvent.mouseDown(doc, at);
+      fireEvent.mouseUp(doc, at);
+    });
+    assert.strictEqual(await page.until('up'), 'log: up  true');
+  },
+);
+
+metric(
   'a press nearest text no one can see lands in the text that is seen',
   async () => {
     // Blink passes over a box that is not visible (`IsHitTestCandidate`)
