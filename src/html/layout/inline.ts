@@ -9607,8 +9607,9 @@ function smallCapsPieces(
 
 /**
  * The characters a vertical line sets upright (CSS Writing Modes 4, 5.1):
- * every one but white space under `text-orientation: upright`, and under
- * `mixed` those whose orientation is upright (`uprightInMixed`); none in a
+ * every one under `text-orientation: upright`, a space among them where its
+ * face says how long one is down a line (`spaceDown`), and under `mixed`
+ * those whose orientation is upright (`uprightInMixed`); none in a
  * `sideways-*` mode or under `sideways`, whose glyphs the frame's turn sets
  * on their sides. Each is a run of its own, with a mark or a joiner after
  * it, spaced out to an em, which is how far a vertical line advances over
@@ -9910,6 +9911,12 @@ function uprightPieces(
   const own = item.run.letterSpacing ?? 0;
   let from = 0;
   let any = false;
+  let spaces: boolean | null = null;
+  /** Whether the face says how long a space is down a line, which a browser
+   *  steps it by, and draws what glyph it has for one: most have none, and
+   *  a space is as long there as across. */
+  const spaceDown = (): boolean =>
+    (spaces ??= cellLengthOf(uprightGlyph(fonts, item.run, ' ')) !== null);
   const piece = (to: number, upright: boolean): void => {
     if (to === from) return;
     const chars = text.slice(from, to);
@@ -9948,7 +9955,11 @@ function uprightPieces(
   };
   for (let at = 0; at < text.length;) {
     const cp = text.codePointAt(at)!;
-    const upright = all ? !SPACE_LIKE.test(text[at]) : uprightInMixed(cp);
+    const upright = all
+      ? !SPACE_LIKE.test(text[at]) ||
+        cp === 0x3000 ||
+        (cp === 0x20 && spaceDown())
+      : uprightInMixed(cp);
     let end = at + (cp > 0xffff ? 2 : 1);
     if (!upright) {
       at = end;

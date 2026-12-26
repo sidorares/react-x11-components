@@ -34,7 +34,11 @@ import {
   view,
 } from './harness.js';
 import type { PaintOp, Region } from './harness.js';
-import { FRAMES, uprightCells } from '../../src/html/layout/writing.js';
+import {
+  FRAMES,
+  uprightCells,
+  uprightInMixed,
+} from '../../src/html/layout/writing.js';
 
 afterEach(cleanup);
 
@@ -1126,7 +1130,9 @@ metric(
         'span{display:inline-block;writing-mode:vertical-rl;' +
         'text-orientation:upright;font-size:40px;line-height:1}</style>' +
         '<span id="short" style="font-family:Short">ABCD</span>' +
-        '<span id="plain" style="font-family:Plain">ABCD</span>',
+        '<span id="plain" style="font-family:Plain">ABCD</span>' +
+        '<span id="spaced" style="font-family:Short">A B</span>' +
+        '<span id="across" style="font-family:Plain">A B</span>',
       400,
       {
         baseUrl: 'https://example.test/',
@@ -1152,8 +1158,24 @@ metric(
         `an em: ${rectOf(el, 'short').height}`,
       ),
     );
+    // a space among them, which a face says nothing of is as long as it is
+    // across (WPT's text-orientation-upright-vrl-100)
+    const { height: spaced } = rectOf(el, 'spaced');
+    assert.ok(Math.abs(spaced - 30) < 1, `three quarters: ${spaced}`);
+    const { height: across } = rectOf(el, 'across');
+    assert.ok(across > 90 && across < 115, `two ems and a space: ${across}`);
   },
 );
+
+test('a mixed vertical line turns the fullwidth hyphen and comparison signs, and no other fullwidth form', () => {
+  // Unicode's Vertical_Orientation has them R, where the forms around them
+  // are U, Tu or Tr (WPT's text-orientation-mixed-vrl-100)
+  const turned: string[] = [];
+  for (let cp = 0xff01; cp <= 0xff60; cp += 1) {
+    if (!uprightInMixed(cp)) turned.push(String.fromCodePoint(cp));
+  }
+  assert.strictEqual(turned.join(''), '－＜＝＞');
+});
 
 metric(
   "a ch set upright, and an ic in a vertical line, is its glyph's vertical advance, an em where the face has none",
