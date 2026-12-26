@@ -10803,6 +10803,9 @@ has its header row at the left with the rows under it.
 - `line-height` (`normal` is the first available font's own line at the size
   `font-size-adjust` sets it)
 - `font-variation-settings`, read back as an animation or a transition runs it
+- `hanging-punctuation`'s `first` and `last`: the bracket or the quote a block
+  starts or ends with is drawn past the line's edge and takes no room.
+  `force-end` and `allow-end` are read and hang nothing yet
 - `text-align` (with `justify`: a line but a paragraph's last, or one a forced
   break ends, is widened at its spaces to fill its box — by the text engine
   where it says it takes `justify` (`fonts.justifies`, ntk's and react-x11's

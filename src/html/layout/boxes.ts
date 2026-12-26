@@ -851,6 +851,10 @@ export const TEXT_RAISES = new WeakMap<LineText, number>();
  *  and in no other, and their ink reaches as far past the text as the
  *  shadows fall (`computePaintBounds`). */
 export const SHADOWED_TEXT = new WeakMap<Box, readonly BoxShadow[][]>();
+/** The blocks with punctuation hung past a line's start or end
+ *  (`hangPunctuation`), and how wide it is at most: their ink reaches past
+ *  their lines by it. */
+export const HUNG_TEXT = new WeakMap<Box, number>();
 export const BOX_RAISES = new WeakMap<Box, number>();
 
 /** And the raise, on one line, of each inline box a `top` or `bottom` box

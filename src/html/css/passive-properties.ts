@@ -753,6 +753,12 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // nothing prints here, so nothing economizes: read and inherited
     // alone (CSS Color Adjustment 1, 4)
     'print-color-adjust': inherited('economy', keyword('economy', 'exact')),
+    // the bracket or the quote a line starts or ends with, drawn past it
+    // (`hangPunctuation`; CSS Text 3, 8.2.1)
+    'hanging-punctuation': inherited(
+      'none',
+      (v) => GRAMMARS['hanging-punctuation'](v.trim()) ?? null,
+    ),
     'hyphenate-character': inherited('auto', (v) => {
       const t = v.trim();
       if (t.toLowerCase() === 'auto') return 'auto';
