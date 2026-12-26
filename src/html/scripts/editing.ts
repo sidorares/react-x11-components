@@ -946,6 +946,52 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     return [outer.parentNode, 1 + getNodeIndex(outer)];
   }
 
+  /** Where text goes that goes in before `node`: at the end of the text
+   *  before it on its line, inside the inline elements that text is in but
+   *  for a link, and past what holds nothing between them, an empty inline
+   *  element and the white space after one. */
+  function pointBefore(node: Any): [Any, number] {
+    var isEmptyInline = function (at: Any): boolean {
+      return (
+        at &&
+        at.nodeType == 1 &&
+        isInlineNode(at) &&
+        isEditable(at) &&
+        !at.hasChildNodes() &&
+        !isHtmlElement(at, voidElements.concat(drawnAtoms))
+      );
+    };
+    // a block breaks the line before it
+    if (isBlockNode(node)) return [node.parentNode, getNodeIndex(node)];
+    var at = node;
+    for (;;) {
+      var back = at.previousSibling;
+      if (isEmptyInline(back)) at = back;
+      else if (
+        back &&
+        back.nodeType == 3 &&
+        /^[ \t\n\f\r]*$/.test(back.data) &&
+        isEmptyInline(back.previousSibling)
+      ) {
+        at = back.previousSibling;
+      } else break;
+    }
+    var into = at.previousSibling;
+    while (
+      into &&
+      into.nodeType == 1 &&
+      isInlineNode(into) &&
+      isEditable(into) &&
+      into.lastChild &&
+      !isHtmlElement(into, drawnAtoms.concat('a'))
+    ) {
+      into = into.lastChild;
+    }
+    return into && into.nodeType == 3 && isEditable(into)
+      ? [into, into.length]
+      : [at.parentNode, getNodeIndex(at)];
+  }
+
   /** Whether the command being run is a key the user typed. */
   var typing = false;
   /** Where the letter typed last left the caret, which the next is typed
@@ -1061,6 +1107,24 @@ export function installEditing(deps: EditingDeps): EditingInternals {
   // nearest block around it. The same answers from the tree, which ask the
   // page's layout nothing and change nothing its observers see: what the
   // block lays out on a line after the br, and before it.
+
+  /** The elements that can hold nothing (HTML 13.1.2). */
+  var voidElements = [
+    'area',
+    'base',
+    'br',
+    'col',
+    'embed',
+    'hr',
+    'img',
+    'input',
+    'link',
+    'meta',
+    'param',
+    'source',
+    'track',
+    'wbr',
+  ];
 
   /** The elements an inline formatting context lays out as one thing drawn,
    *  whatever their content. */
@@ -9958,6 +10022,16 @@ export function installEditing(deps: EditingDeps): EditingInternals {
   //@{
   commands.inserttext = {
     action: function (value: Any) {
+      // a caret a script put in an element that can hold nothing is before
+      // it, where every engine puts the text (WPT's
+      // insert-text-in-void-element)
+      var held = getActiveRange().startContainer;
+      if (getActiveRange().collapsed && isHtmlElement(held, voidElements)) {
+        var before = pointBefore(held);
+        getActiveRange().setStart(before[0], before[1]);
+        getActiveRange().collapse(true);
+      }
+
       // whether a link's edge takes a typed letter, asked of what it
       // replaces before the deletion moves the range's points
       var edgeMoves = typing && linkEdgeMoves(getActiveRange());
