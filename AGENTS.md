@@ -10830,7 +10830,12 @@ name is matched by weight ahead of a sibling that loaded later. And only an
 engine whose own faces have `variation` is asked, since the face core opens
 on Cocoa is fontkit's and CoreText draws the axis itself. The fix proper is
 fontkit's (windowkit/fontkit#1), and the check asks rather than knows, so
-it passes the day the engine can.
+it passes the day the engine can. **A face of CFF outlines is asked for one
+glyph's as well** (`outlinesUnread`): they are all in one table, and where
+fontkit cannot decode it every glyph throws as it is drawn, out of the paint,
+so one letter left the document blank. fontkit's fault there is its reading
+an `FDSelect` that comes before `CharStrings` in the top DICT, as fontTools
+writes a small CJK subset's, by a glyph count it does not have yet.
 
 **A WOFF2 is offered as the font inside it, and refused where it breaks
 the format's rules.** The web serves a font as WOFF2 and as little else,

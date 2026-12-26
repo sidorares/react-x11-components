@@ -879,6 +879,8 @@ two files. The sources are tried in order: one whose `format()` is not a
 font a text engine reads (`embedded-opentype`, `svg`) is passed over, and so
 is one the host declines, one whose bytes are not a font, and one the engine
 reads and cannot set text in, below.
+So is a font whose outlines the engine cannot read, which it opens and
+cannot draw a letter of.
 
 **A WOFF2 is a font on every backend.** It is what the web serves — most
 pages name no other format — and not every text engine reads the container:
