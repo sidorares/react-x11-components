@@ -1040,6 +1040,8 @@ export interface HtmlViewProps {
   /** Whether an `<object>` or an `<embed>` shows its document as it stands,
    *  over its box, where an image of it could otherwise be drawn. */
   framed?: (element: Element) => boolean;
+  /** Whether a `<canvas>` is its fallback content (`BuildOptions`). */
+  canvasFallback?: boolean;
   /** The parsed document, once per parse — the DOM handle. */
   onDocument?: (document: Document) => void;
   /** Bumped by the component to force a re-read of a mutated DOM. */
@@ -2713,6 +2715,7 @@ export class HtmlViewNode extends Node {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
+    canvasFallback: boolean,
   ): HtmlViewNode {
     HtmlViewNode.viewlessMade += 1;
     const own = this._props();
@@ -2728,6 +2731,7 @@ export class HtmlViewNode extends Node {
       onResource: own.onResource,
       animate: false,
       scripting: false,
+      canvasFallback,
     };
     const node = new HtmlViewNode(
       props as unknown as Record<string, unknown>,
@@ -8021,6 +8025,7 @@ export class HtmlViewNode extends Node {
           holdsDocument: (el) =>
             this._resources.holdsDocument(imageUrlOf(el) ?? ''),
           framed: (el) => this._props().framed?.(el) ?? false,
+          canvasFallback: this._props().canvasFallback,
           sizePending: (el) => this._sizePending(el),
           urlSize: (url, style) =>
             this._resources.imageSize(url, !!style && storedAsWritten(style)),

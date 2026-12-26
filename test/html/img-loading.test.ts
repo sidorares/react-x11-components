@@ -939,6 +939,40 @@ test("a lazy iframe waits to be near the viewport, holds the page's load only wh
   assert.deepEqual((await logged(page, 4)).slice(3), ['load far far']);
 });
 
+test("a refresh put in a lazy iframe's blank document takes the place of what it waits to load", async () => {
+  // WPT's iframe-loading-lazy-nav-meta-refresh
+  const asked: string[] = [];
+  const page = await show(
+    '<iframe id="f" loading="lazy" src="waits.html" hidden></iframe>' +
+      '<script>var m = f.contentDocument.createElement("meta");' +
+      'm.httpEquiv = "Refresh"; m.content = "0; url=/sent.html"; f.contentDocument.head.append(m);' +
+      'f.onload = function () {' +
+      '  log("f", f.contentWindow.location.pathname);' +
+      // in view from here on, where it would load what it waited to
+      '  f.hidden = false; setTimeout(function () { log("shown"); }, 100);' +
+      '};</script>',
+    {},
+    {
+      scripts: {
+        fetch: async (request) => {
+          asked.push(new URL(request.url).pathname);
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body: '<!doctype html><p>in</p>',
+          };
+        },
+      },
+    },
+  );
+  assert.deepEqual(await logged(page, 2), ['f /sent.html', 'shown']);
+  await turns();
+  assert.deepEqual(asked, ['/sent.html']);
+});
+
 test("a lazy iframe's location.reload() before it loads leaves what it waits to load", async () => {
   // a reload of its initial about:blank, which every engine leaves the lazy
   // load beside (WPT's iframe-loading-lazy-reload-location-reload)
