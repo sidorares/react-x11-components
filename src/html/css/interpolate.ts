@@ -128,6 +128,8 @@ export function interpolateField(
     );
   }
   if (same(a, b)) return a;
+  // a mask's positions are such a list, in the one field its layers are
+  if (key === 'mask') return maskPositions(a, b, (x, y) => mix(x, y, q));
   if (!MIXED_AT_ENDS.has(key)) {
     if (q === 0) return a;
     if (q === 1) return b;
@@ -195,8 +197,6 @@ export function interpolateField(
       );
       return list ? list.map(inRange) : list;
     }
-    case 'mask':
-      return maskPositions(a, b, (x, y) => mix(x, y, q));
     case 'borderImage':
       return interpolateBorderImage(a, b, q);
     case 'columnRule':

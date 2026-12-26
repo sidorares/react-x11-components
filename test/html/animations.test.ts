@@ -6751,6 +6751,14 @@ test('a mask runs its positions, a list repeated to the length both divide, and 
     [10, 20],
     [20, 10],
   ]);
+  // the list each is repeated to is its value at either end too
+  assert.deepStrictEqual(
+    (interpolateField('mask', a, b, 0) as MaskLayers).positions,
+    [
+      [0, 0],
+      [0, 0],
+    ],
+  );
   const c = mask({ positions: [[20, 40]], composites: ['exclude'] });
   assert.strictEqual(interpolateField('mask', a, c, 0.5), undefined);
 });
