@@ -15854,7 +15854,9 @@ export function installDom(
             parent,
             Array.prototype.indexOf.call(parent.childNodes, this),
           );
-          sel._set(range, false, null, false);
+          // told at the field, where the selection now is, with what is
+          // done to it there in the same task
+          sel._set(range, false, null, false, this);
         }
       }
       // the focusing steps bring it into view, through the scroll
@@ -18190,6 +18192,29 @@ export function installDom(
     const [start, end, dir] = answer.split(' ');
     return { start: Number(start), end: Number(end), dir };
   };
+  /** `selectionchange` at a field, bubbling and composed, so that a field in
+   *  a shadow tree is heard at the document, once however many changes a task
+   *  makes (Selection API 4.1, "schedule a selectionchange event"),
+   *  connected or not. */
+  const tellFieldSelection = (el: Any): void => {
+    if (!selectionChangeOwed.has(el)) {
+      selectionChangeOwed.add(el);
+      setTimer(
+        () => {
+          selectionChangeOwed.delete(el);
+          dispatch(
+            el,
+            trusted(
+              new Event('selectionchange', { bubbles: true, composed: true }),
+            ),
+          );
+        },
+        0,
+        [],
+        false,
+      );
+    }
+  };
   /** HTML's "set the selection range": the offsets as WebIDL's `unsigned
    *  long` takes them, clamped to the value and the start to the end, and
    *  `select` where the start, the end or the direction moved from `was`. */
@@ -18208,27 +18233,7 @@ export function installDom(
     call('setSelection', el._id, from, to, direction);
     selectionInField.set(el.ownerDocument, el);
     if (was.start === from && was.end === to && was.dir === direction) return;
-    // and `selectionchange` at the field, bubbling and composed, so that a
-    // field in a shadow tree is heard at the document, once however many
-    // changes a task makes (Selection API 4.1, "schedule a selectionchange
-    // event"), connected or not
-    if (!selectionChangeOwed.has(el)) {
-      selectionChangeOwed.add(el);
-      setTimer(
-        () => {
-          selectionChangeOwed.delete(el);
-          dispatch(
-            el,
-            trusted(
-              new Event('selectionchange', { bubbles: true, composed: true }),
-            ),
-          );
-        },
-        0,
-        [],
-        false,
-      );
-    }
+    tellFieldSelection(el);
     // told once, however many changes a task makes (HTML 4.10.5.2.10)
     if (selectOwed.has(el)) return;
     selectOwed.add(el);
@@ -65295,6 +65300,8 @@ export function installDom(
       /** Whether a page's script set it through the API, which focuses the
        *  editing host it lands in; an edit's own selection does not. */
       byPage = false,
+      /** The text field the selection went into, which hears of it. */
+      field: Any = null,
     ): void {
       const points: [Any, number, Any, number] | null = range
         ? (composed ?? [
@@ -65327,7 +65334,8 @@ export function installDom(
       this._backward = backward;
       selectionInField.delete(this._doc);
       if (range && points) this._setComposed(range, points);
-      if (!same) this._changed();
+      if (!same && field) tellFieldSelection(field);
+      else if (!same) this._changed();
       // a frame's document's is the realm's to keep, and no host's to draw
       if (this._doc !== document) return;
       // and drawn as the reader's is, from the composed range, where both
