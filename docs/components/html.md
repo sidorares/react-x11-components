@@ -1365,7 +1365,8 @@ that says one, its old words (`never`, `always`, `default`,
 in `Referrer-Policy` (`headers`); a frame's `about:blank` or `srcdoc`
 document has its parent's, and is referred from its parent's address, a worker its script's response's, a blob URL's
 worker its owner's, and a service worker its main script's. An `<img>`, a
-`<script>`, a `<link>` and an `<iframe>` with `referrerpolicy` say their
+`<script>`, a `<link>`, a drawing's `<image>` and an `<iframe>` with
+`referrerpolicy` say their
 own. A page's `fetch` takes the `referrer` and `referrerPolicy` it is
 given, and its `Referer` is worked out again at each hop of a redirect,
 from what the hop before came to, so one that went to another origin under
