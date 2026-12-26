@@ -10799,6 +10799,16 @@ export class DomHost {
         return fieldsOfProperty(text(a)).join(',');
       },
     ],
+    // a keyframe's value as `getKeyframes()` serializes it: in the form a
+    // declaration block keeps it in, and null where that is none of the
+    // property's grammar's to say
+    [
+      'keyframeValue',
+      function (op, a, b, c, d) {
+        const value = closeBrackets(text(b));
+        return (value && specifiedValue(blockName(text(a)), value)) || null;
+      },
+    ],
     [
       'blockText',
       function (op, a, b, c, d) {

@@ -50,6 +50,38 @@ test("a keyframe-like object's getters are called for its animatable properties 
   assert.deepEqual(out, [order, order]);
 });
 
+test('getKeyframes writes a value as CSS serializes it, and one that is none as it was given', async () => {
+  const out = await inPage(
+    `return new KeyframeEffect(e, [{ backgroundColor: 'rgb(1,2,3)', left: 'nonsense', opacity: '.5', '--x': 'A  b' }, {}])
+       .getKeyframes().slice(0, 1).map(function (f) { return [f.backgroundColor, f.left, f.opacity, f['--x'], f.offset, f.easing]; });`,
+  );
+  assert.deepEqual(out, [
+    ['rgb(1, 2, 3)', 'nonsense', '0.5', 'A  b', null, 'linear'],
+  ]);
+});
+
+test('a CSS animation and a transition tell their objects cancel where their element is removed', async () => {
+  const page = await scriptedPage(
+    `<style>@keyframes a { to { opacity: 0; } }</style>
+     <div id="a" style="animation: a 100s"></div>
+     <div id="t" style="transition: opacity 100s; opacity: 1"></div>
+     <script>
+     var a = document.getElementById('a'), t = document.getElementById('t');
+     getComputedStyle(t).opacity;
+     t.style.opacity = '0';
+     var told = [];
+     var note = function (what) { told.push(what); if (told.length === 2) console.log('out ' + told.sort()); };
+     var both = [a, t].map(function (el) {
+       var x = el.getAnimations()[0];
+       x.oncancel = function () { note(x.constructor.name + ' ' + x.playState); };
+       return x.ready;
+     });
+     Promise.all(both).then(function () { a.remove(); t.remove(); });
+     </script>`,
+  );
+  assert.equal(await page.until('out'), 'CSSAnimation idle,CSSTransition idle');
+});
+
 test('commitStyles writes the values of an element the script made a moment ago', async () => {
   const out = await inPage(
     `var d = document.createElement('div');
