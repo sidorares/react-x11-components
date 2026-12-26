@@ -8506,6 +8506,9 @@ function paintOwnBackground(
   painting = box;
   try {
     paintBackgroundOf(ctx, box, options);
+    if (box.style.backgroundClipText && !hidden(box)) {
+      paintFadedClips(ctx, box, box, options, false);
+    }
   } finally {
     painting = was;
   }
@@ -23735,6 +23738,9 @@ function paintClippedText(
   options: PaintOptions,
   /** What of the lines another part of them paints (`LinePart`). */
   skip?: ReadonlySet<unknown>,
+  /** The box whose background is painted, as it is under text faded within
+   *  it (`paintFadedClips`); none for the rest of the text's. */
+  only?: Box,
 ): void {
   if (!ctx.save || !ctx.restore || !ctx.beginPath || !ctx.rect || !ctx.clip)
     return;
@@ -23780,6 +23786,7 @@ function paintClippedText(
       for (const run of natural.runs) {
         const clip = clipBoxOf(text.spans.boxAt?.(run.start) ?? null);
         if (!clip) continue;
+        if (only ? clip !== only : fadedUnder(block, clip)) continue;
         let byLayout = parts.get(clip);
         if (!byLayout) parts.set(clip, (byLayout = new Map()));
         let part = byLayout.get(text.layout);
@@ -23928,6 +23935,55 @@ function paintClippedText(
     }
     picture?.surface.destroy?.();
   }
+}
+
+/**
+ * A box's background through the text of what it holds that an opacity or a
+ * filter in it is over: painted with the box, since what fades the text
+ * fades none of the background seen through it (WPT's
+ * clip-text-stacking-context-child), and not in the text's group as the rest
+ * is with its line (`paintClippedText`).
+ */
+function paintFadedClips(
+  ctx: PaintContext,
+  clip: Box,
+  at: Box,
+  options: PaintOptions,
+  faded: boolean,
+): void {
+  for (const child of at.children) {
+    if (child.kind === 'text' || child.kind === 'break') continue;
+    if (child.outOfFlow || clipsOwnText(child)) continue;
+    const under = faded || fadesText(child);
+    if (under && CLIPPED_TEXT.has(child) && child.lines) {
+      paintClippedText(ctx, child, child.lines, options, undefined, clip);
+    }
+    paintFadedClips(ctx, clip, child, options, under);
+  }
+}
+
+/** Whether a block's text is faded between it and the box whose background
+ *  it shows, so that `paintFadedClips` has painted that. */
+function fadedUnder(block: Box, clip: Box): boolean {
+  let faded = false;
+  for (let at: Box | null = block; at && at !== clip; at = at.parent) {
+    if (clipsOwnText(at)) return false;
+    if (fadesText(at)) faded = true;
+  }
+  return faded;
+}
+
+function fadesText({ style }: Box): boolean {
+  return style.opacity < 1 || style.filter !== null;
+}
+
+/** Whether a box draws its text elsewhere than its background's box has it,
+ *  or less of it, or through its own background: where it stands is the only
+ *  place to paint what shows through it. */
+function clipsOwnText(box: Box): boolean {
+  return (
+    box.style.backgroundClipText || clipsOverflow(box) || !!placedMatrix(box)
+  );
 }
 
 /** Whether any of a background's layers is an image, not a gradient. */

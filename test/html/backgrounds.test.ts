@@ -2549,6 +2549,44 @@ metric(
   },
 );
 
+metric(
+  'a background shown through text is as strong under text an opacity or a filter fades',
+  async () => {
+    // WPT's clip-text-stacking-context-child: what fades the text fades none
+    // of the background seen through it, however deep the text is
+    const line = (inner: string) => `<div class="c">${inner}</div>`;
+    const { result } = await render(
+      '<style>body{margin:0;background:#fff}.c{font-size:40px;line-height:1;' +
+        'height:40px;width:300px;color:transparent;background:#008000;' +
+        'background-clip:text}</style>' +
+        line('HHHHHHHH') +
+        line('<div style="opacity:0.5">HHHHHHHH</div>') +
+        line('<div style="opacity:0"><p style="margin:0">HHHHHHHH</p></div>') +
+        line('<div style="filter:opacity(0.5)">HHHHHHHH</div>') +
+        line('<div style="display:inline-block;opacity:0.5">HHHHHHHH</div>') +
+        // what cuts or turns its text is painted where it stands, faded
+        line('<div style="opacity:0.5;overflow:hidden">HHHHHHHH</div>'),
+    );
+    await act();
+    const green = async (row: number, level: number): Promise<number> => {
+      const area = { x: 0, y: row * 40, width: 300, height: 40 };
+      const px = await pixelsIn(result.ctx, area);
+      let n = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        if (Math.abs(px[i] - level) < 2 && px[i + 1] > px[i]) n += 1;
+      }
+      return n;
+    };
+    const whole = await green(0, 0);
+    assert.ok(whole > 500, `${whole} green pixels of the text`);
+    for (const row of [1, 2, 3, 4]) {
+      assert.equal(await green(row, 0), whole, `row ${row}`);
+    }
+    assert.equal(await green(5, 0), 0);
+    assert.ok((await green(5, 127)) > 500);
+  },
+);
+
 test('background-clip: text and -webkit-text-fill-color are read', async () => {
   const { node } = await render(
     '<style>.clip{-webkit-background-clip:text}</style>' +
