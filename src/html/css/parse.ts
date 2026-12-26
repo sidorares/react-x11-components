@@ -327,6 +327,9 @@ export interface KeyframesRule {
   media: MediaCondition[][] | null;
   /** The cascade layer the rule is in, as a style rule's. */
   layer: readonly number[] | null;
+  /** Whether it is a script's effect's, whose keyframes at one offset are
+   *  each their own (`addTrackFrame`). */
+  script?: true;
 }
 
 /** One frame of a `@keyframes`: a block of declarations at the offsets its
@@ -624,7 +627,18 @@ export function importHead(text: string, base: string | null): ImportStep[] {
   let i = 0;
   while (i < text.length) {
     i = skipTrivia(text, i);
-    if (text[i] !== '@' || !startsIdent(text, i + 1)) break;
+    if (text[i] !== '@' || !startsIdent(text, i + 1)) {
+      // a style rule closes the imports where it is one: a rule whose
+      // selectors are none is dropped as though never written, as the parse
+      // drops it (CSS Syntax 3, "parse a stylesheet's contents")
+      const blockAt = scanTo(text, i, '{');
+      if (blockAt >= text.length) break;
+      const selectors = rawSelectors(trimSelector(text.slice(i, blockAt)));
+      const none: SelectorNamespaces = { prefixes: null, fallback: null };
+      if (selectors?.every((s) => qualifiedSelector(s, none) !== null)) break;
+      i = readBlock(text, blockAt).end;
+      continue;
+    }
     const at = readAtRule(text, i);
     i = at.end;
     const name = at.name.toLowerCase();
