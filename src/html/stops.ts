@@ -72,6 +72,7 @@ import type { ArrowKey } from './focusgroup.js';
 import { markerPlace } from './marker-stand-ins.js';
 import type { FocusPlace, FocusStop } from './focus.js';
 import { fireDomEvent, modifiersOf } from './dom-events.js';
+import { clickIsOf } from './scripts/target.js';
 import type { DomEventHandler } from './dom-events.js';
 import type { HtmlViewNode } from './node.js';
 import type { Forms } from './widgets.js';
@@ -631,7 +632,8 @@ function mountedStops(
  * modifiers where a key made it — Ctrl+Enter opens a link in the
  * background where Ctrl+click does — and its point on the link, the middle
  * of its first fragment, so a handler asking what is under the click
- * (`elementAt`) finds the link.
+ * (`elementAt`) finds the link; and the link's whatever is there
+ * (`linkClicked`).
  */
 export function syntheticClick(
   ev: Pick<
@@ -649,7 +651,7 @@ export function syntheticClick(
   const scale = node.scale;
   let defaultPrevented = false;
   let propagationStopped = false;
-  return {
+  const click: X11MouseEvent<DrawnNode> = {
     type: 'click',
     // where a click on the link is heard, and what it lands on
     target: node as unknown as DrawnNode,
@@ -684,6 +686,7 @@ export function syntheticClick(
     capturePointer() {},
     releasePointer() {},
   };
+  return clickIsOf(click, el);
 }
 
 /** Each stop's box, by element: the key it is mounted under, and the node
