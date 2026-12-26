@@ -86,8 +86,8 @@ export interface MseInstalled {
   seekable(source: unknown): unknown;
   /** Whether it has `time`, and how far on it has it from there. */
   ahead(source: unknown, time: number): number;
-  /** Whether what it holds plays as it is appended (`feeds.ts`), so that
-   *  the element's clock is its player's from the start. */
+  /** Whether a player plays what it holds as it is appended (`feeds.ts`),
+   *  so that the element's clock is its player's from the start. */
   streams(source: unknown): boolean;
   /** Whether the page ended its stream. */
   ended(source: unknown): boolean;
@@ -1035,8 +1035,10 @@ export function installMse(deps: MseDeps): MseInstalled {
     },
     streams(source: Any): boolean {
       const media = slotOf(source, 'source');
-      return slotOf(media.buffers, 'list').items.some(
-        (b: Any) => apply(wmGet, slots, [b]).stream === true,
+      return (
+        slotOf(media.buffers, 'list').items.some(
+          (b: Any) => apply(wmGet, slots, [b]).stream === true,
+        ) && host('msePlays') !== false
       );
     },
   };

@@ -4732,6 +4732,7 @@ export class DomHost {
   /** What a page's `MediaSource`s of fragmented MP4 were appended, handed
    *  to the player as HLS over loopback (`feeds.ts`). */
   private readonly _feeds = new Feeds({
+    plays: () => this._hasPlayer(),
     show: (element, url, at) => {
       this._seams.handle.showClip?.(element, url, url !== null);
       // past the key frame the stream starts at, where the page is
@@ -8148,6 +8149,16 @@ export class DomHost {
   private _feedsPlay(): boolean {
     const plays = this._seams.canPlayType;
     return !!plays?.('application/vnd.apple.mpegurl') && !!plays('video/mp4');
+  }
+
+  /** Whether the app has a player at all, which a host that takes a type
+   *  may not (X11's and Wayland's have none): a stream there plays by the
+   *  page's clock, as a file no player is mounted for does. Where no view
+   *  can say, it has. */
+  private _hasPlayer(): boolean {
+    const view = this._seams.handle as
+      (HtmlHandle & Partial<HandleInternals>) | null;
+    return view?.playsMedia?.() !== false;
   }
 
   /** Whether a scroll's `scrollend` waits for the user's gesture still
@@ -17939,6 +17950,12 @@ export class DomHost {
       'mseSupports',
       function (op, a, b, c, d) {
         return this._feedsPlay() && feedTakes(text(a));
+      },
+    ],
+    [
+      'msePlays',
+      function (op, a, b, c, d) {
+        return this._hasPlayer();
       },
     ],
     [

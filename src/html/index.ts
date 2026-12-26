@@ -18,6 +18,7 @@
 import React from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import {
+  canPlayMediaType,
   useDesktopSettings,
   useSystemAppearance,
   useTheme,
@@ -2195,6 +2196,10 @@ export function makeHtmlHandle(
     snapChanged: (element: Element | null, kind: 'change' | 'changing') =>
       nodeRef.current?.snapChanged(element, kind) ?? null,
     takeSnapsLaidOut: () => nodeRef.current?.takeSnapsLaidOut() ?? [],
+    playsMedia: () => {
+      const app = nodeRef.current?.app;
+      return !app || canPlayMediaType(app, 'video/mp4') !== false;
+    },
     textFragmentElement: () => nodeRef.current?.textFragmentElement() ?? null,
     textFragmentHidden: () => nodeRef.current?.textFragmentHidden() ?? null,
     textTarget: () => nodeRef.current?.textTarget() ?? null,
