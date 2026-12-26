@@ -64,6 +64,8 @@ export interface PointerDeps {
   /** A press and its release dismiss the popovers they are outside. */
   lightDismiss(type: string, to: unknown, x: number, y: number): void;
   editForPress(to: unknown, x: number, y: number): boolean;
+  /** What a point of a document's viewport is on now, or null. */
+  hit(doc: unknown, x: number, y: number): unknown;
 }
 
 /** What `installDom` has of this. */
@@ -238,6 +240,11 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       if (at < 0) continue;
       const s = overs[kind];
       const cut = s.chain.slice(at);
+      // what captured the pointer and was taken out has lost it, put back
+      // since or not (Pointer Events 3, 10.5)
+      if (kind === POINTER && s.chain.indexOf(state.pending) < at) {
+        if (s.chain.includes(state.pending)) state.pending = null;
+      }
       s.over = cut[0] ?? null;
       s.chain = cut;
       s.gone = true;
@@ -257,6 +264,15 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     ev._pageX = pageX;
     ev._pageY = y;
     return ev;
+  };
+  /** A press's or a release's pointer event, and the microtask checkpoint
+   *  its listeners end in (HTML 8.1.4.4), with the host's entry alone under
+   *  them: what the page awaited it for runs before the boundary, touch and
+   *  mouse's events that follow in the same task. */
+  const tell = (to: Any, ev: Any): boolean => {
+    const go = dispatch(to, ev);
+    call('microtaskCheckpoint');
+    return go;
   };
   /** What a pointer's event of the user's says of the pointer. */
   const fields = (buttons: number): Record<string, unknown> => ({
@@ -292,6 +308,8 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     init: Any;
     pageX: number;
     pageY: number;
+    /** Whether it is a finger's press or release. */
+    finger?: boolean;
   }
   /** What every event of a move or a press carries. A pointer's event has
    *  the point as it was, a fraction of a pixel on a scaled display, and a
@@ -421,7 +439,10 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     const prefix = kind === POINTER ? 'pointer' : 'mouse';
     const make = (type: string, more: Any) =>
       kind === POINTER
-        ? atPointer(type, at, { button: -1, ...more })
+        ? // a finger comes and goes as it presses and lifts, the main
+          // button both times, as every engine has it; any other boundary
+          // is of no button
+          atPointer(type, at, { button: at.finger ? 0 : -1, ...more })
         : atMouse(MouseEvent, type, at, {
             detail: 0,
             button: 0,
@@ -450,6 +471,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
    *  element taken out of the document has lost it, which the document is
    *  told (10.5). */
   const takeCapture = (at: At): boolean => {
+    follow();
     if (state.pending && !state.pending.isConnected) state.pending = null;
     if (state.target === state.pending) return false;
     const was = state.target;
@@ -468,6 +490,9 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       setOver(POINTER, next, at);
       state.target = next;
       dispatch(next, atPointer('gotpointercapture', at, captured));
+      // taken out as it heard so, it has lost it again, which the document
+      // is told before anything else of the pointer's
+      if (!next.isConnected) takeCapture(at);
     } else state.target = null;
     return true;
   };
@@ -554,7 +579,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     if (type === 'pointermove' && deps.rawHeard() && deps.secure()) {
       dispatch(to, atPointer('pointerrawupdate', at, { cancelable: false }));
     }
-    const pointerGo = dispatch(to, atPointer(type, at, undefined));
+    const pointerGo = tell(to, atPointer(type, at, undefined));
     // a cancelled pointerdown keeps the mouse's events back until the
     // release, and its default with them (11.2), as Chrome has it
     if (type === 'pointerdown') state.quiet = !pointerGo;
@@ -605,6 +630,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     if (down) {
       state.held = 1;
       const at = pointAt({ ...e, buttons: 0 }, mods, e.detail ?? 1);
+      at.finger = true;
       state.quiet = false;
       state.screenX = at.init.screenX;
       state.screenY = at.init.screenY;
@@ -616,7 +642,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       // listeners were called just after `setPointerCapture` (Pointer
       // Events 3, 10.6, "implicit pointer capture")
       if (!state.target) state.pending = to;
-      const go = dispatch(to, atPointer('pointerdown', at, undefined));
+      const go = tell(to, atPointer('pointerdown', at, undefined));
       state.quiet = !go;
       state.touchTarget = to;
       const touchGo = touchEvent('touchstart', at, true);
@@ -627,9 +653,10 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     if (!state.held) return true;
     state.held = 0;
     const at = pointAt({ ...e, buttons: 0 }, mods, e.detail ?? 1);
+    at.finger = true;
     takeCapture(at);
     const hit = stillHere(state.target ?? target);
-    const go = dispatch(hit, atPointer('pointerup', at, undefined));
+    const go = tell(hit, atPointer('pointerup', at, undefined));
     if (!touchEvent('touchend', at, false)) {
       state.quiet = state.tapCancelled = true;
     }
@@ -638,8 +665,9 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     takeCapture(at);
     setOver(POINTER, null, at);
     lightDismiss('pointerup', hit, at.init.clientX, at.init.clientY);
-    // a cancelled pointerdown keeps the tap's mouse events back
-    if (state.quiet || deps.disabled(target)) {
+    // a cancelled pointerdown keeps the tap's mouse events back, and a
+    // swipe is no tap
+    if (state.quiet || e.swiped || deps.disabled(target)) {
       state.quiet = false;
       return go;
     }
@@ -650,10 +678,19 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       mods,
       e.detail ?? 1,
     );
+    const epoch = deps.treeEpoch();
     const pressGo = dispatch(
       stillHere(target),
       atMouse(MouseEvent, 'mousedown', pressAt),
     );
+    // what the press's listeners changed is under the release, as Chromium
+    // hit tests each of the two
+    if (deps.treeEpoch() !== epoch) {
+      const { clientX, clientY } = at.init;
+      target =
+        deps.hit(target.ownerDocument, clientX, clientY) ?? stillHere(target);
+      setOver(MOUSE, target, at);
+    }
     const releaseGo = dispatch(
       stillHere(target),
       atMouse(MouseEvent, 'mouseup', at),

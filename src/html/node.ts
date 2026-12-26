@@ -25732,6 +25732,12 @@ export class HtmlViewNode extends Node {
       if (!box) continue;
       const own = box.style.touchAction;
       allowed = [...allowed].filter((axis) => own.includes(axis)).join('');
+      // a range's thumb goes along its own axis with the finger, so only
+      // the other pans, whatever its `touch-action` says
+      if (tagOf(el) === 'input' && inputType(el) === 'range') {
+        const along = box.style.writingMode === 'horizontal-tb' ? 'x' : 'y';
+        allowed = allowed.replace(along, '');
+      }
       if (isScroller(box)) break;
     }
     return allowed;
@@ -25750,11 +25756,19 @@ export class HtmlViewNode extends Node {
     const mx = pan.allowed.includes('x') ? dx : 0;
     const my = pan.allowed.includes('y') ? dy : 0;
     if (pan.key === undefined) {
+      // the way the finger set off says whether it pans at all: one across
+      // what pans down alone is the page's for as long as it is down, and
+      // drifts into no pan, as Chromium filters a touch (Pointer Events 3,
+      // 11.1)
+      const off = Math.abs(dx) - Math.abs(dy);
+      if (off && !pan.allowed.includes(off > 0 ? 'x' : 'y')) return false;
       if (!mx && !my) return false;
       pan.key = this._latch(pan.at, -mx, -my);
     }
     const key = pan.key;
-    if (!key) return true;
+    // where nothing can move the way it went, it pans nothing, and is the
+    // page's to go on hearing
+    if (!key) return false;
     const box = this._gestureBox(key);
     if (box === undefined) return true;
     if (!box) {
@@ -26552,7 +26566,10 @@ export class HtmlViewNode extends Node {
   }
 
   override defaultMouseDown(ev: X11MouseEvent): void {
-    const hit = ev.button === 1 ? this._barAt(ev.x, ev.y) : null;
+    // a bar is drawn over the content and is a mouse's: a finger presses
+    // what is under it, and pans that (`touchStart`)
+    const hit =
+      ev.button === 1 && this._pan === null ? this._barAt(ev.x, ev.y) : null;
     if (!hit) {
       this.interactive?.pressLanded(this.elementAtPoint(ev.x, ev.y));
       const refused = this._noSelection || this._pan !== null;

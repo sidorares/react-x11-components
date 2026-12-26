@@ -128,6 +128,9 @@ export interface HtmlDomEvent {
   /** `'touch'` where a finger pressed, moved or let go, which the backend
    *  says of it (core's `nativeEvent.pointerType`); a mouse's says nothing. */
   pointerType?: 'touch';
+  /** A finger's release, where it had gone past the touch slop: the end of a
+   *  swipe the page kept to itself, and no tap. */
+  swiped?: boolean;
   /** What the backend says of a finger's contact: its size in logical
    *  pixels and its pressure, from 0 to 1 (Pointer Events 3). */
   width?: number;

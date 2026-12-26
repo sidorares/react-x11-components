@@ -2903,7 +2903,8 @@ function useDocumentEvents(
     panning: boolean;
     held?: boolean;
   } | null>(null);
-  /** Whether the last press was a finger's that panned. */
+  /** Whether the last press was a finger's that panned, or that went as far
+   *  and was the page's: neither is a tap. */
   const panned = React.useRef(false);
   const fire = (
     type: HtmlDomEventType,
@@ -3157,7 +3158,10 @@ function useDocumentEvents(
         return false;
       }
       // the whole way from the press, as the content follows the finger
-      if (!node.touchPan(ev.x - f.x, ev.y - f.y)) return false;
+      if (!node.touchPan(ev.x - f.x, ev.y - f.y)) {
+        f.held = true;
+        return false;
+      }
       f.panning = true;
       if (onDomEvent && target) fire('pointercancel', target, mouse(ev));
       return true;
@@ -3191,10 +3195,12 @@ function useDocumentEvents(
         ? { x: ev.x, y: ev.y, samples: [[nowMs(), ev.x, ev.y]], panning: false }
         : null;
       if (finger.current) view.current?.touchStart(ev.x, ev.y);
-      // a press on a scroll container's bar is the bar's (`defaultMouseDown`)
+      // a press on a scroll container's bar is the bar's (`defaultMouseDown`),
+      // but for a finger's, which goes to what the bar is drawn over
       const node = view.current;
       if (
         node &&
+        !finger.current &&
         ev.target === (node as unknown) &&
         node.scrollBarAt(ev.x, ev.y)
       ) {
@@ -3275,6 +3281,9 @@ function useDocumentEvents(
           panned.current = true;
           return;
         }
+        // nor is a finger that went past the slop a tap, whoever kept it
+        // from panning: its release clicks nothing
+        if (f.held) panned.current = true;
       }
       if (barPress.current) return;
       if (!onDomEvent) return;
@@ -3284,7 +3293,11 @@ function useDocumentEvents(
       const pseudo = pseudoAt(ev, target);
       releasedPseudo.current = pseudo;
       // nothing to keep from happening: a cancelled release still clicks
-      fire('mouseup', target, { ...mouse(ev), pseudo });
+      fire('mouseup', target, {
+        ...mouse(ev),
+        pseudo,
+        ...(panned.current && { swiped: true }),
+      });
     },
     onKeyDownCapture: (ev: X11KeyboardEvent<DrawnNode>) => {
       view.current?.noteInput();
@@ -3465,7 +3478,9 @@ function useDocumentEvents(
       if (pressed.current === down) pressed.current = null;
       released.current = null;
       if (!onDomEvent || !down || !up) return true;
-      const target = sharedAncestor(down, up);
+      // a tap clicks what is under it as it ends, whatever the press
+      // listeners did with what it went down on, as every engine has it
+      const target = isTouch(ev) ? up : sharedAncestor(down, up);
       if (!target) return true;
       // the others' click is a click of no default (UI Events 3.5), which
       // a disabled control hears too, as in every engine
