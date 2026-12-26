@@ -246,6 +246,23 @@ metric(
   },
 );
 
+metric(
+  'an operator’s space written out is the dictionary’s, to the pixel',
+  async () => {
+    // WPT's operators/mo-form-minus-plus, whose reference writes 4/18em as
+    // 0.22222em: as doubles the two are a ten-thousandth of a pixel apart,
+    // which set a letter after it a sample along
+    const { node } = await render(
+      '<math><mi>x</mi><mo id=a>−</mo><mi id=x>y</mi></math><br>' +
+        '<math><mi>x</mi><mo id=b lspace="0.22222em" rspace="0.22222em">−</mo>' +
+        '<mi id=y>y</mi></math>',
+    );
+    const at = (id: string) => boxIn(node, id).x;
+    assert.equal(at('a'), at('b'));
+    assert.equal(at('x'), at('y'));
+  },
+);
+
 metric('lspace and rspace on an operator are its spaces', async () => {
   const { node } = await render(
     '<math><mspace id=a width=10px height=10px /><mo id=o lspace=7px rspace=3px>+</mo>' +
