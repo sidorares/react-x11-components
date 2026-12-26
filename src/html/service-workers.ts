@@ -245,6 +245,19 @@ export class HtmlServiceWorkers {
     return false;
   }
 
+  /** An origin's registrations gone at once, and what its workers' `caches`
+   *  keep with them: a response of its own said `Clear-Site-Data:
+   *  "storage"` (Clear Site Data 4.2.3). */
+  clear(origin: string): void {
+    const registry = registryKept(this) as
+      { clear(origin: string): void } | undefined;
+    registry?.clear(origin);
+    for (const { scope } of this.store.scopes(origin)) this.store.delete(scope);
+    const { caches } = this.store;
+    for (const name of caches?.names(origin) ?? [])
+      caches!.remove(origin, name);
+  }
+
   /** Every worker's thread let go, as what shows the documents goes. What
    *  the store keeps stays. */
   dispose(): void {

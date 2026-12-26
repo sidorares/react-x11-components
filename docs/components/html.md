@@ -2712,7 +2712,12 @@ to the network; `navigationPreload`, `clients.get`, `matchAll`, `claim`,
 document answered by a worker is at the address that was asked for, whatever
 URL its response came from, which is how an application's shell answers every
 route of it. A hard reload asks past the worker (`network.document`'s
-`serviceWorkers: 'bypass'`), and what it brings is uncontrolled. A worker's
+`serviceWorkers: 'bypass'`), and what it brings is uncontrolled.
+A secure response of the page's own site that says `Clear-Site-Data:
+"storage"`, or `"*"`, unregisters its origin's workers at once, those that
+control a page among them, and empties the `caches` kept with them. The
+pages' own `localStorage` and IndexedDB stay.
+A worker's
 requests go to the network the host gave it and no worker hears them.
 
 **A worker's routes are asked before its `fetch` event** (Service Workers'
