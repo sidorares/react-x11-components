@@ -1009,6 +1009,15 @@ export class ScriptEngine {
    *  compiled to (`exec`): what an `import()` in its code resolves
    *  against, and is fetched under — its element's nonce among them. */
   private readonly _classic = new WeakMap<object, ModuleReferrer>();
+  /** The scripts at each address, by the line each starts on in it: which
+   *  one a frame of the page's stack is in (`initiatorAt`). */
+  private readonly _scriptsAt = new Map<
+    string,
+    { line: number; from: ModuleReferrer | PageModule }[]
+  >();
+  /** What the strings a page handed its timers are run as, each by the
+   *  number it is asked for by, from 1 (`initiatorAt`). */
+  private readonly _initiators: (ModuleReferrer | PageModule)[] = [];
 
   constructor(
     bridge: Bridge,
@@ -1295,7 +1304,7 @@ export class ScriptEngine {
     url: string,
     at?: SourceAt | null,
   ): PageModule {
-    return new SourceTextModule!(code, {
+    const module = new SourceTextModule!(code, {
       context: this._context,
       identifier: url,
       ...(at && { lineOffset: at.line - 1, columnOffset: at.column - 1 }),
@@ -1316,6 +1325,8 @@ export class ScriptEngine {
           ),
         ),
     });
+    this._noteScript(url, at?.line ?? 1, module);
+    return module;
   }
 
   /**
@@ -1664,6 +1675,32 @@ export class ScriptEngine {
       );
       return module.status === 'errored' ? this._thrower(module) : module;
     };
+  }
+
+  /** A script's code is at `file` from `line` on. */
+  private _noteScript(
+    file: string,
+    line: number,
+    from: ModuleReferrer | PageModule,
+  ): void {
+    const scripts = this._scriptsAt.get(file);
+    if (scripts) scripts.push({ line, from });
+    else this._scriptsAt.set(file, [{ line, from }]);
+  }
+
+  /** The script whose code is at a line of a file, as a number `runNested`
+   *  takes, or 0 for none of the page's: of several in one document, the last
+   *  to start by there. */
+  initiatorAt(file: string, line: number): number {
+    let best: { line: number; from: ModuleReferrer | PageModule } | null = null;
+    for (const script of this._scriptsAt.get(file) ?? []) {
+      if (script.line <= line && (!best || script.line >= best.line)) {
+        best = script;
+      }
+    }
+    if (!best) return 0;
+    const at = this._initiators.indexOf(best.from);
+    return at < 0 ? this._initiators.push(best.from) : at + 1;
   }
 
   /** The fetch options each module was fetched under, which what it imports
@@ -2154,9 +2191,12 @@ export class ScriptEngine {
         importModuleDynamically: this._importer as never,
       });
       if (from) {
-        this._classic.set(
-          compiled,
-          muted ? { ...from, url: 'about:blank' } : from,
+        const referrer = muted ? { ...from, url: 'about:blank' } : from;
+        this._classic.set(compiled, referrer);
+        this._noteScript(
+          String(url).replace(/\s/g, '%20'),
+          at?.line ?? 1,
+          referrer,
         );
       }
     } catch (error) {
@@ -2217,6 +2257,9 @@ export class ScriptEngine {
     code: string,
     url: string,
     muted = false,
+    /** What `initiatorAt` answered for the script it is run as, whose base
+     *  URL and fetch options are its own: a string a page handed a timer. */
+    initiator = 0,
   ): 'ran' | 'threw' | 'muted' | null {
     if (this._broken || this._disposed) return null;
     const context = this._context as Record<string, unknown>;
@@ -2231,10 +2274,15 @@ export class ScriptEngine {
         importModuleDynamically: this._importer as never,
       });
       // its base URL its own, as a script from a file's is
-      this._classic.set(compiled, {
-        url: muted ? 'about:blank' : url,
-        options: null,
-      });
+      const as = initiator ? this._initiators[initiator - 1] : undefined;
+      this._classic.set(
+        compiled,
+        !as
+          ? { url: muted ? 'about:blank' : url, options: null }
+          : 'identifier' in as
+            ? this._referrerOf(as)
+            : as,
+      );
     } catch (error) {
       if (muted) return 'muted';
       context.__thrown = thrown(

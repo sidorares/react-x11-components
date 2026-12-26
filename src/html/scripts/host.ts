@@ -4329,7 +4329,11 @@ export interface Entries {
     code: string,
     url: string,
     muted?: boolean,
+    initiator?: number,
   ): 'ran' | 'threw' | 'muted' | null;
+  /** The script whose code is at a line of a file, as `runNested` takes it
+   *  (`ScriptEngine.initiatorAt`). */
+  initiatorAt?(file: string, line: number): number;
   /** A page's classic script, run as a script of its own with the element
    *  of `script`'s id its `currentScript` (`ScriptEngine.exec`): whether
    *  it ran to its end. */
@@ -9775,6 +9779,26 @@ export class DomHost {
         const cut = this._pointerCut.join(',');
         this._pointerCut = [-1, -1];
         return cut;
+      },
+    ],
+    // the script a page's code is in now, which a string it hands a timer is
+    // run as (HTML 8.6, the timer initialization steps' "initiating script")
+    [
+      'initiator',
+      function (op, a, b, c, d) {
+        const at = this.entries?.running ? runningScriptAt() : null;
+        return at
+          ? (this.entries?.initiatorAt?.(at.sourceFile, at.lineNumber) ?? 0)
+          : 0;
+      },
+    ],
+    [
+      'runString',
+      function (op, a, b, c, d) {
+        return (
+          this.entries?.runNested?.(text(a), this.location, false, Number(b)) ??
+          null
+        );
       },
     ],
     // a page came to listen for its selection's changes
