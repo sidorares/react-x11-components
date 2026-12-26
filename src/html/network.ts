@@ -547,7 +547,7 @@ export const HTML_USER_AGENT =
   'Mozilla/5.0 (X11; Linux x86_64) react-x11-components ' +
   '(+https://github.com/sidorares/react-x11-components)';
 
-const ACCEPT = {
+export const ACCEPT = {
   document: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
   // no AVIF: under Node nothing here decodes it, and a server that
   // negotiates sends WebP, PNG or JPEG to a client that does not ask
