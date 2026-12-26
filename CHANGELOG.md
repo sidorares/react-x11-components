@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.80.0](https://github.com/sidorares/react-x11-components/compare/v0.79.0...v0.80.0) (2026-12-26)
+
+
+### Features
+
+* **html:** an inline flow-root list-item counts and has a marker ([#4425](https://github.com/sidorares/react-x11-components/issues/4425)) ([a1dca9b](https://github.com/sidorares/react-x11-components/commit/a1dca9b8c3870c172bfbd2197610b93c8be6cd83))
+
+
+### Bug Fixes
+
+* **conformance:** a srcdoc frame's test driver sends its commands, whose address read about:srcdoc ([#4428](https://github.com/sidorares/react-x11-components/issues/4428)) ([007d275](https://github.com/sidorares/react-x11-components/commit/007d275546696edb8c6633067a955123b03de7e6))
+* **html:** a colour's component takes a calculation of the element's lengths ([#4420](https://github.com/sidorares/react-x11-components/issues/4420)) ([84791bf](https://github.com/sidorares/react-x11-components/commit/84791bf05f021307e7d7012158c5eaf5ee7cc637))
+* **html:** a drawing's image drawn larger than its picture is its colour to its edges, where they faded into what is under it ([#4443](https://github.com/sidorares/react-x11-components/issues/4443)) ([8441ed4](https://github.com/sidorares/react-x11-components/commit/8441ed49dc1cb1411e7d61505e22851d6a6180a2))
+* **html:** a gap's rule runs its width and its colour in an animation and a transition, lists of them too ([#4437](https://github.com/sidorares/react-x11-components/issues/4437)) ([a70388d](https://github.com/sidorares/react-x11-components/commit/a70388dd9321cba83ac6c5f7d87f1f507ade1ceb))
+* **html:** a line set upright that breaks at a soft hyphen ends in its hyphen ([#4419](https://github.com/sidorares/react-x11-components/issues/4419)) ([6c21806](https://github.com/sidorares/react-x11-components/commit/6c218065e86cc60f82e45535c1e8ec170fd27d5c))
+* **html:** a shadow tree lets go of the sheets it adopted as it goes to another document ([#4439](https://github.com/sidorares/react-x11-components/issues/4439)) ([4a4d37e](https://github.com/sidorares/react-x11-components/commit/4a4d37e856896dcdcd32be8a52dcf8b8647601e1))
+* **html:** a subgrid is as wide as the columns it takes whatever its own limits say, and its last track starts past half its gap as the others do ([#4442](https://github.com/sidorares/react-x11-components/issues/4442)) ([c55fd1e](https://github.com/sidorares/react-x11-components/commit/c55fd1e1a187d08fd1d838b8a8b27699b83b60ac))
+* **html:** align-self: normal in a position-area aligns as auto does, and is no stretch ([#4440](https://github.com/sidorares/react-x11-components/issues/4440)) ([ffcd87d](https://github.com/sidorares/react-x11-components/commit/ffcd87d905913f1db8c50f5df599091f74899fdc))
+* **html:** elementsFromPoint lists every shape under a point, and an element again under a box between it and its ::before or ::after ([#4423](https://github.com/sidorares/react-x11-components/issues/4423)) ([5ac7a7f](https://github.com/sidorares/react-x11-components/commit/5ac7a7f24f68861f710fc948fb35f135fb2583fe))
+* **html:** the pointer is over what a box holds only inside the curve of its clip, and over an inline box in its padding too ([#4411](https://github.com/sidorares/react-x11-components/issues/4411)) ([0daf658](https://github.com/sidorares/react-x11-components/commit/0daf658a9183838d8cb126491b978a3bb1b76beb))
+
 ## [0.79.0](https://github.com/sidorares/react-x11-components/compare/v0.78.0...v0.79.0) (2026-12-26)
 
 
