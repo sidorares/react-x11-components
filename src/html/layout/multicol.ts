@@ -619,11 +619,11 @@ function space(
 
 /**
  * Whether a box is the anonymous block around the start of an inline box a
- * block in it broke, with nothing on its line: no content of the box they are
- * in, which a break would fall after. A block in a `<span>` that is all a
- * bordered box holds goes on to the next column with the border, as one
- * straight in the box does (CSS Fragmentation 3, 4.1; WPT's css-break/
- * block-in-inline-009).
+ * block in it broke, with nothing on its line. A break between the two is
+ * one to avoid: a block in a `<span>` that is all a bordered box holds goes
+ * on to the next column with the border, as one straight in the box does
+ * (CSS Fragmentation 3, 4.1; WPT's css-break/block-in-inline-009). Where no
+ * column holds both, the block goes on without the border.
  */
 function emptyStart(box: Box, among: readonly Box[]): boolean {
   if (box.kind !== 'block' || box.el || box.pseudo || box.height > EPS) {
@@ -714,10 +714,7 @@ function gather(
     (!into.beside || into.subgrid === box) &&
     !box.style.columns;
   const itemsAt: [Box, number][] = [];
-  // the empty starts of inline boxes the next block broke, which go with it
-  const starts: Box[] = [];
   const reach = (span: [Unit, Unit]): void => {
-    for (const start of starts.splice(0)) into.boxes.set(start, span[0]);
     if (!first || (parallel && span[0].top < first.top - EPS)) first = span[0];
     if (!last || !parallel || span[1].bottom >= last.bottom - EPS) {
       last = span[1];
@@ -799,10 +796,6 @@ function gather(
     ? children.slice().sort((a, b) => a.y - b.y)
     : children) {
     if (child === legend) continue;
-    if (emptyStart(child, children)) {
-      starts.push(child);
-      continue;
-    }
     if (laning) itemsAt.push([child, into.units.length]);
     if (emptyGrid && flows(child)) {
       gridRoom(child.y - Math.max(0, child.marginTop));
@@ -888,7 +881,9 @@ function gather(
         pendingBelow = Math.max(pendingBelow, child.y + child.height);
       } else if (!beside) pending = false;
       if (shun) unit.avoid = true;
-      shunning = avoids(child.style.passive['break-after']);
+      shunning =
+        avoids(child.style.passive['break-after']) ||
+        emptyStart(child, children);
     };
     // the room clearance set it down by, which is none of its margin
     const clear = CLEARED_FROM.get(child);

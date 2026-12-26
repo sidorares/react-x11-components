@@ -1697,8 +1697,9 @@ test('a row of columns after a spanner in a multicol container in the columns ar
 
 test('a border goes on to the next column with the first block in it, in an inline box as straight in it', async () => {
   // WPT's css-break/block-in-inline-009, and Chrome's rectangles: the empty
-  // start of the inline box is nothing a break falls after, where an empty
-  // block, and an empty inline box before the block, is
+  // start of the inline box is nothing a break falls after while a column
+  // holds the border and the block, where an empty block, and an empty inline
+  // box before the block, is
   const t = '<div id="t" style="contain:size;height:60px"></div>';
   const whole = ['50,0,50,100', '50,40,50,60'];
   const parted = ['0,110,50,90 50,0,50,60', '50,0,50,60'];
