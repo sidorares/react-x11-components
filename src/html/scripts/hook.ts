@@ -48,7 +48,7 @@ import { decodeText } from '../network.js';
 import type { ResourceKind } from '../network.js';
 import type { ResourceRequest, ResourceResult } from '../resources.js';
 import type { CorsMode } from '../url.js';
-import type { ValueModule } from './script-origin.js';
+import type { ResourceAsked } from './sw-registry.js';
 
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 
@@ -180,9 +180,7 @@ export interface ScriptProps {
     url: string,
     kind: ResourceKind,
     cors: CorsMode | null,
-    /** Its destination where it is not its kind's: a module of a type
-     *  that is no script's (`MODULE_DESTINATIONS`). */
-    destination?: string,
+    asked?: ResourceAsked,
   ) => Promise<ResourceResult | null | undefined>;
   /** Whether a service worker controls the document, or may once its
    *  engine is up: where its subresources are its worker's to answer.
@@ -362,6 +360,16 @@ async function answer(
           : raw.toLowerCase() === 'use-credentials'
             ? 'use-credentials'
             : 'anonymous'),
+      {
+        // a sheet's link's, and none of what the sheet itself names
+        ...(kind === 'stylesheet' &&
+          !request.referrer && {
+            integrity: request.element?.attribs?.integrity,
+          }),
+        referrer: request.referrer,
+        referrerPolicy: request.referrerPolicy,
+        destination: request.destination,
+      },
     );
     if (answered !== undefined) return answered;
   }
@@ -370,14 +378,6 @@ async function answer(
 
 /** No sheet adopted: one array, so that a page that adopts none renders
  *  nothing again (`runner.ts` has the same one). */
-/** The destination a module of each type that is no script is asked for
- *  as (HTML 8.1.5.2, "fetch a single module script"). */
-const MODULE_DESTINATIONS: Record<ValueModule, string> = {
-  json: 'json',
-  css: 'style',
-  text: 'text',
-};
-
 const NO_SHEETS: string[] = [];
 
 /** Said once a process: this runtime keeps no page's `import()` in. */
@@ -475,12 +475,13 @@ export function useScripts(
       // a JSON, a CSS or a text module is asked for as its type's
       // destination, which its worker reads (HTML's "fetch a single module
       // script": `json`, `style`, `text`)
-      const answered = await workerResource(
-        src,
-        'script',
-        cors?.mode ?? null,
-        type ? MODULE_DESTINATIONS[type] : undefined,
-      );
+      const answered = await workerResource(src, 'script', cors?.mode ?? null, {
+        module: type,
+        integrity: element?.attribs.integrity,
+        referrer: asker?.referrer,
+        referrerPolicy: asker?.referrerPolicy,
+        destination: asker?.destination,
+      });
       if (answered === undefined) {
         return latest.current.load(src, element, cors, type, asker, encoding);
       }
@@ -493,11 +494,12 @@ export function useScripts(
         };
       }
       // a JSON or a text module is UTF-8, whatever the response names
-      if (!type) await readyFor(answered.charset);
+      const charset = answered.charset ?? encoding;
+      if (!type) await readyFor(charset);
       return {
         text: type
           ? new TextDecoder().decode(answered.bytes)
-          : decodeText(answered.bytes, answered.charset ?? null),
+          : decodeText(answered.bytes, charset ?? null),
         url: answered.url,
         headers: answered.headers,
       };
@@ -771,7 +773,7 @@ export function useScripts(
       url: string,
       kind: ResourceKind,
       cors: CorsMode | null,
-      destination?: string,
+      asked?: ResourceAsked,
     ): Promise<ResourceResult | null | undefined> => {
       const workers = keeper();
       if (!workers || !/^https?:/i.test(url)) return undefined;
@@ -781,7 +783,7 @@ export function useScripts(
       }
       const client = runner.current?.host.serviceClient;
       if (!client?.controlled) return undefined;
-      return client.resource(url, kind, cors, destination);
+      return client.resource(url, kind, cors, asked);
     },
     [],
   );
