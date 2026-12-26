@@ -270,14 +270,23 @@ function rotateSpecified(value: string): string | null | undefined {
 /**
  * `scale` (CSS Transforms 2, 4.2): `none`, or one to three numbers or
  * percentages, written as Chromium writes them back: each a number, a
- * depth of 1 left out, and a height the same as the width with it. Null
- * for none; a math function is the cascade's.
+ * depth of 1 left out, and a height the same as the width with it, and a
+ * math function simplified, a number or a percentage as it was. Null for
+ * none, and undefined where a function is none this can say.
  */
 function scaleSpecified(value: string): string | null | undefined {
   if (value.toLowerCase() === 'none') return 'none';
-  if (value.includes('(')) return undefined;
   const words = splitValue(value);
   if (!words.length || words.length > 3) return null;
+  if (value.includes('(')) {
+    const out: string[] = [];
+    for (const w of words) {
+      const one = w.includes('(') ? specifiedMath('scale', w) : factorText(w);
+      if (typeof one !== 'string') return one;
+      out.push(one);
+    }
+    return out.join(' ');
+  }
   const n: number[] = [];
   for (const w of words) {
     const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%?)$/i.exec(w);
@@ -288,6 +297,14 @@ function scaleSpecified(value: string): string | null | undefined {
   const [x, y = x, z = 1] = n;
   if (z !== 1) return `${text(x)} ${text(y)} ${text(z)}`;
   return y === x ? text(x) : `${text(x)} ${text(y)}`;
+}
+
+/** A factor of a `scale` as a number, and null for what is none. */
+function factorText(word: string): string | null {
+  const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%?)$/i.exec(word);
+  if (!m) return null;
+  const n = m[2] ? Number(m[1]) / 100 : Number(m[1]);
+  return String(Math.round(n * 1e6) / 1e6 + 0);
 }
 
 /** An argument of a `random()` as the property specifies a math function
@@ -2516,10 +2533,14 @@ function translateSpecified(word: string): string | null {
     const kind = lengthKind(parts[i]);
     if (!kind || (i === 2 && kind !== 'len')) return null;
   }
-  // a math function is written by the cascade's rules, which this does not
-  // have: kept as written once it is known to be taken
-  if (parts.some((part) => /\(/.test(part))) return word;
-  const out = parts.map((part) => (part === '0' ? '0px' : part));
+  // a math function is simplified, as any length's is
+  const out = parts.map((part) =>
+    part === '0'
+      ? '0px'
+      : part.includes('(')
+        ? (specifiedMath('left', part) ?? part)
+        : part,
+  );
   if (out.length === 3 && zeroLength(out[2])) out.pop();
   if (out.length === 2 && zeroLength(out[1])) out.pop();
   return out.join(' ');
