@@ -11445,7 +11445,10 @@ The root is the item of a flex box or a grid in the table's place, with the
 table's `flex`, its `order`, its alignment and its grid lines, and the table
 fills what the container makes of it: as wide as the height it is given and as
 tall as its width, as a horizontal table that is an item is.
-Not yet: a table flexed down a column, and one with a size of its own across
+A horizontal table in a vertical flow's frame turns back what the frame turned,
+as a block does: its rows run down the page and its cells across it.
+Not yet: a percentage width on that one, which is of what its margins leave,
+and a table flexed down a column, and one with a size of its own across
 the line, which keeps that size in a root stretched as though it had none.
 
 A `vertical-lr` flow is laid out as `vertical-rl`'s and put back across; a

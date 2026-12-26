@@ -1801,6 +1801,48 @@ test("a subgrid has no frame, and what is in it is orthogonal to its grid's writ
   );
 });
 
+test('a horizontal table in a vertical flow is a frame of its own, which turns back what the flow turned', async () => {
+  // CSS Writing Modes 4, 7.3: its rows run down the page and its cells
+  // across it, with the edges, the spacing and the sizes it has there. It
+  // was laid out as the vertical flow's own, its rows across the page and
+  // its cells down it, on their sides (WPT's css-flexbox/
+  // align-items-baseline-vert-lr-column-horz-table-item). Every rect is
+  // Chrome's.
+  const cell = (id: string) => `<td><b id="${id}"></b></td>`;
+  const table = (id: string, style = '') =>
+    `<table id="${id}" style="${style}"><tr>${cell(`${id}a`)}` +
+    `${cell(`${id}b`)}</tr><tr>${cell(`${id}c`)}</tr></table>`;
+  const { node } = await render(
+    '<style>body{margin:0}.v{width:300px;height:200px}' +
+      'table{writing-mode:horizontal-tb;border-spacing:2px;' +
+      'border:3px solid;margin:4px 6px 8px 10px;font-size:0}' +
+      'td{padding:1px 2px 3px 4px}b{display:inline-block;width:20px;' +
+      'height:10px;vertical-align:top}</style>' +
+      `<div class="v" style="writing-mode:vertical-rl">${table('r')}</div>` +
+      '<div class="v" style="writing-mode:vertical-lr">' +
+      `${table('l', 'width:120px')}</div>`,
+    400,
+  );
+  const el = view(node);
+  const rects = (...ids: string[]) =>
+    ids.map((id) => {
+      const r = rectOf(el, id);
+      return [r.x, r.y, r.width, r.height];
+    });
+  assert.deepStrictEqual(rects('r', 'ra', 'rb', 'rc'), [
+    [230, 4, 64, 40],
+    [239, 10, 20, 10],
+    [267, 10, 20, 10],
+    [239, 26, 20, 10],
+  ]);
+  assert.deepStrictEqual(rects('l', 'la', 'lb', 'lc'), [
+    [10, 204, 120, 40],
+    [19, 210, 20, 10],
+    [75, 210, 20, 10],
+    [19, 226, 20, 10],
+  ]);
+});
+
 test('a horizontal grid in a vertical flow is a frame of its own, which turns back what the flow turned', async () => {
   const { node } = await render(
     '<style>body{margin:0}</style><div style="writing-mode:vertical-rl">' +
