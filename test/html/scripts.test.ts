@@ -16393,6 +16393,8 @@ test("MathML's <a> has the members of a link, each a TypeError off an element, a
          thrown(() => kind.href), thrown(() => kind.target),
          thrown(() => { kind.href = 'c'; }),
          thrown(() => Object.getOwnPropertyDescriptor(kind, 'rel').get.call({})),
+         Object.getOwnPropertyDescriptor(kind, 'href').get.name,
+         Object.getOwnPropertyDescriptor(kind, 'href').set.name,
        ].join(' ');
      </script>`,
   );
@@ -16400,7 +16402,7 @@ test("MathML's <a> has the members of a link, each a TypeError off an element, a
   assert.equal(
     doc.text('out'),
     'https://example.test/dir/b t noopener [object MathMLAnchorElement]' +
-      ' TypeError TypeError TypeError TypeError',
+      ' TypeError TypeError TypeError TypeError get href set href',
     doc.logs.join('\n'),
   );
 });
