@@ -650,6 +650,7 @@ export function installDom(
     'atAll',
     'viewport',
     'scrollState',
+    'controlScroll',
     'clientBox',
     'visible',
     'skipped',
@@ -13757,6 +13758,14 @@ export function installDom(
     const r = call('scrollState', el._id);
     return typeof r === 'string' && r ? r.split(',').map(Number) : null;
   };
+  /** How far a text field has scrolled what it holds, across and down:
+   *  its widget does that, and its box scrolls nothing. Null for any other
+   *  element. */
+  const fieldScrollOf = (el: Any): number[] | null => {
+    if (el.localName !== 'input' && el.localName !== 'textarea') return null;
+    const r = call('controlScroll', el._id);
+    return typeof r === 'string' && r ? r.split(',').map(Number) : null;
+  };
   /** An element's padding box where it is no scroll container — width,
    *  height, and its top and left borders (CSSOM View 6) — or null where
    *  its box is none or inline. */
@@ -14855,7 +14864,7 @@ export function installDom(
     }
     get scrollTop(): number {
       if (this._viewport()) return pageScrollY(this._ownViewport(true));
-      return scrollStateOf(this)?.[1] ?? 0;
+      return (fieldScrollOf(this) ?? scrollStateOf(this))?.[1] ?? 0;
     }
     set scrollTop(v: Any) {
       if (this._quirksRoot()) return;
@@ -14863,7 +14872,7 @@ export function installDom(
     }
     get scrollLeft(): number {
       if (this._viewport()) return pageScrollX(this._ownViewport(true));
-      return scrollStateOf(this)?.[0] ?? 0;
+      return (fieldScrollOf(this) ?? scrollStateOf(this))?.[0] ?? 0;
     }
     set scrollLeft(v: Any) {
       if (this._quirksRoot()) return;
