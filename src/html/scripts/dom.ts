@@ -51667,12 +51667,8 @@ export function installDom(
   const workerScript = (
     url: Any,
     made: string,
-    /** Whether `url` has been through its Trusted Types check. */
-    checked = false,
   ): { resolved: string; source: string | null } => {
-    const href = checked
-      ? url
-      : trustedString(url, 'TrustedScriptURL', `${made} constructor`);
+    const href = trustedString(url, 'TrustedScriptURL', `${made} constructor`);
     if (href.startsWith('blob:')) {
       const blob = blobAt(href);
       if (!blob) {
@@ -51924,12 +51920,22 @@ export function installDom(
         'same-origin',
         'RequestCredentials',
       );
+      // a third party's has the `SameSite=None` cookies alone, whether it
+      // asks or not, and may not ask for the rest (HTML 10.2.6.4, "the
+      // SharedWorker constructor": its storage key is no first party's)
+      const firstParty = !!call('firstParty');
       const sameSiteCookies = member(
         'sameSiteCookies',
         ['all', 'none'],
-        'all',
+        firstParty ? 'all' : 'none',
         'SameSiteCookiesType',
       );
+      if (sameSiteCookies === 'all' && !firstParty) {
+        throw new DOMException(
+          "Failed to construct 'SharedWorker': SharedWorkers can only have 'sameSiteCookies' set to 'all' in first-party contexts.",
+          'SecurityError',
+        );
+      }
       const extendedLifetime = !!named.extendedLifetime;
       const optionsKey = JSON.stringify([
         type,
@@ -51937,23 +51943,19 @@ export function installDom(
         extendedLifetime,
         sameSiteCookies,
       ]);
-      // one that runs already is found by its URL, whose blob may have been
-      // revoked since (HTML 10.2.6.4, step 11: by its constructor URL,
-      // before anything is fetched)
-      const href = trustedString(
-        url,
-        'TrustedScriptURL',
-        'SharedWorker constructor',
-      );
-      let key = `${href}\u0000${name}`;
-      let resolved = href;
-      let source: string | null = null;
-      let id = /^blob:/.test(href) ? sharedThreads.get(key) : undefined;
-      if (id === undefined) {
-        ({ resolved, source } = workerScript(href, 'SharedWorker', true));
-        key = `${resolved}\u0000${name}`;
-        id = sharedThreads.get(key);
-      }
+      // one that runs already is found by its URL, which another window of
+      // the page made the blob of, or has let go since (HTML 10.2.6.4, by
+      // its constructor URL, before anything is fetched)
+      const runs =
+        typeof url === 'string' &&
+        /^blob:/.test(url) &&
+        !ttOf?.required &&
+        !!call('sharedWorkerRuns', url, name);
+      const { resolved, source } = runs
+        ? { resolved: url as string, source: null }
+        : workerScript(url, 'SharedWorker');
+      const key = `${resolved}\u0000${name}`;
+      let id = sharedThreads.get(key);
       // one of that script and name with other options is no connection to
       // it: the new one hears `error`, a task later, and its port nothing
       if (id !== undefined && sharedOptions.get(id) !== optionsKey) {
@@ -51972,6 +51974,8 @@ export function installDom(
               credentials,
               shared: true,
               sharedOptions: optionsKey,
+              ...(extendedLifetime && { extended: true }),
+              ...(sameSiteCookies === 'none' && { sameSiteCookies }),
             }),
             source,
           ),
