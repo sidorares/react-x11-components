@@ -742,6 +742,10 @@ function subtreeBounds(
   while (stack.length) {
     const box = stack.pop()!;
     if (box.kind === 'text' || box.kind === 'break') continue;
+    // a box in the top layer fixed to the viewport is laid out in the page's
+    // axes and scrolls with nothing: a modal dialog's backdrop, read in the
+    // frame's, made a page as wide as its viewport is tall
+    if (box.topLayer && box.style.position === 'fixed') continue;
     // a frame in the frame, which what it holds is turned back in: in this
     // frame's axes as its turn draws it
     if (FRAME_ROOTS.has(box)) {

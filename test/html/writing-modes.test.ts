@@ -3595,6 +3595,21 @@ test("a modal dialog in a vertical root element's frame keeps the page's axes, c
   }
 });
 
+test('a modal dialog and its backdrop make a vertical page no wider than its viewport, in a tall one', async () => {
+  // WPT's dialog centering: the backdrop, read in the frame's axes, was as
+  // wide as the viewport is tall, and a vertical-rl page scrolled by the rest
+  const inner =
+    '<style>html{writing-mode:vertical-rl}dialog{border:none;padding:0;max-width:none;width:20px;height:10px}</style>' +
+    '<div><dialog>X</dialog></div><script>document.querySelector("dialog").showModal()</script>';
+  const p = await scriptedPage(
+    '<iframe id="f" width="40" height="100"></iframe><script>const f = document.getElementById("f");' +
+      `f.srcdoc = ${JSON.stringify(inner).replace(/<\//g, '<\\/')};` +
+      'f.onload = () => { const w = f.contentWindow, r = w.document.querySelector("dialog").getBoundingClientRect();' +
+      '  console.log("R " + [w.document.documentElement.scrollWidth, w.scrollX, r.left, r.top].join(" ")); };</script>',
+  );
+  assert.strictEqual(await p.until('R'), '40 0 10 45');
+});
+
 test("a vertical box's ratio makes its height no less than its content's narrowest, unless it clips it", async () => {
   // CSS Sizing 4, 5.2 (WPT's css-sizing/aspect-ratio/block-aspect-ratio-017):
   // the automatic minimum of a box with a ratio, which held only where its
