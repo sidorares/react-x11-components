@@ -15071,7 +15071,10 @@ export class HtmlViewNode extends Node {
       kept.add(el);
       if (out[out.length - 1] !== el) out.push(el);
     };
-    add(top);
+    // the topmost is its element's `::before` or `::after` where that is
+    // what was hit, and the element is listed again under what is between
+    // them (WPT's css/cssom-view/elementsFromPoint-simple)
+    add(top, order[0]?.el === top && order[0].pseudo);
     // a shape in a drawing has no box: every shape there, topmost first, and
     // what holds them only where its `pointer-events` say so
     let from: Element = top;
