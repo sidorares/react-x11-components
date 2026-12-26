@@ -4617,9 +4617,8 @@ flags to hand on goes to `popups.open` instead, since a tab carries none, as doe
 every window with no opener a sandbox opens (see [Sandboxes and framing](#sandboxes-and-framing)).
 
 To the host a window that left is the window it was: `HtmlPopup` goes on, and its
-documents still have `scripts.popup`. It is not isolated, since it stays in this
-process as every window with an opener does, so `crossOriginIsolated` is false, and
-`Cross-Origin-Embedder-Policy` is read only to name the policy. Nothing is reported:
+documents still have `scripts.popup`. It stays in this process, as every window with
+an opener does, so it is not isolated: see below. Nothing is reported:
 `Cross-Origin-Opener-Policy-Report-Only` does nothing. A window with sandboxing flags
 turns down a document with a policy as a network error: nothing of it runs or is
 drawn.
@@ -4629,6 +4628,26 @@ new size at once and `resize` is told at the next frame, as a browser tells
 it, which is also where a view transition under way finds the window
 resized and is skipped; the host hears them through `HtmlPopup.onResize`. Not done:
 `moveTo` ([the design](../prd-popups.md#left-out)).
+
+**`crossOriginIsolated` is false unless the host says what its process holds.**
+A page whose response has `Cross-Origin-Opener-Policy: same-origin` and a
+`Cross-Origin-Embedder-Policy`, over a secure context, has the `SharedArrayBuffer`
+constructor, and nothing else of cross-origin isolation.
+Two threads that share memory are a clock fine enough to read what is in a process's
+memory by (Spectre), and a page's process here is its application's.
+A host whose process holds nothing of anyone who has not agreed to be read — no
+cookies, no keys, no other site's document, none of the application's own secrets —
+says so with `scripts.crossOriginIsolation: 'concrete'`.
+Then such a page has the capability: `crossOriginIsolated` is true, a frame of another
+origin has it where its `allow` names `cross-origin-isolated`, and a
+`SharedArrayBuffer` and a shared `WebAssembly.Memory` cross to its workers, its frames
+and its own origin's windows by a message, a port, a channel or `structuredClone`, as
+new objects over one memory.
+What is of another agent cluster, a frame of another origin or a shared or a service
+worker, hears `messageerror`, and no store keeps one.
+An application that shows a page in its own process should not say it, and the example
+browser does not ([the design](../prd-cross-origin-isolation.md)).
+On Bun it does nothing.
 
 **A followed link pings what its `ping` names** (HTML 4.6.6, hyperlink
 auditing), where the document's scripts run: each `http:` or `https:` URL in
