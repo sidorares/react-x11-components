@@ -107,7 +107,7 @@ import {
   WILL_STACK_Z,
 } from './css/style.js';
 import { LARGEST } from './css/calc.js';
-import { lineAngle, stopOffsets } from './css/style.js';
+import { gradientInInk, lineAngle, stopOffsets } from './css/style.js';
 export { lineAngle, stopOffsets };
 import { svgTransformMatrix } from './css/shape-animations.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
@@ -156,6 +156,7 @@ import {
   relativeOffset,
   translationOf,
   ownBackShown,
+  firstLineInk,
 } from './layout/block.js';
 import {
   clipShifts,
@@ -7248,6 +7249,7 @@ function luminance(r: number, g: number, b: number): number {
  *  the luminance the colours between them have, since it is linear in
  *  them. */
 function luminanceGradient(gradient: Gradient, current: string): Gradient {
+  gradient = gradientInInk(gradient, current);
   const stops = gradient.stops.map((stop) => {
     const rgba = rgbaOf(inkColor(stop.color, current));
     const a = rgba ? luminance(rgba[0], rgba[1], rgba[2]) * rgba[3] : 0;
@@ -16960,6 +16962,7 @@ function unrolled(
   h: number,
   currentColor: string,
 ): Gradient {
+  gradient = gradientInInk(gradient, currentColor);
   if (!gradient.repeating || gradient.kind === 'conic') return gradient;
   let length: number;
   let reach: number;
@@ -18758,6 +18761,7 @@ function fadedGradient(
   currentColor: string,
 ): Gradient {
   if (!(fade < 1)) return gradient;
+  gradient = gradientInInk(gradient, currentColor);
   return {
     ...gradient,
     stops: gradient.stops.map((stop) => ({
@@ -25423,7 +25427,11 @@ function paintInlineFragment(
     const leftEnds = rtl ? f.end : f.start;
     const rightEnds = rtl ? f.start : f.end;
     const moved = shifted ? offsetOf(box) : null;
-    const style = fragmentStyle(box.style, leftEnds, rightEnds);
+    const style = fragmentStyle(
+      line === lines[0] ? styleOnFirst(box) : box.style,
+      leftEnds,
+      rightEnds,
+    );
     const fragment: Frame = {
       x: f.left + (moved?.x ?? 0),
       y: top + (moved?.y ?? 0),
@@ -25683,6 +25691,27 @@ function stripFor(
     padLeft: box.padLeft,
     padRight: box.padRight,
   };
+}
+
+/** Each inline box's style in its `::first-line` colour (`styleOnFirst`). */
+const FIRST_LINE_STYLES = new WeakMap<ComputedStyle, ComputedStyle>();
+
+/** An inline box's style on the first line of its block: its own, in the
+ *  `::first-line`'s colour where its text takes that, since what is on the
+ *  line inherits from it (CSS Pseudo 4, 2.1.2). A `linear-gradient()` of
+ *  `currentcolor` was in the block's colour under text in the line's. */
+function styleOnFirst(box: Box): ComputedStyle {
+  let block = box.parent;
+  while (block?.kind === 'inline') block = block.parent;
+  const ink = block && firstLineInk(block, box);
+  if (!ink) return box.style;
+  let out = FIRST_LINE_STYLES.get(box.style);
+  if (out?.color !== ink) {
+    out = copyStyle(box.style);
+    out.color = ink;
+    FIRST_LINE_STYLES.set(box.style, out);
+  }
+  return out;
 }
 
 /** An inline box's style on a line it does not both start and end on: no
@@ -26540,6 +26569,7 @@ export function conicTable(
   gradient: ConicGradient,
   currentColor: string,
 ): Float32Array {
+  gradient = gradientInInk(gradient, currentColor) as ConicGradient;
   const at = stopOffsets(gradient.stops, 360);
   const rgba = gradient.stops.map(
     (stop) => rgbaOf(inkColor(stop.color, currentColor)) ?? [0, 0, 0, 0],
