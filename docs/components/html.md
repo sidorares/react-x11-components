@@ -4216,6 +4216,7 @@ keeps, in a `<span>` with that white space, where an element of its own does
 not already keep it, and leaves the rest where it was, while a `<pre>`'s
 white space, its element's, joins as the specification has it; and a delete
 never removes the `<body>`.
+A line that joins the one before it ends at its `<br>` wherever that is: one inside an inline element splits it, `<b>def<br>ghi</b>` giving up its `<b>def</b>`, as Chromium and Gecko have it, where the specification's reference moves every line the element holds.
 A run of white space an edit makes canonical, typed in a rich editing host or
 made by `execCommand`, is the sequence Chromium makes and Gecko follows, where
 the specification's differs: a no-break space first, alternating, and one
@@ -9825,6 +9826,11 @@ A custom property that runs from or to no value, its guaranteed-invalid value,
 has none through that half of a discrete run, as one that is an `attr()` of a
 type its attribute is no value of.
 An element whose `display` goes to `none` starts no transition, but where
+A property nothing here lays out, `baseline-source` or
+`text-underline-position`, runs so by its own name as well as by `all`.
+`text-indent` is one value, its length and its keywords: from `0px each-line`
+to `50px hanging` nothing runs, and a frame that adds one onto a value with
+other keywords replaces it.
 `display` itself runs with `allow-discrete`, which keeps its box, and what
 runs beside it, to the end of the run: a popover or a menu faded out as it is
 hidden.
@@ -10718,6 +10724,8 @@ shorthand or the longhand, or `-webkit-mask-composite`'s `source-over`,
 place, cut to the mask painting area.
 `exclude` is how a page draws a ring: a layer in its content box over one in
 its border box leaves the padding between.
+A drawing's element's layers are combined so too, but where one of them is a
+`<mask>`, which is only ever added to the others.
 That is how Wikipedia and every design system that draws its icons with CSS
 writes an icon: a `background-color` masked by an SVG.
 An image is asked for by CORS, as every browser asks for a mask's, so another
@@ -11330,8 +11338,9 @@ Not yet: an inline box on the first line whose own background reads
 A block whose first line is a child's, as a `<div>`'s is its first
 paragraph's, hands the style down to it.
 An element on the line with a colour of its own, a link, keeps it.
-The line's font properties, spacing and `vertical-align` are not applied: each
-would change where the line ends.
+Its font properties, its line height and its letter and word spacing set the
+line, and move where it ends.
+Not yet: its `vertical-align`.
 
 **Selection:** `::selection` sets the band under selected text and the colour
 the text is drawn in (CSS Pseudo 4).
