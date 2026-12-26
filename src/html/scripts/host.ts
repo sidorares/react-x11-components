@@ -22,6 +22,7 @@ import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
 import type { ModuleType } from './script-origin.js';
+import { corsSetting } from './script-origin.js';
 import type { SharedThread } from './workers.js';
 import {
   FONT_LEGACY_NAMES,
@@ -1032,6 +1033,12 @@ export interface FetchResponse {
    *  4.4, a navigation's manual redirect). */
   location?: string | null;
   redirectStatus?: number;
+  /** The `Referrer-Policy` that redirect said, which the rest of the way is
+   *  made under. */
+  redirectPolicy?: string;
+  /** What a navigation's last request was referred as, where a redirect a
+   *  service worker answered with worked it out again. */
+  referred?: string | null;
   /** That it answered a request with a `Range` header (Fetch 2.2.6, a
    *  response's range-requested flag): an opaque one is no answer
    *  to a request with none, which a worker can hand it to. */
@@ -1067,6 +1074,9 @@ interface PageRequest extends FetchRequest {
   /** What made it, which its resource timing entry says: `fetch`,
    *  `xmlhttprequest`, `beacon`, `other`. */
   initiator?: string;
+  /** The element that made it, which a policy's violation is told at: a
+   *  media element's CORS request. Never the page's to say. */
+  element?: Element;
   /** The user name and password of the URL an `XMLHttpRequest` was opened
    *  with, which its URL no longer has (Fetch 2.2.5, a request's
    *  use-URL-credentials flag): sent where a 401 asks for them. */
@@ -1683,6 +1693,7 @@ export interface HandleInternals {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
+    frame: Element,
     canvasFallback: boolean,
   ): HtmlHandle | null;
   /** Where a press at a logical window point would put a text field's
@@ -4867,6 +4878,10 @@ function treeRootOf(node: AnyNode): AnyNode {
  *  control's state. */
 const SAME_VALUE_STATEFUL = new Set(['checked', 'value', 'selected', 'open']);
 
+/** The attributes of a drawing's root its natural size is read from
+ *  (`svgIntrinsics`), in lower case. */
+const SVG_SIZED_BY = new Set(['width', 'height', 'viewbox']);
+
 /** A string argument of an op, or '' for anything else. */
 const text = (v: Primitive): string => (typeof v === 'string' ? v : '');
 
@@ -5022,6 +5037,9 @@ export class DomHost {
     Element,
     InstanceType<AbortControllerClass>
   >();
+  /** Whether what a worker answered each media element's source with is the
+   *  page's to read, by its type: absent, its address says. */
+  private _mediaClean = new WeakMap<Element, boolean>();
   /** The bodies being handed to the page a chunk at a time (`_pump`). */
   private _bodies = new Map<number, AsyncIterator<Uint8Array>>();
   /** The document's map of preloaded resources (HTML 4.6.7.12), of the
@@ -5854,7 +5872,12 @@ export class DomHost {
             const list = directiveFor(directives, 'script-src');
             return !list || evalMatches(list, wasm);
           });
-        return { strings: allows(false), wasm: allows(true) };
+        // nor a string at all where script takes a trusted type: a worklet's
+        // global has no `trustedTypes` to make one with (Trusted Types, 4.8)
+        const trusted = enforced.some((directives) =>
+          directives.get('require-trusted-types-for')?.includes("'script'"),
+        );
+        return { strings: !trusted && allows(false), wasm: allows(true) };
       },
     }));
   }
@@ -6941,11 +6964,52 @@ export class DomHost {
    * (`DomShared.live`). A drawing with nothing to change it stays a picture,
    * which `object-fit` reaches and a mount over the box would not: one with
    * a script is live from the start, and one a page's script writes into is
-   * from then on.
+   * from then on. And the document's root where it is a drawing, whose own
+   * size is the element's natural one, as it stands (CSS Images 3, 5.1).
+   * Null for an element with no document.
    */
-  framed(element: Element): boolean {
+  framed(element: Element): { live: boolean; root: Element | null } | null {
     const document = this._frames.get(element);
-    return !!document && this._s.live.has(document);
+    if (!document) return null;
+    const root = document.children.find(isElement) ?? null;
+    return {
+      live: this._s.live.has(document),
+      root: root && tagOf(root) === 'svg' ? root : null,
+    };
+  }
+
+  /** A drawing's root in an `<object>` or an `<embed>` says another size:
+   *  told as a change of an attribute nothing has, which sizes the element's
+   *  box by it. */
+  private _objectSized(doc: Document, change: HtmlChange): void {
+    if (
+      change.type !== 'attributes' ||
+      !SVG_SIZED_BY.has((change.attributeName ?? '').toLowerCase()) ||
+      (change.target as Element).parent !== doc
+    ) {
+      return;
+    }
+    const frame = this._frameOf.get(doc);
+    if (frame && this._s.live.has(doc)) this._sizeAnew(frame);
+  }
+
+  private _sizeAnew(frame: Element): void {
+    if (!this._loadsFrame(frame)) return;
+    this._tell(frame, {
+      type: 'attributes',
+      target: frame,
+      attributeName: '-rx-framed',
+    });
+  }
+
+  /** `frame` shows `doc` from here on. An `<object>` or an `<embed>` that
+   *  was the size of the drawing it showed is that no more. */
+  private _showDocument(frame: Element, doc: Document): void {
+    const sized =
+      (frame.name === 'object' || frame.name === 'embed') &&
+      this.framed(frame)?.root;
+    this._frames.set(frame, doc);
+    if (sized) this._sizeAnew(frame);
   }
 
   /** A placeholder canvas's bitmap is `width` by `height` now
@@ -20530,6 +20594,7 @@ export class DomHost {
         size,
         this._documentBase(at),
         this.encodingOfDocument(at),
+        frame,
         !!((this._s.sandboxes.get(at) ?? 0) & SB_SCRIPTS),
       ) ?? null;
     if (view) this._viewlessViews.set(at, { view, ...size });
@@ -20995,6 +21060,7 @@ export class DomHost {
       this._changes.push(change);
       return;
     }
+    if (this._xml.has(doc)) this._objectSized(doc, change);
     if (this._s.drawn.has(doc)) {
       let list = this._s.changes.get(doc);
       if (!list) this._s.changes.set(doc, (list = []));
@@ -21891,7 +21957,7 @@ export class DomHost {
     // 7.3.1.2)
     setQuirksDocument(doc, true);
     this._keepFocusIn(frame, doc);
-    this._frames.set(frame, doc);
+    this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
     this._takeContainer(frame, doc);
     this._s.sandboxes.set(doc, this._frameSandbox(frame));
@@ -22675,13 +22741,15 @@ export class DomHost {
         // what its last request was referred as: worked out again for where
         // a redirect took it, under the same policy (Fetch 4.4, step 14)
         const landedReferrer =
-          referrer && response.url && response.url !== asked
-            ? determineReferrer(
-                referrer,
-                response.url,
-                referrerPolicy || 'strict-origin-when-cross-origin',
-              )
-            : referrer;
+          response.referred !== undefined
+            ? response.referred
+            : referrer && response.url && response.url !== asked
+              ? determineReferrer(
+                  referrer,
+                  response.url,
+                  referrerPolicy || 'strict-origin-when-cross-origin',
+                )
+              : referrer;
         this._s.referrers.set(doc, landedReferrer ?? '');
         // its own policy, which a frame's document with no realm of its own
         // has only from here
@@ -23231,7 +23299,7 @@ export class DomHost {
     const owed = !realm && this._waitsForView(frame);
     if (owed) this._loadsOwed.set(doc, loaded);
     this._keepFocusIn(frame, doc);
-    this._frames.set(frame, doc);
+    this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
     this._takeContainer(frame, doc);
     this._frameAt.set(frame, address);
@@ -28705,6 +28773,8 @@ export class DomHost {
         this._ownImage(url),
       );
     }
+    const answered = this._mediaClean.get(el);
+    if (answered !== undefined) return answered;
     if (el.attribs.crossorigin !== undefined) return true;
     const way = this._mediaWay.get(el) ?? [this._resolve(el.attribs.src ?? '')];
     return way.every((url) => this._ownImage(url));
@@ -29308,30 +29378,23 @@ export class DomHost {
    *  null where none controls the document, or the worker lets it go to
    *  the network. */
   private async _mediaFromWorker(
-    url: string,
-    destination: string,
+    request: PageRequest,
     signal: AbortSignalLike,
   ): Promise<FetchResponse | null> {
-    if (!this.serviceClient?.controlled || !/^https?:/i.test(url)) return null;
-    const request: PageRequest = {
-      url,
-      method: 'GET',
-      headers: [
-        ['accept', '*/*'],
-        ['range', 'bytes=0-'],
-      ],
-      body: null,
-      mode: 'no-cors',
-      credentials: 'include',
-      destination,
-      uaHeaders: ['range'],
-    };
+    if (!this.serviceClient?.controlled || !/^https?:/i.test(request.url)) {
+      return null;
+    }
     const answered = await this.serviceClient.fetch(
       this._forWorker(request),
       signal,
     );
     if (!answered) return null;
-    if (answered.type === 'opaqueredirect') {
+    // an opaque answer is no answer to a CORS request (Fetch 4.3, "HTTP
+    // fetch", step 5.5): a video with a `crossorigin` fails to load by one
+    if (
+      answered.type === 'opaqueredirect' ||
+      (answered.type === 'opaque' && request.mode !== 'no-cors')
+    ) {
       release(answered);
       throw new TypeError('Failed to fetch');
     }
@@ -29340,6 +29403,7 @@ export class DomHost {
 
   private _mediaFetch(el: Element, load: number, url: string): void {
     this._mediaFetches.get(el)?.abort();
+    this._mediaClean.delete(el);
     const controller = new AbortController();
     this._mediaFetches.set(el, controller);
     const id = this.idOf(el);
@@ -29352,6 +29416,7 @@ export class DomHost {
     const run = async (): Promise<void> => {
       // held to `media-src` before it is asked for (CSP 3, 4.1.2)
       const destination = tagOf(el) === 'audio' ? 'audio' : 'video';
+      const cors = corsSetting(el.attribs.crossorigin);
       this.cspScan(el);
       // sent securely where the document's policies upgrade insecure
       // requests (Fetch 4.1, main fetch, step 4), and where it is mixed
@@ -29401,8 +29466,28 @@ export class DomHost {
         this._markTiming(clock, {
           name: first,
           initiatorType: tagOf(el),
-          mode: 'no-cors',
+          mode: cors ? 'cors' : 'no-cors',
         });
+      };
+      // a potential-CORS request by its `crossorigin` (HTML 2.5.4 and
+      // 4.8.11.5, the resource fetch algorithm), from its start, as a browser
+      // asks for a media resource, so the server answers a range it can go on
+      // with
+      const request: PageRequest = {
+        url,
+        method: 'GET',
+        headers: [
+          ['accept', '*/*'],
+          ['range', 'bytes=0-'],
+        ],
+        body: null,
+        stream: true,
+        mode: cors ? 'cors' : 'no-cors',
+        credentials: cors === 'anonymous' ? 'same-origin' : 'include',
+        redirect: 'follow',
+        destination,
+        uaHeaders: ['range'],
+        element: el,
       };
       let response: FetchResponse;
       // a `data:` or a `blob:` URL is read here, as a frame's document is:
@@ -29433,45 +29518,59 @@ export class DomHost {
           // page's `fetch` does (Fetch 4.3, "HTTP fetch"): its answer is
           // the media's, opaque or not, since only this host reads it
           const worker = await this._mediaFromWorker(
-            url,
-            destination,
+            request,
             controller.signal,
           );
-          // from its start, as a browser asks for a media resource, so the
-          // server answers a range it can go on with (HTML 4.8.11.5)
-          response =
-            worker ??
-            (await this._fetchSeam(
-              {
-                url,
-                method: 'GET',
-                headers: [
-                  ['accept', '*/*'],
-                  ['range', 'bytes=0-'],
-                ],
-                body: null,
-                stream: true,
-                // a media element's request is `no-cors`, with its cookies
-                credentials: 'include',
-                mode: 'no-cors',
-                destination,
-                nextHop,
-              },
-              controller.signal,
-            ));
+          if (cors && !worker) {
+            // each hop held to CORS, as a page's `fetch` is
+            const hops = this._hops(request);
+            let step = hops.next();
+            while (!step.done) {
+              const sent = performance.now();
+              const answered = await this._fetchSeam(
+                step.value,
+                controller.signal,
+              );
+              step = hops.next(
+                this._stamped(clock, step.value, sent, answered),
+              );
+            }
+            response = step.value;
+          } else {
+            response =
+              worker ??
+              (await this._fetchSeam(
+                {
+                  url,
+                  method: request.method,
+                  headers: request.headers,
+                  body: null,
+                  stream: true,
+                  // a media element's request is `no-cors`, with its cookies
+                  credentials: 'include',
+                  mode: 'no-cors',
+                  destination,
+                  nextHop,
+                },
+                controller.signal,
+              ));
+            clock.hops.push({
+              url: response.url || url,
+              sent: clock.start,
+              answered: performance.now(),
+              status: response.status,
+              headers: response.headers,
+            });
+          }
+          // what a canvas it is drawn in is told of it: a worker's answer by
+          // its type, whatever address it was asked for at
+          if (worker) this._mediaClean.set(el, worker.type !== 'opaque');
         } catch {
           timeIt(true);
           tell('failed');
           return;
         }
         way.push(response.url || url);
-        clock.hops.push({
-          url: response.url || url,
-          sent: clock.start,
-          answered: performance.now(),
-          status: response.status,
-          headers: response.headers,
-        });
         timeEnd = timeIt;
       }
       if (controller.signal.aborted) {
@@ -29670,6 +29769,7 @@ export class DomHost {
     // a controlled client's request goes to its worker before CORS asks
     // anything of it (Fetch 4.3, "HTTP fetch")
     if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
+      if (clock) clock.worker = performance.now();
       const answered = await this.serviceClient.fetch(
         this._forWorker(request),
         signal,
@@ -29759,7 +29859,7 @@ export class DomHost {
       if (
         !this.csp.request(
           { url: request.url, destination: request.destination ?? '' },
-          null,
+          request.element ?? null,
           hop.url === request.url ? [] : [hop.url],
         )
       ) {
@@ -30008,6 +30108,7 @@ export class DomHost {
           hop.url,
           headerOf(response.headers, 'location'),
           response.status,
+          referrerPolicyOfHeaders(response.headers),
         );
       }
       const next = nextHop(
@@ -30047,11 +30148,16 @@ export class DomHost {
     // the registrations of the key the frame's document will have, a third
     // party's apart from its first party's
     const storageKey = this.storageKeyOfFrame(request.url);
+    // the worker of the last hop alone, of a way with several
+    if (clock) delete clock.worker;
     // no origin of its own to be a client of any scope in
     if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url, storageKey)) {
       // what crosses to the worker's thread is data: the hop a redirect
       // makes is asked of again as its answer comes back
       const { nextHop: _hop, ...data } = request;
+      // timed from here as the worker's, and to the end of its answer
+      const asked = performance.now();
+      if (clock) clock.worker = asked;
       const answered = await keeper.navigation(
         {
           ...data,
@@ -30081,8 +30187,24 @@ export class DomHost {
         const location = opaque
           ? (answered.location ?? null)
           : redirectOf(answered.status, answered.headers);
+        clock?.hops.push({
+          url: answered.url || request.url,
+          sent: asked,
+          answered: performance.now(),
+          status,
+          headers: opaque ? [] : answered.headers,
+          worker: true,
+        });
         if (location !== null && isRedirectStatus(status)) {
           release(answered);
+          // which says what the rest of the way is referred under (Fetch
+          // 4.4, "HTTP-redirect fetch", step 15)
+          const policy = opaque
+            ? answered.redirectPolicy
+            : referrerPolicyOfHeaders(answered.headers);
+          const under: FetchRequest = policy
+            ? { ...request, referrerPolicy: policy as ReferrerPolicy }
+            : request;
           const next = nextHop(
             {
               url: answered.url || request.url,
@@ -30102,13 +30224,17 @@ export class DomHost {
           if (hash >= 0 && !next.url.includes('#')) {
             next.url += request.url.slice(hash);
           }
-          return this._navigationFetch(
-            { ...request, ...next, ...rereferred(request, next.url) },
+          const sent = { ...under, ...next, ...rereferred(under, next.url) };
+          const landed = await this._navigationFetch(
+            sent,
             signal,
             sandbox,
             hops + 1,
             clock,
           );
+          return landed.referred === undefined
+            ? { ...landed, referred: sent.referrer }
+            : landed;
         }
         const bytes = await wholeBytes(answered);
         return {
@@ -30233,7 +30359,7 @@ export class DomHost {
   private _forWorker(request: PageRequest): HtmlServiceWorkerRequest {
     // the URL's credentials are the network's to send, and no worker's to
     // read
-    const { userinfo: _userinfo, ...rest } = request;
+    const { userinfo: _userinfo, element: _element, ...rest } = request;
     // its referrer as main fetch determined it before the worker heard it,
     // under its own policy or its client's, which its `referrerPolicy` then
     // says (Fetch 4.1, steps 8 and 9): handed the client's address as it
@@ -30293,6 +30419,7 @@ export class DomHost {
         response.url || request.url,
         response.location ?? null,
         response.redirectStatus ?? 0,
+        response.redirectPolicy,
       );
     }
     return {
@@ -30343,6 +30470,7 @@ export class DomHost {
     url: string,
     location: string | null,
     status: number,
+    policy = '',
     /** Its body, which a navigation that is sent nowhere shows. */
     bytes?: Uint8Array,
   ): FetchResponse {
@@ -30363,6 +30491,7 @@ export class DomHost {
         ...(bytes ? { bytes } : {}),
         location,
         redirectStatus: status,
+        ...(policy && { redirectPolicy: policy }),
       }),
     };
   }
@@ -30385,6 +30514,7 @@ export class DomHost {
   private _heldHead(held: number): typeof OPAQUE_HEAD & {
     location?: string | null;
     redirectStatus?: number;
+    redirectPolicy?: string;
     rangeRequested?: boolean;
   } {
     const kept = this._opaques.get(held);
@@ -30400,6 +30530,7 @@ export class DomHost {
       url: kept.url,
       location: kept.location ?? null,
       redirectStatus: kept.redirectStatus ?? 0,
+      ...(kept.redirectPolicy && { redirectPolicy: kept.redirectPolicy }),
     };
   }
 
@@ -30446,6 +30577,7 @@ export class DomHost {
         redirect.url,
         redirect.location,
         redirect.status,
+        '',
         bytes,
       );
     }
@@ -30461,13 +30593,23 @@ export class DomHost {
       op: string;
       held?: number;
       f?: number;
-      head?: { location?: unknown; redirectStatus?: unknown };
+      head?: {
+        location?: unknown;
+        redirectStatus?: unknown;
+        redirectPolicy?: unknown;
+      };
     };
     if (m.op !== 'respond' || m.held === undefined) {
       // where a redirect goes is the host's to say, never a realm's
-      if (m.head && ('location' in m.head || 'redirectStatus' in m.head)) {
+      if (
+        m.head &&
+        ('location' in m.head ||
+          'redirectStatus' in m.head ||
+          'redirectPolicy' in m.head)
+      ) {
         delete m.head.location;
         delete m.head.redirectStatus;
+        delete m.head.redirectPolicy;
         scope.service(JSON.stringify(m));
       } else scope.service(said);
       return;

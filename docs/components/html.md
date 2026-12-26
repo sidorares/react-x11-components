@@ -176,7 +176,11 @@ on is tainted by (see "A canvas keeps `origin-clean`"), and an `<img>` with a
 `HtmlNetwork` says all of it. Return `{ kind: 'document' }` where what an
 `<object>`'s `data` holds is a page or some other document rather than an
 image: the object shows it as a frame does, a box `renderEmbedded` mounts
-over, and not its fallback content. A declined or absent resource is an
+over, and not its fallback content.
+One that holds a drawing is the size the drawing's root says it is, `width`,
+`height` and `viewBox`, as a page's script leaves them, and the drawing fills
+an object a style sizes.
+A declined or absent resource is an
 ordinary state:
 images draw as a frame at their attribute size, an `<object>` shows its
 fallback content, linked stylesheets are skipped and text is set in the
@@ -285,6 +289,9 @@ when:
   `HtmlNetwork`'s `document` and `html` answer as `timing`), read as a
   resource timing entry's are; its redirects are counted and timed only
   where every one was of the document's origin.
+  A frame a service worker answered is timed as the network's is, its
+  `workerStart` when the worker was asked, and its sizes those of the body
+  the worker handed over.
   A host that says nothing leaves them 0, and so does a frame's document,
   which no host fetch of the page's is.
   `performance.timing` is the one legacy `PerformanceTiming`, each time the
