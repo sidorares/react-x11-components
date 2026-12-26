@@ -1072,7 +1072,7 @@ test("a drawing's <script> is SVG's, and XLink's href stays beside one in no nam
   assert.deepEqual(
     await run(
       'const s = document.getElementById("sc"); const X = "http://www.w3.org/1999/xlink";' +
-        'const out = [s instanceof SVGElement, s.constructor.name, s.href.baseVal, [...document.scripts].includes(s), document.querySelector("script#sc") === s];' +
+        'const out = [s instanceof SVGElement, s.constructor.name, s.href.baseVal, [...document.scripts].includes(s), document.querySelector("script#sc") === s, s.type, s.fetchPriority];' +
         'const a = make("a"); a.setAttributeNS(X, "href", "x"); out.push(a.href.baseVal);' +
         'a.setAttributeNS(null, "href", "n"); out.push(a.href.baseVal, a.getAttributeNS(X, "href"), a.getAttributeNS(null, "href"), a.attributes.length);' +
         'a.removeAttributeNS(null, "href"); out.push(a.href.baseVal, a.hasAttributeNS(X, "href"), a.hasAttributeNS(null, "href"));' +
@@ -1085,6 +1085,8 @@ test("a drawing's <script> is SVG's, and XLink's href stays beside one in no nam
       'a.js',
       false,
       true,
+      'text/none',
+      'auto',
       'x',
       'n',
       'x',

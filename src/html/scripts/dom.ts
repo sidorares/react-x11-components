@@ -38086,6 +38086,11 @@ export function installDom(
         htmlFor: named('for', TEXT),
       },
     ],
+    // and a drawing's (SVG 2, 5.12): its `href` is animated (`svg-dom.ts`)
+    [
+      SVGScriptElement,
+      { type: TEXT, defer: FLAG, fetchPriority: PRIORITY, crossOrigin: CORS },
+    ],
     [
       HTMLTemplateElement,
       {
