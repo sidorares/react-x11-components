@@ -5916,7 +5916,9 @@ export class HtmlViewNode extends Node {
       // an element put in for one that read the same is the sheet now
       for (let i = 0; i < read.length; i += 1) {
         const source = kept.sheets[i].source;
-        if (source) source.element = read[i].element;
+        if (source) {
+          source.element = read[i].constructed ? null : read[i].element;
+        }
       }
       this._cascade.previous = this._previousStyle;
       this._cascade.scripts = this._scripts;
