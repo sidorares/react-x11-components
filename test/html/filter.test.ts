@@ -1317,6 +1317,28 @@ test("a context that runs a filter itself is handed the group, kept and drawn th
   assert.strictEqual(none.unfiltered, true, 'no filter at all');
 });
 
+test('a box that changed size while it was read is painted again as the read lands', async () => {
+  // the paint at the new size asks for no read, one being under way, and
+  // that one is of the old size: nothing asked again, and the box stayed
+  // undrawn until something else repainted it
+  const painted: object[] = [];
+  const store = new FilterStore(null, (box) => painted.push(box));
+  const el = {};
+  const box = {};
+  let land: (pixels: unknown) => void = () => {};
+  const ctx = {
+    getImageData: () => new Promise((done) => (land = done)),
+  };
+  const surface = { getContext: () => ctx } as never;
+  assert.ok(store.read(store.at(el, '', box, 30, 20, 'k'), surface, ctx));
+  const kept = store.at(el, '', box, 40, 20, 'k');
+  assert.deepStrictEqual([kept.fresh, kept.reading], [false, true]);
+  land({ width: 30, height: 20, data: new Uint8ClampedArray(30 * 20 * 4) });
+  await new Promise((done) => setImmediate(done));
+  assert.deepStrictEqual([kept.reading, kept.raw], [false, null]);
+  assert.deepStrictEqual(painted, [box]);
+});
+
 // --- backdrop-filter ---------------------------------------------------------
 
 test('a backdrop filter is read into its functions under either name, and makes a box a stacking context and the containing block of the absolute boxes in it', async () => {
