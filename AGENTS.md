@@ -6402,10 +6402,21 @@ each styled all of the page again. Six things are load-bearing:
   a node, and its custom elements connected, from the handler's `addNode`.
   `<Html>` parsed it and restyles for it itself, so none of it goes
   through `_tell`.
-- **A frame's document is parsed whole**, by the page's realm, before its
-  scripts run (`adopt`), so a frame's classic scripts still run after its
-  parse, in order, and its `document.write` is the fragment the host puts
-  after the script. An `async` script queued behind one of them waits for
+- **A frame's document with a script in it is parsed by the view that draws
+  it, as a page's is** (`parseInto`, `HtmlSource.readInto`). The page's realm
+  reads its markup once, for whether it has a script and so takes a realm of
+  its own, and hands the document over empty, since the page reaches it from
+  the moment the frame shows it. The parse is the document's and not the
+  view's (`parseOf`): a frame hidden and shown again has another view, which
+  goes on with it, and tells the runner again of the script it waits at, which
+  the runner is running (`_blocking`). A document opened again stops it
+  (`HtmlSource.stop`). So **anything new that reads a frame's document as the
+  page's realm loads it reads the markup's scratch tree, before
+  `_frameLoaded` empties it**, and anything new a page's parse is told goes
+  through a frame's too.
+- **An XML frame's document is parsed whole**, by the page's realm, before its
+  scripts run (`adopt`), so its classic scripts run after its
+  parse, in order. An `async` script queued behind one of them waits for
   that pass, as it always did. **What preparing a script does goes in that
   pass too, in its place** (`_preparedLater`): an import map registered and
   an inline module's graph fetched at once took the base before a
@@ -6524,7 +6535,7 @@ is put in it. Four things are load-bearing. **It constructs only as the
 parse reads on past a script or reads what one writes**
 (`HtmlSource._constructing`): a stream's chunk is read in `<Html>`'s
 render, where no page code may run, and its custom elements are upgraded
-after, as are those of a frame's document, which is parsed whole. **The
+after, as are those of an XML frame's document, which is parsed whole. **The
 constructor and the check are two entries**, so the microtasks the
 constructor queued run between them, as they do in a browser where the
 stack is empty, and one that gave it an attribute fails the check: so
@@ -11194,8 +11205,7 @@ tokenizer reads otherwise than HTML's, a doctype's ids written with nothing
 between them, a `</b` at the end of the input; processing instructions, which Chrome alone keeps; SVG's and MathML's
 attribute names in their case (`viewBox`), which are lower-cased; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
-context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser
-meets them in a frame's document, which is parsed whole before they run.
+context, as `innerHTML` on a `<textarea>` reads.
 
 **An image or a media file served at the top is a document that shows it**
 (`showsMedia`, `mediaDocumentHtml`, HTML 7.5.5 and 7.5.6): one `<img>` in the

@@ -3671,12 +3671,12 @@ test('a sandboxed frame in a page of same-origin keeps its flags on the window i
   assert.deepEqual(s.tabs, []);
 });
 
-/** A frame with these tokens that runs `code`. */
+/** A frame with these tokens that runs `code`, in its body. */
 const sandboxed = (tokens: string, code: string): string =>
   page(`
     const frame = document.createElement('iframe');
     frame.sandbox = '${tokens}';
-    frame.srcdoc = \`<script>${code}<\\/script>\`;
+    frame.srcdoc = \`<body><script>${code}<\\/script>\`;
     document.body.append(frame);
   `);
 
@@ -3932,7 +3932,7 @@ test('a sandboxed frame in a page of same-origin opens no document with a policy
     page(`
       const frame = document.createElement('iframe');
       frame.sandbox = 'allow-popups allow-scripts';
-      frame.srcdoc = \`<script>
+      frame.srcdoc = \`<body><script>
         window.open('${APP}strict');
         const a = document.createElement('a');
         a.href = '${APP}strict';

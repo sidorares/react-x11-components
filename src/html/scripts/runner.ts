@@ -14,7 +14,7 @@
 // deferred ones and modules — once the parse has ended, in document order,
 // then `DOMContentLoaded`, then `load` once `<Html>` says everything the
 // document asked for is in. A document parsed whole before its scripts
-// ran, a frame's, runs all of them in that pass, as if every one were
+// ran, a frame's XML one, runs all of them in that pass, as if every one were
 // `defer` (phase 1's order, docs/prd-html-scripts.md), `async` ones after
 // one that blocks the parser among them. Each waits first for the style
 // sheets a browser would have held it for (`scriptsUnblocked`): those
@@ -1719,8 +1719,8 @@ export class ScriptRunner {
     }
     // inline, it runs only where the document's policies let it (step 19:
     // "Should element's inline behavior be blocked?"): asked as it is
-    // prepared, which in a document parsed whole before its scripts run — a
-    // frame's — is once the scripts before it have run (`_preparedLater`),
+    // prepared, which in a document parsed whole before its scripts run — an
+    // XML frame's — is once the scripts before it have run (`_preparedLater`),
     // or a violation it causes is told before a script before it listens
     const inline =
       request.src === null && scriptUrlOf(request.element) === null;
@@ -1923,7 +1923,10 @@ export class ScriptRunner {
    * otherwise wait for it for good.
    */
   async blocked(element: Element): Promise<void> {
-    if (this._disposed) return;
+    // the view of a frame shown again tells of the script the one before it
+    // was told of
+    if (this._disposed || this._blocking === element) return;
+    this._blocking = element;
     this._parserInserted();
     const at = this._queue.findIndex((q) => q.request.element === element);
     if (at >= 0) {
@@ -1935,9 +1938,12 @@ export class ScriptRunner {
       await this._run(queued, code, true);
       if (this._disposed) return;
     }
+    this._blocking = null;
     this._options.handle.parserResume?.(element);
     this._parserInserted();
   }
+  /** The script the parse waits at while it is fetched and run (`blocked`). */
+  private _blocking: Element | null = null;
 
   /**
    * What constructs the page's custom elements as the parser meets their

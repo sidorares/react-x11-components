@@ -234,6 +234,8 @@ import {
   childTextOf,
   scriptTextOf,
   setScriptText,
+  parseOf,
+  parseInto,
   isQuirksDocument,
   keepQuirks,
   setQuirksDocument,
@@ -14112,6 +14114,8 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._openParsers.delete(this._node(a) as Document);
         this._writtenRealms.delete(this._node(a) as Document);
+        // and what its own parser had yet to read is read by nobody
+        parseOf(this._node(a) as Document)?.stop();
         // no initial `about:blank` from here on (HTML 8.4.2, step 10), so
         // the next document its frame shows has a window of its own
         this._openedBlank.add(this._node(a) as Document);
@@ -22503,6 +22507,8 @@ export class DomHost {
     // page's frame of its own origin is, whether or not a scope holds it yet:
     // its `navigator` has to answer for it, and it can be claimed
     this._s.sandboxes.set(doc, sandbox);
+    const read = this._frameMarkup.get(doc);
+    this._frameMarkup.delete(doc);
     const scripted =
       (type === 'text/html' || isXmlType(type)) && hasScripts(doc);
     const realm =
@@ -22514,6 +22520,14 @@ export class DomHost {
           !(sandbox & SB_ORIGIN) &&
           this._sameOrigin(address)));
     if (realm) this._s.realms.add(doc);
+    // its scripts run as its parser meets them, seeing what came before
+    // them and no more (HTML 13.2.6.4.8), so its markup is read by the view
+    // that draws it, as a page's is: what it was read for here was only
+    // whether it has any
+    if (realm && scripted && read && type === 'text/html') {
+      for (const kid of doc.children.slice()) DomUtils.removeElement(kid);
+      parseInto(doc, read.markup, read.srcdoc);
+    }
     // the one it shows unloads first, while it is still the frame's
     this._unloadFrameDocument(frame);
     if (this._disposed) return;
@@ -24828,8 +24842,16 @@ export class DomHost {
     // is never in quirks mode (HTML 13.2.6.4.1)
     if (!srcdoc && this._treeRead) keepQuirks(this._treeRead, doc);
     this._documents.add(doc);
+    if (live) this._frameMarkup.set(doc, { markup, srcdoc });
     return doc;
   }
+
+  /** The markup of a document made for a frame the browser draws, until the
+   *  frame shows it (`_frameLoaded`). */
+  private readonly _frameMarkup = new WeakMap<
+    Document,
+    { markup: string; srcdoc: boolean }
+  >();
 
   /**
    * Markup parsed as HTML's fragment parsing parses it in `context` (HTML

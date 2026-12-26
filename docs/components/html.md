@@ -7253,10 +7253,9 @@ cache answers: `HtmlNetwork`'s memory while it is on its way.
 
 The parse yields only where `scripts` is on and the document has a script
 that blocks it. A document without one is parsed whole at once, as one with
-scripts off is, and so is the document a frame shows, which the page's realm
-parsed before its scripts ran: a frame's classic scripts run after its parse,
-in order, and what one writes goes in after it, parsed as a fragment, where
-an inline script it writes runs once the script that wrote it has ended.
+scripts off is.
+The document a frame shows is parsed the same way, each script seeing what came
+before it.
 
 An `on…` attribute is a handler only where the element has that handler, so
 `onreadystatechange` on a `<div>` is an attribute like any, and none is
@@ -14147,9 +14146,8 @@ in a realm of its own, as HTML's does, where `<Html scripts>` draws frames: a
 drawing's `<script>` and a `src` run there, and what it declares is its
 window's. With `frames: false` it stays as it was, the inline scripts of
 XHTML's in the page's realm, each its own function, and none of a drawing's.
-A frame's document is parsed whole before its scripts run, as an HTML frame's
-is, so a script in one sees all of it, where one at the top sees what came
-before it.
+A frame's XML document is parsed whole before its scripts run, so a script in
+one sees all of it, where one at the top sees what came before it.
 
 Not here: XSLT, which a `text/xsl` instruction asks for and nothing does.
 
