@@ -77530,21 +77530,62 @@ export function installDom(
   entry('__forgetFrameWindow', () => {
     // and the address it went to, which only a step back to that document's
     // entry reads, to load it again: no API shows another origin's entry
-    const [id, went] = input();
+    const [id, went, from] = input();
     const frame = wrap(id);
     if (!frame) return false;
     const last = frameApart(frame, str(went ?? ''), true);
     frameLocations.delete(frame);
     // gone on to another origin since what this realm asked: where that was
     // a push, its step is one the tree has and no session here does
+    // — with the entry it is of, or a step back from there found the frame
+    // where it was already and moved nothing
     if (jointOn && !last && frameArrivals.get(frame) === 'push') {
-      jointPush(null, null, true);
-      jointFrames = true;
-      unseenSteps.set(frame, [...(unseenSteps.get(frame) ?? []), jointStep]);
+      frameGone(frame, str(went ?? ''), str(from ?? ''), false);
     }
     frameArrivals.delete(frame);
     return true;
   });
+  /** A frame this realm keeps no session of went on to `url` by a push, from
+   *  `from`: a step of the joint history, and the entry of it kept apart,
+   *  after the one the frame showed where this realm has none of its yet,
+   *  which is what a step back to before the push finds to load
+   *  (`applyStep`). */
+  const frameGone = (
+    frame: Any,
+    url: string,
+    from: string,
+    nested: boolean,
+  ): void => {
+    const left = forgottenEntries.get(frame) ?? [];
+    const leftStep = unseenSteps.get(frame)?.at(-1) ?? childStartStep(frame);
+    const shown =
+      !left.length && from
+        ? [
+            {
+              ...sessionEntry(from, undefined, -1),
+              other: true,
+              api: null,
+              step: leftStep,
+            },
+          ]
+        : left;
+    jointPush(null, null, true);
+    jointFrames = true;
+    unseenSteps.set(frame, [...(unseenSteps.get(frame) ?? []), jointStep]);
+    // and an entry of another document's, as one the frame left for another
+    // origin's is (`forgottenEntries`): what a session this realm keeps for
+    // the frame later starts with, the step and the address with it
+    forgottenEntries.set(frame, [
+      ...shown,
+      {
+        ...sessionEntry(url, undefined, -1),
+        other: true,
+        api: null,
+        step: jointStep,
+        ...(nested && { nested: true }),
+      },
+    ]);
+  };
   // A frame whose document runs in a realm of its own pushed an entry
   // (`DomHost.frameStepped`): a step of the joint history that no session
   // here keeps, the frame's, which `history.length` counts and a later push
@@ -77582,37 +77623,7 @@ export function installDom(
       selfArrivals.set(frame, 'replace');
       return true;
     }
-    // the entry the frame shows now, where this realm has none of its yet:
-    // what a step back to before this push finds to load (`applyStep`)
-    const left = forgottenEntries.get(frame) ?? [];
-    const leftStep = unseenSteps.get(frame)?.at(-1) ?? childStartStep(frame);
-    const shown =
-      !left.length && str(from)
-        ? [
-            {
-              ...sessionEntry(str(from), undefined, -1),
-              other: true,
-              api: null,
-              step: leftStep,
-            },
-          ]
-        : left;
-    jointPush(null, null, true);
-    jointFrames = true;
-    unseenSteps.set(frame, [...(unseenSteps.get(frame) ?? []), jointStep]);
-    // and an entry of another document's, as one the frame left for another
-    // origin's is (`forgottenEntries`): what a session this realm keeps for
-    // the frame later starts with, the step and the address with it
-    forgottenEntries.set(frame, [
-      ...shown,
-      {
-        ...sessionEntry(str(url), undefined, -1),
-        other: true,
-        api: null,
-        step: jointStep,
-        ...(nested && { nested: true }),
-      },
-    ]);
+    frameGone(frame, str(url), str(from), !!nested);
     if (kind === 'away') selfArrivals.set(frame, 'push');
     return true;
   });
