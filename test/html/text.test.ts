@@ -3419,15 +3419,17 @@ metric(
 metric(
   'a line bidi draws in another order is cut at the end it is drawn to, and what is cut has no emphasis mark and no selection',
   async () => {
-    // CSS Overflow 3, 5.1: a line is cut as it is drawn. `שלום 123456` in a
-    // left-to-right line has its digits at the left and the word at the
-    // right, whose first letters run out of the box: the digits went with
-    // them, being after the word in the text (WPT's text-overflow-string-005,
+    // CSS Overflow 3, 5.1: a line is cut as it is drawn. A word read right to
+    // left and digits after it, in a left-to-right line, has its digits at
+    // the left and the word at the right, whose first letters run out of the
+    // box: the digits went with them, being after the word in the text (WPT's
+    // text-overflow-string-005,
     // -004 and text-overflow-with-selection)
     const { node, result } = await render(
       '<style>body{margin:0} div{font:20px monospace;overflow:hidden;' +
         'white-space:pre;text-overflow:"-"}</style>' +
-        '<div id="a" style="width:10.5ch">\u05e9\u05dc\u05d5\u05dd 123456</div>' +
+        '<div id="a" style="width:10.5ch"><span dir="rtl" style="' +
+        'unicode-bidi:embed"><bdo dir="rtl">ABCD</bdo> 123456</span></div>' +
         '<div id="b" style="width:6.5ch;text-emphasis:dot">abcdefghij</div>' +
         '<div id="c" dir="rtl" style="width:6.5ch"><bdo dir="rtl">ABC</bdo> 1234</div>',
     );
