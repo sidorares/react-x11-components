@@ -14,6 +14,7 @@
 // percentage as it is, and its colours as `rgb()`. Every answer is
 // Chromium's, which WPT's `svg/*/parsing` tests hold it to.
 import { serializeMath } from './calc-tree.js';
+import { pathSegments, pathText } from './shape-outside.js';
 import { parseColor, parseLength } from './values.js';
 import type { UnitContext } from './values.js';
 import {
@@ -578,7 +579,13 @@ export const SVG_PROPERTIES: Readonly<Record<string, SvgProperty>> = {
       const text = pathDataText(m[2], false);
       return text === null ? null : text ? `path("${text}")` : 'none';
     },
-    computed: (specified) => specified,
+    // every command absolute, which is what an animation runs between too
+    // (CSS Shapes 1, 4.1; WPT's svg/path/property/serialization.svg)
+    computed(specified) {
+      const m = /^path\("([^"]*)"\)$/.exec(specified);
+      const segs = m && pathSegments(m[1]);
+      return segs ? `path("${pathText(segs, true)}")` : specified;
+    },
     kind: 'path',
     attribute(value) {
       // what is path data up to its first error is drawn (SVG 2, 9.5.4)
@@ -601,8 +608,9 @@ const PATH_ARGS: Record<string, number> = {
   A: 7,
   Z: 0,
 };
-const PATH_NUMBER = /[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/y;
-/** Path data written as Chromium writes a computed `d`: every command
+/** A number of path data's, which `23.` is not (`path-data.ts`). */
+const PATH_NUMBER = /[-+]?(?:\d*\.\d+|\d+(?![\d.]))(?:[eE][-+]?\d+)?/y;
+/** Path data written as Chromium writes a specified `d`: every command
  *  spelled out, a repeated one too, `Z` for either close, and numbers to six
  *  figures. Null where it is not path data, or, with `prefix`, the data up
  *  to the first error. */

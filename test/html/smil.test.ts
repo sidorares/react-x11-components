@@ -335,3 +335,14 @@ test('a to animation of what does not interpolate is what is under it for its fi
   );
   assert.deepEqual(out, ['none', 'inline', 100]);
 });
+
+test("an mpath follows the path its rules give it, over its attribute's", async () => {
+  // WPT's svg/path/property/mpath.svg
+  const out = await atLoad(
+    `<style>#p { d: path("M20,50 h100") }</style><path id="p" d="M0 0V9"/>
+     <circle id="c" r="5"><animateMotion dur="10s" keyPoints="0.5;0.5" keyTimes="0;1" calcMode="linear">
+       <mpath href="#p"/></animateMotion></circle>`,
+    `at(1); var m = $('c').getCTM(); return [m.e, m.f];`,
+  );
+  assert.deepEqual(out, [70, 50]);
+});

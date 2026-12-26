@@ -20,7 +20,9 @@ const ARGS: Record<string, number> = {
   z: 0,
 };
 
-const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
+/** A number, which a point with no digit after it is none (SVG 2, 9.3.9):
+ *  `23.` is an error, and the command it is in is not drawn. */
+const NUMBER = /[-+]?(?:\d*\.\d+|\d+(?![\d.]))(?:[eE][-+]?\d+)?/y;
 
 const isSpace = (c: string): boolean =>
   c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
