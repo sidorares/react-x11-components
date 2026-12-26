@@ -10029,6 +10029,9 @@ So are clip paths, and one from before them
 ([sidorares/ntk#529](https://github.com/sidorares/ntk/pull/529)) draws a
 clipped element whole: an Illustrator drawing cuts its shapes to a `<use>` of
 a circle, and CSS Zen Garden 215's arm reached out of its circle.
+A family it names, in an attribute, a `style` or a rule, may be one of the
+page's `@font-face`s: its face is asked for, and the text is set again as it
+arrives, as is a mask that is text.
 
 An inline `<svg>`'s `fill` and `stroke` are the document's: properties a style
 sheet's rule sets on the element over its attributes, which inherit into it,

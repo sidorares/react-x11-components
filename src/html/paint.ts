@@ -7393,19 +7393,11 @@ function maskElementImage(
     kept = { generation, drawings: new Map() };
     MASK_DRAWINGS.set(mask, kept);
   }
-  const key = `${width} ${height} ${ox} ${oy} ${type}`;
+  const shapes = typer?.shapes?.(mask) ?? null;
+  const key = `${width} ${height} ${ox} ${oy} ${type} ${shapes?.key ?? ''}`;
   let image = kept.drawings.get(key);
   if (!image) {
-    image = maskDrawing(
-      mask,
-      ids,
-      width,
-      height,
-      type,
-      typer?.shapes?.(mask) ?? null,
-      ox,
-      oy,
-    );
+    image = maskDrawing(mask, ids, width, height, type, shapes, ox, oy);
     kept.drawings.set(key, image);
   }
   return { image, width, height, ratio: width / height };

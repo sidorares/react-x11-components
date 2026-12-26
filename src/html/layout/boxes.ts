@@ -1145,6 +1145,9 @@ export type MaskTyper = ((mask: Element) => 'alpha' | 'luminance' | null) & {
    *  drawing it is in, which its drawing for a mask layer is drawn with
    *  (`maskDrawing`). */
   shapes?: (mask: Element) => ShapeStyles | null;
+  /** Lets go of what was answered for a drawing whose text is set in a
+   *  family the document names, as a face arrives; whether there was any. */
+  forgetFamilies?: () => boolean;
 };
 
 /** What `BoxTree.shapeStyler` answered for each drawing's box it has been
@@ -5176,7 +5179,7 @@ class Builder {
   private _maskTyper(copies: ShapeCopies): MaskTyper {
     const cascade = this._options.cascade;
     const styles = this._styles;
-    const kept = new WeakMap<Element, ShapeStyles | null>();
+    const kept = new Map<Element, ShapeStyles | null>();
     const shapesOf = (mask: Element): ShapeStyles | null => {
       let root: Element | null = null;
       for (
@@ -5200,6 +5203,16 @@ class Builder {
       return type === 'alpha' || type === 'luminance' ? type : null;
     };
     typer.shapes = shapesOf;
+    typer.forgetFamilies = () => {
+      let any = false;
+      for (const [root, shapes] of kept) {
+        if (shapes?.key.includes('font-family')) {
+          kept.delete(root);
+          any = true;
+        }
+      }
+      return any;
+    };
     return typer;
   }
 

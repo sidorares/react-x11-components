@@ -333,6 +333,7 @@ import type {
 } from './css/style.js';
 import { storedAsWritten } from './css/passive-properties.js';
 import {
+  masked,
   INLINE_BEFORE_ABSOLUTE,
   COLOR_SOURCE_FIELDS,
   CONTAIN_INLINE_SIZE,
@@ -3047,6 +3048,9 @@ export class HtmlViewNode extends Node {
     const owners = new Map<Box, Box>();
     const aside = asideOf(tree);
     let shapesAsked: Set<Element> | null = null;
+    // and a box cut or masked by text, which is in no box of its own
+    const cut: Box[] | null =
+      affects && tree.maskType?.forgetFamilies?.() ? [] : null;
     const stack: Box[] = [tree.root];
     while (stack.length) {
       const box = stack.pop()!;
@@ -3077,6 +3081,9 @@ export class HtmlViewNode extends Node {
             (shapesAsked ??= new Set()).add(box.el);
           }
         }
+        if (cut && (box.style.clipPath?.url || masked(box.style))) {
+          cut.push(box);
+        }
       }
       const children = aside?.get(box) ?? box.children;
       for (let i = children.length - 1; i >= 0; i -= 1) stack.push(children[i]);
@@ -3095,6 +3102,11 @@ export class HtmlViewNode extends Node {
       }
     }
     if (shapesAsked) this._askShapes(shapesAsked);
+    if (cut?.length) {
+      const inks: Rect[] = [];
+      for (const box of cut) this._drawnOtherwise(box, inks);
+      this._repaintInk(inks);
+    }
     this._warmFaces(tree);
     this._owedTop = this._seenTop();
     this._owedAsk ||= this._owedChunk;
