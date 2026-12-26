@@ -15251,8 +15251,16 @@ function staticAlignment(
   }
   // a vertical flex box is its frame, laid out in the frame's axes, where
   // the fractions are the page's (`flexStaticAlignment`)
-  const turn =
-    framed.any && FRAME_ROOTS.has(container) ? frameTurn(container) : null;
+  // — and so is one in the flow of a vertical box, which makes no frame of
+  // its own: it is laid out in the frame around it
+  let turn: WritingMode | null = null;
+  if (framed.any) {
+    if (FRAME_ROOTS.has(container)) turn = frameTurn(container);
+    else {
+      const turns = quarterTurnsOf(container);
+      if (turns & 1) turn = turns === 1 ? 'vertical-rl' : 'sideways-lr';
+    }
+  }
   return flexStaticAlignment(own, style, turn);
 }
 
