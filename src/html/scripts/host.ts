@@ -9787,7 +9787,7 @@ export class DomHost {
       'initiator',
       function (op, a, b, c, d) {
         const at = this.entries?.running ? runningScriptAt() : null;
-        return at
+        return at?.sourceFile
           ? (this.entries?.initiatorAt?.(
               at.sourceFile,
               at.lineNumber,
