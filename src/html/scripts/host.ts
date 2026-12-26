@@ -805,6 +805,8 @@ export interface FetchRequest {
   through?: string[];
   /** A navigation the user's activation made (`Sec-Fetch-User`). */
   user?: boolean;
+  /** A navigation that is a reload, which a worker's `fetch` event says. */
+  reload?: boolean;
   /** Its origin (Fetch, a request's origin), where `opaqueOrigin` says
    *  `null` only because a redirect through another origin tainted it:
    *  `Sec-Fetch-Site` is reckoned from the origin, which a redirect does not
@@ -20381,7 +20383,7 @@ export class DomHost {
       this._blankInitiators.set(frame, initiator);
       this._blankInitiated.set(frame, initiator);
     } else this._blankInitiators.delete(frame);
-    this._loadFrame(frame, true, post);
+    this._loadFrame(frame, true, post, false, null, how === 'reload');
   }
 
   /**
@@ -21075,6 +21077,9 @@ export class DomHost {
     /** What a lazy `<iframe>`'s navigation was waiting with, as it resumes:
      *  its address and what it read, as they were when it began to wait. */
     resumed: LazyFrame | null = null,
+    /** Whether it is a reload: its request says so to a worker, and is
+     *  asked of the server again (HTML 7.4.5, the reload-navigation flag). */
+    reload = false,
   ): void {
     if (!resumed && this._waitsLazily(frame, navigated, post)) return;
     // what the document it brings may use is what the frame said as its
@@ -21439,6 +21444,7 @@ export class DomHost {
               mode: 'navigate',
               credentials: 'include',
               destination: frameDestination(frame),
+              ...(reload ? { reload: true, cache: 'no-cache' } : {}),
               // the cookies of a document that keeps its storage access
               ...(this._s.storageAccessCarried.get(frame) === originOf(src)
                 ? { storageAccess: true }

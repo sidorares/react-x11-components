@@ -599,6 +599,63 @@ test("a fetch event's request says its Accept, its element's integrity, and the 
   );
 });
 
+test("a navigation's fetch event names no client, a reload's says so and asks the server again, and a fetch's keepalive and only-if-cached reach the worker", async (t) => {
+  // WPT's fetch-event: a frame's navigation named the page around it as its
+  // client and said no Accept, a reload read as any navigation, keepalive was
+  // always false, and an `only-if-cached` request was never answered
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p>
+        <iframe id="f" src="/inner"></iframe>
+        <script>
+          var frame = document.getElementById('f');
+          var said = [];
+          function read() {
+            return frame.contentDocument.body.textContent;
+          }
+          frame.onload = function () {
+            said.push(read());
+            if (said.length === 1) return frame.contentWindow.location.reload();
+            fetch('/made', {
+              cache: 'only-if-cached',
+              mode: 'same-origin',
+              keepalive: true,
+            }).then(function (r) { return r.text(); }).then(function (text) {
+              said.push(text);
+              document.getElementById('out').textContent = said.join('; ');
+            });
+          };
+        </script>`,
+      '/sw.js': `
+        self.onfetch = function (e) {
+          var path = new URL(e.request.url).pathname;
+          if (path !== '/inner' && path !== '/made') return;
+          e.respondWith(new Response([
+            path,
+            (e.request.headers.get('accept') || 'none').split(',')[0],
+            e.clientId ? 'a client' : 'no client',
+            e.request.cache,
+            'reload ' + e.request.isReloadNavigation,
+            'keepalive ' + e.request.keepalive,
+          ].join(' '), { headers: { 'content-type': 'text/html' } }));
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    '/inner text/html no client default reload false keepalive false; ' +
+      '/inner text/html no client no-cache reload true keepalive false; ' +
+      '/made */* a client only-if-cached reload false keepalive true',
+    page.logs.join('\n'),
+  );
+});
+
 test("a worker's script is referred by the page that registered it, and a controlled page's request reaches its worker with the referrer its policy made", async (t) => {
   // WPT's referrer-toplevel-script-fetch and fetch-event-referrer-policy: a
   // worker's script was referred by its scope's page, and a request's
