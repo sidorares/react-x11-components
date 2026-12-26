@@ -164,7 +164,7 @@ export interface TextRun {
   /** Its letter spacing is between two letters on a line, and none after the
    *  last of one: a line that ends in the run is fitted and aligned without
    *  it, as `text-autospace`'s room is (CSS Text 4, 6.4). ntk's, from
-   *  8.31.0; another engine spaces a line's last letter too. */
+   *  8.32.0; another engine spaces a line's last letter too. */
   withinLine?: boolean;
   /**
    * Drawn in place of the run's text — an icon in a line. The run takes
