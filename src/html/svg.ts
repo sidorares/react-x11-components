@@ -32,10 +32,12 @@ import {
   untoldGeneration,
 } from './dom.js';
 import type { HtmlChange } from './dom.js';
-import { CLIP_PATH, Cascade, drawingVars } from './css/cascade.js';
+import { Cascade, drawingVars } from './css/cascade.js';
 import { parseMediaQuery, parseStylesheet } from './css/parse.js';
 import type { Stylesheet } from './css/parse.js';
 import {
+  CLIP_PATH,
+  FONT_SIZES,
   GEOMETRY_OF,
   isUse,
   quotedFamilies,
@@ -474,6 +476,10 @@ export interface DrawingFilter {
   /** Whether it is a group that keeps what blends in it to itself, which
    *  is drawn alone, on nothing, and over what is under it as it comes. */
   isolate: boolean;
+  /** Whether it is in a `<mask>` that masks by luminance, where `SvgView`
+   *  draws each mark as the luminance it makes, erasing what is under it by
+   *  its alpha first: what the filter made is drawn the same way. */
+  luminance: boolean;
 }
 
 /** The drawing a `data:image/svg+xml` URL holds, its root fitted by
@@ -949,6 +955,13 @@ function imageStand(
 
 /** The objects `copyTree` stood in for filtered elements, by the object. */
 const FILTER_JOBS = new WeakMap<Element, DrawingFilter>();
+
+/** Whether a `<mask>` masks by its alpha, by its `mask-type` as the copy
+ *  has it: its `style` over its attribute. */
+function masksByAlpha(attribs: Record<string, string>): boolean {
+  const said = /(?:^|;)\s*mask-type\s*:\s*([\w-]+)/i.exec(attribs.style ?? '');
+  return /^alpha$/i.test((said?.[1] ?? attribs['mask-type'] ?? '').trim());
+}
 
 /** The filtered elements of a copied tree, by the tree. */
 const TREE_JOBS = new WeakMap<Element, DrawingFilter[]>();
@@ -3466,18 +3479,6 @@ function unitsOf(em: number, lengths: Lengths): UnitContext {
   return { em, rem: lengths.rem, vw: lengths.vw, vh: lengths.vh, scale: 1 };
 }
 
-/** The `font-size` keywords in CSS pixels, as `SvgView` has them. */
-const FONT_SIZES: Record<string, number> = {
-  'xx-small': 9,
-  'x-small': 10,
-  small: 13,
-  medium: 16,
-  large: 18,
-  'x-large': 24,
-  'xx-large': 32,
-  'xxx-large': 48,
-};
-
 /**
  * An element's font size in user units, given the one it inherits, as
  * `SvgView` reads it — its `font-size` attribute, and the last such
@@ -4620,6 +4621,8 @@ function copyTree(
   /** Whether the element being copied is in a `<symbol>`, whose viewport
    *  is the one each `<use>` of it is in, which the copy does not know. */
   let inSymbol = false;
+  // whether what is copied is in a `<mask>` that masks by luminance
+  let inLuminance = false;
   /** The `<svg>` a `<use>` copies at its own size, and that size. */
   let resizing: {
     el: Element;
@@ -5420,15 +5423,18 @@ function copyTree(
     // matrix it is in
     const drawnBy = matrix;
     const wasInSymbol = inSymbol;
+    const wasInLuminance = inLuminance;
     if (here && viewport && el !== root && localName(el.name) === 'svg') {
       matrix &&= under(matrix, viewportMatrix(el, attribs, viewport));
       viewport = nestedViewport(el, attribs, viewport);
     }
     if (el !== root && localName(el.name) === 'symbol') inSymbol = true;
+    if (localName(el.name) === 'mask') inLuminance = !masksByAlpha(attribs);
     if (!object) copyInto(children, el, here, depth, hidden, styles, size);
     viewport = outer;
     matrix = outerMatrix;
     inSymbol = wasInSymbol;
+    inLuminance = wasInLuminance;
     ancestry.pop();
     const shape = (own: Record<string, string>): Element =>
       (drawnBy &&
@@ -5485,6 +5491,7 @@ function copyTree(
         dataImages,
         blend,
         isolate,
+        luminance: inLuminance,
       };
       jobs.push({ job, made, chain: ancestry.slice() });
       const stand = new Element(

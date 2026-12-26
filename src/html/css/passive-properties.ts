@@ -859,6 +859,10 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // Behavior 1, 3): `chain` is a value of its own, which Chromium takes
     'overscroll-behavior-x': own('auto', keyword(...OVERSCROLL_KEYWORDS)),
     'overscroll-behavior-y': own('auto', keyword(...OVERSCROLL_KEYWORDS)),
+    // whether a scroll that is mostly along one axis keeps to it (CSS
+    // Overflow 5, "scroll axis locking"), which the wheel over a scroll
+    // container reads (`HtmlViewNode.defaultWheel`)
+    'scroll-axis-lock': own('auto', keyword('auto', 'none')),
     page: own('auto', (v) => {
       const w = v.trim();
       if (/^auto$/i.test(w)) return 'auto';

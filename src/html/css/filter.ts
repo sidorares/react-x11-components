@@ -313,7 +313,10 @@ export type FilterStep =
   | { kind: 'svg'; url: string; scale: number }
   /** A `<filter>` compiled for the box and the surface it is run on: its
    *  region and subregions in the surface's pixels. */
-  | { kind: 'graph'; filter: CompiledFilter; key: string };
+  | { kind: 'graph'; filter: CompiledFilter; key: string }
+  /** What was made, as the luminance it is in a `<mask>`: its luminance
+   *  times its alpha for an alpha, in black (CSS Masking 1, 8.2). */
+  | { kind: 'luminance' };
 
 /** The colour functions, the blur and the shadows of a `filter` list
  *  (`ColourFilter`); null where there are none and alpha is left as it is,
@@ -416,7 +419,9 @@ export function stepsKey(steps: readonly FilterStep[]): string {
           ? `shadow ${step.x} ${step.y} ${step.blur} ${step.color}|`
           : step.kind === 'svg'
             ? `svg ${step.url}|`
-            : `graph ${step.key}|`;
+            : step.kind === 'graph'
+              ? `graph ${step.key}|`
+              : 'luminance|';
   }
   return key;
 }
@@ -785,6 +790,13 @@ export function runSteps(
       castShadow(data, width, height, step);
     } else if (step.kind === 'graph') {
       runGraph(data, width, height, step.filter, stacks?.[i] ?? null);
+    } else if (step.kind === 'luminance') {
+      for (let j = 0; j < data.length; j += 4) {
+        const light =
+          0.2125 * data[j] + 0.7154 * data[j + 1] + 0.0721 * data[j + 2];
+        data[j + 3] = Math.round((light / 255) * data[j + 3]);
+        data[j] = data[j + 1] = data[j + 2] = 0;
+      }
     }
   }
 }

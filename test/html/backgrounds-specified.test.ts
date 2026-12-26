@@ -101,6 +101,29 @@ test("a mask layer's longhands take what CSS Masking 1 says, and a prefixed oper
   assert.strictEqual(specifiedValue('-webkit-mask-clip', 'no-clip'), 'no-clip');
 });
 
+test('a filter list is kept as Chromium writes it', () => {
+  // WPT's filter-parsing-valid and backdrop-filter-parsing-valid
+  for (const [written, text] of [
+    ['none', 'none'],
+    ['BLUR(0)', 'blur(0px)'],
+    ['blur()', 'blur()'],
+    ['hue-rotate(0) hue-rotate(10.0deg)', 'hue-rotate(0deg) hue-rotate(10deg)'],
+    [
+      'grayscale(300%) opacity(2) sepia(1.0)',
+      'grayscale(100%) opacity(1) sepia(1)',
+    ],
+    ['brightness(300%) saturate(5.5)', 'brightness(300%) saturate(5.5)'],
+    ['drop-shadow(1px 2px 3px red)', 'drop-shadow(red 1px 2px 3px)'],
+    ['drop-shadow(#abc 0 0 0)', 'drop-shadow(rgb(170, 187, 204) 0px 0px 0px)'],
+  ] as const) {
+    assert.equal(kept('filter', written), text, written);
+    assert.equal(kept('backdrop-filter', written), text, written);
+  }
+  for (const written of ['url(#a #b)', 'blur(-1px)', 'opacity(-1)']) {
+    assert.equal(kept('filter', written), null, written);
+  }
+});
+
 test('a box shadow is its colour, its lengths and inset, in that order, whatever order it was written in', () => {
   assert.equal(kept('box-shadow', 'inset 1px 2px red'), 'red 1px 2px inset');
   assert.equal(
@@ -168,7 +191,8 @@ test('the background shorthand is its longhands, a layer at a time, and composes
     set('purple url("https://example.com/") repeat-x top left'),
     {
       'background-image': 'url("https://example.com/")',
-      'background-position': 'left top',
+      'background-position-x': 'left',
+      'background-position-y': 'top',
       'background-size': 'auto',
       'background-repeat': 'repeat-x',
       'background-attachment': 'scroll',
@@ -177,7 +201,8 @@ test('the background shorthand is its longhands, a layer at a time, and composes
       'background-color': 'purple',
     },
   );
-  assert.equal(set('no-repeat 12px')['background-position'], '12px center');
+  assert.equal(set('no-repeat 12px')['background-position-x'], '12px');
+  assert.equal(set('no-repeat 12px')['background-position-y'], 'center');
   assert.equal(set('border-area')['background-origin'], 'border-box');
   assert.equal(set('border-area')['background-clip'], 'border-area');
   assert.equal(
@@ -217,6 +242,33 @@ test('the background shorthand is its longhands, a layer at a time, and composes
     ),
     '',
   );
+});
+
+test('background-position is its two axes, a side and its offset one of them, and composes back from them', () => {
+  // CSS Backgrounds 4, 2.4 (WPT's css/cssom/style-background-position-
+  // longhands)
+  const set = (value: string) =>
+    expandShorthand('background-position', value)?.map(([, v]) => v);
+  assert.deepEqual(set('left 10px top 20px'), ['left 10px', 'top 20px']);
+  assert.deepEqual(set('top'), ['center', 'top']);
+  assert.deepEqual(set('center top 10px'), ['center', 'top 10px']);
+  assert.deepEqual(set('right 1px center, 3px'), [
+    'right 1px, 3px',
+    'center, center',
+  ]);
+  assert.deepEqual(set('inherit'), ['inherit', 'inherit']);
+  assert.equal(set('red'), undefined);
+  const back = (x: string | null, y: string | null) =>
+    composeShorthand('background-position', (n) => (n.endsWith('x') ? x : y));
+  assert.equal(back('10px', '20px'), '10px 20px');
+  assert.equal(back('right 10px', '20px'), 'right 10px top 20px');
+  assert.equal(back('center', 'bottom 1px'), 'center bottom 1px');
+  assert.equal(back('1px, 2px', 'top, bottom'), '1px top, 2px bottom');
+  // what one position cannot say is none
+  assert.equal(back('1px, 2px', 'top'), '');
+  assert.equal(back('x-start 1px', 'top'), '');
+  assert.equal(back('inherit', 'top'), '');
+  assert.equal(back('1px', null), '');
 });
 
 test('a -webkit- gradient is read as the gradient it draws, its keywords where it starts and its angle from the right (the Compat Standard)', async () => {

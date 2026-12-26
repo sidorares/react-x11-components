@@ -40,6 +40,7 @@ import {
   boxOf,
   fillsOf,
   h,
+  pixelsIn,
   render,
   pixelsPng,
   render2x,
@@ -48,7 +49,7 @@ import {
   view,
 } from './harness.js';
 import type { PaintOp } from './harness.js';
-import { parseColor } from '../../src/html/css/values.js';
+import { colorEnd, parseColor } from '../../src/html/css/values.js';
 import { parseDocument } from 'htmlparser2';
 import type { Element as DomElement } from 'domhandler';
 import {
@@ -1317,6 +1318,28 @@ test("a context that runs a filter itself is handed the group, kept and drawn th
   assert.strictEqual(none.unfiltered, true, 'no filter at all');
 });
 
+test('a box that changed size while it was read is painted again as the read lands', async () => {
+  // the paint at the new size asks for no read, one being under way, and
+  // that one is of the old size: nothing asked again, and the box stayed
+  // undrawn until something else repainted it
+  const painted: object[] = [];
+  const store = new FilterStore(null, (box) => painted.push(box));
+  const el = {};
+  const box = {};
+  let land: (pixels: unknown) => void = () => {};
+  const ctx = {
+    getImageData: () => new Promise((done) => (land = done)),
+  };
+  const surface = { getContext: () => ctx } as never;
+  assert.ok(store.read(store.at(el, '', box, 30, 20, 'k'), surface, ctx));
+  const kept = store.at(el, '', box, 40, 20, 'k');
+  assert.deepStrictEqual([kept.fresh, kept.reading], [false, true]);
+  land({ width: 30, height: 20, data: new Uint8ClampedArray(30 * 20 * 4) });
+  await new Promise((done) => setImmediate(done));
+  assert.deepStrictEqual([kept.reading, kept.raw], [false, null]);
+  assert.deepStrictEqual(painted, [box]);
+});
+
 // --- backdrop-filter ---------------------------------------------------------
 
 test('a backdrop filter is read into its functions under either name, and makes a box a stacking context and the containing block of the absolute boxes in it', async () => {
@@ -1738,11 +1761,37 @@ test("an inline box's blur reaches past its text, and is a float's in it too", a
   await waitForPixel(result.ctx, 150, 40, '#0000ff', {
     message: 'the float',
   });
-  const data = (await result.ctx.getImageData(26, 30, 1, 1)).data;
+  const data = await pixelsIn(result.ctx, {
+    x: 26,
+    y: 30,
+    width: 1,
+    height: 1,
+  });
   assert.ok(
     data[1] < 250 && data[1] > 100,
     `the glow four pixels before it: ${data.join()}`,
   );
+});
+
+test('a filtered shape in a mask masks by the luminance the filter made of it', async () => {
+  // WPT's css-masking/mask-svg-content/mask-with-filter: drawn as itself,
+  // its alpha was what the mask let through, whatever its colour
+  const result = await drawn(
+    '<style>body{margin:0}</style><svg width="120" height="60" ' +
+      'style="display:block"><filter id="f"><feGaussianBlur ' +
+      'stdDeviation="0.001"/></filter><mask id="m">' +
+      '<rect width="120" height="60" fill="white"/>' +
+      '<rect x="40" width="40" height="60" fill="black" filter="url(#f)"/>' +
+      '<rect x="80" width="40" height="60" fill="#808080" ' +
+      'filter="url(#f)"/></mask>' +
+      '<rect width="120" height="60" fill="#0000ff" mask="url(#m)"/></svg>',
+  );
+  await waitForPixel(result.ctx, 60, 30, '#ffffff', { message: 'under black' });
+  await waitForPixel(result.ctx, 100, 30, '#7f7fff', {
+    message: 'under grey',
+    tolerance: 4,
+  });
+  await waitForPixel(result.ctx, 20, 30, '#0000ff', { message: 'under white' });
 });
 
 test('a filter named in a data: URL is run over a block and over an inline box', async (t: TestContext) => {
@@ -2064,6 +2113,33 @@ test("a filter's amount and turn take a length of the element's units in a calcu
     parseFilter('hue-rotate(calc(sign(1em - 1px) * 2deg))', ctx),
     [{ fn: 'hue-rotate', angle: 2 }],
   );
+});
+
+test("a drop-shadow in currentColor runs as the element's colour, and a shorter list as the longer's functions at nothing at either end", () => {
+  // WPT's filter-interpolation-002 and -004: kept as the keyword, no colour
+  // mixed with it, and the list went over half way
+  const ctx = { em: 16, rem: 16, vw: 800, vh: 600, scale: 1 };
+  const style = {
+    color: '#ffffff',
+    colorSource: null,
+    filter: parseFilter('drop-shadow(0 0)', ctx),
+  };
+  assert.deepEqual(
+    interpolateField(
+      'filter',
+      colorEnd(style, 'filter'),
+      parseFilter('drop-shadow(20px 10px 30px #008000)', ctx),
+      0.5,
+    ),
+    [{ fn: 'drop-shadow', x: 10, y: 5, blur: 15, color: '#80c080' }],
+  );
+  const short = parseFilter('blur(6px)', ctx);
+  const long = parseFilter('blur(10px) hue-rotate(180deg)', ctx);
+  assert.deepEqual(interpolateField('filter', short, long, 0), [
+    { fn: 'blur', radius: 6 },
+    { fn: 'hue-rotate', angle: 0 },
+  ]);
+  assert.deepEqual(interpolateField('filter', short, long, 1), long);
 });
 
 test('none run to a filter list is that list at nothing at either end', () => {
@@ -3016,6 +3092,28 @@ test("an inline box's filter is run over what it has on its lines", async (t: Te
       message: 'unfiltered',
     },
   );
+});
+
+test('a filter runs over a box in which something that draws nothing reaches past the viewer', async (t: TestContext) => {
+  // WPT's filter-unbounded-child-in-layer-plane: a child faded to nothing,
+  // turned through its perspective's eye, has no end on the page, and the
+  // filter of all the box shows was dropped as too large to run
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  const { result, node } = await render(
+    '<style>body { margin: 0 } #f { position: relative; width: 200px;' +
+      ' height: 100px; perspective: 100px; filter: drop-shadow(60px 0 #0000ff) }' +
+      ' #f i { position: absolute; top: 0; left: 0; width: 2000px; height: 100px;' +
+      ' background: red; transform: rotateY(70deg); opacity: 0 }' +
+      ' #f b { position: absolute; top: 20px; left: 20px; width: 40px;' +
+      ' height: 40px; background: #00ff00 }</style>' +
+      '<div id="f"><i></i><b></b></div>',
+  );
+  const { x, y } = view(node).abs;
+  await waitForPixel(result.ctx, x + 100, y + 40, '#0000ff', {
+    message: 'its shadow',
+  });
+  await expectPixel(result.ctx, x + 40, y + 40, '#00ff00');
+  await expectPixel(result.ctx, x + 150, y + 40, '#ffffff');
 });
 
 test('a hidden drawing draws what is visible in it again, and what a filter makes of what is not', async (t: TestContext) => {
