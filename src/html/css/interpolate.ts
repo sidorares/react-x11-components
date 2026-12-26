@@ -987,6 +987,8 @@ function interpolateRatios(
 }
 
 const DISCRETE_RECORDS = new Set([
+  // what `font`'s longhands that a page reads and nothing draws are set to
+  'fontUnsaidText',
   // `overflow-clip-margin`'s length goes over with its box, as every engine
   // has it (WPT's css-overflow/overflow-no-interpolation, which passed while
   // `getComputedStyle` read the property as nothing)
