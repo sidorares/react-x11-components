@@ -1160,10 +1160,11 @@ function composed(
     case 'border': {
       const sides = ['width', 'style', 'color'].map((k) => four(k));
       if (sides.some((s) => !s || s.some((x) => x !== s[0]))) return '';
-      // the image is no part of what `border` can say otherwise
+      // the image is no part of what `border` can say otherwise, and one
+      // the block does not declare is not reset by it (WPT's
+      // border-shorthand-serialization)
       for (const [n, v] of IMAGE_RESET) {
-        const own = longhand(n);
-        if (own !== null && own !== v) return '';
+        if (longhand(n) !== v) return '';
       }
       return lineText(sides.map((s) => s![0]));
     }

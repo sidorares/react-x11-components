@@ -2929,6 +2929,50 @@ const ALIGN_SHORTHANDS: Record<string, readonly string[]> = {
   ...GRID_SHORTHANDS,
 };
 
+/** The other shorthands a block keeps as their longhands and writes back as
+ *  they compose, as `el.style` sets them: `true` for one the text a block
+ *  keeps says too, which the cascade reads. */
+const LISTED_SHORTHANDS: Record<string, boolean> = Object.assign(
+  Object.create(null),
+  {
+    overflow: true,
+    'overscroll-behavior': true,
+    'list-style': true,
+    'text-decoration': true,
+    transition: true,
+    animation: true,
+    'scroll-margin': true,
+    'scroll-margin-block': true,
+    'scroll-margin-inline': true,
+    'scroll-padding': true,
+    'scroll-padding-block': true,
+    'scroll-padding-inline': true,
+    'animation-range': false,
+    'scroll-timeline': false,
+    'view-timeline': false,
+    offset: false,
+    'text-box': false,
+    'position-try': false,
+    'column-rule': false,
+    'row-rule': false,
+    rule: false,
+  },
+);
+
+/** Every shorthand a block writes back from its longhands, the box's and
+ *  those of `LISTED_SHORTHANDS` alone in the text it keeps. */
+const READ_SHORTHANDS: Record<string, readonly string[]> = {
+  ...ALIGN_SHORTHANDS,
+};
+const KEPT_SHORTHANDS: Record<string, readonly string[]> = {
+  ...BOX_SHORTHANDS,
+};
+for (const name in LISTED_SHORTHANDS) {
+  const names = expandShorthand(name, 'none')!.map(([n]) => n);
+  READ_SHORTHANDS[name] = names;
+  if (LISTED_SHORTHANDS[name]) KEPT_SHORTHANDS[name] = names;
+}
+
 /** A declaration block as CSSOM serializes one (6.7.2), which is what a
  *  browser writes into a `style` attribute it changes: each declaration
  *  ended with a `;`, so that text appended to it is a declaration of its
@@ -3023,6 +3067,14 @@ function declarationsIn(block: string | null | undefined) {
           ? null
           : maskLonghands(specified ?? value);
       if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // and each shorthand of `LISTED_SHORTHANDS`, read the same way
+    if (LISTED_SHORTHANDS[d.prop] !== undefined) {
+      const longhands = listedLonghands(d.prop, value);
+      if (longhands === null) return [];
+      if (longhands) {
+        return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
+      }
     }
     // a colour is kept in its canonical form, a hex as the `rgb()` it is,
     // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
@@ -3130,6 +3182,9 @@ function supersededBackgrounds<D extends { prop: string; important: boolean }>(
 const CSS_WIDE_VALUE =
   /^\s*(?:inherit|initial|unset|revert|revert-layer|revert-rule)\s*$/i;
 
+/** A value that is none until something is substituted in it. */
+const PENDING_VALUE = /(?<![\w-])(?:var|env|attr)\(/i;
+
 /** The legacy name aliases of the UI properties (CSS UI 4, 7.2.2): the
  *  `-webkit-` name every engine reads `appearance` under, which a block
  *  keeps as `appearance` and reads back under both, and `word-wrap`
@@ -3209,8 +3264,29 @@ function standingDeclaration(
   return at >= 0 && coveredByAll(name) ? decls[at] : undefined;
 }
 
-/** The longhands of the alignment, gap and flex shorthands. */
-const ALIGN_LONGHAND = new Set(Object.values(ALIGN_SHORTHANDS).flat());
+/** What a shorthand of `LISTED_SHORTHANDS` declares, as its longhands: null
+ *  for a value it does not take, and undefined where it is no value yet, a
+ *  `var()` in it, which leaves the shorthand as written. */
+function listedLonghands(
+  name: string,
+  value: string,
+): readonly [string, string][] | null | undefined {
+  if (CSS_WIDE_VALUE.test(value)) {
+    const wide = value.trim().toLowerCase();
+    return READ_SHORTHANDS[name].map((n) => [n, wide]);
+  }
+  const specified = specifiedValue(name, value);
+  if (specified === null) return null;
+  if (specified === undefined && declarationTaken(name, value) === false) {
+    return null;
+  }
+  return specified === undefined
+    ? undefined
+    : (expandShorthand(name, specified) ?? undefined);
+}
+
+/** The longhands of the shorthands a block writes back. */
+const SHORTHAND_LONGHAND = new Set(Object.values(READ_SHORTHANDS).flat());
 
 /** A block's declarations with the alignment, gap and flex shorthands
  *  said where the block has all of a shorthand's longhands, each as
@@ -3220,7 +3296,8 @@ function withAlignShorthands(
   decls: { prop: string; value: string; important: boolean }[],
   stored = false,
 ): { prop: string; value: string; important: boolean }[] {
-  if (!decls.some((d) => ALIGN_LONGHAND.has(d.prop))) return decls;
+  if (!decls.some((d) => SHORTHAND_LONGHAND.has(d.prop))) return decls;
+  const table = stored ? KEPT_SHORTHANDS : READ_SHORTHANDS;
   const out: { prop: string; value: string; important: boolean }[] = [];
   const said = new Set<string>();
   for (const d of decls) {
@@ -3231,11 +3308,11 @@ function withAlignShorthands(
     // `align-content: last baseline`. Of the shorthands a longhand is in,
     // the one with the most longhands is tried first, and the next where
     // its value makes none: `grid`, then `grid-template` (CSSOM 6.7.2)
-    const shorthands = Object.keys(stored ? BOX_SHORTHANDS : ALIGN_SHORTHANDS)
-      .filter((s) => ALIGN_SHORTHANDS[s].includes(d.prop))
-      .sort((a, b) => ALIGN_SHORTHANDS[b].length - ALIGN_SHORTHANDS[a].length);
+    const shorthands = Object.keys(table)
+      .filter((s) => table[s].includes(d.prop))
+      .sort((a, b) => table[b].length - table[a].length);
     const composed = shorthands.find((shorthand) => {
-      const names = ALIGN_SHORTHANDS[shorthand];
+      const names = table[shorthand];
       const parts = names.map((n) => decls.find((e) => e.prop === n));
       if (!parts.every((p) => p && p.important === d.important)) return false;
       // nor where a declaration between its first longhand and its last is
@@ -3261,10 +3338,18 @@ function withAlignShorthands(
       ) {
         return false;
       }
-      const value = composeShorthand(
-        shorthand,
-        (n) => decls.find((e) => e.prop === n)?.value ?? null,
-      );
+      // a keyword every property takes is the shorthand's only where every
+      // longhand has it, and a substitution is of the longhand it is in
+      const first = parts[0]!.value;
+      const wide = parts.some((p) => CSS_WIDE_VALUE.test(p!.value));
+      if (wide && parts.some((p) => p!.value !== first)) return false;
+      if (parts.some((p) => PENDING_VALUE.test(p!.value))) return false;
+      const value = wide
+        ? first
+        : composeShorthand(
+            shorthand,
+            (n) => decls.find((e) => e.prop === n)?.value ?? null,
+          );
       if (!value) return false;
       out.push({ prop: shorthand, value, important: d.important });
       for (const n of names) said.add(n);
@@ -3375,7 +3460,7 @@ function pendingShorthandOverridden(
   decls: readonly { prop: string; value: string; important: boolean }[],
   found: { prop: string; value: string; important: boolean },
 ): boolean {
-  if (!/(?<![\w-])(?:var|env|attr)\(/i.test(found.value)) return false;
+  if (!PENDING_VALUE.test(found.value)) return false;
   const at = decls.lastIndexOf(found);
   const prefix = `${found.prop}-`;
   for (let i = at + 1; i < decls.length; i += 1) {
@@ -3400,12 +3485,24 @@ function declarationValue(
   // (WPT's variable-reference-shorthands and border-shorthand-keyword)
   if (found && pendingShorthandOverridden(decls, found)) return '';
   // a longhand a system font set says nothing of itself (CSS Fonts 4, 2.8)
-  if (found) return isSystemFontValue(found.value) ? '' : found.value;
+  if (found && (found.prop === name || name === 'all')) {
+    return isSystemFontValue(found.value) ? '' : found.value;
+  }
   if (name === 'all') return '';
-  const composed = composeShorthand(
-    name,
-    (longhand) => standingDeclaration(decls, longhand)?.value ?? null,
-  );
+  // a shorthand is its longhands as they stand, each its own declaration or
+  // the `all` before it, and says something only where they are all of one
+  // priority (CSSOM 6.7.2, `getPropertyValue`)
+  const read: { prop: string; value: string; important: boolean }[] = [];
+  const composed = composeShorthand(name, (longhand) => {
+    const d = standingDeclaration(decls, longhand);
+    if (d) read.push(d);
+    return d?.value ?? null;
+  });
+  // what no longhand was declared of after an `all` is the `all`'s
+  if (found && read.every((d) => d === found)) return found.value;
+  if (read.some((d) => d.important !== read[0].important)) return '';
+  const wide = read.find((d) => CSS_WIDE_VALUE.test(d.value));
+  if (wide && read.some((d) => d.value !== wide.value)) return '';
   return composed ?? '';
 }
 
