@@ -1825,8 +1825,12 @@ test('a scroll container in a vertical flow reaches as far past its last block a
             .join('') +
           '</div>',
       )
-      .join('');
+      .join('') +
+    // and a right-to-left one across, its end at its left
+    '<div class="t" id="rtl" style="direction:rtl;padding:0 5px">' +
+    '<div style="width:200px;height:9px;margin-left:-50px"></div></div>';
   const { el: node } = await renderScrolled(page, 400);
+  assert.equal(node.scrollStateOf(el(node, 'rtl'))!.width, 205);
   for (const mode of ['horizontal-tb', 'vertical-rl', 'vertical-lr']) {
     assert.deepEqual(
       held.map((_, i) => {

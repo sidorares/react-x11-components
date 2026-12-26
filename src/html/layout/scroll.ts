@@ -1270,26 +1270,24 @@ function reachOf(
           );
           [marginTop, marginRight, marginBottom, marginLeft] = put;
         }
+        // the end margin is the one away from the scroll origin, and as it
+        // is: at the left of a right-to-left scroller
+        const endLeft = origin?.endX === true;
+        const endTop = origin?.endY === true;
+        const x1 =
+          child.x + dx - (endLeft ? marginLeft : Math.max(0, marginLeft));
+        const y1 = child.y + dy - (endTop ? marginTop : Math.max(0, marginTop));
+        const right = x2 + (endLeft ? Math.max(0, marginRight) : marginRight);
+        const under = y2 + (endTop ? Math.max(0, marginBottom) : marginBottom);
         if (ox || oy) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
-          take(
-            child.x + dx - ox - Math.max(0, marginLeft),
-            child.y + dy - oy - Math.max(0, marginTop),
-            x2 - ox + marginRight,
-            y2 - oy + marginBottom,
-            false,
-          );
-        } else {
-          take(
-            child.x + dx - Math.max(0, marginLeft),
-            child.y + dy - Math.max(0, marginTop),
-            x2 + marginRight,
-            y2 + marginBottom,
-            false,
-          );
-        }
+          take(x1 - ox, y1 - oy, right - ox, under - oy, false);
+        } else take(x1, y1, right, under, false);
         // and its border box, where a negative one ends that inside it
-        if (marginRight < 0 || marginBottom < 0) {
+        if (
+          (endLeft ? marginLeft : marginRight) < 0 ||
+          (endTop ? marginTop : marginBottom) < 0
+        ) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
         }
       } else take(child.x + dx, child.y + dy, x2, y2, outOfFlow, true);
