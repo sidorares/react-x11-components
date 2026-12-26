@@ -83,6 +83,82 @@ metric(
 );
 
 metric(
+  'a base or an annotation narrower than its column is spread out in it, with half a share at each end',
+  async () => {
+    const at = (id: string, ruby: string, style = '') =>
+      `<p id=${id} style="font:20px/3 sans-serif;${style}"><ruby>${ruby}</ruby></p>`;
+    const { node } = await render(
+      at('note', '漢漢漢<rt>かか') +
+        at('base', '漢漢<rt>かかかかかか') +
+        at('words', 'WWWWWWWW<rt>a b c') +
+        at('one', '漢漢<rt>か') +
+        at('latin', 'WWWW<rt>abc') +
+        at('nowrap', '漢漢漢<rt>かか', 'white-space:nowrap') +
+        at('centre', '漢漢漢<rt>かか', 'ruby-align:center') +
+        at('none', '漢漢漢<rt>かか', 'text-justify:none'),
+    );
+    const el = view(node);
+    /** Where each run of a part's line starts and ends in its column. */
+    const runs = (id: string, which: 'base' | 'annotation') => {
+      const [column] = columnsIn(boxIn(el, id));
+      const part =
+        which === 'base' ? parts(column).base : parts(column).annotations[0];
+      const [line] = part.lines as LineBox[];
+      assert.equal(part.lines!.length, 1, id);
+      const spans = line.texts.flatMap((text) => {
+        const { layout, layoutLine, drawX } = text;
+        const letters: [number, number][] = [];
+        const natural = layout.lines[layoutLine];
+        for (let i = natural.start; i < natural.end; i += 1) {
+          letters.push([
+            drawX + layout.caretPosition(i).x - column.x,
+            drawX + layout.caretPosition(i + 1).x - column.x,
+          ]);
+        }
+        return letters;
+      });
+      return { spans, width: column.contentWidth };
+    };
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) < 0.1, `${what}: ${a}, not ${b}`);
+    /** Each letter `size` wide, spread out as `space-around` has it. */
+    const around = (id: string, which: 'base' | 'annotation', n: number) => {
+      const { spans, width } = runs(id, which);
+      assert.equal(spans.length, n, id);
+      const alone = runs('one', which);
+      const size =
+        which === 'base'
+          ? alone.width / 2
+          : alone.spans[0][1] - alone.spans[0][0];
+      const half = (width - n * size) / n / 2;
+      assert.ok(half > 1, `${id}: ${half}`);
+      spans.forEach(([start], i) =>
+        near(start, half + i * (size + 2 * half), `${id}, letter ${i}`),
+      );
+    };
+    around('note', 'annotation', 2);
+    around('nowrap', 'annotation', 2);
+    around('base', 'base', 2);
+    // words, by the spaces between them: three shares for the two and the ends
+    const words = runs('words', 'annotation');
+    const last = words.spans[words.spans.length - 1][1];
+    near(words.spans[0][0], words.width - last, 'words: as far from each end');
+    const latin = runs('latin', 'annotation');
+    const wide = latin.spans[2][1] - latin.spans[0][0];
+    assert.ok(words.spans[0][0] > 5, `${words.spans[0][0]}`);
+    assert.ok(last - words.spans[0][0] > wide + 20, 'words: apart');
+    // and in the middle where there is nowhere to share it, or none is
+    for (const id of ['one', 'latin', 'centre', 'none']) {
+      const { spans, width } = runs(id, 'annotation');
+      near(spans[0][0], width - spans[spans.length - 1][1], id);
+      for (let i = 1; i < spans.length; i += 1) {
+        near(spans[i][0], spans[i - 1][1], `${id}: together`);
+      }
+    }
+  },
+);
+
+metric(
   'ruby-align: space-between spreads a base or an annotation out to its column, its one line too',
   async () => {
     // a line the column is wider than is justified, as text-align-last:

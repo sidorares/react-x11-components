@@ -9919,6 +9919,13 @@ export interface RubyColumn {
  *  annotation belongs (`wrapAnnotations`). */
 const ANNOTATION_HOLDERS = new WeakSet<Box>();
 
+/** Each base and annotation block `ruby-align: space-around` sets, and the
+ *  style its line is spread out in, where it has room and anywhere to share
+ *  it (`spreadApart`); its own centres it. */
+export const RUBY_SPREAD = new WeakMap<Box, ComputedStyle>();
+/** Whether there has been any, so that a page with none asks no block. */
+export const spreads = { any: false };
+
 /** Each ruby column the fix-up made, by its box. */
 export const RUBY_COLUMNS = new WeakMap<Box, RubyColumn>();
 
@@ -9982,16 +9989,12 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
     // aligned as its base says, which inherits the ruby's where it says
     // nothing of its own
     const first = bases[0]?.[0];
-    const base = new Box(
-      'block',
-      null,
-      rubyBlockStyle(
-        anonymous,
-        ruby.style,
-        first && first.kind !== 'text'
-          ? passiveValue(first.style.passiveInherited, 'ruby-align')
-          : align,
-      ),
+    const base = rubyBlock(
+      anonymous,
+      ruby.style,
+      first && first.kind !== 'text'
+        ? passiveValue(first.style.passiveInherited, 'ruby-align')
+        : align,
     );
     box.append(base);
     for (let i = 0; i < bases.length; i++) {
@@ -10014,14 +10017,10 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
       positions.push(
         passiveValue(container.style.passiveInherited, 'ruby-position'),
       );
-      const holder = new Box(
-        'block',
-        null,
-        rubyBlockStyle(
-          anonymous,
-          unit[0].style,
-          passiveValue(unit[0].style.passiveInherited, 'ruby-align'),
-        ),
+      const holder = rubyBlock(
+        anonymous,
+        unit[0].style,
+        passiveValue(unit[0].style.passiveInherited, 'ruby-align'),
       );
       for (const child of unit) holder.append(child);
       ANNOTATION_HOLDERS.add(holder);
@@ -10163,6 +10162,20 @@ function wrapAnnotations(box: Box, anonymous: AnonymousStyle): void {
   if (ruby) fixUpRuby(ruby, anonymous);
 }
 
+/** A ruby column's base or annotation block, aligned as `align` says. */
+function rubyBlock(
+  anonymous: AnonymousStyle,
+  parent: ComputedStyle,
+  align: string,
+): Box {
+  const box = new Box('block', null, rubyBlockStyle(anonymous, parent, align));
+  if (align === 'space-around') {
+    RUBY_SPREAD.set(box, rubyBlockStyle(anonymous, parent, 'space-between'));
+    spreads.any = true;
+  }
+  return box;
+}
+
 /** The style of a ruby column's base or annotation block: its parent's,
  *  as an anonymous block's, set in the middle of the column but where
  *  `ruby-align` says to start it. One per parent and alignment, and among
@@ -10187,10 +10200,13 @@ function rubyBlockStyle(
     style = copyStyle(anonymous(parent, 'block'));
     // `space-between` shares the room out between the content's letters
     // and words, its last line too, as a justified line does
-    // (CSS Ruby 1, 4.1); `space-around` is centred
+    // (CSS Ruby 1, 4.1), whether its text wraps or not; `space-around` is
+    // centred until its line says there is anywhere to share it
     if (align === 'space-between') {
       style.textAlign = 'justify';
       style.textAlignLast = 'justify';
+      if (style.whiteSpace === 'nowrap') style.whiteSpace = 'normal';
+      else if (style.whiteSpace === 'pre') style.whiteSpace = 'pre-wrap';
     } else style.textAlign = align === 'start' ? 'start' : 'center';
     byAlign.set(align, style);
     (ANONYMOUS_MADE.get(anonymous) as Set<ComputedStyle> | undefined)?.add(

@@ -13292,6 +13292,48 @@ function sharesIn(
   return { before, shares };
 }
 
+/**
+ * How many places the one line a ruby's base or annotation is on shares room
+ * out between, were it justified in `style` (`sharesIn`): none where it is on
+ * more lines, or has anything on it but text.
+ */
+export function sharesOnLine(
+  lines: readonly LineBox[],
+  style: ComputedStyle,
+): number {
+  if (lines.length !== 1 || style.textJustify === 'none') return 0;
+  const [line] = lines;
+  if (line.atomics.length || line.edges?.length) return 0;
+  const { between } = justification(style);
+  const state = { shared: true, owed: false };
+  let count = 0;
+  for (let i = 0; i < line.texts.length; i += 1) {
+    const { layout, layoutLine } = line.texts[i];
+    const text = layoutTextOf(layout);
+    const natural = layout.lines[layoutLine];
+    if (text === null || !natural) return 0;
+    let { end } = natural;
+    // the spaces the line ends on hang
+    while (
+      i === line.texts.length - 1 &&
+      end > natural.start &&
+      /\s/.test(text[end - 1])
+    ) {
+      end -= 1;
+    }
+    const { before, shares } = sharesIn(
+      text,
+      natural.start,
+      end,
+      state,
+      between,
+      () => true,
+    );
+    count += before + shares.length;
+  }
+  return count;
+}
+
 /** The runs' text before offset `end`, cut where it falls in one. */
 function runsBefore(runs: TextRun[], end: number): TextRun[] {
   const out: TextRun[] = [];

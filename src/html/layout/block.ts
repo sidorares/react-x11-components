@@ -202,6 +202,8 @@ import {
   FOREIGN_ROOTS,
   LINE_BOX_RAISES,
   RUBY_COLUMNS,
+  RUBY_SPREAD,
+  spreads,
   SHIFTED_LINES,
   STICKY_SIZES,
   TEXT_RAISES,
@@ -241,6 +243,7 @@ import {
   isButton,
   joinsBefore,
   layoutInline,
+  sharesOnLine,
   lineHeightMultiplier,
   overflowStyleOf,
   spaceBreaksOnly,
@@ -4179,6 +4182,9 @@ function layoutInlineContent(
     if (!placeRubyTabs(box, ctx, result, contentWidth)) break;
     result = lay();
   }
+  const spread =
+    spreads.any && !floated && !firstLine ? RUBY_SPREAD.get(box) : undefined;
+  if (spread) result = spreadApart(box, spread, options, result);
   if (
     firstLine &&
     !restyled &&
@@ -4243,6 +4249,43 @@ function layoutInlineContent(
   }
   box.lines = result.lines;
   return result.height;
+}
+
+/**
+ * A ruby's base or annotation as `ruby-align: space-around` sets it, narrower
+ * than its column (CSS Ruby 1, 4.1): the room shared out between its letters
+ * and words as in a justified line, with half a share before the first and
+ * after the last. `centred` is its lines in the middle of the column, which is
+ * where one letter stays.
+ */
+function spreadApart(
+  part: Box,
+  spread: ComputedStyle,
+  options: InlineOptions,
+  centred: InlineResult,
+): InlineResult {
+  const room = options.width - (centred.lines[0]?.width ?? 0);
+  if (!(room > 0.01) || !Number.isFinite(room)) return centred;
+  const count = sharesOnLine(centred.lines, spread);
+  if (!count) return centred;
+  const half = room / (count + 1) / 2;
+  const own = part.style;
+  let result: InlineResult;
+  // what a line reads of its alignment it reads of its block
+  part.style = spread;
+  try {
+    result = layoutInline(part, {
+      ...options,
+      width: options.width - 2 * half,
+    });
+  } finally {
+    part.style = own;
+  }
+  if (result.lines.length !== 1) return centred;
+  const [line] = result.lines;
+  line.x += half;
+  for (const text of line.texts) text.drawX += half;
+  return result;
 }
 
 /**

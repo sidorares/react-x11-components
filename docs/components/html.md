@@ -11022,8 +11022,11 @@ of a segment and the n-th annotation of each level after it, a level of one
 annotation over several bases spanning them, and a `ruby-base-container` or a
 `ruby-text-container` of several being its bases or its annotations.
 A column is an atomic inline, so a line breaks between columns and never
-inside one, as wide as the widest of what it holds, each part centred in it
-but where `ruby-align: start` says otherwise.
+inside one, as wide as the widest of what it holds.
+A part narrower than that is set in it by `ruby-align`: spread out, with half a
+share of the room at each end, under `space-around`, the initial value, as a
+justified line shares it, so between Chinese and Japanese letters and between
+words, and in the middle where it has one letter or one word.
 An annotation is set against the edge of its base's font, above its ascent or
 below its descent by `ruby-position`, and a line grows only by what an
 annotation reaches past it: one the line's leading has room for grows nothing,
@@ -11037,7 +11040,7 @@ columns, and any other is dropped.
 An annotation outside a ruby is in an anonymous one over an empty base.
 The UA sheet sets an annotation at half its base's size, on a line of
 `line-height: normal`, with `rp` hidden.
-Not here: `ruby-align`'s `space-between` and `space-around`, which centre;
+Not here: `space-around` on a part of more than one line, which centres;
 `ruby-overhang: auto`, which overhangs nothing, so an annotation wider than
 its base widens its column and pushes the text beside it apart; an overhang
 over anything but a space, such as the punctuation a `text-spacing-trim`
