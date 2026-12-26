@@ -5424,6 +5424,8 @@ line's and an inline flex box's first. The legacy rule that stands a block
 container that clips on its bottom margin edge is `auto`'s alone, and
 `vertical-align` sets the property back to `auto` (`applyDeclaration`), since
 it is its shorthand.
+A `<textarea>` holds no line here, its text being its widget's, so where its
+first line stands is noted as it is built (`CONTROL_BASELINES`' `line`).
 
 **An inline box's `text-box-trim` trims its content area and nothing else**
 (`trimmedExtent`, CSS Inline 3, 5.1): the ascent and descent its fragments'
@@ -12992,6 +12994,14 @@ keeps no raster, an inline one as much as an image (`keptAs`). **`keptAs` asks
 that of the tree, never of the last draw**: a drawing told of a change is made
 again and asked before it is drawn, and answered from what a draw had read, it
 found the raster of another moment and stood still on it.
+**An element's classes are `classOf`'s to the cascade**, since SMIL may have
+it in others than its `class` says (`animateClass`): anything new that reads
+an element's classes for its rules asks it, and what a page reads of the
+attribute does not. And **elements whose begin and end lists lead into a ring
+of syncbases are run through together, in time order** (`Ring` in `smil.ts`),
+from where the last pass stopped for as long as their attributes and the
+times events gave them stand: worked out one at a time, an element in the
+middle of its own list has no intervals, and each ran once.
 
 **On macOS a clip that is not a rectangle of whole pixels is a mask**, and
 CoreGraphics draws through one at some four times the cost of a
@@ -15029,6 +15039,14 @@ on its way, the blurred picture stayed round the frame's mount. And
 **`_framePicture` itself is ungated**: a view transition captures its old
 state through it before it has a `_vt`, so the gate is the paint's
 (`_filteredFramePicture`).
+
+**A frame drawn as a picture is looked at again until it is as it was
+reported, never until it is some way in particular** (`_linkPictured`,
+`_picturedForeign`). A look that finds a change reports the frames, which
+looks again: asked whether the frame is of another origin and not whether that
+moved, a sandboxed frame under a turn or a `blur()` was reported until the stack
+ran out. So anything new a look asks of a frame is compared with what the last
+report was made from.
 
 **A frame no mount can stand for is drawn the same way, its mount hidden**
 (`unmountedOf` in `media.ts`): one drawn through a turn, a skew or a

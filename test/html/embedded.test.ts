@@ -38,6 +38,7 @@ import {
   findById,
   h,
   metric,
+  scriptedPage,
   view,
 } from './harness.js';
 
@@ -839,6 +840,63 @@ for (const [name, style, at, not] of [
     assert.deepStrictEqual([rect.width, rect.height], [100, 100]);
     assert.ok(isNear(await pixel(at[0], at[1]), [0, 0, 0], 8), 'its square');
     assert.ok(isNear(await pixel(not[0], not[1]), [255, 255, 255], 8), 'moved');
+  });
+}
+
+const sandboxed = (style: string, held: string) =>
+  `<iframe sandbox style="${style}" srcdoc="${held.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`;
+
+for (const [name, style, wraps] of [
+  ['turned', 'transform:rotate(180deg)', null],
+  ['cut by a path', 'clip-path:circle(20px)', null],
+  ['blurred', 'filter:blur(1px)', null],
+  ['turned, with a frame of its own', 'transform:rotate(180deg)', 'sandboxed'],
+  ['in a turned frame of the page', 'transform:rotate(180deg)', 'same origin'],
+] as const) {
+  (SCRIPTS_CONTAINED && FONTS ? test : test.skip)(
+    `a page that runs scripts draws a sandboxed frame ${name}`,
+    async () => {
+      // the page threw "Maximum call stack size exceeded" as it was drawn
+      const size = 'border:0;display:block;width:80px;height:60px;';
+      const blue = '<body style="margin:0;background:#0000ff">';
+      const body = (held: string) => `<body style="margin:0">${held}`;
+      const frame =
+        wraps === null
+          ? sandboxed(size + style, blue)
+          : wraps === 'sandboxed'
+            ? sandboxed(size + style, body(sandboxed(size, blue)))
+            : sandboxed(size + style, body(sandboxed(size, blue))).replace(
+                '<iframe sandbox ',
+                '<iframe ',
+              );
+      const page = await scriptedPage(
+        `${frame}<script>console.log('ran')</script>`,
+      );
+      await page.until('ran');
+      let at: Awaited<ReturnType<typeof pixelAt>> = [0, 0, 0];
+      for (let i = 0; i < 100 && !isNear(at, [0, 0, 255], 8); i += 1) {
+        await act(() => new Promise((r) => setTimeout(r, 20)));
+        at = await pixelAt(page.result.ctx, 40, 30);
+      }
+      assert.ok(isNear(at, [0, 0, 255], 8), `its middle is drawn: ${at}`);
+    },
+  );
+}
+
+for (const [name, style, x, grey] of [
+  ['turned', 'transform:rotate(90deg)', 95, 0],
+  ['under a filter', 'filter:invert(0.5)', 5, 128],
+] as const) {
+  test(`a sandboxed frame ${name} is drawn as a picture, and looked at again once a time`, async () => {
+    // of another origin, it was reported again each time it was looked at,
+    // which looked at it again, till the stack ran out and nothing was drawn
+    const { asked, at } = await framedUnder(style, ' sandbox=""', '', [
+      x,
+      5,
+      [grey, grey, grey],
+    ]);
+    assert.ok(asked.at(-1)?.veiled, 'its mount shows nothing');
+    assert.ok(isNear(await at(x, 5), [grey, grey, grey], 8), 'its square');
   });
 }
 
