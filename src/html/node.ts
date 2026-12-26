@@ -869,6 +869,20 @@ import { FRAME_VIEWPORTS } from './frame-viewport.js';
 /** The element name — registration key, `node.kind` and JSX tag alike. */
 export const ELEMENT = 'htmlview';
 
+/** The stand-ins read of the `Link` header of the response a document came
+ *  in (`HtmlViewNode._headerLinks`), by the document: a frame's has a second
+ *  view, which asks for the same preloads and no more. */
+const HEADER_LINKS = new WeakMap<
+  Document,
+  {
+    headers: unknown;
+    earlyHints: unknown;
+    links: Element[];
+    /** Its realm's to fetch (`onHeaderLink`), until the host is told. */
+    theirs: Element[];
+  }
+>();
+
 /** The ntk connection a node is built against, derived from `Node`'s own
  *  constructor rather than named, so it cannot drift from core's. */
 export type NtkApp = ConstructorParameters<typeof Node>[2];
@@ -4428,21 +4442,12 @@ export class HtmlViewNode extends Node {
       }
     }
     if (props.onHeaderLink) {
-      for (const el of this._headerLinksOf?.theirs.splice(0) ?? []) {
+      const theirs = HEADER_LINKS.get(this._source.document)?.theirs;
+      for (const el of theirs?.splice(0) ?? []) {
         props.onHeaderLink(el, this._source.document);
       }
     }
   }
-
-  /** The document the `Link` header's preloads were read for, and them. */
-  private _headerLinksOf: {
-    document: Document;
-    headers: unknown;
-    earlyHints: unknown;
-    links: Element[];
-    /** Its realm's to fetch (`onHeaderLink`), until the host is told. */
-    theirs: Element[];
-  } | null = null;
 
   /**
    * A stand-in `<link>` for each `rel=preload` link of the `Link` header of
@@ -4461,9 +4466,9 @@ export class HtmlViewNode extends Node {
   private _headerLinks(): Element[] {
     const props = this._props();
     const document = this._source.document;
-    const kept = this._headerLinksOf;
+    const kept = HEADER_LINKS.get(document);
     if (
-      kept?.document === document &&
+      kept &&
       kept.headers === props.headers &&
       kept.earlyHints === props.earlyHints
     ) {
@@ -4547,13 +4552,12 @@ export class HtmlViewNode extends Node {
       read(props.earlyHints, true);
     }
     read(props.headers ?? [], false);
-    this._headerLinksOf = {
-      document,
+    HEADER_LINKS.set(document, {
       headers: props.headers,
       earlyHints: props.earlyHints,
       links,
       theirs,
-    };
+    });
     return links;
   }
 

@@ -29,7 +29,6 @@ import type {
   EmbeddedRect,
   HtmlProps,
   ResourceRequest,
-  ResourceResult,
 } from '../index.js';
 import { hx } from '../hx.js';
 import { throughWorker, useScripts } from './hook.js';
@@ -42,6 +41,8 @@ import {
   SB_PROPAGATES,
   SB_TOP_GESTURE,
 } from './sandbox.js';
+import { DocumentFetches } from './scripted.js';
+import type { DocumentFetchSeams } from './scripted.js';
 import { frameSessionOf, showBare } from './session.js';
 import { linkOpener, linkTarget, navigableFor } from './target.js';
 
@@ -214,6 +215,10 @@ function parentOf(
   return { url: host.url, policy: host.documentReferrerPolicy() };
 }
 
+/** What each frame's document fetches with, for as long as it is one: a
+ *  document has more views than one in its life (`DocumentFetches`). */
+const FETCHES = new WeakMap<Document, DocumentFetches>();
+
 /** Where each frame's document is scrolled to, in CSS pixels: its pane is
  *  its view's, which goes as the frame stops being drawn, and the next one
  *  starts there. */
@@ -280,6 +285,21 @@ function FrameDocument({
   // a document of the page realm's has its own policies held to its styles,
   // before its view first styles it (`frameStylePolicies`): made once
   if (!realm) host.frameStylePolicies(document);
+  // what it fetches is told to its own page, where it has one, and is the
+  // document's whichever view of it asks: its realm is its container's to
+  // say, since a view may ask before it is bound to it, or after it was
+  const view = useRef({}).current;
+  const own = () => context.parent.realmOf(document);
+  const fetchSeams: DocumentFetchSeams = {
+    document: () => document,
+    host: () => own()?.host ?? null,
+    baseUrl: () => base ?? url,
+    blobBytes: (blob) =>
+      own()?.blobBytes(blob) ?? context.parent.blobBytes(blob),
+  };
+  let fetches = FETCHES.get(document)!;
+  if (fetches) fetches.seams = fetchSeams;
+  else FETCHES.set(document, (fetches = new DocumentFetches(fetchSeams)));
   const seams: ScriptsOptions = {
     ...outer,
     // what its own response said of it — its policies, its sandbox — and
@@ -349,6 +369,10 @@ function FrameDocument({
       session,
       () => scripts.runner?.() ?? null,
     ),
+    // its scripts as the rest of what it asks for: entries of its own
+    // page's, and its own preloads'
+    load: (loaded, element, cors, type, asker, encoding, by = fetches) =>
+      outer.load(loaded, element, cors, type, asker, encoding, by),
     undrawn,
   };
   // whether the viewport shows scroll bars, as its document's root and the
@@ -555,16 +579,21 @@ function FrameDocument({
       // and for a sandbox no cookie that is the site's alone, where the
       // page's own had the page's
       onResource: (request: ResourceRequest) =>
-        throughWorker(
-          scripts,
-          asked(request),
-          look.onResource,
-          // a local document of no realm of its own has the policies of the
-          // one it is in (CSP 3, 4.2.1)
-          !realm && /^(about:|blob:|data:)/i.test(url)
-            ? context.parent.host
-            : null,
-        ) as Promise<ResourceResult | null>,
+        fetches.resource(
+          request,
+          (timed) =>
+            throughWorker(
+              scripts,
+              asked(timed),
+              look.onResource,
+              // a local document of no realm of its own has the policies of the
+              // one it is in (CSP 3, 4.2.1)
+              !realm && /^(about:|blob:|data:)/i.test(url)
+                ? context.parent.host
+                : null,
+            ),
+          view,
+        ),
       onLink: (href, ev) => {
         let link = handle.elementAt(ev.x, ev.y);
         while (link && link.name !== 'a' && link.name !== 'area') {
