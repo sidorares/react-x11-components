@@ -71,6 +71,8 @@ import {
 } from './page-channels.js';
 import type { ChannelEnd } from './page-channels.js';
 import type { HtmlCacheAnswer, HtmlCacheAsk } from '../cache-storage.js';
+import { arrived, besideText } from './shared-memory.js';
+import type { Beside } from './shared-memory.js';
 
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 declare const performance: { now(): number; timeOrigin: number };
@@ -217,7 +219,7 @@ export type FromWorker =
   /** A worker's pressure connection, over the page's seam. */
   | { kind: 'pressure'; id: number; source: string }
   | { kind: 'pressure'; id: number; stop: true }
-  | { kind: 'message'; data: string }
+  | { kind: 'message'; data: string; memory?: Beside }
   | {
       kind: 'error';
       message: string;
@@ -237,7 +239,13 @@ export type FromWorker =
   /** A worker's own `Worker` (HTML 10.2.6.3): started, posted to and ended
    *  by this process, which is where its thread runs. */
   | { kind: 'nested'; op: 'start'; child: number; init: WorkerInit }
-  | { kind: 'nested'; op: 'post'; child: number; data: string }
+  | {
+      kind: 'nested';
+      op: 'post';
+      child: number;
+      data: string;
+      memory?: Beside;
+    }
   | { kind: 'nested'; op: 'end'; child: number }
   /** A `BroadcastChannel` of the worker's opened, posted to or closed
    *  (`HostSeams.broadcast`): every channel of the process is this one's.
@@ -250,14 +258,16 @@ export type FromWorker =
       origin: string;
       name: string;
       message: string;
+      memory?: Beside;
     }
   | TransportAsk
   | SocketAsk
   | ChannelRelay;
 
-/** What this side tells the thread. */
+/** What this side tells the thread. A message has the shared memory its text
+ *  names beside it (`shared-memory.ts`), both ways. */
 export type ToWorker =
-  | { kind: 'message'; data: string }
+  | { kind: 'message'; data: string; memory?: Beside }
   /** Let go of the GPU contexts: it is to end. */
   | { kind: 'releaseGpu' }
   /** What a service worker's registry says to its realm. */
@@ -270,7 +280,7 @@ export type ToWorker =
   /** A pressure source's state, for one of the worker's connections. */
   | { kind: 'pressure'; id: number; state: string; time: number }
   /** What another channel of the worker's channel's posted. */
-  | { kind: 'bc'; id: number; message: string }
+  | { kind: 'bc'; id: number; message: string; memory?: Beside }
   | {
       kind: 'fetched';
       id: number;
@@ -286,7 +296,13 @@ export type ToWorker =
   | { kind: 'lock'; id: number; stolen?: true }
   /** What a worker's own `Worker` said: a message, or an error, by the
    *  number the worker knows it by. */
-  | { kind: 'nested'; op: 'message'; child: number; data: string }
+  | {
+      kind: 'nested';
+      op: 'message';
+      child: number;
+      data: string;
+      memory?: Beside;
+    }
   | {
       kind: 'nested';
       op: 'error';
@@ -1005,11 +1021,16 @@ export class PageWorkers implements PageWorkersLike {
       const message: ToWorker = {
         kind: 'message',
         data: JSON.stringify({ r, t: data }),
+        memory: besideText(data),
       };
       thread.owner._running.get(thread.id)?.thread.postMessage(message);
       return;
     }
-    const message: ToWorker = { kind: 'message', data };
+    const message: ToWorker = {
+      kind: 'message',
+      data,
+      memory: besideText(data),
+    };
     this._running.get(id)?.thread.postMessage(message);
   }
 
@@ -1141,8 +1162,11 @@ export class PageWorkers implements PageWorkersLike {
             kind: 'bc',
             id: channel,
             message,
+            memory: besideText(message),
           } satisfies ToWorker);
         },
+        frozen: () => this._kept,
+        evict: () => this._seams.letGo(),
       };
       running.channels.set(m.id, { key, end });
       openChannel(key, end);
@@ -1151,6 +1175,7 @@ export class PageWorkers implements PageWorkersLike {
     const channel = running.channels.get(m.id);
     if (!channel) return;
     if (m.op === 'post') {
+      arrived(m.memory, true);
       postChannel(channel.key, channel.end, m.message, (fn) =>
         setTimeout(fn, 0),
       );
@@ -1418,7 +1443,15 @@ export class PageWorkers implements PageWorkersLike {
             ...this._seams,
             message: (sub, data) => {
               const child = childOf(sub);
-              if (child) told({ kind: 'nested', op: 'message', child, data });
+              if (child) {
+                told({
+                  kind: 'nested',
+                  op: 'message',
+                  child,
+                  data,
+                  memory: besideText(data),
+                });
+              }
             },
             error: (sub, message, filename, line, column) => {
               const child = childOf(sub);
@@ -1452,8 +1485,10 @@ export class PageWorkers implements PageWorkersLike {
     }
     const sub = running.nested?.ids.get(m.child);
     if (sub === undefined) return;
-    if (m.op === 'post') running.nested!.workers.post(sub, m.data);
-    else {
+    if (m.op === 'post') {
+      arrived(m.memory);
+      running.nested!.workers.post(sub, m.data);
+    } else {
       running.nested!.workers.end(sub);
       running.nested!.ids.delete(m.child);
     }
@@ -1661,6 +1696,7 @@ export class PageWorkers implements PageWorkersLike {
         if (this._ending.has(running)) void running.thread.terminate();
         return;
       case 'message': {
+        arrived(m.memory);
         // a shared worker's, to the realm it is for
         const shared = this._shares.get(id);
         if (shared && m.data.startsWith('{"r":')) {

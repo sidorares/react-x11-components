@@ -246,6 +246,7 @@
     "@lezer/highlight": "^1.0.0",
     "@libav.js/variant-webm-vp9": ">=6.10.9 <7.0.0",
     "@lydell/node-pty": "^1.0.0",
+    "hyphen": "^1.14.1",
     "jxl-oxide-wasm": ">=0.12.6 <0.13.0",
     "node-pty": "^1.0.0",
     "ondine": ">=0.0.3 <0.1.0",
@@ -269,6 +270,9 @@
       "optional": true
     },
     "@lydell/node-pty": {
+      "optional": true
+    },
+    "hyphen": {
       "optional": true
     },
     "jxl-oxide-wasm": {
@@ -312,6 +316,7 @@
     "esbuild": "^0.28.1",
     "eslint": "^9.32.0",
     "globals": "^17.8.0",
+    "hyphen": "^1.14.1",
     "jxl-oxide-wasm": "^0.12.6",
     "ondine": "^0.0.3",
     "pngjs": "^7.0.0",
