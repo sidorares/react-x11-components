@@ -4426,6 +4426,10 @@ export class DomShared {
    *  does (`PageWorkers.start`), where a realm's own map made each a thread
    *  of its own. */
   readonly sharedWorkers = new Map<string, SharedThread>();
+  /** An opaque response one of the page's realms hands another, which takes
+   *  it by its token straight after (`heldOut`, `heldIn`). */
+  heldOut: { token: string; response: FetchResponse; from: DomHost } | null =
+    null;
   /** A frame's document that went captured its old state for a
    *  cross-document view transition (`vtOutbound`): what the document shown
    *  in the frame in its place takes as it is revealed (`vtInbound`) — the
@@ -16141,6 +16145,33 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._cacheOp(Number(a), text(b));
         return null;
+      },
+    ],
+    // an opaque response a realm holds here by a number, handed to another
+    // realm of the page's: out as a token, and in by it, where the two are of
+    // one origin-domain
+    [
+      'heldOut',
+      function (op, a, b, c, d) {
+        const response = this._opaques.get(Number(a));
+        if (!response) return null;
+        const token = crypto.randomUUID();
+        this._s.heldOut = { token, response, from: this };
+        return token;
+      },
+    ],
+    [
+      'heldIn',
+      function (op, a, b, c, d) {
+        const out = this._s.heldOut;
+        this._s.heldOut = null;
+        if (!out || out.token !== a || !this.sameOriginDomainWith(out.from)) {
+          return null;
+        }
+        if (out.from._credentialed.has(out.response)) {
+          this._credentialed.add(out.response);
+        }
+        return this._hold(out.response);
       },
     ],
     // a body a `put` or an `addAll` hands over before its batch, as base64,

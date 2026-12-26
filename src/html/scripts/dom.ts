@@ -44673,6 +44673,11 @@ export function installDom(
       copy._held = this._held;
       return copy;
     }
+    /** What another realm of the page's takes an opaque response of this
+     *  one's by, whose host has another's numbers (`responseHere`). */
+    _heldOut(): Any {
+      return this._held === null ? null : call('heldOut', this._held);
+    }
     static error(): Any {
       return new Response(null, {
         [RESPONSE_MADE]: true,
@@ -51604,6 +51609,27 @@ export function installDom(
     response._held = head.held ?? null;
     return response;
   };
+  /** Whether a value is a `Response`, whichever realm of the page's made it
+   *  (Web IDL 3.2.16). */
+  const isResponse = (x: Any): boolean =>
+    x instanceof Response ||
+    (!!x &&
+      typeof x === 'object' &&
+      Object.prototype.toString.call(x) === '[object Response]' &&
+      typeof x._heldOut === 'function');
+  /** One another realm made as this realm's own, its body read through. */
+  const responseHere = (x: Any): Any => {
+    if (x instanceof Response) return x;
+    const { status, statusText, headers, url, redirected, type, body } = x;
+    const made = responseFrom(
+      { status, statusText, headers: [...headers], url, redirected, type },
+      null,
+    );
+    const token = x._heldOut();
+    if (typeof token === 'string') made._held = call('heldIn', token) ?? null;
+    if (body) made._stream = bodyHere(body);
+    return made;
+  };
   const SW = serviceWorkersApi({
     call: call as Any,
     entry: (name: string, fn: () => Any) => {
@@ -51664,7 +51690,6 @@ export function installDom(
     input: () => input(),
     DOMException,
     Request,
-    Response,
     fetch,
     bytesOfBase64,
     base64OfBytes,
@@ -51678,7 +51703,12 @@ export function installDom(
         response._bodyUsed = true;
       });
     },
-    disturbed: (response: Any) => bodyUnusable(response),
+    disturbed: (response: Any) =>
+      response instanceof Response
+        ? bodyUnusable(response)
+        : response.bodyUsed || !!response.body?.locked,
+    isResponse,
+    responseHere,
     responseFrom,
     requestFrom,
     idlAttributes,
@@ -69870,7 +69900,8 @@ export function installDom(
         }
       });
     const bytesOf = async (source: Any, name: string): Promise<Any> => {
-      const response = await source;
+      const given = await source;
+      const response = isResponse(given) ? responseHere(given) : given;
       if (!(response instanceof Response)) {
         throw new TypeError(
           `WebAssembly.${name}(): Argument 0 must be provided and must be a Response or Response promise`,
