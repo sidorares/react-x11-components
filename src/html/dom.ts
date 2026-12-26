@@ -2490,6 +2490,10 @@ export interface DocumentFacts {
   refusedSheets: { element: Element; text: string }[];
   /** `<title>`, when the document had one. */
   title: string | null;
+  /** The `content` of each `<meta name="color-scheme">`, in tree order: the
+   *  page's supported colour schemes are the first that is a `color-scheme`
+   *  value (HTML 4.2.5.4). */
+  schemes: string[];
   /** The first `<base>` with an `href`, as written: the document's base URL
    *  wherever in the document it stands (HTML 2.5.3). */
   base: string | null;
@@ -3405,6 +3409,7 @@ export class HtmlSource {
       pictures: was.pictures.slice(),
       refusedSheets: was.refusedSheets.slice(),
       drawings: was.drawings.slice(),
+      schemes: was.schemes.slice(),
       scanned: this.revision,
     };
     const opaque = this.scripting ? NON_RENDERED_SCRIPTING : NON_RENDERED;
@@ -3734,6 +3739,9 @@ function scanElements(
       continue;
     } else if (tag === 'title' && facts.title === null && !isForeign(el)) {
       facts.title = rawTextOf(el).trim();
+    } else if (tag === 'meta' && namesScheme(el)) {
+      const content = attr(el, 'content')?.trim();
+      if (content) facts.schemes.push(content);
     } else if (tag === 'base' && facts.base === null && !isForeign(el)) {
       const href = attr(el, 'href');
       // the first one's, where the document's policies let it be the base
@@ -3745,6 +3753,14 @@ function scanElements(
     }
   }
   return true;
+}
+
+/** Whether a `<meta>` is a `color-scheme`'s. */
+function namesScheme(el: Element): boolean {
+  return (
+    (attr(el, 'name') ?? '').trim().toLowerCase() === 'color-scheme' &&
+    !isForeign(el)
+  );
 }
 
 /** Whether an element is inside an `<svg>`. */
@@ -3799,6 +3815,15 @@ function changesFacts(changes: readonly HtmlChange[]): boolean {
         continue;
       }
       if (FACT_TAGS.has(tag)) return true;
+      // a page's other `<meta>`s, its social cards' among them, say nothing
+      // the scan reads
+      if (
+        tag === 'meta' &&
+        (change.attributeName.toLowerCase() === 'name' ||
+          namesScheme(change.target))
+      ) {
+        return true;
+      }
       continue;
     }
     if (change.type === 'characterData') {
@@ -3838,6 +3863,7 @@ function holdsFacts(node: AnyNode): boolean {
     if (FACT_TAGS.has(tag) || tag === 'source' || SHADOW_ROOTS.has(el)) {
       return true;
     }
+    if (tag === 'meta' && namesScheme(el)) return true;
     for (const child of el.children) if (isElement(child)) stack.push(child);
   }
   return false;
@@ -3894,6 +3920,7 @@ function freshFacts(): ScannedFacts {
     pictures: [],
     refusedSheets: [],
     title: null,
+    schemes: [],
     base: null,
     drawings: [],
     scanned: -1,

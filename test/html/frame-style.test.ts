@@ -125,6 +125,29 @@ test("a frame's container units and queries read its containers as its view laid
   assert.equal(await page.until('units'), '7px 4px 7px rgb(0, 128, 0)');
 });
 
+test("a page's script that puts in a meta color-scheme moves prefers-color-scheme, and its listeners hear it", async () => {
+  // WPT's prefers-color-scheme-meta-dynamic
+  const page = await scriptedPage(
+    '<!doctype html><head></head><body><p>x</p><script>' +
+      'var dark = matchMedia("(prefers-color-scheme: dark)"), heard = [];' +
+      'dark.addEventListener("change", function (e) { heard.push(e.matches); });' +
+      'var meta = document.createElement("meta"); meta.name = "color-scheme";' +
+      'function frames() { return new Promise(function (go) {' +
+      ' requestAnimationFrame(function () { requestAnimationFrame(go); }); }); }' +
+      '(async function () { var seen = [dark.matches];' +
+      ' meta.content = "dark"; document.head.appendChild(meta);' +
+      ' await frames(); seen.push(dark.matches);' +
+      ' meta.content = "light dark"; await frames(); seen.push(dark.matches);' +
+      ' meta.content = "dark"; await frames(); seen.push(dark.matches);' +
+      ' meta.remove(); await frames(); seen.push(dark.matches);' +
+      ' console.log("seen " + seen + " heard " + heard); })();</script>',
+  );
+  assert.equal(
+    await page.until('seen'),
+    'false,true,false,true,false heard true,false,true,false',
+  );
+});
+
 test("a frame's prefers-color-scheme is its element's colour scheme, read at once as the page sets it", async () => {
   // CSS Color Adjust 1, 2.3; WPT's color-scheme-iframe-dynamic and
   // color-scheme-iframe-preferred-change-same-origin

@@ -12073,7 +12073,10 @@ names no scheme light, on white, whatever the reader prefers, and Zen Garden
 215, which names none and leaves its canvas bare under a panel of 90% white,
 came out grey over a dark palette's ground.
 The palette still answers `prefers-color-scheme` and the scheme `light dark`
-takes there, since those are the reader's preference.
+takes there, since those are the reader's preference — but where the page's
+`<meta name="color-scheme">` leaves the reader's scheme out, `content="dark"`
+for a reader who prefers light: then both are the page's, its dark rules and
+its `<source media>`s with them, as in Firefox.
 A page's `<meta name="color-scheme">` is its root element's `color-scheme`
 where no rule sets one, as HTML has it.
 Where the root element's scheme is the palette's, the document is drawn on the
