@@ -661,6 +661,9 @@ space or after another entry, and `100vw` for the whole list in an image
 that is not lazy. An image that is
 `display: none` is not laid out, so `auto` is the width it last had, or is
 passed over.
+An image taken out of the document has no such width from then on.
+A `loading` set eager after the source was chosen chooses nothing again: it
+asks for what was chosen.
 
 ### Lazy images
 
@@ -694,8 +697,14 @@ WebKit, and `<Html>` does what all three do unless the line says otherwise.
   sight by a box that does not scroll, like `overflow: clip`. `visibility:
 hidden` has a box, and is asked for.
 - **`loading` set to anything but `lazy`** asks at once for what waited.
-- **A URL the document has shows in a lazy image at any distance,** and the
-  image hears its `load`. It is one request.
+- **A URL whose image is in as the lazy image chooses it shows at any
+  distance,** and the image hears its `load`. It is one request.
+- **A lazy image that waits is told nothing of another's request.** An image
+  of the same URL loaded after it began to wait changes neither its
+  `complete` nor its size, and it hears its own `load` once it is near, with
+  no second request, as HTML and Firefox have it.
+- **It is asked for at the URL it had as it began to wait.** A `<base>` or a
+  `pushState` after that moves nothing of it.
 - **`loading` set after `src` in one task counts,** since an image is asked
   for at the end of the task that set its source.
 
@@ -4398,6 +4407,13 @@ HTML `<a>`'s hyperlink members, followed when it is clicked. What a script
 makes keeps the namespace it was made in. How MathML is laid out is under
 "What renders".
 
+**What a reader's language passes over in a drawing has no box**, an element
+whose `systemLanguage` names none the reader reads and each child of a
+`<switch>` but the one it draws, as it is drawn (SVG 2, 5.8).
+A `<use>` finds its element by a percent-encoded id, and one whose URL has no
+fragment draws the document whole.
+A drawing's `<a>` is a link by XLink's `href` as well as by its own.
+
 **A drawing's attributes keep SVG's case** (HTML 13.2.6.1).
 A page reads and writes `viewBox`, `preserveAspectRatio` and `gradientTransform` by those names on an inline `<svg>` and what it holds, as in a browser, and `[viewBox]` finds them in a stylesheet and in `querySelector`.
 A copy of an element of a drawing, by `cloneNode()` or `importNode()`, is SVG's as well, wherever it is put.
@@ -4438,6 +4454,11 @@ Its `getCTM` and `getScreenCTM` are its own `transform`, with no viewport
 above it to place it in.
 A path's `d` in a rule or its `style` is the outline it is measured by, over
 its attribute, `none` an empty one, as the drawing draws it.
+Its computed value is absolute, every command in capitals, and that is what an
+animation of `d` runs between.
+A number of path data with no digit after its point, `23.`, is an error: the
+path is drawn and measured up to the command before it.
+A path of a move alone has no length, and is a point where it moves to.
 An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
 `checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
 paths around each, a `<use>`'s the box of what it draws; a shape's stroke and
@@ -5324,7 +5345,10 @@ longer grows with it.
 Transactions in two tabs are not held back for one another, as a browser holds
 them: the later commit wins, record by record, and an upgrade in one tab is seen
 by the next `open` in another.
-A worker's IndexedDB is the worker's alone.
+A worker's databases are its page's: they are kept in the page's process,
+which a worker asks and waits for, so what either writes the other reads. A
+service worker's are in the host's `storage`, and with none are in a memory its
+origin's service workers have to themselves.
 A `Blob` or `File` in a record is kept apart from it, in
 `indexeddb-blobs.sqlite` in a profile, and read back a range at a time as the
 page reads it: a database that holds gigabytes of files opens with none of them
@@ -9006,6 +9030,7 @@ shorthand where the block declares all its longhands, as CSSOM serializes a
 declaration block, those of more longhands first: `border: 1px solid` with
 `border-top-width` changed after it is
 `border-width: 2px 1px 1px; border-style: solid; border-color: currentcolor; border-image: none`.
+So have `overflow`, `overscroll-behavior`, `text-decoration`, `list-style`, `transition`, `scroll-margin` and `scroll-padding`: `el.style.overflow = 'hidden'` writes `overflow: hidden`, and one the attribute declares is its longhands to a page.
 A property a block declares twice is the block's once, by its last
 declaration, but that a normal one after an important one is dropped, as
 Blink and Gecko parse a block: `color: green; color: var(--x)` is
@@ -11367,6 +11392,8 @@ numbers come out as they do in a browser: a counter reaches its element's
 descendants and later siblings, nested in one of its name around it, but for a
 list's own, which reaches what the list holds.
 An element of `display: contents` changes no counter, as it has no box.
+A counter is set to no number past 2⁵³ − 1, the last a double counts to by one,
+and is clamped there.
 The generated text is drawn and laid out as the document's, and is no part of
 a selection, as in every browser: see "A selection starts in what the press is
 on".
@@ -12493,6 +12520,9 @@ queries read straight after.
 `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax` are hundredths of the nearest
 size container's content box that has the axis, or the viewport's where none
 has.
+A classic scroll bar that `overflow: auto` shows takes nothing off them, since
+what they size would decide whether it does; one that always shows does, and
+so does a gutter `scrollbar-gutter: stable` keeps.
 A container unit passes over a container whose box takes no size containment,
 to the next one out.
 `inline-size` and `block-size` in a query are the container's own axes, so in
@@ -12523,6 +12553,9 @@ not sticky.
 towards — or `x` and `y` for either side — and for the root element, the pane
 the document is in; `scrolled` for the way it was scrolled last, so a header
 can hide as a page scrolls down and come back as it scrolls up.
+A scroll to a place goes no way, and leaves it as it was: `scrollTo()` and
+`scrollTop`, an element brought into view, the Home and End keys, and a scroll
+bar's thumb dragged.
 Each in a boolean context holds for any, and `none` for none.
 `snapped` is only ever `none`: nothing here snaps.
 A scroll moves no layout, so after one the answers are asked again, and the

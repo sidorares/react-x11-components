@@ -62,6 +62,8 @@ import type {
 } from '../notifications.js';
 import type { HtmlPressure, HtmlPressureSource } from '../devices.js';
 import type { ChannelRelay } from './peers.js';
+import { answerDatabases } from './idb-remote.js';
+import type { DatabasesAsk } from './idb-remote.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
 import {
   closeChannel,
@@ -74,6 +76,7 @@ import {
 } from './page-channels.js';
 import type { ChannelEnd } from './page-channels.js';
 import type { HtmlCacheAnswer, HtmlCacheAsk } from '../cache-storage.js';
+import type { HtmlIndexedDB } from '../storage.js';
 import { arrived, besideText } from './shared-memory.js';
 import type { Beside } from './shared-memory.js';
 
@@ -152,6 +155,10 @@ export interface PageWorkersSeams {
   ): void;
   /** What a worker's `caches` ask, in the store the page's are kept in. */
   caches?(origin: string, ask: HtmlCacheAsk): Promise<HtmlCacheAnswer>;
+  /** Where a worker's IndexedDB databases are kept: the store its page's
+   *  are, so what either writes the other reads. Absent or null, a worker's
+   *  are its thread's own memory. */
+  databases?(): HtmlIndexedDB | null;
   /** What a service worker's `cookieStore` asks of the jar (`DomHost`'s
    *  `cookie` op: `list` or `store`, for `url`), which this process holds:
    *  held here to the worker's own origin, whatever the thread says. */
@@ -183,6 +190,10 @@ export interface WorkerThreadData {
   stopped: SharedArrayBuffer;
   /** Where each permission stands, which `permissionMoved` keeps current. */
   permissions: Record<string, string>;
+  /** Whether the page process keeps the worker's IndexedDB databases, and
+   *  whether that store keeps blobs apart from their records; null where
+   *  they are the thread's own. */
+  databases: { blobs: boolean } | null;
   /** Whether the page has anything to show a notification with. */
   notifies: boolean;
   /** Whether the page has a GPU, which the thread may open one of its own
@@ -358,6 +369,9 @@ type SyncAsk =
   /** An op on the origin private file system (`opfs.ts`), which this
    *  process holds for the worker's page and its workers alike. */
   | { id: number; opfs: [string, string, string, string, string] }
+  /** An op on the store its IndexedDB databases are kept in
+   *  (`PageWorkersSeams.databases`). */
+  | { id: number; databases: DatabasesAsk }
   /** A blob URL the worker's page made (`PageWorkersSeams.blob`). */
   | { id: number; blob: string }
   /** Whether the page's pressure source is supported (`pressure.ts`). */
@@ -799,6 +813,12 @@ export class PageWorkers implements PageWorkersLike {
     const { port1, port2 } = new MessageChannel();
     const flag = new SharedArrayBuffer(4);
     const gpuInflight = new SharedArrayBuffer(4);
+    // an opaque origin's databases are its own, a data: URL worker's among
+    // them, whatever keeps its page's
+    const databases =
+      init.origin === 'null' || /^data:/i.test(init.url)
+        ? null
+        : (this._seams.databases?.() ?? null);
     const data: WorkerThreadData = {
       init,
       userAgent: this._seams.userAgent,
@@ -809,6 +829,7 @@ export class PageWorkers implements PageWorkersLike {
       frozen: this._frozen,
       stopped: this._stopped,
       permissions: this._seams.permissions?.() ?? {},
+      databases: databases && { blobs: !!databases.blobs },
       notifies: !!this._seams.notifications,
       gpu: !!this._seams.webgl,
       webnn: mlInit(this._seams.webnn),
@@ -919,6 +940,26 @@ export class PageWorkers implements PageWorkersLike {
           // a jar's throw is no answer the thread can be left without
         }
         answer({ id: m.id, value });
+        return;
+      }
+      if ('databases' in m) {
+        try {
+          answer({
+            id: m.id,
+            value:
+              databases &&
+              answerDatabases(
+                databases,
+                init.storage ?? init.origin,
+                m.databases,
+              ),
+          });
+        } catch (error) {
+          answer({
+            id: m.id,
+            failed: String((error as Error)?.message ?? error),
+          });
+        }
         return;
       }
       if ('blob' in m) {
