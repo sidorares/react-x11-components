@@ -398,10 +398,20 @@ function localName(inner: string): string | null {
   return words.map(unescapeText).join(' ');
 }
 
-/** `format()`'s one string or keyword. */
+/** The strings `format()` takes beside them, for a variable font (CSS Fonts
+ *  4, 11.1). */
+const VARIATION_FORMATS = /^(?:woff|woff2|truetype|opentype)-variations$/i;
+
+/** `format()`'s one string or keyword. A string that names no format is of
+ *  none that is supported, which its source is left out of the list for, and
+ *  a list with none left is no `src` (CSS Fonts 4, 4.3.4). */
 function formatOf(inner: string): string | null {
   const quoted = stringOf(inner);
-  if (quoted !== null) return stringText(quoted);
+  if (quoted !== null) {
+    return FORMATS.has(quoted.toLowerCase()) || VARIATION_FORMATS.test(quoted)
+      ? stringText(quoted)
+      : null;
+  }
   const word = inner.toLowerCase();
   return FORMATS.has(word) ? word : null;
 }

@@ -509,6 +509,13 @@ test("a @font-face's descriptors read back by their own grammar, as all three br
     ['src', 'url("foo.ttf") format(xyzzy)', ''],
     // an entry that is none is dropped, and the rest stand
     ['src', 'url(foo.ttf) format(bad), url(bar.ttf)', 'url("bar.ttf")'],
+    // a string that names no format is of none that is supported
+    ['src', 'url(foo.ttf) format("xyzwoff")', ''],
+    [
+      'src',
+      'url(foo.ttf) format("wof"), url(bar.ttf) format("woff2-variations")',
+      'url("bar.ttf") format("woff2-variations")',
+    ],
     ['src', 'local(), local(initial)', ''],
     ['size-adjust', '110%', '110%'],
     ['size-adjust', '-1%', ''],
