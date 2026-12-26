@@ -8,6 +8,7 @@
 // cascade makes of it. It refuses only what Chromium, Firefox and WebKit
 // all refuse (WPT's `css/css-color/parsing/*-invalid` tests), and what
 // only some take — `alpha()`, `color-layers()` — it reads as those do.
+import { lightDarkHoldsImage } from './gradient-syntax.js';
 import { colorSpecified } from './borders-specified.js';
 import { rgbaOf, SYSTEM_COLOR } from './color.js';
 import { mathAngle, mathKind, mathNumber, unboundedClamps } from './math.js';
@@ -339,6 +340,8 @@ function color(text: string): Verdict {
     case 'color-layers':
       return layers(body);
     case 'light-dark': {
+      // one of images is no colour (CSS Color 5, 6.1)
+      if (lightDarkHoldsImage(t)) return false;
       const args = split(body, ',');
       return args.length === 2 ? all(args.map(color)) : false;
     }

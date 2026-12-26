@@ -80,7 +80,11 @@ import {
   backgroundImageSpecified,
   imageSetResolutionsOk,
 } from './image-text.js';
-import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
+import {
+  crossFadeSyntax,
+  gradientSyntax,
+  lightDarkImage,
+} from './gradient-syntax.js';
 import { mathAngle, mathNumber, specifiedMath } from './math.js';
 import { CALC_SIZE, calcSizeSpecified } from './calc-size.js';
 import {
@@ -98,6 +102,7 @@ import {
 } from './triggers-specified.js';
 import { parseShapeFunction } from './shape-function.js';
 import {
+  LIGHT_DARK,
   SYSTEM_COLOR,
   colorSchemeKeywords,
   specifiedColorText,
@@ -1044,6 +1049,21 @@ export function specifiedValue(
     );
     return refused ? null : value.trim();
   }
+  // a layer's `light-dark()` is one of two images, or in `background` of two
+  // colours (CSS Color 5, 6.1 and 7)
+  if (
+    /^(?:background|(?:-webkit-)?mask(?:-image)?)$/.test(name) &&
+    LIGHT_DARK.test(value) &&
+    splitCommas(value).some((layer) =>
+      splitValue(layer.trim()).some(
+        (word) =>
+          lightDarkImage(word) === false &&
+          (name !== 'background' || colorValid(word) === false),
+      ),
+    )
+  ) {
+    return null;
+  }
   // `background-image`'s gradients and `image-set()`s in their canonical
   // forms (`image-text.ts`), where the cascade takes it
   if (name === 'background-image' || name === 'border-image-source') {
@@ -1058,6 +1078,7 @@ export function specifiedValue(
         (layer) =>
           gradientSyntax(layer.trim()) === false ||
           crossFadeSyntax(layer.trim()) === false ||
+          lightDarkImage(layer) === false ||
           !imageSetResolutionsOk(layer.trim()),
       )
     ) {

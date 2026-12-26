@@ -5,6 +5,7 @@
 // repeat, attachment and boxes, a component at its initial value left out,
 // and the colour last.
 
+import { lightDarkImage } from './gradient-syntax.js';
 import { backgroundSpecified } from './backgrounds-specified.js';
 import { colorSpecified } from './borders-specified.js';
 import { backgroundImageSpecified } from './image-text.js';
@@ -105,7 +106,8 @@ function readLayer(
   for (let i = 0; i < words.length;) {
     const w = words[i];
     const lower = w.toLowerCase();
-    if (lower === 'none' || IMAGE.test(w)) {
+    // a `light-dark()` of colours is the layer's colour
+    if (lower === 'none' || (IMAGE.test(w) && lightDarkImage(w) !== false)) {
       if (layer.image !== undefined) return null;
       layer.image = lower === 'none' ? 'none' : backgroundImageSpecified(w);
       i += 1;

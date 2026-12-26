@@ -3403,6 +3403,58 @@ test('a light-dark() branch of none is an image of transparency where an image g
   assert.strictEqual(image('b'), null);
 });
 
+test('a light-dark() is of two images or of two colours, and none in either branch is an image', async () => {
+  // CSS Color 5, 6.1 and 7 (WPT's css-color/light-dark-image), and Chrome's
+  // answers. `background` took no `light-dark()` of colours at all
+  const taken: [string, string, string][] = [
+    ['light-dark(url(a.png), red)', '', ''],
+    ['light-dark(red, blue)', '', 'light-dark(red, blue)'],
+    ['light-dark(none, red)', '', ''],
+    ['light-dark(url(a.png))', '', ''],
+    ['light-dark(url(a.png), foo(1))', '', ''],
+    ['light-dark(light-dark(none, url(b.png)), none)', 'image', 'image'],
+  ];
+  const page = await scriptedPage(
+    `<div id="t"></div><script>
+      var t = document.getElementById('t');
+      var set = function (name, value) {
+        t.style.cssText = '';
+        t.style.setProperty(name, value);
+        return t.style.getPropertyValue(name);
+      };
+      var out = ${JSON.stringify(taken.map(([v]) => v))}.map(function (v) {
+        return [set('background-image', v) && 'image',
+          set('mask-image', v) && 'image',
+          set('background', v)];
+      });
+      set('background-image', 'light-dark(none, none)');
+      out.push(getComputedStyle(t).backgroundImage);
+      t.style.colorScheme = 'dark';
+      out.push(getComputedStyle(t).backgroundImage);
+      set('background', 'light-dark(#010203, blue)');
+      out.push(getComputedStyle(t).backgroundColor);
+      console.log('out ' + JSON.stringify(out));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(
+    out
+      .slice(0, taken.length)
+      .map((o: string[]) => [
+        o[0],
+        o[1],
+        o[2] && !/^light-dark\(red/.test(o[2]) ? 'image' : o[2],
+      ]),
+    taken.map(([, image, background]) => [image, image, background]),
+  );
+  assert.deepEqual(out.slice(taken.length), [
+    'image(rgba(0, 0, 0, 0))',
+    'image(rgba(0, 0, 0, 0))',
+    'rgb(1, 2, 3)',
+  ]);
+});
+
 test('a counter-reset in a slot reaches what follows the slot', async () => {
   // a slot makes no box, and Blink's counters go by the boxes (WPT's
   // css-lists/counter-slot-order-scoping)

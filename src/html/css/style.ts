@@ -57,7 +57,11 @@ import { cornerShapeOf } from './corner-shape.js';
 import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
 import { parseMath, parseMathAngleWith, parseMathNumberWith } from './calc.js';
-import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
+import {
+  crossFadeSyntax,
+  gradientSyntax,
+  lightDarkImage,
+} from './gradient-syntax.js';
 import { unprefixedGradient } from './webkit-gradient.js';
 import {
   joinFamilies,
@@ -3868,7 +3872,16 @@ export function applyDeclaration(
   if (LIGHT_DARK.test(value)) {
     // where an image goes, a branch of `none` is an image of transparency,
     // `image(transparent)` (CSS Color 5, 6.1): no marker, no background
-    if (TAKES_IMAGE.test(name)) value = noneAsTransparent(value);
+    if (TAKES_IMAGE.test(name)) {
+      // and two images are what one is of, where nothing but images goes
+      if (
+        /-(?:image|source)$/.test(name) &&
+        splitCommas(value).some((layer) => lightDarkImage(layer) === false)
+      ) {
+        return;
+      }
+      value = noneAsTransparent(value);
+    }
     const picked = lightDark(value, style.colorScheme);
     if (picked === null) return;
     value = picked;
@@ -8943,11 +8956,9 @@ const TAKES_IMAGE =
  *  transparency. */
 function noneAsTransparent(value: string): string {
   return value.replace(
-    /(light-dark\(\s*)none(\s*,)|(,\s*)none(\s*\))/gi,
-    (_, a, b, c, d) =>
-      a !== undefined
-        ? `${a}image(transparent)${b}`
-        : `${c}image(transparent)${d}`,
+    // looked ahead for, so the comma after one is there for the next
+    /(light-dark\(\s*)none(?=\s*,)|(,\s*)none(?=\s*\))/gi,
+    (_, first, second) => `${first ?? second}image(transparent)`,
   );
 }
 

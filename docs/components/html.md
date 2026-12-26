@@ -12058,6 +12058,8 @@ window is.
 Its form controls are a browser's in that scheme too (see [Forms](#forms)).
 The rest of what the palette gives stays the palette's: the UA sheet's borders
 and rules, and the shape of a control's widget.
+Where an image goes it takes two images, `none` among them, which is an image
+of transparency there, and an image beside a colour is no value.
 
 **Selectors:**
 
