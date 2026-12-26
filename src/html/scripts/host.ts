@@ -25284,6 +25284,21 @@ export class DomHost {
     return originOf(this.url) || 'null';
   }
 
+  /** The violations told once the scripts the document's parse met have run,
+   *  while they are held (`holdViolations`). */
+  private _violationsHeld: (() => void)[] | null = null;
+  /** A frame's document is parsed whole before any of its scripts run, and
+   *  its images are asked for with them still to come: what a policy refused
+   *  of those is held until they have, as a script before the image is
+   *  listening by the time a browser asks for it (WPT's
+   *  inheritance/iframe-srcdoc-inheritance). */
+  holdViolations(held: boolean): void {
+    const told = this._violationsHeld;
+    if (held === !!told) return;
+    this._violationsHeld = held ? [] : null;
+    for (const tell of told ?? []) setTimeout(tell, 0);
+  }
+
   /** A violation told to the page a task later (CSP 3, 5.3, step 2): at its
    *  element, which the page fires it at where it is in its document, or at
    *  the document. */
@@ -25299,6 +25314,10 @@ export class DomHost {
     // what the document refused before its realm came is told once it has
     const tell = (tries: number): void => {
       if (this._disposed) return;
+      if (this._violationsHeld) {
+        this._violationsHeld.push(() => tell(0));
+        return;
+      }
       if (!this.entries) {
         if (tries < 500) setTimeout(() => tell(tries + 1), 10);
         return;

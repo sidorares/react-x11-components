@@ -666,7 +666,10 @@ export class ScriptRunner {
       /^about:(blank|srcdoc)\b/.test(address) && _link
         ? _link.parent.host.documentReferrerPolicy()
         : referrerPolicyOfHeaders(headers);
-    if (_link?.frame) this.host.frameParent = _link.parent.host;
+    if (_link?.frame) {
+      this.host.frameParent = _link.parent.host;
+      this.host.holdViolations(true);
+    }
     // the rule sets a top-level document's response names
     if (!_link) this.host.speculationRulesHeader(headers);
     // its Content Security Policies: its response's, or, for a document of
@@ -1396,6 +1399,8 @@ export class ScriptRunner {
           : Reflect.get(page, key),
     });
     made = this._seatFor(document, url, frame, standIn).runner;
+    // its scripts run as they are written, before what comes after them
+    made.host.holdViolations(false);
     return made;
   }
 
@@ -1969,6 +1974,7 @@ export class ScriptRunner {
         if (this._disposed) return;
         await this._run(queued, code, true);
       }
+      this.host.holdViolations(false);
     }
     this._queue = [];
     // the frames the markup has load once the scripts the parser met have

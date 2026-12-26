@@ -64,3 +64,24 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  "what a frame's document refuses of its markup is told once the scripts before it are listening",
+  async () => {
+    // the frame's document is parsed whole, its image refused before any of
+    // its scripts run
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="img-src 'none'">`,
+      `<script>
+        onmessage = (e) => console.log('out ' + e.data);
+        const f = document.createElement('iframe');
+        f.srcdoc = '<script>addEventListener("securitypolicyviolation", ' +
+          'function (e) { parent.postMessage(e.effectiveDirective, "*"); });<\\/script>' +
+          '<img src="a.png">';
+        document.body.append(f);
+      </script>`,
+    );
+    assert.equal(await page.until('out'), 'img-src');
+    page.unmount();
+  },
+);
