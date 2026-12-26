@@ -10022,6 +10022,13 @@ export function installEditing(deps: EditingDeps): EditingInternals {
   //@{
   commands.inserttext = {
     action: function (value: Any) {
+      // whether a link's edge takes a typed letter, asked of what it
+      // replaces before the deletion moves the range's points
+      var edgeMoves = typing && linkEdgeMoves(getActiveRange());
+
+      // "Delete the selection, with strip wrappers false."
+      deleteSelection({ stripWrappers: false, selected: true });
+
       // a caret a script put in an element that can hold nothing is before
       // it, where every engine puts the text (WPT's
       // insert-text-in-void-element)
@@ -10031,13 +10038,6 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         getActiveRange().setStart(before[0], before[1]);
         getActiveRange().collapse(true);
       }
-
-      // whether a link's edge takes a typed letter, asked of what it
-      // replaces before the deletion moves the range's points
-      var edgeMoves = typing && linkEdgeMoves(getActiveRange());
-
-      // "Delete the selection, with strip wrappers false."
-      deleteSelection({ stripWrappers: false, selected: true });
 
       // And out of what a `<select>` holds, after it, as every engine puts
       // text typed there; or nowhere, where the select is the host.
