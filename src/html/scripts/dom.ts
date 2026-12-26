@@ -10775,6 +10775,19 @@ export function installDom(
     }
   };
 
+  /** Whether a CSS animation on the clock is relevant (Web Animations 1,
+   *  4.5.3 and 6.6): in effect, or current, before its active phase or after
+   *  it the way it plays. One that has run out and fills nothing is neither,
+   *  though the cascade keeps its run for as long as its name stands. One on
+   *  a scroll's timeline is, whose time may go back, as is one whose effect
+   *  the page took away, whose state is its own. */
+  const relevantCss = (a: Any): boolean => {
+    if (a._finite() || !a._effect) return true;
+    const state = a._effect._state();
+    if (state.local === null || state.active !== null) return true;
+    if (state.phase === 'active') return true;
+    return (state.phase === 'before') !== a._rate < 0;
+  };
   /** The CSS animations under way on `target`, or on what it holds, or in
    *  the document for null, in tree order and then their order in
    *  `animation-name` (CSS Animations 2, 4.1, "the composite order"). */
@@ -10808,7 +10821,7 @@ export function installDom(
         a._timeline = cssTimelineOf(info.timeline, el);
       }
       applyCss(a, info);
-      out.push(a);
+      if (relevantCss(a)) out.push(a);
     }
     // what the cascade no longer runs is no one's
     const keys = new Set(list.map((info: Any) => info.key));
