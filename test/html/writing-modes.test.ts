@@ -2216,6 +2216,43 @@ test('a frame turned up stands where its root ends, to the fraction', async () =
   assert.strictEqual(frame.y, root.contentY + root.contentHeight);
 });
 
+metric(
+  "a vertical box's text-overflow cuts its lines where the box ends down the page",
+  async () => {
+    // CSS Overflow 3, 5.1: the end edge of the line box is the bottom, and
+    // the `overflow` along it the vertical one (WPT's css-overflow
+    // text-overflow-ellipsis-vertical-001). The line ran on, cut off with
+    // no ellipsis, since its frame clips nothing itself
+    const { node } = await render(
+      `${PAGE}<style>.v{writing-mode:vertical-rl;height:80px;` +
+        'white-space:nowrap;text-overflow:ellipsis}</style>' +
+        '<div id="a" class="v" style="overflow:hidden">' +
+        'a line of words longer than that</div>' +
+        '<div id="b" class="v">a line of words longer than that</div>' +
+        '<div id="c" class="v" style="overflow:hidden">short</div>',
+    );
+    const el = view(node);
+    const frameOf = (id: string) => FRAMES.get(boxOf(el, id) as never)!;
+    const said = (id: string) => {
+      const line = frameOf(id).lines![0];
+      const last = line.texts[line.texts.length - 1];
+      const drawn = last.layout.lines[last.layoutLine] as unknown as {
+        width: number;
+        runs: { span?: { text: string } }[];
+      };
+      return {
+        text: drawn.runs[drawn.runs.length - 1].span?.text,
+        width: last.drawX - line.texts[0].drawX + drawn.width,
+      };
+    };
+    assert.strictEqual(said('a').text, '\u2026', 'it ends in an ellipsis');
+    assert.ok(said('a').width <= 80, `inside the box: ${said('a').width}`);
+    assert.notStrictEqual(said('b').text, '\u2026', 'not where it shows');
+    assert.ok(said('b').width > 80);
+    assert.notStrictEqual(said('c').text, '\u2026', 'nor where it fits');
+  },
+);
+
 test('a vertical frame drawn through its matrix draws its text tens of thousands of pixels down its block axis', async () => {
   // A frame's lines are laid out along its own axes, and a context that
   // draws text through a matrix — react-x11's macOS one — is handed them
