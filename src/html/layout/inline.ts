@@ -5057,7 +5057,12 @@ function finishLine(
   /** What says how tall the boxes of the line's text are (`boxRoom`). */
   boxed: BoxRooms | null = null,
 ): LineBox | null {
-  if (!open.texts.length && !open.atomics.length && !open.edges.length) {
+  // an outline round an empty inline box makes no line, and is drawn on none
+  if (
+    !open.texts.length &&
+    !open.atomics.length &&
+    open.edges.every((edge) => outlineAlone(edge.box))
+  ) {
     return null;
   }
   if (open.hang > 0) {
@@ -7238,6 +7243,18 @@ export function emptyBoxPoint(
   };
 }
 
+/** Whether an outline is all there is of an inline box: it holds nothing,
+ *  and has no margin, border or padding, so what says where on its line it
+ *  is drawn is its edges (WPT's css-inline/empty-span-size-001). */
+function outlineAlone(box: Box): boolean {
+  return (
+    box.style.outlineStyle !== 'none' &&
+    !box.children.length &&
+    !hasEdgeOn(box, 'start') &&
+    !hasEdgeOn(box, 'end')
+  );
+}
+
 /** Whether an inline box has margin, border or padding on a side. */
 function hasEdgeOn(box: Box, side: 'start' | 'end'): boolean {
   const left = (side === 'start') !== (box.style.direction === 'rtl');
@@ -7379,6 +7396,7 @@ function collect(
           hasEdgeOn(child, 'end') ||
           (child.decoration !== null &&
             child.style.borderRadius.some((r) => r !== 0)) ||
+          outlineAlone(child) ||
           laidApart(child.style) ||
           child.style.verticalAlign !== 'baseline' ||
           (fonts !== null && ownsLeading(fonts, block, child.style)) ||
