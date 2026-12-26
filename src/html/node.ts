@@ -2035,7 +2035,7 @@ export class HtmlViewNode extends Node {
     pseudo: string,
   ): ComputedStyle | typeof UNRENDERED | null => {
     const tree = this._tree;
-    if (!tree) return UNRENDERED;
+    if (!tree) return this._shownBefore(el, pseudo);
     // one new to the tree had no style before whatever the sheets did
     const kept = tree.styles.get(el)?.style;
     if (!kept) return UNRENDERED;
@@ -2729,6 +2729,47 @@ export class HtmlViewNode extends Node {
   /** How many views no window draws were made (`viewlessOf`): a test holds
    *  a page of frames nothing reads to none. */
   static viewlessMade = 0;
+
+  /** The views no window draws that a page's script read the document in
+   *  before this one was mounted, the first and the last (`startsFrom`). */
+  private _standIns: readonly HtmlViewNode[] = [];
+
+  /**
+   * The document was read before this view of it was mounted, in views no
+   * window draws (`viewlessOf`): what those reads computed is what a change
+   * since is a change from, so its transitions run from there (CSS
+   * Transitions 1, 3, the before-change style). Its first build, which would
+   * find each element new, asks them.
+   */
+  startsFrom(views: readonly HtmlViewNode[]): void {
+    if (!this._tree) this._standIns = views;
+  }
+
+  /** The style an element had in the views that stood in for this one, for
+   *  its first build: the first's that styled it, since what a later one
+   *  read may be the end of a transition none of them runs. None where the
+   *  sheets read otherwise since, as for a view of its own that sheets came
+   *  to (`_sheetsCame`). */
+  private _shownBefore(
+    el: Element,
+    pseudo: string,
+  ): ComputedStyle | typeof UNRENDERED | null {
+    const now = this._sheetsRead;
+    for (const view of this._standIns) {
+      const then = view._sheetsRead;
+      if (
+        !view._tree?.styles.has(el) ||
+        !now ||
+        !then ||
+        now.texts.length !== then.texts.length ||
+        now.texts.some((text, i) => text !== then.texts[i])
+      ) {
+        continue;
+      }
+      return view._previousStyle(el, pseudo);
+    }
+    return UNRENDERED;
+  }
 
   /**
    * A view of `document` that no window draws, for what a page's script
