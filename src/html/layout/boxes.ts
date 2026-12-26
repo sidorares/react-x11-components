@@ -5453,6 +5453,17 @@ class Builder {
     );
     this._styles.set(el, { style, inFlex });
     if (style.display === 'none') return;
+    // an `<embed>` with neither a `src` nor a `type` represents nothing
+    // (HTML 4.8.6), and is drawn as nothing, its box and background
+    // included, as every browser draws it (WPT's embed-represent-nothing)
+    if (
+      tag === 'embed' &&
+      !isForeign(el) &&
+      el.attribs.src === undefined &&
+      el.attribs.type === undefined
+    ) {
+      return;
+    }
     if (onlyColumns && style.display !== 'table-column') return;
     // what an element counts is in scope for it and what it holds, and for
     // what follows it where its parent has no such counter
