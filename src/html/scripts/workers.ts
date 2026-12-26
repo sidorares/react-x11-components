@@ -1165,8 +1165,9 @@ export class PageWorkers implements PageWorkersLike {
             memory: besideText(message),
           } satisfies ToWorker);
         },
-        frozen: () => this._kept,
-        evict: () => this._seams.letGo(),
+        // none of `frozen` here: what is posted while its page is kept waits
+        // for the thread to go on, and lets go of no page (Chrome, Firefox
+        // and Safari, WPT's broadcastchannel/dedicatedworker)
       };
       running.channels.set(m.id, { key, end });
       openChannel(key, end);
