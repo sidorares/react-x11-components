@@ -13413,8 +13413,8 @@ away and a ring of the page's own takes its place. Core's ring, round a
 widget that is only the content box of a field the page drew, stood inside
 the page's border. A field the palette draws is rounded as its frame is, so
 its ring is too. A caret in a field the page drew is the page's text
-colour, as `caret-color: auto` is in a browser; `caret-color` itself is
-not read.
+colour, as `caret-color: auto` is in a browser, and in any field the colour
+its `caret-color` names, `transparent` for no caret.
 Its `text-indent` starts its line that far in, at its start side, as that
 much padding there would, which is how the engines draw it; a negative one,
 a page hiding the text, is left as it is. The other controls are core's components, which keep their focus
