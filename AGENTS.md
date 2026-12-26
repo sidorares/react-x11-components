@@ -6641,6 +6641,10 @@ glyphs, as every engine stacks them; drawn as a pass of their own, every
 decoration's shadow was under every glyph's. **Anything new a text draws
 that is no glyph — a mark, a rule — is drawn in each shadow there**, through
 the same `rules` callback, or a shadowed text casts none of it.
+A shadow with no blur is no cast where the layout is ntk's: the layout is drawn
+again in the shadow's colour, moved by its offset (`inColour`), as CSS has it.
+Cast, each run was set on a whole pixel from the first, and two glyphs' edges
+on one pixel came out a level off.
 
 **An underline leaves out the glyphs it crosses, glyph by glyph**
 (`text-decoration-skip-ink`, `inkGapsOf` in `paint.ts`, the `InkGaps`
