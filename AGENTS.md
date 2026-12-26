@@ -12838,6 +12838,9 @@ each corner's region outside its curve, worked out as WPT's
 then only near what is drawn. **Anything new that moves a shaped edge goes
 through `movedEdge`**, or it is drawn as the same shape at smaller radii,
 which every corner but a round one is not.
+Where two of those regions meet, as inside a scoop's thick border, a fill rule
+counts what both take twice, so such an edge is no hole in another path:
+`fillRing` fills the rectangle less it, cut to the outside (`cornersMeet`).
 An edge that is not moved is drawn by `shapedCorner`: one cubic where that
 stays within a quarter pixel of the superellipse at the corner's radius
 (`cubicStray`), which round and scoop do at any size and a squircle only
