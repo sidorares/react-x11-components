@@ -4171,7 +4171,9 @@ space, and a paragraph rebalances neither, as Chromium does and Gecko follows.
 A selection that holds a line or a line break and
 ends in a block inside the one it starts in is deleted with that block left
 whole, the caret at its start, where the specification joins its first line
-to the line before. A paragraph inserted where the editing host is
+to the line before.
+So is a Backspace at the start of a block after an empty line, and a Delete on that line: the line goes, whether a `<br>`, one in an inline element or a line feed held it, and the block stays.
+A paragraph inserted where the editing host is
 laid out inline is a line break, or a line feed where its white space keeps
 them, and one inserted in a `<div>` or a `<p>` laid out inline wraps the line
 it is on in a `<div>` and splits that, the element with it. `document.designMode` makes

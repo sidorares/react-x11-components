@@ -57,3 +57,53 @@ test('a selection into a child block deletes what it held and leaves the block w
     'abc<br><div id="child">Xef<br>ghi</div>',
   ]);
 });
+
+test('a delete at an empty line before a block takes the line and leaves the block whole', async () => {
+  // Backspace at the block's start or Delete on the empty line: the
+  // reference joined the block's first line to it, but where the line was
+  // a `<br>` of the parent's own
+  const out = await inPage(
+    `function caret(html, command) {
+       var feeds = html.indexOf('\\n') >= 0;
+       host.style.whiteSpace = feeds ? 'pre' : '';
+       host.innerHTML = html.replace('|', '<i id="at"></i>');
+       var at = document.getElementById('at');
+       var node = at.parentNode, offset = [].indexOf.call(node.childNodes, at);
+       at.remove();
+       var before = node.childNodes[offset - 1], after = node.childNodes[offset];
+       if (before && before.nodeType == 3) { node = before; offset = before.length; }
+       if (before && after && before.nodeType == 3 && after.nodeType == 3) {
+         before.data += after.data; after.remove();
+       } else if (after && after.nodeType == 3) { node = after; offset = 0; }
+       getSelection().collapse(node, offset);
+       document.execCommand(command);
+       var after = host.innerHTML;
+       document.execCommand('insertText', false, 'X');
+       return [after, host.innerHTML];
+     }
+     return [
+       caret('<b>abc<br><br></b><div>|def<br>ghi</div>', 'delete'),
+       caret('<b><br></b><div>|def<br>ghi</div>', 'delete'),
+       caret('abc<br>|<br><div>def<br>ghi</div>', 'forwardDelete'),
+       caret('<b>|<br></b><div>def<br>ghi</div>', 'forwardDelete'),
+       caret('abc\\n\\n<div>|def</div>', 'delete'),
+       caret('abc\\n|\\n<div>def</div>', 'forwardDelete'),
+       // a line that holds something is joined to, and a list's item kept
+       caret('abc|<br><div>def<br>ghi</div>', 'forwardDelete')[0],
+       caret('<p>|<br></p><table><tbody><tr><td>d</td></tr></tbody></table>', 'forwardDelete')[0],
+     ];`,
+  );
+  assert.deepEqual(out, [
+    [
+      '<b>abc<br></b><div>def<br>ghi</div>',
+      '<b>abc<br></b><div>Xdef<br>ghi</div>',
+    ],
+    ['<div>def<br>ghi</div>', '<div>Xdef<br>ghi</div>'],
+    ['abc<br><div>def<br>ghi</div>', 'abc<br><div>Xdef<br>ghi</div>'],
+    ['<div>def<br>ghi</div>', '<div>Xdef<br>ghi</div>'],
+    ['abc\n<div>def</div>', 'abc\n<div>Xdef</div>'],
+    ['abc\n<div>def</div>', 'abc\n<div>Xdef</div>'],
+    'abcdef<div>ghi</div>',
+    '<p><br></p><table><tbody><tr><td>d</td></tr></tbody></table>',
+  ]);
+});

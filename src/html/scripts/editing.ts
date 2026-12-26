@@ -880,6 +880,131 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     );
   }
 
+  /** What is next to a point on the way forward, or back, in the block it
+   *  is in: a `<br>`, a line feed its white space keeps, a block, the
+   *  block's own end, or anything else, which a line is of. */
+  function besidePoint(node: Any, offset: Any, back: boolean): Any {
+    while (true) {
+      if (node.nodeType == 3) {
+        var at = back ? offset - 1 : offset;
+        if (at >= 0 && at < node.length) {
+          var ch = node.data.charAt(at);
+          var ws = computedStyle(node.parentNode, 'whiteSpace');
+          if (ch == '\n' && keepsFeeds(ws)) {
+            return { kind: 'feed', node: node, offset: at };
+          }
+          if (
+            !/[\t\n\r ]/.test(ch) ||
+            /^(pre|pre-wrap|break-spaces)$/.test(ws)
+          ) {
+            return { kind: 'other', node: node };
+          }
+          offset += back ? -1 : 1;
+          continue;
+        }
+      } else {
+        var child = node.childNodes[back ? offset - 1 : offset];
+        if (child) {
+          if (child.nodeType != 1 && child.nodeType != 3) {
+            offset += back ? -1 : 1;
+            continue;
+          }
+          if (isHtmlElement(child, 'br')) return { kind: 'br', node: child };
+          if (isBlockNode(child)) return { kind: 'block', node: child };
+          if (isNonEditableIsland(child) || isHtmlElement(child, drawnAtoms)) {
+            return { kind: 'other', node: child };
+          }
+          node = child;
+          offset = back ? getNodeLength(child) : 0;
+          continue;
+        }
+        if (isEditingHost(node) || isBlockNode(node)) {
+          return { kind: 'end', node: node };
+        }
+      }
+      offset = getNodeIndex(node) + (back ? 0 : 1);
+      node = node.parentNode;
+      if (!node) return { kind: 'end', node: null };
+    }
+  }
+
+  /** A point just before or after what `besidePoint` found. */
+  function pointBeside(found: Any, after: boolean): Any {
+    return found.kind == 'feed'
+      ? [found.node, found.offset + (after ? 1 : 0)]
+      : [found.node.parentNode, getNodeIndex(found.node) + (after ? 1 : 0)];
+  }
+
+  /** Whether the line break `brk` holds an empty line: nothing comes
+   *  before it but another break, a block or its own block's start. */
+  function breaksEmptyLine(brk: Any): boolean {
+    if (brk.kind != 'br' && brk.kind != 'feed') return false;
+    var point = pointBeside(brk, false);
+    return besidePoint(point[0], point[1], true).kind != 'other';
+  }
+
+  /** A block a line before it in its parent may be deleted from in front
+   *  of with the block left as it is: not a list's item, nor a table or what
+   *  one is made of, nor a rule. */
+  function standsAsItIs(block: Any): boolean {
+    return (
+      isEditable(block) &&
+      !isHtmlElement(block, [
+        'li',
+        'dt',
+        'dd',
+        'hr',
+        'table',
+        'caption',
+        'colgroup',
+        'col',
+        'thead',
+        'tbody',
+        'tfoot',
+        'tr',
+        'td',
+        'th',
+      ])
+    );
+  }
+
+  /** The empty line `brk` holds, taken out whole, with each inline element
+   *  that then holds nothing, and the caret put at the start of the block
+   *  after it, which keeps its first line. A delete at an empty line before
+   *  a block takes the line and leaves the block, as Chromium and Gecko
+   *  have it, where the reference joined the block's first line to it
+   *  (WPT's delete-without-unwrapping-first-line-of-child-block). */
+  function removeEmptyLineBefore(brk: Any, block: Any): void {
+    var left: Any = null;
+    if (brk.kind == 'br') {
+      left = brk.node.parentNode;
+      left.removeChild(brk.node);
+    } else {
+      brk.node.deleteData(brk.offset, 1);
+      if (!brk.node.data) left = brk.node;
+    }
+    while (
+      left &&
+      !left.hasChildNodes() &&
+      isEditable(left) &&
+      isInlineNode(left)
+    ) {
+      var up = left.parentNode;
+      up.removeChild(left);
+      left = up;
+    }
+    var at: Any = block;
+    while (at.firstChild && !isHtmlElement(at.firstChild, drawnAtoms)) {
+      if (at.firstChild.nodeType != 1 && at.firstChild.nodeType != 3) break;
+      if (isHtmlElement(at.firstChild, 'br')) break;
+      if (isNonEditableIsland(at.firstChild)) break;
+      at = at.firstChild;
+    }
+    getSelection().collapse(at, 0);
+    getActiveRange().setStart(at, 0);
+    getActiveRange().collapse(true);
+  }
+
   // "An editing host is a node that is either an HTML element with a
   // contenteditable attribute set to the true state, or the HTML element child
   // of a Document whose designMode is enabled."
@@ -8018,6 +8143,16 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         return true;
       }
 
+      // an empty line before the block, whose break may be in an inline
+      // element or a line feed: it goes, and the block stays
+      if (offset == 0 && standsAsItIs(startNode.childNodes[startOffset])) {
+        var emptied = besidePoint(startNode, startOffset, true);
+        if (breaksEmptyLine(emptied)) {
+          removeEmptyLineBefore(emptied, startNode.childNodes[startOffset]);
+          return true;
+        }
+      }
+
       // "If offset is zero; and either the child of start node with index
       // start offset minus one is an hr, or the child is a br whose
       // previousSibling is either a br or not an inline node:"
@@ -8480,6 +8615,17 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // "Let node and offset be the active range's start node and offset."
       var node = getActiveRange().startContainer;
       var offset = getActiveRange().startOffset;
+
+      // an empty line before a block: it goes, and the block stays
+      var emptied = besidePoint(node, offset, false);
+      if (breaksEmptyLine(emptied)) {
+        var past = pointBeside(emptied, true);
+        var following = besidePoint(past[0], past[1], false);
+        if (following.kind == 'block' && standsAsItIs(following.node)) {
+          removeEmptyLineBefore(emptied, following.node);
+          return true;
+        }
+      }
 
       // "Repeat the following steps:"
       while (true) {
