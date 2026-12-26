@@ -2561,7 +2561,7 @@ function place(
  * placement finds where the rest go, which is what the placement then
  * flows around. As it was where there is no limit.
  */
-function clampTo(
+export function clampTo(
   [start, span]: [number | null, number],
   limit: number | null,
 ): [number | null, number] {
