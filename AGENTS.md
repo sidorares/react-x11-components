@@ -7743,6 +7743,9 @@ closes a way out a DOM binding opens by accident:
   stop of what is fixed is cut to the viewport (`_stopRectOf`), so core's
   own scroll of what it focuses into view never scrolls for one: the
   page's focusing steps do, on those axes.
+  A scroll into view goes on through the frames of its origin around the
+  document (`onward` in `_intoView`), but for the fragment of an SVG document,
+  which scrolls nothing outside it (`fragmentKeepsIn`, svgwg#1219).
   `scrollIntoView` scrolled the page 30px on for that header, and a list
   300px for a box absolute in a `position: relative` wrapper around it,
   where Chrome scrolls neither: no scroll moves a box positioned against

@@ -35057,6 +35057,53 @@ test('scrollIntoView in a frame goes on through what scrolls around it, in a rea
   assert.equal(page, '300|300|205|205|0', logs.join('\n'));
 });
 
+test("an SVG document's fragment scrolls that document and nothing around its frame, where a page's in a frame scrolls both", async () => {
+  // svgwg#1219, as browsers have it (WPT's
+  // embedded-svg-document-fragment-does-not-scroll-parent)
+  const scrolled: number[][] = [];
+  const at = { scrollX: 0, scrollY: 0 };
+  const { logs } = await hostedFrames(
+    '<style>body { margin: 0 } .gap { height: 1000px }' +
+      ' iframe { display: block; border: 5px solid; width: 200px; height: 80px }</style>' +
+      '<div class="gap"></div><iframe id="svg" src="mark.svg#g"></iframe>' +
+      '<div class="gap"></div><iframe id="plain" src="plain.html#t"></iframe>' +
+      '<div class="gap"></div>',
+    {
+      'mark.svg':
+        '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="900"><rect id="g" y="700" width="9" height="9"/></svg>',
+      'plain.html':
+        '<style>html, body { margin: 0 } div { height: 400px }</style>' +
+        '<div></div><div id="t" style="height: 20px"></div><div></div>',
+    },
+    true,
+    {},
+    { 'mark.svg': [['content-type', 'image/svg+xml']] },
+    {
+      viewport: () => ({
+        width: 400,
+        height: 300,
+        ...at,
+        zoom: 1,
+        dpr: 1,
+        left: 0,
+        top: 0,
+      }),
+      scrollTo: (x, y) => {
+        scrolled.push([x, y]);
+        at.scrollX = x;
+        at.scrollY = y;
+      },
+    },
+  );
+  await until(
+    () => String(scrolled.length),
+    (t) => t !== '0',
+  );
+  await settle(100);
+  // the second frame's content box at the top, and the first's never
+  assert.deepEqual(scrolled, [[0, 2095]], logs.join('\n'));
+});
+
 test('a scriptless frame is scrolled to its fragment, its scroll-margin taken off, after the page hears its load', async () => {
   // the page realm, which holds the document, tries to scroll it to its
   // fragment, as `scrollIntoView` lines an element up, in a task after the

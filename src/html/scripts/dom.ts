@@ -15302,7 +15302,7 @@ export function installDom(
       // own document's containers line up what its viewport comes to show
       // of the element (CSSOM View 7.1, "scroll a target into view")
       const onward = (sx: number, sy: number): void => {
-        if (nearest) return;
+        if (nearest || fragmentKeepsIn) return;
         const frame =
           own === document
             ? frameElementNow()
@@ -61316,6 +61316,9 @@ export function installDom(
   const untilFound = (el: Any): boolean =>
     el.nodeType === 1 &&
     asciiLower(String(el.getAttribute('hidden') ?? '')) === 'until-found';
+  /** Set while an SVG document's fragment is scrolled to, which scrolls
+   *  nothing around the document (`_intoView`). */
+  let fragmentKeepsIn = false;
   /** Scroll to a fragment's element, or to the top for none (HTML
    *  7.4.6.4, "scroll to the fragment"). */
   const scrollToFragment = (
@@ -61347,7 +61350,14 @@ export function installDom(
     // what hides it until it is found is revealed first (7.4.6.4, step 3)
     if (el) revealAncestors(el);
     if (el?.isConnected) {
-      el.scrollIntoView?.();
+      // an SVG document's scrolls none of those around it, as browsers have
+      // it (svgwg#1219; WPT's embedded-svg-document-fragment)
+      fragmentKeepsIn = doc.documentElement?.localName === 'svg';
+      try {
+        el.scrollIntoView?.();
+      } finally {
+        fragmentKeepsIn = false;
+      }
       if (focus) focusFragment(doc, el);
     } else if (!name || name.toLowerCase() === 'top') {
       // the top of the document is what an empty fragment or `top`
