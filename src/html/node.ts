@@ -713,6 +713,7 @@ import {
   HELD_AT_VIEWPORT,
   SIZES_CONTROL,
   controlRectsOf,
+  fieldOverflow,
   heldAtRest,
   measureControl,
   shiftedBack,
@@ -15333,7 +15334,10 @@ export class HtmlViewNode extends Node {
     if (!box) return null;
     const s = this._scale;
     const width = bare ? box.contentWidth : box.width;
-    const height = bare ? box.contentHeight : box.height;
+    const fonts = bare ? this._fonts() : null;
+    const height = bare
+      ? box.contentHeight + (fonts ? 2 * fieldOverflow(box, fonts, s) : 0)
+      : box.height;
     return {
       width: Math.round(width / s) * s,
       height: Math.round(height / s) * s,

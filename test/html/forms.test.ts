@@ -164,6 +164,37 @@ metric(
   },
 );
 
+metric(
+  'a field shorter between its paddings than its line shows the whole line, over the padding, and no further than its border',
+  async () => {
+    // the widget was the content box, 8px of it here, and cut the letters
+    // to that (WPT's css-overflow/input-scrollable-region-001). Every
+    // engine draws the line over the padding
+    const { node } = await render(
+      '<style>body{margin:0}input{display:block;margin:0;height:30px;' +
+        'width:100px;box-sizing:border-box;border:1px solid;' +
+        'font-size:16px}</style>' +
+        '<input placeholder="cut" style="padding:10px">' +
+        '<input placeholder="tight" style="padding:12px 0 2px">' +
+        '<input placeholder="room" style="padding:2px">',
+    );
+    const at = (node as unknown as { abs: { y: number } }).abs;
+    const place = async (hint: string) => {
+      const field = await screen.findByPlaceholder(hint);
+      const { y, height } = (
+        field as unknown as { abs: { y: number; height: number } }
+      ).abs;
+      return [y - at.y, height];
+    };
+    const [y, height] = await place('cut');
+    assert.ok(height >= 16 && height <= 28, `a line and no more: ${height}`);
+    assert.strictEqual(y + height / 2, 15, 'centred where its content box is');
+    // as far either way, so as far as the smaller padding
+    assert.deepStrictEqual(await place('tight'), [30 + 11, 18]);
+    assert.deepStrictEqual(await place('room'), [60 + 3, 24]);
+  },
+);
+
 /** What a text field's widget was handed, found by its placeholder. */
 const fieldProps = (placeholder: string) =>
   (
