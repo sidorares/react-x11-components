@@ -3247,7 +3247,11 @@ are load-bearing. **The line with the paragraph's end is asked first with the
 room the mark gives back**, or a text that fits without its bracket is broken
 before its last word. And **a block with any says so in `HUNG_TEXT`**, which its
 ink goes by, or a repaint of the strip beside it leaves the mark out. A
-paragraph that sets nothing pays one lookup a text.
+paragraph that sets nothing pays one lookup a text. The stop or the comma
+`allow-end` and `force-end` hang is the same edge, but which line ends on one
+only the line-at-a-time loop knows (`hungStop`), so such a paragraph is
+`strutted`, and the loop asks for a line in the room a mark could give back
+before it takes the one that fits.
 
 **An ideographic space a line may end on is a space to the engine**
 (`hangIdeographic`, CSS Text 3, 4.1.3). Other space separators at a line's
