@@ -56,7 +56,12 @@ import type { RuleInset, RuleList } from './gap-rule.js';
 import { cornerShapeOf } from './corner-shape.js';
 import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
-import { parseMath, parseMathAngleWith, parseMathNumberWith } from './calc.js';
+import {
+  parseMath,
+  parseMathAngleWith,
+  parseMathChannel,
+  parseMathNumberWith,
+} from './calc.js';
 import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
 import { unprefixedGradient } from './webkit-gradient.js';
 import {
@@ -3859,6 +3864,10 @@ export function applyDeclaration(
     if (picked === null) return;
     value = picked;
   }
+
+  // and what a length of the element's comes to in a colour's component,
+  // for a computed colour has none
+  if (TAKES_COLOR.test(name)) value = colorsInUnits(value, ctx);
 
   const color = COLOR_PROPS[name];
   if (color) {
@@ -9431,7 +9440,7 @@ function parseStops(
   let pendingHint: Len | null = null;
   for (const arg of args) {
     const parts = splitValue(arg);
-    const color = colorInUnits(parts[0] ?? '', ctx);
+    const color = parseColor(colorsInUnits(parts[0] ?? '', ctx));
     if (color === null) {
       // a hint, the midpoint of the transition between two stops
       if (parts.length === 1) {
@@ -9487,36 +9496,74 @@ function parseStops(
 const CHANNEL_MATH =
   /\b(?:calc|sign|abs|min|max|clamp|round|mod|rem|sqrt|pow|exp|log|hypot|sin|cos|tan|asin|acos|atan|atan2)\(/gi;
 
+/** A length only an element's style can resolve: one relative to a font,
+ *  a line, the viewport or a container. */
+const RELATIVE_LENGTH =
+  /\d(?:r?(?:em|ex|cap|ch|ic|lh)|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))\b/i;
+
+const COLOR_FUNCTION =
+  /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|contrast-color|alpha)\(/gi;
+
 /**
- * A colour whose channels may be calculations of the element's lengths,
- * `rgb(calc(255 * sign(1em)) 0 0)`, which only its style can resolve
- * (CSS Values 4, 10.13): each outermost calculation a colour function holds
- * that `parseColor` cannot read is worked out against `ctx` and written as
- * the number it comes to. A colour `parseColor` reads is as it was, with no
- * more cost than its own read.
+ * A value whose colours' components may be calculations of the element's
+ * lengths, `rgb(calc(50% + sign(1em - 10px) * 10%) 0 0)`, which only its
+ * style can resolve (CSS Values 4, 10.13), as it reads once they are: each
+ * calculation a colour function holds is written as the number, the
+ * percentage or the angle it comes to. A value with no relative length in a
+ * colour is as it was, for the price of a test.
  */
-function colorInUnits(value: string, ctx: UnitContext): string | null {
-  const color = parseColor(value);
-  const open = value.indexOf('(');
-  if (color !== null || open < 0 || !/\d[a-z]/i.test(value)) return color;
-  let out = value.slice(0, open + 1);
-  let i = open + 1;
-  CHANNEL_MATH.lastIndex = i;
-  for (let m = CHANNEL_MATH.exec(value); m; m = CHANNEL_MATH.exec(value)) {
-    let depth = 0;
-    let end = m.index;
-    for (; end < value.length; end += 1) {
-      if (value[end] === '(') depth += 1;
-      else if (value[end] === ')' && --depth === 0) break;
-    }
-    if (end >= value.length) return null;
-    const math = value.slice(m.index, end + 1);
-    const n = parseMathNumberWith(math.toLowerCase(), lengthIn(ctx));
-    out += value.slice(i, m.index) + (n === null ? math : String(n));
-    i = end + 1;
-    CHANNEL_MATH.lastIndex = i;
+function colorsInUnits(value: string, ctx: UnitContext): string {
+  if (!RELATIVE_LENGTH.test(value)) return value;
+  let out = '';
+  let from = 0;
+  COLOR_FUNCTION.lastIndex = 0;
+  for (let m = COLOR_FUNCTION.exec(value); m; m = COLOR_FUNCTION.exec(value)) {
+    const end = closingAt(value, m.index);
+    if (end < 0) break;
+    out +=
+      value.slice(from, m.index) + mathInUnits(value.slice(m.index, end), ctx);
+    from = COLOR_FUNCTION.lastIndex = end;
   }
-  return parseColor(out + value.slice(i));
+  return from === 0 ? value : out + value.slice(from);
+}
+
+/** Where the function that starts at `start` ends, past its bracket, or -1
+ *  where nothing closes it. */
+function closingAt(value: string, start: number): number {
+  let depth = 0;
+  for (let i = start; i < value.length; i += 1) {
+    if (value[i] === '(') depth += 1;
+    else if (value[i] === ')' && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+/** `text` with each calculation in it that a relative length is in as what
+ *  it comes to, and one that comes to nothing by itself — a relative
+ *  colour's, `calc(l * sign(1em - 1px))` — with those inside it so. */
+function mathInUnits(text: string, ctx: UnitContext): string {
+  const math = new RegExp(CHANNEL_MATH);
+  const lengths = (token: string): number | null => {
+    const len = parseLength(token, ctx);
+    return typeof len === 'number' ? len : null;
+  };
+  let out = '';
+  let from = 0;
+  for (let m = math.exec(text); m; m = math.exec(text)) {
+    const end = closingAt(text, m.index);
+    if (end < 0) break;
+    const own = text.slice(m.index, end);
+    out += text.slice(from, m.index);
+    if (!RELATIVE_LENGTH.test(own)) out += own;
+    else {
+      const read = parseMathChannel(own.toLowerCase(), lengths);
+      out += read
+        ? `${read.value}${read.unit}`
+        : m[0] + mathInUnits(own.slice(m[0].length), ctx);
+    }
+    from = math.lastIndex = end;
+  }
+  return out + text.slice(from);
 }
 
 /** How many straight runs a transition mixed in another space is drawn
