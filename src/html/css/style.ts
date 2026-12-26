@@ -10788,13 +10788,6 @@ interface FontShorthand {
   names: FamilyName[];
 }
 
-/**
- * Read a `font` shorthand: its slant, weight, small capitals and width in
- * any order, then a size, a line height after a slash, and the families.
- * Null for a value that is none — no size or no family, a family that is no
- * name, or a line height below nought — which CSS drops whole, as it drops
- * any value it cannot read: `font: 4em/-2em serif` set the text at 4em.
- */
 /** The font the palette's widgets are set in, by the initial style made of
  *  it: what a system font is here. */
 const PALETTE_FONT = new WeakMap<
@@ -10838,6 +10831,13 @@ function systemLonghand(
   return 'initial';
 }
 
+/**
+ * Read a `font` shorthand: its slant, weight, small capitals and width in
+ * any order, then a size, a line height after a slash, and the families.
+ * Null for a value that is none — no size or no family, a family that is no
+ * name, or a line height below nought — which CSS drops whole, as it drops
+ * any value it cannot read: `font: 4em/-2em serif` set the text at 4em.
+ */
 function readFontShorthand(
   value: string,
   parentSize: number,
