@@ -3082,6 +3082,48 @@ metric(
 );
 
 metric(
+  'an SVG image draws the HTML its <foreignObject>s hold, styled by its own sheets, with the data: images in it',
+  async (t) => {
+    // a page that draws a part of itself on a canvas puts the part's markup
+    // in such an image, and it drew nothing of it; WPT's
+    // image-embedding-svg-nested-svg-in-foreignobject is one as well
+    withForeignObjects(t);
+    const png = solidPng(20, 20, [0, 0, 255]);
+    const pngUrl =
+      'data:image/png;base64,' + Buffer.from(png).toString('base64');
+    const image =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 50">' +
+      '<style>.a { background: #00aa00; height: 20px }</style>' +
+      '<rect width="100" height="50" fill="#ff0000"/>' +
+      '<foreignObject x="10" width="60" height="50">' +
+      '<div xmlns="http://www.w3.org/1999/xhtml"><p style="margin:0" class="a"></p>' +
+      `<img style="display:block" src="${pngUrl}"/><img src="other.png"/></div>` +
+      '</foreignObject></svg>';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}img{display:block} .a{background:#ff00ff}</style>' +
+        '<img src="outer.svg"><img src="outer.svg" width="200" height="100">',
+      {
+        'outer.svg': new TextEncoder().encode(image),
+        [pngUrl]: png,
+        'other.png': solidPng(20, 20, [255, 255, 0]),
+      },
+    );
+    const ctx = result.ctx;
+    await waitForPixel(ctx, 40, 10, '#00aa00', { message: 'a box of its own' });
+    await expectPixel(ctx, 20, 30, '#0000ff', { message: 'an image in it' });
+    await expectPixel(ctx, 5, 10, '#ff0000', { message: 'before the object' });
+    await expectPixel(ctx, 75, 10, '#ff0000', { message: 'after the object' });
+    await expectPixel(ctx, 40, 45, '#ff0000', {
+      message: 'nothing of a URL that is no data: one',
+    });
+    // and twice the size
+    await expectPixel(ctx, 80, 70, '#00aa00');
+    await expectPixel(ctx, 40, 110, '#0000ff');
+    await expectPixel(ctx, 10, 70, '#ff0000');
+  },
+);
+
+metric(
   'a paint that names no paint server is its fallback, or none, and a url() names the element its decoded id is',
   async () => {
     // SVG 2, 13.2: `fill="url(#x) green"` is green where #x is no paint

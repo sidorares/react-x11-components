@@ -1422,7 +1422,7 @@ export function drawingViewport(
  * has arrived (`End`), and made again with the drawing at a `refresh()`
  * (`inlineDrawing`).
  */
-function foreignObjectsUnder(root: Element): Element[] {
+export function foreignObjectsUnder(root: Element): Element[] {
   const found: Element[] = [];
   // the parser keeps a document to 256 elements deep (`dom.ts`)
   const walk = (el: Element): void => {
@@ -2394,7 +2394,7 @@ export class SvgDrawing {
       surface,
       null,
       '',
-      null,
+      this.objects?.() ?? null,
       null,
       CUT_BOTH,
       scheme,
@@ -2411,6 +2411,15 @@ export class SvgDrawing {
    * it loads comes later, so it is drawn whole or not at all.
    */
   readonly nested = new Map<string, NestedImage>();
+
+  /**
+   * An image's markup where it holds HTML in a `<foreignObject>`, and what
+   * draws that HTML into it: a view of the image as the document it is
+   * (`HtmlViewNode._imageDocument`), made as the image comes in, which only
+   * the document that asked for it can make. None draws nothing of it.
+   */
+  markup: string | null = null;
+  objects: (() => ForeignPainter | null) | null = null;
 
   /** The `data:` URLs its `<image>`s name (`nestedImageUrls`). */
   nestedUrls(): string[] {
@@ -5769,7 +5778,17 @@ export function svgFromBytes(
       const region = !target && mediaFragment(fragment);
       if (region) showRegion(root, region);
     }
-    return new SvgDrawing(root, svgIntrinsics(root), true, target);
+    const drawing = new SvgDrawing(root, svgIntrinsics(root), true, target);
+    if (
+      /<(?:[\w.-]+:)?foreignobject[\s/>]/i.test(text) &&
+      drawsForeignObjects() &&
+      drawing
+        .foreignObjects()
+        .some((el) => el.children.some((child) => child.type === 'tag'))
+    ) {
+      drawing.markup = text;
+    }
+    return drawing;
   } catch {
     return null;
   }

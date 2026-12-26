@@ -690,6 +690,7 @@ import {
   paintCapture,
   paintCover,
   recolouredRuns,
+  imageObjectPainter,
   paintDocument,
   paintLiftedBox,
   paintOrderOf,
@@ -785,6 +786,7 @@ import type { SourceChanges, SourceEnv } from './srcset.js';
 import {
   atDensity,
   drawingsNaming,
+  foreignObjectsUnder,
   forgetDrawings,
   namedBy,
   namersOf,
@@ -2618,6 +2620,7 @@ export class HtmlViewNode extends Node {
       this._imageSettled(key);
       this._lifecycle();
     };
+    this._resources.imageDocument = (svg) => this._imageDocument(svg);
     this._images = new ImageSources({
       request: (url, element) => {
         if (this._waitsLazily(element, url)) return;
@@ -2674,16 +2677,80 @@ export class HtmlViewNode extends Node {
     charset: string | undefined,
   ): HtmlViewNode {
     HtmlViewNode.viewlessMade += 1;
+    return this._detached(
+      { source: '', document, baseUrl, charset },
+      this._props().onResource,
+      size,
+    );
+  }
+
+  /**
+   * The HTML an SVG image's `<foreignObject>`s hold (`SvgDrawing.objects`),
+   * laid out by a view of the image as the document it is, which no window
+   * draws: a page that draws a part of itself on a canvas puts that part's
+   * markup in such an image. Its document loads what a `data:` URL holds and
+   * nothing else, as an image's does (HTML 2.5), and the image is in once
+   * that is, which the promise says; null where it loads nothing.
+   */
+  private _imageDocument(svg: SvgDrawing): Promise<void> | null {
+    const ask = this._props().onResource;
+    const size = svg.intrinsics;
+    const view = this._detached(
+      { source: svg.markup!, contentType: 'image/svg+xml' },
+      ask && ((r) => (/^data:/i.test(r.url) ? ask(r) : null)),
+      { width: size.width ?? 300, height: size.height ?? 150 },
+    );
+    const ours = svg.foreignObjects();
+    svg.objects = () => {
+      view._prepare(view.abs.width);
+      const laid = view._tree?.foreign;
+      const root = view._source.document.children.find(isElement);
+      const theirs = laid && root ? foreignObjectsUnder(root) : [];
+      if (!laid || theirs.length !== ours.length) return null;
+      const objects = new Map<Element, ForeignObject>();
+      ours.forEach((el, i) => {
+        const object = laid.get(theirs[i]);
+        if (object) objects.set(el, object);
+      });
+      return imageObjectPainter(objects, view._paintOptions(null, null));
+    };
+    // laid out, it has asked for all it shows, and what comes may ask more
+    const settled = (): boolean => {
+      view._looked = null;
+      view._prepare(view.abs.width);
+      return !view._resources.pending && !view._webFonts.loading;
+    };
+    if (settled()) return null;
+    return new Promise((done) => {
+      const look = (): void => {
+        if (settled()) done();
+        else view._looked = look;
+      };
+      view._looked = look;
+    });
+  }
+
+  /** Told each time the document looks at what it waits for
+   *  (`_lifecycle`), once. */
+  private _looked: (() => void) | null = null;
+
+  /** A view no window draws, `size` CSS pixels, in this one's look and with
+   *  none of its callbacks. */
+  private _detached(
+    of: Pick<
+      HtmlViewProps,
+      'source' | 'document' | 'contentType' | 'baseUrl' | 'charset'
+    >,
+    onResource: HtmlViewProps['onResource'],
+    size: { width: number; height: number },
+  ): HtmlViewNode {
     const own = this._props();
     const props: HtmlViewProps = {
-      source: '',
-      document,
+      ...of,
       complete: true,
-      baseUrl,
-      charset,
       look: own.look,
       selectionColor: own.selectionColor,
-      onResource: own.onResource,
+      onResource,
       animate: false,
       scripting: false,
     };
@@ -7177,6 +7244,7 @@ export class HtmlViewNode extends Node {
    */
   private _lifecycle(): void {
     if (this.destroyed) return;
+    this._looked?.();
     const complete = this._source.complete;
     // a stream's parse, where the parse waits at no script, has nothing to
     // tell yet; one that waits tells its sheets, and lets go the script it

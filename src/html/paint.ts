@@ -21818,6 +21818,17 @@ function blendsInside(tree: BoxTree): boolean {
   return known;
 }
 
+/** What paints the HTML an SVG image's `<foreignObject>`s hold, laid out by
+ *  the view of the image's own document (`HtmlViewNode._imageDocument`),
+ *  whose `options` those are: all of it, whatever the paint around the image
+ *  repaints. */
+export function imageObjectPainter(
+  objects: ReadonlyMap<Element, ForeignObject>,
+  options: PaintOptions,
+): ForeignPainter {
+  return foreignPainter(objects, { ...options, damage: null });
+}
+
 /** How near a matrix's terms are to a translation's for the paint through
  *  it to be one: well under what a pixel's worth of the largest surface
  *  comes to. */
