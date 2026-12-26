@@ -183,6 +183,7 @@ import {
   framed,
   pageSides,
   pageMargins,
+  putBackAcross,
   quarterTurnsOf,
   turnsUp,
   UNFRAMED,
@@ -17505,6 +17506,11 @@ function paintPartBackgrounds(
   // each part's box, and the cells' extent across the table, found once
   const areas = new Map<Box, Rect>();
   let across: Rect | null = null;
+  // and where its rows stand one under another, where columns broke it
+  const stacked =
+    !only && columned.any && COLUMN_PIECES.has(table)
+      ? stackedRows(table, grid.rows)
+      : null;
   for (const [layer, indexOf] of layers) {
     if (!(only ? paintsPart(only) : layer.some(paintsPart))) continue;
     const columns = indexOf === columnOf;
@@ -17530,7 +17536,23 @@ function paintPartBackgrounds(
       for (const cp of cellPieces ?? [null]) {
         const rect = cp ?? box;
         let placed = at;
-        if (cp) {
+        if (columns && stacked) {
+          // a column is laid out nowhere, and has no piece to go by: its
+          // box is the whole table's, standing where this cell's piece of
+          // it does (WPT's css-break/table/table-col-paint-vrl-rtl)
+          const [left, right] = columnSpan(part, layer, cells);
+          const height = cp?.wholeHeight ?? box.height;
+          const above = stacked.tops[cell.row] ?? 0;
+          placed = {
+            x: rect.x - (cellLeft(cell) - left) + options.originX,
+            y:
+              (cp?.wholeY ?? box.y) -
+              (putBackAcross(box) ? stacked.height - above - height : above) +
+              options.originY,
+            width: right - left,
+            height: stacked.height,
+          };
+        } else if (cp) {
           const own = COLUMN_PIECES.get(part)?.find(
             (pp) =>
               cp.x + 0.5 >= pp.x &&
@@ -17599,6 +17621,53 @@ function paintPartBackgrounds(
     }
   }
   if (shadowed) paintShadows(ctx, shadowed, options, true);
+}
+
+/** Where each row of a table columns broke starts down the table with none
+ *  of it broken, and how far down its last one ends. */
+function stackedRows(
+  table: Box,
+  rows: readonly Box[],
+): { tops: number[]; height: number } {
+  const gap =
+    table.style.borderCollapse === 'collapse' ? 0 : table.style.borderSpacingY;
+  const tops: number[] = [];
+  let y = 0;
+  for (const row of rows) {
+    tops.push(y);
+    y += (COLUMN_PIECES.get(row)?.[0].wholeHeight ?? row.height) + gap;
+  }
+  return { tops, height: Math.max(0, y - gap) };
+}
+
+/** How far across its row a cell of a table columns broke starts: from
+ *  where its first piece and its row's stand, which may be in a column. */
+function cellLeft(cell: Cell): number {
+  const { box } = cell;
+  const row = box.parent;
+  const x = COLUMN_PIECES.get(box)?.[0].x ?? box.x;
+  return row ? x - (COLUMN_PIECES.get(row)?.[0].x ?? row.x) : x;
+}
+
+/** Where the cells of a column, or of a column group, start and end across
+ *  such a table, as `columnArea` has it for one that is not broken. */
+function columnSpan(
+  part: Box,
+  layer: readonly (Box | null)[],
+  cells: readonly Cell[],
+): [left: number, right: number] {
+  const first = layer.indexOf(part);
+  const last = layer.lastIndexOf(part);
+  let left = Infinity;
+  let right = -Infinity;
+  for (const cell of cells) {
+    const x = cellLeft(cell);
+    if (cell.column === first) left = Math.min(left, x);
+    if (cell.column + cell.colSpan - 1 !== last) continue;
+    const width = COLUMN_PIECES.get(cell.box)?.[0].width ?? cell.box.width;
+    right = Math.max(right, x + width);
+  }
+  return [left, right];
 }
 
 /** What a table paints its rows and row groups from where one of them is
