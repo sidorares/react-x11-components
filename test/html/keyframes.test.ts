@@ -50,6 +50,62 @@ test("a keyframe-like object's getters are called for its animatable properties 
   assert.deepEqual(out, [order, order]);
 });
 
+test('commitStyles writes the values of an element the script made a moment ago', async () => {
+  const out = await inPage(
+    `var d = document.createElement('div');
+     document.body.appendChild(d);
+     var a = d.animate({ opacity: ['0.2', '0.2'] }, { duration: 1, fill: 'forwards' });
+     a.finish();
+     a.commitStyles();
+     return d.style.opacity;`,
+  );
+  assert.equal(out, '0.2');
+});
+
+test('getComputedStyle reads an element’s box-shadow and clip, an animated one among them', async () => {
+  const out = await inPage(
+    `var before = [getComputedStyle(e).boxShadow, getComputedStyle(e).clip];
+     e.style.position = 'absolute';
+     e.style.clip = 'rect(1px, auto, 3px, 4px)';
+     c.style.color = 'rgb(0, 128, 0)';
+     var a = e.animate([{ boxShadow: '2px 3px 4px 5px currentColor inset' },
+       { boxShadow: '2px 3px 4px 5px currentColor inset' }], 10);
+     a.pause();
+     a.currentTime = 5;
+     return before.concat([getComputedStyle(e).boxShadow, getComputedStyle(e).clip]);`,
+  );
+  assert.deepEqual(out, [
+    'none',
+    'auto',
+    'rgb(0, 128, 0) 2px 3px 4px 5px inset',
+    'rect(1px, auto, 3px, 4px)',
+  ]);
+});
+
+test('a keyframe’s composite is its enum, repeated over the frames, and its easing is read as CSS reads it after every frame', async () => {
+  const out = await inPage(
+    `var repeated = new KeyframeEffect(null, { left: ['1px', '2px', '3px'], composite: 'add' })
+       .getKeyframes().map(function (k) { return k.composite; });
+     var easing = new KeyframeEffect(null, [{ left: '1px', easing: 'Ease\\\\2d in-out' }, { left: '2px' }])
+       .getKeyframes()[0].easing;
+     var bad = '';
+     try { new KeyframeEffect(null, { left: ['1px', '2px'], composite: 'Replace' }); } catch (x) { bad = x.name; }
+     var read = false;
+     var late = '';
+     try {
+       new KeyframeEffect(null, [{ easing: '' }, { get left() { read = true; return '1px'; } }]);
+     } catch (x) { late = x.name; }
+     return [repeated, easing, bad, late, read];`,
+  );
+  assert.deepEqual(out, [
+    ['add', 'add', 'add'],
+    'ease-in-out',
+    'TypeError',
+    'TypeError',
+    true,
+  ]);
+});
+
 test('of several keyframes at one offset, a span ends on the first and starts on the last', async () => {
   const out = await inPage(
     `var read = function () { return Number(getComputedStyle(e).opacity).toFixed(3); };
@@ -112,62 +168,6 @@ test('a shorthand’s keyframes run as its longhands’, each beside the longhan
     'rgb(20, 0, 0)',
     'none',
     '0.5',
-  ]);
-});
-
-test('commitStyles writes the values of an element the script made a moment ago', async () => {
-  const out = await inPage(
-    `var d = document.createElement('div');
-     document.body.appendChild(d);
-     var a = d.animate({ opacity: ['0.2', '0.2'] }, { duration: 1, fill: 'forwards' });
-     a.finish();
-     a.commitStyles();
-     return d.style.opacity;`,
-  );
-  assert.equal(out, '0.2');
-});
-
-test('getComputedStyle reads an element’s box-shadow and clip, an animated one among them', async () => {
-  const out = await inPage(
-    `var before = [getComputedStyle(e).boxShadow, getComputedStyle(e).clip];
-     e.style.position = 'absolute';
-     e.style.clip = 'rect(1px, auto, 3px, 4px)';
-     c.style.color = 'rgb(0, 128, 0)';
-     var a = e.animate([{ boxShadow: '2px 3px 4px 5px currentColor inset' },
-       { boxShadow: '2px 3px 4px 5px currentColor inset' }], 10);
-     a.pause();
-     a.currentTime = 5;
-     return before.concat([getComputedStyle(e).boxShadow, getComputedStyle(e).clip]);`,
-  );
-  assert.deepEqual(out, [
-    'none',
-    'auto',
-    'rgb(0, 128, 0) 2px 3px 4px 5px inset',
-    'rect(1px, auto, 3px, 4px)',
-  ]);
-});
-
-test('a keyframe’s composite is its enum, repeated over the frames, and its easing is read as CSS reads it after every frame', async () => {
-  const out = await inPage(
-    `var repeated = new KeyframeEffect(null, { left: ['1px', '2px', '3px'], composite: 'add' })
-       .getKeyframes().map(function (k) { return k.composite; });
-     var easing = new KeyframeEffect(null, [{ left: '1px', easing: 'Ease\\\\2d in-out' }, { left: '2px' }])
-       .getKeyframes()[0].easing;
-     var bad = '';
-     try { new KeyframeEffect(null, { left: ['1px', '2px'], composite: 'Replace' }); } catch (x) { bad = x.name; }
-     var read = false;
-     var late = '';
-     try {
-       new KeyframeEffect(null, [{ easing: '' }, { get left() { read = true; return '1px'; } }]);
-     } catch (x) { late = x.name; }
-     return [repeated, easing, bad, late, read];`,
-  );
-  assert.deepEqual(out, [
-    ['add', 'add', 'add'],
-    'ease-in-out',
-    'TypeError',
-    'TypeError',
-    true,
   ]);
 });
 
