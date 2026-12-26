@@ -245,6 +245,7 @@ import {
   lineRuns,
   widestPiece,
   strutOf,
+  withCentralLines,
   emphasisOf,
   marksOf,
   uncutWidth,
@@ -255,7 +256,12 @@ import {
   advanceOf,
   fontOf,
 } from './inline.js';
-import type { FontsLike, InlineOptions, InlineResult } from './inline.js';
+import type {
+  DocumentRun,
+  FontsLike,
+  InlineOptions,
+  InlineResult,
+} from './inline.js';
 import { marginTrimOf } from '../css/passive-properties.js';
 import {
   offsetMatrix,
@@ -4531,6 +4537,19 @@ function firstLineOf(box: Box): ComputedStyle | null {
   return FIRST_LINE.get(box) ?? HANDED.get(box) ?? null;
 }
 
+/** The colour an inline box in `block` has on its first line where that is
+ *  the `::first-line`'s, as its text's is (`firstLineColour`), or null for
+ *  one that has its own there: what its background, its border and its
+ *  shadows draw for `currentColor`. */
+export function firstLineInk(block: Box, box: Box): string | null {
+  const line = firstLineOf(block);
+  return line &&
+    line.color !== block.style.color &&
+    box.style.color === block.style.color
+    ? line.color
+    : null;
+}
+
 /** Size every atomic in an inline context. */
 function sizeAtomics(box: Box, ctx: LayoutContext, contentWidth: number): void {
   for (const child of box.children) {
@@ -5839,7 +5858,16 @@ function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
   // most alike (7.3.2): what its parent sizes it from
   box.intrinsicMinContent = block + box.horizontalExtra;
   finishHeight(box, inline);
-  const room = Number.isFinite(across) ? across : block;
+  let room = Number.isFinite(across) ? across : block;
+  if (filled && box.outOfFlow) {
+    // and a table's is no smaller than what is in it either way, whatever
+    // its insets leave
+    box.height = Math.max(box.height, frame.width + box.verticalExtra);
+    if (frame.height > room) {
+      room = frame.height;
+      box.width = room + box.horizontalExtra;
+    }
+  }
   if (turnsUp(mode)) {
     // where the root ends, to the fraction: what the frame holds is snapped
     // where the page would snap it as it is drawn (`paintTurned`), and a
@@ -5869,9 +5897,16 @@ function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
  * Whether a vertical table's frame is laid out to fill its root: the root
  * is the item of a flex box or a grid in the table's place (`makeFrame`),
  * so what the container made of it is the table's size, as it is a
- * horizontal table's. Not while its root's width is still being found.
+ * horizontal table's, or is positioned and stretched between two insets
+ * (`positionedIn`). Not while its root's width is still being found.
  */
 function fillsItsRoot(box: Box, frame: Box, across: number): boolean {
+  if (box.outOfFlow) {
+    return (
+      FLEXED_HEIGHT.has(box) ||
+      (STRETCHED_ACROSS.has(box) && Number.isFinite(across))
+    );
+  }
   const parent = box.parent;
   if (!parent || parent.kind !== 'flex' || box.outOfFlow) return false;
   return Number.isFinite(across) || frameGiven(box) !== null;
@@ -5895,12 +5930,15 @@ function layFilling(
 ): void {
   const parent = box.parent!;
   const style = frame.style;
+  const placed = box.outOfFlow;
   const alongRow =
     !parent.style.grid && parent.style.flexDirection.startsWith('row');
   const tall =
     Number.isFinite(across) &&
-    (alongRow || (style.height === AUTO && !style.heightKeyword));
-  const wide = frameGiven(box) !== null;
+    (placed
+      ? STRETCHED_ACROSS.has(box)
+      : alongRow || (style.height === AUTO && !style.heightKeyword));
+  const wide = placed ? FLEXED_HEIGHT.has(box) : frameGiven(box) !== null;
   resolveEdges(frame, inline);
   if (wide) STRETCHED_ACROSS.add(frame);
   if (tall) FLEXED_HEIGHT.set(frame, Math.max(0, across - frame.verticalExtra));
@@ -7147,7 +7185,9 @@ function layoutMarker(
     },
   );
   marker.layout = layout;
-  marker.marks = emphasis ? marksOf(fonts, layout, 0) : null;
+  marker.marks = emphasis
+    ? withCentralLines(style, () => marksOf(fonts, layout, 0))
+    : null;
   // a space between it and the content — the one its style's suffix ends
   // in, or its own text's — in its own face: a line measures without the
   // spaces it ends in, and with a no-break space, which `content: "1.\a0"`
@@ -10224,16 +10264,18 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
     (style.whiteSpace !== 'normal' &&
       style.whiteSpace !== 'pre-wrap' &&
       !whole) ||
-    style.textIndent !== 0 ||
-    // `break-spaces` keeps its spaces where a line ends and breaks after
-    // each, so they hang nowhere, and the layout a block keeps has them as
-    // no-break spaces (`layoutBreakSpaces`), which read as one word: a
-    // table's cell read so was as wide as its whole text, and its table
-    // with it (WPT's ws-break-spaces-applies-to-006)
-    style.breakSpaces
+    style.textIndent !== 0
   ) {
     return null;
   }
+  // `break-spaces` keeps its spaces where a line ends and breaks after each,
+  // and its lines have them as no-break spaces (`layoutBreakSpaces`), which
+  // read as one word to `widestWord`: a table's cell read so was as wide as
+  // its whole text (WPT's ws-break-spaces-applies-to-006). Their text as
+  // written is kept beside them, which `widestPiece` reads. Refused, the
+  // block was probed a word a line: Speedometer's TipTap, a book in a flex
+  // item's `break-spaces`, never finished a step
+  const spaces = style.breakSpaces;
   let widest = 0;
   if (box.lines) {
     let last: object | null = null;
@@ -10257,9 +10299,18 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
       // asked only whether it is wider than the item it is in
       // (`boundingWords`), a line that holds all its words within the box
       // says none of them is wider than it is, and no word is laid out
-      if (wordsBounded && lineHoldsItsWords(box, line, at)) {
+      // a line that goes on with a word `break-word` cut holds no word of
+      // it whole, and each of `break-spaces`' lines is a layout of its own,
+      // which says nothing of where the word started
+      if (
+        wordsBounded &&
+        lineHoldsItsWords(box, line, at) &&
+        !(spaces && at > 0 && cutMidWord(box, at - 1))
+      ) {
         widest = Math.max(widest, line.width);
         at += 1;
+        // it ends where a word does, so what follows is no part of it
+        if (spaces && pieces.length) pieces.push(breakRun(pieces));
         continue;
       }
       at += 1;
@@ -10267,7 +10318,7 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
       if (
         !line.edges?.length &&
         (anywhere === 'anywhere' ||
-          line.texts.every((text) => spaceBreaksOnly(text.layout)))
+          (!spaces && line.texts.every((text) => spaceBreaksOnly(text.layout))))
       ) {
         for (const text of line.texts) {
           if (text.layout === last) continue;
@@ -10296,13 +10347,17 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
       for (const text of line.texts) {
         const runs = lineRuns(text.layout, text.layoutLine);
         if (!runs) return null;
+        // spaces a layout hung, as the line-at-a-time loop's do, say
+        // nothing of the room `break-spaces` gives them
+        if (spaces && runs.some(hangsSpaces)) return null;
         pieces.push(...runs);
       }
-      if (pieces.length)
-        pieces.push({ ...pieces[pieces.length - 1], text: '\n' });
+      // a `break-spaces` block's lines are one text, cut where it wrapped,
+      // a word broken between two of them read whole again
+      if (!spaces && pieces.length) pieces.push(breakRun(pieces));
     }
     if (pieces.length) {
-      const piece = widestPiece(fonts, pieces);
+      const piece = widestPiece(fonts, spaces ? joinedRuns(pieces) : pieces);
       if (piece === null) return null;
       widest = Math.max(widest, piece);
     }
@@ -10320,6 +10375,57 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
     widest = Math.max(widest, contribution);
   }
   return widest;
+}
+
+/** A forced break in the style of the last of some runs. */
+function breakRun(runs: readonly TextRun[]): TextRun {
+  const last = runs[runs.length - 1];
+  return (last as DocumentRun).asWritten === undefined
+    ? { ...last, text: '\n' }
+    : ({ ...last, text: '\n', asWritten: undefined } as DocumentRun);
+}
+
+/** Runs a wrap cut apart, joined again where they are one run's but for
+ *  their text: laid out as two, each is rounded up to a 64th on its own, and
+ *  a word cut across two lines measured a 64th wider than a probe finds it. */
+function joinedRuns(runs: readonly TextRun[]): TextRun[] {
+  const out: TextRun[] = [];
+  for (const run of runs) {
+    const last = out[out.length - 1];
+    if (!last || !runsAlike(last, run)) {
+      out.push(run);
+      continue;
+    }
+    const a = (last as DocumentRun).asWritten;
+    const b = (run as DocumentRun).asWritten;
+    out[out.length - 1] = {
+      ...last,
+      text: last.text + run.text,
+      asWritten:
+        a === undefined && b === undefined
+          ? undefined
+          : (a ?? last.text) + (b ?? run.text),
+    } as DocumentRun;
+  }
+  return out;
+}
+
+/** Whether two runs differ in their text alone. */
+function runsAlike(a: TextRun, b: TextRun): boolean {
+  const x = a as unknown as Record<string, unknown>;
+  const y = b as unknown as Record<string, unknown>;
+  for (const key in { ...x, ...y }) {
+    if (key !== 'text' && key !== 'asWritten' && x[key] !== y[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Whether a run of a `break-spaces` block's line holds a space or a tab the
+ *  engine was handed as one, which it hangs. */
+function hangsSpaces(run: TextRun): boolean {
+  return (run as DocumentRun).asWritten === undefined && /[ \t]/.test(run.text);
 }
 
 /** Whether `exactWords` is asked only whether a box's content is wider
@@ -10375,6 +10481,9 @@ function cutMidWord(box: Box, index: number): boolean {
   const end = lastCharOf(box.lines![index]);
   const start = firstCharOf(next);
   if (end === null || start === null) return true;
+  // `break-spaces` breaks after a space and never between a word and the
+  // first of them, so a break anywhere else is `break-word`'s
+  if (box.style.breakSpaces) return !/\s/.test(end);
   return !(/\s/.test(end) || /\s/.test(start));
 }
 
@@ -13469,7 +13578,10 @@ function positionedIn(
   // position-absolute-fit-content-auto-margin); `stretch` says otherwise,
   // which `selfAligned` leaves to this path (WPT's
   // css-align/abspos/table-align-self-stretch)
-  const fits = box.kind === 'table';
+  // an orthogonal table's root is a block, its frame the table (`makeFrame`)
+  const table =
+    box.kind === 'table' || (framed.any && FRAMES.get(box)?.kind === 'table');
+  const fits = table;
   const fitsDown = fits && style.alignSelf !== 'stretch';
   const fitsAcross = fits && style.justifySelf !== 'stretch';
   const between =
@@ -13707,12 +13819,11 @@ function positionedIn(
     style.height === AUTO &&
     (style.heightKeyword === null || style.heightKeyword === 'stretch') &&
     (box.kind !== 'replaced' || control) &&
-    (box.kind !== 'table' || !fitsDown) &&
+    (!table || !fitsDown) &&
     (!boxRatio(box) || stretchedDown);
   // and a table `justify-self: stretch` between two offsets is as wide as
   // they leave, where it would shrink to its columns
-  const across =
-    box.kind === 'table' && !fitsAcross && left !== null && right !== null;
+  const across = table && !fitsAcross && left !== null && right !== null;
   if (across) STRETCHED_ACROSS.add(box);
   try {
     if (box.kind === 'replaced') {
@@ -13862,7 +13973,7 @@ function positionedIn(
     // `max-height` moves that, which makes it a height like one set, and
     // the rules run again with it (10.7) — but a table, laid out in that
     // height already, which is no shorter than its rows
-    if (stretches && box.kind !== 'table') {
+    if (stretches && !table) {
       box.height = clampHeight(box, fill, content);
       centreButton(box);
     }
