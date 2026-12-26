@@ -175,6 +175,10 @@ interface Parallel {
   /** Whether each lane is items one under another, a line of a column
    *  flex box or a lane of grid lanes down the page (`laneSets`). */
   lines?: true;
+  /** By the first unit of an item in such a lane, the item before it, where
+   *  that has a height of its own: a break in it uses up as much of that
+   *  height as it leaves at the column's foot. */
+  held?: Map<Unit, Box>;
   /** Whether each lane's box has no height of its own, which the row
    *  stretches it to: what it holds under its content is no room it takes
    *  in a column, where the row is taller by being broken. */
@@ -1205,10 +1209,16 @@ function laneSets(
     let top = Infinity;
     let end = -Infinity;
     const lanes: Unit[][] = [];
+    const held = new Map<Unit, Box>();
     for (const line of byLine.values()) {
       const units: Unit[] = [];
-      for (const item of line) {
+      for (const [i, item] of line.entries()) {
         LANE_BOXES.add(item.box);
+        const before = line[i - 1]?.box;
+        if (before && Number.isFinite(laneHeld(before))) {
+          const first = item.units.reduce((a, b) => (b.top < a.top ? b : a));
+          held.set(first, before);
+        }
         for (const unit of item.units) {
           units.push(unit);
           top = Math.min(top, unit.top);
@@ -1223,6 +1233,7 @@ function laneSets(
       lanes,
       stretched: lanes.map(() => false),
       lines: true,
+      held: held.size ? held : undefined,
     });
     return;
   }
@@ -1851,7 +1862,8 @@ function fill(
       instead?: Unit;
     } | null => {
       const own = new Map<Unit, LanePlace>();
-      const tops = new Map<number, number>([[k, columnTop]]);
+      let tops = new Map<number, number>([[k, columnTop]]);
+      const spared: { y: number; left: number }[] = [];
       let column = k;
       let top = columnTop;
       let has = false;
@@ -1871,6 +1883,7 @@ function fill(
         }
       };
       const on = (from: number): void => {
+        spared.push({ y: from, left: top + tall(column) - from });
         column += 1;
         top = from;
         tops.set(column, top);
@@ -1882,6 +1895,22 @@ function fill(
           // room under the content is set where the content ends
           own.set(unit, { first: column, last: column, tops, set, end: 0 });
           continue;
+        }
+        // the item before it, of a height of its own, ends as much sooner
+        // as the breaks in it left at their columns' feet (`takeRoom`)
+        const sooner = set.held?.get(unit);
+        if (sooner) {
+          const foot = sooner.y + sooner.height;
+          let left = 0;
+          for (const s of spared) {
+            if (s.y > sooner.y + EPS && s.y < foot - EPS) left += s.left;
+          }
+          left = Math.min(left, foot - top);
+          if (left > EPS) {
+            // what is before it in the column stays where it is
+            top += left;
+            tops = new Map(tops).set(column, top);
+          }
         }
         // a forced break before it, where something is before it
         if (
@@ -4696,9 +4725,13 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     span !== null && !laned && (overflowsInFlow(box) || heightOwn(box));
   const most = strict
     ? box.height
-    : span !== null && !laned
-      ? heldTo(box)
-      : Infinity;
+    : span === null
+      ? Infinity
+      : !laned
+        ? heldTo(box)
+        : laned.set.held && LANE_BOXES.has(box)
+          ? laneHeld(box)
+          : Infinity;
   const own = Number.isFinite(most);
   // what it holds, by its own column tops where its room took some (`Room`)
   const inner = to.holds?.get(box) ?? to;
@@ -5326,6 +5359,18 @@ function heldTo(box: Box): number {
   if (box.parent?.kind === 'flex' && !box.parent.style.grid) return Infinity;
   if (style.height !== AUTO || style.heightSize) return box.height;
   return style.maxHeight === 'none' ? Infinity : clampHeight(box, Infinity);
+}
+
+/** The same of an item in a line of a column flex box, or in a lane of grid
+ *  lanes: its height, where that is its own. */
+function laneHeld(box: Box): number {
+  const { style } = box;
+  return (box.kind === 'block' || box.kind === 'flex') &&
+    style.boxDecorationBreak !== 'clone' &&
+    !style.columns &&
+    (style.height !== AUTO || style.heightSize)
+    ? box.height
+    : Infinity;
 }
 
 /**

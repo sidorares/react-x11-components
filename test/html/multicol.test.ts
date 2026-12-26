@@ -2029,6 +2029,75 @@ test('a break takes the room it leaves from a box of a height of its own, and wh
   );
 });
 
+test("an item of a height of its own in a column flex box's line ends sooner by the room a break in it leaves", async () => {
+  // WPT's css-break/flexbox/multi-line-column-flex-fragmentation-014, and
+  // Chrome's rectangles
+  const div = (id: string, style: string, held = '') =>
+    `<div id="${id}" style="width:25px;${style}">${held}</div>`;
+  const solid = (height: number) =>
+    `<div style="contain:size;height:${height}px"></div>`;
+  for (const [height, html, rects] of [
+    [
+      200,
+      div('a', 'height:110px', solid(80) + solid(30)) +
+        div('b', 'height:90px') +
+        div('c', 'height:110px', solid(30) + solid(80)) +
+        div('d', 'height:90px'),
+      {
+        a: '0,0,25,100 50,0,25,10',
+        b: '50,10,25,90',
+        c: '25,0,25,100 75,0,25,10',
+        d: '75,10,25,90',
+      },
+    ],
+    // one of no height of its own holds all it holds
+    [
+      200,
+      div('a', '', solid(80) + solid(30)) +
+        div('b', 'height:90px') +
+        div('c', 'height:110px', solid(30) + solid(80)) +
+        div('d', 'height:90px'),
+      {
+        a: '0,0,25,100 50,0,25,30',
+        b: '50,30,25,70 100,0,25,20',
+        c: '25,0,25,100 75,0,25,10',
+        d: '75,10,25,90',
+      },
+    ],
+    [
+      300,
+      div('a', 'height:110px', solid(80) + solid(30)) +
+        div('b', 'height:90px', solid(70) + solid(20)) +
+        div('c', 'height:100px') +
+        div('d', 'height:50px'),
+      {
+        a: '0,0,25,100 50,0,25,10',
+        b: '50,10,25,90',
+        c: '100,0,25,100',
+        d: '25,0,25,50',
+      },
+    ],
+  ] as [number, string, Record<string, string>][]) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:3;' +
+        'gap:0;column-fill:auto;width:150px;height:100px"><div style="' +
+        'display:flex;flex-direction:column;flex-wrap:wrap;' +
+        `height:${height}px">${html}</div></div>`,
+    );
+    const n = view(node);
+    const got = Object.fromEntries(
+      Object.keys(rects).map((id) => [
+        id,
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join())
+          .join(' '),
+      ]),
+    );
+    assert.deepStrictEqual(got, rects, html);
+  }
+});
+
 test('a forced break after a box of a height of its own that ends at the top of a column makes no other', async () => {
   // WPT's css-break/flexbox/single-line-column-flex-fragmentation-038
   const { node } = await render(
