@@ -653,11 +653,11 @@ metric(
     // WPT's non-mathml-children-in-annotation: `display: initial` is inline,
     // which no line of a formula held, so nothing of it was drawn
     const { node } = await render(
-      '<style>annotation { display: initial }</style><math><semantics>' +
+      '<style>annotation, annotation-xml { display: initial }</style><math><semantics>' +
         '<mspace id=s width=10px height=10px /><annotation id=a>note</annotation>' +
         '</semantics><mtext id=t>a<b id=b>b</b>c</mtext></math>' +
         '<div style="width: 40px"><math><semantics><mspace width=1px />' +
-        '<annotation id=w><span>note-of a-thing</span></annotation></semantics></math></div>',
+        '<annotation-xml id=w encoding="text/html"><span>note-of a-thing</span></annotation-xml></semantics></math></div>',
     );
     const a = boxIn(node, 'a');
     assert.ok(a.width > 5 && a.height > 5, `drawn: ${a.width} by ${a.height}`);
