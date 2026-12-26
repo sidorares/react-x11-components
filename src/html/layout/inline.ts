@@ -1852,7 +1852,16 @@ function linesOf(
 ): InlineResult {
   let fonts = options.fonts;
   const placing = options.floatBoxes;
-  if (items.length === floatCount || !fonts) {
+  // empty inline boxes with an outline make no line of their own
+  // (`outlineAlone`)
+  const bare =
+    items.length > floatCount &&
+    items.every(
+      (item) =>
+        item.kind === 'float' ||
+        (item.kind === 'edge' && outlineAlone(item.box)),
+    );
+  if (items.length === floatCount || bare || !fonts) {
     // no line to wait for: the floats go at the top
     const placed: Box[] = [];
     for (const item of items) {
