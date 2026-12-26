@@ -145,6 +145,16 @@ test('a character placed by itself is kerned to the one before it, as the text i
            return Math.abs(a.getStartPositionOfChar(i).x - b.getStartPositionOfChar(i + 1).x) < 0.01; })];`,
   )) as unknown[];
   assert.deepEqual(out, [true, true]);
+
+  // and to the one beside it on the line, which bidi may have parted it from
+  // in the text: the space is by the `v` here, and no `A` is by a `T`
+  const beside = (await said(
+    `<g font-size="60"><text id="a" x="10" y="60">T vA</text>
+     <text id="b" x="10" y="160">T &#x202e;Av&#x202c;</text></g>`,
+    `var a = document.getElementById('a'), b = document.getElementById('b');
+     return Math.abs(a.getStartPositionOfChar(2).x - b.getStartPositionOfChar(4).x) < 0.01;`,
+  )) as unknown;
+  assert.deepEqual(beside, true);
 });
 
 test('textLength spreads the characters or stretches their glyphs, and a line may run down or up', async () => {

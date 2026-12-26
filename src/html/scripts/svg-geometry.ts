@@ -1796,6 +1796,9 @@ const COMBINES = /^[\p{M}\u200d\ufe00-\ufe0f]$/u;
  *  are read off the run they are in. */
 const SHAPED = /[\u0600-\u07bf\u0840-\u08ff\u0900-\u0dff\u0e00-\u109f]/;
 
+/** A letter of a script that reads from right to left. */
+const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+
 /** How far below its line the alphabetic baseline of a font goes, for the
  *  baseline that is on the line (CSS Inline 3, 4), as ntk's `SvgView` sets
  *  a run (`baselineShift`). */
@@ -2052,23 +2055,6 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     }
     advances.push(advance);
     after.push(texts[i] ? (measure.spacing?.(owner, ch) ?? 0) : 0);
-    // a font may draw it nearer to the one before it, or further: what the
-    // two come to together says how far on it starts. A control between two
-    // is nothing to either
-    let k = i - 1;
-    while (k >= 0 && !texts[k] && chars[k].chain === chain) k -= 1;
-    if (
-      k >= 0 &&
-      texts[i] &&
-      texts[k] &&
-      !goesOn &&
-      !stands &&
-      !upright[k] &&
-      chars[k].chain === chain
-    ) {
-      const pair = sized(owner, texts[k] + texts[i]).width;
-      advances[k] += pair - sized(owner, texts[k]).width - advance;
-    }
   }
 
   // where the bidi algorithm has each on one line
@@ -2099,21 +2085,41 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     });
     order = measure.order?.(root, all) ?? null;
   }
+  const inLine = order
+    ? [...new Set(order.map((unit) => units[unit]))].filter((i) => i >= 0)
+    : chars.map((_, i) => i);
+  // a font may draw two that stand together nearer than each is wide, or
+  // further apart: what they come to as one text says, where they are of one
+  // run, which bidi has not parted
+  const seen: number[] = [];
+  for (let i = 0; i < n; i += 1)
+    seen.push((seen[i - 1] ?? 0) + (texts[i] ? 1 : 0));
+  let left = -1;
+  for (const i of inLine) {
+    if (!texts[i]) continue;
+    const { ch, chain } = chars[i];
+    if (
+      left >= 0 &&
+      Math.abs(seen[i] - seen[left]) === 1 &&
+      chars[left].chain === chain &&
+      !upright[i] &&
+      !upright[left] &&
+      !(SHAPED.test(ch) && SHAPED.test(chars[left].ch))
+    ) {
+      const owner = chain[chain.length - 1];
+      // letters read from right to left are ordered by the engine again
+      const [a, b] = i < left && RIGHT_TO_LEFT.test(ch) ? [i, left] : [left, i];
+      advances[left] +=
+        sized(owner, texts[a] + texts[b]).width -
+        sized(owner, texts[a]).width -
+        sized(owner, texts[b]).width;
+    }
+    left = i;
+  }
   let pen = 0;
-  if (order) {
-    const seen = new Set<number>();
-    for (const unit of order) {
-      const i = units[unit];
-      if (i === undefined || i < 0 || seen.has(i)) continue;
-      seen.add(i);
-      along[i] = pen;
-      pen += advances[i] + after[i];
-    }
-  } else {
-    for (let i = 0; i < n; i += 1) {
-      along[i] = pen;
-      pen += advances[i] + after[i];
-    }
+  for (const i of inLine) {
+    along[i] = pen;
+    pen += advances[i] + after[i];
   }
 
   // `dx` and `dy`, which add up until a list says a place
