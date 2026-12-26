@@ -642,6 +642,33 @@ test('an An+B is read as CSS reads one: selectorText takes +1 and 0n + 0, and a 
   ]);
 });
 
+test('an at-rule of a name CSS has not is no rule of a sheet, and insertRule takes none', async () => {
+  // CSS Syntax 3, 9.2 (WPT's css/cssom/CSSStyleSheet-replace-parse-errors)
+  const out = await inPage(
+    '<style id="s">p { color: red } @invalid; @nonsense { a { color: red } } @media all { @invalid x; b { color: blue } }</style>',
+    `var s = document.getElementById('s').sheet, c = new CSSStyleSheet();
+     c.replaceSync('p { color: red } @invalid; @-x-made-up {} div { color: blue }');
+     function names(list) { return Array.from(list, function (r) { return r.cssText.split(' ')[0]; }).join(' '); }
+     function refused(sheet, text) {
+       try { sheet.insertRule(text, 0); return 'taken'; } catch (e) { return e.name; }
+     }
+     return [names(s.cssRules), names(s.cssRules[1].cssRules), names(c.cssRules),
+       refused(s, '@invalid;'), refused(c, '@nonsense {}'), refused(s.cssRules[1], '@invalid {}'),
+       refused(c, '@-webkit-keyframes k {}'), s.cssRules.length, c.cssRules.length];`,
+  );
+  assert.deepEqual(out, [
+    'p @media',
+    'b',
+    'p div',
+    'SyntaxError',
+    'SyntaxError',
+    'SyntaxError',
+    'taken',
+    2,
+    3,
+  ]);
+});
+
 test('@layer a, b; is a CSSLayerStatementRule with its nameList, and an @layer that names what it may not is no rule', async () => {
   // CSS Cascade 5, 6.4 and 7.2 (WPT's layer-rules-cssom, parsing/layer and
   // layer-rule-invalid-name)
