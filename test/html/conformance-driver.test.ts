@@ -46,6 +46,17 @@ const PAGES = {
       }));
     }, function (e) { end('failed: ' + e); });
   </script>`,
+  'srcdoc.html': `${LOAD}<iframe></iframe><script>
+    document.cookie = 'a=1';
+    var frame = document.querySelector('iframe');
+    frame.onload = function () {
+      frame.contentWindow.test_driver_internal.get_named_cookie('a', window).then(function (c) {
+        end(frame.contentWindow.location.href + ' ' + c.value);
+      }).catch(function (e) { end('failed: ' + e); });
+    };
+    frame.srcdoc = '<script>window.test_driver_internal = {};<\\/script>' +
+      '<script src="/resources/testdriver-vendor.js"><\\/script>';
+  </script>`,
   'windows.html': `${LOAD}<script>
     var internal = test_driver_internal;
     var heard = new Promise(function (r) {
@@ -173,6 +184,10 @@ test("Get All Cookies answers the document's cookies as WebDriver serializes the
     d: 'Strict',
     none: null,
   });
+});
+
+test('a srcdoc frame of the test, whose address no path resolves against, sends its commands too', async () => {
+  assert.deepEqual(await named('srcdoc.html'), ['about:srcdoc 1']);
 });
 
 test('a window WebDriver made is not its own to close once it has a second entry, and one a page opened is', async () => {
