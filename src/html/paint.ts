@@ -25993,7 +25993,10 @@ function paintInlineFragment(
       padRight: rightEnds ? box.padRight : 0,
       style,
     };
-    if (fragment.width <= 0) return;
+    // of a box that holds nothing, an outline is still drawn: not of a
+    // piece of one with nothing on this line
+    const outlined = style.outlineStyle !== 'none' && !box.children.length;
+    if (outlined ? fragment.width < 0 : fragment.width <= 0) return;
     // Its images and gradients placed along the strip its fragments make,
     // where it goes on to another line, and its shadows cast by it, cut
     // where this fragment is: a sliced box is drawn as though it had not
