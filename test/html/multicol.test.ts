@@ -1970,6 +1970,46 @@ metric(
   },
 );
 
+test('a positioned box no break may fall inside of stays in its column whole', async () => {
+  // Chrome's rectangles: `break-inside: avoid` keeps none whole, and
+  // neither does `overflow: clip`
+  for (const [style, rects] of [
+    ['contain:size', [[0, 60, 50, 70]]],
+    ['overflow:hidden', [[0, 60, 50, 70]]],
+    ['overflow:auto', [[0, 60, 50, 70]]],
+    [
+      'overflow:clip',
+      [
+        [0, 60, 50, 40],
+        [100, 0, 50, 30],
+      ],
+    ],
+    [
+      'break-inside:avoid',
+      [
+        [0, 60, 50, 40],
+        [100, 0, 50, 30],
+      ],
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div style="columns:4;column-gap:0;' +
+        'column-fill:auto;width:400px;height:100px">' +
+        '<div style="position:relative;height:300px"><div id="a" ' +
+        `style="position:absolute;top:60px;width:50px;height:70px;${style}">` +
+        '<div style="height:30px"></div></div></div></div>',
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      n
+        .elementRects(findById(n.document, 'a') as never)!
+        .map((r) => [r.x, r.y, r.width, r.height]),
+      rects,
+      style,
+    );
+  }
+});
+
 test('what cannot break inside a positioned box in the columns goes on whole to the next column, which the box grows to hold', async () => {
   // WPT's css-break/out-of-flow-in-multicolumn-012: a box positioned by
   // its bottom, its height its content's 190px, in two columns of 100px.
