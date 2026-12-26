@@ -197,6 +197,7 @@ test("every field of a block's style, and every option, is what a layout is foun
     wrap: false,
     fit: 'items',
     justify: true,
+    wholePixelMetrics: true,
   };
   const engine = countingEngine();
   const cache = new TextLayoutCache(engine);
