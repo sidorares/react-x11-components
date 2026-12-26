@@ -549,7 +549,7 @@ export function installMse(deps: MseDeps): MseInstalled {
           if (aborted) return;
           fire(this, new Event('error'));
           fire(this, new Event('updateend'));
-          if (media.state === 'open') s.source.endOfStream('decode');
+          if (media.state === 'open') endStream(s.source, 'decode');
           return;
         }
         // MSE 3.5.7, the initialization segment received algorithm: the
@@ -739,6 +739,35 @@ export function installMse(deps: MseDeps): MseInstalled {
     return out;
   };
 
+  /** The end of stream algorithm (MSE 3.15.7), which an append that failed
+   *  runs too, whatever its source's other buffers are doing. */
+  const endStream = (source: Any, error?: string): void => {
+    const s = slotOf(source, 'source');
+    s.state = 'ended';
+    const { element } = s;
+    task(() => fire(source, new Event('sourceended')));
+    if (error !== undefined) {
+      task(() => element.failed(error));
+      return;
+    }
+    const buffers = slotOf(s.buffers, 'list').items;
+    if (!buffers.length) {
+      // the duration is where nothing ends, 0; the element, with no
+      // tracks, fails, as Chrome's does, and hears of no new duration
+      s.duration = 0;
+      task(() => element.failed());
+      return;
+    }
+    // the duration change algorithm, to the end of what is buffered
+    for (const b of buffers) host('mseEnd', apply(wmGet, slots, [b]).id);
+    const { end } = measure(s, true);
+    if (end !== s.duration) {
+      s.duration = end;
+      element.durationChanged(end);
+    }
+    task(() => element.ended());
+  };
+
   class MediaSource extends EventTarget {
     constructor() {
       super();
@@ -925,28 +954,7 @@ export function installMse(deps: MseDeps): MseInstalled {
           'InvalidStateError',
         );
       }
-      s.state = 'ended';
-      const { element } = s;
-      task(() => fire(this, new Event('sourceended')));
-      if (error !== undefined) {
-        task(() => element.failed(error));
-        return;
-      }
-      if (!buffers.length) {
-        // the duration is where nothing ends, 0; the element, with no
-        // tracks, fails, as Chrome's does, and hears of no new duration
-        s.duration = 0;
-        task(() => element.failed());
-        return;
-      }
-      // the duration change algorithm, to the end of what is buffered
-      for (const b of buffers) host('mseEnd', apply(wmGet, slots, [b]).id);
-      const { end } = measure(s, true);
-      if (end !== s.duration) {
-        s.duration = end;
-        element.durationChanged(end);
-      }
-      task(() => element.ended());
+      endStream(this, error);
     }
     /** MSE 3.3: what an infinite stream's element can seek in, with what
      *  it has buffered (`seekable`). */
