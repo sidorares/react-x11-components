@@ -15158,10 +15158,21 @@ export class HtmlViewNode extends Node {
     ) {
       corner = corner.parent;
     }
-    return [
-      (px - corner.x - box.borderLeft) / s,
-      (py - corner.y - box.borderTop) / s,
-    ];
+    let ox = px - corner.x - box.borderLeft;
+    let oy = py - corner.y - box.borderTop;
+    // in a vertical flow the box is laid out in a frame turned a quarter, and
+    // its own left and top are the page's
+    if (tree.vertical) {
+      const turns = quarterTurnsOf(corner);
+      if (turns === 1) {
+        ox = corner.y + corner.height - py - box.borderBottom;
+        oy = px - corner.x - box.borderLeft;
+      } else if (turns === 3) {
+        ox = py - corner.y - box.borderTop;
+        oy = corner.x + corner.width - px - box.borderRight;
+      }
+    }
+    return [ox / s, oy / s];
   }
 
   /**
