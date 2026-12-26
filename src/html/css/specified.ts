@@ -9,6 +9,8 @@ import { maskComposed, maskLonghands, maskTakes } from './mask-shorthand.js';
 import {
   backgroundComposed,
   backgroundLonghands,
+  positionComposed,
+  positionLonghands,
   backgroundTakes,
 } from './background-shorthand.js';
 import { parseWhiteSpace, whiteSpaceText } from './white-space.js';
@@ -40,6 +42,7 @@ import { lengthIn, parseTransform, webkitLengths } from './transform.js';
 import { parseMathFactor } from './calc.js';
 import { parseFilter } from './filter.js';
 import {
+  POINTER_EVENTS,
   borderImageTakes,
   cascadeTakes,
   containerNamesOf,
@@ -868,6 +871,11 @@ export function specifiedValue(
       }
     }
     return undefined;
+  }
+  if (name === 'pointer-events') {
+    const word = value.trim().toLowerCase();
+    if (CSS_WIDE.test(word)) return undefined;
+    return word === 'none' || POINTER_EVENTS.has(word) ? word : null;
   }
   if (name === 'user-select' || name === '-webkit-user-select') {
     const word = value.trim().toLowerCase();
@@ -1891,6 +1899,11 @@ export function expandShorthand(
     ];
   }
   if (name === 'background') return backgroundLonghands(value);
+  if (name === 'background-position') {
+    // `none` is no position, and is asked here only for the longhands'
+    // names, as `animation-range`'s is
+    return positionLonghands(value === 'none' ? '0% 0%' : value);
+  }
   if (name === 'mask') return maskLonghands(value);
   if (name === 'text-box') {
     // its trim and its edge as each computes (CSS Inline 3, 5.3)
@@ -2077,6 +2090,7 @@ export function composeShorthand(
     return x === y ? x : `${x} ${y}`;
   }
   if (name === 'background') return backgroundComposed(longhand);
+  if (name === 'background-position') return positionComposed(longhand);
   if (name === 'mask') return maskComposed(longhand);
   if (name === 'text-box') {
     const t = longhand('text-box-trim');

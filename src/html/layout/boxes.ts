@@ -1152,6 +1152,11 @@ export type MaskTyper = ((mask: Element) => 'alpha' | 'luminance' | null) & {
  *  its answer put here again (`HtmlViewNode._hoverInPlace`). */
 export const SHAPE_STYLES = new WeakMap<Box, ShapeStyles | null>();
 
+/** The content box a drawing's shapes were placed in, where one is placed
+ *  by the viewport it makes (`ShapeAnimations.readsViewport`): in another,
+ *  they are asked for again. */
+const SHAPES_PLACED_IN = new WeakMap<Box, readonly [number, number]>();
+
 /** The device pixels a user unit of an inline drawing's is, by its box: the
  *  document's scale and the box's zoom, as it was built. What it paints
  *  past its box is worked out from it (`SvgDrawing.reach`). */
@@ -1174,6 +1179,10 @@ export const SCROLL_BUTTON_OF = new WeakMap<Box, string>();
  * (`insideMarkerScroller`), whose build makes the group again.
  */
 const MARKER_GROUPS = new WeakMap<Box, Box>();
+/** The boxes that have a box of their element's beside them: its
+ *  `::scroll-button()`s or its `::scroll-marker-group`, which a build of the
+ *  element alone would leave where they are (`canRebuild`). */
+const HAS_BESIDE = new WeakSet<Box>();
 /** Whether any build has made a `::scroll-marker-group`, which nearly no
  *  document has: what keeps `insideMarkerScroller` from walking up. */
 let markerGroupsMade = false;
@@ -1541,6 +1550,8 @@ export interface BoxTree {
   /** Every box of an element whose markup makes it focusable — a link, a
    *  control, a summary, a `tabindex` — in document order, controls
    *  included: the order Tab goes through it in (`focus.ts`). */
+  /** And the box of each inline drawing, which may hold some of its own
+   *  (`drawnFocusables`). */
   focusables: Box[];
   /** The style of an anonymous box under a parent's (`anonymousStyles`):
    *  the one the fix-up gave each it made, and what such a box takes when
@@ -3917,6 +3928,9 @@ export function canRebuild(
   if (box.style.overlay === 'auto') return false;
   if (parent.kind !== 'block' && parent.kind !== 'flex') return false;
   if (insideMarkerScroller(el, firstBoxes)) return false;
+  // what it made beside itself goes with what is around it: a carousel whose
+  // class gave it its buttons kept them once the class was gone
+  if (HAS_BESIDE.has(box)) return false;
   const tag = tagOf(el);
   return tag !== 'html' && tag !== 'body';
 }
@@ -4300,23 +4314,28 @@ function axisOn(
  * columns are its grid's rows and its rows its grid's columns, and with
  * them its implicit tracks, its gaps, its areas, its flow, its alignments,
  * and its items' places and alignments. Its own columns run whichever way
- * its rows do along its grid's columns, which its `direction` says
- * (`runsAgainst`); where its columns run against its grid's rows, its
- * content is put back across after its layout (`ROWS_UP`).
+ * its rows do across the frame it is laid out in, which its `direction`
+ * says; where its columns run up that frame, its content is put back
+ * across after its layout (`ROWS_UP`). Both are the frame's to say and not
+ * its grid's, which may run up it itself: a `vertical-lr` grid, whose rows
+ * are put back across (`reflectFrame`), or a subgrid of this kind.
  */
-function transposeSubgrid(box: Box): void {
+function transposeSubgrid(
+  box: Box,
+  /** The writing mode of the frame it is laid out in. */
+  frame: ComputedStyle['writingMode'],
+): void {
   const own = box.style;
-  const grid = box.parent!;
   const across = axisOn(own, false);
   const down = axisOn(own, true);
-  const gridInline = axisOn(grid.style, true);
-  const gridBlock = axisOn(grid.style, false);
   const out = swapGridAxes(copyStyle(own));
   out.writingMode = 'horizontal-tb';
-  const against = across.up !== gridInline.up;
-  const rtl = grid.style.direction === 'rtl';
-  out.direction = against !== rtl ? 'rtl' : 'ltr';
-  if (down.up !== gridBlock.up) ROWS_UP.add(box);
+  // a frame's left is the page's top, and its bottom the page's left, but
+  // for a `sideways-lr` one, where each is the other end
+  const other = frame === 'sideways-lr';
+  out.direction = across.up !== (!across.x && other) ? 'rtl' : 'ltr';
+  TRANSPOSED.add(box);
+  if (down.up !== (down.x && !other)) ROWS_UP.add(box);
   else ROWS_UP.delete(box);
   box.style = out;
   for (const child of box.children) {
@@ -4324,8 +4343,14 @@ function transposeSubgrid(box: Box): void {
   }
 }
 
-/** The subgrids whose rows run up their grid's rows (`transposeSubgrid`). */
+/** The subgrids whose rows run up the frame they are laid out in
+ *  (`transposeSubgrid`). */
 export const ROWS_UP = new WeakSet<Box>();
+
+/** The subgrids laid out with their axes turned onto their frame's
+ *  (`transposeSubgrid`): the tracks their layout has for columns are their
+ *  rows. */
+export const TRANSPOSED = new WeakSet<Box>();
 
 const GRID_AXIS_PAIRS = [
   ['gridColumns', 'gridRows'],
@@ -4913,7 +4938,9 @@ class Builder {
    *  axes it is laid out in, as its other items are, and has a frame. */
   private _transposeAll(): void {
     for (const box of this._transposed) {
-      transposeSubgrid(box);
+      let root: Box | null = box.parent;
+      while (root && !this._orthogonal.includes(root)) root = root.parent;
+      transposeSubgrid(box, root?.style.writingMode ?? 'horizontal-tb');
       for (const child of box.children) {
         if (
           !child.el &&
@@ -5161,9 +5188,17 @@ class Builder {
     const cascade = this._options.cascade;
     return (box) => {
       let shapes = SHAPE_STYLES.get(box);
-      if (shapes === undefined) {
+      const placed = SHAPES_PLACED_IN.get(box);
+      const { contentWidth: width, contentHeight: height } = box;
+      if (
+        shapes === undefined ||
+        (placed && (placed[0] !== width || placed[1] !== height))
+      ) {
         shapes = box.el ? cascade.shapeStyles(box.el, box.style, copies) : null;
         SHAPE_STYLES.set(box, shapes);
+        if (cascade.shapeAnimations?.readsViewport) {
+          SHAPES_PLACED_IN.set(box, [width, height]);
+        } else if (placed) SHAPES_PLACED_IN.delete(box);
       }
       return shapes;
     };
@@ -6006,7 +6041,7 @@ class Builder {
         this._children(el, box, style, childInFlex, el, key);
       }
       this._pseudo(el, 'after', style, box);
-      this._scrollButtons(el, style, into);
+      this._scrollButtons(el, style, box, into);
       this._scrollMarkers(el, style, box, into);
       if (
         this._options.transition &&
@@ -6043,7 +6078,9 @@ class Builder {
     into.append(box);
     if (tag === 'video') this._media.push(box);
     else if (replaced === 'frame') this._embedded.push(box);
-    if (focusableElement(el, tag)) this._focusables.push(box);
+    if (replaced === 'svg' || focusableElement(el, tag)) {
+      this._focusables.push(box);
+    }
     if (namesImages(style)) this._backgrounds.push(box);
     placeInFlow(box, style, into);
     if (style.overlay === 'auto') box.topLayer = true;
@@ -6556,7 +6593,12 @@ class Builder {
    * elements). Made whether or not the element scrolls, as Blink makes
    * them: what one does when pressed is to come.
    */
-  private _scrollButtons(el: Element, style: ComputedStyle, into: Box): void {
+  private _scrollButtons(
+    el: Element,
+    style: ComputedStyle,
+    box: Box,
+    into: Box,
+  ): void {
     const cascade = this._options.cascade;
     for (const which of SCROLL_BUTTONS) {
       const buttonStyle = cascade.scrollButtonStyleFor(el, which, style);
@@ -6574,6 +6616,7 @@ class Builder {
       button.pseudo = 'scroll-button';
       SCROLL_BUTTON_OF.set(button, which.slice('scroll-button-'.length));
       this._scrollButtonsMade = true;
+      HAS_BESIDE.add(box);
       GENERATED_FROM.set(button, el);
       into.append(button);
       placeInFlow(button, buttonStyle, into);
@@ -6631,6 +6674,7 @@ class Builder {
     group.pseudo = 'scroll-marker-group';
     GENERATED_FROM.set(group, el);
     MARKER_GROUPS.set(box, group);
+    HAS_BESIDE.add(box);
     markerGroupsMade = true;
     if (namesImages(groupStyle)) this._backgrounds.push(group);
     const visit = (at: Element): void => {

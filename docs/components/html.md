@@ -315,6 +315,11 @@ when:
     them, so they read as one reused: `domainLookup…` and `connect…` are
     `fetchStart`, and `nextHopProtocol` is `http/1.1`, whatever undici
     spoke.
+  - **A page's own request says what its network says of it**
+    (`FetchResponse`): when its first informational response came
+    (`interimAt`), which is `firstInterimResponseStart` and `responseStart`,
+    and the cache that answered it (`cached`), which is a `deliveryType` of
+    `cache`, for a body a 304 let be used again as well.
   - **Another origin shows what it lets the page see.** Its times, its
     `transferSize` and its `serverTiming` need its `Timing-Allow-Origin`, at
     every hop, and `null` is what it names once a redirect has left the
@@ -991,7 +996,12 @@ at its file's default, and every heading of a page set in a variable font
 was the regular on macOS. A rule that declares one weight, or none, says
 nothing about an axis, and its face is set as the engine sets it. A browser
 also emboldens a face asked for a weight past its range — the 900 above —
-and that is not done: the text is the 500. A form control's text is its
+and that is not done: the text is the 500.
+A face declared at one weight under 600 and asked for a bold one, which a
+browser would embolden, is left for the engine to make as bold as it can,
+and under `font-synthesis-weight: none` or `font-synthesis: none` it is set
+at the weight its rule declares.
+A form control's text is its
 widget's, which is handed the family and the weight and no axis.
 
 **And at the width.** `font-stretch` — a keyword or a percentage — is a
@@ -4320,14 +4330,15 @@ HTML `<a>`'s hyperlink members, followed when it is clicked. What a script
 makes keeps the namespace it was made in. How MathML is laid out is under
 "What renders".
 
-**A drawing's geometry is worked out from its attributes.** No box stands for
-what an inline `<svg>` holds, so `getBBox`, `getCTM`, `getScreenCTM`,
-`getBoundingClientRect` and a shape's `getTotalLength` and `getPointAtLength`
-are read from `transform`, `viewBox` and each shape's own attributes
-(`src/html/scripts/svg-geometry.ts`), and a run of text is measured in the
-element's font. Each element has its interface, `createSVGMatrix` and
-`createSVGPoint` among what an `<svg>` makes. A CSS transform on a shape does
-not count, since its matrices are read from the attribute.
+**A drawing's geometry is worked out from its styles and its attributes.** No
+box stands for what an inline `<svg>` holds, so `getBBox`, `getCTM`,
+`getScreenCTM`, `getBoundingClientRect` and a shape's `getTotalLength` and
+`getPointAtLength` are read from `transform`, `viewBox` and each shape's own
+geometry (`src/html/scripts/svg-geometry.ts`), a rule's and a `style`'s over
+its attributes', a CSS transform's too, and a run of text is measured in the
+element's font.
+Each element has its interface, `createSVGMatrix` and `createSVGPoint` among
+what an `<svg>` makes.
 A negative width, height or radius is `auto`, so a shape with one has a box of
 nothing, an ellipse's `auto` radius is its other one, and an `<image>`'s `auto`
 or negative size is its image's natural size, or of its other side through its
@@ -4359,14 +4370,26 @@ the stroke's width, caps and dashes.
 A stroke's join is a miter while `stroke-miterlimit` allows it and a bevel
 past it, or round or a bevel as `stroke-linejoin` says; a dash ends as
 `stroke-linecap` says; and a `vector-effect: non-scaling-stroke` width is
-the screen's, as much narrower in user units as they are drawn larger. So does what
-a point over an inline drawing is over (`svgElementAt`): `elementFromPoint`,
-and every press, move and hover, find the shape drawn topmost there through
-the transforms around it, its fill where `pointer-events` asks for a
-painted or any fill and its stroke likewise, a text's run by the box it
-takes up, an image's rectangle, and the `<svg>` itself where the point is
-over none. What a rule of the document's says of `pointer-events`, `fill` or
-`visibility` is not read there, only the attributes and `style`.
+the screen's, as much narrower in user units as they are drawn larger.
+What a point over an inline drawing is over goes by them too
+(`svgElementAt`): `elementFromPoint`, and every press, move and hover, find
+the shape drawn topmost there through the transforms around it, its fill
+where `pointer-events` asks for a painted or any fill and its stroke
+likewise, a text's run by the box it takes up, or a character's where a list
+places it, an image's rectangle, and the `<svg>` itself where the point is
+over none.
+What its `clip-path` cuts away of an element, and of what it holds, is not
+hit, by a basic shape or by a `<clipPath>`, clipped in its turn and holding
+text or a `<use>`.
+`pointer-events: bounding-box` hits all of an element's box, a `<g>`'s too.
+The geometry all of these read is what the drawing is drawn with: a rule's
+`width`, `r` or `d`, a `transform` in CSS, an animation's, and the attribute
+under them.
+`getComputedStyle` reads the used `width` and `height` of a `<rect>`, an
+`<image>` and a `<foreignObject>`, `auto` of an image its natural size, or
+300 by 150 where it has none.
+What a script's `animate()` sets on a drawing's element is in none of it
+yet.
 A text's characters are laid out as SVG 2's text
 layout has them (`placedChars`), white space collapsed, each at the `x`
 and `y` its element's lists give it or where the one before ended, moved by
@@ -4547,6 +4570,7 @@ history, as a tab's, and keeps its `opener` across them.
 | `referrer`    | The address of what opened it, or null with `noreferrer`.                                     |
 | `post`        | The form to post, where a form's `target` opened it.                                          |
 | `closed`      | Whether it has closed or is closing.                                                          |
+| `downloads`   | Whether it may save a file. Where not, `HtmlNetwork.html`'s `refuse` gives up an attachment.  |
 | `close()`     | The user closed it: its document unloads, and the page's `closed` reads true.                 |
 | `onClose(fn)` | The page closed it. Stop showing it.                                                          |
 | `onFocus(fn)` | A script asked for it to come to the front.                                                   |
@@ -4610,9 +4634,8 @@ flags to hand on goes to `popups.open` instead, since a tab carries none, as doe
 every window with no opener a sandbox opens (see [Sandboxes and framing](#sandboxes-and-framing)).
 
 To the host a window that left is the window it was: `HtmlPopup` goes on, and its
-documents still have `scripts.popup`. It is not isolated, since it stays in this
-process as every window with an opener does, so `crossOriginIsolated` is false, and
-`Cross-Origin-Embedder-Policy` is read only to name the policy. Nothing is reported:
+documents still have `scripts.popup`. It stays in this process, as every window with
+an opener does, so it is not isolated: see below. Nothing is reported:
 `Cross-Origin-Opener-Policy-Report-Only` does nothing. A window with sandboxing flags
 turns down a document with a policy as a network error: nothing of it runs or is
 drawn.
@@ -4622,6 +4645,26 @@ new size at once and `resize` is told at the next frame, as a browser tells
 it, which is also where a view transition under way finds the window
 resized and is skipped; the host hears them through `HtmlPopup.onResize`. Not done:
 `moveTo` ([the design](../prd-popups.md#left-out)).
+
+**`crossOriginIsolated` is false unless the host says what its process holds.**
+A page whose response has `Cross-Origin-Opener-Policy: same-origin` and a
+`Cross-Origin-Embedder-Policy`, over a secure context, has the `SharedArrayBuffer`
+constructor, and nothing else of cross-origin isolation.
+Two threads that share memory are a clock fine enough to read what is in a process's
+memory by (Spectre), and a page's process here is its application's.
+A host whose process holds nothing of anyone who has not agreed to be read — no
+cookies, no keys, no other site's document, none of the application's own secrets —
+says so with `scripts.crossOriginIsolation: 'concrete'`.
+Then such a page has the capability: `crossOriginIsolated` is true, a frame of another
+origin has it where its `allow` names `cross-origin-isolated`, and a
+`SharedArrayBuffer` and a shared `WebAssembly.Memory` cross to its workers, its frames
+and its own origin's windows by a message, a port, a channel or `structuredClone`, as
+new objects over one memory.
+What is of another agent cluster, a frame of another origin or a shared or a service
+worker, hears `messageerror`, and no store keeps one.
+An application that shows a page in its own process should not say it, and the example
+browser does not ([the design](../prd-cross-origin-isolation.md)).
+On Bun it does nothing.
 
 **A followed link pings what its `ping` names** (HTML 4.6.6, hyperlink
 auditing), where the document's scripts run: each `http:` or `https:` URL in
@@ -5624,6 +5667,7 @@ has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 - `navigator.getBattery()` (Battery Status API): `devices.battery`, else the specification's default values, what a user agent answers that cannot tell.
 - `navigator.share()` and `canShare()` (Web Share API): `devices.share`, handed the data and each file's bytes after a press of the user's; with none, a share passes every check and is aborted.
 - `navigator.install()` (Web Install, tentative): every check, then aborted, since nothing here installs a web app.
+- `navigator.getGamepads()` (Gamepad): no gamepad is read, so the list is empty and `gamepadconnected` never fires; `Gamepad`, `GamepadButton`, `GamepadHapticActuator` and `GamepadEvent` are there to be found.
 - `window.viewport` (CSS Viewport 1): one segment, the viewport, and null in a frame.
 
 A folding screen is `foldingScreen` (`HtmlDisplay`): its `posture`, and the `features` across the viewport, each a fold or hinge `vertical` or `horizontal` at an `offset` with a `maskLength`, in CSS pixels.
@@ -6065,6 +6109,9 @@ plays a playlist from its URL. Where the answer for MP4 is not `''` either,
 `canPlayMedia` answers for the platform's player, where
 `useSupports('mediaPlayback')` says there is one; the example browser hands
 it on.
+Where the player is not asked, it goes by the codecs: `'probably'` for those
+every Mac decodes, `'maybe'` for one only some do or a type that names none,
+and `''` for one none does.
 
 **A source's codecs are the player's to judge.** A page lists a video's AV1
 file before its H.264 one, and AVFoundation decodes AV1 only on a Mac with
@@ -6680,6 +6727,12 @@ An owner with no role of its own takes its behavior's, and an item with a generi
 `focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements.
 `grid`, whose navigation is in two dimensions, owns no focusgroup yet.
 
+An inline `<svg>`'s links and its elements with a `tabindex` are stops too, in
+the markup's order and where they are drawn.
+One in a `<defs>`, a `<mask>` or another element that draws nothing of its own,
+or in what a style hides, is none: it takes no focus from a script either, and
+`getClientRects()` answers no rectangle for it.
+
 **The focus is the document's to draw.** The element Tab reaches is
 `:focus` and `:focus-visible`, and every element around it `:focus-within`,
 so a page's focus styles show — the Zen Garden's `a:focus`, a 5px outline
@@ -6895,6 +6948,9 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   joshwcomeau.com waited behind a preload that was never told, and every
   later update of the page with it. A preload of anything else is asked for
   nothing and told nothing, as nothing waits on one.
+- **A preload holds no `load` of the window's**, but for a URL an element
+  shows or reads too, and what it came to is told once the script the parse
+  waits at has run, which may set the handler that hears it.
 - **A `<link rel=preload as=fetch>` or `as=track` is the document's own
   request**, a potential-CORS one by its `crossorigin`, timed with the link
   for its initiator, and told by its `load` or its `error`.
@@ -8913,6 +8969,9 @@ The root's `overscroll-behavior` is the viewport's: `contain` or `none` on an
 axis keeps a wheel the viewport has no room for on that axis from scrolling
 what is around the document, a frame's page around a frame among them.
 A scroll container's own is not acted on yet: a wheel goes on past it.
+`scroll-axis-lock: none` lets a wheel move a scroll container on both axes at
+once, and the root element's the viewport, where a gesture mostly along one
+axis is kept to it under `auto`, its initial value.
 `overflow-clip-margin` moves the edge `clip` and paint containment cut at: out
 from the box it names by its length, or in where the length is negative, the
 rounded corners moving out as a browser's do.
@@ -13471,8 +13530,11 @@ takes many, Ctrl or Cmd adds it or takes it away, and Shift selects every
 option from the one last pressed. Each change is told as `input` and
 `change`. A single-select list box selects none of its options until one is
 pressed, where a drop-down box shows its first. It has no widget, and the
-palette has no look for it, so one the page leaves alone is the web's. The
-keyboard does not move its selection, and an `<optgroup>` draws no label.
+palette has no look for it, so one the page leaves alone is the web's.
+The arrow keys, Page Up, Page Down, Home and End move its selection and
+scroll to show it, and Shift extends it in one that takes many.
+In a vertical writing mode the arrows are the left and right ones.
+Typing does not find an option, and an `<optgroup>` draws no label.
 
 **A list box at `appearance: base-select` is a customizable select's**
 (CSS UI 4), as Chrome 158 draws one.
