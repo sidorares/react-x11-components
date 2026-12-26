@@ -723,6 +723,25 @@ export class Ranges {
     return out;
   }
 
+  /** Each `Text` a range holds any of, and the part of it that it holds, in
+   *  tree order. */
+  textParts(r: LiveRange): { node: Text; from: number; to: number }[] {
+    const out: { node: Text; from: number; to: number }[] = [];
+    const visit = (node: AnyNode): void => {
+      if (node instanceof Text) {
+        const from = node === r.sc ? r.so : 0;
+        const to = node === r.ec ? r.eo : node.data.length;
+        if (to > from) out.push({ node, from, to });
+        return;
+      }
+      for (const child of (node as ParentNode).children ?? []) {
+        if (this.intersects(r, child)) visit(child);
+      }
+    };
+    visit(this.commonAncestor(r));
+    return out;
+  }
+
   /** `isPointInRange` and `comparePoint` (DOM 5.5). */
   point(
     r: LiveRange,
@@ -756,6 +775,45 @@ export class Ranges {
     if (compareBoundaryPoints(node, offset, r.ec, r.eo) > 0)
       return compare ? 1 : false;
     return compare ? 0 : true;
+  }
+
+  /** The elements a range holds whole whose parents it does not, in tree
+   *  order: what adds its border boxes to the range's client rects (CSSOM
+   *  View 6.2). */
+  selectedElements(r: LiveRange): AnyNode[] {
+    const out: AnyNode[] = [];
+    const contained = (node: AnyNode): boolean => {
+      const parent = node.parent;
+      if (!parent) return false;
+      const index = indexOf(node);
+      return (
+        compareBoundaryPoints(parent, index, r.sc, r.so) >= 0 &&
+        compareBoundaryPoints(parent, index + 1, r.ec, r.eo) <= 0
+      );
+    };
+    // from what holds both ends, down only into what it holds in part
+    let common: AnyNode | null = r.sc;
+    while (common && !inclusiveAncestor(common, r.ec)) common = common.parent;
+    if (!common) return out;
+    const walk = (parent: AnyNode): void => {
+      const children = (parent as ParentNode).children;
+      if (!children) return;
+      for (const child of children) {
+        if (contained(child)) {
+          if (
+            child.type === 'tag' ||
+            child.type === 'script' ||
+            child.type === 'style'
+          ) {
+            out.push(child);
+          }
+        } else if (this.intersects(r, child)) {
+          walk(child);
+        }
+      }
+    };
+    walk(common);
+    return out;
   }
 
   /** `intersectsNode` (DOM 5.5). */
