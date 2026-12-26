@@ -533,6 +533,24 @@ export interface HtmlScripts {
    *  own. Default true. */
   workers?: boolean;
   /**
+   * `'concrete'` says this process may give a page the cross-origin isolated
+   * capability: `crossOriginIsolated` true, and a `SharedArrayBuffer` or a
+   * shared `WebAssembly.Memory` that crosses to a worker or a frame, for a
+   * page whose response asks for it (`Cross-Origin-Opener-Policy:
+   * same-origin` with a `Cross-Origin-Embedder-Policy`, over a secure
+   * context). Default: none, and such a page has the `SharedArrayBuffer`
+   * constructor and `crossOriginIsolated` false.
+   *
+   * Two threads that share memory are a clock fine enough to read what is in
+   * the process's memory by (Spectre), so this is a statement about the
+   * process and not about the page: that it holds nothing — no cookie, no
+   * key, no other site's document, none of the application's own secrets —
+   * of anyone who has not agreed to be read. An application that shows a
+   * page in its own process should not say it, and nor does the example
+   * browser (docs/prd-cross-origin-isolation.md). On Bun it does nothing.
+   */
+  crossOriginIsolation?: 'concrete';
+  /**
    * What a page's `WebTransport` sessions are carried over: a session's
    * QUIC connection and HTTP/3 CONNECT, its datagrams and its streams'
    * bytes (`HtmlWebTransport`). Default: none, and every session fails,
@@ -1089,6 +1107,7 @@ export function useScriptedHtml(
     userAgent: config.userAgent ?? HTML_USER_AGENT,
     language: config.language ?? runtimeLanguage(),
     globalPrivacyControl: config.globalPrivacyControl === true,
+    crossOriginIsolation: config.crossOriginIsolation,
     get charset() {
       return latest.current.props.charset;
     },

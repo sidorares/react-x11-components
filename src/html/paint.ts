@@ -22036,7 +22036,10 @@ function drawSvg(
   scheme: 'light' | 'dark',
   options: PaintOptions,
 ): void {
-  const scale = options.scale ?? 1;
+  // a CSS pixel of the image's is the box's, which a `zoom` makes larger: a
+  // stroke in it that does not scale is as wide as the zoomed box has it
+  // (WPT's non-scaling-stroke-009 and -010)
+  const scale = (options.scale ?? 1) * (painting?.style.effectiveZoom ?? 1);
   const filter = svg.rootFilter(w, h, scale, scheme);
   if (
     filter &&

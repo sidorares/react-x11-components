@@ -2391,6 +2391,10 @@ export class HtmlViewNode extends Node {
     const clock = new ShapeAnimations(() => animationClock.now());
     clock.running = () => this._animating();
     clock.bbox = (el) => bboxOf(el, this._svgMeasureNow());
+    clock.laidOut = (root) => {
+      const measure = this._svgMeasureNow();
+      return measure.place?.(root) ?? measure.box(root);
+    };
     clock.strokeBox = (el, styles) =>
       strokeBoxOf(el, this._svgMeasureNow(), styles);
     clock.onDue = () => this._armShapes();
@@ -4361,7 +4365,7 @@ export class HtmlViewNode extends Node {
             element: el,
           },
           !!preload,
-          this._waited.has(el) && 'lazily',
+          preload ? 'preload' : this._waited.has(el) && 'lazily',
         );
       }
       // the markup's own, the first time it is seen: what a page's script
@@ -4545,7 +4549,11 @@ export class HtmlViewNode extends Node {
       if (!preloadsFromSet(el) || this._preloadChoices.has(el)) continue;
       const url = this._preloadImageUrl(el, { width, height });
       if (!url) continue;
-      this._resources.request({ url, kind: 'image', element: el }, true);
+      this._resources.request(
+        { url, kind: 'image', element: el },
+        true,
+        'preload',
+      );
     }
   }
 
@@ -4996,6 +5004,14 @@ export class HtmlViewNode extends Node {
         return;
       }
     }
+    this._tellAfterScript(el, outcome);
+  }
+
+  /** Tell what an image or a preload came to a microtask later, and where
+   *  the parse waits at a script, once that script has run: the handler it
+   *  sets on what the parser made just before it hears, as in a browser,
+   *  whose parser reaches the script before any task of the fetch's. */
+  private _tellAfterScript(el: Element, outcome: 'load' | 'error'): void {
     const owed = this._imageTells.size > 0;
     this._imageTells.set(el, outcome);
     if (owed) return;
@@ -7356,7 +7372,11 @@ export class HtmlViewNode extends Node {
           : this._resources.state(href);
       if (state !== 'ready' && state !== 'failed') continue;
       toldOf.set(el, href);
-      (told ??= []).push([el, state === 'ready' ? 'load' : 'error']);
+      const outcome = state === 'ready' ? 'load' : 'error';
+      // a sheet's before the script it held runs, and a preload's, which
+      // holds none, after the one the parse waits at
+      if (held) (told ??= []).push([el, outcome]);
+      else this._tellAfterScript(el, outcome);
     }
     if (!told) return;
     const events: [Element, 'load' | 'error'][] = told;
@@ -21450,6 +21470,7 @@ export class HtmlViewNode extends Node {
     if (changes) this._takenOut(changes);
     this._startMoved(changes);
     this._focusTakenOut(changes);
+    this._pressTakenOut(changes);
     this._updateBase(changes ?? undefined);
     this._sweep();
     // a preload of what is here already settles as it is asked for, which
@@ -21536,6 +21557,26 @@ export class HtmlViewNode extends Node {
       within: new Set([...was.within].filter((el) => elementConnected(el))),
     };
     this.setFocus(null);
+  }
+
+  /**
+   * What was last pressed taken out of the document: the scroll keys start
+   * from what it was in instead, so a list whose pressed row a page removes
+   * goes on taking them, as in every browser.
+   */
+  private _pressTakenOut(changes: readonly HtmlChange[] | null): void {
+    if (!this._pressed || !changes) return;
+    for (const change of changes) {
+      if (change.type !== 'childList' || isMove(change)) continue;
+      if (!change.removedNodes.length || !this._pressed) continue;
+      if (this._removedFrom(this._pressed, [change])) {
+        const held: unknown =
+          change.target instanceof ShadowRoot
+            ? change.target.host
+            : change.target;
+        this._pressed = isElement(held as AnyNode) ? (held as Element) : null;
+      }
+    }
   }
 
   /** Whether a change that is no move took out `el` or what holds it. */
