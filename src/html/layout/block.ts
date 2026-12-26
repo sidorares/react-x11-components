@@ -12,6 +12,7 @@
 // formatting context it is inside.
 import type { AnyNode, Document, Element } from 'domhandler';
 import {
+  BASE_SELECTS,
   implicitAnchorOf,
   isInputButton,
   isRootElement,
@@ -9096,8 +9097,11 @@ function fitsContent(box: Box): boolean {
   const n = box.el.name.length;
   // and a list box, a `<select>` that shows rows, which is as wide as its
   // options at any display, as a drop-down, a replaced box, is (WPT's
-  // grid-lanes-contain-intrinsic-size-009)
-  if (n === 6 && box.el.name === 'select' && !box.pseudo) return true;
+  // grid-lanes-contain-intrinsic-size-009). A customizable one is a box
+  // like any, and fills its line (customizable-select-listbox-appearance-grid)
+  if (n === 6 && box.el.name === 'select' && !box.pseudo) {
+    return !BASE_SELECTS.has(box.el);
+  }
   return (n === 6 || n === 5) && isButton(box);
 }
 
