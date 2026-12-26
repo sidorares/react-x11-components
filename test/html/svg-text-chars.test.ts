@@ -5,11 +5,11 @@
 // holds the rest; what each case expects is what Chromium answers.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import { cleanup } from 'react-x11/test';
+import { cleanup, renderX11 } from 'react-x11/test';
 
-import { preloadHtmlScripts } from '../../src/html/index.js';
+import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { scriptedPage } from './harness.js';
+import { FONTS, h, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -181,4 +181,46 @@ test('what reads from right to left is anchored by the side it starts at, and a 
     ),
     [200, 200, true, 110],
   );
+});
+
+test("a rounded rectangle's outline goes round its corners, from the end of its first", async () => {
+  // SVG 2, 10.2; WPT's svg/text/reftests/textpath-shape-001: it was a path
+  // of square corners, to `getTotalLength()` and a `textPath` alike
+  assert.deepEqual(
+    await said(
+      '<rect id="r" x="100" y="50" width="100" height="100" rx="20"/>' +
+        '<rect id="both" x="100" y="50" width="100" height="100" rx="80" ry="-1"/>' +
+        '<text><textPath id="a" href="#r">ab</textPath></text>',
+      `const r = document.getElementById('r'), both = document.getElementById('both');
+       const p = r.getPointAtLength(60 + Math.PI * 5);
+       return [Math.round(r.getTotalLength()), Math.round(p.x * 10), Math.round(p.y * 10),
+         Math.round(both.getTotalLength()), at('a', 0)];`,
+    ),
+    // four sides of 60 and a circle of 20; the middle of its first corner;
+    // a radius past half a side is half of it
+    [366, 1941, 559, 314, [120, 50]],
+  );
+});
+
+test('a letter and its mark on a path are the glyph the face has of the two', async () => {
+  // WPT's svg/text/reftests/textpath-combining-marks: the mark was drawn
+  // where its own glyph puts it, over the letter's
+  const { ctx } = await renderX11(
+    h(Html, {
+      source:
+        '<body style="margin:0"><svg width="200" height="120">' +
+        '<path id="p" d="M 10 40 H 190"/><path id="q" d="M 10 100 H 190"/>' +
+        '<text font-size="30"><textPath href="#p">cafe\u0301</textPath></text>' +
+        '<text font-size="30"><textPath href="#q">caf\u00e9</textPath></text></svg>',
+    }),
+    { width: 200, height: 120, fonts: FONTS },
+  );
+  const at = async (y: number): Promise<Uint8ClampedArray> =>
+    (await ctx.getImageData(0, y, 200, 60)).data;
+  const marked = await at(0);
+  assert.ok(
+    marked.some((v, i) => i % 4 === 0 && v < 64),
+    'nothing drawn',
+  );
+  assert.ok(Buffer.compare(marked, await at(60)) === 0, 'drawn otherwise');
 });

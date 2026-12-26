@@ -13456,8 +13456,15 @@ export class HtmlViewNode extends Node {
     if (!(em > 0)) return [];
     const by = Math.max(1, 200 / em, 2 * this._scale);
     const face = { ...fontOf(style), size: em * by };
+    // a letter and its mark are the one glyph the face has of the two, as
+    // every engine shapes them, where it has one
+    const one = text.normalize('NFC');
+    const has = fonts.match(face.family ?? '', face);
+    const set = [...one].every((c) => has.hasGlyph?.(c.codePointAt(0)!))
+      ? one
+      : text;
     const out: ArrayLike<number>[] = [];
-    for (const line of fonts.layout([{ text, ...face }], face, {}).lines) {
+    for (const line of fonts.layout([{ text: set, ...face }], face, {}).lines) {
       for (const placed of line.runs) {
         const run = glyphRunOf(placed.run);
         if (!run) return null;

@@ -670,6 +670,10 @@ export function shapeLines(
     }
     return out;
   };
+  const given = (name: string): boolean => {
+    const v = (geometry(el, name, measure) ?? '').trim();
+    return v !== '' && v.toLowerCase() !== 'auto' && !v.startsWith('-');
+  };
   switch (tag(el)) {
     case 'path':
       return pathLines(measure.pathData?.(el) ?? attr(el, 'd') ?? '', fine);
@@ -682,7 +686,31 @@ export function shapeLines(
         Math.max(0, across('width')),
         Math.max(0, down('height')),
       ];
-      return [[x, y, x + w, y, x + w, y + h, x, y + h, x, y]];
+      // a radius that is `auto`, none or negative is the other one, and each
+      // no more than half its side (SVG 2, 10.2)
+      const radius = given('rx') ? across('rx') : given('ry') ? down('ry') : 0;
+      const other = given('ry') ? down('ry') : given('rx') ? across('rx') : 0;
+      const rx = Math.min(radius, w / 2);
+      const ry = Math.min(other, h / 2);
+      if (!(rx > 0 && ry > 0)) {
+        return [[x, y, x + w, y, x + w, y + h, x, y + h, x, y]];
+      }
+      // from the end of its first corner on round, each corner a quarter of
+      // an ellipse
+      const out = [x + rx, y];
+      const steps = Math.ceil(24 * fine);
+      [
+        [x + w - rx, y + ry, -1],
+        [x + w - rx, y + h - ry, 0],
+        [x + rx, y + h - ry, 1],
+        [x + rx, y + ry, 2],
+      ].forEach(([cx, cy, from]) => {
+        for (let s = 0; s <= steps; s += 1) {
+          const t = (from + s / steps) * (Math.PI / 2);
+          out.push(cx + rx * Math.cos(t), cy + ry * Math.sin(t));
+        }
+      });
+      return [out];
     }
     case 'circle': {
       const r = Math.max(
@@ -699,10 +727,6 @@ export function shapeLines(
     case 'ellipse': {
       // a radius that is `auto`, none or negative is the other one (SVG 2,
       // 10.4)
-      const given = (name: string): boolean => {
-        const v = (geometry(el, name, measure) ?? '').trim();
-        return v !== '' && v.toLowerCase() !== 'auto' && !v.startsWith('-');
-      };
       const rx = given('rx') ? across('rx') : given('ry') ? down('ry') : 0;
       const ry = given('ry') ? down('ry') : given('rx') ? across('rx') : 0;
       return [ring(across('cx'), down('cy'), rx, ry)];
