@@ -26836,9 +26836,9 @@ export class HtmlViewNode extends Node {
 
   /** The scroll container whose bar is under a logical window point, which
    *  is what a page hears pressed there and `elementFromPoint` answers, as
-   *  in every engine. */
+   *  in every engine; null on one of the viewport's. */
   scrollBarOwnerAt(x: number, y: number): Element | null {
-    return this._barAt(x, y)?.box.el ?? null;
+    return this._barAt(x, y)?.box?.el ?? null;
   }
 
   /** Whether a bar's thumb is being dragged: the release that ends it is
