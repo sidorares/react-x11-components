@@ -1599,6 +1599,11 @@ const MARKER_TAKES = new Set([
   'all',
   'color',
   'content',
+  // which Gecko takes, as CSS Lists 3, 4.6 has every element and
+  // pseudo-element with a box count
+  'counter-increment',
+  'counter-reset',
+  'counter-set',
   'cursor',
   'direction',
   'font',
