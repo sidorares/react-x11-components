@@ -3316,6 +3316,12 @@ spaced here on every engine. And **anything that stands in for the engine
 answers `justifies` as the engine does** — `withLayout` forwards what an
 engine has, and the layout cache and the recorder say it themselves: a
 wrapper that dropped it would send every paragraph back to the spacing.
+Where the room goes is `sharesIn`'s to say on both roads: after each
+separator, and either side of an ideograph, once between two. ntk says so of
+itself (`justifiesIdeographs`), and `engineShares` keeps a paragraph from an
+engine that would share it out otherwise: one with ideographs under
+`inter-word`, or on an engine that spaces only words, and one with an element
+of `text-justify: none` in it.
 
 **A line made a piece at a time is cut for `text-overflow` after the
 lines are placed** (`ellipsizeLines`, CSS Overflow 3, 5.1). A line with an
