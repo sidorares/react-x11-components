@@ -1226,6 +1226,47 @@ test("a text field's widget is set in its element's text-align and direction", a
   assert.strictEqual(start.style.direction, 'rtl');
 });
 
+metric(
+  "a right-to-left field's lines are as wide as its box, and start at its right edge",
+  async () => {
+    // Core keeps two pixels at the right of such a field for its caret, and
+    // the widget of one the page drew was its content box, so a text area
+    // three letters wide held two a line (WPT's
+    // trailing-space-and-text-alignment-rtl-001)
+    const { node } = await render(
+      '<style>textarea,input{border:1px solid;padding:0;margin:0;' +
+        // a pixel past the letters, since core's box is whole pixels
+        'direction:rtl;font:40px/1 sans-serif;width:calc(3ch + 1px)}</style>' +
+        '<textarea id="a">000 0</textarea><input id="i" value="00">',
+    );
+    await waitFor(() =>
+      assert.strictEqual(screen.all((n) => n.kind === 'textarea').length, 1),
+    );
+    type Rect = { x: number; y: number; width: number };
+    type Field = { textRangeRects(from: number, to: number): Rect[] };
+    const drawn = (kind: string, to: number) =>
+      (
+        screen.all((n) => n.kind === kind)[0] as unknown as Field
+      ).textRangeRects(0, to);
+    const right = (id: string) => {
+      const box = boxOf(view(node), id);
+      return box.x + box.width - 1;
+    };
+    const line = drawn('textarea', 3);
+    assert.strictEqual(line.length, 1, 'three letters on one line');
+    for (const [rect, id] of [
+      [line[0], 'a'],
+      [drawn('textinput', 2)[0], 'i'],
+    ] as const) {
+      const at = node.abs.x + right(id);
+      assert.ok(
+        Math.abs(rect.x + rect.width - at) < 1,
+        `#${id}'s text ends at ${rect.x + rect.width}, its box at ${at}`,
+      );
+    }
+  },
+);
+
 test("a text field's widget cuts its line in its element's text-overflow mark", async () => {
   // Core's field draws a value or a placeholder wider than it cut in a mark
   // while nobody edits it, from its `textOverflow`, which no field was

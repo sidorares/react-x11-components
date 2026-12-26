@@ -2324,7 +2324,10 @@ function renderControl(
         ...(rect.noScrollbar && ({ scrollbar: false } as object)),
         style: [
           field,
-          FIELD_BOX,
+          // a line of one that does not wrap is set flush by core
+          rect.bare && rect.direction === 'rtl' && !rect.noWrap
+            ? RTL_FIELD_BOX
+            : FIELD_BOX,
           {
             cursor,
             ...(rect.textAlign && { textAlign: rect.textAlign }),
@@ -2395,7 +2398,7 @@ function renderControl(
         ...(rect.bare && { caretColor: rect.bare.color }),
         style: [
           field,
-          FIELD_BOX,
+          rect.bare && rect.direction === 'rtl' ? RTL_FIELD_BOX : FIELD_BOX,
           {
             cursor,
             ...(rect.textAlign && { textAlign: rect.textAlign }),
@@ -2821,6 +2824,24 @@ const SELECTED_IN = new WeakSet<Element>();
  * border of a field the page drew, where the widget is only the content box.
  */
 const FIELD_BOX: Style = { width: '100%', height: '100%', outlineWidth: 0 };
+
+/**
+ * A right-to-left field the page drew is its widget and the caret's room.
+ * Core keeps two pixels at the right of such a field (`CARET_RESERVE`), where
+ * its lines start and its caret is drawn, and wrapped and set them in the
+ * rest: a text area `width: 3ch` held two letters a line. A browser draws the
+ * caret over the padding, and so does this.
+ */
+const RTL_FIELD_BOX: Style = {
+  position: 'absolute',
+  left: 0,
+  right: -2,
+  top: 0,
+  bottom: 0,
+  width: 'auto',
+  height: 'auto',
+  outlineWidth: 0,
+};
 
 /** A field's `maxlength`, which the widget enforces as it is typed into:
  *  none where it does not apply, as to a number's (HTML 4.10.5). */
