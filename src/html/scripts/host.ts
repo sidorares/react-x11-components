@@ -2970,6 +2970,12 @@ function borderImageSource(token: string): string | null {
 const BOX_LENGTH =
   /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|(?:margin|padding)-(?:top|right|bottom|left|block-start|block-end|inline-start|inline-end)|top|right|bottom|left|inset-(?:block|inline)-(?:start|end))$/;
 
+/** A keyword every property takes in lower case, as a block keeps it (CSSOM
+ *  6.7.2, "serialize a CSS value"), and any other value as it is. */
+function wideKeyword(value: string): string {
+  return CSS_WIDE_VALUE.test(value) ? value.trim().toLowerCase() : value;
+}
+
 function declarationsIn(block: string | null | undefined) {
   if (!block) return [];
   const out = parseDeclarations(block).flatMap((d) => {
@@ -2979,7 +2985,7 @@ function declarationsIn(block: string | null | undefined) {
     if (!d.custom && !styleNameSet().has(d.prop.toLowerCase())) return [];
     // a custom property's value is serialized exactly as it was written
     // (CSS Variables 1, 2.4): its `url()` tokens, numbers and strings too
-    const value = d.custom ? d.value : tidyValue(d.value);
+    const value = d.custom ? d.value : wideKeyword(tidyValue(d.value));
     // `font` and `font-variant` are their longhands, as `cssText` and the
     // attribute write them back (`collapseFonts`)
     if (d.prop === 'font' || d.prop === 'font-variant') {
@@ -3682,7 +3688,8 @@ function withDeclaration(
   priority: Primitive,
 ): string | null {
   name = blockName(name);
-  const raw = closeBrackets(value);
+  const closed = closeBrackets(value);
+  const raw = name.startsWith('--') ? closed : wideKeyword(closed);
   const specified = raw && specifiedValue(name, raw);
   if (specified === null) return null;
   // and where no grammar is read, what the cascade makes of it

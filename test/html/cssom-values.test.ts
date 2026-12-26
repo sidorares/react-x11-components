@@ -444,6 +444,30 @@ test('adoptedStyleSheets refuses what is no sheet with a TypeError, and hands no
   assert.deepEqual(out, ['TypeError', 'NotAllowedError', 'TypeError', true, 2]);
 });
 
+test('a keyword every property takes is kept in lower case, set by itself, in cssText and in a rule', async () => {
+  // CSSOM 6.7.2 (WPT's css/cssom/system-color-lowercase)
+  const out = await inPage(
+    '<style id="s">p { color: Revert; --x: INHERIT }</style><p id="p" style="top: Unset"></p>',
+    `var p = document.getElementById('p'), r = [p.style.top];
+     p.style.color = 'INHERIT';
+     p.style.margin = 'Initial';
+     p.style.setProperty('display', 'UNSET');
+     r.push(p.style.color, p.style.margin, p.style.marginLeft, p.style.display);
+     p.style.cssText = 'color: INITIAL; padding: Inherit';
+     r.push(p.style.cssText, document.getElementById('s').sheet.cssRules[0].style.color);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'unset',
+    'inherit',
+    'initial',
+    'initial',
+    'unset',
+    'color: initial; padding: inherit;',
+    'revert',
+  ]);
+});
+
 test('a grid shorthand in cssText is its longhands, read back as the longest shorthand they make', async () => {
   // WPT's css/css-grid/parsing/grid-shorthand-serialization: `cssText`
   // keeps `grid` as its six longhands, as `el.style.grid` does, and writes
