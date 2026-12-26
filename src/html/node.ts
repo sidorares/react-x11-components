@@ -55,6 +55,7 @@ import {
   isMathMLElement,
   modalBlockerOf,
   topLayerOf,
+  classOf,
 } from './dom.js';
 import type { Videos } from './videos.js';
 import {
@@ -165,6 +166,7 @@ import {
   scriptUrlOf,
   styleGateOf,
   isMove,
+  parseOf,
   isQuirksDocument,
   userActionParentOf,
 } from './dom.js';
@@ -1043,6 +1045,8 @@ export interface HtmlViewProps {
   /** Whether an `<object>` or an `<embed>` shows its document as it stands,
    *  over its box, where an image of it could otherwise be drawn. */
   framed?: (element: Element) => boolean;
+  /** Whether a `<canvas>` is its fallback content (`BuildOptions`). */
+  canvasFallback?: boolean;
   /** The parsed document, once per parse — the DOM handle. */
   onDocument?: (document: Document) => void;
   /** Bumped by the component to force a re-read of a mutated DOM. */
@@ -2500,6 +2504,9 @@ export class HtmlViewNode extends Node {
   /** The frames under a filter whose documents this one draws in their
    *  boxes, their mounts veiled (`embeddedRectsOf`'s `filtered`). */
   private _picturedFrames = new Set<Element>();
+  /** Which of them were of another origin as they were last reported
+   *  (`_frameForeign`): what a look at one again compares with. */
+  private readonly _picturedForeign = new Set<Element>();
   /** The document whose picture of this one's is drawn in a frame's box
    *  under a filter, told when this one changes (`_framePictureChanged`). */
   private _picturedBy: HtmlViewNode | null = null;
@@ -2719,6 +2726,7 @@ export class HtmlViewNode extends Node {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
+    canvasFallback: boolean,
   ): HtmlViewNode {
     HtmlViewNode.viewlessMade += 1;
     return this._detached(
@@ -2816,6 +2824,7 @@ export class HtmlViewNode extends Node {
       onResource,
       animate: false,
       scripting: false,
+      canvasFallback,
     };
     const node = new HtmlViewNode(
       props as unknown as Record<string, unknown>,
@@ -3717,6 +3726,19 @@ export class HtmlViewNode extends Node {
    *  an append when the new source extends the old — see `HtmlSource`. */
   private _read(): void {
     const props = this._props();
+    // a frame's document handed over unread goes on being parsed whichever
+    // view draws it (`parseInto`), and any other is this view's own
+    const parse = props.document ? parseOf(props.document) : null;
+    const taken = parse !== null && parse !== this._source;
+    if (taken) {
+      this._source = parse;
+      // what changed while nothing drew it was told to nobody
+      parse.touch();
+    } else if (!parse && parseOf(this._source.document) === this._source) {
+      this._source = new HtmlSource();
+      this._source.setScripting(props.scripting ?? false);
+      this._source.setDocument(props.scripting ?? false);
+    }
     // a parse that waits for its scripts, where a host runs them: turned
     // off while it waits, it reads on to the end of what it has
     const released = this._source.setYields(!!props.onParserBlocked);
@@ -3726,16 +3748,22 @@ export class HtmlViewNode extends Node {
     // it (HTML 7.5.5, 7.5.6), whatever its bytes read as text
     const media =
       !props.document && !!props.contentType && showsMedia(props.contentType);
-    const changed = props.document
-      ? this._source.adopt(props.document)
-      : media
-        ? this._source.setSource(
-            mediaDocumentHtml(props.baseUrl ?? '', props.contentType!),
-            true,
-          )
-        : props.contentType && isXmlType(props.contentType)
-          ? this._source.setXml(props.source ?? '', props.contentType, complete)
-          : this._source.setSource(props.source ?? '', complete);
+    const changed = parse
+      ? parse.begin() || taken
+      : props.document
+        ? this._source.adopt(props.document)
+        : media
+          ? this._source.setSource(
+              mediaDocumentHtml(props.baseUrl ?? '', props.contentType!),
+              true,
+            )
+          : props.contentType && isXmlType(props.contentType)
+            ? this._source.setXml(
+                props.source ?? '',
+                props.contentType,
+                complete,
+              )
+            : this._source.setSource(props.source ?? '', complete);
     if (media && changed) {
       MEDIA_DOCUMENTS.set(
         this._source.document,
@@ -8140,6 +8168,7 @@ export class HtmlViewNode extends Node {
           holdsDocument: (el) =>
             this._resources.holdsDocument(imageUrlOf(el) ?? ''),
           framed: (el) => this._props().framed?.(el) ?? false,
+          canvasFallback: this._props().canvasFallback,
           sizePending: (el) => this._sizePending(el),
           urlSize: (url, style) =>
             this._resources.imageSize(url, !!style && storedAsWritten(style)),
@@ -8150,6 +8179,10 @@ export class HtmlViewNode extends Node {
           faceExtent: (style) => {
             const fonts = this._fonts();
             return fonts ? faceExtentOf(fonts, style) : undefined;
+          },
+          lineHeight: (style) => {
+            const fonts = this._fonts();
+            return fonts ? lineHeightOf(fonts, style) : undefined;
           },
           controlSize: (el, kind, style) =>
             measureControl(
@@ -10380,6 +10413,10 @@ export class HtmlViewNode extends Node {
     }
 
     this._picturedFrames = pictured;
+    this._picturedForeign.clear();
+    for (const el of pictured) {
+      if (this._frameForeign(el)) this._picturedForeign.add(el);
+    }
     this._publishEmbedded();
     if (unpictured) this.invalidate(false, this);
     if (pictured.size) this._linkPictured();
@@ -10438,8 +10475,12 @@ export class HtmlViewNode extends Node {
         view._picturedBy = this;
         changed = true;
       }
-      // or one that has come to hold a frame of another origin
-      else if (this._frameForeign(el)) changed = true;
+      // or one that has come to hold a frame of another origin, or holds
+      // none now: not one that is of another as it was when it was
+      // reported, which reported again would be looked at again, for good
+      else if (this._frameForeign(el) !== this._picturedForeign.has(el)) {
+        changed = true;
+      }
       // and the frames in it, which its picture draws, tell it in turn
       if (view._linkInner()) changed = true;
     }
@@ -11957,7 +11998,8 @@ export class HtmlViewNode extends Node {
     this._disarmFrame();
     this._resources.destroy();
     this._webFonts.destroy();
-    this._source.destroy();
+    // a frame's own parse goes on for the view that takes this one's place
+    if (parseOf(this._source.document) !== this._source) this._source.destroy();
     this._shadowCache?.destroy();
     this._shadowCache = null;
     this._drawings?.destroy();
@@ -22410,7 +22452,7 @@ export class HtmlViewNode extends Node {
       const reach = cascade.attributeChange(
         name,
         change.oldValue,
-        attr(el, name) ?? null,
+        (name === 'class' ? classOf(el) : attr(el, name)) ?? null,
       );
       if (!reach) return false;
       let bits = reach.bits;
