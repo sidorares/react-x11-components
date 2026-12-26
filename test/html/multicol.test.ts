@@ -1757,6 +1757,86 @@ test('what comes after a spanner in a block it is in is laid out, in a first lay
   );
 });
 
+test('a row of a flex box a break grew ends under its item’s margin, and its items end where their own heights do', async () => {
+  // WPT's css-break/flexbox/single-line-row-flex-fragmentation-041, and
+  // Chrome's rectangles: the box, the item beside the one that grew, and
+  // what comes after the box
+  const pushed =
+    '<div style="height:50px"></div>' +
+    '<div style="height:60px;break-inside:avoid"></div>';
+  for (const [display, margin, held, beside, rects] of [
+    // stretched to the row, which the margin is in
+    [
+      'flex',
+      40,
+      pushed,
+      '',
+      '0,0,50,100 50,0,50,100 | 25,0,25,100 75,0,25,100 | 100,0,50,10',
+    ],
+    [
+      'flex;flex-wrap:wrap',
+      40,
+      pushed,
+      '',
+      '0,0,50,100 50,0,50,100 | 25,0,25,100 75,0,25,100 | 100,0,50,10',
+    ],
+    // where nothing pushed the content on, the margin is where it was
+    [
+      'flex',
+      40,
+      '<div style="height:110px"></div>',
+      '',
+      '0,0,50,100 50,0,50,50 | 25,0,25,100 75,0,25,50 | 50,50,50,10',
+    ],
+    // a height of its own is not stretched
+    [
+      'flex',
+      40,
+      pushed,
+      'align-self:flex-start;height:130px',
+      '0,0,50,100 50,0,50,100 | 25,0,25,100 75,0,25,30 | 100,0,50,10',
+    ],
+    // and one at the row's end is where the uncut row has it
+    [
+      'flex;align-items:flex-end',
+      40,
+      pushed,
+      'height:30px',
+      '0,0,50,100 50,0,50,100 | 75,20,25,30 | 100,0,50,10',
+    ],
+    // a grid's row is its track, which leaves the margin out
+    [
+      'grid;grid-template-columns:25px 25px',
+      40,
+      pushed,
+      '',
+      '0,0,50,100 50,0,50,60 | 25,0,25,100 75,0,25,60 | 50,60,50,10',
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:4;' +
+        'gap:0;column-fill:auto;width:200px;height:100px">' +
+        `<div id="a" style="display:${display}">` +
+        `<div style="width:25px;margin-bottom:${margin}px">${held}</div>` +
+        `<div id="e" style="width:25px;${beside}"></div></div>` +
+        '<div id="f" style="height:10px"></div></div>',
+    );
+    const n = view(node);
+    assert.strictEqual(
+      ['a', 'e', 'f']
+        .map((id) =>
+          n
+            .elementRects(findById(n.document, id) as never)!
+            .map((r) => [r.x, r.y, r.width, r.height].join())
+            .join(' '),
+        )
+        .join(' | '),
+      rects,
+      `${display} ${beside}`,
+    );
+  }
+});
+
 test('a forced break after an item beside another belongs to the row, and goes out to the row around its grid', async () => {
   // Chrome's numbers, from WPT's css-break/grid/grid-item-fragmentation-047:
   // a nested grid in the outer grid's first row holds two items side by

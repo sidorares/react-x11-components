@@ -178,6 +178,9 @@ interface Parallel {
    *  stretches it to: what it holds under its content is no room it takes
    *  in a column, where the row is taller by being broken. */
   stretched: boolean[];
+  /** In a row of a flex box, the bottom margin of each lane's item: the row
+   *  is as tall as what a break grew the item to and that. */
+  margins?: number[];
 }
 
 /** Where `fill` set a unit of a lane: the columns it starts and ends in,
@@ -1238,6 +1241,12 @@ function laneSets(
       }
       const lanes: Unit[][] = [];
       const stretched: boolean[] = [];
+      // a grid's row is its track, which no margin grows once it is broken
+      const { parent } = row[0].box;
+      const margins =
+        parent && flexRows(parent)
+          ? row.map((item) => Math.max(0, item.box.marginBottom))
+          : undefined;
       for (const item of row) {
         // a table's cell is as tall as its rows, whatever its own height
         const tall =
@@ -1273,14 +1282,23 @@ function laneSets(
           stretched.push(tall);
         }
       }
-      (into.sets ??= []).push({ top, bottom: end, lanes, stretched });
+      (into.sets ??= []).push({ top, bottom: end, lanes, stretched, margins });
     }
     row = [];
   };
+  // the items of a flex box's line are one row, however far apart their
+  // alignment sets them: all of them where it does not wrap, and where it
+  // does those whose margin boxes are beside one another
+  const holder = items[0]?.box.parent;
+  const inLines = !!holder && flexRows(holder);
+  const oneLine = inLines && holder.style.flexWrap === 'nowrap';
   for (const item of items) {
-    if (row.length && item.box.y >= bottom - EPS) close();
+    if (row.length && !oneLine && item.box.y >= bottom - EPS) close();
     row.push(item);
-    const end = item.box.y + item.box.height;
+    const end =
+      item.box.y +
+      item.box.height +
+      (inLines ? Math.max(0, item.box.marginBottom) : 0);
     bottom = Math.max(bottom, Math.min(end, areas?.get(item.box) ?? end));
   }
   close();
@@ -1967,8 +1985,19 @@ function fill(
     if (end === k) return false;
     if (short < shortage) shortage = short;
     if (hung) over = true;
-    for (const e of ends) {
-      if (e.column === end) reach = Math.max(reach, e.bottom - e.top);
+    for (const [index, e] of ends.entries()) {
+      if (e.column !== end) continue;
+      // with as much of its item's margin as the row has under it, which is
+      // none where the row's end is what the lane itself holds (WPT's
+      // css-break/flexbox/single-line-row-flex-fragmentation-041)
+      const under = Math.min(set.margins?.[index] ?? 0, set.bottom - e.bottom);
+      reach = Math.max(
+        reach,
+        Math.min(
+          e.bottom - e.top + under,
+          Math.max(tall(end), e.bottom - e.top),
+        ),
+      );
     }
     for (const own of placed) {
       for (const [unit, place] of own) {
@@ -4591,6 +4620,13 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     !(
       laned.set.lines &&
       box.parent?.style.gridLanes &&
+      (box.style.height !== AUTO || !!box.style.heightSize)
+    ) &&
+    // nor an item of a row with a height of its own
+    !(
+      !laned.set.lines &&
+      box.kind !== 'table-cell' &&
+      box.kind !== 'table' &&
       (box.style.height !== AUTO || !!box.style.heightSize)
     ) &&
     box.y + box.height >= laned.set.bottom - EPS;
