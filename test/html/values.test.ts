@@ -6214,34 +6214,6 @@ test('zoom scales every length under it, rescales what is inherited from the par
   assert.strictEqual(supportsCondition('(zoom: -2)'), false);
 });
 
-test('a length left at its initial value is at the element’s zoom, as one an initial or a keyword names: a medium border is 3px zoomed', async () => {
-  // CSS Viewport 1, 5: the initial `medium` is a length like any, and
-  // getComputedStyle answers it unzoomed
-  const { node } = await render(
-    '<body style="margin:0"><div id="a" style="zoom:2;border-style:solid;outline-style:solid;width:10px"></div>' +
-      '<div style="zoom:3"><div id="b" style="border-left:solid;border-top:initial solid;width:10px"></div></div>' +
-      '<div id="c" style="zoom:2;border:thin solid;width:10px"></div></body>',
-  );
-  const el = view(node);
-  const box = (id: string) =>
-    boxOf(el, id) as unknown as {
-      style: {
-        borderLeftWidth: number;
-        borderTopWidth: number;
-        outlineWidth: number;
-      };
-    };
-  assert.strictEqual(box('a').style.borderLeftWidth, 6);
-  assert.strictEqual(box('a').style.outlineWidth, 6);
-  assert.strictEqual(box('b').style.borderLeftWidth, 9, 'its ancestors’ zoom');
-  assert.strictEqual(box('b').style.borderTopWidth, 9, 'an initial');
-  assert.strictEqual(box('c').style.borderLeftWidth, 2, 'a keyword, as before');
-  const css = (id: string) => el.computedStyle(findById(el.document, id)!)!;
-  assert.strictEqual(css('a')['border-left-width'], '3px');
-  assert.strictEqual(css('a')['outline-width'], '3px');
-  assert.strictEqual(css('b')['border-top-width'], '3px');
-});
-
 test('a cursor takes a url(), an image-set() and a light-dark() of images and no gradient, and its hot spots may be calculations', async () => {
   // WPT's css-ui/cursor-calc-hotspot and parsing/cursor-valid and -invalid:
   // a calculation dropped the declaration, and a gradient inside another
@@ -6285,6 +6257,34 @@ test('a cursor takes a url(), an image-set() and a light-dark() of images and no
   assert.strictEqual(css('a'), 'url("data:image/x-icon,") 7 0, auto');
   // the third child of the body, after the `<style>` and `#a`
   assert.strictEqual(css('b'), 'url("data:image/x-icon,") 12 0, auto');
+});
+
+test('a length left at its initial value is at the element’s zoom, as one an initial or a keyword names: a medium border is 3px zoomed', async () => {
+  // CSS Viewport 1, 5: the initial `medium` is a length like any, and
+  // getComputedStyle answers it unzoomed
+  const { node } = await render(
+    '<body style="margin:0"><div id="a" style="zoom:2;border-style:solid;outline-style:solid;width:10px"></div>' +
+      '<div style="zoom:3"><div id="b" style="border-left:solid;border-top:initial solid;width:10px"></div></div>' +
+      '<div id="c" style="zoom:2;border:thin solid;width:10px"></div></body>',
+  );
+  const el = view(node);
+  const box = (id: string) =>
+    boxOf(el, id) as unknown as {
+      style: {
+        borderLeftWidth: number;
+        borderTopWidth: number;
+        outlineWidth: number;
+      };
+    };
+  assert.strictEqual(box('a').style.borderLeftWidth, 6);
+  assert.strictEqual(box('a').style.outlineWidth, 6);
+  assert.strictEqual(box('b').style.borderLeftWidth, 9, 'its ancestors’ zoom');
+  assert.strictEqual(box('b').style.borderTopWidth, 9, 'an initial');
+  assert.strictEqual(box('c').style.borderLeftWidth, 2, 'a keyword, as before');
+  const css = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  assert.strictEqual(css('a')['border-left-width'], '3px');
+  assert.strictEqual(css('a')['outline-width'], '3px');
+  assert.strictEqual(css('b')['border-top-width'], '3px');
 });
 
 test('what only an inherit takes from a parent is zoomed as an inherited length is: corners, scroll margins, a shape, a column rule, a border image’s outset', async () => {
