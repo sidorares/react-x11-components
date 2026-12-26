@@ -4785,7 +4785,13 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
         hung !== undefined && hung > to.room(c) && hung > from && hung <= end
           ? hung
           : to.room(c);
-      let until = c === last ? end : toRowEnd ? foot : Math.min(end, foot);
+      // a box that goes on in the next column fills this one to its foot,
+      // whatever ended the column: a forced break ends it sooner than what
+      // the box holds came to (WPT's css-break/flexbox/auto-block-size-with-
+      // max-block-size)
+      const goesOn = c < last && to.tops[c + 1] < end - EPS;
+      let until =
+        c === last ? end : toRowEnd || goesOn ? foot : Math.min(end, foot);
       // a box whose last child's bottom margin a break falls in ends at the
       // column's foot, the rest of the margin truncated (`MARGIN_TAILS`)
       const tail = MARGIN_TAILS.get(box);

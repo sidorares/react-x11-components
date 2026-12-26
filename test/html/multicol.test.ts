@@ -3129,6 +3129,37 @@ test('the last line of a box goes on with its end padding where the padding does
   );
 });
 
+test('a box a forced break inside it ends in a column fills that column to its foot', async () => {
+  // WPT's css-break/flexbox/auto-block-size-with-max-block-size, and Chrome's
+  // rectangles: a break leaves the rest of the column to the box, whether it
+  // was forced or what comes next did not fit
+  const items =
+    '<div class="i"></div><div class="i"></div><div class="i"></div>';
+  for (const [style, last] of [
+    ['', 20],
+    ['display:grid', 20],
+    ['display:flex;flex-flow:row wrap;align-content:start', 20],
+    ['display:flex;flex-flow:column', 20],
+    ['padding-bottom:10px;border-bottom:5px solid', 35],
+    ['display:flex;flex-flow:column;padding-bottom:10px', 30],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}.i{flex:none;width:100px;' +
+        'height:20px}.i:not(:last-child){break-after:column}</style>' +
+        '<div style="columns:1;gap:0;column-fill:auto;width:100px;' +
+        `height:100px"><div id="f" style="${style}">${items}</div></div>`,
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      n
+        .elementRects(findById(n.document, 'f') as never)!
+        .map((r) => [r.x, r.y, r.width, r.height].join()),
+      ['0,0,100,100', '100,0,100,100', `200,0,100,${last}`],
+      style,
+    );
+  }
+});
+
 test('a box that clones its edges at a break has them in every column, and they take room', async () => {
   const { node } = await render(
     '<style>body{margin:0}.m{columns:2;column-fill:auto;gap:0;' +
