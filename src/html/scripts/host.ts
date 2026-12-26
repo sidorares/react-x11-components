@@ -4995,6 +4995,10 @@ export class DomHost {
   /** The document is being left: nothing its scripts change now is drawn
    *  (`leaving`). */
   private _leaving = false;
+  /** Whether the document that is left goes by a view transition whose old
+   *  state is yet to be captured (CSS View Transitions 2), which is of the
+   *  document as its `pageswap` and its last frame callbacks leave it. */
+  private _outboundPending = false;
   /** An element the page focused that could not take the focus yet, which
    *  is asked again a frame on (`focus`). */
   private _focusing: Element | null = null;
@@ -5290,8 +5294,9 @@ export class DomHost {
     // was in the middle of: `<Html>` makes the document's styles, boxes and
     // layout again rather than go on from what was left
     if (this.entries?.interruptedSince?.()) this._seams.handle.interrupted?.();
-    // a document being left changes nothing anyone sees
-    if (this._leaving) {
+    // a document being left changes nothing anyone sees, but in the old
+    // state of the view transition it goes by
+    if (this._leaving && !this._outboundPending) {
       this._changes = [];
       return;
     }
@@ -14137,6 +14142,7 @@ export class DomHost {
           : DomUtils.findOne(() => true, doc.children, false);
         const types =
           typeof b === 'string' ? (b ? b.split('\u0000') : []) : null;
+        if (this._leaving && !c) this._outboundPending = types !== null;
         if (setActiveTransition(c ? root! : doc, types) && root) {
           this._tell(root, {
             type: 'attributes',
@@ -17098,21 +17104,31 @@ export class DomHost {
       'vtOutbound',
       function (op, a, b, c, d) {
         const size = typeof a === 'string' && a ? a : null;
-        const handle = this._handle as Partial<HandleInternals> | null;
+        this._outboundPending = false;
+        // the realm's own document's, or a frame's it runs
+        const doc = b ? (this._node(b) as Document) : this.document;
+        const own = doc === this.document;
+        const handle = (
+          own ? this._handle : this._drawing(doc)
+        ) as Partial<HandleInternals> | null;
         const token = size ? (handle?.transitionOutbound?.() ?? null) : null;
         // a frame's by its element, which the document shown in the frame
         // in its place is in: each document a frame shows has a session
         // of its own, which the next does not share
-        if (this.ownFrame) {
-          if (size && !this.originless) {
-            this.shared.frameTransitions.set(this.ownFrame, {
-              origin: this.origin,
+        const frame = own ? this.ownFrame : (this._frameOf.get(doc) ?? null);
+        if (frame) {
+          const origin = own ? this.origin : this._originOfDocument(doc);
+          if (size && !this.originless && origin !== 'null') {
+            this.shared.frameTransitions.set(frame, {
+              origin,
               size,
               token,
               at: Date.now(),
             });
-          } else this.shared.frameTransitions.delete(this.ownFrame);
-        } else if (this.arrival) outboundParams(this.arrival, size, token);
+          } else this.shared.frameTransitions.delete(frame);
+        } else if (own && this.arrival) {
+          outboundParams(this.arrival, size, token);
+        }
         return null;
       },
     ],
@@ -22165,16 +22181,20 @@ export class DomHost {
    * left the document — and unloads in this realm (HTML 7.4.2.4) while the
    * frame still shows it, where it is one of this realm's that the page has
    * reached: one with a realm of its own unloads as its runner goes, and a
-   * frame's initial `about:blank` is never shown.
+   * frame's initial `about:blank` is never shown. `next` is where the
+   * document shown in its place came from, where there is one, which its
+   * window's `pageswap` is told of.
    */
-  private _unloadFrameDocument(frame: Element): void {
+  private _unloadFrameDocument(frame: Element, next?: string): void {
     const old = this._frames.get(frame);
     if (!old || !this.entries || this._disposed || !this._ids.has(old)) return;
     if (this._initialBlank.has(old) || this._s.realms.has(old)) return;
     this._framesShown.delete(frame);
     // what it kept the screen on for goes with it, whatever it says
     this._wakeLetGo(old);
-    this.entries.call('__unloadDocument', [this.idOf(old)]);
+    const swap =
+      next === undefined ? null : { url: next, type: 'push', frame: true };
+    this.entries.call('__unloadDocument', [this.idOf(old), swap]);
   }
 
   /** The frames in the document showing one of this realm's documents,
@@ -22255,7 +22275,7 @@ export class DomHost {
           this._sameOrigin(address)));
     if (realm) this._s.realms.add(doc);
     // the one it shows unloads first, while it is still the frame's
-    this._unloadFrameDocument(frame);
+    this._unloadFrameDocument(frame, address);
     if (this._disposed) return;
     // HTML has a frame's `load` wait for its document to be completely
     // loaded (13.2.7, "the end"), images and all, which only the view the

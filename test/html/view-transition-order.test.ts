@@ -67,6 +67,44 @@ test("a positioned element's group is drawn over those of the elements after it"
   page.result.unmount();
 });
 
+test('a transition whose animations are over goes at the next rendering update', async () => {
+  // it went at the end of the update that found them over, so a task after
+  // that found no transition, and `finished` was heard before it (WPT's
+  // finished-promise-defers-cleanup)
+  const page = await scriptedPage(
+    `<style>#t { width: 20px; height: 20px; view-transition-name: t }
+       ::view-transition-group(*), ::view-transition-old(*),
+       ::view-transition-new(*) { animation-duration: 0s }</style>
+     <div id="t"></div>
+     <script>
+       function there() {
+         return getComputedStyle(document.documentElement,
+           '::view-transition').width !== 'auto';
+       }
+       onload = function () {
+         var t = document.startViewTransition(function () {});
+         t.ready.then(function () {
+           requestAnimationFrame(function () {
+             setTimeout(function () {
+               console.log('task ' + (document.activeViewTransition === t) + ' ' + there());
+               requestAnimationFrame(function () { console.log('frame'); });
+               t.finished.then(function () {
+                 console.log('finished ' + document.activeViewTransition + ' ' + there());
+               });
+             }, 0);
+           });
+         });
+       };
+     </script>`,
+  );
+  await page.until('frame');
+  assert.deepEqual(
+    page.logs.map((line) => line.replace(/^log: /, '')),
+    ['task true true', 'finished null false', 'frame'],
+  );
+  page.result.unmount();
+});
+
 test("a scope's ::view-transition is drawn over what in the scope has a z-index", async () => {
   const page = await scriptedPage(
     `<style>

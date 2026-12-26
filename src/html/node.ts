@@ -26817,6 +26817,18 @@ export class HtmlViewNode extends Node {
   }
 
   override opaqueRect(): Rect | null {
+    // a box around it that fades fades all of it, which covers nothing:
+    // core asks only the element, and drew each repaint of a frame in a
+    // half-transparent box over the one before it (WPT's
+    // paint-holding-in-iframe-ancestor-opacity)
+    for (
+      let at = this as unknown as FadedNode | null;
+      at;
+      at = at.parent ?? null
+    ) {
+      const opacity = at.style?.opacity;
+      if (typeof opacity === 'number' && opacity < 1) return null;
+    }
     this._prepare(this._width);
     const tree = this._tree;
     if (!tree || !opaqueCanvas(tree, this._props().embedderScheme)) return null;
@@ -28462,6 +28474,12 @@ function elementParent(el: Element): Element | null {
 /** Device pixels as a CSS length, for a style the transition writes. */
 function cssPx(device: number, scale: number): string {
   return `${Math.round((device / scale) * 1e4) / 1e4}px`;
+}
+
+/** What `opaqueRect` reads of the nodes around the element. */
+interface FadedNode {
+  parent?: FadedNode | null;
+  style?: { opacity?: unknown };
 }
 
 /** The most pixels a view transition's capture of one element takes: a
