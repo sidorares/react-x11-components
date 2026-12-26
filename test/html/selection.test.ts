@@ -962,10 +962,10 @@ metric(
     // ran beat the first paint, but on a slow machine
     await settled('red');
     const over = page.result.windowNode as unknown as DrawnNode;
-    await act(async () => void fireEvent.mouseMove(over, { dx: 0, dy: 0 }));
+    await act(async () => void fireEvent.mouseMove(over, { dx: 0, dy: -40 }));
     await page.until('selected');
     await settled('green');
-    await act(async () => void fireEvent.mouseMove(over, { dx: 5, dy: 0 }));
+    await act(async () => void fireEvent.mouseMove(over, { dx: 5, dy: -40 }));
     await page.until('dropped');
     await settled('red');
   },
