@@ -98,6 +98,7 @@ import {
 } from './session.js';
 import { openApart, slotFor, windowOps } from './popups.js';
 import type { WindowSlot } from './popups.js';
+import type { TimingReporter } from './scripted.js';
 import type { HtmlNavigationSource } from '../popups.js';
 import { documentPolicyAsks } from '../speculate.js';
 import {
