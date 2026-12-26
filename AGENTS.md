@@ -9098,6 +9098,9 @@ scroll at a document's load does not yet.
   the realm above a task later, so a realm linked to it is told at once that
   one is coming (`__frameStepComing`), which its `history.length` counts for
   that task: a page that set its frame's hash read the length before the step.
+  **Anything new that puts a frame's next document in tells the steps that wait
+  first** (`_tellFrameSteps`), or a document in before its own step is told is
+  counted twice.
   And **a document that goes to
   another before it has loaded is aborted** (`ScriptRunner.abortLoad`, HTML
   7.4.2.2): it tells no `load` at its window or its frame, which is why a
