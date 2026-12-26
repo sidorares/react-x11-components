@@ -432,6 +432,11 @@ test('a page that fits its window has no classic bar for a margin that collapsed
     BAR,
     0,
   ]);
+  // nor for the last one's, which a float after it is no part of
+  assert.deepEqual(
+    await bars(`${text}<div style="float:left;height:50px"></div>`),
+    [0, 0],
+  );
   // WPT's contain-size-multicol-002: as tall as nothing, whatever it holds
   for (const css of ['', 'width:20px', 'max-width:20px', 'float:left']) {
     assert.deepEqual(
@@ -523,5 +528,41 @@ test("the viewport's classic bars cover nothing it shows: a sticky box, what is 
         height,
       ].join(' '),
     );
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'visualViewport leaves out the classic bars, and hears a resize as one comes',
+  async () => {
+    // WPT's visual-viewport/viewport-scrollbars-cause-resize and
+    // -unscaled-size-iframe
+    const { el } = await renderScrolled(
+      '<!doctype html><style>body{margin:0}iframe{display:block;border:0;' +
+        'width:200px;height:100px}</style><iframe></iframe>' +
+        '<p id="out"></p><script>' +
+        'var out = [], v = visualViewport, body = document.body;' +
+        'function size(v) { out.push(v.width + "x" + v.height); }' +
+        'addEventListener("load", function () {' +
+        '  size(v); var heard = 0;' +
+        '  v.addEventListener("resize", function () { heard++; });' +
+        '  body.style.height = "1000px"; size(v); body.style.height = "";' +
+        '  var f = frames[0]; size(f.visualViewport);' +
+        '  f.document.body.style.height = "1000px"; size(f.visualViewport);' +
+        '  requestAnimationFrame(function () {' +
+        '    out.push(heard);' +
+        '    document.getElementById("out").textContent = out.join(" ");' +
+        '  });' +
+        '});</script>',
+      200,
+      400,
+      { ...CLASSIC, scripts: true },
+    );
+    const text = () =>
+      (findById(el.document, 'out')?.children[0] as { data?: string })?.data;
+    await waitFor(async () => {
+      await act();
+      assert.ok(text(), 'the frame has run');
+    });
+    assert.equal(text(), `400x200 ${400 - BAR}x200 200x100 ${200 - BAR}x100 1`);
   },
 );
