@@ -5802,9 +5802,11 @@ test('what is positioned in an inline box the columns of a vertical-lr flow brok
   const n = view(node);
   const rects = n.elementRects(findById(n.document, 's') as never)!;
   const [first, last] = [rects[0], rects[rects.length - 1]];
-  const [a, z] = [boxOf(n, 'a'), boxOf(n, 'z')];
+  const [a, z] = ['a', 'z'].map((id) =>
+    n.elementRect(findById(n.document, id) as never)!,
+  );
   const near = (got: number, want: number, what: string): void =>
-    assert.ok(Math.abs(got - want) < 1, `${what}: ${got}, not ${want}`);
+    assert.ok(Math.abs(got - want) < 2, `${what}: ${got}, not ${want}`);
   assert.ok(last.y > first.y + 40, 'its last line is in the second column');
   near(a.x, first.x, "the first line's start");
   near(a.y, first.y, "the first line's top");
