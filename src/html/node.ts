@@ -710,6 +710,7 @@ import {
   paintCapture,
   paintCover,
   recolouredRuns,
+  imageObjectPainter,
   paintDocument,
   paintLiftedBox,
   paintOrderOf,
@@ -742,6 +743,7 @@ import {
   HELD_AT_VIEWPORT,
   SIZES_CONTROL,
   controlRectsOf,
+  fieldOverflow,
   heldAtRest,
   measureControl,
   shiftedBack,
@@ -805,6 +807,7 @@ import type { SourceChanges, SourceEnv } from './srcset.js';
 import {
   atDensity,
   drawingsNaming,
+  foreignObjectsUnder,
   forgetDrawings,
   namedBy,
   namersOf,
@@ -847,7 +850,7 @@ import type {
   ShownSource,
   StreamShown,
 } from './media-devices.js';
-import type { ClipContext, IntrinsicSize } from './svg.js';
+import type { ClipContext, ForeignPainter, IntrinsicSize } from './svg.js';
 import { CanvasText } from './canvas-text.js';
 import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
@@ -2661,6 +2664,7 @@ export class HtmlViewNode extends Node {
       this._imageSettled(key);
       this._lifecycle();
     };
+    this._resources.imageDocument = (svg) => this._imageDocument(svg);
     this._images = new ImageSources({
       request: (url, element) => {
         if (this._waitsLazily(element, url)) return;
@@ -2717,17 +2721,99 @@ export class HtmlViewNode extends Node {
     charset: string | undefined,
   ): HtmlViewNode {
     HtmlViewNode.viewlessMade += 1;
+    return this._detached(
+      { source: '', document, baseUrl, charset },
+      this._props().onResource,
+      size,
+    );
+  }
+
+  /**
+   * The HTML an SVG image's `<foreignObject>`s hold (`SvgDrawing.objects`),
+   * and the faces its own sheets load (`SvgDrawing.setFamilies`), by a view of
+   * the image as the document it is, which no window draws: a page that draws a part of itself on a canvas puts that part's
+   * markup in such an image. Its document loads what a `data:` URL holds and
+   * nothing else, as an image's does (HTML 2.5), and the image is in once
+   * that is, which the promise says; null where it loads nothing.
+   */
+  private _imageDocument(svg: SvgDrawing): Promise<void> | null {
+    const ask = this._props().onResource;
+    const size = svg.intrinsics;
+    const view = this._detached(
+      { source: svg.markup!, contentType: 'image/svg+xml' },
+      ask && ((r) => (/^data:/i.test(r.url) ? ask(r) : null)),
+      { width: size.width ?? 300, height: size.height ?? 150 },
+    );
+    const ours = svg.foreignObjects();
+    const objects = (): ForeignPainter | null => {
+      view._prepare(view.abs.width);
+      const laid = view._tree?.foreign;
+      const root = view._source.document.children.find(isElement);
+      const theirs = laid && root ? foreignObjectsUnder(root) : [];
+      if (!laid || theirs.length !== ours.length) return null;
+      const found = new Map<Element, ForeignObject>();
+      ours.forEach((el, i) => {
+        const object = laid.get(theirs[i]);
+        if (object) found.set(el, object);
+      });
+      return imageObjectPainter(found, view._paintOptions(null, null));
+    };
+    if (ours.length) svg.objects = objects;
+    // laid out, it has asked for all it shows, and what comes may ask more
+    const settled = (): boolean => {
+      view._looked = null;
+      view._prepare(view.abs.width);
+      // its text wants the faces its sheets load, and is set in what came
+      if (view._webFonts.any) {
+        const { width, height } = view.abs;
+        svg.setFamilies(view._webFonts, width, height, view._scale);
+        if (view._webFonts.request(svg.text)) {
+          svg.setFamilies(view._webFonts, width, height, view._scale);
+        }
+      }
+      return !view._resources.pending && !view._webFonts.loading;
+    };
+    if (settled()) return null;
+    return new Promise((done) => {
+      let over = false;
+      const look = (): void => {
+        if (over) return;
+        over = settled();
+        if (over) done();
+        else wait();
+      };
+      // a face that comes is told of by no lifecycle of a view that draws
+      // nothing, which its frame would run
+      const wait = (): void => {
+        view._looked = look;
+        if (view._webFonts.loading) void view._webFonts.settled().then(look);
+      };
+      wait();
+    });
+  }
+
+  /** Told each time the document looks at what it waits for
+   *  (`_lifecycle`), once. */
+  private _looked: (() => void) | null = null;
+
+  /** A view no window draws, `size` CSS pixels, in this one's look and with
+   *  none of its callbacks. */
+  private _detached(
+    of: Pick<
+      HtmlViewProps,
+      'source' | 'document' | 'contentType' | 'baseUrl' | 'charset'
+    >,
+    onResource: HtmlViewProps['onResource'],
+    size: { width: number; height: number },
+  ): HtmlViewNode {
     const own = this._props();
     const props: HtmlViewProps = {
-      source: '',
-      document,
+      ...of,
       complete: true,
-      baseUrl,
-      charset,
       look: own.look,
       selectionColor: own.selectionColor,
       scrollbars: own.scrollbars,
-      onResource: own.onResource,
+      onResource,
       animate: false,
       scripting: false,
     };
@@ -7263,6 +7349,7 @@ export class HtmlViewNode extends Node {
    */
   private _lifecycle(): void {
     if (this.destroyed) return;
+    this._looked?.();
     const complete = this._source.complete;
     // a stream's parse, where the parse waits at no script, has nothing to
     // tell yet; one that waits tells its sheets, and lets go the script it
@@ -8073,6 +8160,8 @@ export class HtmlViewNode extends Node {
               look,
               this._scale,
               this._partOf,
+              undefined,
+              this._classicSizes(),
             ),
         });
         this._skipOptions = () => ({
@@ -9734,6 +9823,7 @@ export class HtmlViewNode extends Node {
       this._scale,
       this._partOf,
       at,
+      this._classicSizes(),
     );
   }
 
@@ -11387,20 +11477,30 @@ export class HtmlViewNode extends Node {
    *  next to start from. */
   private _classic: ClassicBars | null = null;
 
+  /** How thick the document's classic scrollbars are, in device pixels, or
+   *  null where it has overlay ones. */
+  private _classicSizes(): { thickness: number; thin: number } | null {
+    if (this._props().scrollbars !== 'classic') return null;
+    const s = this._scale;
+    return {
+      thickness: Math.round(CLASSIC_BAR * s),
+      thin: Math.round(CLASSIC_THIN_BAR * s),
+    };
+  }
+
   /** What a layout is handed of the document's scrollbars where they take
    *  room (`layout/gutters.ts`), or null where they are overlay ones: how
    *  thick they are, and what the root element says of the viewport's, which
    *  the pane that scrolls the document has. */
   private _classicBars(keeps: boolean): ClassicBars | null {
     const props = this._props();
-    if (props.scrollbars !== 'classic') return (this._classic = null);
+    const sizes = this._classicSizes();
+    if (!sizes) return (this._classic = null);
     const was = this._classic?.viewport;
     const root = this._rootBox();
-    const s = this._scale;
     const gutter = root && passiveValue(root.style.passive, 'scrollbar-gutter');
     return (this._classic = {
-      thickness: Math.round(CLASSIC_BAR * s),
-      thin: Math.round(CLASSIC_THIN_BAR * s),
+      ...sizes,
       hidden: this._barsHidden,
       keeps,
       viewport:
@@ -13070,24 +13170,44 @@ export class HtmlViewNode extends Node {
    */
   foreignRect(element: Element): { object: Element; rect: Rect } | null {
     this._settle();
+    const found = this._foreignBoxOf(element);
+    const rect = found && this._drawnRect(found.tree, found.box, false);
+    if (!found || !rect) return null;
+    const unit = found.scale;
+    return {
+      object: found.object,
+      rect: {
+        x: rect.x / unit,
+        y: rect.y / unit,
+        width: rect.width / unit,
+        height: rect.height / unit,
+      },
+    };
+  }
+
+  /**
+   * The box an element in a `<foreignObject>` has, in the object's tree of
+   * boxes, which starts at the object's corner, and the device pixels a user
+   * unit of it was laid out at. Null for one in no object, or with no box
+   * there.
+   */
+  private _foreignBoxOf(
+    element: Element,
+  ): { tree: BoxTree; box: Box; scale: number; object: Element } | null {
     const objects = this._tree?.foreign;
     if (!objects) return null;
     for (let at = elementParent(element); at; at = elementParent(at)) {
       const object = objects.get(at);
       if (!object) continue;
       const box = boxFor(object.tree.root, element);
-      const rect = box && this._drawnRect(object.tree, box, false);
-      if (!rect) return null;
-      const unit = object.scale || 1;
-      return {
-        object: at,
-        rect: {
-          x: rect.x / unit,
-          y: rect.y / unit,
-          width: rect.width / unit,
-          height: rect.height / unit,
-        },
-      };
+      return (
+        box && {
+          tree: object.tree,
+          box,
+          scale: object.scale || 1,
+          object: at,
+        }
+      );
     }
     return null;
   }
@@ -15262,12 +15382,14 @@ export class HtmlViewNode extends Node {
    */
   offsetRect(element: Element): OffsetRect | null {
     this._settleRead();
-    const found = this._tree && this._measuredBoxOf(this._tree, element);
+    const found =
+      (this._tree && this._measuredBoxOf(this._tree, element)) ??
+      this._foreignBoxOf(element);
     const tree = found?.tree;
     const box = found?.box;
     const own = tree && box ? this._laidOutAt(tree, box) : null;
     if (!tree || !box || !own) return null;
-    const s = this._scale;
+    const s = found.scale ?? this._scale;
     const width = own.all.width / s;
     const height = own.all.height / s;
     const pageX = own.first.x / s;
@@ -15556,18 +15678,13 @@ export class HtmlViewNode extends Node {
     }
     const shift = this._pageShift();
     const moved = shift && drawnAtViewport(box);
-    let px = x * s - (moved ? shift.x : 0);
-    let py = y * s - (moved ? shift.y : 0);
-    const matrices: ReturnType<typeof placedMatrix>[] = [];
-    for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
-      const matrix = placedMatrix(at);
-      if (matrix) matrices.push(matrix);
-    }
-    for (let i = matrices.length - 1; i >= 0; i -= 1) {
-      const back = invert(matrices[i]!);
-      if (!back) return null;
-      [px, py] = mapPoint(back, px, py);
-    }
+    const into = throughInverses(
+      box,
+      x * s - (moved ? shift.x : 0),
+      y * s - (moved ? shift.y : 0),
+    );
+    if (!into) return null;
+    const { x: px, y: py } = into;
     // an inline box has no corner of its own: from its containing block's,
     // less its own borders, as Chromium and WebKit measure it (WPT's
     // shadow-dom/MouseEvent-prototype-offsetX-offsetY)
@@ -15757,7 +15874,10 @@ export class HtmlViewNode extends Node {
     if (!box) return null;
     const s = this._scale;
     const width = bare ? box.contentWidth : box.width;
-    const height = bare ? box.contentHeight : box.height;
+    const fonts = bare ? this._fonts() : null;
+    const height = bare
+      ? box.contentHeight + (fonts ? 2 * fieldOverflow(box, fonts, s) : 0)
+      : box.height;
     return {
       width: Math.round(width / s) * s,
       height: Math.round(height / s) * s,
@@ -18282,7 +18402,7 @@ export class HtmlViewNode extends Node {
   private _measuredBoxOf(
     tree: BoxTree,
     element: Element,
-  ): { tree: BoxTree; box: Box } | null {
+  ): { tree: BoxTree; box: Box; scale?: undefined } | null {
     const own = this._ownBoxOf(tree, element);
     if (own) return { tree, box: own };
     if (this._boxedAsContents(element)) return null;
@@ -23934,9 +24054,12 @@ export class HtmlViewNode extends Node {
   } | null {
     this._settle();
     const tree = this._tree;
-    const box = tree ? this._measuredBoxOf(tree, element)?.box : null;
+    const inside = tree
+      ? (this._measuredBoxOf(tree, element) ?? this._foreignBoxOf(element))
+      : null;
+    const box = inside?.box;
     if (!box || box.kind === 'inline') return null;
-    const s = this._scale;
+    const s = inside.scale ?? this._scale;
     // what it holds reaches as far as it reaches, scroll container or not
     // (CSSOM View 6: `scrollWidth` and `scrollHeight` are of the scrolling
     // area, which an `overflow: visible` box has too): a box of no height
@@ -26852,11 +26975,13 @@ export class HtmlViewNode extends Node {
       const part = scrollBarHit(bar, x * s, y * s, s);
       if (part) return { box: null, bar, part };
     }
-    const local = this._toDocument(x, y);
     for (let el = this._drawnAt(x, y); el; el = flatParentOf(el)) {
       const box = this._scrollerOf(el);
       if (!box) continue;
-      for (const bar of this._barsOf(box)) {
+      const bars = this._barsOf(box);
+      const local = bars.length ? this._intoBox(box, x, y) : null;
+      if (!local) continue;
+      for (const bar of bars) {
         const part = scrollBarHit(bar, local.x, local.y, this._scale);
         if (part) return { box, bar, part };
       }
@@ -26864,13 +26989,31 @@ export class HtmlViewNode extends Node {
     return null;
   }
 
+  /** A container's bars as they are drawn: overlay ones are not in a box
+   *  drawn through a matrix (`paintBarsOf`), where classic ones are. */
   private _barsOf(box: Box): ScrollBar[] {
-    return scrollBarsOf(
-      box,
-      this._scale,
-      this._barsHidden,
-      !!this._tree?.classicBars,
-    );
+    const classic = !!this._tree?.classicBars;
+    if (!classic) {
+      for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
+        if (framed.any && FRAME_ROOTS.has(at)) continue;
+        if (placedMatrix(at)) return NO_BARS;
+      }
+    }
+    return scrollBarsOf(box, this._scale, this._barsHidden, classic);
+  }
+
+  /** A logical window point in the coordinates a box is laid out in, in
+   *  device pixels: through every matrix around it and its own, and where
+   *  the scroll has a box fixed to the viewport. Null where one of them is
+   *  edge on to the viewer. */
+  private _intoBox(
+    box: Box,
+    x: number,
+    y: number,
+  ): { x: number; y: number } | null {
+    const at = this._toDocument(x, y);
+    const shift = drawnAtViewport(box) ? this._fixedShift(this.abs) : null;
+    return throughInverses(box, at.x - (shift?.x ?? 0), at.y - (shift?.y ?? 0));
   }
 
   /** `_selectionSkip`'s last answer, by the tree and its clock. */
@@ -26949,8 +27092,9 @@ export class HtmlViewNode extends Node {
     }
     const s = this._scale;
     const local = hit.box
-      ? this._toDocument(ev.x, ev.y)
+      ? this._intoBox(hit.box, ev.x, ev.y)
       : { x: ev.x * s, y: ev.y * s };
+    if (!local) return;
     const along = hit.bar.axis === 'x' ? local.x : local.y;
     if (hit.part === 'thumb') {
       this._barDrag = {
@@ -27017,8 +27161,9 @@ export class HtmlViewNode extends Node {
     const bar = bars.find((b) => b.axis === drag.axis);
     if (!bar || bar.travel <= 0) return;
     const local = drag.box
-      ? this._toDocument(ev.x, ev.y)
+      ? this._intoBox(drag.box, ev.x, ev.y)
       : { x: ev.x * this._scale, y: ev.y * this._scale };
+    if (!local) return;
     const at =
       (drag.axis === 'x' ? local.x : local.y) - drag.grab - bar.trackStart;
     const s = this._scale;
@@ -30876,6 +31021,27 @@ function sameFieldHighlights(
       h.backgroundColor === b[i].backgroundColor &&
       h.color === b[i].color,
   );
+}
+
+/** A point of the document in the coordinates a box is laid out in, back
+ *  through its own matrix and every one around it. Null where one has no
+ *  inverse. */
+function throughInverses(
+  box: Box,
+  x: number,
+  y: number,
+): { x: number; y: number } | null {
+  const matrices: ReturnType<typeof placedMatrix>[] = [];
+  for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
+    const matrix = placedMatrix(at);
+    if (matrix) matrices.push(matrix);
+  }
+  for (let i = matrices.length - 1; i >= 0; i -= 1) {
+    const back = invert(matrices[i]!);
+    if (!back) return null;
+    [x, y] = mapPoint(back, x, y);
+  }
+  return { x, y };
 }
 
 function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
