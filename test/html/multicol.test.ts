@@ -5072,3 +5072,49 @@ test('a spanner in a container of one column comes under the floats before it', 
   assert.deepStrictEqual([s.x, s.y, s.width], [0, 20, 300], 'the spanner');
   assert.strictEqual(boxOf(el, 'c').y, 40, 'the float after it');
 });
+
+metric(
+  'the lines either side of a block in an inline box are one paragraph to the columns, and what is positioned in the inline box is placed by all its pieces',
+  async () => {
+    // the line after the block stays at the foot of the first column, since
+    // `orphans` counts the ones before the block with it (CSS Fragmentation
+    // 3, 3.3), as Blink and Gecko do. The lines after the block went to the
+    // second column, and what is positioned in the inline box was a column
+    // too wide, since they were moved there whole (WPT's css-position/
+    // position-absolute-in-inline-007b)
+    const x = (n: number) => '<i></i>'.repeat(n);
+    const page = (direction: string, after: number[]) =>
+      '<!doctype html><style>body{margin:0}#c{width:320px;height:60px;' +
+      `columns:2;column-gap:0;column-fill:auto;direction:${direction};` +
+      'font-size:10px;line-height:20px}#r{position:relative}' +
+      'i{display:inline-block;width:20px;height:20px;vertical-align:top}' +
+      '#b{height:20px}#p{position:absolute;inset:0}</style><div id="c">' +
+      `${x(3)}<span id="r">${x(4)}<br><div id="b"></div>` +
+      `${after.map(x).join('<br>')}<div id="p"></div></span></div>`;
+    const rects = async (source: string) => {
+      const { el, result } = await renderScrolled(source, 400, 400);
+      const out = el
+        .elementRects(findById(el.document, 'p')!)!
+        .map((r) => [r.x, r.y, r.width, r.height].map(Math.round));
+      result.unmount();
+      return out;
+    };
+    assert.deepStrictEqual(await rects(page('ltr', [5, 8, 5, 5])), [
+      [60, 0, 40, 60],
+      [220, 0, 40, 60],
+    ]);
+    assert.deepStrictEqual(await rects(page('rtl', [5, 8, 5, 5])), [
+      [220, 0, 40, 60],
+      [60, 0, 40, 60],
+    ]);
+    // and where the lines after the block do go to the second column whole
+    const tall = page('ltr', [5, 5]).replace(
+      '#b{height:20px',
+      '#b{height:40px',
+    );
+    assert.deepStrictEqual(await rects(tall), [
+      [60, 0, 40, 60],
+      [220, 0, 40, 40],
+    ]);
+  },
+);
