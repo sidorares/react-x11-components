@@ -1281,6 +1281,8 @@ export interface HandleInternals {
   svgComputed(element: Element): Record<string, string> | null;
   /** What a canvas's context asks of the fonts. */
   canvasText(): CanvasText | null;
+  /** The system colours the document's cascade has, for its canvases. */
+  systemColors?(): Map<string, string> | undefined;
   /** Where what a `<foreignObject>` holds was laid out in it. */
   foreignRect(element: Element): { object: Element; rect: Rect } | null;
   /** The CSS animations under way on an element, or on what it holds as
@@ -2722,10 +2724,16 @@ function closeShown(shown: HtmlShownNotification | null | undefined): void {
 }
 
 /** A colour a canvas is handed, its system colours and `light-dark()`s
- *  made the light scheme's, as a canvas, which is no element, has them. */
-function canvasColorValue(value: string): string {
+ *  made the light scheme's, as a canvas, which is no element, has them. The
+ *  system colours are the document's (`HtmlViewNode.systemColors`), so that
+ *  a canvas's `GrayText` is the one its page's text is set in, and Chrome's
+ *  where no document is drawn, in a worker. */
+function canvasColorValue(
+  value: string,
+  view: Partial<HandleInternals> | null,
+): string {
   let v = value.trim();
-  if (SYSTEM_COLOR.test(v)) v = systemColors(v, undefined);
+  if (SYSTEM_COLOR.test(v)) v = systemColors(v, view?.systemColors?.());
   if (LIGHT_DARK.test(v)) v = lightDark(v, 'light') ?? v;
   return v;
 }
@@ -12674,7 +12682,7 @@ export class DomHost {
     [
       'color',
       function (op, a, b, c, d) {
-        const rgba = rgbaOf(canvasColorValue(text(a)));
+        const rgba = rgbaOf(canvasColorValue(text(a), this._seams.handle));
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
       },
     ],
@@ -12682,7 +12690,10 @@ export class DomHost {
     [
       'colorIn',
       function (op, a, b, c, d) {
-        const rgba = rgbaIn(canvasColorValue(text(a)), text(b));
+        const rgba = rgbaIn(
+          canvasColorValue(text(a), this._seams.handle),
+          text(b),
+        );
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
       },
     ],
@@ -12695,7 +12706,7 @@ export class DomHost {
       'canvasFilter',
       function (op, a, b, c, d) {
         return (
-          parseFilter(canvasColorValue(text(a)), {
+          parseFilter(canvasColorValue(text(a), this._seams.handle), {
             em: 10,
             rem: 16,
             vw: 0,
@@ -12710,13 +12721,16 @@ export class DomHost {
     [
       'canvasFilterOf',
       function (op, a, b, c, d) {
-        const list = parseFilter(canvasColorValue(text(a)), {
-          em: Number(b) || 10,
-          rem: 16,
-          vw: 0,
-          vh: 0,
-          scale: 1,
-        });
+        const list = parseFilter(
+          canvasColorValue(text(a), this._seams.handle),
+          {
+            em: Number(b) || 10,
+            rem: 16,
+            vw: 0,
+            vh: 0,
+            scale: 1,
+          },
+        );
         if (!colourFilter(list ?? null)) return '';
         // a `<filter>`'s region may reach anywhere on the canvas
         if (list?.some((f) => f.fn === 'url')) {
@@ -12750,13 +12764,16 @@ export class DomHost {
             m.length === 6 && m.every(Number.isFinite) ? m : null,
           );
         }
-        const list = parseFilter(canvasColorValue(text(a)), {
-          em,
-          rem: 16,
-          vw: 0,
-          vh: 0,
-          scale: 1,
-        });
+        const list = parseFilter(
+          canvasColorValue(text(a), this._seams.handle),
+          {
+            em,
+            rem: 16,
+            vw: 0,
+            vh: 0,
+            scale: 1,
+          },
+        );
         const filter = colourFilter(list ?? null);
         if (!filter) return null;
         const bytes = Buffer.from(text(c), 'base64');
@@ -12801,7 +12818,7 @@ export class DomHost {
                   ...step,
                   color: /^currentcolor$/i.test(step.color)
                     ? 'black'
-                    : canvasColorValue(step.color),
+                    : canvasColorValue(step.color, this._seams.handle),
                 },
           );
           runSteps(data, width, height, steps);
@@ -12826,7 +12843,7 @@ export class DomHost {
     [
       'canvasColor',
       function (op, a, b, c, d) {
-        const value = canvasColorValue(text(a));
+        const value = canvasColorValue(text(a), this._seams.handle);
         const rgba = rgbaOf(value);
         if (!rgba) return '';
         const form = colorFormText(value);

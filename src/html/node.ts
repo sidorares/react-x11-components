@@ -13091,6 +13091,13 @@ export class HtmlViewNode extends Node {
     return this._webFonts.load(keys);
   }
 
+  /** Each system colour as this document has it (`systemColorTable`), for
+   *  a canvas's colours, which are no element's. */
+  systemColors(): Map<string, string> | undefined {
+    if (!this._cascade) this._prepare(this._width);
+    return this._cascade?.systemColors;
+  }
+
   /** What a canvas's context asks of the fonts (`canvas-text.ts`). */
   canvasText(): CanvasText {
     // a face a script added is read with the sheets, and a page that waited

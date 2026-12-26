@@ -978,12 +978,16 @@ test("a context's filter takes a system colour and a light-dark(), as its fill d
      x.filter = 'none'; x.fillStyle = 'GrayText'; x.fillRect(50, 0, 10, 10); seen.push(at(55, 5));
      x.filter = 'drop-shadow(0px 30px 0 light-dark(red, blue))';
      x.fillRect(70, 0, 20, 20); seen.push(at(80, 40));
+     var e = document.createElement('i'); e.style.color = 'GrayText';
+     document.body.appendChild(e);
+     seen.push(getComputedStyle(e).color.match(/\\d+/g).map(Number));
      return seen;`,
   );
-  const [text, shadow, fill, picked] = out as unknown[];
+  const [text, shadow, fill, picked, css] = out as unknown[];
   assert.equal(text, 'drop-shadow(0px 30px 0 GrayText)');
   assert.deepEqual(shadow, fill);
-  assert.deepEqual(fill, [128, 128, 128, 255]);
+  // the one the page's text is set in, which is the palette's
+  assert.deepEqual((fill as number[]).slice(0, 3), css);
   assert.deepEqual(picked, [255, 0, 0, 255]);
 });
 

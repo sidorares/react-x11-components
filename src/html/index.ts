@@ -2421,6 +2421,7 @@ export function makeHtmlHandle(
     svgMeasure: () => nodeRef.current?.svgMeasure() ?? null,
     svgComputed: (el: Element) => nodeRef.current?.svgComputed(el) ?? null,
     canvasText: () => nodeRef.current?.canvasText() ?? null,
+    systemColors: () => nodeRef.current?.systemColors(),
     foreignRect: (element) => nodeRef.current?.foreignRect(element) ?? null,
     mediaEnvironment: () => nodeRef.current?.mediaEnvironment() ?? '',
     pictureOf: (element: Element) =>

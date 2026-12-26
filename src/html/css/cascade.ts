@@ -6568,7 +6568,7 @@ export class Cascade {
   /** Each system colour as the `light-dark()` it is: the palette's where
    *  the element's scheme is the palette's, and Chrome's in an SVG image,
    *  which has none. */
-  private _systemColors: Map<string, string>;
+  readonly systemColors: Map<string, string>;
   /** The host's code face as a computed list (`UnitContext.codeFamily`). */
   private _codeFamily: string | null;
 
@@ -6660,7 +6660,7 @@ export class Cascade {
     this.look = look;
     this._documentElement = documentElement;
     this._codeFamily = familyList(look.monoFamily);
-    this._systemColors = systemColorTable(documentElement ? null : look);
+    this.systemColors = systemColorTable(documentElement ? null : look);
     this.initial = initialStyle(look, scale);
     this.viewportWidth = viewportWidth;
     this.viewportHeight = viewportHeight;
@@ -13196,7 +13196,7 @@ export class Cascade {
       focusRing: this.look.focusRing,
       paletteScheme: this.preferredScheme,
       pageScheme: this._pageScheme(),
-      systemColors: this._systemColors,
+      systemColors: this.systemColors,
     };
     // The writing mode and the direction first, where a sheet declares a
     // writing mode: a logical property maps by the element's own
@@ -14489,7 +14489,7 @@ export class Cascade {
           scale: this.scale * zoom,
           zoom,
           initial: this.initial,
-          systemColors: this._systemColors,
+          systemColors: this.systemColors,
           families: this._shapeFamilies,
         },
       };
