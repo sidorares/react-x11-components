@@ -454,6 +454,42 @@ test("an image the document asks for is an entry, and another origin's says none
   assert.equal(await doc.until((l) => l.includes('img')), 'img:0:0');
 });
 
+test('a response the host answers with no body still settles the fetch, and is timed', async () => {
+  // what a service worker's answer may be: a head and nothing else
+  const doc = await hosted(
+    '<script>' +
+      "fetch('empty').then(function (r) { console.log('status:' + r.status + ':' + performance.getEntriesByType('resource').length) }, function (e) { console.log('failed:' + e) });" +
+      '</script>',
+    (url) =>
+      ({
+        url,
+        status: 204,
+        statusText: 'No Content',
+        redirected: false,
+        headers: [],
+      }) as unknown as FetchResponse,
+  );
+  assert.equal(await doc.until((l) => /status|failed/.test(l)), 'status:204:1');
+});
+
+test('what an iframe’s src sends it to is an entry of its container’s document, by its element, and what the frame is sent to by its location none', async () => {
+  const html = (url: string): FetchResponse =>
+    ok(url, [['content-type', 'text/html']]);
+  const doc = await hosted(
+    '<script>' +
+      "var f = document.createElement('iframe');" +
+      "var names = function () { return performance.getEntriesByType('resource').map(function (e) { return e.initiatorType + ':' + e.name.split('/').pop() }).join(',') };" +
+      "f.onload = function () { f.onload = function () { f.onload = function () { console.log('entries:' + names()) }; f.contentWindow.location.replace('c.html') }; f.src = 'b.html' };" +
+      "f.src = 'a.html'; document.body.appendChild(f);" +
+      '</script>',
+    html,
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('entries:')),
+    'entries:iframe:a.html,iframe:b.html',
+  );
+});
+
 test("what a frame's document fetches is an entry of the frame's window and not the page's, in a realm of its own or not, and none of a cross-origin sheet's own", async () => {
   // WPT's no-entries-for-cached-import and load-from-mem-cache-transfer-size:
   // a frame's sheets, images and fonts were timed nowhere, and its scripts
@@ -493,42 +529,6 @@ test("what a frame's document fetches is an entry of the frame's window and not 
   );
 });
 
-test('a response the host answers with no body still settles the fetch, and is timed', async () => {
-  // what a service worker's answer may be: a head and nothing else
-  const doc = await hosted(
-    '<script>' +
-      "fetch('empty').then(function (r) { console.log('status:' + r.status + ':' + performance.getEntriesByType('resource').length) }, function (e) { console.log('failed:' + e) });" +
-      '</script>',
-    (url) =>
-      ({
-        url,
-        status: 204,
-        statusText: 'No Content',
-        redirected: false,
-        headers: [],
-      }) as unknown as FetchResponse,
-  );
-  assert.equal(await doc.until((l) => /status|failed/.test(l)), 'status:204:1');
-});
-
-test('what an iframe’s src sends it to is an entry of its container’s document, by its element, and what the frame is sent to by its location none', async () => {
-  const html = (url: string): FetchResponse =>
-    ok(url, [['content-type', 'text/html']]);
-  const doc = await hosted(
-    '<script>' +
-      "var f = document.createElement('iframe');" +
-      "var names = function () { return performance.getEntriesByType('resource').map(function (e) { return e.initiatorType + ':' + e.name.split('/').pop() }).join(',') };" +
-      "f.onload = function () { f.onload = function () { f.onload = function () { console.log('entries:' + names()) }; f.contentWindow.location.replace('c.html') }; f.src = 'b.html' };" +
-      "f.src = 'a.html'; document.body.appendChild(f);" +
-      '</script>',
-    html,
-  );
-  assert.equal(
-    await doc.until((l) => l.includes('entries:')),
-    'entries:iframe:a.html,iframe:b.html',
-  );
-});
-
 test('a frame’s document’s navigation entry tells of the fetch that brought it, whoever sent the frame there', async () => {
   const html = (url: string): FetchResponse =>
     ok(url, [['content-type', 'text/html']]);
@@ -544,6 +544,25 @@ test('a frame’s document’s navigation entry tells of the fetch that brought 
   assert.equal(
     await doc.until((l) => l.includes('navs:')),
     'navs:a.html:true:true:true,c.html:true:true:true',
+  );
+});
+
+test('a page’s fetch is an entry of what its network says of it: its first informational response, and the cache that answered it', async () => {
+  const doc = await hosted(
+    '<script>' +
+      "Promise.all(['new', 'interim', 'kept', 'checked'].map(function (name) { return fetch(name).then(function (r) { return r.text() }) })).then(function () { setTimeout(function () {" +
+      "console.log('entries:' + performance.getEntriesByType('resource').map(function (e) { return e.name.split('/').pop() + ' ' + (e.firstInterimResponseStart > 0 && e.responseStart === e.firstInterimResponseStart) + ' ' + (e.deliveryType || '-') + ' ' + (e.transferSize > 0) }).sort().join(',')) }, 20) });" +
+      '</script>',
+    (url) => ({
+      ...ok(url),
+      ...(url.endsWith('interim') && { interimAt: performance.now() }),
+      ...(url.endsWith('kept') && { cached: 'disk' as const }),
+      ...(url.endsWith('checked') && { cached: 'revalidated' as const }),
+    }),
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('entries:')),
+    'entries:checked false cache true,interim true - true,kept false cache false,new false - true',
   );
 });
 
@@ -716,6 +735,29 @@ test('a buffer size set in the full event lets no waiting entry in until the eve
     (url) => ok(url),
   );
   assert.equal(await doc.until((l) => l.includes('after')), 'inside:1 after:2');
+});
+
+test('an entry of a worker’s is on the clock its performance.now() reads, which starts as the worker is made and not as its thread did', async () => {
+  const doc = await hosted(
+    '<script>' +
+      "new Worker('w.js').onmessage = function (e) { console.log('worker:' + e.data) };" +
+      '</script>',
+    (url) =>
+      url.endsWith('/w.js')
+        ? {
+            ...ok(url, [['content-type', 'text/javascript']]),
+            body:
+              "var before = performance.now(); importScripts('i.js');" +
+              "var one = performance.getEntriesByType('resource')[0];" +
+              'postMessage([one.startTime >= before, one.responseEnd >= one.startTime,' +
+              ' one.responseEnd <= performance.now() + 1].join())',
+          }
+        : { ...ok(url, [['content-type', 'text/javascript']]), body: '' },
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('worker:')),
+    'worker:true,true,true',
+  );
 });
 
 test('a dedicated worker’s own script is an entry of the document that made it, and what it imports an entry of its own', async () => {

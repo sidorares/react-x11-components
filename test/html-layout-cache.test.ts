@@ -163,6 +163,8 @@ const other: Record<(typeof RUN_FIELDS)[number], TextRun[keyof TextRun]> = {
   variations: { wght: 300 },
   language: 'TRK ',
   adjustBy: 'cap-height',
+  asWritten: 'Some  text',
+  synthesizesBold: false,
 };
 
 test('every field of a run is what it is found by', () => {
