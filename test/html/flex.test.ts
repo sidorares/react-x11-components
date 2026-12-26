@@ -5315,6 +5315,41 @@ test('min-height: stretch down a column of no definite height is nothing, and no
   assert.strictEqual(boxOf(el, 'b').height, 90, 'of a definite height');
 });
 
+test('a keyword basis down a column is the height of the content, whatever height the item says', async () => {
+  // CSS Flexbox 7.2.3, and Chrome's numbers: `flex-basis: fit-content;
+  // height: 10px` was 10 tall around 50
+  const item = (id: string, style: string) =>
+    `<div id="${id}" style="height:10px;width:25px;${style}">` +
+    '<div style="height:50px"></div></div>';
+  for (const height of ['', 'height:300px', 'height:300px;flex-wrap:wrap']) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style>' +
+        `<div style="display:flex;flex-direction:column;${height}">` +
+        item('a', 'flex-basis:fit-content') +
+        item('b', 'flex-basis:min-content') +
+        item('c', 'flex-basis:max-content') +
+        item('d', 'flex-basis:auto;min-height:0') +
+        item('e', 'flex-basis:content') +
+        '</div>',
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      ['a', 'b', 'c', 'd', 'e'].map((id) => {
+        const box = n.elementRect(findById(n.document, id) as never)!;
+        return [box.y, box.height];
+      }),
+      [
+        [0, 50],
+        [50, 50],
+        [100, 50],
+        [150, 10],
+        [160, 50],
+      ],
+      height,
+    );
+  }
+});
+
 test("a keyword flex basis is the size of the item's content it names, whatever its width says", async () => {
   // CSS Flexbox 7.2.3: `width: 50px; flex-basis: min-content` was 50
   // wide, and `width: 300px; flex-basis: max-content` 300 (WPT's
