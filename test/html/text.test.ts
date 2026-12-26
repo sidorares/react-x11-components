@@ -21,6 +21,7 @@ import { metricDeltaOf } from '../../src/html/font-tables.js';
 import { textOverflowMarkOf } from '../../src/html/css/style.js';
 import {
   boxOf,
+  bytesApart,
   extentOf,
   FONTS,
   fillsOf,
@@ -31,6 +32,7 @@ import {
   pixelsIn,
   render,
   render2x,
+  snapshot,
   textRunsOf,
   view,
 } from './harness.js';
@@ -1640,9 +1642,9 @@ test('text-shadow is read, inherited, and has no spread and no inset', async () 
 });
 
 metric('text casts its shadows under it, the last first', async () => {
-  // it cast none. Each is the layout drawn clear of the window with its
-  // shadow offset back, so that only the shadow lands; a hard one is
-  // blurred too little to see, as CoreGraphics casts none without a blur
+  // it cast none. A hard one is the layout drawn again in its colour, and a
+  // blurred one the layout drawn clear of the window with its shadow offset
+  // back, so that only the shadow lands
   const { node } = await render(
     '<style>body{margin:0}p{margin:0;font-size:20px}</style>' +
       '<p id="h" style="text-shadow:1px 2px 3px #ff0000, 4px 5px 0 #0000ff">' +
@@ -1660,79 +1662,92 @@ metric('text casts its shadows under it, the last first', async () => {
   const [line] = linesOf(el, 'h');
   const at = line.texts[0].drawX;
   const [blue, red, title] = texts;
-  assert.ok(blue.shadow && red.shadow && !title.shadow, 'two, then the text');
-  assert.strictEqual(title.x, at);
+  assert.ok(!blue.shadow && red.shadow && !title.shadow, 'two, then the text');
+  assert.deepStrictEqual([title.x, title.color], [at, undefined]);
   assert.deepStrictEqual(
-    [blue.shadow!.color, blue.x + blue.shadow!.x, blue.shadow!.y],
+    [blue.color, blue.x, blue.y - title.y],
     ['#0000ff', at + 4, 5],
     'the last, and so the lowest, where it falls',
   );
-  assert.ok(blue.shadow!.blur > 0 && blue.shadow!.blur < 0.1, 'hard');
   assert.deepStrictEqual(
     [red.shadow!.color, red.x + red.shadow!.x, red.shadow!.blur],
     ['#ff0000', at + 1, 3],
   );
   assert.ok(red.x + line.width < 0, 'the glyphs clear of the window');
-  // a paragraph that casts none draws once, and one whose span casts a
-  // shadow draws it clipped to the span
-  const plain = texts.filter((op) => !op.shadow);
+  // a paragraph that casts none draws once, and so does one whose span
+  // casts a shadow
+  const plain = texts.filter((op) => !op.shadow && !op.color);
   assert.strictEqual(plain.length, 4, 'each paragraph once');
   // a paragraph of the same runs shares the first's layout, and casts its
   // own shadow, not the first's
   assert.ok(
-    texts.some((op) => op.shadow?.color === '#00ff00'),
+    texts.some((op) => op.color === '#00ff00'),
     "the second's own",
   );
-  // the span's shadow, which alone has a blur of 2
+  // the span's shadow, which alone has a blur of 2, is cast from the span's
+  // own glyphs, which need no clip
   const shadowed = ops.findIndex(
     (op) => op.op === 'text' && op.shadow?.blur === 2,
   );
-  const clip = ops[shadowed - 1];
-  assert.ok(clip?.op === 'clip', 'the span clipped');
-  const text = el.textContent();
-  const from = el.textCaretRect(text.indexOf('lit'))!.x;
-  const to = el.textCaretRect(text.indexOf('lit') + 3)!.x;
-  assert.ok(
-    clip.x <= from && clip.x + clip.w >= to && clip.w < to - from + 20,
-    `to the span and its blur: ${clip.x}..${clip.x + clip.w}, ${from}..${to}`,
-  );
+  assert.ok(shadowed > 0, "the span's");
+  assert.notStrictEqual(ops[shadowed - 1].op, 'clip');
 });
 
 metric(
-  "each stretch of a text's runs casts its shadow where it falls alone",
+  "each stretch of a text's runs casts its shadow in its own colour alone",
   async () => {
-    // a shadow in each run's colour is cast a stretch at a time, clipped
-    // to where that stretch's shadow falls: the stretch moved by the
-    // offset. Clipped to the stretch and its shadow together, the second
-    // run's clip took in the shadow the first run's last glyph casts
-    // across it, drawn red (WPT's decorations-multiple-zorder)
-    const { node } = await render(
-      '<style>body{margin:0}p{margin:0;font-size:20px}</style>' +
-        '<p id="p" style="text-shadow:6px 2px;color:blue">blue' +
-        '<span style="color:red">red</span></p>',
+    // a shadow in each run's colour is cast a stretch at a time, from that
+    // stretch's runs alone. Clipped to the stretch out of the whole text,
+    // the second run's clip took in the shadow the first run's last glyph
+    // casts across it, drawn red; and its overline, over the line's top by
+    // a fraction of a pixel, was cut to a faint one (WPT's
+    // decorations-multiple-zorder)
+    const words = (blue: string, red: string) =>
+      `<span style="color:${blue}">blue</span>` +
+      `<span style="color:${red};text-decoration:overline">red</span>`;
+    const drawn = async (body: string) => {
+      const { result, node } = await render(
+        '<style>body{margin:0;height:90px;font:20px sans-serif}' +
+          'p{position:absolute;margin:0;left:10px;top:10.3px}' +
+          `.s{left:16px;top:12.3px}</style>${body}`,
+      );
+      const pixels = await snapshot(result, view(node));
+      cleanup();
+      return pixels;
+    };
+    const cast = await drawn(
+      `<p style="text-shadow:6px 2px">${words('blue', 'red')}</p>`,
     );
-    const el = view(node);
-    const ops: PaintOp[] = [];
-    await fillsOf(el, ops);
-    const clips = ops.filter(
-      (op, i) =>
-        op.op === 'clip' &&
-        ops[i + 1]?.op === 'text' &&
-        (ops[i + 1] as { shadow?: unknown }).shadow,
-    ) as Extract<PaintOp, { op: 'clip' }>[];
-    const text = el.textContent();
-    const from = el.textCaretRect(text.indexOf('red'))!.x;
-    const to = el.textCaretRect(text.indexOf('red') + 3)!.x;
-    const red = clips.find((c) => Math.abs(c.x - (from + 6)) < 1.5);
-    assert.ok(
-      red,
-      `the red stretch clipped from its shadow on: ${JSON.stringify(
-        clips.map((c) => [c.x, c.w]),
-      )}, ${from}..${to}`,
+    const twice = await drawn(
+      `<p class="s">${words('blue', 'red')}</p><p>${words('blue', 'red')}</p>`,
     );
-    assert.ok(Math.abs(red.w - (to - from)) < 2, 'as wide as the stretch');
+    assert.strictEqual(bytesApart(cast, twice), 0);
   },
 );
+
+metric('a hard text shadow is the same text drawn in its colour', async () => {
+  // Cast, it was the glyphs' coverage in one mask, each run set on a whole
+  // pixel from the first: a run drawn from a fraction of one came out a
+  // pixel off, and where two glyphs' edges share a pixel, a level off
+  // (WPT's text-shadow/basic, multiple-noblur)
+  const words =
+    'Hel<i>lo</i>, <b>fil</b>l<span>ing</span> <i>jaw</i>s <b>of</b> felt';
+  const drawn = async (body: string) => {
+    const { result, node } = await render(
+      '<style>body{margin:0;height:90px;font:17px sans-serif}' +
+        'p{position:absolute;margin:0;left:10px;top:10px;color:#008000}' +
+        `.s{left:13px;top:14px;color:#808080}</style>${body}`,
+    );
+    const pixels = await snapshot(result, view(node));
+    cleanup();
+    return pixels;
+  };
+  const cast = await drawn(
+    `<p style="text-shadow:3px 4px #808080">${words}</p>`,
+  );
+  const twice = await drawn(`<p class="s">${words}</p><p>${words}</p>`);
+  assert.strictEqual(bytesApart(cast, twice), 0);
+});
 
 metric(
   'a repaint of the rows a text shadow falls in below its line draws the shadow',
@@ -1755,7 +1770,7 @@ metric(
       damage: { x: 0, y: p.y + p.height + 12, width: 300, height: 10 },
     });
     assert.ok(
-      ops.some((op) => op.op === 'text' && op.shadow?.color === '#0000ff'),
+      ops.some((op) => op.op === 'text' && op.color === '#0000ff'),
       'the shadow was not drawn',
     );
   },
