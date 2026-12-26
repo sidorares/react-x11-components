@@ -6523,6 +6523,39 @@ function readsApart(
     .map(([name, value]) => `${label}: ${name} ${got(name)}, not ${value}`);
 }
 
+test("an auto margin beside a float comes to all there is to its containing block's edge, the float and all", async () => {
+  // csswg-drafts#9174, WPT's auto-margins-used-values-with-floats
+  const boxes = ['margin:auto', 'margin-left:auto', 'margin-right:auto'];
+  const held = (id: string, style: string, side: string) =>
+    `<div style="display:flow-root;width:90px;${style}">` +
+    `<div style="float:${side};width:20px;height:40px"></div>` +
+    boxes
+      .map(
+        (margin, i) =>
+          `<div id="${id}${i}" style="display:flow-root;width:40px;height:10px;${margin}"></div>`,
+      )
+      .join('') +
+    '</div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      held('r', '', 'right') +
+      held('t', 'direction:rtl', 'right') +
+      held('l', '', 'left') +
+      '<div id="n" style="width:40px;height:10px;margin:auto"></div>',
+  );
+  const el = view(node);
+  const sides = (id: string) => {
+    const style = el.computedStyle(findById(el.document, id)!)!;
+    return `${style['margin-left']} ${style['margin-right']}`;
+  };
+  const read = (id: string) => boxes.map((_, i) => sides(id + i));
+  assert.deepEqual(read('r'), ['15px 35px', '30px 0px', '0px 50px']);
+  assert.deepEqual(read('t'), ['15px 35px', '30px 0px', '0px 50px']);
+  assert.deepEqual(read('l'), ['35px 15px', '50px 0px', '0px 30px']);
+  const [left, right] = sides('n').split(' ');
+  assert.equal(left, right, 'and no float, no more');
+});
+
 test('the flex, alignment and other longhands read as Chromium reads them, a value a shorthand cannot read being refused whole', async () => {
   const { node } = await render(COMPUTED_READS_DOCUMENT, 800);
   const el = view(node);

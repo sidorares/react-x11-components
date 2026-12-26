@@ -4060,6 +4060,9 @@ function layoutBesideFloats(
       if (forward && at > y) {
         FORWARD.set(forward, { update: forwardUpdate, by: at - y });
       }
+      if (inRoom && (band.left > contentLeft || band.right < right)) {
+        AUTO_BESIDE.set(box, [band.left - contentLeft, right - band.right]);
+      }
       return;
     }
     // under the float it meets, which may start below its top
@@ -8626,6 +8629,13 @@ function heightLimit(
  *  `usedMargins` asks. */
 const AUTO_ROOM = new WeakMap<Box, number>();
 
+/** How far the floats beside a block with `auto` margins reach into its
+ *  containing block from each side, left first, where they do: such a margin
+ *  comes to all there is between the block and its containing block's edge,
+ *  floats and all (csswg-drafts#9174; WPT's auto-margins-used-values-with-
+ *  floats). Only `usedMargins` asks. */
+const AUTO_BESIDE = new WeakMap<Box, [number, number]>();
+
 /** What a flex item's `auto` margins came to, top first, each side's where
  *  it is one (`noteAutoMargins`): Yoga shares the room out and says nothing
  *  of it. Only `usedMargins` asks. */
@@ -8661,7 +8671,10 @@ function placeBlock(
     box.y = y;
     return;
   }
-  if (leftAuto || rightAuto) AUTO_ROOM.set(box, slack);
+  if (leftAuto || rightAuto) {
+    AUTO_ROOM.set(box, slack);
+    AUTO_BESIDE.delete(box);
+  }
   // aligned by its `justify-self` where no margin is `auto`, which takes it
   // over (CSS Box Alignment 3, 6.1)
   const justified = leftAuto || rightAuto ? null : blockJustify(box);
@@ -17376,13 +17389,17 @@ export function usedMargins(box: Box): [number, number, number, number] {
   // is the margin there to take up
   const share = (end: boolean) =>
     room >= 0 ? (leftAuto && rightAuto ? room / 2 : room) : end ? room : 0;
+  const [leftFloats, rightFloats] =
+    (room >= 0 ? AUTO_BESIDE.get(box) : null) ?? NO_FLOATS_BESIDE;
   return [
     box.marginTop,
-    rightAuto ? share(!rtl) : box.marginRight,
+    rightAuto ? share(!rtl) + rightFloats : box.marginRight,
     bottom,
-    leftAuto ? share(rtl) : box.marginLeft,
+    leftAuto ? share(rtl) + leftFloats : box.marginLeft,
   ];
 }
+
+const NO_FLOATS_BESIDE: readonly [number, number] = [0, 0];
 
 /**
  * Where `position: sticky` puts a box at rest (CSS Positioned Layout 3,
