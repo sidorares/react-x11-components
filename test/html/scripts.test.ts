@@ -29863,6 +29863,22 @@ test("a custom element registry is fixed where an element is made: none under cu
   );
 });
 
+test('a legend whose starting style sets another display it is laid out the same in starts no transition of it', async () => {
+  // WPT's css-transitions/starting-style-adjustment
+  const doc = await hosted(
+    '<style>legend, #b { transition: display 100s step-end allow-discrete } @starting-style { legend, #b { display: inline } }</style>' +
+      '<fieldset><legend id="a">x</legend></fieldset><div id="b">x</div><p id="out"></p><script>' +
+      'requestAnimationFrame(function () { setTimeout(function () {' +
+      '  document.getElementById("out").textContent = document.getAnimations().map(function (a) { return a.effect.target.id + " " + a.transitionProperty; }).join() || "none"; }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'b display',
+    doc.logs.join('\n'),
+  );
+});
+
 test('getAnimations() lists a CSS transition under way as a CSSTransition, before the CSS animations', async () => {
   const doc = await hosted(
     '<style>#t { opacity: 1; transition: opacity 20s 1s, margin 30s; animation: spin 10s }' +

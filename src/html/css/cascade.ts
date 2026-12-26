@@ -12602,16 +12602,27 @@ export class Cascade {
             const was = this.previous?.(el, pseudo) ?? null;
             // one not rendered before has none, and its starting style
             // stands for it (CSS Transitions 2, 3.1)
-            return was === UNRENDERED || was?.display === 'none'
-              ? this._startingStyle(
-                  el,
-                  pseudo,
-                  settledParent ?? parentStyle,
-                  inFlexContainer,
-                  candidates,
-                  own,
-                )
-              : was;
+            if (was !== UNRENDERED && was?.display !== 'none') return was;
+            const starting = this._startingStyle(
+              el,
+              pseudo,
+              settledParent ?? parentStyle,
+              inFlexContainer,
+              candidates,
+              own,
+            );
+            // a legend is laid out as a block whatever its `display`, which
+            // reads as it was written: two of one block are no change
+            if (starting && own && tagOf(el) === 'legend') {
+              const from = copyStyle(starting);
+              const to = copyStyle(settled);
+              blockify(from, true);
+              blockify(to, true);
+              if (from.display === to.display) {
+                starting.display = settled.display;
+              }
+            }
+            return starting;
           },
           animated,
           target,
