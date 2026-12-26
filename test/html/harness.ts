@@ -109,6 +109,52 @@ export async function scriptedPage(
   };
 }
 
+/** An MP4 of `seconds` whose `moov` is first, and some media after it:
+ *  a track for each handler in `handlers`, or one that names none. */
+export function mp4(seconds: number, handlers: string[] = []): Uint8Array {
+  const u32 = (n: number) => [
+    (n >>> 24) & 255,
+    (n >>> 16) & 255,
+    (n >>> 8) & 255,
+    n & 255,
+  ];
+  const box = (type: string, content: number[]) => [
+    ...u32(content.length + 8),
+    ...[...type].map((c) => c.charCodeAt(0)),
+    ...content,
+  ];
+  const mvhd = new Array<number>(100).fill(0);
+  mvhd.splice(12, 8, ...u32(1000), ...u32(seconds * 1000));
+  const tkhd = new Array<number>(84).fill(0);
+  tkhd.splice(76, 8, ...u32(320 * 65536), ...u32(240 * 65536));
+  const head = [
+    ...box('ftyp', [...'isom'].map((c) => c.charCodeAt(0)).concat(0, 0, 2, 0)),
+    ...box('moov', [
+      ...box('mvhd', mvhd),
+      ...(handlers.length ? handlers : ['']).flatMap((handler) =>
+        box('trak', [
+          ...box('tkhd', handler === 'soun' ? new Array(84).fill(0) : tkhd),
+          ...(handler
+            ? box(
+                'mdia',
+                box('hdlr', [
+                  ...new Array(8).fill(0),
+                  ...[...handler].map((c) => c.charCodeAt(0)),
+                  ...new Array(13).fill(0),
+                ]),
+              )
+            : []),
+        ]),
+      ),
+    ]),
+    ...u32(50_008),
+    ...[...'mdat'].map((c) => c.charCodeAt(0)),
+  ];
+  const bytes = new Uint8Array(head.length + 50_000);
+  bytes.set(head);
+  return bytes;
+}
+
 export function view(node: DrawnNode): HtmlViewNode {
   return (node as unknown as { children: HtmlViewNode[] }).children[0];
 }

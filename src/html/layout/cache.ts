@@ -312,11 +312,13 @@ export const RUN_FIELDS = [
   'slant',
   'angle',
   'opticalSizing',
+  'synthesizesBold',
   'emphasis',
   'hyphen',
   'variations',
   'language',
   'adjustBy',
+  'asWritten',
 ] as const satisfies readonly (keyof DocumentRun)[];
 
 /** A field of `DocumentRun` missing from `RUN_FIELDS` names itself here. */
@@ -365,11 +367,13 @@ function sameRun(a: DocumentRun, b: DocumentRun): boolean {
     a.slant === b.slant &&
     a.angle === b.angle &&
     a.opticalSizing === b.opticalSizing &&
+    a.synthesizesBold === b.synthesizesBold &&
     a.emphasis === b.emphasis &&
     a.hyphen === b.hyphen &&
     a.variations === b.variations &&
     a.language === b.language &&
-    a.adjustBy === b.adjustBy
+    a.adjustBy === b.adjustBy &&
+    a.asWritten === b.asWritten
   );
 }
 
@@ -409,11 +413,13 @@ function sameStyle(
     a.slant === b.slant &&
     a.angle === b.angle &&
     a.opticalSizing === b.opticalSizing &&
+    a.synthesizesBold === b.synthesizesBold &&
     a.emphasis === b.emphasis &&
     a.hyphen === b.hyphen &&
     a.variations === b.variations &&
     a.language === b.language &&
-    a.adjustBy === b.adjustBy
+    a.adjustBy === b.adjustBy &&
+    a.asWritten === b.asWritten
   );
 }
 
