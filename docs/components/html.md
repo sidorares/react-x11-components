@@ -1118,7 +1118,9 @@ against them as a style is matched — the face nearest its weight, slant and
 width in each of a family's unicode ranges, less those whose range holds
 none of `text` — loads them as a style's wanting them would, and resolves
 with them once they are in; `check()` says whether they are, and `ready`
-waits for every face on its way. A loader such as FontFaceObserver polls
+waits for every face on its way. A generic family's name in quotes is a
+family's: `load('16px "serif"')` is of a face so named, and `load('16px
+serif')` of none. A loader such as FontFaceObserver polls
 `load()` until it hands a face over, and gives up at its timeout:
 facebook.com draws its login QR code only once Instagram Sans Condensed is
 in, and an answer of no faces left the code blank.

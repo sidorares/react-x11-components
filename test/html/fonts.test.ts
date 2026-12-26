@@ -13,6 +13,7 @@ import {
 import { fontAxes } from '../../src/html/layout/axes.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
+import { fontQuery } from '../../src/html/css/style.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import {
   FONTS,
@@ -458,6 +459,22 @@ test("a generic family's name a string gives is a family name, which only a face
   // with no face of that name, a string's "serif" is a name nobody has,
   // and the list goes on to the document's font, never to the generic
   assert.deepStrictEqual([family('a'), family('b')], ['serif', 'sans-serif']);
+
+  // and `document.fonts.load()` finds the face by the string alone, which a
+  // canvas set in it waits for
+  const face = await render(
+    '<style>@font-face { font-family: "serif"; src: url(a.woff2) }</style><p>x</p>',
+  );
+  const found = (font: string) =>
+    (
+      view(face.node) as unknown as {
+        matchFonts(query: unknown, text: string): { found: boolean };
+      }
+    ).matchFonts(fontQuery(font), 'x').found;
+  assert.deepStrictEqual(
+    ['25px "serif"', "25px 'Serif'", '25px serif'].map(found),
+    [true, true, false],
+  );
 });
 
 test('a font-family with a name that is none is dropped (CSS 2.1 15.3)', async () => {
