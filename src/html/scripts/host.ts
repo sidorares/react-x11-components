@@ -29097,6 +29097,9 @@ export class DomHost {
   private _markTiming(
     clock: ResourceClock,
     context: Omit<ResourceContext, 'origin'>,
+    /** The document of this realm's that fetched it, where that is a
+     *  frame's. */
+    doc: Document = this.document,
   ): void {
     if (this._disposed) return;
     // an entry is a page's record of a fetch, and nothing the fetch itself
@@ -29104,9 +29107,9 @@ export class DomHost {
     try {
       const record = resourceEntry(clock, {
         ...context,
-        origin: this._origin(),
+        origin: this._originOfDocument(doc),
       });
-      if (record) this._entryMade(record);
+      if (record) this._entryMade(record, 0, doc);
     } catch (error) {
       this._seams.log('warn', `A resource timing entry was not made: ${error}`);
     }
@@ -29119,7 +29122,11 @@ export class DomHost {
 
   /** A resource timing entry told, its times moved from `later` before this
    *  thread's clock to the realm's own. */
-  private _entryMade(record: ResourceEntryRecord, later = 0): void {
+  private _entryMade(
+    record: ResourceEntryRecord,
+    later = 0,
+    doc: Document = this.document,
+  ): void {
     const moved = later - this.clockFrom;
     if (moved) {
       for (const key of ENTRY_TIMES) {
@@ -29127,7 +29134,10 @@ export class DomHost {
         if (record[key]) record[key] = Math.max(record[key] + moved, 0.005);
       }
     }
-    this.entries?.call('__resourceTiming', [record]);
+    this.entries?.call('__resourceTiming', [
+      record,
+      doc === this.document ? 0 : this.idOf(doc),
+    ]);
   }
 
   /** A resource the document's host fetched for it, timed as it went
@@ -29135,7 +29145,13 @@ export class DomHost {
   resourceTimed(
     clock: ResourceClock,
     context: Omit<ResourceContext, 'origin'>,
+    /** A frame's document with no realm of its own, which asked for it. */
+    frame?: Document,
   ): void {
+    if (frame) {
+      this._markTiming(clock, context, frame);
+      return;
+    }
     // a preload a render-blocking sheet or script took up is that one's
     // fetch, and blocks as it does
     if (
