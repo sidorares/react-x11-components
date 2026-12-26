@@ -10917,6 +10917,9 @@ annotation over several bases spanning them, and a `ruby-base-container` or a
 A column is an atomic inline, so a line breaks between columns and never
 inside one, as wide as the widest of what it holds, each part centred in it
 but where `ruby-align: start` says otherwise.
+A line breaks beside a ruby only where it may beside its base's letters: an
+opening bracket stays with the ruby after it, and a closing one with the ruby
+before it.
 An annotation is set against the edge of its base's font, above its ascent or
 below its descent by `ruby-position`, and a line grows only by what an
 annotation reaches past it: one the line's leading has room for grows nothing,
