@@ -21503,7 +21503,8 @@ export function installDom(
       enumerable: false,
     });
     try {
-      return NativeEval(`with (${held}) {\n${code}\n}`);
+      // on the line the code starts at, whose errors name its lines
+      return NativeEval(`with (${held}) {${code}\n}`);
     } finally {
       if (outer) Object.defineProperty(G, held, outer);
       else delete G[held];
@@ -77625,10 +77626,10 @@ export function installDom(
 
   // a script of a frame's document, the page's own origin's: run here, in
   // the page's realm, with the frame's window and document for the names a
-  // script reaches them by — a frame has no realm of its own here, so what
-  // it declares is its function's and not a window's (`_frameScripts`) —
-  // and the window's own methods a script calls by name, which answer for
-  // the frame's viewport and not the page's
+  // script reaches them by (`_frameScripts`), and what it declares the
+  // window's (`runAtWindow`). A strict one is a function's, with the window's
+  // own methods a script calls by name, which answer for the frame's
+  // viewport and not the page's, and what it declares is that function's
   entry('__frameScript', () => {
     const [id, given, url, scoped] = input();
     // a script of a document a script opened and wrote, whose names reach

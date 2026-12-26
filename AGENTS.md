@@ -7297,6 +7297,11 @@ closes a way out a DOM binding opens by accident:
   object the copy finds no class for, a blob or an image's data, is serialized
   by the realm that posted it (`foreignCloned`). A frame's
   `parent.postMessage(new Blob([…]))` was a `DataCloneError`.
+  **What a script or an `eval` run at such a window declares is the
+  window's** (`runAtWindow`): it runs at the realm's global scope, inside a
+  `with` over the window, and what it left on the realm's global is moved to
+  the window. So anything new that runs a frame's sloppy code here goes
+  through it, or a `var` and a function are gone as it ends.
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,
