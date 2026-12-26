@@ -433,13 +433,17 @@ test('a page that fits its window has no classic bar for a margin that collapsed
     0,
   ]);
   // WPT's contain-size-multicol-002: as tall as nothing, whatever it holds
-  assert.deepEqual(
-    await bars(
-      '<!doctype html><div style="contain:size;column-count:3">' +
-        '<div style="width:50px;height:50px"></div></div>',
-    ),
-    [0, 0],
-  );
+  for (const css of ['', 'width:20px', 'max-width:20px', 'float:left']) {
+    assert.deepEqual(
+      await bars(
+        '<!doctype html><style>#c{contain:size;column-count:3;' +
+          `border:1em solid;${css}}#c div{width:50px;height:50px}</style>` +
+          '<div id="c"><div>inner</div></div>',
+      ),
+      [0, 0],
+      css,
+    );
+  }
 });
 
 test('what a box that clips across alone holds overflows its scroll container down', async () => {
@@ -455,7 +459,8 @@ test('what a box that clips across alone holds overflows its scroll container do
   );
   const el = view(node);
   assert.deepEqual(sizes(el, 'x').slice(2), [50 - BAR, 50]);
-  assert.deepEqual(sizes(el, 'y').slice(2), [50, 50 - BAR]);
+  // whose bar leaves the box shorter than what clips in it
+  assert.deepEqual(sizes(el, 'y').slice(2), [50 - BAR, 50 - BAR]);
   assert.deepEqual(sizes(el, 'both').slice(2), [50, 50]);
 });
 
