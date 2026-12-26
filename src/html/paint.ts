@@ -20809,6 +20809,11 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
         at.h,
         box.style.colorScheme,
         options,
+        at.w === w &&
+          at.h === h &&
+          (w !== box.contentWidth || h !== box.contentHeight)
+          ? [box.contentWidth, box.contentHeight]
+          : null,
       );
     } else {
       // what of a large one is drawn: its box within the damage
@@ -21229,11 +21234,16 @@ function externalSprites(
   /** Those what the rules give its elements name (`shapeDocuments`). */
   ruled: readonly string[] = [],
 ): boolean {
-  const own = drawing.externalDocuments();
-  const urls = ruled.length ? [...new Set([...own, ...ruled])] : own;
-  if (!urls.length || !box.el) return false;
+  if (!box.el || !(drawing.externalDocuments().length || ruled.length)) {
+    return false;
+  }
   let news = false;
-  for (const url of urls) {
+  const asked = new Set<string>();
+  const next = (): string | undefined =>
+    [...drawing.externalDocuments(), ...ruled].find((url) => !asked.has(url));
+  // one that is in may name others (`externalDocuments`)
+  for (let url = next(); url !== undefined; url = next()) {
+    asked.add(url);
     const loaded = options.backgroundImageFor?.(url, box);
     if (loaded?.image instanceof SvgDrawing) {
       const readable = options.imageReadable?.(url) ?? false;
@@ -21334,10 +21344,50 @@ function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
         'none',
       );
     } else if (ctx.drawImage) {
-      drawImageSized(ctx, loaded.image, dx, dy, dw, dh);
+      const at = enlargedAt(ctx, loaded.image, dx, dy, dw, dh);
+      if (at) ctx.setTransform!(1, 0, 0, 1, 0, 0);
+      drawImageSized(ctx, loaded.image, ...(at ?? [dx, dy, dw, dh]));
     }
     ctx.restore();
   };
+}
+
+/**
+ * Where on the context's own pixels an image drawn larger than it is goes,
+ * under a transform that only moves and scales it: null for any other draw.
+ * ntk blends the edge of an image it draws through a transform with nothing,
+ * half of one of the image's pixels in, which is most of an icon a few pixels
+ * wide drawn at two hundred (WPT's transform-box/fill-box-mutation-002, one
+ * pixel), and draws one with none to its edge, as a browser does. On whole
+ * pixels, as the document's own images are.
+ */
+function enlargedAt(
+  ctx: PaintContext,
+  image: unknown,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): [number, number, number, number] | null {
+  const m = ctx.getTransform?.();
+  if (!m || !ctx.setTransform || m.b || m.c || !(m.a > 0 && m.d > 0)) {
+    return null;
+  }
+  const own = image as { width?: number; height?: number };
+  if (
+    !(width * m.a > (own.width ?? Infinity)) &&
+    !(height * m.d > (own.height ?? Infinity))
+  ) {
+    return null;
+  }
+  const left = Math.round(m.a * x + m.e);
+  const top = Math.round(m.d * y + m.f);
+  return [
+    left,
+    top,
+    Math.max(1, Math.round(m.a * (x + width) + m.e) - left),
+    Math.max(1, Math.round(m.d * (y + height) + m.f) - top),
+  ];
 }
 
 /**
@@ -22262,6 +22312,9 @@ function drawSvg(
   h: number,
   scheme: 'light' | 'dark',
   options: PaintOptions,
+  /** The size it is laid out at, where `w` by `h` is that on the pixel grid
+   *  (`SvgDrawing.drawImage`). */
+  laid: readonly [number, number] | null = null,
 ): void {
   // a CSS pixel of the image's is the box's, which a `zoom` makes larger: a
   // stroke in it that does not scale is as wide as the zoomed box has it
@@ -22294,11 +22347,23 @@ function drawSvg(
     let n = DRAWINGS.get(svg);
     if (n === undefined) DRAWINGS.set(svg, (n = ++drawings));
     const kept = options.drawingKept(
-      `${n}|${w}x${h}|${scale}|${scheme}`,
+      `${n}|${w}x${h}|${scale}|${scheme}${laid ? `|${laid.join('x')}` : ''}`,
       Math.ceil(w),
       Math.ceil(h),
       (sctx) =>
-        svg.drawImage(sctx, 0, 0, w, h, scale, scheme, surfaceMaker(options)),
+        svg.drawImage(
+          sctx,
+          0,
+          0,
+          w,
+          h,
+          scale,
+          scheme,
+          surfaceMaker(options),
+          null,
+          null,
+          laid,
+        ),
     );
     if (kept) {
       drawImageAt(ctx, kept, x, y);
@@ -22357,6 +22422,7 @@ function drawSvg(
     surfaceMaker(options),
     null,
     filtered,
+    laid,
   );
 }
 

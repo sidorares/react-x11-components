@@ -14,7 +14,7 @@ import {
 import type { DrawnNode } from 'react-x11';
 import * as ntk from 'react-x11/ntk';
 import type { ChildNode, Document, Element, ParentNode } from 'domhandler';
-import { appendChild, removeElement } from 'domutils';
+import { appendChild, getOuterHTML, removeElement } from 'domutils';
 import { parseDocument } from 'htmlparser2';
 import { Html, useHtmlHandle } from '../../src/index.js';
 import type { HtmlChange, HtmlViewNode } from '../../src/html/index.js';
@@ -27,6 +27,8 @@ import {
 } from '../../src/html/svg.js';
 import { HtmlSource, shadowRootOf } from '../../src/html/dom.js';
 import { pathLines, totalLength } from '../../src/html/scripts/svg-geometry.js';
+import { nonScalingStroke } from '../../src/html/svg-strokes.js';
+import type { Matrix } from '../../src/html/css/transform.js';
 import {
   allowsAutoSizes,
   normalize,
@@ -2285,6 +2287,35 @@ metric(
   },
 );
 
+test('a stroke worked out not to scale says so no more, for a view that reads vector-effect itself', () => {
+  // sidorares/ntk#608: `SvgView` divided the stroke again, and one of 2 at
+  // four times its size came out half a pixel wide
+  const drawn = (matrix: Matrix, attribs: Record<string, string>): string => {
+    const made = nonScalingStroke(
+      'path',
+      'path',
+      { d: 'M0 0H8', stroke: 'red', 'stroke-width': '2', ...attribs },
+      [],
+      matrix,
+      [],
+      (own) => [own, {}],
+    );
+    assert.ok(made, 'not worked out');
+    return getOuterHTML(made);
+  };
+  const plain = { 'vector-effect': 'non-scaling-stroke' };
+  const styled = { style: 'vector-effect: non-scaling-stroke' };
+  for (const [what, matrix] of [
+    ['evenly', [4, 0, 0, 4, 0, 0]],
+    ['not at all', [1, 0, 0, 1, 3, 3]],
+    ['one way more', [4, 0, 0, 1, 0, 0]],
+  ] as [string, Matrix][]) {
+    assert.doesNotMatch(drawn(matrix, plain), /non-scaling/, what);
+    assert.match(drawn(matrix, styled), /;vector-effect:none/, what);
+  }
+  assert.match(drawn([4, 0, 0, 4, 0, 0], plain), /stroke-width:0\.5/);
+});
+
 metric(
   "a drawing's view-box is its <svg> as its style sizes it, a nested one's is of the viewport around it, and an image's CSS pixel is its box's under a zoom",
   async () => {
@@ -2598,6 +2629,35 @@ metric(
     await expectPixel(ctx, 115, 10, '#ffffff', {
       message: 'and cut to its rectangle',
     });
+  },
+);
+
+metric(
+  "a drawing's <image> drawn larger than its picture is its colour to its edges, moved and scaled as much as not",
+  async () => {
+    // ntk blends an image it draws through a transform with nothing at its
+    // edge, half of one of its pixels in: a picture a pixel wide was faded
+    // nearly to its middle (WPT's transform-box/fill-box-mutation-002)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="100" height="40"><g transform="translate(10,0) scale(2)">' +
+        '<image width="40" height="20" preserveAspectRatio="none" ' +
+        'href="dot.png"/></g></svg>',
+      { 'dot.png': solidPng(1, 1, [0, 0, 255]) },
+      130,
+    );
+    await act();
+    await act();
+    const ctx = result.ctx;
+    for (const [x, y] of [
+      [11, 1],
+      [50, 20],
+      [88, 38],
+    ]) {
+      await expectPixel(ctx, x, y, '#0000ff', { message: `at ${x},${y}` });
+    }
+    await expectPixel(ctx, 91, 20, '#ffffff', { message: 'and no further' });
+    await expectPixel(ctx, 8, 20, '#ffffff', { message: 'nor before' });
   },
 );
 
@@ -3486,6 +3546,67 @@ metric(
     await expectPixel(ctx, 10, 10, '#00ff00', { message: 'an encoded id' });
     await expectPixel(ctx, 5, 30, '#0000ff', { message: 'a whole document' });
     await expectPixel(ctx, 15, 30, '#ffffff', { message: 'beside it' });
+  },
+);
+
+metric(
+  'an SVG image of a fraction of a pixel is fitted at the size it is laid out at, and one a hair under a pixel is that pixel',
+  async () => {
+    // WPT's svg/as-image/sprite-sheet-fractional-size and svg/embedded/
+    // image-embedding-svg-with-near-integral-width
+    const svg = 'xmlns="http://www.w3.org/2000/svg"';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}img{display:block}</style>' +
+        '<img src="sheet.svg" style="width:412px;height:10.3px">' +
+        '<img src="near.svg" style="position:absolute;left:7.5px;top:20px">',
+      {
+        'sheet.svg': svgBytes(
+          `<svg ${svg} width="400" height="10" viewBox="0 0 400 10"><rect width="400" height="10" fill="#00ff00"/></svg>`,
+        ),
+        'near.svg': svgBytes(
+          `<svg ${svg} width="19.99999" height="10"><rect width="100%" height="10" fill="#0000ff"/></svg>`,
+        ),
+      },
+    );
+    await expectPixel(result.ctx, 1, 5, '#00ff00', { message: 'to its edge' });
+    // 7.5 to 27.5, each edge to the pixel after it
+    await expectPixel(result.ctx, 27, 25, '#0000ff', { message: 'a whole 20' });
+  },
+);
+
+metric(
+  "a sprite's <use> of another document is of that one's address, and a document with no <svg> of its own holds a symbol",
+  async () => {
+    // SVG 2, 5.6; WPT's use-external-resource-nested-symbol, and
+    // -no-svg-root: a sprite that names another drew nothing of it, and a
+    // file whose root is no `<svg>` was no document at all
+    const svg = 'xmlns="http://www.w3.org/2000/svg"';
+    const outer = svgBytes(
+      `<svg ${svg}><symbol id="s"><use href="more.svg#r"/></symbol></svg>`,
+    );
+    const inner = svgBytes(
+      `<svg ${svg}><rect id="r" width="20" height="20" fill="#00ff00"/></svg>`,
+    );
+    const bare = svgBytes(
+      `<pack><symbol id="s" ${svg}><rect width="20" height="20" fill="#0000ff"/></symbol></pack>`,
+    );
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg,img{display:block}</style>' +
+        '<svg width="20" height="20"><use href="kit/icons.svg#s"/></svg>' +
+        '<svg width="20" height="20"><use href="bare.xml#s"/></svg>',
+      {
+        'kit/icons.svg': outer,
+        'kit/more.svg': inner,
+        'bare.xml': bare,
+      },
+    );
+    // each is asked for by a paint, and lands after it
+    for (let i = 0; i < 3; i += 1) {
+      await act(() => new Promise((ok) => setTimeout(ok, 20)));
+      await act();
+    }
+    await expectPixel(result.ctx, 10, 10, '#00ff00', { message: 'nested' });
+    await expectPixel(result.ctx, 10, 30, '#0000ff', { message: 'no <svg>' });
   },
 );
 

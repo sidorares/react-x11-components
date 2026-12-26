@@ -6505,8 +6505,9 @@ each styled all of the page again. Six things are load-bearing:
   `onload` the page set for the document it replaced, which wrote it again
   (WPT's reload_document_open_write).
   Its URL is the entry document's where another realm's code opened it
-  (`openEntryUrl`, HTML 8.4.2, step 12): the window around it, by
-  `openAllowed`'s rule. **Anything new that asks whose code reached into
+  (`openAtEntry`, HTML 8.4.2, step 12): the window around it, or for a window
+  with none, whichever realm's code is running (`_openedFrom`), as
+  `openAllowed` has it. **Anything new that asks whose code reached into
   this realm goes by that rule**; a callback of the page's that this realm's
   timer runs is this realm's to it, which is what is left of
   url-entry-document.window.
@@ -7127,13 +7128,13 @@ closes a way out a DOM binding opens by accident:
   The host follows only a navigation of the window to another document there,
   and says so itself: a `javascript:` URL, a `download` and another target are
   the realm's (`navigateTo`), under its policies, and handed to the seam each
-  went past them. What a page writes into a window's `about:blank` is put
-  in its place with no load of its own (`writeWindow`), so `close()` runs
-  the declarative refresh there, which otherwise runs at a document's
-  `load`: **anything new a document does as it loads is done for a written
-  `about:blank` at its `close()` too**. And one the page sends to
-  `about:blank` before its host mounted anything is loaded by no host, so its
-  runner tells the `load` in the window it keeps (`blankLoaded`).
+  went past them. What a page writes into a window's `about:blank` goes
+  the way of any document of a realm opened again (`openAtEntry`,
+  `_frameWrite`): read as it is written, its scripts run in order, an external
+  one holding the parse, and its `load` told at its end, at the opener's
+  address. And one the page sends to `about:blank` before its host mounted
+  anything is loaded by no host, so its runner tells the `load` in the window
+  it keeps (`blankLoaded`).
   **What reads as a window through a proxy goes through `seen`**:
   `popup.opener === window` needs this realm's name for it, since a proxy is a
   realm's own. **A slot is found by what a window's
@@ -11642,6 +11643,11 @@ keywords come to, a marker's and a use's, gradients in the context's space
 among them, is `SvgView`'s; `<Html>`'s part is to keep them: `svgPaint`
 takes them from a rule, and nothing between the cascade and the copy turns
 one into a colour.
+**What moves a copy's element is run as what moves the original is** (`resolve`'s
+`copy`, `ShapeAnimations`' `copied`), on starts of the copies' own, with a frame
+an animation leaves out inherited through the `<use>` (`inheritedBy`). A copy an
+animation runs in is resolved again at each ask (`copyRuns`), so nothing new
+that a copy's style reads of the time is kept in `ShapeCopies`.
 
 **A `url()` into a `data:image/svg+xml` document is one of the copy's own**
 (`dataRefs`, `dataElement`): the document is parsed once, the element its
@@ -11669,7 +11675,14 @@ a redirect from the page's origin to another is another origin's, so
 `askImage` whose
 image landed between the paint and its microtask repaints its box**: another
 box's ask answered at once tells only the boxes it knew of, and the second
-icon a sprite draws stayed empty.
+icon a sprite draws stayed empty. What the named element names is read from
+its own document in turn (`externalDocuments`), so **anything that lists what a
+drawing needs of other documents follows the elements it names there**, or a
+symbol that `<use>`s another file's draws without it.
+**And a `<use>` is an image element to what asks and tells**
+(`useDocumentUrl`, through `imageUrlOf`): the scan asks for its document as it
+goes in (`_askUse`) and `_watchImage` tells its `load` or `error`, which are the
+document's a page may read and not any image's (`_imageOutcome`).
 
 **A `url()` of another document's element in a `fill`, a `stroke`, a
 `clip-path`, a `filter`, a `marker` or a `mask` is a `<use>`'s sprite again**
@@ -11723,7 +11736,9 @@ copies an element with a viewport sets `viewport` for what it holds**, or a
 (`nonScalingStroke`, `src/html/svg-strokes.ts`, SVG 2, 13.6): `copyTree`
 keeps the matrix from what it copies to the host coordinate space, the root's
 `viewBox` fitted to the size it is drawn at, and divides such a stroke's
-width and dashes by its scale; under a matrix that scales one way more than
+width and dashes by its scale, leaving `vector-effect` off (`workedOut`), which
+an ntk that reads it would divide them for again; under a matrix that scales
+one way more than
 the other, the outline is laid down in the host's coordinates and drawn back
 through the inverse. So such a drawing's copy is keyed by the size it is
 drawn at, and **anything new that puts what it copies through a transform or
@@ -12890,7 +12905,10 @@ it is in again and those that name it (`inlineDrawing`, `Named`), and
 read back through `animVal`, `getComputedStyle` and `getCTM`, and drawn at
 rest. **Anything new that hands an SVG image to paint passes it through
 `_svgFrameOf`**, or it is drawn as written; and a drawing that animates
-keeps no raster, an inline one as much as an image (`keptAs`).
+keeps no raster, an inline one as much as an image (`keptAs`). **`keptAs` asks
+that of the tree, never of the last draw**: a drawing told of a change is made
+again and asked before it is drawn, and answered from what a draw had read, it
+found the raster of another moment and stood still on it.
 
 **On macOS a clip that is not a rectangle of whole pixels is a mask**, and
 CoreGraphics draws through one at some four times the cost of a
