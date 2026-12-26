@@ -67364,6 +67364,24 @@ export function installDom(
     _holds(node: Any): boolean {
       return node.getRootNode({ composed: true }) === this._doc;
     }
+    /** What the reader selected in a shadow tree, as the page is told of it:
+     *  at its host's place in the document's own tree, as Chromium and
+     *  WebKit have it, so that no node of the shadow tree is handed out. */
+    _outside: Any = null;
+    _hostPlace(node: Any, offset: number): [Any, number] {
+      for (;;) {
+        const root = node.getRootNode();
+        const parent = root instanceof ShadowRoot ? root.host.parentNode : null;
+        if (!parent) return [node, offset];
+        offset = Array.prototype.indexOf.call(parent.childNodes, root.host);
+        node = parent;
+      }
+    }
+    /** The range a page reads: `_range`, or its host's place. */
+    get _shown(): Any {
+      const range = this._range;
+      return range ? (this._outside ?? range) : null;
+    }
     /** The range, with the reader's selection taken in first where they
      *  selected something since this realm last heard of it or set it: a
      *  press and a drag in the document select, and the page's selection
@@ -67402,6 +67420,18 @@ export function installDom(
       selectionInField.delete(this._doc);
       // what the reader selected may run from one tree into another
       this._setComposed(range, [wrap(sc), so, wrap(ec), eo]);
+      // but in an editing host, whose edits are made at the selection
+      const [start, startAt] = this._hostPlace(wrap(sc), so);
+      const [end, endAt] = this._hostPlace(wrap(ec), eo);
+      this._outside = null;
+      if (
+        (start !== wrap(sc) || end !== wrap(ec)) &&
+        !editingHostOf(range.startContainer)
+      ) {
+        this._outside = document.createRange();
+        this._outside.setStart(start, startAt);
+        this._outside.setEnd(end, endAt);
+      }
       this._backward = way === 'backward';
       this._aimless = way === 'none';
       this._changed();
@@ -67463,6 +67493,7 @@ export function installDom(
             wasComposed[2] === points[2] &&
             wasComposed[3] === points[3]));
       this._kept = range;
+      this._outside = null;
       this._backward = backward;
       this._aimless = false;
       if (field && showsSelectedText(field)) {
@@ -67521,26 +67552,26 @@ export function installDom(
       return this._range ? 1 : 0;
     }
     get anchorNode(): Any {
-      const r = this._range;
+      const r = this._shown;
       return r ? (this._backward ? r.endContainer : r.startContainer) : null;
     }
     get anchorOffset(): number {
-      const r = this._range;
+      const r = this._shown;
       return r ? (this._backward ? r.endOffset : r.startOffset) : 0;
     }
     get focusNode(): Any {
-      const r = this._range;
+      const r = this._shown;
       return r ? (this._backward ? r.startContainer : r.endContainer) : null;
     }
     get focusOffset(): number {
-      const r = this._range;
+      const r = this._shown;
       return r ? (this._backward ? r.startOffset : r.endOffset) : 0;
     }
     get isCollapsed(): boolean {
-      return !this._range || this._range.collapsed;
+      return !this._range || this._shown.collapsed;
     }
     get type(): string {
-      return !this._range ? 'None' : this._range.collapsed ? 'Caret' : 'Range';
+      return !this._range ? 'None' : this._shown.collapsed ? 'Caret' : 'Range';
     }
     get direction(): string {
       // the composed range's, which is not collapsed where the range,
@@ -67563,7 +67594,7 @@ export function installDom(
           'IndexSizeError',
         );
       }
-      return this._range;
+      return this._shown;
     }
     /** The composed range as a static range, each point in a shadow tree
      *  the page did not hand in taken to its host's tree: the start before
@@ -67639,7 +67670,7 @@ export function installDom(
       this._set(here, false, null, true);
     }
     removeRange(range: Any): void {
-      if (range !== this._range) {
+      if (range !== this._shown) {
         throw new DOMException('The range is not selected.', 'NotFoundError');
       }
       this.removeAllRanges();
