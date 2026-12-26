@@ -5710,6 +5710,44 @@ metric(
 );
 
 metric(
+  "a drawing's text in more than one element is ordered as one line, a letter that runs from right to left in either",
+  async () => {
+    // WPT's tspan-opacity-mixed-direction: each element's run was ordered by
+    // itself, so the second's letter was drawn after its Latin
+    const drawn = async (text: string, style = '') => {
+      const { result, node } = await render(
+        `${ALONE}<svg width="200" height="60"><text x="20" y="40" font-size="30" style="${style}">${text}</text></svg>`,
+        200,
+      );
+      const pixels = await snapshot(result, view(node));
+      await cleanup();
+      return pixels;
+    };
+    const red = (s: string) => `<tspan fill="#ff0000">${s}</tspan>`;
+    const ours = await drawn(`${red('a\u05d1')}\u05d2b`);
+    // the same characters where the eye has them, each run set as written
+    const theirs = await drawn(
+      `${red('a')}\u05d2${red('\u05d1')}b`,
+      'unicode-bidi: bidi-override',
+    );
+    const single = await drawn(`a\u05d1\u05d2b`);
+    assert.ok(bytesApart(ours, single) > 0, 'in its colours');
+    assert.strictEqual(bytesApart(ours, theirs), 0, 'in the order it is read');
+    // and an element's own override orders what it holds
+    assert.strictEqual(
+      bytesApart(
+        await drawn(
+          'M<tspan style="unicode-bidi: bidi-override; direction: rtl">\u05d1ab</tspan>i',
+        ),
+        await drawn('M<tspan>ba\u05d1</tspan>i', 'unicode-bidi: bidi-override'),
+      ),
+      0,
+      'turned round by its style',
+    );
+  },
+);
+
+metric(
   "a foreignObject's HTML is cut to the object, and to a clip-path on it or a group around it",
   async (t) => {
     withForeignObjects(t);

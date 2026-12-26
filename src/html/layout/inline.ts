@@ -7738,7 +7738,7 @@ function wrappingStyle(style: ComputedStyle): ComputedStyle {
  *  Writing Modes 3, 2.4.2), in the direction of the box; null for `normal`.
  *  On a block only an override opens anything: the block's embedding is
  *  its paragraph's direction. */
-function bidiControls(
+export function bidiControls(
   style: ComputedStyle,
   block: boolean,
 ): [string, string] | null {

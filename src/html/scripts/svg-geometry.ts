@@ -65,6 +65,9 @@ export interface SvgMeasure {
    *  index each, by the bidi algorithm in the element's `direction`; null
    *  where it is the order they are written in. */
   order?(el: Element, text: string): number[] | null;
+  /** The controls an element's `unicode-bidi` and `direction` put around
+   *  its text (CSS Writing Modes 4, 2.4.2), null for `normal`. */
+  controls?(el: Element): readonly [string, string] | null;
   /** An `<image>`'s natural size in CSS pixels, its sides null where it
    *  has none, or null where its image is not in. */
   imageSize?(el: Element): {
@@ -1307,12 +1310,21 @@ const BIDI =
 /** A control of the bidi algorithm's, which draws nothing. */
 const CONTROLS = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
-/** Whether a `<text>` holds a bidi control, or runs from right to left. */
+/** Whether a `<text>` holds a bidi control, runs from right to left, or has
+ *  a letter that does and text in more elements than one: `SvgView` sets an
+ *  element's text a run at a time, each ordered by itself, where the line
+ *  is ordered whole (WPT's tspan-opacity-mixed-direction). */
 function turnsAbout(text: Element, measure: SvgMeasure): boolean {
+  if (!measure.order) return false;
+  if (
+    styledProperty(text, 'direction', (at) => measure.shape?.(at)) === 'rtl'
+  ) {
+    return true;
+  }
+  const all = textOf(text);
+  if (CONTROLS.test(all)) return true;
   return (
-    !!measure.order &&
-    (styledProperty(text, 'direction', (at) => measure.shape?.(at)) === 'rtl' ||
-      CONTROLS.test(textOf(text)))
+    BIDI.test(all) && (kids(text).length > 0 || !!measure.controls?.(text))
   );
 }
 
@@ -2006,22 +2018,37 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
   // where the bidi algorithm has each on one line
   const along = new Array<number>(n).fill(0);
   const across = new Array<number>(n).fill(0);
-  const all = chars.map((c) => c.ch).join('');
-  const order =
-    BIDI.test(all) || turnsAbout(root, measure)
-      ? (measure.order?.(root, all) ?? null)
-      : null;
+  // of its text, with the controls each element in it puts around its own,
+  // by the character each code unit is of, -1 for a control
+  const units: number[] = [];
+  let order: number[] | null = null;
+  if (
+    chars.some((c) => BIDI.test(c.ch)) ||
+    (measure.order && turnsAbout(root, measure))
+  ) {
+    let all = '';
+    const add = (text: string, i: number): void => {
+      all += text;
+      for (let u = 0; u < text.length; u += 1) units.push(i);
+    };
+    chars.forEach((c, i) => {
+      for (const e of c.chain) {
+        if (firsts.get(e) === i) add(measure.controls?.(e)?.[0] ?? '', -1);
+      }
+      add(c.ch, i);
+      for (let k = c.chain.length - 1; k >= 0; k -= 1) {
+        const e = c.chain[k];
+        if (lasts.get(e) === i) add(measure.controls?.(e)?.[1] ?? '', -1);
+      }
+    });
+    order = measure.order?.(root, all) ?? null;
+  }
   let pen = 0;
   if (order) {
-    // an index of a code unit each, of which the characters here are points
-    const units: number[] = [];
-    chars.forEach((c, i) => {
-      for (let u = 0; u < c.ch.length; u += 1) units.push(i);
-    });
     const seen = new Set<number>();
     for (const unit of order) {
       const i = units[unit];
-      if (i === undefined || seen.has(i)) continue;
+      if (i === undefined || i < 0 || seen.has(i)) continue;
       seen.add(i);
       along[i] = pen;
       pen += advances[i] + after[i];

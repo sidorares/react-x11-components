@@ -612,6 +612,7 @@ import { SpriteStore, SurfaceCache, newSurface } from './surfaces.js';
 import { FilterStore } from './filters.js';
 import type { SurfaceLike } from './surfaces.js';
 import {
+  bidiControls,
   faceExtentOf,
   faceLineHeight,
   fadeRun,
@@ -13381,6 +13382,10 @@ export class HtmlViewNode extends Node {
         const { letterSpacing, wordSpacing } = style;
         const by = letterSpacing + (/[ \u00a0]/.test(ch) ? wordSpacing : 0);
         return by ? by / (this._scale * style.effectiveZoom) : 0;
+      },
+      controls: (el) => {
+        const style = this._styleOf(el);
+        return style && bidiControls(style, tagOf(el) === 'text');
       },
       order: (el, text) =>
         visualOrder(
