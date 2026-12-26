@@ -161,7 +161,7 @@ import {
   representative,
   validRandoms,
 } from './random.js';
-import { contentSpecified } from './content-specified.js';
+import { contentSpecified, symbolsText } from './content-specified.js';
 import { MARKER_LONGHANDS, SVG_PROPERTIES } from './svg-properties.js';
 import type { UnitContext } from './values.js';
 
@@ -630,6 +630,12 @@ export function specifiedValue(
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     return passive.take(word);
+  }
+  // `symbols()` with its default type left out; any other counter style as it
+  // is written
+  if (name === 'list-style-type' && /^\s*symbols\(/i.test(value)) {
+    // no engine takes an image in one here (WPT's list-style-type-invalid)
+    return symbolsText(value.trim(), () => false) ?? undefined;
   }
   // a list item's marker (`list-specified.ts`)
   if (name === 'list-style' || name === 'list-style-image') {

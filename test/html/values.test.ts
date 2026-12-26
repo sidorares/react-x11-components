@@ -4983,16 +4983,33 @@ const SHORTHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ],
   ['grid-area', 'grid-area: span 2', 'span 2'],
   ['grid-area', 'display: none', 'auto'],
-  ['list-style', 'list-style: square inside', 'inside none square'],
-  ['list-style', 'list-style: none', 'outside none none'],
+  // what is not initial, as CSSOM has a shorthand and WPT's
+  // list-style-computed, where Chrome writes all three
+  ['list-style', 'list-style: square inside', 'inside square'],
+  ['list-style', 'list-style: none', 'none'],
   [
     'list-style',
     'list-style: lower-roman url(https://example.test/a.png)',
-    'outside url("https://example.test/a.png") lower-roman',
+    'url("https://example.test/a.png") lower-roman',
   ],
-  ['list-style', 'list-style-type: "x"', 'outside none "x"'],
-  ['list-style', 'list-style-position: inside', 'inside none disc'],
-  ['list-style', 'display: none', 'outside none disc'],
+  ['list-style', 'list-style-type: "x"', '"x"'],
+  ['list-style', 'list-style-position: inside', 'inside'],
+  ['list-style', 'display: none', 'outside'],
+  [
+    'list-style-image',
+    'font-size: 40px; list-style-image: radial-gradient(circle calc(-0.5em + 10px) at 1px 2px, red, blue)',
+    'radial-gradient(0px at 1px 2px, rgb(255, 0, 0), rgb(0, 0, 255))',
+  ],
+  [
+    'background-image',
+    'background-image: linear-gradient(black 0% 20px, 25%, green 30% 60%)',
+    'linear-gradient(rgb(0, 0, 0) 0%, rgb(0, 0, 0) 20px, 25%, rgb(0, 128, 0) 30%, rgb(0, 128, 0) 60%)',
+  ],
+  [
+    'content',
+    'content: conic-gradient(from 0.25turn, red 0deg, blue calc(180deg - 10deg))',
+    'conic-gradient(from 90deg, rgb(255, 0, 0) 0deg, rgb(0, 0, 255) 170deg)',
+  ],
   ['list-style-type', 'list-style-type: "x"', '"x"'],
   [
     'background',
