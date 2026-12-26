@@ -470,6 +470,11 @@ export class ResourceStore {
     this._urls = urls;
   }
 
+  /** What lays out the HTML an SVG image's `<foreignObject>`s hold
+   *  (`SvgDrawing.markup`), as the image comes in: a promise of what it
+   *  loads in turn, or null where it loads nothing. */
+  imageDocument: ((svg: SvgDrawing) => Promise<void> | null) | null = null;
+
   /** Told when a request that was on its way is not any more: arrived,
    *  declined, failed, or decoded — whatever it came to, and whether or
    *  not it changed anything (`HtmlViewNode`'s `onLoaded`) — with where it
@@ -744,7 +749,14 @@ export class ResourceStore {
       };
       // its own `<image>`s are part of its pixels, and it is in once they
       // are, as its `load` waits for them in every engine
-      const nested = element && this._nestedImages(svg, element, 0);
+      const pictures = element && this._nestedImages(svg, element, 0);
+      // and the HTML its `<foreignObject>`s hold, laid out with what it
+      // loads
+      const objects = (svg.markup && this.imageDocument?.(svg)) || null;
+      const nested =
+        pictures && objects
+          ? Promise.all([pictures, objects]).then(() => undefined)
+          : pictures || objects;
       if (nested) {
         this._decoding(url, entry, result.bytes, nested, take, synchronous);
         return;
@@ -847,6 +859,7 @@ export class ResourceStore {
     const inner = svgFromBytes(result.bytes, fragmentOf(url));
     if (inner) {
       await this._nestedImages(inner, element, depth + 1);
+      if (inner.markup) await this.imageDocument?.(inner);
       return { image: inner, size: inner.intrinsics };
     }
     try {

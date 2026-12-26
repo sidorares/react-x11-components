@@ -14,6 +14,7 @@
 // as `preserveAspectRatio` says, and clipped to it.
 import { parseDocument } from 'htmlparser2';
 import { Element, Text, cloneNode } from 'domhandler';
+import { textContent } from 'domutils';
 import {
   ANIMATED,
   animatedGeneration,
@@ -48,7 +49,9 @@ import type { DrawingUnits, ShapeStyle, ShapeStyles } from './css/shapes.js';
 import { MASK_LAYERS } from './css/shape-masks.js';
 import type { ShapeMaskImage } from './css/shape-masks.js';
 import type { ShapeMask } from './css/shape-masks.js';
-import type { RootLook } from './css/style.js';
+import { SVG_INHERITED } from './css/style.js';
+import type { ComputedStyle, RootLook } from './css/style.js';
+import type { FontFamilies } from './fonts.js';
 import type { FilterFunction } from './css/filter.js';
 import { parseFilter } from './css/filter.js';
 import { parseMath } from './css/calc.js';
@@ -372,12 +375,16 @@ export interface ForeignBox extends ForeignRect {
  * `el` is the document's element, `ctx` the context the drawing draws it
  * on — its matrix the object's user space, clipped to whatever clips the
  * object in the drawing, and lent as the drawing's is (`lend`) — and `box`
- * where the object is in that user space, with its opacity.
+ * where the object is in that user space, with its opacity. `apart` where
+ * `ctx` is a surface of the drawing's own, which it masks or clips what is
+ * in it through: its pixels are no window's, whose damage says nothing of
+ * them.
  */
 export type ForeignPainter = (
   el: Element,
   ctx: ClipContext,
   box: ForeignBox,
+  apart: boolean,
 ) => void;
 
 function svgViewClass(): SvgViewConstructor | null {
@@ -1424,7 +1431,7 @@ export function drawingViewport(
  * has arrived (`End`), and made again with the drawing at a `refresh()`
  * (`inlineDrawing`).
  */
-function foreignObjectsUnder(root: Element): Element[] {
+export function foreignObjectsUnder(root: Element): Element[] {
   const found: Element[] = [];
   // the parser keeps a document to 256 elements deep (`dom.ts`)
   const walk = (el: Element): void => {
@@ -2010,7 +2017,12 @@ export class SvgDrawing {
             }
             return;
           }
-          foreign?.(FOREIGN_COPIES.get(node) ?? node, on, object);
+          foreign?.(
+            FOREIGN_COPIES.get(node) ?? node,
+            on,
+            object,
+            on !== lent.ctx,
+          );
         };
         opts.foreignObject = handed;
       }
@@ -2394,9 +2406,9 @@ export class SvgDrawing {
       // and what the document's rules give them is what it is drawn with
       this.given ?? own?.shapes ?? null,
       surface,
-      null,
-      '',
-      null,
+      own?.font ?? null,
+      own?.inherited ?? '',
+      this.objects?.() ?? null,
       null,
       CUT_BOTH,
       scheme,
@@ -2413,6 +2425,16 @@ export class SvgDrawing {
    * it loads comes later, so it is drawn whole or not at all.
    */
   readonly nested = new Map<string, NestedImage>();
+
+  /**
+   * An image's markup where it holds HTML in a `<foreignObject>`, or text
+   * and an `@font-face` to set it in (`setFamilies`), and what
+   * draws that HTML into it: a view of the image as the document it is
+   * (`HtmlViewNode._imageDocument`), made as the image comes in, which only
+   * the document that asked for it can make. None draws nothing of it.
+   */
+  markup: string | null = null;
+  objects: (() => ForeignPainter | null) | null = null;
 
   /** The `data:` URLs its `<image>`s name (`nestedImageUrls`). */
   nestedUrls(): string[] {
@@ -2469,6 +2491,29 @@ export class SvgDrawing {
     return this._ownPaint(w, h, scale, scheme)?.filter ?? null;
   }
 
+  /** The families an image's own `@font-face`s name (`setFamilies`). */
+  private _families: FontFamilies | null = null;
+
+  /** Has an image's text set in the families its own sheets load, as they
+   *  are now, `w` by `h` device pixels at `scale`: styled again, which wants
+   *  the faces its text is in, in either colour scheme. */
+  setFamilies(
+    families: FontFamilies,
+    w: number,
+    h: number,
+    scale: number,
+  ): void {
+    this._families = families;
+    this._cascades.clear();
+    this._ownPaint(w, h, scale, 'light');
+    this._ownPaint(w, h, scale, 'dark');
+  }
+
+  /** The text an image holds, which a face's range is asked by. */
+  get text(): string {
+    return textContent(this._root);
+  }
+
   /** What an image's own style sheets give it, drawn `w` by `h` device
    *  pixels, or null where it has none. */
   private _ownPaint(
@@ -2501,7 +2546,7 @@ export class SvgDrawing {
         null,
         null,
         null,
-        null,
+        this._families,
         this._root,
         this._target,
       );
@@ -2535,6 +2580,8 @@ export class SvgDrawing {
         stroke: ink(style.stroke),
         shapes: cascade.shapeStyles(root, style),
         filter: style.filter,
+        font: fontOfRoot(style, cascade.initial, scale),
+        inherited: svgInherited(style),
       };
     } catch {
       // a sheet this cannot read leaves the image as its attributes draw it
@@ -2868,6 +2915,29 @@ function withoutTransform(root: Element): Element {
  * its `style` — where `SvgView` reads a root's paint, over its presentation
  * attributes, for what is under it to inherit.
  */
+/** The font an image's rules give its root, where it is not the initial
+ *  one: what its text is set in where nothing in it says. */
+function fontOfRoot(
+  style: ComputedStyle,
+  initial: ComputedStyle,
+  scale: number,
+): DrawingFont | null {
+  if (
+    style.fontFamily === initial.fontFamily &&
+    style.fontSize === initial.fontSize &&
+    style.fontWeight === initial.fontWeight &&
+    style.fontStyle === initial.fontStyle
+  ) {
+    return null;
+  }
+  return {
+    family: quotedFamilies(style.fontFamily),
+    size: style.fontSize / scale,
+    weight: style.fontWeight,
+    style: style.fontStyle,
+  };
+}
+
 function withPaint(root: Element, paint: string, inherited = ''): Element {
   const style = root.attribs.style;
   const attribs: Record<string, string> = { ...root.attribs };
@@ -2908,6 +2978,18 @@ function canvasBackground(root: Element): string | null {
 /** What an SVG image's own style sheets give it (`SvgDrawing.drawImage`):
  *  its root's `color`, `fill` and `stroke`, and what they give the
  *  elements in it. */
+/** What an inline `<svg>`'s drawing inherits from its box besides its
+ *  paint — `stroke-width` set on a `<div>` around it, say — as the
+ *  declarations its root starts from (SVG 2, 13.5). */
+export function svgInherited(style: ComputedStyle): string {
+  let out = '';
+  for (const name in SVG_INHERITED) {
+    const value = style[SVG_INHERITED[name]];
+    if (value !== null) out += `${name}:${value};`;
+  }
+  return out;
+}
+
 interface ImagePaint {
   color: string;
   fill: string | null;
@@ -2916,6 +2998,10 @@ interface ImagePaint {
   /** The root's `filter`, which the image is drawn through
    *  (`SvgDrawing.rootFilter`). */
   filter: FilterFunction[] | null;
+  /** The font a rule gives the root, which its text is set in, null for the
+   *  initial one; and what else the root hands down (`svgInherited`). */
+  font: DrawingFont | null;
+  inherited: string;
 }
 
 /**
@@ -5396,6 +5482,7 @@ function copyTree(
     if (list || blend || isolate) {
       const [own, after] = splitAfterFilter(attribs);
       const made = (picture && imageStand(el, own)) ?? shape(own);
+      if (object) FOREIGN_COPIES.set(made, el);
       const imageIds: string[] = [];
       const dataImages = new Map<string, SvgDrawing | null>();
       for (const prim of [...filters.values()].flatMap((f) => f.children)) {
@@ -5758,7 +5845,23 @@ export function svgFromBytes(
       const region = !target && mediaFragment(fragment);
       if (region) showRegion(root, region);
     }
-    return new SvgDrawing(root, svgIntrinsics(root), true, target);
+    const drawing = new SvgDrawing(root, svgIntrinsics(root), true, target);
+    if (
+      /<(?:[\w.-]+:)?foreignobject[\s/>]/i.test(text) &&
+      drawsForeignObjects() &&
+      drawing
+        .foreignObjects()
+        .some((el) => el.children.some((child) => child.type === 'tag'))
+    ) {
+      drawing.markup = text;
+    } else if (
+      /@font-face/i.test(text) &&
+      /<(?:[\w.-]+:)?text[\s/>]/i.test(text)
+    ) {
+      // or text, and faces of its own to set it in
+      drawing.markup = text;
+    }
+    return drawing;
   } catch {
     return null;
   }

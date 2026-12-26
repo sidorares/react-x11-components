@@ -1706,6 +1706,11 @@ export class WebFonts implements FontFamilies {
   /** A face arrived, or will not. Either way the boxes are built again: an
    *  arrival changes the lists, and a failure has the next face asked for,
    *  by a family that has to be asked again to ask it. */
+  /** Whether the document declares a family of its own. */
+  get any(): boolean {
+    return this._families.size > 0;
+  }
+
   /** Whether a face is on its way: asked for, and not yet registered or
    *  given up on (`HtmlViewNode`'s `onLoaded`). */
   get loading(): boolean {
