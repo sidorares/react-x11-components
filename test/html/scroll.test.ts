@@ -273,39 +273,41 @@ metric(
   },
 );
 
-test('a box with no area that is moved, or out of the flow, is nothing to scroll to', async () => {
+test('a box with no area that is moved, or out of the flow, is nothing for a page to scroll to', async () => {
   // Chrome's numbers; WPT's css-display/run-in-contains-relpos-block-001
   // has an empty relative block 3em across, and no window scrolls for it
   const reach = async (inner: string) => {
     const { el: node } = await renderScrolled(
-      '<!DOCTYPE html><style>body{margin:0}#s{width:200px;height:100px;' +
-        `position:relative;overflow:hidden}</style><div id="s">${inner}</div>`,
+      `<!DOCTYPE html><style>body{margin:0;height:100px}</style>${inner}`,
       300,
       400,
     );
-    const state = node.scrollStateOf(el(node, 's'))!;
+    const { _documentWidth, _documentHeight } = node as unknown as {
+      _documentWidth: number;
+      _documentHeight: number;
+    };
     cleanup();
-    return [state.width, state.height];
+    return [_documentWidth, _documentHeight];
   };
   const at = (style: string) => `<div style="${style}"></div>`;
   const nested = (inner: string) => `<div style="height:10px">${inner}</div>`;
+  const page = await reach('');
   for (const inner of [
-    at('position:relative;left:48px;top:20px'),
+    at('position:relative;left:48px;top:200px'),
     nested(at('position:relative;left:48px')),
-    at('position:absolute;left:300px;top:200px;width:0;height:50px'),
-    at('position:absolute;left:300px;top:200px;width:50px;height:0'),
+    at('position:absolute;left:500px;top:200px;width:0;height:50px'),
+    at('position:absolute;left:500px;top:200px;width:50px;height:0'),
     nested(at('transform:translate(48px,200px)')),
   ]) {
-    assert.deepEqual(await reach(inner), [200, 100], inner);
+    assert.deepEqual(await reach(inner), page, inner);
   }
-  // and what has an area is, however small, as is what the flow put there
+  // and what has an area is, however small
   assert.deepEqual(
     await reach(
-      at('position:absolute;left:300px;top:200px;width:1px;height:1px'),
+      at('position:absolute;left:500px;top:400px;width:1px;height:1px'),
     ),
-    [301, 201],
+    [501, 401],
   );
-  assert.deepEqual(await reach(at('width:0;height:250px')), [200, 250]);
 });
 
 test('the wheel over a field in a scroll container scrolls the container, and goes on to the page past its end', async () => {

@@ -2485,7 +2485,10 @@ function layoutDocumentPass(
     if (box.style.position === 'fixed') continue;
     if (clipsFor(box, root).length || inkOnly(box) || atViewport(box)) continue;
     if (inTurn(box)) continue;
-    positionedRight = Math.max(positionedRight, box.x + box.width);
+    // (one with no area is nowhere, as `reachOf` has it)
+    if (box.width > 0 && box.height > 0) {
+      positionedRight = Math.max(positionedRight, box.x + box.width);
+    }
     // and what it holds, where it does not clip it: a page set in an
     // absolute wrapper 497px tall runs on below it, and the document with
     // it — design 094 was a window tall and no taller, its text past the
