@@ -50,7 +50,8 @@ export function installPathData(deps: PathDataDeps): PathDataInstall {
     A: 7,
     Z: 0,
   };
-  const NUMBER = /[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/y;
+  // `23.` is no number (`../path-data.ts`)
+  const NUMBER = /[-+]?(?:\d*\.\d+|\d+(?![\d.]))(?:[eE][-+]?\d+)?/y;
 
   /** Path data's segments (SVG 2, 9.3.9), a repeated command written out as
    *  the command it stands for, up to the first error. */

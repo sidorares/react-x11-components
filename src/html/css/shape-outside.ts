@@ -333,7 +333,8 @@ const PATH_ARGS: Record<string, number> = {
   A: 7,
   Z: 0,
 };
-const PATH_NUMBER = /[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/y;
+/** A number of path data's, which `23.` is not (`path-data.ts`). */
+const PATH_NUMBER = /[-+]?(?:\d*\.\d+|\d+(?![\d.]))(?:[eE][-+]?\d+)?/y;
 /** Path data's segments, a repeated command spelled out, or null where any
  *  of it is not path data or there is none. */
 export function pathSegments(text: string): Array<[string, number[]]> | null {

@@ -1022,8 +1022,15 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       case 'transform':
         return v.text;
       case 'path': {
-        const text = pathText(v.segs!);
-        return css ? (text ? `path("${text}")` : 'none') : text;
+        if (!css) return pathText(v.segs!);
+        // a computed `d` is absolute
+        const text = pathText(
+          inModes(
+            v.segs!,
+            v.segs!.map((seg) => ({ c: seg.c.toUpperCase(), a: seg.a })),
+          ),
+        );
+        return text ? `path("${text}")` : 'none';
       }
       case 'nums':
         if (type === 'integer') {
@@ -1122,7 +1129,8 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     A: 7,
     Z: 0,
   };
-  const PATH_NUMBER = /[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/y;
+  /** A number, which `23.` is not (`../path-data.ts`). */
+  const PATH_NUMBER = /[-+]?(?:\d*\.\d+|\d+(?![\d.]))(?:[eE][-+]?\d+)?/y;
   /** Path data's segments (SVG 2, 9.3.9), a repeated command written out,
    *  or null where any of it is not path data. */
   const pathSegs = (text: string): Seg[] | null => {
@@ -1804,8 +1812,14 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       return Number.isFinite(v) ? v : initial;
     };
     switch (localName(el)) {
-      case 'path':
-        return getAttr(el, 'd') ?? '';
+      case 'path': {
+        // what an animation or the element's style gives it over its
+        // attribute (SVG 2, 9.3.2)
+        const animated = animatedNow?.get(el)?.get('d')?.attr;
+        if (animated !== undefined) return animated;
+        const d = /^path\("([^"]*)"\)$/.exec(deps.computed(el, 'd'));
+        return d ? d[1] : (getAttr(el, 'd') ?? '');
+      }
       case 'line':
         return `M${n('x1')},${n('y1')} L${n('x2')},${n('y2')}`;
       case 'rect': {

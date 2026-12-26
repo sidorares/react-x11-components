@@ -1065,6 +1065,42 @@ test("a chart library's page sets its geometry through baseVal and reads it back
   );
 });
 
+test('a computed `d` is absolute, `23.` is no number, and a move alone is a point', async () => {
+  // WPT's svg/path/property/serialization.svg and d-interpolation-*.svg, and
+  // svg/path/parsing's number-error-trailing-decimal, number-exponent and
+  // moveto-absolute; and svg/styling/invalidation/attribute-style-invalidation
+  assert.deepEqual(
+    await run(
+      'const path = (d) => make("path", { d });' +
+        'const d = (text) => { const p = make("path"); p.style.d = text; return [p.style.d, getComputedStyle(p).d].join(" | "); };' +
+        'const out = [d("path(\'m 10 20 q 30 60 40 50 h 5 z l 1 2 a 3 4 0 1 0 5 6\')"), d("path(\'M 0 0 L 23. 4\')"), getComputedStyle(path("m 1 2 l 3 4")).d];' +
+        'const p = make("path"); const a = p.animate([{ d: "path(\'m 0 0 l 10 10\')" }, { d: "path(\'M 20 20 L 40 60\')" }], 1000); a.pause(); a.currentTime = 500; out.push(getComputedStyle(p).d);' +
+        'const arc = make("path").animate([{ d: "path(\'M 0 0 A 1 1 0 1 0 5 5\')" }, { d: "path(\'M 0 0 A 1 1 0 0 1 5 5\')" }], 1000); arc.pause(); arc.currentTime = 250; out.push(getComputedStyle(arc.effect.target).d);' +
+        'const by = make("rect", { "data-w": "7" }); by.style.strokeWidth = "attr(data-w px)"; out.push(getComputedStyle(by).strokeWidth); by.setAttribute("data-w", "9"); out.push(getComputedStyle(by).strokeWidth);' +
+        'const at = (text) => { const q = path(text); const e = q.getPointAtLength(q.getTotalLength()); return [Math.round(e.x), Math.round(e.y)].join(); };' +
+        'out.push(at("M 10,10 L 50,50 L 23.,100"), at("M0 0L15. 20"), at("M0 0 1.5.5"), at("M 1e+2,2e+1"), at("m5-6"), tried(() => at("")), tried(() => at("L 1 2")));' +
+        'return out;',
+    ),
+    [
+      'path("m 10 20 q 30 60 40 50 h 5 Z l 1 2 a 3 4 0 1 0 5 6") | path("M 10 20 Q 40 80 50 70 H 55 Z L 11 22 A 3 4 0 1 0 16 28")',
+      ' | none',
+      'path("M 1 2 L 4 6")',
+      'path("M 10 10 L 25 35")',
+      // a flag between 1 and 0 is set, and an attr() is the attribute's
+      'path("M 0 0 A 1 1 0 1 1 5 5")',
+      '7px',
+      '9px',
+      '50,50',
+      '0,0',
+      '2,1',
+      '100,20',
+      '5,-6',
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+    ],
+  );
+});
+
 test("a shape's box and its used size are the ones its rules, its style and its attributes come to", async () => {
   const out = await run(
     'const at = (id) => document.getElementById(id);' +
