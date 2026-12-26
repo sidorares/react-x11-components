@@ -1338,6 +1338,195 @@ scriptedTest(
 );
 
 scriptedTest(
+  'a ManagedMediaSource says when it wants more and when it has enough, and its buffers what came and went',
+  async () => {
+    // attached as hls.js attaches one: a `<source>` of its URL, and `load()`
+    const page =
+      '<video id="v" style="display:block;width:320px;height:180px"></video><p id="out"></p><script>' +
+      'var v = document.getElementById("v"), r = [], f = {};' +
+      'function log(x) { r.push(x); document.getElementById("out").textContent = JSON.stringify(r); }' +
+      'function name(fn) { try { fn(); return "none"; } catch (e) { return e.name; } }' +
+      'function pairs(t) { var o = []; for (var i = 0; i < t.length; i++) o.push([Math.round(t.start(i) * 100) / 100, Math.round(t.end(i) * 100) / 100]); return o; }' +
+      'function done(b, fn) { return new Promise(function (go) { b.addEventListener("updateend", go, { once: true }); fn(); }); }' +
+      'var ms = new ManagedMediaSource(), vb;' +
+      'log(["made", ms instanceof MediaSource, ms.streaming, ms.onstartstreaming, name(function () { new ManagedSourceBuffer(); }),' +
+      '  name(function () { new BufferedChangeEvent("x", { addedRanges: {}, removedRanges: v.buffered }); }),' +
+      '  name(function () { Object.getOwnPropertyDescriptor(ManagedMediaSource.prototype, "streaming").get.call(new MediaSource()); })]);' +
+      '["startstreaming", "endstreaming", "sourceclose"].forEach(function (e) {' +
+      '  ms.addEventListener(e, function (ev) { log([e, ms.streaming, ev.constructor === Event]); }); });' +
+      'ms.onsourceopen = async function () {' +
+      '  log(["open"]);' +
+      '  vb = ms.addSourceBuffer(\'video/mp4; codecs="avc1.4D401F"\');' +
+      '  log(["buffer", vb instanceof ManagedSourceBuffer, ms.sourceBuffers[0] === vb]);' +
+      '  vb.onbufferedchange = function (e) { log(["changed", pairs(e.addedRanges), pairs(e.removedRanges), e.addedRanges === e.addedRanges, e.isTrusted]); };' +
+      '  for (const n of ["v-init", "v-0", "v-1"]) f[n] = await (await fetch("https://example.test/" + n)).arrayBuffer();' +
+      '  await done(vb, function () { vb.appendBuffer(f["v-init"]); });' +
+      '  await done(vb, function () { vb.appendBuffer(f["v-0"]); });' +
+      '  await done(vb, function () { vb.appendBuffer(f["v-1"]); });' +
+      '  await done(vb, function () { vb.appendBuffer(f["v-1"]); });' +
+      '  log(["appended", ms.streaming]);' +
+      '};' +
+      'var s = document.createElement("source"); s.type = "video/mp4"; s.src = URL.createObjectURL(ms);' +
+      'v.disableRemotePlayback = true; v.appendChild(s); v.load();' +
+      '</script>';
+    const doc = await mount(page, FILES);
+    const said = (name: string) => events(doc).filter((e) => e[0] === name);
+    await until(() => said('appended').length > 0);
+    await settle();
+    const gop = Math.round(((GOP * FRAME) / 15360) * 100) / 100;
+    const two = Math.round(((2 * GOP * FRAME) / 15360) * 100) / 100;
+    assert.deepEqual(events(doc), [
+      ['made', true, false, null, 'TypeError', 'TypeError', 'TypeError'],
+      ['open'],
+      ['buffer', true, true],
+      ['startstreaming', true, true],
+      // one a change: none for the init segment, nor for the same again
+      ['changed', [[0, gop]], [], true, true],
+      ['changed', [[gop, two]], [], true, true],
+      ['appended', true],
+    ]);
+    // it has all there is, and then nothing at all
+    await doc.exec('ms.endOfStream()');
+    await until(() => said('endstreaming').length > 0);
+    await doc.exec(`done(vb, function () { vb.remove(${gop}, Infinity); })`);
+    await until(() => said('startstreaming').length > 1);
+    await until(() => said('changed').length > 2);
+    assert.deepEqual(said('changed')[2], [
+      'changed',
+      [],
+      [[gop, two]],
+      true,
+      true,
+    ]);
+    // detached while it wanted more, it wants none, and says so first
+    await doc.exec(
+      'v.removeChild(v.firstChild); v.load(); log(["gone", ms.streaming])',
+    );
+    await until(() => said('sourceclose').length > 0);
+    assert.deepEqual(events(doc).slice(-3), [
+      ['gone', false],
+      ['endstreaming', false, true],
+      ['sourceclose', false, true],
+    ]);
+  },
+);
+
+/** A page whose worker has the `MediaSource`: the worker appends `names`
+ *  once it is open, and the page's `<video>` takes its handle. */
+const WORKER_PAGE =
+  '<video id="v" style="display:block;width:320px;height:180px"></video><p id="out"></p><script>' +
+  'var v = document.getElementById("v"), r = [];' +
+  'function log(x) { r.push(x); document.getElementById("out").textContent = JSON.stringify(r); }' +
+  'function name(fn) { try { fn(); return "none"; } catch (e) { return e.name; } }' +
+  '["loadedmetadata", "durationchange", "seeking", "error"].forEach(function (e) {' +
+  '  v.addEventListener(e, function () { log([e]); }); });' +
+  'var w = new Worker(URL.createObjectURL(new Blob([`' +
+  'var ms = new MediaSource(), sb;' +
+  'function name(fn) { try { fn(); return "none"; } catch (e) { return e.name; } }' +
+  'postMessage(["exposed", MediaSource.canConstructInDedicatedWorker, ms.handle === ms.handle,' +
+  '  ms.handle instanceof MediaSourceHandle, name(function () { postMessage(ms.handle); })]);' +
+  'postMessage({ handle: ms.handle }, [ms.handle]);' +
+  'postMessage(["given", name(function () { postMessage(ms.handle, [ms.handle]); })]);' +
+  'ms.onsourceclose = function () { postMessage(["closed", ms.readyState]); };' +
+  'ms.onsourceopen = async function () {' +
+  '  sb = ms.addSourceBuffer(\'video/mp4; codecs="avc1.4D401F"\');' +
+  '  for (const n of ["v-init", "v-0", "v-1", "v-2"]) {' +
+  '    const b = await (await fetch("https://example.test/" + n)).arrayBuffer();' +
+  '    await new Promise(function (go) { sb.addEventListener("updateend", go, { once: true }); sb.appendBuffer(b); });' +
+  '  }' +
+  '  postMessage(["appended", ms.duration === Infinity]);' +
+  '};' +
+  'onmessage = function () { ms.endOfStream(); };' +
+  '`])));' +
+  'w.onerror = function (e) { log(["worker error", e.message]); };' +
+  'w.onmessage = function (e) {' +
+  '  if (!e.data.handle) { log(e.data); return; }' +
+  '  window.handle = e.data.handle;' +
+  '  log(["handle", handle instanceof MediaSourceHandle, "handle" in MediaSource.prototype, name(function () { w.postMessage(handle); })]);' +
+  '  v.srcObject = handle;' +
+  '  log(["taken", v.srcObject === handle, name(function () { w.postMessage(handle, [handle]); })]);' +
+  '  v.play();' +
+  '};' +
+  '</script>';
+
+scriptedTest(
+  "a worker's MediaSource plays in the page's element, which takes its handle",
+  async () => {
+    const doc = await mount(WORKER_PAGE, FILES);
+    const said = (name: string) => events(doc).filter((e) => e[0] === name);
+    await until(
+      () => said('appended').length > 0 && doc.players.players.length > 0,
+      20000,
+    );
+    assert.deepEqual(
+      events(doc).filter((e) =>
+        ['exposed', 'given', 'handle', 'taken', 'appended', 'error'].includes(
+          e[0] as string,
+        ),
+      ),
+      [
+        ['exposed', true, true, true, 'DataCloneError'],
+        ['handle', true, false, 'DataCloneError'],
+        ['taken', true, 'DataCloneError'],
+        ['given', 'DataCloneError'],
+        ['appended', true],
+      ],
+    );
+    assert.equal(said('loadedmetadata').length, 1);
+    // the stream is the worker's, over loopback, and the page says what it
+    // has of it
+    const player = doc.players.last!;
+    assert.match(
+      player.src,
+      /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/1\/master\.m3u8$/,
+    );
+    assert.equal((await fetch(player.src)).status, 200);
+    const end = (3 * GOP * FRAME) / 15360;
+    await doc.exec('log(["has", v.videoWidth, v.buffered.end(0)])');
+    const has = said('has')[0];
+    assert.equal(has[1], 640);
+    assert.ok(Math.abs((has[2] as number) - end) < 0.001, `${has[2]}`);
+    // its clock is its player's
+    await act(() => {
+      player.ready({ duration: Infinity, width: 640, height: 360 });
+      player.state(true);
+      player.time(3);
+    });
+    const time = async () => {
+      await doc.exec('log(["t", v.currentTime])');
+      return said('t').at(-1)![1] as number;
+    };
+    let at = 0;
+    const by = Date.now() + 5000;
+    while (at < 3 && Date.now() < by) {
+      await settle();
+      at = await time();
+    }
+    assert.ok(at >= 3 && at <= 3.6, `${at}`);
+    // the end of the stream is the element's
+    const changes = said('durationchange').length;
+    await doc.exec('w.postMessage("end")');
+    await until(() => said('durationchange').length > changes);
+    await doc.exec('log(["length", v.duration])');
+    assert.ok(
+      Math.abs((said('length')[0][1] as number) - end) < 0.001,
+      `${said('length')[0]}`,
+    );
+    // let go of, the source closes and its player goes, and the handle opens
+    // nothing again
+    await doc.exec('v.srcObject = null; log(["none", v.srcObject])');
+    await until(() => said('closed').length > 0);
+    assert.deepEqual(said('closed'), [['closed', 'closed']]);
+    assert.deepEqual(said('none'), [['none', null]]);
+    assert.equal(doc.players.last!.released, true);
+    await doc.exec('v.srcObject = handle');
+    await until(() => said('error').length > 0);
+    assert.equal(said('error').length, 1);
+    await doc.exec('w.terminate()');
+  },
+);
+
+scriptedTest(
   "an append that cannot be read ends the stream and fails its element, though the source's other buffer is still updating",
   async () => {
     const doc = await mount(BUFFER_PAGE, FILES);
