@@ -194,6 +194,7 @@ metric(
     assert.deepStrictEqual(await place('room'), [60 + 3, 24]);
     // and its letters are drawn over the padding: taller than the 8px
     // between them
+    await cleanup();
     const { result } = await render(
       '<style>body{margin:0}input{display:block;margin:0;height:30px;' +
         'width:100px;box-sizing:border-box;border:1px solid #0000ff;' +
