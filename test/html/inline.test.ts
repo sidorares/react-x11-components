@@ -1468,6 +1468,53 @@ metric("an inline box's own line height makes its line taller", async () => {
 });
 
 metric(
+  'the side of an inline box with no margin, border or padding is no more than a place in its line',
+  async () => {
+    // It was a no-break space of no width, as a side with an edge is one of
+    // the edge's: the engine shaped the letters either side of it apart, so
+    // `fi` made no ligature there (WPT's boundary-shaping-003 to -005), and
+    // broke no line there, where it breaks between two ideographs
+    const { node } = await render(
+      '<style>body{margin:0;font:20px/1 sans-serif}p{margin:0}' +
+        'span{padding-left:10px}</style>' +
+        '<p id="a">of<span>f</span>ice</p>' +
+        '<p id="b" style="width:0">\u56fd\u56fd<span>\u56fd</span>\u56fd</p>' +
+        '<p id="c" style="width:0">one <span>two </span>three</p>',
+    );
+    const el = view(node);
+    const line = (id: string, at: number) => linesOf(el, id)[at];
+    const [text] = line('a', 0).texts;
+    const { runs } = (
+      text.layout as unknown as {
+        lines: {
+          runs: { x: number; width: number; span?: { text: string } }[];
+        }[];
+      }
+    ).lines[text.layoutLine];
+    assert.deepStrictEqual(
+      runs.map((run) => run.span?.text),
+      ['of', '\u00a0', 'f', 'ice'],
+    );
+    // and its place is where its letters end
+    const edges = (id: string, at: number) =>
+      (line(id, at).edges ?? []).map(({ side, x, width }) => ({
+        side,
+        x: Math.round(x),
+        width,
+      }));
+    assert.deepStrictEqual(edges('a', 0), [
+      { side: 'start', x: Math.round(runs[1].x), width: 10 },
+      { side: 'end', x: Math.round(runs[2].x + runs[2].width), width: 0 },
+    ]);
+    // a line that breaks there leaves the end with the letter it closes
+    const sides = (id: string) =>
+      linesOf(el, id).map((_, at) => edges(id, at).map(({ side }) => side));
+    assert.deepStrictEqual(sides('b'), [[], [], ['start', 'end'], []]);
+    assert.deepStrictEqual(sides('c'), [[], ['start', 'end'], []]);
+  },
+);
+
+metric(
   "the text of an inline box with an edge is shaped apart from its neighbours'",
   async () => {
     // CSS Text 3, 7.3: shaping is broken across an inline box's margin,
