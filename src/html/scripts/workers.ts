@@ -23,6 +23,7 @@ import {
 import type { ReferrerPolicy } from '../referrer.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import { trustworthy } from '../fetch-metadata.js';
+import { originOf } from './fetch-hops.js';
 import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
 import { nodeModule, threadEntry } from './platform.js';
 import type {
