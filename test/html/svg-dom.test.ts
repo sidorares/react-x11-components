@@ -492,7 +492,8 @@ test('a viewBox, a preserveAspectRatio and the enumerations reflect their attrib
     ),
     [
       '0 0 100 50',
-      '0 0 -10 5',
+      // a negative width is no `viewBox`, as Gecko and WebKit have it
+      '0 0 0 0',
       '0 0 0 0',
       '0 0 0 0',
       '8|2',

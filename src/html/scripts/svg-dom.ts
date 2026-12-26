@@ -1686,7 +1686,9 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
     });
   const loadRect = (s: Any, raw: string | null): void => {
     const n = raw === null ? null : numbersOf(raw);
-    const ok = n && n.length === 4;
+    // one of a negative width or height is no `viewBox`, and reads as none
+    // (WPT's viewBox-invalid-attribute-baseval, as Gecko and WebKit have it)
+    const ok = n && n.length === 4 && n[2] >= 0 && n[3] >= 0;
     s.x = ok ? n[0] : 0;
     s.y = ok ? n[1] : 0;
     s.w = ok ? n[2] : 0;
