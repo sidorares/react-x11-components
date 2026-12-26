@@ -1755,6 +1755,36 @@ export function useForms(options: FormsOptions): Forms {
   };
 }
 
+/** Whether `inner` is `outer` or in it. */
+function holds(outer: Element, inner: Element): boolean {
+  for (let at: Element['parent'] = inner; at; at = at.parent) {
+    if (at === outer) return true;
+  }
+  return false;
+}
+
+/** HTML's interactive content (3.2.5.2.7), a press on which in a `<label>`
+ *  is no press of the label's. */
+function isInteractiveContent(el: Element): boolean {
+  const tag = tagOf(el);
+  if (tag === 'a') return attr(el, 'href') !== undefined;
+  if (tag === 'audio' || tag === 'video') {
+    return attr(el, 'controls') !== undefined;
+  }
+  if (tag === 'img') return attr(el, 'usemap') !== undefined;
+  if (tag === 'input') return inputType(el) !== 'hidden';
+  return INTERACTIVE_TAGS.has(tag);
+}
+const INTERACTIVE_TAGS = new Set([
+  'button',
+  'details',
+  'embed',
+  'iframe',
+  'label',
+  'select',
+  'textarea',
+]);
+
 /** What a press in the document can be a press of. */
 type Pressable =
   | { kind: 'button'; element: Element }
@@ -1782,6 +1812,7 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
     typeof target?.elementAtPoint === 'function'
       ? target.elementAtPoint(ev.x, ev.y)
       : null;
+  let interactive = false;
   for (
     ;
     node;
@@ -1832,12 +1863,15 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
         : { kind: 'option', element: node, control: select };
     }
     if (tag === 'label') {
-      const control = labeledControl(node);
-      return control ? { kind: 'label', element: node, control } : null;
+      // on interactive content in it, the press is that content's (HTML
+      // 4.10.4)
+      const control = interactive ? null : labeledControl(node);
+      if (control) return { kind: 'label', element: node, control };
     }
     if (tag === 'summary' && isSummaryOf(node)) {
       return { kind: 'summary', element: node };
     }
+    if (isInteractiveContent(node)) interactive = true;
   }
   return null;
 }

@@ -7179,7 +7179,8 @@ it answers nothing, as all three browsers have it.
 A click on a control's widget — a checkbox, a radio, a button — is the
 widget's to tell, as it ticks or presses; a click on what the document draws
 is the root's. A press on a `<label>` is a click on the label and then one on
-its control, as HTML's activation behaviour is; Enter on a link is a click
+its control, as HTML's activation behaviour is, but on a link, another control
+or other interactive content in the label, which keeps it; Enter on a link is a click
 whose `detail` is 0, and to a page a click of no pointer, whose `pointerId` is
 -1 and whose `pointerType` is empty. `x` and `y` are in the document's coordinates in
 logical pixels, as `elementRect` is, and `button` is the DOM's numbering.

@@ -36014,6 +36014,9 @@ export function installDom(
    *  on a form's control holds what the form submits until it is over
    *  (`holdSubmissions`), so its own submission takes the place of one
    *  its listeners made. */
+  const INTERACTIVE_CONTENT =
+    'a[href], audio[controls], button, details, embed, iframe, img[usemap], ' +
+    'input:not([type=hidden i]), label, select, textarea, video[controls]';
   const activated = (target: Any, event: Any): boolean => {
     // inline, with no frame of its own, which would stand between a page's
     // listener and the page's `click()` in an error's stack
@@ -36156,6 +36159,16 @@ export function installDom(
         if (at instanceof HTMLLabelElement) {
           const control = at.control;
           if (!control) continue;
+          // a click on interactive content in the label is that content's,
+          // and the label does nothing (HTML 4.10.4)
+          if (
+            control !== target &&
+            path
+              .slice(0, path.indexOf(at))
+              .some((inner) => inner.matches(INTERACTIVE_CONTENT))
+          ) {
+            continue;
+          }
           if (control !== target && !control.contains(target)) {
             control.click();
             control.focus?.();
