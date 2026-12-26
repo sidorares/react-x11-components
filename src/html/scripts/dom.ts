@@ -31800,6 +31800,11 @@ export function installDom(
    *  not take and a rule does. */
   const RULE_PSEUDO_ELEMENTS =
     /::(?:before|after|marker|placeholder|selection|first-line|first-letter|backdrop|file-selector-button|target-text|spelling-error|grammar-error|details-content|checkmark|picker-icon|column|scroll-marker|scroll-marker-group|cue|view-transition(?:-(?:group|image-pair|old|new|group-children))?(?:\([^()]*\))?|(?:part|slotted|highlight|picker|scroll-button|cue)\([^()]*\))|:(?:before|after|first-line|first-letter)\b/gi;
+  /** A string or an escape, which holds no prefix, or a namespace prefix and
+   *  its bar where a type or an attribute may start: what came before it,
+   *  and the prefix. */
+  const NAMESPACE_PREFIX =
+    /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\\.|(^|[\s>+~,([])([\w-]+|\*)?\|(?=[\w*\\-]|[^\x00-\x7f])/g;
   /** The namespaces a sheet's `@namespace` rules declare: the default
    *  one's URL, and each prefix's. */
   const sheetNamespaces = (
@@ -32100,10 +32105,26 @@ export function installDom(
       if (nestedInStyle(this)) {
         if (!nestedSelectorValid(given)) return;
       } else {
+        // a namespace prefix is the sheet's, which a query knows nothing of
+        // and refuses: one the sheet declares is taken off for it, and any
+        // other makes no selector (CSS Namespaces 3, 5)
+        const { prefixes } = sheetNamespaces(this.parentStyleSheet);
+        let declared = true;
+        const plain = given.replace(
+          NAMESPACE_PREFIX,
+          (all, before: string, prefix?: string) => {
+            if (before === undefined) return all;
+            if (prefix && prefix !== '*' && !prefixes.has(prefix)) {
+              declared = false;
+            }
+            return before;
+          },
+        );
+        if (!declared) return;
         try {
           document
             .createDocumentFragment()
-            .querySelector(given.replace(RULE_PSEUDO_ELEMENTS, ''));
+            .querySelector(plain.replace(RULE_PSEUDO_ELEMENTS, ''));
         } catch {
           return;
         }
