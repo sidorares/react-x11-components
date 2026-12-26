@@ -2007,6 +2007,26 @@ test('a break takes the room it leaves from a box of a height of its own, and wh
       );
     }
   }
+  // what one holds past its own end is no box after it, which starts
+  // sooner (WPT's css-break/flexbox/auto-block-size-with-max-block-size-
+  // dynamic): #e goes on to a column of its own
+  const { node: over } = await render(
+    '<!DOCTYPE html><style>body{margin:0}#o div{break-inside:avoid}</style>' +
+      '<div style="columns:2;gap:0;column-fill:auto;width:100px;' +
+      'height:100px"><div style="height:74px"></div>' +
+      '<div id="o" style="height:60px"><div style="height:20px"></div>' +
+      '<div style="height:20px"></div><div style="height:42px"></div>' +
+      '<div id="d" style="height:20px"></div>' +
+      '<div id="e" style="height:20px"></div></div></div>',
+  );
+  assert.deepStrictEqual(
+    ['d', 'e'].map((id) => {
+      const doc = view(over);
+      const [r] = doc.elementRects(findById(doc.document, id) as never)!;
+      return [r.x, r.y, r.width, r.height].join();
+    }),
+    ['50,62,50,20', '100,0,50,20'],
+  );
   // the lines of one, and a box after it that is cut
   const { node } = await render(
     '<!DOCTYPE html><style>body{margin:0}i{display:inline-block;width:25px}' +

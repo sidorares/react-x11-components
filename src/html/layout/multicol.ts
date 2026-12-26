@@ -2580,7 +2580,11 @@ export function layoutColumns(
     }
     const bottom = item.y + item.height;
     if (span[1].bottom < bottom - EPS) continue;
-    const next = groups.find((g) => g.top >= bottom - EPS);
+    // what follows the box, and not what it holds past its own end (WPT's
+    // css-break/flexbox/auto-block-size-with-max-block-size-dynamic)
+    const held =
+      span[1].bottom > bottom + EPS ? groups.indexOf(span[1].group) : -1;
+    const next = groups.find((g, i) => i > held && g.top >= bottom - EPS);
     let rooms: Room[];
     if (next) rooms = next.rooms ??= [];
     else if (!heightOwn(item)) continue;
