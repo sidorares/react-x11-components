@@ -7,6 +7,7 @@ import {
   act,
   cleanup,
   expectPixel,
+  waitForPixel,
   pixelAt,
   renderX11,
   screen,
@@ -427,6 +428,66 @@ metric(
     await expectPixel(result.ctx, 5, 25, BLUE, {
       message: "a rule's transform over the attribute",
     });
+  },
+);
+
+metric(
+  'a box drawn through a matrix keeps the fraction its transform moves it by, and loses the one it was laid out at',
+  async () => {
+    // WPT's svg/coordinate-systems/outer-svg-transform-attribute-002: the
+    // two were snapped together, and what was drawn stood up to half a pixel
+    // from where its transform has it
+    const box = (style: string) =>
+      `<div style="position:absolute;left:0;width:20px;height:20px;background:#0000ff;transform-origin:0 0;${style}"></div>`;
+    const { result } = await render(
+      '<style>body{margin:0}</style>' +
+        box('top:0;transform:translate(10.5px,0) scale(2)') +
+        box('top:50.3px;left:10.3px;transform:scale(2)'),
+    );
+    const { ctx } = result;
+    await expectPixel(ctx, 9, 20, WHITE);
+    await expectPixel(ctx, 10, 20, '#8080ff', {
+      tolerance: 12,
+      message: 'half of it',
+    });
+    await expectPixel(ctx, 11, 20, BLUE);
+    await expectPixel(ctx, 50, 20, '#8080ff', {
+      tolerance: 12,
+      message: 'and at its end',
+    });
+    await expectPixel(ctx, 9, 70, WHITE);
+    await expectPixel(ctx, 10, 70, BLUE, {
+      message: 'laid out on a whole pixel',
+    });
+    await expectPixel(ctx, 49, 70, BLUE);
+    await expectPixel(ctx, 50, 70, WHITE);
+  },
+);
+
+metric(
+  'an image that is a drawing of paths is drawn through a scale from its paths',
+  async () => {
+    // WPT's svg/coordinate-systems/view-transform-viewBox: the raster of it
+    // was stretched, and every edge in it was soft
+    const { result } = await render(
+      '<style>body{margin:0}img{display:block;transform:scale(8);' +
+        'transform-origin:0 0}</style><img src="a.svg">',
+      800,
+      {
+        onResource: () => ({
+          kind: 'image',
+          bytes: new TextEncoder().encode(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">' +
+              '<rect x="5" width="5" height="10" fill="#0000ff"/></svg>',
+          ),
+        }),
+      },
+    );
+    const { ctx } = result;
+    await waitForPixel(ctx, 60, 40, BLUE);
+    await expectPixel(ctx, 39, 40, WHITE);
+    await expectPixel(ctx, 40, 40, BLUE, { message: 'to its edge' });
+    await expectPixel(ctx, 79, 79, BLUE);
   },
 );
 
