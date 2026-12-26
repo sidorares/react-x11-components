@@ -15098,7 +15098,7 @@ test(':scope asked of a document is its root element, and an element with no par
       'var said = [], f = document.createDocumentFragment(), d = document.createElement("div");' +
       'said.push(document.querySelector(":scope") === document.documentElement, document.querySelectorAll(":scope > body, :scope #a").length);' +
       'f.append(d);' +
-      'said.push(f.querySelector(":scope"), f.querySelectorAll(":scope > div").length);' +
+      'said.push(String(f.querySelector(":scope")), f.querySelectorAll(":scope > div").length);' +
       '[":nth-child(n)", ":nth-last-child( n + 1 )", ":nth-of-type(+n)", ":nth-last-of-type(n-3)", ":nth-child(2n)", ":not(:nth-child(n))"].forEach(function (s) {' +
       '  said.push([document.documentElement, document.createElement("i"), d].map(function (e) { return e.matches(s) ? 1 : 0; }).join("")); });' +
       'document.getElementById("out").textContent = said.join(" ");' +
