@@ -38,6 +38,7 @@ import {
   findById,
   h,
   metric,
+  scriptedPage,
   view,
 } from './harness.js';
 
@@ -500,7 +501,7 @@ test("a frame's document is laid out again at a zoom that changes, drawn at the 
   }
 });
 
-test('a frame in a box that turns, skews, flips, scales one way more than the other or turns out of the plane is still refused', async () => {
+test('a frame in a box that turns, skews, flips, scales one way more than the other or turns out of the plane is no mount: the host is asked for one that shows nothing, for its picture', async () => {
   const transforms = [
     'rotate(10deg)',
     'skewX(10deg)',
@@ -518,12 +519,49 @@ test('a frame in a box that turns, skews, flips, scales one way more than the ot
         .join('') +
       '<div style="transform:scale(2)"><iframe id="ok" width="40" height="20"></iframe></div>',
   );
-  assert.deepStrictEqual(
-    [...new Set(asked.map((r) => r.element.attribs.id))],
-    ['ok'],
-    'only the even scale',
+  const last = new Map(asked.map((r) => [r.element.attribs.id, r]));
+  const { ok, ...turned } = Object.fromEntries(last);
+  assert.strictEqual(ok.zoom, 2);
+  assert.ok(!ok.hidden, 'the even scale is mounted');
+  assert.strictEqual(Object.keys(turned).length, transforms.length);
+  for (const [id, r] of Object.entries(turned)) {
+    assert.deepStrictEqual(
+      [r.hidden, r.veiled, r.width, r.height, r.clip?.width],
+      [true, true, 40, 20, 0],
+      `${id} is laid out at its size, and hidden`,
+    );
+  }
+});
+
+test('a frame behind a nearer plane of its 3D rendering context is no mount, and one in front of it is', async () => {
+  // the green plane is painted over the frame's, being nearer, whichever is
+  // first in the document (WPT's css-transforms/3d-scene-with-iframe-001)
+  const { asked } = await renderEmbedded(
+    '<style>body{margin:0}iframe{border:0;display:block}' +
+      '.p{perspective:400px;perspective-origin:0 0;width:200px;height:60px}' +
+      '.s{transform-style:preserve-3d}.s>*{position:absolute;top:0;left:0;' +
+      'width:40px;height:20px}</style>' +
+      [
+        ['behind', 100, 200],
+        ['before', 200, 100],
+      ]
+        .flatMap(([id, frame, plane]) => {
+          const green = `<div style="background:green;transform:translateZ(${plane}px)"></div>`;
+          const framed = (n: number) =>
+            `<div style="transform:translateZ(${frame}px)">` +
+            `<iframe id="${id}${n}" width="40" height="20"></iframe></div>`;
+          return [green + framed(1), framed(2) + green];
+        })
+        .map((held) => `<div class="p"><div class="s">${held}</div></div>`)
+        .join(''),
   );
-  assert.strictEqual(asked.at(-1)!.zoom, 2);
+  const last = new Map(asked.map((r) => [r.element.attribs.id, r]));
+  assert.deepStrictEqual(
+    ['behind1', 'behind2', 'before1', 'before2'].map(
+      (id) => last.get(id)?.hidden,
+    ),
+    [true, true, undefined, undefined],
+  );
 });
 
 test('a mount and a focus stop a scroll container holds out of sight make the document no taller', async () => {
@@ -708,6 +746,8 @@ async function framedUnder(
   attributes = '',
   /** The page's own style, under the frame. */
   page = '',
+  /** What a point of the window is once the frame's picture is in. */
+  settled: [number, number, [number, number, number]] = [5, 5, [128, 128, 128]],
 ) {
   const asked: EmbeddedRect[] = [];
   const frame =
@@ -737,7 +777,8 @@ async function framedUnder(
   const at = async (x: number, y: number) => pixelAt(result.ctx, x, y);
   // the frame's view is looked for a frame after it is reported, and the
   // filter's read of its picture lands after that
-  for (let i = 0; i < 40 && !isNear(await at(5, 5), [128, 128, 128], 8); i++) {
+  const [x, y, colour] = settled;
+  for (let i = 0; i < 40 && !isNear(await at(x, y), colour, 8); i++) {
     await act(() => new Promise((r) => setTimeout(r, 20)));
   }
   return { asked, at };
@@ -774,6 +815,90 @@ test('a frame that blends is drawn by the document, blended, its mount veiled', 
     'black, the difference from yellow, is yellow',
   );
 });
+
+for (const [name, style, at, not] of [
+  ['turned', 'transform:rotate(90deg)', [95, 5], [5, 5]],
+  ['cut by a path', 'clip-path:circle(50px at 10px 10px)', [5, 5], [50, 50]],
+  [
+    'seen in a perspective',
+    'transform:perspective(200px) rotateY(180deg)',
+    [95, 5],
+    [5, 5],
+  ],
+] as const) {
+  test(`a frame ${name} is drawn by the document, its mount hidden`, async () => {
+    // a rectangle mounted over the document cannot stand for it, and it was
+    // blank (WPT's css-transforms/transform-iframe-scroll-position)
+    const { asked, at: pixel } = await framedUnder(style, '', '', [
+      at[0],
+      at[1],
+      [0, 0, 0],
+    ]);
+    const rect = asked.at(-1);
+    assert.ok(rect, 'the frame was asked about');
+    assert.deepStrictEqual([rect.veiled, rect.hidden], [true, true]);
+    assert.deepStrictEqual([rect.width, rect.height], [100, 100]);
+    assert.ok(isNear(await pixel(at[0], at[1]), [0, 0, 0], 8), 'its square');
+    assert.ok(isNear(await pixel(not[0], not[1]), [255, 255, 255], 8), 'moved');
+  });
+}
+
+const sandboxed = (style: string, held: string) =>
+  `<iframe sandbox style="${style}" srcdoc="${held.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`;
+
+for (const [name, style, wraps] of [
+  ['turned', 'transform:rotate(180deg)', null],
+  ['cut by a path', 'clip-path:circle(20px)', null],
+  ['blurred', 'filter:blur(1px)', null],
+  ['turned, with a frame of its own', 'transform:rotate(180deg)', 'sandboxed'],
+  ['in a turned frame of the page', 'transform:rotate(180deg)', 'same origin'],
+] as const) {
+  (SCRIPTS_CONTAINED && FONTS ? test : test.skip)(
+    `a page that runs scripts draws a sandboxed frame ${name}`,
+    async () => {
+      // the page threw "Maximum call stack size exceeded" as it was drawn
+      const size = 'border:0;display:block;width:80px;height:60px;';
+      const blue = '<body style="margin:0;background:#0000ff">';
+      const body = (held: string) => `<body style="margin:0">${held}`;
+      const frame =
+        wraps === null
+          ? sandboxed(size + style, blue)
+          : wraps === 'sandboxed'
+            ? sandboxed(size + style, body(sandboxed(size, blue)))
+            : sandboxed(size + style, body(sandboxed(size, blue))).replace(
+                '<iframe sandbox ',
+                '<iframe ',
+              );
+      const page = await scriptedPage(
+        `${frame}<script>console.log('ran')</script>`,
+      );
+      await page.until('ran');
+      let at: Awaited<ReturnType<typeof pixelAt>> = [0, 0, 0];
+      for (let i = 0; i < 100 && !isNear(at, [0, 0, 255], 8); i += 1) {
+        await act(() => new Promise((r) => setTimeout(r, 20)));
+        at = await pixelAt(page.result.ctx, 40, 30);
+      }
+      assert.ok(isNear(at, [0, 0, 255], 8), `its middle is drawn: ${at}`);
+    },
+  );
+}
+
+for (const [name, style, x, grey] of [
+  ['turned', 'transform:rotate(90deg)', 95, 0],
+  ['under a filter', 'filter:invert(0.5)', 5, 128],
+] as const) {
+  test(`a sandboxed frame ${name} is drawn as a picture, and looked at again once a time`, async () => {
+    // of another origin, it was reported again each time it was looked at,
+    // which looked at it again, till the stack ran out and nothing was drawn
+    const { asked, at } = await framedUnder(style, ' sandbox=""', '', [
+      x,
+      5,
+      [grey, grey, grey],
+    ]);
+    assert.ok(asked.at(-1)?.veiled, 'its mount shows nothing');
+    assert.ok(isNear(await at(x, 5), [grey, grey, grey], 8), 'its square');
+  });
+}
 
 test('a filter naming an SVG filter is left off a frame sandboxed into an origin of its own', async () => {
   // browsers leave such a filter off a frame of another origin, whose
@@ -2173,6 +2298,33 @@ scripted(
   },
 );
 
+scripted(
+  'a drawing that holds HTML, or gives its root a background, is drawn as the document it is in an object',
+  async () => {
+    // WPT's svg/extensibility/foreignObject/foreign-object-containing-svg-
+    // in-svg-in-object and svg/as-image/external-resource-inline-sheet: the
+    // picture of it had neither
+    const { drawn, paints, until } = await framing(
+      `<object data="html.svg" style="display:block"></object>
+       <object data="ground.svg" style="display:block"></object>${HEARS}`,
+      {
+        'html.svg': {
+          type: SVG_TYPE,
+          body: `<svg ${SVG} width="60" height="40"><foreignObject width="60" height="40"><div xmlns="http://www.w3.org/1999/xhtml" style="height:40px;background:#00ff00"></div></foreignObject></svg>`,
+        },
+        'ground.svg': {
+          type: SVG_TYPE,
+          body: `<svg ${SVG} width="60" height="40"><style>svg { background-color: #0000ff }</style></svg>`,
+        },
+      },
+    );
+    await until('loaded');
+    await paints(30, 20, '#00ff00', 'the HTML in it');
+    await paints(30, 60, '#0000ff', 'the background of its root');
+    assert.strictEqual(drawn(), 2, 'a frame is mounted over each');
+  },
+);
+
 for (const scale of [1, 2]) {
   for (const [tag, attribute] of [
     ['object', 'data'],
@@ -2556,6 +2708,53 @@ scripted(
     await paints(10, 10, '#00ff00', 'what it wrote in the object');
     await paints(10, 60, '#0000ff', 'what it wrote in the embed');
     assert.strictEqual(drawn(), 3, 'each is mounted');
+  },
+);
+
+scripted(
+  "a page has the CSS animations and transitions of a frame's document, and drives them",
+  async () => {
+    // WPT's css-view-transitions/iframe-transition-with-compositor-animation:
+    // the frame's own view runs them, and the page's was asked
+    const { logs, until } = await framing(
+      `<iframe id="f" srcdoc="<style>@keyframes s{to{transform:translateX(100px)}}
+         #t{animation:s 100s linear}#u{transition:opacity 100s linear}</style>
+         <div id=t>a</div><div id=u>b</div>"></iframe>
+       <script>onload = () => {
+         const d = document.getElementById('f').contentDocument;
+         const t = d.getElementById('t'), u = d.getElementById('u');
+         const [a] = d.getAnimations();
+         const said = [a && a.animationName, a && a.effect.target === t,
+           t.getAnimations()[0] === a, document.getAnimations().length,
+           a && a.timeline === d.timeline];
+         a.pause();
+         a.currentTime = 50000;
+         said.push(getComputedStyle(t).transform);
+         getComputedStyle(u).opacity;
+         u.style.opacity = 0;
+         const [b] = u.getAnimations();
+         said.push(b.transitionProperty, d.getAnimations().length);
+         b.currentTime = 25000;
+         said.push(getComputedStyle(u).opacity, d.getAnimations().includes(a));
+         a.cancel();
+         said.push(d.getAnimations().length, getComputedStyle(t).transform);
+         // and a script's, whose lengths only the view has
+         const c = t.animate({ width: ['0px', '80px'] }, 1000);
+         c.pause();
+         c.currentTime = 250;
+         said.push(getComputedStyle(t).width);
+         console.log('runs ' + said.join(' | '));
+       }</script>`,
+      {},
+    );
+    await until('runs ').catch(() => {});
+    assert.ok(
+      logs.includes(
+        'runs s | true | true | 0 | true | matrix(1, 0, 0, 1, 50, 0) | ' +
+          'opacity | 2 | 0.75 | true | 1 | none | 20px',
+      ),
+      logs.join('; '),
+    );
   },
 );
 
