@@ -14019,7 +14019,7 @@ test('scrollIntoView goes up the flat tree: a slot that scrolls, and what scroll
       '</div></div><p id="out"></p><script>' +
       'var s = document.getElementById("s"), h = document.getElementById("h");' +
       'var root = h.attachShadow({ mode: "closed" });' +
-      'root.innerHTML = "<slot style=\"display: block; overflow: hidden; height: 100px\"></slot><p style=\"margin: 0; height: 100px\"></p>";' +
+      'root.innerHTML = "<slot style=display:block;overflow:hidden;height:100px></slot><p style=margin:0;height:100px></p>";' +
       'var slot = root.firstChild, r = [];' +
       'document.getElementById("t").scrollIntoView(); r.push(slot.scrollTop, s.scrollTop);' +
       's.scrollTop = 0; root.lastChild.scrollIntoView(); r.push(s.scrollTop);' +
