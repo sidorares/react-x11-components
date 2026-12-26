@@ -4172,6 +4172,50 @@ metric(
 );
 
 metric(
+  "a table columns broke has its grid's collapsed borders in the column each row is in",
+  async () => {
+    // cut where a column ends, as its cells' backgrounds are (WPT's
+    // css-break/table/table-collapsed-borders-paint-htb-ltr). The whole grid
+    // was drawn down the first column, and past its foot
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}td{padding:0}</style>' +
+        '<div style="width:210px;height:50px;columns:2;gap:10px;' +
+        'column-fill:auto">' +
+        '<table style="width:100%;border-collapse:collapse">' +
+        '<tr style="height:80px"><td style="border:10px solid #00ff00">' +
+        '</td></tr></table></div>',
+      300,
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = async (x: number, y: number) =>
+      Array.from(
+        (
+          await pixelsIn(result.ctx, {
+            x: abs.x + x,
+            y: abs.y + y,
+            width: 1,
+            height: 1,
+          })
+        ).slice(0, 3),
+      );
+    const LIME = [0, 255, 0];
+    const WHITE = [255, 255, 255];
+    assert.deepStrictEqual(await at(50, 8), LIME, 'its top');
+    assert.deepStrictEqual(await at(8, 30), LIME, 'its left, all its width');
+    assert.deepStrictEqual(await at(50, 48), WHITE, 'open where it breaks');
+    assert.deepStrictEqual(await at(8, 60), WHITE, 'nothing past the column');
+    assert.deepStrictEqual(await at(118, 5), LIME, 'its left goes on');
+    assert.deepStrictEqual(await at(160, 5), WHITE, 'open at the top there');
+
+    let end = 0;
+    for (let y = 0; y < 50; y += 1) {
+      if ((await at(160, y)).join() === LIME.join()) end += 1;
+    }
+    assert.strictEqual(end, 10, 'and its bottom once');
+  },
+);
+
+metric(
   'a table whose grid goes on to the next column takes its border with it, and leaves its caption behind',
   async () => {
     // the border is the grid's, under the caption: where the first row goes
