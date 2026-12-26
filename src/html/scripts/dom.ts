@@ -13546,6 +13546,13 @@ export function installDom(
     const r = call('rect', el._id);
     return typeof r === 'string' && r ? r.split(',').map(Number) : null;
   };
+  /** The frame a document is in, where the document around it is of its
+   *  origin: another realm's element, where that document's is its own. */
+  const outerFrameOf = (doc: Any): Any => {
+    if (doc === document) return frameElementNow();
+    const frame = wrap(Number(call('frameElement', doc._id)));
+    return frame?.isConnected && frameDocumentOf(frame) === doc ? frame : null;
+  };
   /** Where an element is as the offset attributes measure it, from one
    *  walk up its boxes: its `offsetParent`'s id, then x, y, width and
    *  height in CSS pixels, from that one's padding edge, as layout put it
@@ -14925,6 +14932,9 @@ export function installDom(
       /** Whether the page named the alignment, which no snap area's own
        *  lines it up over. */
       named = false,
+      /** What of this frame is brought into view, from its border box's
+       *  corner: what a document in it scrolled to (`outerFrameOf`). */
+      within: number[] | null = null,
     ): void {
       // what a `content-visibility: auto` element skips is laid out to be
       // scrolled to, and the element relevant to the user (CSS Containment
@@ -15019,6 +15029,9 @@ export function installDom(
             typeof (this as Any).selectionEnd === 'number'));
       const target = (): number[] | null => {
         const r = docRect(this);
+        if (r && within) {
+          return [r[0] + within[0], r[1] + within[1], within[2], within[3]];
+        }
         if (!r || !field) return r;
         const end = Number((this as Any).selectionEnd ?? 0);
         const lines =
@@ -15124,8 +15137,11 @@ export function installDom(
       );
       if (!moves.includes('x')) byX = 0;
       if (!moves.includes('y')) byY = 0;
-      if (quiet && !byX && !byY) return;
-      if (own !== document) {
+      const page = document.documentElement;
+      let smooth = false;
+      if (quiet && !byX && !byY) {
+        // it shows there as it is
+      } else if (own !== document) {
         call(
           'viewScrollTo',
           own._id,
@@ -15133,20 +15149,46 @@ export function installDom(
           undefined,
           lined,
         );
-        return;
-      }
-      const page = document.documentElement;
-      if (page && scrollsSmoothly(page, behavior) && (byX || byY)) {
+      } else if (page && scrollsSmoothly(page, behavior) && (byX || byY)) {
+        smooth = true;
         page._scrollTo(
           pageScrollX(v) + byX,
           pageScrollY(v) + byY,
           false,
           behavior,
         );
-        return;
+      } else {
+        if (page) smoothRuns.delete(page);
+        call('scrollTo', pageScrollX(v) + byX, pageScrollY(v) + byY, lined);
       }
-      if (page) smoothRuns.delete(page);
-      call('scrollTo', pageScrollX(v) + byX, pageScrollY(v) + byY, lined);
+      // and the documents around this one's frame, as far as they are of its
+      // origin (CSSOM View 7.1, "scroll a target into view", step 1): what
+      // shows of the element in the frame, where its own viewport left it
+      const frame = fragmentKeepsIn ? null : outerFrameOf(own);
+      if (!frame) return;
+      const now = own === document ? viewport() : frameViewport(own);
+      const reach = (at: number, by: number, extent: number): number =>
+        smooth ? Math.max(0, Math.min(at + by, Math.max(at, extent))) : at;
+      const { scrollWidth = 0, scrollHeight = 0 } = own.scrollingElement ?? {};
+      const x = r[0] - reach(now.scrollX, byX, scrollWidth - now.width);
+      const y = r[1] - reach(now.scrollY, byY, scrollHeight - now.height);
+      const left = Math.max(0, x);
+      const top = Math.max(0, y);
+      const right = Math.min(now.width, x + r[2]);
+      const bottom = Math.min(now.height, y + r[3]);
+      const cs = getComputedStyle(frame);
+      const cx = frame.clientLeft + (parseFloat(cs.paddingLeft) || 0);
+      const cy = frame.clientTop + (parseFloat(cs.paddingTop) || 0);
+      frame._intoView(
+        block,
+        inline,
+        quiet,
+        behavior,
+        named,
+        right >= left && bottom >= top
+          ? [cx + left, cy + top, right - left, bottom - top]
+          : [cx + x, cy + y, r[2], r[3]],
+      );
     }
     /** A shadow root `<Html>` draws, as it draws a declarative one: the
      *  host's boxes are the tree's, with the host's children in its
@@ -60781,6 +60823,7 @@ export function installDom(
     asciiLower(String(el.getAttribute('hidden') ?? '')) === 'until-found';
   /** Scroll to a fragment's element, or to the top for none (HTML
    *  7.4.6.4, "scroll to the fragment"). */
+  let fragmentKeepsIn = false;
   const scrollToFragment = (
     doc: Any,
     url: string,
@@ -60810,7 +60853,14 @@ export function installDom(
     // what hides it until it is found is revealed first (7.4.6.4, step 3)
     if (el) revealAncestors(el);
     if (el?.isConnected) {
-      el.scrollIntoView?.();
+      // an SVG document's scrolls none of those around it, as browsers have
+      // it (svgwg#1219; WPT's embedded-svg-document-fragment)
+      fragmentKeepsIn = doc.documentElement?.localName === 'svg';
+      try {
+        el.scrollIntoView?.();
+      } finally {
+        fragmentKeepsIn = false;
+      }
       if (focus) focusFragment(doc, el);
     } else if (!name || name.toLowerCase() === 'top') {
       // the top of the document is what an empty fragment or `top`

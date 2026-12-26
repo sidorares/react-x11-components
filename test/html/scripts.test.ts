@@ -34753,6 +34753,69 @@ test('a scriptless frame is scrolled to its fragment, its scroll-margin taken of
   assert.equal(page, '0|80|80', logs.join('\n'));
 });
 
+test("what a frame's document scrolls to is scrolled to in the page around it, but for an SVG document's fragment", async () => {
+  // CSSOM View 7.1, "scroll a target into view": every scrolling box around
+  // the element, those of the documents around its frame among them while
+  // they are of one origin (WPT's html-fragment-in-svg-foreign-object and
+  // embedded-svg-document-fragment)
+  const scrolled: number[][] = [];
+  const at = { scrollX: 0, scrollY: 0 };
+  const { text, logs } = await hostedFrames(
+    '<style>body { margin: 0 } .gap { height: 1000px }' +
+      ' iframe { display: block; border: 5px solid; width: 200px; height: 80px }</style>' +
+      '<div class="gap"></div><iframe id="svg" src="mark.svg#g"></iframe>' +
+      '<div class="gap"></div><iframe id="plain" src="plain.html#t"></iframe>' +
+      '<div class="gap"></div><iframe id="own" src="own.html"></iframe>' +
+      '<div class="gap"></div><p id="out"></p>',
+    {
+      'mark.svg':
+        '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="900"><rect id="g" y="700" width="9" height="9"/></svg>',
+      'plain.html':
+        '<style>html, body { margin: 0 } div { height: 400px }</style>' +
+        '<div></div><div id="t" style="height: 20px"></div><div></div>',
+      'own.html':
+        '<style>html, body { margin: 0 } div { height: 400px }</style>' +
+        '<div></div><div id="t" style="height: 20px"></div><div></div>' +
+        '<script>onload = function () { setTimeout(function () {' +
+        '  document.getElementById("t").scrollIntoView({ block: "end" });' +
+        '  parent.document.getElementById("out").textContent = "done"; }, 50); }</script>',
+    },
+    true,
+    {},
+    { 'mark.svg': [['content-type', 'image/svg+xml']] },
+    {
+      viewport: () => ({
+        width: 400,
+        height: 300,
+        ...at,
+        zoom: 1,
+        dpr: 1,
+        left: 0,
+        top: 0,
+      }),
+      scrollTo: (x, y) => {
+        scrolled.push([x, y]);
+        at.scrollX = x;
+        at.scrollY = y;
+      },
+    },
+  );
+  await until(
+    () => `${text('page', 'out')} ${scrolled.length}`,
+    (t) => t === 'done 2',
+  );
+  // the second frame's content box to the top, and the third's to the end:
+  // its own viewport has 380px of the 420 above the element's end past it
+  assert.deepEqual(
+    scrolled.sort((a, b) => a[1] - b[1]),
+    [
+      [0, 2095],
+      [0, 3185 + 80 - 300],
+    ],
+    logs.join('\n'),
+  );
+});
+
 test('a scriptless frame the page scrolls in its onload is not scrolled to its fragment after', async () => {
   // HTML 7.4.6.4: the scroll to the fragment waits until the user agent
   // believes the user is no longer interested in it, and Chromium drops
