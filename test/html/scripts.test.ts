@@ -8268,6 +8268,44 @@ test("a classic script's import() is fetched under its fetch options, its nonce 
   assert.equal(doc.text('out'), 'v eval', doc.logs.join('\n'));
 });
 
+test('one text two documents compile, or two scripts of one, is each its own: its import() is no other document’s, nor resolved against another’s URL', async () => {
+  // V8 keeps a compiled `eval` and `Function` by its text, across contexts.
+  // WPT's dynamic-import/code-cache-base-url and code-cache-nonce
+  const compiled =
+    'for (const make of [() => Function("return import(\'./v.js\')")(),' +
+    ' () => (0, eval)("import(\'./v.js\')"),' +
+    ' () => (async () => {}).constructor("return import(\'./v.js\')")()])' +
+    ' window.all.push(make().then((m) => m.name, (e) => e.name));';
+  const value = (name: string) =>
+    `window.ranIn = document.title; export const name = '${name}';`;
+  for (const title of ['first', 'second']) {
+    const doc = await hosted(
+      `<title>${title}</title><p id="out"></p>` +
+        '<script>window.all = [];</script>' +
+        '<script src="https://example.test/dir/alpha/s.js"></script>' +
+        '<script src="https://example.test/dir/beta/s.js"></script>' +
+        '<script>Promise.all(window.all).then((names) => {' +
+        "document.getElementById('out').textContent = window.ranIn + ' ' + names.join(' '); });" +
+        '</script>',
+      {
+        scripts: {
+          'https://example.test/dir/alpha/s.js': compiled,
+          'https://example.test/dir/beta/s.js': compiled,
+          'https://example.test/dir/alpha/v.js': value(`${title}-alpha`),
+          'https://example.test/dir/beta/v.js': value(`${title}-beta`),
+        },
+      },
+    );
+    await settled(doc, 'out', (text) => text !== '');
+    assert.equal(
+      doc.text('out'),
+      `${title} ${Array(3).fill(`${title}-alpha`).join(' ')} ${Array(3).fill(`${title}-beta`).join(' ')}`,
+      doc.logs.join('\n'),
+    );
+    cleanup();
+  }
+});
+
 test("an import map's keys are URLs as specifiers are, and a key mapped to nothing or a step above a prefix is an error no other map is asked past", async () => {
   const doc = await hosted(
     '<p id="out"></p>' +
@@ -33892,6 +33930,39 @@ test("a frame in a realm of its own is one with the page's history too: its push
       'p.html':
         '<!doctype html><body><script>history.pushState(null, "", "p2.html");' +
         'onload = function () { var a = document.createElement("a"); a.href = "q.html"; document.body.append(a); a.click(); };' +
+        '</script>',
+      'q.html': '<!doctype html><p>q</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1,3',
+    logs.join('\n'),
+  );
+});
+
+test("a link a frame's own realm follows is one step of the page's history, however soon the document it comes to is in", async () => {
+  // the frame's step was told to the page a task later, and an answer that
+  // came first was taken for a step of its own, where an earlier pushState
+  // had been told
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), before = history.length;' +
+      'f.onload = function () {' +
+      '  if (!/q\\.html$/.test(f.contentWindow.location.href)) return;' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = before + "," + history.length;' +
+      '  }, 100);' +
+      '};' +
+      '</script>',
+    {
+      'p.html':
+        '<!doctype html><body><a href="q.html">q</a><script>history.pushState(null, "", "p2.html");' +
+        'onload = function () { setTimeout(function () { document.querySelector("a").click(); }, 100); };' +
         '</script>',
       'q.html': '<!doctype html><p>q</p>',
     },

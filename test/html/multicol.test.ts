@@ -221,6 +221,213 @@ test('what a box the columns cut holds past its last piece is clipped in each co
   }
 });
 
+test('a box that clips its overflow in more than one column clips at the edges of its piece in each, with its corners where it has them', async () => {
+  const colours = async (markup: string, points: [number, number][]) => {
+    const { node, result } = await render(
+      `<style>body{margin:0;background:#ffffff}</style>${markup}`,
+    );
+    const n = view(node);
+    const { abs } = n as unknown as { abs: { x: number; y: number } };
+    const out: string[] = [];
+    for (const [x, y] of points) {
+      const at = { x: abs.x + x, y: abs.y + y, width: 1, height: 1 };
+      const [r, g, b] = await pixelsIn(result.ctx, at);
+      out.push([r, g, b].join());
+    }
+    return { n, out };
+  };
+  const [white, red, lime] = ['255,255,255', '255,0,0', '0,255,0'];
+  // WPT's css-break/clipping-001: 75px of the box at the foot of the first
+  // column and 75px at the top of the second, and one positioned in it
+  // that starts 25px above it and ends 25px below
+  const { n, out } = await colours(
+    '<div style="columns:2;gap:0;column-fill:auto;width:100px;height:100px">' +
+      '<div style="height:25px"></div><div style="position:relative;' +
+      'overflow:clip;height:150px"><div id="a" style="position:absolute;' +
+      'top:-25px;width:100%;height:200px;background:#00ff00"></div></div>' +
+      '</div>',
+    [
+      [25, 12],
+      [25, 30],
+      [25, 95],
+      [75, 5],
+      [75, 70],
+      [75, 87],
+    ],
+  );
+  assert.deepStrictEqual(out, [white, lime, lime, lime, lime, white]);
+  // and the pointer finds it where it shows
+  const over = (x: number, y: number) =>
+    n.elementAtPoint(x, y) === findById(n.document, 'a');
+  assert.deepStrictEqual(
+    [over(25, 12), over(25, 30), over(75, 70), over(75, 87)],
+    [false, true, true, false],
+  );
+  // WPT's css-break/rounded-clipped-border: the corners of the box are its
+  // first piece's at the top and its last's at the bottom
+  const round = await colours(
+    '<div style="columns:2;gap:0;column-fill:auto;width:200px;height:100px">' +
+      '<div style="overflow:clip;height:200px;border-radius:40px;' +
+      'background:#ff0000"><div style="height:200px;background:#00ff00">' +
+      '</div></div></div>',
+    [
+      [3, 3],
+      [97, 3],
+      [50, 3],
+      [2, 97],
+      [98, 97],
+      [102, 3],
+      [198, 3],
+      [103, 97],
+      [197, 97],
+      [150, 97],
+    ],
+  );
+  assert.deepStrictEqual(round.out, [
+    white,
+    white,
+    lime,
+    lime,
+    lime,
+    lime,
+    lime,
+    white,
+    white,
+    lime,
+  ]);
+  assert.ok(!round.out.includes(red), 'its own background shows nowhere');
+});
+
+test('a fieldset the columns broke is drawn with its own border in each, and round its legend in the first', async () => {
+  // its legend is 40px tall over a border of 4px, drawn from 18px down; the
+  // piece in the first column is 100px of it and the one in the second 64px,
+  // or, where the break clones the edges, 100px and 72px
+  for (const [style, points] of [
+    [
+      '',
+      [
+        [60, 10, 'white'],
+        [60, 20, 'red'],
+        [60, 30, 'blue'],
+        [20, 20, 'lime'],
+        [60, 98, 'blue'],
+        [160, 2, 'blue'],
+        [160, 62, 'red'],
+        [160, 66, 'white'],
+      ],
+    ],
+    [
+      'box-decoration-break:clone;',
+      [
+        [60, 10, 'white'],
+        [60, 20, 'red'],
+        [20, 20, 'lime'],
+        [60, 98, 'red'],
+        [160, 2, 'red'],
+        [160, 6, 'blue'],
+        [160, 70, 'red'],
+        [160, 74, 'white'],
+      ],
+    ],
+  ] as const) {
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}</style>' +
+        '<div style="columns:2;gap:0;column-fill:auto;width:200px;' +
+        'height:100px"><fieldset style="margin:0;padding:0;background:' +
+        `#0000ff;border:4px solid #ff0000;${style}"><legend style="` +
+        'padding:0;width:30px;height:40px;background:#00ff00"></legend>' +
+        '<div style="height:120px"></div></fieldset></div>',
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    for (const [x, y, want] of points) {
+      const [r, g, b] = await pixelsIn(result.ctx, {
+        x: abs.x + x,
+        y: abs.y + y,
+        width: 1,
+        height: 1,
+      });
+      const names: Record<string, string> = {
+        '255,255,255': 'white',
+        '255,0,0': 'red',
+        '0,0,255': 'blue',
+        '0,255,0': 'lime',
+      };
+      const got = names[[r, g, b].join()] ?? [r, g, b].join();
+      assert.strictEqual(got, want, `${style} at ${x},${y}`);
+    }
+  }
+});
+
+test('the client box of a box the columns broke, and how far what it holds reaches, are as if they broke nothing', async () => {
+  // Chrome's scrollWidth, scrollHeight, clientWidth and clientHeight; WPT's
+  // css-multicol/scroll-width-height.tentative. But for a box positioned in
+  // one, which Chrome leaves out of a broken box's area and no other's
+  const sizes = async (columns: string, html: string) => {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div style="columns:4;gap:0;' +
+        `column-fill:auto;width:400px;height:100px;${columns}">${html}</div>`,
+    );
+    const n = view(node);
+    return ['a', 'b'].map((id) => {
+      const r = n.clientBoxOf(findById(n.document, id)!)!;
+      return [r.scrollWidth, r.scrollHeight, r.width, r.height];
+    });
+  };
+  for (const [name, html, want] of [
+    [
+      'a broken box, what it holds past its end and its side',
+      '<div id="a" style="height:250px;border:5px solid;padding:3px">' +
+        '<div id="b" style="height:330px;width:130px"></div></div>',
+      [
+        [133, 333, 90, 256],
+        [130, 330, 130, 330],
+      ],
+    ],
+    [
+      'a box in one column around one that is in three',
+      '<div id="a" style="height:40px">' +
+        '<div id="b" style="height:300px;width:50px"></div></div>',
+      [
+        [100, 300, 100, 40],
+        [50, 300, 50, 300],
+      ],
+    ],
+    [
+      'the room a break left counts',
+      '<div id="a"><div style="height:60px"></div>' +
+        '<div id="b" style="height:90px;contain:size"></div></div>',
+      [
+        [100, 190, 100, 190],
+        [100, 90, 100, 90],
+      ],
+    ],
+    [
+      'a box positioned in it',
+      '<div id="a" style="position:relative;height:150px"><div id="b" ' +
+        'style="position:absolute;top:140px;height:100px;width:10px"></div>' +
+        '</div>',
+      [
+        [100, 240, 100, 150],
+        [10, 100, 10, 100],
+      ],
+    ],
+  ] as const) {
+    assert.deepStrictEqual(await sizes('', html), want, name);
+  }
+  assert.deepStrictEqual(
+    await sizes(
+      'writing-mode:vertical-rl;width:100px;height:400px',
+      '<div id="a" style="block-size:250px">' +
+        '<div id="b" style="block-size:330px;inline-size:50px"></div></div>',
+    ),
+    [
+      [330, 100, 250, 100],
+      [330, 50, 330, 50],
+    ],
+    'a vertical flow',
+  );
+});
+
 test('what is positioned in a box that clips down the columns holds no columns past it, and draws no rule in them', async () => {
   // WPT's css-break/overflow-clip-024: an \`overflow: clip\` multicol box
   // two columns of 100px tall around a box positioned 4600px tall. What
@@ -4831,6 +5038,42 @@ metric(
     assert.deepStrictEqual(await at(350, 50), [255, 255, 255], 'nothing');
   },
 );
+
+test("a table columns broke has a column's background over the whole of its height, a piece of it in each of its cells'", async () => {
+  // WPT's css-break/table/table-col-paint-vrl-rtl: the first half of the
+  // column is one colour and the second another, wherever its rows are
+  const { node, result } = await render(
+    '<!DOCTYPE html><style>body{margin:0;background:#fff}td{padding:0}' +
+      '</style><div style="width:400px;height:100px;columns:4;gap:0;' +
+      'column-fill:auto"><table style="width:100%;border-spacing:0">' +
+      '<col><col style="background:linear-gradient(#00ff00 50%,#0000ff 50%)">' +
+      '<tr style="height:70px"><td></td><td></td></tr>' +
+      '<tr style="height:130px"><td></td><td></td></tr></table></div>',
+    500,
+  );
+  const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+  const LIME = '0,255,0';
+  const BLUE = '0,0,255';
+  const WHITE = '255,255,255';
+  for (const [x, y, colour] of [
+    [75, 10, LIME],
+    [75, 65, LIME],
+    [75, 95, LIME],
+    [25, 50, WHITE],
+    [175, 5, BLUE],
+    [175, 95, BLUE],
+    [125, 50, WHITE],
+    [275, 50, WHITE],
+  ] as const) {
+    const px = await pixelsIn(result.ctx, {
+      x: abs.x + x,
+      y: abs.y + y,
+      width: 1,
+      height: 1,
+    });
+    assert.strictEqual(px.slice(0, 3).join(), colour, `at ${x}, ${y}`);
+  }
+});
 
 metric(
   "a table columns broke has its grid's collapsed borders in the column each row is in",
