@@ -677,6 +677,7 @@ import {
   inOverflowClip,
   intersectionClips,
   apartFromLines,
+  apartAround,
   apartOf,
   carryLayers,
   layered,
@@ -11788,7 +11789,17 @@ export class HtmlViewNode extends Node {
     // 220's "Est. 2003", a fixed `::before`, stands behind its preamble.
     const shift = this._fixedShift(origin);
     const hit = selectionHit(local);
-    deepestAt(tree, local.x, local.y, undefined, shift, hit);
+    deepestAt(
+      tree,
+      local.x,
+      local.y,
+      undefined,
+      shift,
+      hit,
+      null,
+      undefined,
+      this._fonts(),
+    );
     let at: number | null;
     if (hit.text) {
       at = textOffsetAt(hit.text, hit.x, hit.y);
@@ -12761,6 +12772,8 @@ export class HtmlViewNode extends Node {
       this._fixedShift(origin),
       hit,
       this._capturedHoles(tree),
+      undefined,
+      this._fonts(),
     );
     for (
       let box: Box | null =
@@ -15032,7 +15045,17 @@ export class HtmlViewNode extends Node {
     if (!tree) return true;
     const local = this._toDocument(x, y);
     const hit = selectionHit(local);
-    deepestAt(tree, local.x, local.y, undefined, this._fixedShift(), hit);
+    deepestAt(
+      tree,
+      local.x,
+      local.y,
+      undefined,
+      this._fixedShift(),
+      hit,
+      null,
+      undefined,
+      this._fonts(),
+    );
     // nor on a button, which Blink starts no selection from either: a
     // press on one leaves the page's selection where it was, and
     // `window.find()` goes on from there (WPT's inert-with-fullscreen-element,
@@ -15091,6 +15114,7 @@ export class HtmlViewNode extends Node {
       undefined,
       this._capturedHoles(tree),
       every,
+      this._fonts(),
     );
     // the latest of equal keys is painted last, so over the others
     const order = every
@@ -15255,6 +15279,8 @@ export class HtmlViewNode extends Node {
           this._fixedShift(origin),
           undefined,
           this._capturedHoles(tree),
+          undefined,
+          this._fonts(),
         );
     if (hit) {
       // an inline drawing is the shape drawn topmost at the point, by its
@@ -15500,6 +15526,8 @@ export class HtmlViewNode extends Node {
       this._fixedShift(),
       at,
       this._capturedHoles(tree),
+      undefined,
+      this._fonts(),
     );
     const cursor = cursorKeyword(
       (el && tree.styles.get(el)?.style.cursor) ?? null,
@@ -23743,6 +23771,8 @@ export class HtmlViewNode extends Node {
       this._fixedShift(origin),
       hit,
       this._capturedHoles(tree),
+      undefined,
+      this._fonts(),
     );
     let box: Box | null =
       hit.box ?? (hit.run >= 0 ? textBoxAt(tree.textBoxes, hit.run) : null);
@@ -31474,6 +31504,9 @@ function deepestAt(
    *  it was found in, for `elementsFromPoint` (CSSOM View 6), where only
    *  the topmost is the answer. */
   every?: { el: Element; key: readonly number[]; pseudo: boolean }[],
+  /** What an inline box's fragments are as tall as (`fragmentRows`): with
+   *  none, a text on a line is taken over all of the line. */
+  fonts: FontsLike | null = null,
 ): Element | null {
   // what `stacksLayers` and `layerOf` ask, as a paint of the tree has it
   brokenZIndex.any = tree.positionedInline;
@@ -31908,10 +31941,11 @@ function deepestAt(
         context,
         stack,
         clipped,
+        node,
       );
     } else if (node.kind === 'inline') {
       const own = apartOf(node);
-      if (own) walkLines(own.lines, own.skip, context, stack, clipped);
+      if (own) walkLines(own.lines, own.skip, context, stack, clipped, node);
     }
   };
   const walkLines = (
@@ -31920,8 +31954,18 @@ function deepestAt(
     context: readonly number[],
     stack: readonly number[],
     clipped: readonly Box[],
+    /** The block the lines are, or the inline box that is a layer. */
+    owner: Box,
   ): void => {
+    const past = fonts && clipped.length === 0 ? pastLines(owner) : null;
     for (const line of lines) {
+      if (
+        past &&
+        ((y >= line.y - past.above && y < line.y + line.height + past.below) ||
+          (tree.movedInline && SHIFTED_LINES.has(line)))
+      ) {
+        inlinesAt(line, owner, skip !== undefined, context);
+      }
       // its texts and atomics in the document's order, which paint
       // paints them in (`placesOn`): a word an inline-block is under is
       // what the pointer is over
@@ -31979,9 +32023,96 @@ function deepestAt(
         const owner = box?.el;
         if (owner && tree.styles.has(owner)) {
           const key = [...context, HIT_INLINE, at];
-          take(owner, box.style, key, true, text, null, offset, box);
+          // the leading over and under an inline box's text is no part of
+          // its fragment, and is of whatever is around it there: a taller
+          // inline box, or the block (WPT's css/cssom-view/
+          // elementFromPoint-mixed-font-sizes)
+          const over = fonts ? overOnLine(box, line, y, fonts) : box;
+          const el =
+            over === box
+              ? owner
+              : over && (over.el ?? GENERATED_FROM.get(over) ?? null);
+          if (over && el) {
+            take(el, over.style, key, true, text, null, offset, over);
+          }
         }
       }
+    }
+  };
+  // The inline boxes whose fragments on a line the point is in, the outer
+  // under the inner, and all of them under what is on the line: a link's
+  // padding above and below its text is the link's to the pointer, where
+  // the text alone was, and a press on a padded link's edge pressed what
+  // was behind it.
+  const inlinesAt = (
+    line: LineBox,
+    owner: Box,
+    /** Whether inline boxes on these lines are layers, each of which takes
+     *  its own at its turn (`apartAround`). */
+    layers: boolean,
+    context: readonly number[],
+  ): void => {
+    const shifted = tree.movedInline && SHIFTED_LINES.has(line);
+    const layer = owner.kind === 'inline' ? owner : null;
+    let hits: Box[] | null = null;
+    const ask = (from: Box | null, left: number, right: number): void => {
+      if (!shifted && (x < left || x >= right)) return;
+      for (let at = from; at?.kind === 'inline'; at = at.parent) {
+        if (hits?.includes(at)) continue;
+        if (layers && apartAround(at) !== layer) continue;
+        const moved = shifted ? relativeOffsetOf(at) : null;
+        const px = x - (moved?.x ?? 0);
+        if (px < left || px >= right) continue;
+        const rows = fragmentRows(at, line, fonts!);
+        const py = y - (moved?.y ?? 0);
+        if (py >= rows.top && py < rows.bottom) (hits ??= []).push(at);
+      }
+    };
+    for (const text of line.texts) {
+      const natural = text.layout.lines[text.layoutLine];
+      if (!natural) continue;
+      const start =
+        text.drawX +
+        natural.x -
+        (shifted ? (TEXT_SHIFTS.get(text)?.x ?? 0) : 0);
+      for (const run of natural.runs) {
+        const left = start + run.x;
+        if (!shifted && (x < left || x >= left + run.width)) continue;
+        const box = textBoxAt(tree.textBoxes, text.spans.documentAt(run.start));
+        ask(box?.parent ?? null, left, left + run.width);
+      }
+      if (text.trail) {
+        const left = start + natural.width;
+        const box = textBoxAt(tree.textBoxes, text.textEnd - 1);
+        ask(box?.parent ?? null, left, left + text.trail);
+      }
+    }
+    for (const { box } of line.atomics) {
+      ask(
+        box.parent,
+        box.x - box.marginLeft,
+        box.x + box.width + box.marginRight,
+      );
+    }
+    for (const edge of line.edges ?? []) {
+      const { box } = edge;
+      const end = edge.x + edge.width;
+      ask(box.parent, edge.x, end);
+      // and its own but for its margin, which is outside it
+      if ((edge.side === 'start') !== (box.style.direction === 'rtl')) {
+        ask(box, edge.x + box.marginLeft, end);
+      } else ask(box, edge.x, end - box.marginRight);
+    }
+    if (!hits) return;
+    const key = [...context, HIT_INLINE, (order += 1)];
+    const depth = (box: Box): number => {
+      let n = 0;
+      for (let at = box.parent; at?.kind === 'inline'; at = at.parent) n += 1;
+      return n;
+    };
+    for (const at of (hits as Box[]).sort((a, b) => depth(a) - depth(b))) {
+      const el = at.el ?? GENERATED_FROM.get(at);
+      if (el) take(el, at.style, key, false, null, at);
     }
   };
   visit(box, [], [], []);
@@ -31997,6 +32128,75 @@ function deepestAt(
   if (hit) hit.text = viaText;
   return found;
 }
+
+/** An inline box's border box on a line, from its top to its bottom, where
+ *  no relative offset moved it (`fragmentHeights`). */
+function fragmentRows(
+  box: Box,
+  line: LineBox,
+  fonts: FontsLike,
+): { top: number; bottom: number } {
+  const face = fittedFace(faceExtentOf(fonts, box.style), line);
+  const raise = SHIFTED_LINES.has(line) ? raiseOn(line, box) : 0;
+  const baseline = line.y + line.baseline - raise;
+  return {
+    top: baseline - face.ascent - box.padTop - box.borderTop,
+    bottom: baseline + face.descent + box.padBottom + box.borderBottom,
+  };
+}
+
+/**
+ * What a document row on a text's line is on, from the text out: the text's
+ * own box where it is in no inline box or in that box's fragment, else the
+ * nearest inline box around it whose fragment holds the row, else the block
+ * the line is of; null past the block.
+ */
+function overOnLine(
+  text: Box,
+  line: LineBox,
+  y: number,
+  fonts: FontsLike,
+): Box | null {
+  let at = text.parent;
+  if (at?.kind !== 'inline') return text;
+  for (let first = true; at?.kind === 'inline'; at = at.parent) {
+    const { top, bottom } = fragmentRows(at, line, fonts);
+    const moved = SHIFTED_LINES.has(line) ? relativeOffsetOf(at).y : 0;
+    if (y >= top + moved && y < bottom + moved) return first ? text : at;
+    first = false;
+  }
+  while (at && !at.el && !GENERATED_FROM.has(at)) at = at.parent;
+  return at && y >= at.y && y < at.y + at.height ? at : null;
+}
+
+/** How far the inline boxes on a block's lines reach past them, by their
+ *  padding and borders, by the array the lines are. Null where the block
+ *  holds no inline box. */
+function pastLines(owner: Box): { above: number; below: number } | null {
+  let block: Box | null = owner;
+  while (block?.kind === 'inline') block = block.parent;
+  if (!block?.lines) return null;
+  let past = PAST_LINES.get(block.lines);
+  if (past === undefined) {
+    past = null;
+    const stack = block.children.slice();
+    while (stack.length) {
+      const box = stack.pop()!;
+      if (box.kind !== 'inline') continue;
+      past ??= { above: 0, below: 0 };
+      past.above = Math.max(past.above, box.padTop + box.borderTop);
+      past.below = Math.max(past.below, box.padBottom + box.borderBottom);
+      for (const child of box.children) stack.push(child);
+    }
+    PAST_LINES.set(block.lines, past);
+  }
+  return past;
+}
+
+const PAST_LINES = new WeakMap<
+  readonly LineBox[],
+  { above: number; below: number } | null
+>();
 
 const NO_TEXTS: LineText[] = [];
 const NO_BOXES: readonly Box[] = [];
