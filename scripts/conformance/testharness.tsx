@@ -2341,6 +2341,14 @@ async function render(
   if (!page.loaded || stillWaiting(crashtest)) {
     return { page, pixels: null, source: doc.source, error: 'TIMEOUT' };
   }
+  // and for the window's `load`, which the frames the document is loading
+  // hold as well (WPT's adopt-from-image-document): `onLoaded` is of what
+  // the document itself asked for
+  const complete = (): boolean => {
+    const state = handle?.evaluate('document.readyState');
+    return !state || state.threw || state.text.includes('complete');
+  };
+  while (!complete() && performance.now() < deadline) await pump(10);
   // wptrunner waits two animation frames once the document is ready for
   // its screenshot (`reftest-wait_webdriver.js`), and a test that resizes
   // something in a `requestAnimationFrame` without `reftest-wait` counts
