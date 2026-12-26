@@ -33355,6 +33355,7 @@ const FACE_FIELDS = [
   'features',
   // which of a family's faces sets the text (`axes.ts`)
   'slant',
+  'synthesizesBold',
   // marks take room on the line (`finishLine`)
   'emphasis',
   // and so does the hyphen a line wraps with

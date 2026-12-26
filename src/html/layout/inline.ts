@@ -161,6 +161,11 @@ export interface DocumentRun extends TextRun {
   /** `font-optical-sizing: none`, which ntk takes as the run's own and
    *  sets no `opsz` from the size for; absent for `auto`. */
   opticalSizing?: 'none';
+  /** False under `font-synthesis-weight: none`: a face declared lighter than
+   *  the bold asked of it is set at the weight it is declared at, and made no
+   *  bolder (`WebFonts.setting`). Read below the layout cache, as `stretch`
+   *  is; absent for `auto`. */
+  synthesizesBold?: false;
   /** An oblique's angle, in degrees (`fontStyleAngle`), which a face's
    *  `slnt` axis is set at below the layout cache (`axes.ts`); absent for
    *  any other run, and for an `oblique` that says none, which is 14deg. */
@@ -10302,6 +10307,10 @@ export function runFor(
   // and where the size is to set no optical size (CSS Fonts 4, 4.6)
   if (style.fontUnsaidText['font-optical-sizing'] === 'none') {
     run.opticalSizing = 'none';
+  }
+  // and where no bold is made of a face that has none (CSS Fonts 4, 7.6)
+  if (style.passiveInherited['font-synthesis-weight'] === 'none') {
+    run.synthesizesBold = false;
   }
   // and the language system the font shapes it in
   const language = languageSystemOf(style, el);
