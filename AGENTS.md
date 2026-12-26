@@ -9076,7 +9076,10 @@ scroll at a document's load does not yet.
   keep a document (an entry is still of it, and it is no reload), the
   runner whether it may go (`salvageable`: loaded, and nothing open a peer
   would see held — `DomHost.connected`), so **anything new that holds a
-  connection open answers `open` and joins `connected`**. A WebTransport
+  connection open answers `open` and joins `connected`**. A WebSocket of
+  the document's own is asked about again after `pagehide`, which may close
+  it (`salvageable(true)`, `socketsOpen`), and one closing holds nothing;
+  a document that leaves one open is frozen and let go. A WebTransport
   session is not one of them, though a WebSocket is: its spec's context
   cleanup steps end it instead (w3c/webtransport#500), WPT's
   `back-forward-cache-with-open-webtransport-connection` has held a page

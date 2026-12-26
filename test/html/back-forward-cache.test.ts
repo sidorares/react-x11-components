@@ -761,8 +761,41 @@ test("a frame's document in a realm of its own is hidden and shown with the page
   );
 });
 
+test('a document that closes its WebSocket in pagehide is kept, and hears of the close once it is shown again', async () => {
+  // WPT's back-forward-cache-with-open-websocket-connection-and-close-it-in-pagehide:
+  // it was asked whether it had a socket open before its `pagehide`
+  const sockets = new FakeSockets((c) => {
+    setTimeout(() => c.open(), 0);
+  });
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'var ws = new WebSocket("wss://ws.test/");' +
+          'ws.onopen = function () { say("connected"); };' +
+          'ws.onclose = function (e) { say("closed " + e.code); };' +
+          'addEventListener("pagehide", function () { ws.close(); });',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+    undefined,
+    sockets,
+  );
+  await until(doc, 'a connected');
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  assert.equal(doc.session.kept.length, 1, doc.logs.join('\n'));
+  await settle(30);
+  assert.ok(!doc.logs.some((l) => l.startsWith('a closed')));
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 1');
+  await until(doc, 'a closed 1005');
+});
+
 test(
-  'a document with a WebSocket open, or a worker of its with one, unloads; once the socket is closed it is kept',
+  'a document with a WebSocket open past its pagehide, or a worker of its with one, is not kept; once the socket is closed it is',
   { timeout: 120_000 },
   async (t) => {
     let workerAsked = false;
@@ -797,10 +830,11 @@ test(
     await until(doc, 'a connected');
     doc.run('location.href = "b.html";');
     await until(doc, 'b connected');
-    // a socket open keeps it out: it unloads, and the socket goes with it,
-    // going away
-    assert.ok(doc.logs.includes('a pagehide false'), doc.logs.join('\n'));
-    assert.ok(doc.logs.includes('a unload'), doc.logs.join('\n'));
+    // a socket open keeps it out: its `pagehide` may have closed it, and as
+    // it did not, the document goes and the socket with it, going away. Told
+    // it was salvageable, it hears no `unload` (HTML 7.4.2.4)
+    assert.ok(doc.logs.includes('a pagehide true'), doc.logs.join('\n'));
+    assert.ok(!doc.logs.includes('a unload'), doc.logs.join('\n'));
     assert.deepEqual(doc.session.kept, []);
     assert.deepEqual(sockets.connections[0].closes, [[1001, '']]);
     // closed, it is kept

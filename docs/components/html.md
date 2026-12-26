@@ -3241,7 +3241,14 @@ longest ago going first, and one no entry is of any more going as soon as
 that is so: a push from an earlier entry drops the entries ahead, and the
 documents they were of. A document is kept where its scripts run, it has
 loaded, and it holds no WebSocket or peer connection open, its own or a
-worker's, which its server or its peer would see held. A WebTransport
+worker's, which its server or its peer would see held.
+A WebSocket of its own is asked about once its `pagehide` is told, so a page
+that closes its sockets there is kept, and hears their `close` once it is
+shown again.
+One that leaves a socket open goes instead, the socket closed with 1001: it
+has heard `pagehide` with `persisted` true and hears no `unload`, as HTML
+has it.
+A WebTransport
 session does not keep it out, as its spec has it and as Chrome and Safari
 Technology Preview do, where Firefox does not pass WPT's test of it: the
 session ends as the document goes in, after `pagehide`, a worker's and a
