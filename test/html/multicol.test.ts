@@ -386,6 +386,39 @@ test('a box in one that holds the fixed boxes in it spans no columns', async () 
   }
 });
 
+test('a transform put on a box or taken off it changes whether what it holds spans the columns', async () => {
+  // WPT's css-multicol/ancestor-toggle-spanner-001: the box is a stacking
+  // context and holds the absolute boxes in it either way, so a restyle in
+  // place left the box in its column
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-gap:0;width:200px"><div id="a" ' +
+      'style="position:relative;z-index:1;transform:none"><div id="s" ' +
+      'style="column-span:all;height:10px"></div></div></div>',
+  );
+  const el = view(node);
+  const target = findById(el.document, 'a')!;
+  const width = () => el.elementRect(findById(el.document, 's')!)!.width;
+  assert.strictEqual(width(), 200);
+  for (const [transform, wide] of [
+    ['translate(0,5px)', 100],
+    ['none', 200],
+    ['scale(1)', 100],
+  ] as const) {
+    const oldValue = target.attribs.style;
+    target.attribs.style = oldValue.replace(
+      /transform:.*/,
+      `transform:${transform}`,
+    );
+    await act(async () => {
+      el.touchDocument([
+        { type: 'attributes', target, attributeName: 'style', oldValue },
+      ]);
+    });
+    assert.strictEqual(width(), wide, transform);
+  }
+});
+
 test('column-width, the columns shorthand and the gap say how many columns there are and how wide', async () => {
   const columns = async (style: string) => {
     const { node } = await render(

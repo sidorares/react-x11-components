@@ -5137,6 +5137,22 @@ export function containingParent(box: Box): Box | null {
   return BROKEN_BY.get(box) ?? box.parent;
 }
 
+/** Whether a box in a multicol container's columns holds one that asks to
+ *  span them, at any depth of block: what its own style says decides
+ *  whether that one does (`spannedThrough`). */
+export function holdsSpanner(box: Box): boolean {
+  let around = box.parent;
+  while (around && !around.style.columns) around = around.parent;
+  if (!around) return false;
+  const stack = [...box.children];
+  while (stack.length) {
+    const at = stack.pop()!;
+    if (spansColumns(at)) return true;
+    if (at.kind === 'block' && !at.style.columns) stack.push(...at.children);
+  }
+  return false;
+}
+
 /** Whether a block in a multicol container's flow is one a spanner is laid
  *  out through: what its content is, in its turn, is the container's. Not
  *  one that is the containing block of the fixed boxes in it (WPT's
