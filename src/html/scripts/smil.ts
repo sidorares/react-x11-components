@@ -86,6 +86,10 @@ export interface SmilInstall {
   handler(el: unknown, type: string): unknown;
   /** Brings the host up to date with what animation sets now. */
   flush(): void;
+  /** Listens for what the animations' lists name where the document has not
+   *  loaded, whose first update is what does it after: asked before an
+   *  event is dispatched. */
+  hear(): void;
   /** Whether anything in the document animates. */
   active(): boolean;
   /** Brings the host up to date where an animation has an element in classes
@@ -3250,6 +3254,9 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     },
     flush: () => {
       if (any() || pushed.size) flush();
+    },
+    hear: () => {
+      if (!loaded && any()) listenAll();
     },
     active: any,
   };

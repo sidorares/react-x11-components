@@ -520,7 +520,7 @@ test('a repeat between a seek and the update that comes after it is told of', as
        return new Promise(function (go) { setTimeout(go, 50); });
      }).then(function () { return out.slice(out.indexOf('sought')); });`,
   );
-  assert.deepEqual(out, ['sought', 'a repeatEvent 1', 's beginEvent 0']);
+  assert.deepEqual(out, ['sought', 's beginEvent 0', 'a repeatEvent 1']);
 });
 
 test('an event before the document has loaded is after the one before it', async () => {
