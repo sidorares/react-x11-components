@@ -161,6 +161,27 @@ function nestedColor(text: string): string | null {
   return a >= 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${num(a)})`;
 }
 
+/** A legacy colour inside a mix or a relative colour, up to its alpha. */
+const NESTED_RGB =
+  /(rgba?)\((\d+(?:\.\d+)?), (\d+(?:\.\d+)?), (\d+(?:\.\d+)?)/g;
+
+/**
+ * A declaration's value as a page reads it, from the value it is kept as: a
+ * legacy colour inside another, kept with the channels the cascade computes
+ * from (`nestedColor`), has them rounded to the bytes an `rgb()` is written
+ * in, as every engine writes it (WPT's color-valid-color-mix-function).
+ */
+export function colorRead(value: string): string {
+  if (!value.includes('.') || !/color-mix\(|\(from rgb/.test(value)) {
+    return value;
+  }
+  return value.replace(
+    NESTED_RGB,
+    (_, name: string, r: string, g: string, b: string) =>
+      `${name}(${[r, g, b].map((c) => Math.round(Number(c))).join(', ')}`,
+  );
+}
+
 /** Whether a text's first `(` is closed by its last `)`. */
 function closesAtEnd(text: string): boolean {
   let depth = 0;

@@ -247,6 +247,49 @@ async function readBack(cases: [string, string][]): Promise<string[]> {
   return out;
 }
 
+test('a legacy colour inside another reads back in bytes, and is computed from as it was given', async () => {
+  // WPT's color-valid-color-mix-function, color-valid-relative-color and
+  // alpha-color-parsing-valid
+  const page = await scriptedPage(
+    `<style>#r { color: color-mix(in srgb, hsl(180 0% 50%), hsl(180 0% 50%)) }</style>
+    <div id="e"></div><script>
+    var e = document.getElementById('e');
+    var out = [
+      'color-mix(hsl(120deg 10% 20%), hwb(30deg 30% 40%))',
+      'hwb(from hwb(120deg 20% 50% / .5) h w none / alpha)',
+      'alpha(from hsl(120 50% 50%) / 0.5)',
+      'oklch(from hsl(180 0% 50%) l c h)',
+      'color-mix(in srgb, hsl(180 0% 50%), hsl(180 0% 50%))',
+    ].map(function (v) {
+      e.style.color = v;
+      return [e.style.color, getComputedStyle(e).color];
+    });
+    e.style.setProperty('--c', 'color-mix(rgb(1.5, 2.5, 3.5), red)');
+    out.push([e.style.getPropertyValue('--c'),
+      document.styleSheets[1].cssRules[0].style.color]);
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const out = JSON.parse(await page.until('out')) as string[][];
+  page.result.unmount();
+  assert.deepEqual(
+    out.map(([read]) => read),
+    [
+      'color-mix(rgb(46, 56, 46), rgb(153, 115, 77))',
+      'hwb(from rgba(51, 128, 51, 0.5) h w none / alpha)',
+      'alpha(from rgb(64, 191, 64) / 0.5)',
+      'oklch(from rgb(128, 128, 128) l c h)',
+      'color-mix(in srgb, rgb(128, 128, 128), rgb(128, 128, 128))',
+      // a custom property's is as written
+      'color-mix(rgb(1.5, 2.5, 3.5), red)',
+    ],
+  );
+  // 127.5 grey, where 128's is 0.501961
+  assert.equal(out[4][1], 'color(srgb 0.5 0.5 0.5)');
+  assert.equal(
+    out[5][1],
+    'color-mix(in srgb, rgb(128, 128, 128), rgb(128, 128, 128))',
+  );
+});
 test('a value Chromium, Firefox and WebKit all take is kept in the form all three write it back in', async () => {
   const cases: [string, string, string][] = [
     // a tag and a number, the number a math function or a tree count
