@@ -16233,6 +16233,17 @@ export function establishesBFC(box: Box): boolean {
   // reached the frame's edge hung out of it, past the root's padding, and
   // the root came to a margin less than its blocks
   if (framed.any && (FRAMES.has(box) || FRAME_ROOTS.has(box))) return true;
+  // and so is one in another vertical mode, which is no orthogonal flow:
+  // a `sideways-lr` block in a `vertical-lr` one goes beside a float in it
+  // (WPT's slr-alongside-vlr-floats)
+  if (
+    framed.any &&
+    box.parent !== null &&
+    box.kind === 'block' &&
+    style.writingMode !== box.parent.style.writingMode
+  ) {
+    return true;
+  }
   // layout and paint containment make an independent formatting context,
   // and so does being a size container (CSS Conditional 5, 3.1), where
   // its containment applies

@@ -1936,6 +1936,37 @@ metric(
   },
 );
 
+test('a block in another vertical mode than its parent is a formatting context, and goes beside a float in it', async () => {
+  // CSS Writing Modes 4, 3.1: laid out as a block of the flow it was under
+  // the float (WPT's slr-alongside-vlr-floats, srl-alongside-vrl-floats)
+  for (const [outer, inner] of [
+    ['vertical-lr', 'sideways-lr'],
+    ['vertical-rl', 'sideways-rl'],
+  ]) {
+    const { node } = await render(
+      `<style>body{margin:0}</style><div style="writing-mode:${outer};` +
+        'height:100px;width:200px">' +
+        '<div id="f" style="float:left;height:60px;width:50px"></div>' +
+        `<div id="b" style="writing-mode:${inner};height:70px;width:30px">` +
+        '</div></div>' +
+        `<div style="writing-mode:${outer};height:100px;width:200px">` +
+        '<div style="float:left;height:60px;width:50px"></div>' +
+        '<div id="same" style="height:70px;width:30px"></div></div>',
+    );
+    const el = view(node);
+    const f = rectOf(el, 'f');
+    const b = rectOf(el, 'b');
+    // no room for it down the line beside the float, so it is past it
+    if (outer === 'vertical-lr') assert.ok(b.x >= f.x + f.width, `${b.x}`);
+    else assert.ok(b.x + b.width <= f.x, `${b.x}`);
+    // where one in its parent's own mode is under it
+    const same = rectOf(el, 'same');
+    const start = outer === 'vertical-lr' ? same.x : same.x + same.width;
+    assert.strictEqual(start, outer === 'vertical-lr' ? 0 : 200);
+    cleanup();
+  }
+});
+
 metric(
   "a vertical subgrid's text is laid out the same whether or not a frame is elsewhere on the page",
   async () => {
