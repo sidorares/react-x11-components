@@ -2514,7 +2514,10 @@ function layoutDocumentPass(
     if (box.style.position === 'fixed') continue;
     if (clipsFor(box, root).length || inkOnly(box) || atViewport(box)) continue;
     if (inTurn(box)) continue;
-    positionedRight = Math.max(positionedRight, box.x + box.width);
+    // but one with no area, which scrolls nothing (`viewportReach`)
+    if (box.width > 0 && box.height > 0) {
+      positionedRight = Math.max(positionedRight, box.x + box.width);
+    }
     // and what it holds, where it does not clip it: a page set in an
     // absolute wrapper 497px tall runs on below it, and the document with
     // it — design 094 was a window tall and no taller, its text past the
@@ -16201,7 +16204,7 @@ export function intrinsicContained(
 
 /** Whether `content-visibility` skips what a box holds, which is when its
  *  last remembered size stands for its `contain-intrinsic-size`. */
-function skipsItsContents(box: Box): boolean {
+export function skipsItsContents(box: Box): boolean {
   return box.style.skipsContents && containmentApplies(box, CONTAIN_SIZE);
 }
 

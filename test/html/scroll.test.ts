@@ -3312,6 +3312,25 @@ test('a scroll across held where the pane was short is handed over once the box 
   assert.equal(pane.scrollX, 2400, 'taken at the paint the box asked for');
 });
 
+test('a scroll container whose contents are skipped keeps its place for when they are back, and tells no scroll', async () => {
+  // WPT's css-contain/content-visibility/content-visibility-081
+  const told: string[] = [];
+  const { el: node } = await renderScrolled(LIST, 300, 400, {
+    onElementScroll: (element: El) => void told.push(element.attribs.id),
+  });
+  const list = el(node, 's');
+  node.scrollElementTo(list, { y: 200 });
+  told.length = 0;
+  list.attribs.style = 'content-visibility:hidden';
+  node.touchDocument(null);
+  await act();
+  assert.deepEqual(told, []);
+  delete list.attribs.style;
+  node.touchDocument(null);
+  await act();
+  assert.equal(node.scrollStateOf(list)?.y, 200);
+});
+
 test('a layout that leaves a scroll container less to scroll keeps it where that put it, and tells a scroll', async () => {
   // Chromium and Firefox clamp the scroll as the layout ends, and tell it
   // (dom/events/scrolling/scrollend-event-fired-after-layout-clamping)

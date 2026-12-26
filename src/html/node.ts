@@ -475,6 +475,7 @@ import {
   VIEWPORT_STICKY,
   forgetSizesIn,
   isInlineLevel,
+  skipsItsContents,
   anchorsFoundIn,
   threeDParent,
   threeDRoot,
@@ -26927,7 +26928,9 @@ export class HtmlViewNode extends Node {
     const s = this._scale;
     for (const [el, want] of [...this._scrollOffsets]) {
       const box = this._scrollerOf(el);
-      if (!box) continue;
+      // one whose contents are skipped has nothing in it to scroll and keeps
+      // its place for when they are back (WPT's content-visibility-081)
+      if (!box || skipsItsContents(box)) continue;
       const state = scrollStateOf(box);
       const is = {
         x: (state.x - state.originX) / s,
