@@ -544,7 +544,7 @@ export interface FontsLike {
    *  through letter spacing here (`justifiedRuns`). */
   readonly justifies?: boolean | 'rest';
   /** Whether it shares a justified line's room out between Chinese and
-   *  Japanese letters as well as at spaces: ntk's, from 8.31.0. */
+   *  Japanese letters as well as at spaces: ntk's, from 8.32.0. */
   readonly justifiesIdeographs?: boolean;
   match(
     family: string,
