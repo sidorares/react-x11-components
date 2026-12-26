@@ -6,7 +6,7 @@
  * clamped.
  */
 import { collapsed } from './background-shorthand.js';
-import { splitValue } from './parse.js';
+import { splitValue } from './values.js';
 import { readBlockEllipsis } from './style.js';
 
 const LONGHANDS = ['max-lines', 'block-ellipsis', 'continue'] as const;
