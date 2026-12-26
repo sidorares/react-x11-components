@@ -2,7 +2,7 @@
 // pieces of what a break falls inside.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { act, cleanup, renderX11, screen } from 'react-x11/test';
+import { act, cleanup, expectPixel, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
 import { parseColor } from '../../src/html/css/values.js';
@@ -3440,6 +3440,63 @@ test("a multicol container another's columns break has its rules in each piece, 
     [140, 45, 100, 10],
   ]);
 });
+
+metric(
+  "a vertical-lr table's collapsed borders are at its rows' own lines in columns",
+  async () => {
+    // WPT's css-break/table/table-collapsed-borders-paint-vlr-rtl: each row's
+    // border is over the line the row before it ends at, where every line
+    // had the border of the line before. Chrome has the rows at 5 to 55,
+    // 55 on to 35 in the second column, and 35 to 75 there
+    const row = (width: number, color: string): string =>
+      `<tr style="block-size:${width}px">` +
+      `<td style="border:10px solid ${color}"></td></tr>`;
+    const table = (before: number, height: number): string =>
+      '<!DOCTYPE html><style>body{margin:0;background:#ffffff;' +
+      'writing-mode:vertical-lr}td{padding:0}</style>' +
+      '<div style="columns:2;gap:0;column-fill:auto;inline-size:200px;' +
+      `block-size:${height}px"><div style="block-size:${before}px"></div>` +
+      '<table style="border-collapse:collapse;inline-size:100%">' +
+      row(50, '#00ff00') +
+      row(80, '#000000') +
+      row(40, '#0000ff') +
+      '</table></div>';
+    for (const [before, height, points] of [
+      [
+        0,
+        100,
+        [
+          [5, 50, '#00ff00'],
+          [55, 50, '#00ff00'],
+          [35, 150, '#000000'],
+          [75, 150, '#0000ff'],
+          [55, 150, '#ffffff'],
+        ],
+      ],
+      // and in one that is whole in its column
+      [
+        20,
+        240,
+        [
+          [25, 50, '#00ff00'],
+          [75, 50, '#00ff00'],
+          [155, 50, '#000000'],
+          [195, 50, '#0000ff'],
+        ],
+      ],
+    ] as const) {
+      const { node, result } = await render(table(before, height));
+      const { abs } = view(node) as unknown as {
+        abs: { x: number; y: number };
+      };
+      for (const [x, y, colour] of points) {
+        await expectPixel(result.ctx, abs.x + x, abs.y + y, colour, {
+          message: `${before} ${x},${y}`,
+        });
+      }
+    }
+  },
+);
 
 test('a vertical multicol container has its rows of columns and their row rules, a vertical-lr one from its left', async () => {
   // WPT's multicol-gap-decorations-writing-mode and -multi-value-writing-mode:
