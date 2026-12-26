@@ -7106,7 +7106,12 @@ closes a way out a DOM binding opens by accident:
   that document's base, origin, origin root and policies (`SessionInitiator`,
   from the realm whose code is running as the plan is made), kept by the
   document's number for a step back to it or a reload, and the runner takes them
-  over the opener's. A window's and a frame's initial `about:blank` is
+  over the opener's. So is a frame's (`DomHost.blankInitiatorOf`), which has a
+  realm of its own wherever that document's origin is had from another than the
+  document around the frame (`_blankApart`): run in the parent's, no document of
+  its origin could reach it, and it had the parent's policies. **Its base is
+  apart from its address** (`creatorBase`): a `<base>` names whatever origin it
+  likes, and a blank's origin is read from `creator`. A window's and a frame's initial `about:blank` is
   referred by its creator's URL as it stands, whatever its referrer policy
   (HTML 7.3.1.2, step 13): the window's as its first document comes in
   (`adopt`), the frame's as it is made (`_frameDocument`); the first document
