@@ -8703,6 +8703,11 @@ closes a way out a DOM binding opens by accident:
   finds the image by. So **anything new that reads a style image's url as an
   address reads it through `corsOfKey`**, or it reads the modifiers as part
   of the URL.
+  A mask layer's image and a `shape-outside`'s are asked for by CORS whatever
+  their `url()` says (`askedByCors`, CSS Masking 1, 7.1, CSS Shapes 1, 3.2),
+  since a page can tell what they hold by where the lines beside a float go.
+  So **an image whose pixels anything but the paint reads goes through
+  `askedByCors`** as its style is read, or a page reads another origin's.
   The address is every address a redirect took it through, too
   (`ImageResponse.through`, from the result's `redirects`): a no-cors
   response is opaque once its way leaves the origin, wherever it lands, so

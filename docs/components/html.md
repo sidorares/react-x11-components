@@ -9120,6 +9120,8 @@ over the content box, once they are in — the document is laid out again as
 they arrive — and an SVG image what it fills, where its fill's alpha is; a
 linear or a radial gradient is worked out a pixel at a time from its line or
 its rings.
+An image is asked for by CORS, as in a browser, and lines go round the margin
+box of one of another origin that does not let the page have it.
 Only lines go around it: another float and a box with a formatting context of
 its own keep to the margin box.
 Not yet: a float in a vertical writing mode, which keeps its margin box, and
@@ -10621,6 +10623,8 @@ That is how Wikipedia and every design system that draws its icons with CSS
 writes an icon: a `background-color` masked by an SVG.
 A layer whose image has not arrived is transparent, so an icon is not drawn at
 all until its image is, rather than as a solid square.
+A layer's image is asked for by CORS, as in a browser, so one of another
+origin that sends no `Access-Control-Allow-Origin` masks everything away.
 A mask is an image's alpha: `mask-mode: luminance` is read and not honoured,
 and a compositing operator the context has no blend for adds its layer, as all
 of them used to.
