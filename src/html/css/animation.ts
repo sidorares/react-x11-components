@@ -905,21 +905,32 @@ export function easingText(e: Easing): string {
  * One animation of the `animation` shorthand from its longhands' values —
  * duration, easing, delay, iteration count, direction, fill mode, play
  * state and name — each left out where it is the initial one, but the
- * duration where a delay follows it, and `none` where all of them are.
+ * duration where a delay follows it, and `none` where all of them are. One
+ * whose keyword the name is stays, since a keyword is what it can be before
+ * it is a name: `none forwards` is an animation called `forwards`, and
+ * `forwards` alone is none (CSS Animations 1, 4.2).
  */
 export function animationItemText(parts: readonly string[]): string {
   const [duration, easing, delay, count, direction, fill, play, name] = parts;
   const delayed = delay !== '0s';
+  const word = name.toLowerCase();
+  const named = word !== 'none';
   const out: string[] = [];
-  if ((duration !== '0s' && duration !== 'auto') || delayed) {
+  if (
+    (duration !== '0s' && duration !== 'auto') ||
+    delayed ||
+    word === 'auto'
+  ) {
     out.push(duration);
   }
-  if (easing !== 'ease') out.push(easing);
+  if (easing !== 'ease' || (named && parseEasing(word))) out.push(easing);
   if (delayed) out.push(delay);
-  if (count !== '1') out.push(count);
-  if (direction !== 'normal') out.push(direction);
-  if (fill !== 'none') out.push(fill);
-  if (play !== 'running') out.push(play);
+  if (count !== '1' || word === 'infinite') out.push(count);
+  if (direction !== 'normal' || (named && DIRECTIONS.has(word))) {
+    out.push(direction);
+  }
+  if (fill !== 'none' || (named && FILL_MODES.has(word))) out.push(fill);
+  if (play !== 'running' || (named && PLAY_STATES.has(word))) out.push(play);
   if (name !== 'none') out.push(name);
   return out.length ? out.join(' ') : 'none';
 }

@@ -444,6 +444,41 @@ test('adoptedStyleSheets refuses what is no sheet with a TypeError, and hands no
   assert.deepEqual(out, ['TypeError', 'NotAllowedError', 'TypeError', true, 2]);
 });
 
+test("an animation named for one of the shorthand's keywords keeps its name through the shorthand", async () => {
+  // CSS Animations 1, 4.2 (WPT's css-animations/style-animation-parsing and
+  // computed-style-animation-parsing): it read back as the keyword alone
+  const values = [
+    'none forwards',
+    'normal reverse',
+    'running paused',
+    'ease linear',
+    'infinite infinite',
+    '1s none 2s normal normal',
+    'forwards',
+    '2s spin',
+  ];
+  const out = await inPage(
+    '<p id="a"></p><p id="b"></p>',
+    `var a = document.getElementById('a'), b = document.getElementById('b');
+     return ${JSON.stringify(values)}.map(function (v) {
+       a.style.animation = v; b.style.animation = a.style.animation;
+       var named = [a.style.animationName, b.style.animationName];
+       b.style.animation = getComputedStyle(a).animation;
+       return named.concat(b.style.animationName, a.style.animation === b.style.animation).join(' ');
+     });`,
+  );
+  assert.deepEqual(out, [
+    'forwards forwards forwards true',
+    'reverse reverse reverse true',
+    'paused paused paused true',
+    'linear linear linear true',
+    'infinite infinite infinite true',
+    'normal normal normal true',
+    'none none none true',
+    'spin spin spin true',
+  ]);
+});
+
 test('a grid shorthand in cssText is its longhands, read back as the longest shorthand they make', async () => {
   // WPT's css/css-grid/parsing/grid-shorthand-serialization: `cssText`
   // keeps `grid` as its six longhands, as `el.style.grid` does, and writes
