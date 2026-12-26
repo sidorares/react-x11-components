@@ -1379,7 +1379,11 @@ const MARGIN_TAILS = new WeakMap<Box, { from: number; to: number }>();
  *  strip, where that child ends at `under`, what the box's content ends at
  *  as gathered: `under` where there is none. */
 function marginTail(box: Box, under: number): number {
-  if (box.lines?.length) return under;
+  // — not a box of a height of its own, whose room under its content is
+  // its height's, a margin in it or not, and goes on to the next column
+  // (WPT's css-multicol/multicol-fill-auto-block-children-001)
+  if (box.lines?.length || box.style.height !== AUTO || box.style.heightSize)
+    return under;
   let last: Box | null = null;
   for (const child of box.children) if (flows(child)) last = child;
   if (!last || last.marginBottom <= EPS) return under;

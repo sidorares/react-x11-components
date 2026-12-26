@@ -2057,6 +2057,24 @@ test("an HTML element made with a prefix has its local name's interface, and a t
   );
 });
 
+test("an element HTML parsing makes of a name SVG has too, outside a drawing, is HTML's", async () => {
+  // a cell closed from inside a drawing's integration point ends the drawing
+  // (html5lib's pending-spec-changes and webkit01)
+  const doc = await hosted(
+    '<p id="out"></p><table><tr><td><svg><desc><td></desc><circle id="c"></table><script>' +
+      'var c = document.getElementById("c"), r = [c.namespaceURI, c instanceof HTMLUnknownElement, c.parentNode.localName];' +
+      'var p = new DOMParser().parseFromString("<circle>", "text/html").querySelector("circle");' +
+      'r.push(p.namespaceURI);' +
+      'r.push(document.createElementNS("http://www.w3.org/2000/svg", "circle") instanceof SVGCircleElement);' +
+      'document.getElementById("out").textContent = r.join(" ");</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'http://www.w3.org/1999/xhtml true td http://www.w3.org/1999/xhtml true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an attribute the parser adjusts on SVG is in its namespace, with its prefix and local name', async () => {
   const doc = await hosted(
     '<!doctype html><svg xmlns:xlink="http://www.w3.org/1999/xlink" xml:base="b"><use xlink:href="#t"/></svg>' +
@@ -18377,6 +18395,22 @@ test('window.stop() aborts an ongoing navigation: its signal, after dispatch and
   );
 });
 
+test('window.stop() aborts what a frame is loading, and the frame keeps the document a script wrote into', async () => {
+  // HTML 7.4.2.4, "abort a document and its descendants" (WPT's
+  // iframe-initially-empty-is-updated)
+  const doc = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="empty.html"></iframe><script>' +
+      'window[0].document.body.appendChild(document.createElement("div")).appendChild(document.createTextNode("Hello"));' +
+      'window.stop();' +
+      'setTimeout(function () { var f = document.getElementById("f"); document.getElementById("out").textContent = [String(f.contentWindow.location), f.contentDocument.body.textContent].join("|"); }, 300);' +
+      '</script>',
+    { 'empty.html': '<p>empty</p>' },
+  );
+  await waitFor(() =>
+    assert.equal(doc.text('page', 'out'), 'about:blank|Hello'),
+  );
+});
+
 test('navigateerror says where a handler threw, pushState is no hash change, and a navigation started from navigateerror is aborted in turn', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -24017,6 +24051,22 @@ test('an <object> or <embed> in a media element, or in an <object> that shows wh
   assert.deepEqual([...asked].sort(), wanted);
 });
 
+test("a window's child frames are in the order their frames were put in, not in tree order", async () => {
+  // every browser has them so (WPT's indexed-browsing-contexts-01)
+  const doc = await hostedFrames(
+    '<p id="out"></p>' +
+      '<table id="t"><tr><td><iframe id="a"></iframe></td></tr><iframe id="b"></iframe></table>' +
+      '<script>onload = function () {' +
+      '  var c = document.createElement("iframe"); c.id = "c";' +
+      '  document.body.insertBefore(c, document.getElementById("t"));' +
+      '  var r = []; for (var i = 0; i < window.length; i++) r.push(window[i].frameElement.id);' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '};</script>',
+    {},
+  );
+  await waitFor(() => assert.equal(doc.text('page', 'out'), 'a|b|c'));
+});
+
 test("an <object> showing its fallback has no window, and one's window keeps the name it was made with", async () => {
   // HTML 4.8.7 (WPT's object-attributes)
   const doc = await hostedFrames(
@@ -24045,6 +24095,34 @@ test('an <object> whose data is no URL hears error and no load', async () => {
   await waitFor(() => assert.equal(doc.text('page', 'out'), '-error'));
   await settle(30);
   assert.equal(doc.text('page', 'out'), '-error');
+});
+
+test("the window's [[PreventExtensions]] answers false, and other objects are frozen and sealed as ever", async () => {
+  // HTML 7.2.3.6 (WPT's windowproxy-prevent-extensions)
+  assert.deepEqual(
+    await reads(
+      '<p>p</p>',
+      'var r = [];' +
+        'for (var f of [Object.preventExtensions, Object.freeze, Object.seal]) {' +
+        '  try { f(window); r.push("no"); } catch (e) { r.push(e instanceof TypeError); } }' +
+        'r.push(Reflect.preventExtensions(window), Object.isExtensible(window));' +
+        'var o = Object.freeze({ a: 1 }); r.push(Object.isFrozen(o), Reflect.preventExtensions({}),' +
+        '  Object.isSealed(Object.seal({})), Reflect.preventExtensions.name, Object.freeze.name);' +
+        'return r',
+    ),
+    [
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      'preventExtensions',
+      'freeze',
+    ],
+  );
 });
 
 test('a frame’s document reads no sheet from a <style> a <math> holds', async () => {
@@ -33024,6 +33102,25 @@ test('a refresh pragma a script puts in once its document has loaded runs from t
     ),
     '1:/dir/r.html#section 2:/dir/t.txt',
     logs.join('\n'),
+  );
+});
+
+test("a push on a frame's initial about:blank replaces its entry, which history.length does not count", async () => {
+  // HTML 7.4.4, "URL and history update steps" (WPT's
+  // iframe-src-204-pushState-replaceState)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'window.onload = function () { setTimeout(function () {' +
+      '  var before = history.length;' +
+      '  var f = document.createElement("iframe"); document.body.appendChild(f);' +
+      '  f.contentWindow.history.pushState({}, "", "about:blank#foo");' +
+      '  document.getElementById("out").textContent = [history.length - before, f.contentWindow.location.href].join("|");' +
+      '}, 0); };' +
+      '</script>',
+    {},
+  );
+  await waitFor(() =>
+    assert.equal(text('page', 'out'), '0|about:blank#foo', logs.join('\n')),
   );
 });
 

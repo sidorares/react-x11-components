@@ -128,6 +128,8 @@ import {
   shadowRootOf,
   streamingFragment,
   notePreferredSet,
+  frameInserted,
+  frameOrderOf,
 } from '../dom.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -5157,7 +5159,14 @@ export class DomHost {
     if (node instanceof Element) {
       // a namespace the element was made in, where it says one: `~`
       // for none
-      const ns = node.namespace ?? foreignNamespace(node);
+      // and HTML's where it stands in a tree that says so, which an HTML
+      // element of a name SVG has too needs said: the facade takes such a
+      // name with no namespace for SVG's, as one out of every tree is
+      // (html5lib's `<td><svg><desc><td></desc><circle>`)
+      const ns =
+        node.namespace ??
+        foreignNamespace(node) ??
+        (node.parent && !node.name.includes(':') ? XHTML_NS : undefined);
       return ns === undefined
         ? `1|${node.name}`
         : `1|${node.name}\u0000${ns || '~'}`;
@@ -13293,6 +13302,20 @@ export class DomHost {
     // a frame put in whose post-connection steps have yet to run, which
     // holds no navigable until they do (`_connected`)
     // (0: whether any is)
+    // when each of these frames was last put in a tree, which orders a
+    // window's child navigables (`frameInserted`)
+    [
+      'frameOrders',
+      function (op, a, b, c, d) {
+        return text(a)
+          .split(',')
+          .map((id) => {
+            const el = this._node(Number(id));
+            return el instanceof Element ? frameOrderOf(el) : 0;
+          })
+          .join(',');
+      },
+    ],
     [
       'framePending',
       function (op, a, b, c, d) {
@@ -13328,6 +13351,22 @@ export class DomHost {
           !this._initialBlank.has(doc) &&
           !this._s.mediaTypes.get(doc)?.startsWith('image/')
         );
+      },
+    ],
+    // a document's loading stopped (`window.stop()`): the navigations of its
+    // frames still loading are aborted, and each keeps the document it has
+    // (HTML 7.4.2.4, "abort a document and its descendants"; WPT's
+    // iframe-initially-empty-is-updated)
+    [
+      'stopFrames',
+      function (op, a, b, c, d) {
+        const doc = this._node(Number(a));
+        for (const frame of [...this._framesLoading]) {
+          if (this._ownerOf(frame) !== doc) continue;
+          this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
+          this._frameDone(frame);
+        }
+        return null;
       },
     ],
     // the referrer policy of a document of this tree's, which a frame's
@@ -23025,6 +23064,7 @@ export class DomHost {
         else if (el.name === 'link') this._preloadLink(el);
         else {
           this._framesPending.delete(el);
+          frameInserted(el);
           this._frameIn(el, true);
         }
       }
@@ -28378,7 +28418,12 @@ export class DomHost {
         if (request.headers.some(([n]) => n.toLowerCase() === 'range')) {
           answer.rangeRequested = true;
         }
-        if (tainting === 'opaque') return this._opaque(answer);
+        if (tainting === 'opaque') {
+          // whether its request carried credentials, which a cache's
+          // `match` under `credentialless` asks of it (`corp`)
+          if (include) this._credentialed.add(answer);
+          return this._opaque(answer);
+        }
         // a network that followed the redirect itself: where it landed says
         // whether the page's own origin answered
         if (tainting === 'basic' && originOf(answer.url) === page) {
@@ -28712,6 +28757,9 @@ export class DomHost {
    *  `OPAQUE_HELD`: a page that fetches and drops holds no more than that. */
   private _opaques = new Map<number, FetchResponse>();
   private _opaqueSeq = 0;
+  /** The opaque responses whose request carried credentials (Fetch 3.7,
+   *  "cross-origin resource policy check" under `credentialless`). */
+  private _credentialed = new WeakSet<FetchResponse>();
 
   /** What a page sees of a `no-cors` response another origin answered:
    *  nothing, and a number, in a realm that can do something with it. */
@@ -28910,7 +28958,24 @@ export class DomHost {
             // what the number holds stays opaque whatever came with it:
             // `_held` is a field a page can write, and a body it put under
             // its own URL and a type of its own it could read back
-            step.response = this._heldHead(step.held);
+            // with what a `match` holds it to under an embedder policy,
+            // which no page is told (`corp`)
+            const kept = this._opaques.get(step.held);
+            step.response = {
+              ...this._heldHead(step.held),
+              ...(kept && kept.type !== 'opaqueredirect'
+                ? {
+                    corp: {
+                      url: kept.url,
+                      policy: headerOf(
+                        kept.headers,
+                        'cross-origin-resource-policy',
+                      ),
+                      credentialed: this._credentialed.has(kept),
+                    },
+                  }
+                : {}),
+            };
             step.bytes =
               (await this._opaqueBytes(step.held)) ?? new Uint8Array(0);
             delete step.held;
@@ -28921,6 +28986,32 @@ export class DomHost {
         ? await this._seams.caches(origin, ask)
         : this.askCaches(origin, ask);
       if (!answer.responses) return answer;
+      // an opaque answer of another origin this context's embedder policy
+      // keeps out is no answer: the match rejects (Service Workers 1,
+      // "Cache.match": the cross-origin resource policy check)
+      if (
+        (ask.op === 'match' || ask.op === 'matchAll') &&
+        answer.responses.some(
+          (r) =>
+            r.type === 'opaque' &&
+            r.corp !== undefined &&
+            corpBlocked(
+              this._origin(),
+              r.corp.url,
+              r.corp.policy === null
+                ? []
+                : [['cross-origin-resource-policy', r.corp.policy]],
+              registrableSite,
+              this.embedderPolicy,
+              r.corp.credentialed,
+            ),
+        )
+      ) {
+        return {
+          error: 'TypeError',
+          message: 'Cross-Origin-Resource-Policy blocked the response.',
+        };
+      }
       return {
         ...answer,
         responses: answer.responses.map(({ bytes, ...head }) => {
@@ -28952,7 +29043,7 @@ export class DomHost {
                 }
               : {}),
           });
-          const { rangeRequested: _ranged, ...said } = told;
+          const { rangeRequested: _ranged, corp: _corp, ...said } = told;
           return { ...said, held };
         }),
       };

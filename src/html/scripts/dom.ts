@@ -601,6 +601,7 @@ export function installDom(
     'named',
     'holdsDocument',
     'incumbentFrame',
+    'frameOrders',
     'framePending',
     'scriptsSandboxed',
     'refreshSandboxed',
@@ -20954,6 +20955,7 @@ export function installDom(
         },
         // its initial `about:blank` keeps no entries the API shows
         disabled: () => call('frameInitialBlank', frame._id) === true,
+        initial: () => call('frameInitialBlank', frame._id) === true,
         // a `javascript:` URL's script, with the frame's window and document
         // for its globals, as a script of the frame's runs here
         evaluate: (source) => {
@@ -40226,7 +40228,18 @@ export function installDom(
   /** The frames of a list that hold a navigable: all of them, but those
    *  whose post-connection steps have yet to run (`holdsNavigable`). */
   const navigableFrames = (list: Any): Any[] => {
-    const all: Any[] = Array.from(list);
+    let all: Any[] = Array.from(list);
+    // in the order their frames were put in, as browsers have them
+    // (`frameInserted`), not in tree order
+    if (all.length > 1) {
+      const orders = String(
+        call('frameOrders', all.map((f) => f._id).join(',')),
+      )
+        .split(',')
+        .map(Number);
+      const at = new Map(all.map((f, i) => [f, orders[i]]));
+      all = all.slice().sort((x, y) => at.get(x)! - at.get(y)!);
+    }
     if (call('framePending', 0) !== true) return all;
     const out: Any[] = [];
     for (const frame of all) {
@@ -59136,6 +59149,8 @@ export function installDom(
      *  being fully active (`entriesDisabled`): being its frame's initial
      *  `about:blank`, or of an opaque origin. Absent, false. */
     disabled?(): boolean;
+    /** Whether the document is its navigable's initial `about:blank`. */
+    initial?(): boolean;
     /** Whether the session is a top-level traversable's, where a traversal
      *  in the document can be canceled. Absent, false: a frame's. */
     topLevel?(): boolean;
@@ -62031,6 +62046,9 @@ export function installDom(
     }
     // once the state and the URL are found good, and not before
     if (rateLimited(s)) return;
+    // a push on the initial `about:blank` replaces it (HTML 7.4.4, "URL and
+    // history update steps"; WPT's iframe-src-204-pushState-replaceState)
+    if (mode === 'push' && s.ctx.initial?.()) mode = 'replace';
     // the new entry has no Navigation API state, whichever of the two
     // made it (HTML 7.4.4, "URL and history update steps")
     navigateWith(
@@ -62669,6 +62687,7 @@ export function installDom(
         (documentOrigin() === 'null' &&
           !/^file:/i.test(String(call('location')))) ||
         WINDOWS?.blank() === true,
+      initial: () => WINDOWS?.blank() === true,
       topLevel: () => call('topLevel') === true,
       get target() {
         return windowTarget;
@@ -70691,6 +70710,8 @@ export function installDom(
     const running = s.ongoing;
     if (running?.event?._dispatching) running.event.preventDefault();
     abortOngoing(s);
+    // and what its frames are loading, each keeping what it has
+    call('stopFrames', document._id);
     // and the document's fetches: an `XMLHttpRequest` under way hears
     // `abort` in a task of its own, which an `open()` before it takes back
     // (XHR 3.6.6, "handle errors", over Fetch's aborted network error)
@@ -77427,10 +77448,47 @@ export function installDom(
         reflectApply(protoSetOwn, this, [proto]);
       },
     };
+    // and a window's [[PreventExtensions]] answers false (HTML 7.2.3.6), so
+    // `Object.preventExtensions`, `freeze` and `seal` throw on the window
+    // and `Reflect.preventExtensions` answers false; a worker's global is
+    // no window, and takes them (WPT's windowproxy-prevent-extensions)
+    const preventOwn: Any = Object.preventExtensions;
+    const reflectPreventOwn: Any = Reflect.preventExtensions;
+    const freezeOwn: Any = Object.freeze;
+    const sealOwn: Any = Object.seal;
+    const isWindow = (o: Any): boolean => o === G && !workerGlobal;
+    const cannot = (): never => {
+      throw new TypeError('Cannot prevent extensions on a WindowProxy');
+    };
+    const sealing = {
+      preventExtensions(o: Any): Any {
+        if (isWindow(o)) cannot();
+        return preventOwn(o);
+      },
+      reflectPrevent(o: Any): boolean {
+        if (isWindow(o)) return false;
+        return reflectPreventOwn(o);
+      },
+      freeze(o: Any): Any {
+        if (isWindow(o)) cannot();
+        return freezeOwn(o);
+      },
+      seal(o: Any): Any {
+        if (isWindow(o)) cannot();
+        return sealOwn(o);
+      },
+    };
+    Object.defineProperty(sealing.reflectPrevent, 'name', {
+      value: 'preventExtensions',
+    });
     const setter = Object.getOwnPropertyDescriptor(made, '__proto__')!.set;
     for (const [holder, key, value] of [
       [Object, 'setPrototypeOf', made.setPrototypeOf],
       [Reflect, 'setPrototypeOf', made.reflect.setPrototypeOf],
+      [Object, 'preventExtensions', sealing.preventExtensions],
+      [Reflect, 'preventExtensions', sealing.reflectPrevent],
+      [Object, 'freeze', sealing.freeze],
+      [Object, 'seal', sealing.seal],
     ] as [Any, string, Any][]) {
       Object.defineProperty(holder, key, {
         value,

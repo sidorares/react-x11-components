@@ -48,6 +48,8 @@ import type { ResourceResult } from '../resources.js';
 import type { CorsMode } from '../url.js';
 import { wholeBytes } from './host.js';
 import { askCaches, memoryCaches } from '../cache-storage.js';
+import { embedderPolicyOf } from './coop.js';
+import type { EmbedderPolicy } from './coop.js';
 import type {
   HtmlCacheAnswer,
   HtmlCacheAsk,
@@ -160,6 +162,9 @@ interface Version {
   /** What its main script's response said in `Content-Security-Policy`
    *  and its report-only kin, as the headers: its realm's policies. */
   csp: [string, string][];
+  /** What its main script's response said in `Cross-Origin-Embedder-Policy`:
+   *  its realm's embedder policy, as a worker fetched has its response's. */
+  embedder: EmbedderPolicy;
   /** Null until its script has run once. */
   handlesFetch: boolean | null;
   skipWaiting: boolean;
@@ -609,6 +614,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     version.handlesFetch = record.handlesFetch;
     version.referrerPolicy = record.referrerPolicy ?? '';
     version.csp = record.csp ?? [];
+    version.embedder = record.embedder ?? 'unsafe-none';
     version.routes = (record.routes as RouterRule[] | undefined) ?? [];
     for (const script of record.scripts) {
       version.scripts.set(script.url, script);
@@ -631,6 +637,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       scripts: new Map(),
       referrerPolicy: '',
       csp: [],
+      embedder: 'unsafe-none',
       handlesFetch: null,
       skipWaiting: false,
       thread: null,
@@ -666,6 +673,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         scripts: [...v.scripts.values()],
         ...(v.referrerPolicy ? { referrerPolicy: v.referrerPolicy } : {}),
         ...(v.csp.length ? { csp: v.csp } : {}),
+        ...(v.embedder !== 'unsafe-none' ? { embedder: v.embedder } : {}),
         ...(v.routes.length ? { routes: v.routes } : {}),
       };
     this._keeper.store.save({
@@ -997,6 +1005,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         keySecrets: this._latest?.seams.workerSeams().keySecrets ?? [],
         referrerPolicy: version.referrerPolicy,
         csp: version.csp,
+        embedder: version.embedder,
         service: {
           scope: registration.scope,
           worker: this._workerView(version),
@@ -1156,7 +1165,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         false,
         type,
       );
-      const { referrerPolicy: _policy, csp: _csp, ...kept } = script;
+      const {
+        referrerPolicy: _policy,
+        csp: _csp,
+        embedder: _embedder,
+        ...kept
+      } = script;
       version.scripts.set(url, kept);
       return textOf(script.body);
     } catch {
@@ -1307,6 +1321,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     let main: HtmlServiceWorkerScript & {
       referrerPolicy?: string;
       csp?: [string, string][];
+      embedder?: EmbedderPolicy;
     };
     try {
       main = await this._fetchScript(
@@ -1334,9 +1349,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     const version = this._makeVersion(job.script, type, registration);
     // its policy container is its main script's response's (Service
     // Workers 1, "Run Service Worker"), and its script what is kept
-    const { referrerPolicy, csp, ...script } = main;
+    const { referrerPolicy, csp, embedder, ...script } = main;
     version.referrerPolicy = referrerPolicy ?? '';
     version.csp = csp ?? [];
+    version.embedder = embedder ?? 'unsafe-none';
     version.scripts.set(job.script, script);
     version.allows = job.allows;
     const ran = await this._start(version);
@@ -1391,6 +1407,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     HtmlServiceWorkerScript & {
       referrerPolicy: string;
       csp: [string, string][];
+      embedder: EmbedderPolicy;
     }
   > {
     let response: FetchResponse;
@@ -1474,6 +1491,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       // its Content Security Policies, which its realm is held to as one
       // fetched from its response is
       csp: cspHeadersOf(response.headers),
+      // and its embedder policy, which a service worker's realm is under
+      embedder: embedderPolicyOf(response.headers, true),
     };
   }
 
