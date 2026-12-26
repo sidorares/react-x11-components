@@ -5805,8 +5805,12 @@ function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
  * horizontal table's. Not while its root's width is still being found.
  */
 function fillsItsRoot(box: Box, frame: Box, across: number): boolean {
+  // or one its insets stretch it to (`layoutPositioned`)
+  if (box.outOfFlow) {
+    return STRETCHED_ACROSS.has(box) || FLEXED_HEIGHT.has(box);
+  }
   const parent = box.parent;
-  if (!parent || parent.kind !== 'flex' || box.outOfFlow) return false;
+  if (!parent || parent.kind !== 'flex') return false;
   return Number.isFinite(across) || frameGiven(box) !== null;
 }
 
@@ -5829,7 +5833,9 @@ function layFilling(
   const parent = box.parent!;
   const style = frame.style;
   const alongRow =
-    !parent.style.grid && parent.style.flexDirection.startsWith('row');
+    !box.outOfFlow &&
+    !parent.style.grid &&
+    parent.style.flexDirection.startsWith('row');
   const tall =
     Number.isFinite(across) &&
     (alongRow || (style.height === AUTO && !style.heightKeyword));
@@ -13465,7 +13471,11 @@ function positionedIn(
   // position-absolute-fit-content-auto-margin); `stretch` says otherwise,
   // which `selfAligned` leaves to this path (WPT's
   // css-align/abspos/table-align-self-stretch)
-  const fits = box.kind === 'table';
+  // — and the block around one whose rows are laid out in a frame, which is
+  // the table there (`makeFrame`)
+  const frame = framed.any ? FRAMES.get(box) : undefined;
+  const framedTable = frame?.kind === 'table' ? frame : null;
+  const fits = box.kind === 'table' || framedTable !== null;
   const fitsDown = fits && style.alignSelf !== 'stretch';
   const fitsAcross = fits && style.justifySelf !== 'stretch';
   const between =
@@ -13703,12 +13713,11 @@ function positionedIn(
     style.height === AUTO &&
     (style.heightKeyword === null || style.heightKeyword === 'stretch') &&
     (box.kind !== 'replaced' || control) &&
-    (box.kind !== 'table' || !fitsDown) &&
+    (!fits || !fitsDown) &&
     (!boxRatio(box) || stretchedDown);
   // and a table `justify-self: stretch` between two offsets is as wide as
   // they leave, where it would shrink to its columns
-  const across =
-    box.kind === 'table' && !fitsAcross && left !== null && right !== null;
+  const across = fits && !fitsAcross && left !== null && right !== null;
   if (across) STRETCHED_ACROSS.add(box);
   try {
     if (box.kind === 'replaced') {
@@ -13757,6 +13766,13 @@ function positionedIn(
         FLEXED_HEIGHT.delete(box);
       }
     } else layoutOwn(box, ctx, width);
+    if (framedTable) {
+      // and no less than what is in it, whatever its insets leave: the
+      // block around it as wide and as tall as its rows and its columns
+      const least = framedTable.height + box.horizontalExtra;
+      if (least > box.width + 0.01) layoutOwn(box, ctx, least);
+      box.height = Math.max(box.height, framedTable.width + box.verticalExtra);
+    }
   } finally {
     if (across) STRETCHED_ACROSS.delete(box);
   }
@@ -13841,7 +13857,7 @@ function positionedIn(
   }
   let y: number;
   if (alignY) {
-    if (stretches) {
+    if (stretches && !framedTable) {
       box.height = clampHeight(box, fill, content);
       centreButton(box);
     }
@@ -13858,7 +13874,7 @@ function positionedIn(
     // `max-height` moves that, which makes it a height like one set, and
     // the rules run again with it (10.7) — but a table, laid out in that
     // height already, which is no shorter than its rows
-    if (stretches && box.kind !== 'table') {
+    if (stretches && !fits) {
       box.height = clampHeight(box, fill, content);
       centreButton(box);
     }

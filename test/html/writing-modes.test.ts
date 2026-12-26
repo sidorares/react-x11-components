@@ -1836,6 +1836,48 @@ test("a subgrid has no frame, and what is in it is orthogonal to its grid's writ
   );
 });
 
+test('a positioned table orthogonal to its containing block is as large as its content between two insets, and stretched where it says so, never under its content', async () => {
+  // CSS Position 3, 4.1 (WPT's css-align/abspos/table-align-self-stretch and
+  // -justify-self-stretch): the block around its frame was stretched as any
+  // block is, 30 by 30, and cut a larger table's box down to that
+  const sizes: [string, [number, number]][] = [];
+  let source =
+    '<style>body{margin:0}.w{position:relative;width:40px;height:40px;' +
+    'margin-bottom:40px}.t{position:absolute;inset:5px;display:table}' +
+    '.t>i{display:block;width:10px;height:20px}' +
+    '.t>.big{width:50px;height:60px}</style>';
+  for (const [outer, inner] of [
+    ['horizontal-tb', 'vertical-rl'],
+    ['vertical-rl', 'horizontal-tb'],
+  ]) {
+    // `align-self` stretches it down its containing block's block axis
+    const down = outer === 'horizontal-tb';
+    for (const [align, small] of [
+      ['', [10, 20]],
+      ['align-self:stretch', down ? [10, 30] : [30, 20]],
+      ['justify-self:stretch', down ? [30, 20] : [10, 30]],
+    ] as [string, [number, number]][]) {
+      for (const big of [false, true]) {
+        const id = `t${sizes.length}`;
+        source +=
+          `<div class="w" style="writing-mode:${outer}"><div class="t" ` +
+          `id="${id}" style="writing-mode:${inner};${align}">` +
+          `<i${big ? ' class="big"' : ''}></i></div></div>`;
+        sizes.push([`${outer} ${align} ${big}`, big ? [50, 60] : small]);
+      }
+    }
+  }
+  const { node } = await render(source);
+  const el = view(node);
+  assert.deepStrictEqual(
+    sizes.map(([name], i) => {
+      const r = el.elementRect(findById(el.document, `t${i}`)!)!;
+      return [name, [r.width, r.height]];
+    }),
+    sizes,
+  );
+});
+
 test('a horizontal table in a vertical flow is a frame of its own, which turns back what the flow turned', async () => {
   // CSS Writing Modes 4, 7.3: its rows run down the page and its cells
   // across it, with the edges, the spacing and the sizes it has there. It
