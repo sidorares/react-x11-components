@@ -4973,6 +4973,32 @@ test('what runs on out of a spanner in a multicol container the columns about it
   assert.deepStrictEqual([c.x, c.y, c.height], [50, 0, 100]);
 });
 
+test("a table's cell with columns is as tall as they are, its height the least of it and its max-height nothing", async () => {
+  // CSS 2.1, 17.5.3 and 10.7, WPT's css-multicol/table/multicol-table-cell-
+  // height-002, and Chrome's rectangles: six boxes of 20px in two columns
+  for (const [style, height, fourth] of [
+    ['height:0', 60, '50,0'],
+    ['height:40px', 60, '50,0'],
+    ['height:200px', 200, '50,0'],
+    ['height:0;max-height:30px', 60, '50,0'],
+    // and filled with no height to fill to, it is one column of them all
+    ['height:40px;column-fill:auto', 120, '0,60'],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}i{display:block;height:20px}' +
+        '</style><div id="c" style="display:table-cell;columns:2;gap:0;' +
+        `width:100px;${style}"><i></i><i></i><i></i><i id="d"></i><i></i>` +
+        '<i></i></div>',
+    );
+    const n = view(node);
+    const rect = (id: string) =>
+      n.elementRect(findById(n.document, id) as never)!;
+    const d = rect('d');
+    assert.strictEqual(rect('c').height, height, style);
+    assert.strictEqual([d.x, d.y].join(), fourth, style);
+  }
+});
+
 test("a table's cell with columns is a multicol container, as wide as its columns side by side", async () => {
   // CSS Multi-column 1, 2; WPT's css-multicol/table/table-cell-as-multicol
   // and multicol-table-cell-001: a cell is a block container, and its
