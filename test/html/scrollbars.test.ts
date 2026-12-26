@@ -409,7 +409,12 @@ test('a thumb in a vertical flow is where what it shows is, and a press finds it
   // it was drawn from the other end of its track, and looked for where the
   // frame of the flow has it and not where the page does
   for (const bars of ['classic', 'overlay']) {
-    for (const outer of ['vertical-rl', 'vertical-lr', 'sideways-lr']) {
+    for (const outer of [
+      'vertical-rl',
+      'vertical-lr',
+      'sideways-rl',
+      'sideways-lr',
+    ]) {
       for (const inner of [outer, 'horizontal-tb']) {
         const { el } = await renderScrolled(
           '<!doctype html><style>body{margin:0}</style>' +
