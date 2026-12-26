@@ -48,6 +48,7 @@ import {
   animationClock,
 } from '../../src/html/node.js';
 import { Cascade } from '../../src/html/css/cascade.js';
+import { cssomTransform } from '../../src/html/computed.js';
 import {
   timelineTriggersOf,
   triggerActive,
@@ -5058,7 +5059,7 @@ test('two transform lists between', () => {
     null,
     0.5,
   )!;
-  assert.deepStrictEqual(half[0], { by: [5, 0] });
+  assert.deepStrictEqual(half[0], { by: [5, 0], along: 'x' });
   assert.ok('fn' in half[1] && half[1].fn?.kind === 'scale');
   assert.strictEqual((half[1] as { fn: { x: number } }).fn.x, 1.5);
   // a translation by a percentage stays one
@@ -5106,6 +5107,88 @@ test('two transform lists between', () => {
   );
 });
 
+test('a transform between two is read back as the function both were, and as the general one of their kind between any others', () => {
+  // CSS Transforms 2, 14, as Chrome and Safari read a typed value and what
+  // commitStyles() writes (WPT's css-transforms/animation/
+  // transform-interpolation-{computed,inline}-value). Each was translate(),
+  // scale() or rotate() whatever it was written as
+  const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 2 } as never;
+  const list = (v: string) => parseTransform(v, ctx)!;
+  for (const [from, to, typed, written] of [
+    [
+      'translateX(0px)',
+      'translateX(50px)',
+      'translate(25px, 0px)',
+      'translateX(25px)',
+    ],
+    [
+      'translateY(0%)',
+      'translateX(50%)',
+      'translate(25%, 0px)',
+      'translate(25%)',
+    ],
+    [
+      'translate(0%)',
+      'translate(50%, 50%)',
+      'translate(25%, 25%)',
+      'translate(25%, 25%)',
+    ],
+    [
+      'translateZ(-50px)',
+      'translateZ(50px)',
+      'translate3d(0px, 0px, 0px)',
+      'translateZ(0px)',
+    ],
+    [
+      'translate3d(0,0,-50px)',
+      'translateZ(50px)',
+      'translate3d(0px, 0px, 0px)',
+      'translate3d(0px, 0px, 0px)',
+    ],
+    [
+      'translateX(50px)',
+      'translateZ(50px)',
+      'translate3d(25px, 0px, 25px)',
+      'translate3d(25px, 0px, 25px)',
+    ],
+    ['rotate(30deg)', 'rotate(90deg)', 'rotate(60deg)', 'rotate(60deg)'],
+    [
+      'rotateZ(30deg)',
+      'rotateZ(90deg)',
+      'rotate3d(0, 0, 1, 60deg)',
+      'rotateZ(60deg)',
+    ],
+    [
+      'rotate(0deg)',
+      'rotateZ(90deg)',
+      'rotate3d(0, 0, 1, 45deg)',
+      'rotate3d(0, 0, 1, 45deg)',
+    ],
+    [
+      'rotateX(0deg)',
+      'rotateX(90deg)',
+      'rotate3d(1, 0, 0, 45deg)',
+      'rotateX(45deg)',
+    ],
+    ['scale(1)', 'scale(2)', 'scale(1.5, 1.5)', 'scale(1.5)'],
+    ['scaleY(1)', 'scaleY(2)', 'scale(1, 1.5)', 'scaleY(1.5)'],
+    ['scaleX(2)', 'scaleY(3)', 'scale(1.5, 2)', 'scale(1.5, 2)'],
+    ['scaleZ(1)', 'scale(2)', 'scale3d(1.5, 1.5, 1)', 'scale3d(1.5, 1.5, 1)'],
+    ['skewX(0deg)', 'skewX(60deg)', 'skewX(30deg)', 'skewX(30deg)'],
+    [
+      'skew(45deg, 0deg)',
+      'skew(0deg, 45deg)',
+      'skew(22.5deg, 22.5deg)',
+      'skew(22.5deg, 22.5deg)',
+    ],
+  ]) {
+    const half = interpolateTransforms(list(from), list(to), 0.5)!;
+    const name = `${from} to ${to}`;
+    assert.strictEqual(cssomTransform(half, 2), typed, name);
+    assert.strictEqual(cssomTransform(half, 2, true), written, name);
+  }
+});
+
 test('two transform lists between, out of the plane', () => {
   const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
   const list = (v: string) => parseTransform(v, ctx)!;
@@ -5125,6 +5208,7 @@ test('two transform lists between, out of the plane', () => {
     y: 1,
     z: 0,
     angle: 20,
+    along: 'y',
   });
   assert.ok('solid' in half && close(half.solid, rotate4(0, 1, 0, 20)));
   // a turn of none is about any axis: 219's sign turns back in the plane
@@ -5176,6 +5260,69 @@ test('two transform lists between, out of the plane', () => {
       0.5,
     ),
     [{ by: [5, 0], z: 50 }],
+  );
+});
+
+test("a gap's rule runs its width and its colour, a list of them value by value, and starts no transition from itself", async (t) => {
+  // WPT's css-multicol column-rule-width-interpolation and -color-, and
+  // css-gaps rule-width-interpolation-repeaters
+  const doc = await running(
+    t,
+    '<!DOCTYPE html><style>' +
+      '#c{color:rgb(70,170,70);transition:all 1s linear}' +
+      '@keyframes wide{to{column-rule-width:20px}}' +
+      '@keyframes red{to{column-rule-color:rgb(170,70,70)}}' +
+      '@keyframes odd{from{column-rule-width:3px}' +
+      'to{column-rule-width:20px}}' +
+      '@keyframes many{from{row-rule-width:10px}' +
+      'to{row-rule-width:20px,repeat(2,30px)}}' +
+      '@keyframes auto{from{row-rule-width:1px,repeat(auto,10px)}' +
+      'to{row-rule-width:3px,repeat(auto,20px,30px)}}' +
+      '@keyframes parts{from{row-rule-width:1px,repeat(auto,10px)}' +
+      'to{row-rule-width:repeat(auto,20px)}}' +
+      'p{color:rgb(70,170,70);column-rule-width:10px;animation:1s linear}' +
+      '#w{animation-name:wide}#r{animation-name:red}#m{animation-name:many}' +
+      '#a{animation-name:auto}#p{animation-name:parts}' +
+      '#o{animation-name:odd}</style>' +
+      '<p id="w"><p id="r"><p id="m"><p id="a"><p id="p"><p id="o">' +
+      '<div id="c"></div>',
+  );
+  const read = (id: string, name: string) =>
+    doc.el.computedStyle(findById(doc.el.document, id)!)![name];
+  await doc.at(520);
+  const half = [
+    read('w', 'column-rule-width'),
+    read('r', 'column-rule-color'),
+    read('m', 'row-rule-width'),
+    read('a', 'row-rule-width'),
+  ].map((v) => v.replace(/[\d.]+/g, (n) => String(Math.round(Number(n)))));
+  assert.deepStrictEqual(half, [
+    '15px',
+    'rgb(121, 119, 70)',
+    '15px, 20px, 20px',
+    '2px, repeat(auto, 15px, 20px)',
+  ]);
+  assert.strictEqual(
+    read('p', 'row-rule-width'),
+    'repeat(auto, 20px)',
+    'over at the middle, the parts of the lists not alike',
+  );
+  // whole pixels, as a border's width computes: 11.57px
+  assert.strictEqual(read('o', 'column-rule-width'), '11px');
+  // the same rule said again, and the colour it is drawn in alone
+  const el = findById(doc.el.document, 'c')!;
+  el.attribs.style = 'column-rule-width:medium;color:rgb(0,0,0)';
+  doc.el.touchDocument([
+    { type: 'attributes', target: el, attributeName: 'style', oldValue: null },
+  ]);
+  await act();
+  await doc.at(536);
+  assert.deepStrictEqual(
+    doc.el
+      .takeCssEvents()
+      .filter((e) => e.type === 'transitionrun' && e.element === el)
+      .map((e) => e.name),
+    ['color'],
   );
 });
 
@@ -7178,7 +7325,7 @@ test('a scroll-driven animation that moves its box is sampled again when its scr
   );
   assert.ok(styled > 0, 'a frame samples it where its scroller is now');
   const at = doc.style('a').transform;
-  assert.strictEqual(JSON.stringify(at), JSON.stringify([{ by: [0, 200] }]));
+  assert.deepStrictEqual(at, [{ by: [0, 200], along: 'y' }]);
 });
 
 test("a CSS animation's frames are added onto what is under them as its animation-composition says", async () => {
@@ -7195,7 +7342,11 @@ test("a CSS animation's frames are added onto what is under them as its animatio
   );
   await act();
   const transform = (id: string) => styleOf(node, id).transform;
-  assert.deepStrictEqual(transform('a')?.[0], { by: [100, 0] }, 'added onto');
+  assert.deepStrictEqual(
+    transform('a')?.[0],
+    { by: [100, 0], along: 'x' },
+    'added onto',
+  );
   assert.strictEqual(transform('a')?.length, 2);
   assert.strictEqual(transform('r')?.length, 1, 'and replaced where not');
 });

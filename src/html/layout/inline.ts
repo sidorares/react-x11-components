@@ -46,6 +46,13 @@ import {
 } from '../css/style.js';
 import { inkColor, isTransparent, parseColor, resolve } from '../css/values.js';
 import { passiveValue } from '../css/passive-properties.js';
+import {
+  type Hyphenator,
+  type HyphenLimits,
+  hyphenatorFor,
+  hyphenLimits,
+  hyphenPlaces,
+} from './hyphenation.js';
 import { overEdge, underEdge } from '../css/text-box.js';
 import { slantOf } from '../fonts.js';
 import {
@@ -196,6 +203,10 @@ export interface DocumentRun extends TextRun {
    *  (`axes.ts`). Absent where the run's style says none, and for
    *  `ic-height`, which is an em in every face. */
   adjustBy?: 'ex-height' | 'cap-height' | 'ch-width' | 'ic-width';
+  /** A run of a `break-spaces` line, whose spaces are no-break spaces to the
+   *  engine: its text as written (`keptRun`), which says where it may break
+   *  (`widestPiece`). Absent for any other run. */
+  asWritten?: string;
 }
 
 /** A run with `text-autospace` room in its letter spacing, in ems of its
@@ -834,7 +845,7 @@ export function lineRuns(
       out.push(
         start === from && end === to
           ? run
-          : { ...run, text: run.text.slice(start - from, end - from) },
+          : slicedRun(run, start - from, end - from),
       );
     }
     from = to;
@@ -854,6 +865,9 @@ export function lineRuns(
  * kana and their hyphens are moved by `line-break` (`word-break.ts`), and a
  * dictionary's letters are another breaker's.
  *
+ * A space `break-spaces` keeps (`asWritten`) is room on its piece, and a
+ * line may break after it, between two of them as well.
+ *
  * A text with a hyphen or a question mark in it is no text of spaces alone
  * (`spaceBreaksOnly`), nor one a `<strong>` runs through with no room of
  * its own, and each was probed a line a word: a long ProseMirror document,
@@ -861,21 +875,42 @@ export function lineRuns(
  * of layouts, which held Speedometer's TipTap task past its time on a Mac.
  */
 export function widestPiece(fonts: FontsLike, runs: TextRun[]): number | null {
+  // what is written, which a `break-spaces` run's no-break spaces are not
   let text = '';
+  const written: string[] = [];
   for (const run of runs) {
-    for (let i = 0; i < run.text.length; i += 1) {
-      const c = run.text.charCodeAt(i);
+    const kept = (run as DocumentRun).asWritten;
+    const own = kept ?? run.text;
+    // cut apart from the text it was made from, it says nothing
+    if (own.length !== run.text.length) return null;
+    for (let i = 0; i < own.length; i += 1) {
+      const c = own.charCodeAt(i);
       if (c === 0xad || (c >= 0x590 && (c < 0x1e00 || c > 0x2bff))) {
         return null;
       }
+      // a kept tab is as wide as where it stands on its line
+      if (c === 9 && kept !== undefined) return null;
     }
-    text += run.text;
+    written.push(own);
+    text += own;
   }
   if (!text) return 0;
   const cut = new Set<number>();
   const breaker = new LineBreaker(text);
   for (let bk = breaker.nextBreak(); bk; bk = breaker.nextBreak()) {
     if (bk.position < text.length) cut.add(bk.position);
+  }
+  // a line breaks after each space `break-spaces` keeps, between two of
+  // them as well (CSS Text 3, 4.1.3), and the space takes its room
+  let from = 0;
+  for (let k = 0; k < runs.length; k += 1) {
+    const own = written[k];
+    if ((runs[k] as DocumentRun).asWritten !== undefined) {
+      for (let i = 0; i < own.length; i += 1) {
+        if (own[i] === ' ' && from + i + 1 < text.length) cut.add(from + i + 1);
+      }
+    }
+    from += own.length;
   }
   let at = 0;
   const pieces = runs.map((run) => {
@@ -1015,6 +1050,10 @@ type Item =
       /** A bidi control `unicode-bidi` stands for (`bidiControls`): laid
        *  out, and no text of the document's. */
       control?: true;
+      /** Where the run's text has a soft hyphen `hyphens: auto` put there
+       *  (`hyphenated`), ascending: laid out, and no text of the
+       *  document's either. */
+      hyphens?: readonly number[];
     }
   | { kind: 'atomic'; box: Box }
   | { kind: 'edge'; box: Box; side: 'start' | 'end'; width: number }
@@ -2000,6 +2039,13 @@ function layLinesOf(
   reopenAfterBreaks(items);
   if (options.firstLine) firstLineColour(items, options.firstLine);
   if (options.prettyAt) separateAt(items, options.prettyAt);
+  // the last of the passes over the text, since the soft hyphens it puts in
+  // are at no place of the document's: into items of their own, as what
+  // reads the paragraph's after its lines knows nothing of them
+  const plain = items;
+  if (wraps(blockStyle) && !breakSpaced && !vertical) {
+    items = hyphenated(items, fonts);
+  }
 
   const style = blockStyle;
   // and what its `text-overflow` is read from, which an anonymous block's
@@ -2009,15 +2055,16 @@ function layLinesOf(
   // a line may break between any two letters, an edge between them or not
   const breaksAnywhere =
     style.wordBreak === 'break-all' || style.lineBreakAnywhere;
-  const pretty = options.prettyAt
-    ? null
-    : prettySetting(
-        block,
-        items,
-        options,
-        keepsSpaces || breaksAnywhere,
-        wrapWords,
-      );
+  const pretty =
+    options.prettyAt || items !== plain
+      ? null
+      : prettySetting(
+          block,
+          items,
+          options,
+          keepsSpaces || breaksAnywhere,
+          wrapWords,
+        );
   const base = {
     family: style.fontFamily,
     size: style.textSize,
@@ -2286,11 +2333,7 @@ function layLinesOf(
     let runs: TextRun[] = [];
     let spans = new SpanMap();
     for (const item of textItems) {
-      spans.add(
-        item.start,
-        item.run.text.length,
-        item.control ? null : item.box,
-      );
+      spans.addText(item);
       runs.push(item.run);
     }
     // justified lines fill their width, so where all but the last are,
@@ -2321,6 +2364,7 @@ function layLinesOf(
       style.textJustify !== 'inter-character' &&
       engineJustifies(
         fonts,
+        runs,
         layoutOptions,
         options.width,
         justifyOption(justifyRest, justifyLast),
@@ -3630,13 +3674,9 @@ function layoutSpaced(
       spans.add(doc, 1, null);
       runs.push(spacerRun(fonts, style, item.width));
     } else if (item.kind === 'text') {
-      spans.add(
-        item.start,
-        item.run.text.length,
-        item.control ? null : item.box,
-      );
+      const end = spans.addText(item);
       runs.push(item.run);
-      if (!item.control) doc = item.start + item.run.text.length;
+      if (!item.control) doc = end;
     }
   }
   const layoutOptions = {
@@ -3947,7 +3987,7 @@ function layoutChunked(
 
   for (const item of items) {
     let text = item.run.text;
-    let docStart = item.start;
+    let done = 0;
     while (text.length) {
       // Scan up to the budgets, remembering the last newline: the split has
       // to land just after one for the chunking to be exact.
@@ -3972,7 +4012,7 @@ function layoutChunked(
         chunkRuns.push(
           text === item.run.text ? item.run : { ...item.run, text },
         );
-        chunkSpans.add(docStart, text.length, item.box);
+        chunkSpans.addText(item, done);
         chars = taken;
         hardLines = lines2;
         break;
@@ -3988,17 +4028,17 @@ function layoutChunked(
         const next = text.indexOf('\n', i);
         const end = next < 0 ? text.length : next + 1;
         chunkRuns.push({ ...item.run, text: text.slice(0, end) });
-        chunkSpans.add(docStart, end, item.box);
+        chunkSpans.addText(item, done, done + end);
         flush();
-        docStart += end;
+        done += end;
         text = text.slice(end);
         continue;
       }
       const cut = lastBreak + 1;
       chunkRuns.push({ ...item.run, text: text.slice(0, cut) });
-      chunkSpans.add(docStart, cut, item.box);
+      chunkSpans.addText(item, done, done + cut);
       flush();
-      docStart += cut;
+      done += cut;
       text = text.slice(cut);
     }
   }
@@ -4111,10 +4151,7 @@ function layoutBreakSpaces(
         hi - lo,
         item.control ? null : item.box,
       );
-      if (keepsBreakSpaces(item)) {
-        const piece = own[at];
-        own[at] = { ...piece, text: piece.text.replace(/ /g, '\u00a0') };
-      }
+      if (keepsBreakSpaces(item)) own[at] = keptRun(own[at]);
       at += 1;
     }
     // a layout of its own, which two lines of the same text would share
@@ -4132,6 +4169,18 @@ function layoutBreakSpaces(
     from = to;
   }
   return { lines, height: y, width: widest };
+}
+
+/** A run as a `break-spaces` line is laid out: its spaces as no-break
+ *  spaces, which an engine measures, aligns and never hangs, and its text as
+ *  written beside it, which says where it breaks (`widestPiece`). */
+function keptRun(run: TextRun): TextRun {
+  if (!run.text.includes(' ')) return run;
+  return {
+    ...run,
+    text: run.text.replace(/ /g, '\u00a0'),
+    asWritten: run.text,
+  } as DocumentRun;
 }
 
 /** Whether a text of a paragraph breaks where UAX #14 does not say: the
@@ -4158,10 +4207,16 @@ function breaksOwnWay(items: readonly Item[]): boolean {
 /** Whether a box's text is in the Chinese or Japanese writing system, by
  *  its content language (`CJK_WRITING`). */
 function writtenInCjk(box: Box): boolean {
+  return CJK_WRITING.test(contentLanguage(box));
+}
+
+/** The content language of a box's text: its element's, or the nearest
+ *  one's around it. */
+function contentLanguage(box: Box): string {
   for (let at: Box | null = box; at; at = at.parent) {
-    if (at.el) return CJK_WRITING.test(languageOf(at.el));
+    if (at.el) return languageOf(at.el);
   }
-  return false;
+  return '';
 }
 
 /**
@@ -4404,10 +4459,7 @@ function layoutOwnBreaks(
       );
       // the spaces `break-spaces` keeps as no-break spaces, which an
       // engine measures, aligns and never hangs (`layoutBreakSpaces`)
-      if (rules[k].breakSpaces) {
-        const run = own[piece];
-        own[piece] = { ...run, text: run.text.replace(/ /g, '\u00a0') };
-      }
+      if (rules[k].breakSpaces) own[piece] = keptRun(own[piece]);
       piece += 1;
     }
     // a layout of its own, as a `break-spaces` line is
@@ -7942,6 +7994,122 @@ function reopenAfterBreaks(items: Item[]): void {
   }
 }
 
+/**
+ * A paragraph's items with a soft hyphen at each place `hyphens: auto` may
+ * break a word (CSS Text 3, 5.4), which the engine then breaks at, and ends
+ * the line in a hyphen, as at one the author wrote. New items, where any
+ * word has a place, and the same ones where none does. Inside a run, and
+ * not a run of its own: a line's width is its runs' parts of it each rounded
+ * up (`PARAGRAPH_FIT`), and a word cut at each place no longer fitted the
+ * room it fits.
+ *
+ * Text that breaks where UAX #14 does not say goes its own way
+ * (`breaksOwnWay`), with no hyphen in it, and nothing is hyphenated by an
+ * engine that would draw none (`drawsHyphens`).
+ */
+function hyphenated(items: Item[], fonts: FontsLike): Item[] {
+  const auto = items.find(
+    (item): item is Extract<Item, { kind: 'text' }> =>
+      isText(item) &&
+      !item.control &&
+      item.box.style.passiveInherited['hyphens'] === 'auto',
+  );
+  if (!auto || breaksOwnWay(items) || !drawsHyphens(fonts, auto.run)) {
+    return items;
+  }
+  let out: Item[] | null = null;
+  for (let i = 0; i < items.length; i += 1) {
+    // the text to the next thing that is none, which a word may run through
+    const from = i;
+    let text = '';
+    const ends: number[] = [];
+    for (; i < items.length; i += 1) {
+      const item = items[i];
+      if (!isText(item) || item.control) break;
+      text += item.run.text;
+      ends.push(text.length);
+    }
+    if (!text) continue;
+    const said = new Map<number, ReturnType<typeof hyphenation>>();
+    let k = 0;
+    const itemAt = (offset: number): number => {
+      while (k > 0 && offset < ends[k - 1]) k -= 1;
+      while (offset >= ends[k]) k += 1;
+      return k;
+    };
+    const places = hyphenPlaces(text, (offset) => {
+      const n = itemAt(offset);
+      let known = said.get(n);
+      if (known === undefined) {
+        const item = items[from + n] as Extract<Item, { kind: 'text' }>;
+        known = hyphenation(item);
+        said.set(n, known);
+      }
+      return known;
+    });
+    if (!places.length) continue;
+    out ??= items.slice();
+    let next = 0;
+    let start = 0;
+    ends.forEach((end, n) => {
+      const item = items[from + n] as Extract<Item, { kind: 'text' }>;
+      let own = '';
+      let at = start;
+      const hyphens: number[] = [];
+      // one between two items is the end of the first, whose style it has
+      for (; next < places.length && places[next] <= end; next += 1) {
+        own += text.slice(at, places[next]);
+        hyphens.push(own.length);
+        own += '\u00ad';
+        at = places[next];
+      }
+      if (hyphens.length) {
+        own += text.slice(at, end);
+        const run = { ...item.run, text: own };
+        out![from + n] = { ...item, run, length: own.length, hyphens };
+      }
+      start = end;
+    });
+  }
+  return out ?? items;
+}
+
+const DRAWS_HYPHENS = new WeakMap<object, boolean>();
+
+/** Whether an engine ends a line it breaks at a soft hyphen in a hyphen, as
+ *  ntk's does from 8.30.0 and no native one does yet: asked of it once. */
+function drawsHyphens(fonts: FontsLike, { family }: TextRun): boolean {
+  const engine = fonts.engine ?? fonts;
+  let draws = DRAWS_HYPHENS.get(engine);
+  if (draws === undefined) {
+    const { lines } = fonts.layout(
+      [{ text: 'a\u00ada', family, size: 16 }],
+      {},
+      { maxWidth: 1, overflowWrap: 'normal' },
+    );
+    const runs = (lines[0] as { runs?: readonly { hyphen?: boolean }[] })?.runs;
+    draws = lines.length === 2 && !!runs?.some((run) => run.hyphen);
+    DRAWS_HYPHENS.set(engine, draws);
+  }
+  return draws;
+}
+
+/** What hyphenates a text item, and its limits: null where its `hyphens` is
+ *  not `auto`, it does not wrap, or its language has no patterns. */
+function hyphenation(
+  item: Extract<Item, { kind: 'text' }>,
+): { language: Hyphenator; limits: HyphenLimits } | null {
+  const { style } = item.box;
+  const inherited = style.passiveInherited;
+  if (inherited['hyphens'] !== 'auto' || !wraps(style)) return null;
+  const language = hyphenatorFor(contentLanguage(item.box));
+  if (!language) return null;
+  const said = passiveValue(inherited, 'hyphenate-limit-chars');
+  return { language, limits: hyphenLimits(said, language.after) };
+}
+
+const NO_HYPHENS: readonly number[] = [];
+
 function hasControls(items: Item[]): boolean {
   for (const item of items)
     if (item.kind === 'text' && item.control) return true;
@@ -10765,6 +10933,32 @@ class SpanMap {
     this.laidOut += length;
   }
 
+  /** A text item's part of the laid-out text, from `from` to `to` in its
+   *  run, less the soft hyphens in it that are none of the document's
+   *  (`hyphenated`). Answers where in the document it ends. */
+  addText(
+    item: Extract<Item, { kind: 'text' }>,
+    from = 0,
+    to = item.run.text.length,
+  ): number {
+    const box = item.control ? null : item.box;
+    let doc = item.start + from;
+    let at = from;
+    for (const hyphen of item.hyphens ?? NO_HYPHENS) {
+      if (hyphen < from) {
+        doc -= 1;
+        continue;
+      }
+      if (hyphen >= to) break;
+      if (hyphen > at) this.add(doc, hyphen - at, box);
+      doc += hyphen - at;
+      this.add(doc, 1, null);
+      at = hyphen + 1;
+    }
+    if (to > at) this.add(doc, to - at, box);
+    return doc + to - at;
+  }
+
   /** Give a line's text the gaps in its part of the laid-out text, where
    *  it has any. Set after the text is made rather than spread into it: a
    *  spread in an object literal costs every line that has none. */
@@ -10840,7 +11034,7 @@ function segmentFrom(items: Item[], index: number, offset: number): Segment {
     if (item.kind !== 'text') break;
     const text = skip > 0 ? item.run.text.slice(skip) : item.run.text;
     if (text) {
-      spans.add(item.start + skip, text.length, item.control ? null : item.box);
+      spans.addText(item, skip);
       runs.push(skip > 0 ? { ...item.run, text } : item.run);
     }
     skip = 0;
@@ -11225,9 +11419,8 @@ function ellipsized(
   for (const item of items) {
     if (left <= 0) break;
     const length = Math.min(item.run.text.length, left);
-    spans.add(item.start, length, item.control ? null : item.box);
+    at = spans.addText(item, 0, length);
     left -= length;
-    at = item.start + length;
   }
   // one piece, which breaks at none of its spaces: a block ellipsis wider
   // than its line stays on it, and runs past it for `text-overflow` to cut
@@ -11968,13 +12161,29 @@ function sliceRuns(
   for (const run of runs) {
     const next = at + run.text.length;
     if (next > from && at < to) {
-      const text = run.text.slice(Math.max(0, from - at), to - at);
-      out.push(text === run.text ? run : { ...run, text });
+      const lo = Math.max(0, from - at);
+      const hi = Math.min(run.text.length, to - at);
+      out.push(
+        lo === 0 && hi === run.text.length ? run : slicedRun(run, lo, hi),
+      );
     }
     at = next;
     if (at >= to) break;
   }
   return out;
+}
+
+/** A run's text from one code unit to another, and its text as written
+ *  with it where it has one. */
+function slicedRun(run: TextRun, from: number, to: number): TextRun {
+  const written = (run as DocumentRun).asWritten;
+  return written === undefined
+    ? { ...run, text: run.text.slice(from, to) }
+    : ({
+        ...run,
+        text: run.text.slice(from, to),
+        asWritten: written.slice(from, to),
+      } as DocumentRun);
 }
 
 /** Whether anything but whitespace lies past a code-unit offset into the
@@ -12898,7 +13107,11 @@ function justifiedLayout(
   // separators, from the shaping the paragraph keeps — where spacing every
   // space through letter spacing shaped the text again at every width
   const mode = justifyOption(rest, last);
-  if (!chars && engineJustifies(fonts, options, width, mode) && !skip?.size) {
+  if (
+    !chars &&
+    engineJustifies(fonts, runs, options, width, mode) &&
+    !skip?.size
+  ) {
     const out = fonts.layout(runs, base, { ...options, justify: mode });
     LAYOUT_RUNS.set(out, runs);
     return { layout: out, runs };
@@ -12921,9 +13134,12 @@ function justifiedLayout(
 }
 
 /** Whether the engine sets a layout's lines to fill `width` itself: one
- *  that says it takes `justify`, laying out at that width. */
+ *  that says it takes `justify`, laying out at that width. Not text with a
+ *  soft hyphen in it, whose glyph is a space's to ntk 8.31: it opened a gap
+ *  there as between two words (WPT's text-align-justify-shy-001). */
 function engineJustifies(
   fonts: FontsLike,
+  runs: readonly TextRun[],
   options: Parameters<FontsLike['layout']>[2],
   width: number,
   mode: true | 'last' | 'all',
@@ -12932,7 +13148,8 @@ function engineJustifies(
     (fonts.justifies === true ||
       (fonts.justifies === 'rest' && mode === true)) &&
     options.maxWidth !== undefined &&
-    Math.abs(options.maxWidth - width) < 1e-9
+    Math.abs(options.maxWidth - width) < 1e-9 &&
+    !runs.some((run) => run.text.includes('\u00ad'))
   );
 }
 

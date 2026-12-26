@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, test as nodeTest } from 'node:test';
 import type { TestContext } from 'node:test';
+import v8 from 'node:v8';
 import vm from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import assert from 'node:assert/strict';
@@ -1666,6 +1667,55 @@ test("a window held across its frame's removal is still the window of the docume
     'true|true||true',
     logs.join('\n'),
   );
+});
+
+test('a frame taken out and held by nothing keeps nothing of its realm', async () => {
+  // its window proxy, which the frame element and the frame's first document
+  // reach for as long as the page lives, kept the realm of every frame a
+  // page ever took out, and Speedometer's tab ran out of its heap
+  const { text, logs, runner } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="b.html"></iframe><script>' +
+      'var f = document.getElementById("f");' +
+      'var out = document.getElementById("out");' +
+      // read at once, the frame's first \`about:blank\`'s window
+      'f.contentWindow.status;' +
+      'f.onload = function () {' +
+      '  if (f.contentWindow.kept) out.textContent = "loaded";' +
+      '  setTimeout(function () { f.remove(); out.textContent = "removed"; }, 1000);' +
+      '};' +
+      '</script>',
+    { 'b.html': '<script>var kept = {};</script>' },
+  );
+  const out = () => text('page', 'out');
+  assert.equal(await until(out, (t) => t === 'loaded'), 'loaded');
+  const kept = (() => {
+    const seats = (
+      runner() as unknown as {
+        _seats: Map<
+          unknown,
+          { runner: { engine: { _global: { kept: object } } } }
+        >;
+      }
+    )._seats;
+    assert.equal(seats.size, 1);
+    return new WeakRef([...seats.values()][0].runner.engine._global.kept);
+  })();
+  assert.equal(await until(out, (t) => t === 'removed'), 'removed');
+  // a heap snapshot collects all V8 can, where `gc()` leaves a `vm`
+  // context's realm standing on Node 20
+  const collect = () =>
+    new Promise<void>((resolve) => {
+      v8.getHeapSnapshot()
+        .on('data', () => {})
+        .on('end', () => resolve());
+    });
+  for (let i = 0; i < 3 && kept.deref(); i++) {
+    // a turn apart, since a `deref()` keeps its target till the turn ends
+    await settle(20);
+    await collect();
+    await settle(20);
+  }
+  assert.equal(kept.deref() ? 'held' : 'gone', 'gone', logs.join('\n'));
 });
 
 test("a frame's initial about:blank keeps its URL once the frame goes on to another document", async () => {
@@ -4159,10 +4209,14 @@ test("an iframe's sandbox is a token list of the tokens HTML has", async () => {
   );
 });
 
-test("a frame's listener that runs away under the page's dispatch is stopped by the page's watchdog, and both go on", async () => {
+test("a frame's listener that runs away under the page's dispatch is stopped by the page's watchdog, and both go on", async (t) => {
   // an entry made while another runs is under that one's watchdog, and
   // starts none of its own (`ScriptEngine._bare`): stopped by it, it is put
-  // back, and its realm and the page's are cut
+  // back, and its realm and the page's are cut.
+  // The page's time held (`taskClock`): the watchdog, which is the wall
+  // clock's, stops the runaway, and a runner that stalls the honest scripts
+  // past their 100 ms stops none of them
+  t.mock.method(taskClock, 'now', () => 0);
   let timeouts = 0;
   const { text } = await hostedFrames(
     '<p id="out">-</p>' +
@@ -4199,10 +4253,14 @@ test("a frame's listener that runs away under the page's dispatch is stopped by 
   assert.ok(timeouts >= 1, 'the run away was stopped');
 });
 
-test('a timer that runs away among timers due together is stopped, and the ones before and after it run', async () => {
+test('a timer that runs away among timers due together is stopped, and the ones before and after it run', async (t) => {
   // the timers due together run under one watchdog (`DomHost._runDue`,
   // `ScriptEngine.batched`): the one it stops is cut, and the next is still
-  // armed for its own turn
+  // armed for its own turn.
+  // The page's time held (`taskClock`): the watchdog, which is the wall
+  // clock's, stops the runaway, and a runner that stalls the honest scripts
+  // past their 100 ms stops none of them
+  t.mock.method(taskClock, 'now', () => 0);
   let timeouts = 0;
   const { text } = await hostedFrames(
     '<p id="out">-</p><script>var log = [];' +
@@ -4434,27 +4492,16 @@ test('an op the ceiling cuts half way leaves the document to be styled and laid 
   assert.equal(doc.timeouts, 1);
 });
 
-test('a classic script that runs away leaves the engine timed out, for the host to repair its tree, and one cut inside an op for it to make the document again', () => {
-  // Node makes the timeout's error in the context's realm, so a script the
-  // host runs is told it timed out only by the page (`__fault`), and the
-  // tree a bridge op was moving when V8 stopped it still wants repairing
-  const source = new HtmlSource();
-  source.setSource('<html><body></body></html>', true);
-  // a forced style as long as it is told to be, and what the host tells
-  // `<Html>` of a cut inside one
-  let slow = 0;
-  let interrupted = 0;
-  const host = new DomHost(
+/** A document's host with no `<Html>` over it, for an engine to run on its
+ *  own: `handle` is what the test answers of the document. */
+function bareHost(source: HtmlSource, handle: object = {}): DomHost {
+  return new DomHost(
     source.document,
     {
       handle: {
         refresh() {},
         base: null,
-        computedStyle: () => {
-          spin(slow);
-          return {};
-        },
-        interrupted: () => void (interrupted += 1),
+        ...handle,
       } as unknown as HtmlHandle,
       userAgent: 'test',
       language: 'en-US',
@@ -4478,9 +4525,47 @@ test('a classic script that runs away leaves the engine timed out, for the host 
     },
     'https://example.test/',
   );
+}
+
+test("a page's context is made however little time the page has, and its own scripts are still stopped", () => {
+  // the facade is the host's own code, run before there is any of the
+  // page's: under the page's ceiling, 500 ms of it ran out on a slow runner
+  // before the page began, and the throw reached whoever mounted the page.
+  // Five here, which no machine installs it in
+  const source = new HtmlSource();
+  source.setSource('<html><body></body></html>', true);
+  const host = bareHost(source);
   let timeouts = 0;
-  // a ceiling long enough for the facade to install on a slow runner,
-  // which it is installed under
+  const engine = new ScriptEngine(host.bridge, {
+    timeout: 1,
+    onTimeout: () => void (timeouts += 1),
+    log() {},
+    settled() {},
+  });
+  host.entries = engine;
+  assert.equal(timeouts, 0, 'none of it was on the page');
+  assert.equal(engine.exec('for (;;) {}', 'a', 0), false);
+  assert.ok(timeouts >= 1, 'the run away was stopped');
+});
+
+test('a classic script that runs away leaves the engine timed out, for the host to repair its tree, and one cut inside an op for it to make the document again', () => {
+  // Node makes the timeout's error in the context's realm, so a script the
+  // host runs is told it timed out only by the page (`__fault`), and the
+  // tree a bridge op was moving when V8 stopped it still wants repairing
+  const source = new HtmlSource();
+  source.setSource('<html><body></body></html>', true);
+  // a forced style as long as it is told to be, and what the host tells
+  // `<Html>` of a cut inside one
+  let slow = 0;
+  let interrupted = 0;
+  const host = bareHost(source, {
+    computedStyle: () => {
+      spin(slow);
+      return {};
+    },
+    interrupted: () => void (interrupted += 1),
+  });
+  let timeouts = 0;
   const engine = new ScriptEngine(host.bridge, {
     timeout: 200,
     onTimeout: () => void (timeouts += 1),
@@ -30975,7 +31060,7 @@ test('commitStyles writes what an animation comes to into the style attribute, u
   const text = await settled(doc, 'out', (t) => t !== '');
   assert.equal(
     text,
-    '0.5|translate(40px, 0px)|InvalidStateError|NoModificationAllowedError',
+    '0.5|translateX(40px)|InvalidStateError|NoModificationAllowedError',
     doc.logs.join('\n'),
   );
   // and with the animation gone, the element is drawn as it was written
@@ -35135,6 +35220,53 @@ test('scrollIntoView in a frame goes on through what scrolls around it, in a rea
     (t) => t !== '',
   );
   assert.equal(page, '300|300|205|205|0', logs.join('\n'));
+});
+
+test("an SVG document's fragment scrolls that document and nothing around its frame, where a page's in a frame scrolls both", async () => {
+  // svgwg#1219, as browsers have it (WPT's
+  // embedded-svg-document-fragment-does-not-scroll-parent)
+  const scrolled: number[][] = [];
+  const at = { scrollX: 0, scrollY: 0 };
+  const { logs } = await hostedFrames(
+    '<style>body { margin: 0 } .gap { height: 1000px }' +
+      ' iframe { display: block; border: 5px solid; width: 200px; height: 80px }</style>' +
+      '<div class="gap"></div><iframe id="svg" src="mark.svg#g"></iframe>' +
+      '<div class="gap"></div><iframe id="plain" src="plain.html#t"></iframe>' +
+      '<div class="gap"></div>',
+    {
+      'mark.svg':
+        '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="900"><rect id="g" y="700" width="9" height="9"/></svg>',
+      'plain.html':
+        '<style>html, body { margin: 0 } div { height: 400px }</style>' +
+        '<div></div><div id="t" style="height: 20px"></div><div></div>',
+    },
+    true,
+    {},
+    { 'mark.svg': [['content-type', 'image/svg+xml']] },
+    {
+      viewport: () => ({
+        width: 400,
+        height: 300,
+        ...at,
+        zoom: 1,
+        dpr: 1,
+        left: 0,
+        top: 0,
+      }),
+      scrollTo: (x, y) => {
+        scrolled.push([x, y]);
+        at.scrollX = x;
+        at.scrollY = y;
+      },
+    },
+  );
+  await until(
+    () => String(scrolled.length),
+    (t) => t !== '0',
+  );
+  await settle(100);
+  // the second frame's content box at the top, and the first's never
+  assert.deepEqual(scrolled, [[0, 2095]], logs.join('\n'));
 });
 
 test('a scriptless frame is scrolled to its fragment, its scroll-margin taken off, after the page hears its load', async () => {

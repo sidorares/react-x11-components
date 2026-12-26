@@ -59,7 +59,13 @@ import { encodingOf } from '../encoding.js';
 import type { MediaEventKind } from '../media.js';
 import type { ResourceAsker, ResourceCors } from '../resources.js';
 import { ScriptEngine } from './engine.js';
-import { DomHost, registerEntries, trustworthy, wholeBytes } from './host.js';
+import {
+  DomHost,
+  frameNumberOf,
+  registerEntries,
+  trustworthy,
+  wholeBytes,
+} from './host.js';
 import {
   blobModuleAllowed,
   corsSetting,
@@ -444,15 +450,15 @@ export function frameSeams(
   };
 }
 
-/** The last number a document's realm was given (`realmNumber`). */
-let realmNumbers = 0;
-
 export class ScriptRunner {
   readonly host: DomHost;
   readonly engine: ScriptEngine;
-  /** What the top of this document's frames calls it where it has no frame
-   *  for it, past a parent of another origin's (`realmAt` in `popups.ts`). */
-  readonly realmNumber = ++realmNumbers;
+  /** The number of this document's frame, which every realm of the page's
+   *  with no nearer name for it calls it by (`frameNumberOf`); 0 for a
+   *  top-level document. */
+  get frameNumber(): number {
+    return this._link ? frameNumberOf(this._link.frame) : 0;
+  }
   private readonly _workers: PageWorkers | null;
   private _queue: Queued[] = [];
   private _parsed = false;
@@ -623,6 +629,7 @@ export class ScriptRunner {
         this.loaded();
       }, 0);
     };
+    this.host.unloadRealm = (doc) => this._seats.get(doc)?.runner.unloadNow();
     // a frame's document a script of this one writes a script into, given
     // a realm as the writing starts (`takeWrittenFrame`)
     this.host.takeWrittenFrame = (doc, frame) =>
@@ -964,17 +971,6 @@ export class ScriptRunner {
         this.nestedFrame,
       );
       this.linkTop();
-      // a frame beside its own, of its origin-domain, behind a parent of
-      // another origin's: its global (`siblingOf`)
-      this.host.handSibling = (id) => {
-        const sibling = _link.parent.frameRealm(id);
-        return (
-          !!sibling &&
-          sibling !== this &&
-          this.host.sameOriginDomainWith(sibling.host) &&
-          this.engine.handOver(sibling.engine)
-        );
-      };
     }
     // what the host runs in every document before its own scripts
     // (`HtmlScripts.preludes`): a top-level document's, not a frame's
@@ -1022,7 +1018,7 @@ export class ScriptRunner {
     this.engine.linkTop(
       top.engine,
       this.host.sameOriginDomainWith(top.host),
-      this.realmNumber,
+      this.frameNumber,
       link.parent.parentRealm?.runner === top,
     );
   }
@@ -1561,9 +1557,19 @@ export class ScriptRunner {
       const swap: PageSwap | null = next
         ? { url: next.url, type: 'push', frame: true }
         : null;
-      if (this.engine.running) queueMicrotask(() => seat.runner.dispose(swap));
-      else seat.runner.dispose(swap);
+      const go = (): void => seat.runner.dispose(swap, false, !next);
+      if (this.engine.running) queueMicrotask(go);
+      else go();
     }
+  }
+
+  /** This document unloads, its frames' first, ahead of its realm's going
+   *  (`dispose`), which tells it nothing again: its frame is taken out by a
+   *  `document.open()`, which returns once it has. */
+  unloadNow(): void {
+    if (this._disposed || this.engine.frozen) return;
+    for (const seat of this._seats.values()) seat.runner.unloadNow();
+    this.engine.call('__unload', [null, true]);
   }
 
   /** This document's frame's id in the realm it is in. */
@@ -2492,7 +2498,12 @@ export class ScriptRunner {
    * hidden already, and is told nothing more: it goes as it is (HTML,
    * "destroy a document").
    */
-  dispose(swap: PageSwap | null = null, quiet = false): void {
+  dispose(
+    swap: PageSwap | null = null,
+    quiet = false,
+    /** Whether its frame was taken out, which no `beforeunload` asks. */
+    gone = false,
+  ): void {
     if (this._disposed) return;
     // what a remote client awaits of a realm that goes comes to nothing
     for (const resolve of this._remotePending.values()) resolve(null);
@@ -2505,12 +2516,14 @@ export class ScriptRunner {
     if (this._scrollEndOwed) clearTimeout(this._scrollEndOwed);
     if (this._paintSeen) clearTimeout(this._paintSeen);
     for (const owed of this._elementScrollEnds.values()) clearTimeout(owed);
-    for (const seat of this._seats.values()) seat.runner.dispose();
+    for (const seat of this._seats.values()) {
+      seat.runner.dispose(null, false, gone);
+    }
     this._seats.clear();
     this._seatsWatched?.();
     this.host.leaving();
     if (!this.engine.frozen && !quiet) {
-      this.engine.call('__unload', swap ? [swap] : null);
+      this.engine.call('__unload', swap || gone ? [swap, gone] : null);
     }
     this._workers?.dispose();
     this._disposed = true;
