@@ -42865,6 +42865,12 @@ export function installDom(
     return v.visual;
   };
   const ownViewport = viewportFor(null, () => document, windowTarget);
+  /** The size of a window a page opened until its first rendering update,
+   *  which is none a window has: at 0 by 0, one whose view was yet to be
+   *  laid out had not changed (`openedBlank`). */
+  const NOT_SHOWN: [number, number] = [-1, -1];
+  /** How many frames it has been looked at with no size. */
+  let showingFrames = 0;
   /** The frames' viewports something here watches: a `resize` listener on
    *  its window or its `visualViewport`, a media query list's listener, an
    *  animation frame callback. One nothing watches any more is let go at
@@ -43013,6 +43019,14 @@ export function installDom(
       // at (`resizeWindow`)
       if (v === ownViewport && windowSize) [width, height] = windowSize;
       const was = v.size;
+      // a window just opened, whose view is in and not laid out yet: looked
+      // at again at the next frame, as nothing says when it is, but for one
+      // that stays of no size
+      if (was === NOT_SHOWN && !(width && height) && showingFrames < 60) {
+        showingFrames += 1;
+        renderingOwed = true;
+        return;
+      }
       v.size = [width, height];
       // a frame zoomed is as many CSS pixels as it was, each of more of the
       // display's, and every browser tells a `resize` for it
@@ -77796,7 +77810,7 @@ export function installDom(
     // finds a viewport of another and tells its `resize` (CSSOM View 13.1),
     // as every engine tells a window a page opens
     openedBlank: () => {
-      ownViewport.size = [0, 0];
+      ownViewport.size = NOT_SHOWN;
       renderingOwed = true;
       wantFrame();
     },
