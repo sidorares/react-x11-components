@@ -3392,7 +3392,18 @@ function columnContent(
   // not the height it was laid out at, which is the room it was given
   const frame = framed.any ? FRAMES.get(box) : undefined;
   if (frame && frame.kind === 'block') {
-    return narrowestOf(frame, ctx) + box.verticalExtra;
+    const serial = frame.layoutSerial;
+    const least = narrowestOf(frame, ctx) + box.verticalExtra;
+    // Where that laid the frame out, at no width, the item no longer holds
+    // the layout it was measured in, and is laid out again: kept, the
+    // frame's lines stood where the probe left them, which `reflectFrame`
+    // had not put back across it, and a `vertical-lr` item ran from right
+    // to left
+    if (frame.layoutSerial !== serial) {
+      laid.width = NaN;
+      box.layoutSerial = 0;
+    }
+    return least;
   }
   if (measuredApart(box)) {
     // what its content comes to where it has no height to take
