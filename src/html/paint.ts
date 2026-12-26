@@ -3536,23 +3536,30 @@ function paintThrough(
   // pixel down the page is drawn from a whole one, and turned about where
   // it was laid out it came back off the grid — a square mirrored onto
   // itself showed a line of what was under it along each side. A browser
-  // snaps a transformed box's corner before its transform the same way.
+  // snaps a transformed box's corner before its transform the same way: the
+  // corner layout gave it, and none of the transform's own translation,
+  // which layout moved the box by (`translationOf`) and which keeps its
+  // fraction here (WPT's svg/coordinate-systems/outer-svg-transform-
+  // attribute-002, a third of a pixel out).
   const left = corner.x + options.originX;
   const top = corner.y + options.originY;
-  let ox = options.originX + Math.round(left) - left;
-  let oy = options.originY + Math.round(top) - top;
+  const ox = options.originX + Math.round(left) - left;
+  const oy = options.originY + Math.round(top) - top;
   if (matrix.length === 9) {
     paintProjected(ctx, box, options, projectionMoved(matrix, ox, oy));
     return;
   }
   const [a, b, c, d] = matrix;
+  const [tx, ty] = translationOf(box);
+  const toX = options.originX + Math.round(left - tx) - (left - tx);
+  const toY = options.originY + Math.round(top - ty) - (top - ty);
   let through: Matrix = [
     a,
     b,
     c,
     d,
-    matrix[4] + ox - (a * ox + c * oy),
-    matrix[5] + oy - (b * ox + d * oy),
+    matrix[4] + toX - (a * ox + c * oy),
+    matrix[5] + toY - (b * ox + d * oy),
   ];
   let within = options;
   // A frame of a writing mode is a quarter turn, which maps whole pixels to

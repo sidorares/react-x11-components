@@ -12927,7 +12927,9 @@ group so too where it has no text in it, and comes out a level or two of
 255 apart on the edges of what it draws: Zen Garden 214's enso, an image
 an animation scales and fades, was set from its paths at every paint, and
 a frame of a resize of the page's wide layout went from 24 ms of paint to 20. Two things are load-bearing. **The box is drawn from the pixel its
-corner is snapped to** (`paintTransformed`), so its place on the surface
+corner is snapped to** (`paintThrough`), the corner layout gave it and none of
+its transform's own translation (`translationOf`), which keeps its fraction in
+the matrix; so its place on the surface
 and the surface's own are worked out from there, and a move of a fraction
 of a pixel finds the surface it drew; from the box as laid out, a drag
 moving it 0.8 of a pixel a step found none. And **what a frame's build
