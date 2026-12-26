@@ -2270,17 +2270,13 @@ test("a sticky box in a vertical flow is held by the page's sides of the viewpor
     300,
   );
   const pane = paneOf(node) as unknown as { scrollTo(to: { y: number }): void };
-  for (const [y, want] of [
-    [0, 10],
-    [100, 10],
-    [500, 10],
-  ]) {
+  for (const y of [0, 100, 500]) {
     await act(() => pane.scrollTo({ y }));
     await act();
     const rect = node.elementRect(el(node, 't'))!;
     assert.deepEqual(
       [rect.x, rect.y].map(Math.round),
-      [170, want],
+      [170, y + 10],
       `scrolled to ${y}`,
     );
   }
