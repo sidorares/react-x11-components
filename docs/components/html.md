@@ -6909,6 +6909,9 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   joshwcomeau.com waited behind a preload that was never told, and every
   later update of the page with it. A preload of anything else is asked for
   nothing and told nothing, as nothing waits on one.
+- **A preload holds no `load` of the window's**, but for a URL an element
+  shows or reads too, and what it came to is told once the script the parse
+  waits at has run, which may set the handler that hears it.
 - **A `<link rel=preload as=fetch>` or `as=track` is the document's own
   request**, a potential-CORS one by its `crossorigin`, timed with the link
   for its initiator, and told by its `load` or its `error`.
