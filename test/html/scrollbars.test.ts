@@ -759,3 +759,37 @@ test("the viewport's classic bars cover nothing it shows: a sticky box, what is 
     assert.equal(text(), `400x200 ${400 - BAR}x200 200x100 ${200 - BAR}x100 1`);
   },
 );
+
+test('a box fixed at the bottom right of a viewport with classic bars reads the insets it was given', async () => {
+  // it is placed beside the bars, and what `getComputedStyle` answers was
+  // measured from the viewport with them: `bottom: 0` read as 15px (WPT's
+  // position-fixed-at-bottom-right-on-viewport)
+  for (const scrollbars of ['overlay', 'classic']) {
+    const { el, result } = await renderScrolled(
+      '<!doctype html><style>html,body{margin:0;width:100%;height:100%}' +
+        '#f,#a{width:50px;height:50px}#f{position:fixed;bottom:0;right:0}' +
+        '#a{position:absolute;bottom:10px;left:0}</style>' +
+        '<div style="width:200%;height:200%"></div>' +
+        '<div id="f"></div><div id="a"></div>',
+      300,
+      400,
+      { scrollbars },
+    );
+    const read = (id: string) =>
+      el.computedStyle(findById(el.document, id) as never)!;
+    const bar = scrollbars === 'classic' ? 15 : 0;
+    const f = read('f');
+    assert.deepEqual(
+      [f.top, f.right, f.bottom, f.left],
+      [`${250 - bar}px`, '0px', '0px', `${350 - bar}px`],
+      scrollbars,
+    );
+    const a = read('a');
+    assert.deepEqual(
+      [a.top, a.right, a.bottom, a.left],
+      [`${240 - bar}px`, `${350 - bar}px`, '10px', '0px'],
+      scrollbars,
+    );
+    result.unmount();
+  }
+});
