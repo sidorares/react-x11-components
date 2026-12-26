@@ -891,6 +891,69 @@ test("a gradient stop's channel may be a calculation of the element's lengths, a
   }
 });
 
+test("a colour's component may be a calculation of the element's lengths, in whatever type it is and however deep", async () => {
+  // CSS Values 4, 10.13: only the style knows an `em` or a `cqw`, and the
+  // colour was dropped (WPT's color-computed-rgb, -hwb, -lab and
+  // contrast-color-function-calc-container)
+  const rows: [string, string, string][] = [
+    [
+      'color',
+      'rgb(calc(50% + (sign(1em - 10px) * 10%)) 0% 0% / 50%)',
+      'rgba(153, 0, 0, 0.5)',
+    ],
+    [
+      'color',
+      'rgba(calc(50 + (sign(1em - 10px) * 10)), 0, 0, 0.5)',
+      'rgba(60, 0, 0, 0.5)',
+    ],
+    [
+      'background-color',
+      'hwb(calc(110deg + (sign(1em - 10px) * 10deg)) 30% 50% / 0.5)',
+      'rgba(77, 128, 77, 0.5)',
+    ],
+    [
+      'border-top-color',
+      'lab(calc(50 + (sign(1em - 10px) * 10)) 30 50 / 50%)',
+      'lab(60 30 50 / 0.5)',
+    ],
+    [
+      'outline-color',
+      'color(srgb 0.5 0 0 / calc(50% + (sign(1em - 30px) * 10%)))',
+      'color(srgb 0.5 0 0 / 0.4)',
+    ],
+    [
+      'background-color',
+      'contrast-color(color(srgb calc(1 + (sign(20cqw - 10px) * 1)) 0 0))',
+      'rgb(255, 255, 255)',
+    ],
+    // the length is in a part of a sum the colour alone can finish
+    [
+      'color',
+      'rgb(from rgb(100 0 0) calc(r + sign(1em - 1px)) g b)',
+      'color(srgb 0.396078 0 0)',
+    ],
+    [
+      'border-bottom',
+      '2px solid rgb(0 calc(50% * sign(1em)) 0)',
+      '2px solid rgb(0, 128, 0)',
+    ],
+  ];
+  const { node } = await render(
+    '<style>#c { container-type: inline-size; width: 10px } #c div { font-size: 20px }</style>' +
+      `<div id="c">${rows
+        .map(
+          ([name, value], i) =>
+            `<div id="r${i}" style="${name}: ${value}">x</div>`,
+        )
+        .join('')}</div>`,
+  );
+  const el = view(node);
+  rows.forEach(([name, value, want], i) => {
+    const read = el.computedStyle(findById(el.document, `r${i}`)!)!;
+    assert.strictEqual(read[name], want, value);
+  });
+});
+
 test('a gradient mixes in a predefined space whose name has a digit in it', async () => {
   // `in display-p3`, `in rec2020`, `in xyz-d50`: the method was cut from
   // the first argument at its first digit, and what was left of it was no

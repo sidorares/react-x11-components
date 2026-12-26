@@ -45,6 +45,7 @@ import {
   parseStretch,
   parseWeight,
   resolve,
+  snapBorderWidth,
   splitCommas,
   splitValue,
   trimValue,
@@ -56,7 +57,12 @@ import type { RuleInset, RuleList } from './gap-rule.js';
 import { cornerShapeOf } from './corner-shape.js';
 import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
-import { parseMath, parseMathAngleWith, parseMathNumberWith } from './calc.js';
+import {
+  parseMath,
+  parseMathAngleWith,
+  parseMathChannel,
+  parseMathNumberWith,
+} from './calc.js';
 import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
 import { unprefixedGradient } from './webkit-gradient.js';
 import {
@@ -1315,7 +1321,9 @@ export interface ComputedStyle {
    *  inherited. */
   mathLengths: Readonly<Record<string, Len>> | null;
   /** `display: flow-root`: a block that makes a formatting context of its
-   *  own, which is what `display` is then (CSS Display 3, 2.3). */
+   *  own, which is what `display` is then (CSS Display 3, 2.3); and beside
+   *  `list-item` or `inline-block`, a `flow-root list-item`, block or inline
+   *  (`isItemStyle`). */
   flowRoot: boolean;
   /** The `display` a `<fieldset>` was given where it is laid out as
    *  another (`settleFieldset`), which `getComputedStyle` reads: the used
@@ -3873,6 +3881,10 @@ export function applyDeclaration(
     if (picked === null) return;
     value = picked;
   }
+
+  // and what a length of the element's comes to in a colour's component,
+  // for a computed colour has none
+  if (TAKES_COLOR.test(name)) value = colorsInUnits(value, ctx);
 
   const color = COLOR_PROPS[name];
   if (color) {
@@ -7056,11 +7068,21 @@ const INNER_DISPLAYS = new Set([
 const FLOW_ROOT_ITEM = 'flow-root list-item';
 
 /** An inline list item that makes a formatting context of its own: an
- *  inline block to the box tree, whose marker is not drawn yet, and a
- *  `flowRoot` style that reads back as written. Refused, it stayed inline,
- *  and took no `::first-letter` (WPT's css-pseudo/first-letter-exclude-
- *  inline-marker). */
+ *  inline block to the box tree whose style says `flowRoot`, as no other
+ *  inline block's does (`isItemStyle`). Refused, it stayed inline, and took
+ *  no `::first-letter` (WPT's css-pseudo/first-letter-exclude-inline-
+ *  marker). */
 const INLINE_FLOW_ROOT_ITEM = 'inline flow-root list-item';
+
+/** Whether a style's `display` is a list item's, which counts and has a
+ *  marker: `list-item`, a formatting context of its own or none, or the
+ *  inline block an `inline flow-root list-item` is laid out as. */
+export function isItemStyle(style: ComputedStyle): boolean {
+  return (
+    style.display === 'list-item' ||
+    (style.flowRoot && style.display === 'inline-block')
+  );
+}
 
 /** A `math-depth` in the range Blink keeps it in, past which no script
  *  could be told from the one before it anyway. */
@@ -7880,19 +7902,6 @@ function borderWidth(value: string, ctx: UnitContext): number | null {
   // to the range the property takes (CSS Values 4, 10.12)
   if (len < 0) return MATH_FUNCTION.test(value.trim()) ? 0 : null;
   return snapBorderWidth(len);
-}
-
-/**
- * A border's or an outline's width in whole device pixels, as it computes
- * (CSS Values 4, "snap as a border width"): down to the pixel, and a
- * hairline narrower than one pixel up to it — so two borders of 49.75px
- * leave the box between them its two pixels, and a 0.5px rule is drawn.
- * The fraction a length in `em` comes to beside a whole number is not
- * taken for less than it.
- */
-function snapBorderWidth(width: number): number {
-  if (width > 0 && width < 1) return 1;
-  return Math.floor(width + 1e-6);
 }
 
 const HORIZONTAL: Record<string, number> = { left: 0, center: 50, right: 100 };
@@ -9446,7 +9455,7 @@ function parseStops(
   let pendingHint: Len | null = null;
   for (const arg of args) {
     const parts = splitValue(arg);
-    const color = colorInUnits(parts[0] ?? '', ctx);
+    const color = parseColor(colorsInUnits(parts[0] ?? '', ctx));
     if (color === null) {
       // a hint, the midpoint of the transition between two stops
       if (parts.length === 1) {
@@ -9544,36 +9553,74 @@ export function gradientInInk(gradient: Gradient, ink: string): Gradient {
 const CHANNEL_MATH =
   /\b(?:calc|sign|abs|min|max|clamp|round|mod|rem|sqrt|pow|exp|log|hypot|sin|cos|tan|asin|acos|atan|atan2)\(/gi;
 
+/** A length only an element's style can resolve: one relative to a font,
+ *  a line, the viewport or a container. */
+const RELATIVE_LENGTH =
+  /\d(?:r?(?:em|ex|cap|ch|ic|lh)|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))\b/i;
+
+const COLOR_FUNCTION =
+  /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|contrast-color|alpha)\(/gi;
+
 /**
- * A colour whose channels may be calculations of the element's lengths,
- * `rgb(calc(255 * sign(1em)) 0 0)`, which only its style can resolve
- * (CSS Values 4, 10.13): each outermost calculation a colour function holds
- * that `parseColor` cannot read is worked out against `ctx` and written as
- * the number it comes to. A colour `parseColor` reads is as it was, with no
- * more cost than its own read.
+ * A value whose colours' components may be calculations of the element's
+ * lengths, `rgb(calc(50% + sign(1em - 10px) * 10%) 0 0)`, which only its
+ * style can resolve (CSS Values 4, 10.13), as it reads once they are: each
+ * calculation a colour function holds is written as the number, the
+ * percentage or the angle it comes to. A value with no relative length in a
+ * colour is as it was, for the price of a test.
  */
-function colorInUnits(value: string, ctx: UnitContext): string | null {
-  const color = parseColor(value);
-  const open = value.indexOf('(');
-  if (color !== null || open < 0 || !/\d[a-z]/i.test(value)) return color;
-  let out = value.slice(0, open + 1);
-  let i = open + 1;
-  CHANNEL_MATH.lastIndex = i;
-  for (let m = CHANNEL_MATH.exec(value); m; m = CHANNEL_MATH.exec(value)) {
-    let depth = 0;
-    let end = m.index;
-    for (; end < value.length; end += 1) {
-      if (value[end] === '(') depth += 1;
-      else if (value[end] === ')' && --depth === 0) break;
-    }
-    if (end >= value.length) return null;
-    const math = value.slice(m.index, end + 1);
-    const n = parseMathNumberWith(math.toLowerCase(), lengthIn(ctx));
-    out += value.slice(i, m.index) + (n === null ? math : String(n));
-    i = end + 1;
-    CHANNEL_MATH.lastIndex = i;
+function colorsInUnits(value: string, ctx: UnitContext): string {
+  if (!RELATIVE_LENGTH.test(value)) return value;
+  let out = '';
+  let from = 0;
+  COLOR_FUNCTION.lastIndex = 0;
+  for (let m = COLOR_FUNCTION.exec(value); m; m = COLOR_FUNCTION.exec(value)) {
+    const end = closingAt(value, m.index);
+    if (end < 0) break;
+    out +=
+      value.slice(from, m.index) + mathInUnits(value.slice(m.index, end), ctx);
+    from = COLOR_FUNCTION.lastIndex = end;
   }
-  return parseColor(out + value.slice(i));
+  return from === 0 ? value : out + value.slice(from);
+}
+
+/** Where the function that starts at `start` ends, past its bracket, or -1
+ *  where nothing closes it. */
+function closingAt(value: string, start: number): number {
+  let depth = 0;
+  for (let i = start; i < value.length; i += 1) {
+    if (value[i] === '(') depth += 1;
+    else if (value[i] === ')' && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+/** `text` with each calculation in it that a relative length is in as what
+ *  it comes to, and one that comes to nothing by itself — a relative
+ *  colour's, `calc(l * sign(1em - 1px))` — with those inside it so. */
+function mathInUnits(text: string, ctx: UnitContext): string {
+  const math = new RegExp(CHANNEL_MATH);
+  const lengths = (token: string): number | null => {
+    const len = parseLength(token, ctx);
+    return typeof len === 'number' ? len : null;
+  };
+  let out = '';
+  let from = 0;
+  for (let m = math.exec(text); m; m = math.exec(text)) {
+    const end = closingAt(text, m.index);
+    if (end < 0) break;
+    const own = text.slice(m.index, end);
+    out += text.slice(from, m.index);
+    if (!RELATIVE_LENGTH.test(own)) out += own;
+    else {
+      const read = parseMathChannel(own.toLowerCase(), lengths);
+      out += read
+        ? `${read.value}${read.unit}`
+        : m[0] + mathInUnits(own.slice(m[0].length), ctx);
+    }
+    from = math.lastIndex = end;
+  }
+  return out + text.slice(from);
 }
 
 /** How many straight runs a transition mixed in another space is drawn
@@ -12111,6 +12158,11 @@ function noRule(medium: number): GapRule {
     width: medium,
     style: 'none',
     color: 'currentColor',
+    // with no list of any, said so as a declaration says it (`listed`), or
+    // the same rule is another where a transition compares the two
+    widths: undefined,
+    styles: undefined,
+    colors: undefined,
     break: 'normal',
     inset: NO_INSET,
     visibility: 'normal',
@@ -14947,6 +14999,11 @@ export function blockify(style: ComputedStyle, inFlexContainer: boolean): void {
   ) {
     INLINE_BEFORE_ABSOLUTE.add(style);
   }
+  // a list item stays one: an `inline flow-root list-item` is the block one
+  if (out === 'inline-block' && style.flowRoot) {
+    style.display = 'list-item';
+    return;
+  }
   switch (out) {
     case 'inline':
     case 'inline-block':
@@ -15006,7 +15063,12 @@ export function inlinify(style: ComputedStyle): void {
   }
   switch (style.display) {
     case 'block':
-      if (style.rubyKind === null) style.display = 'inline-block';
+      if (style.rubyKind === null) {
+        // which is a formatting context whatever the block was, and no list
+        // item for having been a `flow-root` one (`isItemStyle`)
+        style.display = 'inline-block';
+        style.flowRoot = false;
+      }
       return;
     case 'inline':
       INLINIFYING.add(style);

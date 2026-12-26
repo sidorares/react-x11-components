@@ -272,7 +272,7 @@ import {
   svgShapeSubpaths,
 } from '../css/motion.js';
 import type { TextRun } from '../../richtext/index.js';
-import { forgetGridItem } from './css-grid.js';
+import { forgetGridItem, subgridsColumns } from './css-grid.js';
 import {
   columnLines,
   forgetMaxContent,
@@ -5134,7 +5134,10 @@ export function layoutSubtree(
     // and a grid measured is its tracks at their narrowest, which a least
     // width of its own would stretch: they are no contribution of its own,
     // and what they come to is asked of what is around it
-    if (measuring && box.style.grid) {
+    // and a subgrid of its grid's columns is as wide as its area, whatever
+    // limits it has of its own there (CSS Grid 2, 9; WPT's
+    // subgrid-stretch)
+    if ((measuring && box.style.grid) || subgridsColumns(box)) {
       borderBox = Math.max(width, box.horizontalExtra);
     } else if (box.kind !== 'table-cell') {
       borderBox = clampWidth(box, width, base, measuring ? undefined : ctx);
@@ -13557,7 +13560,8 @@ function positionedIn(
   const table =
     box.kind === 'table' || (framed.any && FRAMES.get(box)?.kind === 'table');
   const fits = table;
-  const fitsDown = fits && style.alignSelf !== 'stretch';
+  const fitsDown =
+    fits && (style.alignSelf !== 'stretch' || style.alignSelfText === 'normal');
   const fitsAcross = fits && style.justifySelf !== 'stretch';
   const between =
     top !== null && bottom !== null && (alignY ? alignY.stretch : !fitsDown)
@@ -14099,8 +14103,11 @@ function selfAligned(
   container: ComputedStyle | null = null,
 ): SelfAligned | null {
   const style = box.style;
-  const value = down ? style.alignSelf : style.justifySelf;
   const text = down ? style.alignSelfText : style.justifySelfText;
+  // `normal` said outright is laid out as `stretch` outside a grid
+  // (`settleAlign`), and in a `position-area` is none
+  const value =
+    text === 'normal' ? 'normal' : down ? style.alignSelf : style.justifySelf;
   const anchorCentre = anchoring?.centre
     ? down
       ? anchoring.centre.y
@@ -15076,7 +15083,30 @@ function inlineContainingBlock(
     x = Math.min(first.x, last.x);
     width = Math.max(first.x + first.width, last.x + last.width) - x;
   }
-  return { x, y: first.y, width, height: last.y + last.height - first.y };
+  return { x, width, ...acrossLines(first, last) };
+}
+
+/**
+ * How far down its block's lines an inline containing block reaches: from
+ * the top of its first fragment to the bottom of its last — or the other
+ * way up in a `vertical-lr` frame, whose lines were put back across the page
+ * in the frame's other direction (`reflectFrame`), so that its first line is
+ * the lowest. Read as running down there too, a box across two lines was a
+ * line of nothing between them (WPT's css-position/
+ * position-absolute-in-inline-vertical-lr).
+ */
+function acrossLines(
+  first: CbRect,
+  last: CbRect,
+): { y: number; height: number } {
+  const [top, bottom] =
+    last.y < first.y && last.y + last.height < first.y + first.height
+      ? [last, first]
+      : [first, last];
+  return {
+    y: top.y,
+    height: Math.max(0, bottom.y + bottom.height - top.y),
+  };
 }
 
 /**
@@ -15133,12 +15163,7 @@ function brokenContainingBlock(
     x = Math.min(first.x, last.x);
     width = Math.max(first.x + first.width, last.x + last.width) - x;
   }
-  return {
-    x,
-    y: first.y,
-    width,
-    height: Math.max(0, last.y + last.height - first.y),
-  };
+  return { x, width, ...acrossLines(first, last) };
 }
 
 /** How far an inline box's padding box reaches across a line, left and

@@ -532,6 +532,7 @@ export function installDom(
    *  never wrong. Setting a style is here because a page's loop over a list
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
+    'adoptedCount',
     'sandboxRefusesNavigation',
     'frameNavigable',
     'gpu',
@@ -689,6 +690,7 @@ export function installDom(
     'takeRecords',
     'rendering',
     'scrolls',
+    'scrollAnimations',
     'cssEvents',
     'intersections',
     'fontFaces',
@@ -8783,7 +8785,13 @@ export function installDom(
     } catch (error) {
       report(error);
     }
-    // then the scroll timelines' times, which the animations on them read
+    // then the document's own animations that a scroll drives, where there
+    // are callbacks to run, which read what they draw (HTML 8.1.7.3,
+    // "update animations", before "run the animation frame callbacks")
+    if (videosWaiting.size || shown.some((v) => v.callbacks.size)) {
+      call('scrollAnimations', shown.map((v) => v.doc()._id).join(' '));
+    }
+    // and the scroll timelines' times, which the animations on them read
     snapTimelines();
     // and the CSS animations on one a page has hold of, as a frame updates
     // every animation (Web Animations 1, 4.4.19); the cascade draws them
@@ -12996,6 +13004,7 @@ export function installDom(
     }
     set adoptedStyleSheets(sheets: Any) {
       const held = rootSheets(this);
+      held.settle();
       setAdopted(held.sheets, sheets, 'ShadowRoot', held.changed);
     }
   }
@@ -16414,8 +16423,16 @@ export function installDom(
       return n ? SVG.point(n[0], n[1]) : SVG.point(0, 0);
     }
   }
+  /** An outermost `<svg>` drawn at its `currentScale`, moved by its
+   *  `currentTranslate` (SVG 2, 5.15.1). */
+  const zoomSvg = (svg: Any): void => {
+    const pan = svg._pan ?? [0, 0];
+    const at = JSON.stringify([svg._scale ?? 1, pan[0], pan[1]]);
+    call('svgZoom', svg._id, at);
+  };
   class SVGSVGElement extends SVGGraphicsElement {
     declare _scale: number | undefined;
+    declare _pan: [number, number] | undefined;
     get currentScale(): number {
       return this._scale ?? 1;
     }
@@ -16426,7 +16443,9 @@ export function installDom(
           "Failed to set the 'currentScale' property on 'SVGSVGElement': The provided float value is non-finite.",
         );
       }
-      if (!this.parentElement?.closest('svg')) this._scale = scale;
+      if (this.parentElement?.closest('svg')) return;
+      this._scale = scale;
+      zoomSvg(this);
     }
     getElementById(id: Any): Any {
       return byIdIn(this, id);
@@ -35333,8 +35352,17 @@ export function installDom(
   };
   /** An `adoptedStyleSheets`: the array a page edits `sheets` in, which
    *  says so as it changes. */
-  const adoptedArray = (sheets: Any[], on: string, changed: () => void): Any =>
+  const adoptedArray = (
+    sheets: Any[],
+    on: string,
+    changed: () => void,
+    settle: () => void = () => {},
+  ): Any =>
     new Proxy(sheets, {
+      get(target: Any, key: Any, receiver: Any): Any {
+        settle();
+        return Reflect.get(target, key, receiver);
+      },
       set(target: Any, key: Any, value: Any): boolean {
         if (typeof key === 'string' && /^\d+$/.test(key)) {
           adoptable(value, on);
@@ -35424,10 +35452,20 @@ export function installDom(
       told = ids;
       call('adoptShadow', root._id, ids);
     };
+    // what the host let go of as the tree went to another document
+    let settled = -1;
+    const settle = (): void => {
+      if (!told || settled === treeEpoch) return;
+      settled = treeEpoch;
+      if (Number(call('adoptedCount', root._id))) return;
+      sheets.length = 0;
+      told = '';
+    };
     held = {
       sheets,
       changed,
-      array: adoptedArray(sheets, 'ShadowRoot', changed),
+      settle,
+      array: adoptedArray(sheets, 'ShadowRoot', changed, settle),
     };
     heldBy.set(root, held);
     return held;
@@ -37573,10 +37611,6 @@ export function installDom(
       if (lineFeed) text += '\n';
       notXml(this, method);
       refuseMarkupInsertion(this, method);
-      if (this === document && WINDOWS?.blank()) {
-        WINDOWS.write(this, text);
-        return;
-      }
       if (this !== document) {
         // a document of the page's own, a frame's among them: what is
         // written since `open` is its markup at `close`, and a write to
@@ -37724,17 +37758,18 @@ export function installDom(
         this === document &&
         this._written == null &&
         this._ready !== 'loading' &&
-        !this._parserAborted &&
-        !WINDOWS?.blank()
+        !this._parserAborted
       ) {
         // the realm's own document, its parse over: emptied and its
         // listeners erased, its markup what is written until `close`
         // (HTML 8.4.2). One still being parsed is left to its parser, as
         // `open` from a script it runs does nothing there.
         // At the address of the entry document, with its fragment null,
-        // where another realm's code opened it (HTML 8.4.2, step 12)
-        const entryUrl = String(call('openEntryUrl') ?? '');
-        if (entryUrl) call('setLocation', entryUrl.split('#')[0]);
+        // where another realm's code opened it (HTML 8.4.2, step 12), its
+        // entry with it, or a fragment of it was another document
+        const at = String(call('openAtEntry') ?? '');
+        if (at) currentOf(pageSession.session).url = at;
+        WINDOWS?.opened();
         this._written = '';
         this._parsing = undefined;
         eraseListeners(this);
@@ -37746,15 +37781,6 @@ export function installDom(
     close(): void {
       notXml(this, 'close');
       refuseMarkupInsertion(this, 'close');
-      if (this === document && WINDOWS?.blank()) {
-        WINDOWS.wrote(this);
-        // a window's `about:blank` has completely loaded already, and what
-        // is written there is put in its place with no load of its own, so
-        // a refresh the markup declares runs from here (HTML 4.2.5.3, the
-        // refresh state's "shared declarative refresh steps")
-        declarativeRefresh(document, pageSession.session, navigation);
-        return;
-      }
       if (this._written == null) return;
       if (this === document) {
         const markup = this._written;
@@ -68738,6 +68764,10 @@ export function installDom(
     getAttr: svgAttr,
     animAttr: (el: Any, name: string) => SMIL.animAttr(el, name),
     animEpoch: () => SMIL.generation(),
+    panned: (svg: Any, x: number, y: number) => {
+      svg._pan = [x, y];
+      zoomSvg(svg);
+    },
     setAttr: (el: Any, name: string, value: string) => {
       let kept = reflectApply(attrNameOwn, el, [name]);
       const lower = kept.toLowerCase();
@@ -77003,7 +77033,6 @@ export function installDom(
       windowName = name;
     },
     encodingParse,
-    setTimer,
   });
   // a frame of this page's runs in its own realm: its window here is that
   // realm's global from now on
