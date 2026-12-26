@@ -147,7 +147,7 @@ test('an iframe, a canvas and an embed are each given what the host returns, at 
     '<style>body{margin:0}iframe{border:3px solid;padding:2px}</style>' +
       '<iframe id="f" width="120" height="60"></iframe>' +
       '<canvas id="c" width="50" height="40"></canvas>' +
-      '<embed id="e" width="30" height="20">' +
+      '<embed id="e" type="text/html" width="30" height="20">' +
       '<video id="v" width="30" height="20"></video>' +
       '<iframe id="gone" style="display:none"></iframe>' +
       '<iframe id="declined" width="10" height="10"></iframe>',
