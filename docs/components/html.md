@@ -9205,7 +9205,9 @@ its `poster`, contained in its box as HTML's style sheet has it, and core's
 in them, because nothing is loaded, and what a host mounts over them where it
 gives one — see [Embedded content](#embedded-content).
 Where `scripts` runs, that is the document a frame holds, and a drawing in an
-`<object>` or an `<embed>` comes to be one where something can change it.
+`<object>` or an `<embed>` comes to be one where something can change it, or
+where it holds HTML in a `<foreignObject>` or gives its root a background or a
+border, which a picture of it has none of.
 
 **`calc-size()`** (CSS Values 5): `width`, `height`, their `min-` and `max-`
 limits, their logical names and `flex-basis` take a size worked out from the
@@ -10281,6 +10283,11 @@ rule's.
 A shape's `pathLength` scales its `stroke-dasharray` and
 `stroke-dashoffset`, in an attribute or a rule, by its outline's length over
 it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
+A pattern with no tile, one with no `width` or `height`, a `viewBox` of no
+area or nothing in it, paints what a paint server that is not there does.
+A gradient's stop may be `currentcolor`, its stops are mixed in linear light
+under `color-interpolation: linearRGB`, and a radial one's start at its `fr`.
+A shape is painted in its `paint-order`, where a text's is not read yet.
 A `fill` or a `stroke` whose `url()` names no paint server is its fallback,
 `url(#x) green`, or `none` where it has none (SVG 2, 13.2), and a `url()`'s
 fragment is percent-decoded before the element it names is looked up.
@@ -10379,6 +10386,16 @@ On X11, whose glyphs are set as they were shaped, an object the drawing
 scales, turns or skews is drawn on a surface as it was laid out and the
 surface through the matrix, as a box with a `transform` is: a `viewBox` that
 enlarges a drawing enlarges a picture of its labels.
+It is a stacking context, so a `mix-blend-mode` inside it blends with what it
+holds and nothing behind it, and one on it blends all of it.
+A page reads `offsetLeft`, `offsetTop`, `offsetWidth`, `clientWidth` and their
+kin of an element in one in the object's user units, from the object's corner.
+An SVG image, an `<img>`'s, a background's or one a canvas draws, draws the HTML
+in its own the same way, styled by its own sheets and with the images and fonts
+its markup holds as `data:` URLs, which are all an image may load.
+Its text is set in the faces its own `@font-face` rules load that way, and in the
+font a rule gives its root, and the image is in once they are.
+A page that makes a picture of a part of itself puts that part in such an image.
 Under a `<switch>`, an object, or a group around it, that asks for SVG 1.1's
 `Extensibility` in `requiredFeatures` is drawn, and the fallback after it is
 not, as a browser draws draw.io's exports.
@@ -10764,7 +10781,8 @@ has its header row at the left with the rows under it.
   paragraph of text alone, which is laid out a line at a time for it, and as
   `pre-wrap`'s anywhere else, beside an image, an inline box with edges, a
   float, an indent, a clamp or justified text; and tabs go to their stops,
-  every `tab-size` spaces; white space alone beside a block, between two or
+  every `tab-size` spaces from the block's own edge, its right where it reads
+  right to left, past a float the first line starts beside; white space alone beside a block, between two or
   after the last, is a line of its own under `pre` and `pre-wrap`, and under
   `pre-line` where it holds a line break, as Chromium, Firefox and WebKit
   make it, and no item of a flex box whatever its `white-space`; a line
@@ -11036,8 +11054,8 @@ Not here: `ruby-align`'s `space-between` and `space-around`, which centre;
 its base widens its column and pushes the text beside it apart; an overhang
 over anything but a space, such as the punctuation a `text-spacing-trim`
 halves; `inter-character` and the `alternate` of a second level, which go
-over; an annotation's `::first-line` style; and tabs in a base, measured from
-the column's start.
+over; and an annotation's `::first-line` style.
+A tab in a base goes to the stops of the line the ruby is on.
 A column that pairs a base with an annotation after other bases holds the
 annotation before them in the tree, so the tree's text is out of the
 document's order there, which a selection across it shows.
@@ -11533,6 +11551,8 @@ them all.
 An upright character takes an em down the line, whatever its width across, and
 is drawn in the face's vertical forms (`vert`), so a full stop sits in the top
 right of its cell.
+Its text's `font-feature-settings` go over that: `"vert" 0` draws the form it
+has across the page, and `"vert" 2` a face's second alternate.
 What a vertical flow holds is drawn turned with it: on X11 it is drawn on a
 surface of its own and the surface turned, as any box with text in it that
 turns is, and its upright characters drawn over it level with the page, so
@@ -13163,7 +13183,9 @@ beside the content, which is laid out in what it leaves (CSS Overflow 3,
 - with a track and a thumb in `scrollbar-color`'s colours, and none where
   `scrollbar-width: none` or a `::-webkit-scrollbar` of no size hides it;
 - as thick as a `::-webkit-scrollbar`'s `width` and `height` say, in lengths,
-  though drawn as the others are.
+  though drawn as the others are;
+- counted in the size a `<textarea>`'s `cols` and `rows` give it, though the
+  text area's own widget still draws an overlay thumb.
 
 The viewport has them too, as the root element's `overflow`, or its body's,
 `scrollbar-gutter`, `scrollbar-width` and `scrollbar-color` say.
@@ -13603,6 +13625,8 @@ the list (core's `nativeMenu`). Elsewhere it is the drawn menu.
 every field it has, often with neither a border nor a background. A field
 the page set none of them on keeps the theme's frame, and so does every
 `<input type=submit>`: core's `<Button>` draws its own label.
+A line taller than the room its paddings leave, `height: 30px; padding: 10px`
+around 16px text, is drawn over them, as in a browser, up to the border.
 
 The web's edges are Chrome's, as a button's are: a text field's 2px inset
 border round 1px of padding above and below and 2px beside, a text area's
@@ -13919,6 +13943,9 @@ passes through it to what is, and a box inside it that sets either back
 is still found. A closed menu laid over a page, hidden until it opens,
 takes nothing from the page under it. A box fixed to the viewport is found
 where the scroll draws it, wherever its parent was laid out.
+A form control, a video with controls and a frame are the same, though each is
+mounted over the document: of `pointer-events: none`, or inert, a press and the
+wheel go to what is under them.
 
 **A selection starts in what the press is on.** Selecting asks the same
 hit test, as every browser does (no spec says how a press picks the
