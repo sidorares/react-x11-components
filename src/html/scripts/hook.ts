@@ -166,9 +166,11 @@ export interface ScriptProps {
   /** Whether that picture lets nothing behind it show. */
   canvasOpaque?: (element: Element) => boolean;
   canvasLayer?: (element: Element) => { readonly surface: unknown } | null;
-  /** Whether an `<object>` or an `<embed>` shows its document as it stands,
-   *  over its box (`DomHost.framed`). */
-  framed?: (element: Element) => boolean;
+  /** What an `<object>` or an `<embed>` holds a document for its box to
+   *  show (`DomHost.framed`). */
+  framed?: (
+    element: Element,
+  ) => { readonly live: boolean; readonly root: Element | null } | null;
   /** The document's runner, where its scripts run: what a frame in it is
    *  run as a frame of (`FrameLink`). Not a prop. */
   runner?: () => ScriptRunner | null;
@@ -675,7 +677,7 @@ export function useScripts(
     [],
   );
   const framed = useCallback(
-    (element: Element) => runner.current?.host.framed(element) ?? false,
+    (element: Element) => runner.current?.host.framed(element) ?? null,
     [],
   );
   const unwatch = useRef<(() => void) | null>(null);

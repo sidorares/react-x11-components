@@ -10320,8 +10320,11 @@ not before. Three things are load-bearing:
   It stays that picture until something can change it: a script in it from the
   start (`_frameLoaded`), a page's write into it from then on (`_tell`). Then
   it goes live (`_goLive`): told as `-rx-framed`, which builds its box as a
-  frame, of the size the image gave it, with the picture gone, since a mount
-  over a picture shows the picture through what a script took away. Three
+  frame, with the picture gone, since a mount
+  over a picture shows the picture through what a script took away. Its size is
+  its document's root's as it stands (`framed`'s `root`, `_objectSized`), and
+  not the fetched image's; and the root fills it whatever it says
+  (`BuildOptions.rootFills`), as Blink has an SVG document in either. Three
   things are load-bearing. **`live` is no `realms`**: a service worker's client
   has a realm and no script, and mounted it would lose `object-fit`. **Only a
   box that is a `'frame'` is in `tree.embedded`**, so a host is never handed an

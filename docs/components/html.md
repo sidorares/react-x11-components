@@ -175,7 +175,11 @@ on is tainted by (see "A canvas keeps `origin-clean`"), and an `<img>` with a
 `HtmlNetwork` says all of it. Return `{ kind: 'document' }` where what an
 `<object>`'s `data` holds is a page or some other document rather than an
 image: the object shows it as a frame does, a box `renderEmbedded` mounts
-over, and not its fallback content. A declined or absent resource is an
+over, and not its fallback content.
+One that holds a drawing is the size the drawing's root says it is, `width`,
+`height` and `viewBox`, as a page's script leaves them, and the drawing fills
+an object a style sizes.
+A declined or absent resource is an
 ordinary state:
 images draw as a frame at their attribute size, an `<object>` shows its
 fallback content, linked stylesheets are skipped and text is set in the

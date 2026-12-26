@@ -82,6 +82,7 @@ import type { HtmlStorage } from '../storage.js';
 import type { MediaEventHandler } from '../media.js';
 import { expectsNoLinkedResources } from '../speculate.js';
 import { speculationRefused, throughWorker, useScripts } from './hook.js';
+import type { ScriptProps } from './hook.js';
 import type { DocumentHop } from './coop.js';
 import { embedderPolicyOf } from './coop.js';
 import { trustworthy } from '../fetch-metadata.js';
@@ -852,7 +853,7 @@ export interface InternalHtmlProps extends HtmlProps {
   _linksAlone?: boolean;
   /** Whether an `<object>` or an `<embed>` shows its document as it stands,
    *  over its box (`HtmlViewProps.framed`). */
-  _framed?: (element: Element) => boolean;
+  _framed?: ScriptProps['framed'];
 }
 
 /** What the element `<Html>` draws with is, for the defaults: a node of

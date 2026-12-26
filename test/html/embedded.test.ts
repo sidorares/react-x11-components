@@ -2559,6 +2559,59 @@ scripted(
   },
 );
 
+scripted(
+  "an object is the size its drawing's root says as a script leaves it, and the root fills the object",
+  async () => {
+    // WPT's svg/coordinate-systems/outer-svg-intrinsic-size-002 and
+    // outer-svg-resize-001o: the size was the image's, as it was fetched
+    const body = `<svg ${SVG}><rect id="r" width="100" height="50" fill="#ff0000"/></svg>`;
+    const { logs, until } = await framing(
+      `<div style="width:500px"><object id="o" data="plain.svg"></object></div>
+       <object id="s" data="sized.svg" style="display:block;width:200px;height:100px"></object>
+       ${HEARS}<script>
+       addEventListener('load', () => {
+         const size = (el) => {
+           const r = el.getBoundingClientRect();
+           return Math.round(r.width) + 'x' + Math.round(r.height);
+         };
+         const o = document.getElementById('o');
+         const root = o.contentDocument.documentElement;
+         const said = [size(o)];
+         for (const [name, value] of [['width', '100'], ['height', '80'],
+           ['width', null], ['height', null], ['viewBox', '0 0 10 8'],
+           ['width', '100']]) {
+           if (value === null) root.removeAttribute(name);
+           else root.setAttribute(name, value);
+           said.push(size(o));
+         }
+         console.log('sizes ' + said.join(' '));
+         const s = document.getElementById('s');
+         const inner = s.contentDocument.documentElement;
+         const fills = [size(inner)];
+         s.style.width = '150px';
+         fills.push(size(inner));
+         console.log('fills ' + fills.join(' '));
+       });
+     </script>`,
+      {
+        'plain.svg': { type: SVG_TYPE, body },
+        'sized.svg': {
+          type: SVG_TYPE,
+          body: body.replace('<svg', '<svg width="100" height="50"'),
+        },
+      },
+    );
+    await until('fills 200x100 150x100').catch(() => {});
+    assert.ok(
+      logs.includes(
+        'sizes 300x150 100x150 100x80 300x80 300x150 500x400 100x80',
+      ),
+      logs.join(' | '),
+    );
+    assert.ok(logs.includes('fills 200x100 150x100'), logs.join(' | '));
+  },
+);
+
 scripted('an XML frame in an XML frame is drawn in it', async () => {
   const { paints, until } = await framing(
     `<iframe id="f" src="outer.xhtml"></iframe>${HEARS}`,
