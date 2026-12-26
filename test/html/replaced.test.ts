@@ -44,7 +44,6 @@ import {
   fillsOf,
   drawnText,
   findById,
-  imagesIn,
   h,
   imagesIn,
   metric,
