@@ -122,6 +122,8 @@ metric(
         true,
       ],
       [`<p>x</p><p id=p>${OVER}</p>`, true],
+      // and the padding of a box it is the first of is above it as its own is
+      [`<div style="padding-top:20px"><p id=p>${OVER}</p></div>`, false],
       [`<p style="line-height:2.4">x</p><p id=p>${OVER}</p>`, false],
       [
         `<p style="line-height:2.4;border-bottom:1px solid">x</p><p id=p>${OVER}</p>`,
@@ -160,6 +162,86 @@ metric(
     // to the 64th, as the block's height is made
     assert.ok(Math.abs(padded - plain) < 0.02, `${padded}`);
     assert.equal(fixed, 20);
+  },
+);
+
+metric(
+  'an annotation takes no room at an edge text-box-trim trims, is held by a clamp, and stands clear of a float',
+  async () => {
+    const heightOf = async (html: string) => {
+      const { node } = await render(
+        `<div style="overflow:hidden;font:20px/1 sans-serif">${html}</div>`,
+      );
+      const { height } = boxIn(view(node), 'a');
+      cleanup();
+      return height;
+    };
+    // WPT's text-box-trim-ruby-end-001: the line is trimmed to its text
+    for (const inner of [OVER, UNDER]) {
+      assert.equal(
+        await heightOf(`<p id=a style="text-box:trim-both text">${inner}</p>`),
+        await heightOf('<p id=a style="text-box:trim-both text">b</p>'),
+        inner,
+      );
+    }
+    // line-clamp-auto-with-ruby-004: a line whose annotation is past the
+    // room is not one of those that fit
+    const clamp = (inner: string) =>
+      `<div id=a style="line-clamp:auto;max-height:60px">x<br>x<br>${inner}<br>x</div>`;
+    assert.equal(await heightOf(clamp('b')), 60);
+    assert.equal(await heightOf(clamp(UNDER)), 40);
+    // ruby-with-floats-002: beside both floats, one of which starts under
+    // the line and beside its annotation's room
+    const { node } = await render(
+      '<div style="float:left;width:50px;height:20px"></div>' +
+        '<div style="float:left;clear:left;width:100px;height:50px"></div>' +
+        `<div id=a style="font:20px/1 sans-serif">${OVER}</div>`,
+    );
+    const el = view(node);
+    const [column] = columnsIn(boxIn(el, 'a'));
+    assert.ok(column.x - boxIn(el, 'a').x >= 100, `${column.x}`);
+  },
+);
+
+metric(
+  'an annotation past a <br clear> takes what the clearance and the padding leave of it',
+  async () => {
+    // WPT's css-ruby/br-clear-all-001 and -002
+    for (const [tall, height] of [
+      [100, 150],
+      [150, 170],
+    ]) {
+      const { node } = await render(
+        '<div style="float:left;width:100px;height:100px"></div>' +
+          '<div id=c style="padding-bottom:50px;line-height:20px">' +
+          '<ruby style="ruby-position:under"><div style="display:inline-block;width:20px;height:20px"></div>' +
+          `<rt><div style="display:inline-block;width:50px;height:${tall}px"></div></rt></ruby> <br clear=all></div>`,
+      );
+      const box = boxIn(view(node), 'c');
+      assert.ok(Math.abs(box.height - height) < 0.01, `${tall}: ${box.height}`);
+      cleanup();
+    }
+  },
+);
+
+metric(
+  'an annotation of an upright base in a vertical line is against its cell',
+  async () => {
+    // the line's baseline is the central one, and the base's em box is
+    // centred on it as its glyph is, whatever its font's ascent (WPT's
+    // ruby-text-combine-upright-001)
+    const { node } = await render(
+      '<div id=a style="overflow:hidden;writing-mode:vertical-rl;font:40px/3 sans-serif">' +
+        '<ruby>漢<rt>か</rt></ruby></div>',
+    );
+    const [column] = columnsIn(boxIn(view(node), 'a')).map(parts);
+    const centre = (box: LaidBox): number => {
+      const line = box.lines![0] as LineBox;
+      return line.y + line.height / 2;
+    };
+    // half an em of each apart, to the leading's rounding
+    const apart = centre(column.base) - centre(column.annotations[0]);
+    assert.ok(Math.abs(apart - 30) < 1.5, `${apart}`);
   },
 );
 

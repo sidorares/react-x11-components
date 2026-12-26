@@ -10939,11 +10939,12 @@ A line is no taller for one, as in Chrome and Firefox: an annotation reaches
 into the leading of the line beside it, and the two lines are set apart only
 by what that has no room for, so a paragraph spaced for its ruby has every
 line where it would be without it.
-On a block's first line it has the block's top padding, the margin above the
-block and the leading of the line before it, up to a border or the edge of a
-formatting context or a column, which keeps it in.
+On a block's first line it has the padding and the margins above the line and
+the leading of the line before it, up to a border or the edge of a formatting
+context or a column, which keeps it in.
 Past the last line it makes the block taller, by what its bottom padding does
 not hold.
+At an edge `text-box-trim` trims to the text it takes no room.
 Under `ruby-overhang: spaces` an annotation wider than its base hangs over a
 space beside its ruby, a plain, no-break or ideographic one, as far as it
 passes the base on that side and no further than the space is wide, so the
