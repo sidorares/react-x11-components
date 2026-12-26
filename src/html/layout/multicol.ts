@@ -4045,7 +4045,8 @@ export function cutIntoColumns(
     Math.abs(endOf(c - 1) - box.y) <= EPS
   ) {
     c -= 1;
-  }
+    AT_FOOT.add(box);
+  } else AT_FOOT.delete(box);
   const was = { x: box.x, y: box.y, width: box.width, height: box.height };
   // moved whole only where all it holds in its flow is in the column too:
   // a box short enough for one, whose content runs on past it, is cut by
@@ -4431,6 +4432,10 @@ function startsIn(y: number, tops: number[]): number {
 /** What moves a box by the column of the strip it is in. */
 type Moving = Pick<Placing, 'tops' | 'dx' | 'dy'>;
 
+/** The boxes of no height `cutIntoColumns` left at the foot of a column: where
+ *  the next one's top is as far down the strip, they are not in it. */
+const AT_FOOT = new WeakSet<Box>();
+
 /** Move a box, or each of its pieces, by the column it is in, and not
  *  what it holds (`moveNested`). */
 function moveOne(child: Box, to: Moving): void {
@@ -4457,7 +4462,7 @@ function moveOne(child: Box, to: Moving): void {
       child.width = x2 - x1;
       child.height = y2 - y1;
     } else {
-      const c = at(child.y);
+      const c = at(AT_FOOT.has(child) ? child.y - 2 * EPS : child.y);
       child.x += to.dx(c);
       child.y += to.dy(c);
       if (child.marker) {
