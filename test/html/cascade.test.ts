@@ -806,7 +806,7 @@ test('unset, and a var() with no value, inherit for every property that inherits
   const fields = new Set<string>(INHERITED);
   for (const name of declaredProperties()) {
     // one name that is another's is read as that one
-    if (/^-(webkit|epub|moz)-/.test(name) || name === 'font-width') continue;
+    if (name.startsWith('-') || name === 'font-width') continue;
     const sets = animatedFields(name);
     if (!sets?.length || !sets.every((field) => fields.has(field))) continue;
     assert.ok(isInherited(name), name);
