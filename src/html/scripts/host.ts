@@ -1422,6 +1422,8 @@ export interface HandleInternals {
     available: boolean;
     width: number;
     height: number;
+    naturalWidth?: number;
+    naturalHeight?: number;
     src: string;
     /** Where what it shows came from (`ResourceStore.response`). */
     response?: ImageResponse | null;
@@ -16207,7 +16209,7 @@ export class DomHost {
         // nothing draws it: as it would be with no image to wait for
         if (!state) return b === 'complete' ? true : b === 'src' ? '' : 0;
         const read = state[text(b) as keyof typeof state];
-        return typeof read === 'object' ? null : read;
+        return typeof read === 'object' ? null : (read ?? 0);
       },
     ],
     [
@@ -16472,6 +16474,23 @@ export class DomHost {
         }
         if (b === true) parent.replacesFrame(around);
         parent.navigateFrameFrom(around, to, null);
+        return null;
+      },
+    ],
+    [
+      // `top.close()` from a frame of another origin's (HTML 7.2.2.3): where
+      // it may send the top elsewhere, by its sandboxing flags or, with
+      // none, by a gesture behind it, and the window is a script's to close
+      'closeTop',
+      function (op, a, b, c, d) {
+        let top = this.frameParent;
+        if (!top) return null;
+        const gesture = this.entries?.call('__windowActivation', null) === true;
+        if (!this.mayNavigateTop(gesture) || (!this.sandbox && !gesture)) {
+          return null;
+        }
+        while (top.frameParent) top = top.frameParent;
+        top.windows?.close(0);
         return null;
       },
     ],

@@ -5142,7 +5142,9 @@ export class HtmlViewNode extends Node {
   /**
    * What a page reads of an `<img>`: whether its image has come to
    * something (`complete`), its size in CSS pixels at the density it was
-   * chosen at, 0 until that is known and for one that failed, and the URL
+   * chosen at, 0 until that is known and for one that failed — as it is
+   * drawn, and its natural one, turned as its EXIF says whatever its
+   * `image-orientation` does (HTML 4.8.4.3.15) — and the URL
    * it has shown (`_imageShown`). A broken image is complete, and shows
    * nothing (`available`). And where what it shows came from, which a canvas
    * it is drawn on is tainted by (`ResourceStore.response`).
@@ -5152,6 +5154,8 @@ export class HtmlViewNode extends Node {
     available: boolean;
     width: number;
     height: number;
+    naturalWidth: number;
+    naturalHeight: number;
     src: string;
     response: ImageResponse | null;
   } {
@@ -5165,6 +5169,8 @@ export class HtmlViewNode extends Node {
     const size = available
       ? defaultSized(this._imageSize(el))
       : this._imageSize(el);
+    const turned = this._imageSize(el, null);
+    const natural = available ? defaultSized(turned) : turned;
     return {
       complete:
         !this._imagesOwed.has(el) &&
@@ -5173,6 +5179,8 @@ export class HtmlViewNode extends Node {
       available,
       width: Math.floor(size?.width ?? 0),
       height: Math.floor(size?.height ?? 0),
+      naturalWidth: Math.floor(natural?.width ?? 0),
+      naturalHeight: Math.floor(natural?.height ?? 0),
       // where it is kept, less the CORS mode it was asked in (`corsKeyed`)
       src: corsOfKey(this._imageShown.get(el) ?? '').url,
       response: url ? this._resources.response(url) : null,
@@ -9820,11 +9828,12 @@ export class HtmlViewNode extends Node {
   private _imageSize(
     el: Element,
     /** The element's style, where it is being built and the tree has none
-     *  for it yet. */
-    style?: ComputedStyle,
+     *  for it yet; null for the size whatever its style says. */
+    style?: ComputedStyle | null,
   ): IntrinsicSize | null {
     // as its file stores it, under `image-orientation: none`
-    const own = style ?? this._tree?.styles.get(el)?.style;
+    const own =
+      style === null ? null : (style ?? this._tree?.styles.get(el)?.style);
     const stored = !!own && storedAsWritten(own);
     const url = this._imageUrl(el) ?? '';
     const size = this._resources.imageSize(url, stored);

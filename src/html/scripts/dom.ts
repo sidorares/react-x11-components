@@ -17031,7 +17031,14 @@ export function installDom(
     // rendered nowhere: the attribute, read as a non-negative integer, else
     // the image's own size
     const given = nonNegativeInteger(img.getAttribute(side));
-    return given ?? (call('image', img._id, side) as number);
+    return (
+      given ??
+      (call(
+        'image',
+        img._id,
+        side === 'width' ? 'naturalWidth' : 'naturalHeight',
+      ) as number)
+    );
   };
   class HTMLImageElement extends HTMLElement {
     // its first box's border edge from the document's corner, where layout
@@ -17049,10 +17056,10 @@ export function installDom(
       return call('image', this._id, 'complete') === true;
     }
     get naturalWidth(): number {
-      return call('image', this._id, 'width') as number;
+      return call('image', this._id, 'naturalWidth') as number;
     }
     get naturalHeight(): number {
-      return call('image', this._id, 'height') as number;
+      return call('image', this._id, 'naturalHeight') as number;
     }
     /** The current request's URL (HTML 4.8.4.3): what "update the image
      *  data" selected, which a relevant mutation changes only once its
@@ -76458,6 +76465,9 @@ export function installDom(
     /** Its `opener`, where it is the window this realm's frames are in;
      *  null else. */
     opener?: () => Any;
+    /** What `close()` does of it (HTML 7.2.2.3): nothing for a frame's
+     *  window, which no script closes. */
+    close?: () => void;
   }): Any => {
     const blocked = (): Any =>
       new DOMException(
@@ -76483,7 +76493,9 @@ export function installDom(
       get opener() {
         return opts.opener?.() ?? null;
       },
-      close() {},
+      close() {
+        opts.close?.();
+      },
       focus() {},
       blur() {},
     };
@@ -76592,6 +76604,9 @@ export function installDom(
         up: (key, self) => (key === 'top' ? topWindow : (aboveParent ?? self)),
         // where it is the top, the window that opened it
         opener: () => (topWindow === window ? topOpener() : null),
+        close: () => {
+          if (topWindow === window) call('closeTop');
+        },
       });
       aboveParent = null;
       parentLink = { global: null, window, frame };
@@ -76693,6 +76708,7 @@ export function installDom(
         length: () => Number(call('topFrames')),
         up: (_key, self) => self,
         opener: topOpener,
+        close: () => void call('closeTop'),
       });
     }
     topWindow = window;
