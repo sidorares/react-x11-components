@@ -66,6 +66,7 @@ import { FRAMES, framed } from './writing.js';
 import {
   alignColumnBaselines,
   autoMargins,
+  clampTo,
   keptIn,
   extent,
   fromParent,
@@ -81,7 +82,6 @@ import {
   layoutItem,
   leadingTracks,
   flexibleTrack,
-  fromFirstLine,
   greatestHeight,
   leastHeight,
   leastWidth,
@@ -321,12 +321,10 @@ export function layoutGridLanes(
         ? placement(s.gridRowStart, s.gridRowEnd, lines, !!sub)
         : placement(s.gridColumnStart, s.gridColumnEnd, lines, !!sub);
       if (sub) {
-        // a subgrid has the tracks it spans and no more, and an item past
-        // them is pulled back into them (CSS Grid 2, 9), one before its
-        // first line cut there (`fromFirstLine`)
-        if (start !== null) [start, span] = fromFirstLine(start, span);
-        span = Math.min(span, Math.max(1, explicit));
-        if (start !== null) start = Math.min(start, explicit - span);
+        // a subgrid has the tracks it spans and no more, so an item is cut
+        // at its first line and its last, as a grid's is (CSS Grid 2, 9;
+        // WPT's grid-lanes-subgrid-004a)
+        [start, span] = clampTo([start, span], Math.max(1, explicit));
       }
       given.push(start);
       items.push(itemOf(child, start ?? 0, span, rows));
