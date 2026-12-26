@@ -604,6 +604,7 @@ export function installDom(
     'named',
     'holdsDocument',
     'posterRealm',
+    'tellsCallers',
     'frameOrders',
     'framePending',
     'scriptsSandboxed',
@@ -70968,7 +70969,8 @@ export function installDom(
       // is its `parent` or its `top` (`__linkParent`): that realm copies
       // what it posts, whose classes and transfers are its own, and the
       // message is from its window (HTML 9.4.3, the incumbent)
-      const poster = incumbentWindow ? '' : call('posterRealm');
+      const poster =
+        !reachedAsParent || incumbentWindow ? '' : call('posterRealm');
       if (typeof poster === 'string' && poster) {
         const theirRealm = handed();
         const comma = poster.indexOf(',');
@@ -76212,6 +76214,9 @@ export function installDom(
   });
   // a frame of this page's runs in its own realm: its window here is that
   // realm's global from now on
+  /** Whether another realm has been handed this one's global, which one is
+   *  only as the realm of a frame under it is linked (`posterRealm`). */
+  let reachedAsParent = false;
   entry('__linkFrame', () => {
     const [id, cross, again] = input();
     if (cross) {
@@ -76230,6 +76235,7 @@ export function installDom(
       }
       const global = handed();
       linkedFrames.set(Number(id), global);
+      reachedAsParent = true;
       // its functions' realm, which a listener's callback is asked about
       // (`callbackRuns`), known by its `Function` as it was handed over
       try {
@@ -76607,8 +76613,11 @@ export function installDom(
     // `window`, so `parent === top` and `window.open("", "_parent")` are the
     // page's window there (WPT's window-open-noopener); a message posted
     // through it says it is from this frame (`posterRealm`)
-    parentWindow = global.__frameParent?.(frame) ?? global;
-    topWindow = top === global ? global : top;
+    // Where the runtime does not say whose code called (Bun), it is a window
+    // of this realm's own over it, as another origin's is
+    const itself = call('tellsCallers') === true ? global : window;
+    parentWindow = global.__frameParent?.(frame) ?? itself;
+    topWindow = top === global ? itself : top;
     frameElementNow = () => global.__frameElement(frame);
     return true;
   });

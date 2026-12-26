@@ -178,10 +178,12 @@ export function runningScriptAt(): CspWhere | null {
   return null;
 }
 
-/** The file of the innermost page code running, as its realm compiled it
- *  (`ScriptEngine.ranFile`), code it evaluated being the evaluating code's:
- *  null where `runningScriptAt` is. */
-export function runningFile(): string | null {
+/** The files of the page code running, innermost first, whichever realm's it
+ *  is; code a page evaluated is passed over, the code that evaluated it being
+ *  under it. V8 hands over no function once strict code is on the stack, as
+ *  the facade is, so a file is all there is to go by. */
+export function runningFiles(): string[] {
+  const out: string[] = [];
   let inFacade = false;
   for (const site of callSites()) {
     const file = site.getFileName();
@@ -190,10 +192,17 @@ export function runningFile(): string | null {
       continue;
     }
     if (!inFacade || site.isEval?.() || site.isNative() || !file) continue;
-    return file.startsWith('node:') || file.startsWith('engine:') ? null : file;
+    if (file.startsWith('node:') || file.startsWith('engine:')) break;
+    out.push(file);
   }
-  return null;
+  return out;
 }
+
+/** Whether this runtime hands the host its stack, without which nothing says
+ *  whose code called (`runningFiles`). */
+let handsSites: boolean | null = null;
+export const tellsCallers = (): boolean =>
+  (handsSites ??= callSites().length > 0);
 
 /** The host's stack, innermost first: none on a runtime whose
  *  `captureStackTrace` hands no call sites over. */

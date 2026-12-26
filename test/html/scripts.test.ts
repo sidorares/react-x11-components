@@ -35099,6 +35099,35 @@ test("a page's function a frame's realm calls posts to its own window as the pag
   );
 });
 
+test("a page's function a frame's realm calls moves the page's own port and stream to its own window, from strict code and from a module", async () => {
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>"use strict"; var r = [];' +
+      'function give() { var c = new MessageChannel();' +
+      '  window.postMessage({ p: c.port1 }, "*", [c.port1]);' +
+      '  var s = new ReadableStream();' +
+      '  window.postMessage({ s: s }, "*", [s]);' +
+      '  window.postMessage({ b: new Blob(["ab"]) }, "*"); }' +
+      'addEventListener("message", function (e) { var d = e.data;' +
+      '  r.push((d.p instanceof MessagePort && e.ports[0] === d.p ? "port" :' +
+      '    d.s instanceof ReadableStream ? "stream" :' +
+      '    d.b instanceof Blob ? "blob " + d.b.size : String(d)) +' +
+      '    " " + (e.source === window));' +
+      '  if (r.length === 4) document.getElementById("out").textContent = r.join("|"); });' +
+      '</script><iframe id="f"></iframe><script type="module">' +
+      'window.fromModule = function () { window.postMessage("module", "*"); };' +
+      'document.getElementById("f").src = "a.html";</script>',
+    { 'a.html': '<script>parent.give(); parent.fromModule();</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'port true|stream true|blob 2 true|module true',
+    logs.join('\n'),
+  );
+});
+
 test('a frame in a realm of its own is shown after its load, and the document it leaves for another is asked first and unloads in that realm as it goes', async () => {
   const lifecycle =
     'var tell = function (s) { parent.r.push(s); };' +

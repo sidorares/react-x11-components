@@ -7177,10 +7177,15 @@ closes a way out a DOM binding opens by accident:
   `DataCloneError`, and `e.source` the page.
   A function of the page's own that the frame's code called posts as the page,
   the incumbent being the innermost script's: which it is is read off the
-  host's stack, by the file each realm compiled (`runningFile`,
-  `ScriptEngine.ranFile`), and where both ran one file it is taken for the
-  realm that was entered. **Anything new that asks whose code reached into this
-  realm asks the same**, not which realm was entered alone. And a platform
+  host's stack by the file it was compiled under (`ScriptEngine.calling`),
+  since V8 hands no function over once strict code is on the stack. **Anything
+  new that asks whose code reached into this realm asks the same**, not which
+  realm was entered alone, and anything new that compiles a page's code names
+  it with `_ranAs`. Code of a file both realms ran is taken for its caller's:
+  a page's function in a bundle its frame runs as well, which the frame calls
+  from that bundle and which posts to its own window, posts as the frame. Bun
+  hands over no stack, so there a frame's `parent` stays a window of its
+  realm's own over the page's (`tellsCallers`). And a platform
   object of the poster's that this realm's copy finds no class for, a blob or
   an image's data, is serialized by the poster (`foreignCloned`).
 - **A custom element's state is the facade's; what happens to it in the

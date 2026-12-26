@@ -44,7 +44,7 @@ import type {
 import type { HtmlServiceWorkers } from '../service-workers.js';
 import type { ServiceClient } from './sw-registry.js';
 import { makeHtmlHandle } from '../index.js';
-import { reportEndpointsOf, runningFile, runningScriptAt } from './csp-host.js';
+import { reportEndpointsOf, runningScriptAt } from './csp-host.js';
 import { determineReferrer, type ReferrerPolicy } from '../referrer.js';
 import {
   groupSwitchReports,
@@ -1404,15 +1404,8 @@ export function windowOps(
       const there = incumbentRunner(runner);
       if (!there || !sameOriginDomain(runner, there)) return '';
       // a function of this realm's own that the other's code called posts as
-      // this one (HTML's incumbent settings object is the innermost script's):
-      // where both ran the same file, nothing says whose it is, and it is
-      // taken for the realm that was entered
-      const file = runningFile();
-      if (
-        file !== null &&
-        runner.engine.ranFile(file) &&
-        !there.engine.ranFile(file)
-      ) {
+      // this one: HTML's incumbent settings object is the innermost script's
+      if (ScriptEngine.calling(runner.engine, there.engine) === runner.engine) {
         return '';
       }
       const from = nameFor(runner, there);

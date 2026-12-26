@@ -553,6 +553,7 @@ import {
   cspNonceOf,
   reportEndpointsOf,
   runningScriptAt,
+  tellsCallers,
 } from './csp-host.js';
 import { FrameStylePolicies } from './frame-styles.js';
 import type { CspViolation, CspWhere } from './csp-host.js';
@@ -13331,6 +13332,14 @@ export class DomHost {
       'posterRealm',
       function (op, a, b, c, d) {
         return this.windows?.poster() ?? '';
+      },
+    ],
+    // whether the host can tell whose code called into a realm, without
+    // which a frame's `parent` stays a window of its own over the page's
+    [
+      'tellsCallers',
+      function () {
+        return tellsCallers();
       },
     ],
     [

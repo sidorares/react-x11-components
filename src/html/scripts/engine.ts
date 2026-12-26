@@ -93,6 +93,7 @@ import { installMediaRecorder } from './mediarecorder.js';
 import { installCsp } from './csp-page.js';
 import { installWorklets } from './worklets.js';
 import { installTrustedTypes } from './trusted-types.js';
+import { runningFiles } from './csp-host.js';
 import { installSanitizer } from './sanitizer.js';
 import { installClipboard } from './clipboard.js';
 import { installNotifications } from './notifications.js';
@@ -1125,9 +1126,18 @@ export class ScriptEngine {
     return file;
   }
 
-  /** Whether code of this realm's was compiled under a file's name. */
-  ranFile(file: string): boolean {
-    return this._files.has(file);
+  /**
+   * Which of two linked realms' code is running, the innermost of it, where
+   * one called the other's function: by the file it was compiled under, since
+   * the runtime says only which realm was entered. Code of a file both ran is
+   * taken for its caller's, and null is where nothing says.
+   */
+  static calling(a: ScriptEngine, b: ScriptEngine): ScriptEngine | null {
+    for (const file of runningFiles()) {
+      const byA = a._files.has(file);
+      if (byA !== b._files.has(file)) return byA ? a : b;
+    }
+    return null;
   }
 
   /** An entry's script, compiled once for this context. */
@@ -1300,6 +1310,7 @@ export class ScriptEngine {
     url: string,
     at?: SourceAt | null,
   ): PageModule {
+    this._ranAs(url);
     return new SourceTextModule!(code, {
       context: this._context,
       identifier: url,
