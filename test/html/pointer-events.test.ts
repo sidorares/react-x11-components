@@ -560,6 +560,9 @@ test('a key in a field is a keydown, a keypress, a beforeinput, a textInput and 
   );
   await p.step();
   await p.step();
+  // the script's own, which moved the caret from the start of the text
+  assert.deepEqual(p.log, ['select,,,,,,,,true']);
+  p.log.length = 0;
   await p.key(0x63);
   assert.deepEqual(p.log, [
     'keydown,,,c,KeyC,67,0,0,true',
