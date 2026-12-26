@@ -163,7 +163,7 @@ test('the wheel turned on both axes moves a scroll container that locks to neith
   // is mostly on, as core does, and `none` moves by both, the root's for the
   // viewport (WPT's css-overflow scroll-axis-lock-none-wheel and -viewport)
   const { el: node } = await renderScrolled(
-    '<style>:root{scroll-axis-lock:none}body{margin:0}' +
+    '<!DOCTYPE html><style>:root{scroll-axis-lock:none}body{margin:0}' +
       '.s{width:100px;height:100px;overflow:scroll}' +
       '.c{width:1000px;height:1000px}</style>' +
       '<div id="a" class="s"><div class="c"></div></div>' +
