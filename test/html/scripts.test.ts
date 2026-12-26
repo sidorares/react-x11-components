@@ -30537,7 +30537,7 @@ test('a legend whose starting style sets another display it is laid out the same
 
 test('getAnimations() lists a CSS transition under way as a CSSTransition, before the CSS animations', async () => {
   const doc = await hosted(
-    '<style>#t { opacity: 1; transition: opacity 20s 1s, margin 30s; animation: spin 10s }' +
+    '<style>#t { opacity: 1; transition: opacity 20s, margin 30s 1s; animation: spin 10s }' +
       '#t.on { opacity: 0; margin-left: 10px } @keyframes spin { to { padding-left: 5px } }</style>' +
       '<p id="t">t</p><p id="out"></p><script>' +
       'var t = document.getElementById("t"); getComputedStyle(t).opacity;' +
@@ -30555,10 +30555,11 @@ test('getAnimations() lists a CSS transition under way as a CSSTransition, befor
       3,
       true,
       true,
-      'opacity',
+      // made in one style change, so by their names (CSS Transitions 2, 3.1)
       'margin-left',
+      'opacity',
       true,
-      20000,
+      30000,
       1000,
       true,
       'running',
