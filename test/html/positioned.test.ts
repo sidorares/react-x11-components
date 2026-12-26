@@ -323,6 +323,46 @@ metric(
   },
 );
 
+metric(
+  "an inline box across two lines of a vertical-lr block holds what is positioned in it from its first line's start side to its last's end, as in vertical-rl",
+  async () => {
+    // CSS 2.1 10.1, item 4, and WPT's css-position/
+    // position-absolute-in-inline-vertical-lr: the block's lines go left to
+    // right, and the box was a line of nothing between the two
+    const block = (mode: string, side: string) =>
+      `<div style="writing-mode:${mode};position:relative;width:200px;` +
+      'height:200px;font:16px/20px serif">a<br>b <span id="' +
+      `${side}-s" style="position:relative">c<i id="${side}-a" ` +
+      'style="position:absolute;inset:0"></i><i id="' +
+      `${side}-first" style="position:absolute;width:3px;height:3px;` +
+      'inset-block-start:0;inset-inline-start:0"></i><br>d e</span></div>';
+    const { node } = await render(
+      `<!doctype html><style>body{margin:0}</style>${block('vertical-lr', 'lr')}${block('vertical-rl', 'rl')}`,
+    );
+    const el = view(node);
+    const find = (id: string) => findById(el.document, id)!;
+    for (const side of ['lr', 'rl']) {
+      const [first, last] = el.elementRects(find(`${side}-s`))!;
+      const all = el.elementRect(find(`${side}-a`))!;
+      const start = side === 'lr' ? first : last;
+      const end = side === 'lr' ? last : first;
+      assert.strictEqual(all.x, start.x, `${side}: its left`);
+      assert.strictEqual(
+        all.x + all.width,
+        end.x + end.width,
+        `${side}: right`,
+      );
+      assert.strictEqual(all.y, first.y, `${side}: where its first starts`);
+      const at = el.elementRect(find(`${side}-first`))!;
+      assert.strictEqual(
+        side === 'lr' ? at.x : at.x + at.width,
+        side === 'lr' ? first.x : first.x + first.width,
+        `${side}: at its first line's start side`,
+      );
+    }
+  },
+);
+
 metric('a relative box after an absolute one is painted over it', async () => {
   // both are positioned, and CSS paints positioned boxes in document order
   // after the flow (CSS 2.1 Appendix E); the relative one was painted with
@@ -3979,6 +4019,32 @@ test('position-area aligns a box in its cells less its insets, towards the ancho
     const b = boxOf(el, `t${i}`);
     assert.deepStrictEqual([b.x, b.y], [x, y], area);
   });
+});
+
+test('normal said outright aligns a box in a position-area as auto does, and is no stretch', async () => {
+  // CSS Anchor Positioning 1, 4.1; WPT's popover-alignment-002
+  const { node } = await render(
+    '<style>body{margin:0}#c{position:relative;width:300px;height:300px}' +
+      '#a{position:absolute;left:100px;top:100px;width:100px;height:100px;anchor-name:--a}' +
+      '.t{position:absolute;position-anchor:--a;inset:0;position-area:left span-all}' +
+      '.t div{width:20px;height:30px}</style><div id="c"><div id="a"></div>' +
+      ['', 'align-self:normal', 'place-self:normal', 'place-self:stretch']
+        .map(
+          (css, i) =>
+            `<div class="t" id="t${i}" style="${css}"><div></div></div>`,
+        )
+        .join('') +
+      '</div>',
+    400,
+  );
+  const el = view(node);
+  const rect = (id: string) => {
+    const b = boxOf(el, id);
+    return [b.x, b.y, b.width, b.height];
+  };
+  for (const id of ['t0', 't1', 't2'])
+    assert.deepStrictEqual(rect(id), [80, 135, 20, 30], id);
+  assert.deepStrictEqual(rect('t3'), [0, 0, 100, 300]);
 });
 
 test("the position-area grid reaches an anchor past its containing block's edge", async () => {

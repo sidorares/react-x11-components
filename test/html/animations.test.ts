@@ -5263,6 +5263,69 @@ test('two transform lists between, out of the plane', () => {
   );
 });
 
+test("a gap's rule runs its width and its colour, a list of them value by value, and starts no transition from itself", async (t) => {
+  // WPT's css-multicol column-rule-width-interpolation and -color-, and
+  // css-gaps rule-width-interpolation-repeaters
+  const doc = await running(
+    t,
+    '<!DOCTYPE html><style>' +
+      '#c{color:rgb(70,170,70);transition:all 1s linear}' +
+      '@keyframes wide{to{column-rule-width:20px}}' +
+      '@keyframes red{to{column-rule-color:rgb(170,70,70)}}' +
+      '@keyframes odd{from{column-rule-width:3px}' +
+      'to{column-rule-width:20px}}' +
+      '@keyframes many{from{row-rule-width:10px}' +
+      'to{row-rule-width:20px,repeat(2,30px)}}' +
+      '@keyframes auto{from{row-rule-width:1px,repeat(auto,10px)}' +
+      'to{row-rule-width:3px,repeat(auto,20px,30px)}}' +
+      '@keyframes parts{from{row-rule-width:1px,repeat(auto,10px)}' +
+      'to{row-rule-width:repeat(auto,20px)}}' +
+      'p{color:rgb(70,170,70);column-rule-width:10px;animation:1s linear}' +
+      '#w{animation-name:wide}#r{animation-name:red}#m{animation-name:many}' +
+      '#a{animation-name:auto}#p{animation-name:parts}' +
+      '#o{animation-name:odd}</style>' +
+      '<p id="w"><p id="r"><p id="m"><p id="a"><p id="p"><p id="o">' +
+      '<div id="c"></div>',
+  );
+  const read = (id: string, name: string) =>
+    doc.el.computedStyle(findById(doc.el.document, id)!)![name];
+  await doc.at(520);
+  const half = [
+    read('w', 'column-rule-width'),
+    read('r', 'column-rule-color'),
+    read('m', 'row-rule-width'),
+    read('a', 'row-rule-width'),
+  ].map((v) => v.replace(/[\d.]+/g, (n) => String(Math.round(Number(n)))));
+  assert.deepStrictEqual(half, [
+    '15px',
+    'rgb(121, 119, 70)',
+    '15px, 20px, 20px',
+    '2px, repeat(auto, 15px, 20px)',
+  ]);
+  assert.strictEqual(
+    read('p', 'row-rule-width'),
+    'repeat(auto, 20px)',
+    'over at the middle, the parts of the lists not alike',
+  );
+  // whole pixels, as a border's width computes: 11.57px
+  assert.strictEqual(read('o', 'column-rule-width'), '11px');
+  // the same rule said again, and the colour it is drawn in alone
+  const el = findById(doc.el.document, 'c')!;
+  el.attribs.style = 'column-rule-width:medium;color:rgb(0,0,0)';
+  doc.el.touchDocument([
+    { type: 'attributes', target: el, attributeName: 'style', oldValue: null },
+  ]);
+  await act();
+  await doc.at(536);
+  assert.deepStrictEqual(
+    doc.el
+      .takeCssEvents()
+      .filter((e) => e.type === 'transitionrun' && e.element === el)
+      .map((e) => e.name),
+    ['color'],
+  );
+});
+
 test('an aspect-ratio runs by the logarithm of its ratio, a degenerate one goes over, and none adds', () => {
   // CSS Values 4, 5.9.1, "combination of <ratio>"
   const written = (width: number, height: number, auto = false) => ({
@@ -6767,6 +6830,87 @@ metric(
     // to (80, 40)
     assert.deepStrictEqual(await pixelAt(doc, 75, 35), [0, 0, 255]);
     assert.deepStrictEqual(await pixelAt(doc, 75, 15), [255, 255, 255]);
+  },
+);
+
+metric(
+  "a drawing's text runs a font-size between two lengths, and from the one it inherits",
+  async (t) => {
+    // it went from one to the other half way (WPT's use-element-animations)
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        'g { font: 80px sans-serif } text { animation: f 1s steps(2, start) paused }' +
+        '@keyframes f { to { font-size: 20px } }</style>' +
+        '<svg width="200" height="100" style="display: block"><g>' +
+        '<text y="80">███</text></g></svg>',
+      200,
+    );
+    const width = async (): Promise<number> => {
+      const data = await snapshot(doc.result, doc.el);
+      const { width } = (doc.el as unknown as { abs: { width: number } }).abs;
+      let right = 0;
+      for (let x = 0; x < 200; x += 1) {
+        if (data[(75 * width + x) * 4] < 128) right = x;
+      }
+      return right;
+    };
+    const half = await width();
+    const still = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }</style>' +
+        '<svg width="200" height="100" style="display: block">' +
+        '<text y="80" font-size="50" font-family="sans-serif">███</text></svg>',
+      200,
+    );
+    const data = await snapshot(still.result, still.el);
+    const w = (still.el as unknown as { abs: { width: number } }).abs.width;
+    let right = 0;
+    for (let x = 0; x < 200; x += 1) {
+      if (data[(75 * w + x) * 4] < 128) right = x;
+    }
+    assert.ok(right > 0 && Math.abs(half - right) <= 1, `${half}, ${right}`);
+  },
+);
+
+metric(
+  'what a <use> copies runs its transform and its animations, from what the <use> hands it',
+  async (t) => {
+    // SVG 2, 5.6.1: a copy's animations are its own. A copy was given its
+    // rules' paint and none of what moves it, so a sprite's spinner stood
+    // still; and WPT's use-element-animations runs a `font-size` from the
+    // `<use>`'s in the copy and from the group's where it stands
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        '.move { transform: translate(50px, 0) }' +
+        '.slide { animation: m 160ms linear forwards }' +
+        '@keyframes m { to { transform: translate(40px, 0) } }' +
+        'use.fine { stroke-width: 20 } line { animation: w 1s steps(2, start) paused }' +
+        '@keyframes w { to { stroke-width: 40 } }</style>' +
+        '<svg style="display: none"><symbol id="still">' +
+        '<rect class="move" width="10" height="10" fill="#ff0000"/></symbol>' +
+        '<symbol id="spin"><rect class="slide" width="10" height="10" fill="#0000ff"/></symbol></svg>' +
+        '<svg width="100" height="100" viewBox="0 0 100 100" style="display: block">' +
+        '<use href="#still"/><use href="#spin" y="20"/>' +
+        '<g style="stroke-width: 0"><line id="l" x1="0" y1="70" x2="10" y2="70" stroke="#00ff00"/></g>' +
+        '<use class="fine" href="#l" x="50"/></svg>',
+      100,
+    );
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 55, 5), [255, 0, 0]);
+    // as it starts, and half way
+    assert.deepStrictEqual(await pixelAt(doc, 5, 25), [0, 0, 255]);
+    // half of the way from 0 to 40 where it stands, and from 20 in the copy
+    assert.deepStrictEqual(await pixelAt(doc, 5, 62), [0, 255, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 5, 57), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 55, 57), [0, 255, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 55, 53), [255, 255, 255]);
+    await doc.at(80);
+    assert.deepStrictEqual(await pixelAt(doc, 5, 25), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 25, 25), [0, 0, 255]);
+    await doc.at(400);
+    assert.deepStrictEqual(await pixelAt(doc, 45, 25), [0, 0, 255]);
   },
 );
 
