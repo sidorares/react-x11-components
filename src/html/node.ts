@@ -697,7 +697,6 @@ import {
   holdsAbsolute,
   inClip,
   inClipPath,
-  clipsByPiece,
   inOverflowClip,
   intersectionClips,
   apartFromLines,
@@ -32969,10 +32968,10 @@ function deepestAt(
     // box's own: its padding box, in the curve of its corners. A point on its
     // border, or between the curve of its border and of its clip, is the box's
     // and nothing's it holds. In a box columns broke, what is in one of its
-    // pieces is that piece's, where the edge is not each piece's own.
+    // pieces is that piece's.
     const contentCut =
       !cut &&
-      !(own && pieces && !clipsByPiece(child)) &&
+      !(own && pieces) &&
       clipsOverflow(child) &&
       !inOverflowClip(child, x, y);
     if (cut || (contentCut && !own)) {
