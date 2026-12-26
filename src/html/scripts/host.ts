@@ -235,6 +235,8 @@ import {
   childTextOf,
   scriptTextOf,
   setScriptText,
+  parseOf,
+  parseInto,
   isQuirksDocument,
   keepQuirks,
   setQuirksDocument,
@@ -1659,6 +1661,7 @@ export interface HandleInternals {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
+    canvasFallback: boolean,
   ): HtmlHandle | null;
   /** Where a press at a logical window point would put a text field's
    *  caret, an offset into what it shows; null where it has no widget. */
@@ -2282,6 +2285,28 @@ type HostUrlPatternClass = new (...args: unknown[]) => HostUrlPattern;
 
 /** The elements that hold a document of their own: a frame's. */
 const FRAME_TAGS = new Set(['iframe', 'frame', 'object', 'embed']);
+
+/** Where each frame of a document a step came back to was as it was left
+ *  (`SessionRecord.frames`), by which it was: at the entry with the greatest
+ *  step at or before the one the step went to (HTML 7.4.1, "get the target
+ *  history entry"). None for a document come to any other way. */
+function framesLeftAt(
+  arrival: SessionArrival | null,
+): Map<number, { name: string; url: string }> {
+  const out = new Map<number, { name: string; url: string }>();
+  if (arrival?.type !== 'traverse' || !arrival.entry.frames) return out;
+  const step = arrival.step ?? arrival.entry.step ?? 0;
+  for (const was of JSON.parse(arrival.entry.frames) as {
+    nth: number;
+    name: string;
+    entries: SessionRecord[];
+  }[]) {
+    let shown = was.entries[0];
+    for (const e of was.entries) if ((e.step ?? 0) <= step) shown = e;
+    if (shown?.url) out.set(was.nth, { name: was.name, url: shown.url });
+  }
+  return out;
+}
 
 /** What says which image an `<img>` shows, or how it is fetched (HTML
  *  4.8.4.3.8, "relevant mutations"): changing one loads its image again. */
@@ -8811,7 +8836,9 @@ export class DomHost {
    * `display: none` on it or between it and the canvas keeps it from the
    * focus whether or not scripts run, as in every engine (WPT's
    * canvas-descendants-focusability-003); nothing here draws that content,
-   * so the styles say, a container query of the canvas's among them.
+   * so the styles say, a container query of the canvas's among them. Where a
+   * sandbox takes the scripts away the canvas is that content, boxes and all
+   * (`BuildOptions.canvasFallback`).
    */
   private _renderedForFocus(el: Element): boolean {
     const visible = this._handle.checkVisibility;
@@ -8822,13 +8849,14 @@ export class DomHost {
     const asks = { opacity: false, visibility: false };
     if (visible(el, asks) || tagOf(el) === 'area') return true;
     const between: Element[] = [el];
+    const scriptless = !!((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS);
     let canvas: Element | null = null;
     // what a drawing holds, and the HTML its `<foreignObject>` does, has no
     // box of the document's: the drawing's outermost `<svg>` says
     let drawing: Element | null = namespaceOf(el) === SVG_NS ? el : null;
     for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
       if (namespaceOf(at) === SVG_NS) drawing = at;
-      if (!canvas && tagOf(at) === 'canvas') canvas = at;
+      if (!canvas && !scriptless && tagOf(at) === 'canvas') canvas = at;
       if (!canvas) between.push(at);
     }
     // a drawing's own element is asked for as itself, above: one in a
@@ -14205,6 +14233,8 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._openParsers.delete(this._node(a) as Document);
         this._writtenRealms.delete(this._node(a) as Document);
+        // and what its own parser had yet to read is read by nobody
+        parseOf(this._node(a) as Document)?.stop();
         // no initial `about:blank` from here on (HTML 8.4.2, step 10), so
         // the next document its frame shows has a window of its own
         this._openedBlank.add(this._node(a) as Document);
@@ -17322,6 +17352,12 @@ export class DomHost {
       },
     ],
     [
+      'initialBlank',
+      function (op, a, b, c, d) {
+        return this._initialBlank.has(this._node(a) as Document);
+      },
+    ],
+    [
       'downloadsSandboxed',
       function (op, a, b, c, d) {
         const doc = this._node(a);
@@ -17426,6 +17462,7 @@ export class DomHost {
         const written = JSON.parse(text(a)) as {
           entries?: unknown;
           index?: unknown;
+          step?: unknown;
         } | null;
         if (!written || !Array.isArray(written.entries)) return null;
         writeSession(
@@ -17435,6 +17472,7 @@ export class DomHost {
               !!e && typeof e === 'object',
           ),
           Number(written.index) || 0,
+          typeof written.step === 'number' ? written.step : undefined,
         );
         return null;
       },
@@ -17493,6 +17531,25 @@ export class DomHost {
         return this.ownFrame ? `frame:${taken.size}` : taken.size;
       },
     ],
+    // which of the document's frames one was, of those put in before the
+    // document loaded, by which a step back to it finds it again
+    [
+      'frameNth',
+      function (op, a, b, c, d) {
+        return this._frameNths.get(this._element(a)) ?? -1;
+      },
+    ],
+    // the frames loaded at the entry they were left at since this was last
+    // asked, each by which it was
+    [
+      'framesRestored',
+      function (op, a, b, c, d) {
+        const now = this._framesRestored.splice(0);
+        return now
+          .map(([nth, frame]) => `${nth}:${this.idOf(frame)}`)
+          .join(' ');
+      },
+    ],
     [
       'sessionPlan',
       function (op, a, b, c, d) {
@@ -17512,6 +17569,7 @@ export class DomHost {
           key: typeof plan?.key === 'string' ? plan.key : undefined,
           navState:
             typeof plan?.navState === 'string' ? plan.navState : undefined,
+          step: typeof plan?.step === 'number' ? plan.step : undefined,
           textDirective: this._sendTextDirective(),
           ...((type === 'push' || type === 'replace') && {
             initiator: this._navigationInitiator(),
@@ -20062,6 +20120,7 @@ export class DomHost {
         size,
         this._documentBase(at),
         this.encodingOfDocument(at),
+        !!((this._s.sandboxes.get(at) ?? 0) & SB_SCRIPTS),
       ) ?? null;
     if (view) this._viewlessViews.set(at, { view, ...size });
     else this._viewlessViews.delete(at);
@@ -21205,9 +21264,49 @@ export class DomHost {
       // whose referrer is its creator's URL, unredacted by any policy (HTML
       // 7.3.1.2, "create a new browsing context", step 13)
       this._s.referrers.set(doc, this._documentUrl(this._ownerOf(frame)));
+      this._restoreFrame(frame);
       this._loadFrame(frame, false, null, inserted);
     }
     return this._scriptable(frame) ? doc : null;
+  }
+
+  /** Which of the document's frames each was, of those put in before it
+   *  loaded (`frameNth`), and the next. */
+  private readonly _frameNths = new WeakMap<Element, number>();
+  private _nextFrame = 0;
+  /** Those loaded where a step back to the document left them, and what it
+   *  left: read from the entry once, as the first frame goes in. */
+  private _framesRestored: [number, Element][] = [];
+  /** Whether the document is completely loaded, after which a frame put in
+   *  is none of those it was left with: set by the runner. */
+  completed = false;
+  private _framesLeftAt: Map<number, { name: string; url: string }> | null =
+    null;
+
+  /**
+   * A frame of a document a step came back to, going in: sent to the entry
+   * it was at when the document was left, rather than to what its attributes
+   * name (HTML 7.4.1, "nested histories"), where it is the frame it was, by
+   * its place among them and its name. An entry of a `srcdoc` document, which
+   * only the attribute can make, is left to it.
+   */
+  private _restoreFrame(frame: Element): void {
+    if (
+      this.completed ||
+      (frame.name !== 'iframe' && frame.name !== 'frame') ||
+      this._ownerOf(frame) !== this.document
+    ) {
+      return;
+    }
+    const nth = this._nextFrame;
+    this._nextFrame += 1;
+    this._frameNths.set(frame, nth);
+    this._framesLeftAt ??= framesLeftAt(this.arrival);
+    const left = this._framesLeftAt.get(nth);
+    if (!left || left.name !== (frame.attribs.name ?? '')) return;
+    this._framesRestored.push([nth, frame]);
+    if (/^about:srcdoc/i.test(left.url)) return;
+    this._frameSent.set(frame, left.url);
   }
 
   /** Whether this document's scripts reach a frame's document (HTML 7.2.3.1,
@@ -22640,6 +22739,8 @@ export class DomHost {
     // page's frame of its own origin is, whether or not a scope holds it yet:
     // its `navigator` has to answer for it, and it can be claimed
     this._s.sandboxes.set(doc, sandbox);
+    const read = this._frameMarkup.get(doc);
+    this._frameMarkup.delete(doc);
     const scripted =
       (type === 'text/html' || isXmlType(type)) && hasScripts(doc);
     const realm =
@@ -22652,6 +22753,14 @@ export class DomHost {
           !(sandbox & SB_ORIGIN) &&
           this._sameOrigin(address)));
     if (realm) this._s.realms.add(doc);
+    // its scripts run as its parser meets them, seeing what came before
+    // them and no more (HTML 13.2.6.4.8), so its markup is read by the view
+    // that draws it, as a page's is: what it was read for here was only
+    // whether it has any
+    if (realm && scripted && read && type === 'text/html') {
+      for (const kid of doc.children.slice()) DomUtils.removeElement(kid);
+      parseInto(doc, read.markup, read.srcdoc);
+    }
     // the one it shows unloads first, while it is still the frame's
     this._unloadFrameDocument(frame);
     if (this._disposed) return;
@@ -24997,8 +25106,16 @@ export class DomHost {
     // is never in quirks mode (HTML 13.2.6.4.1)
     if (!srcdoc && this._treeRead) keepQuirks(this._treeRead, doc);
     this._documents.add(doc);
+    if (live) this._frameMarkup.set(doc, { markup, srcdoc });
     return doc;
   }
+
+  /** The markup of a document made for a frame the browser draws, until the
+   *  frame shows it (`_frameLoaded`). */
+  private readonly _frameMarkup = new WeakMap<
+    Document,
+    { markup: string; srcdoc: boolean }
+  >();
 
   /**
    * Markup parsed as HTML's fragment parsing parses it in `context` (HTML
@@ -27521,10 +27638,17 @@ export class DomHost {
   }
 
   /** Whether the document is still where a user can see it: not one whose
-   *  frame has gone. */
+   *  frame has gone, or a frame that one is in, or that a frame it is in
+   *  shows no more (HTML 7.3.3, "fully active"). */
   private _fullyActive(): boolean {
-    const frame = this._frameOf.get(this.document);
-    return !frame || shadowIncludingRoot(frame) instanceof Document;
+    let frame = this._frameOf.get(this.document);
+    for (let steps = 0; frame && steps < 64; steps += 1) {
+      const root = shadowIncludingRoot(frame);
+      if (!(root instanceof Document)) return false;
+      frame = this._frameOf.get(root);
+      if (frame && this._frames.get(frame) !== root) return false;
+    }
+    return true;
   }
 
   /** Whether a document of a browsing context is fully active (HTML 7.3.3),
