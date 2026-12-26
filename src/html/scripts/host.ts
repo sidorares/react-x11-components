@@ -1206,6 +1206,8 @@ export interface HandleInternals {
    *  directive and all: what `:target` and `::target-text` go by from now
    *  on (`HtmlViewNode.fragmentShown`). */
   fragmentShown?(url: string): void;
+  /** The document's script moved its address (`HtmlViewNode.addressMoved`). */
+  addressMoved?(url: string): void;
   /** The page's script made a canvas, which may draw an `<img>` of an SVG
    *  image (`HtmlViewNode.canvasSeen`). */
   canvasSeen?(): void;
@@ -1448,6 +1450,8 @@ export interface HandleInternals {
   /** What a page's script changed of an `<img>`, or the one it made, is
    *  asked for and watched (`HtmlViewNode.askImage`). */
   askImage(element: Element): void;
+  /** An `<img>`'s `loading` changed (`HtmlViewNode.imageLoadingChanged`). */
+  imageLoadingChanged(element: Element): void;
   /** The URL "update the image data" selects for an `<img>` now
    *  (`HtmlViewNode.imageSelected`). */
   imageSelected(element: Element): string;
@@ -1481,6 +1485,8 @@ export interface HandleInternals {
     available: boolean;
     width: number;
     height: number;
+    naturalWidth?: number;
+    naturalHeight?: number;
     src: string;
     /** Where what it shows came from (`ResourceStore.response`). */
     response?: ImageResponse | null;
@@ -2380,6 +2386,18 @@ function pictureImageAfter(source: Element): Element | null {
     if (next instanceof Element && tagOf(next) === 'img') return next;
   }
   return null;
+}
+
+/** Whether an `<img>` is in a `<picture>` with a source before it to choose
+ *  from. */
+function pictureOffers(img: Element): boolean {
+  if (!(img.parent instanceof Element) || tagOf(img.parent) !== 'picture') {
+    return false;
+  }
+  for (let at = img.prev; at; at = at.prev) {
+    if (at instanceof Element && tagOf(at) === 'source') return true;
+  }
+  return false;
 }
 
 /** Whether an `<img>`'s attribute changing from `was` to `now` is one of
@@ -7416,7 +7434,8 @@ export class DomHost {
    * of the next one it goes to, `away` — or goes to another in place of its
    * entry, `replace`: what the history its top-level traversable keeps
    * counts as the frame's (`__frameStepped`), with the entry's address, a
-   * task later, since the frame's realm is in an op.
+   * task later, since the frame's realm is in an op, or sooner where a
+   * frame's next document is in first (`_tellFrameSteps`).
    */
   frameStepped(
     frame: Element,
@@ -7426,16 +7445,28 @@ export class DomHost {
     /** A push of a frame in that document's, told on up. */
     nested = false,
   ): void {
-    setTimeout(() => {
-      if (this._disposed || !this.entries) return;
-      this.entries.call('__frameStepped', [
-        this.idOf(frame),
-        kind,
-        url,
-        from,
-        nested,
-      ]);
-    }, 0);
+    this._frameSteps.push([this.idOf(frame), kind, url, from, nested]);
+    setTimeout(() => this._tellFrameSteps(), 0);
+  }
+
+  /** The steps of this document's frames their own realms took that its
+   *  realm is not told of yet (`frameStepped`), in the order taken. */
+  private _frameSteps: [number, string, string, string, boolean][] = [];
+
+  /**
+   * Tells the page's realm the steps its frames took, before a frame's next
+   * document comes in: that document is the step its frame left by, and
+   * where this realm runs it, told of the step after it, it counted the one
+   * navigation twice.
+   */
+  private _tellFrameSteps(): void {
+    const steps = this._frameSteps;
+    if (!steps.length) return;
+    this._frameSteps = [];
+    for (const step of steps) {
+      if (this._disposed) return;
+      this.entries?.call('__frameStepped', step);
+    }
   }
 
   /** This frame's session and its realm's place in the history of the page
@@ -16895,7 +16926,7 @@ export class DomHost {
         // nothing draws it: as it would be with no image to wait for
         if (!state) return b === 'complete' ? true : b === 'src' ? '' : 0;
         const read = state[text(b) as keyof typeof state];
-        return typeof read === 'object' ? null : read;
+        return typeof read === 'object' ? null : (read ?? 0);
       },
     ],
     [
@@ -16972,6 +17003,17 @@ export class DomHost {
             'SecurityError',
             "A document's history stays in its origin.",
           );
+        }
+        // its base goes with it, before what the script puts in next; a
+        // `srcdoc` document's is its container's, wherever it goes (HTML
+        // 2.4.1, "fallback base URL")
+        const frame = this._frameOf.get(this.document);
+        if (
+          to.split('#')[0] !== this.url.split('#')[0] &&
+          !/^about:/i.test(to) &&
+          !(frame && this._frameAt.get(frame) === 'about:srcdoc')
+        ) {
+          this._seams.handle.addressMoved?.(to);
         }
         this.url = to;
         // what the document's rules resolve against may have moved
@@ -20431,7 +20473,12 @@ export class DomHost {
    * URL, where there is no `src` to select, as the three engines clear it,
    * which HTML has a task do.
    */
-  private _imageUpdateOwed(el: Element): void {
+  private _imageUpdateOwed(
+    el: Element,
+    /** How it changed where a `<picture>` did: whether that has a source
+     *  before it to choose from. */
+    pictured: 'sourced' | 'bare' | '' = '',
+  ): void {
     if (!this.entries) return;
     const drawn = this._imageDrawn(el);
     const now =
@@ -20440,7 +20487,14 @@ export class DomHost {
         ? (drawn?.imageSelected?.(el) ?? '')
         : null;
     // every one, since each takes the place of the one before it
-    this.entries.call('__imageUpdate', [this.idOf(el), now]);
+    this.entries.call('__imageUpdate', [this.idOf(el), now, pictured]);
+  }
+
+  /** An `<img>` chose no image at all, which no event tells: what waits to
+   *  decode it is over (`HtmlViewNode.onImage`). */
+  imageNone(el: Element): void {
+    const id = this._ids.get(el);
+    if (id !== undefined) this.entries?.call('__imageNone', id);
   }
 
   /**
@@ -20478,7 +20532,7 @@ export class DomHost {
     }
     for (const img of touched) {
       this._imageDrawn(img)?.askImage?.(img);
-      this._imageUpdateOwed(img);
+      this._imageUpdateOwed(img, pictureOffers(img) ? 'sourced' : 'bare');
     }
   }
 
@@ -22175,6 +22229,10 @@ export class DomHost {
    *  eager goes where it was waiting to (HTML 2.5.7, its attribute change
    *  steps). */
   private _lazyLoadingChanged(frame: Element): void {
+    if (frame.name === 'img') {
+      this._imageDrawn(frame)?.imageLoadingChanged?.(frame);
+      return;
+    }
     if (!lazyFrame(frame)) this._lazyFrames.get(frame)?.();
   }
 
@@ -22495,6 +22553,7 @@ export class DomHost {
       setTimeout(() => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
         this._unloadFrameDocument(frame);
+        this._tellFrameSteps();
         if (src) this._frameAt.set(frame, src);
         else {
           // an `about:blank` sent to is referred as a fetched one is, its
@@ -23352,6 +23411,7 @@ export class DomHost {
     }
     // the one it shows unloads first, while it is still the frame's
     this._unloadFrameDocument(frame, { next: address });
+    this._tellFrameSteps();
     if (this._disposed) return;
     // HTML has a frame's `load` wait for its document to be completely
     // loaded (13.2.7, "the end"), images and all, which only the view the
