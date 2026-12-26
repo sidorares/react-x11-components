@@ -152,6 +152,8 @@ test("window.event is the event of the window a callback is of, whichever window
         'window.listener = function (e) {' +
         ' parent.told.push(window.event === e, parent.event && parent.event.type); };<\\/script>");' +
         'var plain = document.createElement("iframe"); document.body.append(plain);' +
+        // out of the frame's `load`, whose microtask this is
+        'await new Promise(function (r) { setTimeout(r, 0); });' +
         'var there = [];' +
         'document.addEventListener("outer", function () {' +
         '  document.addEventListener("hi", f.contentWindow.listener);' +
