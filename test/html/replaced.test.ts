@@ -1641,7 +1641,8 @@ test('a broken image that renders its alt text takes no ratio from its width and
   // HTML 15.4.3 (WPT's img-aspect-ratio-alt-text): its box is its text's,
   // where the attributes' ratio made one 420 wide 236 tall
   const { node } = await render(
-    '<div style="width:420px"><img id="s" src="a.png" width="1600" height="900" alt="alt text" style="width:100%;height:auto"></div>' +
+    // blocks, since an inline one's text has no width of its own
+    '<style>img{display:block}</style><div style="width:420px"><img id="s" src="a.png" width="1600" height="900" alt="alt text" style="width:100%;height:auto"></div>' +
       '<img id="n" src="a.png" width="1600" height="900" alt="alt text" style="width:auto;height:auto">',
     500,
     { onResource: () => null },
@@ -1697,15 +1698,12 @@ test('a broken image is an icon’s box with no alt, its alt text where it has o
     assert.equal(box.kind, 'replaced', `#${id} is replaced`);
     return [box.width, box.height];
   };
-  // the UA sheet's `img { display: inline-block }` makes it a block of
-  // its text, as tall as a line of it
+  // an inline box of its text, as `<b>` is
   const text = (id: string): string => {
-    const box = boxOf(doc, id) as unknown as {
-      kind: string;
-      height: number;
-    };
-    assert.equal(box.kind, 'block', `#${id} is its alt text`);
-    assert.ok(box.height > 0, `#${id} takes room`);
+    const box = boxOf(doc, id) as unknown as { kind: string };
+    assert.equal(box.kind, 'inline', `#${id} is its alt text`);
+    const rect = doc.elementRect(findById(doc.document, id) as never)!;
+    assert.ok(rect.width > 0 && rect.height > 0, `#${id} takes room`);
     const all = (b: { text?: string; children: unknown[] }): string =>
       (b.text ?? '') +
       b.children
@@ -1724,6 +1722,56 @@ test('a broken image is an icon’s box with no alt, its alt text where it has o
   assert.equal(text('lateSaid'), 'late fox');
 });
 
+test('a broken image that renders its alt text is an inline box, which its width and height do not size', async () => {
+  // HTML 15.4.2, and Chrome's sizes: WPT's css-multicol/multicol-on-broken-
+  // image-alt-text, whose `columns` an inline box has none of
+  const image = (id: string, style: string): string =>
+    `<div style="width:400px"><img id="${id}" src="a.png" alt="ab cd" ` +
+    `width="300" height="200" style="${style}"></div>`;
+  const sizes = async (doctype: string): Promise<string[]> => {
+    const { node } = await render(
+      doctype +
+        '<html><style>body{margin:0;font-size:20px;line-height:20px}' +
+        '</style><body>' +
+        image('plain', '') +
+        image('columns', 'columns:5') +
+        // but a block, and an inline-block, are sized as any is
+        image('block', 'display:block') +
+        image('atomic', 'display:inline-block') +
+        image('auto', 'width:auto;height:auto'),
+      500,
+      { onResource: () => null },
+    );
+    for (let i = 0; i < 20; i += 1) {
+      await act(() => new Promise((done) => setTimeout(done, 10)));
+    }
+    const doc = view(node);
+    return ['plain', 'columns', 'block', 'atomic', 'auto'].map((id) => {
+      const el = findById(doc.document, id) as never as {
+        parent: never;
+      };
+      const rect = doc.elementRect(el as never)!;
+      const line = doc.elementRect(el.parent)!;
+      return `${rect.width === 300 ? 300 : 'text'} ${line.height}`;
+    });
+  };
+  assert.deepStrictEqual(await sizes('<!DOCTYPE html>'), [
+    'text 20',
+    'text 20',
+    '300 200',
+    '300 200',
+    'text 20',
+  ]);
+  // and in quirks mode one with both is a box of that size
+  assert.deepStrictEqual(await sizes(''), [
+    '300 200',
+    '300 200',
+    '300 200',
+    '300 200',
+    'text 20',
+  ]);
+});
+
 test('an image that names none is its alt text, and nothing where it says nothing', async () => {
   // WPT's blocked-by-csp, whose reference is `<img alt="PASS">`: with no
   // source its request is broken from the start (HTML 4.8.4.3.4)
@@ -1733,15 +1781,12 @@ test('an image that names none is its alt text, and nothing where it says nothin
     400,
   );
   const doc = view(node);
-  const said = boxOf(doc, 'said') as unknown as {
-    kind: string;
-    height: number;
-  };
-  assert.equal(said.kind, 'block', 'its alt text');
-  assert.ok(said.height > 0);
+  const said = boxOf(doc, 'said') as unknown as { kind: string };
+  assert.equal(said.kind, 'inline', 'its alt text');
+  assert.ok(doc.elementRect(findById(doc.document, 'said') as never)!.height);
   assert.equal(
     (boxOf(doc, 'blank') as unknown as { kind: string }).kind,
-    'block',
+    'inline',
   );
   // one with no alt is the empty box it was, with no icon's room
   const none = boxOf(doc, 'none') as unknown as {

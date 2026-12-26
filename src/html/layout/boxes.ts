@@ -5719,7 +5719,17 @@ class Builder {
       return;
     }
 
-    const kind = boxKindFor(style.display);
+    // in quirks mode one with a width and a height of its own is a box of
+    // that size, though it says what it is (HTML 15.4.2), and anywhere else
+    // an inline one has neither: they are no inline box's
+    const sizedAlt =
+      !!brokenAlt &&
+      this._quirks &&
+      style.display === 'inline' &&
+      style.width !== 'auto' &&
+      style.height !== 'auto';
+
+    const kind = boxKindFor(sizedAlt ? 'inline-block' : style.display);
     // the box, and the anonymous boxes the fix-up will put round it
     const depth = 1 + wrappersAround(into.kind, kind, style);
     if (this._depth + depth > MAX_DEPTH) return;
@@ -5727,9 +5737,10 @@ class Builder {
     // and `height` attributes give it no ratio (HTML 15.4.3; WPT's
     // img-aspect-ratio-alt-text): its box is its text's
     let own = style;
-    if (brokenAlt !== null && style.aspectRatio) {
+    if (brokenAlt !== null && (style.aspectRatio || sizedAlt)) {
       own = copyStyle(style);
       own.aspectRatio = null;
+      if (sizedAlt) own.display = 'inline-block';
     }
     const box = new Box(kind, el, own);
     // a MathML element of `display: block math` or `inline math` is laid out
