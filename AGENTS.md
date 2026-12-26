@@ -8577,7 +8577,13 @@ closes a way out a DOM binding opens by accident:
   response's `Cross-Origin-Embedder-Policy` over a secure context, and for an
   `about:blank`, an `about:srcdoc`, a `data:` or a `blob:` document the policy
   of the document around its frame or of its opener, set in the runner beside
-  the CSP it inherits the same way. It decides three things. A page's
+  the CSP it inherits the same way. A frame's `data:` or `about:blank` that
+  another document sent it to takes that one's, and a `blob:` those of what
+  made the blob (`_initiatorPolicies`, `DomShared.policyContainers`): the
+  realm whose code is running says who sends it, so **anything that sends a
+  frame somewhere from no realm's code hands over a `FrameSource` with its
+  `policies`**, as a link's does, or the page around the frame is taken for
+  what did. It decides three things. A page's
   `no-cors` response of another origin that names no
   `Cross-Origin-Resource-Policy` is `same-origin` under `require-corp`, and
   under `credentialless` where it was sent with credentials (`corpBlocked`'s

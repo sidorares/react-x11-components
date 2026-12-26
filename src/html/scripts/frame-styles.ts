@@ -28,7 +28,7 @@ export interface FrameStyleSeams extends CspSeams<Element> {
   /** The response the document came in, whose policies it holds. */
   headers: readonly (readonly [string, string])[];
   /** The policies of the document that made it, where it is local. */
-  inherited: PageCsp<unknown> | null;
+  inherited: Pick<PageCsp, 'policies' | 'upgradeInherited'> | null;
   /** An element's nonce, as the host keeps it. */
   nonceOf(el: Element): string;
   /** The `style` attribute the page's CSSOM last wrote there, which the

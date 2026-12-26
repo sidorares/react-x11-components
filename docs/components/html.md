@@ -4587,8 +4587,8 @@ opener, so `<a target=side>` opens a window as `window.open(url, 'side')` does,
 and a form's `target` carries its POST there (`navigate`'s third argument).
 
 **A name finds the window it names**: this window, `_parent`, `_top`, a frame of
-the document, then any window of its group, by `window.name`. It never reaches
-another tab. With `noopener` a name still finds its window and sends it there,
+the document or of one around it of its origin, then any window of its group, by
+`window.name`. It never reaches another tab. With `noopener` a name still finds its window and sends it there,
 and `window.open` answers null, which is what WPT holds.
 
 **A window needs a press or a key behind it**, read from the page's activation.

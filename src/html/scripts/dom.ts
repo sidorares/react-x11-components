@@ -60146,7 +60146,7 @@ export function installDom(
    *  document shown takes the plan (`HtmlSessionHistory`). */
   const planAway = (
     s: Session,
-    plan: { type: string; key?: string; navState?: string },
+    plan: { type: string; key?: string; url?: string; navState?: string },
   ): void => {
     if (!s.host) return;
     currentOf(s).scroll = s.ctx.scroll();
@@ -61981,7 +61981,9 @@ export function installDom(
     }
     // the document it goes to is the next of the host's session, where the
     // session is the host's, with the state the page gave it
-    if (went === 'other') planAway(s, { type, navState: options.navState });
+    if (went === 'other') {
+      planAway(s, { type, url, navState: options.navState });
+    }
     // and in a frame's realm, of the history above it: a step, or the place
     // of the frame's last entry (`__frameStepped`)
     if (went === 'other' && !jointOn && s === pageSession.session) {
@@ -62152,6 +62154,20 @@ export function installDom(
             sourceElement: anchor,
           }),
         );
+        return false;
+      }
+      // one a document around this one's holds, a sibling of the frame this
+      // is in among them
+      if (
+        !framed &&
+        call(
+          'navigateNamedAbove',
+          target,
+          address(),
+          linkReferrerPolicy({ sourceElement: anchor }),
+          anchor.ownerDocument._id,
+        ) === true
+      ) {
         return false;
       }
       if (!framed) {
