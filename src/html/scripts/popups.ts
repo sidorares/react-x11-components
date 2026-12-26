@@ -194,6 +194,8 @@ export interface WindowOps {
    *  one calls it (`DomHost._calls`): false where it has no realm, or is of
    *  another origin-domain. */
   hand(name: number): boolean;
+  /** The same, of the realm a host is of. */
+  handHost(host: object): boolean;
   /** A script of this document reached a property of a window whose
    *  top-level window is in another virtual browsing context group (HTML
    *  7.1.3.3): its reports are sent, and the body this document's observers
@@ -1307,6 +1309,13 @@ export function windowOps(
     if (javascript) runOpenedAt(popup, javascript, runner);
     return slot.id;
   };
+  /** Another realm's global handed to this one, where the two are of one
+   *  origin-domain. */
+  const handTo = (there: ScriptRunner | null | undefined): boolean =>
+    !!there &&
+    there !== runner &&
+    sameOriginDomain(runner, there) &&
+    runner.engine.handOver(there.engine);
   return {
     open,
     openedBy: () => runner.slot?.popup?.openedBy ?? null,
@@ -1454,15 +1463,8 @@ export function windowOps(
       }
       return 0;
     },
-    hand(name) {
-      const there = realmAt(name)?.runner;
-      return (
-        !!there &&
-        there !== runner &&
-        sameOriginDomain(runner, there) &&
-        runner.engine.handOver(there.engine)
-      );
-    },
+    hand: (name) => handTo(realmAt(name)?.runner),
+    handHost: (host) => handTo(findRealm(runner, (at) => at.host === host)),
     access(id, key, set) {
       // the accessor is the realm whose code is running, which reached the
       // window through this realm's proxy of it: `openee.other` is the
