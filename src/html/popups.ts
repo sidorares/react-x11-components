@@ -89,6 +89,11 @@ export interface HtmlPopup {
    *  `Cross-Origin-Opener-Policy` takes the window from its opener does not
    *  close it: the opener reads it as closed, and it goes on here. */
   readonly closed: boolean;
+  /** Whether what it goes to may be a download: false where the sandbox it
+   *  was opened from has no `allow-downloads` to hand on (HTML 7.4.2.3,
+   *  "allowed to download"). A response that is to be saved is then given up
+   *  as its head arrives, and the window stays what it was. */
+  readonly downloads: boolean;
   /** Its content size in CSS pixels: the features' as opened, until a
    *  script `resizeTo`s it. */
   readonly width: number;
