@@ -4254,6 +4254,9 @@ export interface Entries {
    *  of `script`'s id its `currentScript` (`ScriptEngine.exec`): whether
    *  it ran to its end. */
   exec?(code: string, url: string, script: number): boolean;
+  /** Run the realm's microtasks now, where the page's code has returned to
+   *  the one entry under way (`ScriptEngine.checkpoint`). */
+  checkpoint?(): void;
   /** Whether this realm's code is running (`ScriptEngine.running`): where
    *  it is not, what calls into it is another realm's. */
   readonly running?: boolean;
@@ -10506,14 +10509,11 @@ export class DomHost {
       },
     ],
     [
-      // the realm's microtasks run now, from inside an op of a host's entry
-      // whose page code has returned: `__drain` called from inside an op is
-      // run as a script, and every script run in the context ends in a
-      // checkpoint (`ScriptEngine.call`). Asked only where HTML's checkpoint
-      // falls between two dispatches of one host task (`takeCapture`)
+      // the microtask checkpoint after a callback of an event a host's task
+      // dispatches (`dispatchTask`)
       'microtaskCheckpoint',
       function (op, a, b, c, d) {
-        this.entries?.call('__drain', []);
+        this.entries?.checkpoint?.();
         return null;
       },
     ],

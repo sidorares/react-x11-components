@@ -2258,6 +2258,21 @@ export class ScriptEngine {
     return this._run(name, input, bare);
   }
 
+  /**
+   * HTML's microtask checkpoint after a callback of the page's returns to a
+   * task of the host's (8.1.4.4, "clean up after running script"), asked by
+   * the facade from inside that task's entry (`dispatchTask`). The context
+   * runs its microtasks as every script run in it ends, so `__drain`, run as
+   * one from in here, is the checkpoint. Not where that entry is inside
+   * another, of this realm or of any: a `focus()` telling its `focusin` has
+   * the page's code under it still.
+   */
+  checkpoint(): void {
+    if (this._depth === 1 && ScriptEngine._entered.length === 1) {
+      this.call('__drain', null);
+    }
+  }
+
   /** How long a turn of host work may run under one watchdog: a task's
    *  ceiling, and a page's time past it, in which another task of the turn
    *  may start with none of its own (`_run`). */
@@ -3021,6 +3036,7 @@ const UNREFUSED = new Set([
   'rangeDrop',
   'iterDrop',
   'ceTake',
+  'microtaskCheckpoint',
 ]);
 
 /** What an entry found as it began, which it puts back as it ends. */

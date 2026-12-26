@@ -2900,13 +2900,13 @@ export function installDom(
     (target === windowTarget || targetWindows.has(target));
 
   /** A target's `on<type>` handler run for an event, as it is now: one a
-   *  listener before it set runs in its place. */
-  const runHandler = (target: Any, self: Any, event: Any): void => {
+   *  listener before it set runs in its place. Whether there was one. */
+  const runHandler = (target: Any, self: Any, event: Any): boolean => {
     const handler = handlerOf(target, event._type);
-    if (typeof handler !== 'function') return;
+    if (typeof handler !== 'function') return false;
     // a function a removed frame's realm made runs no more (HTML 8.1.8.1,
     // the event handler processing algorithm, checks the callback's global)
-    if (!callbackRuns(handler)) return;
+    if (!callbackRuns(handler)) return false;
     // the incumbent while it runs is its window, which a message it posts
     // is from (HTML 9.4.3): a frame's, for one of its document's elements
     const was = incumbentWindow;
@@ -2949,7 +2949,29 @@ export function installDom(
     } finally {
       incumbentWindow = was;
     }
+    return true;
   };
+  /** Whether the event being dispatched is a host task's own work
+   *  (`asTask`), which `runPath` takes. */
+  let taskDispatch = false;
+  /** The event a host's task dispatches as its own work: each of its
+   *  callbacks ends in a microtask checkpoint (Web IDL 3.11 and HTML 8.1.4.4,
+   *  "clean up after running script": the stack is empty once the callback
+   *  returns), so what one listener's promise settled is heard before the
+   *  next listener, and before what the event does by default. Only for a
+   *  dispatch no code of the page's is under: an event of the same kind a
+   *  page's own call makes, a `focus()`'s or a `dispatchEvent()`'s, runs no
+   *  microtask until the page returns. */
+  const asTask = <T>(dispatched: () => T): T => {
+    taskDispatch = true;
+    try {
+      return dispatched();
+    } finally {
+      taskDispatch = false;
+    }
+  };
+  const dispatchTask = (target: Any, event: Any): boolean =>
+    asTask(() => dispatch(target, event));
 
   /** Whether a target's listeners may run: its relevant global is no
    *  window whose document is not fully active (DOM 2.10, "inner invoke";
@@ -2963,6 +2985,7 @@ export function installDom(
     event: Any,
     phase: number,
     capture: boolean,
+    top: boolean,
   ): void => {
     if (event._stop) return;
     const target = step.at;
@@ -2993,7 +3016,7 @@ export function installDom(
     // (`activateHandler`), but for an `on…` attribute the parser set, which
     // has had the first place since before anything could listen
     if (!capture && !listeners.some((l) => l.handler) && listenersRun(target)) {
-      runHandler(target, self, event);
+      if (runHandler(target, self, event) && top) call('microtaskCheckpoint');
       if (event._stopNow) {
         event._type = modern;
         currentEvent = was;
@@ -3006,8 +3029,9 @@ export function installDom(
       // asked at each listener, since one may remove the frame the target
       // or the next callback is of
       if (!listenersRun(target)) break;
-      if (l.handler) runHandler(target, self, event);
-      else if (!callbackRuns(l.fn)) continue;
+      if (l.handler) {
+        if (!runHandler(target, self, event)) continue;
+      } else if (!callbackRuns(l.fn)) continue;
       else {
         if (l.once) list!.splice(list!.indexOf(l), 1);
         event._passive = l.passive;
@@ -3029,8 +3053,10 @@ export function installDom(
           event._threw = true;
           reportFor(l.fn, error);
         }
-        event._passive = false;
       }
+      // the callback's own, so `window.event` is still the event in it
+      if (top) call('microtaskCheckpoint');
+      event._passive = false;
       if (event._stopNow) break;
     }
     event._type = modern;
@@ -3273,18 +3299,26 @@ export function installDom(
     }
   };
   const runPath = (path: PathStep[], event: Any, clear: boolean): boolean => {
+    const top = taskDispatch;
+    taskDispatch = false;
     event._path = path;
     const touches = event._touches !== undefined;
     for (let i = path.length - 1; i >= 0; i -= 1) {
       const step = path[i];
       if (touches) touchesSeenAt(event, step.at);
-      invoke(step, event, step.adjusted ? AT_TARGET : CAPTURING_PHASE, true);
+      invoke(
+        step,
+        event,
+        step.adjusted ? AT_TARGET : CAPTURING_PHASE,
+        true,
+        top,
+      );
     }
     for (let i = 0; i < path.length; i += 1) {
       const step = path[i];
       if (touches) touchesSeenAt(event, step.at);
-      if (step.adjusted) invoke(step, event, AT_TARGET, false);
-      else if (event._bubbles) invoke(step, event, BUBBLING_PHASE, false);
+      if (step.adjusted) invoke(step, event, AT_TARGET, false, top);
+      else if (event._bubbles) invoke(step, event, BUBBLING_PHASE, false, top);
     }
     // and once it is over, as from the document, which no shadow tree
     // holds, so a touch kept leaks nothing
@@ -10918,7 +10952,7 @@ export function installDom(
     touch: (init) => UI_EVENTS.touch(init),
     touchList: (touches) => UI_EVENTS.touchList(touches),
     cancelableOnWay: (target, type) => cancelableOnWay(target, type),
-    dispatch,
+    dispatch: dispatchTask,
     call,
     wrap: (id) => wrap(id),
     view: G,
@@ -50144,7 +50178,7 @@ export function installDom(
       const ports = moved.filter((item) => item instanceof MessagePort);
       const ev = deliveredMessage('message', { data, ports });
       ev.isTrusted = true;
-      dispatch(this, ev);
+      dispatchTask(this, ev);
     }
     /** The first of what waits, a task of its own each. */
     _tellNext(): void {
@@ -58888,7 +58922,10 @@ export function installDom(
         return;
       }
       const origin = str(location.origin);
-      dispatch(this, trusted(deliveredMessage('message', { data, origin })));
+      dispatchTask(
+        this,
+        trusted(deliveredMessage('message', { data, origin })),
+      );
     }
   }
   idlAttributes(BroadcastChannel);
@@ -70935,7 +70972,7 @@ export function installDom(
           ports,
         });
         ev.isTrusted = true;
-        dispatch(to, ev);
+        dispatchTask(to, ev);
       },
       0,
       [],
@@ -73915,7 +73952,7 @@ export function installDom(
         // what it activates is what was around it as it was dispatched
         // (`activated`)
         const path = elementPath(target);
-        const go = dispatch(
+        const go = dispatchTask(
           target,
           trusted(
             new Kind(e.type, {
@@ -73970,7 +74007,7 @@ export function installDom(
         return true;
       case 'wheel': {
         const v = viewport();
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(
             new WheelEvent('wheel', {
@@ -73990,7 +74027,7 @@ export function installDom(
       }
       case 'contextmenu': {
         const v = viewport();
-        const go = dispatch(
+        const go = dispatchTask(
           target,
           trusted(
             new PointerEvent('contextmenu', {
@@ -74032,7 +74069,7 @@ export function installDom(
         };
         const keyCode = keyCodeOf(key, code);
         const since = opEpoch;
-        let go = dispatch(
+        let go = dispatchTask(
           target,
           trusted(new KeyboardEvent(e.type, { ...at, keyCode })),
         );
@@ -74058,7 +74095,7 @@ export function installDom(
           const text = key === 'Enter' ? '\r' : key;
           if ([...text].length === 1 && key !== '\u007f') {
             const charCode = text.codePointAt(0)!;
-            go = dispatch(
+            go = dispatchTask(
               target,
               trusted(
                 new KeyboardEvent('keypress', {
@@ -74099,7 +74136,7 @@ export function installDom(
       case 'input': {
         const typed = fieldTyping;
         fieldTyping = null;
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(
             new InputEvent('input', {
@@ -74119,7 +74156,7 @@ export function installDom(
       case 'compositionend': {
         const data = String(e.data ?? '');
         if (e.type === 'compositionupdate') {
-          dispatch(
+          dispatchTask(
             target,
             trusted(
               new InputEvent('beforeinput', {
@@ -74137,7 +74174,7 @@ export function installDom(
         if (e.type === 'compositionend') {
           fieldTyping = { inputType: 'insertCompositionText', data };
         }
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(
             new CompositionEvent(e.type, {
@@ -74151,13 +74188,13 @@ export function installDom(
         );
       }
       case 'change':
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(new Event('change', { bubbles: true })),
         );
       // a selection a press is about to start (Selection API 4.2)
       case 'selectstart':
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(
             new Event('selectstart', { bubbles: true, cancelable: true }),
@@ -74166,7 +74203,7 @@ export function installDom(
       // a field's selection the user moved: at the field, bubbling, as a
       // script's `setSelectionRange()` tells it (Selection API 4.1)
       case 'selectionchange':
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(
             new Event('selectionchange', { bubbles: true, composed: true }),
@@ -74178,13 +74215,13 @@ export function installDom(
         if (showsSelectedText(target)) {
           selectionInField.set(target.ownerDocument, target);
         }
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(new Event('select', { bubbles: true })),
         );
       case 'submit': {
         const submitter = e.submitter ? wrap(e.submitter) : null;
-        const go = dispatch(
+        const go = dispatchTask(
           target,
           trusted(
             new SubmitEvent('submit', {
@@ -74200,7 +74237,7 @@ export function installDom(
         return false;
       }
       case 'reset': {
-        const go = dispatch(
+        const go = dispatchTask(
           target,
           trusted(new Event('reset', { bubbles: true, cancelable: true })),
         );
@@ -74221,11 +74258,11 @@ export function installDom(
         if (pageSession.session.ongoing) {
           pageSession.session.focusChanged = true;
         }
-        dispatch(
+        dispatchTask(
           target,
           trusted(focusEvent('focus', target, { relatedTarget: related })),
         );
-        const go = dispatch(
+        const go = dispatchTask(
           target,
           trusted(
             focusEvent('focusin', target, {
@@ -74245,11 +74282,11 @@ export function installDom(
         return go;
       }
       case 'focusout':
-        dispatch(
+        dispatchTask(
           target,
           trusted(focusEvent('blur', target, { relatedTarget: related })),
         );
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(
             focusEvent('focusout', target, {
@@ -74259,7 +74296,7 @@ export function installDom(
           ),
         );
       case 'toggle':
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(
             e.oldState
@@ -74271,7 +74308,7 @@ export function installDom(
           ),
         );
       case 'cancel':
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(new Event('cancel', { bubbles: true })),
         );
@@ -74287,7 +74324,7 @@ export function installDom(
         if (e.type === 'load' && target instanceof HTMLLinkElement) {
           linkLoaded(target);
         }
-        return dispatch(target, trusted(new Event(e.type)));
+        return dispatchTask(target, trusted(new Event(e.type)));
       default:
         return true;
     }
@@ -74397,7 +74434,7 @@ export function installDom(
     } catch {
       const ev = new MessageEvent('messageerror', {});
       ev.isTrusted = true;
-      dispatch(target, ev);
+      dispatchTask(target, ev);
       return true;
     }
     const ev = deliveredMessage('message', {
@@ -74406,7 +74443,7 @@ export function installDom(
       ports: made.ports,
     });
     ev.isTrusted = true;
-    dispatch(target, ev);
+    dispatchTask(target, ev);
     if (id === 0) kickFrame?.();
     return true;
   });
@@ -75385,13 +75422,13 @@ export function installDom(
       );
       const change = new Event('readystatechange');
       change.isTrusted = true;
-      dispatch(document, change);
+      dispatchTask(document, change);
     }
     if (readiness) return true;
     if (state === 'interactive') {
       const ev = new Event('DOMContentLoaded', { bubbles: true });
       ev.isTrusted = true;
-      dispatch(document, ev);
+      dispatchTask(document, ev);
       // revealed at its first frame, now that the scripts the parser met
       // have run and are listening (`revealOwed`)
       revealOwed = true;
@@ -75439,7 +75476,7 @@ export function installDom(
       }
       const ev = new Event('load');
       ev.isTrusted = true;
-      dispatchOverridden(windowTarget, document, ev);
+      asTask(() => dispatchOverridden(windowTarget, document, ev));
       svgLoaded();
       loadEnded(
         navigationTimingOf(document, String(call('location')), pageArrival()),
@@ -75474,7 +75511,7 @@ export function installDom(
       }
       const loaded = new Event('load');
       loaded.isTrusted = true;
-      dispatch(svg, loaded);
+      dispatchTask(svg, loaded);
     }
   };
   // a frame's document shown, once the page heard its frame's `load`
@@ -75490,15 +75527,17 @@ export function installDom(
       !document._loadAborted
     ) {
       document._pageShowing = true;
-      dispatchOverridden(
-        windowTarget,
-        document,
-        asTrusted(
-          new PageTransitionEvent('pageshow', {
-            persisted: false,
-            bubbles: true,
-            cancelable: true,
-          }),
+      asTask(() =>
+        dispatchOverridden(
+          windowTarget,
+          document,
+          asTrusted(
+            new PageTransitionEvent('pageshow', {
+              persisted: false,
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
         ),
       );
     }
@@ -75699,7 +75738,7 @@ export function installDom(
       target = frameTargets.get(doc);
       if (!target) return false;
     }
-    dispatchOverridden(target, doc, asTrusted(new Event('load')));
+    asTask(() => dispatchOverridden(target, doc, asTrusted(new Event('load'))));
     return true;
   });
   // a frame's document in this realm is going: the host puts another in
@@ -76664,7 +76703,7 @@ export function installDom(
         const ev = deliveredMessage(type, { data, origin, source, ports });
         ev.isTrusted = true;
         noteMessageOrigin(ev, origin, key);
-        dispatch(windowTarget, ev);
+        dispatchTask(windowTarget, ev);
       },
       0,
       [],
@@ -77026,7 +77065,7 @@ export function installDom(
     refresh();
     const ev = new Event(String(type), { bubbles: bubbles === true });
     ev.isTrusted = true;
-    const told = dispatch(target, ev);
+    const told = dispatchTask(target, ev);
     refresh();
     return told;
   });
