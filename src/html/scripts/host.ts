@@ -21526,6 +21526,9 @@ export class DomHost {
             clock,
           );
     const asked = src;
+    if (clock && told && frame.name !== 'iframe' && frame.name !== 'frame') {
+      this._objectsTimed.add(`${frame.name} ${asked}`);
+    }
     this._frameFetches.set(frame, serial);
     const landedNow = (): void => {
       if (this._frameFetches.get(frame) === serial) {
@@ -27557,6 +27560,11 @@ export class DomHost {
     clock: ResourceClock,
     context: Omit<ResourceContext, 'origin'>,
   ): void {
+    // what an `<object>` or an `<embed>` names is asked for as an image too,
+    // of the one fetch its navigation is the entry of (`_objectFetches`)
+    if (this._objectsTimed.has(`${context.initiatorType} ${context.name}`)) {
+      return;
+    }
     // a preload a render-blocking sheet or script took up is that one's
     // fetch, and blocks as it does
     if (
@@ -27568,6 +27576,10 @@ export class DomHost {
     }
     this._markTiming(clock, context);
   }
+
+  /** What each `<object>` and `<embed>` this document sent on named, with its
+   *  element's name: a fetch timed as its navigation. */
+  private _objectsTimed = new Set<string>();
 
   /** Whether a render-blocking stylesheet or script names `url`. */
   private _takenUpByBlocking(url: string): boolean {
