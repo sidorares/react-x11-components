@@ -8444,8 +8444,8 @@ Neither applies in a vertical writing mode yet, where the block fills its line
 and its content starts at the top as before.
 A block that makes a formatting context of its own — an `overflow` that
 scrolls (any but `visible` and `clip`), a table, `display: flow-root`, a list
-item written `flow-root list-item` (an inline one,
-`inline flow-root list-item`, is not drawn yet, and is dropped) — holds its
+item written `flow-root list-item`, or an inline one written
+`inline flow-root list-item` — holds its
 floats and sits beside another block's rather than under them, its margins its
 containing block's: a column with `overflow: hidden` and a 220px margin beside
 a 200px sidebar starts 220px in, the margin overlapping the float, and one the
@@ -11331,6 +11331,8 @@ length, a length over a length a number, and a division by nought an infinity.
 A length in the calculation of a number, an angle or a factor is in the
 element's units, so `calc(sign(1em - 1px) * 2)` is a `scale`, a `zoom` or a
 `z-index`, and `calc(90deg * sign(1em - 1px))` a `rotate`.
+So is one in a colour's component, whatever type the component is:
+`rgb(calc(50% + sign(1em - 10px) * 10%) 0 0)`.
 A percentage times anything but a number is no value yet, since it is a
 different value at every width, and so is a length in a time.
 A value that is one math function is read, as a page's `el.style` keeps it,
