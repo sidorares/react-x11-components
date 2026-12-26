@@ -31003,6 +31003,29 @@ test("a trigger's play resumes what a page paused, plays no finished animation a
   );
 });
 
+test('getAnimations() leaves out a CSS animation that has run out and fills nothing, and lists it again once it has more to run', async () => {
+  // WPT's css-animations/animation-restarted-after-changing-iteration-count-
+  // after-completion, animation-play-state-005 and Document-getAnimations
+  const doc = await hosted(
+    '<style>@keyframes a { to { left: 10px } }</style>' +
+      '<div id="t"></div><div id="f"></div><p id="out"></p><script>' +
+      'var t = document.getElementById("t"), f = document.getElementById("f"), said = [];' +
+      't.style.animation = "a 100s"; f.style.animation = "a 100s forwards";' +
+      'function count() { said.push(t.getAnimations().length + "" + f.getAnimations().length); }' +
+      'count();' +
+      't.getAnimations()[0].finish(); f.getAnimations()[0].finish(); count();' +
+      'said.push(document.getAnimations().length);' +
+      't.style.animationIterationCount = "infinite"; count();' +
+      'document.getElementById("out").textContent = said.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '11 01 1 11',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS animation is a CSSAnimation in getAnimations(), on the timeline its style names, one object for its run', async () => {
   const doc = await hosted(
     '<style>@keyframes fade { from { opacity: 0 } }' +
