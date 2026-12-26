@@ -8,6 +8,16 @@ the worker watchdog, and shared memory that cannot reach a worker. This is
 the design for the first wall. It also covers the third, because that one
 is the same decision in another place.
 
+**Where it stands (2026-12-26).** Step 5 of the order of work below is in:
+`HtmlScripts.crossOriginIsolation: 'concrete'` is the grant, and
+`src/html/scripts/shared-memory.ts` carries the memory. COEP is enforced
+(step 2). The conformance runner grants it. The example browser does not, and
+may not until steps 3 and 4 hold. What was built differs from the text below
+in one way: a copy is not `structuredClone`'s with its prototype set, since
+a wasm memory's buffer is frozen and takes no other. It comes through a
+`MessagePort` moved into the realm's context, which the runtime makes there
+from the start.
+
 ## What isolation buys a page, and why it is gated
 
 HTML gives a page three things only when it is cross-origin isolated:
@@ -336,7 +346,7 @@ browser for development, off by default, never as a prompt.
    handle windows that leave the group.
 4. Narrow what an isolated pane loads: cookies (option a), a pane-only key
    secret, its own HTTP cache.
-5. `'concrete'`: `crossOriginIsolated`, then shared memory and shared
+5. **Done.** `'concrete'`: `crossOriginIsolated`, then shared memory and shared
    `WebAssembly.Memory` across `worker_threads` and between realms. With
    nothing granting it, nothing changes, so this can land beside step 2 and
    before the browser's steps. The conformance runner grants it as soon as
