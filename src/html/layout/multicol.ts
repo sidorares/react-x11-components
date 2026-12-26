@@ -308,7 +308,11 @@ function whole(box: Box, avoiding = true): boolean {
   ) {
     return true;
   }
-  if (avoiding && box.style.breakInside === 'avoid') return true;
+  // — but for a break forced inside it, which nothing it says avoids (CSS
+  // Fragmentation 3, 4.4)
+  if (avoiding && box.style.breakInside === 'avoid' && !forcedWithin(box)) {
+    return true;
+  }
   // size containment makes a box monolithic (CSS Containment 2, 3.1), and
   // a forced break in it is none
   if (contained(box, CONTAIN_SIZE)) return true;
@@ -822,14 +826,16 @@ function gather(
       REPEATED.delete(child);
     }
     const takes = pending && (!beside || child.y >= pendingBelow - EPS);
-    // — and a multicol container's first box's, which it propagates to
-    // the container whatever context that box breaks in (CSS
-    // Fragmentation 3, 3.1.1; WPT's css-multicol/spanner-fragmentation-009)
+    // — and the first box's in one that goes whole, which it propagates to
+    // that box whatever is broken in there (CSS Fragmentation 3, 3.1.1): a
+    // multicol container's (WPT's css-multicol/spanner-fragmentation-009),
+    // and one's `break-inside: avoid` keeps whole (css-break/
+    // break-between-force-000)
     const before =
       takes ||
       (!heading &&
         (forces(child.style.passive['break-before']) ||
-          (!!child.style.columns && startsWithForcedBreak(child))));
+          (keeps(child) && startsWithForcedBreak(child))));
     heading = false;
     if (takes || !beside) {
       pending = false;
@@ -851,7 +857,7 @@ function gather(
       }
       if (
         forces(child.style.passive['break-after']) ||
-        (!!child.style.columns && endsWithForcedBreak(child))
+        (keeps(child) && endsWithForcedBreak(child))
       ) {
         pending = true;
         pendingBelow = Math.max(pendingBelow, child.y + child.height);
@@ -1286,13 +1292,37 @@ function laneSets(
   close();
 }
 
+/** Whether what a box holds makes no unit of its own to say a forced break
+ *  at its start or its end, which the box has to: a multicol container, and
+ *  a box `break-inside: avoid` keeps whole. */
+function keeps(box: Box): boolean {
+  return !!box.style.columns || box.style.breakInside === 'avoid';
+}
+
+/** Whether a break is forced between two boxes a box holds, at any depth:
+ *  one at its start or its end is the box's own to take on. */
+function forcedWithin(box: Box, depth = 0): boolean {
+  if (box.lines?.length || depth > 64) return false;
+  const held = box.children.filter(flows);
+  return held.some(
+    (child, i) =>
+      (i > 0 &&
+        (forces(child.style.passive['break-before']) ||
+          startsWithForcedBreak(child))) ||
+      (i < held.length - 1 &&
+        (forces(child.style.passive['break-after']) ||
+          endsWithForcedBreak(child))) ||
+      (!whole(child, false) && forcedWithin(child, depth + 1)),
+  );
+}
+
 /** Whether a box's content ends with a forced break: a `break-after`
  *  that forces one on its last box in the flow, or on that box's last,
  *  and so on down (CSS Fragmentation 3, 3.1.1). */
 function endsWithForcedBreak(box: Box): boolean {
   let at: Box | undefined = box;
   for (let depth = 0; at && depth < 64; depth += 1) {
-    if (at.lines?.length) return false;
+    if (at.lines?.length || contained(at, CONTAIN_LAYOUT)) return false;
     let last: Box | undefined;
     for (let i = at.children.length - 1; i >= 0 && !last; i -= 1) {
       const c = at.children[i];
@@ -1311,8 +1341,9 @@ function endsWithForcedBreak(box: Box): boolean {
 function startsWithForcedBreak(box: Box): boolean {
   let at: Box | undefined = box;
   for (let depth = 0; at && depth < 64; depth += 1) {
-    // a line comes first
-    if (at.lines?.length) return false;
+    // a line comes first, and a box with layout containment takes none on
+    // (CSS Containment 2, 3.2)
+    if (at.lines?.length || contained(at, CONTAIN_LAYOUT)) return false;
     const first: Box | undefined = at.children.find(
       (c) => flows(c) && c.kind !== 'text' && c.kind !== 'break',
     );

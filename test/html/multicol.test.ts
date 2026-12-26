@@ -2847,6 +2847,52 @@ test('a forced break goes before the box it is on, and keeps its margin', async 
   assert.deepStrictEqual(at(el, 'b', 'm'), [50, 10, 25, 20], 'margin kept');
 });
 
+test("a break forced in a break-inside: avoid box breaks it, and one at its start or its end is the box's", async () => {
+  // CSS Fragmentation 3, 3.1.1 and 4.4; WPT's css-break/
+  // break-between-force-000. Every place is Chrome's
+  const places = async (style: string, inside: string) => {
+    const { node } = await render(
+      '<style>body{margin:0;font:16px/20px monospace}</style>' +
+        '<div style="columns:3;column-gap:0;column-fill:auto;width:300px;' +
+        'height:200px"><div style="height:50px"></div>' +
+        `<div style="break-inside:avoid;${style}">${inside}</div>` +
+        '<div id="c" style="height:20px"></div></div>',
+    );
+    const el = view(node);
+    return ['b', 'c'].map((id) => {
+      const { x, y } = boxOf(el, id);
+      return `${x},${y}`;
+    });
+  };
+  const b = (side: string) =>
+    `<div id="b" style="height:50px;break-${side}:column"></div>`;
+  assert.deepStrictEqual(
+    await places('', `<div>${b('before')}</div>`),
+    ['100,0', '100,50'],
+    'before the box',
+  );
+  assert.deepStrictEqual(
+    await places('', `<div>${b('after')}</div>`),
+    ['0,50', '100,0'],
+    'after it',
+  );
+  assert.deepStrictEqual(
+    await places('contain:layout', `<div>${b('before')}</div>`),
+    ['0,50', '0,100'],
+    'none out of a box with layout containment',
+  );
+  assert.deepStrictEqual(
+    await places('', `<div style="contain:layout">${b('before')}</div>`),
+    ['0,50', '0,100'],
+    'nor through one in it',
+  );
+  assert.deepStrictEqual(
+    await places('', `xx${b('before')}`),
+    ['100,0', '100,50'],
+    'inside it',
+  );
+});
+
 test('a box of a height of its own that a break falls inside uses up the rest of its column', async () => {
   // as Chrome breaks it (single-line-row-flex-fragmentation-010's item):
   // 180px in columns 100px tall, its content broken at 80px, is 100px and
