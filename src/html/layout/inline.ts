@@ -71,6 +71,7 @@ import {
   PADDED_FACES,
   FIT_FACTORS,
   RUBY_COLUMNS,
+  annotated,
   laidApart,
   letteredAfter,
   SHADOWED_TEXT,
@@ -111,6 +112,7 @@ import {
 } from './word-break.js';
 import LineBreaker from 'linebreak';
 import { languageOf } from '../css/cascade.js';
+import { emBoxOf } from './annotations.js';
 import { sizedFor } from './cache.js';
 import { openTypeLanguage } from './opentype-language.js';
 import {
@@ -292,78 +294,34 @@ export function takesEmphasis(char: string): boolean {
 const NO_EMPHASIS = /^[\p{Z}\p{P}\p{Cc}\p{Cf}\s]$/u;
 
 /**
- * Where emphasis marks in a style's face go about the text they are on, as
- * a ruby annotation of the mark at half the size, on a line of its face's
- * normal height, goes against the edge of the text's face (`placeRuby`):
- * how far the line's box reaches past the face's edge, and where the
- * mark's baseline is in it.
+ * Where emphasis marks go about the text they are on, as a ruby annotation
+ * of the mark at half the size goes about its base (`placeRuby`): its em box
+ * against the text's.
  */
 export interface EmphasisRoom {
-  /** The height of the mark's line. */
-  height: number;
-  /** From the top of the mark's line to its baseline. */
+  /** The size the marks are set at, and so the height of their em box. */
+  size: number;
+  /** From the top of the marks' em box to their baseline. */
   baseline: number;
-  /** The text's face, from its baseline. */
+  /** The text's em box, from its baseline. */
   ascent: number;
   descent: number;
-  /** The size the marks are set at. */
-  size: number;
+  /** Whether they go under the text. */
+  under: boolean;
 }
 
 export function emphasisRoom(fonts: FontsLike, run: DocumentRun): EmphasisRoom {
   const size = (run.size ?? 16) / 2;
-  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.emphasis}`;
-  let cache = EMPHASIS_ROOMS.get(fonts);
-  if (!cache) {
-    cache = new Map();
-    EMPHASIS_ROOMS.set(fonts, cache);
-  }
-  let room = cache.get(key);
-  if (room) return room;
-  const options = {
-    size: run.size ?? 16,
-    weight:
-      run.weight === 'bold' ? 700 : run.weight === 'normal' ? 400 : run.weight,
-    style: run.style,
+  const { ascent, descent } = emBoxOf(fonts, run);
+  return {
+    size,
+    // of the font the text is set in, whichever face has the mark
+    baseline: emBoxOf(fonts, { ...run, size }).ascent,
+    ascent,
+    descent,
+    under: emphasisMark(run)!.under,
   };
-  let face = { ascent: options.size * 0.8, descent: options.size * 0.2 };
-  let height = size * 1.2;
-  let baseline = size;
-  try {
-    const own = fonts
-      .match(run.family ?? '', options as never)
-      .metrics(options.size);
-    face = { ascent: own.ascent, descent: own.descent };
-    // the line the mark is set on, an annotation's strut (`strutOf`)
-    const small = fonts
-      .match(run.family ?? '', { ...options, size } as never)
-      .metrics(size) as FaceMetrics;
-    height = faceLineHeight(small);
-    baseline = ascentOnLine(small.ascent, small.descent, height);
-    // and the face that sets the mark, where it is another: an annotation's
-    // line of `line-height: normal` is as tall as the glyphs on it, and a
-    // face with no ● falls back to one that has it (WPT's
-    // text-emphasis-position-*, whose references are rubies in Ahem)
-    const mark = emphasisMark(run);
-    const first = mark ? markLayout(fonts, run, mark, size).lines[0] : null;
-    // (only where it is taller: the same face's line shares its leading
-    // otherwise than the strut does, and moves nothing)
-    if (first && first.height > height + 0.01) {
-      const above = Math.max(baseline, first.baseline);
-      const below = Math.max(height - baseline, first.height - first.baseline);
-      height = above + below;
-      baseline = above;
-    }
-  } catch {
-    // a face nothing answers for keeps the guesses
-  }
-  room = { height, baseline, size, ...face };
-  if (cache.size > 64) cache.clear();
-  cache.set(key, room);
-  return room;
 }
-
-const EMPHASIS_ROOMS = new WeakMap<FontsLike, Map<string, EmphasisRoom>>();
 
 /** A mark a line's text is drawn with, from the text's draw origin. */
 export interface PlacedMark {
@@ -379,12 +337,13 @@ export const EMPHASIS_MARKS = new WeakMap<LineText, PlacedMark[]>();
 /**
  * The marks over or under each character of a piece of a line that takes
  * one: centred on it, and set as the annotation of a ruby is over its base
- * (`placeRuby`), the mark at half the text's size on a line of its face's
- * normal height, against the edge of the text's face.
+ * (`emphasisRoom`).
  */
 function placeMarks(fonts: FontsLike, text: LineText): void {
   const marks = marksOf(fonts, text.layout, text.layoutLine);
-  if (marks) EMPHASIS_MARKS.set(text, marks);
+  if (!marks) return;
+  EMPHASIS_MARKS.set(text, marks);
+  annotated.any = true;
 }
 
 /** The emphasis marks of a line of a layout, from its draw origin
@@ -408,9 +367,9 @@ export function marksOf(
     const drawn = markLayout(fonts, span, mark, room.size);
     const width = drawn.width;
     const baseline = line.y + line.baseline;
-    const top = mark.under
+    const top = room.under
       ? baseline + room.descent
-      : baseline - room.ascent - room.height;
+      : baseline - room.ascent - room.size;
     const first = drawn.lines[0];
     const y = top + room.baseline - (first ? first.y + first.baseline : 0);
     // centred on the character and not on the room `letter-spacing` adds
@@ -5073,8 +5032,8 @@ function finishLine(
   justify: LineJustify | null = null,
   /** The paragraph's bidi levels, where it has them (`ParagraphBidi`). */
   levels: LineLevels | null = null,
-  /** The fonts, where the line's text has emphasis marks to make room
-   *  for (`emphasisRoom`). */
+  /** The fonts, where the line's text has emphasis marks to place, which
+   *  the line makes no room for itself (`spaceAnnotated`). */
   emphasized: FontsLike | null = null,
   /** What says how tall the boxes of the line's text are (`boxRoom`). */
   boxed: BoxRooms | null = null,
@@ -5215,18 +5174,6 @@ function finishLine(
     }
     ascent = Math.max(ascent, own);
     descent = Math.max(descent, under);
-    // and the marks over or under it, as an annotation over a ruby base
-    // grows a line where its leading has no room for it (`placeRuby`)
-    if (emphasized) {
-      for (const run of natural.runs) {
-        const span = run.span as DocumentRun | undefined;
-        if (!span?.emphasis) continue;
-        const room = emphasisRoom(emphasized, span);
-        if (emphasisMark(span)!.under) {
-          descent = Math.max(descent, room.descent + room.height);
-        } else ascent = Math.max(ascent, room.ascent + room.height);
-      }
-    }
   }
   // an inline box with no text on the line is on it all the same, as tall
   // as its own face and line height make it (CSS 2.1 10.8): an empty one,
