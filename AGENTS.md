@@ -7908,7 +7908,8 @@ closes a way out a DOM binding opens by accident:
   read through. Set in the page's fallback, every CanvasTest square of
   WPT's worker text tests was another glyph. **Anything new a worker's text
   is set from crosses the same way**, and a document's faces are no
-  worker's. `strokeText` is a band of
+  worker's. A string of two directions is set a run at a time
+  (`directionalRuns`), each from an origin of its own. `strokeText` is a band of
   the coverage's distance field, since no engine hands over outlines on
   every backend, so its joins are round and it draws no dash. **A font's
   lengths are its file's where its engine's are not** (`fileLengths`): the

@@ -2346,7 +2346,9 @@ them, and to another peer the host can reach.
   transform, clip and compositing operator a path goes through. A `font`
   names what the document's `@font-face` rules and `new FontFace` do, and a
   face not loaded yet is asked for and drawn in what the list has until it
-  lands, as a browser draws it. `strokeText` is a band along the glyphs'
+  lands, as a browser draws it.
+  A string of two directions is drawn as its runs are, side by side.
+  `strokeText` is a band along the glyphs'
   edges, so its joins are round and it draws no dash, and a worker has no
   fonts, so an `OffscreenCanvas` there draws no text and measures it as a
   guess. The tentative parts of `TextMetrics`, `getSelectionRects` and its
