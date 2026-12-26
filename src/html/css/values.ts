@@ -676,6 +676,16 @@ export const COLOR_SOURCES: Partial<
   outlineColor: 'outlineColorSource',
 };
 
+/** A list of colours with each `currentColor` in it as `ink`. */
+function inInk(list: unknown, ink: unknown): unknown {
+  if (list === 'currentColor') return ink;
+  if (Array.isArray(list)) return list.map((item) => inInk(item, ink));
+  if (!list || typeof list !== 'object') return list;
+  return Object.fromEntries(
+    Object.entries(list).map(([key, item]) => [key, inInk(item, ink)]),
+  );
+}
+
 /**
  * A colour field as an animation or a transition runs it: as an
  * `oklab()` where it is no legacy sRGB colour (CSS Color 4, 12.4) — its
@@ -706,6 +716,18 @@ export function colorEnd(style: Record<string, unknown>, key: string): unknown {
     return value.map((s: { color: string }) =>
       s.color === 'currentColor' ? { ...s, color: ink } : s,
     );
+  }
+  // and a gap's rule in it, which is one field with the rule's width and
+  // style (WPT's css-animations/responsive/column-rule-color-001)
+  if (key === 'columnRule' || key === 'rowRule') {
+    const rule = value as { color: string; colors?: unknown };
+    if (rule.color !== 'currentColor' && !rule.colors) return value;
+    const ink = colorEnd(style, 'color');
+    return {
+      ...rule,
+      color: rule.color === 'currentColor' ? ink : rule.color,
+      ...(rule.colors ? { colors: inInk(rule.colors, ink) } : null),
+    };
   }
   // `currentColor` runs as the colour it is on the element, the initial
   // value of a border's colour among it: kept as the keyword it ran to

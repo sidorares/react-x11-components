@@ -2466,12 +2466,16 @@ function fieldOf(
 }
 
 /** Whether a field is the keyword `currentColor` in both styles, which is
- *  one computed value whatever the colour each comes to. */
+ *  one computed value whatever the colour each comes to: a colour, or a
+ *  shadow or a gap's rule that is the same but for that. */
 function keptCurrentColor(
   was: Record<string, unknown> | null,
   now: Record<string, unknown>,
   field: string,
 ): boolean {
+  if (field === 'boxShadow' || field === 'columnRule' || field === 'rowRule') {
+    return !!was && same(was[field], now[field]);
+  }
   return (
     field !== 'color' &&
     was?.[field] === 'currentColor' &&

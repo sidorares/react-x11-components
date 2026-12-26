@@ -30058,6 +30058,32 @@ test('a CSS animation a page holds reads the timeline its style names now, a nam
   );
 });
 
+test("a gap rule's currentColor runs as the element's colour in an animation, and a change of that colour starts no transition of it or of a shadow in it", async () => {
+  // WPT's css-animations/responsive/column-rule-color-001: it went over at
+  // the half-way point
+  const doc = await hosted(
+    '<style>@keyframes a { from { column-rule-color: currentColor } to { column-rule-color: rgb(0, 60, 0) } }' +
+      ' @keyframes b { from { column-rule-color: inherit } to { column-rule-color: rgb(0, 0, 80) } }' +
+      ' #box { color: rgb(80, 0, 0) } #a, #b { animation: 4s linear -2s paused a } #a { color: rgb(60, 0, 0) } #b { animation-name: b }' +
+      ' #t { column-rule: 1px solid; box-shadow: 1px 1px currentColor; color: rgb(1, 2, 3); transition: all 100s }</style>' +
+      '<div id="box"><div id="a"></div><div id="b"></div></div><div id="t">x</div><p id="out"></p><script>' +
+      'function of(id) { return getComputedStyle(document.getElementById(id)).columnRuleColor; }' +
+      'var said = [of("a"), of("b")], t = document.getElementById("t");' +
+      'document.getElementById("a").style.color = "rgb(0, 0, 60)"; said.push(of("a"));' +
+      'document.getElementById("box").style.columnRuleColor = "rgb(0, 80, 0)"; said.push(of("b"));' +
+      'requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '  t.style.color = "rgb(90, 90, 90)";' +
+      '  said.push(t.getAnimations().map(function (a) { return a.transitionProperty; }).join());' +
+      '  document.getElementById("out").textContent = said.join("|"); }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'rgb(30, 30, 0)|rgb(40, 0, 40)|rgb(0, 30, 30)|rgb(0, 40, 40)|color',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS transition tells the page as it runs, starts, ends and is cut short, and a seek moves what is drawn', async () => {
   const doc = await hosted(
     // b's runs for longer than any test does, and is cut short at the
