@@ -2632,6 +2632,30 @@ function hasScripts(doc: Document): boolean {
   return false;
 }
 
+/** Whether a drawing's document says something of its root's CSS box, which
+ *  a picture of the drawing has none of. */
+const ROOT_BOX =
+  /(?:^|[;{\s])(?:background|border|outline|box-shadow)[\w-]*\s*:/i;
+
+/**
+ * Whether an `<object>`'s drawing has to be a document to be drawn as a
+ * browser draws it, and not the picture `<Html>` has of it: it holds a
+ * `<foreignObject>` with something in it, whose HTML a document lays out, or
+ * a style that may give its root a CSS background or border.
+ */
+function drawnAsDocument(doc: Document): boolean {
+  const root = drawingRootOf(doc);
+  if (!root) return false;
+  if (ROOT_BOX.test(root.attribs.style ?? '')) return true;
+  return !!DomUtils.findOne((el) => {
+    const tag = tagOf(el);
+    if (tag === 'style') return ROOT_BOX.test(DomUtils.textContent(el));
+    return (
+      tag.toLowerCase() === 'foreignobject' && el.children.some((k) => isTag(k))
+    );
+  }, root.children);
+}
+
 /** How long a user's press or key lets a page do what takes one: the realm's
  *  window, as Chrome's (`dom.ts`). */
 const TRANSIENT_ACTIVATION_MS = 5000;
@@ -22425,9 +22449,10 @@ export class DomHost {
     this._s.framesChanged();
     if (realm) {
       // told as the realm is linked to this one, an entry of the page's
-      if (scripted) this._goLive(doc);
+      if (scripted || drawnAsDocument(doc)) this._goLive(doc);
       return;
     }
+    if (drawnAsDocument(doc)) this._goLive(doc);
     // the dictionaries its response names, which no runner of its own asks
     // for (`headerDictionaries`)
     this.headerDictionaries(this.responseHeadersOf(doc), address);
