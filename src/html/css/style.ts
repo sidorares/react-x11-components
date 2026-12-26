@@ -12836,25 +12836,120 @@ export function animatedFields(
 
 /** The longhand a transition on `field` is of, as `transitionProperty`
  *  names it (CSS Transitions 2, 6.1): `named` where that sets the field
- *  alone, and otherwise the first longhand that does — the one a shorthand
- *  or `all` stands for. */
+ *  alone, and otherwise the longhand that does — the one a shorthand or
+ *  `all` stands for: of the names that set the field, the first of those
+ *  that set the fewest fields, since a shorthand sets its longhands'. */
 export function propertyOfField(field: string, named: string): string {
   const own = animatedFields(named);
   if (own?.length === 1 && own[0] === field) return named;
   if (!FIELD_PROPERTIES) {
     FIELD_PROPERTIES = new Map();
-    for (const name of [
-      ...Object.keys(INHERIT_TARGETS),
-      ...Object.keys(COLOR_PROPS),
-    ]) {
-      if (name.startsWith('-')) continue;
-      const fields = animatedFields(name)?.filter((f) => !SPACING_PARTS.has(f));
-      if (fields?.length === 1 && !FIELD_PROPERTIES.has(fields[0])) {
-        FIELD_PROPERTIES.set(fields[0], name);
+    const names = [...Object.keys(INHERIT_TARGETS), ...Object.keys(COLOR_PROPS)]
+      .filter((name) => !name.startsWith('-'))
+      .map((name) => ({
+        name,
+        fields: (animatedFields(name) ?? []).filter(
+          (f) => !SPACING_PARTS.has(f),
+        ),
+      }))
+      .sort((x, y) => x.fields.length - y.fields.length);
+    for (const { name, fields } of names) {
+      for (const f of fields) {
+        if (!FIELD_PROPERTIES.has(f)) FIELD_PROPERTIES.set(f, name);
       }
     }
   }
   return FIELD_PROPERTIES.get(field) ?? named;
+}
+
+/**
+ * The longhands a transition of `field` from `from` to `to` is of, one
+ * `transitionend` each: the longhand of the field, but where several keep
+ * their values in one — the corners' radii, a background's position across
+ * and down, a gap's rule — those of the parts that change. None for a field
+ * worked out of others, whose own runs tell it, and null where
+ * `transition-property` names (`named`) one of several that does not change.
+ */
+export function longhandsOfChange(
+  field: string,
+  named: string,
+  from: unknown,
+  to: unknown,
+): readonly string[] | null {
+  // what `font-size` and `font-size-adjust` come to
+  if (field === 'textSize') return NO_NAMES;
+  const parts = changedParts(field, from, to);
+  if (!parts) return [propertyOfField(field, named)];
+  const all = parts.map(([name]) => name);
+  if (all.includes(named)) {
+    return parts.some(([name, changed]) => changed && name === named)
+      ? [named]
+      : null;
+  }
+  const changed = parts.filter((part) => part[1]).map(([name]) => name);
+  return changed.length ? changed : [propertyOfField(field, named)];
+}
+
+const NO_NAMES: readonly string[] = [];
+
+/** Each longhand kept in a field several share, and whether its part of the
+ *  field changes; null for a field that is one longhand's. */
+function changedParts(
+  field: string,
+  from: unknown,
+  to: unknown,
+): [name: string, changed: boolean][] | null {
+  switch (field) {
+    case 'borderRadius':
+    case 'borderRadiusY': {
+      const a = from as Len[] | null;
+      const b = to as Len[] | null;
+      return ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map(
+        (corner, i) => [
+          `border-${corner}-radius`,
+          !sameValue(a?.[i] ?? null, b?.[i] ?? null),
+        ],
+      );
+    }
+    case 'backgroundPositions': {
+      const a = from as [Len, Len][];
+      const b = to as [Len, Len][];
+      const moves = (axis: 0 | 1): boolean => {
+        for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+          const was = a.length ? a[i % a.length][axis] : NO_POSITION[axis];
+          const is = b.length ? b[i % b.length][axis] : NO_POSITION[axis];
+          if (!sameValue(was, is)) return true;
+        }
+        return false;
+      };
+      return [
+        ['background-position-x', moves(0)],
+        ['background-position-y', moves(1)],
+      ];
+    }
+    case 'columnRule':
+    case 'rowRule': {
+      const a = from as GapRule;
+      const b = to as GapRule;
+      const name = field === 'columnRule' ? 'column-rule' : 'row-rule';
+      return [
+        [
+          `${name}-width`,
+          a.width !== b.width || !sameValue(a.widths ?? null, b.widths ?? null),
+        ],
+        [
+          `${name}-style`,
+          a.style !== b.style || !sameValue(a.styles ?? null, b.styles ?? null),
+        ],
+        [
+          `${name}-color`,
+          a.color !== b.color || !sameValue(a.colors ?? null, b.colors ?? null),
+        ],
+      ];
+    }
+    default:
+      return null;
+  }
 }
 
 let FIELD_PROPERTIES: Map<string, string> | null = null;

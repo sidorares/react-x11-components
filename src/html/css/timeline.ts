@@ -43,6 +43,7 @@ import type { ScriptSampling } from './scripted.js';
 import {
   INHERITED,
   animatedFields,
+  longhandsOfChange,
   propertyOfField,
   SPACING_PARTS,
   POSITION_MIRRORS,
@@ -1433,6 +1434,30 @@ export class AnimationTimeline {
         !same(from, to) && interpolateField(half, from, to, 0.5) === undefined
       );
     };
+    // the longhands told by a transition made now, each once: two fields may
+    // be one longhand's, a corner's radii across and down
+    let told: Set<string> | null = null;
+    const namesOf = (
+      field: string,
+      index: number,
+      from: unknown,
+      to: unknown,
+    ): readonly string[] | null => {
+      const names = longhandsOfChange(
+        field,
+        item(list.properties, index),
+        from,
+        to,
+      );
+      if (!names) return null;
+      const seen = (told ??= new Set());
+      const own = names.filter((name) => !seen.has(name));
+      for (const name of own) seen.add(name);
+      return own;
+    };
+    // which of the transitions made in one style change are listed by their
+    // names (CSS Transitions 2, 3.1, "transition generation")
+    let generation = 0;
     for (const [field, index] of fields) {
       if (running.has(field) || completed.has(field)) continue;
       if (animated?.has(field)) continue;
@@ -1457,10 +1482,15 @@ export class AnimationTimeline {
       ) {
         continue;
       }
+      const names = namesOf(field, index, from, to);
+      if (!names) continue;
       running.set(field, {
         ...this._made(),
         serial: ++transitSeq,
-        property: propertyOfField(field, item(list.properties, index)),
+        generation: (generation ||= ++transitGenerations),
+        property:
+          names[0] ?? propertyOfField(field, item(list.properties, index)),
+        names,
         created: now,
         start: now + item(list.delays, index),
         duration: Math.max(0, item(list.durations, index)),
@@ -1514,6 +1544,7 @@ export class AnimationTimeline {
         running.delete(field);
         continue;
       }
+      const names = namesOf(field, index, current, to) ?? run.names;
       if (same(run.back, to)) {
         // back where it came from: as much of a whole one as it had come
         const done = ease(
@@ -1529,7 +1560,9 @@ export class AnimationTimeline {
         running.set(field, {
           ...this._made(),
           serial: ++transitSeq,
-          property: run.property,
+          generation: (generation ||= ++transitGenerations),
+          property: names[0] ?? run.property,
+          names,
           created: now,
           start: now + (delay < 0 ? delay * shortening : delay),
           duration: duration * shortening,
@@ -1547,7 +1580,9 @@ export class AnimationTimeline {
         running.set(field, {
           ...this._made(),
           serial: ++transitSeq,
-          property: run.property,
+          generation: (generation ||= ++transitGenerations),
+          property: names[0] ?? run.property,
+          names,
           created: now,
           start: now + delay,
           duration,
@@ -1673,6 +1708,7 @@ export class AnimationTimeline {
       for (const [pseudo, state] of states) {
         for (const [field, run] of state.running) {
           if (now >= run.start + run.duration && !run.holds) continue;
+          if (!run.names.length) continue;
           out.push({ el, pseudo, run, key: transitKey(run), field });
         }
       }
@@ -1729,18 +1765,8 @@ export class AnimationTimeline {
     const delay = run.start - run.created;
     const begin = Math.max(Math.min(-delay, run.duration), 0);
     const end = run.duration;
-    const owe = (type: CssEventRecord['type'], elapsed: number, at: number) => {
-      this._cssEvents.push({
-        el,
-        pseudo,
-        type,
-        name: run.property,
-        elapsed,
-        key: transitKey(run),
-        at,
-      });
-      this.onCssEvent?.();
-    };
+    const owe = (type: CssEventRecord['type'], elapsed: number, at: number) =>
+      this._owe(el, pseudo, run, type, elapsed, at);
     if (was === undefined) owe('transitionrun', begin, run.created);
     const from = was === undefined ? 0 : PHASE_RANK[was];
     const to = PHASE_RANK[phase];
@@ -1769,16 +1795,31 @@ export class AnimationTimeline {
     if (this._phases.has(run)) return;
     this._phases.set(run, 'before');
     const delay = run.start - run.created;
-    this._cssEvents.push({
-      el,
-      pseudo,
-      type: 'transitionrun',
-      name: run.property,
-      elapsed: Math.max(Math.min(-delay, run.duration), 0),
-      key: transitKey(run),
-      at: run.created,
-    });
-    this.onCssEvent?.();
+    const elapsed = Math.max(Math.min(-delay, run.duration), 0);
+    this._owe(el, pseudo, run, 'transitionrun', elapsed, run.created);
+  }
+
+  /** A transition's event owed, one for each longhand it is of. */
+  private _owe(
+    el: object,
+    pseudo: string,
+    run: Transit,
+    type: CssEventRecord['type'],
+    elapsed: number,
+    at: number,
+  ): void {
+    for (const name of run.names) {
+      this._cssEvents.push({
+        el,
+        pseudo,
+        type,
+        name,
+        elapsed,
+        key: transitKey(run),
+        at,
+      });
+    }
+    if (run.names.length) this.onCssEvent?.();
   }
 
   /** A transition cancelled before its end: `transitioncancel`, with the
@@ -1788,16 +1829,14 @@ export class AnimationTimeline {
     const was = this._phases.get(run);
     if (was === undefined || was === 'after') return;
     this._phases.set(run, 'after');
-    this._cssEvents.push({
+    this._owe(
       el,
       pseudo,
-      type: 'transitioncancel',
-      name: run.property,
-      key: transitKey(run),
-      at: this.now,
-      elapsed: Math.max(0, Math.min(this.now - run.start, run.duration)),
-    });
-    this.onCssEvent?.();
+      run,
+      'transitioncancel',
+      Math.max(0, Math.min(this.now - run.start, run.duration)),
+      this.now,
+    );
   }
 
   /** The transitions and animations of the elements `styled` does not
@@ -2216,6 +2255,10 @@ export class AnimationTimeline {
           this._cancelled(el, pseudo, run);
           state.running.delete(field);
           state.completed.set(field, run.to);
+          for (const [other, along] of alongWith(state.running, run)) {
+            state.running.delete(other);
+            state.completed.set(other, along.to);
+          }
           state.next = 0;
           const kept = this._cancelledTransits;
           kept.set(key, { el, pseudo, field, run });
@@ -2269,6 +2312,15 @@ export class AnimationTimeline {
           TRANSIT_KEYS.set(moved, key);
           const phase = this._phases.get(run);
           if (phase) this._phases.set(moved, phase);
+          for (const [other, along] of alongWith(state.running, run)) {
+            state.running.set(other, {
+              ...along,
+              created,
+              start: moved.start,
+              pending: false,
+              holds,
+            });
+          }
           state.running.set(field, moved);
           state.next = 0;
           // which a read asks for before the next frame (`sought`)
@@ -2382,8 +2434,13 @@ const INHERITS = new WeakMap<KeyframesRule, boolean>();
 export interface Transit {
   /** Which it is, the same in a fork: no other transition has it. */
   serial: number;
+  /** Which style change made it: those of one are listed by name. */
+  generation: number;
   /** The longhand it is of, as a `CSSTransition` names it. */
   property: string;
+  /** The longhands it is told of, one event each (`longhandsOfChange`): none
+   *  for one of a field another transition tells of, which no page sees. */
+  names: readonly string[];
   /** When it was made, on the timeline: its delay runs from here. */
   created: number;
   /** When it starts, its delay out, on the timeline. */
@@ -2422,6 +2479,7 @@ export interface Transit {
 }
 
 let transitSeq = 0;
+let transitGenerations = 0;
 
 /**
  * The fields that are halves of one longhand, each by the other: a
@@ -2446,6 +2504,22 @@ const HALVES: Readonly<Record<string, string>> = {
   columnGap: 'columnGapNormal',
   columnGapNormal: 'columnGap',
 };
+
+/** The transitions made with `run` that no page sees (`Transit.names`):
+ *  what a page does to the one it sees is done to them. */
+function alongWith(
+  running: ReadonlyMap<string, Transit>,
+  run: Transit,
+): [string, Transit][] {
+  return [...running].filter(
+    ([, other]) =>
+      other !== run &&
+      !other.names.length &&
+      other.generation === run.generation &&
+      other.created === run.created &&
+      other.start === run.start,
+  );
+}
 
 /** Whether a field a transition runs on is a custom property's, which is
  *  its name. */

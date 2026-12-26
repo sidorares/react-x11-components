@@ -24550,7 +24550,7 @@ export class HtmlViewNode extends Node {
         (x, y) =>
           order.get(x.el)! - order.get(y.el)! ||
           PSEUDO_ORDER.indexOf(x.pseudo) - PSEUDO_ORDER.indexOf(y.pseudo) ||
-          x.run.serial - y.run.serial ||
+          x.run.generation - y.run.generation ||
           (x.run.property < y.run.property ? -1 : 1),
       )
       .map(({ el, pseudo, run, key }) => ({

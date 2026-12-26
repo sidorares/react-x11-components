@@ -30058,6 +30058,65 @@ test('a CSS animation a page holds reads the timeline its style names now, a nam
   );
 });
 
+test('a transition of all tells each longhand that changes, once, by its name, and those made together are listed by name', async () => {
+  // CSS Transitions 2, 3.1 and 6.1 (WPT's css-transitions/properties-value-
+  // 001 and -003, Document-getAnimations): a width was told as `all`, and a
+  // font size twice
+  const cases: [property: string, from: string, to: string, told?: string][] = [
+    ['width', '10px', '20px'],
+    ['max-height', '10px', '20px'],
+    ['line-height', '10px', '20px'],
+    ['text-indent', '10px', '20px'],
+    ['column-gap', '10px', '20px'],
+    ['font-size', '10px', '20px'],
+    ['transform-origin', '1px 2px', '3px 4px'],
+    ['border-top-left-radius', '10px', '20px'],
+    ['border-bottom-right-radius', '10px 5px', '20px 9px'],
+    ['background-position-y', '10px', '20px'],
+    [
+      'background-position',
+      '1px 2px',
+      '3px 4px',
+      'background-position-x background-position-y',
+    ],
+    [
+      'border-radius',
+      '1px',
+      '2px',
+      'border-bottom-left-radius border-bottom-right-radius border-top-left-radius border-top-right-radius',
+    ],
+  ];
+  const doc = await hosted(
+    '<div id="top"></div><p id="out"></p><script>' +
+      `var cases = ${JSON.stringify(cases)}, heard = {}, top = document.getElementById("top");` +
+      'top.addEventListener("transitionrun", function (e) { (heard[e.target.id] = heard[e.target.id] || []).push(e.propertyName); });' +
+      'cases.forEach(function (c, i) { var d = document.createElement("div"); d.id = "c" + i; d.textContent = "x";' +
+      '  d.style.setProperty(c[0], c[1]); top.append(d); });' +
+      'var two = document.createElement("div"); two.style.cssText = "position: relative; top: 0; left: 0"; document.body.append(two);' +
+      'requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '  cases.forEach(function (c, i) { var d = document.getElementById("c" + i); d.style.transition = "all 100s"; d.style.setProperty(c[0], c[2]); });' +
+      '  two.style.transition = "all 100s"; two.style.top = "9px"; two.style.left = "9px";' +
+      '  var listed = two.getAnimations().map(function (a) { return a.transitionProperty; });' +
+      '  two.style.opacity = 0;' +
+      '  listed.push(two.getAnimations().map(function (a) { return a.transitionProperty; }).join());' +
+      '  var single = document.getElementById("c5").getAnimations().length;' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    document.getElementById("out").textContent = JSON.stringify([cases.map(function (c, i) { return (heard["c" + i] || []).sort().join(" "); }), listed, single]); }); });' +
+      '}); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    [
+      cases.map(([property, , , told]) => told ?? property),
+      ['left', 'top', 'left,top,opacity'],
+      1,
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS transition tells the page as it runs, starts, ends and is cut short, and a seek moves what is drawn', async () => {
   const doc = await hosted(
     // b's runs for longer than any test does, and is cut short at the
