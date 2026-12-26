@@ -9712,8 +9712,9 @@ function smallCapsPieces(
 
 /**
  * The characters a vertical line sets upright (CSS Writing Modes 4, 5.1):
- * every one but white space under `text-orientation: upright`, and under
- * `mixed` those whose orientation is upright (`uprightInMixed`); none in a
+ * every one under `text-orientation: upright`, a space among them where its
+ * face says how long one is down a line (`spaceDown`), and under `mixed`
+ * those whose orientation is upright (`uprightInMixed`); none in a
  * `sideways-*` mode or under `sideways`, whose glyphs the frame's turn sets
  * on their sides. Each is a run of its own, with a mark or a joiner after
  * it, spaced out to an em, which is how far a vertical line advances over
@@ -10015,6 +10016,12 @@ function uprightPieces(
   const own = item.run.letterSpacing ?? 0;
   let from = 0;
   let any = false;
+  let spaces: boolean | null = null;
+  /** Whether the face says how long a space is down a line, which a browser
+   *  steps it by, and draws what glyph it has for one: most have none, and
+   *  a space is as long there as across. */
+  const spaceDown = (): boolean =>
+    (spaces ??= cellLengthOf(cellGlyph(fonts, item.run, ' ')) !== null);
   const piece = (to: number, upright: boolean): void => {
     if (to === from) return;
     const chars = text.slice(from, to);
@@ -10033,7 +10040,7 @@ function uprightPieces(
       const features = withoutAlternates(item.run.features);
       const glyphRun =
         features === item.run.features ? item.run : { ...item.run, features };
-      const glyph = uprightGlyph(fonts, glyphRun, chars);
+      const glyph = cellGlyph(fonts, glyphRun, chars);
       // as long down the line as the face's vertical advance for it, which
       // its `vmtx` says, and an em where it has none (CSS Writing Modes 4,
       // 5.1), and a hair under, which the line's rounding of each run's
@@ -10053,7 +10060,11 @@ function uprightPieces(
   };
   for (let at = 0; at < text.length;) {
     const cp = text.codePointAt(at)!;
-    const upright = all ? !SPACE_LIKE.test(text[at]) : uprightInMixed(cp);
+    const upright = all
+      ? !SPACE_LIKE.test(text[at]) ||
+        cp === 0x3000 ||
+        ((cp === 0x20 || cp === 0xa0) && spaceDown())
+      : uprightInMixed(cp);
     let end = at + (cp > 0xffff ? 2 : 1);
     if (!upright) {
       at = end;
@@ -10154,6 +10165,45 @@ function uprightGlyph(
     kept.set(key, glyph);
   }
   return glyph;
+}
+
+/** What an upright cell of `chars` is drawn from. A layout hangs a space it
+ *  ends on and draws no glyph of it, so a space is laid out with a character
+ *  after it, which is left out — and not as a no-break one, whose glyph is
+ *  another, with no vertical form (WPT's text-orientation-upright-vrl-100). */
+function cellGlyph(
+  fonts: FontsLike,
+  run: TextRun,
+  chars: string,
+): TextLayoutLike {
+  if (chars !== ' ') return uprightGlyph(fonts, run, chars);
+  const laid = uprightGlyph(fonts, run, ' !');
+  let space = SPACE_GLYPHS.get(laid);
+  if (!space) SPACE_GLYPHS.set(laid, (space = firstGlyphOf(laid)));
+  return space;
+}
+
+const SPACE_GLYPHS = new WeakMap<TextLayoutLike, TextLayoutLike>();
+
+/** A layout with its first glyph alone, or as it is where its engine hands
+ *  over no glyphs. */
+function firstGlyphOf(laid: TextLayoutLike): TextLayoutLike {
+  const [line] = laid.lines;
+  const placed = line?.runs[0] as
+    { start: number; run?: { glyphs?: readonly { ax: number }[] } } | undefined;
+  const glyph = placed?.run?.glyphs?.[0];
+  if (!placed || !glyph) return laid;
+  const width = glyph.ax;
+  const first = {
+    ...placed,
+    width,
+    end: placed.start + 1,
+    run: { ...placed.run, glyphs: [glyph], width },
+  };
+  return Object.create(laid, {
+    width: { value: width },
+    lines: { value: [{ ...line, width, runs: [first] }] },
+  }) as TextLayoutLike;
 }
 
 const GLYPHS = new WeakMap<FontsLike, Map<string, TextLayoutLike>>();
