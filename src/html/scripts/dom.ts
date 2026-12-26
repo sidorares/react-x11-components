@@ -22514,7 +22514,11 @@ export function installDom(
           const keys: (string | symbol)[] = [];
           const count = spec.frames?.count() ?? 0;
           for (let i = 0; i < count; i++) keys.push(`${i}`);
-          return [...keys, ...Reflect.ownKeys(across()), ...SILENT_ACROSS];
+          return [
+            ...keys,
+            ...Reflect.ownKeys(across()),
+            ...(SILENT_ACROSS as (string | symbol)[]),
+          ];
         },
         // what crosses origins a configurable property (HTML 7.2.3.3),
         // and the window's own as it is (`keptWindowTraps`)
@@ -22572,7 +22576,7 @@ export function installDom(
   const frameLocations = new WeakMap<object, Any>();
   /** The keys a `Location` of another origin answers undefined to, rather
    *  than throwing (HTML 7.2.3.3, "CrossOriginPropertyFallback"). */
-  const SILENT_ACROSS: (string | symbol)[] = [
+  const SILENT_ACROSS: PropertyKey[] = [
     'then',
     Symbol.toStringTag,
     Symbol.hasInstance,
