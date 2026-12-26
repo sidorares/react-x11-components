@@ -1215,3 +1215,24 @@ scriptedTest(
     await doc.exec('w.terminate()');
   },
 );
+
+scriptedTest(
+  "an append that cannot be read ends the stream and fails its element, though the source's other buffer is still updating",
+  async () => {
+    const doc = await mount(BUFFER_PAGE, FILES);
+    await until(() => events(doc).some((e) => e[0] === 'open'));
+    await doc.exec(
+      'vb.addEventListener("error", function () { log(["buffer", vb.updating, ab.updating]); });' +
+        'ms.addEventListener("sourceended", function () { log(["ended"]); });' +
+        'v.addEventListener("error", function () { log(["element", v.error.code]); });' +
+        'vb.appendBuffer(new Uint8Array([0, 0, 0, 12, 1, 2, 3, 4, 5, 6, 7, 8]));' +
+        'ab.appendBuffer(f["a-init"]);',
+    );
+    await until(() => events(doc).some((e) => e[0] === 'element'));
+    assert.deepEqual(events(doc).slice(1), [
+      ['buffer', false, true],
+      ['ended'],
+      ['element', 4],
+    ]);
+  },
+);
