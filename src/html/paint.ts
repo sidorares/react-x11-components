@@ -11103,17 +11103,8 @@ function pushEdgeClip(ctx: PaintContext, edge: ClipEdge): boolean {
  */
 function clipEdge(box: Box, options: ClipSpace): ClipEdge {
   const edge = rectClipEdge(box, options);
-  const pieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
-  if (
-    pieces &&
-    !edge.radii &&
-    !box.style.borderShape &&
-    // one that lets overflow show along an axis is `cutClipColumns`'
-    ((box.style.overflowX !== 'visible' && box.style.overflowY !== 'visible') ||
-      contained(box, CONTAIN_PAINT))
-  ) {
-    return clipOfPieces(edge, box, pieces, options);
-  }
+  const pieces = piecesClipped(box);
+  if (pieces && !edge.radii) return clipOfPieces(edge, box, pieces, options);
   // and a border drawn as a shape cuts it to the inner shape, as its
   // radii would have (CSS Borders 4, 7.5.3) — a single shape's own
   if (box.style.borderShape && edge.rect.w > 0 && edge.rect.h > 0) {
@@ -11153,6 +11144,30 @@ function clipEdge(box: Box, options: ClipSpace): ClipEdge {
   return edge;
 }
 
+/** The pieces of a box columns cut that each clip what is in them
+ *  (`clipOfPieces`), or null: for one whole, one whose pieces are each
+ *  cloned whole, one with a border drawn as a shape, and one that lets
+ *  overflow show along an axis, which `cutClipColumns` is for. */
+function piecesClipped(box: Box): readonly ColumnPiece[] | null {
+  const pieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
+  if (!pieces || pieces.length < 2 || box.style.borderShape) return null;
+  const { overflowX, overflowY } = box.style;
+  if (
+    (overflowX === 'visible' || overflowY === 'visible') &&
+    !contained(box, CONTAIN_PAINT)
+  ) {
+    return null;
+  }
+  return pieces.some((p) => p.cloned) ? null : pieces;
+}
+
+/** Whether a box columns cut clips in each piece at that piece of its clip
+ *  edge, which a point in the box is then asked against: a rounded one is
+ *  cut by the curve around all its pieces, which says nothing of one. */
+export function clipsByPiece(box: Box): boolean {
+  return piecesClipped(box) !== null && !innerRadii(box);
+}
+
 /**
  * The clip edge of a box columns cut, a piece in each of them: as much of
  * the whole box's edge as falls in the piece, whose own top and foot are at
@@ -11160,8 +11175,7 @@ function clipEdge(box: Box, options: ClipSpace): ClipEdge {
  * Read off the box's rectangle, which is around all its pieces, the last was
  * cut no sooner than the tallest, and an edge inside the padding was taken
  * off that rectangle's sides, which are no piece's (WPT's css-overflow/
- * overflow-clip-margin-mul-column-content-box). As it was for a box whose
- * pieces are each cloned whole.
+ * overflow-clip-margin-mul-column-content-box).
  */
 function clipOfPieces(
   edge: ClipEdge,
@@ -11170,7 +11184,6 @@ function clipOfPieces(
   options: ClipSpace,
 ): ClipEdge {
   const last = pieces.length - 1;
-  if (last < 1 || pieces.some((p) => p.cloned)) return edge;
   const { originX, originY } = options;
   const { rect } = edge;
   // how far inside its border box the edge is, each side
