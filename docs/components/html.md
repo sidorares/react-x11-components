@@ -10959,7 +10959,8 @@ has its header row at the left with the rows under it.
   clipped, where the string leaves it no room. It is how the line is drawn,
   and no part of how wide it is: a table cell or a flex item holding the block
   is sized by the whole line, so a button whose label is a `truncate` span is
-  cut only where something lets it shrink, as `min-w-0` does)
+  cut only where something lets it shrink, as `min-w-0` does. A block of an
+  editing host is not cut while the caret is in it, so what is typed shows)
 - `overflow-wrap` (a word too long for its line runs past the line's end, as
   in a browser, unless the paragraph says it may be cut:
   `overflow-wrap: break-word` or `anywhere`, `word-break: break-all` or

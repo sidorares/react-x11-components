@@ -3427,7 +3427,10 @@ ellipsis; Chromium and Firefox cut no grid's or flex container's anonymous
 item. **Anything that reads `text-overflow` for a block's lines reads it
 from `overflowStyleOf`**, `cutOf` and the probe's `seen.cut` as much as
 `ellipsizeLines`, or a webmail list's snippet, behind a floated separator,
-is clipped mid-letter with no ellipsis.
+is clipped mid-letter with no ellipsis. It is also where a block the user is
+editing in has none (`caretBlocks`): the view notes the block an editing
+host's caret is in as the caret moves (`_caretBlockMoved`), and lays it and
+the one it left out again. That is by element, since a build makes new boxes.
 
 **A line that turns is cut where it is drawn** (`visualCut`, `LineText.shown`,
 CSS Overflow 3, 5.1). `text-overflow` hides the grapheme clusters at the

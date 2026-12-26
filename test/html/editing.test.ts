@@ -16,7 +16,7 @@ import type {
   ScriptsOptions,
 } from '../../src/html/scripts/runner.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { FONTS } from './harness.js';
+import { FONTS, pixelsIn, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -902,5 +902,51 @@ test('an editing host in a shadow tree is edited as any is, by a command and by 
       'report(e.shadowRoot.firstChild.textContent, getSelection().anchorOffset)',
     ),
     ['ad', 1],
+  );
+});
+
+test('a line the caret is in is not cut for its ellipsis, and is again once the caret leaves it', async (t) => {
+  // what the user types past an ellipsis they could not see (CSS Overflow 3,
+  // 5.1; WPT's css-overflow/text-overflow-ellipsis-editable-div-with-caret)
+  if (!FONTS) return t.skip('no fonts');
+  const drawn = async (cut: string, does: string) => {
+    const page = await scriptedPage(
+      '<style>div{font:20px/30px sans-serif;width:100px;white-space:nowrap;' +
+        `overflow:hidden;outline:none;caret-color:transparent;${cut}}</style>` +
+        '<div contenteditable="true" id="a">This is a very long text</div>' +
+        '<div contenteditable="true" id="b">And so is this one here</div>' +
+        `<script>function caret(id) { var el = document.getElementById(id);` +
+        '  el.focus(); getSelection().collapse(el.firstChild, 3); }' +
+        `setTimeout(function () { ${does};` +
+        '  setTimeout(function () { console.log("done"); }, 80); }, 30);</script>',
+    );
+    await page.until('done');
+    for (let i = 0; i < 3; i += 1) await act();
+    const read = (y: number) =>
+      pixelsIn(page.result.ctx, { x: 0, y, width: 200, height: 30 });
+    const lines = [await read(0), await read(30)];
+    page.result.unmount();
+    return lines.map((px) => Buffer.from(px).toString('base64'));
+  };
+  const ellipsis = 'text-overflow:ellipsis';
+  const [cutA, cutB] = await drawn(ellipsis, '');
+  const [wholeA, wholeB] = await drawn('', '');
+  assert.notStrictEqual(cutA, wholeA, 'an ellipsis is drawn at rest');
+  const after = async (does: string) => {
+    const [a, b] = await drawn(ellipsis, does);
+    return [a === wholeA, a === cutA, b === wholeB, b === cutB];
+  };
+  assert.deepStrictEqual(await after('caret("a")'), [true, false, false, true]);
+  assert.deepStrictEqual(
+    await after('caret("a"); setTimeout(function () { caret("b"); }, 30)'),
+    [false, true, true, false],
+    'the caret in the second line, and the first cut again',
+  );
+  assert.deepStrictEqual(
+    await after(
+      'caret("a"); setTimeout(function () { document.activeElement.blur(); }, 30)',
+    ),
+    [false, true, false, true],
+    'and both with the focus gone',
   );
 });
