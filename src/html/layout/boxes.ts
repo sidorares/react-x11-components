@@ -9951,6 +9951,9 @@ function isAnnotation(box: Box): boolean {
  * document's order: only a segment of more than one pair does that.
  */
 function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
+  // cells in a ruby are in an inline table, as in any inline box: in the
+  // column's base, a block, theirs was a table on a line of its own
+  wrapTableParts(ruby, anonymous);
   const children = ruby.children;
   if (!children.length) return;
   const out: Box[] = [];
