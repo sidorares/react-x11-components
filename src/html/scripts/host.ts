@@ -764,6 +764,10 @@ export interface FetchRequest {
    *  top-level `about:blank`'s creator's (`DomHost.top`). Absent, the
    *  page's. */
   site?: string;
+  /** `none` for a shared worker's that has the `SameSite=None` cookies alone
+   *  (`WorkerOptions`' `sameSiteCookies`): it carries, and may set, what
+   *  another site's request would. */
+  sameSiteCookies?: 'none';
   /** Whether the document it is made for has storage access (Storage
    *  Access API 3.1): a request to that document's own origin carries its
    *  unpartitioned cookies where the network blocks another site's. */
@@ -893,6 +897,12 @@ export interface WorkerInit {
    *  origin, script and name with others connects to nothing
    *  (`PageWorkers.start`). */
   sharedOptions?: string;
+  /** A shared worker's `extendedLifetime`: it goes on for a while once the
+   *  last realm connected to it is gone. */
+  extended?: boolean;
+  /** A shared worker's `sameSiteCookies: "none"`, or a third party's: what
+   *  it asks for carries and sets `SameSite=None` cookies alone. */
+  sameSiteCookies?: 'none';
   /** A service worker's (Service Workers 1): the scope it was registered
    *  for, and how its registry knows it and its registration. */
   service?: { scope: string; worker: unknown; registration: unknown };
@@ -904,6 +914,9 @@ export interface PageWorkersLike {
   start(init: WorkerInit): number;
   /** A number for a worker refused before it was started. */
   refuse?(): number;
+  /** Whether a shared worker of a storage key, a URL and a name runs, in
+   *  this realm or another of the page's (`DomShared.sharedWorkers`). */
+  sharedRuns?(storage: string, url: string, name: string): boolean;
   post(id: number, data: string): void;
   end(id: number): void;
   /** Tells a worker's thread of a data channel the page handed it. */
@@ -12225,6 +12238,24 @@ export class DomHost {
         return null;
       },
     ],
+    // whether the document is first-party: its storage is its origin's own
+    // (`storageKey`), an opaque origin's being nobody else's
+    [
+      'firstParty',
+      function () {
+        return this.storageKey() === this._origin();
+      },
+    ],
+    [
+      'sharedWorkerRuns',
+      function (op, a, b) {
+        // of the document's own origin, as one it starts is
+        return (
+          this._workerAllowed(text(a), false) &&
+          !!this.workers?.sharedRuns?.(this.storageKey(), text(a), text(b))
+        );
+      },
+    ],
     [
       'workerStart',
       function (op, a, b, c, d) {
@@ -12291,6 +12322,11 @@ export class DomHost {
           source: typeof b === 'string' ? b : null,
           origin: this._origin(),
           storage: this.storageKey(),
+          // whatever the facade says of a third party's
+          ...(init.shared &&
+            this.storageKey() !== this._origin() && {
+              sameSiteCookies: 'none',
+            }),
           secure: this._secureContext(),
           ...(!init.shared &&
             this._isolationMode() === 'logical' && { isolated: true }),

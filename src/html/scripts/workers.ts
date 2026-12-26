@@ -679,7 +679,22 @@ export interface SharedThread {
    *  number it knows the thread by. */
   realms: Map<number, { workers: PageWorkers; id: number }>;
   next: number;
+  /** Made with `extendedLifetime`: it goes on for `LINGER_MS` once no realm
+   *  is connected to it. */
+  extended: boolean;
+  /** What ends it then, while none is. */
+  lingering: ReturnType<typeof setTimeout> | null;
 }
+
+/** How long a shared worker made with `extendedLifetime` goes on with no
+ *  realm connected to it, for the next page to connect to or for it to
+ *  finish what it is at: what Chrome gives one. */
+const LINGER_MS = 30_000;
+
+/** How a shared worker is found (HTML 10.2.6.4): by the storage key of what
+ *  made it, its URL and its name. */
+const sharedKey = (storage: string, url: string, name: string): string =>
+  `${storage}\u0000${url}\u0000${name}`;
 
 export class PageWorkers implements PageWorkersLike {
   private _running = new Map<number, Running>();
@@ -735,6 +750,13 @@ export class PageWorkers implements PageWorkersLike {
     return ++this._seq;
   }
 
+  sharedRuns(storage: string, url: string, name: string): boolean {
+    const found = this._seams
+      .sharedWorkers?.()
+      .get(sharedKey(storage, url, name));
+    return !!found && found.owner._running.has(found.id);
+  }
+
   start(init: WorkerInit): number {
     // an opaque origin is no other's (HTML 7.1.1.1), so a sandbox's is a
     // thread of its own, which no other realm connects to
@@ -742,7 +764,11 @@ export class PageWorkers implements PageWorkersLike {
       init.shared && init.origin !== 'null'
         ? this._seams.sharedWorkers?.()
         : undefined;
-    const key = `${init.storage ?? init.origin}\u0000${init.url}\u0000${init.name ?? ''}`;
+    const key = sharedKey(
+      init.storage ?? init.origin,
+      init.url,
+      init.name ?? '',
+    );
     const found = index?.get(key);
     if (found && found.owner._running.has(found.id)) {
       const id = ++this._seq;
@@ -757,6 +783,11 @@ export class PageWorkers implements PageWorkersLike {
       }
       const r = found.next++;
       found.realms.set(r, { workers: this, id });
+      if (found.lingering) {
+        clearTimeout(found.lingering);
+        found.lingering = null;
+        found.owner.hold(found.id, true);
+      }
       this._connections.set(id, { thread: found, r });
       return id;
     }
@@ -820,6 +851,8 @@ export class PageWorkers implements PageWorkersLike {
         options: init.sharedOptions ?? '',
         realms: new Map([[1, { workers: this, id }]]),
         next: 2,
+        extended: init.extended === true,
+        lingering: null,
       };
       index.set(key, thread);
       this._shares.set(id, thread);
@@ -1018,8 +1051,10 @@ export class PageWorkers implements PageWorkersLike {
    *  worker none of whose owners is left is closed), wherever it runs:
    *  where the realm that made it goes first, the thread goes on for the
    *  others in the set it was made in. True where it goes on, and so is
-   *  not to be ended here. */
-  private _disconnect(id: number): boolean {
+   *  not to be ended here: one made with `extendedLifetime` does for
+   *  `LINGER_MS` more, for a realm that connects to it by then, and keeps no
+   *  process alive for it. */
+  private _disconnect(id: number, closing: boolean): boolean {
     const connection = this._connections.get(id);
     if (!connection) return false;
     this._connections.delete(id);
@@ -1027,6 +1062,15 @@ export class PageWorkers implements PageWorkersLike {
     thread.realms.delete(r);
     if (thread.realms.size > 0)
       return thread.owner === this && thread.id === id;
+    if (thread.extended && !closing) {
+      thread.owner.hold(thread.id, false);
+      thread.lingering = setTimeout(() => {
+        thread.lingering = null;
+        thread.owner.end(thread.id, true);
+      }, LINGER_MS);
+      thread.lingering.unref?.();
+      return true;
+    }
     if (thread.owner !== this || thread.id !== id) {
       thread.owner.end(thread.id, true);
     }
@@ -1039,6 +1083,7 @@ export class PageWorkers implements PageWorkersLike {
     const thread = this._shares.get(id);
     if (!thread) return;
     this._shares.delete(id);
+    if (thread.lingering) clearTimeout(thread.lingering);
     const index = this._seams.sharedWorkers?.();
     if (index?.get(thread.key) === thread) index.delete(thread.key);
     for (const realm of thread.realms.values()) {
@@ -1076,7 +1121,7 @@ export class PageWorkers implements PageWorkersLike {
   end(id: number, closing = false): void {
     // a shared worker another realm is connected to goes on, but where it
     // closed itself
-    if (this._disconnect(id) && !closing) return;
+    if (this._disconnect(id, closing) && !closing) return;
     this._unshare(id);
     const running = this._running.get(id);
     if (!running) return;

@@ -630,6 +630,38 @@ test('with a jar, a login’s cookies are kept from its redirect and sent on eve
   assert.equal(network.cookies, jar);
 });
 
+test('a request of sameSiteCookies: none carries no Lax or Strict cookie to its own site, and is set none there', async (t) => {
+  // HTML's `WorkerOptions` `sameSiteCookies` (WPT's workers/same-site-cookies)
+  const { origin, seen } = await cookieSite(t);
+  const jar = new CookieJar();
+  const network = new HtmlNetwork({ connectTimeout: null, cookies: jar });
+  const signal = new AbortController().signal;
+  const fetch = network.fetcher(`${origin}/page`);
+  const get = (path: string, sameSiteCookies?: 'none') =>
+    fetch(
+      {
+        url: `${origin}${path}`,
+        method: 'GET',
+        headers: [],
+        body: null,
+        credentials: 'include',
+        ...(sameSiteCookies && { sameSiteCookies }),
+      },
+      signal,
+    );
+  await get('/login', 'none');
+  assert.ok(
+    !seen.some((line) => line.includes('session=')),
+    'a Lax cookie is not set',
+  );
+  await get('/login');
+  seen.length = 0;
+  await get('/api');
+  await get('/api', 'none');
+  assert.match(seen[0], /session=alice/);
+  assert.doesNotMatch(seen[1], /session=/);
+});
+
 test("a credentialless document's no-cors request of another origin carries no cookies, and one of its own does", async (t) => {
   // HTML 7.1.4, Fetch's "Cross-Origin-Embedder-Policy allows credentials":
   // the page is another port of the cookies' host, so another origin of

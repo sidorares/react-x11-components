@@ -1215,6 +1215,12 @@ charset }` — the `<script>` is the request's `element`, and the root
   owner's cookies by default. A `SharedWorker` that names a shared worker
   already running with another `type`, `credentials`, `extendedLifetime` or
   `sameSiteCookies` connects to nothing and hears `error`, a task later.
+  One made with `extendedLifetime` goes on for 30 seconds once no page is
+  connected to it, for the next one of its window group to connect to.
+  What one with `sameSiteCookies: "none"` asks for, its script among it, carries
+  and sets the `SameSite=None` cookies alone.
+  A third party's is `"none"` whether it says so or not, and `"all"` there is a
+  `SecurityError`.
   A dedicated or a shared worker starts workers of its own, each a thread
   of the page's process as the page's are, counted in the page's 64: what
   one posts and throws is told to the worker that started it, and it ends

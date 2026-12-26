@@ -846,8 +846,12 @@ export class ScriptRunner {
               this._workerFetch(request, signal, id),
             caches: (origin, ask) =>
               Promise.resolve(this.host.askCaches(origin, ask)),
-            started: (id, init) => this._workerClient(id, init),
+            started: (id, init) => {
+              if (init.sameSiteCookies) this._crossSiteWorkers.add(id);
+              this._workerClient(id, init);
+            },
             exited: (id) => {
+              this._crossSiteWorkers.delete(id);
               this._workerClients.get(id)?.detach();
               this._workerClients.delete(id);
             },
@@ -1202,6 +1206,10 @@ export class ScriptRunner {
     }, 0);
   }
 
+  /** The shared workers whose requests have `SameSite=None` cookies alone
+   *  (`WorkerInit.sameSiteCookies`), by number. */
+  private readonly _crossSiteWorkers = new Set<number>();
+
   /** What a worker of this document asks for: its controller's first, as the
    *  document's own requests are. */
   private async _workerFetch(
@@ -1222,6 +1230,9 @@ export class ScriptRunner {
       if (!this.host.csp.request({ url: request.url, destination })) {
         throw new TypeError('Failed to fetch');
       }
+    }
+    if (id !== undefined && this._crossSiteWorkers.has(id)) {
+      request = { ...request, sameSiteCookies: 'none' };
     }
     const client =
       (id === undefined ? null : this._workerClients.get(id)) ??
