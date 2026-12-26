@@ -50,6 +50,10 @@ export interface HtmlServiceWorkerVersion {
   /** Its main script's response's Content Security Policy headers, which
    *  its realm is held to. Absent, none. */
   csp?: [string, string][];
+  /** Its main script's response's embedder policy
+   *  (`Cross-Origin-Embedder-Policy`), which its realm is under. Absent,
+   *  `unsafe-none`. */
+  embedder?: 'require-corp' | 'credentialless';
   /** The routes it added as it installed (`addRoutes`), as its realm sent
    *  them. Absent, none. */
   routes?: unknown[];

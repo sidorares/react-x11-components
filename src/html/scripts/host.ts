@@ -28403,7 +28403,12 @@ export class DomHost {
         if (request.headers.some(([n]) => n.toLowerCase() === 'range')) {
           answer.rangeRequested = true;
         }
-        if (tainting === 'opaque') return this._opaque(answer);
+        if (tainting === 'opaque') {
+          // whether its request carried credentials, which a cache's
+          // `match` under `credentialless` asks of it (`corp`)
+          if (include) this._credentialed.add(answer);
+          return this._opaque(answer);
+        }
         // a network that followed the redirect itself: where it landed says
         // whether the page's own origin answered
         if (tainting === 'basic' && originOf(answer.url) === page) {
@@ -28737,6 +28742,9 @@ export class DomHost {
    *  `OPAQUE_HELD`: a page that fetches and drops holds no more than that. */
   private _opaques = new Map<number, FetchResponse>();
   private _opaqueSeq = 0;
+  /** The opaque responses whose request carried credentials (Fetch 3.7,
+   *  "cross-origin resource policy check" under `credentialless`). */
+  private _credentialed = new WeakSet<FetchResponse>();
 
   /** What a page sees of a `no-cors` response another origin answered:
    *  nothing, and a number, in a realm that can do something with it. */
@@ -28935,7 +28943,24 @@ export class DomHost {
             // what the number holds stays opaque whatever came with it:
             // `_held` is a field a page can write, and a body it put under
             // its own URL and a type of its own it could read back
-            step.response = this._heldHead(step.held);
+            // with what a `match` holds it to under an embedder policy,
+            // which no page is told (`corp`)
+            const kept = this._opaques.get(step.held);
+            step.response = {
+              ...this._heldHead(step.held),
+              ...(kept && kept.type !== 'opaqueredirect'
+                ? {
+                    corp: {
+                      url: kept.url,
+                      policy: headerOf(
+                        kept.headers,
+                        'cross-origin-resource-policy',
+                      ),
+                      credentialed: this._credentialed.has(kept),
+                    },
+                  }
+                : {}),
+            };
             step.bytes =
               (await this._opaqueBytes(step.held)) ?? new Uint8Array(0);
             delete step.held;
@@ -28946,6 +28971,32 @@ export class DomHost {
         ? await this._seams.caches(origin, ask)
         : this.askCaches(origin, ask);
       if (!answer.responses) return answer;
+      // an opaque answer of another origin this context's embedder policy
+      // keeps out is no answer: the match rejects (Service Workers 1,
+      // "Cache.match": the cross-origin resource policy check)
+      if (
+        (ask.op === 'match' || ask.op === 'matchAll') &&
+        answer.responses.some(
+          (r) =>
+            r.type === 'opaque' &&
+            r.corp !== undefined &&
+            corpBlocked(
+              this._origin(),
+              r.corp.url,
+              r.corp.policy === null
+                ? []
+                : [['cross-origin-resource-policy', r.corp.policy]],
+              registrableSite,
+              this.embedderPolicy,
+              r.corp.credentialed,
+            ),
+        )
+      ) {
+        return {
+          error: 'TypeError',
+          message: 'Cross-Origin-Resource-Policy blocked the response.',
+        };
+      }
       return {
         ...answer,
         responses: answer.responses.map(({ bytes, ...head }) => {
@@ -28977,7 +29028,7 @@ export class DomHost {
                 }
               : {}),
           });
-          const { rangeRequested: _ranged, ...said } = told;
+          const { rangeRequested: _ranged, corp: _corp, ...said } = told;
           return { ...said, held };
         }),
       };
