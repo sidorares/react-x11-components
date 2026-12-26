@@ -48,6 +48,7 @@ import {
   animationClock,
 } from '../../src/html/node.js';
 import { Cascade } from '../../src/html/css/cascade.js';
+import { cssomTransform } from '../../src/html/computed.js';
 import {
   timelineTriggersOf,
   triggerActive,
@@ -5058,7 +5059,7 @@ test('two transform lists between', () => {
     null,
     0.5,
   )!;
-  assert.deepStrictEqual(half[0], { by: [5, 0] });
+  assert.deepStrictEqual(half[0], { by: [5, 0], along: 'x' });
   assert.ok('fn' in half[1] && half[1].fn?.kind === 'scale');
   assert.strictEqual((half[1] as { fn: { x: number } }).fn.x, 1.5);
   // a translation by a percentage stays one
@@ -5106,6 +5107,88 @@ test('two transform lists between', () => {
   );
 });
 
+test('a transform between two is read back as the function both were, and as the general one of their kind between any others', () => {
+  // CSS Transforms 2, 14, as Chrome and Safari read a typed value and what
+  // commitStyles() writes (WPT's css-transforms/animation/
+  // transform-interpolation-{computed,inline}-value). Each was translate(),
+  // scale() or rotate() whatever it was written as
+  const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 2 } as never;
+  const list = (v: string) => parseTransform(v, ctx)!;
+  for (const [from, to, typed, written] of [
+    [
+      'translateX(0px)',
+      'translateX(50px)',
+      'translate(25px, 0px)',
+      'translateX(25px)',
+    ],
+    [
+      'translateY(0%)',
+      'translateX(50%)',
+      'translate(25%, 0px)',
+      'translate(25%)',
+    ],
+    [
+      'translate(0%)',
+      'translate(50%, 50%)',
+      'translate(25%, 25%)',
+      'translate(25%, 25%)',
+    ],
+    [
+      'translateZ(-50px)',
+      'translateZ(50px)',
+      'translate3d(0px, 0px, 0px)',
+      'translateZ(0px)',
+    ],
+    [
+      'translate3d(0,0,-50px)',
+      'translateZ(50px)',
+      'translate3d(0px, 0px, 0px)',
+      'translate3d(0px, 0px, 0px)',
+    ],
+    [
+      'translateX(50px)',
+      'translateZ(50px)',
+      'translate3d(25px, 0px, 25px)',
+      'translate3d(25px, 0px, 25px)',
+    ],
+    ['rotate(30deg)', 'rotate(90deg)', 'rotate(60deg)', 'rotate(60deg)'],
+    [
+      'rotateZ(30deg)',
+      'rotateZ(90deg)',
+      'rotate3d(0, 0, 1, 60deg)',
+      'rotateZ(60deg)',
+    ],
+    [
+      'rotate(0deg)',
+      'rotateZ(90deg)',
+      'rotate3d(0, 0, 1, 45deg)',
+      'rotate3d(0, 0, 1, 45deg)',
+    ],
+    [
+      'rotateX(0deg)',
+      'rotateX(90deg)',
+      'rotate3d(1, 0, 0, 45deg)',
+      'rotateX(45deg)',
+    ],
+    ['scale(1)', 'scale(2)', 'scale(1.5, 1.5)', 'scale(1.5)'],
+    ['scaleY(1)', 'scaleY(2)', 'scale(1, 1.5)', 'scaleY(1.5)'],
+    ['scaleX(2)', 'scaleY(3)', 'scale(1.5, 2)', 'scale(1.5, 2)'],
+    ['scaleZ(1)', 'scale(2)', 'scale3d(1.5, 1.5, 1)', 'scale3d(1.5, 1.5, 1)'],
+    ['skewX(0deg)', 'skewX(60deg)', 'skewX(30deg)', 'skewX(30deg)'],
+    [
+      'skew(45deg, 0deg)',
+      'skew(0deg, 45deg)',
+      'skew(22.5deg, 22.5deg)',
+      'skew(22.5deg, 22.5deg)',
+    ],
+  ]) {
+    const half = interpolateTransforms(list(from), list(to), 0.5)!;
+    const name = `${from} to ${to}`;
+    assert.strictEqual(cssomTransform(half, 2), typed, name);
+    assert.strictEqual(cssomTransform(half, 2, true), written, name);
+  }
+});
+
 test('two transform lists between, out of the plane', () => {
   const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
   const list = (v: string) => parseTransform(v, ctx)!;
@@ -5125,6 +5208,7 @@ test('two transform lists between, out of the plane', () => {
     y: 1,
     z: 0,
     angle: 20,
+    along: 'y',
   });
   assert.ok('solid' in half && close(half.solid, rotate4(0, 1, 0, 20)));
   // a turn of none is about any axis: 219's sign turns back in the plane
