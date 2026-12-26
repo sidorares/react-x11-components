@@ -2987,11 +2987,13 @@ And **whether its picker is down is the document's** (`pickerChanged`), as a
 `<select>`'s is, so `showPicker()` drops it, `:open` and `:closed` read it
 (`hasPicker`), and a widget that goes takes it up.
 
-**`display: inline flow-root list-item` is an inline block whose marker is not
-drawn yet** (`INLINE_FLOW_ROOT_ITEM`): a `flowRoot` style, which
-`getComputedStyle` reads back as written. Refused, it stayed inline and took
-no `::first-letter`. Anything new that reads `flowRoot` tells an inline block
-from a list item by `display`.
+**`display: inline flow-root list-item` is an inline block that counts and has
+a marker** (`INLINE_FLOW_ROOT_ITEM`): `inline-block` in a `flowRoot` style,
+which no other inline block's is, so a `flow-root` block made inline in a ruby
+lets the flag go (`inlinify`), and one made a block for being a float or an
+item is a `list-item` (`blockify`). So **anything that asks whether a style is
+a list item's asks `isItemStyle`**, never `display === 'list-item'`, or an
+inline one counts nothing or draws no marker.
 
 **A `display: contents` element's `::before` and `::after` are items of the
 flex or grid box around it**, as its children are. A pseudo-element is styled

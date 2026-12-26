@@ -2432,6 +2432,8 @@ const CONTENT_HOSTS = new WeakMap<AnyNode, Element>();
  *  one (`_inertDocumentOf`). By the node, as the templates are. */
 const TEMPLATE_DOCUMENTS = new WeakMap<Document, Document>();
 const INERT_TEMPLATE_DOCUMENTS = new WeakSet<Document>();
+/** And the document each is of. */
+const INERT_DOCUMENT_OWNERS = new WeakMap<Document, Document>();
 
 /**
  * A `<template>`'s content (HTML 4.12.3): a fragment over the template's own
@@ -8811,10 +8813,17 @@ export class DomHost {
       this._documents.add(inert);
       INERT_TEMPLATE_DOCUMENTS.add(inert);
       TEMPLATE_DOCUMENTS.set(owner, inert);
+      INERT_DOCUMENT_OWNERS.set(inert, owner);
       // an HTML document's is HTML, and an XML document's XML
       if (XML_DOCUMENTS.has(owner)) markXmlDocument(inert, 'application/xml');
     }
     return inert;
+  }
+
+  /** The document whose constructed sheets a document's trees may adopt:
+   *  itself, or its template's for an inert template document. */
+  private _sheetsOf(doc: Document): Document {
+    return INERT_DOCUMENT_OWNERS.get(doc) ?? doc;
   }
 
   /** The document a node is in (DOM 4.4, "node document"): a shadow
@@ -8848,6 +8857,10 @@ export class DomHost {
     // what it holds follows it, shadow trees and all (shadow-including),
     // and a template's content goes to the new document's inert template
     // document (HTML 4.12.3, the template's adopting steps)
+    // and a shadow tree lets go of the sheets it adopted, which are of the
+    // document it leaves, a template's inert document being its template's
+    // (CSSOM 6.2.1, `DocumentOrShadowRoot`'s adopting steps)
+    const leaves = old !== doc && this._sheetsOf(old) !== this._sheetsOf(doc);
     const forget = (at: AnyNode): void => {
       const content =
         old !== doc && at instanceof Element
@@ -8863,6 +8876,10 @@ export class DomHost {
       const root = at instanceof Element ? shadowRootOf(at) : null;
       if (root) {
         this._owners.delete(root);
+        if (leaves && root.adopted.length) {
+          for (const sheet of root.adopted) sheet.roots.delete(root);
+          root.adopted = [];
+        }
         forget(root);
       }
     };
@@ -13315,6 +13332,14 @@ export class DomHost {
         for (const sheet of root.adopted) sheet.roots.add(root);
         this._tell(root.host, { type: 'shadowRoot', target: root.host });
         return null;
+      },
+    ],
+    // how many sheets a shadow root holds, which an adoption into another
+    // document leaves with none (`_adopt`)
+    [
+      'adoptedCount',
+      function (op, a, b, c, d) {
+        return (this._node(a) as ShadowRoot).adopted.length;
       },
     ],
     // a sheet's text as rules, for a sheet of the page's own and what a
@@ -24602,6 +24627,14 @@ export class DomHost {
     el: Element,
     pseudo: ComputedPseudo,
   ): Record<string, string> | null {
+    // what a shadow tree holds is styled by its tree's own sheets and
+    // inherits from its host, which the view that draws the document knows
+    // and the cascade made here of the document's `<style>`s does not
+    let top: AnyNode = el;
+    while (top.parent) top = top.parent;
+    if (top instanceof ShadowRoot) {
+      return this._drawing(el)?.computedStyle(el, pseudo) ?? null;
+    }
     const style = this._frameComputed(el, pseudo);
     if (!style) return null;
     const read = cssomStyle(style, 1, null);

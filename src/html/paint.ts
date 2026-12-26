@@ -11143,14 +11143,13 @@ function clipEdge(box: Box, options: ClipSpace): ClipEdge {
 /**
  * Whether a point of the document is inside the edge a box that clips its
  * overflow cuts what it holds at (`clipEdge`): its padding box, or the box
- * `overflow-clip-margin` names moved out by its length, and the shape of a
- * border drawn as one inside it. What a hit test asks before it leaves out
- * what the box holds past its own rectangle (`deepestAt`): the margin shows
- * it, and the pointer finds it there.
+ * `overflow-clip-margin` names moved out by its length, in the curve of its
+ * corners, and the shape of a border drawn as one inside it. What a hit test
+ * asks of what the box holds (`deepestAt`): the margin shows it past the
+ * box's own rectangle, and the pointer finds it there.
  */
 export function inOverflowClip(box: Box, x: number, y: number): boolean {
-  const edge = clipEdge(box, DOCUMENT);
-  const { rect, shape } = edge;
+  const { rect, radii, shape } = clipEdge(box, DOCUMENT);
   if (
     x < rect.x ||
     x >= rect.x + rect.w ||
@@ -11159,6 +11158,8 @@ export function inOverflowClip(box: Box, x: number, y: number): boolean {
   ) {
     return false;
   }
+  // corners of another shape are left square, as they were
+  if (radii && !radii.shape && !inCorners(rect, radii, x, y)) return false;
   return !shape || inPolygons(shape.polys, shape.rule, x, y);
 }
 
@@ -13073,9 +13074,20 @@ export function inClipPath(box: Box, x: number, y: number): boolean {
   const bottom = rect.y + rect.h;
   if (x < rect.x || x >= right || y < rect.y || y >= bottom) return false;
   if (polygons) return inPolygons(polygons, rule, x, y);
-  if (!radii) return true;
-  // inside the rectangle, and past a corner's curve: each corner is a
-  // quarter of an ellipse about a centre its radii in from the two edges
+  return !radii || inCorners(rect, radii, x, y);
+}
+
+/** Whether a point inside a rectangle is inside its corners' curves too:
+ *  each corner is a quarter of an ellipse about a centre its radii in from
+ *  the two edges. */
+function inCorners(
+  rect: { x: number; y: number; w: number; h: number },
+  radii: Corners,
+  x: number,
+  y: number,
+): boolean {
+  const right = rect.x + rect.w;
+  const bottom = rect.y + rect.h;
   for (let i = 0; i < 4; i += 1) {
     const rx = radii.x[i];
     const ry = radii.y[i];
@@ -21322,10 +21334,50 @@ function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
         'none',
       );
     } else if (ctx.drawImage) {
-      drawImageSized(ctx, loaded.image, dx, dy, dw, dh);
+      const at = enlargedAt(ctx, loaded.image, dx, dy, dw, dh);
+      if (at) ctx.setTransform!(1, 0, 0, 1, 0, 0);
+      drawImageSized(ctx, loaded.image, ...(at ?? [dx, dy, dw, dh]));
     }
     ctx.restore();
   };
+}
+
+/**
+ * Where on the context's own pixels an image drawn larger than it is goes,
+ * under a transform that only moves and scales it: null for any other draw.
+ * ntk blends the edge of an image it draws through a transform with nothing,
+ * half of one of the image's pixels in, which is most of an icon a few pixels
+ * wide drawn at two hundred (WPT's transform-box/fill-box-mutation-002, one
+ * pixel), and draws one with none to its edge, as a browser does. On whole
+ * pixels, as the document's own images are.
+ */
+function enlargedAt(
+  ctx: PaintContext,
+  image: unknown,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): [number, number, number, number] | null {
+  const m = ctx.getTransform?.();
+  if (!m || !ctx.setTransform || m.b || m.c || !(m.a > 0 && m.d > 0)) {
+    return null;
+  }
+  const own = image as { width?: number; height?: number };
+  if (
+    !(width * m.a > (own.width ?? Infinity)) &&
+    !(height * m.d > (own.height ?? Infinity))
+  ) {
+    return null;
+  }
+  const left = Math.round(m.a * x + m.e);
+  const top = Math.round(m.d * y + m.f);
+  return [
+    left,
+    top,
+    Math.max(1, Math.round(m.a * (x + width) + m.e) - left),
+    Math.max(1, Math.round(m.d * (y + height) + m.f) - top),
+  ];
 }
 
 /**
