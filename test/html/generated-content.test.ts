@@ -444,6 +444,17 @@ test('a list counts with the list-item counter, down where it is reversed', asyn
     ),
     ['3.', '2.', '1.', '•'],
   );
+  // but where it holds none, from what counts on it (CSS Lists 3, 4.4.2;
+  // WPT's css-lists/li-value-reversed-006e): it started at 0
+  assert.deepStrictEqual(
+    await markersOf(
+      '<ol reversed></ol><ol style="counter-reset:none">' +
+        '<li style="counter-increment:list-item -2">a' +
+        '<li style="counter-increment:list-item -2">b' +
+        '<li style="counter-increment:list-item -2">c</ol>',
+    ),
+    ['6.', '4.', '2.'],
+  );
   // `start`, `value` and `type`, and an item that counts by what it says
   assert.deepStrictEqual(
     await markersOf(
