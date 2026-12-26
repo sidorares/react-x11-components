@@ -1674,7 +1674,7 @@ interface Clones {
 /** The most columns content is set in: past it, the rest stays in the
  *  last. A column a fraction of a pixel tall would make one for every such
  *  fraction of a box that can be cut anywhere. */
-const MOST_COLUMNS = 2000;
+const MOST_COLUMNS = 5000;
 
 /**
  * The groups set in columns of a height: each column filled until the next
@@ -2747,8 +2747,20 @@ export function layoutColumns(
     // set in rows, above
   } else if (box.style.columnFill === 'auto' && !beforeSpanner) {
     height = Number.isFinite(limit) ? limit : strip;
-    columnHeight = height;
     filled = fill(groups, from, height, height >= limit, clones?.edges);
+    // where nothing limits them, only forced breaks part the content, and
+    // the columns are as tall as the tallest of what they part it into,
+    // not as all of it (WPT's css-multicol/multicol-fill-auto-004)
+    if (!Number.isFinite(limit) && filled.starts.length > 1) {
+      const { tops } = filled;
+      height = 0;
+      for (let c = 0; c < tops.length; c += 1) {
+        const end = c + 1 < tops.length ? tops[c + 1] : from + strip;
+        height = Math.max(height, end - tops[c]);
+      }
+      filled = fill(groups, from, height, true, clones?.edges);
+    }
+    columnHeight = height;
     // a container with a `max-height` and less than a column of content
     // is as tall as its content
     if (filled.starts.length === 1) {

@@ -151,6 +151,74 @@ test('the blocks of a multicol container are set in its columns, as tall as bala
   assert.strictEqual(at(el, 'after', 'm')[1], 110, 'what follows it');
 });
 
+test('filled columns with nothing to limit them are as tall as what forced breaks part, and those of a container of no height are a pixel tall', async () => {
+  // WPT's css-multicol/multicol-fill-auto-004 and multicol-zero-height-001
+  // and -003, and Chrome's rectangles
+  const div = (id: string, style: string, held = '') =>
+    `<div id="${id}" style="${style}">${held}</div>`;
+  const broken = 'break-before:column;height:';
+  for (const [style, html, rects] of [
+    [
+      'columns:4;width:200px',
+      div(
+        'w',
+        '',
+        div('a', 'height:10px') +
+          div('b', `${broken}30px`) +
+          div('c', `${broken}20px`),
+      ) + div('z', 'height:15px'),
+      {
+        m: '0,0,200,35',
+        w: '0,0,50,35 50,0,50,35 100,0,50,20',
+        a: '0,0,50,10',
+        b: '50,0,50,30',
+        c: '100,0,50,20',
+        z: '100,20,50,15',
+      },
+    ],
+    // more of them than there are columns go on past the container's edge
+    [
+      'columns:2;width:100px',
+      div('a', 'height:10px') +
+        div('b', `${broken}30px`) +
+        div('c', `${broken}20px`) +
+        div('d', `${broken}5px`),
+      { m: '0,0,100,30', b: '50,0,50,30', c: '100,0,50,20', d: '150,0,50,5' },
+    ],
+    [
+      'columns:3;width:150px;height:0',
+      div('a', 'height:3px'),
+      { m: '0,0,150,0', a: '0,0,50,1 50,0,50,1 100,0,50,1' },
+    ],
+    [
+      'columns:3;width:150px;height:0.5px',
+      div('a', 'height:3px'),
+      { a: '0,0,50,1 50,0,50,1 100,0,50,1' },
+    ],
+    [
+      'columns:3;width:150px;height:0',
+      div('a', 'height:2px;border:5px solid;box-decoration-break:clone'),
+      { a: '0,0,50,11 50,0,50,11' },
+    ],
+  ] as [string, string, Record<string, string>][]) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style>' +
+        div('m', `gap:0;column-fill:auto;${style}`, html),
+    );
+    const n = view(node);
+    for (const [id, want] of Object.entries(rects)) {
+      assert.strictEqual(
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join())
+          .join(' '),
+        want,
+        `${id}, ${style}`,
+      );
+    }
+  }
+});
+
 test('a row of columns the container has no height left for has columns a pixel tall', async () => {
   // WPT's css-multicol/multicol-span-all-children-height-003: the first
   // row and the spanner take all of the container's height, and what is

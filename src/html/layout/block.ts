@@ -5624,7 +5624,9 @@ function layoutBoxAt(
         box,
         columns,
         withFloats,
-        columnLimit(box),
+        // columns are a pixel tall at least, as Blink makes them, whatever
+        // the container's height (WPT's css-multicol/multicol-zero-height-001)
+        Math.max(1, columnLimit(box)),
         box.contentY,
         false,
         undefined,
