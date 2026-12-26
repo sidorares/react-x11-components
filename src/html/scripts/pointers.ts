@@ -465,6 +465,19 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       }
     }
   };
+  /** The capture asked for, let go where its element was taken out of the
+   *  document since, though it is in again: a removal and an insertion in
+   *  one call leave it connected, which only the host sees (`_captureOut`).
+   *  A `moveBefore` takes nothing out. */
+  const pendingStill = (): Any => {
+    const el = state.pending;
+    if (el && (!el.isConnected || !call('captureKept'))) state.pending = null;
+    return state.pending;
+  };
+  const capture = (el: Any): void => {
+    state.pending = el;
+    call('capture', el ? el._id : 0);
+  };
   /** Pointer Events 3, 10.4, "process pending pointer capture": the capture
    *  changes hands, each side told, before the pointer's next event, and the
    *  pointer's boundary events go to what took it before it is told. An
@@ -472,7 +485,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
    *  told (10.5). */
   const takeCapture = (at: At): boolean => {
     follow();
-    if (state.pending && !state.pending.isConnected) state.pending = null;
+    pendingStill();
     if (state.target === state.pending) return false;
     const was = state.target;
     const captured = { bubbles: true, cancelable: false, button: -1 };
@@ -483,8 +496,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       );
     }
     // what heard it lost may have taken out what was to have it next
-    if (state.pending && !state.pending.isConnected) state.pending = null;
-    const next = state.pending;
+    const next = pendingStill();
     call('pointerHover', next ? next._id : 0);
     if (next) {
       setOver(POINTER, next, at);
@@ -641,7 +653,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       // a finger is captured by what it pressed, as though its pointerdown
       // listeners were called just after `setPointerCapture` (Pointer
       // Events 3, 10.6, "implicit pointer capture")
-      if (!state.target) state.pending = to;
+      if (!state.target) capture(to);
       const go = tell(to, atPointer('pointerdown', at, undefined));
       state.quiet = !go;
       state.touchTarget = to;
@@ -895,12 +907,12 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     // is not captured, as Chrome has it, and the capture changes hands
     // before the pointer's next event (`takeCapture`).
     setCapture: (el) => {
-      state.pending = state.held ? el : state.pending;
+      if (state.held) capture(el);
     },
     releaseCapture: (el) => {
       if (state.pending === el) state.pending = null;
     },
-    hasCapture: (el) => state.pending === el,
+    hasCapture: (el) => pendingStill() === el,
     seed: (target) => {
       inDocumentOf(target);
       for (const s of overs) {

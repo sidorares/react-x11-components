@@ -34,6 +34,7 @@ import {
   view,
 } from './harness.js';
 import type { PaintOp, Region } from './harness.js';
+import type { DocumentRun } from '../../src/html/layout/inline.js';
 import {
   FRAMES,
   uprightCells,
@@ -1244,6 +1245,61 @@ test('a mixed vertical line turns the fullwidth hyphen and comparison signs, and
 });
 
 metric(
+  "an upright character's glyph takes the features its text asks for over vert, and is one a face, a width and a feature set",
+  async () => {
+    // WPT's font-default-04: `"vert" 2` is a face's second alternate, and was
+    // drawn as the first, or as whatever was asked of the letter before
+    const { node } = await render(
+      PAGE +
+        '<p id="p" style="writing-mode:vertical-rl;text-orientation:upright">' +
+        'A<span style="font-feature-settings:\'vert\' 2">A</span>' +
+        '<span style="font-feature-settings:\'vert\' 0">A</span>' +
+        '<span style="font-feature-settings:\'ss01\'">A</span>' +
+        '<span style="font-stretch:75%">A</span>' +
+        '<span style="font-variation-settings:\'wght\' 300">A</span>' +
+        '<span style="font-synthesis-weight:none">A</span></p>',
+      400,
+    );
+    const seen: Record<string, unknown>[] = [];
+    const lines = linesOf(view(node), 'p') as unknown as {
+      texts: { layout: never; layoutLine: number }[];
+    }[];
+    for (const line of lines) {
+      for (const text of line.texts) {
+        for (const cell of uprightCells(text.layout)?.[text.layoutLine] ?? []) {
+          const drawn = cell.glyph as {
+            lines: { runs: { span?: unknown }[] }[];
+          };
+          for (const run of drawn.lines[0].runs) {
+            const span = run.span as DocumentRun;
+            seen.push({
+              features: { ...span.features },
+              stretch: span.stretch,
+              variations: span.variations && { ...span.variations },
+              synthesizesBold: span.synthesizesBold,
+            });
+          }
+        }
+      }
+    }
+    const plain = {
+      stretch: 100,
+      variations: undefined,
+      synthesizesBold: undefined,
+    };
+    assert.deepStrictEqual(seen, [
+      { ...plain, features: { vert: 1 } },
+      { ...plain, features: { vert: 2 } },
+      { ...plain, features: { vert: 0 } },
+      { ...plain, features: { vert: 1, ss01: 1 } },
+      { ...plain, features: { vert: 1 }, stretch: 75 },
+      { ...plain, features: { vert: 1 }, variations: { wght: 300 } },
+      { ...plain, features: { vert: 1 }, synthesizesBold: false },
+    ]);
+  },
+);
+
+metric(
   "a ch set upright, and an ic in a vertical line, is its glyph's vertical advance, an em where the face has none",
   async () => {
     // CSS Values 4, 6.1.1, as an upright cell is laid out: WPT's
@@ -1294,9 +1350,13 @@ metric(
         'font-size:20px}b{text-combine-upright:all;font-weight:normal}</style>' +
         '<span id="one"><b>12345</b></span>' +
         '<span id="two">あ<b>12</b>あ</span>' +
-        '<span id="three" style="height:30px">あ<b>1 2</b></span>',
+        '<span id="three" style="height:30px">あ<b>1 2</b></span>' +
+        '<span id="feed" style="white-space:pre">あ<b>1\n2</b>あ</span>',
     );
     const el = view(node);
+    // nor is a line feed white space keeps (WPT's
+    // text-combine-upright-break-inside-001a)
+    assert.ok(Math.abs(rectOf(el, 'feed').height - 60) < 0.2, 'one line');
     // CSS Writing Modes 4, 9.1: whatever its text, the composition is as
     // tall as an upright character, an em
     assert.ok(Math.abs(rectOf(el, 'one').height - 20) < 0.2, 'an em');
@@ -1323,6 +1383,47 @@ metric(
     walk((el as unknown as { _tree: { root: never } })._tree.root);
     const wide = cells.find((c) => c.glyph.width > c.glyph.height);
     assert.ok(wide, 'a composition wider than it is tall');
+  },
+);
+
+metric(
+  'the letters either side of a combined text are drawn whole where it starts and ends inside a pixel',
+  async () => {
+    // the line is drawn on its side with the cell cut out of it, and the cut
+    // fell where the cell does, a fraction into the row the next letter
+    // starts on: faint there (WPT's text-combine-upright-layout-rules-001
+    // and -decorations-001)
+    const { node, result } = await render(
+      PAGE +
+        '<style>div{position:absolute;top:10.4px;writing-mode:vertical-rl;' +
+        'font:40px/1 monospace}b{text-combine-upright:all;color:transparent}' +
+        'i{display:inline-block;width:1em;height:1em}</style>' +
+        '<div style="left:10px" id="cell">\u2588<b>12</b>\u2588</div>' +
+        '<div style="left:110px" id="gap">\u2588<i id="g"></i>\u2588</div>',
+    );
+    const el = view(node);
+    await act();
+    const { abs } = node as unknown as DrawnNode;
+    const drawn = (left: number) =>
+      pixelsIn(result.ctx, {
+        x: abs.x + left,
+        y: abs.y,
+        width: 60,
+        height: Math.ceil(rectOf(el, 'cell').height) + 20,
+      });
+    const cell = await drawn(5);
+    const gap = await drawn(105);
+    const dark = cell.filter((v, i) => i % 4 === 0 && v < 128).length;
+    assert.ok(dark > 200, `two blocks: ${dark}`);
+    // the letters' own rows: a face's block may reach a little into the cell,
+    // where it is cut, and DejaVu's does
+    const { y, height } = rectOf(el, 'g');
+    const rows = (pixels: Uint8ClampedArray) =>
+      pixels.filter((_, i) => {
+        const row = Math.floor(i / 240);
+        return row < Math.round(y) || row >= Math.round(y + height);
+      });
+    assert.strictEqual(bytesApart(rows(cell), rows(gap)), 0);
   },
 );
 
@@ -3492,6 +3593,38 @@ test("a modal dialog in a vertical root element's frame keeps the page's axes, c
     );
     assert.strictEqual(await p.until('R'), '0 20 10', mode);
   }
+});
+
+test("a vertical box's ratio makes its height no less than its content's narrowest, unless it clips it", async () => {
+  // CSS Sizing 4, 5.2 (WPT's css-sizing/aspect-ratio/block-aspect-ratio-017):
+  // the automatic minimum of a box with a ratio, which held only where its
+  // lines ran across the page. Every height is Chrome's.
+  const cases: [string, number][] = [
+    ['writing-mode:vertical-lr', 100],
+    ['writing-mode:vertical-rl', 100],
+    ['writing-mode:horizontal-tb', 100],
+    ['writing-mode:vertical-lr;overflow:hidden', 50],
+    ['writing-mode:vertical-lr;min-height:0', 50],
+    ['writing-mode:vertical-lr;max-height:70px', 70],
+    ['writing-mode:vertical-lr;padding:5px', 110],
+    ['writing-mode:vertical-lr;padding:5px;box-sizing:border-box', 110],
+    ['writing-mode:vertical-lr;display:grid', 100],
+  ];
+  const { node } = await render(
+    '<style>body{margin:0}.r{width:100px;aspect-ratio:2/1}' +
+      '.r>i{display:block;width:20px;height:100px}</style>' +
+      cases
+        .map(
+          ([css], i) =>
+            `<div class="r" id="r${i}" style="${css}"><i></i></div>`,
+        )
+        .join(''),
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    cases.map(([css], i) => [css, boxOf(el, `r${i}`).height]),
+    cases,
+  );
 });
 
 test("a vertical box's min-height: min-content is what its frame holds at its narrowest, a fieldset's UA min-inline-size among it", async () => {
