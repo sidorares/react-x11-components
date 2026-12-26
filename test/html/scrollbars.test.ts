@@ -157,6 +157,44 @@ test('a bar a container query is answered by stays, where without it the content
   assert.deepEqual(now(), [100 - BAR, 50], 'and after a change');
 });
 
+test("a bar goes that showed only while a container's units were the viewport's", async () => {
+  // WPT's container-units-sharing-via-rule-node and flex-basis-with-
+  // container-type: a container has no size until a layout has given it
+  // one, and what is in it is as large as the window till then
+  const { el } = await renderScrolled(
+    '<!DOCTYPE html><style>body{margin:0}.t{position:relative;width:50px;' +
+      'height:50px}.c{position:absolute;inset:0;container-type:size}' +
+      '.c div{width:100cqw;height:100cqh}#s{width:200px;height:100px;' +
+      'overflow:auto}</style><div class="t"><div class="c"><div id="a">' +
+      '</div></div></div><div id="s"><div class="t"><div class="c">' +
+      '<div id="b"></div></div></div></div>',
+    300,
+    400,
+    CLASSIC,
+  );
+  assert.deepEqual(sizes(el, 'a').slice(0, 2), [50, 50]);
+  assert.deepEqual(sizes(el, 'b').slice(0, 2), [50, 50]);
+  assert.deepEqual(sizes(el, 's').slice(2), [200, 100], "a box's");
+  assert.deepEqual(
+    el.viewportBarRoom(),
+    { width: 0, height: 0 },
+    "the window's",
+  );
+});
+
+test("the window's two bars go where each was there for the other alone", async () => {
+  const { el, resize } = await renderScrolled(
+    '<!DOCTYPE html><style>body{margin:0}div{width:390px;height:290px}' +
+      '</style><div></div>',
+    200,
+    300,
+    CLASSIC,
+  );
+  assert.deepEqual(el.viewportBarRoom(), { width: BAR, height: BAR });
+  await resize(300, 400);
+  assert.deepEqual(el.viewportBarRoom(), { width: 0, height: 0 });
+});
+
 test('a ::-webkit-scrollbar says how thick a classic bar is', async () => {
   const { node } = await render(
     '<style>body{margin:0}#s{width:100px;height:100px;overflow:scroll}' +

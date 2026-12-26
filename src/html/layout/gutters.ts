@@ -12,6 +12,8 @@
 // know. A `width` or a `height` of the box's own is the outer box's, and the
 // bar comes out of the content (`Box.setExtraX`), and what draws the box's
 // own border and background takes the room back off (`ownBorders`).
+import type { Element } from 'domhandler';
+
 import type { OwnScrollbars } from '../css/cascade.js';
 import type { Box } from './boxes.js';
 
@@ -30,6 +32,16 @@ export interface ClassicBars {
    *  answered from the one before, where a bar that went would answer it
    *  the other way again (WPT's container-queries/auto-scrollbars). */
   keeps: boolean;
+  /** …and the bars that stayed for that alone: nothing overflows along them
+   *  any more. */
+  kept: KeptBars;
+}
+
+/** The boxes, by element, and whether the viewport, with an `auto` bar that
+ *  shows and that nothing overflows along (`ClassicBars.keeps`). */
+export interface KeptBars {
+  boxes: Map<Element, Box>;
+  viewport: boolean;
 }
 
 /** The viewport's bars: what its root element says of them, and, kept from

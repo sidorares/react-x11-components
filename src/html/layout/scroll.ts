@@ -1750,6 +1750,7 @@ export function settleBars(
   const seen = autoBarred;
   autoBarred = new Set();
   const moved: Box[] = [];
+  const kept = tree.classicBars?.kept;
   for (const box of seen) {
     const state = scrollStateOf(box);
     const gutter = GUTTERS.get(box) ?? NO_GUTTER;
@@ -1767,16 +1768,24 @@ export function settleBars(
       autoY &&
       state.clientWidth + gutter.left + gutter.right > 0 &&
       barNeeded((was & 2) !== 0, state.height, state.clientHeight, drops);
-    if (
+    // each there for the other alone
+    const neither =
       was === 3 &&
-      drops &&
       state.width <= state.clientWidth + gutter.left + gutter.right + 0.5 &&
-      state.height <= state.clientHeight + gutter.top + gutter.bottom + 0.5
-    ) {
+      state.height <= state.clientHeight + gutter.top + gutter.bottom + 0.5;
+    if (neither && drops) {
       x = false;
       y = false;
     }
     const now = (x ? 1 : 0) | (y ? 2 : 0);
+    if (
+      kept &&
+      (neither ||
+        (x && state.width <= state.clientWidth + 0.5) ||
+        (y && state.height <= state.clientHeight + 0.5))
+    ) {
+      kept.boxes.set(box.el!, box);
+    } else kept?.boxes.delete(box.el!);
     if (now === was) continue;
     AUTO_BARS.set(box.el!, now);
     moved.push(box);
@@ -1788,12 +1797,27 @@ export function settleBars(
     const flow = tree.viewportOverflow;
     const across = viewportAcross(tree) - gutter.left - gutter.right;
     const down = viewportHeight - gutter.bottom;
-    const x =
+    let x =
       flow.x === 'auto' &&
       barNeeded(viewport.overflowsX, document.width, across, drops);
-    const y =
+    let y =
       flow.y === 'auto' &&
       barNeeded(viewport.overflowsY, document.height, down, drops);
+    const neither =
+      viewport.overflowsX &&
+      viewport.overflowsY &&
+      document.width <= viewportAcross(tree) + 0.5 &&
+      document.height <= viewportHeight + 0.5;
+    if (neither && drops) {
+      x = false;
+      y = false;
+    }
+    if (kept) {
+      kept.viewport =
+        neither ||
+        (x && document.width <= across + 0.5) ||
+        (y && document.height <= down + 0.5);
+    }
     if (x !== viewport.overflowsX || y !== viewport.overflowsY) {
       viewport.overflowsX = x;
       viewport.overflowsY = y;

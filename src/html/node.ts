@@ -571,7 +571,7 @@ import {
   NO_GUTTER,
   gutters,
 } from './layout/gutters.js';
-import type { ClassicBars, Gutter } from './layout/gutters.js';
+import type { ClassicBars, Gutter, KeptBars } from './layout/gutters.js';
 import {
   drawnThrough,
   invert,
@@ -8016,6 +8016,11 @@ export class HtmlViewNode extends Node {
     /** The elements the last pass's container queries answered otherwise
      *  for (`DESCENDING_PASSES`). */
     let lastQueried: Set<Element> | null = null;
+    // how many of the passes answer container queries, and the classic bars
+    // that showed for a pass whose answers were not the last, which go once
+    let passes = CONTAINER_PASSES;
+    const barsKept: KeptBars = { boxes: new Map(), viewport: false };
+    let barsLetGo = false;
     for (let pass = 0; ; pass += 1) {
       builtApart = pass === 0 && !!carried?.builtApart;
       if (pass === 0 && carried) wasLaidAt = carried.wasLaidAt;
@@ -8270,7 +8275,10 @@ export class HtmlViewNode extends Node {
         // and its scrollbars, where they take room: what the viewport's
         // always take is out of its units, so a document that uses one is
         // styled again where that moves, which its own styles decide
-        this._tree.classicBars = this._classicBars(lastQueried !== null);
+        this._tree.classicBars = this._classicBars(
+          lastQueried !== null,
+          barsKept,
+        );
         const room = viewportReserve(this._tree);
         if (
           room.width !== this._reserved.width ||
@@ -8279,7 +8287,7 @@ export class HtmlViewNode extends Node {
           this._reserved = room;
           cascade.reserved = room;
           if (
-            pass < CONTAINER_PASSES &&
+            pass < passes &&
             (cascade.readsViewportWidth || cascade.readsViewportHeight)
           ) {
             this._stale = Stale.Boxes;
@@ -8422,14 +8430,14 @@ export class HtmlViewNode extends Node {
       // is under its query.
       let queried: Set<Element> | null =
         !question &&
-        (pass < CONTAINER_PASSES ||
-          (lastQueried !== null && pass < CONTAINER_PASSES + DESCENDING_PASSES))
+        (pass < passes ||
+          (lastQueried !== null && pass < passes + DESCENDING_PASSES))
           ? this._containersMoved(this._tree)
           : null;
       // past the four, only where it went on down the tree
       if (
         queried &&
-        pass >= CONTAINER_PASSES &&
+        pass >= passes &&
         !(lastQueried && insideOf(queried, lastQueried))
       ) {
         queried = null;
@@ -8440,7 +8448,7 @@ export class HtmlViewNode extends Node {
       // to and laid out again: in the same layout, before anything reads it
       // or paints it (CSS Containment 2, 4.1, "initial determination")
       const decided =
-        pass < CONTAINER_PASSES && !question && !this._partial
+        pass < passes && !question && !this._partial
           ? this._relevanceMoved(this._tree, true)
           : null;
       if (decided) {
@@ -8450,11 +8458,25 @@ export class HtmlViewNode extends Node {
       if (!chose && !queried) {
         // and the text areas sized by their content, whose lines wrap at
         // the widths the layout gave them (`_fieldsWrapped`)
+        if (pass < passes && !question && this._fieldsWrapped(this._tree)) {
+          this._stale = Stale.Layout;
+          continue;
+        }
+        // And a bar that showed for what a pass before the last laid out: a
+        // container's units are the viewport's until a layout has sized it,
+        // and what they sized overflowed. It goes, once, and the queries
+        // are answered again beside where it was: one of them may be what
+        // brings it back (`ClassicBars.keeps`).
         if (
-          pass < CONTAINER_PASSES &&
+          !barsLetGo &&
           !question &&
-          this._fieldsWrapped(this._tree)
+          this._tree.classicBars &&
+          (barsKept.viewport || barsKept.boxes.size)
         ) {
+          barsLetGo = true;
+          passes = pass + 1 + CONTAINER_PASSES;
+          const up = new Set<Box>();
+          for (const box of barsKept.boxes.values()) forgetSizesIn(box, up);
           this._stale = Stale.Layout;
           continue;
         }
@@ -11406,7 +11428,7 @@ export class HtmlViewNode extends Node {
    *  room (`layout/gutters.ts`), or null where they are overlay ones: how
    *  thick they are, and what the root element says of the viewport's, which
    *  the pane that scrolls the document has. */
-  private _classicBars(keeps: boolean): ClassicBars | null {
+  private _classicBars(keeps: boolean, kept: KeptBars): ClassicBars | null {
     const props = this._props();
     const sizes = this._classicSizes();
     if (!sizes) return (this._classic = null);
@@ -11417,6 +11439,7 @@ export class HtmlViewNode extends Node {
       ...sizes,
       hidden: this._barsHidden,
       keeps,
+      kept,
       viewport:
         props.viewportBars !== false &&
         // what scrolls it, or a view no window draws, which answers for one
