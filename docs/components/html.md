@@ -2142,9 +2142,20 @@ them, and to another peer the host can reach.
   and for an `<img>` in no document; elsewhere it draws nothing.
   Its `:target` is the fragment its request carried to where it landed, a
   redirect's own where its `Location` had one (Fetch 4.4).
-  Drawn larger than its natural size it is that raster scaled, so a
-  `createImageBitmap` with a `resizeWidth` past it comes out soft, where a
-  browser draws the drawing again at that size.
+  Drawn larger than its natural size it is that raster scaled.
+  `createImageBitmap` with a `resizeWidth` or a `resizeHeight` draws the
+  drawing again at that size, as browsers do.
+- **`createImageBitmap` resizes smoothly** unless `resizeQuality` is
+  `pixelated`: the crop's own pixels and none past it, each of a much smaller
+  bitmap the mean of those it covers at `medium` and `high`.
+- **A placeholder canvas is the size of its last frame**
+  (`transferControlToOffscreen`): setting `width` on the `OffscreenCanvas`
+  resizes the element once a frame of that size is shown.
+  A canvas transferred to a worker keeps the `lang` and `direction` its
+  element had, for a context's `lang = 'inherit'` and `direction = 'inherit'`.
+- **A canvas filter's colours are CSS's** (`ctx.filter`): a `drop-shadow()` in
+  a system colour or a `light-dark()` is the canvas's own, where the whole
+  list was ignored.
 - **A context's colours are CSS's** (`css/color.ts`, through the host's
   `color` and `canvasColor` ops): what the cascade refuses a context
   ignores, `currentColor` is the canvas's `color` as it is set and black
