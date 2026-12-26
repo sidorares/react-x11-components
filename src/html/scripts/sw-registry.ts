@@ -133,6 +133,9 @@ export interface ResourceAsked {
   referrer?: string;
   /** The policy its referrer is made under. */
   referrerPolicy?: string;
+  /** What its document's policies say of where it is redirected to, null
+   *  where they refuse it (`ResourceRequest.nextHop`). */
+  nextHop?: (url: string) => string | null;
 }
 
 /** A registry's side of a document or a worker that is one of its clients. */
@@ -455,6 +458,13 @@ export class ServiceClient {
       return null;
     }
     if (!response) return undefined;
+    // held to its document's policies by where it came from, as a redirect's
+    // is by where it leads (Fetch 4.1, "main fetch", step 19)
+    const from = response.landed ?? response.url;
+    if (from && from !== url && asked.nextHop?.(from) === null) {
+      void response.chunks?.[Symbol.asyncIterator]().return?.();
+      return null;
+    }
     // an opaque answer a ranged request had is no answer to an element's
     // request, which has no `Range` (Fetch 4.3, "HTTP fetch", step 5.5)
     if (response.type === 'opaque' && response.rangeRequested) {
@@ -2526,6 +2536,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           ...(head.type === 'opaque' && head.rangeRequested
             ? { rangeRequested: true }
             : {}),
+          // and where it came from (`DomHost._serviceSaid`)
+          ...(head.type === 'opaque' && head.landed
+            ? { landed: head.landed }
+            : {}),
         };
         if (m.streaming) {
           const body = new BodyQueue(() => {
@@ -2640,6 +2654,7 @@ type FetchSaid =
         location?: string | null;
         redirectStatus?: number;
         rangeRequested?: boolean;
+        landed?: string;
       };
       base64?: string;
       streaming?: boolean;

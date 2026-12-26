@@ -357,6 +357,7 @@ async function answer(
         referrer: request.referrer,
         referrerPolicy: request.referrerPolicy,
         destination: request.destination,
+        nextHop: request.nextHop,
       },
     );
     if (answered !== undefined) return answered;
@@ -466,6 +467,7 @@ export function useScripts(
         referrer: asker?.referrer,
         referrerPolicy: asker?.referrerPolicy,
         destination: asker?.destination,
+        nextHop: asker?.nextHop,
       });
       if (answered === undefined) {
         return latest.current.load(src, element, cors, type, asker, encoding);

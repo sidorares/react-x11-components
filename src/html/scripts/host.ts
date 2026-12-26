@@ -1010,6 +1010,10 @@ export interface FetchResponse {
    *  response's range-requested flag): an opaque one is no answer
    *  to a request with none, which a worker can hand it to. */
   rangeRequested?: boolean;
+  /** Where an opaque response a service worker answered with came from,
+   *  which the response a script is handed does not say and no realm is
+   *  told: a policy's word on a response is of that (CSP 3, 4.1.3). */
+  landed?: string;
 }
 
 /** A page's request as the facade hands it over, with what decides
@@ -28105,14 +28109,35 @@ export class DomHost {
     }
     // a controlled client's request goes to its worker before CORS asks
     // anything of it (Fetch 4.3, "HTTP fetch")
+    let admitted = false;
     if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
+      // and after the document's policies are, of what it asks for and of
+      // where what the worker answers came from (Fetch 4.1, "main fetch",
+      // steps 4 to 7 and 19)
+      this.cspScan();
+      if (this.csp.upgrades) {
+        request = { ...request, url: this.csp.upgrade(request.url) };
+      }
+      this._admit(request, request.url);
+      admitted = true;
       const answered = await this.serviceClient.fetch(
         this._forWorker(request),
         signal,
       );
-      if (answered) return this._fromWorker(answered, request);
+      if (answered) {
+        const from = answered.landed ?? answered.url;
+        if (from && from.split('#')[0] !== request.url.split('#')[0]) {
+          try {
+            this._admit(request, from);
+          } catch (error) {
+            release(answered);
+            throw error;
+          }
+        }
+        return this._fromWorker(answered, request);
+      }
     }
-    const hops = this._hops(request);
+    const hops = this._hops(request, admitted);
     let step = hops.next();
     while (!step.done) {
       const sent = performance.now();
@@ -28157,8 +28182,38 @@ export class DomHost {
    * every rule an asynchronous one (`_fetchFor`) is, at every hop, and the
    * two differ only in how they wait.
    */
+  /** Holds a page's request to what its document lets it ask for, at `url`:
+   *  the URL it was first asked for, a redirect's, or where a worker's answer
+   *  came from. Throws a `PolicyRefusal` where it may not. */
+  private _admit(request: PageRequest, url: string): void {
+    // an insecure URL a secure document may not ask for, at any hop
+    // (Mixed Content, 4.3, "Should fetching request be blocked as mixed
+    // content?": a page's `fetch` and `XMLHttpRequest` are blockable)
+    if (this.prohibitsMixedContent() && insecureUrl(url)) {
+      throw new PolicyRefusal(
+        `Mixed Content: The page at '${this.url}' was loaded over HTTPS, but requested an insecure resource '${url}'. This request has been blocked; the content must be served over HTTPS.`,
+      );
+    }
+    // held to the document's policies at each hop, and reported by the URL
+    // it was first asked for (CSP 3, 4.1.2; Fetch 4.4, step 15)
+    if (
+      !this.csp.request(
+        { url: request.url, destination: request.destination ?? '' },
+        null,
+        url === request.url ? [] : [url],
+      )
+    ) {
+      throw new PolicyRefusal(
+        `${url} is refused by the document's Content Security Policy.`,
+      );
+    }
+  }
+
   private *_hops(
     request: PageRequest,
+    /** Whether the first hop was held to the document's policies already,
+     *  before its worker heard of it. */
+    admitted = false,
   ): Generator<FetchRequest, FetchResponse, FetchResponse> {
     const page = this._origin();
     const urls: string[] = [];
@@ -28182,27 +28237,7 @@ export class DomHost {
       // sent securely where the document's policies upgrade its insecure
       // requests, at each hop (Fetch 4.1, "main fetch", step 4)
       if (this.csp.upgrades) hop = { ...hop, url: this.csp.upgrade(hop.url) };
-      // an insecure URL a secure document may not ask for, at any hop
-      // (Mixed Content, 4.3, "Should fetching request be blocked as mixed
-      // content?": a page's `fetch` and `XMLHttpRequest` are blockable)
-      if (this.prohibitsMixedContent() && insecureUrl(hop.url)) {
-        throw new PolicyRefusal(
-          `Mixed Content: The page at '${this.url}' was loaded over HTTPS, but requested an insecure resource '${hop.url}'. This request has been blocked; the content must be served over HTTPS.`,
-        );
-      }
-      // held to the document's policies at each hop, and reported by the URL
-      // it was first asked for (CSP 3, 4.1.2; Fetch 4.4, step 15)
-      if (
-        !this.csp.request(
-          { url: request.url, destination: request.destination ?? '' },
-          null,
-          hop.url === request.url ? [] : [hop.url],
-        )
-      ) {
-        throw new PolicyRefusal(
-          `${hop.url} is refused by the document's Content Security Policy.`,
-        );
-      }
+      if (!admitted || urls.length) this._admit(request, hop.url);
       const own = page !== 'null' && originOf(hop.url) === page;
       if (own && (tainting === null || tainting === 'basic')) {
         tainting = 'basic';
@@ -28856,19 +28891,32 @@ export class DomHost {
       op: string;
       held?: number;
       f?: number;
-      head?: { location?: unknown; redirectStatus?: unknown };
+      head?: { location?: unknown; redirectStatus?: unknown; landed?: unknown };
     };
     if (m.op !== 'respond' || m.held === undefined) {
-      // where a redirect goes is the host's to say, never a realm's
-      if (m.head && ('location' in m.head || 'redirectStatus' in m.head)) {
+      // where a redirect goes, and where an opaque answer came from, is the
+      // host's to say, never a realm's
+      if (
+        m.head &&
+        ('location' in m.head ||
+          'redirectStatus' in m.head ||
+          'landed' in m.head)
+      ) {
         delete m.head.location;
         delete m.head.redirectStatus;
+        delete m.head.landed;
         scope.service(JSON.stringify(m));
       } else scope.service(said);
       return;
     }
     const { held, ...rest } = m;
-    const head = this._heldHead(held);
+    const kept = this._opaques.get(held);
+    const head = {
+      ...this._heldHead(held),
+      ...(kept?.type !== 'opaqueredirect' && kept?.url
+        ? { landed: kept.url }
+        : {}),
+    };
     void this._opaqueBytes(held).then((bytes) =>
       scope.service!(
         JSON.stringify({ ...rest, head }),
