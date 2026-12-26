@@ -325,7 +325,16 @@ function FrameDocument({
   const own = () => context.parent.realmOf(document);
   const fetchSeams: DocumentFetchSeams = {
     document: () => document,
-    host: () => own()?.host ?? null,
+    host: () => {
+      const host = own()?.host;
+      if (host || realm) return host ?? null;
+      // the page's realm runs it, and keeps its entries apart from its own
+      const page = context.parent.host;
+      return {
+        resourceTimed: (clock, of) => page.resourceTimed(clock, of, document),
+        rendersBlockedBy: () => false,
+      };
+    },
     baseUrl: () => base ?? url,
     blobBytes: (blob) =>
       own()?.blobBytes(blob) ?? context.parent.blobBytes(blob),
@@ -638,6 +647,7 @@ function FrameDocument({
       // what the frame's document asks for is the frame's: its `Referer`,
       // and for a sandbox no cookie that is the site's alone, where the
       // page's own had the page's
+      // and it is timed on the frame's own timeline
       onResource: (request: ResourceRequest) =>
         fetches.resource(
           request,

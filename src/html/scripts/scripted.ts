@@ -284,8 +284,8 @@ async function timedResource<T>(
 export interface DocumentFetchSeams {
   /** The document, null until its handle has one. */
   document(): object | null;
-  /** Its realm's host, null until its engine is up, or for good where it has
-   *  none. */
+  /** Its realm's host, null until its engine is up, or what tells the page's
+   *  realm, which runs a document with none of its own. */
   host(): Pick<DomHost, 'resourceTimed' | 'rendersBlockedBy'> | null;
   baseUrl(): string | undefined;
   /** What a blob URL a realm of the page made holds. */
