@@ -2217,7 +2217,10 @@ function isSelector(s: string, supports = false): boolean {
           (s[i + 1] !== ':'
             ? // no pseudo-class follows a `::slotted()` (CSS Scoping 1,
               // 3.2.2), not a user action's either: WPT's parse-slotted
+              // — and none a `::column`, which is no element's box to point
+              // at (WPT's css-multicol/parsing/column-pseudo-invalid)
               (shadowed !== 'slotted' &&
+                endedBy !== 'column' &&
                 USER_ACTIONS.test(readIdent(s, i + 1).value)) ||
               (shadowed !== null && followsShadow(shadowed, s, i, supports)) ||
               (transition &&

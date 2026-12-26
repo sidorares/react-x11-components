@@ -691,6 +691,12 @@ test('a pseudo-element ends its selector: a group with one inside is dropped', a
   ]);
   // the user action pseudo-classes may follow one (Selectors 4)
   assert.deepStrictEqual(selectorList('a::before:hover'), ['a::before:hover']);
+  // but none a `::column`, as in all three engines (WPT's css-multicol/
+  // parsing/column-pseudo-invalid)
+  for (const state of ['hover', 'active', 'focus', 'focus-within']) {
+    assert.strictEqual(selectorList(`.a::column:${state}`), null, state);
+  }
+  assert.deepStrictEqual(selectorList('.a::column'), ['.a::column']);
 });
 
 test("::picker() is a select's, and what follows it is its own box's pseudo-elements and another picker", async () => {
