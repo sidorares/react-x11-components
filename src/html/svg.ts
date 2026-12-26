@@ -5635,25 +5635,7 @@ export function maskDrawing(
     copy,
     mask.children.map((child) => cloneNode(child, true)),
   );
-  // what it names outside itself, and what that names in turn
-  const brought: Element[] = [];
-  const seen = new Set<Element>([mask]);
-  const named = (el: Element): void => {
-    const each = (id: string): void => {
-      const to = ids.get(id);
-      if (!to || seen.has(to)) return;
-      seen.add(to);
-      brought.push(to);
-      named(to);
-    };
-    urlIds(el.name, el.attribs, each);
-    const href = el.attribs.href ?? el.attribs['xlink:href'];
-    if (href && href[0] === '#') each(href.slice(1));
-    for (const child of el.children) {
-      if ((child as Element).attribs) named(child as Element);
-    }
-  };
-  named(mask);
+  const brought = namedOutside(mask, ids);
   const defs = new Element('defs', {});
   adopt(
     defs,
@@ -5679,19 +5661,8 @@ export function maskDrawing(
     // to (`clipCopies`), a fill from a class. Drawn raw, a mask's
     // `clip-path: circle()` cut nothing (WPT mask-image-3f to 3h)
     const of = new Map<Element, ShapeStyle>();
-    const pair = (from: ChildNode, to: ChildNode): void => {
-      if (from.type !== 'tag' || to.type !== 'tag') return;
-      const own = shapes.of.get(from as Element);
-      if (own) of.set(to as Element, own);
-      const a = (from as Element).children;
-      const b = (to as Element).children;
-      for (let i = 0; i < a.length && i < b.length; i += 1) pair(a[i], b[i]);
-    };
-    const a = mask.children;
-    for (let i = 0; i < a.length && i < copy.children.length; i += 1) {
-      pair(a[i], copy.children[i]);
-    }
-    brought.forEach((el, i) => pair(el, defs.children[i]));
+    pairStyles(shapes, mask.children, copy.children, of);
+    pairStyles(shapes, brought, defs.children, of);
     // a layer's `mask-mode` over the `mask-type` a rule gives the mask: it
     // is set on the copy, and what the rules give it is laid over that
     // (WPT's mask-mode-to-mask-type)
@@ -5704,6 +5675,111 @@ export function maskDrawing(
           : own,
       );
     }
+    if (of.size) drawing.given = { of, used: null, key: shapes.key };
+  }
+  return drawing;
+}
+
+/** What an element, and what it holds, names by an id outside it — a
+ *  gradient, a `<clipPath>`, a `<use>`'s element — and what that names in
+ *  turn. */
+function namedOutside(
+  el: Element,
+  ids: ReadonlyMap<string, Element>,
+  /** What the rules give them, which may name more than they do. */
+  shapes: ShapeStyles | null = null,
+): Element[] {
+  const brought: Element[] = [];
+  const seen = new Set<Element>([el]);
+  const named = (at: Element): void => {
+    const each = (id: string): void => {
+      const to = ids.get(id);
+      if (!to || seen.has(to)) return;
+      seen.add(to);
+      brought.push(to);
+      named(to);
+    };
+    urlIds(at.name, at.attribs, each);
+    const own = shapes?.of.get(at);
+    if (own) urlIds('', own, each);
+    const href = at.attribs.href ?? at.attribs['xlink:href'];
+    if (href && href[0] === '#') each(href.slice(1));
+    for (const child of at.children) {
+      if ((child as Element).attribs) named(child as Element);
+    }
+  };
+  named(el);
+  return brought;
+}
+
+/** Give each copy in `to`, and all it holds, the style its original in
+ *  `from` has. */
+function pairStyles(
+  shapes: ShapeStyles,
+  from: readonly ChildNode[],
+  to: readonly ChildNode[],
+  of: Map<Element, ShapeStyle>,
+): void {
+  for (let i = 0; i < from.length && i < to.length; i += 1) {
+    const a = from[i];
+    const b = to[i];
+    if (a.type !== 'tag' || b.type !== 'tag') continue;
+    const own = shapes.of.get(a as Element);
+    if (own) of.set(b as Element, own);
+    pairStyles(shapes, (a as Element).children, (b as Element).children, of);
+  }
+}
+
+/** The id a `<clipPath>`'s copy goes by in `clipDrawing`'s drawing. */
+const CLIP_DRAWN = '-rx-clip-path';
+
+/**
+ * A `<clipPath>` in a document as the mask it is of a box (CSS Masking 1,
+ * 6): a drawing `width` by `height` CSS pixels of a black rectangle over it
+ * cut by a copy of the clip path, which `SvgView` cuts by as it does any —
+ * text in it, a `<use>`, a clip path of its own and of what it holds — so
+ * the drawing's alpha is what shows of the box. The rectangle is what
+ * `objectBoundingBox` units are of, and its user space starts `x` and `y`
+ * in from the drawing's corner, as `maskDrawing`'s does.
+ */
+export function clipDrawing(
+  clip: Element,
+  ids: ReadonlyMap<string, Element>,
+  width: number,
+  height: number,
+  shapes: ShapeStyles | null = null,
+  x = 0,
+  y = 0,
+): SvgDrawing {
+  const copy = new Element('clipPath', { ...clip.attribs, id: CLIP_DRAWN });
+  adopt(
+    copy,
+    clip.children.map((child) => cloneNode(child, true)),
+  );
+  const brought = namedOutside(clip, ids, shapes);
+  const defs = new Element('defs', {});
+  adopt(
+    defs,
+    brought.map((el) => cloneNode(el, true)),
+  );
+  const ground = new Element('rect', {
+    ...(x || y ? { x: String(x), y: String(y) } : {}),
+    width: String(width),
+    height: String(height),
+    fill: 'black',
+    'clip-path': `url(#${CLIP_DRAWN})`,
+  });
+  const root = new Element('svg', {
+    xmlns: 'http://www.w3.org/2000/svg',
+    width: String(width),
+    height: String(height),
+    ...(x || y ? { viewBox: `${x} ${y} ${width} ${height}` } : {}),
+  });
+  adopt(root, [defs, copy, ground]);
+  const drawing = new SvgDrawing(root, svgIntrinsics(root), true, null);
+  if (shapes) {
+    const of = new Map<Element, ShapeStyle>();
+    pairStyles(shapes, [clip, ...brought], [copy, ...defs.children], of);
     if (of.size) drawing.given = { of, used: null, key: shapes.key };
   }
   return drawing;

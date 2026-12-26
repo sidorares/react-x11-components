@@ -1294,12 +1294,36 @@ export function inClipPath(
   const id = /url\(\s*['"]?#([^'")\s]+)/i.exec(value);
   const path = id && elementByIdIn(el, id[1]);
   if (!path || tag(path) !== 'clippath') return true;
+  return inClipElement(path, measure, x, y, () => bboxOf(el, measure), depth);
+}
+
+/**
+ * Whether a point is in what a `<clipPath>` shows of what it clips (CSS
+ * Masking 1, 6): a point in the user space of that, whose `box` its
+ * `objectBoundingBox` units are of — and those of the clip path's own
+ * `clip-path`, which cuts it in the same space, outside its `transform` and
+ * its units, as Blink and ntk's `SvgView` have it.
+ */
+export function inClipElement(
+  path: Element,
+  measure: SvgMeasure,
+  x: number,
+  y: number,
+  box: () => Box | null,
+  depth = 0,
+): boolean {
   if (depth > CLIP_DEPTH) return false;
-  if ((attr(path, 'clipPathUnits') ?? '').trim() === 'objectBoundingBox') {
-    const box = bboxOf(el, measure);
-    if (!box || !(box.width > 0 && box.height > 0)) return false;
-    x = (x - box.x) / box.width;
-    y = (y - box.y) / box.height;
+  const own = clipOf(path, measure);
+  if (own) {
+    const id = /url\(\s*['"]?#([^'")\s]+)/i.exec(own);
+    const outer = id && elementByIdIn(path, id[1]);
+    if (
+      outer &&
+      tag(outer) === 'clippath' &&
+      !inClipElement(outer, measure, x, y, box, depth + 1)
+    ) {
+      return false;
+    }
   }
   const into = (
     at: Element,
@@ -1309,17 +1333,29 @@ export function inClipPath(
     const inv = invert(ownTransform(at, measure));
     return inv && mapPoint(inv, px, py);
   };
-  const inner = into(path, x, y);
-  if (!inner || !inClipPath(path, measure, inner[0], inner[1], depth + 1)) {
-    return false;
+  let inner = into(path, x, y);
+  if (!inner) return false;
+  if ((attr(path, 'clipPathUnits') ?? '').trim() === 'objectBoundingBox') {
+    const of = box();
+    if (!of || !(of.width > 0 && of.height > 0)) return false;
+    inner = [(inner[0] - of.x) / of.width, (inner[1] - of.y) / of.height];
   }
+  const styles: ShapeStylesOf = (at) => measure.shape?.(at);
   const holds = (
     kid: Element,
     px: number,
     py: number,
     deep: number,
   ): boolean => {
-    if (deep > CLIP_DEPTH || measure.hidden(kid)) return false;
+    if (deep > CLIP_DEPTH) return false;
+    // a child not drawn is no part of it, and one of the clip path's own
+    // is, however what the clip path stands in is shown (6.3)
+    if (
+      (styles(kid)?.display ?? ownProperty(kid, 'display')) === 'none' ||
+      (styledProperty(kid, 'visibility', styles) ?? 'visible') !== 'visible'
+    ) {
+      return false;
+    }
     const at = into(kid, px, py);
     if (!at || !inClipPath(kid, measure, at[0], at[1], deep + 1)) return false;
     const name = tag(kid);
@@ -1345,7 +1381,8 @@ export function inClipPath(
       )
     );
   };
-  return kids(path).some((kid) => holds(kid, inner[0], inner[1], depth + 1));
+  const [ix, iy] = inner;
+  return kids(path).some((kid) => holds(kid, ix, iy, depth + 1));
 }
 
 /** The shapes a point can be over, by `pointer-events` (SVG 2, 15.6): what
