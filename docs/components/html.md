@@ -900,6 +900,12 @@ When it arrives, the text that can be seen is set in it at the next frame,
 and the rest a slice at a time, nearest first, once nothing is being scrolled
 or typed, so a face never holds up what is under the pointer for text nobody
 can see. A script that reads the layout finds all of it set.
+A `font-display` of `optional` or `fallback` says how long the text waits: a
+face that comes more than a tenth of a second after its text first wants it,
+or three seconds more for `fallback`, sets nothing in that document, which
+keeps the family it has been read in, and is there for the next one that asks.
+`block` hides no text while its face is on its way: it is set in the next
+family, as `swap`'s is.
 
 **A family is no face for a character its `unicode-range` leaves out.** A
 text engine knows a file and not its rule, and sets any character the file

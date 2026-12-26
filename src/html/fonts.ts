@@ -187,6 +187,9 @@ export interface Face {
   family: Family;
   /** Where loading got to. `idle` has not been asked for. */
   state: 'idle' | 'loading' | 'ready' | 'failed';
+  /** Whether a `ready` face came after its `font-display` lets text go over
+   *  to it, and sets none in this document (`SWAP_MS`). */
+  late?: boolean;
   /** The system's family a `ready` face came to through a `local()`, which
    *  the list names in place of the group's; null for a face registered
    *  from a file. */
@@ -495,8 +498,11 @@ export class WebFonts implements FontFamilies {
             wght: null,
             wdth: null,
           };
-          if (registry?.ready.has(faceKey(face.name, m.rule)))
+          const at = faceKey(face.name, m.rule);
+          if (registry?.ready.has(at)) {
             arrive(face, registry);
+            face.late = this._late.has(at);
+          }
           group.faces.push(face);
           made.set(m, face);
         }
@@ -537,7 +543,7 @@ export class WebFonts implements FontFamilies {
       for (const group of orderedGroups(family)) {
         // the names its files are registered under, the width nearest the
         // normal one first, then the families its `local()`s came to
-        const ready = group.faces.filter((f) => f.state === 'ready');
+        const ready = group.faces.filter(isReady);
         for (const name of namesOf(ready)) out.push(name);
         for (const face of ready) {
           if (face.local !== null && !out.includes(face.local)) {
@@ -629,7 +635,7 @@ export class WebFonts implements FontFamilies {
       if (!family) continue;
       for (const face of faces) {
         if (face.family !== family) continue;
-        const ready = face.group.faces.filter((f) => f.state === 'ready');
+        const ready = face.group.faces.filter(isReady);
         if (bestFace(ready, weight, italic, stretch, angle) === face) {
           return true;
         }
@@ -682,7 +688,7 @@ export class WebFonts implements FontFamilies {
       this._active = false;
       for (const group of this._groups.values()) {
         for (const face of group.faces) {
-          if (face.state !== 'ready') continue;
+          if (!isReady(face)) continue;
           if (
             metricsOf(face.rule) ||
             face.rule.features ||
@@ -886,7 +892,7 @@ export class WebFonts implements FontFamilies {
     if (!group) return null;
     let alias = false;
     for (const face of group.faces) {
-      if (face.state !== 'ready') continue;
+      if (!isReady(face)) continue;
       if (face.local === null) {
         if (face.name === name) return { group, alias: false };
       } else if (i > 0 && face.local === names[i - 1]) alias = true;
@@ -994,7 +1000,7 @@ export class WebFonts implements FontFamilies {
         // the faces registered under the name, or the group's other widths
         this._groups
           .get(first)
-          ?.faces.filter((f) => f.state === 'ready' && f.local === null) ?? [],
+          ?.faces.filter((f) => isReady(f) && f.local === null) ?? [],
         weight,
         italic,
         stretch,
@@ -1022,7 +1028,7 @@ export class WebFonts implements FontFamilies {
         const local = bestFace(
           this._groups
             .get(names[1])!
-            .faces.filter((f) => f.state === 'ready' && f.local === first),
+            .faces.filter((f) => isReady(f) && f.local === first),
           weight,
           italic,
           stretch,
@@ -1415,7 +1421,9 @@ export class WebFonts implements FontFamilies {
         stretch,
         angle,
       );
-      if (!face || face.state !== 'idle') return false;
+      if (!face) return false;
+      this._wanted(face);
+      if (face.state !== 'idle') return false;
       const outcome = this._load(face);
       if (outcome !== 'failed') return outcome === 'ready';
     }
@@ -1474,12 +1482,36 @@ export class WebFonts implements FontFamilies {
     let out = '';
     for (const family of this._families.values()) {
       for (const group of orderedGroups(family)) {
-        if (group.faces.some((f) => f.state === 'ready'))
-          out += `${group.name},`;
+        if (group.faces.some(isReady)) out += `${group.name},`;
       }
       out += ';';
     }
     return out;
+  }
+
+  /** When a style first asked for each face that has only so long to come
+   *  (`SWAP_MS`), and those that came later, by `faceKey`: the document's,
+   *  whatever its sheets do to the faces after. */
+  private readonly _asked = new Map<string, number>();
+  private readonly _late = new Set<string>();
+
+  /** A style wants a face, whose time to come starts then. */
+  private _wanted(face: Face): void {
+    if (face.state === 'ready' || !(swapMs(face.rule) < Infinity)) return;
+    const key = faceKey(face.name, face.rule);
+    if (!this._asked.has(key)) this._asked.set(key, fontClock.now());
+  }
+
+  /** A face is in: whether text goes over to it. */
+  private _arrive(face: Face, registry: Registry): void {
+    const key = faceKey(face.name, face.rule);
+    const asked = this._asked.get(key);
+    if (asked !== undefined && face.state === 'loading') {
+      if (fontClock.now() - asked > swapMs(face.rule)) this._late.add(key);
+    }
+    arrive(face, registry);
+    face.late = this._late.has(key);
+    if (!face.late) this._arrived.push(face);
   }
 
   /** Load a face, trying its sources in order: registered before this
@@ -1497,8 +1529,7 @@ export class WebFonts implements FontFamilies {
         ? this._ruleTold(face)
         : this._scripted.get(face.script);
     if (registry.ready.has(key)) {
-      arrive(face, registry);
-      this._arrived.push(face);
+      this._arrive(face, registry);
       scripted?.started?.();
       scripted?.done(true);
       return 'ready';
@@ -1544,8 +1575,7 @@ export class WebFonts implements FontFamilies {
           registry.locals.set(key, family);
           finish(true);
           if (sync) {
-            arrive(face, registry);
-            this._arrived.push(face);
+            this._arrive(face, registry);
           } else this._settled(face, true);
           return 'ready';
         }
@@ -1559,8 +1589,7 @@ export class WebFonts implements FontFamilies {
           if (!registered) continue;
           finish(true);
           if (sync) {
-            arrive(face, registry);
-            this._arrived.push(face);
+            this._arrive(face, registry);
           } else this._settled(face, true);
           return 'ready';
         }
@@ -1589,8 +1618,7 @@ export class WebFonts implements FontFamilies {
         if (registered) {
           finish(true);
           if (sync) {
-            arrive(face, registry);
-            this._arrived.push(face);
+            this._arrive(face, registry);
           } else this._settled(face, true);
           return 'ready';
         }
@@ -1714,10 +1742,9 @@ export class WebFonts implements FontFamilies {
 
   private _settled(face: Face, ok: boolean): void {
     if (this._destroyed) return;
-    if (ok && this._app) arrive(face, registryOf(this._app));
-    else face.state = ok ? 'ready' : 'failed';
-    if (ok) this._arrived.push(face);
-    else face.family.asked.clear();
+    if (ok && this._app) this._arrive(face, registryOf(this._app));
+    else face.state = 'failed';
+    if (!ok) face.family.asked.clear();
     if (face.script !== undefined) this._scripted.get(face.script)?.done(ok);
     else this._ruleTold(face)?.done(ok);
     this._forget();
@@ -1788,6 +1815,12 @@ function codePoints(text: string): number[] {
   const out: number[] = [];
   for (const ch of text) out.push(ch.codePointAt(0)!);
   return out;
+}
+
+/** How long a rule's face may take to come (`SWAP_MS`). */
+function swapMs(rule: FontFaceRule): number {
+  const display = rule.written?.display?.trim().toLowerCase();
+  return (display && SWAP_MS[display]) || Infinity;
 }
 
 /** A registered face is the document's to use: what the connection knows
@@ -2030,7 +2063,7 @@ function widthKey(rule: FontFaceRule): string {
  *  declares — a single weight a range of one — inside the one its file
  *  has. Null for a face with no axis, or none of it in that range. */
 function ranged(face: Face): [number, number] | null {
-  if (face.state !== 'ready' || !face.wght) return null;
+  if (!isReady(face) || !face.wght) return null;
   // a rule that names no weight is `auto`: every weight its file has
   if (face.rule.weightUnset) return face.wght;
   const lo = Math.max(face.rule.weight[0], face.wght[0]);
@@ -2362,7 +2395,25 @@ function setsFollowerAlone(
   return sets;
 }
 
-const isReady = (face: Face): boolean => face.state === 'ready';
+/** Whether a face has loaded and sets text. */
+const isReady = (face: Face): boolean =>
+  face.state === 'ready' && face.late !== true;
+
+/**
+ * How long after a style first asks for a face its `font-display` lets the
+ * text it is for go over to it, in milliseconds (CSS Fonts 4, 4.9.1):
+ * `optional` has a block period of a tenth of a second and no swap period,
+ * and `fallback` one of three seconds after it. One that comes later is in
+ * the store for the next document that asks, and this one keeps the family it
+ * has been read in. The others swap whenever they come.
+ */
+const SWAP_MS: Readonly<Record<string, number>> = {
+  optional: 100,
+  fallback: 3100,
+};
+
+/** The clock a face's arrival is timed by, which a test holds. */
+export const fontClock = { now: (): number => performance.now() };
 
 /** Whether a group's faces are for the space among their characters: no
  *  `unicode-range` at all, or one U+0020 is in. */

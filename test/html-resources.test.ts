@@ -33,7 +33,7 @@ import type {
 import { absoluteUrls, parseStylesheet } from '../src/html/css/parse.js';
 import { ResourceStore } from '../src/html/resources.js';
 import type { FontFaceRule } from '../src/html/css/parse.js';
-import { bestFace, refusal } from '../src/html/fonts.js';
+import { bestFace, fontClock, refusal } from '../src/html/fonts.js';
 import type { Slant } from '../src/html/fonts.js';
 import { GifCanvas, decodeGif, readGif } from '../src/html/gif.js';
 import { AnimatedImage, gifAnimation } from '../src/html/animated.js';
@@ -2344,6 +2344,66 @@ withFonts(
     const p = boxOf(node, 'p');
     assert.match(p.style.fontFamily, /^html webfont [a-z]+, sans-serif$/);
     assert.strictEqual(familyOf(result.app as never, p.style), 'KaTeX_Main');
+  },
+);
+
+withFonts(
+  'a face that comes after its font-display lets text go over to it sets none in the document, whatever its sheets do after',
+  async (t) => {
+    // CSS Fonts 4, 4.9.1: `optional` has a tenth of a second to come and
+    // `fallback` three more, and `swap` for ever (WPT's
+    // font-display-optional-stylesheet-change, -feature-policy-02)
+    let now = 1000;
+    t.mock.method(fontClock, 'now', () => now);
+    const arrive = new Map<string, () => void>();
+    const face = (family: string, display: string) =>
+      `@font-face { font-family: ${family}; src: url(${family}.ttf);` +
+      ` font-display: ${display} }`;
+    const source = (more: string) =>
+      `<style>${face('Quick', 'optional')}${face('Opt', 'optional')}` +
+      `${face('Fall', 'fallback')}${face('Late', 'fallback')}` +
+      `${face('Swap', 'swap')}${more}</style>` +
+      ['Quick', 'Opt', 'Fall', 'Late', 'Swap']
+        .map((f) => `<p id="${f}" style="font-family:${f},monospace">x</p>`)
+        .join('');
+    const host: Answer = (r) =>
+      r.kind !== 'font'
+        ? null
+        : new Promise((resolve) =>
+            arrive.set(r.url, () => resolve({ kind: 'font', bytes: REGULAR! })),
+          );
+    const { node, result } = await mount(source(''), host, {}, true);
+    await settle(node);
+    const comes = async (at: number, family: string) => {
+      now = 1000 + at;
+      arrive.get(`${family}.ttf`)!();
+      await settle(node);
+    };
+    await comes(90, 'Quick');
+    await comes(150, 'Opt');
+    await comes(3000, 'Fall');
+    await comes(3200, 'Late');
+    await comes(9000, 'Swap');
+    const set = () =>
+      ['Quick', 'Opt', 'Fall', 'Late', 'Swap'].filter((id) =>
+        /^html webfont/.test(boxOf(node, id).style.fontFamily),
+      );
+    assert.deepStrictEqual(set(), ['Quick', 'Fall', 'Swap']);
+    // and a sheet that says another face brings none of them in
+    await result.rerender(
+      h(
+        'box',
+        { style: { width: 400, flexDirection: 'column' } },
+        h(Html, {
+          source: source(face('Unused', 'swap')),
+          partial: false,
+          onResource: host,
+          'data-testname': 'doc',
+        }),
+      ),
+    );
+    await settle(node);
+    assert.deepStrictEqual(set(), ['Quick', 'Fall', 'Swap']);
   },
 );
 

@@ -10792,6 +10792,14 @@ A page's `font-variation-settings` is the run's own `variations` from the start 
 Where a face of the document's has a point of its own, the page's axes go over it (`overSetting`), as CSS Fonts 4, 7.7 applies them last, and the pair is one object too.
 So **anything new that sets a run's `variations` keeps it an object a value**, as both of these do, or a paragraph is set a run a word.
 
+**A face that came too late for its `font-display` has loaded, and sets no
+text** (`Face.late`, `SWAP_MS`, CSS Fonts 4, 4.9.1). `optional` has a tenth of
+a second from when a style first wants the face, and `fallback` three seconds
+more, both kept by the face's key for the document's life, since any change
+to its sheets makes its faces anew and finds the file registered. So
+**anything new that asks whether a face sets text asks `isReady`**, never its
+`state`, which is what `document.fonts` tells a page of.
+
 **A face's rule sets its size and its lines, in the same layer.**
 `size-adjust` scales the run's size there, and `layout/axes.ts` answers
 `match` with a face whose metrics are the rule's — its own at the scaled
