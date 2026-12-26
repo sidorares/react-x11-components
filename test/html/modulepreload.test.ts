@@ -8,7 +8,10 @@ import React from 'react';
 import { act, renderX11 } from 'react-x11/test';
 import { Html } from '../../src/html/index.js';
 import type { ResourceRequest, ResourceResult } from '../../src/html/index.js';
-import type { FetchRequest } from '../../src/html/scripts/host.js';
+import type {
+  FetchRequest,
+  FetchResponse,
+} from '../../src/html/scripts/host.js';
 import { scripted } from './csp-harness.js';
 
 /** A page whose modules answer `text`, what it logged and what it asked
@@ -42,7 +45,7 @@ async function page(
         headers: hints.headers,
         earlyHints: hints.earlyHints,
         log: (_level: string, text: string) => void logs.push(text),
-        fetch: async (request: FetchRequest) => {
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => {
           fetched.push(request.url);
           return {
             url: request.url,
