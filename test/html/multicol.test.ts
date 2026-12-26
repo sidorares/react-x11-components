@@ -4882,6 +4882,41 @@ metric(
 );
 
 metric(
+  'a table columns broke in a vertical-lr multicol has each piece of it from its column’s left',
+  async () => {
+    // what is left of the caption starts the second column, and the grid
+    // comes after it (WPT's css-break/table/table-grid-paint-vlr-rtl): put
+    // back across the whole table, the caption was at the column's far end
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}</style>' +
+        '<div style="writing-mode:vertical-lr;inline-size:200px;' +
+        'block-size:100px;columns:2;gap:0;column-fill:auto">' +
+        '<table style="inline-size:100%;border-spacing:0;' +
+        'background:#ff0000"><caption style="block-size:140px;' +
+        'background:#0000ff"></caption><tr style="background:#00ff00">' +
+        '<td style="padding:0;block-size:40px"></td></tr></table></div>',
+      300,
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = async (x: number, y: number) =>
+      Array.from(
+        (
+          await pixelsIn(result.ctx, {
+            x: abs.x + x,
+            y: abs.y + y,
+            width: 1,
+            height: 1,
+          })
+        ).slice(0, 3),
+      );
+    assert.deepStrictEqual(await at(50, 50), [0, 0, 255], 'the caption');
+    assert.deepStrictEqual(await at(20, 150), [0, 0, 255], 'its rest, first');
+    assert.deepStrictEqual(await at(60, 150), [0, 255, 0], 'then the row');
+    assert.deepStrictEqual(await at(90, 150), [255, 255, 255], 'and no more');
+  },
+);
+
+metric(
   'a box columns broke in a vertical-lr multicol has each piece from its column’s left',
   async () => {
     // laid out as vertical-rl's and put back across a piece at a time: the
