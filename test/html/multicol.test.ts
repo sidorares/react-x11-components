@@ -747,6 +747,20 @@ test('a size-contained multicol container is as wide as one with nothing in it, 
   }
 });
 
+test('a column that overflows its container scrolls to its own far edge, whatever margin what it holds has', async () => {
+  // WPT's css-multicol/multicol-overflowing-001: three columns of 100px, the
+  // third past the container's end, and its block 20px short of the column's
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0}</style>' +
+      '<div id="s" style="width:200px;height:80px;overflow:auto">' +
+      '<div style="columns:2;gap:0;column-fill:auto;height:50px;width:200px">' +
+      '<div style="height:150px;margin-right:20px"></div></div></div>',
+  );
+  const n = view(node);
+  const s = n.scrollStateOf(findById(n.document, 's') as never)!;
+  assert.strictEqual(s.width, 300);
+});
+
 test('column-width, the columns shorthand and the gap say how many columns there are and how wide', async () => {
   const columns = async (style: string) => {
     const { node } = await render(
