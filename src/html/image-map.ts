@@ -19,13 +19,15 @@ function mapNamed(root: AnyNode, name: string): Element | null {
   return null;
 }
 
-/** An area's numbers, as HTML's "rules for parsing a list of floats" reads
- *  them: anything but a number or a sign is a separator. */
+/** An area's numbers, as HTML's "rules for parsing a list of floating-point
+ *  numbers" reads them (2.3.4.5): apart by white space, commas and
+ *  semicolons alone, each one's what a number starts, past what is none
+ *  before it, and 0 for none. */
 function coordsOf(el: Element): number[] {
   const out: number[] = [];
-  for (const part of (attr(el, 'coords') ?? '').split(/[^\d.eE+-]+/)) {
+  for (const part of (attr(el, 'coords') ?? '').split(/[ \t\n\f\r,;]+/)) {
     if (!part) continue;
-    const n = parseFloat(part);
+    const n = parseFloat(part.replace(/^[^\d.-]+/, ''));
     out.push(Number.isFinite(n) ? n : 0);
   }
   return out;
@@ -47,6 +49,14 @@ function holds(el: Element, x: number, y: number): boolean {
     const n = c.length - (c.length % 2);
     for (let i = 0, j = n - 2; i < n; j = i, i += 2) {
       const [xi, yi, xj, yj] = [c[i], c[i + 1], c[j], c[j + 1]];
+      // on an edge is in it
+      if (
+        (xj - xi) * (y - yi) === (yj - yi) * (x - xi) &&
+        (x - xi) * (x - xj) <= 0 &&
+        (y - yi) * (y - yj) <= 0
+      ) {
+        return true;
+      }
       if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
         inside = !inside;
       }

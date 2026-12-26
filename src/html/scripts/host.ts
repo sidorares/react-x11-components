@@ -22,6 +22,7 @@ import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
 import type { ModuleType } from './script-origin.js';
+import { corsSetting } from './script-origin.js';
 import type { SharedThread } from './workers.js';
 import {
   FONT_LEGACY_NAMES,
@@ -130,6 +131,10 @@ import {
   notePreferredSet,
   frameInserted,
   frameOrderOf,
+  outermostHost,
+  isElement,
+  animateClass,
+  classOf,
 } from '../dom.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -234,6 +239,8 @@ import {
   childTextOf,
   scriptTextOf,
   setScriptText,
+  parseOf,
+  parseInto,
   isQuirksDocument,
   keepQuirks,
   setQuirksDocument,
@@ -255,6 +262,7 @@ import {
   expandShorthand,
   highlightSelectorValid,
   declarationTaken,
+  serializeIdent,
   specifiedValue,
   transitionSelectorValid,
   withoutHighlights,
@@ -369,19 +377,22 @@ import type { ChannelEnd } from './page-channels.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
 import {
   ANIMATED,
+  VIEW_ZOOMS,
   animatedMoved,
   drawnWithin,
   svgAnswer,
+  svgTextRects,
   unitSize,
 } from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
-import { matchesSyntax, syntaxMatch, validSyntax } from '../css/syntax.js';
 import {
+  matchesSyntax,
   RELATIVE_LENGTH,
-  propertyRuleText,
-  readPropertyRule,
-} from '../css/property-rule.js';
+  syntaxMatch,
+  validSyntax,
+} from '../css/syntax.js';
+import { propertyRuleText, readPropertyRule } from '../css/property-rule.js';
 import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
@@ -452,6 +463,7 @@ import {
   selectOf,
   selectedDefault,
   selectednessSettles,
+  selectedTakenOut,
   setSelectedAttribute,
   setSelectedness,
   inputType,
@@ -474,6 +486,8 @@ import { linkOpener, linkTarget, navigableFor } from './target.js';
 import { parseWindowFeatures } from '../popups.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
+import { expandRange } from './range-expand.js';
+import type { ExpandUnit } from './range-expand.js';
 import {
   CorsError,
   PolicyRefusal,
@@ -516,6 +530,7 @@ import {
 } from './sandbox.js';
 import { framingRefused } from './framing.js';
 import {
+  frameSessionOf,
   inboundParams,
   outboundParams,
   planSession,
@@ -524,6 +539,7 @@ import {
   writeSession,
 } from './session.js';
 import type {
+  HtmlSessionHistory,
   SessionArrival,
   SessionInitiator,
   SessionRecord,
@@ -1018,6 +1034,12 @@ export interface FetchResponse {
    *  4.4, a navigation's manual redirect). */
   location?: string | null;
   redirectStatus?: number;
+  /** The `Referrer-Policy` that redirect said, which the rest of the way is
+   *  made under. */
+  redirectPolicy?: string;
+  /** What a navigation's last request was referred as, where a redirect a
+   *  service worker answered with worked it out again. */
+  referred?: string | null;
   /** That it answered a request with a `Range` header (Fetch 2.2.6, a
    *  response's range-requested flag): an opaque one is no answer
    *  to a request with none, which a worker can hand it to. */
@@ -1053,6 +1075,9 @@ interface PageRequest extends FetchRequest {
   /** What made it, which its resource timing entry says: `fetch`,
    *  `xmlhttprequest`, `beacon`, `other`. */
   initiator?: string;
+  /** The element that made it, which a policy's violation is told at: a
+   *  media element's CORS request. Never the page's to say. */
+  element?: Element;
   /** The user name and password of the URL an `XMLHttpRequest` was opened
    *  with, which its URL no longer has (Fetch 2.2.5, a request's
    *  use-URL-credentials flag): sent where a 401 asks for them. */
@@ -1146,6 +1171,9 @@ export interface HandleInternals {
    *  in CSS pixels (`HtmlViewNode.documentSize`): the root's
    *  `scrollWidth` and `scrollHeight`, laid out first. */
   documentSize(): { width: number; height: number };
+  /** What the viewport's classic scrollbars take of it, in CSS pixels
+   *  (`HtmlViewNode.viewportBarRoom`). */
+  viewportBarRoom?(): { width: number; height: number };
   /** The window's `requestResize()` (`HtmlViewNode.requestResize`): the
    *  `<iframe>` the document is shown in given its size, false where the
    *  document is shown in none or did not opt in. */
@@ -1291,12 +1319,17 @@ export interface HandleInternals {
   svgComputed(element: Element): Record<string, string> | null;
   /** What a canvas's context asks of the fonts. */
   canvasText(): CanvasText | null;
+  /** The system colours the document's cascade has, for its canvases. */
+  systemColors?(): Map<string, string> | undefined;
   /** Where what a `<foreignObject>` holds was laid out in it. */
   foreignRect(element: Element): { object: Element; rect: Rect } | null;
   /** The CSS animations under way on an element, or on what it holds as
    *  well, or in the whole document for null, as a page's
    *  `getAnimations()` lists them (`HtmlViewNode.cssAnimationsOf`). */
   cssAnimations(element: Element | null, subtree: boolean): CssAnimationInfo[];
+  /** What sets an element's style, or one's around it, that moves
+   *  (`HtmlViewNode.animatedAround`). */
+  animatedAround?(element: Element): 'running' | 'held' | null;
   /** The CSS transitions under way, the same way
    *  (`HtmlViewNode.cssTransitionsOf`). */
   cssTransitions(
@@ -1422,12 +1455,24 @@ export interface HandleInternals {
   imagePixels?(
     element: Element,
     wide?: boolean,
+    unstyled?: boolean,
   ): {
     width: number;
     height: number;
     data: Uint8Array | Uint8ClampedArray;
     space?: 'display-p3';
   } | null;
+  /** The drawing an image element shows, drawn at a size and read back, or
+   *  null where it shows none (`HtmlViewNode.imagePixelsAt`). */
+  imagePixelsAt?(
+    element: Element,
+    width: number,
+    height: number,
+  ): Promise<{
+    width: number;
+    height: number;
+    data: Uint8Array;
+  } | null> | null;
   /** What a page reads of an `<img>`: `complete` and its kin
    *  (`HtmlViewNode.imageState`). */
   imageState(element: Element): {
@@ -1579,6 +1624,10 @@ export interface HandleInternals {
   /** The CSS events the document owes, in the order a page hears them,
    *  and the ends held for them let go (`HtmlViewNode.takeCssEvents`). */
   takeCssEvents?(): CssEventInfo[];
+  /** The scroll-driven animations brought to where their timelines are,
+   *  before a page's animation frame callbacks
+   *  (`HtmlViewNode.updateScrollAnimations`). */
+  updateScrollAnimations?(): void;
   /** An element's `scroll-margin` and a scroll container's
    *  `scroll-padding`, the viewport's for null, top first, in CSS pixels
    *  (`HtmlViewNode.scrollInsets`). */
@@ -1645,6 +1694,8 @@ export interface HandleInternals {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
+    frame: Element,
+    canvasFallback: boolean,
   ): HtmlHandle | null;
   /** Where a press at a logical window point would put a text field's
    *  caret, an offset into what it shows; null where it has no widget. */
@@ -2012,6 +2063,16 @@ function hex(bytes: Uint8Array): string {
   return out;
 }
 
+/** What the classic scrollbars of a view's viewport take of it, in CSS
+ *  pixels (`HtmlViewNode.viewportBarRoom`): none where nothing draws it. */
+function barRoomOf(view: unknown): { width: number; height: number } {
+  const drawn = view as
+    | { viewportBarRoom?(): { width: number; height: number } }
+    | null
+    | undefined;
+  return drawn?.viewportBarRoom?.() ?? { width: 0, height: 0 };
+}
+
 /** An error the facade throws by name: `DOMException`'s. */
 /** A frame's navigation that came to a download its sandbox may not save. */
 class DownloadRefused extends Error {}
@@ -2259,6 +2320,28 @@ type HostUrlPatternClass = new (...args: unknown[]) => HostUrlPattern;
 /** The elements that hold a document of their own: a frame's. */
 const FRAME_TAGS = new Set(['iframe', 'frame', 'object', 'embed']);
 
+/** Where each frame of a document a step came back to was as it was left
+ *  (`SessionRecord.frames`), by which it was: at the entry with the greatest
+ *  step at or before the one the step went to (HTML 7.4.1, "get the target
+ *  history entry"). None for a document come to any other way. */
+function framesLeftAt(
+  arrival: SessionArrival | null,
+): Map<number, { name: string; url: string }> {
+  const out = new Map<number, { name: string; url: string }>();
+  if (arrival?.type !== 'traverse' || !arrival.entry.frames) return out;
+  const step = arrival.step ?? arrival.entry.step ?? 0;
+  for (const was of JSON.parse(arrival.entry.frames) as {
+    nth: number;
+    name: string;
+    entries: SessionRecord[];
+  }[]) {
+    let shown = was.entries[0];
+    for (const e of was.entries) if ((e.step ?? 0) <= step) shown = e;
+    if (shown?.url) out.set(was.nth, { name: was.name, url: shown.url });
+  }
+  return out;
+}
+
 /** What says which image an `<img>` shows, or how it is fetched (HTML
  *  4.8.4.3.8, "relevant mutations"): changing one loads its image again. */
 const IMAGE_ATTRIBUTES = new Set([
@@ -2392,6 +2475,8 @@ const CONTENT_HOSTS = new WeakMap<AnyNode, Element>();
  *  one (`_inertDocumentOf`). By the node, as the templates are. */
 const TEMPLATE_DOCUMENTS = new WeakMap<Document, Document>();
 const INERT_TEMPLATE_DOCUMENTS = new WeakSet<Document>();
+/** And the document each is of. */
+const INERT_DOCUMENT_OWNERS = new WeakMap<Document, Document>();
 
 /**
  * A `<template>`'s content (HTML 4.12.3): a fragment over the template's own
@@ -2529,23 +2614,18 @@ const XML_QUERY = {
   adapter: { ...QUERY_ADAPTER, getName: localNameOf },
 };
 
-/** Whether an element the parser made stands in a drawing: the parser keeps
- *  a namespace only for what an HTML document reads otherwise, so what is
- *  around it says whose it is. A `<script>` is HTML's here, which is where
- *  a page's scripts are run from. */
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const XHTML_NS = 'http://www.w3.org/1999/xhtml';
 /** The namespace an element the parser made has where it stands, where
- *  that is SVG's or MathML's (HTML 13.2.6.5), by one walk up: a `<math>`
- *  and what is in one that is no HTML integration point's are MathML's,
- *  and in a drawing all but a `<script>` (`inDrawing`) are SVG's. */
+ *  that is SVG's or MathML's (HTML 13.2.6.5), by one walk up: the parser
+ *  keeps a namespace only for what an HTML document reads otherwise. A
+ *  drawing's `<script>` is SVG's as the rest are, with an animated `href`
+ *  and no part in `document.scripts`. */
 const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
 const foreignNamespace = (el: Element): string | undefined => {
   if (MADE_AS_HTML.has(el)) return undefined;
   const found = namespaceOf(el);
-  if (found === MATHML_NS) return found;
-  if (found === SVG_NS && el.name !== 'script') return found;
-  return undefined;
+  return found === MATHML_NS || found === SVG_NS ? found : undefined;
 };
 
 /** What a copy keeps of what was made of what it copies, which is a tree
@@ -2627,6 +2707,44 @@ function hasScripts(doc: Document): boolean {
     if (root) stack.push(...root.children);
   }
   return false;
+}
+
+/** Whether a document holds a frame, an `<object>` or an `<embed>`, in its
+ *  shadow trees as much as in its own. */
+function hasFrames(doc: Document): boolean {
+  const stack: AnyNode[] = [...doc.children];
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if (!isTag(node)) continue;
+    if (/^(?:iframe|frame|object|embed)$/.test(tagOf(node))) return true;
+    stack.push(...node.children);
+    const root = shadowRootOf(node);
+    if (root) stack.push(...root.children);
+  }
+  return false;
+}
+
+/** Whether a drawing's document says something of its root's CSS box, which
+ *  a picture of the drawing has none of. */
+const ROOT_BOX =
+  /(?:^|[;{\s])(?:background|border|outline|box-shadow)[\w-]*\s*:/i;
+
+/**
+ * Whether an `<object>`'s drawing has to be a document to be drawn as a
+ * browser draws it, and not the picture `<Html>` has of it: it holds a
+ * `<foreignObject>` with something in it, whose HTML a document lays out, or
+ * a style that may give its root a CSS background or border.
+ */
+function drawnAsDocument(doc: Document): boolean {
+  const root = drawingRootOf(doc);
+  if (!root) return false;
+  if (ROOT_BOX.test(root.attribs.style ?? '')) return true;
+  return !!DomUtils.findOne((el) => {
+    const tag = tagOf(el);
+    if (tag === 'style') return ROOT_BOX.test(DomUtils.textContent(el));
+    return (
+      tag.toLowerCase() === 'foreignobject' && el.children.some((k) => isTag(k))
+    );
+  }, root.children);
 }
 
 /** How long a user's press or key lets a page do what takes one: the realm's
@@ -2720,10 +2838,16 @@ function closeShown(shown: HtmlShownNotification | null | undefined): void {
 }
 
 /** A colour a canvas is handed, its system colours and `light-dark()`s
- *  made the light scheme's, as a canvas, which is no element, has them. */
-function canvasColorValue(value: string): string {
+ *  made the light scheme's, as a canvas, which is no element, has them. The
+ *  system colours are the document's (`HtmlViewNode.systemColors`), so that
+ *  a canvas's `GrayText` is the one its page's text is set in, and Chrome's
+ *  where no document is drawn, in a worker. */
+function canvasColorValue(
+  value: string,
+  view: Partial<HandleInternals> | null,
+): string {
   let v = value.trim();
-  if (SYSTEM_COLOR.test(v)) v = systemColors(v, undefined);
+  if (SYSTEM_COLOR.test(v)) v = systemColors(v, view?.systemColors?.());
   if (LIGHT_DARK.test(v)) v = lightDark(v, 'light') ?? v;
   return v;
 }
@@ -2926,6 +3050,7 @@ const NODE_READS = new Set([
   'scrollInsets',
   'scrollMoves',
   'scrollState',
+  'controlScroll',
   'selection',
   'fieldText',
   'setSelection',
@@ -2980,7 +3105,12 @@ function serializeDeclarations(
       collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
     ),
   )
-    .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
+    .map(
+      // a custom property's name as an identifier, its escapes put back: a
+      // `--a\;b` written `--a;b` read back as no property (CSSOM 6.7.2)
+      (d) =>
+        `${d.prop.startsWith('--') ? serializeIdent(d.prop) : d.prop}: ${d.value}${d.important ? ' !important' : ''};`,
+    )
     .join(' ');
 }
 
@@ -4387,6 +4517,34 @@ interface BlankInitiator {
   origin: string;
   base: string;
   root: Document;
+  /** And all of that document a realm of the blank's own is made with
+   *  (`ScriptRunner`). */
+  by: SessionInitiator;
+}
+
+/** The host of the realm whose code is running, or null where none is. */
+const runningHost = (): DomHost | null => {
+  const running = incumbentEntries();
+  return (running && ENTRY_HOSTS.get(running)) || null;
+};
+
+/** What a realm adds to a frame's id in its parent's document to name that
+ *  frame as its sibling, what it calls the document at the top of its frames
+ *  past a parent of another origin's, and what it adds to a frame's number
+ *  (`frameNumberOf`) to name any other frame of the page's (`DomHost._calls`,
+ *  `realmAt` in `./popups.ts`). The facade's numbers too. */
+export const SIBLING = 2 ** 30;
+export const TOP_REALM = 2 ** 29;
+export const DEEP_REALM = 2 ** 28;
+
+/** Each frame's number, the same for every realm and every document it
+ *  shows. */
+const FRAME_NUMBERS = new WeakMap<Element, number>();
+let framesNumbered = 0;
+export function frameNumberOf(frame: Element): number {
+  let number = FRAME_NUMBERS.get(frame);
+  if (!number) FRAME_NUMBERS.set(frame, (number = ++framesNumbered));
+  return number;
 }
 
 /** The keys `DomHost.opaqueKey` hands a realm, by the opaque origin. */
@@ -4427,7 +4585,30 @@ function registrableSuffix(value: string, host: string): string | null {
 export interface FrameSource {
   url: string | null;
   policy: ReferrerPolicy;
+  /** The document itself, whose policies a local document it sends the
+   *  frame to takes, and which says for certain what asked, whatever code is
+   *  running. */
+  policies?: PolicyContainer;
+  /** The realm that runs that document. */
+  host?: DomHost;
+  /** And the document, where it is not that realm's own: a frame's that has
+   *  none. */
+  document?: Document;
 }
+
+/** What a document of no response of its own takes of another's (HTML 7.1.5,
+ *  a policy container): its Content Security Policies as they stand, and its
+ *  embedder policy. */
+export interface PolicyContainer {
+  readonly policies: PageCsp['policies'];
+  readonly upgradeInherited: boolean;
+  readonly embedder: EmbedderPolicy;
+}
+
+/** Whose policies the document of a `blob:` response takes: those of the
+ *  document that made the blob (HTML 7.4.2.3, "determine navigation params
+ *  policy container"). */
+const BLOB_POLICIES = new WeakMap<FetchResponse, PolicyContainer>();
 
 /** How long the document shown in a frame in place of one that went may
  *  take to be revealed and still run its view transition, as a tab's has
@@ -4589,6 +4770,10 @@ export class DomShared {
    *  out from (`_policyInherited`): a page that changes `allow` after the
    *  navigation began changes nothing of the document it brought. */
   readonly containers = new WeakMap<Document, ContainerAttributes>();
+  /** Whose policies a frame's local document has, where that is not the
+   *  document its frame is in: what navigated the frame to a `data:` URL or
+   *  an `about:blank`, or made the blob it shows. */
+  readonly policyContainers = new WeakMap<Document, PolicyContainer>();
   /** An `<iframe>`'s `referrerpolicy` as each navigation of it began, and
    *  as the document it brought has it (HTML 7.4.2.2, "beginning
    *  navigation", step 16), which its `location.ancestorOrigins` reads
@@ -4693,6 +4878,10 @@ function treeRootOf(node: AnyNode): AnyNode {
 /** Attributes whose write to the value they had still means something to a
  *  control's state. */
 const SAME_VALUE_STATEFUL = new Set(['checked', 'value', 'selected', 'open']);
+
+/** The attributes of a drawing's root its natural size is read from
+ *  (`svgIntrinsics`), in lower case. */
+const SVG_SIZED_BY = new Set(['width', 'height', 'viewbox']);
 
 /** A string argument of an op, or '' for anything else. */
 const text = (v: Primitive): string => (typeof v === 'string' ? v : '');
@@ -4840,11 +5029,18 @@ export class DomHost {
       if (!this._disposed) this.entries?.call(entry, value);
     },
   });
+  /** Every address the media an element has was asked for at, its
+   *  redirects' among them, which says whether it is the page's to read
+   *  (`_imageClean`). */
+  private _mediaWay = new WeakMap<Element, string[]>();
   /** What each media element's source is being read for (`_mediaFetch`). */
   private _mediaFetches = new Map<
     Element,
     InstanceType<AbortControllerClass>
   >();
+  /** Whether what a worker answered each media element's source with is the
+   *  page's to read, by its type: absent, its address says. */
+  private _mediaClean = new WeakMap<Element, boolean>();
   /** The bodies being handed to the page a chunk at a time (`_pump`). */
   private _bodies = new Map<number, AsyncIterator<Uint8Array>>();
   /** The document's map of preloaded resources (HTML 4.6.7.12), of the
@@ -5032,6 +5228,11 @@ export class DomHost {
   /** The document is being left: nothing its scripts change now is drawn
    *  (`leaving`). */
   private _leaving = false;
+  /** Whether the document that is left goes by a view transition whose old
+   *  state is yet to be captured (CSS View Transitions 2), which is of the
+   *  document as its `pageswap` and its last frame callbacks leave it, and
+   *  is still what its view shows. */
+  private _outboundPending = false;
   /** An element the page focused that could not take the focus yet, which
    *  is asked again a frame on (`focus`). */
   private _focusing: Element | null = null;
@@ -5327,14 +5528,16 @@ export class DomHost {
     // was in the middle of: `<Html>` makes the document's styles, boxes and
     // layout again rather than go on from what was left
     if (this.entries?.interruptedSince?.()) this._seams.handle.interrupted?.();
-    // a document being left changes nothing anyone sees
-    if (this._leaving) {
+    // a document being left changes nothing anyone sees, but in the old
+    // state of the view transition it goes by
+    if (this._leaving && !this._outboundPending) {
       this._changes = [];
       return;
     }
     if (this._sheetsChanged.size) this._writeSheets();
     this._syncHighlights();
     this._tellChanges();
+    this._lookAtEmbeds();
     // and where the page's caret is, in the tree as it was just told
     this._syncCaret();
     this._syncSelection();
@@ -5452,6 +5655,7 @@ export class DomHost {
       screenY: event.screenY,
       samples: event.samples,
       pointerType: event.pointerType,
+      swiped: event.swiped,
       width: event.width,
       height: event.height,
       pressure: event.pressure,
@@ -5669,7 +5873,12 @@ export class DomHost {
             const list = directiveFor(directives, 'script-src');
             return !list || evalMatches(list, wasm);
           });
-        return { strings: allows(false), wasm: allows(true) };
+        // nor a string at all where script takes a trusted type: a worklet's
+        // global has no `trustedTypes` to make one with (Trusted Types, 4.8)
+        const trusted = enforced.some((directives) =>
+          directives.get('require-trusted-types-for')?.includes("'script'"),
+        );
+        return { strings: !trusted && allows(false), wasm: allows(true) };
       },
     }));
   }
@@ -5700,9 +5909,14 @@ export class DomHost {
   }
   /** What each worklet's scope was last told the page it has registered. */
   private readonly _workletNames = new Map<number, string>();
-  /** What made this document, where it is `about:blank`: its origin and its
-   *  base are that document's (HTML 7.1.1). */
+  /** What made this document, where it is `about:blank`: its origin is
+   *  that document's (HTML 7.1.1), and its base, but where `creatorBase`
+   *  says it. */
   creator: string | null = null;
+  /** The base URL of the document that navigated here, where one did: apart
+   *  from its address, which its origin is read from, since a `<base>` can
+   *  name another origin. */
+  creatorBase: string | null = null;
   /** The opaque origin that made it, where one did: an address says nothing
    *  of that, and a sandbox's address is a real origin's. */
   creatorOrigin: object | null = null;
@@ -5729,6 +5943,9 @@ export class DomHost {
    *  8.4.2), whose parse and `load` are to come again: set by the runner,
    *  which forgets that it was parsed and loaded. */
   reopenOwn: (() => void) | null = null;
+  /** The document of a frame's own realm unloads now, its frame about to be
+   *  taken out (`ScriptRunner.unloadNow`): set by the runner. */
+  unloadRealm: ((doc: Document) => void) | null = null;
   /** The host of a realm of its own made now for a frame's document a
    *  script is writing a script into (`ScriptRunner.takeWrittenFrame`):
    *  set by the runner. Null where none can be made. */
@@ -5757,7 +5974,7 @@ export class DomHost {
     origin: () => this._cspSelf(),
     referrer: () => this.referrer,
     status: () => (/^https?:/i.test(this.url) ? 200 : 0),
-    tell: (v, target) => this._tellViolation(v, target),
+    tell: (v, target) => this._tellViolation(v, target, this.document),
     send: (url, body, type) => this._sendReport(url, body, type),
     endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
     // at once where nothing of the page's is running, so the next script is
@@ -5923,6 +6140,18 @@ export class DomHost {
     return this._origin() === 'null' && !/^file:/i.test(this.url);
   }
 
+  /** Whose code is opening a document of this realm's (HTML 8.4.2, the
+   *  entry document): the window around this one while another realm's code
+   *  reaches in, whichever realm's code is running for a window with none
+   *  around it, which its opener writes into, and else this one. */
+  private _openedFrom(): DomHost {
+    if (this.entries?.running !== false) return this;
+    if (this.frameParent) return this.frameParent;
+    const running = incumbentEntries();
+    const by = running && ENTRY_HOSTS.get(running);
+    return by && !by._disposed ? by : this;
+  }
+
   /** Which opaque origin this document has, or null for one of a scheme, a
    *  host and a port: what two documents of no address's origin compare. */
   get opaqueOrigin(): object | null {
@@ -5952,10 +6181,6 @@ export class DomHost {
 
   /** The document around this one's frame, where that is a realm's. */
   frameParent: DomHost | null = null;
-  /** Hands this realm the global of a frame beside its own, by its id in the
-   *  parent's document, where the two are of one origin-domain
-   *  (`ScriptRunner`, the `siblingGlobal` op). */
-  handSibling: ((id: number) => boolean) | null = null;
 
   /** The storage key a worker's thread was handed by its owner
    *  (`WorkerInit.storage`), which a worker has no frames to work out. */
@@ -6596,12 +6821,13 @@ export class DomHost {
    *  2.4.1, "fallback base URL"): its address, or for an `about:blank` or
    *  an `about:srcdoc` one, its creator's base. */
   private _fallbackBase(doc: Document): string {
-    if (doc === this.document) return this.creator ?? this.url;
+    const made = this.creatorBase ?? this.creator;
+    if (doc === this.document) return made ?? this.url;
     const at = this._documentUrl(doc);
     return !at || /^about:(?:blank|srcdoc)(?:[?#]|$)/i.test(at)
       ? (this._s.blankInitiators.get(doc)?.base ??
           this._handle.base ??
-          this.creator ??
+          made ??
           this.url)
       : at;
   }
@@ -6615,7 +6841,7 @@ export class DomHost {
     if (handed && !(this.creator && /^about:blank(?:[?#]|$)/i.test(handed))) {
       return handed;
     }
-    return this.creator ?? handed ?? this.url;
+    return this.creatorBase ?? this.creator ?? handed ?? this.url;
   }
 
   private _documentBase(doc: Document): string {
@@ -6739,11 +6965,52 @@ export class DomHost {
    * (`DomShared.live`). A drawing with nothing to change it stays a picture,
    * which `object-fit` reaches and a mount over the box would not: one with
    * a script is live from the start, and one a page's script writes into is
-   * from then on.
+   * from then on. And the document's root where it is a drawing, whose own
+   * size is the element's natural one, as it stands (CSS Images 3, 5.1).
+   * Null for an element with no document.
    */
-  framed(element: Element): boolean {
+  framed(element: Element): { live: boolean; root: Element | null } | null {
     const document = this._frames.get(element);
-    return !!document && this._s.live.has(document);
+    if (!document) return null;
+    const root = document.children.find(isElement) ?? null;
+    return {
+      live: this._s.live.has(document),
+      root: root && tagOf(root) === 'svg' ? root : null,
+    };
+  }
+
+  /** A drawing's root in an `<object>` or an `<embed>` says another size:
+   *  told as a change of an attribute nothing has, which sizes the element's
+   *  box by it. */
+  private _objectSized(doc: Document, change: HtmlChange): void {
+    if (
+      change.type !== 'attributes' ||
+      !SVG_SIZED_BY.has((change.attributeName ?? '').toLowerCase()) ||
+      (change.target as Element).parent !== doc
+    ) {
+      return;
+    }
+    const frame = this._frameOf.get(doc);
+    if (frame && this._s.live.has(doc)) this._sizeAnew(frame);
+  }
+
+  private _sizeAnew(frame: Element): void {
+    if (!this._loadsFrame(frame)) return;
+    this._tell(frame, {
+      type: 'attributes',
+      target: frame,
+      attributeName: '-rx-framed',
+    });
+  }
+
+  /** `frame` shows `doc` from here on. An `<object>` or an `<embed>` that
+   *  was the size of the drawing it showed is that no more. */
+  private _showDocument(frame: Element, doc: Document): void {
+    const sized =
+      (frame.name === 'object' || frame.name === 'embed') &&
+      this.framed(frame)?.root;
+    this._frames.set(frame, doc);
+    if (sized) this._sizeAnew(frame);
   }
 
   /** A placeholder canvas's bitmap is `width` by `height` now
@@ -7120,11 +7387,37 @@ export class DomHost {
     kind: 'state' | 'away' | 'replace',
     url: string,
     from = '',
+    /** A push of a frame in that document's, told on up. */
+    nested = false,
   ): void {
     setTimeout(() => {
       if (this._disposed || !this.entries) return;
-      this.entries.call('__frameStepped', [this.idOf(frame), kind, url, from]);
+      this.entries.call('__frameStepped', [
+        this.idOf(frame),
+        kind,
+        url,
+        from,
+        nested,
+      ]);
     }, 0);
+  }
+
+  /** This frame's session and its realm's place in the history of the page
+   *  it is in, where the page's realm keeps it: null for a document in no
+   *  frame, in a frame further down, whose steps the realms between tell
+   *  nothing of, or in a sandbox, whose steps the page's flags are asked of
+   *  (`stepAllowed`). */
+  private _historyAbove(): {
+    parent: DomHost;
+    frame: Element;
+    session: HtmlSessionHistory;
+  } | null {
+    const parent = this.frameParent;
+    const frame = parent?._frameOf.get(this.document);
+    if (!parent?.entries || !frame || parent.frameParent || this.sandbox) {
+      return null;
+    }
+    return { parent, frame, session: frameSessionOf(frame) };
   }
 
   /**
@@ -7719,7 +8012,8 @@ export class DomHost {
           let top: DomHost = this;
           while (top.frameParent) top = top.frameParent;
           const v = top._seams.viewport();
-          const head = `${this.sameOriginDomainWith(top) ? 'T' : 'X'}${v.width},${v.height},${v.scrollX},${v.scrollY}`;
+          const bars = barRoomOf(top._handle);
+          const head = `${this.sameOriginDomainWith(top) ? 'T' : 'X'}${v.width - bars.width},${v.height - bars.height},${v.scrollX},${v.scrollY}`;
           const lengths = marginLengths(margin);
           const parts = ids.map((id) => {
             const el = this._nodes.get(id);
@@ -7806,7 +8100,8 @@ export class DomHost {
     });
     const found = view?.intersectionsOf?.(elements, null, margin);
     const size = this._frameSize(doc);
-    const head = `D${size.width},${size.height}`;
+    const bars = barRoomOf(view);
+    const head = `D${size.width - bars.width},${size.height - bars.height}`;
     if (!view || !found) return [head, ...ids.map(() => '')].join(';');
     const scroll = view.viewportScroll?.() ?? { x: 0, y: 0 };
     const moved = (r: Rect): Rect => ({
@@ -8212,6 +8507,13 @@ export class DomHost {
   elementsScrolledEnd(targets: Iterable<Element | Document>): void {
     if (this._disposed || !this.entries) return;
     for (const target of targets) {
+      // one taken out of its document as it scrolled ends no scroll
+      if (
+        target instanceof Element &&
+        !(shadowIncludingRoot(target) instanceof Document)
+      ) {
+        continue;
+      }
       if (target instanceof Element) this.snapEvent(target, 'change');
       this.entries.call('__fire', [
         this.idOf(target),
@@ -8480,6 +8782,7 @@ export class DomHost {
     this._s.observing.delete(this);
     this._s.screenReaders.delete(this);
     this._s.scopedHosts.delete(this);
+    if (this._embedsLook) clearTimeout(this._embedsLook);
     // a preload nothing took goes with its document
     for (const made of this._preloads.values()) {
       made.then(release, () => {});
@@ -8612,7 +8915,16 @@ export class DomHost {
   }
   /** A document: the drawn one, or one a page made. */
   private _isDocument(node: AnyNode): boolean {
-    return node === this.document || this._documents.has(node as Document);
+    if (node === this.document || this._documents.has(node as Document)) {
+      return true;
+    }
+    // another realm's of the page, whose nodes this one can hold: a node a
+    // frame's script made and the page took is the page's document's. A
+    // fragment is a `Document` of the tree's as well, and never one of these
+    return (
+      node instanceof Document &&
+      (this._frameOf.has(node) || this._s.runs.has(node))
+    );
   }
 
   /** The element a script focused that no widget or stop has taken yet
@@ -8687,7 +8999,9 @@ export class DomHost {
    * `display: none` on it or between it and the canvas keeps it from the
    * focus whether or not scripts run, as in every engine (WPT's
    * canvas-descendants-focusability-003); nothing here draws that content,
-   * so the styles say, a container query of the canvas's among them.
+   * so the styles say, a container query of the canvas's among them. Where a
+   * sandbox takes the scripts away the canvas is that content, boxes and all
+   * (`BuildOptions.canvasFallback`).
    */
   private _renderedForFocus(el: Element): boolean {
     const visible = this._handle.checkVisibility;
@@ -8698,13 +9012,14 @@ export class DomHost {
     const asks = { opacity: false, visibility: false };
     if (visible(el, asks) || tagOf(el) === 'area') return true;
     const between: Element[] = [el];
+    const scriptless = !!((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS);
     let canvas: Element | null = null;
     // what a drawing holds, and the HTML its `<foreignObject>` does, has no
     // box of the document's: the drawing's outermost `<svg>` says
     let drawing: Element | null = namespaceOf(el) === SVG_NS ? el : null;
     for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
       if (namespaceOf(at) === SVG_NS) drawing = at;
-      if (!canvas && tagOf(at) === 'canvas') canvas = at;
+      if (!canvas && !scriptless && tagOf(at) === 'canvas') canvas = at;
       if (!canvas) between.push(at);
     }
     // a drawing's own element is asked for as itself, above: one in a
@@ -8728,10 +9043,17 @@ export class DomHost {
       this._documents.add(inert);
       INERT_TEMPLATE_DOCUMENTS.add(inert);
       TEMPLATE_DOCUMENTS.set(owner, inert);
+      INERT_DOCUMENT_OWNERS.set(inert, owner);
       // an HTML document's is HTML, and an XML document's XML
       if (XML_DOCUMENTS.has(owner)) markXmlDocument(inert, 'application/xml');
     }
     return inert;
+  }
+
+  /** The document whose constructed sheets a document's trees may adopt:
+   *  itself, or its template's for an inert template document. */
+  private _sheetsOf(doc: Document): Document {
+    return INERT_DOCUMENT_OWNERS.get(doc) ?? doc;
   }
 
   /** The document a node is in (DOM 4.4, "node document"): a shadow
@@ -8765,6 +9087,10 @@ export class DomHost {
     // what it holds follows it, shadow trees and all (shadow-including),
     // and a template's content goes to the new document's inert template
     // document (HTML 4.12.3, the template's adopting steps)
+    // and a shadow tree lets go of the sheets it adopted, which are of the
+    // document it leaves, a template's inert document being its template's
+    // (CSSOM 6.2.1, `DocumentOrShadowRoot`'s adopting steps)
+    const leaves = old !== doc && this._sheetsOf(old) !== this._sheetsOf(doc);
     const forget = (at: AnyNode): void => {
       const content =
         old !== doc && at instanceof Element
@@ -8780,6 +9106,10 @@ export class DomHost {
       const root = at instanceof Element ? shadowRootOf(at) : null;
       if (root) {
         this._owners.delete(root);
+        if (leaves && root.adopted.length) {
+          for (const sheet of root.adopted) sheet.roots.delete(root);
+          root.adopted = [];
+        }
         forget(root);
       }
     };
@@ -8802,6 +9132,18 @@ export class DomHost {
   private _clone(node: AnyNode, deep: boolean): ChildNode {
     const clone = node.cloneNode(deep) as ChildNode;
     copyMadeAsHtml(node, clone);
+    // what the parser made in a drawing is SVG's by where it stands, and a
+    // copy of it stands nowhere: a cloned `<animate>` was an unknown HTML
+    // element, and ran nothing where it was put (WPT's
+    // first-interval-in-the-past-contribute)
+    if (
+      node instanceof Element &&
+      clone instanceof Element &&
+      clone.namespace === undefined
+    ) {
+      const namespace = foreignNamespace(node);
+      if (namespace) clone.namespace = namespace;
+    }
     copyIsValues(node, clone, deep);
     this._copiedControls(node, clone, deep);
     this._cloneShadows(node, clone, deep);
@@ -9681,6 +10023,21 @@ export class DomHost {
         return cut;
       },
     ],
+    // an element asked for the pointer's capture (`setPointerCapture`)
+    [
+      'capture',
+      function (op, a, b, c, d) {
+        this._captureOf = this._node(a);
+        return null;
+      },
+    ],
+    // whether what asked for it was not taken out of the document since
+    [
+      'captureKept',
+      function (op, a, b, c, d) {
+        return this._captureOf !== null;
+      },
+    ],
     // a page came to listen for its selection's changes
     [
       'slotsHeard',
@@ -10168,12 +10525,60 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.flush();
         const r = this._ranges.get(Number(a));
-        const rects = this._inDocument(r.sc)
+        const inDocument = this._inDocument(r.sc);
+        let rects = inDocument
           ? this._handle.textRects?.(r.sc, r.so, r.ec, r.eo)
           : null;
-        return rects
-          ? rects.map((q) => `${q.x},${q.y},${q.width},${q.height}`).join(',')
-          : '';
+        const boxes: Rect[] = [];
+        if (inDocument) {
+          const measure = (
+            this._drawing(r.sc) as Partial<HandleInternals> | null
+          )?.svgMeasure?.();
+          // the border boxes of each element it holds whole whose parent it
+          // does not (CSSOM View 6.2): two empty boxes between four lines
+          // were left out (WPT's range-bounding-client-rect-with-nested-
+          // text), and an image selected alone read its parent's box
+          const add = (el: AnyNode): void => {
+            if (!(el instanceof Element)) return;
+            const own = this._handle.elementRects?.(el);
+            if (own?.length) boxes.push(...own);
+            // an element of `display: contents` has no box, and what it
+            // holds has the box's place, as in browsers (WPT's range-
+            // bounding-client-rect-with-display-contents)
+            else if (this._handle.computedStyle(el)?.display === 'contents') {
+              el.children.forEach(add);
+            }
+            // and what an `<svg>` holds is where it is drawn, a text's
+            // characters below
+            else if (
+              measure &&
+              svgStandIn(el) !== el &&
+              !SVG_TEXT_CONTENT.has(tagOf(el))
+            ) {
+              const drawn = svgAnswer('drawn', el, measure, 0);
+              if (drawn) {
+                const [x, y, width, height] = drawn;
+                boxes.push({ x, y, width, height });
+              }
+            }
+          };
+          this._ranges.selectedElements(r).forEach(add);
+          // an SVG text's characters, which are in none of the document's
+          // text (WPT's svg/text/scripted/range-getboundingclientrect-
+          // scaled)
+          const drawn = (node: AnyNode): boolean => {
+            const el = node instanceof Element ? node : node.parent;
+            return el instanceof Element && svgStandIn(el) !== el;
+          };
+          const within = drawn(r.sc) && drawn(r.ec);
+          if (measure && (within || !rects?.length)) {
+            // the document has the drawing's box for a point inside it
+            if (within) rects = null;
+            boxes.push(...svgTextRects(this._ranges.textParts(r), measure));
+          }
+        }
+        const all = [...boxes, ...(rects ?? [])];
+        return all.map((q) => `${q.x},${q.y},${q.width},${q.height}`).join(',');
       },
     ],
     // where an `OpaqueRange`'s text is drawn in its field: x, y, width and
@@ -10691,6 +11096,32 @@ export class DomHost {
         let spaces = ATTRIBUTE_SPACES.get(el);
         if (!spaces) ATTRIBUTE_SPACES.set(el, (spaces = new Map()));
         spaces.set(text(b), text(c));
+        return null;
+      },
+    ],
+    // an attribute with no prefix `attribs` holds in a namespace, XLink's
+    // `href`, kept beside the others (`EXTRA_ATTRIBUTES`) from here on, for
+    // one of its name in none to have its place: no change to either
+    [
+      'attrAside',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const name = text(b);
+        const ns = attributeNamespaceOf(el, name);
+        if (ns === null || !(name in el.attribs)) return null;
+        const keys = Object.keys(el.attribs);
+        const at = keys.indexOf(name);
+        let extras = EXTRA_ATTRIBUTES.get(el);
+        if (!extras) EXTRA_ATTRIBUTES.set(el, (extras = []));
+        EXTRAS_MADE.any = true;
+        extras.push({
+          name,
+          ns,
+          value: el.attribs[name],
+          after: at > 0 ? keys[at - 1] : null,
+        });
+        delete el.attribs[name];
+        ATTRIBUTE_SPACES.get(el)?.delete(name);
         return null;
       },
     ],
@@ -11619,6 +12050,7 @@ export class DomHost {
         // sanitized before any of it is in the document, where a sanitizer
         // was named (HTML 8.6, "sanitize")
         if (typeof d === 'string') kids = this._sanitized(kids, d);
+        this._judgeSet(parent, kids);
         // and with `runScripts`, its scripts unmarked, to run as they go
         // in: but one the parse left with no end tag, which stays started
         // (HTML 13.2.6.4.8)
@@ -11652,6 +12084,7 @@ export class DomHost {
             ? null
             : around;
         const kids = this._parseIn(context, text(c));
+        this._judgeSet(node, kids);
         // `outerHTML`'s: the element replaced by the fragment, as one change
         // (HTML 8.5.1, "replace a child with a fragment"), which an observer
         // hears as one record
@@ -11891,6 +12324,7 @@ export class DomHost {
     [
       'byId',
       function (op, a, b, c, d) {
+        if (!text(a)) return 0;
         return this.idOf(
           elementsIn(
             b ? (this._node(b) as ParentNode) : this.document,
@@ -12034,10 +12468,15 @@ export class DomHost {
           .filter(Boolean);
         const root = this._node(a) as ParentNode;
         if (!wanted.length) return '';
+        // in quirks mode, with no regard to ASCII case (DOM 4.2.6.2)
+        const of = isQuirksDocument(this._ownerOf(root))
+          ? asciiLower
+          : (name: string) => name;
+        const names = wanted.map(of);
         return this._handOut(
           elementsIn(root, (el) => {
-            const has = (el.attribs.class ?? '').split(/[\t\n\f\r ]+/);
-            return wanted.every((w) => has.includes(w));
+            const has = of(el.attribs.class ?? '').split(/[\t\n\f\r ]+/);
+            return names.every((w) => has.includes(w));
           }),
         );
       },
@@ -12660,6 +13099,36 @@ export class DomHost {
         return null;
       },
     ],
+    // the drawing an image element shows, drawn at the size a bitmap of it
+    // is asked for at (`createImageBitmap`): told as a decoded image is,
+    // and false where it shows no drawing the page may read
+    [
+      'imageRaster',
+      function (op, a, b, c, d) {
+        const id = Number(a);
+        const el = this._node(b) as Element;
+        const [width, height] = text(c).split(',').map(Number);
+        const drawn = this._imageDrawn(el);
+        if (!drawn?.imageState?.(el)?.response || !this._imageClean(el)) {
+          return false;
+        }
+        const raster = drawn.imagePixelsAt?.(el, width, height);
+        if (!raster) return false;
+        const tell = (size: string, data: string) => {
+          if (!this._disposed) {
+            this.entries?.call('__imageDecoded', [id, size, data, '']);
+          }
+        };
+        void raster.then(
+          (made) =>
+            made
+              ? tell(`${made.width},${made.height}`, base64Of(made.data))
+              : tell('', ''),
+          () => tell('', ''),
+        );
+        return true;
+      },
+    ],
     // a colour a page names, as straight RGBA bytes
     // a canvas's colours, read as CSS reads one (`css/color.ts`), which
     // keeps to its grammar where ntk's reader is lenient, and closes what
@@ -12667,7 +13136,7 @@ export class DomHost {
     [
       'color',
       function (op, a, b, c, d) {
-        const rgba = rgbaOf(canvasColorValue(text(a)));
+        const rgba = rgbaOf(canvasColorValue(text(a), this._seams.handle));
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
       },
     ],
@@ -12675,7 +13144,10 @@ export class DomHost {
     [
       'colorIn',
       function (op, a, b, c, d) {
-        const rgba = rgbaIn(canvasColorValue(text(a)), text(b));
+        const rgba = rgbaIn(
+          canvasColorValue(text(a), this._seams.handle),
+          text(b),
+        );
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
       },
     ],
@@ -12688,8 +13160,13 @@ export class DomHost {
       'canvasFilter',
       function (op, a, b, c, d) {
         return (
-          parseFilter(text(a), { em: 10, rem: 16, vw: 0, vh: 0, scale: 1 }) !==
-          undefined
+          parseFilter(canvasColorValue(text(a), this._seams.handle), {
+            em: 10,
+            rem: 16,
+            vw: 0,
+            vh: 0,
+            scale: 1,
+          }) !== undefined
         );
       },
     ],
@@ -12698,13 +13175,16 @@ export class DomHost {
     [
       'canvasFilterOf',
       function (op, a, b, c, d) {
-        const list = parseFilter(text(a), {
-          em: Number(b) || 10,
-          rem: 16,
-          vw: 0,
-          vh: 0,
-          scale: 1,
-        });
+        const list = parseFilter(
+          canvasColorValue(text(a), this._seams.handle),
+          {
+            em: Number(b) || 10,
+            rem: 16,
+            vw: 0,
+            vh: 0,
+            scale: 1,
+          },
+        );
         if (!colourFilter(list ?? null)) return '';
         // a `<filter>`'s region may reach anywhere on the canvas
         if (list?.some((f) => f.fn === 'url')) {
@@ -12738,13 +13218,16 @@ export class DomHost {
             m.length === 6 && m.every(Number.isFinite) ? m : null,
           );
         }
-        const list = parseFilter(text(a), {
-          em,
-          rem: 16,
-          vw: 0,
-          vh: 0,
-          scale: 1,
-        });
+        const list = parseFilter(
+          canvasColorValue(text(a), this._seams.handle),
+          {
+            em,
+            rem: 16,
+            vw: 0,
+            vh: 0,
+            scale: 1,
+          },
+        );
         const filter = colourFilter(list ?? null);
         if (!filter) return null;
         const bytes = Buffer.from(text(c), 'base64');
@@ -12789,7 +13272,7 @@ export class DomHost {
                   ...step,
                   color: /^currentcolor$/i.test(step.color)
                     ? 'black'
-                    : canvasColorValue(step.color),
+                    : canvasColorValue(step.color, this._seams.handle),
                 },
           );
           runSteps(data, width, height, steps);
@@ -12814,7 +13297,7 @@ export class DomHost {
     [
       'canvasColor',
       function (op, a, b, c, d) {
-        const value = canvasColorValue(text(a));
+        const value = canvasColorValue(text(a), this._seams.handle);
         const rgba = rgbaOf(value);
         if (!rgba) return '';
         const form = colorFormText(value);
@@ -13051,6 +13534,25 @@ export class DomHost {
     ],
     // a boundary point moved through the drawn text, as `modify` moves
     // the selection's focus
+    // `Range.expand()`, whose blocks are what the styles make of them
+    [
+      'expandRange',
+      function (op, a, b, c, d) {
+        this.flush();
+        const start = this._node(a);
+        const [end, offset] = JSON.parse(text(d)) as [number, number];
+        const found = expandRange(
+          [start, Number(b) || 0],
+          [this._node(end), offset],
+          text(c) as ExpandUnit,
+          (el) => this._drawing(el)?.computedStyle(el, null)?.display ?? null,
+        );
+        return (
+          found &&
+          JSON.stringify(found.flatMap(([node, at]) => [this.idOf(node), at]))
+        );
+      },
+    ],
     [
       'movePoint',
       function (op, a, b, c, d) {
@@ -13159,6 +13661,14 @@ export class DomHost {
         for (const sheet of root.adopted) sheet.roots.add(root);
         this._tell(root.host, { type: 'shadowRoot', target: root.host });
         return null;
+      },
+    ],
+    // how many sheets a shadow root holds, which an adoption into another
+    // document leaves with none (`_adopt`)
+    [
+      'adoptedCount',
+      function (op, a, b, c, d) {
+        return (this._node(a) as ShadowRoot).adopted.length;
       },
     ],
     // a sheet's text as rules, for a sheet of the page's own and what a
@@ -13395,15 +13905,7 @@ export class DomHost {
     [
       'holdsDocument',
       function (op, a, b, c, d) {
-        const doc = this._frames.get(this._element(a));
-        // and a document it was answered with: its initial `about:blank`
-        // is no child navigable of an `<object>` or an `<embed>`, which
-        // has none until a document comes, and none where its load failed
-        return (
-          !!doc &&
-          !this._initialBlank.has(doc) &&
-          !this._s.mediaTypes.get(doc)?.startsWith('image/')
-        );
+        return this._holdsDocument(this._element(a));
       },
     ],
     // a document's loading stopped (`window.stop()`): the navigations of its
@@ -13541,11 +14043,17 @@ export class DomHost {
       'openAllowed',
       function (op, a, b, c, d) {
         const doc = this._node(a);
-        const entry =
-          this.entries?.running === false && this.frameParent
-            ? this.frameParent
-            : this;
+        const entry = this._openedFrom();
         if (entry === this || !(doc instanceof Document)) return true;
+        // an opaque origin is one with itself: a sandbox's, which the
+        // `about:blank` of a window it opened shares
+        if (
+          doc === this.document &&
+          this.creatorOrigin &&
+          this.creatorOrigin === entry.opaqueOrigin
+        ) {
+          return true;
+        }
         const origin = this._originOfDocument(doc);
         return origin !== 'null' && origin === entry._origin();
       },
@@ -13581,13 +14089,18 @@ export class DomHost {
     // another realm's code reaches in, as `openAllowed` reads it, else ''
     // where it is this realm's own, whose URL stays
     [
-      'openEntryUrl',
+      'openAtEntry',
       function (op, a, b, c, d) {
-        const entry =
-          this.entries?.running === false && this.frameParent
-            ? this.frameParent
-            : this;
-        return entry === this ? '' : entry.url;
+        // no window's initial `about:blank` any more (step 10)
+        this.windows?.wrote();
+        const entry = this._openedFrom();
+        if (entry === this) return '';
+        // of one origin with it (`openAllowed`), which an `about:blank` has
+        // of what made it: its base is its own address from here
+        this.url = entry.url.split('#')[0];
+        this.creator = null;
+        if (this._ruleSets.size) this._speculateSoon();
+        return this.url;
       },
     ],
     // what `document.domain` reads: the domain it was set to, else its
@@ -13838,6 +14351,25 @@ export class DomHost {
         return JSON.stringify(out);
       },
     ],
+    // the rendering update's "update animations", for the CSS animations a
+    // scroll drives: each document's brought to where its scroll steps
+    // left the timelines, by the documents' ids, as `rendering` has them
+    [
+      'scrollAnimations',
+      function (op, a, b, c, d) {
+        for (const id of text(a).split(' ')) {
+          const document = this._nodes.get(Number(id));
+          if (!(document instanceof Document)) continue;
+          const view = (
+            document === this.document
+              ? this._seams.handle
+              : this._s.drawn.get(document)
+          ) as (HtmlHandle & Partial<HandleInternals>) | null | undefined;
+          view?.updateScrollAnimations?.();
+        }
+        return '';
+      },
+    ],
     // the rendering update's "update animations and send events": the CSS
     // events each document this realm runs owes, its own first and then
     // each frame's (HTML 8.1.7.3), in the order each view has them, and
@@ -13938,11 +14470,31 @@ export class DomHost {
         return this._frameClose(this._node(a) as Document);
       },
     ],
+    // the frames of a document a script is opening, whose documents unload
+    // as it is emptied and before `open` returns (HTML 8.4.2, step 9, and
+    // 7.3.1.6, "destroy a child navigable"), where a frame any other way
+    // taken out unloads at the end of the task (`_framesLeft`)
+    [
+      'unloadFrames',
+      function (op, a, b, c, d) {
+        const doc = this._node(a);
+        for (const frame of [...this._s.frameList]) {
+          if (documentHolding(frame) !== doc) continue;
+          const shown = this._frames.get(frame);
+          if (!shown) continue;
+          if (this._s.realms.has(shown)) this.unloadRealm?.(shown);
+          else this._unloadFrameDocument(frame, { gone: true });
+        }
+        return null;
+      },
+    ],
     [
       'openDocument',
       function (op, a, b, c, d) {
         this._openParsers.delete(this._node(a) as Document);
         this._writtenRealms.delete(this._node(a) as Document);
+        // and what its own parser had yet to read is read by nobody
+        parseOf(this._node(a) as Document)?.stop();
         // no initial `about:blank` from here on (HTML 8.4.2, step 10), so
         // the next document its frame shows has a window of its own
         this._openedBlank.add(this._node(a) as Document);
@@ -14174,6 +14726,12 @@ export class DomHost {
           : DomUtils.findOne(() => true, doc.children, false);
         const types =
           typeof b === 'string' ? (b ? b.split('\u0000') : []) : null;
+        // not where its view has gone on to the next document, whose parse a
+        // refresh would be told in the middle of: its first script ran nowhere
+        if (this._leaving && !c) {
+          this._outboundPending =
+            types !== null && this._handle.document === this.document;
+        }
         if (setActiveTransition(c ? root! : doc, types) && root) {
           this._tell(root, {
             type: 'attributes',
@@ -14427,7 +14985,7 @@ export class DomHost {
           const style = this._handle.computedStyle(element, null);
           const n = (name: string) => parseFloat(style?.[name] ?? '0') || 0;
           out.push([
-            `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height}`,
+            `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY}`,
             style?.display ?? '',
             style?.['writing-mode'] ?? '',
             style
@@ -14541,7 +15099,7 @@ export class DomHost {
     [
       'computedSvg',
       function (op, a, b, c, d) {
-        return JSON.stringify(Object.keys(SVG_PROPERTIES));
+        return JSON.stringify([...Object.keys(SVG_PROPERTIES), 'marker']);
       },
     ],
     // the document's `medium` in CSS pixels, which its keyword sizes are
@@ -14704,6 +15262,17 @@ export class DomHost {
         return size ? `${size.width},${size.height}` : '';
       },
     ],
+    // what the viewport's scrollbars take of it, where they take room: the
+    // page's, or that of a frame's document of this realm's, or '' for
+    // none, which the root element's client box leaves out
+    [
+      'viewportBars',
+      function (op, a, b, c, d) {
+        this.flush();
+        const room = barRoomOf(a ? this._drawing(this._node(a)) : this._handle);
+        return room.width || room.height ? `${room.width},${room.height}` : '';
+      },
+    ],
     // a window's `requestResize()` (CSS Sizing 4, 5.3.2): its document's,
     // or with a frame element, the document that frame shows, given its
     // frame's size by the view drawing it; '1' where it was, '' where the
@@ -14720,6 +15289,18 @@ export class DomHost {
               { requestResize?(): boolean } | undefined)
           : undefined;
         return view?.requestResize?.() ? '1' : '';
+      },
+    ],
+    // how far a text field's widget has scrolled what it holds, in the
+    // element's own CSS pixels, or '' for what is none or has no widget
+    [
+      'controlScroll',
+      function (op, a, b, c, d) {
+        this.flush();
+        const el = this._element(a);
+        const to = this._handle.controlScroll?.(el);
+        const z = this._zoomOf(el);
+        return to ? `${to.x / z},${to.y / z}` : '';
       },
     ],
     // a scroll container in the document: where it is scrolled to, how
@@ -15217,13 +15798,29 @@ export class DomHost {
             continue;
           }
           let own = ANIMATED.get(el);
+          const classWas = classOf(el) ?? null;
           for (const name in attrs) {
             const v = attrs[name];
             if (v === null) own?.delete(name);
             else (own ??= new Map()).set(name, v);
+            if (name === 'class') animateClass(el, v);
           }
           if (own?.size) ANIMATED.set(el, own);
           else ANIMATED.delete(el);
+          // a class it is put in is the rules', as one a script gives it is,
+          // and `getAttribute` still answers what is written
+          if (
+            'class' in attrs &&
+            classWas !== (classOf(el) ?? null) &&
+            this._isDocument(shadowIncludingRoot(el))
+          ) {
+            this._tell(el, {
+              type: 'attributes',
+              target: el,
+              attributeName: 'class',
+              oldValue: classWas,
+            });
+          }
           // and the drawing it is in is drawn again with it, as a change
           // of an attribute nothing has, which reaches the drawing and
           // those that name it (`inlineDrawing`)
@@ -15236,6 +15833,25 @@ export class DomHost {
           }
         }
         animatedMoved();
+        return null;
+      },
+    ],
+    // an outermost `<svg>`'s `currentScale` and `currentTranslate`
+    [
+      'svgZoom',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const [scale, x, y] = JSON.parse(text(b)) as [number, number, number];
+        if (scale === 1 && !x && !y) VIEW_ZOOMS.delete(el);
+        else VIEW_ZOOMS.set(el, [scale, x, y]);
+        // drawn again as a change of an attribute nothing has
+        if (this._isDocument(shadowIncludingRoot(el))) {
+          this._tell(el, {
+            type: 'attributes',
+            target: el,
+            attributeName: '-rx-zoom',
+          });
+        }
         return null;
       },
     ],
@@ -15320,8 +15936,9 @@ export class DomHost {
         this.cssEventsHeard = true;
         // what a script changed is styled before it is asked of
         this.flush();
-        const el = a ? this._element(a) : null;
-        const list = this._handle.cssAnimations?.(el, b === true) ?? [];
+        const list = this._cssListed(a, (view, el) =>
+          view.cssAnimations?.(el, b === true),
+        );
         const id = (e: Element | null) => (e ? this.idOf(e) : 0);
         return JSON.stringify(
           list.map((x) => ({
@@ -15344,14 +15961,14 @@ export class DomHost {
     [
       'seekTransition',
       function (op, a, b, c, d) {
-        this._handle.seekTransition?.(Number(a), Number(b), c === true);
+        this._cssView(a)?.seekTransition?.(Number(a), Number(b), c === true);
         return null;
       },
     ],
     [
       'cancelCss',
       function (op, a, b, c, d) {
-        this._handle.cancelCss?.(
+        this._cssView(b)?.cancelCss?.(
           a === 'animation' ? 'animation' : 'transition',
           Number(b),
         );
@@ -15362,7 +15979,7 @@ export class DomHost {
     [
       'timeAnimation',
       function (op, a, b, c, d) {
-        this._handle.timeAnimation?.(Number(a), String(b));
+        this._cssView(a)?.timeAnimation?.(Number(a), String(b));
         return null;
       },
     ],
@@ -15370,14 +15987,14 @@ export class DomHost {
     [
       'rangeAnimation',
       function (op, a, b, c, d) {
-        this._handle.rangeAnimation?.(Number(a), b === true, String(c));
+        this._cssView(a)?.rangeAnimation?.(Number(a), b === true, String(c));
         return null;
       },
     ],
     [
       'timelineAnimation',
       function (op, a, b, c, d) {
-        this._handle.timelineAnimation?.(
+        this._cssView(a)?.timelineAnimation?.(
           Number(a),
           String(b),
           c ? this._element(c) : null,
@@ -15389,7 +16006,7 @@ export class DomHost {
     [
       'seekAnimation',
       function (op, a, b, c, d) {
-        this._handle.seekAnimation?.(
+        this._cssView(a)?.seekAnimation?.(
           Number(a),
           Number(b),
           c === true,
@@ -15445,7 +16062,7 @@ export class DomHost {
       'seekScrolled',
       function (op, a, b, c, d) {
         const mode = text(b).replace(/-$/, '');
-        this._handle.seekScrolled?.(
+        this._cssView(a)?.seekScrolled?.(
           Number(a),
           mode === 'start' || mode === 'hold' ? mode : 'align',
           typeof c === 'number' && Number.isFinite(c) ? c : null,
@@ -15459,8 +16076,9 @@ export class DomHost {
       'cssTransitions',
       function (op, a, b, c, d) {
         this.flush();
-        const el = a ? this._element(a) : null;
-        const list = this._handle.cssTransitions?.(el, b === true) ?? [];
+        const list = this._cssListed(a, (view, el) =>
+          view.cssTransitions?.(el, b === true),
+        );
         return JSON.stringify(
           list.map((x) => ({ ...x, element: this.idOf(x.element) })),
         );
@@ -15471,7 +16089,8 @@ export class DomHost {
       'cssTransitionFrames',
       function (op, a, b, c, d) {
         this.flush();
-        const frames = this._handle.cssTransitionFrames?.(Number(a)) ?? null;
+        const frames =
+          this._cssView(a)?.cssTransitionFrames?.(Number(a)) ?? null;
         return frames ? JSON.stringify(frames) : '';
       },
     ],
@@ -16224,7 +16843,11 @@ export class DomHost {
           if (!this._imageClean(el)) return '';
           // its colours in Display P3 where `c` asks and the image has
           // colours past sRGB, as `w,h,display-p3|base64`
-          const px = this._imageDrawn(el)?.imagePixels?.(el, c === 'wide');
+          const px = this._imageDrawn(el)?.imagePixels?.(
+            el,
+            c === 'wide',
+            d === true,
+          );
           if (!px) return '';
           const space = px.space ? `,${px.space}` : '';
           const { buffer, byteOffset, length } = px.data;
@@ -16465,13 +17088,12 @@ export class DomHost {
     [
       'navigate',
       function (op, a, b, c, d) {
-        this._seams.navigate(
-          text(a),
-          b ? 'replace' : 'here',
-          null,
-          undefined,
-          this.navigationSource(text(a)),
-        );
+        this._seams.navigate(text(a), b ? 'replace' : 'here', null, undefined, {
+          ...this.navigationSource(text(a)),
+          // a followed link's, over the document's (HTML 7.4.2.2, "follow
+          // the hyperlink"): `no-referrer` for a `rel=noreferrer`
+          ...(text(c) && { referrerPolicy: referrerPolicyOf(text(c)) }),
+        });
         return null;
       },
     ],
@@ -16501,6 +17123,55 @@ export class DomHost {
         }
         if (b === true) parent.replacesFrame(around);
         parent.navigateFrameFrom(around, to, null);
+        return null;
+      },
+    ],
+    // a link's to a frame a document around this one's holds, by its name:
+    // a sibling of the frame this one is in, among them (HTML 7.3.1.7). Null
+    // where none has it
+    [
+      'navigateNamedAbove',
+      function (op, a, b, c, d) {
+        const from = this._node(d);
+        if (!(from instanceof Document)) return null;
+        const to = this._resolve(text(b));
+        // a `javascript:` URL only for a document of its origin-domain,
+        // whose script it runs in (`maySend`)
+        const found = this.frameNamedAbove(from, text(a));
+        const shown = found && this._s.frames.get(found.frame);
+        if (
+          shown &&
+          /^javascript:/i.test(to) &&
+          !this._sameOriginDomain(from, shown)
+        ) {
+          return true;
+        }
+        return this.navigateNamedAbove(
+          from,
+          text(a),
+          to,
+          null,
+          text(c),
+          from === this.document
+            ? this.sandbox
+            : (this._s.sandboxes.get(from) ?? 0),
+        );
+      },
+    ],
+    [
+      // `top.close()` from a frame of another origin's (HTML 7.2.2.3): where
+      // it may send the top elsewhere, by its sandboxing flags or, with
+      // none, by a gesture behind it, and the window is a script's to close
+      'closeTop',
+      function (op, a, b, c, d) {
+        let top = this.frameParent;
+        if (!top) return null;
+        const gesture = this.entries?.call('__windowActivation', null) === true;
+        if (!this.mayNavigateTop(gesture) || (!this.sandbox && !gesture)) {
+          return null;
+        }
+        while (top.frameParent) top = top.frameParent;
+        top.windows?.close(0);
         return null;
       },
     ],
@@ -16717,12 +17388,6 @@ export class DomHost {
         return this.windows?.topOpener() ?? 0;
       },
     ],
-    [
-      'windowLength',
-      function (op, a, b, c, d) {
-        return this.windows?.lengthOf(Number(a)) ?? 0;
-      },
-    ],
     // what a script reached of a window in another virtual browsing context
     // group (`WindowSlot.virtualGroup`), reported (HTML 7.1.3.3)
     [
@@ -16746,20 +17411,6 @@ export class DomHost {
         return made ?? false;
       },
     ],
-    // what a page writes into the `about:blank` a window opened with: read
-    // back as it is written, and the scripts in it run at the end
-    [
-      'writeWindow',
-      function (op, a, b, c, d) {
-        const markup = text(a);
-        this.windows?.wrote();
-        if (!b) this._fill(this.document, markup);
-        else if (/<script/i.test(markup)) {
-          this._replaceAll(this.document, this._htmlTree(markup, true));
-        }
-        return null;
-      },
-    ],
     [
       'documentOrigin',
       function (op, a, b, c, d) {
@@ -16776,90 +17427,93 @@ export class DomHost {
         return doc instanceof Document ? this._originOfDocument(doc) : 'null';
       },
     ],
-    // the frames of the document this one's frame is in, which a parent of
-    // another origin's still answers by index (HTML 7.2.3.3): how many,
-    // and the one at an index — -1 for this document's own frame, else its
-    // number there, which a message to it is addressed by (`realmAt`)
+    // the child navigables of a window of another origin (HTML 7.2.3.3), by
+    // what this realm calls that window: how many, the one at an index, the
+    // first one a name is the target name of, each by what this realm calls
+    // it (`_calls`), and the window it is in
     [
-      'parentFrames',
+      'windowFrames',
       function (op, a, b, c, d) {
-        return this._parentFrames().length;
+        const doc = this._calledDocument(Number(a));
+        return doc ? this._childNavigables(doc).length : 0;
       },
     ],
-    // and of the document at the top of them, which a frame reaches past a
-    // parent of another origin's (`__linkTop`)
     [
-      'topFrames',
+      'windowFrame',
       function (op, a, b, c, d) {
-        let top: DomHost = this;
-        while (top.frameParent) top = top.frameParent;
-        return top === this ? 0 : top.frames().length;
+        const doc = this._calledDocument(Number(a));
+        const frame = doc && this._childNavigables(doc)[Number(b)];
+        return frame ? this._calls(frame) : null;
       },
     ],
-    // a frame beside this one's sent elsewhere, as the parent sends it,
-    // but by no sandbox, which navigates no navigable but its own and
-    // those in it (HTML 7.6.5, the sandboxed navigation flag)
     [
-      'siblingNavigate',
+      'windowFrameNamed',
       function (op, a, b, c, d) {
-        const parent = this.frameParent;
-        const frame = parent?._nodes.get(Number(a));
-        if (
-          parent &&
-          frame instanceof Element &&
-          !(this.sandbox & SB_NAVIGATION) &&
-          !/^javascript:/i.test(text(b))
-        ) {
-          if (c === true) parent.replacesFrame(frame);
-          parent.navigateFrameFrom(frame, this._resolve(text(b)), null);
-        }
+        const doc = this._calledDocument(Number(a));
+        const name = text(b);
+        if (!doc || !name) return null;
+        // the first frame of each name decides, and one of another origin
+        // its container does not name so is none of the window's names
+        // (HTML 7.2.3.3, "document-tree child navigable target name
+        // property set")
+        const frame = this._childNavigables(doc).find(
+          (f) => this.frameName(f) === name,
+        );
+        return frame ? this._calls(frame) : null;
+      },
+    ],
+    [
+      'windowParent',
+      function (op, a, b, c, d) {
+        const frame = this._calledFrame(Number(a));
+        const around = frame && documentHolding(frame);
+        if (!around) return null;
+        if (around === this.document) return 's';
+        const holder = this._frameOf.get(around);
+        if (holder) return this._calls(holder);
+        if (around === this.frameParent?.document) return 0;
+        if (around === this._calledDocument(TOP_REALM)) return TOP_REALM;
+        // the document of another window of the group
+        const id = this.windows?.numberOf(around);
+        return id ? -id : null;
+      },
+    ],
+    // that window's document's global handed to this realm, where the two
+    // are of one origin-domain (`WindowOps.hand`)
+    [
+      'windowGlobal',
+      function (op, a, b, c, d) {
+        return this.windows?.hand(Number(a)) ?? false;
+      },
+    ],
+    // a frame this realm reaches through another origin's window sent
+    // elsewhere, as the document it is in sends it, but by no sandbox,
+    // which navigates no navigable but its own and those in it (HTML 7.6.5,
+    // the sandboxed navigation flag)
+    [
+      'windowGo',
+      function (op, a, b, c, d) {
+        const frame = this._calledFrame(Number(a));
+        const owner = frame && this._runs(documentHolding(frame));
+        if (!frame || !owner || /^javascript:/i.test(text(b))) return null;
+        if (this.sandbox & SB_NAVIGATION && !this._holds(frame)) return null;
+        if (c === true) owner.replacesFrame(frame);
+        owner.navigateFrameFrom(frame, this._resolve(text(b)), null);
         return null;
       },
     ],
-    // where a frame of the parent's document is among the parent's frames,
-    // by its id there, for a realm linked to its parent to name it as the
-    // parent's own window does (`siblingOf`), else -1
+    // a frame this realm calls by such a name, as the realm that runs the
+    // document it is in knows it: that realm's global handed to this one,
+    // where the two are of one origin-domain, and the frame's number there,
+    // else 0 (`farWindowOf`)
     [
-      'siblingIndex',
+      'windowHeld',
       function (op, a, b, c, d) {
-        const parent = this.frameParent;
-        const frame = parent?._nodes.get(Number(a));
-        return frame instanceof Element
-          ? this._parentFrames().indexOf(frame)
-          : -1;
-      },
-    ],
-    // a frame beside this document's, by its id in the parent's document,
-    // whose realm is of this one's origin-domain: its global handed to this
-    // realm (`handSibling`), and false where it is none
-    [
-      'siblingGlobal',
-      function (op, a) {
-        return this.handSibling?.(Number(a)) ?? false;
-      },
-    ],
-    // the first frame of the parent's document its navigable's name says,
-    // by its index among them, else -1 (`named` of a parent of another
-    // origin's)
-    [
-      'parentFrameNamed',
-      function (op, a) {
-        const name = text(a);
-        const parent = this.frameParent;
-        if (!name || !parent) return -1;
-        return this._parentFrames().findIndex(
-          (frame) => parent.frameName(frame) === name,
-        );
-      },
-    ],
-    [
-      'parentFrame',
-      function (op, a, b, c, d) {
-        const at = this._parentFrames()[Number(a)];
-        if (!at || !this.frameParent) return 0;
-        return at === this._frameOf.get(this.document)
-          ? -1
-          : this.frameParent.idOf(at);
+        const frame = this._calledFrame(Number(a));
+        const owner = frame && this._runs(documentHolding(frame));
+        return frame && owner && this.windows?.handHost(owner)
+          ? owner.idOf(frame)
+          : 0;
       },
     ],
     // a navigation planned as a task, before which the document's `load`
@@ -16884,8 +17538,102 @@ export class DomHost {
             kind === 'away' || kind === 'replace' ? kind : 'state',
             text(b),
             this.url,
+            c === true,
           );
         }
+        return null;
+      },
+    ],
+    // a traversal of this frame's document, asked of the history above it:
+    // to one of its entries, or by a number of steps. Whether the realm that
+    // keeps that history takes it (`__frameTraverse`)
+    [
+      'stepAbove',
+      function (op, a, b, c, d) {
+        const above = this._historyAbove();
+        if (!above) return false;
+        const { entries } = above.session;
+        const at = entries.findIndex((e) => e.key === text(a));
+        if (at < 0) return false;
+        const far = entries.length - 1 - at;
+        return (
+          above.parent.entries!.call('__frameTraverse', [
+            above.parent.idOf(above.frame),
+            far,
+            0,
+          ]) === true
+        );
+      },
+    ],
+    [
+      'stepAboveBy',
+      function (op, a, b, c, d) {
+        const above = this._historyAbove();
+        if (!above || typeof a !== 'number' || !a) return false;
+        return (
+          above.parent.entries!.call('__frameTraverse', [
+            above.parent.idOf(above.frame),
+            0,
+            a,
+          ]) === true
+        );
+      },
+    ],
+    // this frame's document went to one of its entries itself, or leaves for
+    // it: where the history above it is (`__frameWent`)
+    [
+      'steppedTo',
+      function (op, a, b, c, d) {
+        const above = this._historyAbove();
+        if (!above) return null;
+        const { entries } = above.session;
+        const at = entries.findIndex((e) => e.key === text(a));
+        if (at < 0) return null;
+        above.parent.entries!.call('__frameWent', [
+          above.parent.idOf(above.frame),
+          entries.length - 1 - at,
+        ]);
+        return null;
+      },
+    ],
+    // a step takes a frame whose document runs in a realm of its own to an
+    // entry of its session, by how far from its last the entry is: one of the
+    // document it shows its realm goes to itself, 'same', and another's
+    // document is loaded, 'other'. Null where its session has no such entry
+    [
+      'frameStep',
+      function (op, a, b, c, d) {
+        const frame = this._element(a);
+        const doc = this._frames.get(frame);
+        if (!doc || !this._s.realms.has(doc)) return null;
+        const session = frameSessionOf(frame);
+        const at = session.entries.length - 1 - Number(b);
+        if (Number(b) < 0 || at < 0) return null;
+        if (at === session.index) return 'same';
+        const to = session.go(at - session.index);
+        if (!to) return 'same';
+        this.navigateFrame(frame, to.url, null, '', 'traverse');
+        return 'other';
+      },
+    ],
+    // whether that entry is another document's than the one it shows
+    [
+      'frameStepsAway',
+      function (op, a, b, c, d) {
+        const { entries, current } = frameSessionOf(this._element(a));
+        const to = entries[entries.length - 1 - Number(b)];
+        return !!to && to.document !== current?.document;
+      },
+    ],
+    // the step a frame's realm asked for was canceled above it
+    [
+      'frameStepCanceled',
+      function (op, a, b, c, d) {
+        const { entries } = frameSessionOf(this._element(a));
+        const to = entries[entries.length - 1 - Number(b)];
+        const doc = this._frames.get(this._element(a));
+        const host = doc && this._s.runs.get(doc);
+        if (to) host?.entries?.call('__stepCanceled', [to.key]);
         return null;
       },
     ],
@@ -17018,6 +17766,22 @@ export class DomHost {
       },
     ],
     [
+      'initialBlank',
+      function (op, a, b, c, d) {
+        return this._initialBlank.has(this._node(a) as Document);
+      },
+    ],
+    [
+      'downloadsSandboxed',
+      function (op, a, b, c, d) {
+        const doc = this._node(a);
+        return (
+          doc instanceof Document &&
+          ((this._s.sandboxes.get(doc) ?? 0) & SB_DOWNLOADS) !== 0
+        );
+      },
+    ],
+    [
       'frameNamed',
       function (op, a, b, c, d) {
         const frame = navigableFor(this.document, text(a));
@@ -17112,6 +17876,7 @@ export class DomHost {
         const written = JSON.parse(text(a)) as {
           entries?: unknown;
           index?: unknown;
+          step?: unknown;
         } | null;
         if (!written || !Array.isArray(written.entries)) return null;
         writeSession(
@@ -17121,6 +17886,7 @@ export class DomHost {
               !!e && typeof e === 'object',
           ),
           Number(written.index) || 0,
+          typeof written.step === 'number' ? written.step : undefined,
         );
         return null;
       },
@@ -17135,21 +17901,31 @@ export class DomHost {
       'vtOutbound',
       function (op, a, b, c, d) {
         const size = typeof a === 'string' && a ? a : null;
-        const handle = this._handle as Partial<HandleInternals> | null;
+        this._outboundPending = false;
+        // the realm's own document's, or a frame's it runs
+        const doc = b ? (this._node(b) as Document) : this.document;
+        const own = doc === this.document;
+        const handle = (
+          own ? this._handle : this._drawing(doc)
+        ) as Partial<HandleInternals> | null;
         const token = size ? (handle?.transitionOutbound?.() ?? null) : null;
         // a frame's by its element, which the document shown in the frame
         // in its place is in: each document a frame shows has a session
         // of its own, which the next does not share
-        if (this.ownFrame) {
-          if (size && !this.originless) {
-            this.shared.frameTransitions.set(this.ownFrame, {
-              origin: this.origin,
+        const frame = own ? this.ownFrame : (this._frameOf.get(doc) ?? null);
+        if (frame) {
+          const origin = own ? this.origin : this._originOfDocument(doc);
+          if (size && !this.originless && origin !== 'null') {
+            this.shared.frameTransitions.set(frame, {
+              origin,
               size,
               token,
               at: Date.now(),
             });
-          } else this.shared.frameTransitions.delete(this.ownFrame);
-        } else if (this.arrival) outboundParams(this.arrival, size, token);
+          } else this.shared.frameTransitions.delete(frame);
+        } else if (own && this.arrival) {
+          outboundParams(this.arrival, size, token);
+        }
         return null;
       },
     ],
@@ -17179,6 +17955,25 @@ export class DomHost {
         return this.ownFrame ? `frame:${taken.size}` : taken.size;
       },
     ],
+    // which of the document's frames one was, of those put in before the
+    // document loaded, by which a step back to it finds it again
+    [
+      'frameNth',
+      function (op, a, b, c, d) {
+        return this._frameNths.get(this._element(a)) ?? -1;
+      },
+    ],
+    // the frames loaded at the entry they were left at since this was last
+    // asked, each by which it was
+    [
+      'framesRestored',
+      function (op, a, b, c, d) {
+        const now = this._framesRestored.splice(0);
+        return now
+          .map(([nth, frame]) => `${nth}:${this.idOf(frame)}`)
+          .join(' ');
+      },
+    ],
     [
       'sessionPlan',
       function (op, a, b, c, d) {
@@ -17198,9 +17993,12 @@ export class DomHost {
           key: typeof plan?.key === 'string' ? plan.key : undefined,
           navState:
             typeof plan?.navState === 'string' ? plan.navState : undefined,
+          step: typeof plan?.step === 'number' ? plan.step : undefined,
           textDirective: this._sendTextDirective(),
           ...((type === 'push' || type === 'replace') && {
-            initiator: this._navigationInitiator(),
+            initiator: this._navigationInitiator(
+              typeof plan?.url === 'string' ? plan.url : '',
+            ),
           }),
         });
         return null;
@@ -17403,7 +18201,12 @@ export class DomHost {
       function (op, a, b, c, d) {
         // an opaque origin talks to itself, whatever else is opaque
         const key = `${this.originless ? this._token : this.storageKey()} ${text(b)}`;
-        const end = { id: Number(a), tell: this._channelTold };
+        const end = {
+          id: Number(a),
+          tell: this._channelTold,
+          frozen: () => !!this.entries?.frozen,
+          evict: () => this.letGo?.(),
+        };
         this._channels.set(Number(a), { key, end });
         // a worker's channels are its page process's (`HostSeams.broadcast`),
         // which keys an opaque one by the worker: every thread's host.ts
@@ -17798,6 +18601,12 @@ export class DomHost {
       'fullyActive',
       function (op, a, b, c, d) {
         return this._fullyActive();
+      },
+    ],
+    [
+      'documentActive',
+      function (op, a, b, c, d) {
+        return this._documentActive(this._node(a) as Document);
       },
     ],
     // a close request cancelled spent the user's activation it stood on,
@@ -18429,6 +19238,16 @@ export class DomHost {
         this._imageDrawn(target)?.askImage?.(target);
         this._imageUpdateOwed(target);
       }
+      // and a `<use>`'s, which asks for the document it names an element of
+      // while it is in one (SVG 2, 5.6)
+      if (
+        (name === 'href' || name === 'xlink:href') &&
+        target instanceof Element &&
+        tagOf(target) === 'use' &&
+        this._inDocument(target)
+      ) {
+        this._imageDrawn(target)?.askImage?.(target);
+      }
       // a `<source>` before an `<img>` in a `<picture>` says which image it
       // shows, so its attributes are the `<img>`'s relevant mutations too
       // (HTML 4.8.4.3.8), connected or not
@@ -18884,6 +19703,21 @@ export class DomHost {
     }
   }
 
+  /** What asked for the pointer's capture last, until a script takes it out
+   *  of the document: put back in the same call, it has lost the capture all
+   *  the same (Pointer Events 3, 10.5). */
+  private _captureOf: AnyNode | null = null;
+  private _captureOut(removed: readonly AnyNode[]): void {
+    let at = this._captureOf;
+    while (at) {
+      if (removed.includes(at)) {
+        this._captureOf = null;
+        return;
+      }
+      at = at instanceof ShadowRoot ? at.host : at.parent;
+    }
+  }
+
   /** Whether what a script took out held the focused element: it lost the
    *  focus as it went (`_focusFixedUp`). */
   private _focusRemoved(removed: readonly AnyNode[]): void {
@@ -18922,6 +19756,7 @@ export class DomHost {
     this._tell(parent, change);
     if (removed.length) {
       if (!this._moving) this._focusRemoved(removed);
+      if (!this._moving && this._captureOf) this._captureOut(removed);
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();
       for (const node of removed) forgetParsedForms(node);
@@ -18930,6 +19765,9 @@ export class DomHost {
     if (added.length || removed.length) this._styleBlockChanged(parent);
     if (added.length || removed.length) {
       this._pictureMutated(parent, added, removed, next);
+    }
+    if (removed.length) {
+      this._toldSelectedness(selectedTakenOut(parent, removed, previous));
     }
     if (added.length) this._optionsInserted(added);
     if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);
@@ -19405,6 +20243,7 @@ export class DomHost {
             { ...options, pseudos } as Parameters<typeof compile>[1],
             keeps ? undefined : (scope as Element),
           ) as unknown as (el: Element) => boolean,
+        xml,
       );
     // what `:is()` and `:where()` forgive is taken out of them where the
     // selector does not compile as it is, and a `:has()` in a `:has()` is
@@ -19675,6 +20514,41 @@ export class DomHost {
     return null;
   }
 
+  /** The document in a frame each CSS animation and transition the page was
+   *  listed is of, by its run's key: what the page does to one is its own
+   *  view's to do. None for the realm's own document's. */
+  private readonly _cssDocuments = new Map<number, Document>();
+
+  /** The view that runs the animation or the transition of a key. */
+  private _cssView(key: Primitive): Partial<HandleInternals> | null {
+    const at = this._cssDocuments.get(Number(key));
+    return at
+      ? (this._drawing(at) as Partial<HandleInternals> | null)
+      : this._handle;
+  }
+
+  /** What the view that draws an element, or a document, lists of either:
+   *  the realm's own document's for none. */
+  private _cssListed<T extends { key: number }>(
+    id: Primitive,
+    ask: (
+      view: Partial<HandleInternals>,
+      el: Element | null,
+    ) => T[] | undefined,
+  ): T[] {
+    const node = id ? this._node(id) : null;
+    const el = node && isElement(node) ? node : null;
+    const at = node && treeRootOf(node);
+    const view = node
+      ? (this._drawing(node) as Partial<HandleInternals> | null)
+      : this._handle;
+    const list = (view && ask(view, el)) ?? [];
+    if (at instanceof Document && at !== this.document) {
+      for (const { key } of list) this._cssDocuments.set(key, at);
+    }
+    return list;
+  }
+
   private _drawing(node: AnyNode): HtmlHandle | null {
     const at = treeRootOf(node);
     if (at === this.document) return this._seams.handle;
@@ -19723,6 +20597,8 @@ export class DomHost {
         size,
         this._documentBase(at),
         this.encodingOfDocument(at),
+        frame,
+        !!((this._s.sandboxes.get(at) ?? 0) & SB_SCRIPTS),
       ) ?? null;
     if (view) this._viewlessViews.set(at, { view, ...size });
     else this._viewlessViews.delete(at);
@@ -20167,7 +21043,9 @@ export class DomHost {
       change.oldValue !== undefined &&
       change.attributeName !== undefined &&
       !SAME_VALUE_STATEFUL.has(change.attributeName) &&
-      (change.target as Element).attribs?.[change.attributeName] ===
+      (change.attributeName === 'class'
+        ? classOf(change.target as Element)
+        : (change.target as Element).attribs?.[change.attributeName]) ===
         change.oldValue
     ) {
       return;
@@ -20185,6 +21063,7 @@ export class DomHost {
       this._changes.push(change);
       return;
     }
+    if (this._xml.has(doc)) this._objectSized(doc, change);
     if (this._s.drawn.has(doc)) {
       let list = this._s.changes.get(doc);
       if (!list) this._s.changes.set(doc, (list = []));
@@ -20427,6 +21306,10 @@ export class DomHost {
      *  that runs in a realm of its own says of itself, its address as it
      *  stands — after a `pushState` — and its policy. */
     source: Document | FrameSource | null = null,
+    policies = how ? null : this._initiatorPolicies(url, source),
+    /** The realm whose code asked, where it no longer runs: what an
+     *  `about:blank` takes its origin from (`navigateFrameFrom`). */
+    asked: DomHost | null = null,
   ): void {
     if (!this._loadsFrame(frame)) return;
     // a `javascript:` URL loads nothing: its script runs in the document the
@@ -20458,13 +21341,7 @@ export class DomHost {
     // what the referrer is made from, read before the frame lets the
     // document go
     if (source instanceof Document) {
-      this._frameSources.set(frame, {
-        url:
-          this._originOfDocument(source) === 'null'
-            ? null
-            : this._documentUrl(source) || null,
-        policy: this.referrerPolicyOfDocument(source),
-      });
+      this._frameSources.set(frame, this.frameSourceOf(source));
     } else if (source) this._frameSources.set(frame, source);
     else this._frameSources.delete(frame);
     this._carryStorageAccess(frame, url, source, how === 'reload');
@@ -20480,6 +21357,8 @@ export class DomHost {
     ) {
       this._frameSent.delete(frame);
     } else this._frameSent.set(frame, url === 'about:blank' ? null : url);
+    if (policies) this._policySources.set(frame, { url, policies });
+    else if (!how) this._policySources.delete(frame);
     // an `about:blank` takes the origin and the base URL of the document
     // that sent the frame there, as they are now (HTML 7.4.2.2, "navigate":
     // the initiator origin snapshot and the about base URL): the frame's own
@@ -20497,16 +21376,17 @@ export class DomHost {
       const by =
         source instanceof Document
           ? { host: this as DomHost, doc: source }
-          : (() => {
-              const running = incumbentEntries();
-              const host = (running && ENTRY_HOSTS.get(running)) || this;
-              return { host, doc: host.document };
-            })();
-      const initiator = {
-        origin: by.host._originOfDocument(by.doc),
-        base: by.host._documentBase(by.doc),
-        root: by.host._originRoot(by.doc),
-      };
+          : source?.policies && source.host
+            ? // a document that says it asked, as a link's does
+              {
+                host: source.host,
+                doc: source.document ?? source.host.document,
+              }
+            : (() => {
+                const host = asked ?? runningHost() ?? source?.host ?? this;
+                return { host, doc: host.document };
+              })();
+      const initiator = by.host._blankInitiator(by.doc);
       this._blankInitiators.set(frame, initiator);
       this._blankInitiated.set(frame, initiator);
     } else this._blankInitiators.delete(frame);
@@ -20528,14 +21408,19 @@ export class DomHost {
     post: FramePost | null,
     referrerPolicy = '',
     /** The frame's own document, where it is what asked: what its
-     *  referrer is made from, rather than this one. */
-    source: Document | null = null,
+     *  referrer is made from, rather than this one; or what a document that
+     *  is not this realm's says of itself. */
+    source: Document | FrameSource | null = null,
   ): void {
     const doc = this._frames.get(frame);
     if (!doc || !this._s.realms.has(doc) || !this.windows) {
       this.navigateFrame(frame, url, post, referrerPolicy, '', source);
       return;
     }
+    // whose policies a local document has, as this is asked for, and whose
+    // code asked, which no longer runs in the task that goes on
+    const policies = this._initiatorPolicies(url, source);
+    const asked = runningHost();
     setTimeout(() => {
       if (this._disposed) return;
       // a frame that has gone on to another document since is sent there
@@ -20544,7 +21429,18 @@ export class DomHost {
         this._frames.get(frame) === doc && this._loadsFrame(frame)
           ? this.windows?.navigateFrame(this.idOf(frame), url, !!post)
           : undefined;
-      if (said !== 'done') this.navigateFrame(frame, url, post, referrerPolicy);
+      if (said !== 'done') {
+        this.navigateFrame(
+          frame,
+          url,
+          post,
+          referrerPolicy,
+          '',
+          source instanceof Document ? null : source,
+          policies,
+          asked,
+        );
+      }
     }, 0);
   }
 
@@ -20864,9 +21760,49 @@ export class DomHost {
       // whose referrer is its creator's URL, unredacted by any policy (HTML
       // 7.3.1.2, "create a new browsing context", step 13)
       this._s.referrers.set(doc, this._documentUrl(this._ownerOf(frame)));
+      this._restoreFrame(frame);
       this._loadFrame(frame, false, null, inserted);
     }
     return this._scriptable(frame) ? doc : null;
+  }
+
+  /** Which of the document's frames each was, of those put in before it
+   *  loaded (`frameNth`), and the next. */
+  private readonly _frameNths = new WeakMap<Element, number>();
+  private _nextFrame = 0;
+  /** Those loaded where a step back to the document left them, and what it
+   *  left: read from the entry once, as the first frame goes in. */
+  private _framesRestored: [number, Element][] = [];
+  /** Whether the document is completely loaded, after which a frame put in
+   *  is none of those it was left with: set by the runner. */
+  completed = false;
+  private _framesLeftAt: Map<number, { name: string; url: string }> | null =
+    null;
+
+  /**
+   * A frame of a document a step came back to, going in: sent to the entry
+   * it was at when the document was left, rather than to what its attributes
+   * name (HTML 7.4.1, "nested histories"), where it is the frame it was, by
+   * its place among them and its name. An entry of a `srcdoc` document, which
+   * only the attribute can make, is left to it.
+   */
+  private _restoreFrame(frame: Element): void {
+    if (
+      this.completed ||
+      (frame.name !== 'iframe' && frame.name !== 'frame') ||
+      this._ownerOf(frame) !== this.document
+    ) {
+      return;
+    }
+    const nth = this._nextFrame;
+    this._nextFrame += 1;
+    this._frameNths.set(frame, nth);
+    this._framesLeftAt ??= framesLeftAt(this.arrival);
+    const left = this._framesLeftAt.get(nth);
+    if (!left || left.name !== (frame.attribs.name ?? '')) return;
+    this._framesRestored.push([nth, frame]);
+    if (/^about:srcdoc/i.test(left.url)) return;
+    this._frameSent.set(frame, left.url);
   }
 
   /** Whether this document's scripts reach a frame's document (HTML 7.2.3.1,
@@ -21024,7 +21960,7 @@ export class DomHost {
     // 7.3.1.2)
     setQuirksDocument(doc, true);
     this._keepFocusIn(frame, doc);
-    this._frames.set(frame, doc);
+    this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
     this._takeContainer(frame, doc);
     this._s.sandboxes.set(doc, this._frameSandbox(frame));
@@ -21213,6 +22149,7 @@ export class DomHost {
     // navigation began, whatever a page sets after (Permissions Policy 9.4)
     this._s.startedContainers.set(frame, this._containerAttributes(frame));
     this._s.startedFramePolicies.set(frame, iframePolicyOf(frame));
+    this._startedPolicies.delete(frame);
     // and so are its sandboxing flags (HTML 7.4.2.2, "navigate": the
     // container's flags as the navigation begins), which a `sandbox` set
     // straight after the frame went in changes nothing of (WPT's
@@ -21415,6 +22352,17 @@ export class DomHost {
       : src && /^blob:/i.test(src)
         ? this._blobResponse(src)
         : null;
+    // whose policies a local document it brings has, where they are not this
+    // document's: what made the blob, or what sent the frame there
+    const sentBy = this._frameSent.has(frame)
+      ? this._policySources.get(frame)
+      : undefined;
+    const policies = blob
+      ? BLOB_POLICIES.get(blob)
+      : sentBy && sentBy.url === src
+        ? sentBy.policies
+        : undefined;
+    if (policies) this._startedPolicies.set(frame, policies);
     // another origin's frame is loaded where the browser draws frames, to
     // run in a realm of its own, at its own origin, which reaches this one
     // as one window of another origin reaches another; elsewhere nothing of
@@ -21500,6 +22448,21 @@ export class DomHost {
           this._blankInitiators.delete(frame);
           if (initiator) this._s.blankInitiators.set(blank, initiator);
           if (blankAt) this._frameAt.set(frame, blankAt);
+          // of another document's origin than the one around it, it runs in
+          // a realm of its own, which tells its `load` and arrives in the
+          // frame's session as any document with one does
+          if (this._blankApart(frame, blank)) {
+            this._frameLoaded(
+              frame,
+              blank,
+              blankAt ?? 'about:blank',
+              'text/html',
+              false,
+              loaded,
+              this._s.sandboxes.get(blank) ?? 0,
+            );
+            return;
+          }
           // the next entry of the frame's session as it is put in, before
           // anything the page does next can send the frame on from it: left
           // to its view, which mounts a render later, a page that sent the
@@ -21781,13 +22744,15 @@ export class DomHost {
         // what its last request was referred as: worked out again for where
         // a redirect took it, under the same policy (Fetch 4.4, step 14)
         const landedReferrer =
-          referrer && response.url && response.url !== asked
-            ? determineReferrer(
-                referrer,
-                response.url,
-                referrerPolicy || 'strict-origin-when-cross-origin',
-              )
-            : referrer;
+          response.referred !== undefined
+            ? response.referred
+            : referrer && response.url && response.url !== asked
+              ? determineReferrer(
+                  referrer,
+                  response.url,
+                  referrerPolicy || 'strict-origin-when-cross-origin',
+                )
+              : referrer;
         this._s.referrers.set(doc, landedReferrer ?? '');
         // its own policy, which a frame's document with no realm of its own
         // has only from here
@@ -21906,7 +22871,7 @@ export class DomHost {
       const bytes = host.entries?.call('__blobBytes', [url]);
       if (typeof bytes !== 'string') return null;
       const type = host.entries?.call('__blobType', [url]);
-      return {
+      const answer: FetchResponse = {
         url: src,
         status: 200,
         statusText: 'OK',
@@ -21915,6 +22880,8 @@ export class DomHost {
         body: '',
         bytes: Buffer.from(bytes, 'base64'),
       };
+      BLOB_POLICIES.set(answer, host.policyContainerOf(host.document));
+      return answer;
     };
     for (let host: DomHost | null = this; host; host = host.frameParent) {
       if (host !== this && !this._sameOrigin(src)) break;
@@ -22206,16 +23173,26 @@ export class DomHost {
    * left the document — and unloads in this realm (HTML 7.4.2.4) while the
    * frame still shows it, where it is one of this realm's that the page has
    * reached: one with a realm of its own unloads as its runner goes, and a
-   * frame's initial `about:blank` is never shown.
+   * frame's initial `about:blank` is never shown. `next` is where the
+   * document shown in its place came from, where there is one, which its
+   * window's `pageswap` is told of.
    */
-  private _unloadFrameDocument(frame: Element): void {
+  private _unloadFrameDocument(
+    frame: Element,
+    { gone = false, next }: { gone?: boolean; next?: string } = {},
+  ): void {
     const old = this._frames.get(frame);
+    for (const [key, at] of this._cssDocuments) {
+      if (at === old) this._cssDocuments.delete(key);
+    }
     if (!old || !this.entries || this._disposed || !this._ids.has(old)) return;
     if (this._initialBlank.has(old) || this._s.realms.has(old)) return;
     this._framesShown.delete(frame);
     // what it kept the screen on for goes with it, whatever it says
     this._wakeLetGo(old);
-    this.entries.call('__unloadDocument', [this.idOf(old)]);
+    const swap =
+      next === undefined ? null : { url: next, type: 'push', frame: true };
+    this.entries.call('__unloadDocument', [this.idOf(old), swap, gone]);
   }
 
   /** The frames in the document showing one of this realm's documents,
@@ -22229,7 +23206,8 @@ export class DomHost {
   private _framesLeft(): void {
     this._framesGone = false;
     for (const frame of [...this._framesShown]) {
-      if (!this._loadsFrame(frame)) this._unloadFrameDocument(frame);
+      if (!this._loadsFrame(frame))
+        this._unloadFrameDocument(frame, { gone: true });
     }
     // and its navigable is destroyed (HTML 4.8.5, the iframe's removing
     // steps): `frameList` is strong, and through `frames` and `runs` held
@@ -22283,20 +23261,39 @@ export class DomHost {
     // — and where a service worker can have it for a client, which a secure
     // page's frame of its own origin is, whether or not a scope holds it yet:
     // its `navigator` has to answer for it, and it can be claimed
+    // — and where it is another origin's and holds frames, which this realm
+    // loads none of (`_holdsFrames`): a scriptless page of another origin
+    // showed each frame in it blank (WPT's
+    // svg-filter-render-cross-origin-frame-in-cross-origin-frame)
     this._s.sandboxes.set(doc, sandbox);
+    const read = this._frameMarkup.get(doc);
+    this._frameMarkup.delete(doc);
     const scripted =
       (type === 'text/html' || isXmlType(type)) && hasScripts(doc);
     const realm =
       !!this._seams.drawsFrames &&
       !(sandbox & SB_SCRIPTS) &&
       (scripted ||
+        this._blankApart(frame, doc) ||
         (!!this._seams.serviceWorkers &&
           this._secureContext() &&
           !(sandbox & SB_ORIGIN) &&
-          this._sameOrigin(address)));
+          this._sameOrigin(address)) ||
+        (!(sandbox & SB_ORIGIN) &&
+          address !== 'about:srcdoc' &&
+          !this._sameOrigin(address) &&
+          hasFrames(doc)));
     if (realm) this._s.realms.add(doc);
+    // its scripts run as its parser meets them, seeing what came before
+    // them and no more (HTML 13.2.6.4.8), so its markup is read by the view
+    // that draws it, as a page's is: what it was read for here was only
+    // whether it has any
+    if (realm && scripted && read && type === 'text/html') {
+      for (const kid of doc.children.slice()) DomUtils.removeElement(kid);
+      parseInto(doc, read.markup, read.srcdoc);
+    }
     // the one it shows unloads first, while it is still the frame's
-    this._unloadFrameDocument(frame);
+    this._unloadFrameDocument(frame, { next: address });
     if (this._disposed) return;
     // HTML has a frame's `load` wait for its document to be completely
     // loaded (13.2.7, "the end"), images and all, which only the view the
@@ -22305,7 +23302,7 @@ export class DomHost {
     const owed = !realm && this._waitsForView(frame);
     if (owed) this._loadsOwed.set(doc, loaded);
     this._keepFocusIn(frame, doc);
-    this._frames.set(frame, doc);
+    this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
     this._takeContainer(frame, doc);
     this._frameAt.set(frame, address);
@@ -22313,9 +23310,10 @@ export class DomHost {
     this._s.framesChanged();
     if (realm) {
       // told as the realm is linked to this one, an entry of the page's
-      if (scripted) this._goLive(doc);
+      if (scripted || drawnAsDocument(doc)) this._goLive(doc);
       return;
     }
+    if (drawnAsDocument(doc)) this._goLive(doc);
     // the dictionaries its response names, which no runner of its own asks
     // for (`headerDictionaries`)
     this.headerDictionaries(this.responseHeadersOf(doc), address);
@@ -22491,7 +23489,14 @@ export class DomHost {
    *  of its input, read once what the parse waits for has run. */
   private _frameClose(doc: Document): boolean {
     const into = this._writtenRealms.get(doc);
-    if (into) return into.closeOwn();
+    if (into) {
+      // a script it was written with, still on its way, holds its `load` and
+      // so the page's (HTML 4.8.5, what delays the container document's load
+      // event), until its realm has told the frame's (`frameLoaded`)
+      const frame = this._frameOf.get(doc);
+      if (frame && this._loadsFrame(frame)) this._framesLoading.add(frame);
+      return into.closeOwn();
+    }
     const parser = this._openParsers.get(doc);
     if (!parser) return false;
     const { source, text } = parser;
@@ -22560,6 +23565,10 @@ export class DomHost {
         this._frameParsed(doc, parser);
         const held = parser.source.held;
         if (!held) break;
+        if (!this._preparable(doc, held)) {
+          parser.source.resume(held);
+          continue;
+        }
         if (scriptUrlOf(held) !== null) {
           this._frameFetch(doc, parser, held, () => {
             parser.source.resume(held);
@@ -22715,6 +23724,19 @@ export class DomHost {
     next();
   }
 
+  /** Whether a script the parser of `doc` ended is one to prepare (HTML
+   *  4.12.1.1, "prepare the script element"): it is in the document. One an
+   *  earlier script took out with what it was in is not started, and runs
+   *  where a script puts it back; one moved to another document before its
+   *  end tag is started, and runs nowhere. */
+  private _preparable(doc: Document, el: Element): boolean {
+    const root = shadowIncludingRoot(el);
+    if (root === doc) return true;
+    if (this._isDocument(root)) this.inert.add(el);
+    else this._frameParserMade.delete(el);
+    return false;
+  }
+
   /** One of a frame's scripts run, in the page's realm with the frame's
    *  window and document for its globals (`__frameScript`), as a script
    *  of the frame's parser: what it writes goes in after it. */
@@ -22725,6 +23747,8 @@ export class DomHost {
     code: string | null,
     url = this.url,
   ): void {
+    // one with no source is prepared as it is run
+    if (code === null && !this._preparable(doc, el)) return;
     if (this.inert.has(el)) return;
     this.inert.add(el);
     if (!isClassicScriptType(scriptTypeOf(el))) return;
@@ -22860,6 +23884,8 @@ export class DomHost {
     }
     this._s.realms.add(doc);
     this._framesShown.delete(frame);
+    // its realm tells the frame's `load`, which holds the page's
+    if (this._loadsFrame(frame)) this._framesLoading.add(frame);
     this._s.framesChanged();
     return true;
   }
@@ -22979,6 +24005,16 @@ export class DomHost {
       return;
     }
     if (frame.name === 'embed' && !this._embedLoads(frame)) return;
+    // an `<object>` that is not rendered shows its fallback, and loads what
+    // it names once it is (HTML 4.8.7, step 2)
+    if (
+      frame.name === 'object' &&
+      this._seams.drawsFrames &&
+      !this._plugInRendered(frame)
+    ) {
+      this._objectShown(frame, 'fallback');
+      return;
+    }
     if (!this._loadsFrame(frame)) return;
     // one put back in that had a document took it out with it: taking a frame
     // out of the document destroys its navigable, and putting it in makes a
@@ -23021,8 +24057,8 @@ export class DomHost {
     this._frameAt.delete(frame);
   }
 
-  /** The `<embed>`s with an address that are not rendered yet, each looked
-   *  at again after a paint (`embedsPainted`). */
+  /** The `<embed>`s and the `<object>`s with an address that are not
+   *  rendered yet, each looked at again after a paint (`embedsPainted`). */
   private _embedsWaiting = new Set<Element>();
 
   /**
@@ -23038,16 +24074,36 @@ export class DomHost {
     if (!src || !this._seams.drawsFrames || /^javascript:/i.test(src)) {
       return false;
     }
+    return this._plugInRendered(embed);
+  }
+
+  /** Whether an `<embed>` or an `<object>` is rendered now; one that is not
+   *  is looked at again after each paint. */
+  private _plugInRendered(el: Element): boolean {
+    this._embedsWaiting.delete(el);
     // a handle that cannot say has no document to hold it back
-    const rendered = this._seams.handle.embedRendered?.(embed);
+    const rendered = this._seams.handle.embedRendered?.(el);
     if (rendered === undefined || rendered) return true;
-    this._embedsWaiting.add(embed);
+    this._embedsWaiting.add(el);
     return false;
   }
 
-  /** A paint: an `<embed>` that was not rendered may be now, its sheets in
-   *  or a script having shown it; and a frame's view may be mounted, or
-   *  known never to be (`_awaitView`). */
+  /** What a script changed may render an `<embed>` or an `<object>` that
+   *  waits with no paint to say so: an `<object>` with no fallback shown is
+   *  an empty box. Looked at once a frame's time after, and not at all where
+   *  none waits. */
+  private _lookAtEmbeds(): void {
+    if (!this._embedsWaiting.size || this._embedsLook || this._disposed) return;
+    this._embedsLook = setTimeout(() => {
+      this._embedsLook = null;
+      if (!this._disposed) this.embedsPainted();
+    }, 16);
+  }
+  private _embedsLook: ReturnType<typeof setTimeout> | null = null;
+
+  /** A paint: an `<embed>` or an `<object>` that was not rendered may be
+   *  now, its sheets in or a script having shown it; and a frame's view may
+   *  be mounted, or known never to be (`_awaitView`). */
   embedsPainted(): void {
     for (const embed of [...this._embedsWaiting]) {
       this._embedsWaiting.delete(embed);
@@ -23139,6 +24195,20 @@ export class DomHost {
         }
         if (el.name === 'style') {
           this._contextlessStyle(el);
+          // judged as it goes in (HTML 4.2.6, "update a style block"), a
+          // shadow tree's as much as the document's, which a page waits to
+          // hear of: left to whatever next read the document's sheets, one in
+          // a closed tree was told of by nothing
+          if (
+            this.csp.policies.length &&
+            tagOf(el) === 'style' &&
+            isStyleOrScript(el) &&
+            styleIsCss(el) &&
+            DomUtils.textContent(el) &&
+            this._isDocument(shadowIncludingRoot(el))
+          ) {
+            this._styleSheetAllowed(el);
+          }
           continue;
         }
         // a `content-language` pragma sets the document's language as it
@@ -24007,6 +25077,13 @@ export class DomHost {
     }
     return allowed;
   }
+  /** And of what a page's markup made, `innerHTML`'s, put in at `parent`: a
+   *  violation is told of where the page set it, and not of where something
+   *  came to run it. */
+  private _judgeSet(parent: AnyNode, kids: readonly AnyNode[]): void {
+    if (!this.csp.policies.length) return;
+    if (this._ownerOf(parent) === this.document) this._judgeMade(kids);
+  }
   /** The `on…` attributes of what the parser made, judged as they were set
    *  there. */
   private _judgeMade(made: readonly AnyNode[]): void {
@@ -24091,7 +25168,7 @@ export class DomHost {
       tell: (v, target) => this._tellViolation(v, target),
       send: (to, body, type) => this._sendReport(to, body, type),
       headers: this.responseHeadersOf(doc),
-      inherited: local ? this.csp : null,
+      inherited: local ? (this._s.policyContainers.get(doc) ?? this.csp) : null,
       nonceOf: (el) => this.nonceOf(el),
       cssomWrote: (el) => this._styleByCssom.get(el),
     });
@@ -24294,6 +25371,14 @@ export class DomHost {
     el: Element,
     pseudo: ComputedPseudo,
   ): Record<string, string> | null {
+    // what a shadow tree holds is styled by its tree's own sheets and
+    // inherits from its host, which the view that draws the document knows
+    // and the cascade made here of the document's `<style>`s does not
+    let top: AnyNode = el;
+    while (top.parent) top = top.parent;
+    if (top instanceof ShadowRoot) {
+      return this._drawing(el)?.computedStyle(el, pseudo) ?? null;
+    }
     const style = this._frameComputed(el, pseudo);
     if (!style) return null;
     const read = cssomStyle(style, 1, null);
@@ -24307,13 +25392,21 @@ export class DomHost {
     // cssom/computed-style-002)
     const view = this._drawing(el);
     const used = view?.computedStyle(el, pseudo);
+    // and what an animation or a transition runs is the view's, which runs
+    // them: the cascade here has either at rest
+    const moves =
+      (view as Partial<HandleInternals> | null)?.animatedAround?.(el) ?? null;
     if (used) {
       for (const key of Object.keys(read)) {
         // only where the cascade could not say: a length it resolved is
         // current, where the view's box may be from before a page's seek or
         // resize it has not laid out yet (WPT's css-animations/responsive/
         // fill-forwards-viewport-units, a frame's filled `vw`)
-        if (comesFromBox(key) && key in used && !resolvedLength(read[key])) {
+        if (
+          key in used &&
+          (moves || comesFromBox(key)) &&
+          (moves === 'running' || !resolvedLength(read[key]))
+        ) {
           read[key] = used[key];
         }
       }
@@ -24571,8 +25664,16 @@ export class DomHost {
     // is never in quirks mode (HTML 13.2.6.4.1)
     if (!srcdoc && this._treeRead) keepQuirks(this._treeRead, doc);
     this._documents.add(doc);
+    if (live) this._frameMarkup.set(doc, { markup, srcdoc });
     return doc;
   }
+
+  /** The markup of a document made for a frame the browser draws, until the
+   *  frame shows it (`_frameLoaded`). */
+  private readonly _frameMarkup = new WeakMap<
+    Document,
+    { markup: string; srcdoc: boolean }
+  >();
 
   /**
    * Markup parsed as HTML's fragment parsing parses it in `context` (HTML
@@ -24952,22 +26053,75 @@ export class DomHost {
    *  `about:blank` that navigation makes takes its origin, its base, its
    *  `document.domain` and its policies (`SessionInitiator`). Another window
    *  of this one's origin-domain may be what asks, through its `location`. */
-  private _navigationInitiator(): SessionInitiator {
-    const running = incumbentEntries();
-    const found = running && ENTRY_HOSTS.get(running);
+  private _navigationInitiator(url: string): SessionInitiator {
+    const found = runningHost();
     const by = found && !found._disposed ? found : this;
-    let creator: string;
+    const made = by._blankInitiator(by.document).by;
+    // a `blob:` document's policies are those of what made the blob
+    const blob = /^blob:/i.test(url) ? this._blobPolicies(url) : null;
+    return blob ? { ...made, csp: blob, embedderPolicy: blob.embedder } : made;
+  }
+
+  /** What a document of this realm's is as it navigates a window or a frame
+   *  to `about:blank` (`SessionInitiator`). */
+  private _blankInitiator(doc: Document): BlankInitiator {
+    const own = doc === this.document;
+    const origin = this._originOfDocument(doc);
+    let base: string;
     try {
-      creator = by._documentBase(by.document);
+      base = this._documentBase(doc);
     } catch {
-      creator = by.url;
+      base = this.url;
     }
+    const root = this._originRoot(doc);
     return {
-      creator,
-      creatorOrigin: by.opaqueOrigin,
-      creatorDocument: by._originRoot(by.document),
-      csp: by.csp,
+      origin,
+      base,
+      root,
+      by: {
+        // an address of its origin's: its own, or for a frame's document of
+        // this realm's one that says no more than that origin
+        creator:
+          own || origin === this._origin()
+            ? (this.creator ?? this.url)
+            : `${origin}/`,
+        creatorBase: base,
+        creatorOrigin: own ? this.opaqueOrigin : origin === 'null' ? doc : null,
+        creatorDocument: root,
+        csp: this.csp,
+        embedderPolicy: this.embedderPolicy,
+        referrerPolicy: own
+          ? this.documentReferrerPolicy()
+          : this.referrerPolicyOfDocument(doc),
+      },
     };
+  }
+
+  /** The document that navigated a frame to the `about:blank` it shows,
+   *  as it was (`SessionInitiator`), where one did. */
+  blankInitiatorOf(doc: Document): SessionInitiator | null {
+    return this._s.blankInitiators.get(doc)?.by ?? null;
+  }
+
+  /**
+   * Whether an `about:blank` a frame of this realm's was navigated to is a
+   * document of a realm of its own, though it has no script: one whose
+   * origin another document gave it than the one around it (HTML 7.4.2.2).
+   * This realm's window for it would be another origin's to reach, with
+   * this one's globals under it, or none it could; and its policies and its
+   * `document.domain` are that document's, where a frame of this realm's
+   * has this one's.
+   */
+  private _blankApart(frame: Element, blank: Document): boolean {
+    if (!this._seams.drawsFrames) return false;
+    if ((this._s.sandboxes.get(blank) ?? 0) & (SB_SCRIPTS | SB_ORIGIN)) {
+      return false;
+    }
+    const initiated = this._s.blankInitiators.get(blank);
+    const around = documentHolding(frame);
+    return (
+      !!initiated && !!around && initiated.root !== this._originRoot(around)
+    );
   }
 
   /** The document's base URL (HTML 2.4.1), which an inline module script
@@ -25304,10 +26458,13 @@ export class DomHost {
    *  policy in its head says (WPT's `inline-style-attribute-on-html`). */
   private _policedBefore(el: Element): boolean {
     if (this.csp.policies.some((p) => p.source !== 'meta')) return true;
+    // an element in a shadow tree is where its host is, since a `<meta>` is
+    // before nothing in another tree: a style put in one was held by none
+    const stands = outermostHost(el);
     // domutils answers where its first node is from its second: PRECEDING
     // is a `<meta>` before the element, which never holds it
     return this._cspMetas.some(
-      (meta) => DomUtils.compareDocumentPosition(meta, el) & 2,
+      (meta) => DomUtils.compareDocumentPosition(meta, stands) & 2,
     );
   }
   /** The `<meta>` policies the parser has put in the head: those before
@@ -25359,19 +26516,47 @@ export class DomHost {
     return originOf(this.url) || 'null';
   }
 
+  /** The violations told once the scripts the document's parse met have run,
+   *  while they are held (`holdViolations`). */
+  private _violationsHeld: (() => void)[] | null = null;
+  /** A frame's document is parsed whole before any of its scripts run, and
+   *  its images are asked for with them still to come: what a policy refused
+   *  of those is held until they have, as a script before the image is
+   *  listening by the time a browser asks for it (WPT's
+   *  inheritance/iframe-srcdoc-inheritance). */
+  holdViolations(held: boolean): void {
+    const told = this._violationsHeld;
+    if (held === !!told) return;
+    this._violationsHeld = held ? [] : null;
+    for (const tell of told ?? []) setTimeout(tell, 0);
+  }
+
   /** A violation told to the page a task later (CSP 3, 5.3, step 2): at its
    *  element, which the page fires it at where it is in its document, or at
    *  the document. */
-  private _tellViolation(v: CspViolation, target: Element | null): void {
+  private _tellViolation(
+    v: CspViolation,
+    target: Element | null,
+    /** The document whose policy it is, where one it left is no target of
+     *  it: told of an element moved into a frame since, it is the
+     *  document's (CSP 3, 5.5, "report a violation", step 3). */
+    of: Document | null = null,
+  ): void {
     const id = target ? this.idOf(target) : 0;
     // what the document refused before its realm came is told once it has
     const tell = (tries: number): void => {
       if (this._disposed) return;
+      if (this._violationsHeld) {
+        this._violationsHeld.push(() => tell(0));
+        return;
+      }
       if (!this.entries) {
         if (tries < 500) setTimeout(() => tell(tries + 1), 10);
         return;
       }
-      this.entries.call('__cspViolation', [JSON.stringify(v), id]);
+      const left = of && target && shadowIncludingRoot(target) !== of;
+      const at = left ? 0 : id;
+      this.entries.call('__cspViolation', [JSON.stringify(v), at]);
     };
     setTimeout(() => tell(0), 0);
   }
@@ -25617,22 +26802,117 @@ export class DomHost {
     return this.url;
   }
 
-  /** The frames of the document this one's frame is in, in tree order: the
-   *  children its window's indices count. */
-  private _parentFrames(): Element[] {
-    const parent = this.frameParent?.document;
-    if (!parent) return [];
+  /** A document's child navigables (HTML 7.2.3.3), whichever realm runs it:
+   *  the frames its window's indices count, in the order they were put in
+   *  (`frameInserted`), as the facade lists its own (`childFramesOf`). */
+  private _childNavigables(doc: Document): Element[] {
+    const owner = this._runs(doc);
     const out: Element[] = [];
     const walk = (node: AnyNode): void => {
       for (const child of (node as ParentNode).children ?? []) {
         if (child.type !== 'tag') continue;
         const el = child as Element;
-        if (el.name === 'iframe' || el.name === 'frame') out.push(el);
+        if (
+          el.name === 'iframe' || el.name === 'frame'
+            ? !owner?._framesPending.has(el)
+            : (el.name === 'object' || el.name === 'embed') &&
+              this._holdsDocument(el)
+        ) {
+          out.push(el);
+        }
         walk(el);
       }
     };
-    walk(parent);
-    return out;
+    walk(doc);
+    return out.sort((a, b) => frameOrderOf(a) - frameOrderOf(b));
+  }
+
+  /** Whether an `<object>` or an `<embed>` holds a document it was answered
+   *  with: its initial `about:blank` is no child navigable of either, which
+   *  has none until a document comes, and none where its load failed. */
+  private _holdsDocument(el: Element): boolean {
+    const doc = this._frames.get(el);
+    return (
+      !!doc &&
+      !this._initialBlank.has(doc) &&
+      !this._s.mediaTypes.get(doc)?.startsWith('image/')
+    );
+  }
+
+  /** The host of the realm that runs a document of the page's: its own, or
+   *  the nearest around it with one. */
+  private _runs(doc: Document | null | undefined): DomHost | null {
+    for (let at = doc, depth = 0; at && depth < 64; depth++) {
+      const host = this._s.runs.get(at);
+      if (host && host.document === at && !host._disposed) return host;
+      const frame = this._frameOf.get(at);
+      at = frame && documentHolding(frame);
+    }
+    return null;
+  }
+
+  /** Whether a frame is somewhere in this document, however deep. */
+  private _holds(frame: Element): boolean {
+    let at: Element | undefined = frame;
+    for (let depth = 0; at && depth < 64; depth++) {
+      const around = documentHolding(at);
+      if (around === this.document) return true;
+      at = around ? this._frameOf.get(around) : undefined;
+    }
+    return false;
+  }
+
+  /**
+   * What this realm calls the window of a frame of the page's, wherever it
+   * is, which the facade makes its window of (`windowCalled`) and the host
+   * finds it by (`_calledFrame`, `realmAt` in `popups.ts`): `'s'` for this
+   * document's own, 0 for the realm's around it, a frame's id for one in a
+   * document of this realm's, `SIBLING` and its id there for one in a
+   * document of the parent realm's, and else `DEEP_REALM` and its number.
+   * One name a window, so that a page has one window for it however it came
+   * by it, a message's `source` among the ways.
+   */
+  private _calls(frame: Element): Primitive {
+    const doc = this._frames.get(frame);
+    const parent = this.frameParent;
+    if (doc && doc === this.document) return 's';
+    if (doc && doc === parent?.document) return 0;
+    const owner = this._runs(documentHolding(frame));
+    if (owner === this) return this.idOf(frame);
+    if (owner && owner === parent) return SIBLING + owner.idOf(frame);
+    return DEEP_REALM + frameNumberOf(frame);
+  }
+
+  /** The frame a name of `_calls`' is of. */
+  private _calledFrame(name: number): Element | null {
+    let found: unknown = null;
+    if (name >= SIBLING) found = this.frameParent?._nodes.get(name - SIBLING);
+    else if (name >= DEEP_REALM && name < TOP_REALM) {
+      return this.frameNumbered(name - DEEP_REALM);
+    } else if (name > 0 && name < DEEP_REALM) found = this._nodes.get(name);
+    return found instanceof Element ? found : null;
+  }
+
+  /** The frame of a number of `frameNumberOf`'s, in any window of the
+   *  group. */
+  frameNumbered(number: number): Element | null {
+    for (const frame of this._s.frameList) {
+      if (FRAME_NUMBERS.get(frame) === number) return frame;
+    }
+    return null;
+  }
+
+  /** The document a window this realm has a name for shows. */
+  private _calledDocument(name: number): Document | null {
+    if (name < 0) return this.windows?.documentOf(-name) ?? null;
+    if (name === 0) return this.frameParent?.document ?? null;
+    if (name === TOP_REALM) {
+      let top: DomHost = this;
+      while (top.frameParent) top = top.frameParent;
+      return top.document;
+    }
+    const frame = this._calledFrame(name);
+    return (frame && this._frames.get(frame)) ?? null;
   }
 
   /** This host's token, which its storage changes carry. */
@@ -26837,11 +28117,168 @@ export class DomHost {
    *  brought: its first `about:blank`. */
   private _takeContainer(frame: Element, doc: Document): void {
     const started = this._s.startedContainers.get(frame);
+    // a navigated blank that runs in a realm of its own is put in twice
+    if (!started && this._s.containers.has(doc)) return;
     this._s.startedContainers.delete(frame);
     this._s.containers.set(doc, started ?? this._containerAttributes(frame));
     const policy = this._s.startedFramePolicies.get(frame);
     this._s.startedFramePolicies.delete(frame);
     this._s.framePolicies.set(doc, policy ?? iframePolicyOf(frame));
+    const policies = this._startedPolicies.get(frame);
+    this._startedPolicies.delete(frame);
+    if (policies) this._s.policyContainers.set(doc, policies);
+  }
+  /** Whose policies the local document a frame's navigation brings takes, as
+   *  the navigation begins (`_loadFrame`), and until its document is in. */
+  private readonly _startedPolicies = new WeakMap<Element, PolicyContainer>();
+  /** Whose policies the local URL each frame was last sent to brings: a step
+   *  back or a reload that comes to it again finds them too. */
+  private readonly _policySources = new WeakMap<
+    Element,
+    { url: string; policies: PolicyContainer }
+  >();
+
+  /** The policies of a document of this tree's, as they stand. */
+  policyContainerOf(doc: Document): PolicyContainer {
+    let csp: PageCsp<Element> = this.csp;
+    if (doc !== this.document) {
+      const realm = this._realmOf(doc);
+      if (realm && realm !== this && realm.document === doc) {
+        return realm.policyContainerOf(doc);
+      }
+      const own = this.frameStylePolicies(doc);
+      own?.policed();
+      csp = own?.csp ?? csp;
+    }
+    if (csp === this.csp) this.cspScan();
+    return {
+      policies: [...csp.policies],
+      upgradeInherited: csp.upgradeInherited,
+      embedder: this.embedderPolicy,
+    };
+  }
+
+  /** What a frame's document of this realm's says of itself to what it sends
+   *  elsewhere (`navigateFrame`). */
+  frameSourceOf(doc: Document): FrameSource {
+    if (doc === this.document) {
+      return {
+        url: this.referrerSourceUrl(),
+        policy: this.documentReferrerPolicy(),
+        policies: this.policyContainerOf(doc),
+        host: this,
+      };
+    }
+    return {
+      url:
+        this._originOfDocument(doc) === 'null'
+          ? null
+          : this._documentUrl(doc) || null,
+      policy: this.referrerPolicyOfDocument(doc),
+      policies: this.policyContainerOf(doc),
+      host: this,
+      document: doc,
+    };
+  }
+
+  /** Whose policies a frame sent to `url` takes them of, where the document
+   *  that brings has no response of its own: `source`, or the document of the
+   *  realm whose code is running (HTML 7.4.2.2, "navigate": the initiator
+   *  policy container). Null for a URL with a response, and a `blob:`, whose
+   *  creator's it has. */
+  private _initiatorPolicies(
+    url: string,
+    source: Document | FrameSource | null,
+  ): PolicyContainer | null {
+    if (!/^(?:about:blank(?:[?#]|$)|data:)/i.test(url)) return null;
+    if (source instanceof Document) return this.policyContainerOf(source);
+    if (source?.policies) return source.policies;
+    const host = runningHost() ?? source?.host ?? this;
+    return host.policyContainerOf(host.document);
+  }
+
+  /** The policies of the document that made the blob at `url`, or null. */
+  private _blobPolicies(url: string): PolicyContainer | null {
+    const blob = this._blobResponse(url);
+    return (blob && BLOB_POLICIES.get(blob)) ?? null;
+  }
+
+  /** Send a frame a document around this one holds, by its name, to `url`,
+   *  for a link or a form of `from`, a document of this realm's: whether
+   *  there is one. A sandbox navigates nothing but itself and what it holds
+   *  (HTML 7.4.2.1, "allowed by sandboxing to navigate"), so its link goes
+   *  nowhere there. */
+  navigateNamedAbove(
+    from: Document,
+    name: string,
+    url: string,
+    post: FramePost | null,
+    referrerPolicy: string,
+    sandbox: number,
+  ): boolean {
+    const found = this.frameNamedAbove(from, name);
+    if (!found) return false;
+    if (!(sandbox & SB_NAVIGATION)) {
+      const source = this.frameSourceOf(from);
+      found.host.navigateFrameFrom(
+        found.frame,
+        url,
+        post,
+        referrerPolicy,
+        source,
+      );
+    }
+    return true;
+  }
+
+  /** A frame a document around this one holds, by its name, which a link, a
+   *  form or `window.open()` in this one may choose (HTML 7.3.1.7, "find a
+   *  navigable by target name"): `from` is the document whose link it is, of
+   *  this realm's, and it has to be familiar with the frame, by the origin of
+   *  the frame's document or of the one that holds it. */
+  frameNamedAbove(
+    from: Document,
+    name: string,
+  ): { host: DomHost; frame: Element } | null {
+    if (!name || name.startsWith('_')) return null;
+    const origin = this._docOrigin(from);
+    if (origin === 'null') return null;
+    const search = (host: DomHost, doc: Document) => {
+      const frame = navigableFor(doc, name);
+      if (typeof frame === 'string') return null;
+      const shown = host._frames.get(frame);
+      return host._docOrigin(doc) === origin ||
+        (shown && host._docOrigin(shown) === origin)
+        ? { host, frame }
+        : null;
+    };
+    let host: DomHost = this;
+    let doc: Document | null = from;
+    for (;;) {
+      const frame: Element | undefined =
+        doc === host.document
+          ? host.frameParent?._frameOf.get(host.document)
+          : host._frameOf.get(doc);
+      if (!frame) return null;
+      if (doc === host.document) host = host.frameParent!;
+      doc = host._ownerOf(frame);
+      const found = search(host, doc);
+      if (found) return found;
+    }
+  }
+
+  /** The frame that shows the document a frame is in, and the realm that
+   *  loads it, or null where that document is in none: what `_parent` names
+   *  in a frame in a frame. */
+  frameAround(frame: Element): { host: DomHost; frame: Element } | null {
+    const doc = this._ownerOf(frame);
+    if (doc !== this.document) {
+      const around = this._frameOf.get(doc);
+      return around ? { host: this, frame: around } : null;
+    }
+    const parent = this.frameParent;
+    const around = parent?._frameOf.get(doc);
+    return parent && around ? { host: parent, frame: around } : null;
   }
 
   /** What a frame's container policy is read from (Permissions Policy
@@ -26917,10 +28354,33 @@ export class DomHost {
   }
 
   /** Whether the document is still where a user can see it: not one whose
-   *  frame has gone. */
+   *  frame has gone, or a frame that one is in, or that a frame it is in
+   *  shows no more (HTML 7.3.3, "fully active"). */
   private _fullyActive(): boolean {
-    const frame = this._frameOf.get(this.document);
-    return !frame || shadowIncludingRoot(frame) instanceof Document;
+    let frame = this._frameOf.get(this.document);
+    for (let steps = 0; frame && steps < 64; steps += 1) {
+      const root = shadowIncludingRoot(frame);
+      if (!(root instanceof Document)) return false;
+      frame = this._frameOf.get(root);
+      if (frame && this._frames.get(frame) !== root) return false;
+    }
+    return true;
+  }
+
+  /** Whether a document of a browsing context is fully active (HTML 7.3.3),
+   *  whichever realm runs it: the one its frame shows, that frame in a
+   *  document that is, up to a window's own. Null for one that has none. */
+  private _documentActive(doc: Document): boolean | null {
+    let at = doc;
+    for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
+      const frame = this._frameOf.get(at);
+      if (!frame) return this._realmOf(at)?.document === at ? true : null;
+      if (this._frames.get(frame) !== at) return false;
+      const around = shadowIncludingRoot(frame);
+      if (!(around instanceof Document)) return false;
+      at = around;
+    }
+    return true;
   }
 
   private _recordersHeld: PageRecorders | null = null;
@@ -27354,7 +28814,8 @@ export class DomHost {
    * from, whose type is believed where the store knows it — a service
    * worker's answer, or a CORS request's — and by where it came from in the
    * end where not. A video has its pixels in no case (`drawnPixels`), so one
-   * that says it asked by CORS is taken at its word.
+   * that says it asked by CORS is taken at its word, and any other goes by
+   * the addresses its fetch went through.
    */
   private _imageClean(el: Element): boolean {
     if (el.name !== 'video') {
@@ -27367,8 +28828,11 @@ export class DomHost {
         this._ownImage(url),
       );
     }
+    const answered = this._mediaClean.get(el);
+    if (answered !== undefined) return answered;
     if (el.attribs.crossorigin !== undefined) return true;
-    return this._ownImage(this._resolve(el.attribs.src ?? ''));
+    const way = this._mediaWay.get(el) ?? [this._resolve(el.attribs.src ?? '')];
+    return way.every((url) => this._ownImage(url));
   }
 
   /** Whether what came from `url` is this document's own to read: its
@@ -27969,30 +29433,23 @@ export class DomHost {
    *  null where none controls the document, or the worker lets it go to
    *  the network. */
   private async _mediaFromWorker(
-    url: string,
-    destination: string,
+    request: PageRequest,
     signal: AbortSignalLike,
   ): Promise<FetchResponse | null> {
-    if (!this.serviceClient?.controlled || !/^https?:/i.test(url)) return null;
-    const request: PageRequest = {
-      url,
-      method: 'GET',
-      headers: [
-        ['accept', '*/*'],
-        ['range', 'bytes=0-'],
-      ],
-      body: null,
-      mode: 'no-cors',
-      credentials: 'include',
-      destination,
-      uaHeaders: ['range'],
-    };
+    if (!this.serviceClient?.controlled || !/^https?:/i.test(request.url)) {
+      return null;
+    }
     const answered = await this.serviceClient.fetch(
       this._forWorker(request),
       signal,
     );
     if (!answered) return null;
-    if (answered.type === 'opaqueredirect') {
+    // an opaque answer is no answer to a CORS request (Fetch 4.3, "HTTP
+    // fetch", step 5.5): a video with a `crossorigin` fails to load by one
+    if (
+      answered.type === 'opaqueredirect' ||
+      (answered.type === 'opaque' && request.mode !== 'no-cors')
+    ) {
       release(answered);
       throw new TypeError('Failed to fetch');
     }
@@ -28001,6 +29458,7 @@ export class DomHost {
 
   private _mediaFetch(el: Element, load: number, url: string): void {
     this._mediaFetches.get(el)?.abort();
+    this._mediaClean.delete(el);
     const controller = new AbortController();
     this._mediaFetches.set(el, controller);
     const id = this.idOf(el);
@@ -28013,6 +29471,7 @@ export class DomHost {
     const run = async (): Promise<void> => {
       // held to `media-src` before it is asked for (CSP 3, 4.1.2)
       const destination = tagOf(el) === 'audio' ? 'audio' : 'video';
+      const cors = corsSetting(el.attribs.crossorigin);
       this.cspScan(el);
       // sent securely where the document's policies upgrade insecure
       // requests (Fetch 4.1, main fetch, step 4), and where it is mixed
@@ -28029,9 +29488,12 @@ export class DomHost {
       // is, which WPT's fetch/metadata element-audio and element-video hold
       // to in their downgrade-upgrade chain, where that port answers no TLS
       const first = url;
+      const way = [url];
+      this._mediaWay.set(el, way);
       const nextHop = (to: string): string | null => {
         let next = this.csp.upgrade(to);
         if (upgraded && insecureUrl(next)) next = upgradedUrl(next);
+        way.push(next);
         return this.csp.request({ url: first, destination }, el, [next])
           ? next
           : null;
@@ -28059,8 +29521,28 @@ export class DomHost {
         this._markTiming(clock, {
           name: first,
           initiatorType: tagOf(el),
-          mode: 'no-cors',
+          mode: cors ? 'cors' : 'no-cors',
         });
+      };
+      // a potential-CORS request by its `crossorigin` (HTML 2.5.4 and
+      // 4.8.11.5, the resource fetch algorithm), from its start, as a browser
+      // asks for a media resource, so the server answers a range it can go on
+      // with
+      const request: PageRequest = {
+        url,
+        method: 'GET',
+        headers: [
+          ['accept', '*/*'],
+          ['range', 'bytes=0-'],
+        ],
+        body: null,
+        stream: true,
+        mode: cors ? 'cors' : 'no-cors',
+        credentials: cors === 'anonymous' ? 'same-origin' : 'include',
+        redirect: 'follow',
+        destination,
+        uaHeaders: ['range'],
+        element: el,
       };
       let response: FetchResponse;
       // a `data:` or a `blob:` URL is read here, as a frame's document is:
@@ -28091,44 +29573,59 @@ export class DomHost {
           // page's `fetch` does (Fetch 4.3, "HTTP fetch"): its answer is
           // the media's, opaque or not, since only this host reads it
           const worker = await this._mediaFromWorker(
-            url,
-            destination,
+            request,
             controller.signal,
           );
-          // from its start, as a browser asks for a media resource, so the
-          // server answers a range it can go on with (HTML 4.8.11.5)
-          response =
-            worker ??
-            (await this._fetchSeam(
-              {
-                url,
-                method: 'GET',
-                headers: [
-                  ['accept', '*/*'],
-                  ['range', 'bytes=0-'],
-                ],
-                body: null,
-                stream: true,
-                // a media element's request is `no-cors`, with its cookies
-                credentials: 'include',
-                mode: 'no-cors',
-                destination,
-                nextHop,
-              },
-              controller.signal,
-            ));
+          if (cors && !worker) {
+            // each hop held to CORS, as a page's `fetch` is
+            const hops = this._hops(request);
+            let step = hops.next();
+            while (!step.done) {
+              const sent = performance.now();
+              const answered = await this._fetchSeam(
+                step.value,
+                controller.signal,
+              );
+              step = hops.next(
+                this._stamped(clock, step.value, sent, answered),
+              );
+            }
+            response = step.value;
+          } else {
+            response =
+              worker ??
+              (await this._fetchSeam(
+                {
+                  url,
+                  method: request.method,
+                  headers: request.headers,
+                  body: null,
+                  stream: true,
+                  // a media element's request is `no-cors`, with its cookies
+                  credentials: 'include',
+                  mode: 'no-cors',
+                  destination,
+                  nextHop,
+                },
+                controller.signal,
+              ));
+            clock.hops.push({
+              url: response.url || url,
+              sent: clock.start,
+              answered: performance.now(),
+              status: response.status,
+              headers: response.headers,
+            });
+          }
+          // what a canvas it is drawn in is told of it: a worker's answer by
+          // its type, whatever address it was asked for at
+          if (worker) this._mediaClean.set(el, worker.type !== 'opaque');
         } catch {
           timeIt(true);
           tell('failed');
           return;
         }
-        clock.hops.push({
-          url: response.url || url,
-          sent: clock.start,
-          answered: performance.now(),
-          status: response.status,
-          headers: response.headers,
-        });
+        way.push(response.url || url);
         timeEnd = timeIt;
       }
       if (controller.signal.aborted) {
@@ -28327,6 +29824,7 @@ export class DomHost {
     // a controlled client's request goes to its worker before CORS asks
     // anything of it (Fetch 4.3, "HTTP fetch")
     if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
+      if (clock) clock.worker = performance.now();
       const answered = await this.serviceClient.fetch(
         this._forWorker(request),
         signal,
@@ -28416,7 +29914,7 @@ export class DomHost {
       if (
         !this.csp.request(
           { url: request.url, destination: request.destination ?? '' },
-          null,
+          request.element ?? null,
           hop.url === request.url ? [] : [hop.url],
         )
       ) {
@@ -28665,6 +30163,7 @@ export class DomHost {
           hop.url,
           headerOf(response.headers, 'location'),
           response.status,
+          referrerPolicyOfHeaders(response.headers),
         );
       }
       const next = nextHop(
@@ -28704,11 +30203,16 @@ export class DomHost {
     // the registrations of the key the frame's document will have, a third
     // party's apart from its first party's
     const storageKey = this.storageKeyOfFrame(request.url);
+    // the worker of the last hop alone, of a way with several
+    if (clock) delete clock.worker;
     // no origin of its own to be a client of any scope in
     if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url, storageKey)) {
       // what crosses to the worker's thread is data: the hop a redirect
       // makes is asked of again as its answer comes back
       const { nextHop: _hop, ...data } = request;
+      // timed from here as the worker's, and to the end of its answer
+      const asked = performance.now();
+      if (clock) clock.worker = asked;
       const answered = await keeper.navigation(
         {
           ...data,
@@ -28738,8 +30242,24 @@ export class DomHost {
         const location = opaque
           ? (answered.location ?? null)
           : redirectOf(answered.status, answered.headers);
+        clock?.hops.push({
+          url: answered.url || request.url,
+          sent: asked,
+          answered: performance.now(),
+          status,
+          headers: opaque ? [] : answered.headers,
+          worker: true,
+        });
         if (location !== null && isRedirectStatus(status)) {
           release(answered);
+          // which says what the rest of the way is referred under (Fetch
+          // 4.4, "HTTP-redirect fetch", step 15)
+          const policy = opaque
+            ? answered.redirectPolicy
+            : referrerPolicyOfHeaders(answered.headers);
+          const under: FetchRequest = policy
+            ? { ...request, referrerPolicy: policy as ReferrerPolicy }
+            : request;
           const next = nextHop(
             {
               url: answered.url || request.url,
@@ -28759,13 +30279,17 @@ export class DomHost {
           if (hash >= 0 && !next.url.includes('#')) {
             next.url += request.url.slice(hash);
           }
-          return this._navigationFetch(
-            { ...request, ...next, ...rereferred(request, next.url) },
+          const sent = { ...under, ...next, ...rereferred(under, next.url) };
+          const landed = await this._navigationFetch(
+            sent,
             signal,
             sandbox,
             hops + 1,
             clock,
           );
+          return landed.referred === undefined
+            ? { ...landed, referred: sent.referrer }
+            : landed;
         }
         const bytes = await wholeBytes(answered);
         return {
@@ -28890,7 +30414,7 @@ export class DomHost {
   private _forWorker(request: PageRequest): HtmlServiceWorkerRequest {
     // the URL's credentials are the network's to send, and no worker's to
     // read
-    const { userinfo: _userinfo, ...rest } = request;
+    const { userinfo: _userinfo, element: _element, ...rest } = request;
     // its referrer as main fetch determined it before the worker heard it,
     // under its own policy or its client's, which its `referrerPolicy` then
     // says (Fetch 4.1, steps 8 and 9): handed the client's address as it
@@ -28950,6 +30474,7 @@ export class DomHost {
         response.url || request.url,
         response.location ?? null,
         response.redirectStatus ?? 0,
+        response.redirectPolicy,
       );
     }
     return {
@@ -29000,6 +30525,7 @@ export class DomHost {
     url: string,
     location: string | null,
     status: number,
+    policy = '',
     /** Its body, which a navigation that is sent nowhere shows. */
     bytes?: Uint8Array,
   ): FetchResponse {
@@ -29020,6 +30546,7 @@ export class DomHost {
         ...(bytes ? { bytes } : {}),
         location,
         redirectStatus: status,
+        ...(policy && { redirectPolicy: policy }),
       }),
     };
   }
@@ -29042,6 +30569,7 @@ export class DomHost {
   private _heldHead(held: number): typeof OPAQUE_HEAD & {
     location?: string | null;
     redirectStatus?: number;
+    redirectPolicy?: string;
     rangeRequested?: boolean;
   } {
     const kept = this._opaques.get(held);
@@ -29057,6 +30585,7 @@ export class DomHost {
       url: kept.url,
       location: kept.location ?? null,
       redirectStatus: kept.redirectStatus ?? 0,
+      ...(kept.redirectPolicy && { redirectPolicy: kept.redirectPolicy }),
     };
   }
 
@@ -29103,6 +30632,7 @@ export class DomHost {
         redirect.url,
         redirect.location,
         redirect.status,
+        '',
         bytes,
       );
     }
@@ -29118,13 +30648,23 @@ export class DomHost {
       op: string;
       held?: number;
       f?: number;
-      head?: { location?: unknown; redirectStatus?: unknown };
+      head?: {
+        location?: unknown;
+        redirectStatus?: unknown;
+        redirectPolicy?: unknown;
+      };
     };
     if (m.op !== 'respond' || m.held === undefined) {
       // where a redirect goes is the host's to say, never a realm's
-      if (m.head && ('location' in m.head || 'redirectStatus' in m.head)) {
+      if (
+        m.head &&
+        ('location' in m.head ||
+          'redirectStatus' in m.head ||
+          'redirectPolicy' in m.head)
+      ) {
         delete m.head.location;
         delete m.head.redirectStatus;
+        delete m.head.redirectPolicy;
         scope.service(JSON.stringify(m));
       } else scope.service(said);
       return;

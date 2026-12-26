@@ -42,6 +42,7 @@ import { lengthIn, parseTransform, webkitLengths } from './transform.js';
 import { parseMathFactor } from './calc.js';
 import { parseFilter } from './filter.js';
 import {
+  POINTER_EVENTS,
   borderImageTakes,
   cascadeTakes,
   containerNamesOf,
@@ -65,6 +66,7 @@ import {
 } from './animation.js';
 import {
   backgroundSpecified,
+  filterSpecified,
   positionSpecified,
 } from './backgrounds-specified.js';
 import {
@@ -777,7 +779,7 @@ export function specifiedValue(
   }
   // a filter list, or `none` (Filter Effects 1, 5), and a corner's shapes
   // (CSS Borders 4, 3.9): refused where the cascade would refuse them,
-  // kept as written where it would take them
+  // and a list with a math function in it kept as written
   if (name === 'filter' || name === 'backdrop-filter') {
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
@@ -792,7 +794,9 @@ export function specifiedValue(
         ? null
         : undefined;
     }
-    return parseFilter(word, CHECK) === undefined ? null : undefined;
+    return parseFilter(word, CHECK) === undefined
+      ? null
+      : filterSpecified(word);
   }
   // a corner's shape at its shortest, and a shorthand's as its longhands
   // compose back
@@ -870,6 +874,11 @@ export function specifiedValue(
       }
     }
     return undefined;
+  }
+  if (name === 'pointer-events') {
+    const word = value.trim().toLowerCase();
+    if (CSS_WIDE.test(word)) return undefined;
+    return word === 'none' || POINTER_EVENTS.has(word) ? word : null;
   }
   if (name === 'user-select' || name === '-webkit-user-select') {
     const word = value.trim().toLowerCase();
@@ -2540,10 +2549,12 @@ const SCALE_FUNCTIONS = new Set([
 ]);
 
 /**
- * A transform list the cascade takes, written as Chromium writes it back
- * (CSS Transforms 1, 9): a scale's and a skew's name in lower case, a scale's
- * percentages as numbers and a bare nought angle in degrees. Where a
- * function is none of these, it is as written.
+ * A transform list the cascade takes, written as the engines write it back
+ * (CSS Transforms 1, 9): each function by its name as the specification has
+ * it, `scaleX` and `matrix3d`, a scale's percentages as numbers and a bare
+ * nought angle in degrees. WPT's parsing/transform-valid asks for `scalex`
+ * and `skewx`, which no engine writes, and transform-interpolation-inline-
+ * value for `scaleX`, which each does.
  */
 function transformText(word: string): string {
   if (word.toLowerCase() === 'none') return 'none';
@@ -2552,11 +2563,8 @@ function transformText(word: string): string {
   let m: RegExpExecArray | null;
   let rest = word;
   while ((m = fns.exec(word))) {
-    // Chromium writes a scale's and a skew's names in lower case, and
-    // every other as written
     const lower = m[1].toLowerCase();
-    const name =
-      SCALE_FUNCTIONS.has(lower) || lower.startsWith('skew') ? lower : m[1];
+    const name = lower.replace(/[xyz]$/, (axis) => axis.toUpperCase());
     let args = m[2]
       .split(',')
       .map((a) => a.trim())
