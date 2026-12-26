@@ -267,7 +267,11 @@ export function readEffect(
       offsets: [offset],
       declarations,
       easing: easing === 'linear' ? null : easing,
-      ...(composite !== 'replace' ? { composite } : {}),
+      // one that says `replace` keeps it where its effect composites, or the
+      // sample's own would take its place (`compositing`)
+      ...(composite !== 'replace' || timing.composite !== 'replace'
+        ? { composite }
+        : {}),
     });
   }
   return {

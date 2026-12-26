@@ -28102,6 +28102,31 @@ metric(
   },
 );
 
+test("a keyframe's composite replaces its effect's, a replace as much as an add", async () => {
+  // Web Animations 1, 5.4.4, and WPT's
+  // web-animations/animation-model/combining-effects/effect-composition
+  const doc = await hosted(
+    '<p id="d" style="margin-left: 10px">x</p><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'var half = function (frames, options, later) {' +
+      '  var a = d.animate(frames, options); if (later) a.effect.composite = later;' +
+      '  a.currentTime = 50; r.push(getComputedStyle(d).marginLeft); a.cancel(); };' +
+      'var own = function (first) { return [{ marginLeft: "10px", composite: first }, { marginLeft: "20px" }]; };' +
+      '["add", "accumulate"].forEach(function (composite) {' +
+      '  half(own("replace"), { duration: 100, composite: composite });' +
+      '  half(own("replace"), 100, composite);' +
+      '  half(own("auto"), { duration: 100, composite: composite });' +
+      '  half(own(composite), 100); });' +
+      'document.getElementById("out").textContent = r.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '20px 20px 25px 20px 20px 20px 25px 20px',
+    doc.logs.join('\n'),
+  );
+});
+
 metric(
   'a drawing a script changes while it is out of the document is drawn as it is when it comes back',
   async () => {
