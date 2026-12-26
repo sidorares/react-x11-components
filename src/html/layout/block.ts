@@ -977,7 +977,7 @@ function escapes(tree: BoxTree): boolean {
     if (!heldBack(tree, box)) continue;
     if (box.style.position === 'fixed' || box.topLayer) return true;
     if (box.style.top === AUTO && box.style.bottom === AUTO) continue;
-    const containing = placedIn(box);
+    const containing = placedAround(box);
     if (containing && !heldBack(tree, containing)) return true;
   }
   return false;
@@ -1529,7 +1529,7 @@ function noteBlockers(
         !box.topLayer &&
         box.style.position !== 'fixed' &&
         !placedByAnchor(box.style)
-          ? placedIn(box)
+          ? placedAround(box)
           : null;
       if (!placed || !movesWithFlow(box, containing)) {
         let at: Box | null = box;
@@ -1989,7 +1989,7 @@ function escapingHolders(tree: BoxTree): Set<Box> {
     if (!fixed && box.style.top === AUTO && box.style.bottom === AUTO) {
       continue;
     }
-    const containing = fixed ? null : placedIn(box);
+    const containing = fixed ? null : placedAround(box);
     for (let at = box.parent; at && at !== containing; at = at.parent) {
       if (holders.has(at)) break;
       holders.add(at);
@@ -15560,7 +15560,7 @@ function heldByTurn(box: Box, containing: Box): Box | null {
 
 /** The box an absolute box is placed against (`positionedContaining`),
  *  which a frame it is held by for its turn alone is not (`heldByTurn`). */
-function placedIn(box: Box): Box | null {
+function placedAround(box: Box): Box | null {
   let containing = containingBlockFor(box);
   for (let at = box; containing;) {
     const root = heldByTurn(at, containing);
