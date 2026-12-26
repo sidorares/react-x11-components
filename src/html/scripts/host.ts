@@ -7850,16 +7850,15 @@ export class DomHost {
       // to the top-level document, which is this realm's own but where the
       // realm is a frame's: its view is the top realm's
       const top = !this._s.frameOf.has(parent);
-      let topHost: DomHost = this;
-      while (top && topHost.frameParent) topHost = topHost.frameParent;
-      const parentView = (
-        parent === this.document
-          ? this._seams.handle
-          : (this._s.drawn.get(parent) ??
-            (top && topHost.document === parent
-              ? topHost._seams.handle
-              : undefined))
-      ) as (HtmlHandle & Partial<HandleInternals>) | undefined;
+      const parentView =
+        // a frame's between them may have a realm of its own, whose view
+        // draws it (WPT's intersection-observer/same-origin-grand-child-
+        // iframe): with none, what it held was in no root
+        (
+          parent === this.document
+            ? this._seams.handle
+            : (this._viewOfDoc(parent) ?? undefined)
+        ) as (HtmlHandle & Partial<HandleInternals>) | undefined;
       const at = parentView?.intersectionsOf?.([frame], null, margin)
         ?.targets[0];
       const style = parentView?.computedStyle(frame, null);
