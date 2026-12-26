@@ -16539,6 +16539,8 @@ export class HtmlViewNode extends Node {
      *  its layers: it may have come over a widget, or gone from over one
      *  (`controlRectsOf`). */
     let covers = false;
+    // whether the pointer comes to pass over a box, or not to (`passedOver`)
+    let passes = false;
     /** Whether `el`, or an element it is in, was `display: none`, and is
      *  with what this restyle made: none of it was drawn, nor is. */
     const unseenBefore = (el: Element): boolean => {
@@ -16966,6 +16968,7 @@ export class HtmlViewNode extends Node {
       next.set(box, style);
       restyled.push([box, style]);
       if (!covers && coverChange(box.style, style)) covers = true;
+      if (box.style.pointerEvents !== style.pointerEvents) passes = true;
       // a lifted box's pixels are its layer's: its hole needs no repaint
       if (ink && !(this._lifted.size && this._insideLifted(box))) {
         inked.add(box);
@@ -17240,7 +17243,11 @@ export class HtmlViewNode extends Node {
     // a box a drag's layout left where it was for drawing nothing, shown:
     // set aside, nothing finds it until a layout places it
     if (showsUnseen(tree)) relayout = true;
-    if (moved.length || widgets || (covers && tree.controls.length)) {
+    if (
+      moved.length ||
+      widgets ||
+      ((covers || passes) && tree.controls.length)
+    ) {
       this._reportControls();
     }
     // which areas are visible, and where the watched ones are
@@ -17264,7 +17271,7 @@ export class HtmlViewNode extends Node {
     // videos, placed every one of them again at each frame of its
     // translation
     const near = (boxes: readonly Box[]): boolean =>
-      reorders || reaches || boxesMeet(boxes, inks);
+      reorders || reaches || passes || boxesMeet(boxes, inks);
     if (tree.media.length && near(tree.media)) this._reportMedia();
     if (tree.embedded.length && near(tree.embedded)) this._reportEmbedded();
     // an anchor `visibility` hid or showed hides or shows what
@@ -30711,6 +30718,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.colorScheme !== q.colorScheme ||
       p.accent !== q.accent ||
       p.cursor !== q.cursor ||
+      p.passedOver !== q.passedOver ||
       p.textAlign !== q.textAlign ||
       p.direction !== q.direction ||
       p.textOverflow !== q.textOverflow ||
@@ -30746,6 +30754,7 @@ function sameMedia(a: MediaRect[], b: MediaRect[]): boolean {
     const q = b[i];
     if (
       p.element !== q.element ||
+      p.passedOver !== q.passedOver ||
       p.source !== q.source ||
       p.url !== q.url ||
       p.x !== q.x ||
@@ -30790,6 +30799,7 @@ function sameEmbedded(a: EmbeddedRect[], b: EmbeddedRect[]): boolean {
     const q = b[i];
     if (
       p.element !== q.element ||
+      p.passedOver !== q.passedOver ||
       p.colorScheme !== q.colorScheme ||
       p.preferredScheme !== q.preferredScheme ||
       p.x !== q.x ||
