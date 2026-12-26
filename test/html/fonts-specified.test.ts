@@ -96,6 +96,19 @@ test('a font is no value where a longhand says what it cannot', () => {
   );
 });
 
+test('a block keeps a system font as the font it was set to, which its longhands do not say', () => {
+  // a block is kept as its text, and each longhand of a system font is a
+  // marker no longhand reads: left apart, `el.style.font = 'caption'` was
+  // gone from the attribute it was written to
+  // (WPT's system-fonts-serialization)
+  const block = [...expandShorthand('font', 'caption')!].map(
+    ([prop, value]) => ({ prop, value, important: false }),
+  );
+  assert.deepEqual(collapseFonts(block), [
+    { prop: 'font', value: 'caption', important: false },
+  ]);
+});
+
 test('a font writes a width as its keyword, and a block keeps a percentage as the longhand it was', () => {
   // as every engine has it (WPT's font-shorthand-serialization-font-stretch):
   // `font` reads a percentage, or a calculation that is only one, as the
