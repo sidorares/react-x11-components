@@ -467,7 +467,8 @@ function relative(name: string, body: string): Rgba | null {
     channels.push(c);
   }
   let a = origin.a;
-  let none = 0;
+  // an alpha left out is the origin's, one of `none` too
+  let none = slash.length < 2 && missing.has('alpha') ? ALPHA : 0;
   if (slash.length === 2) {
     const token = words(slash[1]);
     if (token.length !== 1) return null;
@@ -511,7 +512,11 @@ function alphaColor(body: string): Rgba | null {
   if (!origin) return null;
   const token = words(slash[1]);
   if (token.length !== 1) return null;
-  const alpha = relativeChannel(token[0], new Map([['alpha', origin.a]]));
+  // the origin's own alpha, a `none` with it (CSS Color 5, 4.4)
+  const alpha: Component | null =
+    token[0].toLowerCase() === 'alpha' && origin.form?.none! & ALPHA
+      ? { value: 0, unit: 'none' }
+      : relativeChannel(token[0], new Map([['alpha', origin.a]]));
   if (!alpha) return null;
   if (alpha.unit !== '' && alpha.unit !== '%' && alpha.unit !== 'none') {
     return null;
@@ -1355,8 +1360,9 @@ function mix(body: string): Rgba | null {
   else if (p1 === null) p1 = 100 - (p2 as number);
   else if (p2 === null) p2 = 100 - p1;
   const sum = (p1 as number) + (p2 as number);
-  if (!(sum > 0)) return null;
-  const t = (p2 as number) / sum;
+  // two weights of nothing are the two mixed evenly and seen through whole
+  // (CSS Color 5, 3.2)
+  const t = sum > 0 ? (p2 as number) / sum : 0.5;
   const x = inSpace(space, first.colour);
   const y = inSpace(space, second.colour);
   if (!x || !y) return null;
@@ -1600,7 +1606,10 @@ function toPolar([l, a, b]: Triple, grey: number): Triple {
   const chroma = Math.sqrt(a * a + b * b);
   if (chroma < grey) return [l, chroma, NaN];
   const h = (Math.atan2(b, a) * 180) / Math.PI;
-  return [l, chroma, h < 0 ? h + 360 : h];
+  const hue = h < 0 ? h + 360 : h;
+  // a hair under a turn, which `none` read as 0 comes to on its way through
+  // sRGB, is written `360`, and is 0
+  return [l, chroma, hue > 360 - 5e-5 ? 0 : hue];
 }
 
 function srgbToHsl([r, g, b]: Triple, flip = true): Triple {

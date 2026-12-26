@@ -1136,7 +1136,8 @@ test('color-mix() mixes in the space it names, premultiplied and weighted', () =
     ['color-mix(in hsl longer hue, red, blue)', '#00ff00'],
     ['color-mix(in srgb-linear, red, blue)', '#bc00bc'],
     ['color-mix(in nope, red, blue)', null],
-    ['color-mix(in srgb, red 0%, blue 0%)', null],
+    // two weights of nothing mix evenly, and are seen through (CSS Color 5, 3.2)
+    ['color-mix(in srgb, red 0%, blue 0%)', 'rgba(128, 0, 128, 0)'],
     ['color-mix(in srgb, red 150%, blue)', null],
     ['color-mix(in srgb, red, nope)', null],
     // a percentage a math function comes to, clamped as it is computed: a
@@ -1219,6 +1220,19 @@ test("getComputedStyle reads a mix or a contrast of currentColor with the elemen
   assert.strictEqual(bg('mix'), 'color(srgb 0.5 0 0.5)');
 });
 
+test('a hue a rounding error under a whole turn is 0', () => {
+  // WPT's color-computed-none: a `b` of `none` came back from sRGB a hair
+  // under 0, and its hue read as 360
+  assert.equal(
+    colorFormText('oklch(from oklab(none 0.1 none) l c h)'),
+    'oklch(none 0.1 0)',
+  );
+  assert.equal(
+    colorFormText('color-mix(in oklch, oklab(none 0.1 none))'),
+    'oklch(none 0.1 0)',
+  );
+});
+
 test('alpha() is its colour with another alpha, in the space the colour keeps, as Chrome reads it', async () => {
   // CSS Color 5, 4.1; each answer is Chrome 158's `getComputedStyle`, and
   // '' a value it refuses, which leaves the background transparent
@@ -1228,6 +1242,9 @@ test('alpha() is its colour with another alpha, in the space the colour keeps, a
     ['alpha(from red / 50%)', 'color(srgb 1 0 0 / 0.5)'],
     ['alpha(from red / 0.5)', 'color(srgb 1 0 0 / 0.5)'],
     ['alpha(from red / none)', 'color(srgb 1 0 0 / none)'],
+    // an origin's own `none`, by its keyword (WPT's alpha-color-computed)
+    ['alpha(from rgb(0 255 0 / none) / alpha)', 'color(srgb 0 1 0 / none)'],
+    ['alpha(from rgb(0 255 0 / none) / calc(alpha))', 'color(srgb 0 1 0 / 0)'],
     ['alpha(from red / 2)', 'color(srgb 1 0 0)'],
     ['alpha(from red / -1)', 'color(srgb 1 0 0 / 0)'],
     [

@@ -5525,6 +5525,9 @@ the cascade works out (`legacyMath`).
 function's to twelve digits. Rounded, `oklch(from hsl(180 0% 50%) l c h)`
 computed from 128 grey, not 127.5. **Anything new that rewrites a colour
 nested in another goes through `nestedColor`**, never `colorSpecified`.
+A page reads it in bytes, as every engine writes one (`colorRead`, in the ops
+a style block's property is read by), so **a new way for a page to read a
+declaration's value goes through `readValue`**.
 Every other colour a colour property is set to is kept in its canonical form
 (`colorPropertySpecified`, CSS Color 4, 15.2), as Chromium and WebKit keep
 it: a hex, an `hsl()` and an `hwb()` as the `rgb()` they are, a keyword in
