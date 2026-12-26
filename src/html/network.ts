@@ -3053,6 +3053,9 @@ export class HtmlNetwork {
       /** Whether its document has storage access
        *  (`FetchRequest.storageAccess`). */
       storageAccess?: boolean;
+      /** A shared worker's that has only `SameSite=None` cookies
+       *  (`FetchRequest.sameSiteCookies`). */
+      sameSiteCookies?: 'none';
       /** What `Sec-Fetch-*` says of it (`FetchRequest.mode` and the rest). */
       mode?: FetchMode;
       destination?: string;
