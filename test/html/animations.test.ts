@@ -6687,6 +6687,46 @@ metric(
 );
 
 metric(
+  "a drawing's text runs a font-size between two lengths, and from the one it inherits",
+  async (t) => {
+    // it went from one to the other half way (WPT's use-element-animations)
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        'g { font: 80px sans-serif } text { animation: f 1s steps(2, start) paused }' +
+        '@keyframes f { to { font-size: 20px } }</style>' +
+        '<svg width="200" height="100" style="display: block"><g>' +
+        '<text y="80">███</text></g></svg>',
+      200,
+    );
+    const width = async (): Promise<number> => {
+      const data = await snapshot(doc.result, doc.el);
+      const { width } = (doc.el as unknown as { abs: { width: number } }).abs;
+      let right = 0;
+      for (let x = 0; x < 200; x += 1) {
+        if (data[(75 * width + x) * 4] < 128) right = x;
+      }
+      return right;
+    };
+    const half = await width();
+    const still = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }</style>' +
+        '<svg width="200" height="100" style="display: block">' +
+        '<text y="80" font-size="50" font-family="sans-serif">███</text></svg>',
+      200,
+    );
+    const data = await snapshot(still.result, still.el);
+    const w = (still.el as unknown as { abs: { width: number } }).abs.width;
+    let right = 0;
+    for (let x = 0; x < 200; x += 1) {
+      if (data[(75 * w + x) * 4] < 128) right = x;
+    }
+    assert.ok(right > 0 && Math.abs(half - right) <= 1, `${half}, ${right}`);
+  },
+);
+
+metric(
   'what a <use> copies runs its transform and its animations, from what the <use> hands it',
   async (t) => {
     // SVG 2, 5.6.1: a copy's animations are its own. A copy was given its
