@@ -7056,6 +7056,15 @@ closes a way out a DOM binding opens by accident:
   `Reflect.setPrototypeOf` and the `__proto__` setter refuse to move any
   object of the global's chain, walked as it is: **the facade moves it with
   `setPrototypeOwn`**, as `__becomeWorker` does.
+- **A text two documents compile is two functions**, which V8 has to be told
+  (`keepCompiledApart`). It keeps what an indirect `eval` and `Function`
+  compile by the text alone, whichever context asks, its `import()` callback
+  with it: a sandboxed frame that ran the page's own `new Function('u',
+'return import(u)')` had its module run in the page. The callback cannot say
+  which context asked, and a page's `eval` cannot be wrapped and stay a direct
+  one, so `--no-compilation-cache` is set before any page's context is made.
+  **Anything new that is told of a script by what V8 hands back for it
+  (`_classic`, `_optionsOf`) stands on that flag.**
 - **A page's stacks are its own frames** (`stacks.ts`). Every task is
   entered from the host, and the runtime wrote every frame into an error's
   `stack`: any page read the user's home directory and the install's
