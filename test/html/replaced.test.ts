@@ -3364,6 +3364,32 @@ metric(
 );
 
 metric(
+  'a <use> finds its element by a percent-encoded id, and with no fragment draws a document whole',
+  async () => {
+    // WPT's svg/struct/reftests/use-encoding and
+    // use-external-svg-resource-no-fragment-id: the id was looked for as it
+    // is written in the URL, and a URL with no fragment named nothing
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="20" height="20"><defs><rect id="a b" width="20" height="20" fill="#00ff00"/></defs>' +
+        '<use href="#a%20b"/></svg>' +
+        '<svg width="20" height="20"><use href="whole.svg"/></svg>',
+      {
+        'whole.svg': svgBytes(
+          '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="20" fill="#0000ff"/></svg>',
+        ),
+      },
+    );
+    await act(() => new Promise((ok) => setTimeout(ok, 20)));
+    await act();
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00ff00', { message: 'an encoded id' });
+    await expectPixel(ctx, 5, 30, '#0000ff', { message: 'a whole document' });
+    await expectPixel(ctx, 15, 30, '#ffffff', { message: 'beside it' });
+  },
+);
+
+metric(
   "a <use> draws nothing of another origin's sprite, nor of one its own origin redirected to another, beside its own",
   async () => {
     // browsers draw a `<use>` of another document only from the page's

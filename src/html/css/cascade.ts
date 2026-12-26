@@ -4581,10 +4581,10 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   'read-only': ['a:readonly', 'a:disabled', 'a:contenteditable', 'a:type'],
   'read-write': ['a:readonly', 'a:disabled', 'a:contenteditable', 'a:type'],
   'placeholder-shown': ['a:placeholder', 'a:value', 'a:type', 'a:-rx-form'],
-  link: ['a:href'],
-  'any-link': ['a:href'],
-  'local-link': ['a:href'],
-  visited: ['a:href'],
+  link: ['a:href', 'a:xlink:href'],
+  'any-link': ['a:href', 'a:xlink:href'],
+  'local-link': ['a:href', 'a:xlink:href'],
+  visited: ['a:href', 'a:xlink:href'],
   // a `<select>`'s picker open or shut is told as a change of this
   // attribute nothing has (`useForms`'s `pickerChanged`), and whether it is
   // a drop-down box at all by the two it is read from
@@ -15726,6 +15726,23 @@ export const HEADING_PSEUDOS = {
   },
 };
 
+/** `:any-link`, and `:link` with it, which css-select reads as an HTML
+ *  element's `href`: a drawing's `<a>` is a link by XLink's as well (SVG 2,
+ *  16.4). css-select takes its alias before a function of the name. */
+export const LINK_PSEUDOS = {
+  'any-link': ':-rx-link',
+  '-rx-link': (el: Element): boolean => {
+    const tag = tagOf(el);
+    if (tag !== 'a' && tag !== 'area' && tag !== 'link') return false;
+    return (
+      el.attribs.href !== undefined ||
+      (tag === 'a' &&
+        el.attribs['xlink:href'] !== undefined &&
+        namespaceOf(el) === SVG_NS)
+    );
+  },
+};
+
 /** A selector with each bare `:heading` written `:-rx-heading`, outside a
  *  string and an attribute selector's brackets; as it was where it has
  *  none, which is nearly every selector. */
@@ -15843,6 +15860,7 @@ function topThroughHosts(el: Element): AnyNode {
 const PSEUDOS = {
   ...CONTROL_PSEUDOS,
   ...HEADING_PSEUDOS,
+  ...LINK_PSEUDOS,
   root: (el: Element) => {
     const parent = el.parent;
     if (parent && isTag(parent as Element)) return false;

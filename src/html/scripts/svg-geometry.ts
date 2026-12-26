@@ -72,11 +72,65 @@ const MEASURING_USES = new Set<Element>();
 /** What a drawing holds and does not draw: it is drawn by what names it. */
 const NEVER_DRAWN =
   /^(defs|symbol|clippath|mask|marker|pattern|lineargradient|radialgradient|filter|desc|title|metadata|style|script|view)$/;
+/** The languages the reader reads, which `SvgView` matches a
+ *  `systemLanguage` against: the runtime's, each and its language alone. */
+let reads: string[] | null = null;
+function languages(): readonly string[] {
+  if (reads) return reads;
+  const nav = (globalThis as { navigator?: { languages?: readonly string[] } })
+    .navigator?.languages;
+  const tags = nav?.length
+    ? nav
+    : [new Intl.DateTimeFormat().resolvedOptions().locale];
+  const out = new Set<string>();
+  for (const tag of tags) {
+    out.add(tag.toLowerCase());
+    out.add(tag.split('-')[0].toLowerCase());
+  }
+  return (reads = [...out]);
+}
+/** Whether an element's `systemLanguage` holds (SVG 2, 5.8.5), as
+ *  `SvgView` reads it: one of its tags is a language the reader reads, or
+ *  is that narrowed by a subtag, or the other way round. */
+function languageHolds(el: Element): boolean {
+  const value = attr(el, 'systemLanguage');
+  if (value === undefined) return true;
+  return value.split(',').some((t) => {
+    const tag = t.trim().toLowerCase();
+    return (
+      !!tag &&
+      languages().some(
+        (l) => l === tag || tag.startsWith(`${l}-`) || l.startsWith(`${tag}-`),
+      )
+    );
+  });
+}
+/** Whether what an element says of when it is drawn keeps it from being: its
+ *  `systemLanguage`, or a `<switch>` around it that draws an earlier child
+ *  (SVG 2, 5.8). */
+function passedOver(el: Element): boolean {
+  if (!languageHolds(el)) return true;
+  const parent = el.parent;
+  if (!(parent instanceof Element) || tag(parent) !== 'switch') return false;
+  for (const child of parent.children) {
+    if (child === el) return false;
+    if (
+      child instanceof Element &&
+      languageHolds(child) &&
+      attr(child, 'requiredExtensions') === undefined
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Whether an element is one nothing renders (SVG 2, w3c/svgwg#1018), which
  *  has a box of nothing, and is no focusable area. */
 export function unrendered(el: Element, measure: SvgMeasure): boolean {
   for (let at: Element | null = el; at; at = at.parent as Element | null) {
     if (!(at instanceof Element) || isSvg(at)) return measure.hidden(el);
+    if (passedOver(at)) return true;
     // what a `<use>` draws is drawn wherever it is kept
     if (NEVER_DRAWN.test(tag(at)) && !MEASURING_USES.size) return true;
   }
@@ -622,8 +676,12 @@ export function shapeLines(el: Element, measure: SvgMeasure): number[][] {
       return [[across('x1'), down('y1'), across('x2'), down('y2')]];
     case 'polyline':
     case 'polygon': {
-      const points = numbers(attr(el, 'points'));
+      const text = attr(el, 'points') ?? '';
+      // one in error before its first number is of no points
+      const points = /^\s*[-+.\d]/.test(text) ? numbers(text) : [];
       if (points.length < 2) return [];
+      // an odd number at its end is left out (SVG 2, 10.7)
+      if (points.length % 2) points.pop();
       if (tag(el) === 'polygon') points.push(points[0], points[1]);
       return [points];
     }

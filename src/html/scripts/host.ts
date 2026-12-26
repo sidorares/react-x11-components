@@ -279,6 +279,7 @@ import {
   Cascade,
   NAMESPACE_PSEUDOS,
   HEADING_PSEUDOS,
+  LINK_PSEUDOS,
   compileHoisted,
   highlightKey,
   matchesLang,
@@ -19136,6 +19137,7 @@ export class DomHost {
       ...CONTROL_PSEUDOS,
       ...NAMESPACE_PSEUDOS,
       ...HEADING_PSEUDOS,
+      ...LINK_PSEUDOS,
       defined: (el) => isDefinedElement(el),
       // a form-associated custom element, a form's listed element (HTML
       // 4.10.2), which the facade asks a form's controls for by this
