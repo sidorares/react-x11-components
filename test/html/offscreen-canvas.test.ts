@@ -476,6 +476,27 @@ test('a worker has OffscreenCanvas, createImageBitmap and animation frames, and 
   assert.equal(await p.until('after|'), '0');
 });
 
+test('a canvas transferred to a worker keeps the direction its placeholder had', async () => {
+  // WPT's canvas.2d.offscreen.worker.direction.inherit and lang.inherit: a
+  // worker has no document to read them of, and set the text by its own
+  const p = await page(
+    '<canvas id="r" dir="rtl"></canvas><canvas id="l"></canvas><script>' +
+      LOG +
+      `var w = ${worker(
+        'onmessage = function (e) { postMessage(e.data.map(function (c) {' +
+          '  var x = c.getContext("2d"); x.font = "20px serif"; var m = x.measureText("abc");' +
+          '  return m.actualBoundingBoxLeft > m.width / 2; })); };',
+      )};` +
+      'w.onmessage = function (e) { log("rtl", e.data.join(",")); };' +
+      'var cs = ["r", "l"].map(function (id) { return document.getElementById(id).transferControlToOffscreen(); });' +
+      'w.postMessage(cs, cs);' +
+      '</script>',
+    15000,
+  );
+  if (!FONTS) return;
+  assert.equal(await p.until('rtl|'), 'true,false');
+});
+
 test('an OffscreenCanvas a canvas gave its control to draws in that canvas’s box from a worker', async () => {
   const p = await page(
     '<style>canvas{display:block;width:80px;height:40px}</style>' +

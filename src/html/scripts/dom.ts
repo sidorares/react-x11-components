@@ -26200,11 +26200,12 @@ export function installDom(
           this._canvas._id ?? this._canvas._placeholder?._id ?? document._id;
         const raw = call('canvasTextNow', owner);
         const now = typeof raw === 'string' ? raw.split(',') : null;
+        const from = this._canvas._inherited;
         this._textAsked = now && {
           owner,
           generation: now[0],
-          direction: now[1],
-          language: now[2] ?? '',
+          direction: from?.direction ?? now[1],
+          language: from?.language ?? now[2] ?? '',
         };
         queueMicrotask(() => {
           this._textAsked = undefined;
@@ -27553,6 +27554,10 @@ export function installDom(
      *  of the thread it came over, and what the realm there calls the
      *  placeholder (`canvasRoutes`). */
     _route: { across: Across; token: string } | null = null;
+    /** The language and the direction its placeholder had as it crossed a
+     *  thread, which an `inherit` takes there (HTML 4.12.5.3, its
+     *  inherited language and direction). */
+    _inherited: { language: string; direction: string } | null = null;
     constructor(width: Any, height: Any) {
       super();
       const where = "Failed to construct 'OffscreenCanvas'";
@@ -27773,6 +27778,7 @@ export function installDom(
     to._height = from._height;
     to._placeholder = from._placeholder;
     to._route = from._route;
+    to._inherited = from._inherited;
     if (resizedShown.has(from)) {
       resizedShown.delete(from);
       resizedShown.add(to);
@@ -49844,7 +49850,19 @@ export function installDom(
           token = `${WIRE_REALM}.${++wireSeq}`;
           tokens.set(v, token);
         }
-        return { i: index, t: 'K', w: v._width, h: v._height, k: token };
+        // and what an `inherit` takes there, of the canvas it shows in
+        const shownIn = v._placeholder;
+        const raw = shownIn ? call('canvasTextNow', idOf(shownIn)) : null;
+        const now = typeof raw === 'string' ? raw.split(',') : null;
+        return {
+          i: index,
+          t: 'K',
+          w: v._width,
+          h: v._height,
+          k: token,
+          lg: now ? (now[2] ?? '') : v._inherited?.language,
+          dr: now ? now[1] : v._inherited?.direction,
+        };
       }
       if (v instanceof ImageBitmap) {
         const data = bitmapData(v);
@@ -50252,6 +50270,9 @@ export function installDom(
           out = new OffscreenCanvas(Number(v.w) || 0, Number(v.h) || 0);
           if (across && typeof v.k === 'string') {
             out._route = { across, token: v.k };
+          }
+          if (typeof v.dr === 'string') {
+            out._inherited = { language: str(v.lg ?? ''), direction: v.dr };
           }
           break;
         case 'I': {
