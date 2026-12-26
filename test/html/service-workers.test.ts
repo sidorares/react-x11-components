@@ -607,9 +607,8 @@ test("a navigation's fetch event names no client, a reload's says so and asks th
     {
       '/register': REGISTER,
       '/page': `<!doctype html><p id="out"></p>
-        <iframe id="f" src="/inner"></iframe>
         <script>
-          var frame = document.getElementById('f');
+          var frame = document.createElement('iframe');
           var said = [];
           function read() {
             return frame.contentDocument.body.textContent;
@@ -626,6 +625,8 @@ test("a navigation's fetch event names no client, a reload's says so and asks th
               document.getElementById('out').textContent = said.join('; ');
             });
           };
+          frame.src = '/inner';
+          document.body.appendChild(frame);
         </script>`,
       '/sw.js': `
         self.onfetch = function (e) {
