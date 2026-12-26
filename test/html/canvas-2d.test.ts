@@ -968,6 +968,29 @@ test("a context's filter runs over what a draw paints, before its alpha, its sha
   ]);
 });
 
+test("a context's filter takes a system colour and a light-dark(), as its fill does", async () => {
+  // WPT's canvas_shadows_system_colors: a list with one was no filter, and
+  // was ignored
+  const out = await inPage(
+    `var seen = [];
+     x.filter = 'drop-shadow(0px 30px 0 GrayText)'; seen.push(x.filter);
+     x.fillRect(0, 0, 20, 20); seen.push(at(10, 40));
+     x.filter = 'none'; x.fillStyle = 'GrayText'; x.fillRect(50, 0, 10, 10); seen.push(at(55, 5));
+     x.filter = 'drop-shadow(0px 30px 0 light-dark(red, blue))';
+     x.fillRect(70, 0, 20, 20); seen.push(at(80, 40));
+     var e = document.createElement('i'); e.style.color = 'GrayText';
+     document.body.appendChild(e);
+     seen.push(getComputedStyle(e).color.match(/\\d+/g).map(Number));
+     return seen;`,
+  );
+  const [text, shadow, fill, picked, css] = out as unknown[];
+  assert.equal(text, 'drop-shadow(0px 30px 0 GrayText)');
+  assert.deepEqual(shadow, fill);
+  // the one the page's text is set in, which is the palette's
+  assert.deepEqual((fill as number[]).slice(0, 3), css);
+  assert.deepEqual(picked, [255, 0, 0, 255]);
+});
+
 test('a layer is drawn as one with the alpha, the operator and the filter there were, which are set back in it', async () => {
   // Chromium's canvas layers (WPT's 2d.layer.*): what is drawn in it is
   // composited once, at endLayer, as an image is
@@ -1109,4 +1132,32 @@ test("an image's source rectangle is in its density-corrected size, which its EX
   const out = JSON.parse(await page.until('out'));
   page.result.unmount();
   assert.deepEqual(out, [10, true, true]);
+});
+
+test("getContext('2d') converts its options each time, whether or not there is a context to answer", async () => {
+  // Web IDL converts the argument before anything else is asked: a getter
+  // runs again, and what is no colour space throws on a canvas that has one
+  const out = await inPage(
+    `var read = [];
+     var options = {
+       get willReadFrequently() { read.push('reads'); return false; },
+       get alpha() { read.push('alpha'); return true; },
+       get colorSpace() {
+         return { toString: function () { read.push('space'); return 'srgb'; } };
+       },
+     };
+     var d = document.createElement('canvas');
+     var first = d.getContext('2d', options);
+     var once = read.join();
+     read = [];
+     var same = d.getContext('2d', options) === first;
+     return [once, read.join(), same,
+       thrown(function () { d.getContext('2d', { colorSpace: 'x' }); })];`,
+  );
+  assert.deepEqual(out, [
+    'alpha,space,reads',
+    'alpha,space,reads',
+    true,
+    'TypeError',
+  ]);
 });

@@ -17,6 +17,7 @@
 // what it restyles on the next one (`live`, `nextFrame`).
 
 import {
+  addTrackFrame,
   ease,
   overTiming,
   parseEasing,
@@ -50,6 +51,7 @@ import {
   copyStyle,
   isInherited,
   isLogicalProperty,
+  longhandNames,
   physicalNames,
   transitionableFields,
   willChangeOf,
@@ -117,6 +119,9 @@ export interface Sample {
   duration: number;
   forwards: boolean;
   left: number;
+  /** The "before flag" its frames' easings take (`ease`), where it is
+   *  set. */
+  before?: boolean;
 }
 
 export interface Running {
@@ -631,6 +636,7 @@ export class AnimationTimeline {
           forwards: s.rate < 0 ? !at.forwards : at.forwards,
           // it moves as the scroll does, which asks for its frames
           left: 0,
+          ...(at.before ? { before: true } : {}),
         });
         continue;
       }
@@ -732,7 +738,13 @@ export class AnimationTimeline {
       const left = rate > 0 ? at.left : Math.max(0, time - timing.delay);
       // in its delay, under way, or filling forwards: what it sets acts as
       // named in `will-change` (Web Animations 1, 5.6)
-      if (phase !== 'after' || progress !== null) {
+      // — or ahead of its active phase the way it plays, which a page may
+      // have turned round
+      if (
+        progress !== null ||
+        phase === 'active' ||
+        (phase === 'before' ? rate > 0 : rate < 0)
+      ) {
         willChange |= animatedWillChange(rule);
         visibility ||= showsThrough(rule);
       }
@@ -772,6 +784,7 @@ export class AnimationTimeline {
         forwards,
         // a paused one, or one before or after its active phase, holds
         left: !held && phase === 'active' ? left : 0,
+        ...(at.before ? { before: true } : {}),
       });
     }
     // one the list no longer names is cancelled
@@ -860,6 +873,17 @@ export class AnimationTimeline {
       }
     }
     return any;
+  }
+
+  /** Whether a scroll or a layout moved the timeline of a scroll-driven
+   *  animation since a frame last sampled it (`restyleScrolled`). */
+  scrolledOwed(): boolean {
+    for (const targets of this._targets.values()) {
+      for (const target of targets.values()) {
+        if (target.scrolled && target.next === 0) return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1121,6 +1145,12 @@ export class AnimationTimeline {
     pseudo = '',
   ): readonly (Readonly<Running> | null)[] | null {
     return this._targets.get(el)?.get(pseudo)?.running ?? null;
+  }
+
+  /** When an element's own animations are next due a frame, as they were
+   *  last sampled; Infinity where none is. */
+  dueAt(el: object): number {
+    return this._targets.get(el)?.get('')?.next ?? Infinity;
   }
 
   /**
@@ -2535,6 +2565,10 @@ function keptCurrentColor(
   now: Record<string, unknown>,
   field: string,
 ): boolean {
+  // a gap's rule has its colour in it, and is the same with the keyword in it
+  if (field === 'columnRule' || field === 'rowRule') {
+    return !!was && same(was[field], now[field]);
+  }
   return (
     field !== 'color' &&
     was?.[field] === 'currentColor' &&
@@ -2882,6 +2916,22 @@ function namesLogical(rule: KeyframesRule): boolean {
 
 const NAMES_LOGICAL = new WeakMap<KeyframesRule, boolean>();
 
+/** Whether a `@keyframes` sets a shorthand that runs as its longhands
+ *  (`longhandNames`). Kept by the rule. */
+function namesShorthand(rule: KeyframesRule): boolean {
+  let shorthand = NAMES_SHORTHAND.get(rule);
+  if (shorthand === undefined) {
+    shorthand = false;
+    for (const prop of tracksOf(rule).keys()) {
+      if (longhandNames(prop)) shorthand = true;
+    }
+    NAMES_SHORTHAND.set(rule, shorthand);
+  }
+  return shorthand;
+}
+
+const NAMES_SHORTHAND = new WeakMap<KeyframesRule, boolean>();
+
 /**
  * A `@keyframes` by the physical properties its frames set, for an element
  * of this writing mode and direction: a logical property's frames are the
@@ -2890,41 +2940,42 @@ const NAMES_LOGICAL = new WeakMap<KeyframesRule, boolean>();
  * are one track of `height` between them, and a later declaration at an
  * offset over an earlier one, of either kind. A frame's values are its
  * style's, which its declarations come to in their order: the logical ones
- * among them resolved as the element's own are (`applyLogical`). A rule
- * that names no logical property is its own tracks (`tracksOf`). Kept by
- * the rule and the writing mode.
+ * among them resolved as the element's own are (`applyLogical`). A
+ * shorthand's are its longhands' in the same way, so each runs by itself —
+ * a `background` whose image goes over half-way still runs its colour —
+ * and `background` at 0 with `background-position-y` at 1 is one track of
+ * that between them. A rule that names neither is its own tracks
+ * (`tracksOf`). Kept by the rule and the writing mode.
  */
 export function tracksFor(
   rule: KeyframesRule,
   rtl: boolean,
   mode: WritingMode,
 ): ReadonlyMap<string, readonly TrackFrame[]> {
-  if (!namesLogical(rule)) return tracksOf(rule);
-  const key = `${rtl ? 'rtl' : 'ltr'} ${mode}`;
+  const logical = namesLogical(rule);
+  if (!logical && !namesShorthand(rule)) return tracksOf(rule);
+  const key = logical ? `${rtl ? 'rtl' : 'ltr'} ${mode}` : '';
   let kept = WRITTEN_TRACKS.get(rule);
   const known = kept?.get(key);
   if (known) return known;
-  const byProp = new Map<string, Map<number, TrackFrame>>();
+  const tracks = new Map<string, TrackFrame[]>();
   for (const frame of rule.frames) {
     const easing = frame.easing === null ? null : parseEasing(frame.easing);
     for (const offset of frame.offsets) {
       for (const declaration of frame.declarations) {
+        const given = { offset, declaration, frame, easing };
         for (const prop of physicalNames(declaration.prop, rtl, mode) ?? [
           declaration.prop,
         ]) {
-          let at = byProp.get(prop);
-          if (!at) byProp.set(prop, (at = new Map()));
-          at.set(offset, { offset, declaration, frame, easing });
+          for (const name of longhandNames(prop) ?? [prop]) {
+            addTrackFrame(tracks, name, given, !!rule.script);
+          }
         }
       }
     }
   }
-  const tracks = new Map<string, readonly TrackFrame[]>();
-  for (const [prop, at] of byProp) {
-    tracks.set(
-      prop,
-      [...at.values()].sort((a, b) => a.offset - b.offset),
-    );
+  for (const track of tracks.values()) {
+    track.sort((a, b) => a.offset - b.offset);
   }
   if (!kept) WRITTEN_TRACKS.set(rule, (kept = new Map()));
   kept.set(key, tracks);

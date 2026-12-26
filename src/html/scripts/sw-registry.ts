@@ -16,7 +16,11 @@
 // standard asks a site to expect of one. `clients.matchAll()` lists the
 // clients of the process. Another process's change to a registration is read
 // as the next request asks about the scope (`_sync`).
-import { determineReferrer, referrerPolicyOfHeaders } from '../referrer.js';
+import {
+  determineReferrer,
+  referrerPolicyOf,
+  referrerPolicyOfHeaders,
+} from '../referrer.js';
 import type {
   AbortSignalLike,
   AbortControllerClass,
@@ -42,7 +46,12 @@ import type {
   HtmlServiceWorkerVersion,
   HtmlServiceWorkers,
 } from '../service-workers.js';
-import { contentType, readDataUrl, resourceResult } from '../network.js';
+import {
+  ACCEPT,
+  contentType,
+  readDataUrl,
+  resourceResult,
+} from '../network.js';
 import type { ResourceKind } from '../network.js';
 import type { ResourceResult } from '../resources.js';
 import type { CorsMode } from '../url.js';
@@ -114,6 +123,29 @@ function tainting(type: FetchResponse['type']): 'basic' | 'cors' | 'opaque' {
 const UPDATE_EVERY_MS = 86_400_000;
 const JS_MIME =
   /^(?:application\/(?:javascript|x-javascript|ecmascript|x-ecmascript)|text\/(?:javascript|ecmascript|jscript|livescript|x-javascript|x-ecmascript|javascript1\.[0-5]))$/;
+
+/** The destination a module of each type that is no script is asked for as
+ *  (HTML 8.1.5.2, "fetch a single module script"). */
+const MODULE_DESTINATIONS: Record<ValueModule, string> = {
+  json: 'json',
+  css: 'style',
+  text: 'text',
+};
+
+/** What a subresource's request says that its URL and its kind do not. */
+export interface ResourceAsked {
+  /** A module's type, where it is no script. */
+  module?: ValueModule;
+  /** Its destination where it is not its kind's: a worklet's module's. */
+  destination?: string;
+  /** Its element's integrity metadata, as written. */
+  integrity?: string;
+  /** What refers it where that is not the document: the stylesheet that
+   *  names it, or the module that imports it. */
+  referrer?: string;
+  /** The policy its referrer is made under. */
+  referrerPolicy?: string;
+}
 
 /** A registry's side of a document or a worker that is one of its clients. */
 export interface ServiceClientSeams {
@@ -397,25 +429,41 @@ export class ServiceClient {
     url: string,
     kind: ResourceKind,
     cors: CorsMode | null,
-    /** Its destination where it is not its kind's: a JSON, a CSS or a text
-     *  module's. */
-    destination?: string,
+    asked: ResourceAsked = {},
   ): Promise<ResourceResult | null | undefined> {
     const controller = new AbortController();
     // a font is asked for by CORS whatever its element says (CSS Fonts 4.9)
     const mode = cors ?? (kind === 'font' ? 'anonymous' : null);
+    const { module, integrity } = asked;
+    // referred by what named it, its document or a stylesheet, under its
+    // policy, both as main fetch has them before a worker hears of it
+    // (Fetch 4.1, steps 8 and 9)
+    const referrerPolicy =
+      referrerPolicyOf(asked.referrerPolicy) ||
+      'strict-origin-when-cross-origin';
     let response: FetchResponse | null;
     try {
       response = await this.fetch(
         {
           url,
           method: 'GET',
-          headers: [],
+          // in its header list before a worker hears of it (Fetch, "fetch",
+          // step 12)
+          headers: [['accept', ACCEPT[module ?? kind]]],
           body: null,
           mode: mode ? 'cors' : 'no-cors',
           credentials: mode === 'anonymous' ? 'same-origin' : 'include',
-          destination: destination ?? DESTINATIONS[kind],
-          referrer: this.url,
+          destination: module
+            ? MODULE_DESTINATIONS[module]
+            : (asked.destination ?? DESTINATIONS[kind]),
+          referrer:
+            determineReferrer(
+              asked.referrer ?? this.url,
+              url,
+              referrerPolicy,
+            ) ?? '',
+          referrerPolicy,
+          ...(integrity ? { integrity } : {}),
         },
         controller.signal,
       );
@@ -814,19 +862,16 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       },
       letGo() {},
       message() {},
-      error: (id, message, filename, line, column) => {
+      // what its script threw that nothing there caught, reported and no
+      // more: a worker whose microtask threw as its script ran has started
+      // all the same (Service Workers 1, "Run Service Worker", step 14),
+      // and whether the script itself came to an end is `started`'s to say,
+      // or the thread's going (`exited`), where it died before it ran any
+      error: (_id, message, filename, line, column) => {
         latest().log?.(
           'error',
           `A service worker threw: ${message} (${filename}:${line}:${column})`,
         );
-        // a script that failed to come up says so here where nothing else
-        // will: a thread that died before it ran anything
-        const version = this._byThread.get(id);
-        if (version?.started) {
-          const started = version.started;
-          version.started = null;
-          started(false);
-        }
       },
       // what a page's worker says never takes the process with it
       service: (id, text, bytes) => {
@@ -1349,6 +1394,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         true,
         undefined,
         job.referrer,
+        job.kind === 'update',
       );
     } catch (error) {
       if (job.kind === 'register') this._dropEmpty(registration);
@@ -1423,6 +1469,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     module?: ValueModule,
     /** The job's referrer, for its main script. */
     referrer?: string,
+    /** That the job is an update's and no `register()`'s. */
+    updating = false,
   ): Promise<
     HtmlServiceWorkerScript & {
       referrerPolicy: string;
@@ -1497,11 +1545,14 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       );
     }
     // the main script's alone: what it imports may be redirected, whatever
-    // its scope (WPT's registration-scope-module-static-import)
+    // its scope (WPT's registration-scope-module-static-import). A
+    // `register()` is refused by a `SecurityError`, and an update fails as
+    // any script that did not come does (WPT's registration-security-error
+    // and update)
     if (main && response.redirected) {
       throw new JobError(
-        'SecurityError',
-        `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The script resource is behind a redirect, which is disallowed.`,
+        updating ? 'TypeError' : 'SecurityError',
+        `Failed to ${updating ? 'update' : 'register'} a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The script resource is behind a redirect, which is disallowed.`,
       );
     }
     if (response.status < 200 || response.status > 299) {
@@ -1746,7 +1797,16 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       // a navigation follows its redirects itself, so its request's mode is
       // `manual` (HTML 7.4.5, "create navigation params by fetching"), and a
       // worker's `fetch(event.request)` answers one with an opaque redirect
-      { ...request, redirect: 'manual' },
+      {
+        ...request,
+        redirect: 'manual',
+        headers: request.headers.some(([k]) => k.toLowerCase() === 'accept')
+          ? request.headers
+          : [['accept', ACCEPT.document], ...request.headers],
+        // no client's: a navigation's is the one it makes, which is its
+        // `resultingClientId` (WPT's fetch-event)
+        clientId: '',
+      },
       signal,
       resulting,
       registration.preload.enabled,
@@ -1957,13 +2017,15 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           : null,
       mode: request.mode,
       credentials: request.credentials ?? 'same-origin',
-      cache: request.cache ?? 'default',
+      // a reload's is asked of the server again (HTML 7.4.5)
+      cache: request.cache ?? (request.reload ? 'no-cache' : 'default'),
       redirect: request.redirect ?? 'follow',
       referrer: request.referrer ?? '',
       referrerPolicy: request.referrerPolicy ?? '',
       integrity: request.integrity ?? '',
       destination: request.destination,
       reload: !!request.reload,
+      keepalive: !!request.keepalive,
     };
     return new Promise<FetchResponse | null>((resolve, reject) => {
       this._fetches.set(f, {
