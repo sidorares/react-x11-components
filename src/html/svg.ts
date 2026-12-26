@@ -5489,7 +5489,15 @@ function copyTree(
       jobs.push({ job, made, chain: ancestry.slice() });
       const stand = new Element(
         'foreignObject',
-        { x: '-1e6', y: '-1e6', width: '2e6', height: '2e6' },
+        {
+          x: '-1e6',
+          y: '-1e6',
+          width: '2e6',
+          height: '2e6',
+          // handed over however hidden its element is, which only the
+          // element's own drawing is: a filter's result is drawn
+          visibility: 'visible',
+        },
         [],
       );
       FILTER_JOBS.set(stand, job);
