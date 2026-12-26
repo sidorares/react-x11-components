@@ -86,6 +86,7 @@ import type { DocumentHop } from './coop.js';
 import { embedderPolicyOf } from './coop.js';
 import { trustworthy } from '../fetch-metadata.js';
 import type {
+  DomHost,
   FetchRequest,
   FetchResponse,
   FramePost,
@@ -311,6 +312,18 @@ export class DocumentFetches {
     >;
   } | null = null;
 
+  /** What each view of the document asked for, by the element it is for, or
+   *  the document's own, and then its kind and URL. A frame's document can
+   *  have a second view — the page mounts one over a frame a holder ran, or
+   *  shows one again it had hidden — whose own store has nothing in it, and
+   *  what that asks for the document has already: the same answer, and never
+   *  an entry of its own. An image's is kept only while it is on its way,
+   *  its bytes being the store's. */
+  private _asked = new WeakMap<
+    object,
+    Map<string, { view: object; made: Promise<ResourceResult | null> | null }>
+  >();
+
   constructor(seams: DocumentFetchSeams) {
     this.seams = seams;
   }
@@ -345,12 +358,31 @@ export class DocumentFetches {
   async resource(
     request: ResourceRequest,
     ask: (request: ResourceRequest) => unknown,
+    /** The view that asks, where the document can have another. */
+    view: object = this,
   ): Promise<ResourceResult | null> {
     if (!request.url.startsWith('blob:')) {
-      return this.load(
-        request,
-        (timed) => ask(timed) as Promise<ResourceResult | null>,
-      );
+      const answer = (asked: ResourceRequest) =>
+        ask(asked) as Promise<ResourceResult | null>;
+      const on = request.element ?? this;
+      const key = `${request.kind} ${request.url}`;
+      const before = this._asked.get(on)?.get(key);
+      if (before && before.view !== view) {
+        return before.made ?? answer(request);
+      }
+      const made = this.load(request, answer);
+      const entry: {
+        view: object;
+        made: Promise<ResourceResult | null> | null;
+      } = { view, made };
+      let of = this._asked.get(on);
+      if (!of) this._asked.set(on, (of = new Map()));
+      of.set(key, entry);
+      const settled = () => {
+        if (request.kind === 'image') entry.made = null;
+      };
+      made.then(settled, settled);
+      return made;
     }
     // a turn on, since this is asked from inside the page's own ops
     await Promise.resolve();
@@ -1151,7 +1183,7 @@ export function useScriptedHtml(
   const seamsOf: DocumentFetchSeams = {
     document: () => handle.document,
     host: () => scripts.runner?.()?.host ?? null,
-    baseUrl: () => latest.current.props.baseUrl,
+    baseUrl: () => latest.current.props.baseUrl ?? undefined,
     blobBytes: (url) => scripts.runner?.()?.blobBytes(url) ?? null,
   };
   if (fetches.current) fetches.current.seams = seamsOf;

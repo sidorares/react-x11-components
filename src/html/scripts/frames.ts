@@ -29,7 +29,6 @@ import type {
   EmbeddedRect,
   HtmlProps,
   ResourceRequest,
-  ResourceResult,
 } from '../index.js';
 import { hx } from '../hx.js';
 import { throughWorker, useScripts } from './hook.js';
@@ -215,6 +214,10 @@ function parentOf(
   return { url: host.url, policy: host.documentReferrerPolicy() };
 }
 
+/** What each frame's document fetches with, for as long as it is one: a
+ *  document has more views than one in its life (`DocumentFetches`). */
+const FETCHES = new WeakMap<Document, DocumentFetches>();
+
 function FrameDocument({
   frame,
   document,
@@ -253,8 +256,9 @@ function FrameDocument({
   // a document of the page realm's has its own policies held to its styles,
   // before its view first styles it (`frameStylePolicies`): made once
   if (!realm) host.frameStylePolicies(document);
-  // what it fetches is told to its own page, where it has one
-  const own = useRef<DocumentFetches | null>(null);
+  // what it fetches is told to its own page, where it has one, and is the
+  // document's whichever view of it asks
+  const view = useRef({}).current;
   const fetchSeams: DocumentFetchSeams = {
     document: () => document,
     host: () => scripts.runner?.()?.host ?? null,
@@ -262,9 +266,9 @@ function FrameDocument({
     blobBytes: (blob) =>
       scripts.runner?.()?.blobBytes(blob) ?? context.parent.blobBytes(blob),
   };
-  if (own.current) own.current.seams = fetchSeams;
-  else own.current = new DocumentFetches(fetchSeams);
-  const fetches = own.current;
+  let fetches = FETCHES.get(document)!;
+  if (fetches) fetches.seams = fetchSeams;
+  else FETCHES.set(document, (fetches = new DocumentFetches(fetchSeams)));
   const seams: ScriptsOptions = {
     ...outer,
     // what its own response said of it — its policies, its sandbox — and
@@ -502,17 +506,20 @@ function FrameDocument({
       // and for a sandbox no cookie that is the site's alone, where the
       // page's own had the page's
       onResource: (request: ResourceRequest) =>
-        fetches.resource(request, (timed) =>
-          throughWorker(
-            scripts,
-            asked(timed),
-            look.onResource,
-            // a local document of no realm of its own has the policies of the
-            // one it is in (CSP 3, 4.2.1)
-            !realm && /^(about:|blob:|data:)/i.test(url)
-              ? context.parent.host
-              : null,
-          ),
+        fetches.resource(
+          request,
+          (timed) =>
+            throughWorker(
+              scripts,
+              asked(timed),
+              look.onResource,
+              // a local document of no realm of its own has the policies of the
+              // one it is in (CSP 3, 4.2.1)
+              !realm && /^(about:|blob:|data:)/i.test(url)
+                ? context.parent.host
+                : null,
+            ),
+          view,
         ),
       onLink: (href, ev) => {
         let link = handle.elementAt(ev.x, ev.y);
