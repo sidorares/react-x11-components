@@ -414,6 +414,41 @@ test('an SVG <image> asks for what its href names and hears load or error, in a 
   );
 });
 
+test('a <use> of another document hears load or error once it is settled, and one of its own document nothing', async () => {
+  // SVG 2, 15.9; WPT's use-external-resource-with-revalidation waits on the
+  // `load` of each `<use>` it puts in, and use-load-error-events on both
+  const page = await show(
+    '<svg><rect id="here"/><use href="a.svg#g" onload="log(\'markup\')"/></svg>' +
+      '<script>window.addEventListener("load", function () {' +
+      '  var svg = document.querySelector("svg");' +
+      '  function use(name, href) {' +
+      '    var u = document.createElementNS("http://www.w3.org/2000/svg", "use");' +
+      '    u.onload = function () { log(name + " load"); next(); };' +
+      '    u.onerror = function () { log(name + " error"); next(); };' +
+      '    svg.appendChild(u).setAttribute("href", href);' +
+      '  }' +
+      '  var steps = [["same", "a.svg#g"], ["other", "b.svg#g"], ["gone", "none.svg#g"],' +
+      '    ["pixels", "c.png#g"], ["data", "data:image/svg+xml,<svg/>#g"]];' +
+      '  function next() { var s = steps.shift(); if (s) use(s[0], s[1]); else log("end"); }' +
+      '  use("own", "#here"); use("nothing", "#none"); next();' +
+      '});</script>',
+    { 'a.svg': COLORS_SVG, 'b.svg': COLORS_SVG, 'c.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 7), [
+    'markup',
+    'same load',
+    'other load',
+    'gone error',
+    'pixels error',
+    'data error',
+    'end',
+  ]);
+  assert.deepEqual(
+    page.asked.filter((f) => /\.(?:svg|png)$/.test(f)),
+    ['a.svg', 'b.svg', 'none.svg', 'c.png'],
+  );
+});
+
 /** An SVG image of two boxes, the one its URL's fragment names shown, as
  *  WPT's `/images/colors.svg` is. */
 const COLORS_SVG = new TextEncoder().encode(

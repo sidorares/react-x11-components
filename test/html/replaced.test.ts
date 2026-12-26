@@ -3464,6 +3464,67 @@ metric(
 );
 
 metric(
+  'an SVG image of a fraction of a pixel is fitted at the size it is laid out at, and one a hair under a pixel is that pixel',
+  async () => {
+    // WPT's svg/as-image/sprite-sheet-fractional-size and svg/embedded/
+    // image-embedding-svg-with-near-integral-width
+    const svg = 'xmlns="http://www.w3.org/2000/svg"';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}img{display:block}</style>' +
+        '<img src="sheet.svg" style="width:412px;height:10.3px">' +
+        '<img src="near.svg" style="position:absolute;left:7.5px;top:20px">',
+      {
+        'sheet.svg': svgBytes(
+          `<svg ${svg} width="400" height="10" viewBox="0 0 400 10"><rect width="400" height="10" fill="#00ff00"/></svg>`,
+        ),
+        'near.svg': svgBytes(
+          `<svg ${svg} width="19.99999" height="10"><rect width="100%" height="10" fill="#0000ff"/></svg>`,
+        ),
+      },
+    );
+    await expectPixel(result.ctx, 1, 5, '#00ff00', { message: 'to its edge' });
+    // 7.5 to 27.5, each edge to the pixel after it
+    await expectPixel(result.ctx, 27, 25, '#0000ff', { message: 'a whole 20' });
+  },
+);
+
+metric(
+  "a sprite's <use> of another document is of that one's address, and a document with no <svg> of its own holds a symbol",
+  async () => {
+    // SVG 2, 5.6; WPT's use-external-resource-nested-symbol, and
+    // -no-svg-root: a sprite that names another drew nothing of it, and a
+    // file whose root is no `<svg>` was no document at all
+    const svg = 'xmlns="http://www.w3.org/2000/svg"';
+    const outer = svgBytes(
+      `<svg ${svg}><symbol id="s"><use href="more.svg#r"/></symbol></svg>`,
+    );
+    const inner = svgBytes(
+      `<svg ${svg}><rect id="r" width="20" height="20" fill="#00ff00"/></svg>`,
+    );
+    const bare = svgBytes(
+      `<pack><symbol id="s" ${svg}><rect width="20" height="20" fill="#0000ff"/></symbol></pack>`,
+    );
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg,img{display:block}</style>' +
+        '<svg width="20" height="20"><use href="kit/icons.svg#s"/></svg>' +
+        '<svg width="20" height="20"><use href="bare.xml#s"/></svg>',
+      {
+        'kit/icons.svg': outer,
+        'kit/more.svg': inner,
+        'bare.xml': bare,
+      },
+    );
+    // each is asked for by a paint, and lands after it
+    for (let i = 0; i < 3; i += 1) {
+      await act(() => new Promise((ok) => setTimeout(ok, 20)));
+      await act();
+    }
+    await expectPixel(result.ctx, 10, 10, '#00ff00', { message: 'nested' });
+    await expectPixel(result.ctx, 10, 30, '#0000ff', { message: 'no <svg>' });
+  },
+);
+
+metric(
   "a <use> draws nothing of another origin's sprite, nor of one its own origin redirected to another, beside its own",
   async () => {
     // browsers draw a `<use>` of another document only from the page's

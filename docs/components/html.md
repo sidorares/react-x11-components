@@ -4418,7 +4418,12 @@ reads what SMIL animation sets, below, and is read only. Where the browsers
 differ this follows two of them, Chromium where all three do.
 `getComputedStyle` answers SVG's properties, `fill`, `stroke`, `stop-color`,
 the markers, `cx` to `ry`, a path's `d` as `path("…")`, and the rest, for every
-element, and `el.style` keeps each in its canonical form. The attributes of
+element, and `el.style` keeps each in its canonical form.
+`marker` reads back where its three longhands are one value, and an inherited
+`currentcolor` is the color of the element it reaches.
+An outermost `<svg>`'s `currentScale` and `currentTranslate` zoom and pan what
+it draws, and what a script measures in it.
+The attributes of
 CSS's own properties that SVG has as presentation attributes, `color`,
 `opacity`, `display`, `visibility` and the font's among them, are
 declarations of them on any SVG element (`presentationHints`).
@@ -10208,6 +10213,10 @@ nothing of it, as Chrome has it.
 A `<use>` in a `<clipPath>` cuts as the shape it names, from this drawing or
 another on the page, and is drawn from no copy: a clipPath takes nothing from
 a group, which is what a copy is.
+A `<use>` of an element in another document, `sprites.svg#icon`, draws it once
+that document is in, whatever its root is, an HTML page with the sprite in its
+body among them, and so does a `<use>` that element holds, of its own document
+or of a third.
 
 `context-fill` and `context-stroke` are the paint of an element's context
 element (SVG 2, 13.3), as an attribute, in a `style` or from a rule: a
@@ -10313,6 +10322,12 @@ A drawing `SvgView` cannot read — a colour it does not know, such as a root's
 own `color: currentColor`, or a `var()` in an attribute of a property not
 among those above — is left undrawn, an empty box, and the rest of the
 document is drawn.
+It is asked for as the `<use>` goes into the document, and the `<use>` hears
+`load` once that document is in, or `error` where it is no drawing the page may
+read. One of an element in a `data:` URL hears `error`, and one of its own
+document's hears neither.
+What it copies runs its CSS transforms and animations as well, which are the
+copy's own: a sprite's spinner turns in each icon that uses it.
 
 The HTML a `<foreignObject>` in an inline `<svg>` holds is drawn, which is how
 Mermaid sets the labels of its flowcharts and draw.io the text of its shapes.

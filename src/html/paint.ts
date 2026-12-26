@@ -20628,6 +20628,11 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
         at.h,
         box.style.colorScheme,
         options,
+        at.w === w &&
+          at.h === h &&
+          (w !== box.contentWidth || h !== box.contentHeight)
+          ? [box.contentWidth, box.contentHeight]
+          : null,
       );
     } else {
       // what of a large one is drawn: its box within the damage
@@ -21048,11 +21053,16 @@ function externalSprites(
   /** Those what the rules give its elements name (`shapeDocuments`). */
   ruled: readonly string[] = [],
 ): boolean {
-  const own = drawing.externalDocuments();
-  const urls = ruled.length ? [...new Set([...own, ...ruled])] : own;
-  if (!urls.length || !box.el) return false;
+  if (!box.el || !(drawing.externalDocuments().length || ruled.length)) {
+    return false;
+  }
   let news = false;
-  for (const url of urls) {
+  const asked = new Set<string>();
+  const next = (): string | undefined =>
+    [...drawing.externalDocuments(), ...ruled].find((url) => !asked.has(url));
+  // one that is in may name others (`externalDocuments`)
+  for (let url = next(); url !== undefined; url = next()) {
+    asked.add(url);
     const loaded = options.backgroundImageFor?.(url, box);
     if (loaded?.image instanceof SvgDrawing) {
       const readable = options.imageReadable?.(url) ?? false;
@@ -22081,6 +22091,9 @@ function drawSvg(
   h: number,
   scheme: 'light' | 'dark',
   options: PaintOptions,
+  /** The size it is laid out at, where `w` by `h` is that on the pixel grid
+   *  (`SvgDrawing.drawImage`). */
+  laid: readonly [number, number] | null = null,
 ): void {
   // a CSS pixel of the image's is the box's, which a `zoom` makes larger: a
   // stroke in it that does not scale is as wide as the zoomed box has it
@@ -22113,11 +22126,23 @@ function drawSvg(
     let n = DRAWINGS.get(svg);
     if (n === undefined) DRAWINGS.set(svg, (n = ++drawings));
     const kept = options.drawingKept(
-      `${n}|${w}x${h}|${scale}|${scheme}`,
+      `${n}|${w}x${h}|${scale}|${scheme}${laid ? `|${laid.join('x')}` : ''}`,
       Math.ceil(w),
       Math.ceil(h),
       (sctx) =>
-        svg.drawImage(sctx, 0, 0, w, h, scale, scheme, surfaceMaker(options)),
+        svg.drawImage(
+          sctx,
+          0,
+          0,
+          w,
+          h,
+          scale,
+          scheme,
+          surfaceMaker(options),
+          null,
+          null,
+          laid,
+        ),
     );
     if (kept) {
       drawImageAt(ctx, kept, x, y);
@@ -22176,6 +22201,7 @@ function drawSvg(
     surfaceMaker(options),
     null,
     filtered,
+    laid,
   );
 }
 
