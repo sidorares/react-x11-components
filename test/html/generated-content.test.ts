@@ -167,7 +167,17 @@ test('the predefined counter styles write what CSS Counter Styles 3 has them wri
     [1111, 'japanese-informal', '千百十一'],
     [6001, 'japanese-formal', '六阡壱'],
     [-5, 'korean-hangul-formal', '마이너스 오'],
-    [10000, 'korean-hanja-informal', '10000'],
+    // past 9999, where their `@counter-style` rules end, in groups of four
+    // digits (WPT's `counter-*-extended-range`)
+    [10000, 'korean-hanja-informal', '萬'],
+    [100010000, 'korean-hanja-informal', '一億 萬'],
+    [123456789, 'korean-hanja-formal', '壹億 貳仟參百四拾五萬 六仟七百八拾九'],
+    [-12345, 'korean-hangul-formal', '마이너스 일만 이천삼백사십오'],
+    [1000000000001, 'korean-hangul-formal', '일조 일'],
+    [11000, 'japanese-informal', '一万千'],
+    [110000000, 'japanese-informal', '一億千万'],
+    [2147483647, 'japanese-formal', '弐拾壱億四阡七百四拾八萬参阡六百四拾七'],
+    [1e16, 'japanese-informal', '一〇〇〇〇〇〇〇〇〇〇〇〇〇〇〇〇'],
     [101, 'trad-chinese-formal', '壹佰零壹'],
     [11, 'simp-chinese-informal', '十一'],
     [10010, 'simp-chinese-informal', '一万零十'],

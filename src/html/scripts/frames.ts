@@ -38,12 +38,13 @@ import { frameSeams } from './runner.js';
 import type { ScriptRunner, ScriptsOptions } from './runner.js';
 import {
   SB_FORMS,
+  SB_NAVIGATION,
   SB_POPUPS,
   SB_PROPAGATES,
   SB_TOP_GESTURE,
 } from './sandbox.js';
 import { frameSessionOf, showBare } from './session.js';
-import { linkOpener, linkTarget, navigableFor } from './target.js';
+import { linkClicked, linkOpener, linkTarget, navigableFor } from './target.js';
 
 const h = React.createElement;
 
@@ -493,9 +494,9 @@ function FrameDocument({
     };
   };
   // Where a link or a form in the frame sends what it asks for: the frame,
-  // a frame its target names in the frame's document, a new tab, or the
-  // page — `_top`, and `_parent`, which in a frame in a frame is the frame
-  // around it and is taken for the page here.
+  // a frame its target names in the frame's document or in one around it, a
+  // new tab, the page — `_top` — or, for `_parent`, the frame this one's
+  // document is in, which is the page where that is.
   const send = (
     target: string,
     to: string,
@@ -505,6 +506,20 @@ function FrameDocument({
     referrerPolicy = '',
   ) => {
     const keyword = target.toLowerCase();
+    const own = scripts.runner?.()?.host ?? host;
+    const around = keyword === '_parent' ? host.frameAround(frame) : null;
+    if (around) {
+      if (!(sandbox & SB_NAVIGATION)) {
+        around.host.navigateFrameFrom(
+          around.frame,
+          to,
+          post,
+          referrerPolicy,
+          own.frameSourceOf(document),
+        );
+      }
+      return;
+    }
     if (keyword === '_top' || keyword === '_parent') {
       // a link followed is a gesture
       if (!(sandbox & SB_TOP_GESTURE)) outer.navigate(to, 'here');
@@ -512,6 +527,18 @@ function FrameDocument({
     }
     const where = navigableFor(document, target);
     if (where === 'tab') {
+      if (
+        own.navigateNamedAbove(
+          document,
+          target,
+          to,
+          post,
+          referrerPolicy,
+          sandbox,
+        )
+      ) {
+        return;
+      }
       if (sandbox & SB_POPUPS) return;
       const { noopener, noreferrer } = linkOpener(target, rel);
       const runner = scripts.runner?.();
@@ -530,19 +557,13 @@ function FrameDocument({
       // a link or a form of the document's own goes on as `navigate` does,
       // and is referred from the frame's document
       if (realm) scripts.runner?.()?.abortLoad();
-      const own = scripts.runner?.()?.host;
       host.navigateFrame(
         frame,
         to,
         post,
         referrerPolicy,
         '',
-        own
-          ? {
-              url: own.referrerSourceUrl(),
-              policy: own.documentReferrerPolicy(),
-            }
-          : document,
+        own === host ? document : own.frameSourceOf(document),
       );
     } else if (scripts.navigateFrame) {
       scripts.navigateFrame(where, to, post, referrerPolicy);
@@ -605,10 +626,7 @@ function FrameDocument({
             : null,
         ) as Promise<ResourceResult | null>,
       onLink: (href, ev) => {
-        let link = handle.elementAt(ev.x, ev.y);
-        while (link && link.name !== 'a' && link.name !== 'area') {
-          link = link.parent?.type === 'tag' ? (link.parent as Element) : null;
-        }
+        const link = linkClicked(ev, (x, y) => handle.elementAt(x, y));
         send(
           linkTarget(link, document),
           href,
@@ -657,6 +675,10 @@ function FrameDocument({
       // events, which its realm hears at its rendering update, the page's
       // where it has none of its own (`InternalHtmlProps`)
       ...({
+        // its parse waits at each script that blocks it, and constructs the
+        // custom elements its page defined, as a page's does
+        _onParserBlocked: scripts._onParserBlocked,
+        _parserCustom: scripts._parserCustom,
         _sandbox: sandbox,
         _embedderScheme: scheme,
         _preferredScheme: preferred,
