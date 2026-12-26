@@ -82,6 +82,7 @@ import type { HtmlStorage } from '../storage.js';
 import type { MediaEventHandler } from '../media.js';
 import { expectsNoLinkedResources } from '../speculate.js';
 import { speculationRefused, throughWorker, useScripts } from './hook.js';
+import type { ScriptProps } from './hook.js';
 import type { DocumentHop } from './coop.js';
 import { embedderPolicyOf } from './coop.js';
 import { trustworthy } from '../fetch-metadata.js';
@@ -95,7 +96,7 @@ import type { AbortSignalLike } from './platform.js';
 import type { ScriptsOptions, ViewLink } from './runner.js';
 import type { FrameContext } from './frames.js';
 import type { HtmlSessionHistory } from './session.js';
-import { linkOpener, linkTarget, navigableFor } from './target.js';
+import { linkClicked, linkOpener, linkTarget, navigableFor } from './target.js';
 
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 declare const performance: { now(): number };
@@ -799,6 +800,9 @@ export interface InternalHtmlProps extends HtmlProps {
   /** The scheme a frame's document is told the reader prefers, its
    *  `<iframe>`'s (`RootLook.preferredScheme`). */
   _preferredScheme?: 'light' | 'dark';
+  /** False where the viewport shows no classic scrollbars whatever its
+   *  document says: an `<iframe scrolling="no">`'s. */
+  _viewportBars?: false;
   /** The `<iframe>` a frame's document is drawn in (`Cascade.frameElement`). */
   _frameElement?: Element;
   /** The origin of the document the `<iframe>` is in, which a document's
@@ -852,7 +856,7 @@ export interface InternalHtmlProps extends HtmlProps {
   _linksAlone?: boolean;
   /** Whether an `<object>` or an `<embed>` shows its document as it stands,
    *  over its box (`HtmlViewProps.framed`). */
-  _framed?: (element: Element) => boolean;
+  _framed?: ScriptProps['framed'];
 }
 
 /** What the element `<Html>` draws with is, for the defaults: a node of
@@ -1281,6 +1285,7 @@ export function useScriptedHtml(
         animate: p.animate,
         reducedMotion: p.reducedMotion,
         selectionColor: p.selectionColor,
+        scrollbars: p.scrollbars,
         onPickFiles: p.onPickFiles,
       },
     };
@@ -1373,10 +1378,7 @@ export function useScriptedHtml(
   const onLink = useCallback(
     (href: string, ev: X11MouseEvent<DrawnNode>) => {
       const document = handle.document;
-      let link = handle.elementAt(ev.x, ev.y);
-      while (link && link.name !== 'a' && link.name !== 'area') {
-        link = link.parent?.type === 'tag' ? (link.parent as Element) : null;
-      }
+      const link = linkClicked(ev, (x, y) => handle.elementAt(x, y));
       const target = linkTarget(link, document);
       const to = navigableFor(document, target);
       if (typeof to !== 'string' && scripts.navigateFrame) {

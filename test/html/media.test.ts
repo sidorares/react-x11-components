@@ -1,7 +1,14 @@
 // <Html> — media queries, and the colour scheme.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { act, cleanup, renderX11, screen, waitFor } from 'react-x11/test';
+import {
+  act,
+  cleanup,
+  pixelAt,
+  renderX11,
+  screen,
+  waitFor,
+} from 'react-x11/test';
 import { ThemeProvider } from 'react-x11';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
@@ -885,6 +892,44 @@ test("color-scheme: normal is the scheme the page's meta gives, on any element, 
     'not the dark it is in',
   );
   assert.strictEqual(await scheme(''), 'light', "with no meta, the palette's");
+});
+
+test('a document in a box that fades covers nothing under it', async () => {
+  // core asks the element alone, and drew each repaint of it over the one
+  // before, half-transparent (WPT's css-view-transitions/
+  // paint-holding-in-iframe-ancestor-opacity)
+  const doc = (opacity: number) =>
+    h(
+      'box',
+      { style: { width: 100, flexDirection: 'column', opacity } },
+      h(Html, {
+        source:
+          '<style>html{background:#0000ff}body{margin:0}</style>' +
+          '<div style="height:40px"></div>',
+        partial: false,
+        'data-testname': 'doc',
+      }),
+    );
+  const result = await renderX11(
+    doc(0.5),
+    FONTS ? { fonts: FONTS } : { backend: 'mock' as const },
+  );
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  await act();
+  assert.strictEqual(el.opaqueRect(), null, 'faded');
+  if (FONTS) {
+    for (let i = 0; i < 2; i += 1) {
+      await act(() => el.invalidate(false, el, 'props'));
+    }
+    const [r, g, b] = await pixelAt(result.ctx, 50, 20);
+    assert.ok(
+      Math.abs(r - 128) < 4 && Math.abs(g - 128) < 4 && b === 255,
+      `once at half, however often it is painted: ${r},${g},${b}`,
+    );
+  }
+  await act(async () => result.rerender(doc(1)));
+  await act();
+  assert.ok(el.opaqueRect(), 'and whole');
 });
 
 test('a document whose canvas is opaque says so to core, and only then', async () => {
