@@ -193,9 +193,15 @@ metric(
 
 metric('a mark is over each character but spaces and punctuation', async () => {
   const { node } = await render(
-    '<p id=p style="font: 20px/1 sans-serif; text-emphasis: dot">ab, c</p>',
+    '<p id=p style="font: 20px/1 sans-serif; text-emphasis: dot">ab, c</p>' +
+      // nor over a character Unicode has not assigned, which says nothing of
+      // what it is (CSS Text Decoration 3, 3.1; WPT's
+      // text-emphasis-style-property-010Cn)
+      '<p id=q style="font: 20px/1 sans-serif; text-emphasis: dot">a\ufdd0b</p>',
   );
-  assert.equal(marksOf(boxIn(view(node), 'p')).length, 3);
+  const el = view(node);
+  assert.equal(marksOf(boxIn(el, 'p')).length, 3);
+  assert.equal(marksOf(boxIn(el, 'q')).length, 2);
 });
 
 metric('a mark is where a ruby annotation of it would be', async () => {
