@@ -766,6 +766,12 @@ function subtreeBounds(
   while (stack.length) {
     const box = stack.pop()!;
     if (box.kind === 'text' || box.kind === 'break') continue;
+    // one in the top layer is laid out against the viewport, in the page's
+    // axes, wherever in the frame its element is (`makeFrame`), and scrolls
+    // with nothing the frame is in: read in the frame's, a popover opened
+    // at the start of a `sideways-lr` page was past the page's top, and
+    // the page scrolled as far as that
+    if (box.topLayer) continue;
     // a frame in the frame, which what it holds is turned back in: in this
     // frame's axes as its turn draws it
     if (FRAME_ROOTS.has(box)) {
