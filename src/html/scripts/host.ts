@@ -22846,6 +22846,7 @@ export class DomHost {
       return;
     }
     if (frame.name === 'embed' && !this._embedLoads(frame)) return;
+    if (frame.name === 'object' && !this._objectLoads(frame)) return;
     if (!this._loadsFrame(frame)) return;
     // one put back in that had a document took it out with it: taking a frame
     // out of the document destroys its navigable, and putting it in makes a
@@ -22909,6 +22910,18 @@ export class DomHost {
     const rendered = this._seams.handle.embedRendered?.(embed);
     if (rendered === undefined || rendered) return true;
     this._embedsWaiting.add(embed);
+    return false;
+  }
+
+  /**
+   * Whether an `<object>` loads what it names now: one that is not being
+   * rendered shows its fallback and loads nothing (HTML 4.8.7), and is asked
+   * again as an `<embed>` is. Where nothing says yet, it loads.
+   */
+  private _objectLoads(object: Element): boolean {
+    this._embedsWaiting.delete(object);
+    if (this._seams.handle.embedRendered?.(object) !== false) return true;
+    this._embedsWaiting.add(object);
     return false;
   }
 

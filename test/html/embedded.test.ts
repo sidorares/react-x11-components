@@ -2327,6 +2327,30 @@ scripted(
 );
 
 scripted(
+  'an object that is not rendered loads nothing and hears no load, until a script shows it',
+  async () => {
+    const { logs, until } = await framing(
+      `<div id="d" style="display:none"><object id="o" data="page.html"></object></div>
+       <script>
+         const o = document.getElementById('o');
+         o.onload = () => console.log('loaded');
+         addEventListener('load', () =>
+           setTimeout(() => {
+             console.log('waited');
+             document.getElementById('d').style.display = '';
+           }, 50));
+       </script>`,
+      { 'page.html': { type: 'text/html', body: '<p>page</p>' } },
+    );
+    await until('loaded');
+    assert.deepStrictEqual(
+      logs.filter((line) => line === 'waited' || line === 'loaded'),
+      ['waited', 'loaded'],
+    );
+  },
+);
+
+scripted(
   'an embed the parser reaches after a script has the style it was given by then',
   async () => {
     const { fetched, until } = await framing(
