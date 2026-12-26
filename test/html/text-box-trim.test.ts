@@ -348,7 +348,10 @@ metric(
     const end = rect('end');
     assert.ok(plain.y + plain.height > baseline + 2, 'its descent');
     assert.equal(end.y, plain.y, 'trim-end keeps the top');
-    assert.ok(Math.abs(end.y + end.height - baseline) < 0.01, 'to its baseline');
+    assert.ok(
+      Math.abs(end.y + end.height - baseline) < 0.01,
+      'to its baseline',
+    );
     const both = rect('both');
     assert.ok(both.y > plain.y + 1, 'from its capitals');
     assert.ok(Math.abs(both.y + both.height - baseline) < 0.01);
