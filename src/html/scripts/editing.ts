@@ -945,10 +945,15 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
   /** A block a line before it in its parent may be deleted from in front
    *  of with the block left as it is: not a list's item, nor a table or what
-   *  one is made of, nor a rule. */
+   *  one is made of, nor a rule, nor a list in an item, whose first item an
+   *  empty line of that item takes in. */
   function standsAsItIs(block: Any): boolean {
     return (
       isEditable(block) &&
+      !(
+        isHtmlElement(block, ['ol', 'ul']) &&
+        isHtmlElement(block.parentNode, 'li')
+      ) &&
       !isHtmlElement(block, [
         'li',
         'dt',

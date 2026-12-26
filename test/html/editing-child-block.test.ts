@@ -91,6 +91,7 @@ test('a delete at an empty line before a block takes the line and leaves the blo
        // a line that holds something is joined to, and a list's item kept
        caret('abc|<br><div>def<br>ghi</div>', 'forwardDelete')[0],
        caret('<p>|<br></p><table><tbody><tr><td>d</td></tr></tbody></table>', 'forwardDelete')[0],
+       caret('<ol><li>|<br><ol><li>bar</li></ol></li></ol>', 'forwardDelete')[0],
      ];`,
   );
   assert.deepEqual(out, [
@@ -105,5 +106,6 @@ test('a delete at an empty line before a block takes the line and leaves the blo
     ['abc\n<div>def</div>', 'abc\n<div>Xdef</div>'],
     'abcdef<div>ghi</div>',
     '<p><br></p><table><tbody><tr><td>d</td></tr></tbody></table>',
+    '<ol><li>bar</li></ol>',
   ]);
 });
