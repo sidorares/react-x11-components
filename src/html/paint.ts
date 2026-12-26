@@ -194,6 +194,7 @@ import {
 } from './layout/writing.js';
 import type { UprightCell } from './layout/writing.js';
 import {
+  annotated,
   BOX_RAISES,
   LINE_BOX_RAISES,
   PADDED_FACES,
@@ -1264,6 +1265,18 @@ function boundsOf(
         const natural = text.layout.lines[text.layoutLine];
         if (!natural) continue;
         const baseline = text.drawY + natural.baseline;
+        // its emphasis marks, which the line makes no room for
+        const marks = annotated.any ? EMPHASIS_MARKS.get(text) : undefined;
+        if (marks) {
+          for (const mark of marks) {
+            const from = text.drawY + mark.y;
+            top = Math.min(top, from - (cast?.top ?? 0));
+            bottom = Math.max(
+              bottom,
+              from + mark.layout.height + (cast?.bottom ?? 0),
+            );
+          }
+        }
         top = Math.min(
           top,
           baseline - (natural.ascent ?? 0) - (cast?.top ?? 0),

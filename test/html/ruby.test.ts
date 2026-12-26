@@ -2,11 +2,12 @@
 // (CSS Text Decoration 3, 3).
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { cleanup } from 'react-x11/test';
+import { act, cleanup } from 'react-x11/test';
 import { EMPHASIS_MARKS } from '../../src/html/layout/inline.js';
 import { RUBY_COLUMNS } from '../../src/html/layout/boxes.js';
 import type { Box, LineBox } from '../../src/html/layout/boxes.js';
-import { boxOf, findById, metric, render, view } from './harness.js';
+import { boxOf, findById, metric, render, treeLines, view } from './harness.js';
+import { mulberry32 } from '../mulberry32.js';
 
 type LaidBox = Box;
 
@@ -34,6 +35,12 @@ function textIn(box: LaidBox): string {
   return box.children.map(textIn).join('');
 }
 
+/** Where the baseline of a box's first line is. */
+function baselineOf(box: LaidBox): number {
+  const line = box.lines![0] as LineBox;
+  return line.y + line.baseline;
+}
+
 function parts(column: LaidBox): { base: LaidBox; annotations: LaidBox[] } {
   return RUBY_COLUMNS.get(column)!;
 }
@@ -50,35 +57,274 @@ metric('an annotation is over its base, and a column of its own', async () => {
   assert.equal(textIn(second.base), '字');
   assert.equal(textIn(second.annotations[0]), 'ji');
   for (const { base, annotations } of [first, second]) {
-    // directly over the base, and no wider than the column
-    assert.ok(annotations[0].y + annotations[0].height <= base.y + 1e-6);
+    // its em box on the base's, and no wider than the column
+    const over = baselineOf(base) - baselineOf(annotations[0]);
+    assert.ok(over > 14 && over < 21, `${over} over the base's baseline`);
     assert.equal(annotations[0].width, base.width);
   }
   // the second column is after the first on the line
   assert.ok(columns[1].x >= columns[0].x + columns[0].width - 1e-6);
 });
 
+/** An annotation over a base, one under it, and text with a mark over it. */
+const OVER = '<ruby>b<rt>c</rt></ruby>';
+const UNDER = '<ruby style="ruby-position:under">b<rt>c</rt></ruby>';
+const MARK = '<span style="text-emphasis:dot">b</span>';
+
 metric(
-  'a line grows only where its leading has no room for the annotation',
+  'a line is no taller for an annotation, and is set below the line before it by what that one leaves no room for',
   async () => {
-    const tight = await render(
-      '<p id=a style="font: 20px/1 sans-serif">a<ruby>b<rt>c</rt></ruby></p>' +
-        '<p id=b style="font: 20px/1 sans-serif">ab</p>',
+    // Blink's `ComputeAnnotationOverflow`: an annotation reaches past its
+    // line, into the half-leading of the line beside it. Each line with one
+    // had been as tall as the annotation reached, so a paragraph spaced for
+    // its ruby had its lines unevenly apart (WPT's css-ruby/
+    // line-spacing-on-edges)
+    const linesOf = async (inner: string, height: number) => {
+      const { node } = await render(
+        `<div id=a style="overflow:hidden;font:20px/${height} sans-serif">x<br>${inner}<br>x</div>`,
+      );
+      const box = boxIn(view(node), 'a');
+      const at = box.lines!.map((line) => [line.y - box.y, line.height]);
+      cleanup();
+      return at;
+    };
+    for (const inner of [OVER, UNDER, MARK]) {
+      // with room for all of it, the lines are where they would be
+      assert.deepEqual(await linesOf(inner, 2), await linesOf('b', 2), inner);
+      const [first, second, third] = await linesOf(inner, 1);
+      const over = inner !== UNDER;
+      // the lines are as tall as the text's, and as far apart as an em of
+      // the annotation
+      for (const [, height] of [first, second, third]) assert.equal(height, 20);
+      const gaps = [second[0] - 20, third[0] - second[0] - 20];
+      const [wide, none] = over ? gaps : [gaps[1], gaps[0]];
+      assert.ok(wide > 6 && wide < 13, `${inner}: ${wide}`);
+      assert.equal(none, 0, inner);
+    }
+  },
+);
+
+metric(
+  'a first line has the padding and the margin above it for its annotation, and what the block before it leaves',
+  async () => {
+    // Read off Chrome, a line of `line-height: 1` in each: how far down its
+    // block the line is, in units of what the annotation needs
+    const cases: [string, boolean][] = [
+      // a formatting context keeps an annotation in, and a border does
+      [`<p id=p>${OVER}</p>`, true],
+      [`<p id=p style="border-top:1px solid">${OVER}</p>`, true],
+      [`<p id=p style="overflow:hidden;margin-top:20px">${OVER}</p>`, true],
+      [`<p id=p style="padding-top:20px">${OVER}</p>`, false],
+      [`<p id=p style="margin-top:20px">${OVER}</p>`, false],
+      [`<div style="margin-top:20px"><p id=p>${OVER}</p></div>`, false],
+      [
+        `<div style="margin-top:20px;border-top:1px solid"><p id=p>${OVER}</p></div>`,
+        true,
+      ],
+      [`<p>x</p><p id=p>${OVER}</p>`, true],
+      // and the padding of a box it is the first of is above it as its own is
+      [`<div style="padding-top:20px"><p id=p>${OVER}</p></div>`, false],
+      [`<p style="line-height:2.4">x</p><p id=p>${OVER}</p>`, false],
+      [
+        `<p style="line-height:2.4;border-bottom:1px solid">x</p><p id=p>${OVER}</p>`,
+        true,
+      ],
+      [`<p style="margin-bottom:20px">x</p><p id=p>${OVER}</p>`, false],
+      [`<p>x</p><p id=p style="line-height:2">${OVER}</p>`, false],
+      [`<p id=p>${MARK}</p>`, true],
+      [`<p id=p style="margin-top:20px">${MARK}</p>`, false],
+    ];
+    for (const [inner, moved] of cases) {
+      const { node } = await render(
+        `<style>p{margin:0}</style><div style="overflow:hidden;font:20px/1 sans-serif">${inner}</div>`,
+      );
+      const box = boxIn(view(node), 'p');
+      const by = box.lines![0].y - box.contentY;
+      assert.ok(moved ? by > 6 && by < 13 : by === 0, `${inner}: ${by}`);
+      cleanup();
+    }
+  },
+);
+
+metric(
+  'an annotation under the last line makes its block taller, by what its padding does not hold',
+  async () => {
+    const heights: number[] = [];
+    for (const style of ['', 'padding-bottom:4px', 'height:20px']) {
+      const { node } = await render(
+        `<p id=p style="margin:0;font:20px/1 sans-serif;${style}">${UNDER}</p>`,
+      );
+      heights.push(boxIn(view(node), 'p').height);
+      cleanup();
+    }
+    const [plain, padded, fixed] = heights;
+    assert.ok(plain > 26 && plain < 33, `${plain}`);
+    // to the 64th, as the block's height is made
+    assert.ok(Math.abs(padded - plain) < 0.02, `${padded}`);
+    assert.equal(fixed, 20);
+  },
+);
+
+metric(
+  'an annotation takes no room at an edge text-box-trim trims, is held by a clamp, and stands clear of a float',
+  async () => {
+    const heightOf = async (html: string) => {
+      const { node } = await render(
+        `<div style="overflow:hidden;font:20px/1 sans-serif">${html}</div>`,
+      );
+      const { height } = boxIn(view(node), 'a');
+      cleanup();
+      return height;
+    };
+    // WPT's text-box-trim-ruby-end-001: the line is trimmed to its text
+    for (const inner of [OVER, UNDER]) {
+      assert.equal(
+        await heightOf(`<p id=a style="text-box:trim-both text">${inner}</p>`),
+        await heightOf('<p id=a style="text-box:trim-both text">b</p>'),
+        inner,
+      );
+    }
+    // line-clamp-auto-with-ruby-004: a line whose annotation is past the
+    // room is not one of those that fit
+    const clamp = (inner: string) =>
+      `<div id=a style="line-clamp:auto;max-height:60px">x<br>x<br>${inner}<br>x</div>`;
+    assert.equal(await heightOf(clamp('b')), 60);
+    assert.equal(await heightOf(clamp(UNDER)), 40);
+    // ruby-with-floats-002: beside both floats, one of which starts under
+    // the line and beside its annotation's room
+    const { node } = await render(
+      '<div style="float:left;width:50px;height:20px"></div>' +
+        '<div style="float:left;clear:left;width:100px;height:50px"></div>' +
+        `<div id=a style="font:20px/1 sans-serif">${OVER}</div>`,
     );
-    const el = view(tight.node);
-    const grown = boxIn(el, 'a').lines![0] as LineBox;
-    const plain = boxIn(el, 'b').lines![0] as LineBox;
-    assert.ok(grown.height > plain.height + 5, 'a tight line makes room');
-    cleanup();
-    const loose = await render(
-      '<p id=a style="font: 20px/4 sans-serif">a<ruby>b<rt>c</rt></ruby></p>' +
-        '<p id=b style="font: 20px/4 sans-serif">ab</p>',
+    const el = view(node);
+    const [column] = columnsIn(boxIn(el, 'a'));
+    assert.ok(column.x - boxIn(el, 'a').x >= 100, `${column.x}`);
+  },
+);
+
+metric(
+  'an annotation past a <br clear> takes what the clearance and the padding leave of it',
+  async () => {
+    // WPT's css-ruby/br-clear-all-001 and -002
+    for (const [tall, height] of [
+      [100, 150],
+      [150, 170],
+    ]) {
+      const { node } = await render(
+        '<div style="float:left;width:100px;height:100px"></div>' +
+          '<div id=c style="padding-bottom:50px;line-height:20px">' +
+          '<ruby style="ruby-position:under"><div style="display:inline-block;width:20px;height:20px"></div>' +
+          `<rt><div style="display:inline-block;width:50px;height:${tall}px"></div></rt></ruby> <br clear=all></div>`,
+      );
+      const box = boxIn(view(node), 'c');
+      assert.ok(Math.abs(box.height - height) < 0.01, `${tall}: ${box.height}`);
+      cleanup();
+    }
+  },
+);
+
+metric(
+  'an annotation of an upright base in a vertical line is against its cell',
+  async () => {
+    // the line's baseline is the central one, and the base's em box is
+    // centred on it as its glyph is, whatever its font's ascent (WPT's
+    // ruby-text-combine-upright-001)
+    const { node } = await render(
+      '<div id=a style="overflow:hidden;writing-mode:vertical-rl;font:40px/3 sans-serif">' +
+        '<ruby>漢<rt>か</rt></ruby></div>',
     );
-    const el2 = view(loose.node);
-    const roomy = boxIn(el2, 'a').lines![0] as LineBox;
-    const plain2 = boxIn(el2, 'b').lines![0] as LineBox;
-    assert.ok(Math.abs(roomy.height - plain2.height) < 0.5, 'leading has room');
-    assert.ok(Math.abs(roomy.baseline - plain2.baseline) < 0.5);
+    const [column] = columnsIn(boxIn(view(node), 'a')).map(parts);
+    const centre = (box: LaidBox): number => {
+      const line = box.lines![0] as LineBox;
+      return line.y + line.height / 2;
+    };
+    // half an em of each apart, to the leading's rounding
+    const apart = centre(column.base) - centre(column.annotations[0]);
+    assert.ok(Math.abs(apart - 30) < 1.5, `${apart}`);
+  },
+);
+
+metric(
+  "a line at a column's top keeps its annotation in the column",
+  async () => {
+    const { node } = await render(
+      '<div id=c style="columns:2;column-gap:0;width:200px;height:60px;column-fill:auto;font:20px/1.4 sans-serif">' +
+        `x<br>x<br>${OVER}<br>x</div>`,
+    );
+    const el = view(node);
+    const box = boxIn(el, 'c');
+    const [column] = columnsIn(box);
+    assert.ok(column.x >= box.x + 100, 'it is in the second column');
+    const { base, annotations } = parts(column);
+    // where the line before it leaves it no room, as at a formatting
+    // context's start: a base some 10px down, its annotation above it
+    const down = baselineOf(base) - box.y;
+    assert.ok(down > 22 && down < 32, `${down}`);
+    assert.ok(baselineOf(annotations[0]) - box.y > 4);
+  },
+);
+
+metric(
+  'a block kept across a change above it has the room for its annotation that is there now',
+  async () => {
+    // over generated documents, held to a layout of the whole
+    const styles = [
+      '',
+      'line-height:1',
+      'line-height:2',
+      'margin:4px 0',
+      'margin:12px 0',
+      'padding:5px 0',
+      'border:1px solid',
+      'overflow:hidden',
+      'height:30px',
+    ];
+    const texts = ['x', OVER, UNDER, MARK, `x<br>${OVER}`, `${UNDER}<br>x`, ''];
+    for (let seed = 1; seed <= 25; seed += 1) {
+      const next = mulberry32(seed * 7919);
+      const pick = <T>(from: readonly T[]): T =>
+        from[Math.floor(next() * from.length)];
+      let ids = 0;
+      const block = (depth: number): string => {
+        const inner =
+          depth < 2 && next() < 0.3
+            ? block(depth + 1) + block(depth + 1)
+            : pick(texts);
+        return `<div id=b${(ids += 1)} style="${pick(styles)}">${inner}</div>`;
+      };
+      let body = '';
+      for (let i = 0; i < 5; i += 1) body += block(0);
+      const { node } = await render(
+        `<div style="font:20px/1.2 sans-serif">${body}</div>`,
+      );
+      const el = view(node);
+      await act();
+      const internals = el as unknown as {
+        _tree: Parameters<typeof treeLines>[0];
+        _invalidate(stale: number): void;
+      };
+      for (let step = 0; step < 6; step += 1) {
+        const target = findById(
+          el.document,
+          `b${1 + Math.floor(next() * ids)}`,
+        )!;
+        target.attribs.style = pick(styles);
+        el.touchDocument([
+          { type: 'attributes', target, attributeName: 'style' },
+        ]);
+        await act();
+        const kept = treeLines(internals._tree);
+        internals._invalidate(2);
+        await act();
+        assert.deepEqual(
+          kept,
+          treeLines(internals._tree),
+          `seed ${seed}, step ${step}`,
+        );
+      }
+      cleanup();
+    }
   },
 );
 
@@ -100,6 +346,39 @@ metric(
       Math.abs(line.x + line.width - (column.base.x + column.base.width)) < 1,
       `the line runs from ${line.x} to ${line.x + line.width}, the base to ${column.base.x + column.base.width}`,
     );
+  },
+);
+
+metric(
+  "an annotation is against its base's own text, whatever the ruby's font, and against the baseline where the base has none",
+  async () => {
+    // it was against the edge of the ruby's font, so inside the text of a
+    // larger base, and an ascent off a base with no text (WPT's
+    // ruby-align-002)
+    const { node } = await render(
+      '<p id=p style="font: 20px/3 sans-serif;margin:0">' +
+        '<ruby>漢<rt>a</rt></ruby>' +
+        '<ruby><rb style="font-size:40px">漢</rb><rt>a</rt></ruby>' +
+        '<ruby><rb style="font-size:0"><i style="display:inline-block;' +
+        'width:20px;height:0"></i></rb><rt>a</rt></ruby>' +
+        '<ruby><rb><i style="display:inline-block;width:20px;height:50px">' +
+        '</i></rb><rt>a</rt></ruby>' +
+        // a block of text is as far from it as the text alone (ruby-bidi-003)
+        '<ruby><rb><i style="display:inline-block">漢</i></rb><rt>a</rt></ruby>' +
+        '</p>',
+    );
+    const columns = columnsIn(boxIn(view(node), 'p')).map(parts);
+    const gap = columns.map(({ base, annotations }) => {
+      const line = base.lines![0] as LineBox;
+      const foot = annotations[0].y + annotations[0].height;
+      return line.y + line.baseline - foot;
+    });
+    const [plain, large, none, tall, block] = gap;
+    assert.ok(plain > 10, `an ascent over the baseline: ${plain}`);
+    assert.ok(Math.abs(large - 2 * plain) < 1.5, `${large}, twice ${plain}`);
+    assert.ok(Math.abs(none) < 0.5, `on the baseline: ${none}`);
+    assert.ok(Math.abs(tall - 50) < 0.5, `over the box: ${tall}`);
+    assert.ok(Math.abs(block - plain) < 1e-6, `${block}, as ${plain}`);
   },
 );
 
@@ -224,18 +503,18 @@ metric('a mark is where a ruby annotation of it would be', async () => {
 });
 
 metric(
-  'a tight line takes the room a ruby annotation of its marks would',
+  'a tight line is set where a ruby annotation of its marks would set it',
   async () => {
-    // the mark's line is as tall as the face that sets ● where the text's own
-    // face has none, as an annotation of `line-height: normal` is (WPT's
+    // by the em box of the text's own font, whichever face has ● (WPT's
     // text-emphasis-position-*, Ahem text against ruby references)
     const { node } = await render(
-      '<div id=a style="font: 20px/1 sans-serif"><ruby>試<rt>&#x25CF;</rt>験<rt>&#x25CF;</rt></ruby></div>' +
-        '<div id=b style="font: 20px/1 sans-serif; text-emphasis: circle">試験</div>',
+      '<div id=a style="overflow:hidden;font: 20px/1 sans-serif"><ruby>試<rt>&#x25CF;</rt>験<rt>&#x25CF;</rt></ruby></div>' +
+        '<div id=b style="overflow:hidden;font: 20px/1 sans-serif; text-emphasis: circle">試験</div>',
     );
     const el = view(node);
     const a = boxIn(el, 'a');
     const b = boxIn(el, 'b');
+    assert.ok(a.height > 26, `${a.height}`);
     assert.ok(
       Math.abs(a.height - b.height) < 0.01,
       `ruby ${a.height}, marks ${b.height}`,
@@ -244,20 +523,25 @@ metric(
 );
 
 metric(
-  'marks under the text, and a tight line made taller for them',
+  'marks under the text go past its line, and are ink of its block',
   async () => {
     const { node } = await render(
-      '<p id=a style="font: 20px/1 sans-serif; text-emphasis: dot; text-emphasis-position: under">ab</p>' +
+      '<p id=a style="height:20px;font: 20px/1 sans-serif; text-emphasis: dot; text-emphasis-position: under">ab</p>' +
         '<p id=b style="font: 20px/1 sans-serif">ab</p>',
     );
     const el = view(node);
-    const marked = boxIn(el, 'a').lines![0] as LineBox;
+    const box = boxIn(el, 'a');
+    const marked = box.lines![0] as LineBox;
     const plain = boxIn(el, 'b').lines![0] as LineBox;
-    assert.ok(marked.height > plain.height + 5);
-    // the baseline stays where it was: the room is below it
-    assert.ok(Math.abs(marked.baseline - plain.baseline) < 0.5);
-    const [mark] = marksOf(boxIn(el, 'a'));
+    assert.equal(marked.height, plain.height);
+    assert.equal(marked.baseline, plain.baseline);
+    const [mark] = marksOf(box);
     assert.ok(mark.y > marked.y + marked.baseline);
+    // which a repaint of the strip under the block has to reach it for
+    assert.ok(
+      box.boundsY + box.boundsHeight >= mark.baseline,
+      `${box.boundsY + box.boundsHeight} ${mark.baseline}`,
+    );
   },
 );
 

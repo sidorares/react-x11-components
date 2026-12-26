@@ -202,6 +202,7 @@ import {
   FOREIGN_ROOTS,
   LINE_BOX_RAISES,
   RUBY_COLUMNS,
+  annotated,
   SHIFTED_LINES,
   STICKY_SIZES,
   TEXT_RAISES,
@@ -264,6 +265,14 @@ import type {
   InlineOptions,
   InlineResult,
 } from './inline.js';
+import {
+  aboveMoved,
+  emBoxOfStyle,
+  partReach,
+  pastLine,
+  readsAbove,
+  spaceAnnotated,
+} from './annotations.js';
 import { marginTrimOf } from '../css/passive-properties.js';
 import {
   offsetMatrix,
@@ -1187,6 +1196,8 @@ export function keptPartial(): void {
 function standFor(child: Box, ctx: LayoutContext, width: number): Stand | null {
   const made = STANDS.get(child);
   if (made === undefined) return null;
+  // one laid out by what is above it comes to what that says
+  if (annotated.any && readsAbove(child)) return null;
   let stand: Stand | undefined;
   for (let i = made.length - 1; i >= 0; i -= 1) {
     if (made[i].width === width) {
@@ -1356,7 +1367,11 @@ function reuseLaid(
     laid.fonts !== ctx.engine ||
     ctx.blockers!.blockers.has(child) ||
     !Number.isFinite(child.x) ||
-    !Number.isFinite(child.y)
+    !Number.isFinite(child.y) ||
+    // and an annotation on its first line has the room it had above it
+    (annotated.any &&
+      ctx.fonts !== null &&
+      aboveMoved(child, ctx.fonts, establishesBFC))
   ) {
     return false;
   }
@@ -4197,7 +4212,19 @@ function layoutInlineContent(
     result.floatRow = placed.floatRow;
   }
   box.floatRow = result.floatRow ?? 0;
-  if (clamp !== null) countLines(clamp, box, result, contentTop, options.clamp);
+  if (annotated.any && ctx.fonts) {
+    result.height = spaceAnnotated(
+      box,
+      result.lines,
+      result.height,
+      ctx.fonts,
+      establishesBFC,
+      clearedAfter(box),
+    );
+  }
+  if (clamp !== null) {
+    countLines(clamp, box, result, contentTop, options.clamp, ctx.fonts);
+  }
   // a colour, a gradient or an image: with only the colour asked for, a
   // `::first-line`'s background image or gradient drew nothing (WPT's
   // background-image-first-line, linear-gradient-currentcolor-first-line)
@@ -4248,6 +4275,7 @@ function countLines(
   result: InlineResult,
   contentTop: number,
   cut: InlineOptions['clamp'],
+  fonts: FontsLike | null,
 ): void {
   const fit = clamp.fit;
   if (fit !== null) {
@@ -4256,7 +4284,10 @@ function countLines(
     // it in the box, so the container cut after it can end higher than cut
     // after the line before (WPT's `line-clamp-auto-063`)
     for (const line of result.lines) {
-      const bottom = contentTop + line.y + line.height;
+      // with an annotation past it, which the container holds as well
+      const past =
+        annotated.any && fonts ? (pastLine(line, box, fonts)?.end ?? 0) : 0;
+      const bottom = contentTop + line.y + line.height + past;
       fit.seen += 1;
       if (bottomIfCut(box, clamp.box, bottom) > fit.floor) fit.over = true;
       else fit.lines = fit.seen;
@@ -4615,72 +4646,84 @@ function layoutAtomic(
   if (ruby) placeRuby(box, ruby, ctx);
 }
 
-/**
- * Set a ruby column's annotations over its base, or under it, by each
- * one's `ruby-position` (CSS Ruby 1, 3.1): against the edge of the base's
- * font, its first line's ascent above its baseline or its descent below,
- * and each further annotation on that side beyond the one before it. The
- * column is then as tall as what it holds reaches, from its top, so an
- * annotation that the line's leading has room for grows nothing, and one
- * it has none for grows the line by what it reaches past (4.3), as Blink
- * has it.
- *
- * Asked after every layout of the column, the one `layoutOwn` keeps among
- * them, and so it moves each block by how far it is from where it goes,
- * which is nothing the second time.
- */
 /** Whether a box holds anything in its flow: a float or an absolute box
  *  is none of it. */
 function inFlowIn(box: Box): boolean {
   return box.children.some((child) => !child.outOfFlow && !child.isFloat);
 }
 
+/**
+ * Set a ruby column's annotations over its base, or under it, by each
+ * one's `ruby-position` (CSS Ruby 1, 3.1): its em box against the edge of
+ * what the base holds, the em boxes of its text and the boxes on its line,
+ * and each further annotation on that side beyond the one before it
+ * (`partReach`). The column is as tall as its base, and an annotation is
+ * past it: the line makes the room, where what is beside it has none
+ * (`spaceAnnotated`).
+ *
+ * Asked after every layout of the column, the one `layoutOwn` keeps among
+ * them, and so it moves each block by how far it is from where it goes,
+ * which is nothing the second time.
+ */
 function placeRuby(column: Box, ruby: RubyColumn, ctx: LayoutContext): void {
-  const base = ruby.base;
-  const line = base.lines?.[0];
+  const { base } = ruby;
+  const { fonts } = ctx;
+  const reach = fonts ? partReach(base, fonts) : null;
   let over = base.y;
   let under = base.y + base.height;
-  if (line && ctx.fonts) {
-    const face = faceExtentOf(ctx.fonts, base.style);
-    const baseline = line.y + line.baseline;
-    over = baseline - face.ascent;
-    under = baseline + face.descent;
-  } else if (ctx.fonts && !base.lines?.length && !inFlowIn(base)) {
-    // a base with nothing in it, or nothing in its flow, is still a line
-    // of the ruby's: as tall as its strut, on that strut's baseline, as a
-    // ruby base is an inline box of nothing in Blink and Gecko (WPT's
-    // empty-ruby-base-container and ruby-base-container-float)
-    const strut = strutOf(ctx.fonts, base.style);
-    const face = faceExtentOf(ctx.fonts, base.style);
-    base.height = strut.ascent + strut.descent;
-    EMPTY_BASE_BASELINES.set(base, strut.ascent);
-    over = base.y + strut.ascent - face.ascent;
-    under = base.y + strut.ascent + face.descent;
-  } else EMPTY_BASE_BASELINES.delete(base);
-  let top = base.y;
-  let bottom = base.y + base.height;
+  if (fonts) {
+    const line = base.lines?.[0];
+    let baseline: number | null = line ? line.y + line.baseline : null;
+    if (reach) ({ over, under } = reach);
+    else if (!base.lines?.length && !inFlowIn(base)) {
+      // a base with nothing in it, or nothing in its flow, is still a line
+      // of the ruby's: as tall as its strut, on that strut's baseline, as a
+      // ruby base is an inline box of nothing in Blink and Gecko (WPT's
+      // empty-ruby-base-container and ruby-base-container-float)
+      const strut = strutOf(fonts, base.style);
+      base.height = strut.ascent + strut.descent;
+      EMPTY_BASE_BASELINES.set(base, strut.ascent);
+      baseline = base.y + strut.ascent;
+    }
+    if (!reach && baseline !== null) {
+      const em = emBoxOfStyle(fonts, base.style);
+      over = baseline - em.ascent;
+      under = baseline + em.descent;
+    }
+  }
+  if (base.lines?.length || inFlowIn(base)) EMPTY_BASE_BASELINES.delete(base);
+  const from = over;
+  const to = under;
   for (let i = 0; i < ruby.annotations.length; i++) {
     const annotation = ruby.annotations[i];
-    const position = ruby.positions[i];
-    const below = position.includes('under');
+    const below = ruby.positions[i].includes('under');
+    const own = fonts
+      ? partReach(annotation, fonts)
+      : { over: annotation.y, under: annotation.y + annotation.height };
+    // an empty one takes no room, wherever it is
+    if (!own) {
+      translate(annotation, 0, (below ? under : over) - annotation.y);
+      continue;
+    }
     // an annotation's margins, borders and padding down the column take
     // room there, as an interlinear annotation's box does (CSS Ruby 1,
     // 3.3): its `<rt>` is an inline box in the holder, whose own edges
     // down a line take none (WPT's interlinear-block-margin-box)
     const { before, after } = blockEdgesOf(annotation);
-    const y = below ? under + before : over - annotation.height - after;
-    translate(annotation, 0, y - annotation.y);
-    const extent = before + annotation.height + after;
-    if (below) under += extent;
-    else over -= extent;
-    top = Math.min(top, y - before);
-    bottom = Math.max(bottom, y + annotation.height + after);
+    const tall = own.under - own.over;
+    const goes = below ? under + before : over - after - tall;
+    translate(annotation, 0, goes - own.over);
+    if (below) under += before + tall + after;
+    else over -= before + tall + after;
   }
-  const contentTop = column.y + column.borderTop + column.padTop;
-  if (top !== contentTop) {
-    for (const child of column.children) translate(child, 0, contentTop - top);
-  }
-  column.height = bottom - top + column.verticalExtra;
+  column.height = base.height + column.verticalExtra;
+  ruby.reach = {
+    over: over - column.y,
+    under: under - column.y,
+    // past its base, or past the base of a ruby in it
+    above: over < from || !!reach?.above,
+    below: under > to || !!reach?.below,
+  };
 }
 
 /** The margins, borders and padding an annotation's inline boxes have at
@@ -5709,7 +5752,14 @@ function layoutBoxAt(
     }
   } else {
     if (box.style.columns) forgetColumns(box);
-    finishHeight(box, emptyHostLine(box, withFloats, ctx.fonts));
+    const past =
+      annotated.any && ctx.fonts && clearingBreak(box)
+        ? pastBreak(box, ctx.fonts)
+        : 0;
+    finishHeight(
+      box,
+      Math.max(past, emptyHostLine(box, withFloats, ctx.fonts)),
+    );
   }
   // The margin that escaped through this box's bottom edge becomes part of
   // its own: the parent's flow loop reads `child.marginBottom` for the next
@@ -6946,6 +6996,36 @@ function clearingBreak(box: Box): boolean {
     !!box.el &&
     tagOf(box.el) === 'br'
   );
+}
+
+/** The box beside another in the flow of the box they are in, before it or
+ *  after it. */
+function besideInFlow(box: Box, step: 1 | -1): Box | null {
+  const siblings = box.parent?.children ?? [];
+  for (let i = siblings.indexOf(box) + step; siblings[i]; i += step) {
+    if (!siblings[i].outOfFlow && !siblings[i].isFloat) return siblings[i];
+  }
+  return null;
+}
+
+/** Whether what is after a block of lines is the `<br>` that ended its last
+ *  and cleared the floats, a block of its own here and none of a browser's. */
+function clearedAfter(box: Box): boolean {
+  const after = box.el ? null : besideInFlow(box, 1);
+  return after !== null && clearingBreak(after);
+}
+
+/** How tall a `<br>` that clears the floats is for an annotation that hangs
+ *  past the line it ended: by what the clearance has not made room for, nor
+ *  the padding below it where nothing else is (WPT's css-ruby/
+ *  br-clear-all-001 and -002). */
+function pastBreak(box: Box, fonts: FontsLike): number {
+  const before = besideInFlow(box, -1);
+  const line = before && !before.el ? before.lines?.at(-1) : undefined;
+  const past = line && pastLine(line, before!, fonts)?.end;
+  if (!line || !past) return 0;
+  const held = besideInFlow(box, 1) ? 0 : box.parent!.padBottom;
+  return Math.max(0, line.y + line.height + past - held - box.contentY);
 }
 
 /**

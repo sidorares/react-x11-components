@@ -9913,11 +9913,18 @@ export interface RubyColumn {
    *  inherits the ruby's. An annotation's own applies to nothing (CSS Ruby
    *  1, 3.1; WPT's ruby-position). */
   positions: string[];
+  /** How far what it holds reaches from its top, its annotations in it, and
+   *  whether there is one past its base at either side (`placeRuby`). */
+  reach?: { over: number; under: number; above: boolean; below: boolean };
 }
 
 /** The blocks a ruby column holds its annotations in, which are where an
  *  annotation belongs (`wrapAnnotations`). */
 const ANNOTATION_HOLDERS = new WeakSet<Box>();
+
+/** Whether any ruby column was ever made, or emphasis mark placed, which a
+ *  layout of a document with neither asks nothing about (`spaceAnnotated`). */
+export const annotated = { any: false };
 
 /** Each ruby column the fix-up made, by its box. */
 export const RUBY_COLUMNS = new WeakMap<Box, RubyColumn>();
@@ -10029,6 +10036,7 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
       annotations.push(holder);
     }
     RUBY_COLUMNS.set(box, { base, annotations, positions });
+    annotated.any = true;
     made.push(box);
     return box;
   };
