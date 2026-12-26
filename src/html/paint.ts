@@ -267,6 +267,7 @@ import type { Cell } from './layout/grid.js';
 import {
   SvgDrawing,
   dataDrawing,
+  dataElement,
   elementDrawing,
   maskDrawing,
   atDensity,
@@ -5179,13 +5180,15 @@ function resolvedSteps(
   return out ?? steps;
 }
 
-/** The `<filter>` a `url()` names, in the document `box` is in: null for
- *  one it does not have, or that is no `<filter>`. */
+/** The `<filter>` a `url()` names, in the document `box` is in, or in the
+ *  one a `data:` URL holds: null for one it does not have, or that is no
+ *  `<filter>`. */
 function filterElementOf(box: Box, url: string): Element | null {
   const hash = url.indexOf('#');
   if (hash < 0) return null;
-  const ids = documentIds(box);
-  const el = ids?.get(url.slice(hash + 1)) ?? null;
+  const el = /^data:/i.test(url)
+    ? dataElement(url)
+    : (documentIds(box)?.get(url.slice(hash + 1)) ?? null);
   return el && tagOf(el) === 'filter' ? el : null;
 }
 
