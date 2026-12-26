@@ -721,6 +721,7 @@ import {
   shownBy,
   sizedByContent,
   styledField,
+  fieldTextWidth,
   textAreaContent,
   textAreaIndexAt,
 } from './controls.js';
@@ -23526,6 +23527,32 @@ export class HtmlViewNode extends Node {
     // the page's top and left, and its width the page's
     const pageBorder = framed ? onPage(box, border) : border;
     const pagePadding = framed ? onPage(box, padding) : padding;
+    // a one-line text field clips to its content box in its inline axis and
+    // to its padding box in the other, so its client box leaves the inline
+    // padding out and its text is what it scrolls (w3c/csswg-drafts#13502)
+    const text = box.el
+      ? fieldTextWidth(box.el, box.style, this._fonts())
+      : null;
+    if (text !== null) {
+      const content = {
+        x: padding.x + box.padLeft,
+        y: padding.y + box.padTop,
+        width: Math.max(0, padding.width - box.padLeft - box.padRight),
+        height: Math.max(0, padding.height - box.padTop - box.padBottom),
+      };
+      const inner = framed ? onPage(box, content) : content;
+      const down = verticalMode(box.style.writingMode);
+      const width = down ? pagePadding.width : inner.width;
+      const height = down ? inner.height : pagePadding.height;
+      return {
+        scrollWidth: (down ? width : Math.max(width, text)) / s,
+        scrollHeight: (down ? Math.max(height, text) : height) / s,
+        width: width / s,
+        height: height / s,
+        top: ((down ? inner.y : pagePadding.y) - pageBorder.y) / s,
+        left: ((down ? pagePadding.x : inner.x) - pageBorder.x) / s,
+      };
+    }
     return {
       scrollWidth: (turned ? reachHeight : reachWidth) / s,
       scrollHeight: (turned ? reachWidth : reachHeight) / s,
