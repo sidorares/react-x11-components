@@ -672,6 +672,9 @@ export interface PaintOptions {
    *  read back and run through its colour functions (`paintFiltered`).
    *  Absent, a filter's colour functions are not drawn. */
   filters?: FilterStore | null;
+  /** On a context that draws nothing, to ask what a drawing fills
+   *  (`svgDraws`): nothing the document keeps is asked for or changed. */
+  recording?: boolean;
   /** An element of an inline drawing's bounding box, in its user units
    *  (`svg-geometry.ts`'s `bboxOf`): what a `<filter>`'s units are of. */
   svgBox?:
@@ -20790,7 +20793,12 @@ function fittedTo(
  * of `display: none` is not.
  */
 export function svgDraws(box: Box, options: PaintOptions): boolean {
-  const drawn = { ...options, drawingKept: undefined, matrix: undefined };
+  const drawn = {
+    ...options,
+    drawingKept: undefined,
+    matrix: undefined,
+    recording: true,
+  };
   return (
     recordFills((ctx) => paintSvg(ctx as PaintContext, box, drawn), -1).length >
     0
@@ -21121,6 +21129,13 @@ function drawingFilterPainter(
       ): void;
     };
     const store = options.filters;
+    // what an element fills is all a recorder is asked for: a read asked
+    // for here is of an element without the HTML it holds, which this paint
+    // has none of, and was kept for the next paint to draw
+    if (options.recording) {
+      source(on);
+      return;
+    }
     const t = ctx.getTransform?.();
     if (!job.list.length) {
       if (t && ctx.setTransform) drawnAlone(ctx, job, t, options, source);

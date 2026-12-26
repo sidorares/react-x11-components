@@ -5581,6 +5581,34 @@ test('a filtered foreignObject is read whole, whatever part of the window the pa
   });
 });
 
+test('a page asking whether a filtered foreignObject has painted reads nothing of it', async (t) => {
+  // paint timing draws a drawing on a context that records what it fills,
+  // which asked for the filter's read as a paint does: of an object with no
+  // HTML, which the paint after it kept
+  withForeignObjects(t);
+  const { result, node } = await render(
+    ALONE +
+      '<svg width="160" height="40" style="display:block">' +
+      '<filter id="f"><feOffset dx="0"/></filter>' +
+      '<foreignObject width="40" height="40" filter="url(#f)">' +
+      '<div id="in" style="width:40px;height:40px;background:#ff0000"></div></foreignObject></svg>',
+    200,
+  );
+  await waitForPixel(result.ctx, 20, 20, '#ff0000', { message: 'filtered' });
+  const el = view(node);
+  const inside = findById(el.document, 'in') as unknown as Element;
+  inside.attribs.style = inside.attribs.style!.replace('#ff0000', '#008000');
+  await act(() => {
+    el.touchDocument([
+      { type: 'attributes', target: inside, attributeName: 'style' },
+    ]);
+    el.paintTiming();
+  });
+  await waitForPixel(result.ctx, 20, 20, '#008000', {
+    message: 'filtered from what it holds now',
+  });
+});
+
 test("a percentage height in a foreignObject is of the object's height", async (t) => {
   withForeignObjects(t);
   // what an object holds is laid out in its rectangle, as Chromium has it
