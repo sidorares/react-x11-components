@@ -5,7 +5,7 @@ import React from 'react';
 import { act, cleanup, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
-import { useHtmlHandle } from '../../src/html/index.js';
+import { createHtmlElement, useHtmlHandle } from '../../src/html/index.js';
 import type { HtmlViewNode, ViewportOverflow } from '../../src/html/index.js';
 import { parseColor } from '../../src/html/css/values.js';
 import {
@@ -150,6 +150,39 @@ test("the body's overflow is the viewport's where the root's is visible", async 
     300,
   );
   assert.strictEqual(boxOf(floats.el, 'body').height, 0);
+});
+
+test('a body put before another gives the viewport its overflow, and the other keeps its own', async () => {
+  // CSS Overflow 3, 3.3: the first `<body>`'s alone goes to the viewport
+  // (WPT's css-overflow/overflow-body-propagation-015). The second's was
+  // the viewport's still, and it clipped nothing
+  const { node } = await render(
+    page('body{overflow:hidden}', '<div style="height:20px"></div>'),
+  );
+  const el = view(node);
+  const overflowOf = (id: string) =>
+    (boxOf(el, id) as unknown as Box).style.overflowX;
+  const body = findById(el.document, 'body')!;
+  const html = body.parent as typeof body;
+  assert.strictEqual(overflowOf('body'), 'visible');
+  const first = createHtmlElement('body', { id: 'first' });
+  // before everything the root holds, as `prepend()` puts it
+  first.parent = html;
+  first.next = html.children[0];
+  html.children[0].prev = first;
+  html.children.unshift(first);
+  await act(async () =>
+    el.touchDocument([
+      {
+        type: 'childList',
+        target: html,
+        addedNodes: [first],
+        removedNodes: [],
+      },
+    ]),
+  );
+  assert.strictEqual(overflowOf('first'), 'visible');
+  assert.strictEqual(overflowOf('body'), 'hidden');
 });
 
 test('the body keeps its overflow where the root gives the viewport its own, or either is contained', async () => {
