@@ -1176,6 +1176,9 @@ export type MaskTyper = ((mask: Element) => 'alpha' | 'luminance' | null) & {
    *  drawing it is in, which its drawing for a mask layer is drawn with
    *  (`maskDrawing`). */
   shapes?: (mask: Element) => ShapeStyles | null;
+  /** Lets go of what was answered for a drawing whose text is set in a
+   *  family the document names, as a face arrives; whether there was any. */
+  forgetFamilies?: () => boolean;
 };
 
 /** What `BoxTree.shapeStyler` answered for each drawing's box it has been
@@ -5244,7 +5247,7 @@ class Builder {
   private _maskTyper(copies: ShapeCopies): MaskTyper {
     const cascade = this._options.cascade;
     const styles = this._styles;
-    const kept = new WeakMap<Element, ShapeStyles | null>();
+    const kept = new Map<Element, ShapeStyles | null>();
     const shapesOf = (mask: Element): ShapeStyles | null => {
       let root: Element | null = null;
       for (
@@ -5268,6 +5271,16 @@ class Builder {
       return type === 'alpha' || type === 'luminance' ? type : null;
     };
     typer.shapes = shapesOf;
+    typer.forgetFamilies = () => {
+      let any = false;
+      for (const [root, shapes] of kept) {
+        if (shapes?.key.includes('font-family')) {
+          kept.delete(root);
+          any = true;
+        }
+      }
+      return any;
+    };
     return typer;
   }
 
@@ -9760,14 +9773,16 @@ export function isOffset(style: ComputedStyle): boolean {
  *  and painted at its own turn among the layers (`paintsApart`): one an
  *  inset moves or a `z-index` places, one a view transition may capture by
  *  a name, whose image is it alone (CSS View Transitions 1, 7.4), one a
- *  `clip-path` cuts, under its clip (CSS Masking 1, 5), and one a mask cuts,
- *  laid down in its fragments (7). */
+ *  `clip-path` cuts, under its clip (CSS Masking 1, 5), one a mask cuts,
+ *  laid down in its fragments (7), and one a filter is run over (Filter
+ *  Effects 1, 5). */
 export function laidApart(style: ComputedStyle): boolean {
   return (
     isOffset(style) ||
     (typeof style.zIndex === 'number' && isRelative(style)) ||
     style.viewTransitionName !== 'none' ||
     style.clipPath !== null ||
+    style.filter !== null ||
     masked(style)
   );
 }
@@ -9923,11 +9938,18 @@ export interface RubyColumn {
    *  inherits the ruby's. An annotation's own applies to nothing (CSS Ruby
    *  1, 3.1; WPT's ruby-position). */
   positions: string[];
+  /** How far what it holds reaches from its top, its annotations in it, and
+   *  whether there is one past its base at either side (`placeRuby`). */
+  reach?: { over: number; under: number; above: boolean; below: boolean };
 }
 
 /** The blocks a ruby column holds its annotations in, which are where an
  *  annotation belongs (`wrapAnnotations`). */
 const ANNOTATION_HOLDERS = new WeakSet<Box>();
+
+/** Whether any ruby column was ever made, or emphasis mark placed, which a
+ *  layout of a document with neither asks nothing about (`spaceAnnotated`). */
+export const annotated = { any: false };
 
 /** Each ruby column the fix-up made, by its box. */
 export const RUBY_COLUMNS = new WeakMap<Box, RubyColumn>();
@@ -10039,6 +10061,7 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
       annotations.push(holder);
     }
     RUBY_COLUMNS.set(box, { base, annotations, positions });
+    annotated.any = true;
     made.push(box);
     return box;
   };
