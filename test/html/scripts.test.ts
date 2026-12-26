@@ -28113,7 +28113,7 @@ metric(
         ['a', 'b', 'c']
           .map(
             (id) =>
-              `<div id="${id}"><img src="y.png" width="40" height="40"></div>`,
+              `<div id="${id}"><img src="https://example.test/y.png" width="40" height="40"></div>`,
           )
           .join('') +
         '<p id="out"></p><script>' +
