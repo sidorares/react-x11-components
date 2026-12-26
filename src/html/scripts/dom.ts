@@ -72164,7 +72164,7 @@ export function installDom(
     cross: crossPort,
     Table: Map,
     timeRanges,
-    isTimeRanges: (value: Any) => rangesHeld.has(value),
+    isTimeRanges: (value: Any) => spansHeld.has(value),
   });
   for (const name of Object.getOwnPropertyNames(MSE.interfaces)) {
     define(name, MSE.interfaces[name]);
