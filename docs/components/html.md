@@ -10694,6 +10694,9 @@ has its header row at the left with the rows under it.
   list, at the smaller size a browser sets it at: see [Fonts](#fonts)), the
   families a document brings with `@font-face` ([Fonts](#fonts)), the
   `font-variant` longhands
+- small capitals made of a face's capitals where it has none, a letter whose
+  capital is more characters written out as those: a `ß` is SS, and an `ﬁ` is
+  FI, each spaced as a letter
 - `font-kerning` and `font-feature-settings` (the font's own OpenType
   features: small capitals where the font has them, none synthesized; a
   setting may be a math function, rounded to an integer and held at nought)
