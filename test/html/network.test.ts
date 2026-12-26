@@ -21,6 +21,7 @@ import {
 } from '../../src/html/network.js';
 import { Element } from 'domhandler';
 import { CookieJar } from '../../src/html/cookies.js';
+import { dispositionOf } from '../../src/html/download.js';
 import type { HtmlNetworkActivity } from '../../src/html/network.js';
 import { FRAME_MS, holdClock } from '../held-clock.js';
 
@@ -1356,6 +1357,38 @@ test('a body that keeps arriving is read to its end however long it takes, and o
   await serving;
 });
 
+test('a document a host refuses by its head is given up there, the rest of it never sent', async (t) => {
+  // WPT's iframe_sandbox_anchor_download_block_downloads: the server sends
+  // the rest of a download only while somebody is there
+  let gone: Promise<unknown> | null = null;
+  const server = createServer((req, res) => {
+    const saved = req.url === '/saved';
+    res.writeHead(200, {
+      'content-type': 'text/html',
+      ...(saved && { 'content-disposition': 'attachment' }),
+    });
+    res.write('<p>some');
+    if (saved) gone = once(res, 'close');
+    else res.end(' more');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork();
+  const refuse = (response: { disposition?: string | null }) =>
+    dispositionOf(response.disposition).attachment;
+  await assert.rejects(network.html(`${origin}/saved`, { refuse }), {
+    code: 'ERR_ABORTED',
+  });
+  assert.ok(gone, 'it was asked for');
+  await gone;
+  const shown = await network.html(`${origin}/shown`, { refuse });
+  assert.equal(shown.source, '<p>some more');
+});
+
 test('a response a host holds does not stall while nobody reads it, and may once it is read', async (t) => {
   const limit = holdClock(t, stallClock);
   const server = createServer((_req, res) => {
@@ -2354,6 +2387,56 @@ test('a 101 to a request that asked for no upgrade is the response, with no body
   await assert.rejects(get('/103'), 'a 103 and then no response');
 });
 
+test('a request says when its first informational response came, a 100 it never asked for among them, and which cache answered it', async (t) => {
+  // WPT's resource-timing/interim-response-times: undici's client takes a
+  // 100 no request expected for a bad response, and a browser goes past it
+  const { createServer: createNetServer } = await import('node:net');
+  const server = createNetServer((socket) => {
+    let head = '';
+    socket.on('error', () => {});
+    socket.on('data', (chunk) => {
+      head += chunk.toString('latin1');
+      if (!head.includes('\r\n\r\n')) return;
+      const interim = head.split(' ')[1].slice(1);
+      head = '';
+      if (interim !== 'none') {
+        socket.write(`HTTP/1.1 ${interim} Interim\r\n\r\n`, 'latin1');
+      }
+      setTimeout(() => {
+        socket.end(
+          'HTTP/1.1 200 OK\r\nCache-Control: max-age=100\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi',
+          'latin1',
+        );
+      }, 40);
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork();
+  const get = (path: string) =>
+    network.request(
+      { url: `${base}${path}`, method: 'GET', headers: [], body: null },
+      `${base}/`,
+      new AbortController().signal,
+    );
+  for (const interim of ['100', '103']) {
+    const sent = performance.now();
+    const answer = await get(`/${interim}`);
+    const over = performance.now();
+    assert.equal(answer.status, 200, interim);
+    assert.equal(answer.cached, undefined);
+    assert.ok(
+      answer.interimAt! >= sent && answer.interimAt! < over - 20,
+      `${interim}: ${sent} ${answer.interimAt} ${over}`,
+    );
+  }
+  assert.equal((await get('/none')).interimAt, undefined);
+  const again = await get('/none');
+  assert.ok(again.cached === 'disk' || again.cached === 'memory');
+});
+
 test("an assertion undici's parser fails on a 101 it did not ask for is a parse failure, whatever its message says", async () => {
   // Node 24's undici asserts with no message, so the error says only
   // `false == true`, and its stack names the parser's `onUpgrade`: taken
@@ -2850,6 +2933,20 @@ test("a video's sources and canPlayType go by what the platform's player says of
   assert.strictEqual(videoSource(url, AV1, page, unsure), url);
   assert.strictEqual(canPlayMedia(AV1, unsure), 'maybe');
   assert.strictEqual(canPlayMedia(AV1), 'maybe');
+  // by its codecs where the player is not asked (WPT's canPlayType)
+  assert.deepEqual(
+    [
+      H264,
+      'video/mp4; codecs="mp4a.40.2, avc1.42E01E"',
+      'audio/wav; codecs="1"',
+      'video/mp4; codecs="avc1.42E01E, av01.0.05M.08"',
+      'video/mp4;codecs=',
+      'video/mp4; codecs="bogus"',
+      'video/mp4; codecs="avc1.42E01E, bogus"',
+      'video/webm; codecs="vp8"',
+    ].map((type) => canPlayMedia(type)),
+    ['probably', 'probably', 'probably', 'maybe', 'maybe', '', '', ''],
+  );
   assert.strictEqual(canPlayMedia('video/webm', unsure), '');
   assert.strictEqual(canPlayMedia(''), '');
   // and the network's onResource hands the next source on, read through
