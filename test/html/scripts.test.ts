@@ -6396,6 +6396,55 @@ test('a preflight is kept for the seconds its Access-Control-Max-Age says, and 5
   );
 });
 
+test("a page's own User-Agent goes to its own origin, a redirect's next hop there too, and to no other", async () => {
+  // WPT's xhr/preserve-ua-header-on-redirect
+  const agents: string[] = [];
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var named = { headers: { "User-Agent": "TEST" } };' +
+      'fetch("/own", named)' +
+      '.then(function () { return fetch("/moved", named); })' +
+      '.then(function () { return fetch("/away", named); })' +
+      '.then(function () { return fetch("/plain"); })' +
+      '.then(function () { document.getElementById("out").textContent = "done"; });' +
+      '</script>',
+    {
+      answer: (request) => {
+        const at = new URL(request.url);
+        const agent = request.headers.find(([k]) => /^user-agent$/i.test(k));
+        agents.push(`${request.method} ${at.host}${at.pathname} ${agent?.[1]}`);
+        const to = {
+          '/moved': '/landed',
+          '/away': 'https://api.example.test/landed',
+        }[at.pathname];
+        return {
+          url: request.url,
+          status: to ? 302 : 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: to
+            ? [['location', to]]
+            : [['access-control-allow-origin', '*']],
+          body: '',
+        };
+      },
+    },
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.deepEqual(
+    agents.filter((a) => !a.includes('/dir/')),
+    [
+      'GET example.test/own TEST',
+      'GET example.test/moved TEST',
+      'GET example.test/landed TEST',
+      'GET example.test/away TEST',
+      // and no preflight that names it
+      'GET api.example.test/landed undefined',
+      'GET example.test/plain undefined',
+    ],
+  );
+});
+
 test('another origin answers a page where CORS lets it: simple requests, preflights, credentials and the modes', async () => {
   const answers: Record<string, (r: FetchRequest) => [string, string][]> = {
     // ekazinich.com's chat: JSON posted to the site's API, which allows it

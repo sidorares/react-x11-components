@@ -2742,16 +2742,13 @@ const SAFELISTED_RESPONSE = new Set([
 
 /**
  * A request header a page may not set (Fetch 2.2.2, "forbidden request-
- * header"): the browser's own to set, or none at all. And `User-Agent`,
- * which Fetch took off that list and Chrome still drops: a page that sets
- * one sends Chrome's, and its preflight names no `user-agent`. The AI SDK
- * sets one on its requests, and api.ekazinich.com, which allows only
- * `Content-Type` and `Authorization`, refused the preflight that named it.
+ * header"): the browser's own to set, or none at all. `User-Agent`, which
+ * Fetch took off that list, is a page's to set to its own origin (`_hops`).
  */
 function forbiddenRequestHeader(name: string): boolean {
   const n = name.toLowerCase();
   return (
-    /^(accept-charset|accept-encoding|access-control-request-headers|access-control-request-method|connection|content-length|cookie|cookie2|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|trailer|transfer-encoding|upgrade|user-agent|via)$/.test(
+    /^(accept-charset|accept-encoding|access-control-request-headers|access-control-request-method|connection|content-length|cookie|cookie2|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|trailer|transfer-encoding|upgrade|via)$/.test(
       n,
     ) || /^(proxy-|sec-)/.test(n)
   );
@@ -28223,6 +28220,19 @@ export class DomHost {
         );
       }
       const own = page !== 'null' && originOf(hop.url) === page;
+      // a page's own `User-Agent` goes to its own origin, as Firefox and
+      // Safari send it, and to no other, as Chrome drops it everywhere: the
+      // AI SDK sets one on its requests, and api.ekazinich.com, which allows
+      // only `Content-Type` and `Authorization`, refused the preflight that
+      // named it
+      if (!own) {
+        hop = {
+          ...hop,
+          headers: hop.headers.filter(
+            ([name]) => name.toLowerCase() !== 'user-agent',
+          ),
+        };
+      }
       if (own && (tainting === null || tainting === 'basic')) {
         tainting = 'basic';
       } else if (request.mode === 'same-origin') {

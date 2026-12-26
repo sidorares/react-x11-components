@@ -1318,8 +1318,10 @@ and the URL it was given where that is the page's origin. A request made
 from another takes its body, and leaves it used, and a stream already read
 or held by a reader is no body. A keepalive request's body counts against
 64 KiB in flight, given back as its promise settles. On the wire a page's
-`User-Agent` is its own, a GET or a HEAD of its own origin carries no
-`Origin`, and a body of bytes goes with no `Content-Type` it did not set.
+`User-Agent` is its own to its own origin, and left out of a request to
+another, whose preflight would name it; a GET or a HEAD of its own origin
+carries no `Origin`, and a body of bytes goes with no `Content-Type` it did
+not set.
 
 **A body is a byte stream, and `bodyUsed` is whether it has been read.**
 A `Request`'s and a `Response`'s body is Fetch's: a stream, and the source
