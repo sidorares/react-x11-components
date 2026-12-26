@@ -128,7 +128,12 @@ export function determineReferrer(
   // a URL this long goes as its origin (8.3, step 7)
   if (url.length > 4096) url = origin;
   const same = originOf(referrer) === originOf(target);
-  const downgrade = trustworthy(url) && !trustworthy(target);
+  // `about:blank` and `about:srcdoc` are trustworthy whoever asks (Secure
+  // Contexts 3.1), so a secure document a blank came of refers it
+  const downgrade =
+    trustworthy(url) &&
+    !trustworthy(target) &&
+    !/^about:(?:blank(?:[?#]|$)|srcdoc(?:#|$))/i.test(target);
   switch (policy) {
     case 'no-referrer':
       return null;

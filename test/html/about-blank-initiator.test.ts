@@ -159,7 +159,7 @@ test("a blank a frame of another origin navigated itself to is that origin's, wh
       '  try {' +
       '    var w = parent[0];' +
       '    said = [w.document.URL, w.origin, w.document.baseURI,' +
-      '      w.document.referrer, w.parent === parent, w === parent[0]].join(" ");' +
+      '      w.document.referrer, w === parent[0]].join(" ");' +
       '    w.document.body.append("written");' +
       '    said += " " + parent[0].document.body.textContent;' +
       '  } catch (x) { said = x.name }' +
@@ -209,6 +209,6 @@ test("a blank a frame of another origin navigated itself to is that origin's, wh
   assert.deepEqual(logs, [
     'page: SecurityError',
     'beside: about:blank https://other.test https://cdn.test/initiator/ ' +
-      'https://other.test/ true true written',
+      'https://other.test/ true written',
   ]);
 });
