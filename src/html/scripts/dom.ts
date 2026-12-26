@@ -9893,11 +9893,14 @@ export function installDom(
       call('animation', target._id, this._hostId, described, play);
     }
     /** Whether it may be replaced by later ones: finished, filling, not
-     *  persisted, and of an element (Web Animations 1, 5.5). */
+     *  persisted, and of an element (Web Animations 1, 5.5). Finished as its
+     *  finish was told, since its time runs on between frames: past its end
+     *  by the clock alone, it went before it told `finish`. */
     _replaceable(): boolean {
       const fill = this._effect?.getTiming().fill;
       return (
         this.replaceState === 'active' &&
+        this._finishedDone &&
         this.playState === 'finished' &&
         (fill === 'forwards' || fill === 'both') &&
         this._effect?.target instanceof Element
