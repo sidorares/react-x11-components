@@ -44239,6 +44239,24 @@ export function installDom(
       enumerable: false,
     });
   };
+  /** A `BufferSource` is a TypeError over a buffer that can change size,
+   *  a resizable or a growable one, but where its type is `[AllowResizable]`
+   *  (Web IDL 3.2.25). */
+  const refuseResizable = (value: Any, on: string): void => {
+    if (typeof value !== 'object' || value === null) return;
+    const view = ArrayBuffer.isView(value);
+    const buffer: Any = view ? value.buffer : value;
+    if (
+      (buffer.resizable === true || buffer.growable === true) &&
+      /^\[object (?:Shared)?ArrayBuffer\]$/.test(
+        Object.prototype.toString.call(buffer),
+      )
+    ) {
+      throw new TypeError(
+        `${on}: The provided ${view ? 'ArrayBufferView' : 'ArrayBuffer'} value must not be resizable.`,
+      );
+    }
+  };
   const sharedBody = (init: Any): boolean =>
     typeof init === 'object' &&
     init !== null &&
@@ -44254,6 +44272,7 @@ export function installDom(
         `${on}: The provided ArrayBufferView value must not be shared.`,
       );
     }
+    refuseResizable(init, on);
     if (init instanceof ReadableStream) {
       // a stream a reader holds, or one read from, is no body (Fetch 5,
       // "extract a body")
@@ -46314,6 +46333,7 @@ export function installDom(
           "Failed to execute 'send' on 'XMLHttpRequest': The provided ArrayBufferView value must not be shared.",
         );
       }
+      refuseResizable(body, "Failed to execute 'send' on 'XMLHttpRequest'");
       // anything else, a stream among them, is converted to a string here,
       // which may run the page's code: an `open()`, an `abort()` or a
       // `send()` it calls is what the steps after it find
@@ -48276,6 +48296,7 @@ export function installDom(
           "Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.",
         );
       }
+      refuseResizable(dest, "Failed to execute 'encodeInto' on 'TextEncoder'");
       const s = str(input);
       let read = 0;
       let written = 0;
@@ -48341,6 +48362,7 @@ export function installDom(
     }
     decode(input: Any = undefined, options: Any = undefined): string {
       let bytes: Uint8Array;
+      refuseResizable(input, "Failed to execute 'decode' on 'TextDecoder'");
       // a detached buffer reads as nothing
       if (input === undefined || input === null) bytes = new Uint8Array(0);
       else if (ArrayBuffer.isView(input)) {
@@ -50657,6 +50679,7 @@ export function installDom(
    *  string. */
   const blobPart = (value: Any): Any => {
     if (value instanceof Blob) return value;
+    refuseResizable(value, "Failed to construct 'Blob'");
     if (value instanceof ArrayBuffer) {
       // a buffer sent elsewhere has no bytes, and slices to nothing
       return value.byteLength
