@@ -31204,7 +31204,10 @@ function onMarker(marker: Marker, x: number, y: number): boolean {
   );
 }
 
-/** The deepest element box containing a document-space point. */
+/** How far off a whole pixel a point taken back through a matrix may come
+ *  and still be on it: the matrix's last digits. */
+const HAIR = 1e-6;
+
 /** Whether a point in a box's border box is in a corner its radii round
  *  off (CSS Backgrounds 3, 5.3): no point of the box's own, which is what
  *  hit testing asks. A corner of another shape is taken as round. */
@@ -31442,10 +31445,10 @@ function deepestAt(
       return;
     }
     if (
-      x < child.boundsX ||
-      x >= child.boundsX + child.boundsWidth ||
-      y < child.boundsY ||
-      y >= child.boundsY + child.boundsHeight
+      x < child.boundsX - HAIR ||
+      x >= child.boundsX + child.boundsWidth + HAIR ||
+      y < child.boundsY - HAIR ||
+      y >= child.boundsY + child.boundsHeight + HAIR
     ) {
       return;
     }
@@ -31453,7 +31456,14 @@ function deepestAt(
     if (!back) return;
     const px = x;
     const py = y;
-    [x, y] = mapPoint(back, px, py);
+    // to the pixel where it comes to one but for its last digits: `scale:
+    // 0.2` took a point on a box's left edge back to a hair left of it, and
+    // one just past its right edge to a hair inside (WPT's
+    // css-transforms/transform-hit-testing)
+    [x, y] = mapPoint(back, px, py).map((v) => {
+      const whole = Math.round(v);
+      return Math.abs(v - whole) < HAIR ? whole : v;
+    });
     try {
       enterIn(child, context, stack, clipped, ownBounds(child));
     } finally {
