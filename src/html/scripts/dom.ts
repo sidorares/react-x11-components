@@ -74715,7 +74715,16 @@ export function installDom(
         }
         return go;
       }
-      case 'mousedown':
+      case 'mousedown': {
+        const go = POINTERS.press(e, target, mods);
+        // a press on a scroll marker is on none of the document's text, and
+        // takes the selection away, as Chrome's does (WPT's
+        // scroll-buttons-selection)
+        if (go && e.pseudo === 'scroll-marker' && !e.button) {
+          selectionOf(target.ownerDocument).removeAllRanges();
+        }
+        return go;
+      }
       case 'mouseup':
         return POINTERS.press(e, target, mods);
       case 'mousemove':

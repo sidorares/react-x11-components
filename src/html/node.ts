@@ -26761,6 +26761,10 @@ export class HtmlViewNode extends Node {
       this._noSelection = false;
       if (ev.button !== 1 || (!refused && this.startsSelectionAt(ev.x, ev.y))) {
         super.defaultMouseDown?.(ev);
+      } else if (this.pseudoAtPoint(ev.x, ev.y)?.which === 'scroll-marker') {
+        // a scroll marker's press takes the selection away, where any other
+        // that starts none leaves it: it scrolls to what it marks
+        this.clearSelection();
       }
       return;
     }
