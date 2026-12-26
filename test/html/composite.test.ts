@@ -89,6 +89,24 @@ test('a grid line goes over at the half-way point, and replaces the one under it
   assert.deepEqual(out, ['1', '5']);
 });
 
+test('a text-indent adds onto one with the same keywords, and replaces one with others', async () => {
+  // `50px hanging` added onto `250px` came to `300px hanging` (WPT's
+  // text-indent-composition)
+  const out = await inPage(
+    `var read = function (under, over) {
+       e.style.textIndent = under;
+       var a = e.animate({ textIndent: [over, over] }, { duration: 100, composite: 'add' });
+       at(a, 50);
+       var got = getComputedStyle(e).textIndent;
+       a.cancel();
+       return got;
+     };
+     return [read('250px', '50px'), read('250px hanging', '50px hanging'),
+       read('250px', '50px hanging')];`,
+  );
+  assert.deepEqual(out, ['300px', '300px hanging', '50px hanging']);
+});
+
 test('colours add premultiplied, and a sum past the gamut is clipped only once it has been interpolated', async () => {
   const out = await inPage(
     `e.style.color = 'rgb(128, 128, 128)';
