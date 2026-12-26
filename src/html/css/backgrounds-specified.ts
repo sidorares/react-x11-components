@@ -306,7 +306,8 @@ function shadowText(words: string[], text = false): string | null {
 }
 
 /** `box-shadow`, or `text-shadow`, as `el.style` keeps it: `none`, or each
- *  shadow as Chromium writes it; null for a percentage, which no shadow takes; undefined where
+ *  shadow as Chromium writes it; null for a percentage, which no shadow
+ *  takes; undefined where
  *  a shadow is none this can say, which is kept as written for the cascade
  *  to judge. */
 function shadowSpecified(
