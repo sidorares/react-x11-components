@@ -197,10 +197,15 @@ export function makeFrame(
   // edges, its sizes, its spacing — so that its rows run down the frame,
   // across the page; and the root is a bare block around it, which keeps
   // only what places it in the page's flow.
-  const table = !back && box.kind === 'table';
+  const table = box.kind === 'table';
   let frameOwn = style;
   if (table) {
-    frameOwn = tableFrameStyle(box.style, mode, style);
+    frameOwn = tableFrameStyle(
+      back
+        ? copyStyle(UNFRAMED.get(box.style) ?? box.style)
+        : framedStyle(box.style, mode),
+      style,
+    );
     box.style = tableRootStyle(box.style, frameStyle);
     box.kind = 'block';
   }
@@ -287,15 +292,13 @@ export function makeFrame(
   return frame;
 }
 
-/** A vertical table's frame's style: the table's own turned into the
- *  frame's axes, with the turn of `frame`, and none of what places it in
- *  the page's flow, which its root keeps (`tableRootStyle`). */
+/** A table's frame's style: `out`, the table's own in the frame's axes,
+ *  with the turn of `frame`, and none of what places it in the page's flow,
+ *  which its root keeps (`tableRootStyle`). */
 function tableFrameStyle(
-  own: ComputedStyle,
-  mode: WritingMode,
+  out: ComputedStyle,
   frame: ComputedStyle,
 ): ComputedStyle {
-  const out = framedStyle(own, mode);
   out.display = 'table';
   out.transform = frame.transform;
   out.transformOrigin = frame.transformOrigin;

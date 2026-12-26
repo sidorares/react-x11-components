@@ -5734,6 +5734,8 @@ class Builder {
         // and a cell, whose content is laid out across the page as a
         // horizontal block's is (CSS Writing Modes 4, 7.3)
         kind === 'table-cell' ||
+        // and a table, whose frame is the table
+        kind === 'table' ||
         (kind === 'flex' && style.grid && !subgridsIn(style, into)) ||
         (kind === 'flex' && !style.grid)) &&
       holdsTurnBack(flowModeAround(into), style, into) &&
