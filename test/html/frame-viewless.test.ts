@@ -36,6 +36,7 @@ function generated(seed: number): string {
       pick(['', 'border: 2px solid;', 'border-left: 5px solid;']),
       pick(['', 'width: 40px;', 'width: 50%;', 'display: inline-block;']),
       pick(['', '', 'float: left;']),
+      pick(['', '', 'height: 20vh;', 'min-height: 10vmin;']),
     ].join(' ');
   const node = (depth: number): string => {
     if (depth > 2 || random() < 0.3) return text();
@@ -110,6 +111,32 @@ test("a frame's document a script wrote reads its percentage width as the frame'
     ['100px', 100],
     ['80px', 80],
   ]);
+  page.result.unmount();
+});
+
+test("a vh in a frame's document is of the frame, and so is a query on its height, in the task that made it", async () => {
+  // no window holds the view the read is answered by, and its height was
+  // taken for 600 (WPT's mathml lengths-vi-vb-units)
+  const page = await scriptedPage(
+    '<script>' +
+      'onload = async () => {' +
+      '  await new Promise((go) => setTimeout(go, 50));' +
+      '  const f = document.createElement("iframe");' +
+      '  f.style.cssText = "border: 0; width: 300px; height: 150px";' +
+      '  document.body.append(f);' +
+      '  f.contentDocument.body.innerHTML = "<style>@media (max-height: 200px)' +
+      ' { p { color: rgb(1, 2, 3) } }</style><p style=\\"width: 10vh; height: 10vmax\\">";' +
+      '  const p = f.contentDocument.querySelector("p");' +
+      '  const read = () => [p.offsetWidth, p.offsetHeight,' +
+      '    f.contentWindow.getComputedStyle(p).color, f.contentWindow.innerHeight];' +
+      '  const was = read();' +
+      '  await new Promise((go) => setTimeout(go, 400));' +
+      '  console.log("heights " + JSON.stringify([was, read()]));' +
+      '};' +
+      '</script>',
+  );
+  const as = [15, 30, 'rgb(1, 2, 3)', 150];
+  assert.deepStrictEqual(JSON.parse(await page.until('heights')), [as, as]);
   page.result.unmount();
 });
 
