@@ -873,7 +873,7 @@ for (const [name, style, wraps] of [
         `${frame}<script>console.log('ran')</script>`,
       );
       await page.until('ran');
-      let at: readonly number[] = [];
+      let at: Awaited<ReturnType<typeof pixelAt>> = [0, 0, 0];
       for (let i = 0; i < 100 && !isNear(at, [0, 0, 255], 8); i += 1) {
         await act(() => new Promise((r) => setTimeout(r, 20)));
         at = await pixelAt(page.result.ctx, 40, 30);
