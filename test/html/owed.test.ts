@@ -1305,6 +1305,8 @@ metric(
       'a drawing, by a rule': `<svg width="120" height="40">${text('class="w"')}</svg>`,
       'a drawing, by its style': `<svg width="120" height="40">${text('style="font-family: Web"')}</svg>`,
       'a drawing, by a group': `<svg width="120" height="40"><g font-family="Web, serif">${text('')}</g></svg>`,
+      // WPT's css-masking/clip-path/clip-path-svg-text-font-loading
+      'a clip path': `<div class="c"></div><svg height="0" width="0"><clipPath id="k">${text('font-family="Web"')}</clipPath></svg>`,
       'a mask': `<div class="m"></div><svg height="0" width="0"><mask id="k">${text('class="w" fill="white"')}</mask></svg>`,
     };
     const drawn = async (body: string): Promise<string> => {
@@ -1314,7 +1316,8 @@ metric(
           source:
             '<!doctype html><style>@font-face{font-family:Web;src:url(regular.ttf)}' +
             'body{margin:0}svg,div{display:block}.w{font-family:Web}' +
-            '.m{width:120px;height:40px;background:#0000ff;mask:url(#k)}</style>' +
+            '.m,.c{width:120px;height:40px;background:#0000ff}' +
+            '.m{mask:url(#k)}.c{clip-path:url(#k)}</style>' +
             body,
           partial: false,
           baseUrl: 'https://example.test/',
