@@ -31838,9 +31838,12 @@ function deepestAt(
     }
     // the room an inline box's edges take on the line is a run of the
     // layout's and no text: its margin is nobody's, and its border and its
-    // padding are its own no further than they are drawn (`onFragment`)
-    for (const edge of line.edges ?? []) {
-      if (x >= edge.x && x < edge.x + edge.width) return;
+    // padding are its own no further than they are drawn (`onFragment`).
+    // On a line whose text an offset moved, the edges are where they were
+    if (line.edges && !shifted) {
+      for (const edge of line.edges) {
+        if (x >= edge.x && x < edge.x + edge.width) return;
+      }
     }
     for (const run of natural.runs) {
       const left = text.drawX + natural.x + run.x;
