@@ -1519,8 +1519,11 @@ function markLooksApart(style: ComputedStyle, items: readonly Item[]): boolean {
  * an anonymous block's parent), Firefox and WebKit cut those lines alike. A
  * webmail list sets its snippet behind a floated separator, and the snippet
  * was clipped mid-letter with no ellipsis. No engine cuts the anonymous item
- * of a flex or a grid container, and a vertical root's frame is no anonymous
- * block of the fix-up's.
+ * of a flex or a grid container.
+ *
+ * The lines of an orthogonal flow's root are its frame's, which is laid out
+ * across them, so the root's `overflow` along them is the other one's
+ * (`OVERFLOW_TURNED`).
  */
 export function overflowStyleOf(block: Box): ComputedStyle {
   let box = block;
@@ -1532,14 +1535,31 @@ export function overflowStyleOf(block: Box): ComputedStyle {
     !box.pseudo &&
     (parent.kind === 'block' ||
       parent.kind === 'table-cell' ||
-      parent.kind === 'table-caption') &&
-    !(framed.any && FRAMES.get(parent) === box);
+      parent.kind === 'table-caption');
     parent = box.parent
   ) {
+    if (framed.any && FRAMES.get(parent) === box) {
+      return overflowTurned(parent.style);
+    }
     box = parent;
   }
   return box.style;
 }
+
+/** A frame root's style with its two axes' `overflow` the other way round,
+ *  as the lines of its frame have them. */
+function overflowTurned(style: ComputedStyle): ComputedStyle {
+  if (style.textOverflow !== 'ellipsis') return style;
+  let turned = OVERFLOW_TURNED.get(style);
+  if (!turned) {
+    const { overflowX, overflowY } = style;
+    turned = { ...style, overflowX: overflowY, overflowY: overflowX };
+    OVERFLOW_TURNED.set(style, turned);
+  }
+  return turned;
+}
+
+const OVERFLOW_TURNED = new WeakMap<ComputedStyle, ComputedStyle>();
 
 function layoutLines(block: Box, options: InlineOptions): InlineResult {
   const collected: Item[] = [];
