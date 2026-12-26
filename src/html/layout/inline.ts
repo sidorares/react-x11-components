@@ -45,6 +45,7 @@ import {
   THICKNESS_FROM_FONT,
 } from '../css/style.js';
 import {
+  AUTO,
   inkColor,
   isTransparent,
   parseColor,
@@ -143,6 +144,7 @@ import {
 } from './spacing-trim.js';
 import type { TrimLanguage } from './spacing-trim.js';
 import { MATH_BASELINES, mathml } from './math-boxes.js';
+import { MIN_CONTENT_PROBE, quirkHeights } from './block.js';
 import { LEGEND_PLACE, legendsPlaced, renderedLegend } from './fieldset.js';
 import type { BreakAt, BreakRule } from './word-break.js';
 import type { PrettySetting } from './pretty.js';
@@ -2843,7 +2845,8 @@ function layLinesOf(
         open.x !== open.indent &&
         open.x + pendingWidth + outer > roomWidth + FIT_SLACK &&
         wraps(breakDecider(lineItems, index, box, block).style) &&
-        !open.glued
+        !open.glued &&
+        !stuckImages(block, options.width, lineItems, index)
       ) {
         close();
         continue;
@@ -4983,6 +4986,38 @@ function breakDecider(
     if (around.has(at)) return at;
   }
   return block;
+}
+
+/**
+ * The table cell width calculation quirk (Quirks Mode Standard 3): whether
+ * two images, one straight after the other, are not to be broken between.
+ * They are not where a quirks-mode document's cell of no width of its own is
+ * asked how narrow it comes, so its column is as wide as a picture sliced in
+ * pieces is. In the width the cell gets, its lines break as any do, as in
+ * Blink (`IsStickyImagesQuirkForContentSize`).
+ */
+function stuckImages(
+  block: Box,
+  width: number,
+  items: readonly Item[],
+  /** Where the second of them is. */
+  index: number,
+): boolean {
+  if (
+    !quirkHeights.any ||
+    width !== MIN_CONTENT_PROBE ||
+    block.kind !== 'table-cell' ||
+    block.style.width !== AUTO ||
+    block.style.widthKeyword !== null
+  ) {
+    return false;
+  }
+  const picture = (item: Item | undefined): boolean =>
+    item?.kind === 'atomic' && item.box.replaced === 'image';
+  // whatever inline boxes open or close between the two
+  let before = index - 1;
+  while (items[before]?.kind === 'edge') before -= 1;
+  return picture(items[index]) && picture(items[before]);
 }
 
 /**

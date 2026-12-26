@@ -8397,6 +8397,9 @@ and border where that is the border box, and the cell's `min-height` and
 `max-height` count for nothing in it, as in Chrome. In a document in quirks
 mode a cell's length `height` is its border box's whatever its `box-sizing`,
 as browsers have it there.
+And a cell with no width of its own is there as wide as the images side by
+side in it, with nothing between them, so a picture cut in slices stays whole
+in a table set narrower than it.
 A cell spanning rows asks its first row for its baseline and the rows for its
 content and height alone, as Chrome does, so content the baseline moved down
 can hang out of it.
