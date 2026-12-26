@@ -4304,6 +4304,19 @@ test('the rows of a grid its items leave empty are room of its height, which the
       'gaz',
       ['0,0,100,100 100,0,100,30', '0,0,100,90', '100,30,100,10'],
     ],
+    // but not a margin inside an item, which a break drops
+    [
+      '',
+      '<div id="a"><div style="height:80px"></div><div id="b" ' +
+        'style="margin-top:33px;contain:size;height:90px"></div></div>',
+      'gabz',
+      [
+        '0,0,100,100 100,0,100,90',
+        '0,0,100,100 100,0,100,90',
+        '100,0,100,90',
+        '100,90,100,10',
+      ],
+    ],
   ] as const) {
     const { node } = await render(
       '<style>body{margin:0}</style><div style="columns:5;gap:0;' +

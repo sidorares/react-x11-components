@@ -1133,9 +1133,16 @@ function gridRooms(box: Box, from: number, into: Gathered): Unit[] {
   const covers = into.units
     .slice(from)
     .filter((u) => u.bottom > u.top + EPS)
-    .map((u): [number, number] => [u.top, u.bottom])
-    .sort((a, b) => a[0] - b[0]);
+    .map((u): [number, number] => [u.top, u.bottom]);
   if (!covers.length) return [];
+  // an item is all of its box: a margin between what it holds is none of
+  // the grid's room, and a break drops it (WPT's css-break/
+  // soft-break-before-margin-001)
+  for (const child of box.children) {
+    if (!flows(child) || child.height <= EPS) continue;
+    covers.push([child.y, child.y + child.height]);
+  }
+  covers.sort((a, b) => a[0] - b[0]);
   const rooms: Unit[] = [];
   let i = 0;
   let reached = -Infinity;
