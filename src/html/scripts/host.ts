@@ -398,9 +398,11 @@ import { RenderBlocking } from './render-blocking.js';
 import {
   agentClusterOf,
   isolationModeOf,
+  type IsolationMode,
   originSite,
   registrableSite,
 } from './agent-cluster.js';
+import { SHARES_MEMORY } from './shared-memory.js';
 import {
   matchesPredicate,
   parseRuleSet,
@@ -874,10 +876,15 @@ export interface WorkerInit {
   /** What a module worker's graph is fetched with (`WorkerOptions`): its
    *  owner's cookies by default, none, or any origin's. */
   credentials?: 'omit' | 'same-origin' | 'include';
-  /** Whether its owner's agent cluster has the `logical` cross-origin
-   *  isolation mode, which a dedicated worker's is, being its owner's
-   *  (HTML 10.2.6.4). A shared and a service worker's is `none`. */
-  isolated?: boolean;
+  /** The cross-origin isolation mode of its owner's agent cluster, which a
+   *  dedicated worker's is, being in it (HTML 10.2.6.4), and that cluster's
+   *  key, which it shares memory by: absent for a mode of `none`. */
+  isolation?: { mode: 'logical' | 'concrete'; cluster: string };
+  /** For a shared or a service worker, whose agent cluster is its own and
+   *  whose mode its script's embedder policy says (HTML 10.2.4): whether its
+   *  host holds the process to be one that may give the capability
+   *  (`HostSeams.crossOriginIsolation`). */
+  mayIsolate?: boolean;
   /** Its owner's embedder policy (HTML 7.1.4), which a worker whose script
    *  is a blob or `data:` URL takes, and which a dedicated worker's own
    *  response has to answer with a policy of its own. */
@@ -1748,9 +1755,18 @@ export interface HostSeams {
   /** Whether this is a secure context, where it is not for the document's
    *  address to say: a worker's. */
   secureContext?: boolean;
-  /** The cross-origin isolation mode of the realm's agent cluster, where it
-   *  is not the document's group's to say: a worker's (HTML 7.1.2.1). */
-  crossOriginIsolation?: 'none' | 'logical';
+  /** `'concrete'` where the host holds its process to be one that may give a
+   *  page the cross-origin isolated capability (`HtmlScripts`). */
+  crossOriginIsolation?: 'concrete';
+  /** A worker's: the cross-origin isolation mode of its agent cluster, and
+   *  the cluster's key (HTML 7.1.2.1), which are not a group's to say, and
+   *  whether it is one that is never given the capability, a dedicated
+   *  worker of a `data:` URL (10.2.4, "run a worker"). */
+  workerIsolation?(): {
+    mode: IsolationMode;
+    cluster: string;
+    incapable: boolean;
+  };
   /** The pane the document is shown in, in CSS pixels — its size and its
    *  scroll — with the page's zoom and the device's scale, and where its
    *  top left is in the window, in logical pixels. */
@@ -4254,6 +4270,9 @@ export interface Entries {
    *  of `script`'s id its `currentScript` (`ScriptEngine.exec`): whether
    *  it ran to its end. */
   exec?(code: string, url: string, script: number): boolean;
+  /** Run the realm's microtasks now, where the page's code has returned to
+   *  the one entry under way (`ScriptEngine.checkpoint`). */
+  checkpoint?(): void;
   /** Whether this realm's code is running (`ScriptEngine.running`): where
    *  it is not, what calls into it is another realm's. */
   readonly running?: boolean;
@@ -4668,7 +4687,7 @@ function opTable(
 /** The policy-controlled features a worker's realm can use
  *  (`[Exposed=…Worker]` and decided by a policy), which a dedicated worker
  *  takes from its owner's document. */
-const WORKER_FEATURES = ['compute-pressure', 'serial'];
+const WORKER_FEATURES = ['compute-pressure', 'serial', 'cross-origin-isolated'];
 
 /** Whether a node is a template or in one's content, which is the
  *  template's children here: an inert document's, which runs nothing. */
@@ -6712,6 +6731,11 @@ export class DomHost {
     });
   }
 
+  /** The address each document's target element is still at: the target
+   *  moves as the document is scrolled to a fragment (HTML 7.4.6.4), which an
+   *  intercepted navigation does after it commits, or never. */
+  private _targetHeld = new WeakMap<Document, string>();
+
   /** An `<object>`'s or an `<embed>`'s document has come to need showing as
    *  it stands: told as a change of an attribute nothing has, which builds
    *  the element's box, a frame now where it was an image. */
@@ -8647,7 +8671,9 @@ export class DomHost {
       if (!canvas && tagOf(at) === 'canvas') canvas = at;
       if (!canvas) between.push(at);
     }
-    if (drawing) return visible(drawing, asks);
+    // a drawing's own element is asked for as itself, above: one in a
+    // `<defs>`, or in what a style hides, is no focusable area (SVG 2, 15.6)
+    if (drawing) return namespaceOf(el) !== SVG_NS && visible(drawing, asks);
     if (!canvas || !visible(canvas, asks)) return false;
     return between.every(
       (at) => this._handle.computedStyle(at)?.display !== 'none',
@@ -10506,14 +10532,11 @@ export class DomHost {
       },
     ],
     [
-      // the realm's microtasks run now, from inside an op of a host's entry
-      // whose page code has returned: `__drain` called from inside an op is
-      // run as a script, and every script run in the context ends in a
-      // checkpoint (`ScriptEngine.call`). Asked only where HTML's checkpoint
-      // falls between two dispatches of one host task (`takeCapture`)
+      // the microtask checkpoint after a callback of an event a host's task
+      // dispatches (`dispatchTask`)
       'microtaskCheckpoint',
       function (op, a, b, c, d) {
-        this.entries?.call('__drain', []);
+        this.entries?.checkpoint?.();
         return null;
       },
     ],
@@ -10797,6 +10820,16 @@ export class DomHost {
       'longhands',
       function (op, a, b, c, d) {
         return fieldsOfProperty(text(a)).join(',');
+      },
+    ],
+    // a keyframe's value as `getKeyframes()` serializes it: in the form a
+    // declaration block keeps it in, and null where that is none of the
+    // property's grammar's to say
+    [
+      'keyframeValue',
+      function (op, a, b, c, d) {
+        const value = closeBrackets(text(b));
+        return (value && specifiedValue(blockName(text(a)), value)) || null;
       },
     ],
     [
@@ -12292,8 +12325,7 @@ export class DomHost {
           origin: this._origin(),
           storage: this.storageKey(),
           secure: this._secureContext(),
-          ...(!init.shared &&
-            this._isolationMode() === 'logical' && { isolated: true }),
+          ...(init.shared ? this._mayIsolate() : this._isolationHanded()),
           keySecrets: keySecrets(this._keySecret()),
           // its script is asked for with this document for its client, as it
           // is now: a shared worker's by the document that made it, whatever
@@ -14267,7 +14299,8 @@ export class DomHost {
       'atViewport',
       function (op, a, b, c, d) {
         this.flush();
-        const element = this._element(a);
+        // what is inside an `<svg>` moves with the drawing's box
+        const element = svgStandIn(this._element(a));
         const moves = this._handle.viewportMoves?.(element);
         if (moves !== undefined) return moves;
         return this._handle.drawnAtViewport?.(element) === true ? '' : 'xy';
@@ -14293,8 +14326,10 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.flush();
         return (
-          this._handle.scrollMoves?.(this._element(a), this._element(b)) !==
-          false
+          this._handle.scrollMoves?.(
+            this._element(a),
+            svgStandIn(this._element(b)),
+          ) !== false
         );
       },
     ],
@@ -16185,6 +16220,18 @@ export class DomHost {
     // origin: this is what every check of a document's origin reads
     // the page's document went to a fragment of itself: its view draws
     // `:target` and seeks the text directives there (`fragmentShown`)
+    // an intercepted navigation committed, whose scroll is still to come: the
+    // target element stays the one at the address it left (`_targetHeld`),
+    // and with no address is the document's own again
+    [
+      'targetHeld',
+      function (op, a, b, c, d) {
+        const doc = this._node(a) as Document;
+        if (!text(b)) this._targetHeld.delete(doc);
+        else if (!this._targetHeld.has(doc)) this._targetHeld.set(doc, text(b));
+        return null;
+      },
+    ],
     [
       'fragmentShown',
       function (op, a, b, c, d) {
@@ -16817,6 +16864,16 @@ export class DomHost {
       'isolationMode',
       function (op, a, b, c, d) {
         return this._isolationMode();
+      },
+    ],
+    // and the cross-origin isolated capability of this realm's document, or
+    // of one of its frames' it runs, or of a worker (HTML 8.1.3.2)
+    [
+      'crossOriginIsolated',
+      function (op, a, b, c, d) {
+        if (typeof a !== 'number') return this._crossOriginIsolated();
+        const doc = this._node(a);
+        return doc instanceof Document && this._crossOriginIsolated(doc);
       },
     ],
     [
@@ -19089,7 +19146,9 @@ export class DomHost {
         const doc = this._ownerOf(el);
         let fragment = '';
         try {
-          fragment = new URL(this._documentUrl(doc)).hash.slice(1);
+          fragment = new URL(
+            this._targetHeld.get(doc) ?? this._documentUrl(doc),
+          ).hash.slice(1);
         } catch {}
         // and no fragment directive is part of it (`splitFragment`)
         const directive = fragment.indexOf(':~:');
@@ -25536,9 +25595,50 @@ export class DomHost {
   }
 
   /** The cross-origin isolation mode of this realm's agent cluster: a
-   *  worker's, as its seams say, or the document's group's. */
-  private _isolationMode(): 'none' | 'logical' {
-    return this._seams.crossOriginIsolation ?? isolationModeOf(this.shared);
+   *  worker's, as its seams say, or the document's group's, which is
+   *  "concrete" where the host says its process may give the capability. */
+  private _isolationMode(): IsolationMode {
+    const worker = this._seams.workerIsolation?.();
+    if (worker) return worker.mode;
+    return isolationModeOf(
+      this.shared,
+      SHARES_MEMORY && this._seams.crossOriginIsolation === 'concrete',
+    );
+  }
+
+  /** The agent cluster this realm shares memory in, by a key that is the
+   *  same in every thread: null where its mode is not "concrete"
+   *  (`EngineOptions.sharedMemory`). */
+  memoryCluster(): string | null {
+    if (this._isolationMode() !== 'concrete') return null;
+    return this._seams.workerIsolation?.().cluster ?? this._cluster.key;
+  }
+
+  /**
+   * A realm's cross-origin isolated capability (HTML 8.1.3.2 and 10.2.4): its
+   * agent cluster's mode is "concrete", and its document may use the
+   * `cross-origin-isolated` feature, whose default is the origin of the
+   * document around its frame. A dedicated worker has it where its owner
+   * does (`WORKER_FEATURES`).
+   */
+  private _crossOriginIsolated(doc: Document = this.document): boolean {
+    if (this._isolationMode() !== 'concrete') return false;
+    if (this._seams.workerIsolation?.().incapable) return false;
+    return this._featureAllowed('cross-origin-isolated', doc);
+  }
+
+  /** What a dedicated worker is started with of it, and a shared one. */
+  private _isolationHanded(): Pick<WorkerInit, 'isolation'> {
+    const mode = this._isolationMode();
+    if (mode === 'none') return {};
+    const cluster =
+      this._seams.workerIsolation?.().cluster ?? this._cluster.key;
+    return { isolation: { mode, cluster } };
+  }
+  private _mayIsolate(): Pick<WorkerInit, 'mayIsolate'> {
+    return this._seams.crossOriginIsolation === 'concrete'
+      ? { mayIsolate: true }
+      : {};
   }
 
   private _secureContext(): boolean {
