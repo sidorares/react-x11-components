@@ -27316,8 +27316,9 @@ export function installDom(
       options = null;
     }
     const state = canvasState(canvas);
-    if (state.context) return state.kind === kind ? state.context : null;
+    // converted each time, whether or not there is a context to answer
     const settings = kind === '2d' ? contextSettings(options) : null;
+    if (state.context) return state.kind === kind ? state.context : null;
     state.kind = kind;
     state.context =
       kind === '2d'

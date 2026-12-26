@@ -55,6 +55,7 @@ import {
 } from '../dom.js';
 import type { ParserCustom } from '../dom.js';
 import { holdAnimationClock, releaseAnimationClock } from '../node.js';
+import { encodingOf } from '../encoding.js';
 import type { MediaEventKind } from '../media.js';
 import type { ResourceAsker, ResourceCors } from '../resources.js';
 import { ScriptEngine } from './engine.js';
@@ -2746,7 +2747,12 @@ export class ScriptRunner {
         cors,
         type === 'javascript' ? undefined : type,
         nextHop ? { ...asker, nextHop } : asker,
-        element ? this.host.documentEncodingOf(element) : undefined,
+        // named as it is prepared (HTML 4.12.1.1, step 21): a `charset` set
+        // after that is no part of its fetch
+        element
+          ? (encodingOf(element.attribs.charset ?? '') ??
+              this.host.documentEncodingOf(element))
+          : undefined,
       )
       .catch(() => null);
     const through = laterHops(sent, loaded);
