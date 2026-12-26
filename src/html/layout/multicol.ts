@@ -2502,6 +2502,21 @@ export function layoutColumns(
       ? outer.base +
         (Math.floor((y - outer.base + EPS) / outer.height) + 1) * outer.height
       : Infinity;
+  // — less the edges a break in it clones (CSS Fragmentation 3, 5.4), which
+  // each of its pieces keeps at its foot, and at its head from the second on:
+  // down the strip its rows follow one another with no room for them, as a
+  // box the columns about it cut takes none for its own (`Clones`; WPT's
+  // css-multicol/multicol-breaking-004)
+  const cloning = outer !== null && box.style.boxDecorationBreak === 'clone';
+  const clonedHead = cloning ? box.borderTop + box.padTop : 0;
+  const clonedFoot = cloning ? box.borderBottom + box.padBottom : 0;
+  /** Where a row that starts at a point down the strip is cut. */
+  const cutAt = (y: number): number => {
+    if (!outer || !(clonedHead + clonedFoot > EPS)) return outerEnd(y);
+    const each = Math.max(1, outer.height - clonedHead - clonedFoot);
+    const first = outerEnd(top) - clonedFoot;
+    return first + Math.max(0, Math.floor((y - first + EPS) / each) + 1) * each;
+  };
   const ownBottom = !grid && Number.isFinite(limit) ? top + limit : Infinity;
   let nested =
     outer !== null &&
@@ -2513,7 +2528,7 @@ export function layoutColumns(
     !wholeBetween(box, outer.box) &&
     (grid
       ? Number.isFinite(grid.height)
-      : !Number.isFinite(limit) || ownBottom > outerEnd(top) + EPS);
+      : !Number.isFinite(limit) || ownBottom > cutAt(top) + EPS);
   // the rows of boxes side by side are set a lane at a time (`Parallel`),
   // but where a break clones edges or repeats a table's header, or the
   // columns are in rows of their own heights: those set a row as one
@@ -2632,7 +2647,7 @@ export function layoutColumns(
     const sizes: number[] = [];
     /** Where the outer column a point down the strip is in ends, for a
      *  container the columns about it cut. */
-    const rowEnd = (y: number): number => (nested ? outerEnd(y) : Infinity);
+    const rowEnd = (y: number): number => (nested ? cutAt(y) : Infinity);
     // the last row there is: the one the container's own height ends in,
     // past which its columns go on in that row beyond its edge, as they
     // do in one that is not cut (8.2)
@@ -2781,7 +2796,7 @@ export function layoutColumns(
     reach = groups.length ? rowTop(end) + foot - top : 0;
     // cut where the outer columns end wherever its rows reach past the first
     // one's foot, or its own height does, whatever its content fills
-    if (nested && (end > 0 || ownBottom > outerEnd(top) + EPS)) {
+    if (nested && (end > 0 || ownBottom > cutAt(top) + EPS)) {
       NESTED_ROWS.add(box);
     } else NESTED_ROWS.delete(box);
     if (nested) ROWS_CUT.add(box);
