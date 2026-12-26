@@ -28113,13 +28113,18 @@ metric(
         ['a', 'b', 'c']
           .map(
             (id) =>
-              `<div id="${id}"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='40' height='40' fill='%23ff0'/%3E%3C/svg%3E"></div>`,
+              `<div id="${id}"><img src="y.png" width="40" height="40"></div>`,
           )
           .join('') +
         '<p id="out"></p><script>' +
         'getSelection().selectAllChildren(document.getElementById("a"));' +
         'document.getElementById("out").textContent = "set";' +
         '</script>',
+      {
+        images: {
+          'https://example.test/y.png': solidPng(40, 40, [255, 255, 0]),
+        },
+      },
     );
     await settled(doc, 'out', (t) => t === 'set');
     await settle(40);
