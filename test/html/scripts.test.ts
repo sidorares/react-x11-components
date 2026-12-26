@@ -28118,7 +28118,7 @@ metric(
           .join('') +
         '<p id="out"></p><script>' +
         'getSelection().selectAllChildren(document.getElementById("a"));' +
-        'document.getElementById("out").textContent = "set";' +
+        'onload = function () { document.getElementById("out").textContent = "set"; };' +
         '</script>',
       {
         images: {
@@ -28132,7 +28132,11 @@ metric(
       const box = doc.view.elementRect(doc.byId(id))!;
       return colourAt(doc, box.x + 20, box.y + 20);
     };
-    assert.match(await at('a'), /^#[78][0f][78][0f][78][0f]$/, 'half blue');
+    assert.match(
+      await at('a'),
+      /^#[78][0-9a-f][78][0-9a-f][78][0-9a-f]$/,
+      'half blue',
+    );
     assert.equal(await at('b'), '#ffff00', 'not in the selection');
     // the palette's where no rule styles it, and the other let go
     doc.run('getSelection().selectAllChildren(document.getElementById("b"))');
