@@ -33,6 +33,7 @@ import type {
 } from '../index.js';
 import { hx } from '../hx.js';
 import { throughWorker, useScripts } from './hook.js';
+import type { Policed } from './hook.js';
 import type { DomHost, FramePost } from './host.js';
 import { frameSeams } from './runner.js';
 import type { ScriptRunner, ScriptsOptions } from './runner.js';
@@ -250,7 +251,19 @@ function FrameDocument({
   const sandbox = host.shared.sandboxes.get(document) ?? 0;
   // a document of the page realm's has its own policies held to its styles,
   // before its view first styles it (`frameStylePolicies`): made once
-  if (!realm) host.frameStylePolicies(document);
+  const policies = realm ? null : host.frameStylePolicies(document);
+  // and to what it asks for, a local document's integrity policies its
+  // creator's with the rest (HTML 7.1.7, a policy container's clone)
+  const policed: Policed | null = policies && {
+    csp: policies.csp,
+    cspScan: (el) => policies.cspScan(el),
+    nonceOf: (el) => host.nonceOf(el),
+    ...(/^(about:|blob:|data:)/i.test(url) && {
+      integrityPolicy: host.integrityPolicy,
+      integrityPolicyReportOnly: host.integrityPolicyReportOnly,
+      integrityBlocked: (...asked) => host.integrityBlocked(...asked),
+    }),
+  };
   const seams: ScriptsOptions = {
     ...outer,
     // what its own response said of it — its policies, its sandbox — and
@@ -488,11 +501,12 @@ function FrameDocument({
           scripts,
           asked(request),
           look.onResource,
-          // a local document of no realm of its own has the policies of the
-          // one it is in (CSP 3, 4.2.1)
-          !realm && /^(about:|blob:|data:)/i.test(url)
-            ? context.parent.host
-            : null,
+          // a document made to show an image shows it whatever its own
+          // policies say: the image is the navigation's response, and no
+          // request of the document's (HTML 7.5.5)
+          host.shared.mediaTypes.has(document) && request.url === url
+            ? null
+            : policed,
         ) as Promise<ResourceResult | null>,
       onLink: (href, ev) => {
         let link = handle.elementAt(ev.x, ev.y);

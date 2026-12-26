@@ -23946,7 +23946,8 @@ export class DomHost {
       origin: () => (local ? this._cspSelf() : originOf(url) || 'null'),
       referrer: () => this.url,
       status: () => (/^https?:/i.test(url) ? 200 : 0),
-      tell: (v, target) => this._tellViolation(v, target),
+      // at its own document where it is about no element (CSP 3, 5.5)
+      tell: (v, target) => this._tellViolation(v, target ?? doc),
       send: (to, body, type) => this._sendReport(to, body, type),
       headers: this.responseHeadersOf(doc),
       inherited: local ? this.csp : null,
@@ -25220,7 +25221,10 @@ export class DomHost {
   /** A violation told to the page a task later (CSP 3, 5.3, step 2): at its
    *  element, which the page fires it at where it is in its document, or at
    *  the document. */
-  private _tellViolation(v: CspViolation, target: Element | null): void {
+  private _tellViolation(
+    v: CspViolation,
+    target: Element | Document | null,
+  ): void {
     const id = target ? this.idOf(target) : 0;
     // what the document refused before its realm came is told once it has
     const tell = (tries: number): void => {

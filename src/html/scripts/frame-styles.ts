@@ -1,5 +1,6 @@
 // What a document a realm holds, and that runs in no realm of its own, lets
-// style it under its Content Security Policies: a frame's document with no
+// style it, and asks for, under its Content Security Policies: a frame's
+// document with no
 // script in it, an `about:blank` a page wrote into. Its view's cascade asks
 // of its `style` attributes and its scan of its `<style>`s through a gate
 // (`StyleGate`), as a realm's own document's do of its host. The policies are
@@ -60,6 +61,12 @@ export class FrameStylePolicies {
       sheet: (el, text) => this.allows(el, text, 'style'),
       attribute: (el, text) => this.allows(el, text, 'style attribute'),
     };
+  }
+
+  /** The head's `<meta>`s read as far as an element that asks for something,
+   *  as a realm's host reads its document's (`DomHost.cspScan`). */
+  cspScan(el?: Element | null): void {
+    this._scan(el ?? null);
   }
 
   /** Whether the document has a policy, its head's `<meta>`s looked for. */

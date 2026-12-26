@@ -51,6 +51,16 @@ import type { ValueModule } from './script-origin.js';
 
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 
+/** What a document's requests are held to: its realm's host, or a frame's
+ *  own policies where it has none (`throughWorker`). */
+export type Policed = Pick<DomHost, 'csp' | 'cspScan' | 'nonceOf'> &
+  Partial<
+    Pick<
+      DomHost,
+      'integrityPolicy' | 'integrityPolicyReportOnly' | 'integrityBlocked'
+    >
+  >;
+
 /** The engine, as `./runtime.ts` exports it. */
 export type ScriptRuntime = typeof import('./runtime.js');
 
@@ -198,10 +208,10 @@ export async function throughWorker(
   scripts: ScriptProps,
   request: ResourceRequest,
   host: ((request: ResourceRequest) => unknown) | undefined,
-  /** The host whose policies hold the request, where the document has no
-   *  realm of its own and has another's: a frame's `about:blank` or
-   *  `srcdoc`, which has the policies of the document it is in. */
-  policed?: DomHost | null,
+  /** What holds the request to a document's policies, where the document has
+   *  no realm of its own: a frame's, whose policies the page's host holds
+   *  (`DomHost.frameStylePolicies`). */
+  policed?: Policed | null,
 ): Promise<unknown> {
   // asked by the document as its address is now, which `history.pushState`
   // and `replaceState` move: a request's referrer is its client's URL
@@ -213,7 +223,7 @@ export async function throughWorker(
   }
   // held to the document's policies before it is asked for, and by where it
   // landed after (CSP 3, 4.1.2 and 4.1.3); a script's are the runner's
-  const doc = policed ?? scripts.runner?.()?.host;
+  const doc: Policed | null | undefined = policed ?? scripts.runner?.()?.host;
   const destination = destinationOf(request);
   // what a speculative parse asks for is asked for nowhere a policy holds
   // the document, which the parse's own request is held to and told of
@@ -246,7 +256,7 @@ export async function throughWorker(
       destination === 'style' &&
       request.kind === 'stylesheet' &&
       (doc.integrityPolicy || doc.integrityPolicyReportOnly) &&
-      doc.integrityBlocked(
+      doc.integrityBlocked?.(
         sent,
         'style',
         // a sheet's request says nothing of CORS: its link's `crossorigin`
@@ -308,7 +318,7 @@ export async function throughWorker(
  * finds the answer in the store and makes none of its own, so the parse's
  * own request is the one held to the policy.
  */
-export function speculationRefused(doc: DomHost | null | undefined): boolean {
+export function speculationRefused(doc: Policed | null | undefined): boolean {
   return !doc || doc.csp.policies.length > 0 || !!doc.csp.upgrades;
 }
 
