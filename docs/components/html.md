@@ -11842,6 +11842,8 @@ mixed with `transparent` keeps its hue: Tailwind 4's `bg-blue-500/50` is
 written that way; with no space named it mixes in `oklab`.
 A percentage may be a math function that comes to one, clamped to 0% to 100%:
 `calc(var(--focus) * 100%)`.
+Two weights that come to nothing mix the colours evenly, seen through whole:
+`color-mix(in srgb, red 0%, blue 0%)` is `color(srgb 0.5 0 0.5 / 0)`.
 A component that is `none` on one side takes the other's, and on both stays
 `none` (CSS Color 4, 12.2), as a grey's hue does.
 `contrast-color()` (CSS Color 5) is white or black, whichever has the greater

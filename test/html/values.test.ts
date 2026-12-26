@@ -1137,7 +1137,8 @@ test('color-mix() mixes in the space it names, premultiplied and weighted', () =
     ['color-mix(in hsl longer hue, red, blue)', '#00ff00'],
     ['color-mix(in srgb-linear, red, blue)', '#bc00bc'],
     ['color-mix(in nope, red, blue)', null],
-    ['color-mix(in srgb, red 0%, blue 0%)', null],
+    // two weights of nothing mix evenly, and are seen through (CSS Color 5, 3.2)
+    ['color-mix(in srgb, red 0%, blue 0%)', 'rgba(128, 0, 128, 0)'],
     ['color-mix(in srgb, red 150%, blue)', null],
     ['color-mix(in srgb, red, nope)', null],
     // a percentage a math function comes to, clamped as it is computed: a
