@@ -11930,6 +11930,31 @@ test('a box that is no scroll container has the scrollable overflow of what it h
   assert.equal(text, '0|32|114|20|50|32');
 });
 
+test("a text field's client box leaves its inline padding out, and its scrollWidth is its text's", async () => {
+  // w3c/csswg-drafts#13502 (WPT's css/cssom-view/client-props-input and
+  // client-scroll-props-input): it clips to its content box across and to
+  // its padding box down, where a text area clips to its padding box
+  const doc = await hosted(
+    '<style>input, textarea { appearance: none; box-sizing: content-box;' +
+      ' width: 100px; height: 60px; border: 5px solid; padding: 10px 20px }' +
+      ' #v { writing-mode: vertical-rl; padding: 20px 10px }</style>' +
+      '<input id="i"><input id="v"><textarea id="t"></textarea><p id="out"></p><script>' +
+      'function read(id) { var e = document.getElementById(id);' +
+      '  return [e.clientLeft, e.clientTop, e.clientWidth, e.clientHeight].join(); }' +
+      'var i = document.getElementById("i"), v = document.getElementById("v");' +
+      'var r = [read("i"), read("v"), read("t"), i.scrollWidth, i.scrollHeight];' +
+      'i.value = v.value = "a long value, some way past its field";' +
+      'r.push(i.scrollWidth > 150, i.scrollHeight, v.scrollHeight > 150, v.scrollWidth);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t.split('|').length > 8);
+  assert.equal(
+    text,
+    '25,5,100,80|5,25,120,60|5,5,140,80|100|80|true|80|true|120',
+  );
+});
+
 test("a page's scroll of the viewport there and back in one task is told, scroll and scrollend", async () => {
   // each move is a pending scroll event target (CSSOM View 13.1), though
   // the pane comes to where it was by its next pass (WPT's
@@ -13992,6 +14017,29 @@ test("a control's form attribute names a form in its own tree, only while it is 
       '</script>',
   );
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '|||true');
+});
+
+test('scrollIntoView brings what an svg holds into view, where it is drawn', async () => {
+  // CSSOM View 7.1 (WPT's css/cssom-view/scrollIntoView-svg-shape and
+  // -svg-container): a shape has no box, and nothing scrolled for one
+  const doc = await hosted(
+    '<style>body { margin: 0 } #s { overflow: auto; width: 200px; height: 200px }</style>' +
+      '<div id="s"><svg width="4000" height="4000" style="display: block">' +
+      '<rect id="r" x="1000" y="1200" width="100" height="100"/>' +
+      '<g id="g" transform="translate(2000 100)"><rect width="50" height="50"/></g>' +
+      '</svg></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      'function to(id, how) { document.getElementById(id).scrollIntoView(how);' +
+      '  r.push(s.scrollLeft + "," + s.scrollTop); }' +
+      'to("r", { block: "start", inline: "start" });' +
+      'to("r", { block: "end", inline: "end" });' +
+      'to("r", { block: "nearest", inline: "nearest" });' +
+      'to("g", { block: "start", inline: "start" });' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t.split('|').length > 3);
+  assert.equal(text, '1000,1200|900,1100|900,1100|2000,100');
 });
 
 test("scrollIntoView lines an element up by its scroller's direction: start is the right edge in rtl", async () => {
@@ -18655,6 +18703,37 @@ test("an intercepted traversal's popstate comes before a task its handler queues
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     'true',
+    doc.logs.join('\n'),
+  );
+});
+
+test('an intercepted navigation leaves :target as it was until it scrolls', async () => {
+  // HTML 7.4.6.4 (WPT's manual-scroll-clears-target)
+  const doc = await hosted(
+    '<p id="out"></p><p id="a"></p><p id="b"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  function at() { var t = document.querySelector(":target"); return t ? t.id : "none"; }' +
+      '  var r = [], start = location.href, ev, go;' +
+      '  await navigation.navigate("#a").finished; r.push(at());' +
+      '  navigation.onnavigate = function (e) { ev = e; e.intercept({ scroll: "manual",' +
+      '    handler: function () { return new Promise(function (ok) { go = ok; }); } }); };' +
+      '  var n = navigation.navigate(start); await n.committed; r.push(at());' +
+      '  ev.scroll(); r.push(at()); go(); await n.finished; r.push(at());' +
+      // after the transition, where the page leaves the scroll to it
+      '  navigation.onnavigate = function (e) { e.intercept({' +
+      '    handler: function () { r.push(at()); return Promise.resolve(); } }); };' +
+      '  await navigation.navigate("#b").finished; r.push(at());' +
+      // one never scrolled holds it, until a navigation that is not intercepted
+      '  navigation.onnavigate = function (e) { e.intercept({ scroll: "manual" }); };' +
+      '  await navigation.navigate("#a").finished; r.push(at());' +
+      '  navigation.onnavigate = null; location.hash = "#a"; location.hash = "#c"; r.push(at());' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'a|a|none|none|none|b|b|none',
     doc.logs.join('\n'),
   );
 });
