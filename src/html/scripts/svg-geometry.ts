@@ -2381,6 +2381,15 @@ export function placedText(
 const GLYPH_UNITS = /\d(?:ch|ic|cap)\b/i;
 const GLYPH_SPACING = /(?:letter|word)-spacing\s*:[^;]*\d(?:ch|ic|cap)\b/i;
 
+/** Whether an element says its text is spaced by such a length. */
+function glyphSpaced(el: Element): boolean {
+  return (
+    GLYPH_SPACING.test(attr(el, 'style') ?? '') ||
+    GLYPH_UNITS.test(attr(el, 'letter-spacing') ?? '') ||
+    GLYPH_UNITS.test(attr(el, 'word-spacing') ?? '')
+  );
+}
+
 /** Whether `SvgView`, which has a list of places and no more, sets a
  *  `<text>` otherwise than `placedChars`. */
 function needsPlacing(text: Element, measure: SvgMeasure): boolean {
@@ -2389,11 +2398,14 @@ function needsPlacing(text: Element, measure: SvgMeasure): boolean {
     tag(el) === 'textpath' ||
     attr(el, 'rotate') !== undefined ||
     attr(el, 'textLength') !== undefined ||
-    GLYPH_SPACING.test(attr(el, 'style') ?? '') ||
-    GLYPH_UNITS.test(attr(el, 'letter-spacing') ?? '') ||
-    GLYPH_UNITS.test(attr(el, 'word-spacing') ?? '') ||
+    glyphSpaced(el) ||
     kids(el).some(said);
   if (said(text)) return true;
+  // which it inherits
+  for (let at = text.parent; at instanceof Element; at = at.parent) {
+    if (glyphSpaced(at)) return true;
+    if (tag(at) === 'svg') break;
+  }
   // and a list would part a mark from what it combines with, which is drawn
   // as the one glyph a face has of the two, with a list or none
   const all = textOf(text);
