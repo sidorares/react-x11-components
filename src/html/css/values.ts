@@ -708,7 +708,7 @@ export function colorEnd(style: Record<string, unknown>, key: string): unknown {
   // against a shadow of any other (WPT's box-shadow-interpolation): kept
   // as the keyword, no colour mixed with it and the list went over whole
   if (
-    key === 'boxShadow' &&
+    (key === 'boxShadow' || key === 'textShadow') &&
     Array.isArray(value) &&
     value.some((s: { color?: string }) => s.color === 'currentColor')
   ) {
@@ -740,7 +740,7 @@ export function colorEnd(style: Record<string, unknown>, key: string): unknown {
   // colour field's does (CSS Color 4, 12.4; WPT's box-shadow-
   // interpolation, `color(srgb 0 0 0)` to white)
   if (
-    key === 'boxShadow' &&
+    (key === 'boxShadow' || key === 'textShadow') &&
     Array.isArray(value) &&
     value.some((s: { source?: string }) => s.source)
   ) {

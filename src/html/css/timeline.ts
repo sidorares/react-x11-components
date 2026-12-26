@@ -2473,7 +2473,12 @@ function keptCurrentColor(
   now: Record<string, unknown>,
   field: string,
 ): boolean {
-  if (field === 'boxShadow' || field === 'columnRule' || field === 'rowRule') {
+  if (
+    field === 'boxShadow' ||
+    field === 'textShadow' ||
+    field === 'columnRule' ||
+    field === 'rowRule'
+  ) {
     return !!was && same(was[field], now[field]);
   }
   return (

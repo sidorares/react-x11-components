@@ -30058,6 +30058,34 @@ test('a CSS animation a page holds reads the timeline its style names now, a nam
   );
 });
 
+test("a text's shadows run and add up as a box's do: from none, in currentColor, a blur no less than nothing, one list after another", async () => {
+  // CSS Text Decoration 3, 4 (WPT's css-transitions/animations/text-shadow-
+  // interpolation and text-shadow-composition): each went over half way
+  const doc = await hosted(
+    '<p id="p" style="color: rgb(0, 128, 0)">x</p><p id="out"></p><script>' +
+      'var p = document.getElementById("p");' +
+      'function at(from, to, time, how) { p.style.textShadow = (how && how.under) || "";' +
+      '  var a = p.animate([{ textShadow: from }, { textShadow: to }], { duration: 100, composite: (how && how.composite) || "replace" });' +
+      '  a.pause(); a.currentTime = time; var said = getComputedStyle(p).textShadow; a.cancel(); return said; }' +
+      'document.getElementById("out").textContent = [' +
+      '  at("none", "rgb(0, 128, 0) 20px 20px 20px", 30),' +
+      '  at("black 10px 10px 10px", "currentColor 10px 10px 10px", 50),' +
+      '  at("black 15px 10px 0px", "rgb(0, 0, 0) 5px 0px 30px, rgb(9, 9, 9) 2px 4px 6px", 50),' +
+      '  at("rgb(100, 100, 100) 10px 20px 30px", "rgb(200, 200, 200) 20px 40px 60px", 50, { composite: "add", under: "rgb(10, 20, 30) 1px 2px 3px" })' +
+      '].join("|");</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      'rgba(0, 128, 0, 0.3) 6px 6px 6px',
+      'rgb(0, 64, 0) 10px 10px 10px',
+      'rgb(0, 0, 0) 10px 5px 15px, rgba(9, 9, 9, 0.5) 1px 2px 3px',
+      'rgb(10, 20, 30) 1px 2px 3px, rgb(150, 150, 150) 15px 30px 45px',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test("a gap rule's currentColor runs as the element's colour in an animation, and a change of that colour starts no transition of it or of a shadow in it", async () => {
   // WPT's css-animations/responsive/column-rule-color-001: it went over at
   // the half-way point
@@ -30065,7 +30093,7 @@ test("a gap rule's currentColor runs as the element's colour in an animation, an
     '<style>@keyframes a { from { column-rule-color: currentColor } to { column-rule-color: rgb(0, 60, 0) } }' +
       ' @keyframes b { from { column-rule-color: inherit } to { column-rule-color: rgb(0, 0, 80) } }' +
       ' #box { color: rgb(80, 0, 0) } #a, #b { animation: 4s linear -2s paused a } #a { color: rgb(60, 0, 0) } #b { animation-name: b }' +
-      ' #t { column-rule: 1px solid; box-shadow: 1px 1px currentColor; color: rgb(1, 2, 3); transition: all 100s }</style>' +
+      ' #t { column-rule: 1px solid; box-shadow: 1px 1px currentColor; text-shadow: 1px 1px currentColor; color: rgb(1, 2, 3); transition: all 100s }</style>' +
       '<div id="box"><div id="a"></div><div id="b"></div></div><div id="t">x</div><p id="out"></p><script>' +
       'function of(id) { return getComputedStyle(document.getElementById(id)).columnRuleColor; }' +
       'var said = [of("a"), of("b")], t = document.getElementById("t");' +

@@ -225,6 +225,7 @@ export function interpolateField(
         ? Math.max(0, a + (b - a) * q)
         : undefined;
     case 'boxShadow':
+    case 'textShadow':
       return interpolateShadows(
         a as readonly BoxShadow[] | null,
         b as readonly BoxShadow[] | null,
@@ -1948,13 +1949,15 @@ export function addField(
     case 'backgroundSizes':
       return repeatedLists(under, value, sum);
     case 'boxShadow':
+    case 'textShadow':
     case 'filter':
     case 'backdropFilter': {
+      const shadows = key === 'boxShadow' || key === 'textShadow';
       const u = (under as unknown[] | null) ?? [];
       const v = (value as unknown[] | null) ?? [];
       // filter lists accumulate function by function, and where they do not
       // the value's alone is the result (Filter Effects 1, 15.4)
-      if (accumulate && key !== 'boxShadow') {
+      if (accumulate && !shadows) {
         if (!u.length) return v.length ? v : null;
         const out = accumulateFilters(
           u as FilterFunction[],
@@ -1967,7 +1970,7 @@ export function addField(
         const out = sum(u, v);
         if (out !== undefined) return out;
       }
-      if (accumulate && key !== 'boxShadow') return v.length ? v : null;
+      if (accumulate && !shadows) return v.length ? v : null;
       const list = [...u, ...v];
       return list.length ? list : null;
     }
