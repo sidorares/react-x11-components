@@ -541,6 +541,7 @@ export function installDom(
     'quirks',
     'typedNumber',
     'longhands',
+    'keyframeValue',
     'opaqueSrcdoc',
     'editingStyle',
     'colorText',
@@ -2426,7 +2427,7 @@ export function installDom(
       // (DOM 2.7, "flatten more")
       const opts = listenerOptions(options, true);
       if (!fn) return;
-      noteHeard(String(type));
+      noteHeard(String(type), this);
       const list = (this._listeners[type] ??= []);
       if (this === windowTarget && DEVICE_EVENTS.has(type)) {
         // told once the listener is in its list
@@ -2549,13 +2550,21 @@ export function installDom(
     'deviceorientationabsolute',
   ]);
   let deviceListen: ((type: string) => void) | null = null;
-  const noteHeard = (type: string): void => {
+  const noteHeard = (type: string, target?: Any): void => {
     if (type === 'pointerrawupdate') rawUpdateHeard = true;
     if (type === 'slotchange' && !slotsHeard) {
       slotsHeard = true;
       call('slotsHeard');
     }
-    if (!cssEventsHeard && CSS_EVENTS.has(type)) {
+    if (
+      !cssEventsHeard &&
+      (CSS_EVENTS.has(type) ||
+        // a CSS animation's own object hears of its cancelling, by a style
+        // or its element's removal, as the CSS event for it is told
+        // (`dispatchCssEvents`)
+        (type === 'cancel' &&
+          (target instanceof CSSAnimation || target instanceof CSSTransition)))
+    ) {
       cssEventsHeard = true;
       call('cssEventsHeard');
     }
@@ -2807,7 +2816,7 @@ export function installDom(
    *  listener — the front — unless `now` says the parser set it just now.
    *  Called before the value is set, so that it reads the one before. */
   const activateHandler = (target: Any, type: string, now = false): void => {
-    noteHeard(type);
+    noteHeard(type, target);
     if (target === windowTarget && DEVICE_EVENTS.has(type)) {
       Promise.resolve().then(() => deviceListen?.(type));
     }
@@ -7081,6 +7090,20 @@ export function installDom(
     return named;
   };
 
+  /** A frame with each of its values as CSS serializes it (Web Animations
+   *  1, 6.6.2, `getKeyframes()`): `rgb(1,2,3)` as `rgb(1, 2, 3)`, and one
+   *  no property takes as it was given. */
+  const serializedFrame = (frame: Any): Any => {
+    const out: Any = { ...frame };
+    for (const name of Object.keys(frame)) {
+      const prop = keyframeProperty(name);
+      if (prop === null || prop.startsWith('--')) continue;
+      const value = call('keyframeValue', prop, frame[name]);
+      if (typeof value === 'string') out[name] = value;
+    }
+    return out;
+  };
+
   class KeyframeEffect extends AnimationEffect {
     _target: Any;
     _pseudo: string | null;
@@ -7187,7 +7210,7 @@ export function installDom(
     getKeyframes(): Any[] {
       if (this._css) return cssKeyframes(this);
       if (this._transition) return transitionKeyframes(this);
-      return this._frames.map((f) =>
+      return this._frames.map(serializedFrame).map((f) =>
         f.offset !== null && typeof f.offset === 'object'
           ? {
               ...f,
@@ -77209,6 +77232,11 @@ export function installDom(
     for (const e of list) {
       const target = wrap(e.element);
       if (!target) continue;
+      if (e.type === 'cancelled') {
+        const object = cssAnimationObjects.get(e.key);
+        if (object) followStyle(object);
+        continue;
+      }
       if (e.type === 'contentvisibilityautostatechange') {
         const change = new ContentVisibilityAutoStateChangeEvent(e.type, {
           skipped: e.name === 'skipped',
@@ -77252,6 +77280,9 @@ export function installDom(
         // what the cascade made of it is the object's before the page
         // hears: a pending play its first paint settled is settled by now
         if (object instanceof CSSAnimation) followStyle(object);
+        else if (object && e.type === 'transitioncancel') {
+          followTransition(object);
+        }
         return object;
       };
       if (cssEventsHeard) ev._animation = objectOf();
