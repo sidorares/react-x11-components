@@ -22566,6 +22566,23 @@ metric(
   },
 );
 
+test("a sticky box's offsetTop is where a scroll just made holds it", async () => {
+  // WPT's cssom-view/position-sticky-root-scroller-with-scroll-behavior:
+  // read in the task that scrolled, it was where the last paint had it
+  const doc = await hosted(
+    '<body style="margin: 0; height: 3000px">' +
+      '<div id="s" style="position: sticky; top: 50px; height: 20px"></div>' +
+      '<p id="out"></p><script>addEventListener("load", function () {' +
+      '  var s = document.getElementById("s"), at = [s.offsetTop];' +
+      '  scrollTo(0, 700); at.push(s.offsetTop, s.getBoundingClientRect().top);' +
+      '  scrollTo(0, 10); at.push(s.offsetTop);' +
+      '  document.getElementById("out").textContent = at.join(" ");' +
+      '});</script>',
+    { pane: 300 },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '0 750 50 60');
+});
+
 test('a block an inline box was broken around has that box for its offsetParent, where it is positioned', async () => {
   // the tree has the block beside the inline box's pieces, and it is in
   // the box (WPT's cssom-view/offsetParent-block-in-inline); a static one

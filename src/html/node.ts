@@ -14862,6 +14862,9 @@ export class HtmlViewNode extends Node {
    */
   offsetRect(element: Element): OffsetRect | null {
     this._settleRead();
+    // a box the viewport keeps is where the scroll holds it, as Blink's
+    // offsets have it, whether or not anything was painted since the scroll
+    this._placeAgainstPane();
     const found = this._tree && this._measuredBoxOf(this._tree, element);
     const tree = found?.tree;
     const box = found?.box;
