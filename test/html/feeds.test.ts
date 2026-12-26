@@ -776,6 +776,8 @@ test('what no key opens yet is not listed, and is once its key is here, decrypte
   assert.equal(told.ranges.length, 1, 'all of it is buffered');
   f.feeds.end(v);
   await tick();
+  // the first read of a playlist is only its start (`HEAD_START`)
+  await f.get('1/v.m3u8');
   const lead = listed(f.text(await f.get('1/v.m3u8')));
   const seconds = (l: ReturnType<typeof listed>) =>
     l.segments.reduce((n, [d]) => n + d, 0);
