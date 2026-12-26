@@ -1110,3 +1110,31 @@ test("an image's source rectangle is in its density-corrected size, which its EX
   page.result.unmount();
   assert.deepEqual(out, [10, true, true]);
 });
+
+test("getContext('2d') converts its options each time, whether or not there is a context to answer", async () => {
+  // Web IDL converts the argument before anything else is asked: a getter
+  // runs again, and what is no colour space throws on a canvas that has one
+  const out = await inPage(
+    `var read = [];
+     var options = {
+       get willReadFrequently() { read.push('reads'); return false; },
+       get alpha() { read.push('alpha'); return true; },
+       get colorSpace() {
+         return { toString: function () { read.push('space'); return 'srgb'; } };
+       },
+     };
+     var d = document.createElement('canvas');
+     var first = d.getContext('2d', options);
+     var once = read.join();
+     read = [];
+     var same = d.getContext('2d', options) === first;
+     return [once, read.join(), same,
+       thrown(function () { d.getContext('2d', { colorSpace: 'x' }); })];`,
+  );
+  assert.deepEqual(out, [
+    'alpha,space,reads',
+    'alpha,space,reads',
+    true,
+    'TypeError',
+  ]);
+});

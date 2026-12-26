@@ -1012,6 +1012,7 @@ export async function fillsOf(
       selection: null,
       selectionColor: null,
       imageFor: () => null,
+      classicBars: !!(tree as { classicBars?: unknown }).classicBars,
       ...options,
     });
   } finally {
@@ -1044,7 +1045,11 @@ export async function renderScrolled(
       { style: { width, height, flexDirection: 'column' } },
       h(
         'box',
-        { style: { flexGrow: 1, overflow: 'scroll' } },
+        {
+          style: { flexGrow: 1, overflow: 'scroll' },
+          // classic bars are the document's to draw, in place of the pane's
+          ...(props.scrollbars === 'classic' && { scrollbar: false }),
+        },
         h(Html, { source, partial: false, 'data-testname': 'doc', ...props }),
       ),
     );

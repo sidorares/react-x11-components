@@ -202,6 +202,9 @@ export function parseMathAngleWith(
  */
 export function parseMathChannel(
   value: string,
+  /** How a length in it is read, where a number is made of one:
+   *  `calc(50% + sign(1em - 10px) * 10%)`. */
+  lengths?: (token: string) => number | null,
 ): { value: number; unit: '' | '%' | 'deg' } | null {
   let kind: '%' | 'deg' | null = null;
   const term = parseTerm(
@@ -223,6 +226,8 @@ export function parseMathChannel(
             : n;
     },
     true,
+    null,
+    lengths,
   );
   if (!term || term.kind !== 'linear' || term.hasPct || term.other) {
     return null;
