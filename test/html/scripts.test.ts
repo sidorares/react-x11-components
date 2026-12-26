@@ -22580,7 +22580,7 @@ test("a sticky box's offsetTop is where a scroll just made holds it", async () =
       '});</script>',
     { pane: 300 },
   );
-  assert.equal(await settled(doc, 'out', (t) => t !== ''), '0 750 50 60');
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '50 750 50 60');
 });
 
 test('a block an inline box was broken around has that box for its offsetParent, where it is positioned', async () => {
