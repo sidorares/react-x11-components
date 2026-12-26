@@ -8129,8 +8129,7 @@ The patterns are TeX's, and `hyphen` ships them with no word of their
 licences, which their files name one by one: MIT, the LPPL and other free
 terms for most.
 Those with a copyleft licence alone (Czech, Hungarian, Armenian, Indonesian,
-Latvian, Macedonian, Cyrillic Serbian), and Romanian, which names none, are
-not used.
+Latvian, Macedonian), and Romanian, which names none, are not used.
 `hyphenate-limit-lines` is read back and does nothing, and vertical text,
 Chinese, Japanese and Thai are not hyphenated.
 `dynamic-range-limit` (CSS Color HDR 1) is held the same way, since nothing here draws past SDR white: a `dynamic-range-limit-mix()` computes to each keyword's share of the whole, nested mixes and math functions worked out, a keyword alone where it has all of it.

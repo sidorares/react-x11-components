@@ -14,9 +14,9 @@
  *  the package leaves the headers out and says ISC of them all. These are
  *  under the MIT licence, the LPPL, the BSD licence or terms as free. Left
  *  out are those with nothing but a copyleft licence — Czech, Hungarian,
- *  Armenian, Indonesian, Latvian, Macedonian and Cyrillic Serbian — and
- *  Romanian, which names none: an application that installs a package that
- *  says ISC has not chosen those. Thai's words are a dictionary's here
+ *  Armenian, Indonesian, Latvian, Macedonian and `sr-cyrl` — and Romanian,
+ *  which names none: an application that installs a package that says ISC
+ *  has not chosen those. Thai's words are a dictionary's here
  *  (`word-break.ts`). */
 const LANGUAGES: ReadonlySet<string> = new Set(
   (
@@ -29,13 +29,15 @@ const LANGUAGES: ReadonlySet<string> = new Set(
 );
 
 /** Tags whose patterns go by another. English outside the Americas is
- *  spelled, and hyphenated, as in Britain. */
+ *  spelled, and hyphenated, as in Britain, and TeX hyphenates Serbian by the
+ *  Serbo-Croatian patterns of its script. */
 const NAMED: Readonly<Record<string, string>> = {
   'en-au': 'en-gb',
   'en-ie': 'en-gb',
   'en-in': 'en-gb',
   'en-nz': 'en-gb',
   'en-za': 'en-gb',
+  sr: 'sh-cyrl',
   'sr-latn': 'sh-latn',
 };
 

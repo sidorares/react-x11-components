@@ -30,10 +30,11 @@ test("a language is its tag's, in any case, or the nearest one it is of", () => 
   assert.equal(cut('De-dE', 'Donaudampfschiff'), 'Do-nau-dampf-schiff');
   // spelled, and hyphenated, as in Britain
   assert.equal(cut('en-AU', 'regulation'), cut('en-GB', 'regulation'));
+  assert.ok(hyphenatorFor('sr-Cyrl-RS')?.places('република').length);
   assert.equal(hyphenatorFor(''), null, 'no language');
   assert.equal(hyphenatorFor('tlh'), null, 'no patterns');
   // patterns with a copyleft licence alone, and with none
-  for (const tag of ['cs', 'hu', 'hy', 'id', 'lv', 'mk', 'sr', 'ro']) {
+  for (const tag of ['cs', 'hu', 'hy', 'id', 'lv', 'mk', 'ro']) {
     assert.equal(hyphenatorFor(tag), null, tag);
   }
 });
