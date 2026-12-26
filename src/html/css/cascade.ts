@@ -261,6 +261,7 @@ import {
   mathmlListId,
   mathmlUserAgent,
 } from './mathml.js';
+import { holdsMathBoxes, mathRoleOfTag } from '../layout/math-boxes.js';
 import type { UnitContext } from './values.js';
 import {
   FIXED_SIZE,
@@ -13544,6 +13545,19 @@ export class Cascade {
       style.float = 'none';
     }
     blockify(style, inFlexContainer || (own && root));
+    // a MathML element lays each of its children out as a box, so one that
+    // would be inline — an `<annotation>` given `display: initial` — is a
+    // block, where an inline box is on no line and drew nothing. But for a
+    // token's, whose children are on its line.
+    if (
+      own &&
+      style.display === 'inline' &&
+      parentStyle.math &&
+      isMathMLElement(el) &&
+      holdsMathBoxes(mathRoleOfTag(tagOf(el.parent as Element)))
+    ) {
+      style.display = 'block';
+    }
     // and what a ruby holds is inlinified (CSS Ruby 1, 2.1)
     if (!root && inlinifiesChildren(parentStyle)) inlinify(style);
     // no box of its own, so what it holds is the items of the box around it

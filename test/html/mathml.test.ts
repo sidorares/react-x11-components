@@ -647,6 +647,27 @@ metric('text in an mrow is not rendered, and a float is none', async () => {
   assert.equal(boxIn(node, 'x').isFloat, false);
 });
 
+metric(
+  'an annotation shown inline is a box of its formula, and a span in a token stays on its line',
+  async () => {
+    // WPT's non-mathml-children-in-annotation: `display: initial` is inline,
+    // which no line of a formula held, so nothing of it was drawn
+    const { node } = await render(
+      '<style>annotation { display: initial }</style><math><semantics>' +
+        '<mspace id=s width=10px height=10px /><annotation id=a>note</annotation>' +
+        '</semantics><mtext id=t>a<b id=b>b</b>c</mtext></math>',
+    );
+    const a = boxIn(node, 'a');
+    assert.ok(a.width > 5 && a.height > 5, `drawn: ${a.width} by ${a.height}`);
+    assert.ok(Math.abs(a.x - right(boxIn(node, 's'))) < 0.01, 'after its base');
+    const el = view(node);
+    const display = (id: string) =>
+      el.computedStyle(findById(el.document, id)!)?.display;
+    assert.equal(display('a'), 'block');
+    assert.equal(display('b'), 'inline');
+  },
+);
+
 metric('mtd lays its children out in a row, by columnspan', async () => {
   const { node } = await render(
     '<math><mtable><mtr><mtd id=a columnspan=2><mi>a</mi><mi>b</mi></mtd></mtr>' +
