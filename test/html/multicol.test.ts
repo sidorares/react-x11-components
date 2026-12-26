@@ -2000,6 +2000,87 @@ test('what cannot break inside a positioned box in the columns goes on whole to 
   );
 });
 
+test('what cannot break and overflows a box of a height of its own stays in its column where it is first in the box, and goes on whole where it is not', async () => {
+  // Chrome's rectangles, of a flex or grid item 40px tall at the foot of a
+  // column of 100px, and of a positioned box there
+  const held = (id: string, h: number) =>
+    `<div id="${id}" style="contain:size;height:${h}px"></div>`;
+  const place = async (html: string, ids: string): Promise<string[]> => {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div style="columns:5;gap:0;' +
+        `column-fill:auto;width:500px;height:100px">${html}</div>`,
+    );
+    const n = view(node);
+    return [...ids].map((id) =>
+      n
+        .elementRects(findById(n.document, id) as never)!
+        .map((r) => [r.x, r.y, r.width, r.height].join())
+        .join(' '),
+    );
+  };
+  const item = (box: string, inner: string) =>
+    `<div style="${box}"><div style="height:60px;width:100%"></div>` +
+    `<div style="height:40px;width:100%;flex:none">${inner}</div>` +
+    '<div id="z" style="height:20px;width:100%;flex:none"></div></div>';
+  for (const box of [
+    'display:flex;flex-wrap:wrap',
+    'display:flex;flex-direction:column',
+    'display:grid',
+  ]) {
+    assert.deepStrictEqual(
+      await place(item(box, held('a', 50) + held('b', 100)), 'abz'),
+      ['0,60,100,50', '100,0,100,100', '100,0,100,20'],
+      box,
+    );
+    assert.deepStrictEqual(
+      await place(
+        item(box, held('a', 30) + held('b', 30) + held('c', 100)),
+        'abc',
+      ),
+      ['0,60,100,30', '100,0,100,30', '200,0,100,100'],
+      box,
+    );
+  }
+  const positioned = (style: string, inner: string) =>
+    '<div style="position:relative;height:200px"><div style="' +
+    `position:absolute;top:60px;width:50px;${style}">${inner}</div></div>`;
+  for (const [style, inner, ids, rects] of [
+    [
+      'height:40px',
+      held('a', 50) + held('b', 100),
+      'ab',
+      ['0,60,50,50', '100,0,50,100'],
+    ],
+    [
+      'height:40px',
+      held('a', 30) + held('b', 30) + held('c', 100),
+      'abc',
+      ['0,60,50,30', '100,0,50,30', '200,0,50,100'],
+    ],
+    [
+      'height:20px',
+      held('a', 30) + held('b', 30) + held('c', 120) + held('d', 10),
+      'abcd',
+      ['0,60,50,30', '100,0,50,30', '200,0,50,120', '300,0,50,10'],
+    ],
+    // and what a break in a box pushed on pushes what follows the box
+    [
+      'height:20px',
+      `<div id="w">${held('a', 30)}${held('b', 30)}</div>${held('c', 20)}`,
+      'wabc',
+      ['0,60,50,40 100,0,50,30', '0,60,50,30', '100,0,50,30', '100,30,50,20'],
+    ],
+    // one its content sizes has no height to hold the first in its column
+    ['', held('a', 70), 'a', ['100,0,50,70']],
+  ] as const) {
+    assert.deepStrictEqual(
+      await place(positioned(style, inner), ids),
+      rects,
+      `${style} ${ids}`,
+    );
+  }
+});
+
 test('what overflows a positioned box past its containing block in the columns hangs out of a column whole where it cannot break, and what follows starts the next', async () => {
   // WPT's css-break/tall-content-inside-constrained-block-004: a box
   // positioned in a block 25px tall at the first column's foot, holding

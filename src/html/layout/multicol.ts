@@ -3897,7 +3897,8 @@ export function stripStatic(box: Box): {
  * it fits there, and otherwise cut where each column ends, its pieces kept
  * beside it as a block's are (`COLUMN_PIECES`). Its strip place is kept for
  * what is positioned against it, and for an anchor reference to it.
- * `move` moves it, and what it holds, but for `stays`.
+ * `move` moves it, and what it holds, but for `stays`. Answers how much
+ * taller a box its content sizes is for what a break in it pushed on.
  */
 /**
  * A column that holds only what is positioned holds something, which the
@@ -3950,13 +3951,14 @@ export function cutIntoColumns(
    *  that box ends in, clipped there, and goes into none after (WPT's
    *  css-break/overflow-clip-014). */
   clip = Infinity,
-  /** Where down the strip what the box holds is overflow, which no break
-   *  falls inside of where it cannot break: the end of the box, or of its
-   *  containing block where that is sooner (`overflowAt`). */
+  /** Where down the strip the box of a height of its own ends that this
+   *  is the first content of, or its containing block (`overflowAt`):
+   *  where that is in the column this starts in, so is what cannot break
+   *  first in it, however far it hangs out (`Unit.pinned`). */
   overflow = Infinity,
-): void {
+): number {
   const { tops, height, ends } = geometry;
-  if (!(height >= 1)) return;
+  if (!(height >= 1)) return 0;
   // a point past the clip is taken for one just above it
   const held = (y: number): number => Math.min(y, clip - 2 * EPS);
   const topOf = (c: number) =>
@@ -3992,7 +3994,7 @@ export function cutIntoColumns(
     if (box.outOfFlow && !clippedWithin(box, geometry.container)) {
       holdColumns(geometry.container, c);
     }
-    return;
+    return 0;
   }
   const pieces: ColumnPiece[] = [];
   let x1 = Infinity;
@@ -4056,80 +4058,73 @@ export function cutIntoColumns(
     COLUMN_LINES.add(lines);
     rowsIn(lines, (line) => columnOf.get(line));
   }
-  // what of it is past the box's own height, or its containing block's, is
-  // overflow, which no break falls inside of where it cannot break: a box
-  // that cannot break and
-  // starts in a column stays in it whole, hanging out of it, and what
-  // comes after it starts at the next column's top, as Blink fragments the
-  // overflow of a box whose block size it is in (WPT's css-break/
-  // tall-content-inside-constrained-block-003 to -007)
-  const ownEnd = Math.min(was.y + was.height, overflow);
+  // what cannot break and does not fit in what is left of its column goes on
+  // whole at the next column's top, pushing what comes after it, and hangs
+  // out of that column where it is taller; and what comes after it starts
+  // the one after (CSS Fragmentation 3, 4.1; WPT's css-break/
+  // out-of-flow-in-multicolumn-012). But what is first in a box of a height
+  // of its own that ends in the column stays there, as in the flow (WPT's
+  // css-break/tall-content-inside-constrained-block-003 to -007)
+  const pin = Math.min(
+    overflow,
+    constrained(box) ? was.y + was.height : Infinity,
+  );
+  const pinned = pin <= endOf(c) + EPS;
+  let led = false;
   let lift = 0;
   for (const child of box.children) {
     if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
       continue;
     }
-    if (lift > EPS) move(child, 0, -lift);
-    if (
-      whole(child) &&
-      child.height > 0 &&
-      child.y + child.height > ownEnd + EPS
-    ) {
+    if (Math.abs(lift) > EPS) move(child, 0, -lift);
+    if (whole(child) && child.height > 0) {
       let k = 0;
       while (k + 1 < MOST_COLUMNS && topOf(k + 1) <= held(child.y) + EPS) {
         k += 1;
       }
-      const end = endOf(k);
-      if (child.y + child.height > end + EPS && child.y < end - EPS) {
-        if (columned.any) forgetPieces(child);
-        const dx = geometry.dx(k);
-        const dy = geometry.dy(k);
-        STRIP.set(child, {
-          geometry,
-          dx,
-          dy,
-          width: child.width,
-          height: child.height,
-        });
-        lift += child.y + child.height - end;
-        if (dx || dy) move(child, dx, dy);
-        continue;
-      }
-    } else if (
-      (whole(child) || child.style.breakInside === 'avoid') &&
-      child.height > 0
-    ) {
-      // and one inside it that a column's foot would cut goes on whole at
-      // the next column's top, where it fits one, pushing what comes after
-      // it and growing a box whose content sets its height (WPT's
-      // css-break/out-of-flow-in-multicolumn-012)
-      let k = 0;
-      while (k + 1 < MOST_COLUMNS && topOf(k + 1) <= held(child.y) + EPS) {
-        k += 1;
-      }
-      const end = endOf(k);
-      if (
-        child.y > topOf(k) + EPS &&
-        child.y + child.height > end + EPS &&
-        child.height <= end - topOf(k) + EPS
-      ) {
-        const push = end - child.y;
-        move(child, 0, push);
-        lift -= push;
+      if (child.y + child.height > endOf(k) + EPS && child.y < endOf(k) - EPS) {
+        // `break-inside: avoid` keeps whole only what fits a column
+        const lone = whole(child, false) && !sliceable(child);
+        if (
+          child.y > topOf(k) + EPS &&
+          (led || !pinned) &&
+          (lone || child.height <= endOf(k + 1) - topOf(k + 1) + EPS)
+        ) {
+          const push = topOf(k + 1) - child.y;
+          move(child, 0, push);
+          lift -= push;
+          k += 1;
+        }
+        const end = endOf(k);
+        if (lone && child.y + child.height > end + EPS) {
+          if (columned.any) forgetPieces(child);
+          const dx = geometry.dx(k);
+          const dy = geometry.dy(k);
+          STRIP.set(child, {
+            geometry,
+            dx,
+            dy,
+            width: child.width,
+            height: child.height,
+          });
+          lift += child.y + child.height - end;
+          if (dx || dy) move(child, dx, dy);
+          led = true;
+          continue;
+        }
       }
     }
-    cutIntoColumns(child, geometry, move, clip);
+    lift -= cutIntoColumns(child, geometry, move, clip, led ? Infinity : pin);
+    if (child.height > 0) led = true;
   }
   // and a box whose content sets its height ends where its content does,
   // which what hung out of its columns lifted (WPT's css-break/
   // tall-content-inside-constrained-block-004)
-  if (
-    Math.abs(lift) > EPS &&
-    box.style.height === AUTO &&
-    !box.style.heightSize
-  ) {
-    cutAt(Math.max(0, was.height - lift));
-  }
+  const grown =
+    Math.abs(lift) > EPS && box.style.height === AUTO && !box.style.heightSize
+      ? Math.max(-was.height, -lift)
+      : 0;
+  if (grown) cutAt(was.height + grown);
   COLUMN_PIECES.set(box, pieces);
   columned.any = true;
   forgetOwnLayout(box);
@@ -4142,8 +4137,9 @@ export function cutIntoColumns(
     dx: x1 - was.x,
     dy: y1 - was.y,
     width: was.width,
-    height: was.height,
+    height: was.height + grown,
   });
+  return grown;
 }
 
 interface Placing {
@@ -4569,6 +4565,29 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     ? ((lane ? to.lanes?.get(span[1])?.last : undefined) ??
       (span[1].ends ?? span[1].group).last)
     : to.tops.length - 1;
+  // a flex or grid item of a height of its own that ends in the column it
+  // starts in, whose content runs on past the column: that is overflow,
+  // broken on its own account in the columns after, as what overflows an
+  // out-of-flow box is (`cutIntoColumns`; WPT's css-break/flexbox/
+  // multi-line-row-flex-fragmentation-041.tentative)
+  if (
+    span &&
+    span[0] !== span[1] &&
+    span[1].below !== undefined &&
+    !span[1].stays &&
+    box.kind === 'block' &&
+    box.parent?.kind === 'flex' &&
+    constrained(box) &&
+    !to.holds?.size &&
+    box.y + box.height <= to.room(first) + EPS &&
+    flowReach(box) > to.room(first) + EPS &&
+    Math.abs((to.tops[first] ?? NaN) - to.geometry.tops[first]) <= EPS
+  ) {
+    cutIntoColumns(box, to.geometry, (b, dx, dy) =>
+      moveTo(b, b.x + dx, b.y + dy),
+    );
+    return;
+  }
   // a box that goes whole is in one column, though a row of boxes side by
   // side it overlaps is broken across more
   if (
