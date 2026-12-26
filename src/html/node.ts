@@ -8185,6 +8185,7 @@ export class HtmlViewNode extends Node {
             stop?.reach,
           );
         }
+        if (this._layouts) LAID_OUT_WITH.set(this._tree, this._layouts.fonts);
         this._questioned = question;
         this._sizedTree = question ? null : this._tree;
         // the sticky boxes the viewport keeps, where the pane is scrolled to
@@ -31204,13 +31205,21 @@ function onMarker(marker: Marker, x: number, y: number): boolean {
 /** Whether a point in a box's border box is in a corner its radii round
  *  off (CSS Backgrounds 3, 5.3): no point of the box's own, which is what
  *  hit testing asks. A corner of another shape is taken as round. */
-function outsideCorners(box: Box, x: number, y: number): boolean {
-  const corners = boxCorners(box.style, box.width, box.height);
+function outsideCorners(
+  style: ComputedStyle,
+  rect: Rect,
+  x: number,
+  y: number,
+  /** Whether its left and its right corners are its own: a fragment of an
+   *  inline box that goes on to another line has none on that side. */
+  ends: { left: boolean; right: boolean } | null = null,
+): boolean {
+  const corners = boxCorners(style, rect.width, rect.height);
   if (!corners) return false;
-  const lx = x - box.x;
-  const ly = y - box.y;
-  const w = box.width;
-  const h = box.height;
+  const lx = x - rect.x;
+  const ly = y - rect.y;
+  const w = rect.width;
+  const h = rect.height;
   // each corner's centre and radii, from the top left round
   const out = (rx: number, ry: number, cx: number, cy: number): boolean => {
     if (rx <= 0 || ry <= 0) return false;
@@ -31220,10 +31229,62 @@ function outsideCorners(box: Box, x: number, y: number): boolean {
   };
   const [x0, x1, x2, x3] = corners.x;
   const [y0, y1, y2, y3] = corners.y;
+  if (ends && !(lx < w / 2 ? ends.left : ends.right)) return false;
   if (lx < x0 && ly < y0) return out(x0, y0, x0, y0);
   if (lx > w - x1 && ly < y1) return out(x1, y1, w - x1, y1);
   if (lx > w - x2 && ly > h - y2) return out(x2, y2, w - x2, h - y2);
   if (lx < x3 && ly > h - y3) return out(x3, y3, x3, h - y3);
+  return false;
+}
+
+/** The text engine each tree was laid out with, whose faces say how tall an
+ *  inline box's fragments are (`onFragment`). */
+const LAID_OUT_WITH = new WeakMap<BoxTree, FontsLike>();
+
+/**
+ * Whether a point is on an inline box: in the border box of one of its
+ * fragments, a rectangle on each line it is on (CSSOM View 6.1), but for a
+ * corner its radii round off where the box starts or ends. Its text is found
+ * by its runs, so only one with padding or a border has more to it.
+ */
+function onFragment(tree: BoxTree, box: Box, x: number, y: number): boolean {
+  if (!(
+    box.padTop + box.padBottom + box.padLeft + box.padRight > 0 ||
+    box.borderTop + box.borderBottom + box.borderLeft + box.borderRight > 0
+  )) {
+    return false;
+  }
+  const rects: Rect[] = [];
+  inlineBands(tree.root, box, LAID_OUT_WITH.get(tree) ?? null, rects);
+  for (const rect of rects) {
+    if (
+      x < rect.x ||
+      x >= rect.x + rect.width ||
+      y < rect.y ||
+      y >= rect.y + rect.height
+    ) {
+      continue;
+    }
+    let start = false;
+    let end = false;
+    let block = box.parent;
+    while (block && !block.lines) block = block.parent;
+    const moved = relativeOffsetOf(box).y;
+    for (const line of block?.lines ?? []) {
+      if (!line.edges) continue;
+      const baseline = line.y + line.baseline + moved;
+      if (baseline < rect.y || baseline >= rect.y + rect.height) continue;
+      for (const edge of line.edges) {
+        if (edge.box !== box) continue;
+        if (edge.side === 'start') start = true;
+        else end = true;
+      }
+    }
+    if (box.style.boxDecorationBreak === 'clone') start = end = true;
+    const rtl = box.style.direction === 'rtl';
+    const ends = { left: rtl ? end : start, right: rtl ? start : end };
+    if (!outsideCorners(box.style, rect, x, y, ends)) return true;
+  }
   return false;
 }
 
@@ -31555,7 +31616,7 @@ function deepestAt(
         y < child.y + child.height;
     // and not in a corner its `border-radius` rounds off, which neither
     // its background nor its border is drawn in (CSS Backgrounds 3, 5.3)
-    const own = inside && hasRect(child) && !outsideCorners(child, x, y);
+    const own = inside && hasRect(child) && !outsideCorners(style, child, x, y);
     // a block an inline box broke around is in that box, which has a
     // fragment around it across the box it is in and as tall as its border
     // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline
@@ -31601,11 +31662,19 @@ function deepestAt(
         // under the pointer only where the page had not scrolled.
         if (!fixedShift || atViewport || !aroundFixed?.has(child)) return;
         cut = true;
-      } else if (clipsOverflow(child) && !inOverflowClip(child, x, y)) {
-        cut = true;
       }
     }
-    if (cut) {
+    // What the box holds is cut at its overflow clip edge, which is not the
+    // box's own: its padding box, in the curve of its corners. A point on its
+    // border, or between the curve of its border and of its clip, is the box's
+    // and nothing's it holds. In a box columns broke, what is in one of its
+    // pieces is that piece's.
+    const contentCut =
+      !cut &&
+      !(own && pieces) &&
+      clipsOverflow(child) &&
+      !inOverflowClip(child, x, y);
+    if (cut || (contentCut && !own)) {
       if (!holdsAbsolute(child)) return;
       clipped = [...clipped, child];
     }
@@ -31622,6 +31691,7 @@ function deepestAt(
     } else if (
       named &&
       clipped.length === 0 &&
+      !contentCut &&
       child.marker &&
       onMarker(child.marker, x, y)
     ) {
@@ -31630,6 +31700,24 @@ function deepestAt(
       // css-pseudo/marker-hit-testing)
       const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
       take(named, style, key, false, null, child);
+    } else if (
+      named &&
+      child.kind === 'inline' &&
+      clipped.length === 0 &&
+      onFragment(tree, child, x, y)
+    ) {
+      // An inline box is painted with its line, before what it holds and in
+      // the document's order. Its padding was nobody's but the block's, and
+      // a link a page pads was pressed on its words alone. For the selection
+      // the point is in the block, whose lines have the text nearest it
+      let block: Box = child;
+      while (child.el && !block.lines && block.parent) block = block.parent;
+      const key = [...context, HIT_INLINE, (order += 1)];
+      take(named, style, key, false, null, block);
+    }
+    if (contentCut && own) {
+      if (!holdsAbsolute(child)) return;
+      clipped = [...clipped, child];
     }
     visit(child, context, stack, clipped);
   };
@@ -31724,7 +31812,8 @@ function deepestAt(
   };
   // An inline box has no box of its own — its extent is the runs on its
   // line — so the element under a point inside a paragraph is found from
-  // the run rather than from a rectangle: from where its text sits in the
+  // the run rather than from a rectangle, but for its padding and border
+  // (`onFragment`): from where its text sits in the
   // document, whose text boxes know their element. Not from the run
   // itself, whose layout may be one an earlier parse made
   // (`TextLayoutCache`), and which an engine may hand back with nothing on

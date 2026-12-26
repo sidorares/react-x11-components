@@ -2724,6 +2724,62 @@ test('a point in the margin of a block an inline box broke around is the inline 
   assert.strictEqual(at(150, 150), 't', 'and the block itself');
 });
 
+test('what a box clips is under no point past the curve of its corners', async () => {
+  // CSS Backgrounds 3, 5.3: `overflow` clips to the padding edge's curve, so
+  // neither the child there nor the text in it is drawn (WPT's css-overflow
+  // hit-test-stacking-context-parent-border-radius), and what the clip cuts
+  // under the border is the border's. The clip was a rectangle
+  const { node } = await render(
+    '<style>body{margin:0}#p{width:100px;height:100px;overflow:hidden}' +
+      '#c{height:100px}</style>' +
+      '<div id="w"><div id="p" style="border-radius:50%">' +
+      '<div id="c"></div></div></div>' +
+      '<div id="q" style="width:80px;height:80px;overflow:hidden;' +
+      'border:10px solid"><div id="d" style="margin:-10px;height:100px">' +
+      '</div></div>',
+  );
+  const el = view(node);
+  const { abs } = el as unknown as DrawnNode;
+  const at = (x: number, y: number) =>
+    el.elementAtPoint(abs.x + x, abs.y + y)?.attribs.id ?? null;
+  assert.strictEqual(at(5, 5), 'w', 'off the top left of the circle');
+  assert.strictEqual(at(27, 95), 'w', 'and off its bottom left');
+  assert.strictEqual(at(32, 90), 'c', 'inside the curve');
+  assert.strictEqual(at(50, 150), 'd', 'in the padding box');
+  assert.strictEqual(at(5, 150), 'q', 'on the border over what is cut');
+});
+
+test("a point in an inline box's padding is its own, but where a corner rounds off", async () => {
+  // WPT's css-break hit-test-inline-fragmentation-with-border-radius: a
+  // fragment is a border box on each line, its corners rounded where the
+  // box starts and ends. Only the words were the inline box's
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="d" style="font-size:20px;line-height:80px">' +
+      '<a id="a" style="padding:20px;border-radius:20px">one<br>two</a>' +
+      '</div>',
+  );
+  const el = view(node);
+  const { abs } = el as unknown as DrawnNode;
+  const at = (x: number, y: number) =>
+    el.elementAtPoint(abs.x + x, abs.y + y)?.attribs.id ?? null;
+  const rects = el.elementRects(boxOf(el, 'a').el as DocElement)!;
+  assert.strictEqual(rects.length, 2, 'a fragment on each line');
+  const [one, two] = rects.map((r) => ({
+    left: r.x - abs.x,
+    top: r.y - abs.y,
+    right: r.x - abs.x + r.width,
+    bottom: r.y - abs.y + r.height,
+  }));
+  assert.strictEqual(at(one.left + 10, one.top + 30), 'a', 'its left padding');
+  assert.strictEqual(at(one.left + 30, one.top + 4), 'a', 'over its words');
+  assert.strictEqual(at(one.left + 2, one.top + 2), 'd', 'off its start');
+  assert.strictEqual(at(one.right - 2, one.top + 2), 'a', 'it goes on there');
+  assert.strictEqual(at(two.left + 2, two.bottom - 2), 'a', 'from the first');
+  assert.strictEqual(at(two.right - 2, two.bottom - 2), 'd', 'off its end');
+  assert.strictEqual(at(two.right + 5, two.top + 30), 'd', 'and past it');
+});
+
 test('a point in a corner a box rounds off is no point of the box', async () => {
   // CSS Backgrounds 3, 5.3: neither the background nor the border is drawn
   // there, and the point is what is under it, the body here (WPT's
