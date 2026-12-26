@@ -470,7 +470,8 @@ export interface EmbeddedRect {
    * shows nothing, and still takes the input that reaches the element, as
    * a browser's frames do under a transition's pseudo-elements. And on a
    * frame under a filter, which the document draws the picture of in its
-   * box, through the filter (`embeddedRectsOf`'s `filtered`).
+   * box, through the filter (`embeddedRectsOf`'s `filtered`), or one no
+   * mount can stand for (`unmountedOf`), `hidden` as well.
    */
   veiled?: true;
   /**
@@ -520,7 +521,9 @@ export function embeddedRectsOf(
    * frame's document in its box, through the filters (`framePicture`), and
    * `'mount'` mounts it as though they were not there: a filter naming an
    * SVG `<filter>` on a frame whose document is of another origin, which
-   * browsers leave off it. Each frame pictured is put in `pictured`.
+   * browsers leave off it. A frame no mount can stand for whatever its
+   * filters are, drawn through a turn or cut by a path, is pictured
+   * (`unmountedOf`). Each frame pictured is put in `pictured`.
    */
   filtered?: (box: Box) => 'picture' | 'mount' | null,
   pictured?: Set<Element>,
@@ -539,6 +542,11 @@ export function embeddedRectsOf(
         placed = placementOf(tree, box, scale, null, true, null, over, true);
         veiled = !!placed && how === 'picture';
       }
+    }
+    if (!placed && filtered) {
+      over.length = 0;
+      placed = unmountedOf(tree, box);
+      veiled = !!placed;
     }
     if (!placed) continue;
     if (veiled) pictured?.add(placed.element);
@@ -635,6 +643,41 @@ function holds(outer: Box, box: Box): boolean {
 }
 
 const NO_BOXES: readonly Box[] = [];
+
+/**
+ * A frame's document where no mount can stand for it (`placementOf`): drawn
+ * through a turn, a skew or a perspective, cut by a path or a mask or to
+ * corners of several radii, or under more than can be painted over it
+ * again. The document draws its picture in its box, among what is around
+ * it, where the frame was blank (WPT's transform-iframe-scroll-position,
+ * 3d-scene-with-iframe-001). What draws the picture is the view mounted for
+ * it, so it is mounted all the same, at the size the element has and
+ * hidden: at the document's corner, cut to nothing, since a scroll pane
+ * reaches as far as a box under it does and the element's own place may be
+ * past what is drawn of it. It takes no input: a press on the picture is the
+ * element's. Null for a canvas, which is drawn as an image is, and for a
+ * frame nothing of shows.
+ */
+function unmountedOf(tree: BoxTree, box: Box): ReturnType<typeof placementOf> {
+  const el = box.el;
+  if (!el || box.replaced !== 'frame' || tagOf(el) === 'canvas') return null;
+  if (box.style.visibility !== 'visible' || heldBack(tree, box)) return null;
+  const width = Math.round(box.contentWidth);
+  const height = Math.round(box.contentHeight);
+  if (!(width > 0 && height > 0)) return null;
+  const zoom = box.style.effectiveZoom;
+  return {
+    element: el,
+    colorScheme: box.style.colorScheme,
+    x: 0,
+    y: 0,
+    width,
+    height,
+    clip: { x: 0, y: 0, width: 0, height: 0 },
+    ...(zoom !== 1 && { zoom }),
+    hidden: true,
+  };
+}
 
 /**
  * Where a sibling over the document stands for a replaced box, in device

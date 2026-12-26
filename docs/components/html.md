@@ -6411,6 +6411,12 @@ something after, over its box, is given nothing, and so is one a transform
 turns, skews, flips or scales one way more than the other, or a
 `clip-path` or a mask cuts. Answering null leaves the box the empty one the
 document laid out.
+An `<iframe>`, or an `<embed>` or an `<object>` of a document, is drawn there
+all the same where `renderEmbedded` returned an `<Html>`: the document draws
+that document's picture in the box, through the turn and under what is over it.
+`renderEmbedded` is asked for one with `hidden` and `veiled` set, and what it
+returns is mounted out of sight at the element's size.
+It takes no input: a press on the picture is the `<iframe>` element's.
 
 **A scale the same both ways is a rectangle still, and the mount is drawn
 at it.** Where every transform on the element and around it is a scale the

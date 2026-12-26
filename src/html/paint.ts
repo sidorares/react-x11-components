@@ -4542,7 +4542,10 @@ function drawnAsPaths(box: Box): boolean {
   const stack: Box[] = [box];
   while (stack.length) {
     const at = stack.pop()!;
-    if (at.marker || at.replaced === 'image') return false;
+    // nor of what a frame's document or a canvas's picture is
+    if (at.marker || at.replaced === 'image' || at.replaced === 'frame') {
+      return false;
+    }
     // a drawing's text is glyphs too: bun.sh's badge turned and its
     // words stayed level
     if (at.replaced === 'svg' && at.el && inlineDrawing(at.el).hasText()) {

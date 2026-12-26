@@ -14803,6 +14803,19 @@ on its way, the blurred picture stayed round the frame's mount. And
 state through it before it has a `_vt`, so the gate is the paint's
 (`_filteredFramePicture`).
 
+**A frame no mount can stand for is drawn the same way, its mount hidden**
+(`unmountedOf` in `media.ts`): one drawn through a turn, a skew or a
+perspective, cut by a path, a mask or corners of several radii, or under
+more than can be painted over it again. The document draws the picture in
+the frame's box, through whatever is around it and in its place in the
+paint order, a 3D rendering context's among them, where the frame was
+blank. The view that draws it is mounted at the document's corner, cut to
+nothing, at the frame's size: at the frame's own place it could make the
+document scroll further than it does. It takes no input, so a press on the
+picture is the `<iframe>`'s, as in a browser it is not. So **anything new
+that keeps a frame from being mounted returns null from `placementOf`**, and
+the frame is still drawn.
+
 **Between the two captures the document's rendering is suppressed**
 (7.4): the realm runs no frame (`renderingSuppressed`, beside
 `renderOpportunitiesBlocked`), and the element draws the picture of the
