@@ -1970,6 +1970,114 @@ metric(
   },
 );
 
+test("a box positioned in one a break left room in is placed by the box's pieces, one after another", async () => {
+  // Chrome's rectangles. The second child goes on whole to the next column,
+  // and the piece in the first takes in the room it left at its foot
+  const kids =
+    '<div style="height:20px;width:50px"></div>' +
+    '<div style="height:90px;width:50px;contain:size"></div>';
+  const place = async (cb: string, inner: string): Promise<string[]> => {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div style="columns:4;gap:0;' +
+        'column-fill:auto;width:400px;height:100px">' +
+        `<div style="position:relative;${cb}">${inner}</div></div>`,
+    );
+    const n = view(node);
+    return ['a', 'n'].flatMap((id) => {
+      const el = findById(n.document, id);
+      return el
+        ? [
+            n
+              .elementRects(el as never)!
+              .map((r) => [r.x, r.y, r.width, r.height].join())
+              .join(' '),
+          ]
+        : [];
+    });
+  };
+  const at = (style: string, inner = ''): string =>
+    `${kids}<div id="a" style="position:absolute;width:10px;${style}">` +
+    `${inner}</div>`;
+  for (const cb of [
+    '',
+    'display:flex;flex-wrap:wrap;width:50px',
+    'display:grid',
+  ]) {
+    for (const [style, ...rects] of [
+      ['top:20px;height:80px', '0,20,10,80'],
+      ['top:110px;height:30px', '100,10,10,30'],
+      ['bottom:10px;height:30px', '100,50,10,30'],
+      ['top:0;height:50%', '0,0,10,95'],
+      ['top:0;bottom:0', '0,0,10,100 100,0,10,90'],
+      ['top:170px;height:80px', '100,70,10,30 200,0,10,50'],
+    ]) {
+      assert.deepStrictEqual(await place(cb, at(style)), rects, cb + style);
+    }
+    // where the flow would have it, and what is positioned in it
+    assert.deepStrictEqual(
+      await place(cb, at('height:30px')),
+      [cb ? '0,0,10,30' : '100,90,10,10 200,0,10,20'],
+      cb,
+    );
+    assert.deepStrictEqual(
+      await place(
+        cb,
+        at(
+          'top:20px;height:80px',
+          '<div id="n" style="position:absolute;top:90px;width:5px;' +
+            'height:40px"></div>',
+        ),
+      ),
+      ['0,20,10,80', '100,10,5,40'],
+      cb,
+    );
+  }
+});
+
+test('a box positioned in a grid the columns broke is in its grid area', async () => {
+  // Chrome's rectangles; WPT's css-break/grid/grid-item-oof-004 and -013
+  for (const [rows, inner, rects] of [
+    [
+      '40px 100px 40px;row-gap:10px',
+      '<div style="height:40px"></div><div id="a" style="position:absolute;' +
+        'width:10px;grid-row:2;height:30px;align-self:end"></div>',
+      [[100, 70, 10, 30]],
+    ],
+    [
+      '40px 100px 40px;row-gap:10px',
+      '<div><div id="a" style="position:absolute;grid-row-start:2;inset:0">' +
+        '</div></div>',
+      [
+        [0, 50, 100, 50],
+        [100, 0, 100, 100],
+      ],
+    ],
+    // the row a forced break sent on to the next column
+    [
+      '50px 100px;height:200px',
+      '<div id="a" style="position:absolute;grid-row:2;width:50px;' +
+        'height:50px;align-self:end"></div>' +
+        '<div style="grid-row-start:2;break-before:column;height:50px"></div>',
+      [[100, 50, 50, 50]],
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div style="columns:4;gap:0;' +
+        'column-fill:auto;width:400px;height:100px"><div style="position:' +
+        `relative;display:grid;grid-template-rows:${rows}">${inner}</div>` +
+        '</div>',
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      n
+        .elementRects(findById(n.document, 'a') as never)!
+        .map((r) => [r.x, r.y, r.width, r.height]),
+      rects,
+      inner,
+    );
+  }
+});
+
 test('what cannot break inside a positioned box in the columns goes on whole to the next column, which the box grows to hold', async () => {
   // WPT's css-break/out-of-flow-in-multicolumn-012: a box positioned by
   // its bottom, its height its content's 190px, in two columns of 100px.

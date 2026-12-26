@@ -3051,6 +3051,9 @@ export const stripReach = {
     container: Box,
     /** What a box out of the flow is positioned against. */
     against: (box: Box) => Box | null,
+    /** The columns it was laid out down the strip of (`heldStrip`): the
+     *  room breaks left in its containing block is none of the flow's. */
+    geometry: ColumnGeometry,
   ): void {
     if (!this.decided.length) return;
     let entry: (typeof this.decided)[number] | null = null;
@@ -3078,9 +3081,11 @@ export const stripReach = {
     // a box no break may fall inside goes to a column whole, and is not
     // shared out (WPT's css-contain/contain-size-monolithic-002)
     if (whole(box)) return;
+    const reach = flowReach(box);
     const need = Math.max(
       0,
-      flowReach(box) - (container.contentY + entry.from),
+      acrossBreaks(reach, geometry, geometry.base ?? geometry, true) -
+        (container.contentY + entry.from),
     );
     this.reached.set(entry, Math.max(this.reached.get(entry) ?? 0, need));
   },
@@ -3672,6 +3677,14 @@ export interface ColumnGeometry {
   height: number;
   dx(column: number): number;
   dy(column: number): number;
+  /** The columns themselves, where these are them as a box broken over them
+   *  holds them (`heldStrip`). */
+  base?: ColumnGeometry;
+}
+
+/** Whether two geometries are of the same columns (`ColumnGeometry.base`). */
+export function sameColumns(a: ColumnGeometry, b: ColumnGeometry): boolean {
+  return (a.base ?? a) === (b.base ?? b);
 }
 
 /** Move where a multicol container's columns are with it, down by `dy`:
@@ -3796,7 +3809,14 @@ export function setStripPlace(
  *  box it is from, in the strip, before columns moved it (`place`). */
 const STRIP_STATIC = new WeakMap<
   Box,
-  { x: number; y: number; right: number }
+  {
+    x: number;
+    y: number;
+    right: number;
+    /** The column the position is in, and how far that moved it. */
+    column?: number;
+    dy?: number;
+  }
 >();
 
 /** Forget where columns had an out-of-flow box's static position, as a
@@ -3855,9 +3875,10 @@ export function stripOf(box: Box): {
     at = at.parent
   ) {
     const p = STRIP.get(at);
-    if (p?.geometry !== geometry) continue;
+    if (!p || !sameColumns(p.geometry, geometry)) continue;
     place = p;
     placed = at;
+    geometry = p.geometry;
   }
   if (!place) {
     return {
@@ -3876,6 +3897,99 @@ export function stripOf(box: Box): {
     width: own ? place.width : box.width,
     height: own ? place.height : box.height,
   };
+}
+
+/** Where a geometry's column starts down the strip, past the last the flow
+ *  came to too. */
+function topIn({ tops, height }: ColumnGeometry, c: number): number {
+  const n = tops.length;
+  return c < n ? tops[c] : tops[n - 1] + (c - n + 1) * height;
+}
+
+/** The column a place down a strip is in: where what starts there is, or
+ *  what ends there. */
+function columnIn(g: ColumnGeometry, y: number, end = false): number {
+  const slack = end ? -EPS : EPS;
+  let c = 0;
+  while (c + 1 < MOST_COLUMNS && topIn(g, c + 1) <= y + slack) c += 1;
+  return c;
+}
+
+/** Where a place down the strip of one geometry is down that of another of
+ *  the same columns (`heldStrip`): the same place on the page. */
+export function acrossBreaks(
+  y: number,
+  from: ColumnGeometry,
+  to: ColumnGeometry,
+  end = false,
+): number {
+  if (from === to) return y;
+  const c = columnIn(from, y, end);
+  return y + from.dy(c) - to.dy(c);
+}
+
+/**
+ * Where a box broken over columns is down their strip as what is positioned
+ * in it is placed in it: as tall as its pieces are together, and each column
+ * down the strip from as far into the box as the pieces before it came to
+ * (CSS Fragmentation 3, 4.1: the containing block is all of the box's
+ * fragments one after another). The strip itself is the flow with no breaks
+ * in it, and a break that pushes a box on to the next column leaves room at
+ * the foot of the one before, which the box's piece there takes in: `top:
+ * 20px` in a box whose first child is 20px tall and whose second went on to
+ * the next column is under the first, as in every engine, where the strip
+ * has the second there (WPT's css-break/flexbox/multi-line-row-flex-
+ * fragmentation-018). The strip as it is where no break left any.
+ */
+export function heldStrip(
+  box: Box,
+  strip: NonNullable<ReturnType<typeof stripOf>>,
+): NonNullable<ReturnType<typeof stripOf>> {
+  const g = strip.geometry;
+  const pieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
+  // rows of columns a spanner parts are of heights of their own, and a piece
+  // whose edges are cloned is a box of its own
+  if (!pieces || pieces.length < 2 || pieces[0].cloned || (g.ends && !g.base)) {
+    return strip;
+  }
+  // the column of the first piece, which it was moved across to
+  let first = columnIn(g, strip.y);
+  const across = pieces[0].x - strip.x;
+  for (let c = first; c >= 0; c -= 1) {
+    if (Math.abs(g.dx(c) - across) <= EPS) {
+      first = c;
+      break;
+    }
+  }
+  const last = first + pieces.length - 1;
+  const tops: number[] = [];
+  const ends: number[] = [];
+  for (let c = 0; c <= first; c += 1) tops.push(topIn(g, c));
+  let y = strip.y;
+  let moved = false;
+  for (let i = 1; i < pieces.length; i += 1) {
+    y += pieces[i - 1].height;
+    tops.push(y);
+    if (Math.abs(y - topIn(g, first + i)) > EPS) moved = true;
+  }
+  const height = y + pieces[pieces.length - 1].height - strip.y;
+  if (!moved) {
+    if (Math.abs(height - strip.height) <= EPS) return strip;
+    return { ...strip, height };
+  }
+  for (let c = 0; c <= last; c += 1) {
+    ends.push(c >= first && c < last ? tops[c + 1] : tops[c] + g.height);
+  }
+  const held: ColumnGeometry = {
+    container: g.container,
+    base: g.base ?? g,
+    tops,
+    ends,
+    height: g.height,
+    dx: g.dx,
+    dy: (c) => (c <= first ? g.dy(c) : g.dy(c) + topIn(g, c) - topIn(held, c)),
+  };
+  return { ...strip, geometry: held, height };
 }
 
 /**
@@ -3933,7 +4047,12 @@ export function noteStrips(box: Box, inside?: ColumnGeometry): () => void {
 
 /** Where a box's static position is in the strip (`stripOf`), from the
  *  box it is from: its corner there, and the position from it. */
-export function stripStatic(box: Box): {
+export function stripStatic(
+  box: Box,
+  /** The columns it is wanted down the strip of, where that is another
+   *  than the box's own (`heldStrip`). */
+  into?: ColumnGeometry,
+): {
   fromX: number;
   fromY: number;
   x: number;
@@ -3946,7 +4065,13 @@ export function stripStatic(box: Box): {
   const kept = STRIP_STATIC.get(box);
   if (!from) return null;
   const o = kept ?? at;
-  return { fromX: from.x, fromY: from.y, x: o.x, y: o.y, right: o.right };
+  const g = from.geometry;
+  let y = o.y;
+  if (into && into !== g) {
+    const c = kept?.column ?? columnIn(g, from.y);
+    y += (kept?.dy ?? g.dy(c)) - into.dy(c);
+  }
+  return { fromX: from.x, fromY: from.y, x: o.x, y, right: o.right };
 }
 
 /**
@@ -5005,7 +5130,13 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
   }
   for (const [child, c] of asides) {
     const at = child.staticPosition!;
-    STRIP_STATIC.set(child, { x: at.x, y: at.y, right: at.right });
+    STRIP_STATIC.set(child, {
+      x: at.x,
+      y: at.y,
+      right: at.right,
+      column: c,
+      dy: inner.dy(c),
+    });
     const width = at.right - at.x;
     at.x = was.x + at.x + inner.dx(c) - box.x;
     at.right = at.x + width;
