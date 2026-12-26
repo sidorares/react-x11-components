@@ -10329,6 +10329,10 @@ not before. Three things are load-bearing:
   written `about:blank` was an `https:` document with no headers, and its
   realm ran `eval` the page's `script-src` refused and sent a worker's
   redirect to `http:` un-upgraded.
+  Another origin's document that holds frames has one too, script or none
+  (`hasFrames`): the page's realm loads no frame of it (`_holdsFrames`), since
+  an `about:blank` there would be of an origin it cannot give, and no script of
+  the page's reaches into it that a realm could keep waiting.
 - **An `<object>` and an `<embed>` hold a document as an `<iframe>` does, and
   a drawing in either is shown two ways** (`DomHost.framed`, `DomShared.live`).
   A drawing is also an image, which the store decodes from what `onResource`

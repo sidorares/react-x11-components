@@ -523,16 +523,19 @@ test("a frame in a sandbox with no script of its own is the sandbox's, and runs 
   assert.ok(!s.logs.some((l) => l.includes('nested b')), s.logs.join('\n'));
 });
 
-test("a frame in another origin's document with no script is not run as the page's", async () => {
+test("a frame in another origin's document with no script loads and runs, as that origin's and not the page's", async () => {
+  // WPT's svg-filter-render-cross-origin-frame-in-cross-origin-frame, whose
+  // inner frame was blank: nothing loaded the frames of such a document
   const s = await scene(`<iframe src="${OTHER}a"></iframe>`, {
-    [`${OTHER}a`]: around(`console.log('nested of other', self.origin)`),
+    [`${OTHER}a`]:
+      around(`console.log('nested of other', self.origin)`) +
+      `<iframe src="b"></iframe>`,
+    [`${OTHER}b`]: script(
+      `console.log('beside it', self.origin, parent === top)`,
+    ),
   });
-  await settle(600);
-  const ran = s.logs.find((l) => l.includes('nested of other'));
-  assert.ok(
-    !ran || !ran.endsWith(APP.slice(0, -1)),
-    `ran as the page's: ${ran}`,
-  );
+  assert.equal(await until(s, 'nested of other'), OTHER.slice(0, -1));
+  assert.equal(await until(s, 'beside it'), `${OTHER.slice(0, -1)} false`);
 });
 
 test("another site's frame keeps its storage apart from its own site's top-level documents, and a frame of the page's site shares the page's", async () => {
