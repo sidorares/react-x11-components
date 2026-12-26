@@ -4371,7 +4371,24 @@ function registrableSuffix(value: string, host: string): string | null {
 export interface FrameSource {
   url: string | null;
   policy: ReferrerPolicy;
+  /** The document itself, whose policies a local document it sends the
+   *  frame to takes. */
+  policies?: PolicyContainer;
 }
+
+/** What a document of no response of its own takes of another's (HTML 7.1.5,
+ *  a policy container): its Content Security Policies as they stand, and its
+ *  embedder policy. */
+export interface PolicyContainer {
+  readonly policies: PageCsp['policies'];
+  readonly upgradeInherited: boolean;
+  readonly embedder: EmbedderPolicy;
+}
+
+/** Whose policies the document of a `blob:` response takes: those of the
+ *  document that made the blob (HTML 7.4.2.3, "determine navigation params
+ *  policy container"). */
+const BLOB_POLICIES = new WeakMap<FetchResponse, PolicyContainer>();
 
 /** How long the document shown in a frame in place of one that went may
  *  take to be revealed and still run its view transition, as a tab's has
@@ -4533,6 +4550,10 @@ export class DomShared {
    *  out from (`_policyInherited`): a page that changes `allow` after the
    *  navigation began changes nothing of the document it brought. */
   readonly containers = new WeakMap<Document, ContainerAttributes>();
+  /** Whose policies a frame's local document has, where that is not the
+   *  document its frame is in: what navigated the frame to a `data:` URL or
+   *  an `about:blank`, or made the blob it shows. */
+  readonly policyContainers = new WeakMap<Document, PolicyContainer>();
   /** An `<iframe>`'s `referrerpolicy` as each navigation of it began, and
    *  as the document it brought has it (HTML 7.4.2.2, "beginning
    *  navigation", step 16), which its `location.ancestorOrigins` reads
@@ -16428,6 +16449,38 @@ export class DomHost {
         return null;
       },
     ],
+    // a link's to a frame a document around this one's holds, by its name:
+    // a sibling of the frame this one is in, among them (HTML 7.3.1.7). Null
+    // where none has it
+    [
+      'navigateNamedAbove',
+      function (op, a, b, c, d) {
+        const from = this._node(d);
+        if (!(from instanceof Document)) return null;
+        const to = this._resolve(text(b));
+        // a `javascript:` URL only for a document of its origin-domain,
+        // whose script it runs in (`maySend`)
+        const found = this.frameNamedAbove(from, text(a));
+        const shown = found && this._s.frames.get(found.frame);
+        if (
+          shown &&
+          /^javascript:/i.test(to) &&
+          !this._sameOriginDomain(from, shown)
+        ) {
+          return true;
+        }
+        return this.navigateNamedAbove(
+          from,
+          text(a),
+          to,
+          null,
+          text(c),
+          from === this.document
+            ? this.sandbox
+            : (this._s.sandboxes.get(from) ?? 0),
+        );
+      },
+    ],
     [
       'navigateTop',
       function (op, a, b, c, d) {
@@ -17114,7 +17167,9 @@ export class DomHost {
             typeof plan?.navState === 'string' ? plan.navState : undefined,
           textDirective: this._sendTextDirective(),
           ...((type === 'push' || type === 'replace') && {
-            initiator: this._navigationInitiator(),
+            initiator: this._navigationInitiator(
+              typeof plan?.url === 'string' ? plan.url : '',
+            ),
           }),
         });
         return null;
@@ -20317,6 +20372,7 @@ export class DomHost {
      *  that runs in a realm of its own says of itself, its address as it
      *  stands — after a `pushState` — and its policy. */
     source: Document | FrameSource | null = null,
+    policies = how ? null : this._initiatorPolicies(url, source),
   ): void {
     if (!this._loadsFrame(frame)) return;
     // a `javascript:` URL loads nothing: its script runs in the document the
@@ -20348,13 +20404,7 @@ export class DomHost {
     // what the referrer is made from, read before the frame lets the
     // document go
     if (source instanceof Document) {
-      this._frameSources.set(frame, {
-        url:
-          this._originOfDocument(source) === 'null'
-            ? null
-            : this._documentUrl(source) || null,
-        policy: this.referrerPolicyOfDocument(source),
-      });
+      this._frameSources.set(frame, this.frameSourceOf(source));
     } else if (source) this._frameSources.set(frame, source);
     else this._frameSources.delete(frame);
     this._carryStorageAccess(frame, url, source, how === 'reload');
@@ -20370,6 +20420,8 @@ export class DomHost {
     ) {
       this._frameSent.delete(frame);
     } else this._frameSent.set(frame, url === 'about:blank' ? null : url);
+    if (policies) this._policySources.set(frame, { url, policies });
+    else if (!how) this._policySources.delete(frame);
     // an `about:blank` takes the origin and the base URL of the document
     // that sent the frame there, as they are now (HTML 7.4.2.2, "navigate":
     // the initiator origin snapshot and the about base URL): the frame's own
@@ -20418,14 +20470,17 @@ export class DomHost {
     post: FramePost | null,
     referrerPolicy = '',
     /** The frame's own document, where it is what asked: what its
-     *  referrer is made from, rather than this one. */
-    source: Document | null = null,
+     *  referrer is made from, rather than this one; or what a document that
+     *  is not this realm's says of itself. */
+    source: Document | FrameSource | null = null,
   ): void {
     const doc = this._frames.get(frame);
     if (!doc || !this._s.realms.has(doc) || !this.windows) {
       this.navigateFrame(frame, url, post, referrerPolicy, '', source);
       return;
     }
+    // whose policies a local document has, as this is asked for
+    const policies = this._initiatorPolicies(url, source);
     setTimeout(() => {
       if (this._disposed) return;
       // a frame that has gone on to another document since is sent there
@@ -20434,7 +20489,17 @@ export class DomHost {
         this._frames.get(frame) === doc && this._loadsFrame(frame)
           ? this.windows?.navigateFrame(this.idOf(frame), url, !!post)
           : undefined;
-      if (said !== 'done') this.navigateFrame(frame, url, post, referrerPolicy);
+      if (said !== 'done') {
+        this.navigateFrame(
+          frame,
+          url,
+          post,
+          referrerPolicy,
+          '',
+          source instanceof Document ? null : source,
+          policies,
+        );
+      }
     }, 0);
   }
 
@@ -21100,6 +21165,7 @@ export class DomHost {
     // navigation began, whatever a page sets after (Permissions Policy 9.4)
     this._s.startedContainers.set(frame, this._containerAttributes(frame));
     this._s.startedFramePolicies.set(frame, iframePolicyOf(frame));
+    this._startedPolicies.delete(frame);
     // and so are its sandboxing flags (HTML 7.4.2.2, "navigate": the
     // container's flags as the navigation begins), which a `sandbox` set
     // straight after the frame went in changes nothing of (WPT's
@@ -21302,6 +21368,17 @@ export class DomHost {
       : src && /^blob:/i.test(src)
         ? this._blobResponse(src)
         : null;
+    // whose policies a local document it brings has, where they are not this
+    // document's: what made the blob, or what sent the frame there
+    const sentBy = this._frameSent.has(frame)
+      ? this._policySources.get(frame)
+      : undefined;
+    const policies = blob
+      ? BLOB_POLICIES.get(blob)
+      : sentBy && sentBy.url === src
+        ? sentBy.policies
+        : undefined;
+    if (policies) this._startedPolicies.set(frame, policies);
     // another origin's frame is loaded where the browser draws frames, to
     // run in a realm of its own, at its own origin, which reaches this one
     // as one window of another origin reaches another; elsewhere nothing of
@@ -21792,7 +21869,7 @@ export class DomHost {
       const bytes = host.entries?.call('__blobBytes', [url]);
       if (typeof bytes !== 'string') return null;
       const type = host.entries?.call('__blobType', [url]);
-      return {
+      const answer: FetchResponse = {
         url: src,
         status: 200,
         statusText: 'OK',
@@ -21801,6 +21878,8 @@ export class DomHost {
         body: '',
         bytes: Buffer.from(bytes, 'base64'),
       };
+      BLOB_POLICIES.set(answer, host.policyContainerOf(host.document));
+      return answer;
     };
     for (let host: DomHost | null = this; host; host = host.frameParent) {
       if (host !== this && !this._sameOrigin(src)) break;
@@ -23968,7 +24047,7 @@ export class DomHost {
       tell: (v, target) => this._tellViolation(v, target),
       send: (to, body, type) => this._sendReport(to, body, type),
       headers: this.responseHeadersOf(doc),
-      inherited: local ? this.csp : null,
+      inherited: local ? (this._s.policyContainers.get(doc) ?? this.csp) : null,
       nonceOf: (el) => this.nonceOf(el),
       cssomWrote: (el) => this._styleByCssom.get(el),
     });
@@ -24829,7 +24908,7 @@ export class DomHost {
    *  `about:blank` that navigation makes takes its origin, its base, its
    *  `document.domain` and its policies (`SessionInitiator`). Another window
    *  of this one's origin-domain may be what asks, through its `location`. */
-  private _navigationInitiator(): SessionInitiator {
+  private _navigationInitiator(url: string): SessionInitiator {
     const running = incumbentEntries();
     const found = running && ENTRY_HOSTS.get(running);
     const by = found && !found._disposed ? found : this;
@@ -24843,7 +24922,8 @@ export class DomHost {
       creator,
       creatorOrigin: by.opaqueOrigin,
       creatorDocument: by._originRoot(by.document),
-      csp: by.csp,
+      // a `blob:` document's are those of what made the blob
+      csp: (/^blob:/i.test(url) && this._blobPolicies(url)) || by.csp,
     };
   }
 
@@ -26671,6 +26751,159 @@ export class DomHost {
     const policy = this._s.startedFramePolicies.get(frame);
     this._s.startedFramePolicies.delete(frame);
     this._s.framePolicies.set(doc, policy ?? iframePolicyOf(frame));
+    const policies = this._startedPolicies.get(frame);
+    this._startedPolicies.delete(frame);
+    if (policies) this._s.policyContainers.set(doc, policies);
+  }
+  /** Whose policies the local document a frame's navigation brings takes, as
+   *  the navigation begins (`_loadFrame`), and until its document is in. */
+  private readonly _startedPolicies = new WeakMap<Element, PolicyContainer>();
+  /** Whose policies the local URL each frame was last sent to brings: a step
+   *  back or a reload that comes to it again finds them too. */
+  private readonly _policySources = new WeakMap<
+    Element,
+    { url: string; policies: PolicyContainer }
+  >();
+
+  /** The policies of a document of this tree's, as they stand. */
+  policyContainerOf(doc: Document): PolicyContainer {
+    let csp: PageCsp<Element> = this.csp;
+    if (doc !== this.document) {
+      const realm = this._realmOf(doc);
+      if (realm && realm !== this && realm.document === doc) {
+        return realm.policyContainerOf(doc);
+      }
+      const own = this.frameStylePolicies(doc);
+      own?.policed();
+      csp = own?.csp ?? csp;
+    }
+    if (csp === this.csp) this.cspScan();
+    return {
+      policies: [...csp.policies],
+      upgradeInherited: csp.upgradeInherited,
+      embedder: this.embedderPolicy,
+    };
+  }
+
+  /** What a frame's document of this realm's says of itself to what it sends
+   *  elsewhere (`navigateFrame`). */
+  frameSourceOf(doc: Document): FrameSource {
+    if (doc === this.document) {
+      return {
+        url: this.referrerSourceUrl(),
+        policy: this.documentReferrerPolicy(),
+        policies: this.policyContainerOf(doc),
+      };
+    }
+    return {
+      url:
+        this._originOfDocument(doc) === 'null'
+          ? null
+          : this._documentUrl(doc) || null,
+      policy: this.referrerPolicyOfDocument(doc),
+      policies: this.policyContainerOf(doc),
+    };
+  }
+
+  /** Whose policies a frame sent to `url` takes them of, where the document
+   *  that brings has no response of its own: `source`, or the document of the
+   *  realm whose code is running (HTML 7.4.2.2, "navigate": the initiator
+   *  policy container). Null for a URL with a response, and a `blob:`, whose
+   *  creator's it has. */
+  private _initiatorPolicies(
+    url: string,
+    source: Document | FrameSource | null,
+  ): PolicyContainer | null {
+    if (!/^(?:about:blank(?:[?#]|$)|data:)/i.test(url)) return null;
+    if (source instanceof Document) return this.policyContainerOf(source);
+    if (source?.policies) return source.policies;
+    const running = incumbentEntries();
+    const host = (running && ENTRY_HOSTS.get(running)) || this;
+    return host.policyContainerOf(host.document);
+  }
+
+  /** The policies of the document that made the blob at `url`, or null. */
+  private _blobPolicies(url: string): PolicyContainer | null {
+    const blob = this._blobResponse(url);
+    return (blob && BLOB_POLICIES.get(blob)) ?? null;
+  }
+
+  /** Send a frame a document around this one holds, by its name, to `url`,
+   *  for a link or a form of `from`, a document of this realm's: whether
+   *  there is one. A sandbox navigates nothing but itself and what it holds
+   *  (HTML 7.4.2.1, "allowed by sandboxing to navigate"), so its link goes
+   *  nowhere there. */
+  navigateNamedAbove(
+    from: Document,
+    name: string,
+    url: string,
+    post: FramePost | null,
+    referrerPolicy: string,
+    sandbox: number,
+  ): boolean {
+    const found = this.frameNamedAbove(from, name);
+    if (!found) return false;
+    if (!(sandbox & SB_NAVIGATION)) {
+      const source = this.frameSourceOf(from);
+      found.host.navigateFrameFrom(
+        found.frame,
+        url,
+        post,
+        referrerPolicy,
+        source,
+      );
+    }
+    return true;
+  }
+
+  /** A frame a document around this one holds, by its name, which a link, a
+   *  form or `window.open()` in this one may choose (HTML 7.3.1.7, "find a
+   *  navigable by target name"): `from` is the document whose link it is, of
+   *  this realm's, and it has to be familiar with the frame, by the origin of
+   *  the frame's document or of the one that holds it. */
+  frameNamedAbove(
+    from: Document,
+    name: string,
+  ): { host: DomHost; frame: Element } | null {
+    if (!name || name.startsWith('_')) return null;
+    const origin = this._docOrigin(from);
+    if (origin === 'null') return null;
+    const search = (host: DomHost, doc: Document) => {
+      const frame = navigableFor(doc, name);
+      if (typeof frame === 'string') return null;
+      const shown = host._frames.get(frame);
+      return host._docOrigin(doc) === origin ||
+        (shown && host._docOrigin(shown) === origin)
+        ? { host, frame }
+        : null;
+    };
+    let host: DomHost = this;
+    let doc: Document | null = from;
+    for (;;) {
+      const frame: Element | undefined =
+        doc === host.document
+          ? host.frameParent?._frameOf.get(host.document)
+          : host._frameOf.get(doc);
+      if (!frame) return null;
+      if (doc === host.document) host = host.frameParent!;
+      doc = host._ownerOf(frame);
+      const found = search(host, doc);
+      if (found) return found;
+    }
+  }
+
+  /** The frame that shows the document a frame is in, and the realm that
+   *  loads it, or null where that document is in none: what `_parent` names
+   *  in a frame in a frame. */
+  frameAround(frame: Element): { host: DomHost; frame: Element } | null {
+    const doc = this._ownerOf(frame);
+    if (doc !== this.document) {
+      const around = this._frameOf.get(doc);
+      return around ? { host: this, frame: around } : null;
+    }
+    const parent = this.frameParent;
+    const around = parent?._frameOf.get(doc);
+    return parent && around ? { host: parent, frame: around } : null;
   }
 
   /** What a frame's container policy is read from (Permissions Policy

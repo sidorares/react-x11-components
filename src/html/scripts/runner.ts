@@ -386,6 +386,8 @@ export function frameSeams(
         post ?? null,
         '',
         '',
+        // whose policies a local document takes is the running code's to
+        // say, which may be another window's that set this one's `location`
         own
           ? {
               url: own.referrerSourceUrl(),
@@ -673,15 +675,24 @@ export class ScriptRunner {
     // no response of its own, those of the one that made it (CSP 3, 4.2.1;
     // HTML's policy container)
     const local = /^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address);
-    if (local && _link) this.host.csp.inherit(_link.parent.host.csp);
-    else if (initiated) {
-      this.host.csp.inherit(initiated.csp as PageCsp<unknown>);
+    // a frame's, sent there by another document or showing its blob, those of
+    // that one (HTML 7.4.2.3, "determine navigation params policy container")
+    const container =
+      local && _link
+        ? (this.host.shared.policyContainers.get(document) ?? null)
+        : null;
+    if (local && _link) {
+      this.host.csp.inherit(container ?? _link.parent.host.csp);
+    } else if (initiated || (/^blob:/i.test(url) && arrival?.initiator)) {
+      const from = (initiated ?? arrival!.initiator)!.csp;
+      this.host.csp.inherit(from as PageCsp<unknown>);
     } else if (local && popup?.creatorCsp && slot?.auxiliary) {
       this.host.csp.inherit(popup.creatorCsp);
     } else this.host.csp.addHeaders(headers);
     // and its embedder policy, the same way (HTML 7.1.4)
     if (local && _link) {
-      this.host.embedderPolicy = _link.parent.host.embedderPolicy;
+      this.host.embedderPolicy =
+        container?.embedder ?? _link.parent.host.embedderPolicy;
     } else if (local && popup && slot?.auxiliary) {
       this.host.embedderPolicy = popup.creatorEmbedder;
     } else {
