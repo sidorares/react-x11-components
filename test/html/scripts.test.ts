@@ -35118,6 +35118,87 @@ test('a frame of another origin runs at its own origin, and the two reach each o
   assert.equal(text('f', 'got'), '1:https://example.test');
 });
 
+test("a page's function a frame's realm calls posts to its own window as the page, and the frame's own code there as the frame", async () => {
+  // HTML 9.4.3, the incumbent settings object: the innermost script's
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'function tell(what) { window.postMessage(what, "*"); }' +
+      'addEventListener("message", function (e) {' +
+      '  r.push(e.data + " " + (e.source === window ? "page" :' +
+      '    e.source === document.getElementById("f").contentWindow ? "frame" : "neither"));' +
+      '  if (r.length === 3) document.getElementById("out").textContent = r.join("|"); });' +
+      '</script><iframe id="f" src="a.html"></iframe>',
+    {
+      'a.html':
+        '<script>parent.tell("called"); parent.postMessage("posted", "*");' +
+        '(0, eval)("parent.postMessage(\\"evaluated\\", \\"*\\")");</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'called page|posted frame|evaluated frame',
+    logs.join('\n'),
+  );
+});
+
+test("a page's function a frame's realm calls moves the page's own port and stream to its own window, from strict code and from a module", async () => {
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>"use strict"; var r = [];' +
+      'function give() { var c = new MessageChannel();' +
+      '  window.postMessage({ p: c.port1 }, "*", [c.port1]);' +
+      '  var s = new ReadableStream();' +
+      '  window.postMessage({ s: s }, "*", [s]);' +
+      '  window.postMessage({ b: new Blob(["ab"]) }, "*"); }' +
+      'addEventListener("message", function (e) { var d = e.data;' +
+      '  r.push((d.p instanceof MessagePort && e.ports[0] === d.p ? "port" :' +
+      '    d.s instanceof ReadableStream ? "stream" :' +
+      '    d.b instanceof Blob ? "blob " + d.b.size : String(d)) +' +
+      '    " " + (e.source === window));' +
+      '  if (r.length === 4) document.getElementById("out").textContent = r.join("|"); });' +
+      '</script><iframe id="f"></iframe><script type="module">' +
+      'window.fromModule = function () { window.postMessage("module", "*"); };' +
+      'document.getElementById("f").src = "a.html";</script>',
+    { 'a.html': '<script>parent.give(); parent.fromModule();</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'port true|stream true|blob 2 true|module true',
+    logs.join('\n'),
+  );
+});
+
+test("a blob of a frame's realm, alone and inside an object, is a blob of the page's where the frame posts it to its parent", async () => {
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'addEventListener("message", function (e) {' +
+      '  var b = e.data.b || e.data;' +
+      '  var from = e.source === document.getElementById("f").contentWindow;' +
+      '  if (!(b instanceof Blob)) { r.push(String(b)); return; }' +
+      '  b.text().then(function (t) { r.push(t + " " + b.type + " " + from);' +
+      '    if (r.length === 2) document.getElementById("out").textContent = r.join("|"); }); });' +
+      '</script><iframe id="f" src="a.html"></iframe>',
+    {
+      'a.html':
+        '<script>parent.postMessage(new Blob(["one"], { type: "text/a" }), "*");' +
+        'parent.postMessage({ b: new Blob(["two"], { type: "text/b" }) }, "*");</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'one text/a true|two text/b true',
+    logs.join('\n'),
+  );
+});
+
 test('a frame in a realm of its own is shown after its load, and the document it leaves for another is asked first and unloads in that realm as it goes', async () => {
   const lifecycle =
     'var tell = function (s) { parent.r.push(s); };' +
