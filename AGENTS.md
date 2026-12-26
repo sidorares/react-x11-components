@@ -8456,31 +8456,50 @@ closes a way out a DOM binding opens by accident:
   no native object says, and which the prototype names as its
   `constructor`. So **anything new that constructs one of them inside the
   facade asks the proxy, `wasmTypes[name]`, or it has no `type()`**.
-- **Cross-origin isolation is "logical" at most, and that is a decision**
-  (`isolationModeOf`, HTML 7.1.2.1). A realm is a `node:vm` context in the
-  host's isolate, so only a process counts, and no process here qualifies yet:
-  inline `<Html>` shares the application's, and a browser tab's pane outlives
-  its documents, loads every site's cookies (`CookieJar`) and the shared HTTP
-  cache, and enforces no COEP. So `crossOriginIsolated` is false, and a
-  `SharedArrayBuffer` is no message's, whatever the headers: claiming it would
-  hand a page a shared-memory timer in a process holding other sites' secrets.
-  **`'concrete'` is a host's grant, never a page's and never a default**
-  (`HostSeams.crossOriginIsolation`, `docs/prd-cross-origin-isolation.md`,
-  designed and not built): a host says its process holds nothing of a site
-  that did not consent, and a realm is isolated only where that grant and its
-  group's COOP and COEP meet. The conformance runner, whose process holds only
-  WPT's, may grant it; the example browser only in a pane made fresh for the
-  group, with its cookies, cache and key secret narrowed; inline hosts never.
-  **`crossOriginIsolated` and shared memory crossing a thread or a realm are
-  one decision**: either alone changes nothing a page can time, or nothing it
-  can use. What the mode does decide today is the constructor: a
-  group whose top-level document sent COOP `same-origin` and COEP over a secure
-  context is `logical` and keeps it, and any other realm is `none` and has no
-  `SharedArrayBuffer` global (the facade deletes it as it installs). A dedicated
-  worker is its owner's mode (`WorkerInit.isolated`), and a shared and a service
-  worker `none`. **Anything in the facade that asks whether a value is a
-  `SharedArrayBuffer` asks its tag**, never `instanceof` behind a `typeof`: a
-  shared `WebAssembly.Memory`'s buffer is one where the global is gone.
+- **Cross-origin isolation is a host's grant about its process, never a
+  page's and never a default** (`HtmlScripts.crossOriginIsolation`,
+  `isolationModeOf`, HTML 7.1.2.1, docs/prd-cross-origin-isolation.md). A realm
+  is a `node:vm` context in the host's isolate, so only a process counts, and
+  nearly none qualifies: inline `<Html>` shares the application's, and a
+  browser tab's pane outlives its documents and loads every site's cookies
+  (`CookieJar`) and the shared HTTP cache. Two threads that share memory are a
+  clock, and one in a process holding other sites' secrets reads them. So a
+  host says `'concrete'` only of a process that holds nothing of anyone who
+  did not consent: the conformance runner's holds only WPT's, and says it;
+  the example browser may once a pane is made fresh for the group, with its
+  cookies, cache and key secret narrowed; an inline host never. A realm is
+  `concrete` where that grant and its group's COOP and COEP meet, `logical`
+  where only the headers do, which keeps the `SharedArrayBuffer` constructor
+  and shares nothing, and `none` elsewhere, with no such global. A dedicated
+  worker is of its owner's mode and cluster (`WorkerInit.isolation`), and a
+  shared or a service worker of its own, which its script's response says once
+  it is in (`workerIsolation`, `__workerIsolated`). **`crossOriginIsolated` and
+  shared memory crossing a thread or a realm are one decision**: either alone
+  changes nothing a page can time, or nothing it can use. **Anything in the
+  facade that asks whether a value is a `SharedArrayBuffer` asks its tag**,
+  never `instanceof` behind a `typeof`: a shared `WebAssembly.Memory`'s buffer
+  is one where the global is gone.
+- **Shared memory is the one object that crosses the bridge, and what comes
+  back was made in the page's realm** (`scripts/shared-memory.ts`, the
+  engine's `memory` op). A copy is a new object over the same memory, which no
+  script can make: the host posts the value through a port moved into the
+  realm's context (`moveMessagePortToContext`), so the runtime makes it there,
+  and it was never the host's, whose `constructor.constructor` is the host's
+  `Function`. A message is text, so memory crosses as a token (`SA`, `SM`), the
+  value waiting on the host for the realm the message is read in, and going to
+  another thread beside the text (`besideText`, `arrived`). Four things are
+  load-bearing. **The host decides who takes it**: a value is kept with the
+  agent cluster it was left by, and only a realm of that cluster collects it
+  (`memoryCluster`), whatever text it was handed. **Anything new that posts a
+  serialized message to a thread sends `besideText` with it, and what hears it
+  calls `arrived` first**, or a buffer in it is a `messageerror`. **A shared
+  `WebAssembly.Memory`'s `buffer` is the host's to answer** (`bufferOf`): V8
+  before 14 makes the buffer of a memory another thread grew in whichever
+  realm is running as it hears of it, the host's in a page that waits, so the
+  prototype's getter was a way out of the context. And **a memory that is not
+  shared is asked nothing by the host**, since its getter would make the
+  buffer the page has yet to read. Bun has no such port, so its realms are at
+  most `logical` (`SHARES_MEMORY`).
 - **A document's embedder policy is the host's, and a local document's is its
   creator's** (`DomHost.embedderPolicy`, `embedderPolicyOf`, HTML 7.1.4): its
   response's `Cross-Origin-Embedder-Policy` over a secure context, and for an

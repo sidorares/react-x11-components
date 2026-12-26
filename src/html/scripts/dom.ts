@@ -21668,7 +21668,8 @@ export function installDom(
       // its document's origin, serialized (HTML 7.2.2): the host's to say,
       // since a sandbox's is none whatever its address
       origin: () => str(call('originOfDocument', current._id)),
-      crossOriginIsolated: () => false,
+      crossOriginIsolated: () =>
+        call('crossOriginIsolated', current._id) === true,
       // its document's navigation entry, the page's for the rest
       performance: () => framePerformanceOf(frame, current),
       // its own session history (`makeSession`), made as it is asked for
@@ -48472,6 +48473,52 @@ export function installDom(
     wasmBytes.set(module, bytes);
     return module;
   };
+  /**
+   * Shared memory in a clone (HTML 2.7.3, step 13; WebAssembly JS API, 4.2): a
+   * `SharedArrayBuffer`, or a shared `WebAssembly.Memory` (`memory`), which is
+   * a new object over the same memory. No script can make one, so the host
+   * does, in this realm's context (`shared-memory.ts`): `again` here, and by
+   * the token `leave` answers for the realm a message is read in. Only for a
+   * realm with the cross-origin isolated capability, and for no store.
+   */
+  const sharedAgain = (value: Any, memory: boolean, store: boolean): Any => {
+    refuseShared(memory, store);
+    return (
+      bridge('memory', 'copy', value, memory ? 'm' : '') ?? notShared(memory)
+    );
+  };
+  const sharedLeft = (value: Any, memory: boolean, kept: boolean): Any => {
+    refuseShared(memory, false);
+    return (
+      bridge(
+        'memory',
+        'leave',
+        value,
+        `${memory ? 'm' : ''}${kept ? 'k' : ''}`,
+      ) ?? notShared(memory)
+    );
+  };
+  const notShared = (memory: boolean): never => {
+    throw new DOMException(
+      `A ${memory ? 'WebAssembly.Memory that is not shared' : 'SharedArrayBuffer'} could not be cloned.`,
+      'DataCloneError',
+    );
+  };
+  const refuseShared = (memory: boolean, store: boolean): void => {
+    const what = memory ? 'WebAssembly.Memory' : 'SharedArrayBuffer';
+    if (store) {
+      throw new DOMException(
+        `A ${what} cannot be serialized for storage.`,
+        'DataCloneError',
+      );
+    }
+    if (call('crossOriginIsolated') !== true) {
+      throw new DOMException(
+        `A ${what} cannot be cloned where 'crossOriginIsolated' is false.`,
+        'DataCloneError',
+      );
+    }
+  };
   /** Whether `serializeClone` serializes a message with no transfer list,
    *  a `BroadcastChannel`'s, which a module crosses as any message does,
    *  where with none it is a store's (`forStorage`). */
@@ -48634,7 +48681,9 @@ export function installDom(
     if (tag === 'Date') out = new Date(value.getTime());
     else if (tag === 'RegExp') out = new RegExp(value.source, value.flags);
     else if (tag === 'ArrayBuffer') out = copiedBuffer(value);
-    else if (ArrayBuffer.isView(value)) {
+    else if (tag === 'SharedArrayBuffer' || tag === 'WebAssembly.Memory') {
+      out = sharedAgain(value, tag === 'WebAssembly.Memory', cloningForStorage);
+    } else if (ArrayBuffer.isView(value)) {
       refuseView(value);
       const tracks = tracksLength(value);
       const buffer = structuredCopy(value.buffer, seen);
@@ -49625,6 +49674,16 @@ export function installDom(
           ...((v as Any).resizable && { m: (v as Any).maxByteLength }),
         };
       }
+      if (tag === 'SharedArrayBuffer' || tag === 'WebAssembly.Memory') {
+        const memory = tag === 'WebAssembly.Memory';
+        // a store's clone has no message to be read from (`forStorage`)
+        if (!transfer && !serializingMessage) refuseShared(memory, true);
+        return {
+          i: index,
+          t: memory ? 'SM' : 'SA',
+          h: sharedLeft(v, memory, !transfer),
+        };
+      }
       if (ArrayBuffer.isView(v)) {
         refuseView(v);
         // one that tracks its buffer's length goes with none, and so tracks
@@ -49984,6 +50043,19 @@ export function installDom(
           out = moduleOf(typeof v.b === 'string' ? bytesOfBase64(v.b) : null);
           break;
         }
+        case 'SA':
+        case 'SM':
+          // shared memory, over which the host makes an object of this realm's
+          // where it is of the agent cluster it was posted from, and
+          // elsewhere a `DataCloneError`, a `messageerror` to whoever listens
+          out = bridge('memory', 'collect', str(v.h), v.t === 'SM' ? 'm' : '');
+          if (!out) {
+            throw new DOMException(
+              'Shared memory cannot be received outside its agent cluster.',
+              'DataCloneError',
+            );
+          }
+          break;
         case 'H':
           // a file system handle, of this origin's file system
           if (!storageHandles) {
@@ -60555,6 +60627,7 @@ export function installDom(
           // after-transition-skips-restore-when-scrolled)
           const scrolledAt = String(s.ctx.scroll());
           event._scroller = () => {
+            call('targetHeld', s.ctx.doc()._id, '');
             if (
               params.type === 'traverse' &&
               String(s.ctx.scroll()) !== scrolledAt
@@ -60569,6 +60642,14 @@ export function installDom(
         ongoing.transition?.commit(entryNow);
       };
       s.committing = commitNow;
+      // the target element moves as the document is scrolled to its
+      // fragment (HTML 7.4.6.4), which an intercepted navigation is once
+      // it scrolls and not as it commits (WPT's manual-scroll-clears-target)
+      if (event._intercepted) {
+        call('targetHeld', s.ctx.doc()._id, currentOf(s).url);
+      } else if (!params.historyApi) {
+        call('targetHeld', s.ctx.doc()._id, '');
+      }
       let after: (() => void) | void;
       try {
         after = apply(event._intercepted);
@@ -70454,9 +70535,9 @@ export function installDom(
   getter('pageYOffset', () => pageScrollY(viewport(true)));
   getter('devicePixelRatio', () => viewport().dpr);
   getter('isSecureContext', () => call('secureContext') === true);
-  // every realm here shares a process, which is the "logical" cross-origin
-  // isolation mode HTML keeps for a user agent that cannot give the capability
-  getter('crossOriginIsolated', () => false);
+  // the capability a page has where its agent cluster is isolated and its
+  // host's process may give it (`HtmlScripts.crossOriginIsolation`)
+  getter('crossOriginIsolated', () => call('crossOriginIsolated') === true);
   // whether this window's agent cluster is its origin's (HTML 7.1.2.2),
   // which its group and its response's `Origin-Agent-Cluster` decided
   readonlyAttribute(
@@ -73157,11 +73238,47 @@ export function installDom(
 
   // A realm whose agent cluster is not cross-origin isolated at all has no
   // `SharedArrayBuffer` constructor (HTML 7.1.2.1, "none"): one whose top-level
-  // document asked for isolation keeps it, in the "logical" mode that is all
-  // one process can give, where `crossOriginIsolated` is false and a
-  // `SharedArrayBuffer` is still no message's. What the facade reads of it is
-  // read before this, or behind a `typeof`.
-  if (call('isolationMode') !== 'logical') delete (G as Any).SharedArrayBuffer;
+  // document asked for isolation keeps it. In the "logical" mode, which is all
+  // a process that holds others' documents can give, `crossOriginIsolated` is
+  // false and a `SharedArrayBuffer` is no message's. What the facade reads of
+  // it is read before this, or behind a `typeof`.
+  const SharedBuffer = Object.getOwnPropertyDescriptor(G, 'SharedArrayBuffer');
+  const isolate = (): void => {
+    const mode = call('isolationMode');
+    if (mode === 'none') {
+      delete (G as Any).SharedArrayBuffer;
+      return;
+    }
+    if (SharedBuffer) {
+      Object.defineProperty(G, 'SharedArrayBuffer', SharedBuffer);
+    }
+    // A shared memory another thread grew has a new buffer, which the runtime
+    // makes in whichever realm is running as it hears of it: the host's, in a
+    // realm that does nothing, whose `constructor.constructor` is the host's
+    // `Function` (V8 12 and before 14). So once memory is shared between
+    // threads, the host says what a shared memory's buffer is, and it is this
+    // realm's; it answers nothing for one that is not shared.
+    const proto =
+      mode === 'concrete' && (G as Any).WebAssembly?.Memory.prototype;
+    const native = proto && Object.getOwnPropertyDescriptor(proto, 'buffer');
+    if (!native?.get || sharedBuffers) return;
+    sharedBuffers = true;
+    const nativeBuffer = native.get;
+    const getter = {
+      get buffer(): Any {
+        return (
+          bridge('memory', 'buffer', this as Any) ??
+          reflectApply(nativeBuffer, this, [])
+        );
+      },
+    };
+    Object.defineProperty(proto, 'buffer', {
+      ...native,
+      get: Object.getOwnPropertyDescriptor(getter, 'buffer')!.get,
+    });
+  };
+  let sharedBuffers = false;
+  isolate();
 
   // An agent that cannot block, a window's or a service worker's (HTML
   // 8.1.2, [[CanBlock]] false), has `Atomics.wait` throw a TypeError once
@@ -74478,6 +74595,13 @@ export function installDom(
   entry('__workerUrl', () => {
     const [url] = input();
     relocate(str(url));
+    return true;
+  });
+
+  // a shared or a service worker's own script has come, whose embedder policy
+  // says what its agent cluster may share (HTML 10.2.4, "run a worker")
+  entry('__workerIsolated', () => {
+    isolate();
     return true;
   });
 
