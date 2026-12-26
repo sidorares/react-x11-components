@@ -32198,6 +32198,33 @@ test('an IntersectionObserver measures a shape in a drawing through the drawing,
   assert.equal(text, 'r true 100 20 100 10 true|gone false 0 0 0 0 false');
 });
 
+test("an IntersectionObserver cuts what a drawing holds at the edge the drawing's overflow and overflow-clip-margin put, HTML in a foreignObject too", async () => {
+  // WPT's intersection-observer/svg-overflow-clip-margin-iframe: a shape was
+  // cut at the border box, and what a foreignObject holds was in no root
+  const doc = await hosted(
+    '<body style="margin: 0"><style>svg { display: block; width: 100px; height: 100px; padding: 10px; border: 5px solid; margin: 20px }' +
+      ' #h { width: 200px; height: 200px }</style>' +
+      '<svg><rect id="r" width="200" height="200"/><foreignObject width="200" height="200"><div id="h"></div></foreignObject></svg>' +
+      '<p id="out"></p><script>' +
+      'var svg = document.querySelector("svg"), out = [], left = [' +
+      '  ["hidden", "content-box"], ["hidden", "border-box"], ["clip", "padding-box 20px"], ["clip visible", "padding-box"], ["visible", "padding-box"]];' +
+      'function next() {' +
+      '  var c = left.shift();' +
+      '  if (!c) { document.getElementById("out").textContent = out.join("|"); return; }' +
+      '  svg.style.overflow = c[0]; svg.style.overflowClipMargin = c[1];' +
+      '  var io = new IntersectionObserver(function (es) { io.disconnect();' +
+      '    out.push(es.map(function (e) { var i = e.intersectionRect; return e.boundingClientRect.width + ":" + i.width + "x" + i.height; }).join(" ")); next(); });' +
+      '  io.observe(document.getElementById("r")); io.observe(document.getElementById("h"));' +
+      '}' +
+      'addEventListener("load", next);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 6000),
+    '200:100x100 200:100x100|200:115x115 200:115x115|200:130x130 200:130x130|200:110x200 200:110x200|200:200x200 200:200x200',
+  );
+});
+
 test('an IntersectionObserver measures a shape by its lengths and its transform, inside its own drawing as root, and a break on its line', async () => {
   // a shape's `em` is its font's, and a `transform` in its style moves it as
   // the attribute would; a shape observed with its <svg> for the root is

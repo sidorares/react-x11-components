@@ -3795,6 +3795,17 @@ function svgStandIn(el: Element): Element {
   return outer ?? el;
 }
 
+/** The drawing whose box the document has for what is inside it — a shape,
+ *  or HTML in a `<foreignObject>` — and any other element itself. */
+function drawingAround(el: Element): Element {
+  if (namespaceOf(el) === SVG_NAMESPACE) return svgStandIn(el);
+  let outer = el;
+  for (let at = el.parent; at instanceof Element; at = at.parent) {
+    if (tagOf(at) === 'svg' && namespaceOf(at) === SVG_NAMESPACE) outer = at;
+  }
+  return outer;
+}
+
 /** Where two rectangles meet, an edge that only touches counting, or null
  *  where they do not (Intersection Observer, 3.2.8). */
 function meet(a: Rect | null, b: Rect): Rect | null {
@@ -7682,18 +7693,11 @@ export class DomHost {
         const own = elements.map((el) =>
           el && this._ownerOf(el) !== this.document ? null : el,
         );
-        // a shape in an inline `<svg>` has no box of the document's, so the
-        // outermost `<svg>` is measured, and what it shows cuts the shape
-        // where its matrices draw it
-        const measured = own.map((el) => el && svgStandIn(el));
         const found =
           root === null || root instanceof Element
-            ? handle.intersectionsOf?.(measured, root, lengths)
+            ? this._intersectionsIn(handle, own, root, lengths)
             : null;
         if (!found) return ';'.repeat(ids.length);
-        const measure = measured.some((m, i) => m !== own[i])
-          ? (handle as Partial<HandleInternals>).svgMeasure?.()
-          : undefined;
         const parts = found.targets.map((t, i) => {
           const el = elements[i];
           // with the document for the root, a frame's target is in none
@@ -7703,26 +7707,54 @@ export class DomHost {
               ? this._throughFrames(el, lengths)
               : '';
           }
-          // a shape in the `<svg>` that is the root has nothing around it
-          // to cut it before the root's rectangle, which the facade cuts
-          const inRoot = !!el && measured[i] === root && root !== el;
-          if (!t && !inRoot) return '';
-          let box: Rect | null = t?.rect ?? null;
-          let shown = t?.shown ?? null;
-          if (el && measured[i] !== el) {
-            const drawn = measure ? svgAnswer('drawn', el, measure, 0) : null;
-            box = drawn
-              ? { x: drawn[0], y: drawn[1], width: drawn[2], height: drawn[3] }
-              : null;
-            shown =
-              box && inRoot ? box : box && shown ? meet(box, shown) : null;
-          }
-          if (!box) return '';
-          return shown ? `${rect(box)},${rect(shown)}` : rect(box);
+          if (!t) return '';
+          return t.shown ? `${rect(t.rect)},${rect(t.shown)}` : rect(t.rect);
         });
         return [found.root ? rect(found.root) : '', ...parts].join(';');
       })
       .join('\n');
+  }
+
+  /**
+   * `intersectionsOf`, of targets inside an inline `<svg>` as much as any
+   * other: a shape has no box of the document's, and nor has the HTML a
+   * `<foreignObject>` holds, so the outermost `<svg>` is measured, and what
+   * shows through it cuts the target where its matrices draw it.
+   */
+  private _intersectionsIn(
+    view: Partial<HandleInternals> | null | undefined,
+    elements: readonly (Element | null)[],
+    root: Element | null,
+    margin: readonly MarginLength[] | null,
+  ): ElementIntersections | null {
+    const measured = elements.map((el) => el && drawingAround(el));
+    const found = view?.intersectionsOf?.(measured, root, margin) ?? null;
+    if (!found || measured.every((m, i) => m === elements[i])) return found;
+    const measure = view!.svgMeasure?.();
+    const targets = found.targets.map((t, i) => {
+      const el = elements[i];
+      if (!el || measured[i] === el) return t;
+      // what the `<svg>` that is the root holds has nothing around it to
+      // cut it before the root's rectangle, which the facade cuts
+      const inRoot = measured[i] === root;
+      if ((!t && !inRoot) || !measure) return null;
+      const held = view!.foreignRect?.(el);
+      let rect: Rect | null = null;
+      if (held) rect = drawnWithin(held.object, held.rect, measure);
+      else {
+        const drawn = svgAnswer('drawn', el, measure, 0);
+        if (drawn) {
+          const [x, y, width, height] = drawn;
+          rect = { x, y, width, height };
+        }
+      }
+      if (!rect) return null;
+      return {
+        rect,
+        shown: inRoot ? rect : t?.inside ? meet(rect, t.inside) : null,
+      };
+    });
+    return { root: found.root, targets };
   }
 
   /**
@@ -7743,7 +7775,7 @@ export class DomHost {
       const el = this._nodes.get(id);
       return el instanceof Element && this._ownerOf(el) === doc ? el : null;
     });
-    const found = view?.intersectionsOf?.(elements, null, margin);
+    const found = this._intersectionsIn(view, elements, null, margin);
     const size = this._frameSize(doc);
     const head = `D${size.width},${size.height}`;
     if (!view || !found) return [head, ...ids.map(() => '')].join(';');
@@ -7779,7 +7811,7 @@ export class DomHost {
     const view = (
       doc === this.document ? this._seams.handle : this._s.drawn.get(doc)
     ) as (HtmlHandle & Partial<HandleInternals>) | undefined;
-    const target = view?.intersectionsOf?.([el], null, margin)?.targets[0];
+    const target = this._intersectionsIn(view, [el], null, margin)?.targets[0];
     if (!view || !target) return '';
     const scroll = view.viewportScroll?.() ?? { x: 0, y: 0 };
     const box = {

@@ -676,6 +676,7 @@ import {
   onLine,
   opaqueCanvas,
   opaqueWithin,
+  drawingClipRect,
   overflowClipRect,
   ownBounds,
   paintCapture,
@@ -1117,12 +1118,15 @@ export interface ElementIntersections {
    *  where a box drawn through a matrix of its own was laid out, through
    *  the matrices around it alone: where a frame's content is placed from,
    *  since a projection's bounds can reach far past the viewer; `flat`
-   *  where that matrix cannot be undone, which shows nothing it holds. */
+   *  where that matrix cannot be undone, which shows nothing it holds;
+   *  `inside`, for an inline drawing, what of the document shows through
+   *  it, null for none: what cuts a target it holds. */
   targets: ({
     rect: Rect;
     shown: Rect | null;
     laid?: Rect;
     flat?: boolean;
+    inside?: Rect | null;
   } | null)[];
 }
 
@@ -12844,6 +12848,15 @@ export class HtmlViewNode extends Node {
       if (!box || !drawn || !clips) return null;
       const rect = this._moveToViewport(box, drawn, shift);
       const shown = this._cutBy(rect, clips, shift);
+      if (box.replaced === 'svg') {
+        const cut = throughTransforms(drawingClipRect(box), box, true);
+        const inside = this._cutBy(
+          this._moveToViewport(box, cut, shift),
+          clips,
+          shift,
+        );
+        return { rect, shown, inside };
+      }
       const placed = placedMatrix(box);
       const fragments = placed && this._fragmentsOf(tree, box);
       if (!fragments) return { rect, shown };

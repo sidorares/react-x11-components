@@ -21738,6 +21738,34 @@ function drawingCut(box: Box): DrawingCut {
 
 const CUT_BOTH: DrawingCut = { x: true, y: true };
 
+/** Where an inline drawing cuts what it draws, in document coordinates, by
+ *  its `overflow` and its `overflow-clip-margin` (`drawingClip`): an axis
+ *  that shows its overflow reaches as far as anything does. What an
+ *  `IntersectionObserver` cuts a target inside the drawing by. */
+export function drawingClipRect(box: Box): Rect {
+  const cut = drawingCut(box);
+  const style = box.style;
+  const scale = DRAWING_SCALE.get(box) ?? style.effectiveZoom;
+  const out = { t: 0, r: 0, b: 0, l: 0 };
+  if (!(box.el && isRootElement(box.el))) {
+    const [t, r, b, l] = edgeInsets(box, style.overflowClipBox);
+    const margin = style.overflowClipMargin * scale;
+    out.t = margin - t + box.borderTop + box.padTop;
+    out.r = margin - r + box.borderRight + box.padRight;
+    out.b = margin - b + box.borderBottom + box.padBottom;
+    out.l = margin - l + box.borderLeft + box.padLeft;
+  }
+  const far = 1e7;
+  const x = cut.x ? box.contentX - out.l : -far;
+  const y = cut.y ? box.contentY - out.t : -far;
+  return {
+    x,
+    y,
+    width: cut.x ? box.contentX + box.contentWidth + out.r - x : 2 * far,
+    height: cut.y ? box.contentY + box.contentHeight + out.b - y : 2 * far,
+  };
+}
+
 /** Whether an inline drawing shows what it paints past its box on an axis
  *  (`drawingOverflow`). */
 export function drawingOverflows(box: Box): boolean {
