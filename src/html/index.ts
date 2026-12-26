@@ -388,6 +388,18 @@ export { gpuWebGL } from './webgl.js';
 export { dawnWebGPU } from './webgpu.js';
 export type { HtmlWebGPU } from './webgpu.js';
 export type {
+  HtmlWebNN,
+  HtmlWebNNContext,
+  HtmlWebNNContextOptions,
+  HtmlWebNNGraph,
+  HtmlWebNNGraphDescription,
+  HtmlWebNNOperand,
+  HtmlWebNNOperator,
+  WebNNDescriptor,
+  WebNNOptions,
+  WebNNSupport,
+} from './webnn.js';
+export type {
   HtmlGLCommand,
   HtmlGLContext,
   HtmlGLOptions,

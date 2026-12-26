@@ -565,6 +565,8 @@ import { PageRecorders } from './recorders.js';
 import { Parser } from 'htmlparser2';
 import type { HtmlGLOptions, HtmlWebGL } from '../webgl.js';
 import type { HtmlWebGPU } from '../webgpu.js';
+import type { HtmlWebNN } from '../webnn.js';
+import { PageML } from './ml.js';
 import { PagePeers } from './peers.js';
 import type { ChannelRelay } from './peers.js';
 import { PageTransports } from './transports.js';
@@ -1987,6 +1989,9 @@ export interface HostSeams {
   /** What a page's `navigator.gpu` runs on (`HtmlScripts`' `webgpu`).
    *  Absent, a page has no `navigator.gpu`. */
   webgpu?: HtmlWebGPU;
+  /** What a page's `navigator.ml` runs its graphs on (`HtmlScripts`'
+   *  `webnn`). Absent, a page has no `navigator.ml`. */
+  webnn?: HtmlWebNN;
   /** A thread's own GPU made a frame for the page process to show: its
    *  pixels go there, moved, under the number it knows them by. */
   shipFrame?(id: number): void;
@@ -5028,6 +5033,14 @@ export class DomHost {
     tell: (entry, value) => {
       if (!this._disposed) this.entries?.call(entry, value);
     },
+  });
+  /** A page's WebNN, where the host has an engine (`ml.ts`). */
+  private readonly _ml = new PageML({
+    engine: () => this._seams.webnn,
+    tell: (value) => {
+      if (!this._disposed) this.entries?.call('__ml', value);
+    },
+    warn: (message) => this._seams.log('warn', message),
   });
   /** Every address the media an element has was asked for at, its
    *  redirects' among them, which says whether it is the page's to read
@@ -8861,6 +8874,7 @@ export class DomHost {
     this._mse.clear();
     this._contexts.dispose();
     this._gpu.dispose();
+    this._ml.dispose();
     for (const body of this._bodies.values()) void body.return?.();
     this._bodies.clear();
     this._observers.clear();
@@ -18723,6 +18737,32 @@ export class DomHost {
             return null;
           case 'ask':
             this._gpu.ask(Number(b), text(c));
+            return null;
+        }
+        return null;
+      },
+    ],
+    // a page's WebNN, where the host has an engine (`ml.ts`)
+    [
+      'ml',
+      function (op, a, b, c, d) {
+        switch (text(a)) {
+          case 'has':
+            return this._ml.has();
+          case 'ask':
+            this._ml.ask(Number(b), text(c), text(d));
+            return null;
+          case 'constant':
+            this._ml.constant(Number(b), Number(c), text(d));
+            return null;
+          case 'write':
+            this._ml.write(Number(b), text(c));
+            return null;
+          case 'dispatch':
+            this._ml.dispatch(Number(b), text(c));
+            return null;
+          case 'free':
+            this._ml.free(text(b), Number(c));
             return null;
         }
         return null;

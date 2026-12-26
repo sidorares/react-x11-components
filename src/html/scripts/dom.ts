@@ -47,6 +47,8 @@ import type { installPressure } from './pressure.js';
 import type { installCredentials } from './credentials.js';
 import type { installPayment } from './payment.js';
 import type { installSpeech } from './speech.js';
+import type { installWebNN } from './webnn.js';
+import type { webnnOperations } from './webnn-ops.js';
 import type { installMediaRecorder } from './mediarecorder.js';
 import type { installWebRTC } from './webrtc.js';
 import type { installRtcTransports } from './rtc-transports.js';
@@ -147,6 +149,8 @@ export function installDom(
   credentialsApi: typeof installCredentials,
   paymentApi: typeof installPayment,
   speechApi: typeof installSpeech,
+  webnnApi: typeof installWebNN,
+  webnnOps: typeof webnnOperations,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -73339,6 +73343,65 @@ export function installDom(
   };
   placePressure();
 
+  // --- neural networks ------------------------------------------------------------
+  //
+  // `webnn.ts`: `navigator.ml`, over the host's engine (the `ml` op and `__ml`
+  // entry). A secure context's alone, in a window and a worker, and only where
+  // the host has an engine.
+  const WEBNN =
+    call('secureContext') === true
+      ? webnnApi({
+          call: call as Any,
+          entry: (name: string, fn: () => Any) => {
+            navigatorEntries.push([name, fn]);
+          },
+          input: () => input(),
+          DOMException,
+          idlAttributes,
+          idlOperations,
+          allowed: () => call('featureAllowed', 'webnn') === true,
+          isGPUDevice: (value: Any) =>
+            WEBGPU.available &&
+            value instanceof (WEBGPU.classes.GPUDevice as Any),
+          bytesOfBase64,
+          base64OfBytes,
+          collected: (() => {
+            const held = RealFinalizationRegistry
+              ? new RealFinalizationRegistry((fn: () => void) => fn())
+              : null;
+            return (object: object, fn: () => void) =>
+              held?.register(object, fn);
+          })(),
+          operations: webnnOps,
+        })
+      : null;
+  /** `navigator.ml`, on the prototype the navigator has now, and WebNN's
+   *  interfaces (`[SecureContext, Exposed=(Window, Worker)]`). */
+  const placeWebNN = (): void => {
+    if (!WEBNN?.available) return;
+    const proto = Object.getPrototypeOf(navigator);
+    Object.defineProperty(proto, 'ml', {
+      get: Object.getOwnPropertyDescriptor(
+        {
+          get ml(): Any {
+            if (this !== (navigator as Any) && !NAVIGATOR_DOCS.has(this)) {
+              throw new TypeError('Illegal invocation');
+            }
+            return WEBNN.ml;
+          },
+        },
+        'ml',
+      )!.get,
+      set: undefined,
+      enumerable: true,
+      configurable: true,
+    });
+    for (const [name, value] of Object.entries(WEBNN.interfaces)) {
+      define(name, value);
+    }
+  };
+  placeWebNN();
+
   // --- credentials ----------------------------------------------------------------
   //
   // `credentials.ts`: `navigator.credentials` and Web Authentication, its
@@ -76389,6 +76452,7 @@ export function installDom(
         for (const name of SENSORS.names) delete G[name];
       } else placeSensors();
       placePressure(service);
+      placeWebNN();
       placeCredentials();
       placePayment();
       placeSpeech();

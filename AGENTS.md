@@ -9651,6 +9651,29 @@ a `DataCloneError`.
   working. Where a store keeps databases past the
   process it answers `keySecret()`, or a key in one opens for that process's
   life and reads back as no record after it.
+- **A page's WebNN is one set of rules run twice** (`webnn-ops.ts`, source
+  text the engine hands the realm and the host calls itself). The realm's run
+  (`webnn.ts`) is what throws where a page went wrong; the host's
+  (`checkGraph` in `ml.ts`), over what crossed, is what guards the engine,
+  which is native code: a page can replace what the realm's calls, and a shape
+  that does not come of its operator is what a kernel reads out of bounds by.
+  Six things are load-bearing. **Anything new an operation takes or refuses
+  goes in `webnn-ops.ts`**, never in either caller, or the host lets through
+  what the page was refused. **What the host cannot check before it runs is
+  the engine's**: the numbers in a tensor, an index or a divisor. **What a
+  context is asked goes on its timeline** (`PageML`'s chain), a refusal too,
+  so a page hears its answers in the order it asked. **A tensor and a graph
+  come out of the budget before the engine is asked, and go back as the
+  timeline lets them go**, a lost context's as well; what a page drops
+  without a `destroy()` is freed as its wrapper is collected
+  (`deps.collected`), so nothing kept by a number on the host may be held by
+  the realm for longer than its wrapper. **A graph is walked with no
+  recursion**, since a page makes a chain of operators as long as it likes.
+  And **the seam's shapes are plain data** (`src/html/webnn.ts`), which is
+  what lets a worker's cross its thread (`ml-relay.ts`): anything new on it is
+  added to both halves there. With no seam there is no `navigator.ml`, as with
+  `webgpu`: a page takes the attribute for the feature, and one that always
+  failed would leave it with no model at all.
 - **A WebAuthn ceremony's authenticators are the host's, and none is
   attached by default** (`HtmlDevices.authenticators`, `src/html/webauthn.ts`,
   `scripts/credentials.ts`). The realm converts the arguments, checks the
