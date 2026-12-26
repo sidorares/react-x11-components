@@ -56,6 +56,7 @@ import {
   ROWS_UP,
 } from './boxes.js';
 import {
+  GREATEST_ACROSS,
   FLEXED_HEIGHT,
   MIN_CONTENT_PROBE,
   STRETCHED_ACROSS,
@@ -3492,13 +3493,13 @@ export function leastAlong(box: Box, rows: boolean): number {
  * The most a grid's content box may come to along an axis, which a
  * `repeat()` with no size to count against is counted to fit in (CSS Grid
  * 1, 7.2.3.2): its `max-height`, a length or a percentage of a height, or
- * its `max-width` where that is a length; NaN where it has none. A
- * percentage `max-width` is of a width a probe of the grid's own is not
- * told, and counts for nothing there.
+ * its `max-width`, a length or a percentage of a width its measure is told
+ * (`GREATEST_ACROSS`); NaN where it has none.
  */
 export function mostAlong(box: Box, rows: boolean): number {
   if (rows) return greatestHeight(box) ?? NaN;
-  const { maxWidth, boxSizing } = box.style;
+  const { boxSizing } = box.style;
+  const maxWidth = GREATEST_ACROSS.get(box) ?? box.style.maxWidth;
   if (typeof maxWidth !== 'number') return NaN;
   const edges =
     boxSizing === 'border-box'
