@@ -28763,12 +28763,12 @@ export function installDom(
   /** What a page set `preservesPitch` to, by element. */
   const mediaPitch = new WeakMap<Any, boolean>();
   /** What each `TimeRanges` holds, `[start, end]` in order. */
-  const rangesHeld = new WeakMap<Any, readonly [number, number][]>();
+  const spansHeld = new WeakMap<Any, readonly [number, number][]>();
   /** HTML 4.8.11.14: ranges of time that do not move once handed out. */
   class TimeRanges {
     constructor(...args: Any[]) {
       if (args[0] !== MADE) throw new TypeError('Illegal constructor');
-      rangesHeld.set(this, args[1]);
+      spansHeld.set(this, args[1]);
     }
     get length(): number {
       return heldOf(this).length;
@@ -28781,7 +28781,7 @@ export function installDom(
     }
   }
   const heldOf = (ranges: Any): readonly [number, number][] => {
-    const held = rangesHeld.get(ranges);
+    const held = spansHeld.get(ranges);
     if (!held) throw new TypeError('Illegal invocation');
     return held;
   };
