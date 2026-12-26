@@ -232,9 +232,7 @@ if (FALLBACK_FONT) FONTS['Arial Unicode MS'] = FALLBACK_FONT;
  *  of each are registered with `loadFont` under the generic's own name: a
  *  name registered so is matched among its registered faces, ahead of the
  *  alias `renderX11` made, so the regular is registered again with them.
- *  And `system-ui`, a browser's user interface font, is the sans-serif's
- *  faces: with none, a list that named it went on to the next family, as
- *  though it were not there (WPT's system-ui, system-ui-ar, -ur). */
+ *  And so is each other name the family goes by (`NAMES`). */
 type Face = [family: string, file: string, weight: number, style: string];
 const facesOf = (
   family: string,
@@ -249,19 +247,51 @@ const facesOf = (
  *  regular. */
 const macFile = (stem: string) => (face: string) =>
   `${MAC}/${stem}${face === 'Regular' ? '' : ` ${face.replace('BoldItalic', 'Bold Italic')}`}.ttf`;
-const FACES: Face[] = existsSync(LIBERATION)
-  ? [
-      ...facesOf('serif', (f) => `${LIBERATION}/LiberationSerif-${f}.ttf`),
-      ...facesOf('sans-serif', (f) => `${LIBERATION}/LiberationSans-${f}.ttf`),
-      ...facesOf('monospace', (f) => `${LIBERATION}/LiberationMono-${f}.ttf`),
-      ...facesOf('system-ui', (f) => `${LIBERATION}/LiberationSans-${f}.ttf`),
-    ]
-  : [
-      ...facesOf('serif', macFile('Times New Roman')),
-      ...facesOf('sans-serif', macFile('Arial')),
-      ...facesOf('monospace', macFile('Courier New')),
-      ...facesOf('system-ui', macFile('Arial')),
-    ];
+/** The names each of the three families goes by: the generic ones, which a
+ *  user agent has a face for whatever it is (CSS Fonts 4, 2.1.4), and the
+ *  core web fonts, which each machine WPT is run on has or stands these in
+ *  for. A name this did not have was no family, and a list went on past it:
+ *  `ui-serif, ahem` was set in Ahem (WPT's generic-family-lang-attr-cascade),
+ *  and Arial and Times were one face. */
+const NAMES: [string[], stem: string, liberation: string][] = [
+  [
+    ['serif', 'ui-serif', 'Times', 'Times New Roman'],
+    'Times New Roman',
+    'Serif',
+  ],
+  [
+    [
+      ...['sans-serif', 'system-ui', 'ui-sans-serif', 'ui-rounded'],
+      ...['Arial', 'Helvetica'],
+    ],
+    'Arial',
+    'Sans',
+  ],
+  [
+    ['monospace', 'ui-monospace', 'Courier', 'Courier New'],
+    'Courier New',
+    'Mono',
+  ],
+];
+const FACES: Face[] = NAMES.flatMap(([names, stem, liberation]) =>
+  names.flatMap((name) =>
+    facesOf(
+      name,
+      existsSync(LIBERATION)
+        ? (f) => `${LIBERATION}/Liberation${liberation}-${f}.ttf`
+        : macFile(stem),
+    ),
+  ),
+);
+/** The two generic families of one face each: a Mac's own, and elsewhere
+ *  the sans-serif, which fontconfig answers for them where nothing is
+ *  installed for either. */
+for (const [family, file] of [
+  ['cursive', `${MAC}/Apple Chancery.ttf`],
+  ['fantasy', `${MAC}/Papyrus.ttc`],
+]) {
+  FONTS[family] = existsSync(file) ? file : FONTS['sans-serif'];
+}
 
 const PALETTE = {
   text: '#000000',
