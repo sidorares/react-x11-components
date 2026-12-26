@@ -1416,8 +1416,10 @@ test("a page reads how far a field's widget has scrolled, from where its text st
       '  for (const el of all) {' +
       '    if (el.localName === "input" && !el.value) el.value = (el.className === "r" ? "\u05d0\u05d1\u05d2" : "very").repeat(12);' +
       '    el.focus();' +
-      '    if (el.localName === "input") el.setSelectionRange(99, 99);' +
-      '    else { el.scrollTop = 30; out.push("t" + Math.round(el.scrollTop)); }' +
+      // the caret at the end, since core keeps a focused text area scrolled
+      // to its caret at every paint, wherever the page scrolled it
+      '    el.setSelectionRange(999, 999);' +
+      '    if (el.localName !== "input") { el.scrollTop = 30; out.push("t" + Math.round(el.scrollTop)); }' +
       '    await turn(); await turn();' +
       '    out.push(say(el));' +
       '    el.blur(); await turn(); await turn();' +
