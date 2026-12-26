@@ -630,6 +630,7 @@ export class ScriptRunner {
         this.loaded();
       }, 0);
     };
+    this.host.unloadRealm = (doc) => this._seats.get(doc)?.runner.unloadNow();
     // a frame's document a script of this one writes a script into, given
     // a realm as the writing starts (`takeWrittenFrame`)
     this.host.takeWrittenFrame = (doc, frame) =>
@@ -1557,9 +1558,19 @@ export class ScriptRunner {
       const swap: PageSwap | null = next
         ? { url: next.url, type: 'push', frame: true }
         : null;
-      if (this.engine.running) queueMicrotask(() => seat.runner.dispose(swap));
-      else seat.runner.dispose(swap);
+      const go = (): void => seat.runner.dispose(swap, false, !next);
+      if (this.engine.running) queueMicrotask(go);
+      else go();
     }
+  }
+
+  /** This document unloads, its frames' first, ahead of its realm's going
+   *  (`dispose`), which tells it nothing again: its frame is taken out by a
+   *  `document.open()`, which returns once it has. */
+  unloadNow(): void {
+    if (this._disposed || this.engine.frozen) return;
+    for (const seat of this._seats.values()) seat.runner.unloadNow();
+    this.engine.call('__unload', [null, true]);
   }
 
   /** This document's frame's id in the realm it is in. */
@@ -2488,7 +2499,12 @@ export class ScriptRunner {
    * hidden already, and is told nothing more: it goes as it is (HTML,
    * "destroy a document").
    */
-  dispose(swap: PageSwap | null = null, quiet = false): void {
+  dispose(
+    swap: PageSwap | null = null,
+    quiet = false,
+    /** Whether its frame was taken out, which no `beforeunload` asks. */
+    gone = false,
+  ): void {
     if (this._disposed) return;
     // what a remote client awaits of a realm that goes comes to nothing
     for (const resolve of this._remotePending.values()) resolve(null);
@@ -2501,12 +2517,14 @@ export class ScriptRunner {
     if (this._scrollEndOwed) clearTimeout(this._scrollEndOwed);
     if (this._paintSeen) clearTimeout(this._paintSeen);
     for (const owed of this._elementScrollEnds.values()) clearTimeout(owed);
-    for (const seat of this._seats.values()) seat.runner.dispose();
+    for (const seat of this._seats.values()) {
+      seat.runner.dispose(null, false, gone);
+    }
     this._seats.clear();
     this._seatsWatched?.();
     this.host.leaving();
     if (!this.engine.frozen && !quiet) {
-      this.engine.call('__unload', swap ? [swap] : null);
+      this.engine.call('__unload', swap || gone ? [swap, gone] : null);
     }
     this._workers?.dispose();
     this._disposed = true;

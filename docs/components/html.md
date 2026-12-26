@@ -64,6 +64,7 @@ a document's scripts on. See [The seams](#the-seams) and
 | `fontFamily`           | `string`                                         | Default `'sans-serif'`. Form controls stay in the theme's.                                                                                                                                                                                                                                                     |
 | `monoFamily`           | `string`                                         | Code font, and a `<textarea>`'s: the generic `monospace` where the UA sheet names it — see [Fonts](#fonts). Default `'monospace'` — there is no theme token for it.                                                                                                                                            |
 | `selectionColor`       | `string`                                         | Selection band fill where no `::selection` rule reaches the text. Default: theme accent at 35% opacity.                                                                                                                                                                                                        |
+| `scrollbars`           | `'overlay' \| 'classic'`                         | `'overlay'` (default): a thin bar drawn over what scrolls, which takes no room. `'classic'`: a bar 15px wide beside it, as a browser's with its scrollbars always shown. See [Scroll containers](#scroll-containers).                                                                                          |
 | `style`                | `Style \| Style[]`                               | The root `<box>`'s style.                                                                                                                                                                                                                                                                                      |
 
 ## The handle
@@ -2991,6 +2992,15 @@ runs only where the document shown is of one origin-domain with the one
 that sent it, so a frame that set `document.domain` runs none of a page's
 that did not. A frame's first `src`, as it goes into the document, still
 shows `about:blank` and runs nothing.
+
+**A removed frame's window stays as long as the page holds anything of its
+realm.**
+A page that keeps a frame's `window` across the frame's removal reads the
+document it had there, as HTML has it.
+Where the frame runs in a realm of its own, the window alone does not keep that
+realm: a page that holds nothing else of it may find the window empty after a
+garbage collection, where a browser keeps it.
+Held by the window, every frame a page had ever taken out stayed in memory.
 
 **The page's history and its frames' are one** (HTML 7.4.1, a top-level
 traversable's joint session history). Each entry of the page's and of each
@@ -6470,6 +6480,12 @@ something after, over its box, is given nothing, and so is one a transform
 turns, skews, flips or scales one way more than the other, or a
 `clip-path` or a mask cuts. Answering null leaves the box the empty one the
 document laid out.
+An `<iframe>`, or an `<embed>` or an `<object>` of a document, is drawn there
+all the same where `renderEmbedded` returned an `<Html>`: the document draws
+that document's picture in the box, through the turn and under what is over it.
+`renderEmbedded` is asked for one with `hidden` and `veiled` set, and what it
+returns is mounted out of sight at the element's size.
+It takes no input: a press on the picture is the `<iframe>` element's.
 
 **A scale the same both ways is a rectangle still, and the mount is drawn
 at it.** Where every transform on the element and around it is a scale the
@@ -13107,6 +13123,39 @@ has them.
 Pressing a link scrolls to its target where the page's scripts run, which
 scroll every container around it into view; where none run, that is the
 host's, and the example browser scrolls the pane alone.
+
+**Scrollbars are overlay ones by default, and classic ones where
+`scrollbars="classic"`.**
+An overlay bar is drawn over the content and takes no room, so
+`scrollbar-gutter` keeps none, as CSS has it.
+A classic one is 15 CSS pixels wide, or 11 where `scrollbar-width: thin`,
+beside the content, which is laid out in what it leaves (CSS Overflow 3,
+3.2):
+
+- down the side a box's `overflow-y` scrolls, at its left where the box
+  reads right to left, and along its bottom;
+- always where `overflow` is `scroll`, and where it is `auto` only while the
+  content overflows, each bar's room counted for the other;
+- kept room for where `scrollbar-gutter: stable` says so, on both sides under
+  `both-edges`, though not yet on both sides of the viewport;
+- with a track and a thumb in `scrollbar-color`'s colours, and none where
+  `scrollbar-width: none` or a `::-webkit-scrollbar` of no size hides it;
+- as thick as a `::-webkit-scrollbar`'s `width` and `height` say, in lengths,
+  though drawn as the others are.
+
+The viewport has them too, as the root element's `overflow`, or its body's,
+`scrollbar-gutter`, `scrollbar-width` and `scrollbar-color` say.
+The document draws them, at the edges of the pane that scrolls it, so give
+that pane `scrollbar={false}`, or it draws its own over them.
+`window.innerWidth` and media queries count the viewport's bar, and the root's
+`clientWidth` does not.
+`vw` and `vh` leave out a bar the root always shows (`overflow: scroll`) and a
+gutter it always keeps (`scrollbar-gutter: stable`), as in Chrome, and count
+one that comes and goes.
+`getComputedStyle(el).width` counts the box's bar, as in Firefox, so a page
+that writes back what it read keeps the box as it was.
+A page laid out in a browser on Linux or Windows is laid out so; one on a Mac
+with a trackpad has overlay bars, which is why they are the default here.
 
 ## Shadow DOM
 

@@ -59,6 +59,7 @@ export type FrameLook = Pick<
   | 'animate'
   | 'reducedMotion'
   | 'selectionColor'
+  | 'scrollbars'
   | 'onPickFiles'
 >;
 
@@ -518,7 +519,11 @@ function FrameDocument({
       // `overflow` (HTML 15.4.4, the iframe element's rendering), and nor
       // does a viewport its root gives `scrollbar-width: none` or that is
       // `hidden` on both axes
-      ...((SCROLLS_NOT.test(frame.attribs.scrolling ?? '') || !bars) && {
+      // — and classic ones are the document's to draw, beside what it lays
+      // out (`<Html scrollbars>`)
+      ...((SCROLLS_NOT.test(frame.attribs.scrolling ?? '') ||
+        !bars ||
+        look.scrollbars === 'classic') && {
         scrollbar: false,
       }),
       // a document of the page realm's has its pane's `scroll` told there,
@@ -613,6 +618,9 @@ function FrameDocument({
         _sandbox: sandbox,
         _embedderScheme: scheme,
         _preferredScheme: preferred,
+        ...(SCROLLS_NOT.test(frame.attribs.scrolling ?? '') && {
+          _viewportBars: false,
+        }),
         _frameElement: frame,
         // what its `<meta name=responsive-embedded-sizing>` has to allow to
         // give the frame its size: the origin of the document around it
