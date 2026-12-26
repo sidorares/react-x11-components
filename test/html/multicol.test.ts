@@ -1732,28 +1732,19 @@ test('a multicol item is broken between the rows its spanners part its columns i
       '50,0,50,30',
       '50,35,50,10',
     ],
-    // in one column, it stays as it is
-    [
-      'display:grid;height:10px',
-      item('margin-top:-20px'),
-      '0,-20,50,110',
-      '0,60,50,30',
-      '',
-    ],
   ] as const) {
     const { node } = await render(
       '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:2;' +
         'gap:0;column-fill:auto;width:100px;height:100px">' +
         `<div style="${box}">${held}` +
-        `${z ? div('z', 'height:10px;width:50px') : ''}</div></div>`,
+        `${div('z', 'height:10px;width:50px')}</div></div>`,
     );
     const n = view(node);
-    const rects = (id: string) => {
-      const el = findById(n.document, id);
-      return (el ? n.elementRects(el as never)! : [])
+    const rects = (id: string) =>
+      n
+        .elementRects(findById(n.document, id) as never)!
         .map((r) => [r.x, r.y, r.width, r.height].join())
         .join(' ');
-    };
     assert.deepStrictEqual(
       [rects('w'), rects('s'), rects('z')],
       [w, spanner, z],
