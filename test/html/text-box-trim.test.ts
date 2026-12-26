@@ -201,7 +201,7 @@ metric(
       '<style>body{margin:0} div{font:40px/2 monospace}</style>' +
         of('rl') +
         of('lr') +
-        '<div style="columns:1;writing-mode:vertical-lr;' +
+        '<div style="columns:2;column-fill:auto;height:90px;writing-mode:vertical-lr;' +
         'text-box:trim-end cap text" id="columns">x</div>',
     );
     const el = view(node);
@@ -337,11 +337,11 @@ metric(
       cases
         .map(
           (body, i) =>
-            `<div id="${trim}${i}" style="text-box-trim:trim-${trim}">${body}</div>`,
+            `<div class="m" id="${trim}${i}" style="text-box-trim:trim-${trim}">${body}</div>`,
         )
         .join('');
     const { node } = await render(
-      '<style>body{margin:0}body>div{columns:3;margin:10px;' +
+      '<style>body{margin:0}.m{columns:3;margin:10px;' +
         'font:20px/60px sans-serif;orphans:1;widows:1}</style>' +
         '<p id="l" style="font:20px/60px sans-serif">x</p>' +
         '<p id="t" style="font:20px/60px sans-serif;text-box-trim:trim-both">x</p>' +
@@ -415,7 +415,7 @@ metric(
     // text-box-on-non-root-inline-box, text-box-trim-scroll-container-004)
     const { node } = await render(
       '<style>body{margin:0} div{font:20px/40px monospace}</style>' +
-        '<div><span id="plain">x</span> ' +
+        '<div id="row"><span id="plain">x</span> ' +
         '<span id="both" style="text-box:trim-both cap alphabetic">x</span> ' +
         '<span id="end" style="text-box:trim-end text alphabetic">x</span></div>' +
         '<div id="s" style="height:60px;overflow:auto;' +
@@ -424,7 +424,7 @@ metric(
     const el = view(node);
     await act();
     const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
-    const [{ at: baseline }] = baselinesOf(el, 'plain');
+    const [{ at: baseline }] = baselinesOf(el, 'row');
     const plain = rect('plain');
     const end = rect('end');
     assert.ok(plain.y + plain.height > baseline + 2, 'its descent');
