@@ -14995,8 +14995,10 @@ laid out again for each that came or went, kept by element so that the next
 layout starts from it; a bar goes only the first time round, or one that
 fits without itself comes and goes for good. And **the viewport's bars are the
 document's to draw** (`_viewportBars`), pinned as the pane's scroll blits, its
-layout width less the bar while `_laidOutWidth`, media queries and `vw` stay
-the pane's. WPT's runner lays out with them, as wpt.fyi's browsers do
+layout width less the bar while `_laidOutWidth` and media queries stay the
+pane's. A `vw` leaves out only what the bars always take (`viewportReserve`,
+`Cascade.unitWidth`), so **anything new that resolves a viewport unit reads
+`unitWidth` and `unitHeight`**, and what asks a media query `viewportWidth`. WPT's runner lays out with them, as wpt.fyi's browsers do
 (`WPT_SCROLLBARS=overlay` turns them off).
 
 Three things sit on that. **A sticky box is placed again at every scroll

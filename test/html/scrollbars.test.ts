@@ -110,7 +110,9 @@ test("a box its content sizes has room for its bars as well, and a box's limits 
       '<div style="display:flex;clear:both"><div id="item" ' +
       'style="overflow-y:scroll;flex:0 0 100px"><i></i></div></div>' +
       '<div style="display:grid;grid-template-columns:120px"><div id="cell" ' +
-      'style="overflow-y:scroll;height:20px"><i></i></div></div>',
+      'style="overflow-y:scroll;height:20px"><i></i></div></div>' +
+      '<table style="border-spacing:0"><tr><td id="td" style="padding:0;' +
+      'width:100px;height:60px;overflow:scroll"></td></tr></table>',
     400,
     CLASSIC,
   );
@@ -121,6 +123,7 @@ test("a box its content sizes has room for its bars as well, and a box's limits 
   assert.deepEqual(sizes(el, 'most'), [60, 30, 60 - BAR, 30 - BAR]);
   assert.deepEqual(sizes(el, 'item'), [100, 40, 100 - BAR, 40]);
   assert.deepEqual(sizes(el, 'cell'), [120, 20, 120 - BAR, 20]);
+  assert.deepEqual(sizes(el, 'td'), [100, 60, 100 - BAR, 60 - BAR]);
 });
 
 test('scrollbar-gutter keeps the room of a bar that does not show, on both sides where it says so, and scrollbar-width and ::-webkit-scrollbar say how much', async () => {
@@ -199,6 +202,53 @@ test('the viewport has classic bars where the document is taller than the pane t
   // and overlay ones take none
   const { el } = await renderScrolled(doc(500), 200, 400);
   assert.equal(boxOf(el, 'tall').width, 400);
+});
+
+test('vw and vh leave out the bars the viewport always has, and count the ones that come and go, as media queries count both', async () => {
+  // CSS Values 4, 6.1.2 (WPT's viewport-units-scrollbars-* and
+  // viewport-units-gutter-*)
+  const unit = async (style: string, height = 500) => {
+    const { el } = await renderScrolled(
+      `<!doctype html><style>html{${style}}body{margin:0}` +
+        '#u{position:absolute;width:100vw;height:100vh}' +
+        '@media(min-width:400px){#u{border-left:1px solid}}</style>' +
+        `<div id="u"></div><div style="height:${height}px"></div>`,
+      200,
+      400,
+      CLASSIC,
+    );
+    const {
+      width,
+      height: tall,
+      borderLeft,
+    } = boxOf(el, 'u') as unknown as {
+      width: number;
+      height: number;
+      borderLeft: number;
+    };
+    cleanup();
+    return [width - borderLeft, tall, borderLeft];
+  };
+  assert.deepEqual(await unit(''), [400, 200, 1], 'one that comes and goes');
+  assert.deepEqual(
+    await unit('overflow-y:scroll'),
+    [400 - BAR, 200, 1],
+    'one always there',
+  );
+  assert.deepEqual(await unit('overflow:scroll', 10), [
+    400 - BAR,
+    200 - BAR,
+    1,
+  ]);
+  assert.deepEqual(await unit('scrollbar-gutter:stable', 10), [
+    400 - BAR,
+    200,
+    1,
+  ]);
+  assert.deepEqual(
+    await unit('overflow:scroll;scrollbar-width:none'),
+    [400, 200, 1],
+  );
 });
 
 test("a classic bar is a track beside the content with a thumb in it, in scrollbar-color's colours, and the box's border is its own", async () => {

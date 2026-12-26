@@ -505,6 +505,7 @@ import {
   barStrips,
   classicBarsIn,
   viewportGutter,
+  viewportReserve,
   anchoredAcross,
   anchorScrollsOf,
   movesAnchors,
@@ -7736,6 +7737,7 @@ export class HtmlViewNode extends Node {
     if (!cascade) return;
     cascade.viewportWidth = target;
     cascade.viewportHeight = viewport;
+    cascade.reserved = this._reserved;
     cascade.dimensionSource = this._dimensionSource;
     cascade.autoSkipped = this._autoSkipped;
     cascade.frameElement = this._props().frameElement ?? null;
@@ -8178,8 +8180,29 @@ export class HtmlViewNode extends Node {
           this._tree,
           this._animating() ? this._placedTransition : null,
         );
-        // and its scrollbars, where they take room
+        // and its scrollbars, where they take room: what the viewport's
+        // always take is out of its units, so a document that uses one is
+        // styled again where that moves, which its own styles decide
         this._tree.classicBars = this._classicBars();
+        const room = viewportReserve(this._tree);
+        if (
+          room.width !== this._reserved.width ||
+          room.height !== this._reserved.height
+        ) {
+          this._reserved = room;
+          cascade.reserved = room;
+          if (
+            pass < CONTAINER_PASSES &&
+            (cascade.readsViewportWidth || cascade.readsViewportHeight)
+          ) {
+            this._stale = Stale.Boxes;
+            restyleOnly = null;
+            seeds = null;
+            always = null;
+            follow = false;
+            continue;
+          }
+        }
         // An owed layout of lengths taken by boxes out of the flow lays
         // those out alone, against their containing blocks, where the
         // tree, the width and the viewport are the last layout's
@@ -11288,6 +11311,10 @@ export class HtmlViewNode extends Node {
     });
   }
 
+  /** What the viewport's classic bars took of its units as the document was
+   *  last styled (`viewportReserve`). */
+  private _reserved = { width: 0, height: 0 };
+
   /** Whether an element of the document other than its root is fullscreen,
    *  which is shown over all of the viewport, with no bar of it beside it
    *  and no gutter kept (WPT's scrollbar-gutter-fullscreen-*). */
@@ -13822,8 +13849,8 @@ export class HtmlViewNode extends Node {
         url: (url) => this._urls.resolve(url),
         em: (style?.fontSize ?? 16 * scale) / scale,
         rem: (rootStyle?.fontSize ?? 16 * scale) / scale,
-        vw: (cascade.viewportWidth || 0) / this._scale,
-        vh: (cascade.viewportHeight || 0) / this._scale,
+        vw: (cascade.unitWidth || 0) / this._scale,
+        vh: (cascade.unitHeight || 0) / this._scale,
         ex: () =>
           ((style ? cascade.unitLength(style, 'ex') : null) ?? 8) / scale,
         ch: () =>

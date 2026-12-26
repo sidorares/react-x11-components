@@ -1791,6 +1791,34 @@ export function takeViewportGutter(tree: BoxTree, width: number): Gutter {
   return viewportGutter(tree);
 }
 
+/**
+ * What of the viewport its classic scrollbars take whatever the document
+ * comes to: a bar its root element's `overflow: scroll` always shows, and a
+ * gutter `scrollbar-gutter: stable` keeps, both of them under `both-edges`.
+ * The viewport units leave it out, and not the room of a bar that comes and
+ * goes, since what they size would decide whether it does (CSS Values 4,
+ * 6.1.2; WPT's viewport-units-scrollbars-* and viewport-units-gutter-*).
+ */
+export function viewportReserve(tree: BoxTree): {
+  width: number;
+  height: number;
+} {
+  const bars = tree.classicBars;
+  const viewport = bars?.viewport;
+  if (!bars || !viewport || viewport.width === 'none') return NO_ROOM;
+  const flow = tree.viewportOverflow;
+  const { hidden, gutter } = viewport;
+  const size = viewport.width === 'thin' ? bars.thin : bars.thickness;
+  const down =
+    !hidden.y && (flow.y === 'scroll' || gutter.startsWith('stable'));
+  const both = gutter === 'stable both-edges';
+  const width = down ? (both ? 2 * size : size) : 0;
+  const height = flow.x === 'scroll' && !hidden.x ? size : 0;
+  return width || height ? { width, height } : NO_ROOM;
+}
+
+const NO_ROOM = { width: 0, height: 0 };
+
 /** The room the viewport's classic scrollbars take, and which show: what
  *  its root element's `overflow`, or its body's, `scrollbar-gutter` and
  *  `scrollbar-width` say (CSS Overflow 3, 3.3; CSS Scrollbars 1). */

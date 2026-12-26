@@ -525,7 +525,9 @@ function withOwnHeight(box: Box, natural: number): number {
   const set = Math.max(0, specified);
   return Math.max(
     natural,
-    box.style.boxSizing === 'border-box' ? Math.max(set, extra) : set + extra,
+    box.style.boxSizing === 'border-box'
+      ? Math.max(set, extra)
+      : Math.max(set + box.setExtraY, extra),
   );
 }
 
@@ -1128,8 +1130,7 @@ function fixedColumns(
           if (percent[c] === null) percent[c] = share / span;
         } else if (percent[c] === null || share > (percent[c] as number)) {
           percent[c] = share;
-          added[c] =
-            box.style.boxSizing === 'border-box' ? 0 : box.horizontalExtra;
+          added[c] = box.style.boxSizing === 'border-box' ? 0 : box.setExtraX;
         }
       }
       continue;
@@ -1820,7 +1821,7 @@ function cellLimits(box: Box): { floor: number; cap: number } {
 function outerWidth(box: Box, width: number): number {
   return box.style.boxSizing === 'border-box'
     ? Math.max(width, box.horizontalExtra)
-    : width + box.horizontalExtra;
+    : Math.max(width + box.setExtraX, box.horizontalExtra);
 }
 
 /** A cell's, a column's or a column group's `width` as the columns read
