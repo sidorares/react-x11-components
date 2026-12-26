@@ -1330,8 +1330,8 @@ export interface ComputedStyle {
   mathLengths: Readonly<Record<string, Len>> | null;
   /** `display: flow-root`: a block that makes a formatting context of its
    *  own, which is what `display` is then (CSS Display 3, 2.3); and beside
-   *  `list-item` or `inline-block`, a `flow-root list-item`, block or inline
-   *  (`isItemStyle`). */
+   *  `list-item` or `inline-block`, a `flow-root list-item`, block or inline,
+   *  and beside `inline`, an `inline list-item` (`isItemStyle`). */
   flowRoot: boolean;
   /** The `display` a `<fieldset>` was given where it is laid out as
    *  another (`settleFieldset`), which `getComputedStyle` reads: the used
@@ -4007,6 +4007,7 @@ export function applyDeclaration(
       } else if (v === 'flow-root') style.display = 'block';
       else if (v === FLOW_ROOT_ITEM) style.display = 'list-item';
       else if (v === INLINE_FLOW_ROOT_ITEM) style.display = 'inline-block';
+      else if (v === INLINE_ITEM) style.display = 'inline';
       // the legacy flexible box, a flex box until `settleClamp` has read
       // its orient, and the prefixed spelling of the modern one
       else if (v === '-webkit-box' || v === '-webkit-flex') {
@@ -4020,7 +4021,8 @@ export function applyDeclaration(
       style.flowRoot =
         v === 'flow-root' ||
         v === FLOW_ROOT_ITEM ||
-        v === INLINE_FLOW_ROOT_ITEM;
+        v === INLINE_FLOW_ROOT_ITEM ||
+        v === INLINE_ITEM;
       style.gridLanes = v === 'grid-lanes' || v === 'inline-grid-lanes';
       style.grid = style.gridLanes || v === 'grid' || v === 'inline-grid';
       style.webkitBox =
@@ -7094,14 +7096,27 @@ const FLOW_ROOT_ITEM = 'flow-root list-item';
  *  marker). */
 const INLINE_FLOW_ROOT_ITEM = 'inline flow-root list-item';
 
+/** An inline list item in the flow it is in: an inline box to the box tree
+ *  whose style says `flowRoot`, as no other inline box's does. */
+const INLINE_ITEM = 'inline list-item';
+
 /** Whether a style's `display` is a list item's, which counts and has a
- *  marker: `list-item`, a formatting context of its own or none, or the
- *  inline block an `inline flow-root list-item` is laid out as. */
+ *  marker: `list-item`, a formatting context of its own or none, the inline
+ *  block an `inline flow-root list-item` is laid out as, or the inline box
+ *  an `inline list-item` is. */
 export function isItemStyle(style: ComputedStyle): boolean {
   return (
     style.display === 'list-item' ||
-    (style.flowRoot && style.display === 'inline-block')
+    (style.flowRoot &&
+      (style.display === 'inline-block' || style.display === 'inline'))
   );
+}
+
+/** Whether a list item's marker is inside it, at the start of its content:
+ *  where `list-style-position` says so, and in an inline box whatever it
+ *  says, which has no outside for one (CSS Lists 3, 3.4). */
+export function marksInside(style: ComputedStyle): boolean {
+  return style.listStylePosition === 'inside' || style.display === 'inline';
 }
 
 /** A `math-depth` in the range Blink keeps it in, past which no script
@@ -7145,10 +7160,10 @@ function oneDisplay(value: string): string {
       inner = word;
     } else return value;
   }
-  // the marker's box is a block's, and an inline one is not drawn yet; a
-  // list item may be the root of a flow of its own (2.3)
+  // a list item may be the root of a flow of its own (2.3)
   if (item) {
     if (outer === 'inline') {
+      if (inner === '' || inner === 'flow') return INLINE_ITEM;
       return inner === 'flow-root' ? INLINE_FLOW_ROOT_ITEM : value;
     }
     if (inner === '' || inner === 'flow') return 'list-item';
@@ -13074,6 +13089,14 @@ const INHERITED_NAMES = new Set<string>([
   'math-depth',
   'orphans',
   'widows',
+  'tab-size',
+  '-moz-tab-size',
+  'caption-side',
+  'text-shadow',
+  'text-underline-offset',
+  'font-width',
+  '-webkit-writing-mode',
+  '-webkit-text-orientation',
 ]);
 
 /**
@@ -14849,13 +14872,31 @@ function decorationLength(
   return { px: len.px ?? 0, pct: len.pct };
 }
 
+/** Whether a box takes no decoration from the elements around it: a float,
+ *  one out of the flow, an atomic inline and a ruby's annotation
+ *  (`decorate`). */
+export function undecorated(style: ComputedStyle): boolean {
+  return (
+    style.float !== 'none' ||
+    style.position === 'absolute' ||
+    style.position === 'fixed' ||
+    style.display === 'inline-block' ||
+    style.display === 'inline-table' ||
+    style.display === 'inline-flex' ||
+    style.rubyKind === 'ruby-text' ||
+    style.rubyKind === 'ruby-text-container'
+  );
+}
+
 /**
  * The decorations a box's text is drawn with (CSS 2.1 16.3.1): those its
  * ancestors propagate to it, and its own, each in the colour of the box that
  * set it, so an underlined link's `<strong>` is underlined in the link's
  * colour. A float, an absolutely positioned box and an atomic inline box —
- * an inline block, table or flex box — take none from above, and `none`
- * takes none away. After `blockify`, whose `float` and `position` it reads.
+ * an inline block, table or flex box — take none from above, nor does a
+ * ruby's annotation, whose base has the line (WPT's
+ * ruby-text-decoration-01), and `none` takes none away. After `blockify`,
+ * whose `float` and `position` it reads.
  * `display: contents` has no box to decorate, nor to stop what comes from
  * above: what it holds takes that as it comes, and none of its own.
  */
@@ -14879,14 +14920,7 @@ export function decorate(style: ComputedStyle, parent?: ComputedStyle): void {
       style.overlineThickness = auto;
     }
   }
-  if (
-    style.float !== 'none' ||
-    style.position === 'absolute' ||
-    style.position === 'fixed' ||
-    display === 'inline-block' ||
-    display === 'inline-table' ||
-    display === 'inline-flex'
-  ) {
+  if (undecorated(style)) {
     style.underline = null;
     style.lineThrough = null;
     style.overline = null;
@@ -15086,9 +15120,11 @@ export function blockify(style: ComputedStyle, inFlexContainer: boolean): void {
   ) {
     INLINE_BEFORE_ABSOLUTE.add(style);
   }
-  // a list item stays one: an `inline flow-root list-item` is the block one
-  if (out === 'inline-block' && style.flowRoot) {
+  // a list item stays one: an `inline flow-root list-item` is the block one,
+  // and an `inline list-item` a `list-item`
+  if (style.flowRoot && (out === 'inline-block' || out === 'inline')) {
     style.display = 'list-item';
+    style.flowRoot = out === 'inline-block';
     return;
   }
   switch (out) {
@@ -15136,8 +15172,8 @@ export function inlinifiesChildren(parent: ComputedStyle): boolean {
 /**
  * Make an in-flow box inline-level, as what a ruby holds is (CSS Display 3,
  * 2.7, "inlinify"): its outer display inline, and a flow inner display
- * `flow-root`, so a block is an inline-block, and a table and a flex box
- * their inline kinds. An inline box goes on inlinifying what it holds. An
+ * `flow-root`, so a block is an inline-block, and a `block ruby`, a table
+ * and a flex box their inline kinds. An inline box goes on inlinifying what it holds. An
  * out-of-flow box is left as `blockify` made it.
  */
 export function inlinify(style: ComputedStyle): void {
@@ -15150,12 +15186,13 @@ export function inlinify(style: ComputedStyle): void {
   }
   switch (style.display) {
     case 'block':
-      if (style.rubyKind === null) {
-        // which is a formatting context whatever the block was, and no list
-        // item for having been a `flow-root` one (`isItemStyle`)
-        style.display = 'inline-block';
-        style.flowRoot = false;
-      }
+      // a `block ruby` in a ruby is a `ruby`, whose inner display is no flow
+      // for it to be an inline-block of (WPT's block-ruby-002, -003). An
+      // inline-block is a formatting context whatever the block was, and
+      // neither is a list item for having been a `flow-root` one
+      // (`isItemStyle`)
+      style.display = style.rubyKind === null ? 'inline-block' : 'inline';
+      style.flowRoot = false;
       return;
     case 'inline':
       INLINIFYING.add(style);

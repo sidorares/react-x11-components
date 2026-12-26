@@ -349,6 +349,7 @@ import {
   copyStyle,
   inherit,
   isItemStyle,
+  marksInside,
   physicalDeclarations,
   preferredSchemeOf,
   sameComputedOverflow,
@@ -635,6 +636,7 @@ import { SpriteStore, SurfaceCache, newSurface } from './surfaces.js';
 import { FilterStore } from './filters.js';
 import type { SurfaceLike } from './surfaces.js';
 import {
+  contentAreaOf,
   faceExtentOf,
   faceLineHeight,
   fadeRun,
@@ -18690,7 +18692,7 @@ export class HtmlViewNode extends Node {
       cascade.markerComputedStyle(element, style),
     );
     const read = cssomStyle(own, this._scale, null);
-    const inside = style.listStylePosition === 'inside';
+    const inside = marksInside(style);
     read.display = inside ? 'inline' : 'block';
     const marker = inside ? null : this._boxOf(tree, element)?.marker;
     let size: [number, number] | null = null;
@@ -32230,7 +32232,7 @@ function fragmentHeights(box: Box, bands: Rect[], fonts: FontsLike): void {
   let block = box.parent;
   while (block && !block.lines) block = block.parent;
   if (!block?.lines?.length) return;
-  const face = faceExtentOf(fonts, box.style);
+  const face = contentAreaOf(fonts, box.style);
   const byTop = new Map<number, LineBox>();
   for (const line of block.lines) byTop.set(line.y, line);
   for (let i = 0; i < bands.length; i += 1) {
