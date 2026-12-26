@@ -73,7 +73,7 @@ import {
   readFamilies,
   resolutionOf,
 } from './parse.js';
-import { requestKeyed } from '../url.js';
+import { corsOfKey, requestKeyed } from '../url.js';
 import { readString } from './grammars.js';
 import type { FamilyName } from './parse.js';
 import { decodesImageType } from '../image-types.js';
@@ -122,6 +122,7 @@ import {
   rgbaOf,
   systemColors,
   usedColorScheme,
+  hueArc,
 } from './color.js';
 import { svgPaint } from './shapes.js';
 import { parseBasicShape } from './basic-shape.js';
@@ -8204,12 +8205,25 @@ export function masked(style: ComputedStyle): boolean {
  * SVG `<mask>` element in the document rather than an image to fetch (CSS
  * Masking 1, 7.1), and is never asked for — a gradient, or none, for an
  * image function this does not draw. Undefined where it is no image at all.
+ * One to fetch is asked for by CORS whatever its url says (6.1), so another
+ * origin's that does not let the page have it masks as an image that failed
+ * does: its layer is transparent (7.2).
  */
 function maskImageOf(
   text: string,
   ctx: UnitContext,
 ): BackgroundImage | undefined {
-  return backgroundImageOf(text, ctx);
+  const image = backgroundImageOf(text, ctx);
+  if (typeof image === 'string') return byCors(image);
+  return image && 'url' in image ? { ...image, url: byCors(image.url) } : image;
+}
+
+/** A store's key for an image asked for by CORS, in the mode its url says
+ *  where it says one (`requestKeyed`). */
+function byCors(key: string): string {
+  if (!/^https?:/i.test(key)) return key;
+  const { url, mode, ...request } = corsOfKey(key);
+  return mode ? key : requestKeyed(url, { ...request, mode: 'anonymous' });
 }
 
 /**
@@ -9656,6 +9670,16 @@ function mathInUnits(text: string, ctx: UnitContext): string {
  *  as: enough that what lies between them is within a level of the curve. */
 const MIX_STEPS = 64;
 
+/**
+ * How many degrees of hue one of those runs goes round at most: past 120
+ * degrees a transition is twice as many runs, and past 240 four times. So
+ * half of one, stopped at the colour it has there, is cut where the whole is,
+ * and the two are drawn the same; cut as many times each, they came to
+ * either side of a half here and there, a level apart (WPT's
+ * gradient-longer-hue-hsl-001).
+ */
+const HUE_STEP = 120 / MIX_STEPS;
+
 /** How many times a run between two of those is halved where the mix bends
  *  away from it (`expandStops`): to a 1,024th of the transition. */
 const MIX_DEPTH = 4;
@@ -9831,9 +9855,12 @@ function expandStops(
       // the steps first; a run is looked into only where the steps either
       // side of it say the mix bends there, so one that bends nowhere
       // costs what it did
+      const arc = hueArc(m0, m1, space, hue);
+      let steps = MIX_STEPS;
+      while (arc > steps * HUE_STEP + 1e-6) steps *= 2;
       const grid: string[] = [];
-      for (let k = 0; k <= MIX_STEPS; k += 1) {
-        const color = mixAt(k / MIX_STEPS);
+      for (let k = 0; k <= steps; k += 1) {
+        const color = mixAt(k / steps);
         if (color === null) break;
         grid.push(color);
       }
@@ -9844,15 +9871,15 @@ function expandStops(
           : false,
       );
       for (let k = 1; k < grid.length; k += 1) {
-        const t0 = (k - 1) / MIX_STEPS;
-        const t = k / MIX_STEPS;
+        const t0 = (k - 1) / steps;
+        const t = k / steps;
         if (
           (bends[k - 1] || bends[k]) &&
           !refine(t0, grid[k - 1], t, grid[k], MIX_DEPTH)
         ) {
           break;
         }
-        if (k < MIX_STEPS) push(t, grid[k]);
+        if (k < steps) push(t, grid[k]);
       }
     }
     out.push({ color: c1, at: lenOf(b) });
