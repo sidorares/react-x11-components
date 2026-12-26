@@ -1,0 +1,251 @@
+// <Html> — what the reader selects with the pointer: a click's caret, a
+// double click's word and a triple click's paragraph, and the drag from
+// each, with what a page's `getSelection()` reads of them; and the words a
+// page's `modify` moves by, which are the same ones.
+import { afterEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import type { DrawnNode } from 'react-x11';
+import { act, cleanup, renderX11 } from 'react-x11/test';
+
+import {
+  Html,
+  HtmlViewNode,
+  preloadHtmlScripts,
+} from '../../src/html/index.js';
+import { FONTS } from './harness.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** What a page's script says of its selection: its text and its two ends,
+ *  each as its node's text and an offset, and its direction. */
+const SAY =
+  '<script>const say = (w) => { const s = getSelection(), t = (n) => n && (n.data ?? n.nodeName);' +
+  ' console.log([w, String(s), t(s.anchorNode) + ":" + s.anchorOffset, t(s.focusNode) + ":" + s.focusOffset, s.direction].join("|")); };</script>';
+
+/** A page in a window of 400 by 300, what its `console.log` says, and the
+ *  server's pointer. Text is 20px in lines of 40. */
+async function page(body: string, scripts = true) {
+  const log: string[] = [];
+  const result = await renderX11(
+    React.createElement(
+      'box',
+      { style: { width: 400, height: 300 } },
+      React.createElement(Html, {
+        source:
+          '<!DOCTYPE html><html><head><style>body{margin:0;font-size:20px;line-height:40px}' +
+          'p{margin:0}</style></head><body>' +
+          `${scripts ? SAY : ''}${body}</body></html>`,
+        partial: false,
+        baseUrl: 'https://example.test/',
+        ...(scripts && {
+          scripts: { log: (_: string, text: string) => log.push(text) },
+        }),
+      } as never),
+    ),
+    { width: 400, height: 300, fonts: FONTS! },
+  );
+  const step = async (ms = 20) => {
+    await act(async () => {
+      await wait(ms);
+    });
+    await wait(5);
+  };
+  await step(100);
+  let node: HtmlViewNode | null = null;
+  const find = (n: unknown): void => {
+    if (n instanceof HtmlViewNode) node ??= n;
+    for (const c of (n as { children?: unknown[] }).children ?? []) find(c);
+  };
+  find(result.windowNode);
+  assert.ok(node, 'the document');
+  const view = node as HtmlViewNode;
+  const server = result.server!;
+  /** Where a character of the document's text is, a third of the way in,
+   *  so that it is the one the point is on and nearest the start of. */
+  const on = (text: string): [number, number] => {
+    const at = view.textContent().indexOf(text);
+    assert.ok(at >= 0, text);
+    const a = view.textCaretRect(at)!;
+    const b = view.textCaretRect(at + 1)!;
+    return [a.x + Math.max(1, (b.x - a.x) / 3), a.y + a.height / 2];
+  };
+  const move = async ([x, y]: [number, number]) => {
+    server.injectPointerMove(Math.round(x), Math.round(y));
+    await step();
+  };
+  const button = async (down: boolean) => {
+    server.injectButton(1, down);
+    await step(2);
+  };
+  return {
+    log,
+    on,
+    step,
+    move,
+    /** The last thing the page said, once `run` had it say. */
+    said: () => log[log.length - 1],
+    text: () => (view.parent as unknown as DrawnNode).selectedText(),
+    /** So many presses at one place, the last held where `hold`. */
+    press: async (at: [number, number], times = 1, hold = false) => {
+      await move(at);
+      for (let i = 0; i < times; i += 1) {
+        await button(true);
+        if (!hold || i < times - 1) await button(false);
+      }
+    },
+    release: () => button(false),
+  };
+}
+
+const PARAGRAPHS =
+  '<p>one word</p><p>under it, twice</p><div>of a<br>break</div>';
+
+test('a double click takes the word it is on, up to a mark and to the end of its block, and a triple click its paragraph', async () => {
+  const p = await page(PARAGRAPHS, false);
+  // the document's text runs one block's straight on into the next one's
+  await p.press(p.on('word'), 2);
+  assert.equal(p.text(), 'word');
+  await p.press(p.on('it,'), 2);
+  assert.equal(p.text(), 'it', 'and not the comma');
+  await p.press(p.on('nder'), 3);
+  assert.equal(p.text(), 'under it, twice');
+  await p.press(p.on('reak'), 3);
+  assert.equal(p.text(), 'break', 'a forced break ends a paragraph');
+});
+
+test('a drag from a double click goes on by whole words, either way, with the word it began at', async () => {
+  const p = await page('<p>one two three four</p>', false);
+  await p.press(p.on('hree'), 2, true);
+  assert.equal(p.text(), 'three');
+  await p.move(p.on('our'));
+  assert.equal(p.text(), 'three four');
+  await p.move(p.on('wo'));
+  assert.equal(p.text(), 'two three');
+  await p.release();
+  assert.equal(p.text(), 'two three');
+});
+
+test('a double click on a box that holds no text takes no word of another', async () => {
+  // WPT's pointerevent_pointermove_after_pointerup_target_removed, whose
+  // second press on an overlay took the last word of the page under it
+  const p = await page(
+    '<p>one word</p><div style="position:fixed;left:0;top:60px;width:400px;height:200px"></div>',
+    false,
+  );
+  await p.press([200, 200], 2);
+  assert.equal(p.text(), '');
+  await p.press([350, 20], 2);
+  assert.equal(p.text(), 'word', 'past a line’s end, the last of the line');
+});
+
+test('a press dragged away is no click, and the next one there begins a new drag and takes no word', async () => {
+  const p = await page('<p>one two three</p>', false);
+  await p.press(p.on('one'), 1, true);
+  await p.move(p.on('three'));
+  await p.release();
+  assert.notEqual(p.text(), '');
+  await p.press(p.on('one'));
+  assert.equal(p.text(), '');
+});
+
+test('a page reads the caret a click left, and selectionchange for it, where the text it had selected went on being its selection', async () => {
+  const p = await page(
+    PARAGRAPHS +
+      '<script>document.addEventListener("selectionchange", () => say("change"));' +
+      'getSelection().selectAllChildren(document.querySelector("p"));</script>',
+  );
+  await p.step(50);
+  assert.equal(p.said(), 'change|one word|P:0|P:1|forward');
+  await p.press(p.on('der'));
+  await p.step(50);
+  assert.equal(
+    p.said(),
+    'change||under it, twice:2|under it, twice:2|none',
+    'collapsed where it was pressed',
+  );
+  // past the end of a line, the end of its text and not the next one's start
+  await p.press([350, 20]);
+  await p.step(50);
+  assert.equal(p.said(), 'change||one word:8|one word:8|none');
+});
+
+test('a selection’s direction is the way the reader dragged, and none for a double click’s', async () => {
+  const p = await page(
+    '<p>one two three</p>' +
+      '<script>document.addEventListener("mouseup", () => say("up"));</script>',
+  );
+  await p.press(p.on('three'), 1, true);
+  await p.move(p.on('two'));
+  await p.release();
+  assert.equal(p.said(), 'up|two |one two three:8|one two three:4|backward');
+  await p.press(p.on('one'), 1, true);
+  await p.move(p.on('two'));
+  await p.release();
+  assert.equal(p.said(), 'up|one |one two three:0|one two three:4|forward');
+  await p.press(p.on('wo'), 2);
+  assert.equal(p.said(), 'up|two|one two three:4|one two three:7|none');
+});
+
+test('a drag over what user-select: none keeps out leaves the selection as it was, and goes on past it', async () => {
+  // WPT's selection/drag-selection-extend-to-user-select-none
+  const p = await page(
+    '<p>first line</p><p style="user-select:none">no part of it</p><p>last line</p>',
+    false,
+  );
+  await p.press(p.on('irst'), 1, true);
+  await p.move(p.on('line'));
+  assert.equal(p.text(), 'irst ');
+  await p.move([20, 60]);
+  assert.equal(p.text(), 'irst ', 'over what is kept out');
+  await p.move([350, 100]);
+  await p.release();
+  assert.equal(p.text(), 'irst linelast line');
+});
+
+test('modify by a word ends with the block and before generated content, and where Hangul meets Latin letters', async () => {
+  // WPT's selection-modify-extend-word-generated-content and
+  // move-by-word-korean
+  const p = await page(
+    '<style>#m::before{content:"gen"}#m::after{content:"end"}</style>' +
+      '<p>before</p><p id="m">middle line</p><p>after</p><p id="k">\ud76c\uc9c4DJ</p>' +
+      '<script>const s = getSelection(), m = document.getElementById("m").firstChild, k = document.getElementById("k").firstChild;' +
+      's.collapse(m, 3); s.modify("extend", "backward", "word"); say("back");' +
+      's.collapse(m, 9); s.modify("extend", "forward", "word"); say("on");' +
+      's.collapse(k, 0); s.modify("move", "forward", "word"); say("hangul");' +
+      's.collapse(k, 4); s.modify("move", "backward", "word"); say("latin");</script>',
+  );
+  assert.deepEqual(
+    p.log.map((l) =>
+      l
+        .split('|')
+        .filter((_, i) => i !== 1)
+        .join('|'),
+    ),
+    [
+      'back|middle line:3|middle line:0|backward',
+      'on|middle line:9|middle line:11|forward',
+      'hangul|\ud76c\uc9c4DJ:2|\ud76c\uc9c4DJ:2|none',
+      'latin|\ud76c\uc9c4DJ:2|\ud76c\uc9c4DJ:2|none',
+    ],
+  );
+});
+
+test('modify by a character goes over a <br> to the start of the text after it, and back a word to its first letter', async () => {
+  // WPT's selection/modify.tentative
+  const p = await page(
+    '<pre id="b">foo<br>bar</pre><div id="w">\n  <b> foo</b></div>' +
+      '<script>const s = getSelection(), b = document.getElementById("b"), w = document.querySelector("b").firstChild;' +
+      's.collapse(b.firstChild, 3); s.modify("move", "forward", "character"); say("on");' +
+      's.modify("move", "backward", "character"); say("back");' +
+      's.collapse(w, 4); s.modify("move", "backward", "word"); say("word");</script>',
+  );
+  assert.deepEqual(p.log, [
+    'on||bar:0|bar:0|none',
+    'back||foo:3|foo:3|none',
+    'word|| foo:1| foo:1|none',
+  ]);
+});

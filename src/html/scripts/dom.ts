@@ -65189,6 +65189,8 @@ export function installDom(
     /** The range, as this realm last had it; `_range` reads it current. */
     _kept: Any = null;
     _backward = false;
+    /** Whether it goes neither way, as a double click makes one. */
+    _aimless = false;
     _told = false;
     /** The composed range (Selection API, `getComposedRanges`): the two
      *  points as they were set, which a range of one tree cannot hold where
@@ -65251,10 +65253,11 @@ export function installDom(
       }
       if (this._doc !== document) return this._kept;
       const told = call('documentSelection');
-      // none is no news: core lets its highlight go at a press or a key,
-      // where the page's selection, a caret an edit is made at, stands
+      // none is no news: core lets its highlight go at a key, where the
+      // page's selection, a caret an edit is made at, stands; a press says
+      // where it put its caret
       if (!told) return this._kept;
-      const [sc, so, ec, eo] = JSON.parse(str(told));
+      const [sc, so, ec, eo, way] = JSON.parse(str(told));
       const range = document.createRange();
       try {
         range.setStart(wrap(sc), so);
@@ -65266,7 +65269,8 @@ export function installDom(
       selectionInField.delete(this._doc);
       // what the reader selected may run from one tree into another
       this._setComposed(range, [wrap(sc), so, wrap(ec), eo]);
-      this._backward = false;
+      this._backward = way === 'backward';
+      this._aimless = way === 'none';
       this._changed();
       call('documentCaret', range._id);
       return range;
@@ -65325,6 +65329,7 @@ export function installDom(
             wasComposed[3] === points[3]));
       this._kept = range;
       this._backward = backward;
+      this._aimless = false;
       selectionInField.delete(this._doc);
       if (range && points) this._setComposed(range, points);
       if (!same) this._changed();
@@ -65405,7 +65410,11 @@ export function installDom(
       const collapsed = points
         ? points[0] === points[2] && points[1] === points[3]
         : !range || range.collapsed;
-      return collapsed ? 'none' : this._backward ? 'backward' : 'forward';
+      return collapsed || this._aimless
+        ? 'none'
+        : this._backward
+          ? 'backward'
+          : 'forward';
     }
     getRangeAt(index: Any): Any {
       if (Number(index) !== 0 || !this._range) {

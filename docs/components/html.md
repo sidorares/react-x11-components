@@ -3632,9 +3632,20 @@ reader selects in the document — a press and a drag, a double click, Ctrl+A
 range between the text nodes it covers; and a range the page selects
 (`addRange`, `setBaseAndExtent`, `selectAllChildren`) is drawn and copied
 as the reader's is. A caret the page puts somewhere is no selection of
-the reader's, and leaves theirs none; and the reader's going away — at a
-press, at a key — leaves the page's as it was, so an edit at a caret is
-made where the page has it. In an editing host that has the focus, the
+the reader's, and leaves theirs none; and the reader's going away at a
+key leaves the page's as it was, so an edit at a caret is made where the
+page has it.
+A click collapses the page's selection to a caret where it was, and tells
+`selectionchange`, as in every engine; on a button, or on what
+`user-select: none` keeps out, it leaves the selection alone.
+A double click takes the word it is on, ICU's word, up to a mark and no
+further than its block, and a triple click its paragraph: the block's text,
+or its part between two `<br>`s.
+A drag from either goes on by whole words or paragraphs, and any drag stays
+as it was while it is over what `user-select: none` keeps out.
+A double click on a box that holds no text, an overlay or a picture, takes
+no word.
+In an editing host that has the focus, the
 caret is drawn, as a browser draws it: a line as tall as the line it is
 on, or at the start of the content of a block with no text, in the
 element's `caret-color` (its text's colour for `auto`, nothing for
@@ -3643,8 +3654,9 @@ blinking at the desktop's rate (`useDesktopSettings()`, solid where it
 asks for a still caret), while the window has the keyboard. It is drawn
 over the document after everything else, so a blink repaints its
 rectangle and nothing more, and something the page draws over the host
-does not cover it. A selection's direction is not the reader's to
-tell: one read back is forward.
+does not cover it.
+A selection's `direction` is the way the reader dragged, and `none` for a
+double or a triple click's, as Firefox and Safari have it.
 A selection from one tree into another — a shadow tree and the document, or two shadow trees — keeps its two points: `getComposedRanges()` answers them, each in a shadow tree not handed in taken to its host's tree, and the selection is drawn between them, while `getRangeAt(0)` is collapsed at the later one, as the Selection API has it.
 `caretPositionFromPoint` and `caretRangeFromPoint` answer where a press at the point would put the caret, from what is hit there first (CSSOM View 6): in a text field its own text, an offset into what it shows where its widget is mounted, and 0 for `caretRangeFromPoint`, as Firefox has both; a media element's place in its parent; a canvas, and what an inline drawing draws but its text, at 0; and the text nearest the point otherwise.
 A position in a shadow tree is its host's place in the host's parent, but where the tree holds one of the `shadowRoots` the page names, and a document with no window has no viewport to answer from, and answers null.
@@ -3653,6 +3665,8 @@ A position in a shadow tree is its host's place in the host's parent, but where 
 character or a word through the text the document draws, past white space
 it collapses and on from one element's text into the next's, as an arrow
 key moves a caret.
+A word is the double click's: it ends with its block and before generated
+content, and where Hangul meets Latin letters.
 By a line it goes to the nearest line below or above, wherever its box is, into a table's caption or cell and out again, and onto a flex or grid item's, at the same place across.
 A line in a vertical block is one across the page, the way the block stacks them.
 By a paragraph it goes a line at a time until it is in another paragraph, past a `<br>` or out of its block, and by a line's boundary to where its line begins or ends: to the left is the end in a block that runs right to left.
