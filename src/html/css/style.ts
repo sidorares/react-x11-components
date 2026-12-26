@@ -67,6 +67,7 @@ import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
 import { unprefixedGradient } from './webkit-gradient.js';
 import {
   joinFamilies,
+  keyedFamily,
   withoutQuotedGenerics,
   parseModifiedUrl,
   parseUrl,
@@ -11106,7 +11107,9 @@ function applyFontShorthand(
 /** What a `font` asks of the faces a document declares (`fontQuery`). */
 export interface FontQuery {
   /** The families, unquoted, the generic ones left out: a document's
-   *  `@font-face` names a family, never a generic one. */
+   *  `@font-face` names a family, never a generic one. Each as a face is
+   *  keyed by, so `"serif"` is the face a rule named with a string
+   *  (`keyedFamily`). */
   families: string[];
   weight: number;
   italic: boolean;
@@ -11138,7 +11141,7 @@ export function fontQuery(value: string): FontQuery | null {
   return {
     families: font.names
       .filter((n) => n.quoted || !GENERIC_FAMILY.has(n.name.toLowerCase()))
-      .map((n) => n.name)
+      .map(keyedFamily)
       .filter(Boolean),
     weight: font.weight
       ? (shorthandWeight(font.weight, QUERY_UNITS) ??

@@ -2721,7 +2721,8 @@ test('every reader of a family reads it the one way', () => {
   assert.strictEqual(fontQuery(`12px 'Foo' Bar`), null);
   assert.deepStrictEqual(
     fontQuery(`12px Foo\\ Bar, 'a\\'b', 'c, d', 'serif', SERIF`)?.families,
-    ['Foo Bar', `a'b`, 'c, d', 'serif'],
+    // a string's generic name is a family of its own, keyed as a face's is
+    ['Foo Bar', `a'b`, 'c, d', '\u0002serif'],
   );
   // and a `@font-face`, whose name the list it is matched with has to read
   // the same
