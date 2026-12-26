@@ -9062,6 +9062,18 @@ scroll at a document's load does not yet.
   it ahead of the timers due (`_runUrgent`, at most `URGENT_RUNS` a turn),
   as Chromium ranks its queues, and no idle period starts while the
   scheduler has a task waiting.
+- **A step of the page's history reaches a frame whose document has a realm of
+  its own, and that frame's steps are the page's** (`frameStep`, `stepAbove`,
+  `__frameTraverse`): the page's realm keeps the frame's entries by place
+  alone (`forgottenEntries`), and finds one in the frame's own session by how
+  far from the last it is (`fromLast`), so the two lists have to end alike:
+  **anything new that adds an entry to one adds it to the other**, a push of a
+  frame further down marked `nested`. One of the document it shows the frame's
+  realm goes to itself, `popstate` and all; it had been loaded again. A
+  traversal the frame's realm asks for goes up first, since it may move the
+  page, whose `navigate` cancels it for the frame; one to another document the
+  frame goes to itself and says so (`steppedTo`), and so does a sandbox's,
+  whose flags are asked by `stepAllowed`.
 - **A step back to a document made again puts its frames where they were
   left** (HTML 7.4.1's nested histories, `keepFrames`, `claimNested`,
   `_restoreFrame`): as the document is left, each of its entries keeps what

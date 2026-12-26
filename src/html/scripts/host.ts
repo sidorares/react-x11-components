@@ -511,6 +511,7 @@ import {
 } from './sandbox.js';
 import { framingRefused } from './framing.js';
 import {
+  frameSessionOf,
   inboundParams,
   outboundParams,
   planSession,
@@ -519,6 +520,7 @@ import {
   writeSession,
 } from './session.js';
 import type {
+  HtmlSessionHistory,
   SessionArrival,
   SessionInitiator,
   SessionRecord,
@@ -7086,11 +7088,37 @@ export class DomHost {
     kind: 'state' | 'away' | 'replace',
     url: string,
     from = '',
+    /** A push of a frame in that document's, told on up. */
+    nested = false,
   ): void {
     setTimeout(() => {
       if (this._disposed || !this.entries) return;
-      this.entries.call('__frameStepped', [this.idOf(frame), kind, url, from]);
+      this.entries.call('__frameStepped', [
+        this.idOf(frame),
+        kind,
+        url,
+        from,
+        nested,
+      ]);
     }, 0);
+  }
+
+  /** This frame's session and its realm's place in the history of the page
+   *  it is in, where the page's realm keeps it: null for a document in no
+   *  frame, in a frame further down, whose steps the realms between tell
+   *  nothing of, or in a sandbox, whose steps the page's flags are asked of
+   *  (`stepAllowed`). */
+  private _historyAbove(): {
+    parent: DomHost;
+    frame: Element;
+    session: HtmlSessionHistory;
+  } | null {
+    const parent = this.frameParent;
+    const frame = parent?._frameOf.get(this.document);
+    if (!parent?.entries || !frame || parent.frameParent || this.sandbox) {
+      return null;
+    }
+    return { parent, frame, session: frameSessionOf(frame) };
   }
 
   /**
@@ -16830,8 +16858,102 @@ export class DomHost {
             kind === 'away' || kind === 'replace' ? kind : 'state',
             text(b),
             this.url,
+            c === true,
           );
         }
+        return null;
+      },
+    ],
+    // a traversal of this frame's document, asked of the history above it:
+    // to one of its entries, or by a number of steps. Whether the realm that
+    // keeps that history takes it (`__frameTraverse`)
+    [
+      'stepAbove',
+      function (op, a, b, c, d) {
+        const above = this._historyAbove();
+        if (!above) return false;
+        const { entries } = above.session;
+        const at = entries.findIndex((e) => e.key === text(a));
+        if (at < 0) return false;
+        const far = entries.length - 1 - at;
+        return (
+          above.parent.entries!.call('__frameTraverse', [
+            above.parent.idOf(above.frame),
+            far,
+            0,
+          ]) === true
+        );
+      },
+    ],
+    [
+      'stepAboveBy',
+      function (op, a, b, c, d) {
+        const above = this._historyAbove();
+        if (!above || typeof a !== 'number' || !a) return false;
+        return (
+          above.parent.entries!.call('__frameTraverse', [
+            above.parent.idOf(above.frame),
+            0,
+            a,
+          ]) === true
+        );
+      },
+    ],
+    // this frame's document went to one of its entries itself, or leaves for
+    // it: where the history above it is (`__frameWent`)
+    [
+      'steppedTo',
+      function (op, a, b, c, d) {
+        const above = this._historyAbove();
+        if (!above) return null;
+        const { entries } = above.session;
+        const at = entries.findIndex((e) => e.key === text(a));
+        if (at < 0) return null;
+        above.parent.entries!.call('__frameWent', [
+          above.parent.idOf(above.frame),
+          entries.length - 1 - at,
+        ]);
+        return null;
+      },
+    ],
+    // a step takes a frame whose document runs in a realm of its own to an
+    // entry of its session, by how far from its last the entry is: one of the
+    // document it shows its realm goes to itself, 'same', and another's
+    // document is loaded, 'other'. Null where its session has no such entry
+    [
+      'frameStep',
+      function (op, a, b, c, d) {
+        const frame = this._element(a);
+        const doc = this._frames.get(frame);
+        if (!doc || !this._s.realms.has(doc)) return null;
+        const session = frameSessionOf(frame);
+        const at = session.entries.length - 1 - Number(b);
+        if (Number(b) < 0 || at < 0) return null;
+        if (at === session.index) return 'same';
+        const to = session.go(at - session.index);
+        if (!to) return 'same';
+        this.navigateFrame(frame, to.url, null, '', 'traverse');
+        return 'other';
+      },
+    ],
+    // whether that entry is another document's than the one it shows
+    [
+      'frameStepsAway',
+      function (op, a, b, c, d) {
+        const { entries, current } = frameSessionOf(this._element(a));
+        const to = entries[entries.length - 1 - Number(b)];
+        return !!to && to.document !== current?.document;
+      },
+    ],
+    // the step a frame's realm asked for was canceled above it
+    [
+      'frameStepCanceled',
+      function (op, a, b, c, d) {
+        const { entries } = frameSessionOf(this._element(a));
+        const to = entries[entries.length - 1 - Number(b)];
+        const doc = this._frames.get(this._element(a));
+        const host = doc && this._s.runs.get(doc);
+        if (to) host?.entries?.call('__stepCanceled', [to.key]);
         return null;
       },
     ],

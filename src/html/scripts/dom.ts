@@ -59191,6 +59191,9 @@ export function installDom(
     /** What each of those frames showed, serialized (`keepFrames`), its
      *  document's own entries alone. */
     frames?: string;
+    /** Of a frame's kept apart (`forgottenEntries`): a push of a frame in
+     *  its document, and no entry of its own session's. */
+    nested?: boolean;
     /** An entry of another document's, which the host's session holds
      *  beside this document's (`HtmlSessionHistory`): going to it is
      *  going to that document. */
@@ -61983,10 +61986,26 @@ export function installDom(
         return;
       }
       const asked = { s, info, tracker, userInitiated };
-      if (jointOn) applyStep(stepFor(s, target), asked);
-      else stepNavigable(s, target, asked);
+      if (jointOn) {
+        applyStep(stepFor(s, target), asked);
+        return;
+      }
+      // a step of the history above it, which the page's realm keeps and may
+      // move other windows by, the page's own among them, whose `navigate`
+      // can cancel it: that realm takes it, and tells this one
+      // (`__traverseKey`). One to another document this one goes to itself,
+      // asked and told before it leaves, and says where it went
+      if (!ofAnotherDocument(s, target) && call('stepAbove', target.key)) {
+        askedAbove.set(target.key, asked);
+        return;
+      }
+      const went = stepNavigable(s, target, asked);
+      if (went !== 'canceled') call('steppedTo', target.key);
     });
   };
+  /** The traversals this frame's realm asked the history above for, by the
+   *  key each goes to: what each hands its step as it is told. */
+  const askedAbove = new Map<string, TraversalAsk>();
   /** What a traversal's navigable that asked for it hands each step: the
    *  `info` its `navigate` is told, the method's promises, whether a user
    *  asked. */
@@ -62062,7 +62081,13 @@ export function installDom(
    * another document going with it. Only the navigable that asked is told
    * its `info` and settles its method's promises.
    */
-  const applyStep = (step: number, asked: TraversalAsk | null): void => {
+  const applyStep = (
+    step: number,
+    asked: TraversalAsk | null,
+    /** The frame whose realm asked for the step (`__frameTraverse`), which
+     *  waits to be told of it. */
+    askedBy: Any = null,
+  ): boolean => {
     const changing: { s: Session; to: SessionEntry }[] = [];
     // what a navigable going to another document holds goes with it
     let skipBelow = Number.POSITIVE_INFINITY;
@@ -62083,7 +62108,9 @@ export function installDom(
             if ((e.step ?? 0) <= step) to = e;
             if ((e.step ?? 0) <= jointStep) now = e;
           }
-          if (to && to !== now && to.url) apartSteps.push([frame, to]);
+          if (to && (to !== now || frame === askedBy) && to.url) {
+            apartSteps.push([frame, to]);
+          }
         }
         continue;
       }
@@ -62107,7 +62134,7 @@ export function installDom(
           new DOMException('The navigation was aborted.', 'AbortError'),
         );
       }
-      return;
+      return false;
     }
     jointStep = step;
     // each navigable the step moves has its ongoing navigation aborted (HTML
@@ -62117,9 +62144,30 @@ export function installDom(
     for (const [frame, doc] of frames) abortFrameNavigation(frame, doc);
     for (const { s, to } of changing) stepNavigable(s, to, its(s));
     for (const [frame, to] of apartSteps) {
+      // its realm goes there itself where the entry is of the document it
+      // shows, and its session is at the entry as its document comes where it
+      // is of another
+      const went = call('frameStep', frame._id, fromLast(frame, to));
+      if (went === 'same') continue;
       apartTraversals.set(frame, to);
-      call('frameNavigate', frame._id, to.url, '', 'traverse');
+      if (went !== 'other') {
+        call('frameNavigate', frame._id, to.url, '', 'traverse');
+      }
     }
+    return true;
+  };
+  /** How far from the last an entry of a frame's kept apart is, of those its
+   *  own session has: what finds it there, since that session has only the
+   *  entries since the frame's documents left this realm (`frameStep`). */
+  const fromLast = (frame: Any, to: SessionEntry): number => {
+    const own = (forgottenEntries.get(frame) ?? []).filter((e) => !e.nested);
+    const at = own.indexOf(to);
+    return at < 0 ? -1 : own.length - 1 - at;
+  };
+  /** The entry of a frame's kept apart that is so far from its last. */
+  const keptFromLast = (frame: Any, far: number): SessionEntry | undefined => {
+    const own = (forgottenEntries.get(frame) ?? []).filter((e) => !e.nested);
+    return own[own.length - 1 - far];
   };
   /**
    * Go to an entry of another document's, where the session is the host's
@@ -62237,6 +62285,9 @@ export function installDom(
       });
       return;
     }
+    // a frame's in a realm of its own: that many steps of the history above
+    // it, which the page's realm keeps
+    if (call('stepAboveBy', delta) === true) return;
     const index = s.index + delta;
     if (index >= 0 && index < s.entries.length) traverseTo(s, index);
     else if (s.host) return;
@@ -75787,7 +75838,75 @@ export function installDom(
     const s = pageSession.session;
     const at = s.entries.findIndex((e) => e.key === str(key) && !e.other);
     if (at < 0 || at === s.index) return false;
+    // a frame's: the step of the history above it, taken there already
+    if (!jointOn) {
+      const target = s.entries[at];
+      queueTraversal(() => {
+        const asked = askedAbove.get(target.key) ?? null;
+        askedAbove.delete(target.key);
+        if (!s.ctx.active() || asked?.tracker?.aborted) return;
+        if (target === currentOf(s) || !s.entries.includes(target)) return;
+        stepNavigable(s, target, asked);
+      });
+      return true;
+    }
     traverseTo(s, at, undefined, null, true);
+    return true;
+  });
+  // the step this frame's realm asked the history above for was canceled
+  // there, by the page's `navigate`
+  entry('__stepCanceled', () => {
+    const [key] = input();
+    const asked = askedAbove.get(str(key));
+    askedAbove.delete(str(key));
+    asked?.tracker?.fail(
+      new DOMException('The navigation was aborted.', 'AbortError'),
+    );
+  });
+  // A frame whose document runs in a realm of its own asks for a step of
+  // this history: to one of its entries, by how far from its last the entry
+  // is, or by a number of steps, where that takes the frame itself to no
+  // other document, which it goes to itself (`traverseAway`). Whether this
+  // realm takes it, as a task of its queue.
+  entry('__frameTraverse', () => {
+    const [id, far, delta] = input();
+    const frame = wrap(id);
+    if (!frame || !jointOn) return false;
+    if (delta) {
+      const steps = jointSteps();
+      const step = steps[steps.indexOf(usedStep(steps)) + Number(delta)];
+      if (step === undefined) return true;
+      let to: SessionEntry | undefined;
+      for (const e of forgottenEntries.get(frame) ?? []) {
+        if (!e.nested && (e.step ?? 0) <= step) to = e;
+      }
+      if (to && call('frameStepsAway', frame._id, fromLast(frame, to))) {
+        return false;
+      }
+      traverseBy(pageSession.session, Number(delta));
+      return true;
+    }
+    const target = keptFromLast(frame, Number(far));
+    if (!target) return false;
+    queueTraversal(() => {
+      const kept = forgottenEntries.get(frame);
+      if (
+        pageSession.session.leaving ||
+        !kept?.includes(target) ||
+        !applyStep(stepIn(kept, target), null, frame)
+      ) {
+        call('frameStepCanceled', frame._id, Number(far));
+      }
+    });
+    return true;
+  });
+  // and it went to one itself, which is the step the history is at
+  entry('__frameWent', () => {
+    const [id, far] = input();
+    const frame = wrap(id);
+    const target = frame && keptFromLast(frame, Number(far));
+    if (!jointOn || !target) return false;
+    jointStep = stepIn(forgottenEntries.get(frame)!, target);
     return true;
   });
   // the focus came to a document's frame or left it (`DomHost.focusCameTo`):
@@ -76051,12 +76170,12 @@ export function installDom(
     enumerable: false,
   });
   entry('__frameStepped', () => {
-    const [id, kind, url, from] = input();
+    const [id, kind, url, from, nested] = input();
     const frame = wrap(id);
     if (!frame) return false;
     // this realm is a frame's too: a step of the history above
     if (!jointOn) {
-      call('frameStepped', str(kind), str(url));
+      call('frameStepped', str(kind), str(url), true);
       return true;
     }
     // a replace takes the place of the frame's last entry here, and is no
@@ -76093,6 +76212,7 @@ export function installDom(
         other: true,
         api: null,
         step: jointStep,
+        ...(nested && { nested: true }),
       },
     ]);
     if (kind === 'away') selfArrivals.set(frame, 'push');
