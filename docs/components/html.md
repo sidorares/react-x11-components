@@ -10669,6 +10669,10 @@ has its header row at the left with the rows under it.
 - `font-kerning` and `font-feature-settings` (the font's own OpenType
   features: small capitals where the font has them, none synthesized; a
   setting may be a math function, rounded to an integer and held at nought)
+- the system fonts `font` names (`caption`, `icon`, `menu`, `message-box`,
+  `small-caption`, `status-bar`, and Blink's `-webkit-control` and its small
+  and mini kin): the family and the size the palette's widgets are set in,
+  smaller for the small ones, with every other longhand at its initial value
 - `text-shadow` (any number, blurred or hard)
 - `line-height` (`normal` is the first available font's own line at the size
   `font-size-adjust` sets it)

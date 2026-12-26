@@ -182,6 +182,7 @@ import {
   parseTriggerScope,
 } from './triggers.js';
 import type { RangeEdge, TimelineTriggers, TriggerScope } from './triggers.js';
+import { systemFontKeyword, systemFontOf } from './font-specified.js';
 import { absoluteImageText } from './image-text.js';
 import {
   serializeIdent,
@@ -2433,7 +2434,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
   // `medium`, in device pixels
   const medium = BORDER_WIDTH_KEYWORDS.medium * scale;
   // a copy of the literal, not the literal: see `copyStyle`
-  return copyStyle({
+  const initial = copyStyle({
     color: look.color,
     colorSource: null,
     // what the root has where no rule sets one: `normal`'s
@@ -2857,6 +2858,13 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     counterIncrement: null,
     counterSet: null,
   });
+  // what `font: menu` and its kin come to, where controls are set in it
+  PALETTE_FONT.set(initial, {
+    family: look.controlFontFamily ?? look.fontFamily,
+    // in CSS pixels, where the palette's lengths are device ones
+    size: (look.controlFontSize ?? look.fontSize) / scale,
+  });
+  return initial;
 }
 
 type StyleCopy = new (from: ComputedStyle) => ComputedStyle;
@@ -3623,6 +3631,11 @@ export function applyDeclaration(
   const name = PREFIXED_ALIASES[written] ?? written;
   let value = trimValue(rawValue);
   if (!value) return;
+  // a longhand a system font set, as a block keeps it (`fontLonghands`)
+  if (value.charCodeAt(0) === 45) {
+    const keyword = systemFontOf(value);
+    if (keyword !== null) value = systemLonghand(name, keyword, ctx);
+  }
   // a logical property is the physical one it stands for, the CSS-wide
   // keywords and a stray `!important` included, so it is read first
   const logical = LOGICAL[name];
@@ -10879,6 +10892,49 @@ interface FontShorthand {
   names: FamilyName[];
 }
 
+/** The font the palette's widgets are set in, by the initial style made of
+ *  it: what a system font is here. */
+const PALETTE_FONT = new WeakMap<
+  ComputedStyle,
+  { family: string; size: number }
+>();
+
+/** A system font's size against a control's, for those set smaller: what
+ *  macOS has them at, 11 and 9 points to 13. */
+const SYSTEM_FONT_SCALE: Readonly<Record<string, number>> = {
+  'small-caption': 11 / 13,
+  '-webkit-small-control': 11 / 13,
+  '-webkit-mini-control': 9 / 13,
+};
+
+/**
+ * The family and the size, in CSS pixels, of a system font (CSS Fonts 4,
+ * 2.8): the one controls and menus are set in, which for a document in an
+ * application is its palette's, as the UA sheet sets a control. A browser's
+ * are its platform's: `system-ui` at 13px where no palette is known.
+ */
+function systemFont(
+  keyword: string,
+  ctx: UnitContext,
+): { family: string; size: number } {
+  const own = ctx.initial && PALETTE_FONT.get(ctx.initial);
+  const { family, size } = own ?? { family: 'system-ui', size: 13 };
+  const scale = SYSTEM_FONT_SCALE[keyword] ?? 1;
+  return { family, size: scale === 1 ? size : Math.round(size * scale) };
+}
+
+/** What a system font gives one of `font`'s longhands: its family and its
+ *  size, and every other at its initial value. */
+function systemLonghand(
+  name: string,
+  keyword: string,
+  ctx: UnitContext,
+): string {
+  if (name === 'font-family') return systemFont(keyword, ctx).family;
+  if (name === 'font-size') return `${systemFont(keyword, ctx).size}px`;
+  return 'initial';
+}
+
 /**
  * Read a `font` shorthand: its slant, weight, small capitals and width in
  * any order, then a size, a line height after a slash, and the families.
@@ -10891,8 +10947,11 @@ function readFontShorthand(
   parentSize: number,
   ctx: UnitContext,
 ): FontShorthand | null {
-  // The `font: caption | menu | …` system forms name a font this renderer
-  // has no table for; leaving the style alone is closer than guessing.
+  const system = systemFontKeyword(value);
+  if (system !== null) {
+    const { size, family } = systemFont(system, ctx);
+    value = `${size}px ${family}`;
+  }
   const parts = splitValue(value);
   if (parts.length < 2) return null;
   let fontStyle: ComputedStyle['fontStyle'] = 'normal';
@@ -14654,8 +14713,6 @@ function unreadValue(prop: string, value: string): boolean {
       );
     }
   }
-  // a system font, which no face here is yet
-  if (prop === 'font' && SYSTEM_FONTS.test(v)) return true;
   return prop === 'opacity' && v === 'auto';
 }
 
@@ -14663,9 +14720,6 @@ function unreadValue(prop: string, value: string): boolean {
  *  colour by. */
 const EMPHASIS_WORD =
   /^(?:none|filled|open|dot|circle|double-circle|triangle|sesame)$/i;
-
-const SYSTEM_FONTS =
-  /^(?:caption|icon|menu|message-box|small-caption|status-bar)$/;
 
 const UNREAD_DISPLAYS = new Set(['run-in', 'math']);
 

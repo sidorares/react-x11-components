@@ -22,6 +22,7 @@ import {
   linesOf,
   metric,
   render,
+  render2x,
   renderWithBytes,
   view,
 } from './harness.js';
@@ -545,6 +546,45 @@ test("a family list no face matches, with no generic family at its end, is set i
     `and a list that ends in a generic falls back through it: ${width('generic')}`,
   );
 });
+
+metric(
+  "a system font is the palette's, at the size its widgets are set",
+  async () => {
+    // CSS Fonts 4, 2.8; WPT's system-fonts tests. Left as no font, text
+    // set in one kept its parent's
+    for (const scale of [1, 2]) {
+      const { node } = await (scale === 1 ? render : render2x)(
+        '<style>div { font: italic 900 40px/3 monospace }' +
+          '</style><div>' +
+          '<p id="menu" style="font: menu">x</p><p id="caption" style="font: CAPTION">x</p>' +
+          '<p id="small" style="font: small-caption">x</p>' +
+          '<button id="control">x</button><p id="none" style="font: caption serif">x</p></div>',
+      );
+      const el = view(node);
+      const read = (id: string) => {
+        const c = el.computedStyle(findById(el.document, id)!)!;
+        return [
+          'font-family',
+          'font-size',
+          'font-style',
+          'font-weight',
+          'line-height',
+        ].map((n) => c[n]);
+      };
+      const [family, size] = read('control');
+      assert.deepStrictEqual(
+        read('menu'),
+        [family, size, 'normal', '400', 'normal'],
+        `${scale}x`,
+      );
+      assert.deepStrictEqual(read('caption'), read('menu'));
+      assert.ok(parseFloat(read('small')[1]) < parseFloat(size));
+      // a keyword beside anything else is no system font
+      assert.strictEqual(read('none')[1], '40px');
+      cleanup();
+    }
+  },
+);
 
 metric(
   'small capitals a face does not have are made of its capitals, smaller',
