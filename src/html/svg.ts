@@ -717,15 +717,6 @@ export interface TextPlacer {
   outline(owner: Element, text: string): readonly ArrayLike<number>[] | null;
 }
 
-/** Whether a drawing holds a `<text>`. */
-function holdsText(root: Element): boolean {
-  return root.children.some(
-    (c) =>
-      c.type === 'tag' &&
-      (localName((c as Element).name) === 'text' || holdsText(c as Element)),
-  );
-}
-
 /** A `writing-mode` whose lines run down, as an element says it. */
 const DOWN = /\b(?:vertical|sideways|tb)/;
 
@@ -1635,6 +1626,8 @@ export interface ClipContext {
   fill?: unknown;
   fillStyle?: unknown;
   fillRect?(x: number, y: number, w: number, h: number): void;
+  /** Whether glyphs are drawn through its matrix, as a native one's are. */
+  scalesText?: boolean;
 }
 
 /** A context as a drawing it is lent to sees it (`lend`). */
