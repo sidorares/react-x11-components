@@ -6768,6 +6768,19 @@ export class HtmlViewNode extends Node {
       : viewport;
   }
 
+  /** What the viewport shows of what it scrolls: its size, less the room
+   *  its classic scrollbars take beside it. */
+  private _scrollportSize(viewport: { width: number; height: number }): {
+    width: number;
+    height: number;
+  } {
+    const gutter = this._viewportGutter();
+    return {
+      width: Math.max(0, viewport.width - gutter.right),
+      height: Math.max(0, viewport.height - gutter.bottom),
+    };
+  }
+
   private _viewportAt(): Viewport | null {
     const viewport = this._viewport();
     if (!viewport) return null;
@@ -6777,8 +6790,7 @@ export class HtmlViewNode extends Node {
     return {
       x: held ?? viewport.x - origin.x,
       y: viewport.y - origin.y + (down === null ? 0 : down - this._heldFromY),
-      width: viewport.width,
-      height: viewport.height,
+      ...this._scrollportSize(viewport),
     };
   }
 
@@ -9103,12 +9115,13 @@ export class HtmlViewNode extends Node {
       return;
     }
     const scale = pane.scale || 1;
-    const mostX = Math.max(0, this._documentWidth - pane.abs.width);
+    const port = this._scrollportSize(pane.abs);
+    const mostX = Math.max(0, this._documentWidth - port.width);
     const x = Math.min(
       Math.max(0, (this.heldScrollX() ?? pane.scrollX) + dx),
       mostX,
     );
-    const most = Math.max(0, this._documentHeight - pane.abs.height);
+    const most = Math.max(0, this._documentHeight - port.height);
     const y = Math.min(
       Math.max(0, (this._heldDown() ?? pane.scrollY) + dy),
       most,
@@ -11097,7 +11110,8 @@ export class HtmlViewNode extends Node {
     this._owedScrollX = null;
     const reaches = (pane.contentWidth ?? 0) - pane.abs.width;
     // no further than the document reaches, as the pane will clamp it
-    const most = Math.max(0, this._documentWidth - pane.abs.width);
+    const { width } = this._scrollportSize(pane.abs);
+    const most = Math.max(0, this._documentWidth - width);
     const want = Math.min(x * pane.scale, most);
     if (want <= reaches + 0.5) return;
     this._heldScrollX = want / pane.scale;
@@ -11122,7 +11136,8 @@ export class HtmlViewNode extends Node {
     if (!pane) return;
     // no further than the document reaches, as the pane's pass will clamp
     // it
-    const most = Math.max(0, this._documentHeight - pane.abs.height);
+    const { height } = this._scrollportSize(pane.abs);
+    const most = Math.max(0, this._documentHeight - height);
     const want = Math.min(Math.max(0, y * pane.scale), most);
     if (Math.abs(pane.scrollY - want) < 0.5) return;
     this._heldScrollY = want;
@@ -17720,11 +17735,12 @@ export class HtmlViewNode extends Node {
       // the root, which the pane the document is in scrolls
       const viewport = this._viewportInDocument();
       if (viewport) {
+        const port = this._scrollportSize(viewport);
         scrollable = edges(
           viewport.x,
           viewport.y,
-          this._documentWidth - viewport.width,
-          this._documentHeight - viewport.height,
+          this._documentWidth - port.width,
+          this._documentHeight - port.height,
         );
       }
     }
@@ -19461,8 +19477,7 @@ export class HtmlViewNode extends Node {
       ? {
           x: viewport.x - origin.x,
           y: viewport.y - origin.y,
-          width: viewport.width,
-          height: viewport.height,
+          ...this._scrollportSize(viewport),
         }
       : { x: 0, y: 0, width: this.abs.width, height: this.abs.height };
     const start = down ? port.y : port.x;
@@ -24229,9 +24244,10 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     const root = tree?.root;
     const style = this._viewportStyle();
-    const port = this._viewport();
-    if (!tree || !root || !style || !port) return null;
+    const viewport = this._viewport();
+    if (!tree || !root || !style || !viewport) return null;
     if (!only && !style.scrollSnapType) return null;
+    const port = this._scrollportSize(viewport);
     const at = (child: Box, rect: SnapRect) =>
       fixedToViewport(child) ? null : { x: rect.x, y: rect.y };
     const areas = only
@@ -24991,8 +25007,9 @@ export class HtmlViewNode extends Node {
    *  a pixel down scrolls to a whole one, where the pane would go the rest
    *  of the way. */
   private _inViewportReach(x: number, y: number): { x: number; y: number } {
-    const port = this._viewport();
-    if (!port) return { x, y };
+    const viewport = this._viewport();
+    if (!viewport) return { x, y };
+    const port = this._scrollportSize(viewport);
     const maxY = Math.max(0, Math.round(this._documentHeight) - port.height);
     return { x, y: Math.min(y, maxY) };
   }

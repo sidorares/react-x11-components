@@ -18,6 +18,7 @@
 // scrolling `main` stays where it is.
 import type { Element } from 'domhandler';
 import type { ComputedStyle } from '../css/style.js';
+import type { Len } from '../css/values.js';
 
 import {
   CONTAIN_LAYOUT,
@@ -1687,12 +1688,34 @@ export function takeGutter(box: Box): void {
     if (was) GUTTERS.delete(box);
     return;
   }
+  // no more than a size of the box's own has room for, so that a box of no
+  // height with a bar along its bottom is of none (WPT's
+  // overflow-rtl-scroll-left)
+  const wide = roomOf(box, style.width, style.minWidth, box.horizontalExtra);
+  if (wide < gutter.left + gutter.right) {
+    gutter.left = Math.min(gutter.left, wide);
+    gutter.right = Math.min(gutter.right, wide - gutter.left);
+  }
+  const tall = roomOf(box, style.height, style.minHeight, box.verticalExtra);
+  if (tall < gutter.top + gutter.bottom) {
+    gutter.top = Math.min(gutter.top, tall);
+    gutter.bottom = Math.min(gutter.bottom, tall - gutter.top);
+  }
   gutters.any = true;
   GUTTERS.set(box, gutter);
   box.borderTop += gutter.top;
   box.borderRight += gutter.right;
   box.borderBottom += gutter.bottom;
   box.borderLeft += gutter.left;
+}
+
+/** How much a box's content has across or down of a size of its own that is
+ *  a length, its padding and its border being `extra`; without end where it
+ *  has none. */
+function roomOf(box: Box, size: Len, least: Len, extra: number): number {
+  if (typeof size !== 'number') return Infinity;
+  const set = typeof least === 'number' ? Math.max(size, least) : size;
+  return Math.max(0, box.style.boxSizing === 'border-box' ? set - extra : set);
 }
 
 /** Whether a bar shows where `content` is what is scrolled along it,

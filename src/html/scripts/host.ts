@@ -2003,6 +2003,16 @@ function hex(bytes: Uint8Array): string {
   return out;
 }
 
+/** What the classic scrollbars of a view's viewport take of it, in CSS
+ *  pixels (`HtmlViewNode.viewportBarRoom`): none where nothing draws it. */
+function barRoomOf(view: unknown): { width: number; height: number } {
+  const drawn = view as
+    | { viewportBarRoom?(): { width: number; height: number } }
+    | null
+    | undefined;
+  return drawn?.viewportBarRoom?.() ?? { width: 0, height: 0 };
+}
+
 /** An error the facade throws by name: `DOMException`'s. */
 /** A frame's navigation that came to a download its sandbox may not save. */
 class DownloadRefused extends Error {}
@@ -7685,7 +7695,8 @@ export class DomHost {
           let top: DomHost = this;
           while (top.frameParent) top = top.frameParent;
           const v = top._seams.viewport();
-          const head = `${this.sameOriginDomainWith(top) ? 'T' : 'X'}${v.width},${v.height},${v.scrollX},${v.scrollY}`;
+          const bars = barRoomOf(top._handle);
+          const head = `${this.sameOriginDomainWith(top) ? 'T' : 'X'}${v.width - bars.width},${v.height - bars.height},${v.scrollX},${v.scrollY}`;
           const lengths = marginLengths(margin);
           const parts = ids.map((id) => {
             const el = this._nodes.get(id);
@@ -7772,7 +7783,8 @@ export class DomHost {
     });
     const found = view?.intersectionsOf?.(elements, null, margin);
     const size = this._frameSize(doc);
-    const head = `D${size.width},${size.height}`;
+    const bars = barRoomOf(view);
+    const head = `D${size.width - bars.width},${size.height - bars.height}`;
     if (!view || !found) return [head, ...ids.map(() => '')].join(';');
     const scroll = view.viewportScroll?.() ?? { x: 0, y: 0 };
     const moved = (r: Rect): Rect => ({
@@ -14677,15 +14689,10 @@ export class DomHost {
       'viewportBars',
       function (op, a, b, c, d) {
         this.flush();
-        const handle = a
-          ? (this._s.drawn.get(this._node(a) as Document) as
-              | { viewportBarRoom?(): { width: number; height: number } }
-              | undefined)
-          : this._handle;
-        const room = handle?.viewportBarRoom?.();
-        return room && (room.width || room.height)
-          ? `${room.width},${room.height}`
-          : '';
+        const room = barRoomOf(
+          a ? this._s.drawn.get(this._node(a) as Document) : this._handle,
+        );
+        return room.width || room.height ? `${room.width},${room.height}` : '';
       },
     ],
     // a window's `requestResize()` (CSS Sizing 4, 5.3.2): its document's,

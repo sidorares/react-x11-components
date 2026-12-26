@@ -4,10 +4,11 @@
 // it, and are `scroll.test.ts`'s.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { act, cleanup, fireEvent, screen } from 'react-x11/test';
+import { act, cleanup, fireEvent, screen, waitFor } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 
 import { Html } from '../../src/html/index.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
 import { parseColor } from '../../src/html/css/values.js';
 import {
@@ -400,3 +401,80 @@ test("a press on a classic bar's track pages what it scrolls and a drag of its t
   await press(outer, 75, 250);
   assert.equal(pane(), 400, 'its thumb dragged to the end');
 });
+
+test('a box of no height has no room for a classic bar along its bottom', async () => {
+  const { node } = await render(
+    '<style>body{margin:0}div{overflow:scroll;width:100px}</style>' +
+      '<div id="none" style="height:0"></div>' +
+      '<div id="some" style="height:6px"></div>' +
+      '<div id="least" style="height:0;min-height:20px"></div>',
+    400,
+    CLASSIC,
+  );
+  const el = view(node);
+  assert.deepEqual(sizes(el, 'none'), [100, 0, 100 - BAR, 0]);
+  assert.deepEqual(sizes(el, 'some'), [100, 6, 100 - BAR, 0]);
+  assert.deepEqual(sizes(el, 'least'), [100, 20, 100 - BAR, 20 - BAR]);
+});
+
+test("the viewport's classic bars cover nothing it shows: a sticky box, what is scrolled to and an observer's root stop beside them", async () => {
+  // WPT's scrollIntoView-smooth, which came to rest a bar's width short
+  const { el } = await renderScrolled(
+    '<!doctype html><style>body{margin:0;width:1000px;height:1000px}' +
+      '#foot{position:sticky;bottom:0;height:10px}' +
+      '#far{position:absolute;left:600px;top:700px;width:50px;height:50px}' +
+      '</style><div style="height:900px"></div><div id="foot"></div>' +
+      '<div id="far"></div>',
+    200,
+    400,
+    CLASSIC,
+  );
+  const rect = (id: string) =>
+    el.elementRect(findById(el.document, id) as never)!;
+  const foot = rect('foot');
+  assert.equal(foot.y + foot.height, 200 - BAR);
+});
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  "a page scrolls to an element, and observes one, in what the viewport's classic bars leave of it",
+  async () => {
+    const { result, el } = await renderScrolled(
+      '<!doctype html><style>body{margin:0;width:1000px;height:1000px}' +
+        '#far{position:absolute;left:600px;top:700px;width:50px;height:50px}' +
+        '</style><div id="far"></div><p id="out"></p><script>' +
+        'var far = document.getElementById("far"), out = [];' +
+        'addEventListener("load", function () {' +
+        '  far.scrollIntoView({ block: "end", inline: "end" });' +
+        '  out.push(scrollX, scrollY);' +
+        '  far.scrollIntoView({ block: "center", inline: "center" });' +
+        '  out.push(scrollX, scrollY);' +
+        '  new IntersectionObserver(function (es) {' +
+        '    out.push(es[0].rootBounds.width, es[0].rootBounds.height);' +
+        '    document.getElementById("out").textContent = out.join(" ");' +
+        '  }).observe(far);' +
+        '});</script>',
+      200,
+      400,
+      { ...CLASSIC, scripts: true },
+    );
+    assert.ok(result);
+    const text = () =>
+      (findById(el.document, 'out')?.children[0] as { data?: string })?.data;
+    await waitFor(async () => {
+      await act();
+      assert.ok(text(), 'the observer has answered');
+    });
+    const [width, height] = [400 - BAR, 200 - BAR];
+    assert.equal(
+      text(),
+      [
+        650 - width,
+        750 - height,
+        625 - width / 2,
+        725 - height / 2,
+        width,
+        height,
+      ].join(' '),
+    );
+  },
+);

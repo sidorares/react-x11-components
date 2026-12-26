@@ -7456,10 +7456,10 @@ export function installDom(
       return {
         x: v.scrollX,
         y: v.scrollY,
-        maxX: Math.max(0, width - v.width),
-        maxY: Math.max(0, height - v.height),
-        width: v.width,
-        height: v.height,
+        maxX: Math.max(0, width - el.clientWidth),
+        maxY: Math.max(0, height - el.clientHeight),
+        width: el.clientWidth,
+        height: el.clientHeight,
         originX: 0,
         originY: 0,
       };
@@ -15209,19 +15209,20 @@ export function installDom(
       // which its own view scrolls, where it is not this one's
       const own = this.ownerDocument;
       const v = own === document ? viewport() : frameViewport(own);
+      const [barX, barY] = barRoom(own);
       const [mt, mr, mb, ml, pt, pr, pb, pl] = insets(null);
       const how = axes(own.documentElement);
       let byX = place(
         how.x,
         r[0] - ml - (v.scrollX + pl),
         r[2] + ml + mr,
-        v.width - pl - pr,
+        v.width - barX - pl - pr,
       );
       let byY = place(
         how.y,
         r[1] - mt - (v.scrollY + pt),
         r[3] + mt + mb,
-        v.height - pt - pb,
+        v.height - barY - pt - pb,
       );
       if (!moves.includes('x')) byX = 0;
       if (!moves.includes('y')) byY = 0;
@@ -57067,8 +57068,10 @@ export function installDom(
       // grown by the margin, for the viewport or a document as its root
       let rx = 0;
       let ry = 0;
-      let rw = v.width;
-      let rh = v.height;
+      // and less a classic scrollbar's room, which clips what is under it
+      const [barX, barY] = barRoom(document);
+      let rw = v.width - barX;
+      let rh = v.height - barY;
       // a frame's document for the root answers in its own viewport, which
       // no scroll of this one's moves
       let sx = v.scrollX;
