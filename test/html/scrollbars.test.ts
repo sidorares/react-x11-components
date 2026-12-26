@@ -10,6 +10,7 @@ import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
+import { appendChild, createElement } from '../../src/html/dom.js';
 import { parseColor } from '../../src/html/css/values.js';
 import {
   boxOf,
@@ -167,7 +168,7 @@ test("a container's units are of it without the bars that come and go, and a bar
     '<!doctype html><style>body{margin:0}.c{width:100px;height:40px;' +
       'container-type:size}.c>div{width:100cqw;height:80px}' +
       '#t{width:100cqw;height:100cqh}</style>' +
-      box('auto', 'overflow-y:auto') +
+      box('auto', 'overflow-y:auto').replace('<div ', '<div id="holder" ') +
       box('scroll', 'overflow-y:scroll') +
       box('stable', 'overflow-y:auto;scrollbar-gutter:stable') +
       box('t', 'position:relative'),
@@ -179,7 +180,7 @@ test("a container's units are of it without the bars that come and go, and a bar
     ['auto', 'scroll', 'stable', 't'].map((id) => boxOf(el, id).width),
     [100, 100 - BAR, 100 - BAR, 100],
   );
-  assert.equal(laid(el, 'auto').parent!.contentWidth, 100 - BAR, 'its bar');
+  assert.equal(laid(el, 'holder').contentWidth, 100 - BAR, 'its bar');
   assert.equal(boxOf(el, 't').height, 40);
   const body = el.document.children.find((c) => 'attribs' in c) as never;
   assert.equal(el.elementRect(body)!.width, 400, 'the page has no bar');
@@ -192,11 +193,20 @@ test('what a container query answers once a bar has shown is no change to run a 
       'inline-size}#in{height:80px;background-color:#000}' +
       '@container (max-width:99px){#in{background-color:#008000;' +
       'transition:2s steps(2,start) background-color}}</style>' +
-      '<div id="s"><div id="c"><div id="in"></div></div></div>',
+      '<div id="p"></div>',
     400,
     CLASSIC,
   );
   const el = view(node);
+  // put in a document already drawn, so none of it had a style before
+  const holder = findById(el.document, 'p')!;
+  const made = createElement('div', { id: 's' }, [
+    createElement('div', { id: 'c' }, [createElement('div', { id: 'in' })]),
+  ]);
+  appendChild(holder, made);
+  el.touchDocument([
+    { type: 'childList', target: holder, addedNodes: [made], removedNodes: [] },
+  ]);
   const read = el.computedStyle(findById(el.document, 'in') as never)!;
   assert.equal(
     (read as Record<string, string>)['background-color'],

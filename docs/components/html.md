@@ -13316,6 +13316,11 @@ gutter it always keeps (`scrollbar-gutter: stable`), as in Chrome, and count
 one that comes and goes.
 `getComputedStyle(el).width` counts the box's bar, as in Firefox, so a page
 that writes back what it read keeps the box as it was.
+A `ResizeObserver` is told of the content box the bar leaves, and a container
+query compares it; a container's units (`cqw`, `cqh`) leave out only a bar that
+always shows or whose room `scrollbar-gutter` keeps, as the viewport's do.
+A thumb let go of comes to rest at a snap position, and
+`scroll-state(scrolled)` reads a drag of one as no direction.
 A page laid out in a browser on Linux or Windows is laid out so; one on a Mac
 with a trackpad has overlay bars, which is why they are the default here.
 

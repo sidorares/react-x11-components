@@ -62119,11 +62119,13 @@ export function installDom(
     // what hides it until it is found is revealed first (7.4.6.4, step 3)
     if (el) revealAncestors(el);
     if (el?.isConnected) {
-      // an SVG document's scrolls none of those around it, as browsers have
-      // it (svgwg#1219; WPT's embedded-svg-document-fragment)
+      // an SVG document's scrolls none of those around it, nor, in a frame,
+      // the document itself (svgwg#1219; WPT's
+      // embedded-svg-document-fragment-*)
       fragmentKeepsIn = doc.documentElement?.localName === 'svg';
+      const framed = doc !== document || G.parent !== G;
       try {
-        el.scrollIntoView?.();
+        if (!fragmentKeepsIn || !framed) el.scrollIntoView?.();
       } finally {
         fragmentKeepsIn = false;
       }

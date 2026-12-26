@@ -8381,7 +8381,9 @@ export class HtmlViewNode extends Node {
         };
         // a build of subtrees changes the styles it is handed where they are
         if (!this._tree) began ??= 'nothing';
-        else if (cascade.readsContainers) began ??= new Map(this._tree.styles);
+        else if (cascade.queriesContainers || cascade.readsContainers) {
+          began ??= new Map(this._tree.styles);
+        }
         this._lastMade = null;
         this._stylesMoved();
         this._tree = build(true);
