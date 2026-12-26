@@ -64,6 +64,9 @@ export interface OldImage extends Placement {
   inkY: number;
   inkWidth: number;
   inkHeight: number;
+  /** Whether a frame of another origin is in it, whose pixels no filter
+   *  naming an SVG `<filter>` is run over. */
+  foreign?: boolean;
 }
 
 /** One name of a transition's: its element's image in the old state, and
