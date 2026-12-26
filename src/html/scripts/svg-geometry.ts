@@ -56,9 +56,15 @@ export interface SvgMeasure {
   /** What one of a relative unit comes to in an element's style, or the
    *  initial style's for none, in CSS pixels; null where there is none. */
   unit(el: Element | null, unit: string): number | null;
-  /** Whether an element's text runs down rather than across, by its
-   *  `writing-mode`; across where nothing says. */
-  vertical?(el: Element): boolean;
+  /** The way an element's text runs where it is not across, by its
+   *  `writing-mode`; null where it is. */
+  flow?(el: Element): TextFlow | null;
+  /** What `letter-spacing` and `word-spacing` put after a character. */
+  spacing?(el: Element, ch: string): number;
+  /** The order a text's characters are drawn in from its line's start, an
+   *  index each, by the bidi algorithm in the element's `direction`; null
+   *  where it is the order they are written in. */
+  order?(el: Element, text: string): number[] | null;
   /** An `<image>`'s natural size in CSS pixels, its sides null where it
    *  has none, or null where its image is not in. */
   imageSize?(el: Element): {
@@ -66,6 +72,17 @@ export interface SvgMeasure {
     height: number | null;
     ratio: number;
   } | null;
+}
+
+/** A line of text that does not run across (`SvgMeasure.flow`). */
+export interface TextFlow {
+  /** How far its line is turned from one that does, in degrees: 90 for one
+   *  that runs down, -90 for `sideways-lr`'s, which runs up. */
+  turn: number;
+  /** Whether its text is set about its line's middle: `vertical-*`. */
+  central: boolean;
+  /** Whether a character stands upright in it. */
+  upright(ch: string): boolean;
 }
 
 /** Where an outermost `<svg>`'s drawing is (`SvgMeasure.place`). */
@@ -615,7 +632,12 @@ export function pathLines(d: string, fine = 1): number[][] {
 }
 
 /** A shape's outline, as lines of points in its user units. */
-export function shapeLines(el: Element, measure: SvgMeasure): number[][] {
+export function shapeLines(
+  el: Element,
+  measure: SvgMeasure,
+  /** How much finer than a box needs a path's curves are cut. */
+  fine = 1,
+): number[][] {
   const em = measure.fontSize(el);
   const svg = viewportOf(el);
   const [pw, ph] = svg ? viewportSize(svg, measure) : [0, 0];
@@ -634,7 +656,7 @@ export function shapeLines(el: Element, measure: SvgMeasure): number[][] {
   };
   switch (tag(el)) {
     case 'path':
-      return pathLines(measure.pathData?.(el) ?? attr(el, 'd') ?? '');
+      return pathLines(measure.pathData?.(el) ?? attr(el, 'd') ?? '', fine);
     case 'rect': {
       // a negative size is an error, so `auto`, which for a rectangle is 0
       // (SVG 2, 10.2): a rectangle not drawn
@@ -1106,6 +1128,14 @@ interface Pen {
 /** What a text element and the `<tspan>`s in it take up. Each line, a `x`
  *  or a `y` starts a new one, is anchored by itself. */
 function textBox(el: Element, measure: SvgMeasure): Box | null {
+  const root = textRootOf(el);
+  if (root && placesText(root, measure)) {
+    let box: Box | null = null;
+    for (const c of placedChars(el, measure)) {
+      if (!c.hidden) box = union(box, charBox(c));
+    }
+    return box;
+  }
   const pen: Pen = { x: 0, y: 0, box: null };
   const anchorOf = (at: Element): string => {
     for (let up: AnyNode | null = at; up; up = up.parent) {
@@ -1221,6 +1251,26 @@ function placesChars(el: Element): boolean {
   return kids(el).some(placesChars);
 }
 
+/** Whether a `<text>`'s characters are placed one by one (`placedChars`):
+ *  `placesChars`, a line that does not run across, or one the bidi
+ *  algorithm orders. */
+const placesText = (text: Element, measure: SvgMeasure): boolean =>
+  placesChars(text) || !!measure.flow?.(text) || turnsAbout(text, measure);
+
+/** What the bidi algorithm may order: a letter of a right-to-left script,
+ *  or one of its controls. */
+const BIDI =
+  /[\u0590-\u08ff\u200e\u200f\u202a-\u202e\u2066-\u2069\ufb1d-\ufdff\ufe70-\ufefc]|[\ud802\ud803\ud83a\ud83b]/;
+
+/** Whether a `<text>` holds a bidi control, or runs from right to left. */
+function turnsAbout(text: Element, measure: SvgMeasure): boolean {
+  return (
+    !!measure.order &&
+    (styledProperty(text, 'direction', (at) => measure.shape?.(at)) === 'rtl' ||
+      /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(textOf(text)))
+  );
+}
+
 /** The element of a `<text>` whose text a point in the text's user units is
  *  over, the last drawn there of those `takes` says may be hit. */
 function textAt(
@@ -1231,26 +1281,24 @@ function textAt(
   takes: (el: Element) => boolean,
 ): Element | null {
   let over: Element | null = null;
-  if (!placesChars(text)) {
+  if (!placesText(text, measure)) {
     for (const run of textRuns(text, measure)) {
       if (within(run.box, x, y) && takes(run.el)) over = run.el;
     }
     return over;
   }
   for (const c of placedChars(text, measure)) {
-    const turn = (-c.rotate * Math.PI) / 180;
+    if (c.hidden) continue;
+    const [cos, sin] = turned(c.turn);
     const dx = x - c.x;
     const dy = y - c.y;
-    const along = dx * Math.cos(turn) - dy * Math.sin(turn);
-    const across = dx * Math.sin(turn) + dy * Math.cos(turn);
-    const inside = c.vertical
-      ? across >= 0 &&
-        across <= c.advance &&
-        Math.abs(along) <= (c.ascent + c.descent) / 2
-      : along >= 0 &&
-        along <= c.advance &&
-        across >= -c.ascent &&
-        across <= c.descent;
+    const along = dx * cos + dy * sin;
+    const across = dy * cos - dx * sin;
+    const inside =
+      along >= 0 &&
+      along <= c.advance &&
+      across >= -c.ascent &&
+      across <= c.descent;
     if (inside && takes(c.owner)) over = c.owner;
   }
   return over;
@@ -1493,19 +1541,40 @@ export function svgElementAt(
 }
 
 /** A character of a text element as it is laid out (SVG 2, 11.8), in the
- *  text's user units: where it starts on its baseline, how far it goes, how
- *  far above and below it reaches, and how far it is turned. */
+ *  text's user units: a cell on its line, whose line runs from its start,
+ *  turned with it. */
 export interface PlacedChar {
   /** The deepest element whose text it is. */
   owner: Element;
+  /** What is drawn there: the character with the marks that combine with
+   *  it, or nothing for one of those marks. */
+  text: string;
+  /** Where its cell starts, on its line. */
   x: number;
   y: number;
+  /** How far its cell goes along its line, its glyph's stretch in it. */
   advance: number;
+  /** How far its cell reaches above its line and below it. */
   ascent: number;
   descent: number;
+  /** The way its line runs there, in degrees. */
+  heading: number;
+  /** How far its cell is turned: with its line, and by its `rotate`. */
+  turn: number;
+  /** How far its glyph is turned: 90 less, where it stands upright in a
+   *  line that runs down. */
   rotate: number;
-  /** Whether it runs down. */
-  vertical: boolean;
+  /** Where its glyph's origin is from the cell's start in the glyph's own
+   *  axes, before it is stretched, and how far it is stretched along each
+   *  (`lengthAdjust`). */
+  origin: [number, number];
+  stretch: [number, number];
+  /** Whether it is on a path and past its end, or on none there is, where
+   *  it is drawn nowhere. */
+  hidden: boolean;
+  /** Whether its line's baseline is its own, and no `dominant-baseline`
+   *  moves its glyph: the middle of a line that runs down. */
+  central: boolean;
 }
 /** The text element an element of text is in. */
 function textRootOf(el: Element): Element | null {
@@ -1515,41 +1584,240 @@ function textRootOf(el: Element): Element | null {
   }
   return null;
 }
+
+/** An angle's cosine and sine, those of a quarter turn to the bit. */
+function turned(degrees: number): [number, number] {
+  const quarters = degrees / 90;
+  if (Number.isInteger(quarters)) {
+    const at = ((quarters % 4) + 4) % 4;
+    return [at === 0 ? 1 : at === 2 ? -1 : 0, at === 1 ? 1 : at === 3 ? -1 : 0];
+  }
+  const rad = (degrees * Math.PI) / 180;
+  return [Math.cos(rad), Math.sin(rad)];
+}
+
+/** What a character's cell takes up, in the text's user units. */
+export function charBox(c: PlacedChar): Box {
+  const [cos, sin] = turned(c.turn);
+  let x1 = Infinity;
+  let y1 = Infinity;
+  let x2 = -Infinity;
+  let y2 = -Infinity;
+  for (const along of [0, c.advance]) {
+    for (const across of [-c.ascent, c.descent]) {
+      const x = c.x + along * cos - across * sin;
+      const y = c.y + along * sin + across * cos;
+      x1 = Math.min(x1, x);
+      y1 = Math.min(y1, y);
+      x2 = Math.max(x2, x);
+      y2 = Math.max(y2, y);
+    }
+  }
+  return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
+}
+
+/** The path a `<textPath>` is on (SVG 2, 11.8.1): its `path`'s, as far as
+ *  that is path data, or else the shape its `href` names, through the
+ *  shape's own transform; from its other end where its `side` is right.
+ *  `scale` is what a length along it is multiplied by, by the shape's
+ *  `pathLength` (9.6.1). Null where there is none to be on. */
+interface TextLine {
+  lines: number[][];
+  length: number;
+  scale: number;
+}
+function lineOfPath(el: Element, measure: SvgMeasure): TextLine | null {
+  let lines: number[][] | null = null;
+  let scale = 1;
+  const own = attr(el, 'path');
+  if (own !== undefined) {
+    const cut = pathLines(own, 4).filter((line) => line.length >= 4);
+    const move = cut.length ? null : firstMove(own);
+    if (cut.length) lines = cut;
+    else if (move) lines = [move];
+  }
+  if (!lines) {
+    const href = (attr(el, 'href') ?? attr(el, 'xlink:href') ?? '').trim();
+    const shape = href.startsWith('#')
+      ? elementByIdIn(el, href.slice(1))
+      : null;
+    if (!shape || !SHAPES.test(tag(shape))) return null;
+    const matrix = ownTransform(shape, measure);
+    const drawn = shapeLines(shape, measure, 4);
+    lines = drawn.map((line) => {
+      const out: number[] = [];
+      for (let i = 0; i + 1 < line.length; i += 2) {
+        out.push(
+          matrix[0] * line[i] + matrix[2] * line[i + 1] + matrix[4],
+          matrix[1] * line[i] + matrix[3] * line[i + 1] + matrix[5],
+        );
+      }
+      return out;
+    });
+    if (!lines.some((line) => line.length)) return null;
+    const declared = attr(shape, 'pathLength')?.trim();
+    const said = declared ? Number(declared) : NaN;
+    // in the shape's own units, which its transform may stretch
+    if (said >= 0) scale = totalLength(drawn) / said;
+  }
+  if (attr(el, 'side')?.trim() === 'right') {
+    lines = lines
+      .map((line) => {
+        const out: number[] = [];
+        for (let i = line.length - 2; i >= 0; i -= 2) {
+          out.push(line[i], line[i + 1]);
+        }
+        return out;
+      })
+      .reverse();
+  }
+  return { lines, length: totalLength(lines), scale };
+}
+
+/** The point `distance` along an outline and the way it goes there, in
+ *  degrees; past an end, that end's. */
+function headingAt(
+  lines: number[][],
+  distance: number,
+): { x: number; y: number; angle: number } {
+  let left = Math.max(0, distance);
+  let last = { x: 0, y: 0, angle: 0 };
+  for (const line of lines) {
+    if (line.length >= 2) last = { x: line[0], y: line[1], angle: last.angle };
+    for (let i = 2; i + 1 < line.length; i += 2) {
+      const dx = line[i] - line[i - 2];
+      const dy = line[i + 1] - line[i - 1];
+      const step = Math.hypot(dx, dy);
+      if (!(step > 0)) continue;
+      const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (left <= step) {
+        const t = left / step;
+        return { x: line[i - 2] + dx * t, y: line[i - 1] + dy * t, angle };
+      }
+      left -= step;
+      last = { x: line[i], y: line[i + 1], angle };
+    }
+  }
+  return last;
+}
+
+/** A character that is drawn with the one before it: a combining mark, a
+ *  variation selector or a joiner. */
+const COMBINES = /^[\p{M}\u200d\ufe00-\ufe0f]$/u;
+
+/** A script whose letters are shaped by those beside them, whose advances
+ *  are read off the run they are in. */
+const SHAPED = /[\u0600-\u07bf\u0840-\u08ff\u0900-\u0dff\u0e00-\u109f]/;
+
+/** How far below its line the alphabetic baseline of a font goes, for the
+ *  baseline that is on the line (CSS Inline 3, 4), as ntk's `SvgView` sets
+ *  a run (`baselineShift`). */
+function baselineShift(
+  baseline: string | undefined,
+  ascent: number,
+  descent: number,
+  em: number,
+): number {
+  switch (baseline) {
+    case 'central':
+      return (ascent - descent) / 2;
+    case 'middle':
+      return 0.25 * em;
+    case 'hanging':
+      return 0.8 * ascent;
+    case 'mathematical':
+      return ascent / 2;
+    case 'text-before-edge':
+    case 'before-edge':
+    case 'text-top':
+      return ascent;
+    case 'text-after-edge':
+    case 'after-edge':
+    case 'text-bottom':
+    case 'ideographic':
+      return -descent;
+    default:
+      return 0;
+  }
+}
+
+/** Whether an element's text keeps its white space, by `white-space` or
+ *  the `xml:space` it is said by in SVG 1.1 (SVG 2, 11.7.1). */
+function keepsSpace(el: Element, styles: ShapeStylesOf): boolean {
+  const said = styledProperty(el, 'white-space', styles);
+  if (said) return /^(pre|pre-wrap|break-spaces)\b/.test(said);
+  for (let at: AnyNode | null = el; at instanceof Element; at = at.parent) {
+    const own = at.attribs['xml:space'];
+    if (own !== undefined) return own === 'preserve';
+  }
+  return false;
+}
+
 /**
- * A text element's characters as SVG 2 lays them out (11.8): its white
- * space collapsed as `xml:space` has it by default, each character at the
- * `x` and `y` an element's lists give it or where the one before ended,
- * moved by `dx` and `dy`, turned by `rotate`, and each chunk that starts
- * at an absolute position anchored by `text-anchor`. Each character is a
- * UTF-16 code unit, as the DOM counts them; a `textPath` is laid out as a
- * line.
+ * A text element's characters as SVG 2 lays them out (11.8, "SVG text layout
+ * algorithm"): its white space collapsed, each character where the bidi
+ * algorithm has it on one line, moved by `dx` and `dy`, stretched or spread
+ * to a `textLength`, put where the `x` and `y` lists say, each chunk that
+ * starts at such a place anchored by `text-anchor`, and what a `<textPath>`
+ * holds put on its path. Each character is a code point, a mark that
+ * combines with one drawn with it.
+ *
+ * What is along the line and what is across it are apart (`along`,
+ * `across`) until the end, so that a line that runs down is laid out as one
+ * that runs across is.
  */
 export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
   const root = textRootOf(el);
   if (!root) return [];
-  // the characters, each with the elements around it and its index in each
-  const chars: Array<{ ch: string; chain: Element[] }> = [];
+  const styles: ShapeStylesOf = (at) => measure.shape?.(at);
+  // the characters, each with the elements around it
+  const chars: Array<{ ch: string; chain: Element[]; path: Element | null }> =
+    [];
   let space = true;
-  const collect = (at: Element, chain: Element[]): void => {
+  const collect = (
+    at: Element,
+    chain: Element[],
+    path: Element | null,
+  ): void => {
+    const keep = keepsSpace(at, styles);
     for (const kid of at.children) {
       if (kid instanceof Text) {
-        for (const ch of kid.data.replace(/[\n\r]/g, '').replace(/\t/g, ' ')) {
-          if (ch === ' ' && space) continue;
+        const data = keep
+          ? kid.data.replace(/[\t\n\r]/g, ' ')
+          : kid.data.replace(/[\n\r]/g, '').replace(/\t/g, ' ');
+        for (const ch of data) {
+          if (ch === ' ' && space && !keep) continue;
           space = ch === ' ';
-          chars.push({ ch, chain });
+          chars.push({ ch, chain, path });
         }
       } else if (kid instanceof Element && !measure.hidden(kid)) {
-        collect(kid, [...chain, kid]);
+        const on = tag(kid) === 'textpath' ? kid : path;
+        collect(kid, [...chain, kid], on);
       }
     }
   };
-  collect(root, [root]);
-  while (chars.length && chars[chars.length - 1].ch === ' ') chars.pop();
-  // each element's first character, which its lists count from
+  collect(root, [root], null);
+  while (chars.length) {
+    const { ch, chain } = chars[chars.length - 1];
+    if (ch !== ' ' || keepsSpace(chain[chain.length - 1], styles)) break;
+    chars.pop();
+  }
+  const n = chars.length;
+  // each element's first character, which its lists count from, and last
   const firsts = new Map<Element, number>();
+  const lasts = new Map<Element, number>();
   chars.forEach((c, i) => {
-    for (const e of c.chain) if (!firsts.has(e)) firsts.set(e, i);
+    for (const e of c.chain) {
+      if (!firsts.has(e)) firsts.set(e, i);
+      lasts.set(e, i);
+    }
   });
+  const flow = measure.flow?.(root) ?? null;
+  // the axis a line runs along, and whether it runs up it
+  const down = flow !== null;
+  const back = flow?.turn === -90 ? -1 : 1;
+  const svg = viewportOf(root);
+  const [vw, vh] = svg ? viewportSize(svg, measure) : [0, 0];
   /** An element's list of lengths, `x` or `dx`, read once a layout. */
   const lists = new Map<Element, Map<string, number[]>>();
   const list = (e: Element, name: string): number[] => {
@@ -1558,25 +1826,20 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     let v = own.get(name);
     if (!v) {
       const em = measure.fontSize(e);
-      const raw = attr(e, name);
-      v =
-        raw === undefined
-          ? []
-          : raw
-              .trim()
-              .split(/[\s,]+/)
-              .filter(Boolean)
-              .map((t) => length(t, em, 0));
+      const of = name.endsWith('x') ? vw : vh;
+      const rel = relativeTo(e, measure);
+      v = (attr(e, name) ?? '')
+        .trim()
+        .split(/[\s,]+/)
+        .filter(Boolean)
+        .map((t) => length(t, em, of, rel));
       own.set(name, v);
     }
     return v;
   };
   /** A list's value for a character from the nearest element that has one. */
-  const valueFor = (
-    i: number,
-    chain: Element[],
-    name: string,
-  ): number | undefined => {
+  const valueFor = (i: number, name: string): number | undefined => {
+    const { chain } = chars[i];
     for (let k = chain.length - 1; k >= 0; k -= 1) {
       const e = chain[k];
       const v = list(e, name);
@@ -1586,7 +1849,8 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     return undefined;
   };
   /** `rotate`: an element's last value holds for the rest of its text. */
-  const rotateFor = (i: number, chain: Element[]): number => {
+  const rotateFor = (i: number): number => {
+    const { chain } = chars[i];
     for (let k = chain.length - 1; k >= 0; k -= 1) {
       const raw = attr(chain[k], 'rotate');
       if (raw === undefined) continue;
@@ -1597,60 +1861,328 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     }
     return 0;
   };
-  const out: PlacedChar[] = [];
-  const pen = { x: 0, y: 0 };
-  const chunks: number[] = [];
-  chars.forEach((c, i) => {
-    const owner = c.chain[c.chain.length - 1];
-    const vertical = measure.vertical?.(owner) ?? false;
-    const x = valueFor(i, c.chain, 'x');
-    const y = valueFor(i, c.chain, 'y');
-    if (x !== undefined || y !== undefined || i === 0) chunks.push(i);
-    if (x !== undefined) pen.x = x;
-    if (y !== undefined) pen.y = y;
-    pen.x += valueFor(i, c.chain, 'dx') ?? 0;
-    pen.y += valueFor(i, c.chain, 'dy') ?? 0;
-    const run = measure.text(owner, c.ch);
-    // down a line every character takes an em, as a sideways glyph does
-    const advance = vertical ? measure.fontSize(owner) : run.width;
-    out.push({
-      owner,
-      x: pen.x,
-      y: pen.y,
-      advance,
-      ascent: run.ascent,
-      descent: run.descent,
-      rotate: rotateFor(i, c.chain),
-      vertical,
+  /** A property as the nearest element around a character has it. */
+  const said = new Map<string, string | undefined>();
+  const ids = new Map<Element, number>();
+  const property = (e: Element, name: string): string | undefined => {
+    let id = ids.get(e);
+    if (id === undefined) ids.set(e, (id = ids.size));
+    const key = `${id} ${name}`;
+    if (!said.has(key)) said.set(key, styledProperty(e, name, styles));
+    return said.get(key);
+  };
+
+  // each character with the marks that combine with it, and what it takes
+  // up: a mark takes nothing
+  const measured = new Map<string, ReturnType<SvgMeasure['text']>>();
+  const sized = (e: Element, text: string): ReturnType<SvgMeasure['text']> => {
+    property(e, 'direction');
+    const key = `${ids.get(e)} ${text}`;
+    let m = measured.get(key);
+    if (!m) measured.set(key, (m = measure.text(e, text)));
+    return m;
+  };
+  const texts: string[] = [];
+  const middle: boolean[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const before = i > 0 ? chars[i - 1].ch : '';
+    const joins =
+      i > 0 &&
+      chars[i].ch !== ' ' &&
+      before !== ' ' &&
+      (COMBINES.test(chars[i].ch) || before === '\u200d');
+    middle.push(joins);
+    texts.push(joins ? '' : chars[i].ch);
+    if (joins) {
+      let base = i - 1;
+      while (base > 0 && middle[base]) base -= 1;
+      texts[base] += chars[i].ch;
+    }
+  }
+  const upright: boolean[] = [];
+  const advances: number[] = [];
+  const after: number[] = [];
+  /** Where the run of shaped letters a character is in starts. */
+  let run = 0;
+  for (let i = 0; i < n; i += 1) {
+    const { ch, chain } = chars[i];
+    const owner = chain[chain.length - 1];
+    const stands = flow?.upright(ch) ?? false;
+    upright.push(stands);
+    const shaped = SHAPED.test(ch);
+    const goesOn =
+      shaped &&
+      i > 0 &&
+      i - run < 64 &&
+      SHAPED.test(chars[i - 1].ch) &&
+      chars[i - 1].chain === chain;
+    if (!goesOn) run = i;
+    let advance = 0;
+    if (!middle[i]) {
+      if (stands) advance = measure.fontSize(owner);
+      else if (goesOn) {
+        // as far as the run of it comes to with it, less without
+        const text = texts.slice(run, i + 1).join('');
+        const so = texts.slice(run, i).join('');
+        advance = Math.max(
+          0,
+          sized(owner, text).width - sized(owner, so).width,
+        );
+      } else advance = sized(owner, texts[i]).width;
+    }
+    advances.push(advance);
+    after.push(middle[i] ? 0 : (measure.spacing?.(owner, ch) ?? 0));
+  }
+
+  // where the bidi algorithm has each on one line
+  const along = new Array<number>(n).fill(0);
+  const across = new Array<number>(n).fill(0);
+  const all = chars.map((c) => c.ch).join('');
+  const order = BIDI.test(all) || turnsAbout(root, measure)
+    ? (measure.order?.(root, all) ?? null)
+    : null;
+  let pen = 0;
+  if (order) {
+    // an index of a code unit each, of which the characters here are points
+    const units: number[] = [];
+    chars.forEach((c, i) => {
+      for (let u = 0; u < c.ch.length; u += 1) units.push(i);
     });
-    if (vertical) pen.y += advance;
-    else pen.x += advance;
-  });
-  // each chunk anchored as its first character's element says
+    const seen = new Set<number>();
+    for (const unit of order) {
+      const i = units[unit];
+      if (i === undefined || seen.has(i)) continue;
+      seen.add(i);
+      along[i] = pen;
+      pen += advances[i] + after[i];
+    }
+  } else {
+    for (let i = 0; i < n; i += 1) {
+      along[i] = pen;
+      pen += advances[i] + after[i];
+    }
+  }
+
+  // `dx` and `dy`, which add up until a list says a place
+  const [nameAlong, nameAcross] = down ? ['y', 'x'] : ['x', 'y'];
+  const placeAlong: Array<number | undefined> = [];
+  const placeAcross: Array<number | undefined> = [];
+  const byAlong: number[] = [];
+  const byAcross: number[] = [];
+  let da = 0;
+  let dc = 0;
+  for (let i = 0; i < n; i += 1) {
+    const a = middle[i] ? undefined : valueFor(i, nameAlong);
+    const c = middle[i] ? undefined : valueFor(i, nameAcross);
+    placeAlong.push(a === undefined ? undefined : a * back);
+    placeAcross.push(c);
+    if (a !== undefined) da = 0;
+    if (c !== undefined) dc = 0;
+    if (!middle[i]) {
+      da += (valueFor(i, `d${nameAlong}`) ?? 0) * back;
+      dc += valueFor(i, `d${nameAcross}`) ?? 0;
+    }
+    byAlong.push(da);
+    byAcross.push(dc);
+  }
+
+  // `textLength`, an element's after those of what it holds
+  const stretch = new Array<number>(n).fill(1);
+  /** The outermost element so far whose `textLength` a character is in. */
+  const fitted = new Array<Element | null>(n).fill(null);
+  const fit = (node: Element): void => {
+    for (const kid of kids(node)) if (firsts.has(kid)) fit(kid);
+    const raw = attr(node, 'textLength')?.trim();
+    const from = firsts.get(node);
+    const to = lasts.get(node);
+    if (!raw || from === undefined || to === undefined) return;
+    const want = length(
+      raw,
+      measure.fontSize(node),
+      down ? vh : vw,
+      relativeTo(node, measure),
+    );
+    if (!(want >= 0) || !/^[+.\d]/.test(raw)) return;
+    let a = Infinity;
+    let b = -Infinity;
+    for (let k = from; k <= to; k += 1) {
+      const at = along[k] + byAlong[k];
+      a = Math.min(a, at);
+      b = Math.max(b, at + advances[k]);
+    }
+    let room = want - (b - a);
+    if (attr(node, 'lengthAdjust')?.trim() === 'spacingAndGlyphs') {
+      if (!(b > a)) return;
+      const by = want / (b - a);
+      for (let k = from; k <= to; k += 1) {
+        along[k] = a + (along[k] + byAlong[k] - a) * by - byAlong[k];
+        advances[k] *= by;
+        stretch[k] *= by;
+      }
+    } else {
+      // room between each two of its characters, what an element in it with
+      // a `textLength` of its own holds being one of them; from its line's
+      // start, whichever way it reads
+      const units: number[] = [];
+      for (let k = from; k <= to; k += 1) {
+        const inner = fitted[k];
+        if (middle[k] || (inner && k > from && fitted[k - 1] === inner)) {
+          continue;
+        }
+        units.push(k);
+      }
+      if (units.length > 1) {
+        const visual = units.slice().sort((p, q) => along[p] - along[q]);
+        const by = room / (units.length - 1);
+        const shifts = new Map(visual.map((k, at) => [k, by * at]));
+        let shift = 0;
+        for (let k = from; k <= to; k += 1) {
+          shift = shifts.get(k) ?? shift;
+          along[k] += shift;
+        }
+      } else room = 0;
+    }
+    // and what is after it goes on from where it ends now, as every engine
+    // has it
+    for (let k = to + 1; k < n; k += 1) along[k] += room;
+    for (let k = from; k <= to; k += 1) fitted[k] = node;
+  };
+  fit(root);
+
+  // `x` and `y`: a place each, and each a chunk's start. What a
+  // `<textPath>` holds starts at its path's, and what is after one where
+  // its path ends
+  const paths = new Map<Element, TextLine | null>();
+  const pathOf = (e: Element): TextLine | null => {
+    let line = paths.get(e);
+    if (line === undefined) paths.set(e, (line = lineOfPath(e, measure)));
+    return line;
+  };
+  const chunks: number[] = [];
+  let sa = 0;
+  let sc = 0;
+  for (let i = 0; i < n; i += 1) {
+    let a = placeAlong[i];
+    let c = placeAcross[i];
+    const { path } = chars[i];
+    const was = i > 0 ? chars[i - 1].path : null;
+    if (path) {
+      // no place across a path's line is anywhere on it
+      c = undefined;
+      if (path !== was) {
+        a ??= 0;
+        c = 0;
+      }
+    } else if (was && !middle[i]) {
+      const line = pathOf(was);
+      const end = line && headingAt(line.lines, line.length);
+      if (end) {
+        a ??= (down ? end.y : end.x) * back;
+        c ??= down ? end.x : end.y;
+      }
+    } else if (i === 0) {
+      a ??= 0;
+      c ??= 0;
+    }
+    if (a !== undefined || c !== undefined) chunks.push(i);
+    if (a !== undefined) sa = a - along[i];
+    if (c !== undefined) sc = c;
+    along[i] += sa + byAlong[i];
+    across[i] = sc + byAcross[i];
+  }
+
+  // each chunk anchored as its first character's element says, by the end
+  // its text starts at
+  const rtl = property(root, 'direction') === 'rtl';
   chunks.forEach((start, k) => {
-    const end = k + 1 < chunks.length ? chunks[k + 1] : out.length;
-    if (end <= start) return;
-    let anchor = 'start';
-    for (
-      let up: AnyNode | null = out[start].owner;
-      up instanceof Element;
-      up = up.parent
-    ) {
-      const a = inheritedProperty(up, 'text-anchor');
-      if (a) {
-        anchor = a;
-        break;
+    const end = k + 1 < chunks.length ? chunks[k + 1] : n;
+    const { chain } = chars[start];
+    const anchor = property(chain[chain.length - 1], 'text-anchor') ?? 'start';
+    let a = Infinity;
+    let b = -Infinity;
+    for (let i = start; i < end; i += 1) {
+      a = Math.min(a, along[i]);
+      b = Math.max(b, along[i] + advances[i]);
+    }
+    const at = along[start];
+    const shift =
+      anchor === 'middle'
+        ? at - (a + b) / 2
+        : (anchor === 'end') === rtl
+          ? at - a
+          : at - b;
+    if (shift) for (let i = start; i < end; i += 1) along[i] += shift;
+  });
+
+  // and each where that is, or that far along its path
+  const offsets = new Map<Element, number>();
+  const offsetOf = (e: Element, line: TextLine): number => {
+    let offset = offsets.get(e);
+    if (offset === undefined) {
+      const raw = attr(e, 'startOffset')?.trim() ?? '0';
+      const em = measure.fontSize(e);
+      offset = length(raw, em, line.length, relativeTo(e, measure));
+      // a `pathLength` of 0 puts any but 0 past its end (SVG 2, 9.6.1)
+      if (offset && !raw.endsWith('%')) offset *= line.scale;
+      offsets.set(e, offset);
+    }
+    return offset;
+  };
+  const out: PlacedChar[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const { chain, path } = chars[i];
+    const owner = chain[chain.length - 1];
+    const em = measure.fontSize(owner);
+    const m = sized(owner, texts[i] || ' ');
+    const rotate = rotateFor(i);
+    const advance = advances[i];
+    let heading = flow?.turn ?? 0;
+    let x = down ? across[i] : along[i];
+    let y = down ? along[i] * back : across[i];
+    let hidden = false;
+    if (path) {
+      const line = pathOf(path);
+      if (!line) hidden = true;
+      else {
+        const mid = along[i] + advance / 2 + offsetOf(path, line);
+        // no font sets a character finer than this
+        hidden = !(mid >= -1e-6 && mid <= line.length + 1e-6);
+        const at = headingAt(line.lines, mid === mid ? mid : 0);
+        if (flow) heading += at.angle - 90;
+        else heading = at.angle;
+        const [cos, sin] = turned(heading);
+        const off = across[i];
+        x = at.x - (advance / 2) * cos + (down ? off * sin : -off * sin);
+        y = at.y - (advance / 2) * sin + (down ? -off * cos : off * cos);
       }
     }
-    if (anchor !== 'middle' && anchor !== 'end') return;
-    let length = 0;
-    for (let i = start; i < end; i += 1) length += out[i].advance;
-    const shift = anchor === 'middle' ? length / 2 : length;
-    for (let i = start; i < end; i += 1) {
-      if (out[i].vertical) out[i].y -= shift;
-      else out[i].x -= shift;
-    }
-  });
+    // a glyph on its line's baseline, or about the middle of its line
+    const central = flow?.central ?? false;
+    const baseline =
+      ownProperty(owner, 'alignment-baseline') ??
+      property(owner, 'dominant-baseline');
+    const shift = central
+      ? (m.ascent - m.descent) / 2
+      : baselineShift(baseline, m.ascent, m.descent, em);
+    out.push({
+      owner,
+      text: texts[i],
+      x,
+      y,
+      advance,
+      ascent: m.ascent - shift,
+      descent: m.descent + shift,
+      heading,
+      turn: heading + rotate,
+      rotate: heading + rotate - (upright[i] ? 90 : 0),
+      origin: upright[i]
+        ? [-m.width / 2, (em - m.ascent - m.descent) / 2 + m.ascent]
+        : [0, central ? shift : 0],
+      stretch: upright[i] ? [1, stretch[i]] : [stretch[i], 1],
+      hidden,
+      central,
+    });
+  }
   if (root === el) return out;
   // an element's own: the characters it holds, those of what is in it too
   return out.filter((_, i) => chars[i].chain.includes(el));
@@ -2069,22 +2601,36 @@ export function svgAnswer(
           : 0,
       ];
     }
-    case 'textLength':
+    case 'textLength': {
+      // what its characters advance by, a stretch of their glyphs in it and
+      // room `textLength` puts between them not (SVG 2, 11.13.1)
+      const root = textRootOf(el);
+      if (root && placesText(root, measure)) {
+        let sum = 0;
+        for (const c of placedChars(el, measure)) sum += c.advance;
+        return [sum];
+      }
       return [measure.text(el, el.children.map(textOf).join('')).width];
-    // an element of text's characters as they are laid out, seven numbers
-    // a character: where it starts, how far it goes, how far it reaches up
-    // and down, its turn and whether it runs down (`placedChars`)
+    }
+    // an element of text's characters as they are laid out, ten numbers a
+    // character: where it starts, how far it goes, where it ends, its box
+    // and how far its glyph is turned (`placedChars`)
     case 'chars': {
       const out: number[] = [];
       for (const c of placedChars(el, measure)) {
+        const [cos, sin] = turned(c.heading);
+        const box = charBox(c);
         out.push(
           c.x,
           c.y,
           c.advance,
-          c.ascent,
-          c.descent,
+          c.x + c.advance * cos,
+          c.y + c.advance * sin,
+          box.x,
+          box.y,
+          box.width,
+          box.height,
           c.rotate,
-          c.vertical ? 1 : 0,
         );
       }
       return out;
