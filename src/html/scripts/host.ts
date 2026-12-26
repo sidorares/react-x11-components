@@ -272,6 +272,7 @@ import {
   BACKGROUND_LONGHANDS,
   backgroundLonghands,
   collapseBackgrounds,
+  positionLonghands,
 } from '../css/background-shorthand.js';
 import { eventPath, retarget, shadowIncludingHolds } from './event-path.js';
 import { NO_MODIFIERS } from '../dom-events.js';
@@ -411,6 +412,7 @@ import {
 import type { SpeculationRuleSet } from './speculation-rules.js';
 import type { AgentCluster } from './agent-cluster.js';
 import {
+  ENTRY_TIMES,
   navigationFields,
   resourceEntry,
   serverTimingOf,
@@ -418,6 +420,7 @@ import {
 import type {
   ResourceClock,
   ResourceContext,
+  ResourceEntryRecord,
   ResourceHop,
 } from '../resource-timing.js';
 import { XAttr, compileXPath, evaluateXPath, prefixesIn } from './xpath.js';
@@ -807,6 +810,8 @@ export interface FetchRequest {
   through?: string[];
   /** A navigation the user's activation made (`Sec-Fetch-User`). */
   user?: boolean;
+  /** A navigation that is a reload, which a worker's `fetch` event says. */
+  reload?: boolean;
   /** Its origin (Fetch, a request's origin), where `opaqueOrigin` says
    *  `null` only because a redirect through another origin tainted it:
    *  `Sec-Fetch-Site` is reckoned from the origin, which a redirect does not
@@ -1017,6 +1022,13 @@ export interface FetchResponse {
    *  response's range-requested flag): an opaque one is no answer
    *  to a request with none, which a worker can hand it to. */
   rangeRequested?: boolean;
+  /** Where the network answered it from, where that is a cache, a 304's
+   *  answer to one it asked about among them: what a page's resource timing
+   *  entry says. */
+  cached?: 'memory' | 'disk' | 'revalidated';
+  /** When the first informational (1xx) response to it came, on the clock a
+   *  page reads (`performance.now()`), if any. */
+  interimAt?: number;
 }
 
 /** A page's request as the facade hands it over, with what decides
@@ -1981,7 +1993,7 @@ export async function wholeBytes(response: FetchResponse): Promise<Uint8Array> {
 }
 
 /** Bytes as one piece. */
-function joinBytes(pieces: Uint8Array[]): Uint8Array {
+export function joinBytes(pieces: Uint8Array[]): Uint8Array {
   let size = 0;
   for (const piece of pieces) size += piece.length;
   const whole = new Uint8Array(size);
@@ -3030,6 +3042,13 @@ function declarationsIn(block: string | null | undefined) {
         return background.map(([prop, v]) => ({ ...d, prop, value: v }));
       }
     }
+    // and a position its two axes, where it says one
+    if (d.prop === 'background-position') {
+      const position = positionLonghands(value);
+      if (position) {
+        return position.map(([prop, v]) => ({ ...d, prop, value: v }));
+      }
+    }
     // and `mask`, where the layers' grammar reads it (`collapseMasks`)
     if (d.prop === 'mask') {
       const specified = specifiedValue('mask', value);
@@ -3123,6 +3142,7 @@ function supersededBackgrounds<D extends { prop: string; important: boolean }>(
   decls: D[],
 ): D[] {
   const longhand = (prop: string) =>
+    prop === 'background-position' ||
     (BACKGROUND_LONGHANDS as readonly string[]).includes(prop);
   if (!decls.some((d) => d.prop === 'background')) return decls;
   const covers = (d: D) => d.prop === 'background' || longhand(d.prop);
@@ -4241,6 +4261,19 @@ type Pseudos = Record<
 >;
 
 /** What an entry into the page answers: the engine's `call`. */
+/** A module's fetch options as the runner hands them to the engine, which
+ *  keeps them by module (`ModuleReferrer`): the element of its graph's root,
+ *  whose CORS setting and nonce its imports are fetched with, and the
+ *  referrer policy they are fetched under — the root's `referrerpolicy`, or
+ *  what a module's response set in its place. */
+export interface ModuleOptions {
+  element: Element | null;
+  policy: string;
+  /** A module preload's `integrity`, which its own body is held to and
+   *  nothing it imports is. */
+  integrity?: string;
+}
+
 export interface Entries {
   call(entry: string, input: unknown): Primitive;
   /** Host work that makes several entries in a row, run under one watchdog
@@ -4270,6 +4303,9 @@ export interface Entries {
    *  of `script`'s id its `currentScript` (`ScriptEngine.exec`): whether
    *  it ran to its end. */
   exec?(code: string, url: string, script: number): boolean;
+  /** Run the realm's microtasks now, where the page's code has returned to
+   *  the one entry under way (`ScriptEngine.checkpoint`). */
+  checkpoint?(): void;
   /** Whether this realm's code is running (`ScriptEngine.running`): where
    *  it is not, what calls into it is another realm's. */
   readonly running?: boolean;
@@ -4280,7 +4316,11 @@ export interface Entries {
   readonly frozen?: boolean;
   /** A module preload's module, fetched into the realm's module map
    *  (`ScriptEngine.preloadModule`): whether it came. */
-  preloadModule?(url: string, type?: ModuleType): Promise<boolean>;
+  preloadModule?(
+    url: string,
+    type?: ModuleType,
+    options?: ModuleOptions,
+  ): Promise<boolean>;
 }
 
 /**
@@ -7925,7 +7965,7 @@ export class DomHost {
     const doc = this._nodes.get(id);
     if (!(doc instanceof Document) || !this._frameOf.has(doc)) return '0 0';
     const size = this._frameSize(doc);
-    return `${size.width} ${size.height} ${v.dpr} ${this._frameScheme(doc)}`;
+    return `${size.width} ${size.height} ${this._dprOf(doc)} ${this._frameScheme(doc)}`;
   }
 
   /** The view a point of a document's viewport is hit-tested in, and that
@@ -7954,13 +7994,12 @@ export class DomHost {
    *  worked out (`_frameComputed`), in the look a frame is styled in. */
   private _frameMedia(doc: Document, query: string): boolean {
     const size = this._frameSize(doc);
-    const page = this._seams.viewport();
     return mediaMatches(
       [parseMediaQuery(query)],
       size.width,
       this._frameScheme(doc),
       size.height,
-      page.dpr,
+      this._dprOf(doc),
       false,
       true,
       this._screen(),
@@ -8668,7 +8707,9 @@ export class DomHost {
       if (!canvas && tagOf(at) === 'canvas') canvas = at;
       if (!canvas) between.push(at);
     }
-    if (drawing) return visible(drawing, asks);
+    // a drawing's own element is asked for as itself, above: one in a
+    // `<defs>`, or in what a style hides, is no focusable area (SVG 2, 15.6)
+    if (drawing) return namespaceOf(el) !== SVG_NS && visible(drawing, asks);
     if (!canvas || !visible(canvas, asks)) return false;
     return between.every(
       (at) => this._handle.computedStyle(at)?.display !== 'none',
@@ -10527,14 +10568,11 @@ export class DomHost {
       },
     ],
     [
-      // the realm's microtasks run now, from inside an op of a host's entry
-      // whose page code has returned: `__drain` called from inside an op is
-      // run as a script, and every script run in the context ends in a
-      // checkpoint (`ScriptEngine.call`). Asked only where HTML's checkpoint
-      // falls between two dispatches of one host task (`takeCapture`)
+      // the microtask checkpoint after a callback of an event a host's task
+      // dispatches (`dispatchTask`)
       'microtaskCheckpoint',
       function (op, a, b, c, d) {
-        this.entries?.call('__drain', []);
+        this.entries?.checkpoint?.();
         return null;
       },
     ],
@@ -10818,6 +10856,16 @@ export class DomHost {
       'longhands',
       function (op, a, b, c, d) {
         return fieldsOfProperty(text(a)).join(',');
+      },
+    ],
+    // a keyframe's value as `getKeyframes()` serializes it: in the form a
+    // declaration block keeps it in, and null where that is none of the
+    // property's grammar's to say
+    [
+      'keyframeValue',
+      function (op, a, b, c, d) {
+        const value = closeBrackets(text(b));
+        return (value && specifiedValue(blockName(text(a)), value)) || null;
       },
     ],
     [
@@ -13697,6 +13745,16 @@ export class DomHost {
         return `${size.width} ${size.height}`;
       },
     ],
+    // its `devicePixelRatio`, laid out first, as a script's change to its
+    // frame's `zoom` is there at once
+    [
+      'frameDpr',
+      function (op, a, b, c, d) {
+        this.flush();
+        this._handle.layoutNow?.();
+        return this._dprOf(this._node(a) as Document);
+      },
+    ],
     // a media query, as a frame's document in this realm answers it: at
     // its own viewport, and not the page's
     [
@@ -14287,7 +14345,8 @@ export class DomHost {
       'atViewport',
       function (op, a, b, c, d) {
         this.flush();
-        const element = this._element(a);
+        // what is inside an `<svg>` moves with the drawing's box
+        const element = svgStandIn(this._element(a));
         const moves = this._handle.viewportMoves?.(element);
         if (moves !== undefined) return moves;
         return this._handle.drawnAtViewport?.(element) === true ? '' : 'xy';
@@ -14313,8 +14372,10 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.flush();
         return (
-          this._handle.scrollMoves?.(this._element(a), this._element(b)) !==
-          false
+          this._handle.scrollMoves?.(
+            this._element(a),
+            svgStandIn(this._element(b)),
+          ) !== false
         );
       },
     ],
@@ -19553,6 +19614,30 @@ export class DomHost {
     return z > 0 && Number.isFinite(z) ? z : 1;
   }
 
+  /** A frame's effective zoom, in the view that draws it: what its document
+   *  is laid out at beside the document around it. */
+  frameZoom(frame: Element): number {
+    const view = this._drawing(frame) as
+      (HtmlHandle & Partial<HandleInternals>) | null;
+    const z = view?.effectiveZoom?.(frame) ?? 1;
+    return z > 0 && Number.isFinite(z) ? z : 1;
+  }
+
+  /** The device pixels of a CSS pixel in a document this realm runs
+   *  (CSSOM View 4.1, `devicePixelRatio`): the window's, by the zoom of each
+   *  frame down to it (CSS Viewport 1, 5.4). */
+  private _dprOf(doc: Document): number {
+    let dpr = this._seams.viewport().dpr;
+    let at: AnyNode = doc;
+    for (let steps = 0; at !== this.document && steps < 64; steps += 1) {
+      const frame = this._frameOf.get(at as Document);
+      if (!frame) break;
+      dpr *= this.frameZoom(frame);
+      at = shadowIncludingRoot(frame);
+    }
+    return dpr;
+  }
+
   /**
    * The caret a press at a logical window point would put on the element
    * the hit test found there, where that is no text the document draws
@@ -20425,7 +20510,7 @@ export class DomHost {
       this._blankInitiators.set(frame, initiator);
       this._blankInitiated.set(frame, initiator);
     } else this._blankInitiators.delete(frame);
-    this._loadFrame(frame, true, post);
+    this._loadFrame(frame, true, post, false, null, how === 'reload');
   }
 
   /**
@@ -21119,6 +21204,9 @@ export class DomHost {
     /** What a lazy `<iframe>`'s navigation was waiting with, as it resumes:
      *  its address and what it read, as they were when it began to wait. */
     resumed: LazyFrame | null = null,
+    /** Whether it is a reload: its request says so to a worker, and is
+     *  asked of the server again (HTML 7.4.5, the reload-navigation flag). */
+    reload = false,
   ): void {
     if (!resumed && this._waitsLazily(frame, navigated, post)) return;
     // what the document it brings may use is what the frame said as its
@@ -21483,6 +21571,7 @@ export class DomHost {
               mode: 'navigate',
               credentials: 'include',
               destination: frameDestination(frame),
+              ...(reload ? { reload: true, cache: 'no-cache' } : {}),
               // the cookies of a document that keeps its storage access
               ...(this._s.storageAccessCarried.get(frame) === originOf(src)
                 ? { storageAccess: true }
@@ -23687,6 +23776,8 @@ export class DomHost {
       void Promise.resolve().then(() => tell('error'));
       return;
     }
+    // one whose `media` holds nowhere is no preload (`hostPreload`)
+    if (sheetConditions(el.attribs.media ?? '') === false) return;
     let url: string;
     try {
       url = this._resolve(href);
@@ -23700,7 +23791,14 @@ export class DomHost {
       // of the module type its `as` names: `json`, `style` and `text` are
       // a JSON, a CSS and a text module's, and any other a script's
       const type = MODULE_PRELOAD_TYPES[as] ?? 'javascript';
-      preload.call(this.entries, url, type).then(
+      // under the link's `crossorigin`, `nonce`, `integrity` and
+      // `referrerpolicy` (HTML 4.6.7.13, its script fetch options)
+      const options = {
+        element: el,
+        policy: '',
+        integrity: el.attribs.integrity ?? '',
+      };
+      preload.call(this.entries, url, type, options).then(
         (came) => tell(came ? 'load' : 'error'),
         () => tell('error'),
       );
@@ -26688,7 +26786,14 @@ export class DomHost {
         this._s.containers.get(doc) ?? parentRealm._containerAttributes(frame);
       const list = containerPolicy(container, parentOrigin).get(feature);
       value = list
-        ? allowlistMatches(list, origin)
+        ? allowlistMatches(list, origin) ||
+          // `'src'` of a `data:` URL is the document it brought, which no
+          // origin says, and none the frame went to after (WPT's
+          // iframe-allow)
+          (origin === 'null' &&
+            list.src === 'null' &&
+            container.data !== undefined &&
+            parentRealm._frameAt.get(frame) === container.data)
         : defaultAllowlist(feature) === '*' ||
           (origin !== 'null' && origin === parentOrigin);
     }
@@ -26748,11 +26853,14 @@ export class DomHost {
     const iframe = frame.name === 'iframe';
     const ownerOrigin = this._docOrigin(this._ownerOf(frame));
     let declared = ownerOrigin;
+    let data: string | undefined;
     if (this._frameSandbox(frame) & SB_ORIGIN) declared = 'null';
     else if (iframe && frame.attribs.srcdoc === undefined) {
       const raw = frame.attribs.src;
       if (raw !== undefined) {
-        declared = originOf(this._resolve(raw.trim(), frame, true)) || declared;
+        const url = this._resolve(raw.trim(), frame, true);
+        declared = originOf(url) || declared;
+        if (/^data:/i.test(url)) data = url;
       }
     }
     return {
@@ -26760,6 +26868,7 @@ export class DomHost {
       allow: frame.attribs.allow ?? '',
       allowfullscreen: frame.attribs.allowfullscreen !== undefined,
       declared,
+      data,
     };
   }
 
@@ -27530,10 +27639,28 @@ export class DomHost {
         ...context,
         origin: this._origin(),
       });
-      if (record) this.entries?.call('__resourceTiming', [record]);
+      if (record) this._entryMade(record);
     } catch (error) {
       this._seams.log('warn', `A resource timing entry was not made: ${error}`);
     }
+  }
+
+  /** Where the realm's `performance.now()` counts from on this thread's
+   *  clock: 0 for a document's, and where a worker was made for a worker's,
+   *  whose thread may have been waiting for one since long before. */
+  clockFrom = 0;
+
+  /** A resource timing entry told, its times moved from `later` before this
+   *  thread's clock to the realm's own. */
+  private _entryMade(record: ResourceEntryRecord, later = 0): void {
+    const moved = later - this.clockFrom;
+    if (moved) {
+      for (const key of ENTRY_TIMES) {
+        // never to 0 or before it, which says there was no such time
+        if (record[key]) record[key] = Math.max(record[key] + moved, 0.005);
+      }
+    }
+    this.entries?.call('__resourceTiming', [record]);
   }
 
   /** A resource the document's host fetched for it, timed as it went
@@ -27589,7 +27716,16 @@ export class DomHost {
       status: response.status,
       headers: response.headers,
       ...(isPreflight(request) ? { preflight: true } : {}),
+      ...(response.interimAt !== undefined && {
+        interimAt: response.interimAt,
+      }),
     });
+    // the last hop's, which the entry tells of
+    if (clock) {
+      const { cached } = response;
+      clock.revalidated = cached === 'revalidated';
+      clock.cache = cached === 'revalidated' ? undefined : cached;
+    }
     return response;
   }
 
@@ -28724,6 +28860,7 @@ export class DomHost {
       hop.answered = performance.now();
       hop.status = fetched.status;
       hop.headers = fetched.headers;
+      hop.interimAt = fetched.interimAt;
     }
     if (cuts) {
       const disposition = headerOf(fetched.headers, 'content-disposition');
@@ -28766,6 +28903,11 @@ export class DomHost {
     const source = this._referrerSource(request.referrerSource);
     return {
       ...rest,
+      // in its header list before a worker hears of it, where the page set
+      // none (Fetch, "fetch", step 12)
+      headers: rest.headers.some(([k]) => k.toLowerCase() === 'accept')
+        ? rest.headers
+        : [...rest.headers, ['accept', '*/*']],
       referrer:
         source === null
           ? ''
@@ -28858,6 +29000,8 @@ export class DomHost {
     url: string,
     location: string | null,
     status: number,
+    /** Its body, which a navigation that is sent nowhere shows. */
+    bytes?: Uint8Array,
   ): FetchResponse {
     const told: FetchResponse = {
       url: url.split('#')[0],
@@ -28871,7 +29015,12 @@ export class DomHost {
     if (!this._secureContext()) return told;
     return {
       ...told,
-      held: this._hold({ ...told, location, redirectStatus: status }),
+      held: this._hold({
+        ...told,
+        ...(bytes ? { bytes } : {}),
+        location,
+        redirectStatus: status,
+      }),
     };
   }
 
@@ -28925,6 +29074,39 @@ export class DomHost {
     return (
       response.bytes ?? new Uint8Array(Buffer.from(response.body, 'latin1'))
     );
+  }
+
+  /**
+   * What a service worker's registry told it, with what is this host's to
+   * make of a navigation preload (`ServiceWorkerRegistry._preload`): the
+   * entry of its fetch, on this thread's clock, and a redirect, held here as
+   * one the worker's own `fetch` saw is, so that what it answers with is
+   * followed from where the redirect was.
+   */
+  serviceHeard(text: string): string {
+    if (!text.startsWith('{"preloaded":')) return text;
+    const { timing, now, redirect, ...m } = JSON.parse(text) as {
+      preloaded: number;
+      timing?: ResourceEntryRecord;
+      now?: number;
+      redirect?: { url: string; location: string | null; status: number };
+      base64?: string;
+      head?: unknown;
+    };
+    if (timing) {
+      this._entryMade(timing, performance.now() - (now ?? 0));
+    }
+    if (redirect) {
+      const bytes = new Uint8Array(Buffer.from(m.base64 ?? '', 'base64'));
+      delete m.base64;
+      m.head = this._opaqueRedirect(
+        redirect.url,
+        redirect.location,
+        redirect.status,
+        bytes,
+      );
+    }
+    return JSON.stringify(m);
   }
 
   /** What a service worker's realm said to its registry: a body held here

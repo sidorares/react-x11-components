@@ -2524,6 +2524,16 @@ reported reaches React a layout and a render later, and a Tab straight after a
 page's script changed the document found none, and went nowhere. Anything new
 that steps through the stops from a key asks `stopsNow` and not the state.
 
+**A drawing's links and `tabindex` elements are stops with no box**
+(`drawnFocusables`, SVG 2, 15.6). `BoxTree.focusables` lists every inline
+drawing's box beside the elements that are focusable themselves, and a stop of
+an element in one has the drawing's box in `Candidates.boxes` and is in no
+`byElement`, which would hand `_boxOf` the drawing for it. Whether it is
+rendered is `unrendered`'s (svg-geometry.ts), asked at each report, since a
+style in a drawing changes with no build; `checkVisibility`, a client rect and
+a script's `focus()` ask the same. **An SVG element nothing draws joins
+`NEVER_DRAWN`**, or Tab stops in a `<defs>`.
+
 **Tab's order is not the document's: it is the scopes'** (`tabOrder`, HTML
 6.6.3). A document, each shadow host, each `<slot>` of a shadow tree and a
 popover shown with an invoker are focus navigation scopes. In each, what has a
@@ -5868,7 +5878,11 @@ and no slot, no retargeting and no closed tree. `invoke` takes a step and which
 of the two passes it is in, since a target runs its capturing listeners first.
 **Anything new that dispatches goes through `dispatch`, or `runPath` with steps
 of its own**, as IndexedDB's `fireAt` does: nothing else keeps `target`,
-`composedPath()` and `window.event` true. A step's `seen` is what its listeners
+`composedPath()` and `window.event` true. **What a host's task tells goes through
+`dispatchTask`**, whose every callback has the microtasks it queued run before
+the next (HTML 8.1.4.4), as a browser does where the script stack is empty; an
+event a page's script dispatches has the script under it, and runs none.
+A step's `seen` is what its listeners
 hear it as, the window for `windowTarget`. A touch event's touches are
 retargeted at each step as well (`touchesSeenAt`, a path's touch target list),
 and against the document once it is over, so a kept `Touch` names no node of a
@@ -8870,6 +8884,9 @@ scroll at a document's load does not yet.
   only the attribute, a traversal and a reload make a srcdoc document, and
   a `location` or a `window.open()` of `about:srcdoc` is a network error
   (WPT's about-srcdoc-navigation-blocked).
+  An entry of a frame's own session is at that address of the parent's, so
+  what loads one again goes by `entryAddress`, or a srcdoc frame that reloads
+  shows the page it is in.
   A srcdoc document's realm is at its parent's address, which is its base
   and its origin (`frames()`), and shows `about:srcdoc`: **what a page reads
   as its location or `URL` asks `shownLocation`, and what resolves or
@@ -8993,7 +9010,10 @@ scroll at a document's load does not yet.
   Navigation API disabled (`ctx.disabled`), where `navigation.reload()`
   does nothing, so **a `location` reloads through the API only where it is
   not disabled**, and through the host's `frameNavigate` otherwise: the
-  frame heard no `load` of its reload. **A host follows the session, and a
+  frame heard no `load` of its reload. A document of an opaque origin has it
+  disabled as well, and its `reload()` loads it again all the same, told to
+  nobody: **what the API does where it is disabled asks `ctx.initial`**, or a
+  sandbox's `location.reload()` does nothing. **A host follows the session, and a
   document with no scripts is the host's to show it**: `onChange` tells a
   host each change a microtask after it (`changed`, in `session.ts`), which
   is how the example browser's address bar follows a single-page app's
