@@ -2854,6 +2854,23 @@ test("a column flex box lines up the baselines of items whose lines run down it,
   assert.ok(Math.abs(a - 25) < 0.5, `${a}`);
 });
 
+test('a vertical-lr item of a flex column keeps its lines left to right once its least height is asked', async () => {
+  // The column asks its item for the narrowest its lines can be, which lays
+  // the item's frame out at no width, and the item was kept in the layout
+  // it had before: its lines were those of the probe, not put back across
+  // the frame, and ran from right to left
+  const { node } = await render(
+    '<style>body{margin:0}.f{display:flex;flex-direction:column;' +
+      'width:100px;line-height:0}b{display:inline-block;width:10px;' +
+      'height:10px}#b{width:20px}</style><div class="f">' +
+      '<div style="writing-mode:vertical-lr"><b id="a"></b><br>' +
+      '<b id="b"></b></div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(rectOf(el, 'a').x, 0);
+  assert.strictEqual(rectOf(el, 'b').x, 10);
+});
+
 test('a block-level absolute box in an inline box of a vertical-lr flow goes on the line after it, put back across with the lines', async () => {
   // Its static position is under the line it would have broken, and the
   // flow is put back across after it is laid out (`reflectFrame`); only an
