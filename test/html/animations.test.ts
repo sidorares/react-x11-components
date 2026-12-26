@@ -2568,6 +2568,28 @@ function recorder() {
 
 const near = (a: number, b: number, by = 1e-6) => Math.abs(a - b) <= by;
 
+test('a fade is on no layer where it holds a box that a clip around it does not cut', async (t) => {
+  // a layer is cut to the clips around its box, and what the box holds that
+  // is positioned from further out goes past them, faded with the rest
+  const page = (held: string) =>
+    '<style>@keyframes fade { from { opacity: 0 } to { opacity: 1 } }' +
+    '#a { animation: fade 160ms linear; width: 40px; height: 20px }' +
+    '#c { overflow: hidden; width: 30px }' +
+    `#a b { position: absolute; ${held} }</style>` +
+    '<div style="position: relative"><div id="c"><div id="a"><b>x</b></div>' +
+    '</div></div>';
+  const past = await running(t, page('top: 0'));
+  await past.at(48);
+  assert.strictEqual(past.el.sprites()?.length ?? 0, 0);
+  cleanup();
+  const inside = await running(
+    t,
+    page('top: 0').replace('#c {', '#c { position: relative;'),
+  );
+  await inside.at(48);
+  assert.strictEqual(inside.el.sprites()?.length, 1);
+});
+
 test('an element whose animation a layer can carry is offered as a sprite: its frames sampled as the document runs them, its delay from now', async (t) => {
   const doc = await running(
     t,

@@ -485,6 +485,64 @@ test('an element at no opacity is not drawn, and at half is drawn faded', async 
   });
 });
 
+test('a clip around a faded, masked or clipped group does not cut, or leave out of it, what is positioned outside the clip', async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // WPT's css-color/clip-opacity-out-of-flow. Each row clips a group to 20px
+  // across, and holds a box 40px across positioned against the row, which
+  // the clip is inside: the clip cuts the group's own ground and not the
+  // box, which is faded, masked and cut with the group. It had been drawn
+  // once the clip had ended, at full strength, or was cut by the clip.
+  const row = (group: string, clip = '', ground = '#ff0000') =>
+    '<div style="position:relative;height:20px">' +
+    `<div style="overflow:hidden;width:20px;height:20px;${clip}">` +
+    `<div style="${group};height:20px;width:60px;background:${ground}">` +
+    '<div style="position:absolute;left:0;top:10px;width:40px;height:10px;' +
+    'background:#0000ff"></div></div></div></div>';
+  const result = await renderX11(
+    h(
+      'box',
+      { style: { width: 200, flexDirection: 'column' } },
+      h(Html, {
+        source:
+          '<body style="margin:0;background:#ffffff">' +
+          row('opacity:0.5') +
+          // the clip is the stacking context's own
+          row('opacity:0.5', 'isolation:isolate') +
+          row('mask-image:linear-gradient(to right,#000 30px,#0000 30px)') +
+          row('clip-path:inset(0 30px 0 0)') +
+          row('mix-blend-mode:multiply', '', '#ffff00') +
+          '</body>',
+        partial: false,
+      }),
+    ),
+    { width: 240, height: 140, fonts: FONTS },
+  );
+  const at = (x: number, y: number, want: string, message: string) =>
+    expectPixel(result.ctx, x, y, want, { tolerance: 3, message });
+  for (const [y, name] of [
+    [0, 'faded'],
+    [20, 'faded in a context that clips'],
+  ] as const) {
+    await at(10, y + 5, '#ff8080', `${name}: its ground, under the clip`);
+    await at(30, y + 5, '#ffffff', `${name}: its ground, cut by it`);
+    await at(10, y + 15, '#8080ff', `${name}: the box, over the ground`);
+    await at(30, y + 15, '#8080ff', `${name}: the box, past the clip`);
+    await at(50, y + 15, '#ffffff', `${name}: past the box`);
+  }
+  for (const [y, name] of [
+    [40, 'masked'],
+    [60, 'cut to a path'],
+  ] as const) {
+    await at(10, y + 5, '#ff0000', `${name}: its ground, under the clip`);
+    await at(25, y + 5, '#ffffff', `${name}: its ground, cut by it`);
+    await at(25, y + 15, '#0000ff', `${name}: the box, past the clip`);
+    await at(35, y + 15, '#ffffff', `${name}: the box, cut with the group`);
+  }
+  await at(10, 85, '#ffff00', 'blended: its ground');
+  await at(10, 95, '#0000ff', 'blended: the box meets the group, not the page');
+  await at(30, 95, '#0000ff', 'blended: the box, past the clip');
+});
+
 test('plus-lighter adds what a box draws to what is under it, inside the box that isolates it', async (t) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // CSS Compositing 2: a view transition's old and new images cross-fade so,

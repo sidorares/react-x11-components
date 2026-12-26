@@ -8557,6 +8557,9 @@ On Windows, and on macOS before that, each thing drawn is faded on its own, so
 where two of its boxes overlap the lower shows through: CoreGraphics drew a
 surface under an alpha at more cost than drawing again what was on it.
 A box fixed to the viewport inside one fades each thing too.
+A box in the group that a clip around the group does not cut, being positioned
+from outside it, is faded, masked and blended with the rest: the clip goes
+inside the group, around what it does cut.
 An inline element under 1 fades what it holds: its text, with the decorations,
 shadows and selection drawn with it, its background, borders and outline, the
 inline-blocks and images on its lines, and a block inside it.

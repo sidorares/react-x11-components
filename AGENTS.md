@@ -13765,6 +13765,16 @@ does. A height's limit of a keyword is the content's, which only
 `finishHeight` has, so `clampHeight` is handed it there and answers without
 that limit everywhere else.
 
+**A clip goes inside a group that holds something it does not cut**
+(`escapedFrom`, `PaintOptions.within`). An opacity, a mask, a `clip-path` and a
+blend are of all an element holds, and an overflow clip only of what is in it
+by its containing block, so where a box in the group is positioned from outside
+the clip, the clip is pushed around what the group holds (`paintWithin`) and not
+around the group: pushed around it, the box was painted once the clip had ended,
+at full strength, or was cut by it. **Anything new that makes a box a group
+which is no containing block joins `grouped`**, and one with such a box in it
+goes on no layer (`holdsUncut`), whose clip would cut it.
+
 **An inline element's opacity is in the colours its text is set in.**
 What an inline box holds is drawn on its block's lines, and a paragraph's
 text is one batch of glyphs, so the fade of the inline boxes around a run
