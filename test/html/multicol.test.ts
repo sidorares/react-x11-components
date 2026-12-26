@@ -2143,6 +2143,45 @@ test('an inline anchor broken across columns is the rectangle around its fragmen
   assert.strictEqual(COLUMN_PIECES.get(boxOf(el, 'in') as never)?.length, 2);
 });
 
+test('what is positioned in a positioned box the columns cut stands in the column its place in the flow is in', async () => {
+  // WPT's css-multicol/fixedpos-static-pos-with-viewport-cb-001 to -003 and
+  // fixed-in-multicol-with-transform-container. Every place is Chrome's
+  const placed = async (before: number, inside: string) => {
+    const { node } = await render(
+      '<style>body{margin:0;font:16px/20px monospace}' +
+        '#f{width:10px;height:10px}</style>' +
+        '<div style="columns:4;column-gap:0;column-fill:auto;width:400px;' +
+        'height:100px"><div style="position:relative">' +
+        `<div style="height:${before}px"></div>` +
+        `<div style="position:absolute;width:50px">${inside}</div></div></div>`,
+    );
+    const { x, y } = boxOf(view(node), 'f');
+    return [x, y];
+  };
+  const div = (height: number) => `<div style="height:${height}px"></div>`;
+  const f = (position: string) =>
+    `<div id="f" style="position:${position}"></div>`;
+  assert.deepStrictEqual(
+    await placed(100, div(200) + f('fixed')),
+    [200, 100],
+    'at a break, in the column it ends',
+  );
+  assert.deepStrictEqual(
+    await placed(100, div(150) + f('fixed') + div(100)),
+    [200, 50],
+  );
+  assert.deepStrictEqual(
+    await placed(100, div(150) + f('absolute') + div(100)),
+    [200, 50],
+    'against a box in the columns too',
+  );
+  const [x, y] = await placed(
+    60,
+    'x<br>x<br>x<br>x<span id="f" style="position:fixed"></span><br>x',
+  );
+  assert.deepStrictEqual([x > 100 && x < 150, y], [true, 20], 'by its line');
+});
+
 test("a positioned box cut into columns has its lines painted a column's rows at a time", async () => {
   // a paragraph's text is one layout, drawn whole from its first line: cut
   // into two columns, its second line was drawn under the first column with
