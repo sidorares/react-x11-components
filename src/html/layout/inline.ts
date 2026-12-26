@@ -717,9 +717,11 @@ function widestCluster(
  * a line holds one at least: in less room than its widest letter, it is
  * laid out at that, a letter or so to a line, as a browser lays it out in
  * none. The engines keep a word whole where no letter of it fits, which is
- * right for `overflow-wrap: break-word`, whose cuts are no part of the
- * min-content width, and wrong for these: a float of `overflow-wrap:
- * anywhere` in no room was as wide as its longest word.
+ * right for `overflow-wrap: break-word` while a width is asked, whose cuts
+ * are no part of the min-content width, and wrong for these: a float of
+ * `overflow-wrap: anywhere` in no room was as wide as its longest word. Where
+ * the box is laid out in that room, `break-word` cuts as they do
+ * (`InlineOptions.cutsInNoRoom`).
  */
 function roomForCluster(
   block: Box,
@@ -727,7 +729,13 @@ function roomForCluster(
   items: readonly Item[],
 ): InlineOptions {
   const fonts = options.fonts;
-  const how = breaksBetweenLetters(block.style);
+  const how =
+    breaksBetweenLetters(block.style) ??
+    (options.cutsInNoRoom &&
+    block.style.overflowWrap === 'break-word' &&
+    wraps(block.style)
+      ? 'anywhere'
+      : null);
   if (!fonts || !how) return options;
   // no letter is wider than its font's size twice over, nearly
   const size = block.style.fontSize;
@@ -1083,6 +1091,10 @@ export interface InlineOptions {
    *  `text-wrap: pretty` scales its scores by, as Blink scales them by its
    *  zoom, so that the same breaks win at any display scale. 1 if absent. */
   scale?: number;
+  /** Whether the lines are the box's and no width is being asked of them: a
+   *  word `overflow-wrap: break-word` cuts is cut in less room than a letter
+   *  of it takes, a letter to a line (`roomForCluster`). */
+  cutsInNoRoom?: boolean;
   /** Whether a `::first-line` style applies to the block, which keeps
    *  `text-wrap: pretty` off its lines as Blink keeps it off (a block with
    *  one is no block its score line breaker takes). */
@@ -2500,9 +2512,19 @@ function layLinesOf(
       const width = layoutOptions.maxWidth;
       const whole = clamped;
       const count = whole?.shown ?? layout.lines.length;
+      // no word is broken to even the lines out that the lines as they are
+      // keep whole (WPT's text-wrap-balance-overflow-001)
+      let balancing = layoutOptions;
+      if (!whole && layoutOptions.overflowWrap !== 'normal') {
+        const kept: typeof layoutOptions = {
+          ...layoutOptions,
+          overflowWrap: 'normal',
+        };
+        if (within(fonts.layout(runs, base, kept), width)) balancing = kept;
+      }
       const laidAt = (at: number) =>
         fonts.layout(whole ? wholeRuns : runs, base, {
-          ...layoutOptions,
+          ...balancing,
           maxWidth: at,
         });
       const fits = whole
@@ -2510,7 +2532,13 @@ function layLinesOf(
             const at = clampAt(mid, laidAt(mid));
             return at.kept >= whole.kept && at.layout.lines.length <= count;
           }
-        : (mid: number) => laidAt(mid).lines.length <= count;
+        : (mid: number) => {
+            const at = laidAt(mid);
+            return (
+              at.lines.length <= count &&
+              (balancing === layoutOptions || within(at, mid))
+            );
+          };
       const at = balancedWidth(fits, width, layout, count);
       if (at < width) {
         if (whole) ({ layout, runs, spans } = clampAt(at, laidAt(at)));
@@ -13134,6 +13162,12 @@ function balancedLines(
     });
   }
   return balanced;
+}
+
+/** Whether every line of a layout is within `width`: one with a word wider
+ *  than that, which nothing may break, is not. */
+function within(layout: TextLayoutLike, width: number): boolean {
+  return layout.lines.every((line) => line.width <= width + FIT_SLACK);
 }
 
 /** The most lines `text-wrap: balance` evens out, as in Chrome: a heading,

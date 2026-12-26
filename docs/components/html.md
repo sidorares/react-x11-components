@@ -3712,7 +3712,12 @@ key moves a caret.
 By a line it goes to the nearest line below or above, wherever its box is, into a table's caption or cell and out again, and onto a flex or grid item's, at the same place across.
 A line in a vertical block is one across the page, the way the block stacks them.
 By a paragraph it goes a line at a time until it is in another paragraph, past a `<br>` or out of its block, and by a line's boundary to where its line begins or ends: to the left is the end in a block that runs right to left.
+An empty line a `<br>` holds is a place of its own, before the `<br>`, a letter past a block's end is the start of the next block, and a word ends with its block.
 A move never leaves the editing host the focus is in.
+What an editing host holds that is not editable is passed over whole.
+The arrow keys, Home and End move the caret of a focused editing host so, and with Shift the selection's focus: an arrow by a letter or a line, or with Ctrl (Option on a Mac) by a word, Home and End to the line's ends, or with Ctrl the host's, and Command and an arrow there on a Mac.
+Up and Down keep to the place across the page they set out from, over a shorter line between.
+A selection collapses to the end an arrow points at, and a press past the end of a wrapped line puts the caret at that line's end and not at the start of the next.
 A sentence, and a paragraph's or the document's boundary, move nothing yet.
 A text field's selection is its own widget's, as below.
 
@@ -4161,7 +4166,7 @@ tree's own `<style>`s: a sheet may be shared by any number of roots, an edit
 reaches each, and a change builds the host and what it holds and leaves the
 rest of the document as it was.
 
-Three decisions that look like gaps and are not:
+Four decisions that look like gaps and are not:
 
 - **It needs a runtime that keeps a page in.** A page's `import()` reaches
   the host's realm unless the runtime calls the context's own callback,
@@ -4171,6 +4176,17 @@ Three decisions that look like gaps and are not:
   JavaScript off draws it, and a warning says why. `await
 preloadHtmlScripts()` answers which, and loads the engine before the
   first document asks for it.
+- **Loading the engine turns V8's compilation cache off, for the whole
+  process.**
+  V8 keeps what `eval` and `Function` compile by the text alone and hands it
+  to whichever document compiles that text next, which let a sandboxed
+  frame's modules run in the page around it. No setting holds for one
+  document, so under Node the flag, `--no-compilation-cache`, reaches your
+  application's own code too: evaluating one text over and over compiles it
+  each time, some 3µs for a short one.
+  Importing the package or `<Html>` sets nothing: the engine does, as the
+  first document that runs scripts loads it, or `preloadHtmlScripts()`.
+  Bun's engine keeps no such cache, and nothing is set there.
 - **The engine is a chunk of its own.** It is twelve thousand lines of DOM,
   a rasterizer and the rest, reached by a dynamic `import()` the first
   time a document turns it on, so an application whose documents run no
@@ -4216,6 +4232,7 @@ keeps, in a `<span>` with that white space, where an element of its own does
 not already keep it, and leaves the rest where it was, while a `<pre>`'s
 white space, its element's, joins as the specification has it; and a delete
 never removes the `<body>`.
+A line that joins the one before it ends at its `<br>` wherever that is: one inside an inline element splits it, `<b>def<br>ghi</b>` giving up its `<b>def</b>`, as Chromium and Gecko have it, where the specification's reference moves every line the element holds.
 A run of white space an edit makes canonical, typed in a rich editing host or
 made by `execCommand`, is the sequence Chromium makes and Gecko follows, where
 the specification's differs: a no-break space first, alternating, and one
@@ -10723,6 +10740,8 @@ shorthand or the longhand, or `-webkit-mask-composite`'s `source-over`,
 place, cut to the mask painting area.
 `exclude` is how a page draws a ring: a layer in its content box over one in
 its border box leaves the padding between.
+A drawing's element's layers are combined so too, but where one of them is a
+`<mask>`, which is only ever added to the others.
 That is how Wikipedia and every design system that draws its icons with CSS
 writes an icon: a `background-color` masked by an SVG.
 An image is asked for by CORS, as every browser asks for a mask's, so another
