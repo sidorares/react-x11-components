@@ -8451,6 +8451,22 @@ export function installDom(
     };
     requestFrame(tick);
   };
+  /** The user is scrolling from `target`, with the wheel or a key: a smooth
+   *  scroll under way of what is around it ends where it is (CSSOM View 7,
+   *  "abort an ongoing smooth scroll"), or its next step takes the user
+   *  back on its way. */
+  const userScrolls = (target: Any): void => {
+    if (!smoothRuns.size) return;
+    const doc = target.nodeType === 9 ? target : target.ownerDocument;
+    for (const key of [...smoothRuns.keys()]) {
+      if (key !== doc?.documentElement && !key.contains?.(target)) continue;
+      smoothRuns.delete(key);
+      smoothEnded(key);
+    }
+  };
+  /** The keys that scroll where nothing else takes them. */
+  const SCROLL_KEYS =
+    /^(?:Arrow(?:Up|Down|Left|Right)|Page(?:Up|Down)|Home|End| )$/;
   /** A scroll happened: the next frame comes soon. */
   const nudgeFrames = (): void => {
     quietFrames = 0;
@@ -34020,6 +34036,9 @@ export function installDom(
       (blockStart(text) < 0 ||
         JSON.parse(String(call('scopeRule', conditionOf(text), true))) ===
           null)) ||
+    // an at-rule of no name CSS has is no rule (CSS Syntax 3, 9.2), though
+    // what it spans is
+    unknownAtRule(text) ||
     // a style rule's `:nth-child()` and its kin hold an `An+B` CSS reads
     // (CSS Syntax 3, 6.2), which css-select reads more of
     (text[0] !== '@' &&
@@ -34159,6 +34178,19 @@ export function installDom(
     page: 6,
     namespace: 10,
   };
+  /** What an at-rule is, its vendor's prefix off; '' for no at-rule. */
+  const atRuleKind = (text: string): string =>
+    /^@(?:-[a-z]+-)?([a-z-]+)/i.exec(text)?.[1].toLowerCase() ?? '';
+  /** An at-rule of a name no class here and no rule of the cascade's has. A
+   *  `@function` is the cascade's, with no class of its own yet. */
+  const unknownAtRule = (text: string): boolean => {
+    const kind = atRuleKind(text);
+    return (
+      kind !== '' &&
+      kind !== 'function' &&
+      !Object.prototype.hasOwnProperty.call(RULE_CLASSES, kind)
+    );
+  };
   const ruleOf = (text: string, sheet: Any, parent: Any = null): Any => {
     // what a `@keyframes` holds is keyframes
     if (parent instanceof CSSKeyframesRule) {
@@ -34172,13 +34204,12 @@ export function installDom(
       rule._parent = parent;
       return rule;
     }
-    const at = /^@(?:-[a-z]+-)?([a-z-]+)/i.exec(text);
-    const kind = at ? at[1].toLowerCase() : '';
+    const kind = atRuleKind(text);
     // `@layer` with no block is a statement of the layers it names
     const Rule =
       kind === 'layer' && blockStart(text) < 0
         ? CSSLayerStatementRule
-        : (RULE_CLASSES[kind] ?? (at ? CSSRule : CSSStyleRule));
+        : (RULE_CLASSES[kind] ?? (kind ? CSSRule : CSSStyleRule));
     const rule = new Rule(text, sheet);
     if (Rule === CSSRule) rule._type = AT_RULE_TYPES[kind] ?? 0;
     rule._parent = parent;
@@ -34592,6 +34623,7 @@ export function installDom(
           text,
         ) ||
         PAGE_MARGIN_RULE.test(text.trim()) ||
+        unknownAtRule(text.trim()) ||
         (!/^\s*@/.test(text) && strayClose(preludeOf(text.trim())))
       ) {
         oneRule(text);
@@ -62598,8 +62630,15 @@ export function installDom(
       const refused = unloadingRefusal(s, 'reload');
       if (refused) return earlyError(refused);
       // nothing is told of a reload of a document whose navigations go
-      // untold, and what it hands back never settles
-      if (s.ctx.disabled?.()) return resultOf(makeTracker());
+      // untold, and what it hands back never settles: an initial
+      // `about:blank` stays as it is, and one of an opaque origin, a
+      // sandbox's or a `data:` one, is loaded again all the same (WPT's
+      // origin-from-messageevent-opaque), as its `location.reload()` is,
+      // which comes through here
+      if (s.ctx.disabled?.()) {
+        if (!s.ctx.initial?.()) s.ctx.reload(navState);
+        return resultOf(makeTracker());
+      }
       const tracker = makeTracker();
       const url = currentOf(s).url;
       const went = navigateWith(
@@ -74324,7 +74363,7 @@ export function installDom(
         return true;
       case 'wheel': {
         const v = viewport();
-        return dispatchTask(
+        const go = dispatchTask(
           target,
           trusted(
             new WheelEvent('wheel', {
@@ -74341,6 +74380,8 @@ export function installDom(
             }),
           ),
         );
+        if (go) userScrolls(target);
+        return go;
       }
       case 'contextmenu': {
         const v = viewport();
@@ -74430,6 +74471,12 @@ export function installDom(
         if (editForKey(target, e)) return false;
         // an arrow up or down steps a number field
         if (numberStepKey(target, e)) return false;
+        if (
+          SCROLL_KEYS.test(key) &&
+          !/^(?:input|textarea|select)$/i.test(target.localName ?? '')
+        ) {
+          userScrolls(target);
+        }
         // and in a field the widget's, once the page has been told of it
         return fieldKey(target, e, since);
       }

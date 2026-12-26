@@ -33,6 +33,7 @@ import {
 } from '../../src/html/index.js';
 import type {
   HtmlDocumentHop,
+  HtmlNavigationSource,
   HtmlPopup,
   HtmlPopups,
   HtmlScripts,
@@ -189,6 +190,7 @@ async function scene(
       body: string;
       headers?: Headers;
       redirects?: HtmlDocumentHop[];
+      sentBy?: HtmlNavigationSource;
     }>({
       n: 0,
       url: props.first ? APP : 'about:blank',
@@ -200,7 +202,11 @@ async function scene(
       showing.set(id, doc.url);
       return () => void showing.delete(id);
     }, [doc.url]);
-    const load = (to: string, post: FramePost | null = null): void => {
+    const load = (
+      to: string,
+      post: FramePost | null = null,
+      sentBy?: HtmlNavigationSource,
+    ): void => {
       if (post) session.push();
       void fetch({
         url: to,
@@ -214,6 +220,7 @@ async function scene(
           body: response.body as string,
           headers: response.headers,
           redirects: response.redirects,
+          sentBy,
         }));
       });
     };
@@ -243,12 +250,13 @@ async function scene(
       close: options.close,
       ...(options.frames === false && { frames: false }),
       ...(options.cookies && { cookies: options.cookies }),
-      navigate: (to, how, post) => {
+      sentBy: doc.sentBy,
+      navigate: (to, how, post, _name, source) => {
         if (how === 'tab') {
           tabs.push(to);
           return;
         }
-        load(to, post ?? null);
+        load(to, post ?? null, source);
       },
     };
     return h(Html, {
@@ -1609,6 +1617,7 @@ async function controlled(
       body: string;
       headers?: Headers;
       redirects?: HtmlDocumentHop[];
+      sentBy?: HtmlNavigationSource;
     }>({
       n: 0,
       url: props.first ? url('/opener') : 'about:blank',
@@ -2494,6 +2503,20 @@ test("a window's and a frame's initial about:blank are referred by their creator
   await s.press();
   const at = `${APP}deep/page.html?q=1`;
   assert.equal(await s.until('referred'), `${at} ${at}`);
+});
+
+test('a document a window goes to after its first is referred by the one that sent it there', async () => {
+  // its opener referred the first alone, and every one after read ''
+  const s = await scene(pressed(`window.open('${APP}first');`), {
+    [`${APP}first`]: page(`
+      console.log('first by', document.referrer);
+      onload = () => setTimeout(() => (location.href = '${APP}second'), 0);
+    `),
+    [`${APP}second`]: page(`console.log('second by', document.referrer);`),
+  });
+  await s.press();
+  assert.equal(await s.until('first by'), APP);
+  assert.equal(await s.until('second by'), `${APP}first`);
 });
 
 test('document.domain set by an opener and its popup of the site hands each the other', async () => {
