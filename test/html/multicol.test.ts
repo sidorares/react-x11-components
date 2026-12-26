@@ -1695,6 +1695,43 @@ test('a row of columns after a spanner in a multicol container in the columns ar
   );
 });
 
+test('an item the columns cut is as wide in each when its container is laid out again', async () => {
+  // Chrome's rectangles. A vertical flow lays its frame out more than once,
+  // and the second time each piece of a flex item was as wide as all of
+  // them had been (WPT's css-break/flexbox/multi-line-row-flex-
+  // fragmentation-057)
+  const flex = 'display:flex;flex-wrap:wrap';
+  const grid = 'display:grid;grid-template-columns:10px 15px';
+  for (const [mode, box, a, b] of [
+    ['horizontal-tb', flex, '0,0,10,100 50,0,10,50', '10,0,15,100 60,0,15,30'],
+    ['vertical-lr', flex, '0,0,100,10 0,50,50,10', '0,10,100,15 0,60,30,15'],
+    ['vertical-rl', flex, '0,0,100,10 50,50,50,10', '0,10,100,15 70,60,30,15'],
+    ['vertical-lr', grid, '0,0,100,10 0,50,50,10', '0,10,100,15 0,60,30,15'],
+  ] as const) {
+    const { node } = await render(
+      `<!DOCTYPE html><div style="writing-mode:${mode}"><div id="m" ` +
+        'style="columns:2;gap:0;column-fill:auto;inline-size:100px;' +
+        `block-size:100px"><div style="${box}">` +
+        '<div id="a" style="inline-size:10px;block-size:150px"></div>' +
+        '<div id="b" style="inline-size:15px;block-size:130px"></div>' +
+        '</div></div></div>',
+    );
+    const n = view(node);
+    const rects = (id: string) =>
+      n.elementRects(findById(n.document, id) as never)!;
+    const [m] = rects('m');
+    assert.deepStrictEqual(
+      ['a', 'b'].map((id) =>
+        rects(id)
+          .map((r) => [r.x - m.x, r.y - m.y, r.width, r.height].join())
+          .join(' '),
+      ),
+      [a, b],
+      `${mode}, ${box}`,
+    );
+  }
+});
+
 test('what is positioned after a spanner in a block it breaks stands where that row of columns starts', async () => {
   // the block is in the strip as its first row has it, and the box out of
   // the flow in its second row stood from where that row had the block:

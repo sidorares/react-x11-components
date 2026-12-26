@@ -8813,7 +8813,9 @@ export function inlineDecoration(
     s.clipPath !== null ||
     masked(s) ||
     // and a backdrop is drawn under its fragments (`paintBackdrop`)
-    (s.backdropFilter?.length ?? 0) > 0;
+    (s.backdropFilter?.length ?? 0) > 0 ||
+    // and a `<filter>`'s region is of them (`compileFor`)
+    !!s.filter?.some((f) => f.fn === 'url');
   if (!decorated) return null;
   if (!fonts) return NO_EXTENT;
   const face = faceExtent(fonts, s);
@@ -11145,15 +11147,45 @@ function sideRules(run: TextRun, text: Box, fonts: FontsLike): void {
  * names one, as `decorate` takes it. A smaller font inside that element
  * does not move it, any more than `vertical-align` does, which `ruleDrop`
  * takes back in paint; a run left without it is overlined on its own
- * face's ascent.
+ * face's ascent. An element further out that overlines the text too draws
+ * its own (`paintTextRules`), from the ascent noted for it here.
  */
 function overlineOn(run: TextRun, text: Box, fonts: FontsLike): void {
-  for (let at = text.parent; at; at = at.parent) {
-    if (at.style.textDecorationLine.split(' ').includes('overline')) {
-      run.overlineAscent = faceExtent(fonts, at.style).ascent;
-      return;
+  for (const at of decoratingBoxes(text)) {
+    if (!at.style.textDecorationLine.includes('overline')) continue;
+    const { ascent } = faceExtent(fonts, at.style);
+    OVERLINE_ASCENTS.set(at.style, ascent);
+    run.overlineAscent = ascent;
+  }
+}
+
+/** The ascent each overline is drawn on, by the style of the element that
+ *  set it: paint has no font engine to ask. */
+export const OVERLINE_ASCENTS = new WeakMap<ComputedStyle, number>();
+
+/**
+ * The elements whose decorations a box's text is drawn with, the outermost
+ * first: each around it that sets a line, up to a box that takes none from
+ * above (`decorate`), through blocks, which do. A text box shares its
+ * element's style, so the walk starts above it.
+ */
+export function decoratingBoxes(box: Box): Box[] {
+  const out: Box[] = [];
+  for (let at = box.kind === 'text' ? box.parent : box; at; at = at.parent) {
+    const style = at.style;
+    if (style.textDecorationLine !== 'none') out.push(at);
+    if (
+      style.float !== 'none' ||
+      style.position === 'absolute' ||
+      style.position === 'fixed' ||
+      style.display === 'inline-block' ||
+      style.display === 'inline-table' ||
+      style.display === 'inline-flex'
+    ) {
+      break;
     }
   }
+  return out.reverse();
 }
 
 /** A run's underline in the band `band` thick, its top `top` under the
