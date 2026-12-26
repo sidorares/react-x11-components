@@ -925,6 +925,33 @@ test("a window a page opens hears a resize as it is first shown, at its opener's
   }
 });
 
+test('a frame of another origin in a window a page opens answers the page, not the window it is in', async () => {
+  // WPT's origin-keyed-agent-clusters/about-blank-popup: the frame had no
+  // name for the page, and took its message for its own parent's
+  const s = await scene(
+    pressed(`
+      const popup = window.open();
+      addEventListener('message', (e) => {
+        console.log('heard ' + e.data, e.source === popup.frames[0], e.origin);
+        if (e.data === 'first') popup.frames[0].postMessage('hello', '*');
+      });
+      const f = popup.document.createElement('iframe');
+      f.src = '${PROVIDER}child';
+      popup.document.body.append(f);
+    `),
+    {
+      [`${PROVIDER}child`]:
+        '<!doctype html><body><script>onmessage = (e) => e.source.postMessage("re " + e.data, "*");' +
+        'top.opener.postMessage("first", "*");</script>',
+    },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  const provider = PROVIDER.slice(0, -1);
+  assert.equal(await s.until('heard first'), `true ${provider}`);
+  assert.equal(await s.until('heard re hello'), `true ${provider}`);
+});
+
 test('the host hears focus, and closing it by hand tells the opener', async () => {
   const s = await scene(
     pressed(`

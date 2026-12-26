@@ -114,6 +114,21 @@ function incumbentRunner(runner: ScriptRunner): ScriptRunner | null {
   return findRealm(runner, (at) => at.engine === engine);
 }
 
+/**
+ * A window of the group handed to a frame's realm that comes to it by its
+ * number: a frame's realm is no window of the group, so nothing linked the
+ * two as windows are linked (`_linkWith`). It is handed the window's global
+ * where they are of one origin-domain, and the link is taken away where they
+ * are not, as each reach finds them.
+ */
+function linkFrameTo(runner: ScriptRunner, slot: WindowSlot): void {
+  const there = slot.runner;
+  if (runner.slot || !there) return;
+  if (sameOriginDomain(runner, there)) {
+    runner.engine.linkWindow(slot.id, there.engine);
+  } else runner.engine.unlinkWindow(slot.id, false);
+}
+
 /** What `viewer` calls `target` (the facade's numbers, `tellMessage`), or
  *  null where it has no name for it. */
 function nameFor(viewer: ScriptRunner, target: ScriptRunner): number | null {
@@ -123,7 +138,13 @@ function nameFor(viewer: ScriptRunner, target: ScriptRunner): number | null {
   if (theirs?.runner === viewer) return theirs.from;
   if (up && theirs && up.runner === theirs.runner) return SIBLING + theirs.from;
   if (viewer.topmost === target) return TOP_REALM;
-  if (!theirs && !up && target.slot && viewer.slot) return -target.slot.id;
+  // a window, to another of the group and to a frame of another alike: with
+  // none for a frame, a message from its window's opener said it was from its
+  // parent, and the answer went there
+  if (!theirs && target.slot && viewer.topmost.slot) {
+    linkFrameTo(viewer, target.slot);
+    return -target.slot.id;
+  }
   // any other frame, however deep and in whichever window of the group
   if (theirs) return DEEP_REALM + target.frameNumber;
   return null;
@@ -1346,16 +1367,8 @@ export function windowOps(
     find: (name) => {
       const slot = find(name);
       if (!slot) return 0;
-      // a frame's realm is no window of the group, so nothing linked it to
-      // the window it finds by name, as `topOpener` links its top's opener:
-      // handed its global where the two are of one origin-domain (WPT's
-      // duplicate-name-order)
-      const there = slot.runner;
-      if (!runner.slot && there) {
-        if (sameOriginDomain(runner, there)) {
-          runner.engine.linkWindow(slot.id, there.engine);
-        } else runner.engine.unlinkWindow(slot.id, false);
-      }
+      // (WPT's duplicate-name-order)
+      linkFrameTo(runner, slot);
       return slot.id;
     },
     close(id) {
@@ -1464,16 +1477,7 @@ export function windowOps(
       const slot = runner.topmost.slot;
       const opener = slot && !slot.severed ? slot.opener : null;
       if (!opener) return 0;
-      // a frame's realm is no window of the group, so nothing linked it to
-      // the opener as windows are linked (`_linkWith`): it is handed the
-      // opener's global where the two are of one origin-domain, and the link
-      // is taken away where they are not, as each read finds them
-      const there = opener.runner;
-      if (!runner.slot && there) {
-        if (sameOriginDomain(runner, there)) {
-          runner.engine.linkWindow(opener.id, there.engine);
-        } else runner.engine.unlinkWindow(opener.id, false);
-      }
+      linkFrameTo(runner, opener);
       return opener.id;
     },
     documentOf: (id) => slotById(id)?.runner?.host.document ?? null,
