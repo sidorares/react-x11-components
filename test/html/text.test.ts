@@ -3413,6 +3413,26 @@ metric(
 );
 
 metric(
+  'a right-to-left line of an override that overflows its hanging indent is drawn from its right',
+  async () => {
+    // the line, split by its levels, kept the place that made up for how far
+    // its first layout was set past the room, and was drawn that far right
+    // (WPT's text-decoration-inset-022, whose reference is such a line)
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;font:10px monospace;' +
+        'unicode-bidi:bidi-override}</style>' +
+        '<p id="p" dir="rtl" style="width:60px;text-indent:40px hanging">' +
+        'a<br>bcdefgh</p>',
+    );
+    const lines = linesOf(view(node), 'p');
+    assert.strictEqual(lines.length, 2);
+    const [from, to] = extentOf(lines[1].texts[0]);
+    assert.ok(to - from > 20, 'wider than the 20px beside its indent');
+    assert.ok(Math.abs(to - 20) < 0.5, `it ends at ${to}`);
+  },
+);
+
+metric(
   "an anonymous block's lines are cut by its container's text-overflow",
   async () => {
     // `text-overflow` does not inherit, and the lines it is for are an
