@@ -2144,10 +2144,6 @@ export function useHtmlHandle(): HtmlHandle & { ref: React.Ref<unknown> } {
   return React.useMemo(() => makeHtmlHandle(nodeRef, force), []);
 }
 
-/** The node of each handle over a view no window draws, which the view that
- *  takes its place starts from (`HtmlViewNode.startsFrom`). */
-const VIEWLESS_NODES = new WeakMap<object, HtmlViewNode>();
-
 /** A handle on the node `nodeRef` comes to hold, which answers nothing until
  *  it holds one. */
 export function makeHtmlHandle(
@@ -2284,16 +2280,17 @@ export function makeHtmlHandle(
       const page = nodeRef.current;
       if (!page) return null;
       const node = page.viewlessOf(document, size, baseUrl, charset);
-      const made = makeHtmlHandle({ current: node }, () => {});
-      VIEWLESS_NODES.set(made, node);
-      return made;
+      return makeHtmlHandle({ current: node }, () => {});
     },
-    startsFrom: (views) =>
-      nodeRef.current?.startsFrom(
-        views.flatMap((view) => VIEWLESS_NODES.get(view) ?? []),
-      ),
     textPointAt: (x: number, y: number) =>
       nodeRef.current?.textPointAt(x, y) ?? null,
+    viewNode: () => nodeRef.current,
+    startsFrom: (views) =>
+      nodeRef.current?.startsFrom(
+        views.flatMap(
+          (view) => (view as Partial<HandleInternals>).viewNode?.() ?? [],
+        ),
+      ),
     controlIndexAt: (element: Element, x: number, y: number) =>
       nodeRef.current?.interactive?.controlIndexAt(element, x, y) ??
       nodeRef.current?.fieldIndexAt(element, x, y) ??

@@ -105,6 +105,7 @@ import type {
   HtmlHandle,
 } from '../index.js';
 import type {
+  HtmlViewNode,
   CssAnimationInfo,
   CssTransitionInfo,
   CssEventInfo,
@@ -1659,6 +1660,8 @@ export interface HandleInternals {
     baseUrl: string | undefined,
     charset: string | undefined,
   ): HtmlHandle | null;
+  /** The view itself, for `startsFrom`. */
+  viewNode?(): HtmlViewNode | null;
   /** The views no window draws that the document was read in before this
    *  one was mounted (`HtmlViewNode.startsFrom`). */
   startsFrom?(views: readonly HtmlHandle[]): void;
