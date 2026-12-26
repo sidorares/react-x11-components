@@ -6249,14 +6249,13 @@ test('a cursor takes a url(), an image-set() and a light-dark() of images and no
   const { node } = await render(
     '<style>#a{font-size:20px;cursor:url(data:image/x-icon,) calc(7 * sign(1em - 18px)) 0,auto}' +
       '#b{cursor:url(data:image/x-icon,) calc(4 * sibling-index()) 0,auto}</style>' +
-      '<div id="a"></div><div id="b"></div>',
+      '<section><div id="a"></div><div id="b"></div></section>',
   );
   const el = view(node);
   const css = (id: string) =>
     el.computedStyle(findById(el.document, id)!)!['cursor'];
   assert.strictEqual(css('a'), 'url("data:image/x-icon,") 7 0, auto');
-  // the third child of the body, after the `<style>` and `#a`
-  assert.strictEqual(css('b'), 'url("data:image/x-icon,") 12 0, auto');
+  assert.strictEqual(css('b'), 'url("data:image/x-icon,") 8 0, auto');
 });
 
 test('a length left at its initial value is at the element’s zoom, as one an initial or a keyword names: a medium border is 3px zoomed', async () => {
