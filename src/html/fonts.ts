@@ -125,6 +125,9 @@ import type { ResourceRequest, ResourceResult } from './resources.js';
 import { isWoff2, readWoff2 } from './woff2.js';
 import { hasTable } from './font-tables.js';
 
+/** The runtime's own clock, under every runtime this runs on. */
+declare const performance: { now(): number };
+
 /** What the cascade asks of the document's families (`Cascade`). */
 export interface FontFamilies {
   /** A computed `font-family` list, as the text engine should see it. */
