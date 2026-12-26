@@ -1519,8 +1519,11 @@ function markLooksApart(style: ComputedStyle, items: readonly Item[]): boolean {
  * an anonymous block's parent), Firefox and WebKit cut those lines alike. A
  * webmail list sets its snippet behind a floated separator, and the snippet
  * was clipped mid-letter with no ellipsis. No engine cuts the anonymous item
- * of a flex or a grid container, and a vertical root's frame is no anonymous
- * block of the fix-up's.
+ * of a flex or a grid container.
+ *
+ * The lines of an orthogonal flow's root are its frame's, which is laid out
+ * across them, so the root's `overflow` along them is the other one's
+ * (`OVERFLOW_TURNED`).
  */
 export function overflowStyleOf(block: Box): ComputedStyle {
   let box = block;
@@ -1532,14 +1535,31 @@ export function overflowStyleOf(block: Box): ComputedStyle {
     !box.pseudo &&
     (parent.kind === 'block' ||
       parent.kind === 'table-cell' ||
-      parent.kind === 'table-caption') &&
-    !(framed.any && FRAMES.get(parent) === box);
+      parent.kind === 'table-caption');
     parent = box.parent
   ) {
+    if (framed.any && FRAMES.get(parent) === box) {
+      return overflowTurned(parent.style);
+    }
     box = parent;
   }
   return box.style;
 }
+
+/** A frame root's style with its two axes' `overflow` the other way round,
+ *  as the lines of its frame have them. */
+function overflowTurned(style: ComputedStyle): ComputedStyle {
+  if (style.textOverflow !== 'ellipsis') return style;
+  let turned = OVERFLOW_TURNED.get(style);
+  if (!turned) {
+    const { overflowX, overflowY } = style;
+    turned = { ...style, overflowX: overflowY, overflowY: overflowX };
+    OVERFLOW_TURNED.set(style, turned);
+  }
+  return turned;
+}
+
+const OVERFLOW_TURNED = new WeakMap<ComputedStyle, ComputedStyle>();
 
 function layoutLines(block: Box, options: InlineOptions): InlineResult {
   const collected: Item[] = [];
@@ -2306,6 +2326,7 @@ function linesOf(
       layout = fonts.layout(runs, base, layoutOptions);
       LAYOUT_RUNS.set(layout, runs);
     }
+    if (cut && !clamp) noteCut(layout, runs, base, layoutOptions, fonts);
     // A clamp that cut the text short says so, for the clamp point after
     // it, and its last line ends in an ellipsis — as it does where the
     // clamp point falls just after the lines, more of the container after
@@ -3848,6 +3869,7 @@ function layoutChunked(
       layout = fonts.layout(chunkRuns, base, chunkOptions);
       LAYOUT_RUNS.set(layout, chunkRuns);
     }
+    if (cut) noteCut(layout, chunkRuns, base, chunkOptions, fonts);
     // a chunk ends where a paragraph does, so it is scored whole
     if (pretty && !cut) {
       const better = prettyLayout(
@@ -11262,6 +11284,9 @@ function ellipsizeLine(
    *  past the box. */
   always = false,
 ): void {
+  const whole = always
+    ? null
+    : { ...line, texts: line.texts.map((text) => ({ ...text })) };
   // in the paragraph's direction, whatever its own text's first strong
   // letter says (CSS Overflow 4, 4.1)
   const markRuns = [runFor(markText, style)];
@@ -11387,6 +11412,86 @@ function ellipsizeLine(
     line.width = right - line.x;
   } else line.width = Math.max(0, end - line.x);
   CUT_LINES.add(line);
+  if (whole) CUT_FROM.set(line, { whole, x: line.x, y: line.y });
+}
+
+/** What `text-overflow` cut each line from, by the line, with where the line
+ *  was left: a line moves with its block after it is cut, and this does
+ *  not. */
+const CUT_FROM = new WeakMap<
+  LineBox,
+  { whole: LineBox; x: number; y: number }
+>();
+
+/** What lays a line's text out whole again, by the layout an engine cut with
+ *  an ellipsis of its own, and whether the line starts at its right. */
+const CUT_WHOLE = new WeakMap<
+  TextLayoutLike,
+  { whole: () => TextLayoutLike; rtl: boolean }
+>();
+
+function noteCut(
+  layout: TextLayoutLike,
+  runs: TextRun[],
+  base: Record<string, unknown>,
+  options: Parameters<FontsLike['layout']>[2],
+  fonts: FontsLike,
+): void {
+  if (!layout.truncated || CUT_WHOLE.has(layout)) return;
+  const { lineHeight, direction, fit } = options ?? {};
+  let laid: TextLayoutLike | null = null;
+  const whole = () => {
+    if (!laid) {
+      laid = fonts.layout(runs, base, { lineHeight, direction, fit });
+      LAYOUT_RUNS.set(laid, runs);
+    }
+    return laid;
+  };
+  CUT_WHOLE.set(layout, { whole, rtl: direction === 'rtl' });
+}
+
+/**
+ * A line as it was before `text-overflow` cut it, where it is now: what a
+ * page measures an inline box on it by, since an ellipsis is how the line is
+ * drawn and nothing of how it is laid out (CSS Overflow 3, 5.1). The line
+ * itself where nothing cut it.
+ */
+export function uncutLine(line: LineBox): LineBox {
+  const from = CUT_FROM.get(line);
+  if (from) {
+    const dx = line.x - from.x;
+    const dy = line.y - from.y;
+    const { whole } = from;
+    if (!dx && !dy) return whole;
+    return {
+      ...whole,
+      x: whole.x + dx,
+      y: whole.y + dy,
+      texts: whole.texts.map((text) => ({
+        ...text,
+        drawX: text.drawX + dx,
+        drawY: text.drawY + dy,
+      })),
+      atomics: whole.atomics.map((placed) => ({ ...placed })),
+    };
+  }
+  if (line.texts.length !== 1) return line;
+  const [text] = line.texts;
+  const cut = CUT_WHOLE.get(text.layout);
+  if (!cut) return line;
+  const layout = cut.whole();
+  const natural = layout.lines[0];
+  if (!natural) return line;
+  // from the side the line starts on, which the cut left where it was
+  const x = cut.rtl ? line.x + line.width - natural.width : line.x;
+  const textEnd = text.spans.documentAt(natural.end);
+  return {
+    ...line,
+    x,
+    width: natural.width,
+    textEnd,
+    texts: [{ ...text, layout, layoutLine: 0, drawX: x - natural.x, textEnd }],
+  };
 }
 
 /** Whether a line's text starts with what is no text of the document's, a

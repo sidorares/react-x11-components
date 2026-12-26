@@ -642,6 +642,33 @@ test('an An+B is read as CSS reads one: selectorText takes +1 and 0n + 0, and a 
   ]);
 });
 
+test('an at-rule of a name CSS has not is no rule of a sheet, and insertRule takes none', async () => {
+  // CSS Syntax 3, 9.2 (WPT's css/cssom/CSSStyleSheet-replace-parse-errors)
+  const out = await inPage(
+    '<style id="s">p { color: red } @invalid; @nonsense { a { color: red } } @media all { @invalid x; b { color: blue } }</style>',
+    `var s = document.getElementById('s').sheet, c = new CSSStyleSheet();
+     c.replaceSync('p { color: red } @invalid; @-x-made-up {} div { color: blue }');
+     function names(list) { return Array.from(list, function (r) { return r.cssText.split(' ')[0]; }).join(' '); }
+     function refused(sheet, text) {
+       try { sheet.insertRule(text, 0); return 'taken'; } catch (e) { return e.name; }
+     }
+     return [names(s.cssRules), names(s.cssRules[1].cssRules), names(c.cssRules),
+       refused(s, '@invalid;'), refused(c, '@nonsense {}'), refused(s.cssRules[1], '@invalid {}'),
+       refused(c, '@-webkit-keyframes k {}'), s.cssRules.length, c.cssRules.length];`,
+  );
+  assert.deepEqual(out, [
+    'p @media',
+    'b',
+    'p div',
+    'SyntaxError',
+    'SyntaxError',
+    'SyntaxError',
+    'taken',
+    2,
+    3,
+  ]);
+});
+
 test('@layer a, b; is a CSSLayerStatementRule with its nameList, and an @layer that names what it may not is no rule', async () => {
   // CSS Cascade 5, 6.4 and 7.2 (WPT's layer-rules-cssom, parsing/layer and
   // layer-rule-invalid-name)
@@ -741,6 +768,32 @@ test('selectorText is serialized as CSSOM writes a selector: quoted attribute va
     '[foo="bar" i]',
     ':nth-child(2147483647n+3)',
     '[a="b" s] > x',
+  ]);
+});
+
+test('a selectorText takes a namespace prefix its sheet declares, and none it does not', async () => {
+  // CSS Namespaces 3, 5 (WPT's css/cssom/CSSStyleRule-set-selectorText-
+  // namespace): a query knows no prefix, so every one was refused
+  const out = await inPage(
+    '<style id="s">@namespace url(http://www.w3.org/1999/xhtml); @namespace svg url(http://www.w3.org/2000/svg); .none { color: red }</style><svg id="g" class="a"></svg>',
+    `var rule = document.getElementById('s').sheet.cssRules[2], r = [];
+     function set(text) {
+       rule.selectorText = text;
+       r.push(rule.selectorText + ' ' + (getComputedStyle(document.getElementById('g')).color === 'rgb(255, 0, 0)'));
+     }
+     set('svg|*.a ');
+     set('.a');
+     set('*|*.a');
+     set('html|*.a');
+     set('svg|svg:is(.a, svg|b), [svg|x="p|q"]');
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'svg|*.a true',
+    '.a false',
+    '*|*.a true',
+    '*|*.a true',
+    'svg|svg:is(.a, svg|b), [svg|x="p|q"] true',
   ]);
 });
 
@@ -1050,6 +1103,25 @@ test("an element's offsets are read in its own CSS pixels, its effective zoom ta
      return [a.offsetWidth, a.offsetHeight, b.offsetWidth, b.offsetHeight];`,
   );
   assert.deepEqual(out, [30, 10, 30, 10]);
+});
+
+test("an element's offsetParent is the nearest box around it at another zoom, where none nearer is positioned", async () => {
+  // as Blink and WebKit have it (WPT's cssom-view/
+  // offsetTop-offsetLeft-with-zoom): what is read is in one zoom's pixels
+  const out = await inPage(
+    '<div id="o" style="position:relative;padding:8px 4px">' +
+      '<div id="m"><div id="a" style="zoom:2;margin:0 5px;height:4px"></div></div>' +
+      '<div id="z" style="zoom:2;padding:6px"><p id="b" style="margin:0"></p></div></div>',
+    `return ['a', 'b'].map(function (id) {
+       var e = document.getElementById(id);
+       return [e.offsetParent.id, e.offsetLeft, e.offsetTop];
+     });`,
+  );
+  // `b` is at its parent's zoom, and goes on up to what is positioned
+  assert.deepEqual(out, [
+    ['m', 5, 0],
+    ['o', 8, 14],
+  ]);
 });
 
 test("an element's client box and its scroll are read and set in its own CSS pixels, its effective zoom taken off", async () => {
@@ -1704,6 +1776,35 @@ test('a media rule and a supports rule say whether their condition holds, and CS
      return [rules[0].matches, rules[1].matches, rules[2].matches, rules[3].matches, 'matches' in CSSMediaRule.prototype, CSS.supports.length];`,
   );
   assert.deepEqual(out, [true, false, true, false, true, 1]);
+});
+
+test("a style's background-position is read from its axes and sets them, and a background's position is theirs", async () => {
+  const out = await inPage(
+    '<div id="e"></div>',
+    `var e = document.getElementById('e'), r = [];
+     e.style.backgroundPosition = 'left 10px top 20px';
+     r.push(e.style.backgroundPositionX, e.style.backgroundPositionY, e.style.cssText, e.style.length);
+     e.style.backgroundPositionX = 'right 5px';
+     r.push(e.style.backgroundPosition);
+     e.style.backgroundPosition = '';
+     r.push(e.style.length);
+     e.style.background = 'url(a.png) 10px 20px / 30px 40px no-repeat';
+     r.push(e.style.backgroundPosition, e.style.backgroundPositionY);
+     e.style.backgroundPositionY = 'bottom';
+     r.push(e.style.background);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'left 10px',
+    'top 20px',
+    'background-position: left 10px top 20px;',
+    2,
+    'right 5px top 20px',
+    0,
+    '10px 20px',
+    '20px',
+    'url("a.png") 10px bottom / 30px 40px no-repeat',
+  ]);
 });
 
 test('a shorthand declared with a var() reads as written only while no later declaration sets a longhand of it', async () => {

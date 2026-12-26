@@ -1029,6 +1029,19 @@ interface Pen {
 /** What a text element and the `<tspan>`s in it take up. Each line, a `x`
  *  or a `y` starts a new one, is anchored by itself. */
 function textBox(el: Element, measure: SvgMeasure): Box | null {
+  // a `<tspan>`'s is where its text writes it, after what comes before it:
+  // laid out alone, it started at the text's corner (WPT's css/cssom-view/
+  // cssom-getBoundingClientRect-003)
+  const root = textRootOf(el);
+  if (root && root !== el) {
+    let box: Box | null = null;
+    for (const run of textRuns(root, measure)) {
+      let at: AnyNode | null = run.el;
+      while (at && at !== el) at = at.parent;
+      if (at) box = union(box, run.box);
+    }
+    return box;
+  }
   const pen: Pen = { x: 0, y: 0, box: null };
   const anchorOf = (at: Element): string => {
     for (let up: AnyNode | null = at; up; up = up.parent) {
