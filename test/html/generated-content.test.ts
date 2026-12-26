@@ -2920,6 +2920,36 @@ test("a stream's chunk after a carousel keeps the ::scroll-marker-group and ::sc
   }
 });
 
+test('a carousel that loses its buttons, or stops scrolling, loses the boxes it made beside itself', async () => {
+  // they are the scroller's siblings: a build of the scroller alone left
+  // them there (WPT's scroll-buttons-dynamic-create-remove and
+  // scroll-marker-group-scroll-container-change-002)
+  const { node } = await render(
+    carousel(2)
+      .replace('#s::scroll-button', '#s.b::scroll-button')
+      .replace('<div id="s">', '<div id="s" class="b">') + '<p>after</p>',
+    200,
+  );
+  const el = view(node);
+  await act();
+  const s = findById(el.document, 's')!;
+  const set = async (name: string, value: string): Promise<void> => {
+    const oldValue = s.attribs[name] ?? null;
+    s.attribs[name] = value;
+    el.touchDocument([
+      { type: 'attributes', target: s, attributeName: name, oldValue },
+    ]);
+    await act();
+  };
+  assert.deepStrictEqual(besideScroller(el), ['scroll-button', 'group of 2']);
+  await set('class', '');
+  assert.deepStrictEqual(besideScroller(el), ['group of 2'], 'no button');
+  await set('class', 'b');
+  assert.deepStrictEqual(besideScroller(el), ['scroll-button', 'group of 2']);
+  await set('style', 'overflow:visible');
+  assert.deepStrictEqual(besideScroller(el), ['scroll-button'], 'no group');
+});
+
 test('a slide added to a carousel or taken out of it has its ::scroll-marker in the group, as a build of the whole document makes it', async () => {
   // the group is the scroller's sibling: a build of something in the
   // scroller, a tail of it here, left the group with the markers it had
