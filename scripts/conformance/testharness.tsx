@@ -449,6 +449,7 @@ function Run(props: {
       popup?: HtmlPopup;
       name?: string;
       source?: HtmlNavigationSource;
+      driver?: boolean;
     }[]
   >([]);
   /** A popup's content size after `resizeTo`, keyed by the tab id. */
@@ -479,10 +480,12 @@ function Run(props: {
     popup?: HtmlPopup,
     name?: string,
     source?: HtmlNavigationSource,
+    /** Whether WebDriver made it, and no page. */
+    driver = false,
   ) => {
     count.current += 1;
     const id = count.current;
-    setOpened((all) => [...all, { id, url, popup, name, source }]);
+    setOpened((all) => [...all, { id, url, popup, name, source, driver }]);
     return id;
   };
   const open = (url: string, name?: string, source?: HtmlNavigationSource) => {
@@ -494,7 +497,8 @@ function Run(props: {
   const loaders = useRef(new Map<number, (url: string) => void>());
   if (props.page === current) {
     windows = {
-      create: () => `window-${add('about:blank')}`,
+      create: () =>
+        `window-${add('about:blank', undefined, undefined, undefined, true)}`,
       navigate: (url, handle, at) => {
         let id: number | null = handle
           ? Number(/^window-(\d+)$/.exec(handle)?.[1] ?? NaN)
@@ -554,6 +558,7 @@ function Run(props: {
     name?: string,
     id?: number,
     source?: HtmlNavigationSource,
+    driver = false,
   ) =>
     h(Tab, {
       onSession:
@@ -572,6 +577,7 @@ function Run(props: {
       close,
       name,
       source,
+      driver,
     });
   return h(
     'box',
@@ -596,7 +602,7 @@ function Run(props: {
     ),
     // beside the test's window, where nothing is drawn: a window of its
     // own size, which its documents are laid out in
-    ...opened.map(({ id, url, popup, name, source }) =>
+    ...opened.map(({ id, url, popup, name, source, driver }) =>
       h(
         'box',
         {
@@ -616,7 +622,7 @@ function Run(props: {
         h(
           'box',
           { style: { flexDirection: 'column', flexGrow: 1 } },
-          tab(false, url, popup, () => closed(id), name, id, source),
+          tab(false, url, popup, () => closed(id), name, id, source, driver),
         ),
       ),
     ),
@@ -714,6 +720,8 @@ function Tab(props: {
   name?: string;
   /** The document a tab was opened from. */
   source?: HtmlNavigationSource;
+  /** Whether WebDriver made the window. */
+  driver?: boolean;
   /** Hears the window's session, as it is made. */
   onSession?: (session: HtmlSessionHistory) => void;
   /** Hears how the window loads an address as its user would. */
@@ -976,10 +984,11 @@ function Tab(props: {
       prefetch: (request) => network.prefetch(request),
       ...(popup && { popup }),
       ...(props.name && { windowName: props.name }),
-      // a tab a script opened with no opener is its own to close, and the
-      // test's window is the harness's
-      close: () => {
-        if (main) return false;
+      // a tab a script opened with no opener is its own to close, one
+      // WebDriver made only while its session has the one entry (HTML
+      // 7.2.2.1, "script-closable"), and the test's window is the harness's
+      close: (alone) => {
+        if (main || (props.driver && !alone)) return false;
         props.close?.();
         return true;
       },

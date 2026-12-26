@@ -62,6 +62,27 @@ const PAGES = {
       });
     }).catch(function (e) { end('failed: ' + e); });
   </script>`,
+  'closes.html': `${LOAD}<script>
+    var said = {};
+    new BroadcastChannel('closing').onmessage = function (e) {
+      said[e.data[0]] = e.data[1];
+      if (said.driver && said.page) end('driver ' + said.driver + ', page ' + said.page);
+    };
+    var of = function (who) {
+      return new URL('/itself.html#' + who, location.href).href;
+    };
+    test_driver_internal.create_window().then(function (made) {
+      return test_driver_internal.navigate(of('driver'), made);
+    }).catch(function (e) { end('failed: ' + e); });
+    window.open(of('page'));
+  </script>`,
+  // a second entry of the window's, and then its close
+  'itself.html': `<!doctype html><script>
+    var who = location.hash.slice(1);
+    history.pushState(null, '', '#more');
+    window.close();
+    new BroadcastChannel('closing').postMessage([who, window.closed ? 'closed' : 'stays']);
+  </script>`,
   'target.html': `<!doctype html><script>
     new BroadcastChannel('driver').postMessage('loaded at ' + location.pathname);
   </script>`,
@@ -130,6 +151,11 @@ test("Get All Cookies answers the document's cookies as WebDriver serializes the
     d: 'Strict',
     none: null,
   });
+});
+
+test('a window WebDriver made is not its own to close once it has a second entry, and one a page opened is', async () => {
+  // HTML 7.2.2.1, "script-closable" (WPT's open-close/script-closable-webdriver)
+  assert.deepEqual(await named('closes.html'), ['driver stays, page closed']);
 });
 
 test('a fragment the document went to is no load of it, where a popstate handler pushed past it before the runner heard', async () => {
