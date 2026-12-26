@@ -56165,9 +56165,12 @@ export function installDom(
         : null;
     }
     // the rest of the ones that take an argument are the element's, and
-    // `::part()` and `::slotted()` none
-    return /^(?:picker|scroll-button|cue|cue-region)\([^()]*\)$/i.test(rest)
-      ? rest.toLowerCase()
+    // `::part()` and `::slotted()` none, nor a `::picker()` of anything but
+    // a `select` (CSS UI 4)
+    return /^(?:picker\(\s*select\s*\)|(?:scroll-button|cue|cue-region)\([^()]*\))$/i.test(
+      rest,
+    )
+      ? rest.toLowerCase().replace(/\s+(?=select)|(?<=select)\s+/g, '')
       : null;
   };
   /** The empty declaration `getComputedStyle` answers where its argument

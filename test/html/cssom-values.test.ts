@@ -642,6 +642,21 @@ test('an An+B is read as CSS reads one: selectorText takes +1 and 0n + 0, and a 
   ]);
 });
 
+test('getComputedStyle answers ::picker(select) of any element by its rules, and no picker of anything but a select', async () => {
+  // WPT's css/cssom/getComputedStyle-pseudo-picker
+  const out = await inPage(
+    '<style>#d::picker(select) { background-color: rgb(0, 0, 255) }</style>' +
+      '<div id="d" style="background-color: rgb(9, 9, 9)"></div><div id="n"></div>',
+    `var d = document.getElementById('d'), n = document.getElementById('n');
+     return [getComputedStyle(d, '::picker(select)').backgroundColor,
+       getComputedStyle(n, '::PICKER( select )').backgroundColor]
+       .concat(['::picker()', '::picker(div)', '::picker( )', '::picker(select)a'].map(function (p) {
+         return getComputedStyle(d, p).length;
+       }));`,
+  );
+  assert.deepEqual(out, ['rgb(0, 0, 255)', 'rgba(0, 0, 0, 0)', 0, 0, 0, 0]);
+});
+
 test('@layer a, b; is a CSSLayerStatementRule with its nameList, and an @layer that names what it may not is no rule', async () => {
   // CSS Cascade 5, 6.4 and 7.2 (WPT's layer-rules-cssom, parsing/layer and
   // layer-rule-invalid-name)
