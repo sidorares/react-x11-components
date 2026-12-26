@@ -61,6 +61,43 @@ metric('letter-spacing and word-spacing reach the text', async () => {
   );
 });
 
+metric('letter-spacing opens no gap in a word whose letters join', async () => {
+  // CSS Text 4, 8.2.1: a gap between two letters that join breaks the stroke
+  // they are written with, so a cursive script's take none, whichever spans
+  // they are in, and the rest of the text is spaced (WPT's
+  // letter-spacing-cursive-001, letter-spacing-ligatures-005)
+  const drawn = async (body: string, style: string) => {
+    const probe = await render(
+      `<style>body{margin:0}p{margin:0;font:24px sans-serif}</style>` +
+        `<p id="p" style="${style}">${body}</p>`,
+      600,
+    );
+    const el = view(probe.node);
+    const [line] = linesOf(el, 'p');
+    const runs = lineRuns(line.texts[0].layout as never, 0)!;
+    const spaced = runs.map((run) => [run.text, run.letterSpacing ?? 0]);
+    await probe.result.unmount();
+    return { width: line.width, spaced };
+  };
+  const word = '\u0645\u0631\u062d\u0628\u0627\u064b';
+  for (const body of [
+    word,
+    `<span>${word.slice(0, 2)}</span>${word.slice(2)}`,
+  ]) {
+    const plain = await drawn(body, '');
+    const spaced = await drawn(body, 'letter-spacing:10px');
+    assert.ok(Math.abs(spaced.width - plain.width) < 1e-6, body);
+  }
+  const mixed = await drawn(`ab ${word} cd`, 'letter-spacing:10px');
+  assert.deepStrictEqual(mixed.spaced, [
+    ['ab ', 10],
+    [word, 0],
+    [' cd', 10],
+  ]);
+  const plain = await drawn(`ab ${word} cd`, '');
+  assert.ok(Math.abs(mixed.width - plain.width - 60) < 0.1, 'six of them');
+});
+
 metric('a justified paragraph fills every line but its last', async () => {
   // `justify` was set as `start`. Each line is widened at its spaces to
   // fill the box, but not the paragraph's last, nor one a forced break
@@ -624,6 +661,49 @@ metric('text that does not wrap is aligned in its box', async () => {
   assert.ok(Math.abs(extents('wide')[0][0]) < 0.5, 'right, centred');
 });
 
+metric(
+  'the lines after a larger one are aligned in the box where the text does not wrap',
+  async () => {
+    // a line of its own height is made on its own, and the rest of the
+    // paragraph is one layout, which was aligned within its widest line and
+    // stood at the box's left: a price over its unit, the unit at the far
+    // side (WPT's css-overflow/line-clamp/reference/line-clamp-with-text-
+    // overflow-string-005-ref)
+    const page = (space: string) =>
+      '<style>body{margin:0}div{font:10px/20px sans-serif;width:300px;' +
+      `white-space:${space}}b{font:30px/40px sans-serif}</style>` +
+      ['text-align:right', 'text-align:center', 'direction:rtl', '']
+        .map(
+          (style, i) =>
+            `<div id="d${i}" style="${style}"><b>12.50</b><br>per month` +
+            '<br>all in</div>',
+        )
+        .join('');
+    const drawn: Awaited<ReturnType<typeof snapshot>>[] = [];
+    for (const space of ['nowrap', 'normal']) {
+      const { node, result } = await render(page(space));
+      const el = view(node);
+      const lines = (id: string) =>
+        linesOf(el, id).map((line) => extentOf(line.texts[0]));
+      for (const [from, to] of lines('d1')) {
+        assert.ok(Math.abs(from + to - 300) < 0.5, `centred: ${from}..${to}`);
+      }
+      for (const id of ['d0', 'd2']) {
+        assert.strictEqual(lines(id).length, 3);
+        for (const [, to] of lines(id)) {
+          assert.ok(Math.abs(to - 300) < 0.5, `${space} ${id} ends at ${to}`);
+        }
+      }
+      for (const [from] of lines('d3')) assert.ok(Math.abs(from) < 0.5);
+      drawn.push(await snapshot(result, el));
+      result.unmount();
+    }
+    // and drawn where they are placed: text that fits is drawn alike
+    // whether or not it may wrap
+    assert.strictEqual(bytesApart(drawn[0], drawn[1]), 0);
+  },
+);
+
 test('an underline reaches the text of what is inside, in its own colour', async () => {
   // CSS 2.1 16.3.1: a decoration is propagated to an element's in-flow
   // descendants, drawn in the colour of the element that set it, so an
@@ -708,6 +788,37 @@ metric(
     const thick = fills.map((f) => f.style).lastIndexOf('#ff0000');
     assert.ok(thin > thick, 'the inner over the outer');
     assert.strictEqual(fills[thin].h, 1);
+  },
+);
+
+metric(
+  'an underline under the text stays there through a word underlined inside it, and off an annotation',
+  async () => {
+    const line = 'text-decoration:underline';
+    const p = (id: string, style: string, word: string) =>
+      `<p id="${id}" style="${line} #0000ff;${style}">over ${word} word</p>`;
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;font:20px sans-serif;' +
+        'text-decoration-skip-ink:none}</style>' +
+        p(
+          'u',
+          'text-underline-position:under',
+          `<b style="${line} #008000;text-underline-position:auto">b</b>`,
+        ) +
+        `<div style="writing-mode:vertical-rl;height:300px">${p('v', '', `<b style="${line} #800000">b</b>`)}</div>` +
+        `<p id="r"><u style="text-decoration-color:#ff00ff">漢<ruby>字<rt><u style="text-decoration-color:#00ffff">note</u></rt></ruby></u></p>`,
+    );
+    const fills = await fillsOf(view(node));
+    const of = (color: string) => fills.filter((f) => f.style === color);
+    // the outer lines, each at one height from end to end
+    const heights = new Set(of('#0000ff').map((f) => `${f.y}`));
+    assert.equal(heights.size, 2, `one for each: ${[...heights]}`);
+    // the word's own, on the baseline
+    assert.ok(of('#008000')[0].y < of('#0000ff')[0].y);
+    // the base has the line around it, and the annotation its own alone
+    const note = of('#00ffff');
+    assert.equal(note.length, 1);
+    for (const f of of('#ff00ff')) assert.ok(f.y > note[0].y + 5, `${f.y}`);
   },
 );
 
@@ -1203,6 +1314,75 @@ metric(
 );
 
 metric(
+  "an underline goes under the text where text-underline-position says so, and on a vertical line, and none under a ruby's annotation",
+  async () => {
+    // CSS Text Decoration 4, 2.7: `under` is under the element's content
+    // area, `text-underline-offset` from there, and `auto` is on a vertical
+    // line. It was on the alphabetic baseline whatever it said, so a thick
+    // one was drawn over the edge of vertical text, and an underline on the
+    // right took no offset (WPT's text-decoration-thickness-vertical-001,
+    // text-underline-offset-vertical-003, ruby-text-decoration-01)
+    const { node } = await render(
+      '<style>body{margin:0;font:20px sans-serif}p{margin:0}' +
+        'u,ruby{text-decoration:underline #ff0000 3px}</style>' +
+        '<p id="a"><u>aaa</u></p>' +
+        '<p id="b"><u style="text-underline-position:under">aaa</u></p>' +
+        '<p id="c"><u style="text-underline-position:under;' +
+        'text-underline-offset:5px">aaa</u></p>' +
+        '<p id="v" style="writing-mode:vertical-rl"><u>aaa</u></p>' +
+        '<p id="r" style="writing-mode:vertical-rl">' +
+        '<u style="text-underline-position:right;' +
+        'text-underline-offset:7px">aaa</u></p>' +
+        '<p id="y"><ruby><rb id="rb">aaa</rb><rt id="rt">bb</rt></ruby></p>',
+      600,
+    );
+    const el = view(node);
+    // the run each element sets, wherever its lines are
+    const runOf = (id: string): TextRun => {
+      type B = {
+        lines?: { texts: { layout: object; layoutLine: number }[] }[];
+        children: B[];
+      };
+      const found: TextRun[] = [];
+      const walk = (box: B): void => {
+        for (const line of box.lines ?? []) {
+          for (const text of line.texts) {
+            found.push(
+              ...(lineRuns(text.layout as never, text.layoutLine) ?? []),
+            );
+          }
+        }
+        box.children.forEach(walk);
+      };
+      walk(boxOf(el, id) as never);
+      return found[0];
+    };
+    const [line] = linesOf(el, 'a');
+    const natural = line.texts[0].layout.lines[0] as unknown as {
+      ascent: number;
+      descent: number;
+    };
+    const under = Math.round(natural.descent + 1);
+    assert.strictEqual(runOf('a').underlineOffset, 2, 'on the baseline');
+    assert.strictEqual(runOf('b').underlineOffset, under);
+    assert.strictEqual(
+      runOf('c').underlineOffset,
+      Math.round(natural.descent + 5),
+    );
+    assert.strictEqual(runOf('v').underlineOffset, under, 'vertical');
+    assert.ok(
+      Math.abs(runOf('r').overlineAscent! - natural.ascent - 7) < 1,
+      'as far on the right',
+    );
+    const underline = (id: string) =>
+      (boxOf(el, id) as unknown as { style: { underline: string | null } })
+        .style.underline;
+    assert.ok(underline('rb'), 'the base');
+    assert.strictEqual(underline('rt'), null, 'not the annotation');
+  },
+);
+
+metric(
   "a line through is as thick as its box's font size makes it, in its style, across the middle of each size",
   async () => {
     // A line through was a pixel thick and solid through a caption and a
@@ -1487,6 +1667,34 @@ metric(
         `${id}: within the line`,
       );
     }
+  },
+);
+
+metric(
+  'overflow-wrap: break-word cuts a word a letter to a line in less room than a letter, and is as wide as the word where a width is asked',
+  async () => {
+    // The engines keep a word whole where no letter of it fits, which is what
+    // a min-content width asks, and a box that narrow kept its word whole too
+    // (WPT's overflow-wrap-cluster-001)
+    const { node } = await render(
+      '<style>body{margin:0;font:20px monospace;overflow-wrap:break-word}' +
+        'div{width:0}.f{float:left;clear:left;width:min-content}</style>' +
+        '<div id="a">abc de</div>' +
+        '<div id="b" style="width:5px">a\u0301b\u0301</div>' +
+        '<div id="n" style="white-space:nowrap">abc de</div>' +
+        '<div id="o" style="overflow-wrap:normal">abc de</div>' +
+        '<div class="f" id="m">abc de</div>',
+      800,
+    );
+    const el = view(node);
+    const said = (id: string) => lineTextsOf(el, id).map((s) => s.trimEnd());
+    assert.deepStrictEqual(said('a'), ['a', 'b', 'c', 'd', 'e']);
+    assert.deepStrictEqual(said('b'), ['a\u0301', 'b\u0301']);
+    assert.deepStrictEqual(said('n'), ['abc de']);
+    assert.deepStrictEqual(said('o'), ['abc', 'de']);
+    assert.deepStrictEqual(said('m'), ['abc', 'de']);
+    const { width } = boxOf(el, 'm');
+    assert.ok(Math.abs(width - 36) < 1, `as wide as abc: ${width}`);
   },
 );
 
@@ -2308,6 +2516,27 @@ metric(
         `centred in the whole width: ${line.x}, ${line.width}`,
       );
     }
+  },
+);
+
+metric(
+  'balancing breaks no word the lines as they are keep whole',
+  async () => {
+    // `overflow-wrap` lets a word be broken that no line holds, and at the
+    // width balancing tried the first word was one (WPT's
+    // text-wrap-balance-overflow-001)
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;width:15ch;font:20px monospace;' +
+        'overflow-wrap:break-word;text-wrap:balance}</style>' +
+        '<p id="a">CONTROLLING YOUR BU</p>' +
+        '<p id="b">AAAAAAAAAAAAAAAAAAAA BB CC DD EE FF</p>',
+    );
+    const el = view(node);
+    const text = el.textContent();
+    const words = (id: string) =>
+      linesOf(el, id).map((l) => text.slice(l.textStart, l.textEnd).trim());
+    assert.deepStrictEqual(words('a'), ['CONTROLLING', 'YOUR BU']);
+    assert.ok(words('b').length > 2, 'a word no line holds is still cut');
   },
 );
 

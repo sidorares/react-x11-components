@@ -107,6 +107,7 @@ import {
   inherit,
   isItemStyle,
   listGradientOf,
+  marksInside,
   masked,
   urlOf,
   verticalMode,
@@ -1147,6 +1148,11 @@ export interface ColumnPiece {
  *  the columns. The block's own rect is what takes them all in, as a
  *  browser's bounding rect of it is. */
 export const COLUMN_PIECES = new WeakMap<Box, ColumnPiece[]>();
+
+/** What `text-box-trim` took off a line's end where it is the last of the
+ *  box it trims (`trimTextBox`): room past the box the line still reaches
+ *  into, and no overflow of a scroll container's. */
+export const END_TRIMMED = new WeakMap<LineBox, number>();
 
 /** The lines of a box that columns took apart: they are not one under
  *  another, and a search that counts on their tops rising reads them all
@@ -5916,7 +5922,7 @@ class Builder {
     // an outside marker's, since an inside one is an image of the line,
     // which draws a url's pixels and no gradient
     const listGradient =
-      isItemStyle(style) && style.listStylePosition !== 'inside'
+      isItemStyle(style) && !marksInside(style)
         ? listGradientOf(style.listStyleImage)
         : null;
     if (listGradient) {
@@ -5989,7 +5995,7 @@ class Builder {
               gradient: markerImage.gradient,
             }
           : { url: markerImage.url, width, height, gap };
-        if (style.listStylePosition === 'inside') insideImage = image;
+        if (marksInside(style)) insideImage = image;
         else {
           box.marker = {
             text: '',
@@ -6000,7 +6006,7 @@ class Builder {
             image,
           };
         }
-      } else if (text && style.listStylePosition === 'inside') {
+      } else if (text && marksInside(style)) {
         insideMarker = flush ? text : `${text} `;
       } else if (text) {
         // in its own `text-transform`, which the user agent's sheet makes
@@ -7046,7 +7052,7 @@ class Builder {
         .join('');
       flush = true;
     }
-    if (marker && style.listStylePosition !== 'inside') {
+    if (marker && !marksInside(style)) {
       box.marker = {
         text: markerStyle
           ? transformText(

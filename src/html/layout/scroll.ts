@@ -37,6 +37,7 @@ import {
 import {
   CLAMPED,
   COLLAPSED_CELLS,
+  END_TRIMMED,
   GRID_TRACKS,
   clampBox,
   unclampBox,
@@ -1064,7 +1065,7 @@ function reachOf(
         x1 + dx,
         line.y + dy,
         x2 + dx,
-        line.y + line.height + dy,
+        line.y + line.height - (END_TRIMMED.get(line) ?? 0) + dy,
         outOfFlow,
         plain,
       );
@@ -1661,7 +1662,13 @@ export function takeGutter(box: Box): void {
       const takesX = x || (stable === 'x' && !hidden.x);
       const takesY = y || (stable === 'y' && !hidden.y);
       if (takesX || takesY) {
-        gutter = { ...NO_GUTTER, x, y };
+        gutter = {
+          ...NO_GUTTER,
+          x,
+          y,
+          comesX: x && style.overflowX !== 'scroll' && stable !== 'x',
+          comesY: y && style.overflowY !== 'scroll' && stable !== 'y',
+        };
         const both = keeps === 'stable both-edges';
         // the page's right for the bar that runs down the page and its
         // bottom for the other, on whichever side of the box a frame of a
