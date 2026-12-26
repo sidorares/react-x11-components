@@ -22602,7 +22602,7 @@ export function installDom(
           const keys: (string | symbol)[] = [];
           const count = spec.frames?.count() ?? 0;
           for (let i = 0; i < count; i++) keys.push(`${i}`);
-          return keys.concat(Reflect.ownKeys(across()), SILENT_ACROSS);
+          return [...keys, ...Reflect.ownKeys(across()), ...SILENT_ACROSS];
         },
         // what crosses origins a configurable property (HTML 7.2.3.3),
         // and the window's own as it is (`keptWindowTraps`)
