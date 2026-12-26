@@ -269,3 +269,31 @@ test('what the reader selected is the page’s before it changes the text under 
     'again|rst\n\nse|first:2|second:2|forward',
   ]);
 });
+
+test('what the reader selects in a shadow tree is at its host for the page, which is handed none of its nodes but by getComposedRanges', async () => {
+  // WPT's shadow-dom/leaktests/selection, as Chromium and WebKit have it
+  const p = await page(
+    '<div id="box"><i></i><div id="host"></div></div><p>after</p><script>' +
+      'const root = host.attachShadow({ mode: "closed" }); root.innerHTML = "<span>shade</span>";' +
+      'document.addEventListener("mouseup", () => { say("up"); const s = getSelection(), r = s.getRangeAt(0);' +
+      ' console.log([r === s.getRangeAt(0), r.startContainer === box, s.isCollapsed, s.type,' +
+      '  s.getComposedRanges({ shadowRoots: [root] })[0].startContainer.data,' +
+      '  s.getComposedRanges()[0].endOffset].join()); });</script>',
+  );
+  await p.press(p.on('hade'), 1, true);
+  await p.move(p.on('de'));
+  await p.release();
+  assert.deepEqual(p.log, [
+    'up|ha|DIV:1|DIV:1|forward',
+    'true,true,true,Caret,shade,2',
+  ]);
+  p.log.length = 0;
+  // and one from the document into it ends at the host
+  await p.press(p.on('fter'), 1, true);
+  await p.move(p.on('ade'));
+  await p.release();
+  assert.equal(
+    p.log[0].split('|').slice(2).join('|'),
+    'after:1|DIV:1|backward',
+  );
+});
