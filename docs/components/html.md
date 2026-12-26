@@ -10259,6 +10259,11 @@ rule's.
 A shape's `pathLength` scales its `stroke-dasharray` and
 `stroke-dashoffset`, in an attribute or a rule, by its outline's length over
 it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
+A pattern with no tile, one with no `width` or `height`, a `viewBox` of no
+area or nothing in it, paints what a paint server that is not there does.
+A gradient's stop may be `currentcolor`, its stops are mixed in linear light
+under `color-interpolation: linearRGB`, and a radial one's start at its `fr`.
+A shape is painted in its `paint-order`, where a text's is not read yet.
 A `fill` or a `stroke` whose `url()` names no paint server is its fallback,
 `url(#x) green`, or `none` where it has none (SVG 2, 13.2), and a `url()`'s
 fragment is percent-decoded before the element it names is looked up.

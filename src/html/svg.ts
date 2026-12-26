@@ -39,6 +39,7 @@ import {
   FONT_SIZES,
   GEOMETRY_OF,
   isUse,
+  paintOrderOf,
   quotedFamilies,
   urlDocuments,
   urlIds,
@@ -52,11 +53,12 @@ import type { RootLook } from './css/style.js';
 import type { FilterFunction } from './css/filter.js';
 import { parseFilter } from './css/filter.js';
 import { parseMath } from './css/calc.js';
-import { LIGHT_DARK, lightDark } from './css/color.js';
+import { LIGHT_DARK, lightDark, rgbaOf } from './css/color.js';
 import {
   AUTO,
   inkColor,
   isTransparent,
+  parseAlpha,
   parseColor,
   parseLength,
   resolve,
@@ -1168,10 +1170,11 @@ function cssToSvgTransform(value: string): string | null {
 }
 
 /**
- * A `fill` or a `stroke` through a paint server whose transform can be
- * undone by none (SVG 2, 14.2: a non-invertible `gradientTransform`
- * disables it), as its fallback, or `none` where it has none. The server's
- * transform is its own where it has one, and its templates' where not.
+ * A `fill` or a `stroke` through a paint server that paints nothing, as its
+ * fallback, or `none` where it has none: one whose transform can be undone by
+ * none (SVG 2, 14.2: a non-invertible `gradientTransform` disables it), or a
+ * pattern with no tile (`emptyPattern`). The server's transform is its own
+ * where it has one, and its templates' where not.
  */
 function throughSingular(
   attribs: Record<string, string>,
@@ -1181,7 +1184,12 @@ function throughSingular(
     const m = /^\s*url\(\s*['"]?#([^'")\s]+)['"]?\s*\)\s*(.*)$/i.exec(value);
     if (!m) return null;
     const server = find(m[1]);
-    if (!server || !singularServer(server, find)) return null;
+    if (
+      !server ||
+      !(singularServer(server, find) || emptyPattern(server, find))
+    ) {
+      return null;
+    }
     return m[2].trim() || 'none';
   };
   for (const name of ['fill', 'stroke']) {
@@ -1230,6 +1238,109 @@ function singularServer(
   }
   return false;
 }
+
+/** A paint server and the templates its `href`s name, of its own kind, which
+ *  each thing it does not say itself is taken from in turn (SVG 2, 14.1). */
+function serverChain(
+  server: Element,
+  find: (id: string) => Element | null | undefined,
+): Element[] {
+  const pattern = localName(server.name) === 'pattern';
+  const chain: Element[] = [];
+  for (let at: Element | null | undefined = server; at;) {
+    if (chain.includes(at)) break;
+    const local = localName(at.name);
+    if (!SERVER_TRANSFORM[local] || pattern !== (local === 'pattern')) break;
+    chain.push(at);
+    const href = (at.attribs.href ?? at.attribs['xlink:href'] ?? '').trim();
+    at = href.startsWith('#') ? find(href.slice(1)) : null;
+  }
+  return chain;
+}
+
+/** Whether a paint server is a pattern that has no tile (SVG 2, 14.3): a
+ *  `width` or a `height` of none or 0, a `viewBox` of no area, or nothing in
+ *  it, its own or its templates'. */
+function emptyPattern(
+  server: Element,
+  find: (id: string) => Element | null | undefined,
+): boolean {
+  if (localName(server.name) !== 'pattern') return false;
+  const chain = serverChain(server, find);
+  const own = (name: string): string | undefined => {
+    for (const from of chain) {
+      const value =
+        ANIMATED.get(from)?.get(name) ??
+        from.attribs[name] ??
+        from.attribs[name.toLowerCase()];
+      if (value !== undefined) return value;
+    }
+    return undefined;
+  };
+  for (const name of ['width', 'height']) {
+    const value = own(name)?.trim();
+    // what is no number is a function, which the copy works out
+    if (!value || /^[-+]?0*\.?0*(?:e[-+]?\d+)?(?:%|[a-z]+)?$/i.test(value)) {
+      return true;
+    }
+  }
+  const box = own('viewBox')?.trim();
+  if (box) {
+    const n = box.split(/[\s,]+/).map(Number);
+    if (n.length === 4 && n.every(Number.isFinite) && !(n[2] && n[3])) {
+      return true;
+    }
+  }
+  return !chain.some((from) => from.children.some((c) => c.type === 'tag'));
+}
+
+/** An sRGB channel, 0 to 1, as light, and back (CSS Color 4, 10.2). */
+const toLinear = (c: number): number =>
+  c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+const fromLinear = (c: number): number =>
+  c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055;
+
+/** How many straight runs a gradient mixed in linear RGB is drawn in from
+ *  one stop to the next. */
+const LINEAR_STEPS = 16;
+
+/** Whether a gradient says something `SvgView` reads otherwise
+ *  (`settleGradient`). */
+function gradientToSettle(el: Element): boolean {
+  if (el.attribs.fr !== undefined) return true;
+  if (
+    /linearrgb/i.test(
+      `${el.attribs['color-interpolation'] ?? ''} ${el.attribs.style ?? ''}`,
+    )
+  ) {
+    return true;
+  }
+  for (const name of GRADIENT_LENGTHS) {
+    const v = el.attribs[name];
+    if (v !== undefined && !/^\s*[-+.\deE]+\s*$/.test(v)) return true;
+  }
+  return el.children.some(
+    (c) =>
+      c.type === 'tag' &&
+      /currentcolor/i.test(
+        `${(c as Element).attribs['stop-color'] ?? ''} ${(c as Element).attribs.style ?? ''}`,
+      ),
+  );
+}
+
+/** A gradient's lengths, and what a percentage of each is of. */
+const GRADIENT_LENGTHS = [
+  'x1',
+  'x2',
+  'cx',
+  'fx',
+  'y1',
+  'y2',
+  'cy',
+  'fy',
+  'r',
+  'fr',
+];
 
 /** Whether something under an element blends, by its `style` or by what
  *  the rules give it. */
@@ -1584,6 +1695,10 @@ export class SvgDrawing {
   /** Whether it sets a colour only the cascade reads (`coloursToWorkOut`),
    *  and the scheme it was last drawn in, which that may turn on. */
   private _colours = false;
+  /** Whether something in it says an order it is painted in, and whether a
+   *  colour in it waits for an element's own (`readsInk`). */
+  private _orders = false;
+  private _inks = false;
   /** Whether a `<foreignObject>` in it is hidden (`hiddenObjects`). */
   private _hiddenObjects = false;
   /** Whether it is the document's and holds an animation of a page's
@@ -1945,6 +2060,7 @@ export class SvgDrawing {
       lengths,
       images,
       box ? this._hostScale(box, w / scale, h / scale) : [kx, 0, 0, ky, 0, 0],
+      color ?? '#000000',
     );
     if (!view) return;
     ctx.save();
@@ -2558,6 +2674,8 @@ export class SvgDrawing {
     images: MaskImagePainter | null = null,
     /** The matrix from the root's user space to the host's (`copyTree`). */
     host: Matrix | null = null,
+    /** What `currentcolor` is at the root. */
+    ink = '#000000',
   ): SvgViewLike | null {
     const root = this._root;
     const isFailed = images?.failed;
@@ -2589,12 +2707,15 @@ export class SvgDrawing {
       this._filters = holdsFilters(root) && drawsForeignObjects();
       this._images = holdsImages(root) && drawsForeignObjects();
       this._nonScaling = strokesUnscaled(root);
+      this._orders = ordersPaint(root);
+      this._inks = readsInk(root);
     }
     const unscaled = this._unscaled(shapes) ? host : null;
     // a filter's percentages in user space are of the viewport too
     const sized =
       this._lengths ||
       this._uses ||
+      this._servers ||
       placesByPercent(shapes) ||
       !!unscaled ||
       this.filteredWith(shapes);
@@ -2602,15 +2723,17 @@ export class SvgDrawing {
     const viewport =
       (!sized
         ? ''
-        : this._lengths
+        : this._lengths || this._servers
           ? `${width}x${height}|${lengths.em}|${lengths.rem}|${lengths.vw}x${lengths.vh}`
           : `${width}x${height}`) + (unscaled ? `|${unscaled.join(' ')}` : '');
     const scheme = this._colours ? this._scheme : null;
+    const inked = this._inks || !!shapes?.key.includes('color-interpolation');
+    const orders = this._orders || !!shapes?.key.includes('paint-order');
     // what its animations set now, where an image's run (`SmilImage`)
     const smil = this._smil ?? null;
     // or, in the document, what the page's SMIL set (`ANIMATED`)
     const pageSmil = this._pageSmil ? animatedGeneration : null;
-    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}|${smil?.version ?? ''}|${pageSmil ?? ''}`;
+    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}|${smil?.version ?? ''}|${pageSmil ?? ''}|${inked ? ink : ''}`;
     if (
       this._view &&
       !grown &&
@@ -2641,6 +2764,8 @@ export class SvgDrawing {
         this.filteredWith(shapes) ||
         smil ||
         pageSmil !== null ||
+        inked ||
+        orders ||
         root.name.includes(':')
           ? copyTree(
               root,
@@ -2652,6 +2777,8 @@ export class SvgDrawing {
               failed.length ? new Set(failed) : null,
               !!smil || pageSmil !== null,
               unscaled,
+              ink,
+              orders,
             )
           : root;
       noteNamed(root, named);
@@ -3819,7 +3946,8 @@ function holds(outer: Element, el: Element): boolean {
 /** Whether a paint server in the drawing has a transform that the copy
  *  writes otherwise (`serverTransform`, `throughSingular`): a CSS
  *  `transform`, an attribute that is empty or no transform list, or one
- *  that can be undone by none. */
+ *  that can be undone by none; or says anything else `SvgView` reads
+ *  otherwise (`gradientToSettle`), or is a pattern that may have no tile. */
 function serversToRead(root: Element): boolean {
   const walk = (el: Element): boolean => {
     const name = SERVER_TRANSFORM[localName(el.name)];
@@ -3830,6 +3958,9 @@ function serversToRead(root: Element): boolean {
         const m = svgTransformMatrix(own);
         if (!m || !(Math.abs(m[0] * m[3] - m[1] * m[2]) > 0)) return true;
       }
+      if (localName(el.name) !== 'pattern') {
+        if (gradientToSettle(el)) return true;
+      } else if (emptyPattern(el, () => null)) return true;
     }
     for (const child of el.children) {
       if (child.type !== 'tag') continue;
@@ -3839,6 +3970,36 @@ function serversToRead(root: Element): boolean {
     return false;
   };
   return walk(root);
+}
+
+/** Whether something in a drawing says an order it is painted in. */
+function ordersPaint(root: Element): boolean {
+  const said = (el: Element): boolean =>
+    el.attribs['paint-order'] !== undefined ||
+    !!el.attribs.style?.includes('paint-order') ||
+    el.children.some((c) => c.type === 'tag' && said(c as Element));
+  return said(root);
+}
+
+/** Whether a drawing holds a colour that only the element's own colour
+ *  finishes and `SvgView` cannot read: a gradient's stop of `currentcolor`,
+ *  or a function of it. */
+function readsInk(root: Element): boolean {
+  const said = (el: Element): boolean => {
+    for (const name in el.attribs) {
+      const v = el.attribs[name];
+      if (
+        /currentcolor/i.test(v) &&
+        (name === 'stop-color' ||
+          (name === 'style' && /stop-color/i.test(v)) ||
+          WORKED_COLOUR.test(v))
+      ) {
+        return true;
+      }
+    }
+    return el.children.some((c) => c.type === 'tag' && said(c as Element));
+  };
+  return said(root);
 }
 
 /** The namespaces whose content the document draws in a `<foreignObject>`,
@@ -4000,10 +4161,18 @@ function coloursToWorkOut(root: Element): boolean {
 }
 
 /** A colour as a drawing context reads it, or null for no colour. */
-function workedColour(value: string, scheme: 'light' | 'dark'): string | null {
+function workedColour(
+  value: string,
+  scheme: 'light' | 'dark',
+  /** What `currentcolor` in it is. */
+  ink: string,
+): string | null {
   const text = value.trim().replace(/\s*!important$/i, '');
   const picked = LIGHT_DARK.test(text) ? lightDark(text, scheme) : text;
-  return picked === null ? null : parseColor(picked);
+  const color = picked === null ? null : parseColor(picked);
+  return color === null || color === 'currentColor'
+    ? color
+    : inkColor(color, ink);
 }
 
 /**
@@ -4014,12 +4183,13 @@ function workedColour(value: string, scheme: 'light' | 'dark'): string | null {
 function workOutColours(
   attribs: Record<string, string>,
   scheme: 'light' | 'dark',
+  ink: string,
 ): void {
   for (const name in attribs) {
     if (!COLOUR_PROPERTIES.has(name) || !WORKED_COLOUR.test(attribs[name])) {
       continue;
     }
-    const colour = workedColour(attribs[name], scheme);
+    const colour = workedColour(attribs[name], scheme, ink);
     if (colour !== null) attribs[name] = colour;
     else if (!attribs[name].includes('url(')) delete attribs[name];
   }
@@ -4038,7 +4208,7 @@ function workOutColours(
       continue;
     }
     const value = declaration.slice(colon + 1);
-    const colour = workedColour(value, scheme);
+    const colour = workedColour(value, scheme, ink);
     if (colour !== null) kept.push(`${name}:${colour}`);
     else if (value.includes('url(')) kept.push(declaration);
   }
@@ -4145,6 +4315,9 @@ const REFERRING_ATTRS = [
 /** A `url(#…)` and what follows it in a property's value. */
 const URL_REF = /^\s*url\(\s*(['"]?)#([^'")]*)\1\s*\)\s*(.*)$/is;
 
+/** Any other `url()`, and what follows it. */
+const FAR_URL_REF = /^\s*url\(\s*(?:"[^"]*"|'[^']*'|[^'")]*)\s*\)\s*(.*)$/is;
+
 /** A fragment's id as an element has it: percent-decoded (URL's
  *  "percent-decode"), as a browser looks one up. */
 function decodedId(id: string): string {
@@ -4160,7 +4333,10 @@ function decodedId(id: string): string {
  * A paint `SvgView` draws (SVG 2, 13.2): a `url()` to a paint server stays,
  * by the id it decodes to, and one that names none is its fallback, or
  * `none` where it has none. `SvgView` reads neither the fallback nor a
- * percent-encoded id, and drew nothing for either. Null where it is no
+ * percent-encoded id, and drew nothing for either. One of another document
+ * is read by now into the copy's own (`dataRefs`), so one still written so
+ * names nothing: it is not in, or is another origin's, or has no such
+ * element (WPT's url-processing-fetch-properties-002). Null where it is no
  * `url()`.
  */
 function readPaint(
@@ -4168,7 +4344,10 @@ function readPaint(
   find: (id: string) => Element | null,
 ): string | null {
   const m = URL_REF.exec(value);
-  if (!m) return null;
+  if (!m) {
+    const far = FAR_URL_REF.exec(value);
+    return far && (far[1].trim() || 'none');
+  }
   const id = decodedId(m[2]);
   const fallback = m[3].trim();
   const found = find(id);
@@ -4539,6 +4718,10 @@ function copyTree(
    *  CSS pixel a unit, where a stroke in it does not scale
    *  (`nonScalingStroke`); null where none is asked for. */
   host: Matrix | null = null,
+  /** What `currentcolor` is at the root. */
+  rootInk = '#000000',
+  /** Whether something in it says what it paints first (`paint-order`). */
+  orders = false,
 ): Element {
   const colon = root.name.indexOf(':');
   const prefix = colon < 0 ? null : `${root.name.slice(0, colon)}:`;
@@ -4565,6 +4748,178 @@ function copyTree(
   /** The matrix from the user space of what is being copied to the host's,
    *  or null in what is drawn in a space of its own: a marker, a pattern. */
   let matrix = host;
+  /** What `currentcolor` is where the copy has come to, and the order a
+   *  shape is painted in there, both inherited. */
+  let ink = rootInk;
+  let order: string[] | null = null;
+  /** An element of the document by its id, in the root first. */
+  const byId = (id: string): Element | null => {
+    ids ??= idsUnder(root);
+    return ids.get(id) ?? elementById(documentOf(root), id);
+  };
+  /**
+   * A gradient's attributes as `SvgView` is to read them, and its stops where
+   * they are not to be the ones in it, null where they are. A length in a
+   * unit is the number of user units it is (WPT's
+   * gradient-objectBoundingBox-absolute-units), and in the user space a
+   * percentage is of the viewport; a focal radius (SVG 2, 14.2.3), which
+   * `SvgView` knows nothing of, moves each stop out by as much; a mix in
+   * linear RGB is cut into runs it is straight along; and a stop of
+   * `currentcolor` has its own.
+   */
+  const settleGradient = (
+    el: Element,
+    attribs: Record<string, string>,
+    size: number,
+    styles: ReadonlyMap<Element, ShapeStyle> | null,
+  ): Element[] | null => {
+    const chain = serverChain(el, byId);
+    const own = (name: string): string | undefined => {
+      const mine = attribs[name] ?? attribs[name.toLowerCase()];
+      if (mine !== undefined) return mine;
+      for (const from of chain.slice(1)) {
+        const v = from.attribs[name] ?? from.attribs[name.toLowerCase()];
+        if (v !== undefined) return v;
+      }
+      return undefined;
+    };
+    const inUser = own('gradientUnits')?.trim() === 'userSpaceOnUse';
+    const [vw, vh] = viewport ?? [300, 150];
+    const settled = (name: string, value: string): string => {
+      const v = value.trim();
+      if (v.endsWith('%') && !inUser) return v;
+      const of = /^(?:x[12]|[cf]x)$/.test(name)
+        ? vw
+        : /^r$|^fr$/.test(name)
+          ? Math.sqrt((vw * vw + vh * vh) / 2)
+          : vh;
+      const n = geometryLength(v, inUser ? of : 1, size, lengths);
+      return n === null ? v : String(n);
+    };
+    for (const name of GRADIENT_LENGTHS) {
+      if (attribs[name] !== undefined) {
+        attribs[name] = settled(name, attribs[name]);
+      }
+    }
+    const holder = chain.find((from) =>
+      from.children.some(
+        (c) => c.type === 'tag' && localName((c as Element).name) === 'stop',
+      ),
+    );
+    if (!holder) return null;
+    const radius = (name: string, fallback: number): number => {
+      const v = own(name);
+      if (v === undefined) return fallback;
+      const text = settled(name, v);
+      const n = parseFloat(text);
+      return Number.isFinite(n) ? (text.endsWith('%') ? n / 100 : n) : fallback;
+    };
+    const radial = localName(el.name) === 'radialgradient';
+    const r = radial ? radius('r', inUser ? 0 : 0.5) : 0;
+    const from = radial && r > 0 ? Math.min(1, radius('fr', 0) / r) : 0;
+    let linear: string | undefined;
+    for (
+      let at: AnyNode | null = el;
+      at?.type === 'tag' && linear === undefined;
+      at = at.parent as AnyNode | null
+    ) {
+      const e = at as Element;
+      linear =
+        styles?.get(e)?.['color-interpolation'] ??
+        declared(e.attribs, 'color-interpolation') ??
+        e.attribs['color-interpolation'];
+    }
+    const mixed = linear?.trim().toLowerCase() === 'linearrgb';
+    /** What a stop's `currentcolor` is: its own colour. */
+    const inkAt = (stop: Element): string => {
+      for (
+        let at: AnyNode | null = stop;
+        at?.type === 'tag';
+        at = at.parent as AnyNode | null
+      ) {
+        const e = at as Element;
+        const said =
+          styles?.get(e)?.color ??
+          declared(e.attribs, 'color') ??
+          e.attribs.color;
+        const color = said ? parseColor(said) : null;
+        if (color !== null && color !== 'currentColor') return color;
+        if (e === root) break;
+      }
+      return rootInk;
+    };
+    const stops: { offset: number; color: string; opacity: number }[] = [];
+    let waits = false;
+    let last = 0;
+    for (const child of holder.children) {
+      if (child.type !== 'tag') continue;
+      const stop = child as Element;
+      if (localName(stop.name) !== 'stop') continue;
+      const read = (name: string): string | undefined =>
+        ANIMATED.get(stop)?.get(name) ??
+        styles?.get(stop)?.[name] ??
+        declared(stop.attribs, name) ??
+        stop.attribs[name];
+      const said = read('stop-color') ?? '#000000';
+      const color = parseColor(said) ?? '#000000';
+      if (/currentcolor/i.test(said)) waits = true;
+      const text = (
+        (animated ? ANIMATED.get(stop)?.get('offset') : undefined) ??
+        stop.attribs.offset ??
+        '0'
+      ).trim();
+      const n = parseFloat(text);
+      const offset = Number.isFinite(n)
+        ? text.endsWith('%')
+          ? n / 100
+          : n
+        : 0;
+      // each no earlier than the one before it (SVG 2, 14.2.4)
+      last = Math.max(last, Math.min(1, Math.max(0, offset)));
+      const alpha = parseAlpha(read('stop-opacity') ?? '1');
+      stops.push({
+        offset: last,
+        color: inkColor(color, inkAt(stop)),
+        opacity: alpha ?? 1,
+      });
+    }
+    if (!(from > 0) && !mixed && !waits) return null;
+    const out: Element[] = [];
+    const put = (offset: number, color: string, opacity: number): void => {
+      out.push(
+        new Element(
+          'stop',
+          {
+            offset: String(+(from + offset * (1 - from)).toFixed(6)),
+            'stop-color': color,
+            ...(opacity < 1 && { 'stop-opacity': String(opacity) }),
+          },
+          [],
+        ),
+      );
+    };
+    stops.forEach((stop, i) => {
+      const before = stops[i - 1];
+      if (mixed && before && stop.offset > before.offset) {
+        const a = rgbaOf(before.color);
+        const b = rgbaOf(stop.color);
+        for (let k = 1; a && b && k < LINEAR_STEPS; k += 1) {
+          const t = k / LINEAR_STEPS;
+          const at = (x: number, y: number): number => {
+            const v = toLinear(x) + (toLinear(y) - toLinear(x)) * t;
+            return Math.round(fromLinear(v) * 255);
+          };
+          put(
+            before.offset + (stop.offset - before.offset) * t,
+            `rgba(${at(a[0], b[0])}, ${at(a[1], b[1])}, ${at(a[2], b[2])}, ${+(a[3] + (b[3] - a[3]) * t).toFixed(4)})`,
+            before.opacity + (stop.opacity - before.opacity) * t,
+          );
+        }
+      }
+      put(stop.offset, stop.color, stop.opacity);
+    });
+    return out;
+  };
   /** Whether the element being copied is in a `<symbol>`, whose viewport
    *  is the one each `<use>` of it is in, which the copy does not know. */
   let inSymbol = false;
@@ -4703,7 +5058,9 @@ function copyTree(
       !blendDeclared(target.attribs) &&
       !blendsUnder(target, null) &&
       // nor a stroke that is worked out where the copy is
-      !(host && holdsNonScaling(target))
+      !(host && holdsNonScaling(target)) &&
+      // nor an order to paint in, which the shapes in it inherit from it
+      !(orders && (order !== null || ordersPaint(target)))
     ) {
       return null;
     }
@@ -4784,6 +5141,9 @@ function copyTree(
       }
       children.push(copy(target, within, depth + 1, hidden, styles, size));
       resizing = null;
+      // its parts are not what another `<use>` names, which `SvgView` finds
+      // by the last of an id: it drew the stroke of this one alone
+      if (orders) withoutIds(children);
     }
     matrix = outerMatrix;
     ancestry.pop();
@@ -5169,7 +5529,21 @@ function copyTree(
     hidden = hiddenIn(own, hidden);
     const attribs = { ...el.attribs };
     dataRefs(attribs);
-    if (scheme) workOutColours(attribs, scheme);
+    const outerInk = ink;
+    const outerOrder = order;
+    const colour = own?.color ?? declared(attribs, 'color') ?? attribs.color;
+    if (colour && colour !== 'inherit') {
+      const color = parseColor(colour);
+      if (color !== null) ink = inkColor(color, ink);
+    }
+    if (orders) {
+      const said =
+        own?.['paint-order'] ??
+        declared(attribs, 'paint-order') ??
+        attribs['paint-order'];
+      if (said && said !== 'inherit') order = paintOrderOf(said) ?? order;
+    }
+    if (scheme) workOutColours(attribs, scheme, ink);
     if (own) {
       restyle(
         attribs,
@@ -5194,6 +5568,7 @@ function copyTree(
       delete attribs.id;
       resizing = null;
     }
+    const painted = order;
     // its own font size, which an `em` in its lengths is of, written out
     // where `SvgView` would read it otherwise
     // a paint server's transform as `SvgView` is to read it, and a paint
@@ -5220,7 +5595,11 @@ function copyTree(
         bring(useHref(el), resolve, depth, size, null);
       } else {
         const group = expand(el, resolve, depth, hidden, own, size);
-        if (group) return group;
+        if (group) {
+          ink = outerInk;
+          order = outerOrder;
+          return group;
+        }
       }
     }
     // what its `url()`s name, by the id they decode to, and a paint's
@@ -5373,11 +5752,16 @@ function copyTree(
       viewport = nestedViewport(el, attribs, viewport);
     }
     if (el !== root && localName(el.name) === 'symbol') inSymbol = true;
-    if (!object) copyInto(children, el, here, depth, hidden, styles, size);
+    const gradient = SERVER_TRANSFORM[local] && local !== 'pattern';
+    const stops = gradient ? settleGradient(el, attribs, size, styles) : null;
+    if (stops) children.push(...stops);
+    else if (!object) copyInto(children, el, here, depth, hidden, styles, size);
     viewport = outer;
     matrix = outerMatrix;
     inSymbol = wasInSymbol;
     ancestry.pop();
+    ink = outerInk;
+    order = outerOrder;
     const shape = (own: Record<string, string>): Element =>
       (drawnBy &&
         nonScalingStroke(
@@ -5389,6 +5773,7 @@ function copyTree(
           ancestry,
           splitAfterFilter,
         )) ??
+      (painted && inOrder(strip(el.name), local, own, painted)) ??
       new Element(strip(el.name), own, children);
     // an `<image>` is an object the document draws the image into
     const picture =
@@ -5483,6 +5868,67 @@ function copyTree(
   }
   return tree;
 }
+
+/** Everything a shape paints but what each of a `paint-order`'s words
+ *  names. */
+const ALL_BUT: Record<string, string> = {
+  fill: 'stroke:none;marker:none',
+  stroke: 'fill:none;marker:none',
+  markers: 'fill:none;stroke:none',
+};
+
+/** A shape painted in an order that is not the usual one (SVG 2, 13.8), which
+ *  is `SvgView`'s: the shape once for each thing it paints, in a group that
+ *  does what is done to all of it. Null for the usual order, and for what is
+ *  no shape. */
+function inOrder(
+  name: string,
+  local: string,
+  attribs: Record<string, string>,
+  order: string[],
+): Element | null {
+  if (!PAINTED_IN_ORDER.has(local) || order.join() === 'fill,stroke,markers') {
+    return null;
+  }
+  const [own, after] = splitAfterFilter(attribs);
+  return new Element(
+    'g',
+    after,
+    order.map(
+      (what) =>
+        new Element(
+          name,
+          {
+            ...own,
+            style: `${own.style ? `${own.style};` : ''}${ALL_BUT[what]}`,
+          },
+          [],
+        ),
+    ),
+  );
+}
+
+/** The shapes in a copy, and its groups, by no id. */
+function withoutIds(nodes: readonly ChildNode[]): void {
+  for (const node of nodes) {
+    if (node.type !== 'tag') continue;
+    const el = node as Element;
+    const local = localName(el.name);
+    if (local === 'g' || PAINTED_IN_ORDER.has(local)) delete el.attribs.id;
+    withoutIds(el.children);
+  }
+}
+
+/** The shapes, each of which paints a fill, a stroke and its markers. */
+const PAINTED_IN_ORDER = new Set([
+  'path',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+]);
 
 /** What `display: none` takes nothing from: `SvgView` draws none of them
  *  where they stand, and what refers to one still finds it (SVG 2, 5.3). */
