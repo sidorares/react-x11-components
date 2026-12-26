@@ -5648,7 +5648,7 @@ metric(
           return { kind: 'image' as const, bytes: image };
         },
       }),
-      { width: 440, height: 440, fonts: FONTS },
+      { width: 440, height: 440, fonts: FONTS! },
     );
     await waitForPixel(ctx, 290, 80, '#00ff00', { message: 'drawn' });
     await expectPixel(ctx, 360, 80, '#ffffff', { message: 'and masked' });
