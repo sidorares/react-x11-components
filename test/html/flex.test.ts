@@ -1426,6 +1426,72 @@ metric(
   },
 );
 
+test('an absolute box in a flex box in the flow of a vertical box is where it would be as its one item', async () => {
+  // CSS Flexbox 4.1 in the page's axes, and Chrome's numbers. Read as the
+  // page's in a frame that is turned, a `flex-start` was the other end. And
+  // in columns, WPT's css-break/flexbox/single-line-row-flex-
+  // fragmentation-031 and out-of-flow-in-multicolumn-119
+  const flex = (style: string) =>
+    `<div style="display:flex;inline-size:100px;block-size:150px;${style}">` +
+    '<div id="a" style="inline-size:30px;block-size:20px;' +
+    'position:absolute"></div></div>';
+  const columns = (held: string) =>
+    '<div style="columns:2;column-fill:auto;gap:0;inline-size:100px;' +
+    `block-size:100px">${held}</div>`;
+  for (const [mode, html, rects] of [
+    ['vertical-rl', flex(''), '180,0,20,30'],
+    [
+      'vertical-rl',
+      flex('align-items:flex-end;justify-content:flex-end'),
+      '50,70,20,30',
+    ],
+    ['vertical-lr', flex(''), '0,0,20,30'],
+    [
+      'vertical-lr',
+      flex('align-items:flex-end;justify-content:center'),
+      '130,35,20,30',
+    ],
+    ['sideways-lr', flex(''), '0,170,20,30'],
+    [
+      'vertical-rl',
+      flex('flex-direction:column;justify-content:flex-end'),
+      '50,0,20,30',
+    ],
+    [
+      'vertical-rl',
+      columns(
+        '<div style="display:flex;block-size:200px;align-items:flex-end;' +
+          'position:relative"><div id="a" style="inline-size:100px;' +
+          'block-size:100px;position:absolute"></div></div>',
+      ),
+      '100,50,100,100',
+    ],
+    [
+      'vertical-rl',
+      columns(
+        '<div style="display:flex;block-size:160px;position:relative;' +
+          'border-block:20px solid"><div id="a" style="inline-size:100%;' +
+          'block-size:160px;position:absolute"></div></div>',
+      ),
+      '100,0,80,50 120,50,80,50',
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="position:' +
+        `relative;width:200px;height:200px;writing-mode:${mode}">${html}</div>`,
+    );
+    const n = view(node);
+    assert.strictEqual(
+      n
+        .elementRects(findById(n.document, 'a') as never)!
+        .map((r) => [r.x, r.y, r.width, r.height].join())
+        .join(' '),
+      rects,
+      `${mode}, ${html}`,
+    );
+  }
+});
+
 metric(
   'an absolute box in a flex box or a grid is in none of its items',
   async () => {
