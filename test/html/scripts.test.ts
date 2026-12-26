@@ -34713,6 +34713,41 @@ test("a scriptless frame's window hears its own scroll, from its document, and i
   assert.equal(page, 'doc true|win true|end 40', logs.join('\n'));
 });
 
+test('scrollIntoView in a frame goes on through what scrolls around it, in a realm of its own or none, and stops at a sandbox', async () => {
+  // CSSOM View 7.1 (WPT's css/cssom-view/scrollIntoView-iframes and
+  // scroll-target-into-view-fragment-in-same-origin-subframe): only the
+  // frame's own viewport was scrolled
+  const inner =
+    '<style>html, body { margin: 0 }</style><div style="height: 300px"></div>' +
+    '<div id="t" style="height: 10px"></div><div style="height: 300px"></div>';
+  const own =
+    inner + '<script>onload = function () { t.scrollIntoView(); };</script>';
+  const { text, logs } = await hostedFrames(
+    '<style>.s { height: 100px; overflow: hidden } .s::before, .s::after { content: ""; display: block; height: 200px }' +
+      ' iframe { display: block; width: 300px; height: 80px; border: 2px solid; padding: 3px }</style>' +
+      '<div class="s"><iframe id="f" src="none.html"></iframe></div>' +
+      '<div class="s"><iframe id="g" src="own.html"></iframe></div>' +
+      '<div class="s"><iframe id="h" src="own.html" sandbox="allow-scripts"></iframe></div>' +
+      '<p id="out"></p><script>' +
+      'var fs = document.querySelectorAll("iframe");' +
+      'onload = function () { setTimeout(function () {' +
+      '  fs[0].contentDocument.getElementById("t").scrollIntoView();' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = [fs[0].contentWindow.scrollY, fs[1].contentWindow.scrollY]' +
+      '      .concat(Array.from(fs).map(function (f) { return f.parentNode.scrollTop; })).join("|");' +
+      '  }, 100);' +
+      '}, 100); };' +
+      '</script>',
+    { 'none.html': inner, 'own.html': own },
+    true,
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.equal(page, '300|300|205|205|0', logs.join('\n'));
+});
+
 test('a scriptless frame is scrolled to its fragment, its scroll-margin taken off, after the page hears its load', async () => {
   // the page realm, which holds the document, tries to scroll it to its
   // fragment, as `scrollIntoView` lines an element up, in a task after the
