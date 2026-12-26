@@ -81,6 +81,8 @@ const SHARED = `
       '5yz 1|abort|page,worker|1x,2 1',
       page.logs.join('\n'),
     );
+    // its worker's thread would hold the process open
+    page.result.unmount();
   },
 );
 
