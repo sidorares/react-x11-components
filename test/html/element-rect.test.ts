@@ -742,6 +742,39 @@ test('an inline element broken around a block reads its fragments in the order t
   assert.strictEqual(block.height, 10);
 });
 
+test('an inline element that clones its edges has them all on each side of a block that breaks it', async () => {
+  // WPT's css-break/box-decoration-break-clone-split-inline, and Chrome's
+  // rectangles, across: where each fragment starts and how wide it is
+  const block = '<div style="height:20px"></div>';
+  const text = '<i></i><i></i>';
+  for (const [value, held, rects] of [
+    ['clone', text + block + text, '5,66 0,200 5,66'],
+    ['slice', text + block + text, '5,53 0,200 0,53'],
+    // with nothing on one side of it, or either, too
+    ['clone', text + block, '5,66 0,200 5,26'],
+    ['clone', block, '5,26 0,200 5,26'],
+    ['slice', block, '5,13 0,200 0,13'],
+    // and between two blocks
+    ['clone', text + block + text + block, '5,66 0,200 5,66 0,200 5,26'],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0;width:200px;line-height:60px}' +
+        'i{display:inline-block;width:20px;height:20px}</style><div>' +
+        '<span id="s" style="border:10px solid;padding:0 3px;margin:0 5px;' +
+        `box-decoration-break:${value}">${held}</span></div>`,
+    );
+    const n = view(node);
+    assert.strictEqual(
+      n
+        .elementRects(findById(n.document, 's') as never)!
+        .map((r) => [r.x, r.width].join())
+        .join(' '),
+      rects,
+      `${value} ${held}`,
+    );
+  }
+});
+
 test('an inline element broken around a block with nothing else in it reads an empty fragment at each of its edges', async () => {
   // a piece with nothing on a line is a fragment of no size where the block
   // starts, and where it ends, as Blink and Gecko measure it (WPT's

@@ -8609,8 +8609,11 @@ function inlineEdges(
   box.padLeft = resolve(s.paddingLeft, width);
   box.marginLeft = resolve(s.marginLeft, width);
   box.marginRight = resolve(s.marginRight, width);
-  if (box.cut) {
-    // a piece of a box broken around a block has no edge where it was cut
+  if (box.cut && s.boxDecorationBreak !== 'clone') {
+    // a piece of a box broken around a block has no edge where it was cut,
+    // but of one that clones its edges, which each piece has (CSS
+    // Fragmentation 3, 5.4; WPT's css-break/box-decoration-break-clone-
+    // split-inline)
     const rtl = s.direction === 'rtl';
     if (box.cut & (rtl ? 2 : 1)) {
       box.marginLeft = box.borderLeft = box.padLeft = 0;
