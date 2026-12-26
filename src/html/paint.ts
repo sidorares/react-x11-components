@@ -3312,8 +3312,10 @@ function paintTransformed(
   ctx: PaintContext,
   box: Box,
   options: PaintOptions,
+  /** What of it is painted, where another plane crosses it (`paint3d`). */
+  cut: PlaneCut | null = null,
 ): void {
-  paintTurned(ctx, box, options);
+  paintTurned(ctx, box, options, cut);
   // what a vertical flow sets upright, over its frame (`paintUpright`)
   if (framed.any && FRAME_ROOTS.has(box)) paintUpright(ctx, box, options);
 }
@@ -3335,7 +3337,12 @@ function axisAligned(a: number, b: number, c: number, d: number): boolean {
 }
 
 /** `paintTransformed`'s box, through its matrix. */
-function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
+function paintTurned(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+  cut: PlaneCut | null,
+): void {
   const matrix = placedMatrix(box);
   if (!matrix) {
     paintBox(ctx, box, options);
@@ -3422,7 +3429,7 @@ function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
       return;
     }
   }
-  paintThrough(ctx, box, options, matrix, null);
+  paintThrough(ctx, box, options, matrix, null, box, cut);
 }
 
 /** Whether a box is laid out in a multicol container's columns: one is
@@ -3534,6 +3541,8 @@ function paintThrough(
   /** The corner snapped to the pixel grid: the box's, or the fragment's
    *  for one of a box columns broke. */
   corner: { x: number; y: number } = box,
+  /** What of it is painted, drawn in perspective (`paint3d`). */
+  cut: PlaneCut | null = null,
 ): void {
   // In the window's coordinates, where the document's origin is the
   // options': T(origin) · matrix · T(-origin). And about an origin moved
@@ -3548,7 +3557,7 @@ function paintThrough(
   let ox = options.originX + Math.round(left) - left;
   let oy = options.originY + Math.round(top) - top;
   if (matrix.length === 9) {
-    paintProjected(ctx, box, options, projectionMoved(matrix, ox, oy));
+    paintProjected(ctx, box, options, projectionMoved(matrix, ox, oy), cut);
     return;
   }
   const [a, b, c, d] = matrix;
@@ -3934,6 +3943,7 @@ function paintProjected(
   box: Box,
   options: PaintOptions,
   through: Projection,
+  cut: PlaneCut | null = null,
 ): void {
   const opacity = opacityOf(box);
   if (opacity <= 0) return;
@@ -3943,7 +3953,7 @@ function paintProjected(
   // turned in a box came out three resamples soft, and its view
   // transition's image, drawn through the same matrix once, sharp (WPT's
   // css-view-transitions/new-content-flat-transform-ancestor)
-  const sole = soleTransformedChild(box);
+  const sole = cut ? null : soleTransformedChild(box);
   if (sole) {
     if (options.lifted?.has(sole) || options.captured?.has(sole)) return;
     const inner = placedMatrix(sole)!;
@@ -3991,10 +4001,15 @@ function paintProjected(
   const back = invertProjection(total);
   if (!back) return;
   const reach = options.damage ?? options.canvas ?? null;
-  const bound =
+  let bound =
     reach && outer
       ? mapRect(outer, reach.x, reach.y, reach.width, reach.height)
       : reach;
+  if (cut && !outer) {
+    const at = partsRect(cut.drawn, options);
+    bound = bound ? meet(bound, at) : at;
+    if (!bound) return;
+  }
   // nothing of it lands in the damage: the tiles would all miss, and a
   // hero scrolled out of the viewport is not drawn again for a strip
   if (bound && !meetsProjected(total, box, options, bound)) return;
@@ -4011,7 +4026,8 @@ function paintProjected(
     // a filtered box with nothing read for it yet draws nothing
     if (filtered === undefined) return;
     const kept =
-      filtered ?? (options.sprites ? spriteFor(box, options, total) : null);
+      filtered ??
+      (options.sprites && !cut ? spriteFor(box, options, total) : null);
     if (kept) {
       const { surface, x, y, width, height } = kept;
       drawProjected(
@@ -4072,11 +4088,19 @@ function paintProjected(
     const surface = options.surface(w, h);
     if (!surface) return;
     try {
-      paintUnfaded(
-        surface.getContext('2d') as PaintContext,
-        box,
-        onSurface(options, x0, y0, w, h),
-      );
+      const on = surface.getContext('2d') as PaintContext;
+      if (cut) {
+        // as the box is painted, from the pixel its corner is snapped to
+        const left = box.x + options.originX;
+        const top = box.y + options.originY;
+        clipToParts(
+          on,
+          cut.own,
+          options.originX + Math.round(left) - left - x0,
+          options.originY + Math.round(top) - top - y0,
+        );
+      }
+      paintUnfaded(on, box, onSurface(options, x0, y0, w, h));
       drawProjected(
         ctx,
         surface,
@@ -11374,26 +11398,90 @@ function paint3d(ctx: PaintContext, root: Box, options: PaintOptions): void {
     return;
   }
   for (const { index, parts } of pieces) {
+    const box = items[index];
     if (!parts) {
-      paintIn3d(ctx, items[index], root, within);
+      paintIn3d(ctx, box, root, within);
+      continue;
+    }
+    // A box in perspective is drawn a tile at a time, and a clip that is no
+    // rectangle is a mask as large as the window for each: it is cut on the
+    // surface it is painted on, where the line two planes cross along is a
+    // line as well.
+    const matrix = box === root ? placedMatrix(root) : placed3d(box);
+    const back =
+      matrix?.length === 9 && !box.style.filter
+        ? invertProjection(matrix)
+        : null;
+    if (back) {
+      paintIn3d(ctx, box, root, within, {
+        drawn: parts,
+        own: parts.map((part) =>
+          part.flatMap(([x, y]) => {
+            const at = project(back, x, y);
+            return at ? [at] : [];
+          }),
+        ),
+      });
       continue;
     }
     ctx.save();
-    ctx.beginPath!();
-    for (const part of parts) {
-      part.forEach(([x, y], i) => {
-        if (i) ctx.lineTo!(x + options.originX, y + options.originY);
-        else ctx.moveTo!(x + options.originX, y + options.originY);
-      });
-      if (part.length) ctx.closePath!();
-    }
-    ctx.clip!();
+    clipToParts(ctx, parts, options.originX, options.originY);
     try {
-      paintIn3d(ctx, items[index], root, within);
+      paintIn3d(ctx, box, root, within);
     } finally {
       ctx.restore();
     }
   }
+}
+
+/** The part of a box of a 3D rendering context that is painted at once
+ *  (`paint3d`), as polygons in the document's coordinates. */
+interface PlaneCut {
+  /** Where it is drawn. */
+  drawn: readonly (readonly (readonly number[])[])[];
+  /** In the box's own plane, as it was laid out. */
+  own: readonly (readonly (readonly number[])[])[];
+}
+
+/** The whole pixels of the window the parts of a box are drawn in. */
+function partsRect(parts: PlaneCut['drawn'], options: PaintOptions): Rect {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const part of parts) {
+    for (const [x, y] of part) {
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x);
+      y1 = Math.max(y1, y);
+    }
+  }
+  const x = Math.floor(x0 + options.originX) - 1;
+  const y = Math.floor(y0 + options.originY) - 1;
+  return {
+    x,
+    y,
+    width: Math.ceil(x1 + options.originX) + 1 - x,
+    height: Math.ceil(y1 + options.originY) + 1 - y,
+  };
+}
+
+function clipToParts(
+  ctx: PaintContext,
+  parts: PlaneCut['own'],
+  dx: number,
+  dy: number,
+): void {
+  ctx.beginPath!();
+  for (const part of parts) {
+    part.forEach(([x, y], i) => {
+      if (i) ctx.lineTo!(x + dx, y + dy);
+      else ctx.moveTo!(x + dx, y + dy);
+    });
+    if (part.length) ctx.closePath!();
+  }
+  ctx.clip!();
 }
 
 /** One of the boxes a 3D rendering context sorts, or its root, painted
@@ -11403,9 +11491,10 @@ function paintIn3d(
   box: Box,
   root: Box,
   within: PaintOptions,
+  cut: PlaneCut | null = null,
 ): void {
   if (box === root) {
-    if (turns(root)) paintTransformed(ctx, root, within);
+    if (turns(root)) paintTransformed(ctx, root, within, cut);
     else paintBox(ctx, root, within);
     return;
   }
@@ -11424,7 +11513,7 @@ function paintIn3d(
   const pushed = pushContextClips(ctx, box, root, within);
   try {
     if (!matrix) paintBox(ctx, box, within);
-    else paintThrough(ctx, box, within, matrix, null);
+    else paintThrough(ctx, box, within, matrix, null, box, cut);
   } finally {
     for (let i = 0; i < pushed; i += 1) ctx.restore();
   }
