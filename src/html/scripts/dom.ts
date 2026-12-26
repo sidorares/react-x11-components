@@ -383,6 +383,7 @@ export function installDom(
       op !== 'holdsDocument' &&
       op !== 'framePending' &&
       op !== 'scriptsSandboxed' &&
+      op !== 'initialBlank' &&
       op !== 'downloadsSandboxed' &&
       op !== 'refreshSandboxed' &&
       op !== 'parsedForm' &&
@@ -617,6 +618,7 @@ export function installDom(
     'frameOrders',
     'framePending',
     'scriptsSandboxed',
+    'initialBlank',
     'downloadsSandboxed',
     'refreshSandboxed',
     'docNames',
@@ -11546,7 +11548,10 @@ export function installDom(
     // what a class's fields would have set, which no constructor ran for
     if (Kind === Document || Kind === XMLDocument) {
       node._type = ns ?? null;
-      node._ready = 'loading';
+      // a frame's initial `about:blank` is completely loaded from the start
+      // (HTML 7.3.1.3, "create a new browsing context", its last steps),
+      // whatever the frame has on its way
+      node._ready = call('initialBlank', id) === true ? 'complete' : 'loading';
       node._current = null;
       node._pageShowing = false;
       node._hidden = windowHidden;
@@ -21030,6 +21035,9 @@ export function installDom(
     // document's base (Fetch 6.4, 6.5)
     'Request',
     'Response',
+    // a signal its `timeout` makes aborts only while its document is fully
+    // active (HTML 8.6)
+    'AbortSignal',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
@@ -21054,11 +21062,15 @@ export function installDom(
     'DOMParser',
     'Request',
     'Response',
+    'AbortSignal',
   ];
   /** The static methods of a constructor in `BASED_PER_WINDOW` that parse a
-   *  URL, which a frame window's own runs with its document as the current
-   *  settings object's. */
-  const BASED_STATICS: Record<string, string[]> = { Response: ['redirect'] };
+   *  URL, or set a timer, which a frame window's own runs with its document
+   *  as the current settings object's. */
+  const BASED_STATICS: Record<string, string[]> = {
+    Response: ['redirect'],
+    AbortSignal: ['timeout'],
+  };
   let basedConstructors: [string, Any][] = [];
   /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
    *  document its URL is resolved against. */
@@ -21101,9 +21113,18 @@ export function installDom(
         configurable: true,
       });
     }
-    OfWindow.prototype = Object.create(Ctor.prototype, {
-      constructor: { value: OfWindow, writable: true, configurable: true },
-    });
+    // a signal is nobody's own: what the realm's `AbortController` makes is
+    // an `AbortSignal` of any of its windows
+    OfWindow.prototype =
+      name === 'AbortSignal'
+        ? Ctor.prototype
+        : Object.create(Ctor.prototype, {
+            constructor: {
+              value: OfWindow,
+              writable: true,
+              configurable: true,
+            },
+          });
     Object.defineProperty(OfWindow, 'prototype', { writable: false });
     markNative(OfWindow);
     return OfWindow;
@@ -37234,7 +37255,12 @@ export function installDom(
           storageAccessAsks.set(ask, { ok, fail });
           return;
         }
-        storageAccessSettle({ ok, fail }, answer === 'granted');
+        // what the user agent allows with nobody asked is told before a
+        // navigation under way puts another document here: a frame's goes in
+        // parallel first (HTML 7.4.2.2), and its first document is still the
+        // one that asked (WPT's srcdoc-lifecycle-crash-crbug-1472607)
+        if (answer === 'granted') ok(undefined);
+        else storageAccessSettle({ ok, fail }, false);
       });
     }
     /** HTML 6.8.2: the whole document an editing host, its root element
@@ -56192,12 +56218,17 @@ export function installDom(
     static timeout(ms: Any): Any {
       const delay = enforcedRange(ms, 'AbortSignal', 'timeout');
       const signal = madeSignal(this);
+      const doc = constructingIn;
       setTimer(
-        () =>
+        () => {
+          // the timer steps wait for the global's document to be fully
+          // active (HTML 8.6), which a removed frame's never is again
+          if (!documentRuns(doc)) return;
           signalAbort(
             signal,
             new DOMException('signal timed out', 'TimeoutError'),
-          ),
+          );
+        },
         delay,
         [],
         false,
