@@ -23322,6 +23322,28 @@ test('an async script waits for no sheet, and a deferred one or a module for eve
   );
 });
 
+test('a range of a whole document, and one that starts at a shadow root, reads what it holds', async () => {
+  // WPT's cssom-view/getBoundingClientRect-content-visibility-hidden and
+  // range-bounding-client-rect-with-shadow-dom
+  const doc = await hosted(
+    '<div id="a" style="width: 50px; height: 20px"></div><div id="h"><template shadowrootmode="open"><div style="width: 40px; height: 10px"></div></template></div><p id="out"></p><script>' +
+      'var r = document.createRange(), root = document.getElementById("h").shadowRoot, q;' +
+      'r.selectNode(document.documentElement);' +
+      'q = r.getBoundingClientRect();' +
+      'var said = [q.width > 0, q.height > 0];' +
+      'r.setStart(root, 0); r.setEnd(root, 1);' +
+      'q = r.getBoundingClientRect();' +
+      'said.push(q.width, q.height, r.getClientRects().length);' +
+      'document.getElementById("out").textContent = said.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true true 40 10 1',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a range reads the border box of each element it holds whole whose parent it does not, beside its text', async () => {
   // CSSOM View 6.2: the two empty boxes between four lines are two rects
   // of no size beside the four lines' (WPT's range-bounding-client-rect-
