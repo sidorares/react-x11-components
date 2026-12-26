@@ -14573,16 +14573,11 @@ export class Cascade {
           el !== root &&
           (presentedMotion(el) !== null ||
             (!!inline &&
-<<<<<<< HEAD
               (INLINE_MOTION.test(inline) ||
                 INLINE_MASK.test(inline) ||
                 INLINE_FONT.test(inline))) ||
-            clipsToShape(el));
-=======
-              (INLINE_MOTION.test(inline) || INLINE_MASK.test(inline))) ||
             clipsToShape(el) ||
             !!scripts?.has(el));
->>>>>>> origin/master
         if (!ruled && !placed && !presented && !inlineVars && !moves) {
           each(el, null);
           continue;
@@ -16898,11 +16893,10 @@ function shapeClipAttribute(el: Element): string | undefined {
     : undefined;
 }
 
-<<<<<<< HEAD
 /** A `font` in a `style` attribute, a shorthand `SvgView` reads no part of:
  *  a chart's `<g style="font: 10px sans-serif">` was set at 16px. */
 const INLINE_FONT = /(?:^|[;\s])font\s*:/i;
-=======
+
 /** What a drawing's element, or one in the copy a `<use>` makes, would
  *  inherit of a property: the nearest value around it, as the rules (`of`,
  *  and `copy.into` in the copy) or an attribute give it, and else the
@@ -16951,7 +16945,6 @@ const UNMOVED: ShapeMotion = {
   origin: null,
   box: null,
 };
->>>>>>> origin/master
 
 const INLINE_MOTION =
   /(?:^|[;\s])(?:transform(?:-origin|-box)?|translate|rotate|scale|animation(?:-[a-z-]+)?|offset-(?:path|distance|rotate|anchor|position))\s*:/i;
