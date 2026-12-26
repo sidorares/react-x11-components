@@ -30639,7 +30639,7 @@ test('commitStyles writes what an animation comes to into the style attribute, u
   const text = await settled(doc, 'out', (t) => t !== '');
   assert.equal(
     text,
-    '0.5|translate(40px, 0px)|InvalidStateError|NoModificationAllowedError',
+    '0.5|translateX(40px)|InvalidStateError|NoModificationAllowedError',
     doc.logs.join('\n'),
   );
   // and with the animation gone, the element is drawn as it was written
