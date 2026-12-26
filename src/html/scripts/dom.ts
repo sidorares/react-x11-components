@@ -16065,6 +16065,7 @@ export function installDom(
         options === undefined || options === null
           ? undefined
           : options.focusVisible;
+      hostGivenCaret = null;
       call(
         'focus',
         this._id,
@@ -16080,10 +16081,10 @@ export function installDom(
       // selection was anywhere else: what a command then edits, as Chromium
       // and Firefox have it. One focused already keeps what it has, none
       // among it, as a driver's keys focus what they are sent to (WPT's
-      // no-beforeinput-when-no-selection)
-      if (!had && focusedIn(doc) === this && editingHostOf(this) === this) {
-        const r = selection._range;
-        if (!r || !this.contains(r.startContainer)) caretAtStart(this);
+      // no-beforeinput-when-no-selection). Put there before its `focus` was
+      // told, where it was told one, whose listener may have taken it away
+      if (!had && focusedIn(doc) === this && hostGivenCaret !== this) {
+        giveCaret(this);
       }
       // a text field focused collapses its document's selection to just
       // before it, in its parent, as Chromium and Firefox have it: what is
@@ -66544,6 +66545,16 @@ export function installDom(
     const first = host.firstChild;
     selection.collapse(first?.nodeType === Node.TEXT_NODE ? first : host, 0);
   };
+  /** The editing host a focus being given last put the caret in. */
+  let hostGivenCaret: Any = null;
+  /** The caret put in an element the focus came to, where it is an editing
+   *  host and the selection is not in it already. */
+  const giveCaret = (el: Any): void => {
+    if (editingHostOf(el) !== el) return;
+    hostGivenCaret = el;
+    const r = selection._range;
+    if (!r || !el.contains(r.startContainer)) caretAtStart(el);
+  };
   /** The selections of the documents a frame of the page shows that have
    *  no realm of their own, which a window of this realm stands for
    *  (`frameWindowOf`): each document has one (Selection API 2), and a
@@ -75037,11 +75048,18 @@ export function installDom(
         if (pageSession.session.ongoing) {
           pageSession.session.focusChanged = true;
         }
+        // an editing host the focus came to has the caret, at its start
+        // where the selection is anywhere else or nowhere, and before its
+        // `focus` is told, as Chrome and Firefox put it: an editor's
+        // listener reads the selection it starts with (WPT's
+        // initial-selection-during-focus-event-propagation). A page may take
+        // it away there or after, and a key then edits nothing (`editRange`)
+        giveCaret(target);
         dispatchTask(
           target,
           trusted(focusEvent('focus', target, { relatedTarget: related })),
         );
-        const go = dispatchTask(
+        return dispatchTask(
           target,
           trusted(
             focusEvent('focusin', target, {
@@ -75050,15 +75068,6 @@ export function installDom(
             }),
           ),
         );
-        // an editing host the focus came to has the caret, at its start
-        // where the selection is anywhere else or nowhere, as Chrome and
-        // Safari put it once its `focus` is told: a page may take it away
-        // after, and a key then edits nothing (`editRange`)
-        if (editingHostOf(target) === target) {
-          const r = selection._range;
-          if (!r || !target.contains(r.startContainer)) caretAtStart(target);
-        }
-        return go;
       }
       case 'focusout':
         dispatchTask(

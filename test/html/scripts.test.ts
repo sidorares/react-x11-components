@@ -28102,6 +28102,30 @@ metric(
   },
 );
 
+test('an editing host has its caret before its focus is told, and a listener that takes it away keeps it away', async () => {
+  // WPT's selection/contenteditable/
+  // initial-selection-during-focus-event-propagation
+  const doc = await hosted(
+    '<div id="a" contenteditable>ABC<br></div><div id="b" contenteditable>DEF</div>' +
+      '<p id="out"></p><script>' +
+      'var r = [], $ = function (i) { return document.getElementById(i); };' +
+      'var at = function (n) { var s = getSelection();' +
+      '  r.push(n + " " + (s.rangeCount ? s.anchorNode.data + s.anchorOffset : "none")); };' +
+      'addEventListener("focus", function () { at("window"); }, true);' +
+      '$("a").onfocus = function () { at("host"); };' +
+      '$("a").addEventListener("focusin", function () { at("focusin"); });' +
+      '$("b").onfocus = function () { getSelection().removeAllRanges(); };' +
+      'onload = function () { $("a").focus(); at("after"); $("b").focus(); at("after");' +
+      '  $("out").textContent = r.join("|"); };' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'window ABC0|host ABC0|focusin ABC0|after ABC0|window DEF0|after none',
+    doc.logs.join('\n'),
+  );
+});
+
 metric(
   'a drawing a script changes while it is out of the document is drawn as it is when it comes back',
   async () => {
