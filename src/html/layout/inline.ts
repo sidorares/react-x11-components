@@ -8620,6 +8620,40 @@ function startTrimmedLines(
 const TRIMMABLE =
   /[\u3001\u3002\u3008-\u3011\u3014-\u301b\u301d-\u301f\uff08\uff09\uff0c\uff0e\uff1a\uff1b\uff3b\uff3d\uff5b\uff5d\uff5f\uff60\u2018\u201c\u2019\u201d]/;
 
+/** Whether a piece of an inline box that clones its edges has them where it
+ *  was cut: not one between two blocks with nothing in it, which makes no
+ *  line, as every engine has it (WPT's css-break/box-decoration-break-clone-
+ *  block-in-inline-001). The first and the last have an edge of their own. */
+function clonesEdges(piece: Box): boolean {
+  return piece.cut !== 3 || !holdsNothing(piece);
+}
+
+/** Whether an inline box holds nothing a line is made for: white space that
+ *  collapses, and inline boxes with no edges about nothing. */
+function holdsNothing(box: Box): boolean {
+  return box.children.every((child) => {
+    if (child.outOfFlow || child.isFloat) return true;
+    const s = child.style;
+    if (child.kind === 'text') {
+      return (
+        (s.whiteSpace === 'normal' || s.whiteSpace === 'nowrap') &&
+        /^[ \t\n\r\f]*$/.test(child.text)
+      );
+    }
+    return (
+      child.kind === 'inline' &&
+      s.display === 'inline' &&
+      usedBorder(s.borderLeftWidth, s.borderLeftStyle) === 0 &&
+      usedBorder(s.borderRightWidth, s.borderRightStyle) === 0 &&
+      resolve(s.paddingLeft, 1) === 0 &&
+      resolve(s.paddingRight, 1) === 0 &&
+      resolve(s.marginLeft, 1) === 0 &&
+      resolve(s.marginRight, 1) === 0 &&
+      holdsNothing(child)
+    );
+  });
+}
+
 /**
  * An inline box's margin, border and padding, resolved onto it — percentages
  * of the containing block's width, as a block's are — and the widths of its
@@ -8644,8 +8678,11 @@ function inlineEdges(
   box.padLeft = resolve(s.paddingLeft, width);
   box.marginLeft = resolve(s.marginLeft, width);
   box.marginRight = resolve(s.marginRight, width);
-  if (box.cut) {
-    // a piece of a box broken around a block has no edge where it was cut
+  if (box.cut && !(s.boxDecorationBreak === 'clone' && clonesEdges(box))) {
+    // a piece of a box broken around a block has no edge where it was cut,
+    // but of one that clones its edges, which each piece has (CSS
+    // Fragmentation 3, 5.4; WPT's css-break/box-decoration-break-clone-
+    // split-inline)
     const rtl = s.direction === 'rtl';
     if (box.cut & (rtl ? 2 : 1)) {
       box.marginLeft = box.borderLeft = box.padLeft = 0;
