@@ -711,6 +711,32 @@ test('currentcolor is inherited as a keyword by a paint, and marker reads as its
   );
 });
 
+test('a var() that comes to a bare number is a length of an attribute in quirks mode alone', async () => {
+  // WPT's svg/styling/css-var-on-length-attributes-quirk
+  for (const [doctype, ink] of [
+    ['', '#00aa00'],
+    ['<!doctype html>', '#ffffff'],
+  ]) {
+    const page = await scriptedPage(
+      '<style>svg{display:block} rect{--w:20}</style><svg width="40" height="10">' +
+        '<rect width="var(--w)" height="10" fill="#00aa00"/></svg>' +
+        '<script>console.log("mode", document.compatMode)</script>',
+      5000,
+      {},
+      1,
+      doctype,
+    );
+    try {
+      const mode = await page.until('mode');
+      assert.equal(mode, doctype ? 'CSS1Compat' : 'BackCompat');
+      await act();
+      await expectPixel(page.result.ctx, 10, 5, ink, { message: mode });
+    } finally {
+      page.result.unmount();
+    }
+  }
+});
+
 test('an outermost <svg> is drawn and measured at its currentScale, moved by its currentTranslate', async () => {
   // SVG 2, 5.15.1; WPT's svg/struct/reftests/currentScale
   const page = await scriptedPage(

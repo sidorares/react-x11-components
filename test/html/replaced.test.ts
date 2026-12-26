@@ -3869,20 +3869,6 @@ metric(
     await expectPixel(result.ctx, 30, 15, '#00aa00', {
       message: "its group's colour",
     });
-    // a bare number is a length of the attribute's in quirks mode alone
-    // (WPT's css-var-on-length-attributes-quirk)
-    for (const [doctype, ink] of [
-      ['<html>', '#00aa00'],
-      ['<!doctype html><html>', '#ffffff'],
-    ]) {
-      const { result: one } = await renderWithBytes(
-        doctype +
-          '<style>body{margin:0} svg{display:block} rect{--w:20}</style>' +
-          '<svg width="40" height="10"><rect width="var(--w)" height="10" fill="#00aa00"/></svg>',
-        {},
-      );
-      await expectPixel(one.ctx, 10, 5, ink, { message: doctype });
-    }
   },
 );
 
