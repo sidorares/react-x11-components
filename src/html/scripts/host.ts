@@ -16200,6 +16200,7 @@ export class DomHost {
           typeof c === 'string' ? c : null,
           typeof d === 'string' ? d : null,
         );
+        this._holdAnimation(el, Number(b), c, d);
         return null;
       },
     ],
@@ -24117,6 +24118,64 @@ export class DomHost {
     for (const frame of [...this._viewsAwaited]) this._awaitView(frame);
   }
 
+  /**
+   * The animations a script gave elements no view draws, in no document yet,
+   * by element and by the animation's number: each as the realm told it, and
+   * when. The realm tells an effect once, so it is kept for the view that
+   * comes to draw the element (`_tellAnimations`).
+   */
+  private readonly _heldAnimations = new WeakMap<
+    Element,
+    Map<number, { effect: string; play: string; at: number }>
+  >();
+  /** How many of them there are, so that an insertion looks for none. */
+  private _animationsHeld = 0;
+
+  /** Keeps an animation for the view that comes to draw its element, or
+   *  lets go of it: one a view draws has been told, and one with no effect
+   *  is over. */
+  private _holdAnimation(
+    el: Element,
+    id: number,
+    effect: unknown,
+    play: unknown,
+  ): void {
+    let held = this._heldAnimations.get(el);
+    if (
+      typeof effect !== 'string' ||
+      typeof play !== 'string' ||
+      this._drawing(el)
+    ) {
+      if (held?.delete(id)) this._animationsHeld -= 1;
+      return;
+    }
+    if (!held) this._heldAnimations.set(el, (held = new Map()));
+    if (!held.has(id)) this._animationsHeld += 1;
+    held.set(id, { effect, play, at: animationClock.now() });
+  }
+
+  /** The animations kept for what was put in, told to the view that draws it
+   *  now, one that plays from where it has come to since. */
+  private _tellAnimations(nodes: readonly AnyNode[]): void {
+    for (const el of DomUtils.findAll(
+      (e) => this._heldAnimations.has(e),
+      nodes as AnyNode[],
+    )) {
+      const view = this._drawing(el);
+      if (!view) continue;
+      for (const [id, { effect, play, at }] of this._heldAnimations.get(el)!) {
+        const [runs, time, rate] = play.split(',');
+        const now =
+          runs === '1'
+            ? Number(time) + (animationClock.now() - at) * Number(rate)
+            : time;
+        view.setScriptAnimation(el, id, effect, `${runs},${now},${rate}`);
+        this._animationsHeld -= 1;
+      }
+      this._heldAnimations.delete(el);
+    }
+  }
+
   /** What a page's script put into its tree, as HTML's post-connection
    *  steps take it (DOM 4.2.3, "insert"), in tree order once all of it is
    *  in: a frame loaded, a script prepared. `innerHTML` and
@@ -24128,6 +24187,7 @@ export class DomHost {
     parent: ParentNode | null = null,
   ): void {
     this._noteAutofocus(nodes, true);
+    if (this._animationsHeld > 0) this._tellAnimations(nodes);
     // a move runs no insertion steps: a script is not prepared, a frame
     // keeps its document, and what blocked rendering still does
     const atSteps = this._selectedAtSteps;
