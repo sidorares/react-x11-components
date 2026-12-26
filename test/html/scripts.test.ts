@@ -33282,8 +33282,9 @@ test("a traversal a frame's navigation asks for that moves the page too is the p
       'f.onload = async function () { f.onload = null;' +
       '  await new Promise(function (go) { setTimeout(go, 100); });' +
       '  var w = f.contentWindow, r = [], first = w.navigation.currentEntry.key;' +
-      '  await w.navigation.navigate("#a").finished; await navigation.navigate("#b").finished;' +
+      '  await w.navigation.navigate("#a").finished;' +
       '  await new Promise(function (go) { setTimeout(go, 50); });' +
+      '  await navigation.navigate("#b").finished;' +
       '  w.navigation.onnavigate = function () { r.push("frame navigate"); };' +
       '  w.navigation.onnavigateerror = function () { r.push("frame navigateerror"); };' +
       '  navigation.onnavigate = function (e) { r.push("page " + e.navigationType + " " + e.cancelable); e.preventDefault(); };' +
