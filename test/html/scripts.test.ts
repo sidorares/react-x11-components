@@ -36900,6 +36900,32 @@ test('an offline context’s sources its render reaches the end of hear ended, i
   );
 });
 
+test('a worklet compiles no string where its document requires a trusted type of script, having no trustedTypes to make one with', async () => {
+  // WPT's audioworklet-trusted-types-eval-blocked
+  const doc = await hosted(
+    "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self' 'unsafe-inline' 'unsafe-eval'; require-trusted-types-for 'script'\">" +
+      '<p id="out"></p><script>' +
+      'var ctx = new OfflineAudioContext(1, 128, 44100);' +
+      'function made(name) { try { new AudioWorkletNode(ctx, name); return "made"; } catch (e) { return e.name; } }' +
+      'ctx.audioWorklet.addModule("evals.js").then(function () {' +
+      '  document.getElementById("out").textContent = made("evaled") + "|" + made("refused");' +
+      '});' +
+      '</script>',
+    {
+      scripts: {
+        'https://example.test/dir/evals.js':
+          'try { eval("1"); registerProcessor("evaled", class {}); }' +
+          ' catch (e) { registerProcessor("refused", class {}); }',
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'InvalidStateError|made',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a worklet’s module is the document’s to fetch, held to its policies, and its eval refused where theirs is', async () => {
   const doc = await hosted(
     '<meta http-equiv="Content-Security-Policy" content="script-src \'self\' \'unsafe-inline\'">' +
