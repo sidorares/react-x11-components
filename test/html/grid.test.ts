@@ -2450,6 +2450,35 @@ test("a subgrid's lines take its parent's names, and its gaps are its own", asyn
   assert.deepStrictEqual(box('nx'), [100, n[1], 100, 20], 'placed around it');
 });
 
+test('a subgrid is as wide as the columns it takes, whatever least or greatest width it has', async () => {
+  // CSS Grid 2, 9 (WPT's subgrid/subgrid-stretch): its box is stretched
+  // across its area in the axis it takes from its grid, as it was already
+  // with a `width`, and in a vertical subgrid of its grid's columns
+  const cell = (id: string, style: string) =>
+    '<div style="display:grid;grid:100px/100px;width:200px">' +
+    `<div id="${id}" style="display:grid;${style}"></div></div>`;
+  const cols = 'grid-template-columns:subgrid;';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      cell('width', `${cols}width:50px`) +
+      cell('most', `${cols}max-width:50px`) +
+      cell('least', `${cols}min-width:150px`) +
+      cell(
+        'vertical',
+        'writing-mode:vertical-rl;grid-template-rows:subgrid;max-width:50px',
+      ) +
+      cell('own', 'max-width:50px'),
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    ['width', 'most', 'least', 'vertical', 'own'].map((id) => {
+      const r = el.elementRect(findById(el.document, id)!)!;
+      return r.width;
+    }),
+    [100, 100, 100, 100, 50],
+  );
+});
+
 test("a subgrid's items size its parent's columns, and subgrids nest", async () => {
   // A form's rows each a subgrid across a grid of `auto 1fr`: the labels
   // make the first column as wide as the widest of them, the subgrid's
@@ -2789,6 +2818,23 @@ test("a subgrid's last line is its far content edge, though its edge is wider th
   );
   const i = boxOf(view(node), 'i');
   assert.deepStrictEqual([i.x, i.x + i.width], [90, 234]);
+});
+
+test("a subgrid's last track starts past half a gap wider than it, as its others do", async () => {
+  // CSS Grid 2, 9 (WPT's subgrid/grid-gap-012): a gap of 250px takes 125px
+  // of each track beside it, more than there is, and the last track started
+  // at the subgrid's end, where the second starts as far past its own line
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:grid;grid-template-columns:repeat(3,100px)">' +
+      '<div style="display:grid;grid:auto/subgrid;grid-column:span 3;' +
+      'gap:250px"><i style="display:block;grid-column:1"></i>' +
+      '<div id="b" style="width:9px;height:9px;grid-column:2"></div>' +
+      '<div id="c" style="width:9px;height:9px;grid-column:3"></div>' +
+      '</div></div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual([boxOf(el, 'b').x, boxOf(el, 'c').x], [225, 325]);
 });
 
 test("a subgrid's edges are its edge tracks' whatever is in them, and no part of its gap", async () => {
