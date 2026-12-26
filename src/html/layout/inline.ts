@@ -2097,7 +2097,8 @@ function layLinesOf(
   let hasOffset = false;
   let raised = false;
   // whether any text is in an inline box whose own font holds a line open
-  // past the block's (`BoxRooms.deep`)
+  // past the block's (`BoxRooms.deep`), which no box of a line `text-fit`
+  // scaled does: its font is at the text's size and not its style's
   let deep = false;
   for (const item of items) {
     if (item.kind === 'atomic') hasAtomics = true;
@@ -2108,7 +2109,9 @@ function layLinesOf(
         hasOffset = true;
         raised = true;
       }
-      if (!deep && fonts) deep = inDeeperBox(fonts, block, item.box);
+      if (!deep && fonts && !options.fit) {
+        deep = inDeeperBox(fonts, block, item.box);
+      }
     } else if (item.kind === 'edge') {
       hasEdges = true;
       if (
