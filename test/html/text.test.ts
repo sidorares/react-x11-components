@@ -1920,6 +1920,51 @@ metric(
   },
 );
 
+metric(
+  'a stop or a comma hangs past its line, where it does not fit or always',
+  async () => {
+    const font = 'font:20px sans-serif;margin:0;';
+    const probe = await render(
+      `<p style="${font}"><i id="bare">ab cd</i><br><i id="full">ab cd,</i></p>`,
+    );
+    const of = (id: string) =>
+      view(probe.node).elementRect(findById(view(probe.node).document, id)!)!
+        .width;
+    const [bare, full] = [of('bare'), of('full')];
+    await probe.result.unmount();
+    const lines = async (said: string, more = 1, text = 'ab cd, ef') => {
+      const { result, node } = await render(
+        `<p id="p" style="${font}width:${Math.ceil(bare) + more}px;` +
+          `hanging-punctuation:${said}">${text}</p>`,
+      );
+      const widths = linesOf(view(node), 'p').map((line) => line.width);
+      await result.unmount();
+      return widths;
+    };
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) < 0.6, `${what}: ${a}, not ${b}`);
+    // with no room for it, both hang it, and the word stays on its line
+    for (const said of ['allow-end', 'force-end']) {
+      const [first, ...rest] = await lines(said);
+      near(first, bare, said);
+      assert.strictEqual(rest.length, 1, said);
+    }
+    // where the word goes to the next line with it otherwise
+    const [kept] = await lines('none');
+    assert.ok(kept < bare * 0.7, `none: ${kept}, of ${bare}`);
+    // with room for it and for no more, only `force-end` does
+    near((await lines('allow-end', 12))[0], full, 'allow-end with room');
+    near((await lines('force-end', 12))[0], bare, 'force-end with room');
+    // the last line's, before a forced break's too
+    near((await lines('allow-end', 1, 'ab cd,'))[0], bare, 'the last line');
+    near((await lines('force-end', 12, 'ab cd,<br>e'))[0], bare, 'a break');
+    // not one in the middle of a line, nor past the border it is in
+    near((await lines('force-end', 60, 'ab, cd'))[0], full, 'inside a line');
+    const edged = 'ab cd<span style="border-left:9px solid">,</span>';
+    assert.strictEqual((await lines('allow-end', 1, edged)).length, 2);
+  },
+);
+
 test('text-shadow is read, inherited, and has no spread and no inset', async () => {
   const { node } = await render(
     '<div id="a" style="text-shadow:1px 2px 3px red, blue 4px 5px">' +

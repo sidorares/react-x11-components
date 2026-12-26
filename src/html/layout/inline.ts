@@ -2046,6 +2046,15 @@ function layLinesOf(
   }
   reopenAfterBreaks(items);
   const hung = hangs ? hangPunctuation(block, items, fonts) : 0;
+  // and a stop or a comma a line ends on, which only a line at a time says
+  const stops =
+    hangs &&
+    items.some(
+      (item) =>
+        item.kind === 'text' &&
+        (hangsPunctuation(item.box, 'allow-end') ||
+          hangsPunctuation(item.box, 'force-end')),
+    );
   if (options.firstLine) firstLineColour(items, options.firstLine);
   if (options.prettyAt) separateAt(items, options.prettyAt);
   // the last of the passes over the text, since the soft hyphens it puts in
@@ -2174,7 +2183,7 @@ function layLinesOf(
   // lines `text-overflow` cuts where no one layout can (`cutApart`)
   const cutsApart =
     !options.clamp && cutApart(style, over, options.width, items);
-  let strutted = emphasized || cutsApart;
+  let strutted = emphasized || cutsApart || stops;
 
   // Inline boxes' edges as spacers in one layout, where the engine left
   // every edge on the line of the content it belongs to (`layoutSpaced`);
@@ -3040,7 +3049,7 @@ function layLinesOf(
     // re-cut (which is what an earlier shape paid, per line, beside every
     // float). ntk's shaping memo makes the successive cuts cheap; only the
     // line breaker re-runs.
-    const room = Math.max(1, available - open.x - pendingWidth);
+    let room = Math.max(1, available - open.x - pendingWidth);
     // A float met inside a word, or inside a `nowrap` element, is no place
     // for the line to break: the text after it up to where it may break
     // is on this line too, so this line keeps room for it — or breaks
@@ -3133,6 +3142,35 @@ function layLinesOf(
         fragment = whole;
         laidRuns = segment.runs;
       }
+    }
+    // a stop or a comma the line ends on, hung past its end
+    const stop =
+      stops && wraps(style) && fragment.lines[0]
+        ? hungStop(
+            fonts,
+            segment,
+            fragment,
+            room - tied,
+            (width) =>
+              fragmentLayout(
+                fonts,
+                segment.runs,
+                lineBase,
+                style,
+                lineHeight,
+                wrapWords,
+                width,
+              ),
+            // with nothing after it but the line's end
+            !lineItems.slice(segment.nextIndex).some((item) => !passed(item)),
+          )
+        : null;
+    if (stop) {
+      if (stop.fragment !== fragment) laidRuns = segment.runs;
+      fragment = stop.fragment;
+      // the room it gives back is the line's
+      room += stop.width;
+      HUNG_TEXT.set(block, Math.max(HUNG_TEXT.get(block) ?? 0, stop.width));
     }
     let first = fragment.lines[0];
     if (!first) {
@@ -3329,6 +3367,17 @@ function layLinesOf(
     });
     open.x += first.width;
     open.hang = 0;
+    if (stop) {
+      // out of the line's width, as what `last` hangs is
+      const placed: EdgePlacement = {
+        box: block,
+        side: 'end',
+        x: band.left + open.x,
+        width: -stop.width,
+      };
+      open.order.push({ kind: 'edge', at: open.x, item: placed });
+      open.x -= stop.width;
+    }
     open.glued =
       first.end > first.start &&
       ATOMIC_GLUE.test(charAt(segment.runs, first.end - 1));
@@ -13869,9 +13918,87 @@ const NO_INDENTS = { first: 0, forced: 0, soft: 0 };
 const HANGS_FIRST = /^[\p{Ps}\p{Pi}\p{Pf}'"\u3000]/u;
 const HANGS_LAST = /[\p{Pe}\p{Pi}\p{Pf}'"]$/u;
 
-function hangsPunctuation(box: Box, side: 'first' | 'last'): boolean {
+function hangsPunctuation(
+  box: Box,
+  side: 'first' | 'last' | 'allow-end' | 'force-end',
+): boolean {
   const said = box.style.passiveInherited['hanging-punctuation'];
   return said !== undefined && said.split(' ').includes(side);
+}
+
+/** The stops and commas `allow-end` and `force-end` hang (CSS Text 3,
+ *  8.2.1). */
+const HANGS_STOP =
+  /[,.\u060c\u06d4\u3001\u3002\uff0c\uff0e\ufe50-\ufe52\uff61\uff64]$/;
+
+/** Whether nothing of an item is between punctuation and its line's edge:
+ *  a float, an inline box's side of no width, a bidi control. */
+function passed(item: Item): boolean {
+  return (
+    item.kind === 'float' ||
+    (item.kind === 'edge' && !item.width) ||
+    (item.kind === 'text' && (!!item.control || !item.run.text))
+  );
+}
+
+/**
+ * The line that ends on a stop or a comma hung past its end, and how wide
+ * the mark is: with `force-end` any line that ends on one, and with
+ * `allow-end` one it does not otherwise fit on (CSS Text 3, 8.2.1), which a
+ * word wider than its room does not either. The line is looked for in the
+ * room a mark could give back, from the longest that fits there down to the
+ * one that fits without. Null where the line as it is stands.
+ */
+function hungStop(
+  fonts: FontsLike,
+  segment: Segment,
+  fits: TextLayoutLike,
+  room: number,
+  lay: (width: number) => TextLayoutLike,
+  /** Whether nothing follows the segment on its line. */
+  last: boolean,
+): { fragment: TextLayoutLike; width: number } | null {
+  const text = segment.runs.map((run) => run.text).join('');
+  const starts = runStarts(segment.runs);
+  const markOf = (
+    laid: TextLayoutLike,
+  ): { width: number; forced: boolean } | null => {
+    const end = laid.lines[0].end;
+    // one the segment ends on is followed by what is next on its line
+    const shown = text.slice(0, end).replace(/[ \t\n]+$/, '');
+    if (shown.length <= laid.lines[0].start) return null;
+    if (!last && !/\S/.test(text.slice(end))) return null;
+    const mark = HANGS_STOP.exec(shown)?.[0];
+    const box = mark && segment.spans.boxAt(shown.length - 1);
+    if (!box) return null;
+    const forced = hangsPunctuation(box, 'force-end');
+    if (!forced && !hangsPunctuation(box, 'allow-end')) return null;
+    const run = segment.runs[runIndexAt(starts, shown.length - 1)];
+    const { width } = fonts.layout(
+      [{ ...run, text: mark }],
+      {},
+      { wrap: false },
+    );
+    return width > 0 ? { width, forced } : null;
+  };
+  const end = fits.lines[0].end;
+  let most = 0;
+  for (const run of segment.runs) most = Math.max(most, run.size ?? 0);
+  for (let width = room + most; ;) {
+    const laid = lay(width);
+    const line = laid.lines[0];
+    if (!line || line.end <= end) break;
+    const mark = markOf(laid);
+    if (mark && line.width - mark.width <= room + FIT_SLACK) {
+      return { fragment: laid, width: mark.width };
+    }
+    width = Math.min(width, line.width) - 0.5;
+    if (width <= room) break;
+  }
+  const mark = markOf(fits);
+  return mark && (mark.forced || fits.lines[0].width > room + FIT_SLACK)
+    ? { fragment: fits, width: mark.width }
+    : null;
 }
 
 /**
@@ -13884,10 +14011,6 @@ function hangsPunctuation(box: Box, side: 'first' | 'last'): boolean {
  * border or padding between it and the line's edge does not hang.
  */
 function hangPunctuation(block: Box, items: Item[], fonts: FontsLike): number {
-  const passed = (item: Item): boolean =>
-    item.kind === 'float' ||
-    (item.kind === 'edge' && !item.width) ||
-    (item.kind === 'text' && (!!item.control || !item.run.text));
   const wide = (item: Extract<Item, { kind: 'text' }>, text: string): number =>
     fonts.layout([{ ...item.run, text }], {}, { wrap: false }).width;
   let hung = 0;
