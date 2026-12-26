@@ -14591,8 +14591,8 @@ function decorationLength(
  * colour. A float, an absolutely positioned box and an atomic inline box —
  * an inline block, table or flex box — take none from above, nor does a
  * ruby's annotation, whose base has the line (WPT's
- * ruby-text-decoration-01), and
- * `none` takes none away. After `blockify`, whose `float` and `position` it reads.
+ * ruby-text-decoration-01), and `none` takes none away. After `blockify`,
+ * whose `float` and `position` it reads.
  * `display: contents` has no box to decorate, nor to stop what comes from
  * above: what it holds takes that as it comes, and none of its own.
  */
