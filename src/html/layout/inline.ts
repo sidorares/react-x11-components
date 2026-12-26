@@ -3150,7 +3150,8 @@ function linesOf(
     // An atomic's break after it is none before a character that keeps the
     // two together (`ATOMIC_GLUE`), and after a ruby it is where there is
     // one after its base's text
-    const last = open.order[open.order.length - 1];
+    // An edge that closes an inline box around it is no place of its own.
+    const last = open.order.findLast((placed) => placed.kind !== 'edge');
     const startsLine =
       wraps(style) &&
       (open.hang > 0 ||
