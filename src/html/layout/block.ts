@@ -157,8 +157,10 @@ import {
   rowGridOf,
   stripShiftOf,
   columnsAround,
+  columnsTried,
   cutRowsNested,
   spannerRow,
+  holdsMulticol,
   isSpanner,
   containingParent,
   joinedGeometry,
@@ -257,6 +259,7 @@ import {
   combinedMarkerRun,
   advanceOf,
   fontOf,
+  TAB_ORIGINS,
 } from './inline.js';
 import type {
   DocumentRun,
@@ -4166,10 +4169,18 @@ function layoutInlineContent(
     firstLine && ctx.firstLineStyler && setsFonts(firstLine, box.style)
       ? { style: firstLine, styler: ctx.firstLineStyler }
       : undefined;
-  let result = layoutInline(
-    box,
-    restyled ? { ...options, firstLineStyle: restyled } : options,
-  );
+  const lay = () =>
+    layoutInline(
+      box,
+      restyled ? { ...options, firstLineStyle: restyled } : options,
+    );
+  let result = lay();
+  // a tab in a ruby on these lines, laid out again from where its line has
+  // it; where a float was placed with them they are left as they came
+  for (let round = 0; round < 4 && !floated; round += 1) {
+    if (!placeRubyTabs(box, ctx, result, contentWidth)) break;
+    result = lay();
+  }
   if (
     firstLine &&
     !restyled &&
@@ -4596,6 +4607,73 @@ function sizeAtomics(box: Box, ctx: LayoutContext, contentWidth: number): void {
     resolveEdges(child, contentWidth);
     layoutAtomic(child, ctx, contentWidth);
   }
+}
+
+/** Whether a ruby column's base holds a tab its white space keeps, in it or
+ *  in a ruby in it. Kept by the box, whose text is one for its life. */
+const RUBY_TABS = new WeakMap<Box, boolean>();
+function rubyTabbed(base: Box): boolean {
+  let tabbed = RUBY_TABS.get(base);
+  if (tabbed === undefined) {
+    tabbed = false;
+    const stack = [...base.children];
+    while (!tabbed && stack.length) {
+      const at = stack.pop()!;
+      if (at.kind === 'text') {
+        const { whiteSpace } = at.style;
+        tabbed =
+          (whiteSpace === 'pre' || whiteSpace === 'pre-wrap') &&
+          at.text.includes('\t');
+        continue;
+      }
+      const ruby = RUBY_COLUMNS.get(at);
+      if (ruby) stack.push(...ruby.base.children);
+      else if (at.kind === 'inline') stack.push(...at.children);
+    }
+    RUBY_TABS.set(base, tabbed);
+  }
+  return tabbed;
+}
+
+/**
+ * The ruby columns of a block's lines whose bases hold a tab, laid out
+ * again with the stops of the line they are on (CSS Text 3, 4.2, whose tab
+ * stops are the block container's): a column is an atomic inline here, laid
+ * out before the line places it, from whose own start its tabs were set
+ * (WPT's ruby-tab-in-base-001 to -003). Whether any moved, and the lines are
+ * to be made again.
+ */
+function placeRubyTabs(
+  block: Box,
+  ctx: LayoutContext,
+  result: InlineResult,
+  contentWidth: number,
+): boolean {
+  let moved = false;
+  const rtl = block.style.direction === 'rtl';
+  for (const line of result.lines) {
+    for (const placed of line.atomics) {
+      const column = placed.box;
+      const base = RUBY_COLUMNS.get(column)?.base;
+      if (!base || !rubyTabbed(base)) continue;
+      // from the edge the block's own stops are counted from to the base's
+      const within = rtl
+        ? contentWidth -
+          placed.x -
+          (base.contentX + base.contentWidth - column.x)
+        : placed.x + base.contentX - column.x;
+      const origin = (TAB_ORIGINS.get(block) ?? 0) + within;
+      if (!Number.isFinite(origin)) continue;
+      if (Math.abs((TAB_ORIGINS.get(base) ?? 0) - origin) < 1e-6) continue;
+      TAB_ORIGINS.set(base, origin);
+      LAID_OWN.delete(column);
+      forgetSizes(base);
+      resolveEdges(column, contentWidth);
+      layoutAtomic(column, ctx, contentWidth);
+      moved = true;
+    }
+  }
+  return moved;
 }
 
 /** An inline-level box that lays out as a block inside: `inline-block`, a
@@ -5186,6 +5264,17 @@ function layoutInternals(
   }
   if (
     lines === null &&
+    box.style.columns &&
+    !ctx.probing &&
+    balancesAbout(box)
+  ) {
+    ctx.clamp = null;
+    layoutBalanced(box, ctx, borderBoxWidth, x, y, outerFloats);
+    ctx.clamp = outer;
+    return;
+  }
+  if (
+    lines === null &&
     (outer === null || !establishesBFC(box) || framesClamp(outer, box))
   ) {
     layoutBox(box, ctx, borderBoxWidth, x, y, outerFloats);
@@ -5283,6 +5372,69 @@ function layoutDiscarded(
   ctx.positioned.length = positioned;
   ctx.clamp = clampFromFit(box, fit);
   layoutBox(box, ctx, borderBoxWidth, x, y, outerFloats);
+}
+
+/** Whether a multicol container is balanced about one in its flow, whose
+ *  rows its columns cut: at the outermost of a few nested ones, or each
+ *  height tried of one would try every height of the one inside. */
+function balancesAbout(box: Box): boolean {
+  return (
+    columnsTried.current === null &&
+    box.kind === 'block' &&
+    box.style.columnFill !== 'auto' &&
+    box.style.columnHeight === null &&
+    columnsAround.current === null &&
+    holdsMulticol(box) &&
+    spannedRows(box) === null
+  );
+}
+
+/** The most heights a multicol container's columns are tried at. */
+const MOST_TRIED = 64;
+
+/**
+ * A multicol container balanced about another in its flow: laid out once to
+ * say how tall its content is, and then with its columns as tall as a share
+ * of that, and as much taller as lets the next thing in, until they hold it
+ * all (`columnsTried`).
+ */
+function layoutBalanced(
+  box: Box,
+  ctx: LayoutContext,
+  borderBoxWidth: number,
+  x: number,
+  y: number,
+  outerFloats?: FloatContext,
+): void {
+  const tried = {
+    box,
+    height: NaN,
+    fits: true,
+    next: NaN,
+    short: Infinity,
+    over: false,
+  };
+  // what it holds is laid out again at each height, and none of it kept from
+  // the one before (`inMulticol`), though it is the first of the process
+  columned.any = true;
+  const positioned = ctx.positioned.length;
+  const decided = stripReach.decided.length;
+  columnsTried.current = tried;
+  try {
+    for (let pass = 0; pass < MOST_TRIED; pass += 1) {
+      ctx.positioned.length = positioned;
+      stripReach.decided.length = decided;
+      tried.fits = true;
+      tried.short = Infinity;
+      tried.over = false;
+      layoutBox(box, ctx, borderBoxWidth, x, y, outerFloats);
+      if (tried.fits || !(tried.next >= 1)) break;
+      if (tried.next <= tried.height) break;
+      tried.height = tried.next;
+    }
+  } finally {
+    columnsTried.current = null;
+  }
 }
 
 /** Whether a box is the frame of a line-clamp container in a vertical
@@ -6750,6 +6902,12 @@ function notePiece(
 function columnsHeightOf(
   box: Box,
 ): { box: Box; base: number; height: number } | null {
+  // the height a container balanced about one in it is tried at
+  const tried = columnsTried.current;
+  if (tried?.box === box) {
+    if (!(tried.height >= 1)) return null;
+    return { box, base: box.contentY, height: tried.height };
+  }
   const limit = columnLimit(box);
   const grid = rowGridOf(box, limit);
   let height = grid ? grid.height : NaN;
@@ -15083,7 +15241,30 @@ function inlineContainingBlock(
     x = Math.min(first.x, last.x);
     width = Math.max(first.x + first.width, last.x + last.width) - x;
   }
-  return { x, y: first.y, width, height: last.y + last.height - first.y };
+  return { x, width, ...acrossLines(first, last) };
+}
+
+/**
+ * How far down its block's lines an inline containing block reaches: from
+ * the top of its first fragment to the bottom of its last — or the other
+ * way up in a `vertical-lr` frame, whose lines were put back across the page
+ * in the frame's other direction (`reflectFrame`), so that its first line is
+ * the lowest. Read as running down there too, a box across two lines was a
+ * line of nothing between them (WPT's css-position/
+ * position-absolute-in-inline-vertical-lr).
+ */
+function acrossLines(
+  first: CbRect,
+  last: CbRect,
+): { y: number; height: number } {
+  const [top, bottom] =
+    last.y < first.y && last.y + last.height < first.y + first.height
+      ? [last, first]
+      : [first, last];
+  return {
+    y: top.y,
+    height: Math.max(0, bottom.y + bottom.height - top.y),
+  };
 }
 
 /**
@@ -15140,12 +15321,7 @@ function brokenContainingBlock(
     x = Math.min(first.x, last.x);
     width = Math.max(first.x + first.width, last.x + last.width) - x;
   }
-  return {
-    x,
-    y: first.y,
-    width,
-    height: Math.max(0, last.y + last.height - first.y),
-  };
+  return { x, width, ...acrossLines(first, last) };
 }
 
 /** How far an inline box's padding box reaches across a line, left and
