@@ -192,6 +192,7 @@ import type { ShapeAnimations, ShapeMotion } from './shape-animations.js';
 import {
   animatedWillChange,
   fieldsAnimatedBy,
+  addsOnto,
   noteAnimated,
   noteSettled,
   settledOf,
@@ -12969,9 +12970,11 @@ export class Cascade {
             mode: string,
           ): Record<string, unknown> => {
             const outRecord: Record<string, unknown> = { ...record };
+            const adds =
+              mode !== 'replace' && addsOnto(fields, underOf, record);
             for (const key of fields) {
               if (!frame) outRecord[key] = underOf(key);
-              else if (mode !== 'replace') {
+              else if (adds) {
                 const added = addField(
                   key,
                   underOf(key),

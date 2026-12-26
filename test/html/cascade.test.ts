@@ -26,10 +26,13 @@ import {
 import {
   INHERITED,
   ROUND_CORNERS,
+  animatedFields,
   applyDeclaration,
   inherit,
   initialStyle,
+  isInherited,
 } from '../../src/html/css/style.js';
+import { BROWSER_PROPERTIES } from '../../src/html/css/property-names.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import { isTransparent, parseColor } from '../../src/html/css/values.js';
 import type { Len } from '../../src/html/css/values.js';
@@ -1818,6 +1821,26 @@ test('all sets every field a property does, and not direction, unicode-bidi or a
   // and nothing else is a value of it
   assert.strictEqual(from('red').own.length, Object.keys(initial).length);
   assert.strictEqual(from('revert').own.length, Object.keys(initial).length);
+});
+
+test('unset is inherit for every property whose fields a child inherits, and for no other', () => {
+  // `tab-size`, `caption-side`, `text-shadow` and `text-underline-offset`
+  // were on the list of what a child starts from and not on the list
+  // `unset` reads, so it was `initial` for them (WPT's css-text
+  // tab-size-interpolation, css-text-decor inheritance)
+  const inherits = new Set<string>(INHERITED);
+  const wrong: string[] = [];
+  for (const name of BROWSER_PROPERTIES) {
+    const fields = animatedFields(name);
+    if (!fields?.length) continue;
+    if (fields.every((f) => inherits.has(f)) && !isInherited(name)) {
+      wrong.push(name);
+    }
+    if (!fields.some((f) => inherits.has(f)) && isInherited(name)) {
+      if (!fields.includes('passiveInherited')) wrong.push(name);
+    }
+  }
+  assert.deepStrictEqual(wrong, []);
 });
 
 metric('a button reset with all: unset draws none of its control', async () => {

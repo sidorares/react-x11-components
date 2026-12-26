@@ -404,6 +404,66 @@ test('a gap runs as one longhand: from normal to a length nothing runs, and unde
   assert.deepStrictEqual(gap('b'), [false, 20, false, 20], 'over');
 });
 
+test('text-indent runs as one longhand: with other keywords nothing runs, and under allow-discrete it goes over whole half way', async (t) => {
+  // its length ran while `hanging` and `each-line` went over at once (WPT's
+  // css-text text-indent-interpolation)
+  const doc = await holding(
+    t,
+    '<style>#w{padding:10px}' +
+      '#w p{text-indent:0px each-line;transition:text-indent 160ms linear}' +
+      '#w:hover p{text-indent:50px hanging}' +
+      '#w #b{transition-behavior:allow-discrete}' +
+      '#w #c{text-indent:10px hanging}#w:hover #c{text-indent:50px hanging}' +
+      '</style>' +
+      '<div id="w"><p id="a">a</p><p id="b">b</p><p id="c">c</p></div>',
+  );
+  const after = async (ms: number) => doc.at(animationClock.now() + ms);
+  const indent = (id: string) => {
+    const style = doc.style(id);
+    return [
+      style.textIndent,
+      style.textIndentHanging,
+      style.textIndentEachLine,
+    ];
+  };
+  doc.hover('w');
+  await after(48);
+  assert.deepStrictEqual(indent('a'), [50, true, false], 'at once');
+  assert.deepStrictEqual(indent('b'), [0, false, true], 'not yet');
+  // with the same keywords, the length runs
+  const [length, hanging] = indent('c');
+  assert.ok(hanging && (length as number) > 10 && (length as number) < 50);
+  await after(64);
+  assert.deepStrictEqual(indent('b'), [50, true, false], 'over');
+});
+
+test('a property nothing here lays out runs under allow-discrete by its own name, told as it, and not for a change of another', async (t) => {
+  // it is an entry of a record, which only `all` ran on (WPT's
+  // baseline-source-no-interpolation, initial-letter-no-interpolation and
+  // css-text-decor's discrete-no-interpolation)
+  const doc = await holding(
+    t,
+    '<style>#w{padding:10px}' +
+      '#w p{transition:text-underline-position 160ms linear allow-discrete,' +
+      'baseline-source 160ms linear allow-discrete}' +
+      '#w:hover #a{baseline-source:last}' +
+      '#w:hover #b{text-underline-position:under}' +
+      '#w:hover #c{initial-letter:3}</style>' +
+      '<div id="w"><p id="a">a</p><p id="b">b</p><p id="c">c</p></div>',
+  );
+  const after = async (ms: number) => doc.at(animationClock.now() + ms);
+  const read = () => [
+    doc.style('a').passive['baseline-source'],
+    doc.style('b').passiveInherited['text-underline-position'],
+    doc.style('c').passive['initial-letter'],
+  ];
+  doc.hover('w');
+  await after(48);
+  assert.deepStrictEqual(read(), [undefined, undefined, '3']);
+  await after(64);
+  assert.deepStrictEqual(read(), ['last', 'under', '3']);
+});
+
 metric(
   'a panel a hover straightens out of a perspective is drawn at every frame as the document built at that frame draws it',
   async (t) => {
