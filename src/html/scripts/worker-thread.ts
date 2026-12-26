@@ -49,10 +49,12 @@ import type { GLAsk, TextAsk } from './workers.js';
 import type { CanvasText } from '../canvas-text.js';
 import type { FontFaceInit } from '../css/parse.js';
 import type { CookieListItem } from '../cookies.js';
+import { SHARES_MEMORY, arrived, besideText } from './shared-memory.js';
 
 declare const AbortController: AbortControllerClass;
 declare const setImmediate: (fn: () => void) => unknown;
 declare const performance: { now(): number };
+declare const crypto: { randomUUID(): string };
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 
 const { parentPort, receiveMessageOnPort, workerData } =
@@ -360,8 +362,27 @@ const seams: HostSeams = {
   language,
   globalPrivacyControl,
   secureContext: init.secure,
-  crossOriginIsolation: init.isolated ? 'logical' : 'none',
+  // a dedicated worker's agent cluster is its owner's, and a shared or a
+  // service worker's its own, whose mode its embedder policy says (HTML
+  // 10.2.4, "run a worker"), once its script's response has said it
+  workerIsolation: () => {
+    if (!init.shared && !init.service) {
+      return {
+        ...(init.isolation ?? { mode: 'none', cluster: ownCluster }),
+        incapable: /^data:/i.test(init.url),
+      };
+    }
+    const mode =
+      host.embedderPolicy === 'unsafe-none'
+        ? 'none'
+        : init.mayIsolate && SHARES_MEMORY
+          ? 'concrete'
+          : 'logical';
+    return { mode, cluster: ownCluster, incapable: false };
+  },
 };
+/** This worker's own agent cluster, which no other realm is of. */
+const ownCluster = `worker ${crypto.randomUUID()}`;
 
 /** What this thread's synchronous requests are numbered by, so that one a
  *  timeout gave up on answers nothing. */
@@ -411,7 +432,15 @@ seams.locks = (origin, client, op, id, name, exclusive, flags) => {
  *  eligible for messaging, so what it posts goes nowhere (HTML 9.5.1). */
 seams.broadcast = (op, id, origin, name, message) => {
   if (op === 'post' && closing) return;
-  tell({ kind: 'bc', op, id, origin, name, message });
+  tell({
+    kind: 'bc',
+    op,
+    id,
+    origin,
+    name,
+    message,
+    memory: besideText(message),
+  });
 };
 
 /** A service worker's `cookieStore`, through the jar the page process holds
@@ -840,7 +869,7 @@ const importScript = (
  *  posts and a timer of its own among them. */
 let closing = false;
 host.workerScope = {
-  post: (data) => tell({ kind: 'message', data }),
+  post: (data) => tell({ kind: 'message', data, memory: besideText(data) }),
   close: () => {
     if (closing) return;
     closing = true;
@@ -876,6 +905,7 @@ host.workerScope = {
 };
 const engine = new ScriptEngine(host.bridge, {
   worker: true,
+  sharedMemory: () => host.memoryCluster(),
   timeout: WORKER_TIMEOUT_MS,
   ceiling: WORKER_CEILING_MS,
   cssModules: false,
@@ -976,7 +1006,13 @@ if (!init.service) {
     },
     refuse: () => ++children,
     post(id, data) {
-      tell({ kind: 'nested', op: 'post', child: id, data });
+      tell({
+        kind: 'nested',
+        op: 'post',
+        child: id,
+        data,
+        memory: besideText(data),
+      });
     },
     end(id) {
       tell({ kind: 'nested', op: 'end', child: id });
@@ -1039,6 +1075,7 @@ port.on('message', (m: ToWorker) => {
     tell({ kind: 'gpuGone' });
   } else if (m.kind === 'message') {
     if (closing) return;
+    arrived(m.memory);
     if (unheard) unheard.push(m.data);
     else engine.call('__workerMessage', [0, m.data]);
   } else if (m.kind === 'service') {
@@ -1060,7 +1097,9 @@ port.on('message', (m: ToWorker) => {
     engine.call(m.stolen ? '__lockStolen' : '__lockGranted', [m.id]);
   } else if (m.kind === 'bc') {
     // a worker whose closing flag is set hears nothing (HTML 9.5.1)
-    if (!closing) engine.call('__bcMessage', [m.id, m.message]);
+    if (closing) return;
+    arrived(m.memory, true);
+    engine.call('__bcMessage', [m.id, m.message]);
   } else if (m.kind === 'fetched') {
     const pending = fetches.get(m.id);
     if (!pending) return;
@@ -1089,8 +1128,10 @@ port.on('message', (m: ToWorker) => {
     host.rtcHeard(m);
   } else if (m.kind === 'nested') {
     // what this worker's own `Worker` said, by the number it knows it by
-    if (m.op === 'message') engine.call('__workerMessage', [m.child, m.data]);
-    else {
+    if (m.op === 'message') {
+      arrived(m.memory);
+      engine.call('__workerMessage', [m.child, m.data]);
+    } else {
       engine.call('__workerError', [
         m.child,
         m.message,
@@ -1123,6 +1164,9 @@ if (at && at !== init.url) {
   host.url = at;
   engine.call('__workerUrl', [at]);
 }
+// and a shared or a service worker's response has said what its realm may
+// share (`workerIsolation`)
+if (init.shared || init.service) engine.call('__workerIsolated', null);
 script = () => {
   // a script that did not come, or did not parse, is a plain `error` at the
   // `Worker`, and nothing at this global (HTML 10.2.4, "run a worker")

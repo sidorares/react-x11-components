@@ -751,6 +751,7 @@ export class ScriptRunner {
     this.engine = new ScriptEngine(this.host.bridge, {
       timeout: _options.timeout ?? SCRIPT_TIMEOUT_MS,
       onTimeout: _options.onTimeout,
+      sharedMemory: () => this.host.memoryCluster(),
       log: _options.log,
       settled: () => this.host.settled(),
       evaluating: (on) => {
@@ -1139,6 +1140,7 @@ export class ScriptRunner {
           language: options.language,
           globalPrivacyControl: options.globalPrivacyControl,
           keySecrets: this.host.keySecretsOf(),
+          mayIsolate: options.crossOriginIsolation === 'concrete',
         }),
         caches: (origin, ask) => this.host.askCaches(origin, ask),
         databases: () => this.host.keptDatabases(),
