@@ -200,6 +200,13 @@ test('filled columns with nothing to limit them are as tall as what forced break
       div('a', 'height:2px;border:5px solid;box-decoration-break:clone'),
       { a: '0,0,50,11 50,0,50,11' },
     ],
+    // under a margin past the first column's foot: from the next one's top
+    // (WPT's css-break/flexbox/flex-container-fragmentation-006)
+    [
+      'columns:4;width:200px;height:100px',
+      div('a', 'height:300px;margin-top:200px'),
+      { a: '50,0,50,100 100,0,50,100 150,0,50,100' },
+    ],
   ] as [string, string, Record<string, string>][]) {
     const { node } = await render(
       '<!DOCTYPE html><style>body{margin:0}</style>' +

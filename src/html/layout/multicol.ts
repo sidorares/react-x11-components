@@ -2069,6 +2069,8 @@ function fill(
       if (
         fixed &&
         foot - start < 1 - EPS &&
+        // where it starts in the column, and not under a margin past its foot
+        (goesOn || group.top < bottom - EPS) &&
         (goesOn || i === head || bare(i, true))
       ) {
         over = true;
