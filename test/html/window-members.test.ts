@@ -305,7 +305,9 @@ test("a worker's global refuses a this that is no global, and keeps its prototyp
     'throws(function () { new Proxy(self, {}).removeEventListener("x", function () {}); }),' +
     'throws(function () { Object.setPrototypeOf(self, {}); }),' +
     'throws(function () { Object.setPrototypeOf(Object.getPrototypeOf(self), {}); }),' +
-    'Object.getOwnPropertyDescriptor(self, "self").get.call(null) === self,' +
+    // WorkerGlobalScope's own, which is no [Global] interface
+    'Object.hasOwn(self, "self"),' +
+    'Object.getOwnPropertyDescriptor(WorkerGlobalScope.prototype, "self").get.call(null) === self,' +
     'atob.call(undefined, "YQ==")];' +
     'postMessage(r.join("|"));';
   const page = await scriptedPage(
@@ -318,7 +320,7 @@ test("a worker's global refuses a this that is no global, and keeps its prototyp
   );
   const out = await page.until('out');
   page.result.unmount();
-  assert.equal(out, 'T|T|T|T|true|a');
+  assert.equal(out, 'T|T|T|T|false|true|a');
 });
 
 test("a frame's window in a realm of its own is itself as it reads back, its members refuse what is made of it, and its listeners still hear", async () => {
