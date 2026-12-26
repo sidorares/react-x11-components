@@ -37,6 +37,7 @@ import {
   translate,
   wholeAgain,
   ratioWidth,
+  quirkHeights,
 } from './block.js';
 import type { LayoutContext } from './block.js';
 import { firstAlignedBaselineIn } from './inline.js';
@@ -530,15 +531,15 @@ function layoutCells(
     // `max-height` count for nothing here, as in Blink (`ComputeRowData`),
     // so the height its own layout clamped to them is not kept. The padding
     // went on a border-box height a second time, and a cell set 80px tall
-    // was 100px. (Quirks mode takes every cell's height as a border box;
-    // `<Html>` has no quirks mode.)
+    // was 100px.
     cell.box.height = withOwnHeight(cell.box, natural[i]);
   }
   return natural;
 }
 
 /** A cell's height for its rows: its content's, `natural`, or a height it
- *  sets, the greater (`layoutCells`). */
+ *  sets, the greater (`layoutCells`). In a quirks-mode document that is its
+ *  border box's, whatever its `box-sizing` (`quirkCellHeight`). */
 function withOwnHeight(box: Box, natural: number): number {
   const specified = resolveOrNull(box.style.height, NaN);
   if (specified === null) return natural;
@@ -546,7 +547,7 @@ function withOwnHeight(box: Box, natural: number): number {
   const set = Math.max(0, specified);
   return Math.max(
     natural,
-    box.style.boxSizing === 'border-box'
+    box.style.boxSizing === 'border-box' || quirkHeights.any
       ? Math.max(set, extra)
       : Math.max(set + box.setExtraY, extra),
   );

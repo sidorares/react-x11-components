@@ -7807,7 +7807,22 @@ function specifiedHeight(box: Box): number | null {
       ? outer
       : Math.max(0, outer - box.setExtraY);
   }
+  if (quirkHeights.any && box.kind === 'table-cell') {
+    const quirk = quirkCellHeight(box);
+    if (quirk !== null) return quirk;
+  }
   return resolveOrNull(style.height, box.percentHeightBase);
+}
+
+/** The table cell height box sizing quirk (Quirks Mode Standard 3): a cell's
+ *  length `height` is its border box's in a quirks-mode document, whatever
+ *  its `box-sizing`, as pages and mail written without a doctype have it.
+ *  So a content box's is that less its padding and border; null for a cell
+ *  the quirk changes nothing of. */
+function quirkCellHeight(box: Box): number | null {
+  const { height, boxSizing } = box.style;
+  if (typeof height !== 'number' || boxSizing === 'border-box') return null;
+  return Math.max(0, height - box.setExtraY);
 }
 
 /** Where an absolutely positioned box's `stretch` height starts in its

@@ -8394,9 +8394,9 @@ once `vertical-align: baseline` has moved it down to the row's baseline, and
 not more room under that move (CSS 2.1 17.5.3), as in Chrome.
 That height is of the box the cell's `box-sizing` names, at least its padding
 and border where that is the border box, and the cell's `min-height` and
-`max-height` count for nothing in it, as in Chrome; the quirks-mode rule that
-takes every cell's height as a border box is not followed, since `<Html>` has
-no quirks mode.
+`max-height` count for nothing in it, as in Chrome. In a document in quirks
+mode a cell's length `height` is its border box's whatever its `box-sizing`,
+as browsers have it there.
 A cell spanning rows asks its first row for its baseline and the rows for its
 content and height alone, as Chrome does, so content the baseline moved down
 can hang out of it.
