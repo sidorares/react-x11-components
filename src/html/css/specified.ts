@@ -926,6 +926,11 @@ export function specifiedValue(
   if (/(?<![\w-])anchor(?:-size)?\(/i.test(value)) {
     return rewriteAnchors(value.trim(), name);
   }
+  if (name === 'touch-action') {
+    const word = value.trim();
+    if (CSS_WIDE.test(word.toLowerCase())) return undefined;
+    return touchActionSpecified(word);
+  }
   // what scroll snapping takes (CSS Scroll Snap 1 and 2)
   const snap = SNAP_GRAMMARS[name];
   if (snap) {
@@ -1766,6 +1771,26 @@ const SNAP_LONGHANDS = (prefix: string) => ({
   block: [`${prefix}-block-start`, `${prefix}-block-end`],
   inline: [`${prefix}-inline-start`, `${prefix}-inline-end`],
 });
+
+/** `touch-action`'s words, one of a kind each, in the order they are written:
+ *  across, down and then `pinch-zoom` (Pointer Events 3, 11). */
+const TOUCH_WORDS = [
+  /^pan-(?:x|left|right)$/,
+  /^pan-(?:y|up|down)$/,
+  /^pinch-zoom$/,
+];
+
+/** A `touch-action` as `el.style` keeps it, or null where it is none. */
+function touchActionSpecified(value: string): string | null {
+  const words = splitValue(value.toLowerCase()).filter(Boolean);
+  if (words.length === 1 && /^(?:auto|none|manipulation)$/.test(words[0])) {
+    return words[0];
+  }
+  const kinds = TOUCH_WORDS.map((kind) => words.filter((w) => kind.test(w)));
+  if (!words.length || kinds.some((k) => k.length > 1)) return null;
+  const known = kinds.flat();
+  return known.length === words.length ? known.join(' ') : null;
+}
 
 const SNAP_GRAMMARS: Record<string, (value: string) => string | null> = {
   // `none`, or an axis and a strictness, `proximity` left out (6.1);
