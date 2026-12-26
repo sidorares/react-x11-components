@@ -881,8 +881,9 @@ test("an SVG element's presentation attributes are the properties SVG 2 names, o
       'matrix(2, 0, 0, 2, 0, 0)',
       'none',
       'matrix(1, 0, 0, 1, 3, 4)',
+      // the used size, as the rectangle is drawn (WPT's height-computed)
       '7px',
-      '50%',
+      '50px',
       'auto',
       'auto',
       'rgb(0, 0, 0)',
@@ -890,6 +891,36 @@ test("an SVG element's presentation attributes are the properties SVG 2 names, o
       '200px',
     ],
   );
+});
+
+test('what a drawing does not render has no client rect, no visibility and no focus, and an SVG document with no body has its root active', async () => {
+  // CSSOM View, `getClientRects`, and SVG 2, 15.6: an element in a <defs>
+  // or a <mask>, or in what is `display: none`, was measured where it would
+  // be drawn (WPT's svg-geometry-apis-in-non-rendered-elements)
+  const out = await run(
+    'const r = []; for (const id of ["shown", "defs", "mask", "grad", "none", "hidden"]) {' +
+      ' const el = document.getElementById(id); el.focus();' +
+      ' r.push([id, el.getClientRects().length, el.getBoundingClientRect().width,' +
+      '  el.checkVisibility(), document.activeElement === el]); }' +
+      ' const doc = new DOMParser().parseFromString("<svg xmlns=\'" + NS + "\'/>", "image/svg+xml");' +
+      ' r.push(doc.activeElement === doc.documentElement); return r;',
+    '<rect id="shown" tabindex="0" width="10" height="10"/>' +
+      '<defs><rect id="defs" tabindex="0" width="10" height="10"/></defs>' +
+      '<mask><rect id="mask" tabindex="0" width="10" height="10"/></mask>' +
+      '<linearGradient><rect id="grad" tabindex="0" width="10" height="10"/></linearGradient>' +
+      '<g display="none"><g><rect id="none" tabindex="0" width="10" height="10"/></g></g>' +
+      '<g visibility="hidden"><rect id="hidden" width="10" height="10"/></g>',
+  );
+  assert.deepEqual(out, [
+    ['shown', 1, 10, true, true],
+    ['defs', 0, 0, false, false],
+    ['mask', 0, 0, false, false],
+    ['grad', 0, 0, false, false],
+    ['none', 0, 0, false, false],
+    // hidden, and it has a box all the same
+    ['hidden', 1, 10, true, false],
+    true,
+  ]);
 });
 
 test("an <svg> a foreignObject holds is an outermost one, placed through the object's screen CTM", async () => {
@@ -1068,4 +1099,31 @@ test('a computed `d` is absolute, `23.` is no number, and a move alone is a poin
       'throws InvalidStateError',
     ],
   );
+});
+
+test("a shape's box and its used size are the ones its rules, its style and its attributes come to", async () => {
+  const out = await run(
+    'const at = (id) => document.getElementById(id);' +
+      'const box = (id) => { const b = at(id).getBBox(); return [b.x, b.y, b.width, b.height]; };' +
+      'const size = (id) => { const c = getComputedStyle(at(id)); return [c.width, c.height, c.pointerEvents]; };' +
+      'at("g").style.pointerEvents = "visibleFill";' +
+      'return [box("r"), box("g"), at("r").getCTM().a, size("r"), size("f"), size("none"),' +
+      ' getComputedStyle(at("g")).pointerEvents, at("g").style.pointerEvents];',
+    '<style>#r { width: 50%; height: 2em; font-size: 10px; x: 5px; transform: scale(3) }' +
+      ' #f { width: 40px; height: 25% }</style>' +
+      '<rect id="r" width="1" height="1" transform="scale(2)"/>' +
+      '<g id="g"><rect style="width:30px;height:calc(10px + 5px)"/></g>' +
+      '<foreignObject id="f"></foreignObject>' +
+      '<rect id="none" width="-5" height="7"/>',
+  );
+  assert.deepEqual(out, [
+    [5, 0, 100, 20],
+    [0, 0, 30, 15],
+    3,
+    ['100px', '20px', 'auto'],
+    ['40px', '25px', 'auto'],
+    ['0px', '7px', 'auto'],
+    'visiblefill',
+    'visiblefill',
+  ]);
 });
