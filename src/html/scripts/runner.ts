@@ -2392,16 +2392,30 @@ export class ScriptRunner {
    * theirs. A WebTransport session is no such connection: it ends as the
    * document is frozen (`_freezeAll`).
    */
-  salvageable(): boolean {
+  salvageable(
+    /** As its `pagehide` is yet to be told, which may close the WebSockets
+     *  it has open: they are asked about after it. */
+    hiding = false,
+  ): boolean {
     if (this._disposed || this._ready !== 'complete') return false;
-    if (this.host.connected) return false;
+    if (hiding ? this.host.heldBeside : this.host.connected) return false;
     // a window another reaches stays where it can be reached, as Chrome
     // keeps such a page out of its cache
     if ((this.slot?.group.slots.size ?? 0) > 1) return false;
     for (const seat of this._seats.values()) {
-      if (!seat.runner.salvageable()) return false;
+      if (!seat.runner.salvageable(hiding)) return false;
     }
     return true;
+  }
+
+  /** Whether this document or a frame's in a realm of its own has a
+   *  WebSocket open. */
+  private _socketsOpen(): boolean {
+    if (this.host.socketsOpen) return true;
+    for (const seat of this._seats.values()) {
+      if (seat.runner._socketsOpen()) return true;
+    }
+    return false;
   }
 
   /**
@@ -2410,14 +2424,22 @@ export class ScriptRunner {
    * (`pagehide`, `persisted` true), its frames' documents with it, and then
    * nothing of its runs — no task, timer or message — until it is shown
    * again (`reactivate`) or let go (`dispose`, which tells it nothing
-   * more). Whether it went in.
+   * more). Whether it went in. One that leaves a WebSocket open past its
+   * `pagehide` does not: HTML's unloading document cleanup steps run after
+   * it, and a socket they close takes the document with it, which hears no
+   * `unload` (7.4.2.4, "unload a document").
    */
   freeze(swap: PageSwap | null = null): boolean {
     if (this._disposed || this.engine.frozen) return false;
-    if (!this.salvageable()) return false;
+    if (!this.salvageable(true)) return false;
     for (const seat of this._seats.values()) seat.runner._hideAll();
     this.engine.call('__freeze', swap ? [swap] : null);
+    const held = this._socketsOpen();
     this._freezeAll();
+    if (held) {
+      this.dispose();
+      return false;
+    }
     return true;
   }
 

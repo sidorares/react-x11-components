@@ -8521,11 +8521,18 @@ export class DomHost {
   /** Whether the document has a WebSocket or a peer connection open
    *  (`ScriptRunner.salvageable`). */
   get connected(): boolean {
-    return (
-      !!this._socketsMade?.open ||
-      !!this._peersMade?.open ||
-      !!this.workers?.connected
-    );
+    return this.socketsOpen || this.heldBeside;
+  }
+
+  /** Whether it has a WebSocket of its own open, which its `pagehide` may
+   *  close (`ScriptRunner.freeze`). */
+  get socketsOpen(): boolean {
+    return !!this._socketsMade?.open;
+  }
+
+  /** Whether a connection but its own WebSockets is open. */
+  get heldBeside(): boolean {
+    return !!this._peersMade?.open || !!this.workers?.connected;
   }
 
   dispose(): void {
