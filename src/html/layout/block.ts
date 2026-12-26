@@ -5597,8 +5597,11 @@ function layoutBoxAt(
     ];
     height = Math.max(height, line);
   }
-  // its first and last lines trimmed to their text (CSS Inline 3, 5.1)
-  if (box.style.textBoxTrim !== 'none' && rows === null && !columns) {
+  // its first and last lines trimmed to their text (CSS Inline 3, 5.1), a
+  // multicol container's as its columns are filled (`trimmedColumns`), but
+  // for one a spanner breaks into rows: its first line and its last, on a
+  // spanner or in a column (WPT's text-box-trim-multicol-013)
+  if (box.style.textBoxTrim !== 'none' && (!columns || rows !== null)) {
     if (ctx.fonts) height = trimTextBox(box, height, ctx.fonts);
   }
   // A box that establishes a formatting context contains its own floats, so

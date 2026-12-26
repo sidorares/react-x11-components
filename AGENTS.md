@@ -5380,8 +5380,9 @@ trims, a box inside that clones its edges trims, and one that trims the
 side and does not clone keeps the line whole, as Blink and Gecko have it
 (WPT's text-box-trim-multicol-004 and -005). And **a line a box in it
 trimmed already is trimmed no more** (`columnLineTrim` asks
-`START_TRIMMED` and `END_TRIMMED`). A row about a spanner trims nothing
-yet.
+`START_TRIMMED` and `END_TRIMMED`). One a spanner breaks into rows trims its first
+line and its last alone, as a block does (`trimTextBox`), whether a spanner
+or a column has them.
 
 **A block's `justify-self` and a block container's `align-content` are
 read from their texts, and the content they move goes the way a button's

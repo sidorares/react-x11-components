@@ -288,6 +288,48 @@ metric(
 );
 
 metric(
+  'a multicol container a spanner breaks into rows trims its first line and its last, on a spanner or in a column',
+  async () => {
+    // WPT's text-box-trim-multicol-013: rows about a spanner kept every
+    // half leading
+    const S = '<div style="column-span:all">x</div>';
+    const cases = [S, S + S, `${S}x${S}`, `x${S}x${S}`, `x${S}x${S}x`];
+    const of = (trim: string) =>
+      cases
+        .map(
+          (body, i) =>
+            `<div id="${trim}${i}" style="text-box-trim:trim-${trim}">${body}</div>`,
+        )
+        .join('');
+    const { node } = await render(
+      '<style>body{margin:0}body>div{columns:3;margin:10px;' +
+        'font:20px/60px sans-serif;orphans:1;widows:1}</style>' +
+        '<p id="l" style="font:20px/60px sans-serif">x</p>' +
+        '<p id="t" style="font:20px/60px sans-serif;text-box-trim:trim-both">x</p>' +
+        of('both') +
+        of('start'),
+      400,
+    );
+    const el = view(node);
+    const height = (id: string) =>
+      el.elementRect(findById(el.document, id)!)!.height;
+    const off = height('l') - height('t');
+    assert.ok(off > 20, `a line loses ${off}`);
+    const lines = [1, 2, 3, 4, 5];
+    lines.forEach((n, i) => {
+      const got = height(`both${i}`);
+      assert.ok(Math.abs(got - (n * 60 - off)) < 0.6, `${i}: ${got}`);
+      // one side of it alone, and no line between trimmed
+      const start = height(`start${i}`);
+      assert.ok(
+        start > got + 1 && start < n * 60 - 1,
+        `${i}, the start: ${start}`,
+      );
+    });
+  },
+);
+
+metric(
   'a multicol container trims the line each column starts with and ends with, which makes room for another',
   async () => {
     // a 40px line, two to a 70px column only once each loses its half
