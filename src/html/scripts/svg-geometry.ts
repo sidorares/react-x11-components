@@ -1983,10 +1983,10 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     property(e, 'direction');
     const key = `${ids.get(e)} ${text}`;
     let m = measured.get(key);
-    // a space alone is a line's end to a text engine, and of no width there:
-    // it is as wide as a space that ends no line
+    // a space at its end is a line's end to a text engine, and of no width
+    // there: it is as wide as a space that ends no line
     if (!m) {
-      m = measure.text(e, text === ' ' ? '\u00a0' : text);
+      m = measure.text(e, text.replace(/ $/, '\u00a0'));
       measured.set(key, m);
     }
     return m;
@@ -2052,6 +2052,23 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     }
     advances.push(advance);
     after.push(texts[i] ? (measure.spacing?.(owner, ch) ?? 0) : 0);
+    // a font may draw it nearer to the one before it, or further: what the
+    // two come to together says how far on it starts. A control between two
+    // is nothing to either
+    let k = i - 1;
+    while (k >= 0 && !texts[k] && chars[k].chain === chain) k -= 1;
+    if (
+      k >= 0 &&
+      texts[i] &&
+      texts[k] &&
+      !goesOn &&
+      !stands &&
+      !upright[k] &&
+      chars[k].chain === chain
+    ) {
+      const pair = sized(owner, texts[k] + texts[i]).width;
+      advances[k] += pair - sized(owner, texts[k]).width - advance;
+    }
   }
 
   // where the bidi algorithm has each on one line

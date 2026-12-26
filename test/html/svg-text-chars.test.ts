@@ -131,6 +131,22 @@ test('a space on a path, or in text turned about, is as wide as it is in a line'
   assert.ok(turned > line * 0.6, `turned about: ${turned} of ${line}`);
 });
 
+test('a character placed by itself is kerned to the one before it, as the text is drawn', async () => {
+  // Arial draws a space and an `A` two thirds of a pixel nearer at 12px, and
+  // what the characters came to apart was wider than the text by that (WPT's
+  // text-bidi-controls-anchors-1). A control between two of them is nothing
+  const out = (await said(
+    `<g font-size="60"><text id="a" x="380" y="60" text-anchor="end">Ta AV</text>
+     <text id="b" x="380" y="160" text-anchor="end">&#x202b;Ta AV&#x202c;</text></g>`,
+    `var a = document.getElementById('a'), b = document.getElementById('b');
+       var last = a.getEndPositionOfChar(4).x - a.getStartPositionOfChar(0).x;
+       return [Math.abs(last - a.getComputedTextLength()) < 0.2,
+         [0, 1, 2, 3, 4].every(function (i) {
+           return Math.abs(a.getStartPositionOfChar(i).x - b.getStartPositionOfChar(i + 1).x) < 0.01; })];`,
+  )) as unknown[];
+  assert.deepEqual(out, [true, true]);
+});
+
 test('textLength spreads the characters or stretches their glyphs, and a line may run down or up', async () => {
   // SVG 2, 11.5 and 11.6: WPT's lengthadjust-char-positions,
   // getrotationofchar and getstartpositionofchar. textLength stretched
