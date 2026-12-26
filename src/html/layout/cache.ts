@@ -316,6 +316,7 @@ export const RUN_FIELDS = [
   'variations',
   'language',
   'adjustBy',
+  'asWritten',
 ] as const satisfies readonly (keyof DocumentRun)[];
 
 /** A field of `DocumentRun` missing from `RUN_FIELDS` names itself here. */
@@ -368,7 +369,8 @@ function sameRun(a: DocumentRun, b: DocumentRun): boolean {
     a.hyphen === b.hyphen &&
     a.variations === b.variations &&
     a.language === b.language &&
-    a.adjustBy === b.adjustBy
+    a.adjustBy === b.adjustBy &&
+    a.asWritten === b.asWritten
   );
 }
 

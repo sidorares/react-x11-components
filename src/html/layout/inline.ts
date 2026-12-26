@@ -190,6 +190,10 @@ export interface DocumentRun extends TextRun {
    *  (`axes.ts`). Absent where the run's style says none, and for
    *  `ic-height`, which is an em in every face. */
   adjustBy?: 'ex-height' | 'cap-height' | 'ch-width' | 'ic-width';
+  /** A run of a `break-spaces` line, whose spaces are no-break spaces to the
+   *  engine: its text as written (`keptRun`), which says where it may break
+   *  (`widestPiece`). Absent for any other run. */
+  asWritten?: string;
 }
 
 /** A run with `text-autospace` room in its letter spacing, in ems of its
@@ -827,7 +831,7 @@ export function lineRuns(
       out.push(
         start === from && end === to
           ? run
-          : { ...run, text: run.text.slice(start - from, end - from) },
+          : slicedRun(run, start - from, end - from),
       );
     }
     from = to;
@@ -847,6 +851,9 @@ export function lineRuns(
  * kana and their hyphens are moved by `line-break` (`word-break.ts`), and a
  * dictionary's letters are another breaker's.
  *
+ * A space `break-spaces` keeps (`asWritten`) is room on its piece, and a
+ * line may break after it, between two of them as well.
+ *
  * A text with a hyphen or a question mark in it is no text of spaces alone
  * (`spaceBreaksOnly`), nor one a `<strong>` runs through with no room of
  * its own, and each was probed a line a word: a long ProseMirror document,
@@ -854,21 +861,42 @@ export function lineRuns(
  * of layouts, which held Speedometer's TipTap task past its time on a Mac.
  */
 export function widestPiece(fonts: FontsLike, runs: TextRun[]): number | null {
+  // what is written, which a `break-spaces` run's no-break spaces are not
   let text = '';
+  const written: string[] = [];
   for (const run of runs) {
-    for (let i = 0; i < run.text.length; i += 1) {
-      const c = run.text.charCodeAt(i);
+    const kept = (run as DocumentRun).asWritten;
+    const own = kept ?? run.text;
+    // cut apart from the text it was made from, it says nothing
+    if (own.length !== run.text.length) return null;
+    for (let i = 0; i < own.length; i += 1) {
+      const c = own.charCodeAt(i);
       if (c === 0xad || (c >= 0x590 && (c < 0x1e00 || c > 0x2bff))) {
         return null;
       }
+      // a kept tab is as wide as where it stands on its line
+      if (c === 9 && kept !== undefined) return null;
     }
-    text += run.text;
+    written.push(own);
+    text += own;
   }
   if (!text) return 0;
   const cut = new Set<number>();
   const breaker = new LineBreaker(text);
   for (let bk = breaker.nextBreak(); bk; bk = breaker.nextBreak()) {
     if (bk.position < text.length) cut.add(bk.position);
+  }
+  // a line breaks after each space `break-spaces` keeps, between two of
+  // them as well (CSS Text 3, 4.1.3), and the space takes its room
+  let from = 0;
+  for (let k = 0; k < runs.length; k += 1) {
+    const own = written[k];
+    if ((runs[k] as DocumentRun).asWritten !== undefined) {
+      for (let i = 0; i < own.length; i += 1) {
+        if (own[i] === ' ' && from + i + 1 < text.length) cut.add(from + i + 1);
+      }
+    }
+    from += own.length;
   }
   let at = 0;
   const pieces = runs.map((run) => {
@@ -4074,10 +4102,7 @@ function layoutBreakSpaces(
         hi - lo,
         item.control ? null : item.box,
       );
-      if (keepsBreakSpaces(item)) {
-        const piece = own[at];
-        own[at] = { ...piece, text: piece.text.replace(/ /g, '\u00a0') };
-      }
+      if (keepsBreakSpaces(item)) own[at] = keptRun(own[at]);
       at += 1;
     }
     // a layout of its own, which two lines of the same text would share
@@ -4095,6 +4120,18 @@ function layoutBreakSpaces(
     from = to;
   }
   return { lines, height: y, width: widest };
+}
+
+/** A run as a `break-spaces` line is laid out: its spaces as no-break
+ *  spaces, which an engine measures, aligns and never hangs, and its text as
+ *  written beside it, which says where it breaks (`widestPiece`). */
+function keptRun(run: TextRun): TextRun {
+  if (!run.text.includes(' ')) return run;
+  return {
+    ...run,
+    text: run.text.replace(/ /g, '\u00a0'),
+    asWritten: run.text,
+  } as DocumentRun;
 }
 
 /** Whether a text of a paragraph breaks where UAX #14 does not say: the
@@ -4367,10 +4404,7 @@ function layoutOwnBreaks(
       );
       // the spaces `break-spaces` keeps as no-break spaces, which an
       // engine measures, aligns and never hangs (`layoutBreakSpaces`)
-      if (rules[k].breakSpaces) {
-        const run = own[piece];
-        own[piece] = { ...run, text: run.text.replace(/ /g, '\u00a0') };
-      }
+      if (rules[k].breakSpaces) own[piece] = keptRun(own[piece]);
       piece += 1;
     }
     // a layout of its own, as a `break-spaces` line is
@@ -11790,13 +11824,29 @@ function sliceRuns(
   for (const run of runs) {
     const next = at + run.text.length;
     if (next > from && at < to) {
-      const text = run.text.slice(Math.max(0, from - at), to - at);
-      out.push(text === run.text ? run : { ...run, text });
+      const lo = Math.max(0, from - at);
+      const hi = Math.min(run.text.length, to - at);
+      out.push(
+        lo === 0 && hi === run.text.length ? run : slicedRun(run, lo, hi),
+      );
     }
     at = next;
     if (at >= to) break;
   }
   return out;
+}
+
+/** A run's text from one code unit to another, and its text as written
+ *  with it where it has one. */
+function slicedRun(run: TextRun, from: number, to: number): TextRun {
+  const written = (run as DocumentRun).asWritten;
+  return written === undefined
+    ? { ...run, text: run.text.slice(from, to) }
+    : ({
+        ...run,
+        text: run.text.slice(from, to),
+        asWritten: written.slice(from, to),
+      } as DocumentRun);
 }
 
 /** Whether anything but whitespace lies past a code-unit offset into the
