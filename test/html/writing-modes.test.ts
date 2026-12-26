@@ -2937,6 +2937,65 @@ test("a column flex box lines up the baselines of items whose lines run down it,
   assert.ok(Math.abs(a - 25) < 0.5, `${a}`);
 });
 
+test('a column that wraps in reverse sets each group of its baselines at the other edge, and one with no baseline is taken in the writing mode the text assumes of it', async () => {
+  // CSS Box Alignment 3, 9.1 and 9.3: the first group is at the cross start,
+  // which `wrap-reverse` puts on the other side, and the last at the cross
+  // end (WPT's css-flexbox/alignment/flex-align-baseline-004). The items
+  // were measured for the wrong side, and stood by their margins alone. An
+  // item whose lines run along the column is taken as `horizontal-tb` in a
+  // vertical box, whose first baseline is at the page's top whatever way
+  // the box reads (flex-align-baseline-column-vert-rl-rtl-wrap-reverse),
+  // and as the box's own `vertical-lr` or `-rl` in a horizontal one. Every
+  // number is Chrome's.
+  const box = (n: number, style: string, mode: string) =>
+    `<div id="f${n}" class="f" style="${style}">` +
+    `<div id="i${n}" class="i" style="writing-mode:${mode}">` +
+    `<b></b><br><b></b></div><div id="b${n}" class="b" ` +
+    `style="writing-mode:${mode}"><b></b><br><b></b></div>` +
+    `<div id="p${n}" class="p"></div></div>`;
+  const rl = 'writing-mode:vertical-rl;';
+  const cases: [string, string, boolean, number[]][] = [
+    // the style, the items' mode, whether it is down the page that they are
+    // aligned, and where each item is that way
+    ['', 'vertical-rl', false, [74, 60, 0]],
+    ['flex-wrap:wrap-reverse', 'vertical-rl', false, [14, 0, 95]],
+    ['align-items:last baseline', 'vertical-lr', false, [74, 60, 90]],
+    ['flex-wrap:wrap-reverse', 'vertical-lr', false, [64, 60, 70]],
+    [
+      'align-items:last baseline;flex-wrap:wrap',
+      'horizontal-tb',
+      false,
+      [80, 80, 80],
+    ],
+    [`${rl}direction:rtl`, 'horizontal-tb', true, [7, 0, 17.5]],
+    [
+      `${rl}direction:rtl;flex-wrap:wrap-reverse`,
+      'horizontal-tb',
+      true,
+      [67, 60, 77.5],
+    ],
+    [`${rl}align-items:last baseline`, 'horizontal-tb', true, [74.5, 57.5, 95]],
+  ];
+  const { node } = await render(
+    '<style>body{margin:0}.f{display:flex;flex-direction:column;' +
+      'align-items:baseline;width:100px;height:100px;font-size:10px;' +
+      'line-height:0}b{display:inline-block;width:10px;height:10px}' +
+      '.b b{width:20px;height:20px}.i{padding:3px 0 0 1px}' +
+      '.p{width:5px;height:5px}</style>' +
+      cases.map(([style, mode], n) => box(n, style, mode)).join(''),
+    200,
+  );
+  const el = view(node);
+  cases.forEach(([style, mode, down, expected], n) => {
+    const from = rectOf(el, `f${n}`);
+    const at = ['i', 'b', 'p'].map((id) => {
+      const r = rectOf(el, `${id}${n}`);
+      return down ? r.y - from.y : r.x - from.x;
+    });
+    assert.deepStrictEqual(at, expected, `${style} around ${mode}`);
+  });
+});
+
 test('a vertical-lr item of a flex column keeps its lines left to right once its least height is asked', async () => {
   // The column asks its item for the narrowest its lines can be, which lays
   // the item's frame out at no width, and the item was kept in the layout
