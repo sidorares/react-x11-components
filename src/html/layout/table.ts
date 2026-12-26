@@ -519,6 +519,27 @@ function layoutCells(
     const width = spannedWidth(widths, cell, spacing);
     layoutSubtree(cell.box, ctx, width, rowWidth);
     natural[i] = CELL_CONTENT.get(cell.box) ?? cell.box.height;
+    // What takes more than all of a height the cell sets says nothing of how
+    // tall the cell is: its rows are sized with its percentages `auto`, and
+    // it is laid out again in the height they come to (`cellsAgain`), as
+    // Blink has it. A child `height: 200%` of a cell 200px tall made the
+    // cell 400px, and was 800 of that (WPT's css-break/table/
+    // table-cell-expansion-002)
+    if (
+      ownHeight(cell.box) &&
+      natural[i] > withOwnHeight(cell.box, 0) + 0.01 &&
+      percentHeightsIn(cell.box) &&
+      !percentReplacedIn(cell.box)
+    ) {
+      FLEXED_HEIGHT.set(cell.box, NaN);
+      try {
+        layoutSubtree(cell.box, ctx, width, rowWidth);
+      } finally {
+        FLEXED_HEIGHT.delete(cell.box);
+      }
+      natural[i] = CELL_CONTENT.get(cell.box) ?? cell.box.height;
+      sizedAuto.add(cell.box);
+    }
     // A height a cell sets is a least one: its content is laid out as a
     // block's, which keeps a height it sets and lets the content run out of
     // it, and a cell does not. `<td height="10">` with a line in it is as
@@ -536,6 +557,10 @@ function layoutCells(
   }
   return natural;
 }
+
+/** The cells whose content was last laid out with no height to take a
+ *  percentage of (`layoutCells`), and has not been laid out again since. */
+const sizedAuto = new WeakSet<Box>();
 
 /** A cell's height for its rows: its content's, `natural`, or a height it
  *  sets, the greater (`layoutCells`). */
@@ -603,7 +628,12 @@ function cellsAgain(
     }
     const inner = Math.max(0, height - box.verticalExtra);
     // what it holds took its percentages of this height already
-    if (Math.abs(percentBaseInside(box) - inner) < 0.01) return null;
+    if (
+      Math.abs(percentBaseInside(box) - inner) < 0.01 &&
+      !sizedAuto.delete(box)
+    ) {
+      return null;
+    }
     FLEXED_HEIGHT.set(box, inner);
     try {
       layoutSubtree(box, ctx, spannedWidth(widths, cell, spacing), rowWidth);
@@ -611,7 +641,8 @@ function cellsAgain(
       FLEXED_HEIGHT.delete(box);
     }
     const content = CELL_CONTENT.get(box) ?? box.height;
-    box.height = withOwnHeight(box, content);
+    // the cell is as tall as its rows, whatever takes more of it than that
+    box.height = turned ? withOwnHeight(box, content) : height;
     return content;
   };
 }
