@@ -253,7 +253,7 @@ test('a fixed box anchored in a page that scrolls from its right is placed by wh
     const { el, result } = await renderScrolled(
       '<!doctype html><html dir="rtl"><style>body{margin:0}' +
         '#anchor{anchor-name:--a;width:50px;height:50px;margin-right:100px}' +
-        '#wide{width:4000px;height:1px}' +
+        '#wide{width:10px;height:1px}' +
         '#f{position:fixed;width:50px;height:50px;position-anchor:--a;' +
         'top:anchor(top);left:anchor(right);position-try-fallbacks:--p}' +
         '@position-try --p{left:auto;right:anchor(left)}</style>' +
@@ -263,11 +263,55 @@ test('a fixed box anchored in a page that scrolls from its right is placed by wh
       { scrollbars },
     );
     await act();
+    const wide = findById(el.document, 'wide')! as {
+      attribs: Record<string, string>;
+    };
+    wide.attribs.style = 'width:4000px';
+    el.touchDocument(null);
     const rect = (id: string) =>
       el.elementRect(findById(el.document, id) as never)!;
     const anchor = rect('anchor');
     assert.equal(rect('f').x, anchor.x + anchor.width, scrollbars);
     result.unmount();
+  }
+});
+
+test('a box with no area brings up no bar of the viewport, and a vertical page scrolls to the end of its last margin', async () => {
+  const across = async (source: string) => {
+    const { el, result } = await renderScrolled(
+      `<!doctype html>${source}`,
+      200,
+      400,
+      CLASSIC,
+    );
+    const bar = el.viewportBarRoom().height;
+    const width = (el as unknown as { _documentWidth: number })._documentWidth;
+    result.unmount();
+    return [bar, width];
+  };
+  // an empty block moved over by its offset, and an empty absolute one
+  // (WPT's run-in-contains-relpos-block-001, top-layer-containing-block)
+  const box = (style: string) => across(`<div style="${style}"></div>`);
+  assert.deepEqual(await box('position:relative;left:48px'), [0, 400]);
+  assert.deepEqual(
+    await box('position:absolute;left:1000px;width:20px'),
+    [0, 400],
+  );
+  assert.deepEqual(
+    await box('position:absolute;left:1000px;width:20px;height:1px'),
+    [BAR, 1020],
+  );
+  // a body 500px across the page, with its margins, in a root that is as
+  // wide as the viewport and no wider (WPT's sizing-orthog-htb-in-vlr-001)
+  for (const mode of ['vertical-lr', 'vertical-rl', 'sideways-lr']) {
+    assert.deepEqual(
+      await across(
+        `<style>html{writing-mode:${mode}}body{margin:0 100px}` +
+          'div{width:500px;height:50px}</style><div></div>',
+      ),
+      [BAR, 700],
+      mode,
+    );
   }
 });
 
