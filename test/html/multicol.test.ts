@@ -1695,6 +1695,41 @@ test('a row of columns after a spanner in a multicol container in the columns ar
   );
 });
 
+test('a border goes on to the next column with the first block in it, in an inline box as straight in it', async () => {
+  // WPT's css-break/block-in-inline-009, and Chrome's rectangles: the empty
+  // start of the inline box is nothing a break falls after, where an empty
+  // block, and an empty inline box before the block, is
+  const t = '<div id="t" style="contain:size;height:60px"></div>';
+  const whole = ['50,0,50,100', '50,40,50,60'];
+  const parted = ['0,110,50,90 50,0,50,60', '50,0,50,60'];
+  for (const [html, rects] of [
+    [t, whole],
+    [`<span>${t}</span>`, whole],
+    [`<div><span><b>${t}</b></span></div>`, whole],
+    [`<div></div>${t}`, parted],
+    [`<span></span>${t}`, parted],
+    [`<span>x${t}</span>`, parted],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0;font-size:1px}</style>' +
+        '<div style="columns:2;gap:0;column-fill:auto;width:100px;' +
+        'height:200px;orphans:1;widows:1"><div style="height:110px"></div>' +
+        `<div id="b" style="border-top:40px solid">${html}</div></div>`,
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      ['b', 't'].map((id) =>
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join())
+          .join(' '),
+      ),
+      rects,
+      html,
+    );
+  }
+});
+
 test('what is positioned after a spanner in a block it breaks stands where that row of columns starts', async () => {
   // the block is in the strip as its first row has it, and the box out of
   // the flow in its second row stood from where that row had the block:
