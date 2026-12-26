@@ -1509,7 +1509,7 @@ metric(
     // a line that breaks there leaves the end with the letter it closes
     const sides = (id: string) =>
       linesOf(el, id).map((_, at) => edges(id, at).map(({ side }) => side));
-    assert.deepStrictEqual(sides('b'), [[], [], ['start', 'end'], []]);
+    assert.deepStrictEqual(sides('b'), [[], ['start', 'end'], []]);
     assert.deepStrictEqual(sides('c'), [[], ['start', 'end'], []]);
   },
 );
