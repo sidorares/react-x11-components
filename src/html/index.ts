@@ -909,6 +909,18 @@ export interface HtmlProps {
   monoFamily?: string;
   /** Selection band fill. Default: theme accent at 35% opacity. */
   selectionColor?: string;
+  /**
+   * How the document's scrollbars are laid out. `'overlay'`, the default,
+   * draws a thin bar over what scrolls and takes no room, as core draws a
+   * pane's. `'classic'` is a browser's with its scrollbars always shown: a
+   * bar 15 CSS pixels wide beside the content, which is laid out in what it
+   * leaves, with a track of its own, `scrollbar-gutter` keeping room for one
+   * that does not show. The viewport has them too, drawn by the document at
+   * the edges of the pane that scrolls it, so give that pane
+   * `scrollbar={false}`. See [Scroll
+   * containers](docs/components/html.md#scroll-containers).
+   */
+  scrollbars?: 'overlay' | 'classic';
   /** The root `<box>`'s style. */
   style?: Style | Style[];
   /**
@@ -1869,6 +1881,10 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onFocusStops: stops.onFocusStops,
     watchStops: stops.watch,
     onViewportOverflow,
+    ...(props.scrollbars && { scrollbars: props.scrollbars }),
+    ...((props as InternalHtmlProps)._viewportBars === false && {
+      viewportBars: false,
+    }),
     onScrollReach: setScrollReach,
     onElementScroll: props.onElementScroll,
     onViewportScroll: props._onViewportScroll,
@@ -2017,6 +2033,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       onMouseMoveCapture: events.onMouseMoveCapture,
       onMouseLeave: events.onMouseLeave,
       onWheelCapture: events.onWheelCapture,
+      onWheel: events.onWheel,
       onMouseDown: (ev: X11MouseEvent<DrawnNode>) => {
         // a press in an `<iframe>`'s document is that document's, as a key
         // typed there is: it bubbles out of the frame's own `<Html>`, whose
@@ -2308,6 +2325,8 @@ export function makeHtmlHandle(
       (nodeRef.current?.settle(), nodeRef.current?.elementsAtPoint(x, y)) ?? [],
     documentSize: () =>
       nodeRef.current?.documentSize() ?? { width: 0, height: 0 },
+    viewportBarRoom: () =>
+      nodeRef.current?.viewportBarRoom() ?? { width: 0, height: 0 },
     requestResize: () => nodeRef.current?.requestResize() ?? false,
     interrupted: () => nodeRef.current?.interrupted(),
     cssAnimations: (element, subtree) =>
@@ -2859,6 +2878,10 @@ function useDocumentEvents(
   movesHeard?: () => boolean,
 ) {
   const pressed = React.useRef<Element | null>(null);
+  /** The wheel's gesture over what is mounted beside the document
+   *  (`onWheel`): when its last turn was, and whether what is mounted had
+   *  room for its first. */
+  const beside = React.useRef<{ at: number; room: boolean } | null>(null);
   /** The wheel transaction under way (UI Events 5.4.1): the element its
    *  first wheel was over, and when the last of its wheels was. */
   const wheeling = React.useRef<{
@@ -3347,10 +3370,8 @@ function useDocumentEvents(
     },
     onWheelCapture: (ev: X11WheelEvent<DrawnNode>) => {
       // where it turned, for the scroll container under it to take it
-      // (`canScroll`), where it turned over what the document draws
-      view.current?.wheelAt(
-        ev.target === (view.current as unknown) ? { x: ev.x, y: ev.y } : null,
-      );
+      // (`canScroll`)
+      view.current?.wheelAt({ x: ev.x, y: ev.y });
       if (!onDomEvent) return;
       // a wheel soon after the last is of its transaction, and goes to the
       // element the transaction's first went to, whatever has come under
@@ -3392,6 +3413,45 @@ function useDocumentEvents(
         deltaY: ev.deltaY,
       });
       if (!go) ev.preventDefault();
+    },
+    /**
+     * The wheel over what is mounted beside the document — a frame, a field,
+     * a player — whose element a scroll container of the document's holds.
+     * Core asks each node out from the one under the pointer, and the mount
+     * is beside the document's and not in it, so the wheel went from a frame
+     * with nothing to scroll straight to the page, past the panel the frame
+     * is in. What is mounted has the wheel where it has room for it, then
+     * the document's scroll containers, and then core's walk goes on. Which
+     * it is holds for the gesture, as core latches one: a frame scrolled to
+     * its end does not hand on the rest of the flick.
+     */
+    onWheel: (ev: X11WheelEvent<DrawnNode>) => {
+      const node = view.current;
+      if (!node || ev.defaultPrevented) return;
+      if ((ev.target as unknown) === node) return;
+      const s = node.scale;
+      const dx = ev.deltaX * s;
+      const dy = ev.deltaY * s;
+      const now = wheelClock.now();
+      let turn = beside.current;
+      if (!turn || now - turn.at > WHEEL_LATCH_MS) {
+        let room = false;
+        const root = ev.currentTarget as unknown as WheelNode | null;
+        for (
+          let n = ev.target as unknown as WheelNode | null;
+          n && n !== root && !room;
+          n = n.parent
+        ) {
+          room = n.scrollRoom
+            ? n.scrollRoom(dx, dy)
+            : (n.canScroll?.(dx, dy) ?? false);
+        }
+        turn = beside.current = { at: now, room };
+      }
+      turn.at = now;
+      if (turn.room || !node.canScroll(dx, dy)) return;
+      ev.preventDefault();
+      node.scrollBy({ x: ev.deltaX, y: ev.deltaY });
     },
     /** Whether the press now under way is a scroll bar's. */
     onBar: () => barPress.current,
@@ -3603,6 +3663,17 @@ declare module 'react-x11/jsx-runtime' {
     }
   }
 }
+
+/** A node core's wheel may scroll: a built-in scroller says whether it has
+ *  room from where it is, and any other whether it scrolls at all. */
+interface WheelNode {
+  parent: WheelNode | null;
+  scrollRoom?(dx: number, dy: number): boolean;
+  canScroll?(dx: number, dy: number): boolean;
+}
+
+/** How long a quiet wheel ends a gesture: core's. */
+const WHEEL_LATCH_MS = 250;
 
 /** How long a wheel transaction outlasts its last wheel (UI Events 5.4.1
  *  leaves it to the user agent; Blink keeps a gesture's target about this

@@ -46,6 +46,7 @@ import {
   findById,
   imagesIn,
   h,
+  imagesIn,
   metric,
   pixelsIn,
   pixelsPng,
@@ -2160,6 +2161,105 @@ metric(
     await expectPixel(ctx, 25, 60 + 5, '#ff00ff', { message: 'two numbers' });
     await expectPixel(ctx, 20, 80 + 13, '#00ffff', { message: 'the style' });
     await expectPixel(ctx, 12, 80 + 5, '#ffffff', { message: 'turned' });
+  },
+);
+
+metric(
+  "a rule's transform that is no value leaves a shape its attribute's, and a stroke-box under a stroke that does not scale is the fill's",
+  async () => {
+    // CSS Transforms 1, 6 and 8. The invalid rule was kept, and left
+    // `SvgView` to read the 90 out of `rotate(90,)`, which is no list of
+    // SVG's (WPT's css-transforms svg-external-styles-014); and a stroke of
+    // one width at any scale has no box in the shape's own user space
+    // (csswg-drafts#9640, svgbox-stroke-box-003 and -004)
+    const box = (which: string) =>
+      '<svg width="60" height="60"><rect x="20" y="40" width="20" height="20"' +
+      ' fill="#0000ff" stroke="#000000" stroke-width="8"' +
+      ' vector-effect="non-scaling-stroke"' +
+      ` style="transform-box:${which};transform:scale(.5) translateY(-100%)"` +
+      '/></svg>';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        '.no{transform:scale(nothing)}</style>' +
+        '<svg width="60" height="20">' +
+        '<rect class="no" width="10" height="10" fill="#00ff00" transform="rotate(90,)"/>' +
+        '<rect class="no" width="10" height="10" fill="#ff0000" transform="translate(40)"/>' +
+        '</svg>' +
+        box('stroke-box') +
+        box('border-box'),
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 5, 5, '#00ff00', { message: 'not turned away' });
+    await expectPixel(ctx, 45, 5, '#ff0000', { message: "its attribute's" });
+    // half its size from its fill's corner, and up by all of it: from
+    // (20, 40) to (20, 30), 10 by 10
+    for (const [top, which] of [
+      [20, 'stroke-box'],
+      [80, 'border-box'],
+    ] as const) {
+      await expectPixel(ctx, 25, top + 35, '#0000ff', { message: which });
+      await expectPixel(ctx, 30, top + 35, '#000000', { message: 'stroked' });
+      await expectPixel(ctx, 25, top + 47, '#ffffff', { message: 'moved up' });
+    }
+  },
+);
+
+metric(
+  'a shape placed by the viewport its drawing makes is placed again as the drawing is laid out at another size, and an image by its own box as that changes',
+  async () => {
+    // What the rules make of a drawing's elements is kept by its box, and a
+    // percentage in a transform was of the size the box had when it was
+    // first painted (WPT's css-transforms/transform-percent-010 and
+    // transform-box/fill-box-mutation-002)
+    let handle: ReturnType<typeof useHtmlHandle> | null = null;
+    const source =
+      '<style>body{margin:0}svg{display:block}' +
+      '#i{transform-box:fill-box;transform:translate(-50%,0)}</style>' +
+      '<div id="c" style="width:200px;height:40px">' +
+      '<svg width="100%" height="100%"><g style="transform:translate(50%,50%)">' +
+      '<rect x="-10" y="-10" width="20" height="20" fill="#0000ff"/></g></svg>' +
+      '</div>' +
+      '<svg width="200" height="40"><image id="i" x="40" width="20" height="40"' +
+      ' preserveAspectRatio="none" href="a.png"/></svg>';
+    function Doc() {
+      handle = useHtmlHandle();
+      return h(Html, {
+        source,
+        partial: false,
+        ref: handle.ref,
+        'data-testname': 'doc',
+        onResource: (r: { kind: string }) =>
+          r.kind === 'image'
+            ? { kind: 'image' as const, bytes: RED_PNG }
+            : null,
+      });
+    }
+    const result = await renderX11(
+      h('box', { style: { width: 400, flexDirection: 'column' } }, h(Doc)),
+      { width: 440, height: 200, fonts: FONTS! },
+    );
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    await imagesIn(el);
+    await expectPixel(result.ctx, 100, 20, '#0000ff', {
+      message: 'its middle',
+    });
+    await expectPixel(result.ctx, 35, 60, '#ff0000', { message: 'half back' });
+    const change = async (id: string, name: string, value: string) => {
+      const target = findById(el.document, id)!;
+      target.attribs[name] = value;
+      await act(() =>
+        handle!.refresh([{ type: 'attributes', target, attributeName: name }]),
+      );
+      await act();
+    };
+    await change('c', 'style', 'width:100px;height:40px');
+    await waitForPixel(result.ctx, 50, 20, '#0000ff', { message: 'moved' });
+    await expectPixel(result.ctx, 100, 20, '#ffffff', { message: 'and gone' });
+    await change('i', 'width', '40');
+    await waitForPixel(result.ctx, 55, 60, '#ff0000', { message: 'wider' });
+    await expectPixel(result.ctx, 25, 60, '#ff0000', { message: 'half back' });
+    await expectPixel(result.ctx, 65, 60, '#ffffff', { message: 'its end' });
   },
 );
 
