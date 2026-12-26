@@ -28306,6 +28306,13 @@ export class HtmlViewNode extends Node {
               box,
             );
       },
+      imagePending: (box) => {
+        const url =
+          CONTENT_IMAGES.get(box) ?? (box.el ? this._imageUrl(box.el) : null);
+        return url
+          ? this._resources.state(url) === 'pending'
+          : !!box.el && this._asked.get(box.el)?.waits === true;
+      },
       mounted: this._mounted,
       backgroundImageFor: (url, box) => {
         const animation = this._resources.animation(url);
