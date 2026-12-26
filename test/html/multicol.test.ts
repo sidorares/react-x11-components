@@ -4231,6 +4231,42 @@ metric(
   },
 );
 
+test("a table columns broke has a column's background over the whole of its height, a piece of it in each of its cells'", async () => {
+  // WPT's css-break/table/table-col-paint-vrl-rtl: the first half of the
+  // column is one colour and the second another, wherever its rows are
+  const { node, result } = await render(
+    '<!DOCTYPE html><style>body{margin:0;background:#fff}td{padding:0}' +
+      '</style><div style="width:400px;height:100px;columns:4;gap:0;' +
+      'column-fill:auto"><table style="width:100%;border-spacing:0">' +
+      '<col><col style="background:linear-gradient(#00ff00 50%,#0000ff 50%)">' +
+      '<tr style="height:70px"><td></td><td></td></tr>' +
+      '<tr style="height:130px"><td></td><td></td></tr></table></div>',
+    500,
+  );
+  const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+  const LIME = '0,255,0';
+  const BLUE = '0,0,255';
+  const WHITE = '255,255,255';
+  for (const [x, y, colour] of [
+    [75, 10, LIME],
+    [75, 65, LIME],
+    [75, 95, LIME],
+    [25, 50, WHITE],
+    [175, 5, BLUE],
+    [175, 95, BLUE],
+    [125, 50, WHITE],
+    [275, 50, WHITE],
+  ] as const) {
+    const px = await pixelsIn(result.ctx, {
+      x: abs.x + x,
+      y: abs.y + y,
+      width: 1,
+      height: 1,
+    });
+    assert.strictEqual(px.slice(0, 3).join(), colour, `at ${x}, ${y}`);
+  }
+});
+
 metric(
   "a table columns broke has its grid's collapsed borders in the column each row is in",
   async () => {
