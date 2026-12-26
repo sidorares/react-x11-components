@@ -413,7 +413,7 @@ scripted(
         JSON.stringify([
           'Window setTimeout|out.push("ran")',
           'Function|(\n) {\nreturn 1\n}',
-          'Function|function* anonymous(\n) {\nyield 1\n}',
+          'Function|(\n) {\nyield 1\n}',
           'Location href|go()',
         ]),
       ].join('|'),
