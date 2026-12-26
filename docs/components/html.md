@@ -5449,6 +5449,11 @@ where it holds nothing, so one a page made a pixel tall still scrolls a
 line, and a hint of ten lines in a box of two scrolls.
 A hint its `::placeholder` keeps whole with `white-space: nowrap` reaches
 past a text area's side, and a field's scrolls nothing.
+A field's `scrollLeft` and `scrollTop` are how far its widget has scrolled
+from where its text starts, negative where that runs left or up the page. An
+input that loses the focus shows its start again, as in Chrome.
+A page scrolls a text area by setting them, and an input by moving its
+selection alone, since core's scrolls only to show its caret.
 
 **What was typed lives beside the DOM, not in it.** HTML's `value`
 attribute is a field's _default_ — what a reset puts back — and a
@@ -7063,6 +7068,10 @@ in the order Chromium has it, which is what WPT holds a browser to:
   [Scroll containers](#scroll-containers)): the page hears `pointercancel`,
   then `pointerout` and `pointerleave`, and nothing more of it, no `click`
   among it.
+  One that goes as far and pans nothing, for `touch-action` or for want of
+  anything to scroll that way, is the page's to its `pointerup`, and is no
+  tap: no mouse's events and no `click` follow.
+  A tap clicks what is under the finger as it ends.
 - A finger is told as Touch Events too, each after the pointer's event it
   goes with, as Chromium orders them: `touchstart` after `pointerdown`,
   `touchmove` after `pointermove`, `touchend` after `pointerup` and before
@@ -10755,7 +10764,8 @@ has its header row at the left with the rows under it.
   paragraph of text alone, which is laid out a line at a time for it, and as
   `pre-wrap`'s anywhere else, beside an image, an inline box with edges, a
   float, an indent, a clamp or justified text; and tabs go to their stops,
-  every `tab-size` spaces; white space alone beside a block, between two or
+  every `tab-size` spaces from the block's own edge, its right where it reads
+  right to left, past a float the first line starts beside; white space alone beside a block, between two or
   after the last, is a line of its own under `pre` and `pre-wrap`, and under
   `pre-line` where it holds a line break, as Chromium, Firefox and WebKit
   make it, and no item of a flex box whatever its `white-space`; a line
@@ -11027,8 +11037,8 @@ Not here: `ruby-align`'s `space-between` and `space-around`, which centre;
 its base widens its column and pushes the text beside it apart; an overhang
 over anything but a space, such as the punctuation a `text-spacing-trim`
 halves; `inter-character` and the `alternate` of a second level, which go
-over; an annotation's `::first-line` style; and tabs in a base, measured from
-the column's start.
+over; and an annotation's `::first-line` style.
+A tab in a base goes to the stops of the line the ruby is on.
 A column that pairs a base with an annotation after other bases holds the
 annotation before them in the tree, so the tree's text is out of the
 document's order there, which a selection across it shows.
@@ -12852,7 +12862,11 @@ holds it for the rest of the gesture; what it moves follows the finger.
 `touch-action` on what was pressed and each element out to the nearest
 scroll container decides the axes it may pan, `none` none, so a drawing
 surface keeps its finger; its zooms are nothing here, so `manipulation` is
-`auto`. Let go while it moves — its speed read across the last tenth of a
+`auto`.
+The way the finger set off decides: one that set off across what pans down
+alone pans nothing until it lifts.
+A range keeps a finger along it, which drags its thumb, and a scroll bar is
+the mouse's: a finger on one pans what the bar is drawn over. Let go while it moves — its speed read across the last tenth of a
 second, as a browser's velocity tracker reads it — it flings on in the
 direction it went, the farther the faster, and a snap container comes to
 rest at the place nearest where the fling would end, ahead of where the
@@ -13906,6 +13920,9 @@ passes through it to what is, and a box inside it that sets either back
 is still found. A closed menu laid over a page, hidden until it opens,
 takes nothing from the page under it. A box fixed to the viewport is found
 where the scroll draws it, wherever its parent was laid out.
+A form control, a video with controls and a frame are the same, though each is
+mounted over the document: of `pointer-events: none`, or inert, a press and the
+wheel go to what is under them.
 
 **A selection starts in what the press is on.** Selecting asks the same
 hit test, as every browser does (no spec says how a press picks the

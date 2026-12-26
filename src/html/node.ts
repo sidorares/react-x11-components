@@ -1211,6 +1211,8 @@ export interface DocumentInteraction {
   /** Scroll a text area's widget as a page's `scrollLeft` and `scrollTop`
    *  do (`Forms.scrollField`): false where none is mounted that scrolls. */
   scrollControl?(el: Element, x?: number, y?: number): boolean;
+  /** How far a text field's widget has scrolled (`Forms.scrolled`). */
+  controlScrolled?(el: Element): { along: number; down: number } | null;
   showPicker(el: Element): boolean;
   /** Shut whatever control's picker is down (`Forms.hidePickers`). */
   hidePickers?(): void;
@@ -16613,6 +16615,8 @@ export class HtmlViewNode extends Node {
      *  its layers: it may have come over a widget, or gone from over one
      *  (`controlRectsOf`). */
     let covers = false;
+    // whether the pointer comes to pass over a box, or not to (`passedOver`)
+    let passes = false;
     /** Whether `el`, or an element it is in, was `display: none`, and is
      *  with what this restyle made: none of it was drawn, nor is. */
     const unseenBefore = (el: Element): boolean => {
@@ -17040,6 +17044,7 @@ export class HtmlViewNode extends Node {
       next.set(box, style);
       restyled.push([box, style]);
       if (!covers && coverChange(box.style, style)) covers = true;
+      if (box.style.pointerEvents !== style.pointerEvents) passes = true;
       // a lifted box's pixels are its layer's: its hole needs no repaint
       if (ink && !(this._lifted.size && this._insideLifted(box))) {
         inked.add(box);
@@ -17314,7 +17319,11 @@ export class HtmlViewNode extends Node {
     // a box a drag's layout left where it was for drawing nothing, shown:
     // set aside, nothing finds it until a layout places it
     if (showsUnseen(tree)) relayout = true;
-    if (moved.length || widgets || (covers && tree.controls.length)) {
+    if (
+      moved.length ||
+      widgets ||
+      ((covers || passes) && tree.controls.length)
+    ) {
       this._reportControls();
     }
     // which areas are visible, and where the watched ones are
@@ -17338,7 +17347,7 @@ export class HtmlViewNode extends Node {
     // videos, placed every one of them again at each frame of its
     // translation
     const near = (boxes: readonly Box[]): boolean =>
-      reorders || reaches || boxesMeet(boxes, inks);
+      reorders || reaches || passes || boxesMeet(boxes, inks);
     if (tree.media.length && near(tree.media)) this._reportMedia();
     if (tree.embedded.length && near(tree.embedded)) this._reportEmbedded();
     // an anchor `visibility` hid or showed hides or shows what
@@ -23857,6 +23866,25 @@ export class HtmlViewNode extends Node {
     return user('x') || user('y');
   }
 
+  /**
+   * How far a text field's widget has scrolled what it holds, as a page's
+   * `scrollLeft` and `scrollTop` read it: from where the field's text starts,
+   * so negative where it runs left or up the page (CSSOM View 7). Null for
+   * what is no text field or has no widget.
+   */
+  controlScroll(element: Element): { x: number; y: number } | null {
+    const to = this.interactive?.controlScrolled?.(element);
+    if (!to) return null;
+    const style = this._styleOf(element);
+    const mode = style?.writingMode ?? 'horizontal-tb';
+    const back = style?.direction === 'rtl';
+    if (!verticalMode(mode))
+      return { x: back ? -to.along : to.along, y: to.down };
+    const up = back !== (mode === 'sideways-lr');
+    const left = mode === 'vertical-rl' || mode === 'sideways-rl';
+    return { x: left ? -to.down : to.down, y: up ? -to.along : to.along };
+  }
+
   scrollStateOf(element: Element): ElementScroll | null {
     this._prepare(this._width);
     let box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
@@ -26055,6 +26083,12 @@ export class HtmlViewNode extends Node {
       if (!box) continue;
       const own = box.style.touchAction;
       allowed = [...allowed].filter((axis) => own.includes(axis)).join('');
+      // a range's thumb goes along its own axis with the finger, so only
+      // the other pans, whatever its `touch-action` says
+      if (tagOf(el) === 'input' && inputType(el) === 'range') {
+        const along = box.style.writingMode === 'horizontal-tb' ? 'x' : 'y';
+        allowed = allowed.replace(along, '');
+      }
       if (isScroller(box)) break;
     }
     return allowed;
@@ -26073,11 +26107,19 @@ export class HtmlViewNode extends Node {
     const mx = pan.allowed.includes('x') ? dx : 0;
     const my = pan.allowed.includes('y') ? dy : 0;
     if (pan.key === undefined) {
+      // the way the finger set off says whether it pans at all: one across
+      // what pans down alone is the page's for as long as it is down, and
+      // drifts into no pan, as Chromium filters a touch (Pointer Events 3,
+      // 11.1)
+      const off = Math.abs(dx) - Math.abs(dy);
+      if (off && !pan.allowed.includes(off > 0 ? 'x' : 'y')) return false;
       if (!mx && !my) return false;
       pan.key = this._latch(pan.at, -mx, -my);
     }
     const key = pan.key;
-    if (!key) return true;
+    // where nothing can move the way it went, it pans nothing, and is the
+    // page's to go on hearing
+    if (!key) return false;
     const box = this._gestureBox(key);
     if (box === undefined) return true;
     if (!box) {
@@ -26892,7 +26934,10 @@ export class HtmlViewNode extends Node {
   }
 
   override defaultMouseDown(ev: X11MouseEvent): void {
-    const hit = ev.button === 1 ? this._barAt(ev.x, ev.y) : null;
+    // a bar is drawn over the content and is a mouse's: a finger presses
+    // what is under it, and pans that (`touchStart`)
+    const hit =
+      ev.button === 1 && this._pan === null ? this._barAt(ev.x, ev.y) : null;
     if (!hit) {
       this.interactive?.pressLanded(this.elementAtPoint(ev.x, ev.y));
       const refused = this._noSelection || this._pan !== null;
@@ -30849,6 +30894,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.colorScheme !== q.colorScheme ||
       p.accent !== q.accent ||
       p.cursor !== q.cursor ||
+      p.passedOver !== q.passedOver ||
       p.textAlign !== q.textAlign ||
       p.direction !== q.direction ||
       p.textOverflow !== q.textOverflow ||
@@ -30884,6 +30930,7 @@ function sameMedia(a: MediaRect[], b: MediaRect[]): boolean {
     const q = b[i];
     if (
       p.element !== q.element ||
+      p.passedOver !== q.passedOver ||
       p.source !== q.source ||
       p.url !== q.url ||
       p.x !== q.x ||
@@ -30928,6 +30975,7 @@ function sameEmbedded(a: EmbeddedRect[], b: EmbeddedRect[]): boolean {
     const q = b[i];
     if (
       p.element !== q.element ||
+      p.passedOver !== q.passedOver ||
       p.colorScheme !== q.colorScheme ||
       p.preferredScheme !== q.preferredScheme ||
       p.x !== q.x ||
