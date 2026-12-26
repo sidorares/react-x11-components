@@ -6172,8 +6172,10 @@ document** (`_loadFrame`'s clock, stamped a hop at a time by
 `_navigationFetch` through its `nextHop`), its initiator the element's local
 name, in `navigate` mode, told once the body is in. A navigation the frame's
 own document makes — a `location` it sets, a refresh — makes none
-(`_frameSent`). A hop the network follows is known by where it went and no
-headers, so a redirect of another origin passes no timing allow check.
+(`_frameSent`). A hop the network follows is known by where it went and by
+the redirect's headers, `nextHop`'s second argument, which decide its timing
+allow check: **a wrapper of `nextHop` hands them on**, or a redirect of another
+origin passes none.
 
 **What the document's response preloads in its `Link` header is a
 `<link>` that is in no document** (`_headerLinks`, `link-header.ts`, HTML
