@@ -302,6 +302,7 @@ import {
   isUse,
   CLIP_PATH,
   shapeFont,
+  shapeInherits,
   shapeFontSize,
   shapeValue,
   urlIds,
@@ -1198,7 +1199,17 @@ class RuleIndex {
 }
 
 /** Both bars, hidden by nothing (`scrollbarHidden`). */
-const SHOWN = { x: false, y: false };
+/** What a page's `::-webkit-scrollbar` makes of an element's scrollbars
+ *  (`Cascade.scrollbarHidden`): which it hides, whether it styles them at
+ *  all, and how thick it makes them. */
+export interface OwnScrollbars {
+  x: boolean;
+  y: boolean;
+  own?: boolean;
+  width?: number;
+  height?: number;
+}
+const SHOWN: OwnScrollbars = { x: false, y: false };
 
 /** The pseudo-elements a rule can style here. */
 type PseudoElement =
@@ -6080,6 +6091,28 @@ export class Cascade {
   }
   private _viewportWidth = 0;
   private _viewportHeight = 0;
+  /** The room the viewport's classic scrollbars always take, whatever the
+   *  document comes to (`viewportReserve`): what a `vw` and a `vh` are of
+   *  less, where a media query is asked of all of the viewport (CSS Values
+   *  4, 6.1.2). */
+  get reserved(): { width: number; height: number } {
+    return this._reserved;
+  }
+  set reserved(room: { width: number; height: number }) {
+    const was = this._reserved;
+    if (room.width === was.width && room.height === was.height) return;
+    this._reserved = room;
+    this.highlightGeneration += 1;
+    this._reregister();
+  }
+  private _reserved = { width: 0, height: 0 };
+  /** What `100vw` and `100vh` come to, in device pixels. */
+  get unitWidth(): number {
+    return Math.max(0, this._viewportWidth - this._reserved.width);
+  }
+  get unitHeight(): number {
+    return Math.max(0, this._viewportHeight - this._reserved.height);
+  }
   /** Whether the desktop has asked for less motion, which
    *  `prefers-reduced-motion` is answered from: set before a restyle, as
    *  the viewport is, so a change of it restyles over the sheets as they
@@ -6871,8 +6904,8 @@ export class Cascade {
             ? (computeRegistered(initial, syntax, {
                 em: this.initial.fontSize,
                 rem: this.initial.fontSize,
-                vw: this.viewportWidth,
-                vh: this.viewportHeight,
+                vw: this.unitWidth,
+                vh: this.unitHeight,
                 scale: this.scale,
               }) ?? lengthZero(initial, syntax))
             : initial,
@@ -9515,7 +9548,7 @@ export class Cascade {
     const inline = UNIT_AXIS.get(query) === 'inline';
     if (size) return inline ? size.width : size.height;
     this._viewportRead(inline ? 'vw' : 'vh');
-    return inline ? this.viewportWidth : this.viewportHeight;
+    return inline ? this.unitWidth : this.unitHeight;
   }
 
   /**
@@ -9543,7 +9576,7 @@ export class Cascade {
         )
       : null;
     const size = found ? this._sizeOf(found[0]) : null;
-    const viewport = inline ? this.viewportWidth : this.viewportHeight;
+    const viewport = inline ? this.unitWidth : this.unitHeight;
     if (found && reader) {
       let reads = this._containerReads.get(reader);
       if (!reads) this._containerReads.set(reader, (reads = new Map()));
@@ -9713,8 +9746,8 @@ export class Cascade {
             this._rootFace(this._chIn(root ?? style, root ?? style) * rootZoom),
           ric: () =>
             this._rootFace(this._icIn(root ?? style, root ?? style) * rootZoom),
-          vw: this.viewportWidth * zoom,
-          vh: this.viewportHeight * zoom,
+          vw: this.unitWidth * zoom,
+          vh: this.unitHeight * zoom,
           viewport: this._queryViewportRead,
           cq: (axis) => this._queryUnit(container, axis, zoom, reader),
           // and its `cqi` and `cqb` are of the container's writing mode,
@@ -10289,8 +10322,8 @@ export class Cascade {
       lh: () =>
         parent ? this._lineHeightOf(parent) / unit : above.fontSize * 1.2,
       rlh: () => this._lineHeightOf(root) / rootUnit,
-      vw: this.viewportWidth / this.scale,
-      vh: this.viewportHeight / this.scale,
+      vw: this.unitWidth / this.scale,
+      vh: this.unitHeight / this.scale,
       scale: 1,
       initial: this.initial,
       fallbackFamily: () => this.initial.fontFamily,
@@ -12017,12 +12050,18 @@ export class Cascade {
    * both at `display: none`, and the vertical one at `width: 0` and the
    * horizontal one at `height: 0`, as Chrome and Safari have it. Pages
    * hide a carousel's bar so, often beside `scrollbar-width: none`, which
-   * the computed style holds. Kept by element, as a placeholder's is.
+   * the computed style holds. It hides nothing where `scrollbar-width` or
+   * `scrollbar-color` is set. And how thick it makes the ones it leaves, in
+   * device pixels, where it says so in a length: `width` the one down the
+   * side, and `height` the one along the bottom. Kept by element, as a
+   * placeholder's is.
    */
-  scrollbarHidden(
-    el: Element,
-    style: ComputedStyle,
-  ): { x: boolean; y: boolean } {
+  scrollbarHidden(el: Element, style: ComputedStyle): OwnScrollbars {
+    // which says nothing where the standard's own properties do (CSS
+    // Scrollbars 1, and WPT's scrollbar-width-016)
+    if (style.scrollbarWidth !== 'auto' || style.scrollbarThumbColor !== null) {
+      return SHOWN;
+    }
     const index = this._pseudo.scrollbar;
     if (!index.size || !index.reaches(el)) return SHOWN;
     const candidates: Candidate[] = [];
@@ -12035,7 +12074,13 @@ export class Cascade {
     candidates.sort(byCascade);
     const out = this._computeStyle(el, style, false, candidates);
     const none = out.display === 'none';
-    const hidden = { x: none || out.height === 0, y: none || out.width === 0 };
+    const hidden: OwnScrollbars = {
+      x: none || out.height === 0,
+      y: none || out.width === 0,
+      own: true,
+      ...(typeof out.width === 'number' && { width: out.width }),
+      ...(typeof out.height === 'number' && { height: out.height }),
+    };
     this._scrollbars.set(el, { from: style, key, hidden });
     return hidden;
   }
@@ -12043,7 +12088,7 @@ export class Cascade {
   /** What `scrollbarHidden` keeps, by element. */
   private _scrollbars = new WeakMap<
     Element,
-    { from: ComputedStyle; key: string; hidden: { x: boolean; y: boolean } }
+    { from: ComputedStyle; key: string; hidden: OwnScrollbars }
   >();
 
   /** What `_widgetPart` keeps, by element. */
@@ -12127,8 +12172,8 @@ export class Cascade {
     const ctx: UnitContext = {
       em: style.fontSize,
       rem: root.fontSize * rootZoom,
-      vw: this.viewportWidth * zoom,
-      vh: this.viewportHeight * zoom,
+      vw: this.unitWidth * zoom,
+      vh: this.unitHeight * zoom,
       scale: this.scale * zoom,
       zoom,
       ex: () => this._exOf(style),
@@ -13138,8 +13183,8 @@ export class Cascade {
     return {
       em: style.fontSize,
       rem: style.fontSize,
-      vw: this.viewportWidth * zoom,
-      vh: this.viewportHeight * zoom,
+      vw: this.unitWidth * zoom,
+      vh: this.unitHeight * zoom,
       scale: this.scale * zoom,
       zoom,
     };
@@ -13240,8 +13285,8 @@ export class Cascade {
       revertedRule: roll ? () => this._revertedRule(roll) : undefined,
       fallbackFamily: () => (authored ? this.initial.fontFamily : null),
       codeFamily: () => (authored ? null : this._codeFamily),
-      vw: this.viewportWidth * zoom,
-      vh: this.viewportHeight * zoom,
+      vw: this.unitWidth * zoom,
+      vh: this.unitHeight * zoom,
       vertical: () => (writingAhead ?? style.writingMode) !== 'horizontal-tb',
       viewport: this._viewportRead,
       cq: (axis) => this._containerUnit(el, !own, axis),
@@ -13823,8 +13868,8 @@ export class Cascade {
         ctx ??= {
           em: parentStyle.fontSize,
           rem: parentStyle.fontSize,
-          vw: this.viewportWidth,
-          vh: this.viewportHeight,
+          vw: this.unitWidth,
+          vh: this.unitHeight,
           scale: this.scale,
           initial: this.initial,
         };
@@ -14323,8 +14368,8 @@ export class Cascade {
       Number.isFinite(device) && device > 0 ? device / this.scale : 0;
     return {
       rem: css(root.fontSize / root.effectiveZoom),
-      vw: css(this.viewportWidth),
-      vh: css(this.viewportHeight),
+      vw: css(this.unitWidth),
+      vh: css(this.unitHeight),
     };
   }
 
@@ -14499,7 +14544,6 @@ export class Cascade {
         // a `transform-origin` attribute, or a `transform` that is no list
         // of SVG's, which `SvgView` would draw otherwise
         const moves =
-          !inCopy &&
           el !== root &&
           (presentedMotion(el) !== null ||
             (!!inline &&
@@ -14621,10 +14665,16 @@ export class Cascade {
       candidates: Candidate[],
       isRoot: boolean,
       custom: CustomProps | null = style.custom,
-      /** The element, where it is the drawing's own and its animations
-       *  and transform are run (`ShapeAnimations`): what a `<use>` copies
-       *  is styled once a build for all its copies. */
+      /** The element, whose animations and transform are run
+       *  (`ShapeAnimations`). */
       el: Element | null = null,
+      /** The `<use>` it is in the copy of, which is what is around the top
+       *  of the copy, and what the rules gave the copy's elements so far. */
+      copy: {
+        use: Element;
+        top: Element;
+        into: ReadonlyMap<Element, ShapeStyle> | null;
+      } | null = null,
     ): Record<string, string> | null => {
       // at the drawing's zoom, as its box's lengths are (`_computeStyle`):
       // what they come to is user units, CSS pixels the zoom then scales
@@ -14637,8 +14687,8 @@ export class Cascade {
           em: style.fontSize,
           rem: (rootStyle.fontSize * zoom) / rootStyle.effectiveZoom,
           remRead: this._remRead,
-          vw: this.viewportWidth * zoom,
-          vh: this.viewportHeight * zoom,
+          vw: this.unitWidth * zoom,
+          vh: this.unitHeight * zoom,
           viewport: this._viewportRead,
           scale: this.scale * zoom,
           zoom,
@@ -14705,7 +14755,18 @@ export class Cascade {
           // a `var()` with nothing to stand for it, or that stands for
           // something the property does not take, is invalid at
           // computed-value time, and the property as though `unset`
-          const raw = d.vars ? substituted(d) : d.value;
+          let raw = d.vars ? substituted(d) : d.value;
+          // a bare number one comes to in an attribute is a length in quirks
+          // mode, which reads it as a declaration's (WPT's
+          // css-var-on-length-attributes-quirk)
+          if (
+            raw !== null &&
+            this.quirks &&
+            c.origin === Origin.Presentation &&
+            SIZING_ATTRIBUTES.has(d.prop)
+          ) {
+            raw = svgAttributeLengths(raw);
+          }
           if (d.prop === 'font') {
             // a shorthand, which sets its longhands, or is `unset` where
             // a `var()` in it made it nothing
@@ -14785,7 +14846,7 @@ export class Cascade {
       const clock = this.shapeAnimations;
       // a container placed about its stroke box is placed once what it
       // holds is styled, whose strokes the rules may give
-      if (motion && el && clock && placedByWhatItHolds(el, motion)) {
+      if (motion && el && clock && !copy && placedByWhatItHolds(el, motion)) {
         deferred.push({ el, motion, own, at: place });
         return own;
       }
@@ -14797,10 +14858,56 @@ export class Cascade {
           own,
           (name) => this.keyframes(name, tree.root),
           ctxOf,
+          undefined,
+          (prop) => inheritedBy(el, prop, copy),
+          !!copy,
         );
         if (moved) own = { ...own, ...moved };
+        if (copy && motion.animations.names.some((name) => name !== null)) {
+          copyRuns = true;
+        }
       }
       return own;
+    };
+    /** Whether an animation ran in the copy being resolved, which is then
+     *  resolved again each time the drawing is asked for. */
+    let copyRuns = false;
+    /** What an element of the drawing takes from the ones around it: what
+     *  the rules or an attribute give the nearest that has any, and the size
+     *  of the drawing's own font. */
+    const inheritedBy = (
+      el: Element,
+      prop: string,
+      copy: {
+        use: Element;
+        top: Element;
+        into: ReadonlyMap<Element, ShapeStyle> | null;
+      } | null,
+    ): string | null => {
+      if (!shapeInherits(prop) || !ctx) return null;
+      let copied = !!copy;
+      let at: Element | null = el;
+      for (;;) {
+        if (copied && at === copy!.top) {
+          copied = false;
+          at = copy!.use;
+        } else
+          at = at.parent && isTag(at.parent) ? (at.parent as Element) : null;
+        if (!at) return null;
+        if (at === root) {
+          return prop === 'font-size'
+            ? String(style.fontSize / ctx.units.scale)
+            : null;
+        }
+        const ruled = (copied ? copy!.into : of)?.get(at)?.[prop];
+        if (ruled !== undefined && ruled !== 'inherit') return ruled;
+        const attribute = at.attribs[prop];
+        const read =
+          attribute === undefined || ruled === 'inherit'
+            ? null
+            : shapeValue(prop, attribute, ctx);
+        if (read !== null && read !== 'inherit') return read;
+      }
     };
     // an element's place in the walks is what the key names it by
     let key = '';
@@ -14922,6 +15029,7 @@ export class Cascade {
           (name) => this.keyframes(name, tree.root),
           units,
           (kid) => styled?.get(kid),
+          (prop) => inheritedBy(el, prop, null),
         );
         if (!moved) continue;
         put(el, { ...own, ...moved });
@@ -14998,14 +15106,22 @@ export class Cascade {
       if (!done) {
         let into: Map<Element, ShapeStyle> | null = null;
         let part = '';
+        copyRuns = false;
         for (const { el, at, candidates } of copy.rules) {
-          const own = resolve(candidates, false);
+          const own = resolve(candidates, false, style.custom, el, {
+            use,
+            top: target,
+            into,
+          });
           if (!own) continue;
           (into ??= new Map()).set(el, own);
           part += named(own, at);
         }
         done = { into, key: part };
-        styled.set(target, done);
+        // one that is animated is what it is now, and starts from what this
+        // `<use>` hands it
+        if (!copyRuns) styled.set(target, done);
+        else if (done.key && made?.has(target)) key += `@${done.key}`;
       }
       if (!made?.has(target)) {
         (made ??= new Set()).add(target);
@@ -16828,6 +16944,20 @@ function webFamily(
     ? 'style'
     : null;
 }
+
+/** The geometry properties whose attributes every bare number of is a
+ *  length. */
+const SIZING_ATTRIBUTES = new Set([
+  'x',
+  'y',
+  'width',
+  'height',
+  'cx',
+  'cy',
+  'r',
+  'rx',
+  'ry',
+]);
 
 /** An element's presentation attributes of a shape's properties that have
  *  a `var()` in them, as declarations to substitute, or null for none. One

@@ -275,6 +275,12 @@ async function scene(
       source: doc.body,
       partial: false,
       baseUrl: doc.url,
+      onResource: (request) => {
+        const answer = pages[request.url];
+        return request.kind === 'script' && typeof answer === 'string'
+          ? { kind: 'script', text: answer }
+          : null;
+      },
       scripts,
       style: { flexGrow: 1 },
     });
@@ -666,6 +672,34 @@ test('window.open answers at once with a document a page may write', async () =>
   assert.equal(await s.until('held'), 'moved 2');
   assert.equal(await s.until('same'), 'true');
   assert.equal(s.popups.length, 1, 'a name finds the window it named');
+});
+
+test("what a page writes into a window's about:blank is read as it is written: its scripts run in order, an external one holding the parse, at its opener's address, and its load is told", async () => {
+  // WPT's addWindow-urlType?urlType=blank: put in its place whole, the
+  // inline script ran before the ones above it, which it needed
+  const s = await scene(
+    pressed(`
+      const w = window.open();
+      w.document.write('<!doctype html><title>made</title><script>window.first = 1<\\/script>');
+      console.log('at once', w.first, w.document.title);
+      const kept = w.document.head;
+      w.document.write('<script src="${APP}part.js"><\\/script><p id=p>in</p>' +
+        '<script>opener.said(typeof part, document.getElementById("p").textContent, location.href, document.baseURI)<\\/script>');
+      window.said = (...all) => console.log('in order', all.join(' '), kept === w.document.head);
+      w.document.close();
+      w.onload = () => {
+        console.log('loaded', w.document.readyState);
+        w.location.hash = 'on';
+        console.log('fragment', w.location.href, w.document.title);
+      };
+    `),
+    { [`${APP}part.js`]: 'function part() {}' },
+  );
+  await s.press();
+  assert.equal(await s.until('at once'), '1 made');
+  assert.equal(await s.until('in order'), `function in ${APP} ${APP} true`);
+  assert.equal(await s.until('loaded'), 'complete');
+  assert.equal(await s.until('fragment'), `${APP}#on made`);
 });
 
 test("a window opened with an opener has a copy of its opener's sessionStorage as it opened, which neither shares again, and a name that finds it copies nothing", async () => {
@@ -1607,6 +1641,51 @@ test('a window a window opened has it for its opener, and a name finds it from a
   await s.press();
   assert.equal(await s.until('opener'), 'first true y');
   assert.equal(await s.until('found'), 'true');
+});
+
+test('document.open() of a document with frames unloads theirs before it returns, asking them nothing, as a frame taken out is asked nothing', async () => {
+  // WPT's unloading-documents/002 ('016789Z'): the frame's documents went at
+  // the end of the task, and heard a beforeunload first. One with a script
+  // has a realm of its own, and one with none is its page's to run
+  const inner = (name: string, script: string): string =>
+    `<!doctype html>${script}<body onbeforeunload="top.opener.say('${name} asked')" ` +
+    `onpagehide="top.opener.say('${name} hides')" onunload="top.opener.say('${name} goes')">in`;
+  const s = await scene(
+    pressed(`
+      const heard = [];
+      window.say = (what) => {
+        heard.push(what);
+        if (what === 'end') console.log('heard', heard.join(', '));
+      };
+      window.open('${APP}opens');
+    `),
+    {
+      [`${APP}opens`]: `<!doctype html><body>
+        <iframe src="${APP}bare"></iframe><iframe src="${APP}live"></iframe>
+        <iframe id=out src="${APP}out"></iframe><script>
+        onload = () => setTimeout(() => {
+          document.getElementById('out').remove();
+          setTimeout(() => {
+            opener.say('opens');
+            document.open();
+            opener.say('opened');
+            document.write('written');
+            document.close();
+            opener.say('closed');
+            setTimeout(() => opener.say('end'), 50);
+          }, 50);
+        }, 0);
+      </script>`,
+      [`${APP}bare`]: inner('bare', ''),
+      [`${APP}live`]: inner('live', '<script>1</script>'),
+      [`${APP}out`]: inner('out', '<script>1</script>'),
+    },
+  );
+  await s.press();
+  assert.equal(
+    await s.until('heard'),
+    'out hides, out goes, opens, bare hides, bare goes, live hides, live goes, opened, closed, end',
+  );
 });
 
 test('a frame has an index and is counted, and a window has its bars', async () => {
