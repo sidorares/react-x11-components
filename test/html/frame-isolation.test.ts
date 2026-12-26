@@ -1318,9 +1318,13 @@ test("a sandboxed frame that compiles the texts its page compiled runs what they
       [FRAME]: script(`var from = 'https://other.test/theirs.js'; ${compile}`),
     },
   );
-  for (const kind of kinds) {
-    assert.equal(await until(s, `by ${kind}`), 'undefined null', kind);
-  }
+  const ran: string[] = [];
+  for (const kind of kinds) ran.push(await until(s, `by ${kind}`));
+  // no page's secret in reach, and of no origin
+  assert.deepEqual(
+    ran,
+    kinds.map(() => 'undefined null'),
+  );
 });
 
 test('the probe that finds nothing below finds a frame of the same origin', async () => {
