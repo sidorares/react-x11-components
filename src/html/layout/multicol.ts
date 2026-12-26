@@ -3503,7 +3503,11 @@ function clonesOf(
       box,
       first,
       last,
-      start: box.borderTop + box.padTop,
+      // a fieldset's own border after its first piece, which its rendered
+      // legend is in (WPT's css-break/box-decoration-break-clone-025)
+      start:
+        ((legendsPlaced.any ? LEGEND_PLACE.get(box)?.border : undefined) ??
+          box.borderTop) + box.padTop,
       end: box.borderBottom + box.padBottom,
     });
   }
