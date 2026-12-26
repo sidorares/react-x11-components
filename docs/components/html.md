@@ -10914,10 +10914,11 @@ annotation over several bases spanning them, and a `ruby-base-container` or a
 A column is an atomic inline, so a line breaks between columns and never
 inside one, as wide as the widest of what it holds, each part centred in it
 but where `ruby-align: start` says otherwise.
-An annotation is set against the edge of its base's font, above its ascent or
-below its descent by `ruby-position`, and a line grows only by what an
-annotation reaches past it: one the line's leading has room for grows nothing,
-as in Blink.
+An annotation is set against the edge of what its base holds, above its text's
+ascent or a box on its line, or below by `ruby-position`, whatever the ruby's
+own font.
+A line grows only by what an annotation reaches past it: one the line's leading
+has room for grows nothing, as in Blink.
 Under `ruby-overhang: spaces` an annotation wider than its base hangs over a
 space beside its ruby, a plain, no-break or ideographic one, as far as it
 passes the base on that side and no further than the space is wide, so the

@@ -103,6 +103,35 @@ metric(
   },
 );
 
+metric(
+  "an annotation is against its base's own text, whatever the ruby's font, and against the baseline where the base has none",
+  async () => {
+    // it was against the edge of the ruby's font, so inside the text of a
+    // larger base, and an ascent off a base with no text (WPT's
+    // ruby-align-002)
+    const { node } = await render(
+      '<p id=p style="font: 20px/3 sans-serif;margin:0">' +
+        '<ruby>漢<rt>a</rt></ruby>' +
+        '<ruby><rb style="font-size:40px">漢</rb><rt>a</rt></ruby>' +
+        '<ruby><rb style="font-size:0"><i style="display:inline-block;' +
+        'width:20px;height:0"></i></rb><rt>a</rt></ruby>' +
+        '<ruby><rb><i style="display:inline-block;width:20px;height:50px">' +
+        '</i></rb><rt>a</rt></ruby></p>',
+    );
+    const columns = columnsIn(boxIn(view(node), 'p')).map(parts);
+    const gap = columns.map(({ base, annotations }) => {
+      const line = base.lines![0] as LineBox;
+      const foot = annotations[0].y + annotations[0].height;
+      return line.y + line.baseline - foot;
+    });
+    const [plain, large, none, tall] = gap;
+    assert.ok(plain > 10, `an ascent over the baseline: ${plain}`);
+    assert.ok(Math.abs(large - 2 * plain) < 1.5, `${large}, twice ${plain}`);
+    assert.ok(Math.abs(none) < 0.5, `on the baseline: ${none}`);
+    assert.ok(Math.abs(tall - 50) < 0.5, `over the box: ${tall}`);
+  },
+);
+
 metric('ruby-position: under puts the annotation below its base', async () => {
   const { node } = await render(
     '<p id=p style="font: 20px/1 sans-serif"><ruby style="ruby-position: under">b<rt>c</rt></ruby></p>',

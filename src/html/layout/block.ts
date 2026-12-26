@@ -4560,12 +4560,47 @@ function layoutAtomic(
   if (ruby) placeRuby(box, ruby, ctx);
 }
 
+/** How far a ruby base's content reaches above and below the baseline of
+ *  its line: each text's font, and each box on the line that is no text. The
+ *  base's own font where there is neither. */
+function baseReach(
+  base: Box,
+  fonts: FontsLike,
+  baseline: number,
+): { ascent: number; descent: number } {
+  let ascent = -Infinity;
+  let descent = -Infinity;
+  const walk = (box: Box) => {
+    for (const child of box.children) {
+      if (child.outOfFlow || child.isFloat) continue;
+      if (child.kind === 'text') {
+        if (!DRAWS.test(child.text)) continue;
+        const face = faceExtentOf(fonts, child.style);
+        ascent = Math.max(ascent, face.ascent);
+        descent = Math.max(descent, face.descent);
+      } else if (child.kind === 'inline') walk(child);
+      else if (child.kind !== 'break') {
+        const foot = child.y + child.height + child.marginBottom;
+        ascent = Math.max(ascent, baseline - child.y + child.marginTop);
+        descent = Math.max(descent, foot - baseline);
+      }
+    }
+  };
+  walk(base);
+  return ascent === -Infinity
+    ? faceExtentOf(fonts, base.style)
+    : { ascent, descent };
+}
+
+/** A character a line does not collapse away. */
+const DRAWS = /[^ \t\n\r\f]/;
+
 /**
  * Set a ruby column's annotations over its base, or under it, by each
- * one's `ruby-position` (CSS Ruby 1, 3.1): against the edge of the base's
- * font, its first line's ascent above its baseline or its descent below,
- * and each further annotation on that side beyond the one before it. The
- * column is then as tall as what it holds reaches, from its top, so an
+ * one's `ruby-position` (CSS Ruby 1, 3.1): against the edge of what its
+ * base holds, its text's ascent above its baseline or its descent below
+ * (`baseReach`), and each further annotation on that side beyond the one
+ * before it. The column is then as tall as what it holds reaches, from its top, so an
  * annotation that the line's leading has room for grows nothing, and one
  * it has none for grows the line by what it reaches past (4.3), as Blink
  * has it.
@@ -4586,10 +4621,10 @@ function placeRuby(column: Box, ruby: RubyColumn, ctx: LayoutContext): void {
   let over = base.y;
   let under = base.y + base.height;
   if (line && ctx.fonts) {
-    const face = faceExtentOf(ctx.fonts, base.style);
     const baseline = line.y + line.baseline;
-    over = baseline - face.ascent;
-    under = baseline + face.descent;
+    const reach = baseReach(base, ctx.fonts, baseline);
+    over = baseline - reach.ascent;
+    under = baseline + reach.descent;
   } else if (ctx.fonts && !base.lines?.length && !inFlowIn(base)) {
     // a base with nothing in it, or nothing in its flow, is still a line
     // of the ruby's: as tall as its strut, on that strut's baseline, as a

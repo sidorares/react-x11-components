@@ -15538,8 +15538,8 @@ a column (`RUBY_COLUMNS`): an anonymous block for the base and one for
 each annotation level, the base first. So the box tree, the line breaker
 and the intrinsic widths know nothing of ruby; only three things do. A
 column is laid out as any inline-block and then `placeRuby` moves its
-annotations against the edge of the base's font and makes it as tall as
-they reach, after every `layoutAtomic`, the one `layoutOwn` keeps among
+annotations against the edge of what the base holds, its text's own fonts
+and not the ruby's (`baseReach`), and makes it as tall as they reach, after every `layoutAtomic`, the one `layoutOwn` keeps among
 them, which is why it moves each block by how far it is from where it
 goes. `ownBaseline` asks the base for a column's, since its last line is
 an annotation's. And an annotation that is in no ruby is wrapped in one
