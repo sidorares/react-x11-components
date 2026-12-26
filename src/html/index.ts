@@ -2285,7 +2285,7 @@ export function makeHtmlHandle(
       root: Element | null,
       margin: readonly MarginLength[] | null,
     ) => nodeRef.current?.intersectionsOf(elements, root, margin) ?? null,
-    viewless: (document, size, baseUrl, charset, canvasFallback) => {
+    viewless: (document, size, baseUrl, charset, frame, canvasFallback) => {
       const page = nodeRef.current;
       if (!page) return null;
       const node = page.viewlessOf(
@@ -2293,6 +2293,7 @@ export function makeHtmlHandle(
         size,
         baseUrl,
         charset,
+        frame,
         canvasFallback,
       );
       return makeHtmlHandle({ current: node }, () => {});
