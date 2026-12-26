@@ -2968,8 +2968,8 @@ function borderImageSource(token: string): string | null {
  * pixel it comes to where only a double's last bits set it apart. A page
  * compares what it reads: `576mm` of units came to 576.0000000000001, and
  * the difference of two edges in one place to 1.4e-14, where a browser's
- * layout keeps 64ths and reads 576 and 0 (WPT's mathml lengths-2 and
- * attribute-overflow). Any other fraction is as the layout has it.
+ * layout keeps 64ths and reads 576 and 0 (WPT's mathml
+ * lengths-2). Any other fraction is as the layout has it.
  */
 export function rectText(rect: {
   x: number;
