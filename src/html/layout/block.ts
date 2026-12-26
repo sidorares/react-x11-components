@@ -4179,6 +4179,9 @@ function layoutInlineContent(
     originX: contentLeft,
     scale: ctx.scale,
     firstLined: firstLine !== null,
+    // and not in a document laid out a few pixels wide, which is core asking
+    // how narrow it can be
+    cutsInNoRoom: !ctx.probing && ctx.viewportWidth > box.style.fontSize * 2,
     clipText: ctx.clipText,
     firstStrut: MARKER_ROOM.get(box),
     floatBoxes: floated
@@ -4610,12 +4613,14 @@ function setsFonts(line: ComputedStyle, block: ComputedStyle): boolean {
   return (
     line.fontFamily !== block.fontFamily ||
     line.fontSize !== block.fontSize ||
+    line.textSize !== block.textSize ||
     line.fontWeight !== block.fontWeight ||
     line.fontStyle !== block.fontStyle ||
     line.fontStretch !== block.fontStretch ||
     line.lineHeight !== block.lineHeight ||
     line.lineHeightIsLength !== block.lineHeightIsLength ||
     line.letterSpacing !== block.letterSpacing ||
+    line.wordSpacing !== block.wordSpacing ||
     line.fontVariantCaps !== block.fontVariantCaps ||
     line.fontVariantNumeric !== block.fontVariantNumeric ||
     line.fontVariantLigatures !== block.fontVariantLigatures ||
@@ -16606,6 +16611,17 @@ export function establishesBFC(box: Box): boolean {
   // reached the frame's edge hung out of it, past the root's padding, and
   // the root came to a margin less than its blocks
   if (framed.any && (FRAMES.has(box) || FRAME_ROOTS.has(box))) return true;
+  // and so is one in another vertical mode, which is no orthogonal flow:
+  // a `sideways-lr` block in a `vertical-lr` one goes beside a float in it
+  // (WPT's slr-alongside-vlr-floats)
+  if (
+    framed.any &&
+    box.parent !== null &&
+    box.kind === 'block' &&
+    style.writingMode !== box.parent.style.writingMode
+  ) {
+    return true;
+  }
   // layout and paint containment make an independent formatting context,
   // and so does being a size container (CSS Conditional 5, 3.1), where
   // its containment applies
