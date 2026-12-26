@@ -18891,7 +18891,14 @@ export class DomHost {
       }
     }
     if (added.length && parent instanceof Element && parent.name === 'head') {
-      for (const node of added) this._noteCsp(node);
+      // a frame's document's are its own, and none of this one's
+      const root = shadowIncludingRoot(parent);
+      if (root === this.document || !(root instanceof Document)) {
+        for (const node of added) this._noteCsp(node);
+      } else {
+        const frame = this.frameStylePolicies(root);
+        for (const node of added) frame?.note(node);
+      }
     }
     // a modal dialog taken out of the document is no longer modal, nor in
     // the top layer (HTML 4.11.4, the dialog's removing steps)

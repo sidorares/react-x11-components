@@ -141,20 +141,27 @@ export class FrameStylePolicies {
     while (stop && stop.parent !== head) stop = stop.parent;
     for (const child of head.children) {
       if (stop && child === stop) return;
-      if (
-        child.type === 'tag' &&
-        (child as Element).name === 'meta' &&
-        ((child as Element).attribs['http-equiv'] ?? '')
-          .trim()
-          .toLowerCase() === 'content-security-policy' &&
-        (child as Element).attribs.content !== undefined
-      ) {
-        const meta = child as Element;
-        const before = this.csp.policies.length;
-        this.csp.addMeta(meta, meta.attribs.content);
-        if (this.csp.policies.length > before) this._metas.push(meta);
-      }
+      this.note(child);
     }
     this._scanned = at;
+  }
+
+  /** A child of the head's, a policy where it is such a `<meta>`: told as a
+   *  script puts it there, which is ahead of the scan (`treeGeneration`
+   *  moves as the script's task ends). */
+  note(child: AnyNode): void {
+    const meta = child as Element;
+    if (
+      child.type !== 'tag' ||
+      meta.name !== 'meta' ||
+      (meta.attribs['http-equiv'] ?? '').trim().toLowerCase() !==
+        'content-security-policy' ||
+      meta.attribs.content === undefined
+    ) {
+      return;
+    }
+    const before = this.csp.policies.length;
+    this.csp.addMeta(meta, meta.attribs.content);
+    if (this.csp.policies.length > before) this._metas.push(meta);
   }
 }
