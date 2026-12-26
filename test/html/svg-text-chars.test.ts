@@ -218,25 +218,33 @@ test("a rounded rectangle's outline goes round its corners, from the end of its 
   );
 });
 
-test('a letter and its mark on a path are the glyph the face has of the two', async () => {
+test('a letter and its mark are the glyph the face has of the two, on a path or a line', async () => {
   // WPT's svg/text/reftests/textpath-combining-marks: the mark was drawn
-  // where its own glyph puts it, over the letter's
+  // where its own glyph puts it, over the letter's. On a line it still was,
+  // so text with a list of places, whose letters were drawn right, was not
+  // drawn as the same text with none (text-positioning-list-combining-marks)
   const { ctx } = await renderX11(
     h(Html, {
       source:
-        '<body style="margin:0"><svg width="200" height="120">' +
+        '<body style="margin:0"><svg width="200" height="240">' +
         '<path id="p" d="M 10 40 H 190"/><path id="q" d="M 10 100 H 190"/>' +
-        '<text font-size="30"><textPath href="#p">cafe\u0301</textPath></text>' +
-        '<text font-size="30"><textPath href="#q">caf\u00e9</textPath></text></svg>',
+        '<g font-size="30"><text><textPath href="#p">cafe\u0301</textPath></text>' +
+        '<text><textPath href="#q">caf\u00e9</textPath></text>' +
+        '<text x="10" y="160">e\u0301</text>' +
+        '<text x="10 190" y="220">e\u0301</text></g></svg>',
     }),
-    { width: 200, height: 120, fonts: FONTS },
+    { width: 200, height: 240, fonts: FONTS },
   );
   const at = async (y: number): Promise<Buffer> =>
     Buffer.from((await ctx.getImageData(0, y, 200, 60)).data);
   const marked = await at(0);
-  assert.ok(
-    marked.some((v, i) => i % 4 === 0 && v < 64),
-    'nothing drawn',
-  );
+  const plain = await at(120);
+  for (const drawn of [marked, plain]) {
+    assert.ok(
+      drawn.some((v, i) => i % 4 === 0 && v < 64),
+      'nothing drawn',
+    );
+  }
   assert.ok(Buffer.compare(marked, await at(60)) === 0, 'drawn otherwise');
+  assert.ok(Buffer.compare(plain, await at(180)) === 0, 'a list changes it');
 });

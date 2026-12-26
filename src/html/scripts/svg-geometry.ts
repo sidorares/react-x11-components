@@ -2379,8 +2379,13 @@ function needsPlacing(text: Element, measure: SvgMeasure): boolean {
     attr(el, 'rotate') !== undefined ||
     attr(el, 'textLength') !== undefined ||
     kids(el).some(said);
-  // and a list would part a mark from what it combines with
-  return said(text) || (placesChars(text) && /\p{M}/u.test(textOf(text)));
+  if (said(text)) return true;
+  // and a list would part a mark from what it combines with, which is drawn
+  // as the one glyph a face has of the two, with a list or none
+  const all = textOf(text);
+  return (
+    (placesChars(text) && /\p{M}/u.test(all)) || all.normalize('NFC') !== all
+  );
 }
 
 /**
