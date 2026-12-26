@@ -7928,7 +7928,7 @@ export class DomHost {
     const doc = this._nodes.get(id);
     if (!(doc instanceof Document) || !this._frameOf.has(doc)) return '0 0';
     const size = this._frameSize(doc);
-    return `${size.width} ${size.height} ${v.dpr} ${this._frameScheme(doc)}`;
+    return `${size.width} ${size.height} ${this._dprOf(doc)} ${this._frameScheme(doc)}`;
   }
 
   /** The view a point of a document's viewport is hit-tested in, and that
@@ -7957,13 +7957,12 @@ export class DomHost {
    *  worked out (`_frameComputed`), in the look a frame is styled in. */
   private _frameMedia(doc: Document, query: string): boolean {
     const size = this._frameSize(doc);
-    const page = this._seams.viewport();
     return mediaMatches(
       [parseMediaQuery(query)],
       size.width,
       this._frameScheme(doc),
       size.height,
-      page.dpr,
+      this._dprOf(doc),
       false,
       true,
       this._screen(),
@@ -13707,6 +13706,16 @@ export class DomHost {
       function (op, a, b, c, d) {
         const size = this._frameSize(this._node(a) as Document);
         return `${size.width} ${size.height}`;
+      },
+    ],
+    // its `devicePixelRatio`, laid out first, as a script's change to its
+    // frame's `zoom` is there at once
+    [
+      'frameDpr',
+      function (op, a, b, c, d) {
+        this.flush();
+        this._handle.layoutNow?.();
+        return this._dprOf(this._node(a) as Document);
       },
     ],
     // a media query, as a frame's document in this realm answers it: at
@@ -19566,6 +19575,30 @@ export class DomHost {
   private _zoomOf(el: Element): number {
     const z = this._handle.effectiveZoom?.(el) ?? 1;
     return z > 0 && Number.isFinite(z) ? z : 1;
+  }
+
+  /** A frame's effective zoom, in the view that draws it: what its document
+   *  is laid out at beside the document around it. */
+  frameZoom(frame: Element): number {
+    const view = this._drawing(frame) as
+      (HtmlHandle & Partial<HandleInternals>) | null;
+    const z = view?.effectiveZoom?.(frame) ?? 1;
+    return z > 0 && Number.isFinite(z) ? z : 1;
+  }
+
+  /** The device pixels of a CSS pixel in a document this realm runs
+   *  (CSSOM View 4.1, `devicePixelRatio`): the window's, by the zoom of each
+   *  frame down to it (CSS Viewport 1, 5.4). */
+  private _dprOf(doc: Document): number {
+    let dpr = this._seams.viewport().dpr;
+    let at: AnyNode = doc;
+    for (let steps = 0; at !== this.document && steps < 64; steps += 1) {
+      const frame = this._frameOf.get(at as Document);
+      if (!frame) break;
+      dpr *= this.frameZoom(frame);
+      at = shadowIncludingRoot(frame);
+    }
+    return dpr;
   }
 
   /**
