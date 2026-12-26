@@ -42779,6 +42779,9 @@ export function installDom(
     number,
     {
       fn: Any;
+      /** A string's initiating script, by the number the engine knows it
+       *  by, or 0 (`ScriptEngine.initiatorAt`). */
+      from: number;
       args: Any[];
       repeat: boolean;
       level: number;

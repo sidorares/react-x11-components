@@ -1009,15 +1009,17 @@ export class ScriptEngine {
    *  compiled to (`exec`): what an `import()` in its code resolves
    *  against, and is fetched under — its element's nonce among them. */
   private readonly _classic = new WeakMap<object, ModuleReferrer>();
-  /** The scripts at each address, by the line each starts on in it: which
-   *  one a frame of the page's stack is in (`initiatorAt`). */
+  /** The scripts at each address, by where each starts in it, a line and a
+   *  column: which one a frame of the page's stack is in (`initiatorAt`). */
   private readonly _scriptsAt = new Map<
     string,
-    { line: number; from: ModuleReferrer | PageModule }[]
+    { line: number; column: number; from: ModuleReferrer | PageModule }[]
   >();
   /** What the strings a page handed its timers are run as, each by the
    *  number it is asked for by, from 1 (`initiatorAt`). */
   private readonly _initiators: (ModuleReferrer | PageModule)[] = [];
+  /** Which of them the string running now is run as, or 0. */
+  private _initiating = 0;
 
   constructor(
     bridge: Bridge,
@@ -1325,7 +1327,7 @@ export class ScriptEngine {
           ),
         ),
     });
-    this._noteScript(url, at?.line ?? 1, module);
+    this._noteScript(url, at, module);
     return module;
   }
 
@@ -1677,28 +1679,39 @@ export class ScriptEngine {
     };
   }
 
-  /** A script's code is at `file` from `line` on. */
+  /** A script's code is at `file` from a line and a column of it on. */
   private _noteScript(
     file: string,
-    line: number,
+    at: { line: number; column: number } | null | undefined,
     from: ModuleReferrer | PageModule,
   ): void {
+    const script = { line: at?.line ?? 1, column: at?.column ?? 1, from };
     const scripts = this._scriptsAt.get(file);
-    if (scripts) scripts.push({ line, from });
-    else this._scriptsAt.set(file, [{ line, from }]);
+    if (scripts) scripts.push(script);
+    else this._scriptsAt.set(file, [script]);
   }
 
-  /** The script whose code is at a line of a file, as a number `runNested`
-   *  takes, or 0 for none of the page's: of several in one document, the last
-   *  to start by there. */
-  initiatorAt(file: string, line: number): number {
-    let best: { line: number; from: ModuleReferrer | PageModule } | null = null;
+  /** The script whose code is at a place in a file, as a number `runNested`
+   *  takes: of several in one document, which may be all on one line, the
+   *  last to start by there. Where none does, the one a string running now is
+   *  run as, or 0 for none of the page's. */
+  initiatorAt(file: string, line: number, column: number): number {
+    const by = (
+      a: { line: number; column: number },
+      b: { line: number; column: number },
+    ): boolean =>
+      a.line < b.line || (a.line === b.line && a.column <= b.column);
+    let best: {
+      line: number;
+      column: number;
+      from: ModuleReferrer | PageModule;
+    } | null = null;
     for (const script of this._scriptsAt.get(file) ?? []) {
-      if (script.line <= line && (!best || script.line >= best.line)) {
+      if (by(script, { line, column }) && (!best || by(best, script))) {
         best = script;
       }
     }
-    if (!best) return 0;
+    if (!best) return this._initiating;
     const at = this._initiators.indexOf(best.from);
     return at < 0 ? this._initiators.push(best.from) : at + 1;
   }
@@ -2193,11 +2206,7 @@ export class ScriptEngine {
       if (from) {
         const referrer = muted ? { ...from, url: 'about:blank' } : from;
         this._classic.set(compiled, referrer);
-        this._noteScript(
-          String(url).replace(/\s/g, '%20'),
-          at?.line ?? 1,
-          referrer,
-        );
+        this._noteScript(String(url).replace(/\s/g, '%20'), at, referrer);
       }
     } catch (error) {
       // the runtime's `SyntaxError`, the host's, made the page's own, at
@@ -2294,6 +2303,8 @@ export class ScriptEngine {
       );
       return 'threw';
     }
+    const initiating = this._initiating;
+    if (initiator) this._initiating = initiator;
     if (muted) quiet(true);
     try {
       compiled.runInContext(this._context, UNDECORATED);
@@ -2306,6 +2317,7 @@ export class ScriptEngine {
       );
       return 'threw';
     } finally {
+      this._initiating = initiating;
       if (muted) quiet(false);
     }
   }
