@@ -272,6 +272,7 @@ import {
   BACKGROUND_LONGHANDS,
   backgroundLonghands,
   collapseBackgrounds,
+  positionLonghands,
 } from '../css/background-shorthand.js';
 import { eventPath, retarget, shadowIncludingHolds } from './event-path.js';
 import { NO_MODIFIERS } from '../dom-events.js';
@@ -3014,6 +3015,13 @@ function declarationsIn(block: string | null | undefined) {
         return background.map(([prop, v]) => ({ ...d, prop, value: v }));
       }
     }
+    // and a position its two axes, where it says one
+    if (d.prop === 'background-position') {
+      const position = positionLonghands(value);
+      if (position) {
+        return position.map(([prop, v]) => ({ ...d, prop, value: v }));
+      }
+    }
     // and `mask`, where the layers' grammar reads it (`collapseMasks`)
     if (d.prop === 'mask') {
       const specified = specifiedValue('mask', value);
@@ -3107,6 +3115,7 @@ function supersededBackgrounds<D extends { prop: string; important: boolean }>(
   decls: D[],
 ): D[] {
   const longhand = (prop: string) =>
+    prop === 'background-position' ||
     (BACKGROUND_LONGHANDS as readonly string[]).includes(prop);
   if (!decls.some((d) => d.prop === 'background')) return decls;
   const covers = (d: D) => d.prop === 'background' || longhand(d.prop);
