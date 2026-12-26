@@ -757,3 +757,32 @@ test("a subgrid's item is measured for the column lanes at the height its subgri
     assert.deepStrictEqual(at('v'), [40, 25]);
   }
 });
+
+test("a grid lanes subgrid's item is cut at the subgrid's first and last lines", async () => {
+  // CSS Grid 2, 9 (WPT's grid-lanes-subgrid-004a): an item past the last
+  // line was pulled back whole, into a track its lines do not name
+  const item = (row: string, id: string) =>
+    '<div style="display:grid-lanes;grid-template-rows:subgrid;' +
+    `grid-row:2/span 2"><i id="${id}" style="display:block;width:9px;` +
+    `grid-row:${row}"></i></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:grid-lanes;gap:4px;' +
+      'grid-template-rows:40px 60px 100px 40px">' +
+      `${item('2/5', 'a')}${item('-4/2', 'b')}${item('3', 'c')}` +
+      `${item('span 4', 'd')}</div>`,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    ['a', 'b', 'c', 'd'].map((id) => {
+      const box = boxOf(el, id);
+      return [box.y, box.height];
+    }),
+    [
+      [108, 100],
+      [44, 60],
+      [108, 100],
+      [44, 164],
+    ],
+  );
+});

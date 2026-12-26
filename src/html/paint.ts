@@ -182,6 +182,8 @@ import {
   FRAME_ROOTS,
   allUpright,
   frameOf,
+  offPage,
+  onPage,
   frameTurn,
   framed,
   pageSides,
@@ -267,6 +269,9 @@ import {
   decoratingBoxes,
   OVERLINE_ASCENTS,
   ruleRun,
+  underlineUnder,
+  UNDER_DESCENTS,
+  UNDERLINE_DESCENTS,
   EMPHASIS_MARKS,
 } from './layout/inline.js';
 import { columnArea, tableGrid } from './layout/grid.js';
@@ -2745,7 +2750,7 @@ function paintLayer(
     // painted over the border box, inside what the border paints
     const area = layer.backgroundClip === 'border-area';
     if (area && !pushBorderArea(ctx, box, options)) return;
-    paintBackground(ctx, box, options, layer);
+    paintBackground(ctx, box, options, layer, !!image);
     if (image && layer.backgroundImage) image(layer);
     if (area) ctx.restore();
   } finally {
@@ -13501,7 +13506,8 @@ export function inClip(box: Box, x: number, y: number): boolean {
  * to the rectangle a path's shape is, its corners left square. A rectangle
  * of no area where none of it shows. Painting cuts what it draws as it
  * walks down; this is for what is not painted here and has to be cut all
- * the same, a control's widget (`controlRectsOf`).
+ * the same, a control's widget (`controlRectsOf`). On the page, which a
+ * vertical flow's boxes are laid out across (`onPage`).
  */
 export function clipAround(box: Box, scale = 1): Rect | null {
   const space: ClipSpace = { originX: 0, originY: 0, scale, damage: null };
@@ -13510,25 +13516,30 @@ export function clipAround(box: Box, scale = 1): Rect | null {
   let x1 = Infinity;
   let y1 = Infinity;
   let cut = false;
-  const under = (rect: { x: number; y: number; w: number; h: number }) => {
+  const under = (
+    by: Box,
+    { x, y, w, h }: { x: number; y: number; w: number; h: number },
+  ) => {
+    let rect = { x, y, width: w, height: h };
+    if (framed.any) rect = onPage(by, rect);
     cut = true;
     x0 = Math.max(x0, rect.x);
     y0 = Math.max(y0, rect.y);
-    x1 = Math.min(x1, rect.x + rect.w);
-    y1 = Math.min(y1, rect.y + rect.h);
+    x1 = Math.min(x1, rect.x + rect.width);
+    y1 = Math.min(y1, rect.y + rect.height);
   };
-  if (box.outOfFlow && box.style.clip) under(clipOf(box, space));
+  if (box.outOfFlow && box.style.clip) under(box, clipOf(box, space));
   // what holds a box, as clips go: its parent, or out of the flow its
   // containing block, and the boxes between them do not clip it
   const holder = (inner: Box): Box | null =>
     inner.outOfFlow ? containingBlockOf(inner) : inner.parent;
   for (let outer = holder(box); outer; outer = holder(outer)) {
-    if (outer.outOfFlow && outer.style.clip) under(clipOf(outer, space));
-    if (clipsOverflow(outer)) under(clipEdge(outer, space).rect);
+    if (outer.outOfFlow && outer.style.clip) under(outer, clipOf(outer, space));
+    if (clipsOverflow(outer)) under(outer, clipEdge(outer, space).rect);
   }
   // up to a box in the top layer, which nothing around it cuts
   for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
-    if (pathClips(at)) under(clipPathOf(at, space).rect);
+    if (pathClips(at)) under(at, clipPathOf(at, space).rect);
   }
   if (!cut) return null;
   return {
@@ -15490,8 +15501,10 @@ export function coverersAfter(
  * it that is one of its context's layers is after it, and a box in its
  * context's own flow is under every layer the context paints (CSS 2.1
  * Appendix E). In-flow boxes painted after it, which reach it only by a
- * negative margin, are not asked about. Null where the outline of a context
- * around it reaches the extent.
+ * negative margin, are not asked about, but for the inline boxes on its own
+ * line (`inlineFillsAfter`). The extent is on the page, as is `fixedExtent`:
+ * a layer in a vertical flow is asked about in the flow's coordinates. Null
+ * where the outline of a context around it reaches the extent.
  */
 export function layersOver(
   box: Box,
@@ -15511,6 +15524,60 @@ export function layersOver(
     true,
   );
   return stopped === false ? found : null;
+}
+
+/**
+ * Where the inline boxes a line draws after `box`, an atomic on it, fill it
+ * with an opaque background, in the coordinates the line is laid out in: a
+ * label a negative margin pulls back over its checkbox (WPT's css-writing-
+ * modes/forms/checkbox-appearance-native-vertical-*-baseline). A line's
+ * content is drawn in the order of the tree, so what comes after an atomic
+ * is over it. Asked only where something on the line has such a margin,
+ * since nothing meets otherwise.
+ */
+export function inlineFillsAfter(box: Box): Rect[] {
+  const line = linesAround(box)?.find((l) =>
+    l.atomics.some((atomic) => atomic.box === box),
+  );
+  const pulled = (at: Box): boolean => at.marginLeft < 0 || at.marginRight < 0;
+  if (!line || !(pulled(box) || line.edges?.some((e) => pulled(e.box)))) {
+    return [];
+  }
+  let place = -1;
+  placesOn(line, (item, at) => {
+    if ('box' in item && item.box === box) place = at;
+  });
+  const out: Rect[] = [];
+  for (const [at, fragments] of fragmentsOn(line, true) ?? []) {
+    const { visibility, backgroundColor, color } = at.style;
+    if (
+      visibility !== 'visible' ||
+      backgroundColor === null ||
+      isTransparent(backgroundColor) ||
+      alphaOf(inkColor(backgroundColor, color)) < 1 ||
+      inlineFade(at) < 1
+    ) {
+      continue;
+    }
+    const face = at.decoration!;
+    const raise = SHIFTED_LINES.has(line)
+      ? (LINE_BOX_RAISES.get(line)?.get(at) ?? BOX_RAISES.get(at) ?? 0)
+      : 0;
+    const moved = offsetOf(at);
+    const baseline = line.y + line.baseline - raise + (moved?.y ?? 0);
+    const top = baseline - face.ascent - at.padTop - at.borderTop;
+    const bottom = baseline + face.descent + at.padBottom + at.borderBottom;
+    for (const f of fragments) {
+      if ((f.first ?? -1) <= place) continue;
+      out.push({
+        x: f.left + (moved?.x ?? 0),
+        y: top,
+        width: f.right - f.left,
+        height: bottom - top,
+      });
+    }
+  }
+  return out;
 }
 
 /**
@@ -15728,7 +15795,12 @@ function walkPaintedAfter(
    */
   zoomed = false,
 ): boolean | null {
+  // a layer of a vertical flow is laid out across the page, where the
+  // extent of a box in the flow is on it (`layersOver`)
+  const page = extent;
+  const turned = framed.any && flow === true;
   const over = (later: Box): boolean => {
+    if (turned) extent = offPage(later, page);
     // a layer of its own over this one's, with all it holds (`above`)
     if (above?.has(later)) return false;
     // a view transition's tree, whose images are the document's own: a
@@ -15795,6 +15867,7 @@ function walkPaintedAfter(
     for (let k = index + 1; k < list!.length; k += 1) {
       if (over(list![k])) return true;
     }
+    if (turned) extent = offPage(context!, page);
     if (outlineMeets(context!, extent)) return true;
     item = context!;
   }
@@ -16533,11 +16606,78 @@ function curvesPast({ x, y }: Corners, by: number): boolean {
   return false;
 }
 
+/** The most pixels an image is read of to say whether it is opaque: past
+ *  it, it is taken to be translucent. */
+const OPAQUE_READ = 1 << 18;
+const OPAQUE_IMAGES = new WeakMap<object, boolean>();
+
+/** Whether every pixel of a decoded image is opaque, read once. */
+function opaqueImage(image: unknown): boolean {
+  if (typeof image !== 'object' || image === null) return false;
+  let known = OPAQUE_IMAGES.get(image);
+  if (known === undefined) {
+    const { data, width, height } = image as {
+      data?: ArrayLike<number>;
+      width?: number;
+      height?: number;
+    };
+    const n = (width ?? 0) * (height ?? 0) * 4;
+    known = n > 0 && n <= OPAQUE_READ * 4 && data?.length === n;
+    for (let i = 3; known && i < n; i += 4) known = data![i] === 255;
+    OPAQUE_IMAGES.set(image, known);
+  }
+  return known;
+}
+
+/**
+ * Whether a layer's image hides all of the colour under it: opaque, and
+ * repeated both ways at a size of its own or its area's. Drawn under one in a
+ * rounded box, the colour covers the edge's pixels a second time, a rim of it
+ * round the corners; browsers draw no colour there (WPT's css-borders/
+ * border-radius-clip-002).
+ */
+function hiddenByImage(
+  ctx: PaintContext,
+  box: Frame,
+  style: ComputedStyle,
+  options: PaintOptions,
+): boolean {
+  const image = urlImageOf(style.backgroundImage);
+  const url = urlOf(style.backgroundImage);
+  if (url === null || (typeof image === 'object' && image?.filter)) {
+    return false;
+  }
+  // and what blends with the colour is no colour of its own
+  if ((style.passive['background-blend-mode'] ?? 'normal') !== 'normal') {
+    return false;
+  }
+  // one of an area with no size is no image to hide anything
+  const area = originBox(box, options, style);
+  if (
+    !ctx.drawImage ||
+    (style.backgroundSize !== 'auto' && style.backgroundSize !== 'cover') ||
+    !(area.width > 0 && area.height > 0)
+  ) {
+    return false;
+  }
+  if (!style.backgroundRepeat.every((r) => r === 'repeat' || r === 'round')) {
+    return false;
+  }
+  const loaded = options.backgroundImageFor?.(url, painting);
+  return (
+    !!loaded &&
+    !(loaded.image instanceof SvgDrawing) &&
+    opaqueImage(loaded.image)
+  );
+}
+
 function paintBackground(
   ctx: PaintContext,
   box: Frame,
   options: PaintOptions,
   style: ComputedStyle,
+  /** Whether the layer's image is drawn over it next. */
+  imaged = false,
 ): void {
   const color = style.backgroundColor;
   const gradient = style.backgroundGradient;
@@ -16558,7 +16698,10 @@ function paintBackground(
       ctx.fill!();
     } else ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
   };
-  if (solid) {
+  if (
+    solid &&
+    !(imaged && rounded && hiddenByImage(ctx, box, style, options))
+  ) {
     ctx.fillStyle = inkColor(color as string, style.color);
     fill();
   }
@@ -25092,6 +25235,9 @@ function rulesOf(
     const at = text.spans.boxAt?.(run.start);
     const rule: TextRun = { text: '' };
     ruleRun(rule, again as ComputedStyle);
+    const under = again.underline ? UNDERLINE_DESCENTS.get(style) : undefined;
+    if (under !== undefined)
+      underlineUnder(rule, again as ComputedStyle, under);
     Object.assign(out, fadeRun(rule, at ? textFade(at) : 1), {
       text: '',
     });
@@ -25876,6 +26022,15 @@ function highlightRuled(
       const end = Math.min(piece.to, r.end);
       if (end <= start) continue;
       const one = { ...natural, runs: [r] };
+      // an underline goes under the text's content area where the element's
+      // would (`underlineFromFont`)
+      const box = span.underline ? text.spans.boxAt?.(r.start) : null;
+      const descent = box ? UNDER_DESCENTS.get(box) : undefined;
+      let rules = span;
+      if (descent !== undefined) {
+        rules = { ...span };
+        underlineUnder(rules, decoration, descent);
+      }
       for (const band of lineBands(text.layout, one, offsets, start, end)) {
         runs.push({
           ...r,
@@ -25883,7 +26038,7 @@ function highlightRuled(
           width: band.width,
           start,
           end,
-          span,
+          span: rules,
         });
       }
     }
@@ -26494,7 +26649,10 @@ function paintInlineFragment(
       padRight: rightEnds ? box.padRight : 0,
       style,
     };
-    if (fragment.width <= 0) return;
+    // of a box that holds nothing, an outline is still drawn: not of a
+    // piece of one with nothing on this line
+    const outlined = style.outlineStyle !== 'none' && !box.children.length;
+    if (outlined ? fragment.width < 0 : fragment.width <= 0) return;
     // Its images and gradients placed along the strip its fragments make,
     // where it goes on to another line, and its shadows cast by it, cut
     // where this fragment is: a sliced box is drawn as though it had not
