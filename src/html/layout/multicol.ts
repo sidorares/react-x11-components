@@ -4821,9 +4821,11 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       // past the column's foot where what cannot break in the box hangs
       // out of it
       const hung = to.hang?.[c];
+      // — as far as the box itself goes (WPT's css-break/monolithic-
+      // overflow-005)
       const foot =
-        hung !== undefined && hung > to.room(c) && hung > from && hung <= end
-          ? hung
+        hung !== undefined && hung > to.room(c) && hung > from
+          ? Math.max(to.room(c), Math.min(hung, end))
           : to.room(c);
       let until = c === last ? end : toRowEnd ? foot : Math.min(end, foot);
       // a box whose last child's bottom margin a break falls in ends at the

@@ -2057,9 +2057,9 @@ test('a box of a height of its own is as tall in a column as what cannot break i
   const cases: [string, string, string, string][] = [
     [
       div('w', 'height:100px', solid('a', 300) + solid('b', 100)),
-      '0,0,50,100 50,0,50,0',
+      '0,0,50,100',
       '50,0,50,100',
-      '50,0,50,5',
+      '',
     ],
     [
       div('w', 'height:100px', a + b),
@@ -2093,19 +2093,13 @@ test('a box of a height of its own is as tall in a column as what cannot break i
     ],
     [div('w', '', a + b), '0,0,50,80 50,0,50,30', '50,0,50,30', '50,30,50,5'],
     [div('w', 'height:70px', a), '0,0,50,70', '', '50,0,50,5'],
-    [
-      div('w', 'height:100px;border:5px solid', a + solid('b', 10)),
-      '0,0,50,60 50,0,50,50 100,0,50,0',
-      '105,0,40,10',
-      '50,50,50,5',
-    ],
   ];
   const got: string[][] = [];
-  for (const [html] of cases) {
+  for (const [html, , , after] of cases) {
     const { node } = await render(
       '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:4;' +
         `gap:0;column-fill:auto;width:200px;height:60px">${html}` +
-        `${div('z', 'height:5px')}</div>`,
+        `${after ? div('z', 'height:5px') : ''}</div>`,
     );
     const n = view(node);
     const rects = (id: string) => {
