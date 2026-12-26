@@ -12513,8 +12513,15 @@ export class HtmlViewNode extends Node {
     this._followViewport();
     const tree = this._tree;
     if (!tree?.textNodes?.length) return null;
-    const from = unitOfPoint(tree, start, startOffset);
-    const to = unitOfPoint(tree, end, endOffset);
+    let from = unitOfPoint(tree, start, startOffset);
+    let to = unitOfPoint(tree, end, endOffset);
+    // a point between the two halves of a character takes in all of it, as
+    // every engine measures it: half a character is drawn nowhere (WPT's
+    // cssom-view/range-client-rects-surrogate-indexing)
+    if (to > from) {
+      if (splitsPair(tree.text, from)) from -= 1;
+      if (splitsPair(tree.text, to)) to += 1;
+    }
     const shift = this._pageShift();
     const s = this._scale;
     const out: Rect[] = [];
@@ -29275,6 +29282,14 @@ function relativeOffsetOf(box: Box): { x: number; y: number } {
     }
   }
   return { x, y };
+}
+
+/** Whether a place in a text is between the halves of a surrogate pair. */
+function splitsPair(text: string, at: number): boolean {
+  const low = text.charCodeAt(at);
+  if (!(low >= 0xdc00 && low <= 0xdfff) || at === 0) return false;
+  const high = text.charCodeAt(at - 1);
+  return high >= 0xd800 && high <= 0xdbff;
 }
 
 /** Whether a document offset is inside one of a list of runs: sorted,
