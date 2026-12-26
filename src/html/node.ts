@@ -17859,6 +17859,17 @@ export class HtmlViewNode extends Node {
     if (!holder) return null;
     const found = this._measuredBoxOf(tree, holder);
     if (!found || found.box.el !== holder) return null;
+    return this._skippedIn(tree, found.box, holder, element);
+  }
+
+  /** An element's box in the layout of what `holder`, whose box is `held`,
+   *  skips (`_skippedBoxOf`), the holder itself among them. */
+  private _skippedIn(
+    tree: BoxTree,
+    held: Box,
+    holder: Element,
+    element: Element,
+  ): { tree: BoxTree; box: Box } | null {
     const at = treeGeneration();
     let kept = this._skippedTrees;
     if (
@@ -17875,7 +17886,7 @@ export class HtmlViewNode extends Node {
     }
     let side = kept.of.get(holder);
     if (side === undefined) {
-      side = this._layOutSkipped(found.box, holder);
+      side = this._layOutSkipped(held, holder);
       kept.of.set(holder, side);
     }
     if (!side) return null;
@@ -23326,13 +23337,13 @@ export class HtmlViewNode extends Node {
 
   scrollStateOf(element: Element): ElementScroll | null {
     this._prepare(this._width);
-    let box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
+    let box = this._skippedScrollerOf(element) ?? this._scrollerOf(element);
     if (!box) return null;
     // how far what it holds reaches, where what it holds waits: a handler
     // that reads `scrollTop` of what holds none of it settles nothing
     if (this._owes(box)) {
       this._settle();
-      box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
+      box = this._skippedScrollerOf(element) ?? this._scrollerOf(element);
       if (!box) return null;
     }
     const state = scrollStateOf(box);
@@ -23723,7 +23734,10 @@ export class HtmlViewNode extends Node {
   ): ScrollOffset | null {
     this._settle();
     const box = this._scrollerOf(element);
-    if (!box) return this._scrollSkipped(element, to);
+    if (!box || box.style.skipsContents) {
+      const skipped = this._scrollSkipped(element, to);
+      if (skipped || !box) return skipped;
+    }
     this._scrolledBy.add(element);
     const state = scrollStateOf(box);
     const s = this._scale;
@@ -25840,11 +25854,17 @@ export class HtmlViewNode extends Node {
   }
 
   /** An element's box, where it is a scroll container. */
-  /** A scroll container `content-visibility: hidden` skips, as a page's
-   *  read of it lays it out (`_skippedBoxOf`). */
+  /** A scroll container `content-visibility: hidden` skips, or one that
+   *  skips what it holds itself, as a page's read of it lays it out
+   *  (`_skippedBoxOf`). */
   private _skippedScrollerOf(element: Element): Box | null {
     const tree = this._tree;
-    const found = tree && this._skippedBoxOf(tree, element);
+    if (!tree) return null;
+    const own = this._scrollerOf(element);
+    if (own && !own.style.skipsContents) return null;
+    const found = own
+      ? this._skippedIn(tree, own, element, element)
+      : this._skippedBoxOf(tree, element);
     return found && isScroller(found.box) ? found.box : null;
   }
 
