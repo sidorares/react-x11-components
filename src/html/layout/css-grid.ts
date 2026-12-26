@@ -103,9 +103,7 @@ import type { FontsLike } from './inline.js';
 import {
   centralBaseline,
   dominantBaselineOf,
-  dominantLift,
   firstAlignedBaselineIn,
-  firstBaselineIn,
   lastAlignedBaselineIn,
   itemBaselineOf,
   mirroredBaselineIn,
@@ -488,7 +486,7 @@ export function alignColumnBaselines(
    *  lane it was placed in. */
   columnOf: (item: Item) => number = (item) => item.col,
   /** The text engine, which a vertical item's central baseline is worked
-   *  out with (`dominantLift`); none lines it up by its alphabetic one. */
+   *  out with (`firstAlignedBaselineIn`); none lines it up by its alphabetic one. */
   fonts: FontsLike | null = null,
   /** Whether an item's width turns on a column its content sizes, which its
    *  baseline would size in turn: it takes no part (CSS Grid 1, 11.5). */
@@ -536,14 +534,13 @@ export function alignColumnBaselines(
       ? null
       : last
         ? lastAlignedBaselineIn(frame, fonts)
-        : firstBaselineIn(frame);
+        : firstAlignedBaselineIn(frame, fonts);
     if (frame) {
       const turn = frameTurn(frame);
       if (found !== null) {
-        const lift = fonts && !last ? dominantLift(fonts, own) : 0;
         at = pageRectOf(
           frame,
-          { x: frame.x, y: found - lift, width: 0, height: 0 },
+          { x: frame.x, y: found, width: 0, height: 0 },
           turn,
         ).x;
       }

@@ -95,6 +95,7 @@ import {
   FRAMES,
   framed,
   inFrame,
+  liftOf,
   setUpright,
   uprightInMixed,
 } from './writing.js';
@@ -317,7 +318,7 @@ export interface EmphasisRoom {
 
 export function emphasisRoom(fonts: FontsLike, run: DocumentRun): EmphasisRoom {
   const size = (run.size ?? 16) / 2;
-  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.emphasis}`;
+  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.emphasis}|${centralLines}`;
   let cache = EMPHASIS_ROOMS.get(fonts);
   if (!cache) {
     cache = new Map();
@@ -339,6 +340,7 @@ export function emphasisRoom(fonts: FontsLike, run: DocumentRun): EmphasisRoom {
       .match(run.family ?? '', options as never)
       .metrics(options.size);
     face = { ascent: own.ascent, descent: own.descent };
+    if (centralLines) face = wholePixels(face);
     // the line the mark is set on, an annotation's strut (`strutOf`)
     const small = fonts
       .match(run.family ?? '', { ...options, size } as never)
@@ -1868,8 +1870,21 @@ function sameStarts(a: readonly LineBox[], b: readonly LineBox[]): boolean {
   );
 }
 
-/** The lines of a block's inline content, gathered into `items`. */
+/** The lines of a block's inline content, gathered into `items`, their
+ *  leading shared as the block's dominant baseline has it
+ *  (`centralLines`). */
 function linesOf(
+  block: Box,
+  options: InlineOptions,
+  items: Item[],
+  floatCount: number,
+): InlineResult {
+  return withCentralLines(block.style, () =>
+    layLinesOf(block, options, items, floatCount),
+  );
+}
+
+function layLinesOf(
   block: Box,
   options: InlineOptions,
   items: Item[],
@@ -6318,6 +6333,29 @@ export function centralBaseline(style: ComputedStyle): boolean {
   );
 }
 
+/** Whether the lines being laid out have the central baseline for their
+ *  dominant one, which their leading is shared about (`ascentOnLine`). */
+let centralLines = false;
+
+/** What `lay` comes to with `centralLines` as `style` has it. What an
+ *  atomic on a line holds is laid out in the middle of that line, in a
+ *  writing mode of its own. */
+export function withCentralLines<T>(style: ComputedStyle, lay: () => T): T {
+  const was = centralLines;
+  centralLines = hasCentralLines(style);
+  try {
+    return lay();
+  } finally {
+    centralLines = was;
+  }
+}
+
+/** Whether a line in `style` has the central baseline for its dominant one:
+ *  a vertical one whose text is not set sideways. */
+function hasCentralLines(style: ComputedStyle): boolean {
+  return style.writingMode !== 'horizontal-tb' && centralBaseline(style);
+}
+
 /** How far a vertical box's dominant baseline is above the alphabetic one
  *  its frame lays its lines out on: the central one's lift where its text
  *  is not set sideways (`centralBaseline`), and none for a horizontal box,
@@ -6340,19 +6378,26 @@ function offCentre(fonts: FontsLike, box: Box): boolean {
   );
 }
 
-/** How far a font's central baseline is above its alphabetic one: half
- *  way between its ascent and its descent. */
+/** How far a font's central baseline is above its alphabetic one
+ *  (`liftOf`). */
 function centralLift(fonts: FontsLike, style: ComputedStyle): number {
-  const face = faceExtent(fonts, style);
-  return (face.ascent - face.descent) / 2;
+  return liftOf(faceExtent(fonts, style));
+}
+
+/** A face's reach about its baseline as a line with a central one takes it
+ *  (`ascentOnLine`). */
+function wholePixels(face: InlineDecoration): InlineDecoration {
+  return {
+    ascent: Math.round(face.ascent),
+    descent: Math.round(face.descent),
+  };
 }
 
 /** How far an atomic set by its middle on its parent's central baseline is
  *  raised above the parent's alphabetic one (`atomicRaise`). */
 function centred(fonts: FontsLike, box: Box, parent: ComputedStyle): number {
   const h = box.height + box.marginTop + box.marginBottom;
-  const face = faceExtent(fonts, parent);
-  return (face.ascent - face.descent) / 2 + h / 2 - atomicBaseline(box);
+  return centralLift(fonts, parent) + h / 2 - atomicBaseline(box);
 }
 
 /**
@@ -8545,17 +8590,34 @@ export function faceExtentOf(
 }
 
 function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
+  const { byStyle } = faceExtentsOf(fonts);
+  let extent = byStyle.get(style);
+  if (extent) return extent;
+  extent = exactExtent(fonts, style);
+  // about a central baseline, in whole pixels (`ascentOnLine`)
+  if (hasCentralLines(style)) extent = wholePixels(extent);
+  byStyle.set(style, extent);
+  return extent;
+}
+
+/** What `FACE_EXTENTS` keeps for a font manager. */
+function faceExtentsOf(fonts: FontsLike) {
   let cache = FACE_EXTENTS.get(fonts);
   if (!cache) {
     cache = { byStyle: new WeakMap(), byFace: new Map() };
     FACE_EXTENTS.set(fonts, cache);
   }
-  let extent = cache.byStyle.get(style);
-  if (extent) return extent;
+  return cache;
+}
+
+/** A style's face's ascent and descent as the face has them, whatever its
+ *  lines' dominant baseline is. */
+function exactExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
+  const { byFace } = faceExtentsOf(fonts);
   // the font the text is set in, at the size `font-size-adjust` sets it
   const size = style.textSize;
   const key = `${style.fontFamily}|${size}|${style.fontWeight}|${style.fontStyle}`;
-  extent = cache.byFace.get(key);
+  let extent = byFace.get(key);
   if (!extent) {
     try {
       const m = fonts
@@ -8569,10 +8631,9 @@ function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
     } catch {
       extent = { ascent: size * 0.8, descent: size * 0.2 };
     }
-    if (cache.byFace.size > 64) cache.byFace.clear();
-    cache.byFace.set(key, extent);
+    if (byFace.size > 64) byFace.clear();
+    byFace.set(key, extent);
   }
-  cache.byStyle.set(style, extent);
   return extent;
 }
 
@@ -9651,8 +9712,9 @@ function smallCapsPieces(
 
 /**
  * The characters a vertical line sets upright (CSS Writing Modes 4, 5.1):
- * every one but white space under `text-orientation: upright`, and under
- * `mixed` those whose orientation is upright (`uprightInMixed`); none in a
+ * every one under `text-orientation: upright`, a space among them where its
+ * face says how long one is down a line (`spaceDown`), and under `mixed`
+ * those whose orientation is upright (`uprightInMixed`); none in a
  * `sideways-*` mode or under `sideways`, whose glyphs the frame's turn sets
  * on their sides. Each is a run of its own, with a mark or a joiner after
  * it, spaced out to an em, which is how far a vertical line advances over
@@ -9954,6 +10016,12 @@ function uprightPieces(
   const own = item.run.letterSpacing ?? 0;
   let from = 0;
   let any = false;
+  let spaces: boolean | null = null;
+  /** Whether the face says how long a space is down a line, which a browser
+   *  steps it by, and draws what glyph it has for one: most have none, and
+   *  a space is as long there as across. */
+  const spaceDown = (): boolean =>
+    (spaces ??= cellLengthOf(cellGlyph(fonts, item.run, ' ')) !== null);
   const piece = (to: number, upright: boolean): void => {
     if (to === from) return;
     const chars = text.slice(from, to);
@@ -9972,7 +10040,7 @@ function uprightPieces(
       const features = withoutAlternates(item.run.features);
       const glyphRun =
         features === item.run.features ? item.run : { ...item.run, features };
-      const glyph = uprightGlyph(fonts, glyphRun, chars);
+      const glyph = cellGlyph(fonts, glyphRun, chars);
       // as long down the line as the face's vertical advance for it, which
       // its `vmtx` says, and an em where it has none (CSS Writing Modes 4,
       // 5.1), and a hair under, which the line's rounding of each run's
@@ -9992,7 +10060,11 @@ function uprightPieces(
   };
   for (let at = 0; at < text.length;) {
     const cp = text.codePointAt(at)!;
-    const upright = all ? !SPACE_LIKE.test(text[at]) : uprightInMixed(cp);
+    const upright = all
+      ? !SPACE_LIKE.test(text[at]) ||
+        cp === 0x3000 ||
+        ((cp === 0x20 || cp === 0xa0) && spaceDown())
+      : uprightInMixed(cp);
     let end = at + (cp > 0xffff ? 2 : 1);
     if (!upright) {
       at = end;
@@ -10093,6 +10165,45 @@ function uprightGlyph(
     kept.set(key, glyph);
   }
   return glyph;
+}
+
+/** What an upright cell of `chars` is drawn from. A layout hangs a space it
+ *  ends on and draws no glyph of it, so a space is laid out with a character
+ *  after it, which is left out — and not as a no-break one, whose glyph is
+ *  another, with no vertical form (WPT's text-orientation-upright-vrl-100). */
+function cellGlyph(
+  fonts: FontsLike,
+  run: TextRun,
+  chars: string,
+): TextLayoutLike {
+  if (chars !== ' ') return uprightGlyph(fonts, run, chars);
+  const laid = uprightGlyph(fonts, run, ' !');
+  let space = SPACE_GLYPHS.get(laid);
+  if (!space) SPACE_GLYPHS.set(laid, (space = firstGlyphOf(laid)));
+  return space;
+}
+
+const SPACE_GLYPHS = new WeakMap<TextLayoutLike, TextLayoutLike>();
+
+/** A layout with its first glyph alone, or as it is where its engine hands
+ *  over no glyphs. */
+function firstGlyphOf(laid: TextLayoutLike): TextLayoutLike {
+  const [line] = laid.lines;
+  const placed = line?.runs[0] as
+    { start: number; run?: { glyphs?: readonly { ax: number }[] } } | undefined;
+  const glyph = placed?.run?.glyphs?.[0];
+  if (!placed || !glyph) return laid;
+  const width = glyph.ax;
+  const first = {
+    ...placed,
+    width,
+    end: placed.start + 1,
+    run: { ...placed.run, glyphs: [glyph], width },
+  };
+  return Object.create(laid, {
+    width: { value: width },
+    lines: { value: [{ ...line, width, runs: [first] }] },
+  }) as TextLayoutLike;
 }
 
 const GLYPHS = new WeakMap<FontsLike, Map<string, TextLayoutLike>>();
@@ -12995,17 +13106,23 @@ export function strutOf(
       return NO_EXTENT;
     }
     const target = style.lineHeight as number;
-    const ascent = ascentOnLine(0, 0, target);
+    const ascent = ascentOnLine(0, 0, target, hasCentralLines(style));
     return { ascent, descent: target - ascent };
   }
-  const face = faceExtent(fonts, style);
+  // the exact one, which `ascentOnLine` rounds where it has to
+  const face = exactExtent(fonts, style);
   const target =
     style.lineHeight === 'normal'
       ? naturalLineHeight(fonts, style)
       : style.lineHeightIsLength
         ? (style.lineHeight as number)
         : (style.lineHeight as number) * style.fontSize;
-  const ascent = ascentOnLine(face.ascent, face.descent, target);
+  const ascent = ascentOnLine(
+    face.ascent,
+    face.descent,
+    target,
+    hasCentralLines(style),
+  );
   return { ascent, descent: target - ascent };
 }
 
@@ -13021,12 +13138,32 @@ export function strutOf(
  * 15 and 2px under. Split evenly, that box reached half a pixel above the
  * 12px strut beside it, whose 4px of leading divides, and every such line
  * came out 18.5px tall.
+ *
+ * On a line with a central baseline Blink takes the face's ascent and
+ * descent in whole pixels, and so the baseline (`centralLift`): half a line
+ * of a whole number of pixels, whatever the font. Rounded about the exact
+ * alphabetic one, the central one was up to a pixel off the line's middle,
+ * by another amount in each size of font, and so were the items a flex box
+ * or a grid lines up by it (WPT's flex-align-baseline-001 to -003).
+ *
+ * A line as tall as its face is, which `line-height: normal` makes one, has
+ * no leading to take back, though the face in whole pixels may be taller:
+ * DejaVu Sans is 18.625px tall at 16px, and 15 and 4 in whole ones. Blink's
+ * is 19 there, its normal line whole as well, where ours keeps the engine's
+ * height; taken for a line shorter than its face, it had its text a pixel
+ * out of it.
  */
 export function ascentOnLine(
   ascent: number,
   descent: number,
   height: number,
+  central = centralLines,
 ): number {
+  if (central) {
+    const face = wholePixels({ ascent, descent });
+    const own = ascentOnLine(face.ascent, face.descent, height, false);
+    return height - ascent - descent < -1e-6 ? own : Math.max(own, face.ascent);
+  }
   return ascent + Math.floor((height - ascent - descent) / 2 + 1e-6);
 }
 

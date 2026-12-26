@@ -5780,12 +5780,14 @@ class Builder {
         // and a cell, whose content is laid out across the page as a
         // horizontal block's is (CSS Writing Modes 4, 7.3)
         kind === 'table-cell' ||
+        // and a table, whose rows run down the page
+        kind === 'table' ||
         (kind === 'flex' && style.grid && !subgridsIn(style, into)) ||
         (kind === 'flex' && !style.grid)) &&
       holdsTurnBack(flowModeAround(into), style, into) &&
       this._inOrthogonal(into)
     ) {
-      // and a horizontal one, a block or a grid, in such a flow's frame,
+      // and a horizontal one, a block, a table or a grid, in such a flow's frame,
       // whose own frame turns back what that one turned (`makeFrame`'s
       // `back`)
       this._turnBack.set(box, flowModeAround(into));
