@@ -456,7 +456,7 @@ test('a text area wraps its lines whatever the white space of the text around it
   );
   const el = view(node);
   const style = (id: string) =>
-    el.computedStyle(findById(el.document, id) as never)!.whiteSpace;
+    el.computedStyle(findById(el.document, id) as never)!['white-space'];
   assert.equal(style('in'), 'pre-wrap');
   assert.equal(style('off'), 'pre');
   const [out, inside, off] = ['out', 'in', 'off'].map((id) => boxOf(el, id));
