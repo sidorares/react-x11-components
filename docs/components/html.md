@@ -315,6 +315,11 @@ when:
     them, so they read as one reused: `domainLookup…` and `connect…` are
     `fetchStart`, and `nextHopProtocol` is `http/1.1`, whatever undici
     spoke.
+  - **A page's own request says what its network says of it**
+    (`FetchResponse`): when its first informational response came
+    (`interimAt`), which is `firstInterimResponseStart` and `responseStart`,
+    and the cache that answered it (`cached`), which is a `deliveryType` of
+    `cache`, for a body a 304 let be used again as well.
   - **Another origin shows what it lets the page see.** Its times, its
     `transferSize` and its `serverTiming` need its `Timing-Allow-Origin`, at
     every hop, and `null` is what it names once a redirect has left the
@@ -991,7 +996,12 @@ at its file's default, and every heading of a page set in a variable font
 was the regular on macOS. A rule that declares one weight, or none, says
 nothing about an axis, and its face is set as the engine sets it. A browser
 also emboldens a face asked for a weight past its range — the 900 above —
-and that is not done: the text is the 500. A form control's text is its
+and that is not done: the text is the 500.
+A face declared at one weight under 600 and asked for a bold one, which a
+browser would embolden, is left for the engine to make as bold as it can,
+and under `font-synthesis-weight: none` or `font-synthesis: none` it is set
+at the weight its rule declares.
+A form control's text is its
 widget's, which is handed the family and the weight and no axis.
 
 **And at the width.** `font-stretch` — a keyword or a percentage — is a
@@ -4555,6 +4565,7 @@ history, as a tab's, and keeps its `opener` across them.
 | `referrer`    | The address of what opened it, or null with `noreferrer`.                                     |
 | `post`        | The form to post, where a form's `target` opened it.                                          |
 | `closed`      | Whether it has closed or is closing.                                                          |
+| `downloads`   | Whether it may save a file. Where not, `HtmlNetwork.html`'s `refuse` gives up an attachment.  |
 | `close()`     | The user closed it: its document unloads, and the page's `closed` reads true.                 |
 | `onClose(fn)` | The page closed it. Stop showing it.                                                          |
 | `onFocus(fn)` | A script asked for it to come to the front.                                                   |
@@ -5651,6 +5662,7 @@ has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 - `navigator.getBattery()` (Battery Status API): `devices.battery`, else the specification's default values, what a user agent answers that cannot tell.
 - `navigator.share()` and `canShare()` (Web Share API): `devices.share`, handed the data and each file's bytes after a press of the user's; with none, a share passes every check and is aborted.
 - `navigator.install()` (Web Install, tentative): every check, then aborted, since nothing here installs a web app.
+- `navigator.getGamepads()` (Gamepad): no gamepad is read, so the list is empty and `gamepadconnected` never fires; `Gamepad`, `GamepadButton`, `GamepadHapticActuator` and `GamepadEvent` are there to be found.
 - `window.viewport` (CSS Viewport 1): one segment, the viewport, and null in a frame.
 
 A folding screen is `foldingScreen` (`HtmlDisplay`): its `posture`, and the `features` across the viewport, each a fold or hinge `vertical` or `horizontal` at an `offset` with a `maskLength`, in CSS pixels.
@@ -6092,6 +6104,9 @@ plays a playlist from its URL. Where the answer for MP4 is not `''` either,
 `canPlayMedia` answers for the platform's player, where
 `useSupports('mediaPlayback')` says there is one; the example browser hands
 it on.
+Where the player is not asked, it goes by the codecs: `'probably'` for those
+every Mac decodes, `'maybe'` for one only some do or a type that names none,
+and `''` for one none does.
 
 **A source's codecs are the player's to judge.** A page lists a video's AV1
 file before its H.264 one, and AVFoundation decodes AV1 only on a Mac with
@@ -8949,6 +8964,9 @@ The root's `overscroll-behavior` is the viewport's: `contain` or `none` on an
 axis keeps a wheel the viewport has no room for on that axis from scrolling
 what is around the document, a frame's page around a frame among them.
 A scroll container's own is not acted on yet: a wheel goes on past it.
+`scroll-axis-lock: none` lets a wheel move a scroll container on both axes at
+once, and the root element's the viewport, where a gesture mostly along one
+axis is kept to it under `auto`, its initial value.
 `overflow-clip-margin` moves the edge `clip` and paint containment cut at: out
 from the box it names by its length, or in where the length is negative, the
 rounded corners moving out as a browser's do.
@@ -13513,8 +13531,11 @@ takes many, Ctrl or Cmd adds it or takes it away, and Shift selects every
 option from the one last pressed. Each change is told as `input` and
 `change`. A single-select list box selects none of its options until one is
 pressed, where a drop-down box shows its first. It has no widget, and the
-palette has no look for it, so one the page leaves alone is the web's. The
-keyboard does not move its selection, and an `<optgroup>` draws no label.
+palette has no look for it, so one the page leaves alone is the web's.
+The arrow keys, Page Up, Page Down, Home and End move its selection and
+scroll to show it, and Shift extends it in one that takes many.
+In a vertical writing mode the arrows are the left and right ones.
+Typing does not find an option, and an `<optgroup>` draws no label.
 
 **A list box at `appearance: base-select` is a customizable select's**
 (CSS UI 4), as Chrome 158 draws one.

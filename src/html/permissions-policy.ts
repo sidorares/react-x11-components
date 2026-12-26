@@ -174,6 +174,9 @@ export interface ContainerAttributes {
   readonly allowfullscreen: boolean;
   /** The frame's declared origin (7.2), `'null'` for an opaque one. */
   readonly declared: string;
+  /** The `data:` URL its `src` names, whose origin is the opaque one of the
+   *  document it brings and of no other: `'src'` is that document. */
+  readonly data?: string;
 }
 
 /**

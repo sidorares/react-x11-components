@@ -54,6 +54,9 @@ export interface FaceSettings {
     italic: boolean | Slant,
     stretch: number,
     angle?: number | null,
+    /** False where no bold is made of a lighter face
+     *  (`font-synthesis-weight: none`). */
+    emboldens?: boolean,
   ): FaceSetting | null;
   /** A family list from its first available font on, which is the one a
    *  face asked for by the list is measured by (`WebFonts.primary`). */
@@ -104,6 +107,7 @@ interface FaceAsked {
   style: 'normal' | 'italic';
   stretch: number;
   angle: number | null;
+  emboldens: boolean;
   key: string;
 }
 
@@ -116,13 +120,15 @@ function faceAsked(
   const stretch = run.stretch ?? style.stretch ?? 100;
   const angle = angleOfRun(run, style);
   const width = typeof stretch === 'number' ? stretch : 100;
+  const emboldens = (run.synthesizesBold ?? style.synthesizesBold) !== false;
   return {
     weight,
     slant,
     style: (run.style ?? style.style) === 'italic' ? 'italic' : 'normal',
     stretch: width,
     angle,
-    key: `${weight}|${slant}|${width}|${angle}`,
+    emboldens,
+    key: `${weight}|${slant}|${width}|${angle}|${emboldens}`,
   };
 }
 
@@ -149,7 +155,14 @@ function aspectOf(
   const fallback =
     metric === 'cap-height' ? 0.7 : metric === 'ic-width' ? 1 : 0.5;
   const setting = faces.active
-    ? faces.setting(list, at.weight, at.slant, at.stretch, at.angle)
+    ? faces.setting(
+        list,
+        at.weight,
+        at.slant,
+        at.stretch,
+        at.angle,
+        at.emboldens,
+      )
     : null;
   const family = setting?.family ?? list;
   const size = 100;
@@ -265,7 +278,14 @@ function adjustedByFace(
       let found = glyphs.get(key);
       if (found === undefined) {
         const setting = faces.active
-          ? faces.setting(list, at.weight, at.slant, at.stretch, at.angle)
+          ? faces.setting(
+              list,
+              at.weight,
+              at.slant,
+              at.stretch,
+              at.angle,
+              at.emboldens,
+            )
           : null;
         try {
           found = engine.match(setting?.family ?? list, {
@@ -387,6 +407,7 @@ export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
                 slantOfRun(run, style),
                 typeof stretch === 'number' ? stretch : 100,
                 angleOfRun(run, style),
+                run.synthesizesBold !== false,
               )
             : null;
         const metrics = setting?.metrics ?? null;
