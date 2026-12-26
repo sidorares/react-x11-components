@@ -9825,6 +9825,11 @@ A custom property that runs from or to no value, its guaranteed-invalid value,
 has none through that half of a discrete run, as one that is an `attr()` of a
 type its attribute is no value of.
 An element whose `display` goes to `none` starts no transition, but where
+A property nothing here lays out, `baseline-source` or
+`text-underline-position`, runs so by its own name as well as by `all`.
+`text-indent` is one value, its length and its keywords: from `0px each-line`
+to `50px hanging` nothing runs, and a frame that adds one onto a value with
+other keywords replaces it.
 `display` itself runs with `allow-discrete`, which keeps its box, and what
 runs beside it, to the end of the run: a popover or a menu faded out as it is
 hidden.
@@ -11330,8 +11335,9 @@ Not yet: an inline box on the first line whose own background reads
 A block whose first line is a child's, as a `<div>`'s is its first
 paragraph's, hands the style down to it.
 An element on the line with a colour of its own, a link, keeps it.
-The line's font properties, spacing and `vertical-align` are not applied: each
-would change where the line ends.
+Its font properties, its line height and its letter and word spacing set the
+line, and move where it ends.
+Not yet: its `vertical-align`.
 
 **Selection:** `::selection` sets the band under selected text and the colour
 the text is drawn in (CSS Pseudo 4).
