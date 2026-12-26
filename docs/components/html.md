@@ -6069,6 +6069,9 @@ plays a playlist from its URL. Where the answer for MP4 is not `''` either,
 `canPlayMedia` answers for the platform's player, where
 `useSupports('mediaPlayback')` says there is one; the example browser hands
 it on.
+Where the player is not asked, it goes by the codecs: `'probably'` for those
+every Mac decodes, `'maybe'` for one only some do or a type that names none,
+and `''` for one none does.
 
 **A source's codecs are the player's to judge.** A page lists a video's AV1
 file before its H.264 one, and AVFoundation decodes AV1 only on a Mac with
