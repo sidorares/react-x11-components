@@ -4496,11 +4496,25 @@ const PLAYABLE = new Set([
  */
 export type PlatformPlays = (type: string) => boolean | null;
 
-/** Whether a MIME type names its codecs, which a player's yes to makes
- *  `'probably'` rather than `'maybe'`. */
-function namesCodecs(type: string): boolean {
-  return /;\s*codecs\s*=/i.test(type);
+/** The codecs a MIME type names in its `codecs` parameter (RFC 6381), which
+ *  a player's yes to makes `'probably'` rather than `'maybe'`. */
+function codecsNamed(type: string): string[] {
+  const m = /;\s*codecs\s*=\s*(?:"([^"]*)"|([^;\s]*))/i.exec(type);
+  return (m?.[1] ?? m?.[2] ?? '')
+    .split(',')
+    .map((codec) => codec.trim())
+    .filter(Boolean);
 }
+
+/** The codecs macOS's player decodes on every Mac, by how each starts: H.264,
+ *  HEVC, MPEG-4 Part 2, AAC and MP3, AC-3 and its like, ALAC, FLAC, AMR and a
+ *  WAV's PCM. */
+const DECODED =
+  /^(?:avc[13]\.|hvc1|hev1|mp4v\.20|mp4a\.(?:40|67|69|6b)|mp3$|ac-3|ec-3|alac|flac|samr|sawb|1$)/i;
+/** And those that depend on the Mac, AV1, VP9 and Dolby Vision, or that
+ *  name no profile. */
+const DECODED_BY_SOME =
+  /^(?:av01\.|vp09\.|vp9|dvh[1e]|dva[1v]|avc[13]$|mp4[av]$)/i;
 
 /**
  * What a media element's `canPlayType` answers where the platform's player
@@ -4508,8 +4522,10 @@ function namesCodecs(type: string): boolean {
  * hands in what the player says (`platform`, core's `canPlayMediaType`),
  * that decides: `''` where it cannot play the type, `'probably'` where it
  * can and the type names its codecs, `'maybe'` where it names none.
- * Otherwise `'maybe'` for a type it has a reader for — no codec checked —
- * and `''` for the rest. A page asks before it loads a stream (an HLS
+ * Otherwise by its container and its codecs, as every Mac has them: `''`
+ * for a container it has no reader for, or a codec none decodes,
+ * `'probably'` where every one decodes all it names, and `'maybe'` where it
+ * names none or one only some do. A page asks before it loads a stream (an HLS
  * player `MediaSource` supports no type for sets the playlist as the `src`
  * only where this is not `''`), and before it picks one of its sources.
  */
@@ -4521,8 +4537,14 @@ export function canPlayMedia(
   if (!media) return '';
   const plays = platform?.(type) ?? null;
   if (plays === false) return '';
-  if (plays === true) return namesCodecs(type) ? 'probably' : 'maybe';
-  return PLAYABLE.has(media) ? 'maybe' : '';
+  const codecs = codecsNamed(type);
+  if (plays === true) return codecs.length ? 'probably' : 'maybe';
+  if (!PLAYABLE.has(media)) return '';
+  if (!codecs.length) return 'maybe';
+  if (codecs.every((codec) => DECODED.test(codec))) return 'probably';
+  return codecs.every((c) => DECODED.test(c) || DECODED_BY_SOME.test(c))
+    ? 'maybe'
+    : '';
 }
 
 /**
