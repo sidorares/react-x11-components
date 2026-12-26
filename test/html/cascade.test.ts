@@ -24,11 +24,14 @@ import {
   supportsCondition,
 } from '../../src/html/css/parse.js';
 import {
-  INHERITED,
-  ROUND_CORNERS,
+  animatedFields,
   applyDeclaration,
+  declaredProperties,
   inherit,
+  INHERITED,
   initialStyle,
+  isInherited,
+  ROUND_CORNERS,
 } from '../../src/html/css/style.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import { isTransparent, parseColor } from '../../src/html/css/values.js';
@@ -795,6 +798,37 @@ test('place-content goes back with its two longhands', async () => {
       style,
     );
   });
+});
+
+test('unset, and a var() with no value, inherit for every property that inherits', async () => {
+  // CSS Cascade 4, 7.3.3: `text-shadow: unset` dropped the shadow around it,
+  // as `caption-side`, `tab-size` and `text-underline-offset` did theirs
+  const fields = new Set<string>(INHERITED);
+  for (const name of declaredProperties()) {
+    // one name that is another's is read as that one
+    if (name.startsWith('-') || name === 'font-width') continue;
+    const sets = animatedFields(name);
+    if (!sets?.length || !sets.every((field) => fields.has(field))) continue;
+    assert.ok(isInherited(name), name);
+  }
+  const { node } = await render(
+    '<div style="text-shadow:1px 2px red;caption-side:bottom;tab-size:3;' +
+      'text-underline-offset:4px"><p id="a" style="text-shadow:unset;' +
+      'caption-side:unset;tab-size:unset;text-underline-offset:unset"></p>' +
+      '<p id="b" style="text-shadow:var(--no);caption-side:var(--no);' +
+      'tab-size:var(--no);text-underline-offset:var(--no)"></p></div>',
+  );
+  const el = view(node);
+  for (const id of ['a', 'b']) {
+    const style = el.computedStyle(findById(el.document, id)!)!;
+    assert.deepEqual(
+      ['text-shadow', 'caption-side', 'tab-size', 'text-underline-offset'].map(
+        (name) => style[name],
+      ),
+      ['rgb(255, 0, 0) 1px 2px 0px', 'bottom', '3', '4px'],
+      id,
+    );
+  }
 });
 
 test('all whose var() has no value goes back as though unset, and a var() that comes to revert leaves what the cascade reached', async () => {
