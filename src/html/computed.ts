@@ -197,7 +197,7 @@ function spacingText(
   return `calc(${percent} ${fixed < 0 ? '-' : '+'} ${px(Math.abs(fixed), scale)})`;
 }
 
-function px(device: number, scale: number): string {
+export function px(device: number, scale: number): string {
   return `${digits6(device / scale)}px`;
 }
 
@@ -563,25 +563,35 @@ function animationProperties(
 
 /**
  * A computed `transform` as a list of functions CSS reads back, in CSS
- * pixels: what `commitStyles` writes into a `style` attribute. A function
- * an animation interpolates is kept as the function it is, and a matrix
- * that is no function's is `matrix()`, or `matrix3d()` out of the plane.
+ * pixels: what a typed value of it is, every translation, scale and turn
+ * the general function of its kind, and with `written` what `commitStyles`
+ * writes into a `style` attribute, each the function it was written as. A
+ * matrix that is no function's is `matrix()`, or `matrix3d()` out of the
+ * plane.
  */
 export function cssomTransform(
   list: readonly TransformFunction[] | null,
   scale: number,
+  written = false,
 ): string {
   if (!list?.length) return 'none';
   const n = (v: number) => num(v);
   return list
     .map((fn) => {
       if ('by' in fn) {
-        const [x, y] = fn.by;
-        return fn.z
-          ? `translate3d(${len(x, scale)}, ${len(y, scale)}, ${px(fn.z, scale)})`
-          : `translate(${len(x, scale)}, ${len(y, scale)})`;
+        const [x, y] = fn.by.map((v) => len(v, scale));
+        const z = fn.z === undefined ? null : px(fn.z, scale);
+        if (written && fn.along) {
+          const by = fn.along === 'x' ? x : fn.along === 'y' ? y : z;
+          return `translate${fn.along.toUpperCase()}(${by})`;
+        }
+        if (z !== null) return `translate3d(${x}, ${y}, ${z})`;
+        // the second length left out at nothing, as a specified value's is
+        return written && fn.by[1] === 0
+          ? `translate(${x})`
+          : `translate(${x}, ${y})`;
       }
-      if (fn.fn) return primitiveText(fn.fn, scale);
+      if (fn.fn) return primitiveText(fn.fn, scale, written);
       if ('matrix' in fn) {
         const [a, b, c, d, e, f] = fn.matrix;
         return `matrix(${[a, b, c, d, e / scale, f / scale].map(n).join(', ')})`;
@@ -651,17 +661,35 @@ function referenceBoxOf(
   };
 }
 
-function primitiveText(fn: Primitive, scale: number): string {
+function primitiveText(fn: Primitive, scale: number, written: boolean): string {
   switch (fn.kind) {
     case 'scale':
-      return fn.z !== undefined && fn.z !== 1
-        ? `scale3d(${num(fn.x)}, ${num(fn.y)}, ${num(fn.z)})`
+      if (written && fn.along) {
+        const by = fn.along === 'x' ? fn.x : fn.along === 'y' ? fn.y : fn.z!;
+        return `scale${fn.along.toUpperCase()}(${num(by)})`;
+      }
+      if (fn.z !== undefined) {
+        return `scale3d(${num(fn.x)}, ${num(fn.y)}, ${num(fn.z)})`;
+      }
+      return written && fn.x === fn.y
+        ? `scale(${num(fn.x)})`
         : `scale(${num(fn.x)}, ${num(fn.y)})`;
     case 'rotate':
-      return `rotate(${num(fn.angle)}deg)`;
     case 'rotate3d':
-      return `rotate3d(${num(fn.x)}, ${num(fn.y)}, ${num(fn.z)}, ${num(fn.angle)}deg)`;
+      if (written && fn.along) {
+        return `rotate${fn.along.toUpperCase()}(${num(fn.angle)}deg)`;
+      }
+      if (fn.kind === 'rotate3d') {
+        return `rotate3d(${num(fn.x)}, ${num(fn.y)}, ${num(fn.z)}, ${num(fn.angle)}deg)`;
+      }
+      return fn.solid
+        ? `rotate3d(0, 0, 1, ${num(fn.angle)}deg)`
+        : `rotate(${num(fn.angle)}deg)`;
     case 'skew':
+      if (fn.along) {
+        const by = fn.along === 'x' ? fn.x : fn.y;
+        return `skew${fn.along.toUpperCase()}(${num(by)}deg)`;
+      }
       return `skew(${num(fn.x)}deg, ${num(fn.y)}deg)`;
     case 'perspective':
       return fn.depth === null
@@ -1584,7 +1612,8 @@ function cssomAt(
         ? overflowXY[0]
         : `${overflowXY[0]} ${overflowXY[1]}`,
     cursor: cursorText(style.cursor),
-    'pointer-events': style.pointerEvents,
+    'pointer-events':
+      style.passiveInherited['pointer-events'] ?? style.pointerEvents,
     'user-select': style.userSelect,
     isolation: style.isolation,
     'mix-blend-mode': style.mixBlendMode,
