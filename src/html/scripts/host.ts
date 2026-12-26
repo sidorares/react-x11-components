@@ -1418,6 +1418,17 @@ export interface HandleInternals {
     data: Uint8Array | Uint8ClampedArray;
     space?: 'display-p3';
   } | null;
+  /** The drawing an image element shows, drawn at a size and read back, or
+   *  null where it shows none (`HtmlViewNode.imagePixelsAt`). */
+  imagePixelsAt?(
+    element: Element,
+    width: number,
+    height: number,
+  ): Promise<{
+    width: number;
+    height: number;
+    data: Uint8Array;
+  } | null> | null;
   /** What a page reads of an `<img>`: `complete` and its kin
    *  (`HtmlViewNode.imageState`). */
   imageState(element: Element): {
@@ -12625,6 +12636,36 @@ export class DomHost {
         return null;
       },
     ],
+    // the drawing an image element shows, drawn at the size a bitmap of it
+    // is asked for at (`createImageBitmap`): told as a decoded image is,
+    // and false where it shows no drawing the page may read
+    [
+      'imageRaster',
+      function (op, a, b, c, d) {
+        const id = Number(a);
+        const el = this._node(b) as Element;
+        const [width, height] = text(c).split(',').map(Number);
+        const drawn = this._imageDrawn(el);
+        if (!drawn?.imageState?.(el)?.response || !this._imageClean(el)) {
+          return false;
+        }
+        const raster = drawn.imagePixelsAt?.(el, width, height);
+        if (!raster) return false;
+        const tell = (size: string, data: string) => {
+          if (!this._disposed) {
+            this.entries?.call('__imageDecoded', [id, size, data, '']);
+          }
+        };
+        void raster.then(
+          (made) =>
+            made
+              ? tell(`${made.width},${made.height}`, base64Of(made.data))
+              : tell('', ''),
+          () => tell('', ''),
+        );
+        return true;
+      },
+    ],
     // a colour a page names, as straight RGBA bytes
     // a canvas's colours, read as CSS reads one (`css/color.ts`), which
     // keeps to its grammar where ntk's reader is lenient, and closes what
@@ -12653,8 +12694,13 @@ export class DomHost {
       'canvasFilter',
       function (op, a, b, c, d) {
         return (
-          parseFilter(text(a), { em: 10, rem: 16, vw: 0, vh: 0, scale: 1 }) !==
-          undefined
+          parseFilter(canvasColorValue(text(a)), {
+            em: 10,
+            rem: 16,
+            vw: 0,
+            vh: 0,
+            scale: 1,
+          }) !== undefined
         );
       },
     ],
@@ -12663,7 +12709,7 @@ export class DomHost {
     [
       'canvasFilterOf',
       function (op, a, b, c, d) {
-        const list = parseFilter(text(a), {
+        const list = parseFilter(canvasColorValue(text(a)), {
           em: Number(b) || 10,
           rem: 16,
           vw: 0,
@@ -12703,7 +12749,7 @@ export class DomHost {
             m.length === 6 && m.every(Number.isFinite) ? m : null,
           );
         }
-        const list = parseFilter(text(a), {
+        const list = parseFilter(canvasColorValue(text(a)), {
           em,
           rem: 16,
           vw: 0,
