@@ -334,7 +334,7 @@ metric(
     // from the root's: they are its defaults still (WPT's
     // highlight-paired-cascade-004)
     const own = await render(
-      page('#t::target-text { color: #ff0000 }'),
+      `<div>${page('#t::target-text { color: #ff0000 }')}</div>`,
       300,
       options,
     );
