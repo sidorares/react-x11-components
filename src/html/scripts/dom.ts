@@ -10392,6 +10392,9 @@ export function installDom(
       a._following = following;
     }
   };
+  /** How far apart a run's start is, as the cascade says it from its last
+   *  style and as its object holds it, where both are the one start. */
+  const SAME_START_MS = 50;
   const applyCssInfo = (a: Any, info: Any): void => {
     a._effect._timing = cssTimingOf(info, a._effect);
     a._rangeStart = rangeEdgeOf(info.rangeStart, false);
@@ -10512,7 +10515,16 @@ export function installDom(
     } else {
       a._onScroll = false;
       a._hold = null;
-      a._start = a._timeline._time() - info.currentTime;
+      // its start time stands where it is the run's still, as a style that
+      // changes its timing changes no start time (CSS Animations 2, 4.2):
+      // the cascade's time is its last style's, and worked out from that
+      // it moved by as long as that was ago
+      const start = a._timeline._time() - info.currentTime;
+      if (a._start === null || Math.abs(a._start - start) > SAME_START_MS) {
+        a._start = start;
+      }
+      // one that had finished and has more to run now is under way again
+      if (a._finishedDone) a._updateFinished(false, false);
     }
     a._reschedule();
   };

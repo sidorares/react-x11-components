@@ -31003,6 +31003,32 @@ test("a trigger's play resumes what a page paused, plays no finished animation a
   );
 });
 
+test("a CSS animation's start time stands as a style changes its duration", async () => {
+  // CSS Animations 2, 4.2 (WPT's css-animations/Element-getAnimations-dynamic-
+  // changes): it was worked out again from the last style's time
+  const doc = await hosted(
+    '<style>@keyframes a { to { left: 10px } }</style>' +
+      '<div id="t"></div><p id="out"></p><script>' +
+      'var t = document.getElementById("t"), said = [];' +
+      't.style.animation = "a 100s";' +
+      'var a = t.getAnimations()[0];' +
+      'a.ready.then(function () {' +
+      '  var was = a.startTime;' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    var until = performance.now() + 12; while (performance.now() < until);' +
+      '    t.style.animationDuration = "200s";' +
+      '    said.push(t.getAnimations()[0] === a, a.startTime === was, a.effect.getTiming().duration);' +
+      '    document.getElementById("out").textContent = said.join(" "); }); });' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true true 200000',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS animation is a CSSAnimation in getAnimations(), on the timeline its style names, one object for its run', async () => {
   const doc = await hosted(
     '<style>@keyframes fade { from { opacity: 0 } }' +
