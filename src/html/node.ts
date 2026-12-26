@@ -136,6 +136,7 @@ import {
   madeByParser,
   heldSheet,
   preloadCors,
+  hostPreload,
   preloadKind,
   preloadsFromSet,
   relTokens,
@@ -975,9 +976,10 @@ export interface HtmlViewProps {
    *  of is watched, one in no document with the rest, and a host with no
    *  use for it leaves it out and pays for none of that. */
   onImage?: (element: Element, outcome: 'load' | 'error') => void;
-  /** A `rel=modulepreload` link of the response's `Link` header, or of an
-   *  Early Hints one's, once each, for a realm's module map. */
-  onModulePreload?: (link: Element, document: Document) => void;
+  /** A link of the response's `Link` header, or of an Early Hints one's,
+   *  once each, whose preload is the realm's to fetch and to keep: a
+   *  `modulepreload`, and a preload `as=fetch` or `as=track`. */
+  onHeaderLink?: (link: Element, document: Document) => void;
   /** The pane that scrolls the element — the nearest scroll container
    *  around it, the host's — scrolled: noticed as the element paints, which
    *  a scroll that moves the document under the pane's viewport makes it
@@ -4358,9 +4360,9 @@ export class HtmlViewNode extends Node {
         this._watchImage(el);
       }
     }
-    if (props.onModulePreload) {
-      for (const el of this._headerLinksOf?.modules.splice(0) ?? []) {
-        props.onModulePreload(el, this._source.document);
+    if (props.onHeaderLink) {
+      for (const el of this._headerLinksOf?.theirs.splice(0) ?? []) {
+        props.onHeaderLink(el, this._source.document);
       }
     }
   }
@@ -4371,8 +4373,8 @@ export class HtmlViewNode extends Node {
     headers: unknown;
     earlyHints: unknown;
     links: Element[];
-    /** Its `rel=modulepreload` ones, until the host is told of them. */
-    modules: Element[];
+    /** Its realm's to fetch (`onHeaderLink`), until the host is told. */
+    theirs: Element[];
   } | null = null;
 
   /**
@@ -4401,7 +4403,7 @@ export class HtmlViewNode extends Node {
       return kept.links;
     }
     const links: Element[] = [];
-    const modules: Element[] = [];
+    const theirs: Element[] = [];
     const base = props.baseUrl;
     const self = base ? originOf(base) : '';
     const hinted = new Set<string>();
@@ -4427,13 +4429,13 @@ export class HtmlViewNode extends Node {
         }
         attribs.href = base ? resolveUrl(href, base) : href;
         const link = new Element('link', attribs);
-        if (module) {
+        if (module || hostPreload(link)) {
           // held to the document's policies as the realm fetches it
           if (early) {
             EARLY_HINT_LINKS.add(link);
             hinted.add(sameAs(link));
           } else if (hinted.has(sameAs(link))) continue;
-          modules.push(link);
+          theirs.push(link);
           continue;
         }
         const kind = preloadKind(link);
@@ -4483,7 +4485,7 @@ export class HtmlViewNode extends Node {
       headers: props.headers,
       earlyHints: props.earlyHints,
       links,
-      modules,
+      theirs,
     };
     return links;
   }

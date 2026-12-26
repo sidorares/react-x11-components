@@ -1465,6 +1465,21 @@ export class ScriptEngine {
   }
 
   /**
+   * Whether the module at a URL came to the module map, where it is in it or
+   * on its way there: what a `<script>` of it runs, with no request of its
+   * own (HTML 8.1.4.2, "fetch a single module script", step 5). Null where
+   * nothing has asked for it, and it is the script's to fetch.
+   */
+  mapped(url: string): Promise<boolean> | null {
+    const known = this._modules.get(url);
+    if (!known) return null;
+    return known.then(
+      () => true,
+      (error: unknown) => !UNFETCHED.has(error as object),
+    );
+  }
+
+  /**
    * A `<link rel=modulepreload>`'s module, fetched into the module map as an
    * `import()` of it would be, so the two are one fetch (HTML 4.6.7.13):
    * whether it came. One that came and did not parse came, and is the

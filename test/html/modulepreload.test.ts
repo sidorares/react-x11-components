@@ -8,6 +8,7 @@ import React from 'react';
 import { act, renderX11 } from 'react-x11/test';
 import { Html } from '../../src/html/index.js';
 import type { ResourceRequest, ResourceResult } from '../../src/html/index.js';
+import type { FetchRequest } from '../../src/html/scripts/host.js';
 import { scripted } from './csp-harness.js';
 
 /** A page whose modules answer `text`, what it logged and what it asked
@@ -22,6 +23,7 @@ async function page(
 ) {
   const logs: string[] = [];
   const asked: ResourceRequest[] = [];
+  const fetched: string[] = [];
   const result = await renderX11(
     React.createElement(Html, {
       source: `<!doctype html><head></head><body>${markup}</body>`,
@@ -40,12 +42,24 @@ async function page(
         headers: hints.headers,
         earlyHints: hints.earlyHints,
         log: (_level: string, text: string) => void logs.push(text),
+        fetch: async (request: FetchRequest) => {
+          fetched.push(request.url);
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/plain']],
+            body: 'fetched',
+          };
+        },
       },
     }),
     { backend: 'mock' },
   );
   return {
     logs,
+    fetched,
     modules: () => asked.filter((r) => r.kind === 'script'),
     async until(line: string) {
       const end = Date.now() + 5000;
@@ -135,6 +149,70 @@ scripted(
       );
       await shown.until('imported');
       assert.equal(shown.modules().length, 1);
+      shown.unmount();
+    }
+  },
+);
+
+scripted(
+  "a <script type=module> takes its module from a modulepreload's fetch, on its way or in, and asks for nothing",
+  async () => {
+    const shown = await page(`<script>
+      var link = document.createElement('link');
+      link.rel = 'modulepreload'; link.href = 'm.js';
+      link.onload = function () {
+        var again = document.createElement('script');
+        again.type = 'module'; again.src = 'm.js';
+        again.onload = function () { console.log('in'); };
+        document.head.appendChild(again);
+      };
+      document.head.appendChild(link);
+      var other = document.createElement('link');
+      other.rel = 'modulepreload'; other.href = 'n.js';
+      document.head.appendChild(other);
+      var script = document.createElement('script');
+      script.type = 'module'; script.src = 'n.js';
+      script.onload = function () { console.log('on its way'); };
+      document.head.appendChild(script);
+    </script>`);
+    await shown.until('in');
+    await shown.until('on its way');
+    assert.deepEqual(
+      shown
+        .modules()
+        .map((r) => r.url.slice(-4))
+        .sort(),
+      ['m.js', 'n.js'],
+    );
+    assert.deepEqual(shown.logs.filter((l) => l.startsWith('ran')).length, 2);
+    shown.unmount();
+  },
+);
+
+scripted(
+  "a preload as=fetch in the response's Link header, or a 103's, is what a fetch() of its key takes, with no request of its own",
+  async () => {
+    const link: [string, string][] = [
+      ['Link', '<d.txt>;rel=preload;as=fetch;crossorigin=anonymous'],
+    ];
+    for (const [how, initiator] of [
+      [{ headers: link }, 'link'],
+      [{ earlyHints: link }, 'early-hints'],
+      [{ headers: link, earlyHints: link }, 'early-hints'],
+    ] as const) {
+      const shown = await page(
+        `<script>
+          fetch('d.txt').then(function (r) { return r.text(); }).then(function (text) {
+            setTimeout(function () {
+              var said = performance.getEntriesByName(new URL('d.txt', location).href);
+              console.log(text + ' ' + said.map(function (e) { return e.initiatorType; }));
+            }, 20);
+          });
+        </script>`,
+        how,
+      );
+      await shown.until(`fetched ${initiator}`);
+      assert.deepEqual(shown.fetched, ['https://example.test/dir/d.txt']);
       shown.unmount();
     }
   },

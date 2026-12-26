@@ -568,7 +568,7 @@ function FrameDocument({
         // draw nothing run their frames all the same
         _cssEventsHeard: () => true,
         _onImage: scripts.imageSettled,
-        _onModulePreload: scripts.modulePreload,
+        _onHeaderLink: scripts.headerLink,
         _onMediaEvent: scripts.mediaEvent,
         ...(context.seams.clipboard && {
           _readClipboard: () => context.seams.clipboard!.read(),

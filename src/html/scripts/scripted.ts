@@ -799,9 +799,9 @@ export interface InternalHtmlProps extends HtmlProps {
   _onSnapsOwed?: () => void;
   /** What an `<img>` came to (`HtmlViewProps`). */
   _onImage?: (element: Element, outcome: 'load' | 'error') => void;
-  /** A `rel=modulepreload` link of the response's `Link` header, which the
-   *  realm's module map fetches (`DomHost.preloadHeaderModule`). */
-  _onModulePreload?: (link: Element, document: Document) => void;
+  /** A link of the response's `Link` header whose preload the realm fetches
+   *  and keeps (`DomHost.preloadHeaderLink`). */
+  _onHeaderLink?: (link: Element, document: Document) => void;
   /** What a player with no picture said, for the page that played it
    *  (`HtmlViewProps.onMediaEvent`). */
   _onMediaEvent?: MediaEventHandler;
@@ -1595,7 +1595,7 @@ export function useScriptedHtml(
     _cssEventsHeard: scripts.cssEventsHeard,
     _onSnapsOwed: scripts.snapsOwed,
     ...(scripts.imageSettled && { _onImage: onImage }),
-    _onModulePreload: scripts.modulePreload,
+    _onHeaderLink: scripts.headerLink,
     _onMediaEvent: scripts.mediaEvent,
     _unloadCheck: unloadCheck,
     _evaluate: evaluate,

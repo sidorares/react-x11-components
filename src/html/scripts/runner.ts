@@ -1722,15 +1722,16 @@ export class ScriptRunner {
               ? this._blobSource(request.src)
               : null,
           )
-        : this._scriptFrom(request.src, request.element, module).then(
-            (judged) => {
-              queued.muted = judged?.muted ?? false;
-              queued.policy = judged?.policy;
-              // a script's base URL is where its response landed
-              if (judged) queued.base = judged.url;
-              return judged && judged.text;
-            },
-          );
+        : (module
+            ? this._moduleFrom(request.src, request.element)
+            : this._scriptFrom(request.src, request.element, false)
+          ).then((judged) => {
+            queued.muted = judged?.muted ?? false;
+            queued.policy = judged?.policy;
+            // a script's base URL is where its response landed
+            if (judged) queued.base = judged.url;
+            return judged && judged.text;
+          });
     }
     const { source } = queued;
     // one a page's script put in and set `async` false on runs in the order
@@ -1757,6 +1758,34 @@ export class ScriptRunner {
         .then((code) => this._run(queued, code))
         .finally(() => this._delayed());
     }
+  }
+
+  /** The source of a `<script type=module>`'s module: none is asked for
+   *  where the module map has it, or has asked for it, as a
+   *  `modulepreload` or an import does, and the engine runs that one
+   *  (`ScriptEngine.module`). The element is held to the document's policies
+   *  all the same, by its own nonce. */
+  private async _moduleFrom(
+    url: string,
+    element: Element,
+  ): ReturnType<ScriptRunner['_scriptFrom']> {
+    const mapped = this.engine.mapped(url);
+    if (mapped) {
+      this.host.cspScan(element);
+      const allowed = this.host.csp.request(
+        {
+          url: this.host.csp.upgrade(url),
+          destination: 'script',
+          nonce: this.host.nonceOf(element),
+          integrity: element.attribs.integrity ?? '',
+          parserInserted: !!parserDocumentOf(element),
+        },
+        element,
+      );
+      if (!allowed) return null;
+      if (await mapped) return { text: '', muted: false, policy: '', url };
+    }
+    return this._scriptFrom(url, element, true);
   }
 
   /** Whether the scripts before it that block the parser are still to run

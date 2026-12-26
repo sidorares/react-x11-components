@@ -6935,6 +6935,8 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   the map: what asks after it asks again.
   A `Link` header's `rel=modulepreload`, and a 103's, is one too, which
   tells nobody what it came to.
+- **A `Link` header's preload `as=fetch` or `as=track`, and a 103's, is the
+  document's preloaded resource**, which the first request of its key takes.
 - **A `<link rel=prefetch>` a script puts in is the document's own
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features

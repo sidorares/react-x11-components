@@ -158,7 +158,7 @@ export interface ScriptProps {
    *  `<Html>`'s `onImage`. */
   imageSettled?: (element: Element, outcome: 'load' | 'error') => void;
   /** A `rel=modulepreload` link of the document's response. Not a prop. */
-  modulePreload?: (link: Element, document: Document) => void;
+  headerLink?: (link: Element, document: Document) => void;
   /** What a player with no picture said, which the page's media element
    *  hears (`HtmlViewProps.onMediaEvent`). */
   mediaEvent?: MediaEventHandler;
@@ -681,8 +681,8 @@ export function useScripts(
   }, []);
 
   /** The modules a response's `Link` header preloads, of a document whose
-   *  realm is still to be made (`modulePreload`). */
-  const headerModules = useRef<[Document, Element][]>([]);
+   *  realm is still to be made (`headerLink`). */
+  const headerLinks = useRef<[Document, Element][]>([]);
 
   /** The runner of a document, made with the engine that is here. */
   const start = useCallback((loaded: ScriptRuntime, document: Document) => {
@@ -753,8 +753,8 @@ export function useScripts(
       }) ?? null;
     ran();
     for (const go of waitingForRunner.current.splice(0)) go();
-    for (const [of, link] of headerModules.current.splice(0)) {
-      if (of === document) runner.current?.host.preloadHeaderModule(link);
+    for (const [of, link] of headerLinks.current.splice(0)) {
+      if (of === document) runner.current?.host.preloadHeaderLink(link);
     }
   }, []);
 
@@ -884,10 +884,10 @@ export function useScripts(
     [],
   );
   // asked for as the document's source is read, before its realm is there
-  const modulePreload = useCallback((link: Element, document: Document) => {
+  const headerLink = useCallback((link: Element, document: Document) => {
     const host = runner.current?.host;
-    if (host?.document === document) host.preloadHeaderModule(link);
-    else headerModules.current.push([document, link]);
+    if (host?.document === document) host.preloadHeaderLink(link);
+    else headerLinks.current.push([document, link]);
   }, []);
   // what a sound's player says before the engine is here is nothing the
   // page could hear: it has played nothing yet
@@ -994,7 +994,7 @@ export function useScripts(
     cssEventsHeard,
     snapsOwed,
     imageSettled,
-    modulePreload,
+    headerLink,
     mediaEvent,
     canvasImage,
     canvasOpaque,
