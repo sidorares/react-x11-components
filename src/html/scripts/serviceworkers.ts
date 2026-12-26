@@ -458,10 +458,30 @@ export function installServiceWorkers(
   // --- across: a message's way to what it is posted to ---------------------------
 
   const acrosses = new Map<string, Any>();
+  /** What a worker posts to itself crosses to the realm it left, where both
+   *  ends of a wire would be kept under one name. So the two directions are
+   *  two names, and a message along a wire says which end it is for: `B`,
+   *  the end the worker was handed, or `N`, the one it kept. Neither letter
+   *  starts what `serializeClone` makes. */
+  const loopback = (id: string, back: boolean): Any => ({
+    key: back ? `sw w${id} back` : `sw w${id}`,
+    send: (text: string) =>
+      send({
+        op: 'post',
+        to: id,
+        text: text.startsWith('{"q":') ? `${back ? 'N' : 'B'}${text}` : text,
+      }),
+  });
   /** How a port reaches what is at the other end of a thread, `w<id>` a worker
-   *  and `c<id>` a client, the name a wire is kept under here. */
-  const acrossTo = (name: string): Any => {
-    let across = acrosses.get(name);
+   *  and `c<id>` a client, the name a wire is kept under here. `back` is the
+   *  end a worker hears its own posts at. */
+  const acrossTo = (name: string, back = false): Any => {
+    const key = back ? `${name} back` : name;
+    let across = acrosses.get(key);
+    if (!across && self !== null && name === `w${self.worker?._id}`) {
+      across = loopback(name.slice(1), back);
+      acrosses.set(key, across);
+    }
     if (!across) {
       const id = name.slice(1);
       across = {
@@ -471,7 +491,7 @@ export function installServiceWorkers(
             ? (text: string) => send({ op: 'post', to: id, text })
             : (text: string) => send({ op: 'postClient', client: id, text }),
       };
-      acrosses.set(name, across);
+      acrosses.set(key, across);
     }
     return across;
   };
@@ -1717,11 +1737,18 @@ export function installServiceWorkers(
     if (m.event === 'message') {
       const source = m.from.client ? clientOf(m.from) : workerOf(m.from);
       const name = `${m.from.client ? 'c' : 'w'}${m.from.client ? m.from.id : m.from.i}`;
-      const across = acrossTo(name);
+      const looped = self !== null && name === `w${self.worker?._id}`;
+      const near = looped && m.text[0] === 'N';
+      const across = acrossTo(name, looped && !near);
       const done = (ok: boolean): void => {
         send({ op: 'done', e: m.n, ok });
       };
-      if (D.wireMessage(across, m.text)) {
+      if (
+        D.wireMessage(
+          across,
+          near || (looped && m.text[0] === 'B') ? m.text.slice(1) : m.text,
+        )
+      ) {
         done(true);
         return;
       }
@@ -1813,8 +1840,15 @@ export function installServiceWorkers(
       return;
     }
     if (m.message) {
-      if (messagesOn || D.document.readyState !== 'loading') deliver(m);
-      else {
+      // what comes along a wire is its port's, which has a queue of its own:
+      // it waits here only where the message that brings its port does
+      if (
+        messagesOn ||
+        D.document.readyState !== 'loading' ||
+        (!held.length && m.text.startsWith('{"q":'))
+      ) {
+        deliver(m);
+      } else {
         held.push(m);
         D.document.addEventListener('DOMContentLoaded', startMessages, {
           once: true,

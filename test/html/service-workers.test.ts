@@ -428,6 +428,65 @@ test('an undefined posted either way between a page and its worker is undefined 
   );
 });
 
+test('a port a worker posts to itself is heard at both its ends, and one sent along it too', async (t) => {
+  // WPT's ServiceWorkerGlobalScope/postmessage: both ends of the wire were
+  // kept in the worker's realm under one name, so neither heard the other.
+  // And the page hears its own port while its document is still loading,
+  // which this one is throughout, as no message to the client waits before it
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+        var heard = [];
+        navigator.serviceWorker.register('/sw.js').then(function () {
+          return navigator.serviceWorker.ready;
+        }).then(function (reg) {
+          var channel = new MessageChannel();
+          channel.port1.onmessage = function (e) {
+            heard.push(e.data);
+            if (heard.length === 3) {
+              document.getElementById('out').textContent = heard.join(', ');
+            }
+          };
+          reg.active.postMessage({ port: channel.port2 }, [channel.port2]);
+        });
+        </script>`,
+      '/sw.js': `
+        self.onmessage = function (e) {
+          if (e.data.port) {
+            var page = e.data.port;
+            var channel = new MessageChannel();
+            channel.port1.onmessage = function (e) {
+              page.postMessage(e.data.said);
+              if (e.data.inner) {
+                e.data.inner.onmessage = function (e) { page.postMessage(e.data); };
+                e.data.inner.postMessage('there');
+              }
+            };
+            self.registration.active.postMessage({ ping: channel.port2 }, [channel.port2]);
+            channel.port1.postMessage('near');
+            return;
+          }
+          var far = e.data.ping;
+          far.onmessage = function (e) {
+            var inner = new MessageChannel();
+            inner.port1.onmessage = function (e) { inner.port1.postMessage('back from ' + e.data); };
+            far.postMessage({ said: 'far heard ' + e.data });
+            far.postMessage({ said: 'a port', inner: inner.port2 }, [inner.port2]);
+          };
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'far heard near, a port, back from there',
+    page.logs.join('\n'),
+  );
+});
+
 test('a service worker reads a blob URL a client of its origin made, and none that was revoked', async (t) => {
   // WPT's postmessage-blob-url: a worker has no page of its own, and the
   // blob URL store is the agent's
