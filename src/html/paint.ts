@@ -8030,6 +8030,8 @@ function paintContent(
     options.clips!.pop();
     for (const child of level.deferred) paintPositioned(ctx, child, options);
   }
+  // its own bars, where it is a stacking context (`barsPlace`)
+  if (bars?.own.has(box)) paintBarsAt(ctx, [box], options);
   // over all of it, outside the box's own clip; an inline box's is drawn a
   // fragment at a time, on its lines
   if (box.style.outlineStyle !== 'none' && box.kind !== 'inline') {
@@ -8052,6 +8054,10 @@ interface BarsOrder {
   after: Map<Box, Box[]>;
   /** By stacking context, the containers whose bars go after its flow. */
   flow: Map<Box, Box[]>;
+  /** The containers that are stacking contexts, whose bars go at the end of
+   *  their own group, outside the clip of what they scroll: a classic bar
+   *  is beside it. */
+  own: Set<Box>;
   /** The containers whose bars have been painted in this paint. */
   painted: Set<Box>;
 }
@@ -8105,12 +8111,20 @@ function arrangeBars(tree: BoxTree, options: PaintOptions): BarsOrder | null {
     ) {
       const place = barsPlace(box, tree.root);
       if (place) {
-        order ??= { after: new Map(), flow: new Map(), painted: new Set() };
-        const map = place.after ? order.after : order.flow;
-        const key = place.after ?? place.flow!;
-        const list = map.get(key);
-        if (list) list.push(box);
-        else map.set(key, [box]);
+        order ??= {
+          after: new Map(),
+          flow: new Map(),
+          own: new Set(),
+          painted: new Set(),
+        };
+        if (place.own) order.own.add(box);
+        else {
+          const map = place.after ? order.after : order.flow;
+          const key = place.after ?? place.flow!;
+          const list = map.get(key);
+          if (list) list.push(box);
+          else map.set(key, [box]);
+        }
       }
     }
     for (let i = box.children.length - 1; i >= 0; i -= 1) {
@@ -8129,15 +8143,12 @@ function arrangeBars(tree: BoxTree, options: PaintOptions): BarsOrder | null {
 function barsPlace(
   scroller: Box,
   root: Box,
-): { after?: Box; flow?: Box } | null {
+): { after?: Box; flow?: Box; own?: true } | null {
   // one that is a stacking context of its own paints them in it, over all
   // it holds and under its opacity, its filter, its mask and the like, which
   // are its group's, as Chrome draws them: two scrollers at `opacity: 0`
   // showed their thumbs (WPT's `deferred-timeline-composited`)
-  if (scroller !== root && stacksLayers(scroller)) {
-    const own = STACKED.get(scroller);
-    return own?.length ? { after: own[own.length - 1] } : { flow: scroller };
-  }
+  if (scroller !== root && stacksLayers(scroller)) return { own: true };
   // the stacking context it is painted in
   let context: Box | null = null;
   for (let at = scroller.parent; at; at = at.parent) {

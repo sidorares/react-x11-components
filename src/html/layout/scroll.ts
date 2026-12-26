@@ -1729,11 +1729,16 @@ export function settleBars(
     const was = AUTO_BARS.get(box.el!) ?? 0;
     const autoX = box.style.overflowX === 'auto';
     const autoY = box.style.overflowY === 'auto';
+    // and none on a box of no size across from it, whose contents nobody
+    // sees: a bar would make it one (Blink's `ComputeScrollbarExistence`;
+    // WPT's scrollbar-empty-002)
     let x =
       autoX &&
+      state.clientHeight + gutter.top + gutter.bottom > 0 &&
       barNeeded((was & 1) !== 0, state.width, state.clientWidth, drops);
     let y =
       autoY &&
+      state.clientWidth + gutter.left + gutter.right > 0 &&
       barNeeded((was & 2) !== 0, state.height, state.clientHeight, drops);
     if (
       was === 3 &&

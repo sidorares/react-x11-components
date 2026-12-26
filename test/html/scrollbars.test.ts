@@ -222,6 +222,34 @@ test("a classic bar is a track beside the content with a thumb in it, in scrollb
   assert.deepEqual(ground.slice(2), [108, 108]);
 });
 
+test('a scroll container that is a stacking context draws its classic bars, beside the clip of what it scrolls, and one of no height has none along it', async () => {
+  // WPT's scrollbar-gutter-003, whose containers are `will-change:
+  // transform`: the bars went under the clip of the content beside them
+  const { node } = await render(
+    '<style>body{margin:0}.s{width:100px;height:100px;overflow-y:scroll;' +
+      'scrollbar-color:#ff0000 #ffff00}.s div{height:200px}</style>' +
+      '<div class="s" style="will-change:transform"><div></div></div>' +
+      '<div class="s" style="will-change:transform"><div style="position:' +
+      'relative"></div></div>' +
+      // the bar down its side takes its width from under what it holds, and
+      // a bar along nothing would be all there is of it (scrollbar-empty-002)
+      '<div style="width:300px"><div id="none" style="overflow:auto"><div ' +
+      'style="height:0;position:relative"><div style="position:absolute;' +
+      'width:300px;height:300px"></div></div></div></div>',
+    400,
+    CLASSIC,
+  );
+  const el = view(node);
+  const tracks = (await fillsOf(el))
+    .filter((f) => f.style === parseColor('#ffff00'))
+    .map((f) => [f.x, f.y, f.w, f.h]);
+  assert.deepEqual(tracks, [
+    [100 - BAR, 0, BAR, 100],
+    [100 - BAR, 100, BAR, 100],
+  ]);
+  assert.deepEqual(sizes(el, 'none').slice(0, 2), [300, 0]);
+});
+
 test("a press on a classic bar's track pages what it scrolls and a drag of its thumb scrolls it, the viewport's as much as a box's", async () => {
   const { el } = await renderScrolled(
     '<!doctype html><style>body{margin:0}#s{height:100px;overflow-y:scroll}' +

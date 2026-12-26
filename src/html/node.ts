@@ -146,6 +146,7 @@ import {
   shadowRootOf,
   tagOf,
   treeGeneration,
+  isFullscreen,
   isRootElement,
   isXmlDocument,
   isXmlType,
@@ -11275,7 +11276,7 @@ export class HtmlViewNode extends Node {
       thin: Math.round(CLASSIC_THIN_BAR * s),
       hidden: this._barsHidden,
       viewport:
-        props.viewportBars !== false && this._pane()
+        props.viewportBars !== false && this._pane() && !this._fullscreenShown()
           ? {
               gutter: gutter || 'auto',
               width: root?.style.scrollbarWidth ?? 'auto',
@@ -11285,6 +11286,15 @@ export class HtmlViewNode extends Node {
             }
           : null,
     });
+  }
+
+  /** Whether an element of the document other than its root is fullscreen,
+   *  which is shown over all of the viewport, with no bar of it beside it
+   *  and no gutter kept (WPT's scrollbar-gutter-fullscreen-*). */
+  private _fullscreenShown(): boolean {
+    return topLayerOf(this.document).some(
+      (el) => isFullscreen(el) && !isRootElement(el),
+    );
   }
 
   /** The room the viewport's classic bars take, none where they are overlay
