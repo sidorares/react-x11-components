@@ -377,6 +377,44 @@ metric('a pseudo-element set list-item has a marker', async () => {
   assert.ok(drawnText(el).includes('\u2022 y'), 'an inside one, in its text');
 });
 
+metric(
+  'an inline flow-root list-item counts and has its marker, and is the block one as an item or a float',
+  async () => {
+    // WPT's css-lists/inline-block-list and -marker
+    const li = 'display: inline flow-root list-item';
+    const { node } = await render(
+      `<style>.i { ${li} } .b { display: inline-block }</style>` +
+        '<ol style="padding-left: 40px"><li id="a" class="i">a</li> <li id="b" class="i">b</li>' +
+        '<li id="c">c</li></ol>' +
+        '<div style="display: flex"><span id="flex" class="i">x</span></div>' +
+        '<span id="float" class="i" style="float: left">x</span>' +
+        '<ruby><rt id="rt" style="display: flow-root">x</rt></ruby>' +
+        '<span id="plain" class="b">x</span>',
+    );
+    const el = view(node);
+    type Item = { x: number; marker: { text: string; x: number } | null };
+    const box = (id: string) => boxOf(el, id) as unknown as Item;
+    const display = (id: string) =>
+      el.computedStyle(findById(el.document, id)!)!.display;
+    assert.deepStrictEqual(
+      ['a', 'b', 'c'].map((id) => box(id).marker?.text),
+      ['1.', '2.', '3.'],
+    );
+    // outside its own box, on the one line both are on
+    for (const id of ['a', 'b']) {
+      const { x, marker } = box(id);
+      assert.ok(marker && marker.x < x && marker.x > x - 40, id);
+    }
+    assert.strictEqual(display('a'), 'inline flow-root list-item');
+    assert.strictEqual(display('flex'), 'flow-root list-item');
+    assert.strictEqual(display('float'), 'flow-root list-item');
+    assert.ok(box('flex').marker, 'a flex item has its marker');
+    // and an inline block that is none has none, whatever it was made of
+    assert.strictEqual(box('plain').marker ?? null, null);
+    assert.strictEqual(box('rt').marker ?? null, null);
+  },
+);
+
 metric("an outside marker takes its item's emphasis marks", async () => {
   // it is no part of a line, so the marks a line's text takes were not
   // drawn over it (WPT's css-pseudo/marker-content-024); an inside one is

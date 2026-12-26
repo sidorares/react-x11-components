@@ -1257,7 +1257,7 @@ function layoutGridDown(
           ? sizeFrom(
               sized,
               inArea,
-              child.verticalExtra,
+              child.setExtraY,
               child.style.boxSizing,
               tall,
             )
@@ -1553,6 +1553,12 @@ export function subgridTakers(
  *  (`SubgridAxis`), by box; set by the grid's layout for its items alone,
  *  and none for a box that is no subgrid. */
 const SUBGRIDS = new WeakMap<Box, Subgrid>();
+
+/** Whether a box is a subgrid of its grid's columns, as that grid's layout
+ *  has said, which its width is not its own in. */
+export function subgridsColumns(box: Box): boolean {
+  return !!SUBGRIDS.get(box)?.cols;
+}
 
 /** Whether a grid item is a subgrid in its rows, whose items are in its
  *  parent's rows and are broken as theirs are (`laneSets`). */
@@ -2343,13 +2349,16 @@ export function fromParent(
   const half = (gap - axis.gap) / 2;
   const out = { sizes: [] as number[], at: [] as number[], size };
   for (let t = 0; t < n; t += 1) {
-    let start = t === 0 ? 0 : at[t] - before + half;
     const end = t === n - 1 ? size : at[t] + sizes[t] - before - half;
     // the last ends at the far content edge whatever its size, so one the
     // edge is wider than starts there too, and its line there is the last
     // line: kept where the parent's track starts, `3 / -1` ran past the
-    // content edge by what the edge is wider (WPT's subgrid/abs-pos-002)
-    if (t === n - 1) start = Math.min(start, end);
+    // content edge by what the edge is wider (WPT's subgrid/abs-pos-002).
+    // Not one a gap is wider than, which starts past half the gap, wherever
+    // it ends, as every track does (subgrid/grid-gap-012)
+    const from = at[t] - before;
+    const start =
+      t === 0 ? 0 : (t === n - 1 ? Math.min(from, end) : from) + half;
     out.at.push(start);
     out.sizes.push(Math.max(0, end - start));
   }
@@ -2839,7 +2848,7 @@ export function layoutItem(
       : null;
   let width: number;
   if (style.width !== AUTO) {
-    const extra = style.boxSizing === 'border-box' ? 0 : child.horizontalExtra;
+    const extra = style.boxSizing === 'border-box' ? 0 : child.setExtraX;
     width = resolve(style.width, area, room - extra) + extra;
   } else if (through !== null) {
     width = clampWidth(child, through, area, ctx);
@@ -3330,7 +3339,7 @@ export function rowItem(
       const style = box.style;
       if (style.height !== AUTO && !isPct(style.height)) return outer();
       if (style.minHeight !== AUTO) {
-        const extra = style.boxSizing === 'border-box' ? 0 : box.verticalExtra;
+        const extra = style.boxSizing === 'border-box' ? 0 : box.setExtraY;
         const least =
           typeof style.minHeight === 'number' ? style.minHeight + extra : 0;
         return least + margins;
@@ -3444,7 +3453,10 @@ export function leastWidthInside(box: Box): number {
   }
   const least = minWidth === AUTO ? null : resolveOrNull(minWidth, base);
   if (least === null || !Number.isFinite(least)) return 0;
-  const edges = boxSizing === 'border-box' ? box.horizontalExtra : 0;
+  const edges =
+    boxSizing === 'border-box'
+      ? box.horizontalExtra
+      : box.horizontalExtra - box.setExtraX;
   return Math.max(0, least - edges);
 }
 
@@ -3477,7 +3489,10 @@ export function mostAlong(box: Box, rows: boolean): number {
   if (rows) return greatestHeight(box) ?? NaN;
   const { maxWidth, boxSizing } = box.style;
   if (typeof maxWidth !== 'number') return NaN;
-  const edges = boxSizing === 'border-box' ? box.horizontalExtra : 0;
+  const edges =
+    boxSizing === 'border-box'
+      ? box.horizontalExtra
+      : box.horizontalExtra - box.setExtraX;
   return Math.max(0, maxWidth - edges);
 }
 
@@ -3490,7 +3505,9 @@ export function greatestHeight(box: Box): number | null {
   if (px === null || !Number.isFinite(px)) return null;
   return Math.max(
     0,
-    style.boxSizing === 'border-box' ? px - box.verticalExtra : px,
+    style.boxSizing === 'border-box'
+      ? px - box.verticalExtra
+      : px + box.setExtraY - box.verticalExtra,
   );
 }
 
@@ -3503,7 +3520,9 @@ export function leastHeight(box: Box): number {
   if (px === null || !Number.isFinite(px)) return 0;
   return Math.max(
     0,
-    style.boxSizing === 'border-box' ? px - box.verticalExtra : px,
+    style.boxSizing === 'border-box'
+      ? px - box.verticalExtra
+      : px + box.setExtraY - box.verticalExtra,
   );
 }
 
