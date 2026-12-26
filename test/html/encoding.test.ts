@@ -35,7 +35,11 @@ import { formEncoding, formSubmission } from '../../src/html/form.js';
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import { HtmlNetwork } from '../../src/html/network.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import type { FetchRequest, FetchResponse } from '../../src/html/index.js';
+import type {
+  FetchRequest,
+  FetchResponse,
+  HtmlProps,
+} from '../../src/html/index.js';
 import { FONTS, h } from './harness.js';
 
 afterEach(cleanup);
@@ -673,6 +677,7 @@ async function page(
     charset?: string;
     fetch?: (request: FetchRequest) => Promise<FetchResponse>;
     body?: string;
+    onResource?: HtmlProps['onResource'];
   } = {},
 ): Promise<{ until(prefix: string): Promise<string> }> {
   const logs: string[] = [];
@@ -682,6 +687,7 @@ async function page(
       partial: false,
       baseUrl: 'https://example.test/page.html',
       charset: options.charset,
+      onResource: options.onResource,
       scripts: {
         ...(options.fetch && { fetch: options.fetch }),
         log: (level: string, text: string) =>
@@ -718,6 +724,34 @@ scripted(
     );
     assert.equal(await p.until('set|'), 'Shift_JIS|Shift_JIS|Shift_JIS');
     assert.equal(await p.until('own|'), 'UTF-8');
+  },
+);
+
+scripted(
+  'a script is decoded in the encoding its element named as it was put in, whatever its charset says after',
+  async () => {
+    // HTML 4.12.1.1, step 21; WPT's script-charset-03
+    const p = await page(
+      LOG +
+        'var s = document.createElement("script"); s.src = "pl.js"; s.charset = "windows-1250";' +
+        's.onload = function () { log("said", window.said); };' +
+        'document.body.appendChild(s); s.charset = "utf-8";',
+      {
+        charset: 'UTF-8',
+        onResource: (request) =>
+          request.kind === 'script'
+            ? {
+                kind: 'script',
+                bytes: new Uint8Array([
+                  ...new TextEncoder().encode('window.said = "'),
+                  ...[0x9c, 0xe6, 0xb9, 0xbf, 0x9f],
+                  ...new TextEncoder().encode('";'),
+                ]),
+              }
+            : null,
+      },
+    );
+    assert.equal(await p.until('said|'), 'śćążź');
   },
 );
 

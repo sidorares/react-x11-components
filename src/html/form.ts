@@ -19,7 +19,8 @@
 // `FormState` remembers what those attributes were so a reset can put them
 // back.
 import { encodingOf, loadedEncodings, outputEncoding } from './encoding.js';
-import type { AnyNode, Element } from 'domhandler';
+import * as DomUtils from 'domutils';
+import type { AnyNode, ChildNode, Element, ParentNode } from 'domhandler';
 
 import type { HtmlFile } from './files.js';
 import type { HtmlNavigationSource } from './popups.js';
@@ -698,6 +699,68 @@ export function setSelectedness(
   }
   set(option, on);
   return changes;
+}
+
+/**
+ * The option a drop-down box showed with none marked, as a change takes it
+ * out of the box: its selectedness is true, and a removal sets no option's
+ * (HTML 4.10.7 and 4.10.10), so it is marked, out of the box as in it, and
+ * selects itself in the next one. `previous` is what was before `removed` in
+ * `parent`. What that did to it.
+ */
+export function selectedTakenOut(
+  parent: ParentNode,
+  removed: readonly AnyNode[],
+  previous: AnyNode | null,
+): HtmlChange[] {
+  let select: AnyNode | null = parent;
+  while (isElement(select) && tagOf(select) !== 'select') {
+    if (OPTIONS_NOT_IN.has(tagOf(select))) return [];
+    if (tagOf(select) === 'optgroup' && attr(select, 'disabled') !== undefined)
+      return [];
+    select = select.parent;
+  }
+  if (!isElement(select)) return [];
+  if (isMultiple(select) || !isDropDown(select) || noneSelected(select))
+    return [];
+  const taken = removed.flatMap((node) =>
+    !isElement(node)
+      ? []
+      : tagOf(node) === 'option'
+        ? [node]
+        : OPTIONS_NOT_IN.has(tagOf(node))
+          ? []
+          : optionElements(node),
+  );
+  const marked = (o: Element): boolean => attr(o, 'selected') !== undefined;
+  const shown = taken.find((o) => !optionDisabled(o));
+  if (!shown || taken.some(marked)) return [];
+  const left = optionElements(select);
+  if (left.some(marked)) return [];
+  // the box showed the first that is not disabled: one left before the
+  // place it was taken from is it, and none after
+  const first = left.find((o) => !optionDisabled(o));
+  if (first && isBefore(first, parent, previous)) return [];
+  return setSelectedness(shown, true, false);
+}
+
+/** Whether `el` comes before the place after `previous` in `parent`. */
+function isBefore(
+  el: Element,
+  parent: ParentNode,
+  previous: AnyNode | null,
+): boolean {
+  let at: AnyNode = el;
+  while (at.parent && at.parent !== parent) at = at.parent;
+  const { children } = parent;
+  if (at.parent === parent) {
+    return (
+      previous !== null &&
+      children.indexOf(at as ChildNode) <=
+        children.indexOf(previous as ChildNode)
+    );
+  }
+  return DomUtils.uniqueSort([el, parent as AnyNode])[0] === el;
 }
 
 /** An option's `selected` content attribute set or taken away by a page
