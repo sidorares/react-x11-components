@@ -106,6 +106,7 @@ import {
   WIDTH_AXIS,
   containerAxes,
   containerHolds,
+  unitSide,
 } from './containers.js';
 import type {
   ContainerQuery,
@@ -4664,10 +4665,10 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   'read-only': ['a:readonly', 'a:disabled', 'a:contenteditable', 'a:type'],
   'read-write': ['a:readonly', 'a:disabled', 'a:contenteditable', 'a:type'],
   'placeholder-shown': ['a:placeholder', 'a:value', 'a:type', 'a:-rx-form'],
-  link: ['a:href'],
-  'any-link': ['a:href'],
-  'local-link': ['a:href'],
-  visited: ['a:href'],
+  link: ['a:href', 'a:xlink:href'],
+  'any-link': ['a:href', 'a:xlink:href'],
+  'local-link': ['a:href', 'a:xlink:href'],
+  visited: ['a:href', 'a:xlink:href'],
   // a `<select>`'s picker open or shut is told as a change of this
   // attribute nothing has (`useForms`'s `pickerChanged`), and whether it is
   // a drop-down box at all by the two it is read from
@@ -9560,7 +9561,7 @@ export class Cascade {
     size: ContainerSize | null,
   ): number {
     const inline = UNIT_AXIS.get(query) === 'inline';
-    if (size) return inline ? size.width : size.height;
+    if (size) return unitSide(size, inline);
     this._viewportRead(inline ? 'vw' : 'vh');
     return inline ? this.unitWidth : this.unitHeight;
   }
@@ -9596,10 +9597,10 @@ export class Cascade {
       if (!reads) this._containerReads.set(reader, (reads = new Map()));
       reads.set(this._queryUnitKey(found[0], axis), {
         container: found[0],
-        answer: size ? (inline ? size.width : size.height) : viewport,
+        answer: size ? unitSide(size, inline) : viewport,
       });
     }
-    if (size) return inline ? size.width : size.height;
+    if (size) return unitSide(size, inline);
     this._queryViewportRead(inline ? 'vw' : 'vh');
     return viewport * zoom;
   }
