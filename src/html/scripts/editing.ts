@@ -622,6 +622,17 @@ export function installEditing(deps: EditingDeps): EditingInternals {
           // editable or an editing host, its end node is either editable or an
           // editing host, and there is some editing host that is an inclusive
           // ancestor of both its start node and its end node."
+          //
+          // A paragraph too where the caret is in what a `<select>` holds,
+          // which is put beside it (`unsplittableAt`).
+          if (command == 'insertparagraph' && getActiveRange()?.collapsed) {
+            var caret = getActiveRange();
+            var out = outsideWhatHoldsItsOwn(
+              caret.startContainer,
+              caret.startOffset,
+            );
+            if (out && out[0] != caret.startContainer) return true;
+          }
           return (
             [
               'copy',
@@ -9805,11 +9816,76 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     );
   }
 
+  /** Whether a child of a paragraph's holds a line of it open: what is
+   *  visible, and what is drawn whole with nothing visible in it, an
+   *  `<iframe>`. */
+  function holdsLine(node: Any): boolean {
+    return isVisible(node) || isHtmlElement(node, drawnAtoms);
+  }
+
+  /** The outermost element around a point in an editing host that a new
+   *  paragraph does not split: a widget, a button, a legend or a caption, and a
+   *  table where the point is in no cell of it. */
+  function unsplittableAt(node: Any): Any {
+    var found = null;
+    var inCell = false;
+    // a block in a button or a caption is split as any is
+    var inBlock = false;
+    for (var at = node; at && !isEditingHost(at); at = at.parentNode) {
+      if (
+        !isEditable(at) &&
+        !holdsItsOwn(at) &&
+        !(at.parentNode && holdsItsOwn(at.parentNode))
+      ) {
+        return null;
+      }
+      if (
+        holdsItsOwn(at) ||
+        isHtmlElement(at, ['iframe', 'meter', 'progress']) ||
+        (!inBlock && isHtmlElement(at, ['button', 'legend', 'caption']))
+      ) {
+        found = at;
+      }
+      if (isHtmlElement(at, ['td', 'th', 'caption'])) inCell = true;
+      if (isHtmlElement(at, 'table')) {
+        if (!inCell) found = at;
+        inCell = false;
+      }
+      if (isBlockNode(at)) inBlock = true;
+    }
+    return at && found && isEditable(found) ? found : null;
+  }
+
   commands.insertparagraph = {
     preservesOverrides: true,
     action: function () {
+      // what a deletion left empty goes on as the reference has it
+      var atCaret = getActiveRange().collapsed;
+
       // "Delete the selection."
       deleteSelection({ inserting: true });
+
+      // what cannot be two is not split, as the browsers have it (WPT's
+      // insertparagraph-in-non-splittable-element): the line of a button, a
+      // legend or a caption is broken, and Enter in what holds no line of
+      // text, a widget or a table's part, is at its edge
+      var whole = atCaret && unsplittableAt(getActiveRange().startContainer);
+      if (whole && isHtmlElement(whole, ['button', 'legend', 'caption'])) {
+        insertLineBreakOrFeed();
+        return true;
+      }
+      if (whole) {
+        var edge = document.createRange();
+        edge.setStart(whole, 0);
+        edge.setEnd(
+          getActiveRange().startContainer,
+          getActiveRange().startOffset,
+        );
+        var beside = getNodeIndex(whole) + (edge.toString() ? 1 : 0);
+        getSelection().collapse(whole.parentNode, beside);
+        getActiveRange().setStart(whole.parentNode, beside);
+        getActiveRange().setEnd(whole.parentNode, beside);
+      }
 
       // "If the active range's start node is neither editable nor an editing
       // host, return true."
@@ -10287,14 +10363,14 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // "If container has no visible children, call createElement("br") on
       // the context object, and append the result as the last child of
       // container."
-      if (!Array.prototype.some.call(container.childNodes, isVisible)) {
+      if (!Array.prototype.some.call(container.childNodes, holdsLine)) {
         holdLineIn(container, carried);
       }
 
       // "If new container has no visible children, call createElement("br")
       // on the context object, and append the result as the last child of
       // new container."
-      if (!Array.prototype.some.call(newContainer.childNodes, isVisible)) {
+      if (!Array.prototype.some.call(newContainer.childNodes, holdsLine)) {
         holdLineIn(newContainer, carried);
       }
 

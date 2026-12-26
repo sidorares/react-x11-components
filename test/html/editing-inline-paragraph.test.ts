@@ -132,3 +132,40 @@ test('the empty half of a paragraph split at the edge of its inline elements goe
       '<div><p style="display:inline" data-at=""><br></p></div>',
   ]);
 });
+
+test('Enter in an element that cannot be two breaks its line, or starts one beside it', async () => {
+  // it was split in two, a table with no row before the table (WPT's
+  // insertparagraph-in-non-splittable-element)
+  const out = await inPage(
+    `var at = function (html, selector) {
+       host.innerHTML = html;
+       getSelection().collapse(host.querySelector(selector), 0);
+       document.execCommand('insertParagraph');
+       return host.innerHTML;
+     };
+     return [
+       at('<div><button>a</button></div>', 'button'),
+       at('<div><fieldset><legend>a</legend></fieldset></div>', 'legend'),
+       at('<table><caption>a</caption><tbody><tr><td>b</td></tr></tbody></table>', 'caption'),
+       at('<div><select><option>a</option></select></div>', 'option'),
+       at('<div><iframe srcdoc="a"></iframe></div>', 'iframe'),
+       at('<div><table><tbody><tr><td>a</td></tr></tbody></table></div>', 'tr'),
+       (function () {
+         host.innerHTML = '<table><tbody><tr><td>a</td></tr><tr><td>b</td></tr></tbody></table>';
+         getSelection().setBaseAndExtent(host.querySelector('tbody'), 0, host.querySelector('tbody'), 1);
+         document.execCommand('insertParagraph');
+         return host.innerHTML;
+       })(),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    '<div><button><br>a</button></div>',
+    '<div><fieldset><legend><br>a</legend></fieldset></div>',
+    '<table><caption><br>a</caption><tbody><tr><td>b</td></tr></tbody></table>',
+    '<div><br></div><div><select><option>a</option></select></div>',
+    '<div><br></div><div><iframe srcdoc="a"></iframe></div>',
+    '<div><br></div><div><table><tbody><tr><td>a</td></tr></tbody></table></div>',
+    // and a row selected is emptied, with nothing put in
+    '<table><tbody><tr><td><br></td></tr><tr><td>b</td></tr></tbody></table>',
+  ]);
+});
