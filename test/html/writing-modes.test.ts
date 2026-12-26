@@ -1522,6 +1522,33 @@ metric(
 );
 
 metric(
+  'text combined upright is as far down the page as a horizontal box of it an em square is, in every size',
+  async () => {
+    // WPT's text-combine-upright-compression-001 and its reference: the
+    // cell's middle came of the face's own ascent and descent, where the
+    // line's is of whole pixels, and its glyph was rounded by its top and
+    // again by its baseline
+    const line = (size: number, inner: string) =>
+      `<div style="font-size:${size}px;line-height:1;` +
+      `writing-mode:vertical-rl">${inner}</div>`;
+    const place = ({ y, height }: Region) => [y, height];
+    for (let size = 40; size < 76; size += 5) {
+      const combined = await inkOf(
+        line(size, '<b style="text-combine-upright:all">0</b>'),
+      );
+      const level = await inkOf(
+        line(
+          size,
+          '<b style="display:inline-block;writing-mode:horizontal-tb;' +
+            'width:1em;height:1em;text-align:center;line-height:1em">0</b>',
+        ),
+      );
+      assert.deepStrictEqual(place(combined), place(level), `${size}px`);
+    }
+  },
+);
+
+metric(
   'getComputedStyle reads a box laid out in a vertical flow by the sides of the page',
   async () => {
     const { node } = await render(

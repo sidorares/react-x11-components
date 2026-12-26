@@ -252,6 +252,7 @@ import {
 } from './dom.js';
 import {
   CLIPPED_TEXT,
+  ascentOnLine,
   clipBoxOf,
   depthOf,
   fadeRun,
@@ -3715,18 +3716,15 @@ function paintThroughInside(
   ctx.restore();
 }
 
-/** How far below the middle of an upright cell its glyph's baseline is: the
- *  cell is an em long, or half of one where a punctuation's was trimmed, and
- *  the face's ascent and descent are whole pixels in it, their leading
- *  shared out as a line's is (`ascentOnLine`). */
+/** How far below the middle of an upright cell its glyph's baseline is, as
+ *  a horizontal line as tall as the cell is long has it (`ascentOnLine`):
+ *  an em, half of which is there where a punctuation's was trimmed. */
 function baselineFromMiddle(
   cell: UprightCell,
   face: { ascent: number; descent: number },
 ): number {
   const em = Math.round(cell.width * (cell.shift ? 2 : 1) * 64) / 64;
-  const ascent = Math.round(face.ascent);
-  const descent = Math.round(face.descent);
-  return Math.floor((em - ascent - descent) / 2) + ascent - em / 2;
+  return ascentOnLine(face.ascent, face.descent, em, false) - em / 2;
 }
 
 /**
