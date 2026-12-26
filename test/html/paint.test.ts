@@ -2172,6 +2172,24 @@ metric(
   },
 );
 
+metric('clip cuts a fixed box in the box it cuts', async () => {
+  // CSS 2.1 11.1.2 cuts all an element draws, as Blink and WebKit do: what
+  // is fixed to the viewport in it was drawn whole (WPT's
+  // css-masking/clip/clip-fixed-pos-transform-descendant-001)
+  const { result } = await render(
+    '<style>body{margin:0;background:#ffffff}#clip{position:absolute;' +
+      'width:40px;height:20px;background:#00ff00;' +
+      'clip:rect(0,auto,auto,0)}#fixed{position:fixed;left:0;top:0;' +
+      'width:20px;height:20px;background:#0000ff}#moved{width:20px;' +
+      'height:20px;background:#ff0000;transform:translateY(20px)}</style>' +
+      '<div id="clip"><div id="fixed"><div id="moved"></div></div></div>',
+  );
+  await act();
+  await expectPixel(result.ctx, 10, 10, '#0000ff', { message: 'inside it' });
+  await expectPixel(result.ctx, 30, 10, '#00ff00', { message: 'the box' });
+  await expectPixel(result.ctx, 10, 30, '#ffffff', { message: 'past it' });
+});
+
 metric(
   "an inline box's mask is laid down across its fragments end to end",
   async () => {
@@ -2202,6 +2220,36 @@ metric(
     };
     assert.ok(red(0, 20), 'the first fragment, in the half that shows');
     assert.ok(!red(20, 40), 'the second, in the half that does not');
+  },
+);
+
+metric(
+  "an inline box's mask that clips nothing masks what it holds off its lines",
+  async () => {
+    // CSS Masking 1, 7.6: `no-clip` paints the mask as far as the element
+    // draws, an absolute box in it as much as its text. The box was cut to
+    // the rectangle of the inline box, which has none of its own (WPT's
+    // mask-clip-7)
+    const { result } = await render(
+      '<style>body{margin:0;background:#ffffff}div{padding:10px;' +
+        'font:10px/20px sans-serif}span{position:relative;' +
+        'mask-image:linear-gradient(#000,#000);mask-clip:no-clip}' +
+        'i{display:inline-block;width:20px;height:10px;background:#ff0000}' +
+        'b{position:absolute;left:30px;top:-6px;width:20px;height:32px;' +
+        'background:#ff0000}.cut{mask-clip:border-box}</style>' +
+        '<div><span><i></i><b></b></span></div>' +
+        '<div><span class="cut"><i></i><b></b></span></div>',
+    );
+    await act();
+    const red = async (x: number, y: number) => {
+      const [r, g] = await pixelAt(result.ctx, x, y);
+      return r > 200 && g < 60;
+    };
+    assert.ok(await red(20, 20), 'what is on its line');
+    assert.ok(await red(50, 20), 'and beside it');
+    assert.ok(await red(50, 8), 'and above it');
+    assert.ok(await red(20, 60), 'the line of one cut to its border box');
+    assert.ok(!(await red(50, 60)), 'and nothing past that');
   },
 );
 

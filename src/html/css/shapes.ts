@@ -367,7 +367,8 @@ export function shapeInitial(prop: string): string | null {
 
 /** The elements a rule's subject can be, where it names one by its type,
  *  for the rule to reach into a drawing: the ones `SvgView` draws, or
- *  reads a paint from. `a` is both languages'. */
+ *  reads a paint from, one the document draws for it, and what a filter is
+ *  made of. `a` is both languages'. */
 export const SHAPE_TAGS: ReadonlySet<string> = new Set([
   'svg',
   'g',
@@ -388,6 +389,31 @@ export const SHAPE_TAGS: ReadonlySet<string> = new Set([
   'stop',
   'clippath',
   'mask',
+  'defs',
+  'textpath',
+  'foreignobject',
+  'lineargradient',
+  'radialgradient',
+  'pattern',
+  'marker',
+  'filter',
+  'feblend',
+  'fecolormatrix',
+  'fecomponenttransfer',
+  'fecomposite',
+  'feconvolvematrix',
+  'fediffuselighting',
+  'fedisplacementmap',
+  'fedropshadow',
+  'feflood',
+  'fegaussianblur',
+  'feimage',
+  'femerge',
+  'femorphology',
+  'feoffset',
+  'fespecularlighting',
+  'fetile',
+  'feturbulence',
 ]);
 
 /** What a shape's values are read against: the drawing's own `color` and

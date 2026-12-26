@@ -295,6 +295,11 @@ import type {
   SurfaceMaker,
 } from './svg.js';
 import { maskImageTiles } from './css/shape-masks.js';
+import type {
+  ShapeMaskImage,
+  ShapeMaskLayer,
+  ShapeMaskStack,
+} from './css/shape-masks.js';
 import type { CollapsedBorder } from './layout/collapse.js';
 import {
   applyMatrices,
@@ -7759,6 +7764,13 @@ function paintMasked(
   masks: (on: PaintContext, at: PaintOptions) => void = (on, at) =>
     paintClipped(on, box, at),
 ): boolean {
+  // an inline box's is laid down in its fragments, over what it holds that
+  // is on none of its lines (`paintApart` has masked what is)
+  if (box.kind === 'inline') {
+    const areas = maskAreas(box);
+    if (!areas) return false;
+    return paintMaskedAs(ctx, box, options, areas.areas, areas.bounds, masks);
+  }
   return paintMaskedAs(
     ctx,
     box,
@@ -7833,9 +7845,11 @@ function paintMaskedAs(
     const on = onSurface(options, x0, y0, w, h);
     // a layer in each area, cut to it where it is a piece
     const lay = (to: PaintContext, layer: ComputedStyle): void => {
+      const whole = UNCLIPPED_LAYERS.has(layer);
       for (const area of areas) {
         const lon = maskLayerOptions(area.box, layer, on);
-        const cut = area.clip;
+        // a layer that clips nothing is cut to no fragment
+        const cut = whole ? null : area.clip;
         if (cut) {
           // on the pixels the fragment's text is drawn from, as a box's
           // edges are
@@ -7851,11 +7865,12 @@ function paintMaskedAs(
           );
           to.clip?.();
         }
-        const frame = UNCLIPPED_LAYERS.has(layer)
+        const frame = whole
           ? unclippedFrame(area.box, ELEMENT_MASK_LAYERS.has(layer))
           : area.box;
         paintLayer(to, frame, lon, layer, frameImages(to, frame, lon));
         if (cut) to.restore();
+        if (whole) break;
       }
     };
     const composites = box.style.mask.composites;
@@ -15614,7 +15629,8 @@ function flexItem(box: Box): boolean {
  * it is under: the ones that clip their overflow, or are cut to a `clip`,
  * at or above its containing block (CSS 2.1 11.1.1). An absolute box is
  * outside a box that clips where its containing block is, a fixed one
- * outside every one, and a relative one inside every one.
+ * outside every one, and a relative one inside every one; and every box is
+ * under the `clip` of each around it.
  */
 export function clipsFor(box: Box, context: Box): Box[] {
   let from: Box | null = box.parent;
@@ -15656,6 +15672,21 @@ export function clipsFor(box: Box, context: Box): Box[] {
       (clips ??= []).push(at);
     }
   }
+  // but `clip` cuts all a box holds, what is positioned against something
+  // outside it as well, a fixed box among it, as Blink and WebKit cut it
+  // (WPT's css-masking/clip/clip-fixed-pos-transform-descendant-001)
+  let missed: Set<Box> | null = null;
+  for (let at = box.parent; at && at !== context; at = at.parent) {
+    if (at.outOfFlow && at.style.clip && !clips?.includes(at)) {
+      (missed ??= new Set(clips)).add(at);
+    }
+  }
+  if (missed) {
+    clips = [];
+    for (let at = box.parent; at && at !== context; at = at.parent) {
+      if (missed.has(at)) clips.push(at);
+    }
+  }
   return clips ? clips.reverse() : NO_CLIPS;
 }
 
@@ -15683,6 +15714,9 @@ function paintStackedBox(
 ): void {
   // a box a 3D rendering context sorts is painted by its root (`paint3d`)
   if (options.hoisted?.has(box)) return;
+  // a box between it and its context is where the document has it, though
+  // this one is drawn at the viewport
+  const around = options;
   options = atViewport(box, options);
   // a box past a clamp point has no ink of its own, and the group of what
   // escapes it says itself what it meets (`escapeGroup`); and the root of
@@ -15701,7 +15735,7 @@ function paintStackedBox(
   let empty = false;
   for (const clipper of between) {
     if (clipper.outOfFlow && clipper.style.clip) {
-      const rect = clipOf(clipper, options);
+      const rect = clipOf(clipper, around);
       if (rect.w <= 0 || rect.h <= 0) empty = true;
       else if (pushClip(ctx, rect, null)) pushed.push(null);
     }
@@ -21256,8 +21290,7 @@ function externalSprites(
  * the drawing's box again.
  */
 function maskImagePainter(box: Box, options: PaintOptions): MaskImagePainter {
-  const painter: MaskImagePainter = (layer, on) => {
-    const ctx = on as unknown as PaintContext;
+  const image = (layer: ShapeMaskImage, ctx: PaintContext): void => {
     const loaded = options.backgroundImageFor?.(layer.image, box);
     if (!loaded) {
       options.askImage?.(layer.image, box);
@@ -21290,9 +21323,137 @@ function maskImagePainter(box: Box, options: PaintOptions): MaskImagePainter {
     }
     ctx.restore();
   };
+  const paint = (layer: ShapeMaskLayer, ctx: PaintContext): void => {
+    if (layer.image && layer.area && layer.size && layer.position) {
+      image(
+        {
+          image: layer.image,
+          area: layer.area,
+          size: layer.size,
+          position: layer.position,
+          repeat: layer.repeat ?? ['repeat', 'repeat'],
+          clip: layer.clip,
+          scale: layer.scale ?? 1,
+        },
+        ctx,
+      );
+    } else paintMaskGradient(layer, ctx);
+  };
+  const painter: MaskImagePainter = (layer, on) => {
+    const ctx = on as unknown as PaintContext;
+    if ('stack' in layer) paintMaskStack(layer, ctx, options, paint);
+    else image(layer, ctx);
+  };
   const failed = options.imageFailed;
   if (failed) painter.failed = (url) => failed(url);
   return painter;
+}
+
+/** A gradient layer of a drawing's element's CSS mask: its tiles, each cut
+ *  to where the layer may paint, by the alpha of its stops, which is all a
+ *  mask of alpha takes of them. */
+function paintMaskGradient(layer: ShapeMaskLayer, ctx: PaintContext): void {
+  if (!layer.tiles || !layer.line || !layer.stops) return;
+  if (!ctx.createLinearGradient) return;
+  const [gx, gy, hx, hy] = layer.line;
+  const clip = layer.clip;
+  for (const [x, y, w, h] of layer.tiles) {
+    const left = clip ? Math.max(x, clip[0]) : x;
+    const top = clip ? Math.max(y, clip[1]) : y;
+    const right = clip ? Math.min(x + w, clip[0] + clip[2]) : x + w;
+    const bottom = clip ? Math.min(y + h, clip[1] + clip[3]) : y + h;
+    if (!(right > left && bottom > top)) continue;
+    const g = ctx.createLinearGradient(x + gx, y + gy, x + hx, y + hy);
+    addStops(
+      g,
+      layer.stops.map(([offset]) => offset),
+      layer.stops.map(([, , alpha]) => `rgba(0, 0, 0, ${alpha})`),
+    );
+    ctx.fillStyle = g;
+    ctx.fillRect(left, top, right - left, bottom - top);
+  }
+}
+
+/**
+ * The layers of a drawing's element's CSS mask combined as its
+ * `mask-composite` says (CSS Masking 1, 7.8), from the bottom one up, each
+ * with what the ones under it came to. Each is painted on a surface of its
+ * own, since an operator reaches only what a draw covers (`compositeMask`),
+ * on the pixels the context draws on where it draws level, and the result
+ * goes on the `<mask>`'s. Added together where there is no surface.
+ */
+function paintMaskStack(
+  spec: ShapeMaskStack,
+  ctx: PaintContext,
+  options: PaintOptions,
+  paint: (layer: ShapeMaskLayer, on: PaintContext) => void,
+): void {
+  const [bx, by, bw, bh] = spec.bounds;
+  const m = ctx.getTransform?.();
+  const surfaces: Offscreen[] = [];
+  const make = (width: number, height: number): Offscreen | null => {
+    const made = options.surface?.(width, height) ?? null;
+    if (made) surfaces.push(made);
+    return made;
+  };
+  const added = (): void => {
+    for (const s of surfaces) s.destroy?.();
+    for (const layer of spec.stack) paint(layer, ctx);
+  };
+  if (!m || !ctx.drawImage) return added();
+  const level = m.b === 0 && m.c === 0 && m.a > 0 && m.d > 0;
+  const kx = Math.hypot(m.a, m.b);
+  const ky = Math.hypot(m.c, m.d);
+  const x0 = level ? Math.floor(bx * m.a + m.e) : 0;
+  const y0 = level ? Math.floor(by * m.d + m.f) : 0;
+  const w = level ? Math.ceil((bx + bw) * m.a + m.e) - x0 : Math.ceil(bw * kx);
+  const h = level ? Math.ceil((by + bh) * m.d + m.f) - y0 : Math.ceil(bh * ky);
+  if (!(w > 0 && h > 0)) return;
+  if (w > RASTER_SIDE || h > RASTER_SIDE || w * h > RASTER_LIMIT) {
+    return added();
+  }
+  const matrix: Matrix = level
+    ? [m.a, 0, 0, m.d, m.e - x0, m.f - y0]
+    : [w / bw, 0, 0, h / bh, (-bx * w) / bw, (-by * h) / bh];
+  let whole: PaintContext | null = null;
+  let result: Offscreen | null = null;
+  for (const layer of spec.stack) {
+    const surface = make(w, h);
+    const on = surface?.getContext('2d') as PaintContext | undefined;
+    if (!surface || !on?.transform || !on.drawImage) return added();
+    on.save();
+    on.transform(...matrix);
+    paint(layer, on);
+    on.restore();
+    if (!whole && layer.composite) {
+      // over nothing, which is what a layer under it that is `none` left
+      result = make(w, h);
+      whole = (result?.getContext('2d') as PaintContext | undefined) ?? null;
+      if (!whole) return added();
+    }
+    if (!whole) {
+      whole = on;
+      result = surface;
+    } else if (layer.composite) compositeMask(whole, surface, layer.composite);
+    else whole.drawImage!(surface, 0, 0);
+  }
+  if (result) {
+    ctx.save();
+    if (level && ctx.setTransform) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(result, x0, y0);
+    } else if (level) {
+      ctx.drawImage(
+        result,
+        (x0 - m.e) / m.a,
+        (y0 - m.f) / m.d,
+        w / m.a,
+        h / m.d,
+      );
+    } else ctx.drawImage(result, bx, by, bw, bh);
+    ctx.restore();
+  }
+  for (const s of surfaces) s.destroy?.();
 }
 
 /**
@@ -22109,9 +22270,14 @@ function foreignPainter(
   objects: ReadonlyMap<Element, ForeignObject>,
   options: PaintOptions,
 ): ForeignPainter {
-  return (el, ctx, box) => {
+  return (el, ctx, box, apart) => {
     const object = objects.get(el);
-    if (object) paintForeign(ctx as PaintContext, object, box, options);
+    if (!object) return;
+    // on a surface of the drawing's, a masked object's, the window's damage
+    // is of other pixels: cut by it, what a mask is laid over was not
+    // painted but where the two happened to meet (WPT's mask-clip-5)
+    const on = apart ? { ...options, damage: null } : options;
+    paintForeign(ctx as PaintContext, object, box, on);
   };
 }
 

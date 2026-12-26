@@ -11483,6 +11483,12 @@ tells it the image's `<svg>` is `:root` (the cascade's own `:root` is
 the cascade, and the cascade must not import `svg.ts` back — which is why
 `svgSizeHint` lives in `cascade.ts`.
 
+**A rule by type alone reaches a drawing's element only where its type is in
+`SHAPE_TAGS`** (`css/shapes.ts`), which files a bare `feFlood { … }` or
+`foreignObject { … }` for drawings. The gradients, `pattern`, `marker`,
+`filter` and its primitives and `textPath` were not in it, so such a rule did
+nothing. **Anything new a drawing's copy reads a rule's property of joins it.**
+
 **A custom property a rule sets on a drawing's element is the element's**
 (`_ruleCustoms`, `_customQueue`). The drawing's cascade asks the rules of its
 shapes' properties alone, so `rect { --length: 100px }` set nothing any
@@ -11610,8 +11616,18 @@ for what a paint asked for), and the copy leaves its layer out
 engine draws the element whole there, and none at all under two such layers.
 **The boxes are of the geometry a rule gives** (`placedBox`): a rectangle
 `rect { width: 100px }` sizes has no size by its attributes, and its fill
-box was the viewport, so every tile was placed in the wrong area. And
-**layers are added whatever `mask-composite` says**.
+box was the viewport, so every tile was placed in the wrong area. And **what a
+`<mask>` holds is only ever added together**, so layers `mask-composite`
+combines any other way are one object of the copy's the document draws
+(`ShapeMaskStack`, `paintMaskStack`), each layer on a surface of its own; with
+a `<mask>` among them, which the document cannot draw so, they are added.
+
+**What a drawing draws on a surface of its own is no part of the window**
+(`ForeignPainter`'s `apart`): a masked `<foreignObject>` is painted on the
+surface its mask is laid over, from that surface's corner, and cut to the
+window's damage it was drawn only where the two happened to meet. **Anything
+new that a drawing hands over to be painted takes no `damage` where it is
+`apart`.**
 
 **A `<use>`'s copy is matched in a tree of its own.** A selector sees
 nothing above the element the `<use>` names and nothing beside it, and the
