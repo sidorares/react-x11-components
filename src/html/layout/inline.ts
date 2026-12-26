@@ -211,6 +211,8 @@ type IdeographicRun = DocumentRun & { ideographic?: number };
  *  colour and the string each is. */
 export interface EmphasisMark {
   under: boolean;
+  /** Whether its line has a central baseline (`centralBaseline`). */
+  central: boolean;
   color: string;
   mark: string;
 }
@@ -256,14 +258,23 @@ export function emphasisOf(
       'currentColor',
     style.color,
   );
-  return `${under ? 'u' : 'o'}\u0000${color}\u0000${mark}`;
+  // and on a line of a central baseline about that one (`emBoxOf`)
+  const side = under ? 'u' : 'o';
+  const central =
+    style.writingMode !== 'horizontal-tb' && centralBaseline(style);
+  return `${central ? side.toUpperCase() : side}\u0000${color}\u0000${mark}`;
 }
 
 /** A run's emphasis, read back from the string `emphasisOf` made it. */
 export function emphasisMark(run: DocumentRun): EmphasisMark | null {
   if (!run.emphasis) return null;
   const [side, color, mark] = run.emphasis.split('\u0000');
-  return { under: side === 'u', color, mark };
+  return {
+    under: side === 'u' || side === 'U',
+    central: side === 'U' || side === 'O',
+    color,
+    mark,
+  };
 }
 
 const FILLED_MARKS: Readonly<Record<string, string>> = {
@@ -312,14 +323,15 @@ export interface EmphasisRoom {
 
 export function emphasisRoom(fonts: FontsLike, run: DocumentRun): EmphasisRoom {
   const size = (run.size ?? 16) / 2;
-  const { ascent, descent } = emBoxOf(fonts, run);
+  const { under, central } = emphasisMark(run)!;
+  const { ascent, descent } = emBoxOf(fonts, run, central);
   return {
     size,
     // of the font the text is set in, whichever face has the mark
-    baseline: emBoxOf(fonts, { ...run, size }).ascent,
+    baseline: emBoxOf(fonts, { ...run, size }, central).ascent,
     ascent,
     descent,
-    under: emphasisMark(run)!.under,
+    under,
   };
 }
 
@@ -2701,7 +2713,11 @@ function linesOf(
       // An inline-block makes its line as tall as itself, and the line box
       // must not run into a float over that height either (CSS 2.1 9.5):
       // the room is what the floats leave beside all of it.
-      const tall = box.marginTop + box.height + box.marginBottom;
+      // and a ruby's annotations with it, which no float comes beside
+      const reach = annotated.any ? RUBY_COLUMNS.get(box)?.reach : undefined;
+      const tall = reach
+        ? Math.max(box.height, reach.under) - Math.min(0, reach.over)
+        : box.marginTop + box.height + box.marginBottom;
       const lineTall = Math.max(guess, tall);
       const room = tall > guess ? narrowed(bandAt(options, y, tall)) : band;
       const roomWidth = room.right - room.left;
@@ -5021,6 +5037,22 @@ function quirkStrut(
   return copy;
 }
 
+/** How far the annotations of the rubies on a line reach past it, which is
+ *  beside the floats as the line is, `baseline` being how far down the line
+ *  its own is. */
+function pastOpen(open: OpenLine, baseline: number, height: number): number {
+  let over = 0;
+  let under = 0;
+  for (const placed of open.atomics) {
+    const reach = RUBY_COLUMNS.get(placed.box)?.reach;
+    if (!reach) continue;
+    const top = baseline - atomicBaseline(placed.box) - (placed.raise ?? 0);
+    over = Math.max(over, -top - reach.over);
+    under = Math.max(under, top + reach.under - height);
+  }
+  return over + under;
+}
+
 function finishLine(
   open: OpenLine,
   y: number,
@@ -5235,7 +5267,9 @@ function finishLine(
   // The indent is at the line's start, which is its right in a
   // right-to-left paragraph: the content moves back over it there, and
   // the room it takes is at the other end (CSS 2.1 16.1).
-  const band = bandFor(height);
+  const band = bandFor(
+    annotated.any ? height + pastOpen(open, baseline, height) : height,
+  );
   const indent = rtl ? open.indent : 0;
   let used = open.x - open.hang - indent;
   let free = band.right - indent - band.left - used;

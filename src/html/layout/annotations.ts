@@ -13,7 +13,7 @@ import type { ComputedStyle } from '../css/style.js';
 import { AUTO } from '../css/values.js';
 import { tableBytesOf } from '../font-tables.js';
 import type { DocumentRun, FontsLike } from './inline.js';
-import { EMPHASIS_MARKS, emphasisRoom } from './inline.js';
+import { EMPHASIS_MARKS, centralBaseline, emphasisRoom } from './inline.js';
 import { framed, inFrame, reflects } from './writing.js';
 
 /** A font as a run names it. */
@@ -31,19 +31,23 @@ export interface EmBox {
 }
 
 /**
- * Where the em box of a font is about its baseline (CSS Inline 3, A.1): its
- * file's typographic ascent and descent brought to an em, or its engine's
- * where the face hands over no file (CoreText's), in whole pixels as Blink
- * has them.
+ * Where the em box of a font is about its alphabetic baseline (CSS Inline 3,
+ * A.1): its file's typographic ascent and descent brought to an em, or its
+ * engine's where the face hands over no file (CoreText's). Or, on a line of
+ * a central baseline, half an em either side of that one.
  */
-export function emBoxOf(fonts: FontsLike, font: FontNamed): EmBox {
+export function emBoxOf(
+  fonts: FontsLike,
+  font: FontNamed,
+  central = false,
+): EmBox {
   const size = font.size ?? 16;
   let cache = EM_BOXES.get(fonts);
   if (!cache) EM_BOXES.set(fonts, (cache = new Map()));
-  const key = `${font.family}|${size}|${font.weight}|${font.style}`;
+  const key = `${font.family}|${size}|${font.weight}|${font.style}|${central}`;
   const known = cache.get(key);
   if (known) return known;
-  let share = 0.8;
+  let ascent = size * 0.8;
   try {
     const weight =
       font.weight === 'bold'
@@ -56,22 +60,21 @@ export function emBoxOf(fonts: FontsLike, font: FontNamed): EmBox {
       weight,
       style: font.style,
     } as never);
-    const os2 = tableBytesOf(face, 'OS/2');
-    let ascent = 0;
-    let descent = 0;
-    if (os2 && os2.length >= 72) {
-      const table = new DataView(os2.buffer, os2.byteOffset, os2.byteLength);
-      ascent = table.getInt16(68);
-      descent = -table.getInt16(70);
+    const own = face.metrics(size);
+    if (central) ascent = size / 2 + (own.ascent - own.descent) / 2;
+    else {
+      const os2 = tableBytesOf(face, 'OS/2');
+      let { ascent: above, descent: below } = own;
+      if (os2 && os2.length >= 72) {
+        const table = new DataView(os2.buffer, os2.byteOffset, os2.byteLength);
+        const typo = [table.getInt16(68), -table.getInt16(70)];
+        if (typo[0] > 0 && typo[1] >= 0) [above, below] = typo;
+      }
+      if (above > 0 && below >= 0) ascent = (size * above) / (above + below);
     }
-    if (!(ascent > 0) || descent < 0) {
-      ({ ascent, descent } = face.metrics(size));
-    }
-    if (ascent > 0 && descent >= 0) share = ascent / (ascent + descent);
   } catch {
     // a face nothing answers for keeps the guess
   }
-  const ascent = Math.round(size * share);
   const box = { ascent, descent: size - ascent };
   if (cache.size > 64) cache.clear();
   cache.set(key, box);
@@ -82,12 +85,22 @@ const EM_BOXES = new WeakMap<FontsLike, Map<string, EmBox>>();
 
 /** The em box of the font a style sets its text in. */
 export function emBoxOfStyle(fonts: FontsLike, style: ComputedStyle): EmBox {
-  return emBoxOf(fonts, {
-    family: style.fontFamily,
-    size: style.textSize,
-    weight: style.fontWeight,
-    style: style.fontStyle,
-  });
+  return emBoxOf(
+    fonts,
+    {
+      family: style.fontFamily,
+      size: style.textSize,
+      weight: style.fontWeight,
+      style: style.fontStyle,
+    },
+    centralLines(style),
+  );
+}
+
+/** Whether the lines of a style's block have a central baseline: a vertical
+ *  flow's whose text is not set sideways. */
+function centralLines(style: ComputedStyle): boolean {
+  return style.writingMode !== 'horizontal-tb' && centralBaseline(style);
 }
 
 /** How far down what a line holds reaches, from and to, its annotations in
@@ -101,11 +114,14 @@ interface Reach {
 
 function reachOf(
   line: LineBox,
+  /** The block whose line it is. */
+  block: Box,
   fonts: FontsLike,
-  em: number,
   /** Whether it is a line of a ruby's own part. */
   part = false,
 ): Reach {
+  const em = part ? 0 : block.style.textSize;
+  const central = centralLines(block.style);
   const reach = {
     over: Infinity,
     under: -Infinity,
@@ -119,7 +135,7 @@ function reachOf(
     for (const run of natural.runs) {
       const span = run.span as DocumentRun | undefined;
       if (!span) continue;
-      const box = emBoxOf(fonts, span);
+      const box = emBoxOf(fonts, span, central);
       let over = baseline - box.ascent;
       let under = baseline + box.descent;
       if (span.emphasis) {
@@ -179,7 +195,7 @@ export function partReach(part: Box, fonts: FontsLike): Reach | null {
   let above = false;
   let below = false;
   for (const line of part.lines ?? []) {
-    const reach = reachOf(line, fonts, 0, true);
+    const reach = reachOf(line, part, fonts, true);
     if (!(reach.under >= reach.over)) continue;
     over = Math.min(over, reach.over);
     under = Math.max(under, reach.under);
@@ -206,7 +222,7 @@ function stacksFromUnder(box: Box): boolean {
 /** The room a line leaves at the side the next line is on, for an
  *  annotation of that one. */
 function roomAfter(line: LineBox, box: Box, fonts: FontsLike): number {
-  const reach = reachOf(line, fonts, box.style.textSize);
+  const reach = reachOf(line, box, fonts);
   return Math.max(
     0,
     stacksFromUnder(box)
@@ -224,9 +240,9 @@ function shift(line: LineBox, by: number): void {
 
 /**
  * Move the lines of a block apart where an annotation of one would meet the
- * line before it, or the line after, and answer how much taller that makes
- * them: an annotation past the last line takes what the block's padding
- * there does not hold. The first line's has what is above the block
+ * line before it, or the line after, and answer how tall that makes them,
+ * which were `height`: an annotation past the last line takes what the
+ * block's padding there does not hold. The first line's has what is above the block
  * (`roomAbove`). Neither takes room at an edge `text-box-trim` trims to the
  * text (WPT's text-box-trim-ruby-end-001). In the block's own coordinates,
  * before it is placed.
@@ -234,16 +250,16 @@ function shift(line: LineBox, by: number): void {
 export function spaceAnnotated(
   box: Box,
   lines: readonly LineBox[],
+  height: number,
   fonts: FontsLike,
   bounds: (box: Box) => boolean,
 ): number {
   ABOVE.delete(box);
   // a ruby's own parts reach past themselves, and its line makes the room
-  if (box.parent && RUBY_COLUMNS.has(box.parent)) return 0;
+  if (box.parent && RUBY_COLUMNS.has(box.parent)) return height;
   const from = lines.findIndex(annotates);
-  if (from < 0) return 0;
+  if (from < 0) return height;
   const flipped = stacksFromUnder(box);
-  const em = box.style.textSize;
   let moved = 0;
   /** What the line before reaches past its end, not yet made room for. */
   let past = 0;
@@ -252,7 +268,7 @@ export function spaceAnnotated(
     shift(line, moved);
     const has = annotates(line);
     if (!has && past === 0) continue;
-    const reach = reachOf(line, fonts, em);
+    const reach = reachOf(line, box, fonts);
     const foot = line.y + line.height;
     const start = flipped ? reach.under - foot : line.y - reach.over;
     const starts = flipped ? reach.below : reach.above;
@@ -275,9 +291,11 @@ export function spaceAnnotated(
     moved += by;
     past = ends ? Math.max(0, end) : 0;
   }
-  if (past > box.padBottom && !trimmed(box, true))
-    moved += past - box.padBottom;
-  return moved;
+  const tall = height + moved;
+  if (past === 0 || trimmed(box, true)) return tall;
+  // below the last line there may be room already: what a `<br clear>` left
+  const last = lines[lines.length - 1];
+  return Math.max(tall, last.y + last.height + past - box.padBottom);
 }
 
 /** How far each line was moved down for an annotation (`spaceAnnotated`),
@@ -292,7 +310,7 @@ export function pastLine(
   fonts: FontsLike,
 ): { start: number; end: number } | null {
   if (!annotates(line)) return null;
-  const reach = reachOf(line, fonts, box.style.textSize);
+  const reach = reachOf(line, box, fonts);
   const over = reach.above ? Math.max(0, line.y - reach.over) : 0;
   const under = reach.below
     ? Math.max(0, reach.under - line.y - line.height)
@@ -383,8 +401,12 @@ function trimmed(box: Box, end: boolean): boolean {
     }
     const siblings: Box[] | undefined = at.parent?.children;
     if (!siblings) return false;
-    const flows = (b: Box): boolean => !b.outOfFlow && !b.isFloat;
-    if ((end ? siblings.findLast(flows) : siblings.find(flows)) !== at) {
+    const from = siblings.indexOf(at);
+    if (
+      siblings.some(
+        (b, i) => (end ? i > from : i < from) && !b.outOfFlow && !b.isFloat,
+      )
+    ) {
       return false;
     }
   }

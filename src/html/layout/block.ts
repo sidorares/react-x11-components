@@ -4171,9 +4171,10 @@ function layoutInlineContent(
   }
   box.floatRow = result.floatRow ?? 0;
   if (annotated.any && ctx.fonts) {
-    result.height += spaceAnnotated(
+    result.height = spaceAnnotated(
       box,
       result.lines,
+      result.height,
       ctx.fonts,
       establishesBFC,
     );
