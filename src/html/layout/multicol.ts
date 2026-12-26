@@ -2056,6 +2056,23 @@ function fill(
       const from = goesOn ? columnTop : group.top;
       const bottom = columnTop + height;
       const foot = bottom - drop(i, true, bottom);
+      // — but a pixel of it at least in each column, where the edges a
+      // break clones leave no room for it, or it would go on without end
+      // (WPT's css-multicol/multicol-zero-height-003)
+      if (
+        fixed &&
+        foot - from < 1 - EPS &&
+        (goesOn || i === head || bare(i, true))
+      ) {
+        over = true;
+        if (group.bottom - from > 1 + EPS) {
+          next(i, from + 1, true, from + 1 + bottom - foot);
+        } else {
+          i += 1;
+          goesOn = false;
+        }
+        continue;
+      }
       if (foot - from > EPS) next(i, foot, true, bottom);
       else next(shunned(i), groups[shunned(i)].top, false);
       continue;
