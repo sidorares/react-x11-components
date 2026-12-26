@@ -49,6 +49,13 @@ test('a classic scrollbar takes its room out of the content, and an overlay one 
     findById(classic.document, 'content') as never,
   )!;
   assert.deepEqual([state.clientWidth, state.clientHeight], [195, 95]);
+  const read = classic.computedStyle(
+    findById(classic.document, 'content') as never,
+  )! as Record<string, string>;
+  assert.deepEqual(
+    [read.width, read.height, read['border-right-width']],
+    ['200px', '100px', '2px'],
+  );
   cleanup();
   const overlay = view((await render(source, 400)).node);
   assert.deepEqual(sizes(overlay, 'content'), [214, 114, 200, 100]);

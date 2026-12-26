@@ -13061,6 +13061,8 @@ The document draws them, at the edges of the pane that scrolls it, so give
 that pane `scrollbar={false}`, or it draws its own over them.
 `window.innerWidth`, media queries and `vw` count the viewport's bar, and the
 root's `clientWidth` does not.
+`getComputedStyle(el).width` counts the box's bar, as in Firefox, so a page
+that writes back what it read keeps the box as it was.
 A page laid out in a browser on Linux or Windows is laid out so; one on a Mac
 with a trackpad has overlay bars, which is why they are the default here.
 

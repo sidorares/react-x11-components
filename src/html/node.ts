@@ -14150,15 +14150,20 @@ export class HtmlViewNode extends Node {
     // a box the columns cut is its size in the strip, not the union of its
     // pieces across them (WPT's column-spanner-in-container)
     const strip = columned.any ? stripSize(box) : undefined;
+    // its border without the room of its classic bars, which come out of the
+    // box its content is laid out in and not out of its `width` (CSS 2.1
+    // 11.1.1), so a page that writes back the width it read keeps it (WPT's
+    // getComputedStyle-width-scroll)
+    const gutter = (gutters.any && GUTTERS.get(box)) || NO_GUTTER;
     const used: UsedBox = {
       width: strip?.width ?? box.width,
       height: strip?.height ?? box.height,
       margin: usedMargins(box),
       border: [
-        box.borderTop,
-        box.borderRight,
-        box.borderBottom,
-        box.borderLeft,
+        box.borderTop - gutter.top,
+        box.borderRight - gutter.right,
+        box.borderBottom - gutter.bottom,
+        box.borderLeft - gutter.left,
       ],
       padding: [box.padTop, box.padRight, box.padBottom, box.padLeft],
       insets: resolvedInsets(box, this._laidOutWidth, this._viewportHeight()),
