@@ -7182,6 +7182,11 @@ closes a way out a DOM binding opens by accident:
   the page, and a listener that checks `e.source` never heard it.
   **Anything new that answers who is calling reads `incumbentWindow`**
   before `G`.
+  What a frame's realm of its own posts to a window of another realm is copied
+  there, in that realm's classes, which know none of the poster's: a platform
+  object the copy finds no class for, a blob or an image's data, is serialized
+  by the realm that posted it (`foreignCloned`). A frame's
+  `parent.postMessage(new Blob([…]))` was a `DataCloneError`.
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,
