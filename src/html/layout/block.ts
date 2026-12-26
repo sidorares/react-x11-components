@@ -2349,7 +2349,8 @@ function layoutDocumentPass(
       // placed as its frame reads, whose columns were put back across one by
       // one, and cut into them as the strip runs
       if (mirrored) {
-        translate(box, 0, 2 * (strip.y - box.y) + strip.height - box.height);
+        const { y, height } = downStrip(box, containing, strip, ctx);
+        translate(box, 0, 2 * (y - box.y) + height - box.height);
       }
       stripReach.reach(
         box,
@@ -13494,10 +13495,23 @@ function stripMirrored(
 ): boolean {
   return (
     framed.any &&
-    containing.kind !== 'inline' &&
     ROWS_MIRRORED.has(strip.geometry.container) &&
     placedAfterReflection(box, containing)
   );
+}
+
+/** Where the strip has a containing block down it, which a box placed the
+ *  other way round in it is turned over in (`stripMirrored`): an inline
+ *  box's is around its fragments, which no box's place says. */
+function downStrip(
+  box: Box,
+  containing: Box,
+  strip: { y: number; height: number },
+  ctx: LayoutContext,
+): { y: number; height: number } {
+  return containing.kind === 'inline'
+    ? inlineContainingBlock(containing, box, ctx)
+    : strip;
 }
 
 /** Put a positioned box cut into the columns of a flow that was put back
@@ -13738,7 +13752,10 @@ function positionedIn(
   const folded = stripAt ? foldOffsets(box, flowAt!.from, containing) : null;
   // and the other way round in one that reads left to right, which the
   // offsets are not (`stripMirrored`)
-  const mirrored = !!stripAt && stripMirrored(box, containing, strip!);
+  const mirrored =
+    stripAt && stripMirrored(box, containing, strip!)
+      ? downStrip(box, containing, strip!, ctx)
+      : null;
   const at =
     flowAt && stripAt
       ? {
@@ -13747,7 +13764,7 @@ function positionedIn(
           y: stripAt.y + (folded?.[1] ?? 0) * (mirrored ? -1 : 1),
           right: stripAt.right + (folded?.[0] ?? 0),
           mirror: mirrored
-            ? 2 * (strip!.y - stripAt.fromY) + strip!.height
+            ? 2 * (mirrored.y - stripAt.fromY) + mirrored.height
             : flowAt.mirror,
           // the box it is from, where the strip had it
           from: Object.assign(Object.create(flowAt.from) as Box, {

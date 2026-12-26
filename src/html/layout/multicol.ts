@@ -3958,10 +3958,26 @@ export function noteStrips(box: Box, inside?: ColumnGeometry): () => void {
     width: number;
     height: number;
   }[] = [];
+  // and each line of a block, which is put back across apart from it
+  const lines: {
+    line: LineBox;
+    geometry: ColumnGeometry;
+    dx: number;
+    from: number;
+  }[] = [];
   const note = (at: Box): void => {
     const strip = stripOf(at);
     if (!strip) return;
     const { geometry, width, height } = strip;
+    for (const line of at.lines ?? []) {
+      const moved = LINE_SHIFTS.get(line);
+      lines.push({
+        line,
+        geometry,
+        dx: moved?.dx ?? at.x - strip.x,
+        from: line.y - (moved?.dy ?? at.y - strip.y) - geometry.tops[0],
+      });
+    }
     noted.push({
       box: at,
       geometry,
@@ -3989,6 +4005,9 @@ export function noteStrips(box: Box, inside?: ColumnGeometry): () => void {
       const dx = at.x - x;
       const dy = at.y - (geometry.tops[0] + from);
       STRIP.set(at, { geometry, dx, dy, width, height });
+    }
+    for (const { line, geometry, dx, from } of lines) {
+      LINE_SHIFTS.set(line, { dx, dy: line.y - (geometry.tops[0] + from) });
     }
   };
 }
