@@ -919,6 +919,39 @@ new Worker('/m.js', { type: 'module' }).onmessage = function (e) {
   assert.equal(site.headers.get('/dynamic.js')?.referer, site.url('/'));
 });
 
+test('a worker whose microtask throws as its script runs is registered, and one whose script throws is not', async (t) => {
+  // WPT's queue-microtask-exceptions.any.serviceworker: whatever the script
+  // reported before it ended failed the registration
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+function register(url, scope) {
+  return navigator.serviceWorker.register(url, { scope: scope }).then(function (r) {
+    return r.scope.slice(location.origin.length);
+  }, function (e) { return e.name; });
+}
+Promise.all([register('/reports.js', '/a/'), register('/throws.js', '/b/')])
+  .then(function (said) { document.getElementById('out').textContent = said.join(' '); });
+</script>`,
+      '/reports.js': [
+        'text/javascript',
+        `importScripts('/part.js');
+        queueMicrotask(function () { throw new Error('its own'); });`,
+      ],
+      '/part.js': [
+        'text/javascript',
+        `queueMicrotask(function () { throw new Error("its part's"); });`,
+      ],
+      '/throws.js': ['text/javascript', `throw new Error('the script');`],
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(await page.text('out'), '/a/ TypeError');
+});
+
 test("a worker is held to the Content Security Policy its script's response said, which its registry keeps and starts it with", async (t) => {
   const site = await serve(
     {
