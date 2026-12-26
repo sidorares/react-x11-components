@@ -175,5 +175,5 @@ test("a change made after a frame's document was read runs its transition once t
       '}</script><iframe id="f" onload="go()"></iframe>',
     10000,
   );
-  assert.equal(await page.until('ran'), 'ran 0 started true 400 300 1');
+  assert.equal(await page.until('ran'), '0 started true 400 300 1');
 });
