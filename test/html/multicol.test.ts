@@ -2147,6 +2147,22 @@ test("what overflows a box from under its column's foot starts as far down the n
     ),
     ['50,0,50,30', '50,30,50,50'],
   );
+  // and in a table's cell, as far down as it is (WPT's css-break/table/
+  // section-with-overflow-002)
+  const { node: table } = await render(
+    '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:4;' +
+      'gap:0;column-fill:auto;width:100px;height:100px">' +
+      '<div style="display:table;width:100%"><div style="height:40px">' +
+      '<div style="height:280px"></div><div id="d" style="height:80px">' +
+      '</div></div></div></div>',
+  );
+  const t = view(table);
+  assert.deepStrictEqual(
+    t
+      .elementRects(findById(t.document, 'd') as never)!
+      .map((r) => [r.x, r.y, r.width, r.height].join()),
+    ['50,80,25,20', '75,0,25,60'],
+  );
 });
 
 test("an item of a height of its own in a column flex box's line ends sooner by the room a break in it leaves", async () => {

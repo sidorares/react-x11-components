@@ -4906,10 +4906,11 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       // a column on
       if (c > first && !toRowEnd && to.tops[c] >= end - EPS) break;
       if (own && c > first && left <= EPS) break;
-      // what overflows, and starts past the column's foot, starts in the
-      // next as far down as that (WPT's css-break/grid/grid-lanes/
-      // row-multi-lane-fragmentation-014)
-      const down = overflowing && was.height > EPS;
+      // one that starts past the column's foot starts in the next as far
+      // down as that: what it is gathered with starts higher (WPT's
+      // css-break/grid/grid-lanes/row-multi-lane-fragmentation-014 and
+      // css-break/table/section-with-overflow-002)
+      const down = was.height > EPS;
       if (
         down &&
         c < last &&
