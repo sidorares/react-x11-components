@@ -8058,21 +8058,7 @@ function paintContent(
     for (const child of level.deferred) paintPositioned(ctx, child, options);
   }
   // its own bars, where it is a stacking context (`barsPlace`)
-  if (bars?.own.has(box) && !bars.painted.has(box)) {
-    // classic ones have room of their own that nothing else draws in, under
-    // whatever transform the box is painted through, which the context is
-    // under here with the clips around the box
-    if (options.classicBars) {
-      bars.painted.add(box);
-      drawBars(
-        ctx,
-        scrollBarsOf(box, options.scale ?? 1, options.scrollbarHidden, true),
-        box.style,
-        options.originX,
-        options.originY,
-      );
-    } else paintBarsAt(ctx, [box], options);
-  }
+  if (bars?.own.has(box)) paintBarsAt(ctx, [box], options);
   // over all of it, outside the box's own clip; an inline box's is drawn a
   // fragment at a time, on its lines
   if (box.style.outlineStyle !== 'none' && box.kind !== 'inline') {
@@ -8096,8 +8082,7 @@ interface BarsOrder {
   /** By stacking context, the containers whose bars go after its flow. */
   flow: Map<Box, Box[]>;
   /** The containers that are stacking contexts, whose bars go at the end of
-   *  their own group, outside the clip of what they scroll: a classic bar
-   *  is beside it. */
+   *  their own group, outside the clip of what they scroll. */
   own: Set<Box>;
   /** The containers whose bars have been painted in this paint. */
   painted: Set<Box>;
@@ -8112,6 +8097,8 @@ interface BarsOrder {
 let bars: BarsOrder | null = null;
 
 function arrangeBars(tree: BoxTree, options: PaintOptions): BarsOrder | null {
+  // classic ones go with their box's background (`paintClassicBars`)
+  if (options.classicBars) return null;
   let order: BarsOrder | null = null;
   const damage = options.damage;
   const inDamage = (x: number, y: number, width: number, height: number) =>
@@ -8271,6 +8258,7 @@ function paintScrollBars(
   options: PaintOptions,
   top: Box | null = null,
 ): void {
+  if (options.classicBars) return;
   if (!ctx.save || !ctx.restore || !ctx.beginPath || !ctx.rect || !ctx.clip) {
     return;
   }
@@ -8377,12 +8365,7 @@ function paintBarsOf(
   /** Whether the context is turned through the frames around it already. */
   turned = false,
 ): void {
-  const bars = scrollBarsOf(
-    box,
-    scale,
-    options.scrollbarHidden,
-    options.classicBars,
-  );
+  const bars = scrollBarsOf(box, scale, options.scrollbarHidden);
   if (!bars.length) return;
   // a frame of a writing mode turns them with what they scroll, and any
   // other transform keeps them off
@@ -8506,8 +8489,27 @@ function paintOwnBackground(
   painting = box;
   try {
     paintBackgroundOf(ctx, box, options);
+    if (options.classicBars) paintClassicBars(ctx, box, options);
   } finally {
     painting = was;
+  }
+}
+
+/** A scroll container's classic bars, which are beside what it scrolls: they
+ *  are painted with its background and under everything after it, as Blink
+ *  and Gecko paint them, where an overlay bar goes over what it scrolls
+ *  (`arrangeBars`). */
+function paintClassicBars(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+): void {
+  if (!(wheelScrolls(box, 'x') || wheelScrolls(box, 'y'))) return;
+  if (!isScroller(box) || hidden(box)) return;
+  const scale = options.scale ?? 1;
+  const own = scrollBarsOf(box, scale, options.scrollbarHidden, true);
+  if (own.length) {
+    drawBars(ctx, own, box.style, options.originX, options.originY);
   }
 }
 
