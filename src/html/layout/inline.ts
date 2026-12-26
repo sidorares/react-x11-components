@@ -8568,18 +8568,34 @@ export function faceExtentOf(
 }
 
 function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
+  const { byStyle } = faceExtentsOf(fonts);
+  let extent = byStyle.get(style);
+  if (extent) return extent;
+  extent = exactExtent(fonts, style);
+  // about a central baseline, in whole pixels (`ascentOnLine`)
+  if (hasCentralLines(style)) extent = wholePixels(extent);
+  byStyle.set(style, extent);
+  return extent;
+}
+
+/** What `FACE_EXTENTS` keeps for a font manager. */
+function faceExtentsOf(fonts: FontsLike) {
   let cache = FACE_EXTENTS.get(fonts);
   if (!cache) {
     cache = { byStyle: new WeakMap(), byFace: new Map() };
     FACE_EXTENTS.set(fonts, cache);
   }
-  let extent = cache.byStyle.get(style);
-  if (extent) return extent;
+  return cache;
+}
+
+/** A style's face's ascent and descent as the face has them, whatever its
+ *  lines' dominant baseline is. */
+function exactExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
+  const { byFace } = faceExtentsOf(fonts);
   // the font the text is set in, at the size `font-size-adjust` sets it
   const size = style.textSize;
-  const central = hasCentralLines(style);
-  const key = `${style.fontFamily}|${size}|${style.fontWeight}|${style.fontStyle}|${central}`;
-  extent = cache.byFace.get(key);
+  const key = `${style.fontFamily}|${size}|${style.fontWeight}|${style.fontStyle}`;
+  let extent = byFace.get(key);
   if (!extent) {
     try {
       const m = fonts
@@ -8593,12 +8609,9 @@ function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
     } catch {
       extent = { ascent: size * 0.8, descent: size * 0.2 };
     }
-    // about a central baseline, in whole pixels (`ascentOnLine`)
-    if (central) extent = wholePixels(extent);
-    if (cache.byFace.size > 64) cache.byFace.clear();
-    cache.byFace.set(key, extent);
+    if (byFace.size > 64) byFace.clear();
+    byFace.set(key, extent);
   }
-  cache.byStyle.set(style, extent);
   return extent;
 }
 
@@ -12979,7 +12992,8 @@ export function strutOf(
     const ascent = ascentOnLine(0, 0, target, hasCentralLines(style));
     return { ascent, descent: target - ascent };
   }
-  const face = faceExtent(fonts, style);
+  // the exact one, which `ascentOnLine` rounds where it has to
+  const face = exactExtent(fonts, style);
   const target =
     style.lineHeight === 'normal'
       ? naturalLineHeight(fonts, style)
@@ -13014,6 +13028,13 @@ export function strutOf(
  * alphabetic one, the central one was up to a pixel off the line's middle,
  * by another amount in each size of font, and so were the items a flex box
  * or a grid lines up by it (WPT's flex-align-baseline-001 to -003).
+ *
+ * A line as tall as its face is, which `line-height: normal` makes one, has
+ * no leading to take back, though the face in whole pixels may be taller:
+ * DejaVu Sans is 18.625px tall at 16px, and 15 and 4 in whole ones. Blink's
+ * is 19 there, its normal line whole as well, where ours keeps the engine's
+ * height; taken for a line shorter than its face, it had its text a pixel
+ * out of it.
  */
 export function ascentOnLine(
   ascent: number,
@@ -13023,7 +13044,8 @@ export function ascentOnLine(
 ): number {
   if (central) {
     const face = wholePixels({ ascent, descent });
-    return ascentOnLine(face.ascent, face.descent, height, false);
+    const own = ascentOnLine(face.ascent, face.descent, height, false);
+    return height - ascent - descent < -1e-6 ? own : Math.max(own, face.ascent);
   }
   return ascent + Math.floor((height - ascent - descent) / 2 + 1e-6);
 }

@@ -2444,6 +2444,41 @@ test('a vertical line lines an inline flex box up by the middle of an item that 
   assert.deepStrictEqual([x('a'), x('b')], [0, 0]);
 });
 
+metric(
+  'a vertical line as tall as its face keeps its text in it at every size, though the face is taller in whole pixels',
+  async () => {
+    // `line-height: normal` is a line as tall as its face, 14.95px of Arial
+    // at 13px and 18.625px of DejaVu Sans at 16px, and the ascent and
+    // descent about a central baseline are whole pixels, 15 and 19 of them:
+    // no leading for the line to take back, where the text went a pixel out
+    // of it on its over side. What the two round up by is under the text
+    const sizes = Array.from({ length: 24 }, (_, i) => i + 9);
+    for (const mode of ['vertical-rl', 'vertical-lr']) {
+      const { node } = await render(
+        PAGE +
+          `<style>div{writing-mode:${mode}}</style>` +
+          sizes
+            .map(
+              (n) =>
+                `<div id="v${n}" style="font-size:${n}px">` +
+                `<span id="t${n}">Hxg</span></div>`,
+            )
+            .join(''),
+      );
+      const el = view(node);
+      for (const n of sizes) {
+        const v = rectOf(el, `v${n}`);
+        const t = rectOf(el, `t${n}`);
+        const over = t.x + t.width - (v.x + v.width);
+        const under = v.x - t.x;
+        assert.ok(over < 0.01, `${mode} at ${n}px: ${over} past its right`);
+        assert.ok(under < 1, `${mode} at ${n}px: ${under} past its left`);
+      }
+      cleanup();
+    }
+  },
+);
+
 test('a vertical line lines up what is on it in another font by its central baseline', async () => {
   // CSS Writing Modes 4, 4.2: a vertical line's dominant baseline is the
   // central one where its text is not set sideways, so a smaller span and
