@@ -5360,6 +5360,9 @@ shown, hidden or faded in over it, and as a scroll moves a fixed or sticky
 box over it. A translucent veil leaves the widget whole, drawn over it
 rather than seen through it, and so does a box wholly inside the field — an
 icon the page sets in it, which is drawn under the widget.
+A label that a negative margin pulls back over the control before it on its
+line covers it the same way.
+In a vertical flow a widget is placed and cut where the page draws its box.
 
 **Encoded as a browser encodes it.** A form goes in the first encoding its
 `accept-charset` names, UTF-8 where it names none, and with no `accept-charset`

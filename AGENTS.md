@@ -2772,7 +2772,12 @@ control (`layersOver`, which places a box in the flow where its layer, or
 its context's own flow, is painted) what they fill with an opaque
 background (`opaqueWithin`), takes the band off the widget that a box
 across it from a side covers, and hides it with a clip of no area where
-what covers it leaves no rectangle. Two things are load-bearing. **What is
+what covers it leaves no rectangle. An inline box a negative margin pulls
+back over the control before it on its line is asked too (`inlineFillsAfter`).
+Three things are load-bearing. **A control in a vertical flow is laid out
+across the page, and everything here compares rectangles on it** (`onPage`,
+`offPage`): its own place, what clips it and what covers it, each through
+every flow's turn around it, or a box it is nowhere near hides it. **What is
 translucent, or wholly inside the field, does not count**: a veil would
 take every field under a dimmed page away, and an icon a page sets in a
 field would take the field. And **anything new that can put a box over a
