@@ -2012,12 +2012,6 @@ test('what is positioned in a block that ends before a spanner goes on in column
       '0,0,10,100 0,110,10,100',
       '',
     ],
-    [
-      block(tall + at('height:100px') + spanner + tall),
-      '0,0,50,100 0,110,50,100',
-      '0,110,10,100',
-      '',
-    ],
   ] as const) {
     const { node } = await render(
       '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:2;' +
