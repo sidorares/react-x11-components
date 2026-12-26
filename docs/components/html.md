@@ -8605,8 +8605,8 @@ the list has it, read back as the colour functions are, on every backend:
 `feFlood`, `feOffset`, `feGaussianBlur`, `feDropShadow`, `feColorMatrix`,
 `feComponentTransfer`, `feComposite`, `feBlend`, `feMerge`, `feTile`,
 `feMorphology`, `feDisplacementMap`, `feConvolveMatrix`, `feTurbulence`,
-the two lighting primitives, and `feImage` of an element in an inline
-drawing; each in its `color-interpolation-filters` space, cut to its
+the two lighting primitives, and `feImage` of an image, of a drawing and of an
+element; each in its `color-interpolation-filters` space, cut to its
 subregion and the filter region, a tenth of the border box past it each way
 where the filter says nothing.
 A `url()` that names nothing has the whole list ignored, as a reference to a
@@ -8616,8 +8616,11 @@ An element of an inline `<svg>` is filtered the same way, its `filter`
 attribute or its `style`, a `url()` or the functions: it is drawn alone,
 read back, run through the list and drawn where it was, its transform, clip,
 mask and opacity after the filter.
-`feImage` of an image file draws nothing yet, and a turned or skewed user
-space is taken by its scale.
+An `feImage` fits its image into the subregion it is given, though the filter
+region cuts it, and in a box's filter draws an element of the document from
+that subregion's corner, as Chromium and WebKit place one.
+In an inline drawing's filter an `feImage` of an image file draws nothing yet,
+and a turned or skewed user space is taken by its scale.
 Where react-x11's context runs a filter graph itself (`drawFilterGraph`, Metal
 on macOS), an element of an inline drawing whose list is one `url()` is run on
 the GPU instead, from the element painted on a surface and with nothing read

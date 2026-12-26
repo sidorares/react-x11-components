@@ -56,6 +56,7 @@ import {
   feImagePixels,
   filterGraphOf,
   runFilter,
+  shiftedFilter,
   turbulence,
 } from '../../src/html/css/svg-filter.js';
 import type { FilterSpace } from '../../src/html/css/svg-filter.js';
@@ -2717,6 +2718,71 @@ test('an feImage that names an image fills its subregion with it, as its preserv
   const start = pixels('xMinYMin meet');
   assert.deepStrictEqual(start(10, 10), [255, 0, 0, 255], 'at the top');
   assert.deepStrictEqual(start(10, 60), [0, 0, 0, 0], 'and nothing below');
+});
+
+test("an feImage's subregion places its image whole, where the filter region cuts it", () => {
+  // a subregion three times the region each way, and the image's middle
+  // third is what the region shows (WPT's
+  // feimage-subregion-beyond-filter-region)
+  const image = {
+    width: 3,
+    height: 1,
+    data: new Uint8ClampedArray([
+      255, 0, 0, 255, 0, 128, 0, 255, 255, 0, 0, 255,
+    ]),
+  };
+  const { el, lookup } = filterIn(
+    `<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="90" height="90">` +
+      `<feImage x="-90" y="-90" width="270" height="270" href="a.png" preserveAspectRatio="none"/></filter>`,
+  );
+  const compiled = compileFilter(el, SPACE, lookup);
+  assert.ok(compiled && compiled !== 'none');
+  const moved = shiftedFilter(compiled, 7, 0);
+  for (const filter of [compiled, moved]) {
+    const out = feImagePixels(filter.primitives[0], filter.region, image);
+    for (const x of [2, 45, 87]) {
+      const i = (45 * out.width + x) * 4;
+      assert.deepStrictEqual(
+        [...out.data.slice(i, i + 4)],
+        [0, 128, 0, 255],
+        `at ${x}`,
+      );
+    }
+  }
+});
+
+test("a box's filter shows an feImage of an element and an feImage of a drawing, read with the box", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // an element is drawn from its subregion's corner, as a <use> of it is,
+  // and a drawing fitted into its own; what the functions before the
+  // <filter> do to the box they do to neither
+  const drawing =
+    "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'>" +
+    "<rect width='1' height='1' fill='green'/></svg>";
+  const { result } = await render(
+    '<style>body { margin: 0 } div { width: 40px; height: 20px;' +
+      ' background: red } #shown { fill: blue }' +
+      ' #a { filter: url(#element) } #b { filter: url(#drawn) }' +
+      ' #c { filter: brightness(0) url(#element) }</style>' +
+      '<div id="a"></div><div id="b"></div><div id="c"></div>' +
+      '<svg width="0" height="0"><defs>' +
+      '<rect id="shown" x="10" width="10" height="20"/></defs>' +
+      '<filter id="element" x="0" y="0" width="1" height="1">' +
+      '<feImage href="#shown" x="10" y="0"/>' +
+      '<feMerge><feMergeNode in="SourceGraphic"/><feMergeNode/></feMerge>' +
+      '</filter>' +
+      '<filter id="drawn" primitiveUnits="objectBoundingBox" x="0" y="0"' +
+      ` width="1" height="1"><feImage href="${drawing}" x="0" y="0"` +
+      ' width=".5" height="1" preserveAspectRatio="none"/><feTile/></filter>' +
+      '</svg>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 25, 10, '#0000ff', { message: 'the element' });
+  await waitForPixel(ctx, 5, 10, '#ff0000', { message: 'the box beside it' });
+  await waitForPixel(ctx, 5, 30, '#008000', { message: 'the drawing' });
+  await waitForPixel(ctx, 35, 30, '#008000', { message: 'and its tile' });
+  await waitForPixel(ctx, 25, 50, '#0000ff', { message: 'not darkened' });
+  await waitForPixel(ctx, 5, 50, '#000000', { message: 'as the box is' });
 });
 
 test("a box's filter shows the image an feImage names, once it is in", async (t: TestContext) => {

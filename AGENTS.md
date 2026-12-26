@@ -13022,7 +13022,10 @@ filtered box is drawn from a surface its own size, which a transform around
 it scales up soft. That is the cause left for any other filter under a scale.
 **What an `feImage` names is read with the source**, drawn below it a
 region's height apart on the one surface (`CompiledFilter.stacked`), since
-a second read would land a round trip apart from the first; one that names
+a second read would land a round trip apart from the first. A box's are drawn
+below its own surface the same way (`drawnImages`, `FilterPicture`), from the
+row `stackTop` says, and a list's functions before its `<filter>` are run over
+the box and not over them (`stackedImages`). One that names
 an image file is no element, and its pixels are fitted into its subregion as
 the graph is compiled for a box (`namedImages`, `feImagePixels`), asked for
 late where they are not in (`askImage`), with whether they are in the step's

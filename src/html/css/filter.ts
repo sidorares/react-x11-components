@@ -761,16 +761,57 @@ export function runSteps(
   height: number,
   steps: readonly FilterStep[],
 ): void {
-  for (const step of steps) {
+  // what the `feImage`s show is below the source, and is none of what the
+  // functions before their `<filter>` are run over
+  const stacks =
+    steps.length > 1
+      ? steps.map((step) =>
+          step.kind === 'graph' && step.filter.stacked?.length
+            ? stackedImages(data, width, height, step.filter, true)
+            : null,
+        )
+      : null;
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
     if (step.kind === 'colour') {
       if (step.matrices.length) applyMatrices(data, data, step.matrices);
       if (step.blur > 0) blurPixels(data, width, height, step.blur);
     } else if (step.kind === 'shadow') {
       castShadow(data, width, height, step);
     } else if (step.kind === 'graph') {
-      runGraph(data, width, height, step.filter);
+      runGraph(data, width, height, step.filter, stacks?.[i] ?? null);
     }
   }
+}
+
+/** What each `feImage` of an element shows, read off the rows below the
+ *  source, a region's height apart (`CompiledFilter.stacked`), by the name
+ *  it goes by there; `taken` off them, where something else is run over the
+ *  pixels before the filter. */
+function stackedImages(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  filter: CompiledFilter,
+  taken = false,
+): Map<string, StraightPixels> {
+  const { x: rx, y: ry, width: rw, height: rh } = filter.region;
+  const from = filter.stackTop ?? ry + rh;
+  const images = new Map<string, StraightPixels>();
+  filter.stacked?.forEach((id, at) => {
+    const out = new Uint8ClampedArray(rw * rh * 4);
+    const x0 = Math.max(0, rx);
+    const x1 = Math.min(width, rx + rw);
+    for (let y = 0; y < rh; y += 1) {
+      const sy = from + at * rh + y;
+      if (sy < 0 || sy >= height || x1 <= x0) continue;
+      const row = data.subarray((sy * width + x0) * 4, (sy * width + x1) * 4);
+      out.set(row, (y * rw + x0 - rx) * 4);
+      if (taken) row.fill(0);
+    }
+    images.set(id, { width: rw, height: rh, data: out });
+  });
+  return images;
 }
 
 /**
@@ -783,6 +824,7 @@ function runGraph(
   width: number,
   height: number,
   filter: CompiledFilter,
+  stacked: ReadonlyMap<string, StraightPixels> | null,
 ): void {
   const { x: rx, y: ry, width: rw, height: rh } = filter.region;
   const source = new Uint8ClampedArray(rw * rh * 4);
@@ -800,30 +842,11 @@ function runGraph(
       source[i + 3] = data[j + 3];
     }
   }
-  // what each `feImage` of an element shows is read below the source, a
-  // region's height apart
-  const stacked = filter.stacked;
-  const image = (id: string): StraightPixels | null => {
-    const at = stacked ? stacked.indexOf(id) : -1;
-    if (at < 0) return null;
-    const top = ry + (at + 1) * rh;
-    const out = new Uint8ClampedArray(rw * rh * 4);
-    for (let y = 0; y < rh; y += 1) {
-      const sy = top + y;
-      if (sy < 0 || sy >= height) continue;
-      for (let x = 0; x < rw; x += 1) {
-        const sx = rx + x;
-        if (sx < 0 || sx >= width) continue;
-        const i = (y * rw + x) * 4;
-        const j = (sy * width + sx) * 4;
-        out[i] = data[j];
-        out[i + 1] = data[j + 1];
-        out[i + 2] = data[j + 2];
-        out[i + 3] = data[j + 3];
-      }
-    }
-    return { width: rw, height: rh, data: out };
-  };
+  const images =
+    stacked ??
+    (filter.stacked?.length
+      ? stackedImages(data, width, height, filter)
+      : null);
   const out = runFilter(
     filter,
     { width: rw, height: rh, data: source },
@@ -832,7 +855,7 @@ function runGraph(
         const href = String(prim.params.href ?? '');
         const named = filter.images?.get(href);
         if (named) return named;
-        return image(href.startsWith('#') ? href.slice(1) : href);
+        return images?.get(href.startsWith('#') ? href.slice(1) : href) ?? null;
       },
     },
   );

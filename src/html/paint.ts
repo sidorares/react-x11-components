@@ -266,6 +266,8 @@ import { columnArea, tableGrid } from './layout/grid.js';
 import type { Cell } from './layout/grid.js';
 import {
   SvgDrawing,
+  dataDrawing,
+  elementDrawing,
   maskDrawing,
   atDensity,
   concreteSize,
@@ -4988,6 +4990,10 @@ function filteredFor(
   // surface: none there, and the list is ignored; one that draws nothing,
   // and the box is not drawn
   let graphed = false;
+  // what its `feImage`s show that is to be drawn is drawn below the box, and
+  // read with it
+  const pictures: FilterPicture[] = [];
+  let tall = h;
   if (steps?.some((step) => step.kind === 'svg')) {
     const made = graphStepsFor(
       steps,
@@ -4995,11 +5001,17 @@ function filteredFor(
       box.x + options.originX - x0,
       box.y + options.originY - y0,
       options,
+      h,
+      pictures,
     );
     if (made === null) return null;
     if (made === 'none') return undefined;
     steps = made;
     graphed = true;
+    for (const picture of pictures) {
+      tall = Math.max(tall, picture.y + picture.height);
+    }
+    if (tall > RASTER_SIDE || w * tall > RASTER_LIMIT) return null;
   }
   // what the box draws, and not where within a pixel its corner falls,
   // which moves under it every frame of a transition (`placed`)
@@ -5010,7 +5022,8 @@ function filteredFor(
   if (drawsAgainstViewport(box)) {
     key += ` ${options.viewport?.x ?? 0} ${options.viewport?.y ?? 0}`;
   }
-  const kept = store.at(box.el ?? box, box.pseudo ?? '', box, w, h, key);
+  for (const picture of pictures) key += ` ${picture.key}`;
+  const kept = store.at(box.el ?? box, box.pseudo ?? '', box, w, tall, key);
   // shadows alone, kept for this silhouette, under a box that holds nothing
   // and is cut by nothing: the shadows and then the box, drawn where they
   // go, which is the group over the shadows drawn there, and costs the
@@ -5066,16 +5079,31 @@ function filteredFor(
     }
   }
   if (!kept.fresh && !kept.reading) {
-    const surface = options.surface(w, h);
+    const surface = options.surface(w, tall);
     if (!surface) return null;
     const on = surface.getContext('2d') as PaintContext;
     const groupRead = { pending: false };
+    if (pictures.length) {
+      on.save();
+      on.beginPath?.();
+      on.rect?.(0, 0, w, h);
+      on.clip?.();
+    }
     paintGroupOf(on, box, {
       ...(through
         ? onSurface(options, x0, y0, w, h)
         : inGroup(options, x0, y0, w, h)),
       groupRead,
     });
+    if (pictures.length) on.restore();
+    for (const picture of pictures) {
+      on.save();
+      on.beginPath?.();
+      on.rect?.(picture.x, picture.y, picture.width, picture.height);
+      on.clip?.();
+      picture.draw(on);
+      on.restore();
+    }
     // a backdrop in it is still on its way: read once it has come, at the
     // paint its arrival asks for, and draw what was read before till then
     if (groupRead.pending) surface.destroy?.();
@@ -5244,18 +5272,37 @@ function filterVersion(box: Box, filter: Element): number {
   return version;
 }
 
+/** What an `feImage` in a box's filter shows where that has to be drawn: an
+ *  element of the document, or a drawing. Drawn in a rectangle the filter
+ *  region's size on the rows below the box, on the surface the box is read
+ *  from, and read with it (`CompiledFilter.stacked`): a read of its own
+ *  would land a round trip apart from the box's. */
+interface FilterPicture {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** What it is drawn from, for the read's key. */
+  key: string;
+  draw(on: PaintContext): void;
+}
+
 /** A list's steps with each `url()` compiled for the box as it is drawn on
  *  a surface with its border box's corner at (`ex`, `ey`): null where one
  *  names no `<filter>`, which has the whole list ignored (Filter Effects 1,
- *  4), and `'none'` where one leaves the box undrawn. */
+ *  4), and `'none'` where one leaves the box undrawn. What their `feImage`s
+ *  show that has to be drawn is put in `pictures`, from the row `top` on. */
 function graphStepsFor(
   steps: readonly FilterStep[],
   box: Box,
   ex: number,
   ey: number,
   options: PaintOptions,
+  top: number,
+  pictures: FilterPicture[],
 ): FilterStep[] | null | 'none' {
   const out: FilterStep[] = [];
+  let row = top;
   for (const step of steps) {
     if (step.kind !== 'svg') {
       out.push(step);
@@ -5266,9 +5313,26 @@ function graphStepsFor(
     if (made === 'none') return 'none';
     const version = filterVersion(box, filterElementOf(box, step.url)!);
     const named = namedImages(made, box, options);
+    const drawn = drawnImages(made, box, step.scale, options);
+    let filter = named ? { ...made, images: named.images } : made;
+    if (drawn.size) {
+      filter = { ...filter, stacked: [...drawn.keys()], stackTop: row };
+      for (const picture of drawn.values()) {
+        const at = row;
+        pictures.push({
+          ...picture,
+          y: at,
+          draw: (on) => {
+            on.translate(0, at - made.region.y);
+            picture.draw(on);
+          },
+        });
+        row += made.region.height;
+      }
+    }
     out.push({
       kind: 'graph',
-      filter: named ? { ...made, images: named.images } : made,
+      filter,
       key:
         `${step.url} ${made.key} ${version} ${box.style.color}` +
         (named?.key ?? ''),
@@ -5320,6 +5384,85 @@ function namedImages(
     key += ` ${href}:${width}x${height}`;
   }
   return images ? { images, key } : null;
+}
+
+/**
+ * What a box's `<filter>` shows by an `feImage` that has to be drawn
+ * (`FilterPicture`), each as it is drawn in the filter's own pixels, by the
+ * name it is read back under: an element of the document, drawn from its
+ * subregion's corner as a `<use>` of it would be (Filter Effects 1, 9.15; as
+ * Chromium and WebKit place one, and Firefox shows none), and a drawing,
+ * fitted into its subregion.
+ */
+function drawnImages(
+  filter: CompiledFilter,
+  box: Box,
+  scale: number,
+  options: PaintOptions,
+): Map<string, FilterPicture> {
+  const out = new Map<string, FilterPicture>();
+  const { region } = filter;
+  for (const prim of filter.primitives) {
+    if (prim.kind !== 'feimage') continue;
+    const href = String(prim.params.href ?? '');
+    const sub = prim.whole ?? prim.sub;
+    if (!href || !(sub.width > 0 && sub.height > 0)) continue;
+    const fit = String(prim.params.fit ?? 'xMidYMid meet');
+    const add = (
+      name: string,
+      key: string,
+      draw: FilterPicture['draw'],
+    ): void => {
+      if (!out.has(name)) out.set(name, { ...region, key, draw });
+    };
+    if (href[0] === '#') {
+      const ids = documentIds(box);
+      const id = href.slice(1);
+      const el = ids?.get(id);
+      if (!el) continue;
+      const s = scale > 0 ? scale : 1;
+      const width = region.width + Math.max(0, region.x - sub.x);
+      const height = region.height + Math.max(0, region.y - sub.y);
+      add(id, `${href} ${treeGeneration()}`, (on) =>
+        elementDrawing(
+          el,
+          ids!,
+          width / s,
+          height / s,
+          options.maskType?.shapes?.(el) ?? null,
+        ).draw(
+          on as unknown as Parameters<SvgDrawing['draw']>[0],
+          sub.x,
+          sub.y,
+          width,
+          height,
+          s,
+          box.style.color,
+        ),
+      );
+      continue;
+    }
+    // a drawing in its URL is read as it is drawn, once a read
+    const written = /^data:image\/svg\+xml/i.test(href);
+    const loaded = written
+      ? null
+      : options.backgroundImageFor?.(href, box)?.image;
+    if (!written && !(loaded instanceof SvgDrawing)) continue;
+    add(href, `${href} ${fit}`, (on) =>
+      (written ? dataDrawing(href, fit) : (loaded as SvgDrawing))?.drawImage(
+        on as unknown as Parameters<SvgDrawing['drawImage']>[0],
+        sub.x,
+        sub.y,
+        sub.width,
+        sub.height,
+        scale > 0 ? scale : 1,
+        box.style.colorScheme,
+        surfaceMaker(options),
+        fit,
+      ),
+    );
+  }
+  return out;
 }
 
 /** A number for each highlight's styler, which stands for the style it
@@ -21302,9 +21445,10 @@ function drawingFilterPainter(
         if (drawing !== undefined) {
           // an image of a drawing fills its subregion, fitted as the
           // `feImage` says
-          const sub = [...graphs.values()]
+          const prim = [...graphs.values()]
             .flatMap((g) => g.primitives)
-            .find((p) => p.kind === 'feimage' && p.params.href === id)?.sub;
+            .find((p) => p.kind === 'feimage' && p.params.href === id);
+          const sub = prim?.whole ?? prim?.sub;
           if (drawing && sub && sub.width > 0 && sub.height > 0) {
             drawing.draw(
               sctx as unknown as Parameters<SvgDrawing['draw']>[0],

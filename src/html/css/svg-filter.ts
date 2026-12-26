@@ -85,6 +85,9 @@ export interface CompiledPrimitive {
   inputs: (string | number | null)[];
   /** Its subregion, in device pixels, inside the filter region. */
   sub: DeviceRect;
+  /** An `feImage`'s subregion as it is given, in the filter region or out
+   *  of it: what its image is fitted into. */
+  whole?: DeviceRect;
   /** The space it works in. */
   space: Space;
   /** Whether what it makes depends on something no page may read: what it
@@ -116,6 +119,9 @@ export interface CompiledFilter {
    *  source, a region's height apart, in this order (`runGraph`): the ids
    *  they name. */
   stacked?: string[];
+  /** The row the first of them is read from, where it is not the one under
+   *  the region. */
+  stackTop?: number;
   /** What each `feImage` that names an image shows, by its `href`: the
    *  image fitted into its subregion, the filter region's size
    *  (`feImagePixels`). */
@@ -542,6 +548,7 @@ export function compileFilter(
       element: el,
       inputs,
       sub: intersect(sub, region),
+      ...(kind === 'feimage' && { whole: sub }),
       space: kind === 'feimage' ? 'srgb' : spaceOf(el),
       taintsItself: params.tainted === true,
       params,
@@ -2445,7 +2452,11 @@ export function shiftedFilter(
   return {
     ...compiled,
     region: move(compiled.region),
-    primitives: compiled.primitives.map((p) => ({ ...p, sub: move(p.sub) })),
+    primitives: compiled.primitives.map((p) => ({
+      ...p,
+      sub: move(p.sub),
+      ...(p.whole && { whole: move(p.whole) }),
+    })),
     matrix: [m[0], m[1], m[2], m[3], m[4] + dx, m[5] + dy],
   };
 }
@@ -2691,7 +2702,8 @@ export function feImagePixels(
   const out = { width: W, height: H, data };
   const iw = image.width;
   const ih = image.height;
-  const sub = prim.sub;
+  // fitted into the subregion it is given, which the region may cut
+  const sub = prim.whole ?? prim.sub;
   if (!(iw > 0 && ih > 0 && sub.width > 0 && sub.height > 0)) return out;
   // where the image's corner and its scale along each axis put it
   const words = String(prim.params.fit ?? 'xMidYMid meet')

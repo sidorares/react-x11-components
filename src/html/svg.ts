@@ -477,7 +477,10 @@ export interface DrawingFilter {
 
 /** The drawing a `data:image/svg+xml` URL holds, its root fitted by
  *  `fit`; null for one that does not read. */
-function dataDrawing(url: string, fit: string | undefined): SvgDrawing | null {
+export function dataDrawing(
+  url: string,
+  fit: string | undefined,
+): SvgDrawing | null {
   const m = /^data:image\/svg\+xml([^,]*),(.*)$/is.exec(url);
   if (!m) return null;
   let text = m[2];
@@ -5592,6 +5595,85 @@ function placeBy(
   }
 }
 
+/** What an element and what it holds name outside it by an id — a gradient,
+ *  a `<clipPath>`, a `<use>`'s element — and what that names in turn. */
+function namedOutside(
+  root: Element,
+  ids: ReadonlyMap<string, Element>,
+): Element[] {
+  const brought: Element[] = [];
+  const seen = new Set<Element>([root]);
+  const named = (el: Element): void => {
+    const each = (id: string): void => {
+      const to = ids.get(id);
+      if (!to || seen.has(to)) return;
+      seen.add(to);
+      brought.push(to);
+      named(to);
+    };
+    urlIds(el.name, el.attribs, each);
+    const href = el.attribs.href ?? el.attribs['xlink:href'];
+    if (href && href[0] === '#') each(href.slice(1));
+    for (const child of el.children) {
+      if ((child as Element).attribs) named(child as Element);
+    }
+  };
+  named(root);
+  return brought;
+}
+
+/** What the document's rules give an element and what it holds, given to a
+ *  copy of it (`SvgDrawing.given`). */
+function styleCopy(
+  from: ChildNode,
+  to: ChildNode,
+  shapes: ShapeStyles,
+  of: Map<Element, ShapeStyle>,
+): void {
+  if (from.type !== 'tag' || to.type !== 'tag') return;
+  const own = shapes.of.get(from as Element);
+  if (own) of.set(to as Element, own);
+  const a = (from as Element).children;
+  const b = (to as Element).children;
+  for (let i = 0; i < a.length && i < b.length; i += 1) {
+    styleCopy(a[i], b[i], shapes, of);
+  }
+}
+
+/**
+ * An element of the document as an `feImage` in a box's filter shows it
+ * (Filter Effects 1, 9.15): a drawing `width` by `height` CSS pixels, from
+ * the corner of the element's user space, of the element as a `<use>` of it
+ * draws it. What it names by an id outside it is copied in with it.
+ */
+export function elementDrawing(
+  el: Element,
+  ids: ReadonlyMap<string, Element>,
+  width: number,
+  height: number,
+  shapes: ShapeStyles | null,
+): SvgDrawing {
+  const brought = [el, ...namedOutside(el, ids)];
+  const defs = new Element('defs', {});
+  adopt(
+    defs,
+    brought.map((each) => cloneNode(each, true)),
+  );
+  const root = new Element('svg', {
+    xmlns: 'http://www.w3.org/2000/svg',
+    width: String(width),
+    height: String(height),
+  });
+  adopt(root, [defs, new Element('use', { href: `#${el.attribs.id}` })]);
+  const drawing = new SvgDrawing(root, svgIntrinsics(root), true, null);
+  if (shapes) {
+    const of = new Map<Element, ShapeStyle>();
+    brought.forEach((from, i) => styleCopy(from, defs.children[i], shapes, of));
+    if (of.size) drawing.given = { of, used: null, key: shapes.key };
+  }
+  return drawing;
+}
+
 /** The id a `<mask>`'s copy goes by in `maskDrawing`'s drawing: one the
  *  elements it names are unlikely to have, since a space, as a copy's has
  *  (`CLIP_COPY`), would end the `url()` that names it. */
@@ -5645,25 +5727,7 @@ export function maskDrawing(
     copy,
     mask.children.map((child) => cloneNode(child, true)),
   );
-  // what it names outside itself, and what that names in turn
-  const brought: Element[] = [];
-  const seen = new Set<Element>([mask]);
-  const named = (el: Element): void => {
-    const each = (id: string): void => {
-      const to = ids.get(id);
-      if (!to || seen.has(to)) return;
-      seen.add(to);
-      brought.push(to);
-      named(to);
-    };
-    urlIds(el.name, el.attribs, each);
-    const href = el.attribs.href ?? el.attribs['xlink:href'];
-    if (href && href[0] === '#') each(href.slice(1));
-    for (const child of el.children) {
-      if ((child as Element).attribs) named(child as Element);
-    }
-  };
-  named(mask);
+  const brought = namedOutside(mask, ids);
   const defs = new Element('defs', {});
   adopt(
     defs,
@@ -5689,19 +5753,11 @@ export function maskDrawing(
     // to (`clipCopies`), a fill from a class. Drawn raw, a mask's
     // `clip-path: circle()` cut nothing (WPT mask-image-3f to 3h)
     const of = new Map<Element, ShapeStyle>();
-    const pair = (from: ChildNode, to: ChildNode): void => {
-      if (from.type !== 'tag' || to.type !== 'tag') return;
-      const own = shapes.of.get(from as Element);
-      if (own) of.set(to as Element, own);
-      const a = (from as Element).children;
-      const b = (to as Element).children;
-      for (let i = 0; i < a.length && i < b.length; i += 1) pair(a[i], b[i]);
-    };
     const a = mask.children;
     for (let i = 0; i < a.length && i < copy.children.length; i += 1) {
-      pair(a[i], copy.children[i]);
+      styleCopy(a[i], copy.children[i], shapes, of);
     }
-    brought.forEach((el, i) => pair(el, defs.children[i]));
+    brought.forEach((el, i) => styleCopy(el, defs.children[i], shapes, of));
     // a layer's `mask-mode` over the `mask-type` a rule gives the mask: it
     // is set on the copy, and what the rules give it is laid over that
     // (WPT's mask-mode-to-mask-type)
