@@ -170,6 +170,65 @@ test('a property that takes one value takes nothing after a math function, and a
   },
 );
 
+test('a calculation in line-height, font-stretch, a weight and a miter limit is typed and simplified, takes nothing after it, and reads as the number it comes to', async (t) => {
+  // each row is Chrome's: what el.style keeps, '' for none, and what the
+  // same declaration in a rule computes to (WPT's css-fonts/variations/
+  // font-shorthand and font-stretch)
+  if (!SCRIPTS_CONTAINED) return t.skip('no contained realm');
+  const cases = [
+    ['line-height', 'calc(1.1 * 3)', 'calc(3.3)', '52.8px'],
+    ['line-height', 'calc(1) 1', '', 'normal'],
+    ['line-height', 'calc(-1)', 'calc(-1)', '0px'],
+    ['line-height', 'calc(1em * 2)', 'calc(2em)', '32px'],
+    ['line-height', 'calc(10% * 2)', 'calc(20%)', '3.2px'],
+    ['line-height', 'calc(1px + 1)', '', 'normal'],
+    ['font-stretch', 'calc(100%) 100%', '', '100%'],
+    ['font-stretch', 'calc(-5%)', 'calc(-5%)', '0%'],
+    ['font-stretch', 'calc(5%*2)', 'calc(10%)', '10%'],
+    ['font-stretch', 'calc(5px)', '', '100%'],
+    ['font-stretch', 'calc(5)', '', '100%'],
+    ['stroke-miterlimit', 'calc(1.1 * 3)', 'calc(3.3)', '3.3'],
+    ['stroke-miterlimit', 'calc(-1)', 'calc(-1)', '0'],
+    ['stroke-miterlimit', 'calc(1px)', '', '4'],
+    ['stroke-miterlimit', 'calc(1) 1', '', '4'],
+    ['font-weight', 'calc(900.7 - 200.1 * 2)', 'calc(500.5)', '500.5'],
+    [
+      'font',
+      'calc(900.7 - 200.1 * 2) 12px Arial',
+      'calc(500.5) 12px Arial',
+      '500.5 12px Arial',
+    ],
+    [
+      'font',
+      '12px/calc(1.1 * 3) Arial',
+      '12px / calc(3.3) Arial',
+      '12px / 39.6px Arial',
+    ],
+  ];
+  const page = await scriptedPage(
+    `<div id="t"></div><script>
+      const t = document.getElementById('t');
+      const sheet = document.head.appendChild(document.createElement('style'));
+      const out = ${JSON.stringify(cases)}.map(([name, value]) => {
+        t.style.cssText = '';
+        sheet.textContent = '';
+        t.style.setProperty(name, value);
+        const kept = t.style.getPropertyValue(name);
+        t.style.cssText = '';
+        sheet.textContent = '#t { font-size: 16px; ' + name + ': ' + value + ' }';
+        const read = getComputedStyle(t).getPropertyValue(name);
+        return [name, value, kept, read, CSS.supports(name, value)];
+      });
+      console.log('out ' + JSON.stringify(out));
+    </script>`,
+  );
+  assert.deepEqual(
+    JSON.parse(await page.until('out')),
+    cases.map(([name, value, kept, read]) => [name, value, kept, read, !!kept]),
+  );
+  page.result.unmount();
+});
+
 test('a percentage times a length and over another is the share it comes to, which layout resolves', () => {
   // CSS Values 4, 10.8.1: `20% * 0.5em / 1px` is 160% in a 16px font, and
   // `20% / 0.5em * 1px` 2.5%; a quotient by a percentage is a different
