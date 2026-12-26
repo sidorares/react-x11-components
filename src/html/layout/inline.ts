@@ -7207,7 +7207,6 @@ export function emptyBoxPoint(
     block.style,
     false,
     undefined,
-    false,
     1,
     seek,
   );
@@ -7279,9 +7278,6 @@ function collect(
   /** Where each absolutely positioned box among the content is: before the
    *  item at `index`. No item of the stream, which reads none of them. */
   statics?: StaticMark[],
-  /** Whether the text is an inline box's that has a margin, border or
-   *  padding at a side, which parts it from the text beside it. */
-  apart = false,
   /** How much the inline boxes the text is in fade it (`inlineFade`). */
   fade = 1,
   /** A box to note the place of among the content, as `statics` notes an
@@ -7309,11 +7305,6 @@ function collect(
             runFor(heldText(child), child.style, child.el),
             fade,
           );
-          // shaping is broken across the edge (CSS Text 3, 7.3), and the
-          // engine shapes a word that runs across spans shaped alike as one:
-          // its text is shaped on its own. At both of its sides, the one
-          // with no edge among them, as the engine takes it
-          if (apart) run.shapeApart = true;
           if (run.overline && fonts) overlineOn(run, child, fonts);
           if (run.underline && fonts) underlineFromFont(run, child, fonts);
           if (
@@ -7403,6 +7394,7 @@ function collect(
         if (controls) {
           pushControls(out, controls[0], child, child.subtreeTextStart, inner);
         }
+        const from = out.length;
         floated += collect(
           child,
           out,
@@ -7411,10 +7403,11 @@ function collect(
           block,
           floats,
           statics,
-          start !== 0 || end !== 0,
           inner,
           seek,
         );
+        if (hasEdgeOn(child, 'start')) shapedApart(out, from, 'before');
+        if (hasEdgeOn(child, 'end')) shapedApart(out, from, 'after');
         if (controls) {
           pushControls(out, controls[1], child, child.subtreeTextEnd, inner);
         }
@@ -7431,6 +7424,29 @@ function collect(
     }
   }
   return floated;
+}
+
+/**
+ * The text an inline box starts with, or ends with, parted from what is
+ * beside it there: its margin, border or padding is between them, which
+ * breaks the shaping (CSS Text 3, 7.3), and the engine shapes a word that
+ * runs across spans shaped alike as one. Only on that side: the letters
+ * inside the box, and across an end of it with nothing there, are shaped
+ * together. `from` is the first of its items.
+ */
+function shapedApart(
+  items: readonly Item[],
+  from: number,
+  side: 'before' | 'after',
+): void {
+  const step = side === 'before' ? 1 : -1;
+  let i = side === 'before' ? from : items.length - 1;
+  // past the ends of the boxes in it
+  while (i >= from && items[i]?.kind === 'edge') i += step;
+  const item = i >= from ? items[i] : undefined;
+  if (item?.kind !== 'text') return;
+  const { run } = item;
+  run.shapeApart = run.shapeApart && run.shapeApart !== side ? true : side;
 }
 
 /** What each ruby column was last made to hang over beside it, and the

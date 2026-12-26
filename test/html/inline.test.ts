@@ -1473,9 +1473,13 @@ metric(
     // CSS Text 3, 7.3: shaping is broken across an inline box's margin,
     // border or padding, where the engine shapes a word that runs across
     // spans shaped alike as one — kerned, and joined in Arabic
+    //
+    // And on that side alone (WPT's boundary-shaping-003), whether the text
+    // there is the box's own or that of one it holds
     const { node } = await render(
       '<p id="a">Wa<span style="padding-left:4px">ve</span> Wa<b>ve</b> ' +
-        'Wa<i style="margin-right:2px">ve</i></p>',
+        'Wa<i style="margin-right:2px">ve</i> ' +
+        '<u style="margin-left:-3px;padding:0 3px">no<b>w</b></u></p>',
     );
     const el = view(node);
     const apart: string[] = [];
@@ -1483,15 +1487,21 @@ metric(
       for (const text of line.texts) {
         const layout = text.layout as unknown as {
           lines: {
-            runs: { span?: { text: string; shapeApart?: boolean } }[];
+            runs: { span?: { text: string; shapeApart?: boolean | string } }[];
           }[];
         };
         for (const run of layout.lines[text.layoutLine].runs) {
-          if (run.span?.shapeApart) apart.push(run.span.text);
+          const { text = '', shapeApart } = run.span ?? {};
+          if (shapeApart) apart.push(`${text} ${shapeApart}`);
         }
       }
     }
-    assert.deepStrictEqual(apart, ['ve', 've']);
+    assert.deepStrictEqual(apart, [
+      've before',
+      've after',
+      'no before',
+      'w after',
+    ]);
   },
 );
 

@@ -151,9 +151,10 @@ export interface TextRun {
   /** Shaped on its own: ntk shapes a word that runs across spans shaped
    *  alike as one, kerned and joined across them, and a run marked so is
    *  kept apart from the ones either side of it — as CSS keeps the text
-   *  either side of an inline box's margin, border or padding. ntk's, from
-   *  8.14.2. */
-  shapeApart?: boolean;
+   *  either side of an inline box's margin, border or padding — or from the
+   *  ones on one side alone, `'before'` it or `'after'`, which an engine that
+   *  tells no side from the other takes for both. ntk's, from 8.14.2. */
+  shapeApart?: boolean | 'before' | 'after';
   /** Kerned with the runs either side of it though its letter spacing is
    *  not theirs: the spacing a justified line or `word-spacing` gives a
    *  space is in addition to kerning and no element's (CSS Text 3, 7.2,
