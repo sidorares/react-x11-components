@@ -5296,6 +5296,13 @@ origin. An inside one is in the line, and takes them there.
 (`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
 engine draws a tab, and a marker's white space is `pre`.
 
+**A property of the passive record is a transition's field under a name of its
+own** (`passive.<name>`, `passiveOf`, CSS Transitions 2, 3.1), and only where the
+list says `allow-discrete`: it goes over whole at the half-way point, and any other
+transition of it runs nothing. So what puts a transition's value in a style goes
+through `putField`, and what reads one through `fieldOf`, never by the field's name:
+a style has no field `passive.hyphens`.
+
 **What a style keeps beside a value, in a `WeakMap` by it, is compared
 with it** (`sameValue`): a `content`'s alternative text is kept by its
 items (`CONTENT_ALT`), so `open-quote` and `open-quote / "x"` are two

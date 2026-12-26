@@ -329,9 +329,9 @@ test('a property no layout or paint reads goes over half way under allow-discret
   const doc = await holding(
     t,
     '<style>#w{padding:10px}' +
-      '#w div{transition:hyphens 160ms allow-discrete,' +
-      'scroll-axis-lock 160ms allow-discrete,break-after 160ms}' +
-      '#w #all{transition:all 160ms allow-discrete}' +
+      '#w div{transition:hyphens 160ms linear allow-discrete,' +
+      'scroll-axis-lock 160ms linear allow-discrete,break-after 160ms}' +
+      '#w #all{transition:all 160ms linear allow-discrete}' +
       '#w:hover div{hyphens:none;scroll-axis-lock:none;break-after:avoid}' +
       '</style><div id="w"><div id="a"><b id="k">x</b></div>' +
       '<div id="all"></div></div>',
