@@ -7076,11 +7076,39 @@ function heldIn(box: Box, found: number | null): number | null {
 }
 
 /** Where the text a control shows has its baseline, down from its border
- *  edge: its line in its face centred in its content box (`CONTROL_BASELINES`). */
-function controlTextBaseline(box: Box, control: InlineDecoration): number {
+ *  edge: its line in its face centred in its content box, or a text area's
+ *  first line (`CONTROL_BASELINES`). */
+function controlTextBaseline(
+  box: Box,
+  control: InlineDecoration & { line?: number },
+): number {
+  if (control.line !== undefined) {
+    return firstLineOf(box, { ...control, line: control.line });
+  }
   const content = box.height - box.verticalExtra;
   const text = control.ascent + control.descent;
   return box.borderTop + box.padTop + (content - text) / 2 + control.ascent;
+}
+
+/** Where a text area's first line has its baseline, down from its border
+ *  edge, held to its border box as a scroll container's is (`heldIn`): in a
+ *  vertical line the central one, which is what is lined up there. A
+ *  `vertical-lr` one's first line is at its frame's other end, which is the
+ *  page's left. */
+function firstLineOf(
+  box: Box,
+  { ascent, descent, line }: InlineDecoration & { line: number },
+): number {
+  const vertical =
+    framed.any && box.style.writingMode !== 'horizontal-tb' && inFrame(box);
+  const top =
+    vertical && box.style.writingMode === 'vertical-lr'
+      ? box.height - box.borderBottom - box.padBottom - line
+      : box.borderTop + box.padTop;
+  const lift =
+    vertical && centralBaseline(box.style) ? (ascent - descent) / 2 : 0;
+  const at = top + ascentOnLine(ascent, descent, line) - lift;
+  return Math.min(Math.max(at, 0), box.height) + lift;
 }
 
 /**
@@ -7095,6 +7123,8 @@ export function replacedBaseline(box: Box): number | null {
   if (box.style.contain & CONTAIN_LAYOUT) return null;
   const control = CONTROL_BASELINES.get(box);
   if (!control || control === 'border') return null;
+  // `baseline-source` is an inline-level box's
+  if (control.line !== undefined) return null;
   return box.y + controlTextBaseline(box, control);
 }
 
