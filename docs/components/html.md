@@ -4383,8 +4383,11 @@ under them.
 `getComputedStyle` reads the used `width` and `height` of a `<rect>`, an
 `<image>` and a `<foreignObject>`, `auto` of an image its natural size, or
 300 by 150 where it has none.
-What a script's `animate()` sets on a drawing's element is in none of it
-yet.
+What a script's `animate()` sets on a drawing's element is drawn and read
+with the rest, a neutral keyframe starting from what the element inherits.
+Its CSS animations are listed by `getAnimations()`, paused, sought and heard
+as a box's are, and each `<use>` runs its own in its copy, which no page
+lists.
 A text's characters are laid out as SVG 2's text
 layout has them (`placedChars`), white space collapsed, each at the `x`
 and `y` its element's lists give it or where the one before ended, moved by

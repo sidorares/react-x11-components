@@ -32020,6 +32020,27 @@ test('a CSS animation on a view timeline whose subject comes later is pending un
   );
 });
 
+test("a page hears a drawing's CSS animation start and end", async () => {
+  // no frame of the document's samples a shape, so nothing was told (WPT's
+  // clip-path-animation-neutral-keyframe-svg-smil waits on the start)
+  const doc = await hosted(
+    '<style>@keyframes k { to { opacity: 0 } } rect { animation: k 40ms }</style>' +
+      '<svg width="50" height="50"><rect id="r" width="5" height="5"/></svg><p id="out"></p><script>' +
+      'var heard = [];' +
+      '["animationstart", "animationend"].forEach(function (type) {' +
+      '  document.addEventListener(type, function (e) {' +
+      '    heard.push(e.type + " " + e.target.id + " " + e.animationName);' +
+      '    if (type === "animationend") document.getElementById("out").textContent = heard.join();' +
+      '  });' +
+      '});</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 6000),
+    'animationstart r k,animationend r k',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS animation on a view timeline of a shape in an inline svg is listed, and runs as its shape is seen', async () => {
   // WPT's svg-graphics-element-001: the shape has no box, and is seen
   // where it is drawn in its drawing

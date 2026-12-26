@@ -775,6 +775,12 @@ export function drawingClipOf(
   return shape ? { shape, box } : null;
 }
 
+/** A `clip-path`'s value as `parseClipPath` reads it, null for none and for
+ *  what is no value. */
+export function clipPathOf(value: string, ctx: UnitContext): ClipPath | null {
+  return parseClipPath(value, ctx) ?? null;
+}
+
 /**
  * `polygon()` (CSS Shapes 1, 3.1): a fill rule and a comma, or neither,
  * then one vertex or more, each a pair of lengths or percentages; undefined
@@ -15301,7 +15307,10 @@ const TRY_ORDERS =
 const DASHED = /^--(?:[\w\u0080-\uffff-]|\\.)+$/;
 
 /** A list of `animation-timeline` values, or null for none. */
-function timelinesOf(value: string, ctx: UnitContext): TimelineRef[] | null {
+export function timelinesOf(
+  value: string,
+  ctx: UnitContext,
+): TimelineRef[] | null {
   const out: TimelineRef[] = [];
   for (const part of splitCommas(value)) {
     const v = part.trim();

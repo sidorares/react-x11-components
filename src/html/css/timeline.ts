@@ -1129,6 +1129,12 @@ export class AnimationTimeline {
     return this._targets.get(el)?.get(pseudo)?.running ?? null;
   }
 
+  /** When an element's own animations are next due a frame, as they were
+   *  last sampled; Infinity where none is. */
+  dueAt(el: object): number {
+    return this._targets.get(el)?.get('')?.next ?? Infinity;
+  }
+
   /**
    * A timeline holding one element's animations as this one has them, its
    * own and its pseudo-elements': what its style at another time is

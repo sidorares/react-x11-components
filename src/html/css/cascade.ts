@@ -304,7 +304,6 @@ import {
   isUse,
   CLIP_PATH,
   shapeFont,
-  shapeInherits,
   shapeFontSize,
   shapeValue,
   urlIds,
@@ -3904,7 +3903,14 @@ const NO_SHAPES: ReadonlyMap<Element, ShapeStyle> = new Map();
  *  element they reach, with its place in the copy and its rules in cascade
  *  order; how many elements the copy has; and the `<use>`s in it. */
 interface CopyMatch {
-  rules: { el: Element; at: number; candidates: Candidate[] }[];
+  /** Whether each animates, moves, masks or is clipped to a shape by its
+   *  rules or its attributes, which is then styled for each copy. */
+  rules: {
+    el: Element;
+    at: number;
+    candidates: Candidate[];
+    moves: boolean;
+  }[];
   size: number;
   uses: Element[];
 }
@@ -6199,6 +6205,10 @@ export class Cascade {
   private _scopedPseudos = new Set<PseudoTarget>();
   /** Whether any tree has a `@keyframes`. */
   private _anyKeyframes = false;
+  /** Whether a sheet declares a `@keyframes`. */
+  get hasKeyframes(): boolean {
+    return this._anyKeyframes;
+  }
   /** The style an element has in the document as it is drawn, or a
    *  pseudo-element's (`pseudo`, '' for the element's own): what a
    *  transition starts from (`AnimationTimeline.transition`). Null where it
@@ -14230,7 +14240,11 @@ export class Cascade {
   /** Whether a rule gives a shape in a drawing anything: with none, what a
    *  change does outside a drawing's style leaves it as it was. */
   get stylesShapes(): boolean {
-    return this._shapes.size > 0 || this._geometryQueue.length > 0;
+    return (
+      this._shapes.size > 0 ||
+      this._geometryQueue.length > 0 ||
+      this.scripts?.empty === false
+    );
   }
 
   /** A rule of geometry alone, filed now where the index is made and
@@ -14383,10 +14397,12 @@ export class Cascade {
     const around = clock?.styling ?? null;
     const styling = { root, of: null };
     if (clock) clock.styling = styling;
+    const ran = clock?.begin(root) ?? null;
     try {
       return this._shapeStyles(root, style, copies, styling);
     } finally {
       if (clock) clock.styling = around;
+      clock?.end(root, ran);
     }
   }
 
@@ -14396,7 +14412,6 @@ export class Cascade {
     copies: ShapeCopies | null,
     styling: { of: ReadonlyMap<Element, ShapeStyle> | null },
   ): ShapeStyles | null {
-    this.shapeAnimations?.begin(root);
     const index = this._shapes;
     // the drawing's tree, whose rules and attributes are of one context,
     // and whose ids are its own: the build's index is of the document's
@@ -14411,7 +14426,12 @@ export class Cascade {
     // `var(--color-primary)` is no colour it can paint with. So a drawing
     // with one is asked of whether a rule reaches it or not.
     const geometry = this._geometryQueue.length ? this._geometry : null;
-    const vars = !index.size && !geometry ? drawingVars(root, byId) : true;
+    // Nor is one a page's script animates an element of.
+    const scripts = this.scripts?.empty === false ? this.scripts : null;
+    const vars =
+      !index.size && !geometry
+        ? !!scripts?.within(root) || drawingVars(root, byId)
+        : true;
     if (!vars) return null;
     // and the custom properties a rule sets on an element in it, where the
     // drawing reads one (`_ruleCustoms`): a page that sets them on `*`
@@ -14509,7 +14529,8 @@ export class Cascade {
           (presentedMotion(el) !== null ||
             (!!inline &&
               (INLINE_MOTION.test(inline) || INLINE_MASK.test(inline))) ||
-            clipsToShape(el));
+            clipsToShape(el) ||
+            !!scripts?.has(el));
         if (!ruled && !placed && !presented && !inlineVars && !moves) {
           each(el, null);
           continue;
@@ -14604,14 +14625,15 @@ export class Cascade {
       candidates: Candidate[],
       isRoot: boolean,
       custom: CustomProps | null = style.custom,
-      /** The element, whose animations and transform are run
-       *  (`ShapeAnimations`). */
+      /** The element, where it is the drawing's own and its animations
+       *  and transform are run (`ShapeAnimations`): what a `<use>` copies
+       *  is styled once a build for all its copies, but for what moves. */
       el: Element | null = null,
-      /** The `<use>` it is in the copy of, which is what is around the top
-       *  of the copy, and what the rules gave the copy's elements so far. */
+      /** The copy it is in, where it is in one: the `<use>` that makes it,
+       *  the element that one names, and what is styled of it so far. */
       copy: {
         use: Element;
-        top: Element;
+        target: Element;
         into: ReadonlyMap<Element, ShapeStyle> | null;
       } | null = null,
     ): Record<string, string> | null => {
@@ -14665,13 +14687,17 @@ export class Cascade {
               }
             : this._ifEnv,
         );
+      const valueOf = (d: Declaration): string | null =>
+        d.vars ? substituted(d) : d.value;
       for (const c of candidates) {
         for (const d of pick(c)) {
           if (isShapeMotion(d.prop)) {
             // the root's are its box's, which the document animates
             if (isRoot || !el) continue;
             const raw = d.vars ? substituted(d) : d.value;
-            if (raw !== null) motion = addMotion(motion, d.prop, raw);
+            if (raw !== null) {
+              motion = addMotion(motion, d.prop, raw, ctxOf.units);
+            }
             continue;
           }
           if (isShapeMask(d.prop)) {
@@ -14735,6 +14761,32 @@ export class Cascade {
           if (value !== null) (own ??= {})[d.prop] = value;
         }
       }
+      if (el && !isRoot) motion = underAttributes(el, motion);
+      const clock = this.shapeAnimations;
+      // a container placed about its stroke box is placed once what it
+      // holds is styled, whose strokes the rules may give
+      if (!motion && el && !isRoot && scripts?.has(el)) motion = UNMOVED;
+      if (motion && el && clock) {
+        const above = (prop: string): string | null =>
+          aboveInDrawing(prop, el, root, of, copy, ctxOf, style);
+        if (!copy && placedByWhatItHolds(el, motion)) {
+          deferred.push({ el, motion, own, at: place, valueOf, above });
+        } else {
+          const moved = clock.sample(
+            el,
+            root,
+            motion,
+            own,
+            (name) => this.keyframes(name, tree.root),
+            ctxOf,
+            undefined,
+            valueOf,
+            above,
+            copy?.use,
+          );
+          if (moved) own = { ...own, ...moved };
+        }
+      }
       // a basic shape it is clipped to, laid down in its reference box as
       // a path its copy makes a `<clipPath>` of (`clipCopies`)
       const clip =
@@ -14749,7 +14801,7 @@ export class Cascade {
         !clip.startsWith('url(')
       ) {
         own = own ?? {};
-        if (isContainer(el)) {
+        if (!copy && isContainer(el)) {
           own['clip-path'] = clip;
           (boxed ??= []).push({ el, clip, masks: null, ctx: ctxOf, at: place });
         } else {
@@ -14767,7 +14819,7 @@ export class Cascade {
       // `<mask>` of (`maskCopied`)
       if (masks && el && !isRoot) {
         own ??= {};
-        if (isContainer(el)) {
+        if (!copy && isContainer(el)) {
           own.mask = 'none';
           (boxed ??= []).push({ el, clip: null, masks, ctx: ctxOf, at: place });
         } else {
@@ -14781,72 +14833,7 @@ export class Cascade {
           );
         }
       }
-      if (el && !isRoot) motion = underAttributes(el, motion);
-      const clock = this.shapeAnimations;
-      // a container placed about its stroke box is placed once what it
-      // holds is styled, whose strokes the rules may give
-      if (motion && el && clock && !copy && placedByWhatItHolds(el, motion)) {
-        deferred.push({ el, motion, own, at: place });
-        return own;
-      }
-      if (motion && el && clock) {
-        const moved = clock.sample(
-          el,
-          root,
-          motion,
-          own,
-          (name) => this.keyframes(name, tree.root),
-          ctxOf,
-          undefined,
-          (prop) => inheritedBy(el, prop, copy),
-          !!copy,
-        );
-        if (moved) own = { ...own, ...moved };
-        if (copy && motion.animations.names.some((name) => name !== null)) {
-          copyRuns = true;
-        }
-      }
       return own;
-    };
-    /** Whether an animation ran in the copy being resolved, which is then
-     *  resolved again each time the drawing is asked for. */
-    let copyRuns = false;
-    /** What an element of the drawing takes from the ones around it: what
-     *  the rules or an attribute give the nearest that has any, and the size
-     *  of the drawing's own font. */
-    const inheritedBy = (
-      el: Element,
-      prop: string,
-      copy: {
-        use: Element;
-        top: Element;
-        into: ReadonlyMap<Element, ShapeStyle> | null;
-      } | null,
-    ): string | null => {
-      if (!shapeInherits(prop) || !ctx) return null;
-      let copied = !!copy;
-      let at: Element | null = el;
-      for (;;) {
-        if (copied && at === copy!.top) {
-          copied = false;
-          at = copy!.use;
-        } else
-          at = at.parent && isTag(at.parent) ? (at.parent as Element) : null;
-        if (!at) return null;
-        if (at === root) {
-          return prop === 'font-size'
-            ? String(style.fontSize / ctx.units.scale)
-            : null;
-        }
-        const ruled = (copied ? copy!.into : of)?.get(at)?.[prop];
-        if (ruled !== undefined && ruled !== 'inherit') return ruled;
-        const attribute = at.attribs[prop];
-        const read =
-          attribute === undefined || ruled === 'inherit'
-            ? null
-            : shapeValue(prop, attribute, ctx);
-        if (read !== null && read !== 'inherit') return read;
-      }
     };
     // an element's place in the walks is what the key names it by
     let key = '';
@@ -14858,6 +14845,8 @@ export class Cascade {
       motion: ShapeMotion;
       own: Record<string, string> | null;
       at: number;
+      valueOf: (d: Declaration) => string | null;
+      above: (prop: string) => string | null;
     }[] = [];
     // the containers clipped or masked by a box of what they hold, which is
     // styled after them
@@ -14959,7 +14948,8 @@ export class Cascade {
       const styled = of;
       // from the last back, since a container's box is of what the ones in
       // it are moved by
-      for (const { el, motion, own, at } of deferred.reverse()) {
+      for (const item of deferred.reverse()) {
+        const { el, motion, own, at, valueOf, above } = item;
         const moved = this.shapeAnimations.sample(
           el,
           root,
@@ -14968,7 +14958,8 @@ export class Cascade {
           (name) => this.keyframes(name, tree.root),
           units,
           (kid) => styled?.get(kid),
-          (prop) => inheritedBy(el, prop, null),
+          valueOf,
+          above,
         );
         if (!moved) continue;
         put(el, { ...own, ...moved });
@@ -15012,7 +15003,10 @@ export class Cascade {
       copies?.resolved.set(style, styled);
     }
     const match = (target: Element): CopyMatch => {
-      let copy = matched.get(target);
+      // what a page's script animates now is not what it did at the build
+      const scripted =
+        !!scripts && (scripts.has(target) || scripts.within(target));
+      let copy = scripted ? undefined : matched.get(target);
       if (copy) return copy;
       const rules: CopyMatch['rules'] = [];
       const inner: Element[] = [];
@@ -15022,14 +15016,25 @@ export class Cascade {
       try {
         walk(target, true, (el, candidates) => {
           if (isUse(el)) inner.push(el);
-          if (candidates) rules.push({ el, at: size, candidates });
+          if (candidates) {
+            const moves =
+              !!scripts?.has(el) ||
+              clipsToShape(el) ||
+              presentedMotion(el) !== null ||
+              candidates.some((c) =>
+                pick(c).some(
+                  (d) => isShapeMotion(d.prop) || isShapeMask(d.prop),
+                ),
+              );
+            rules.push({ el, at: size, candidates, moves });
+          }
           size += 1;
         });
       } finally {
         this._copyTop = null;
       }
       copy = { rules, size, uses: inner };
-      matched.set(target, copy);
+      if (!scripted) matched.set(target, copy);
       return copy;
     };
     let used: Map<Element, ReadonlyMap<Element, ShapeStyle>> | null = null;
@@ -15041,30 +15046,32 @@ export class Cascade {
       const target = ids?.get(id) ?? byId(id);
       if (!target) continue;
       const copy = match(target);
-      let done = styled.get(target);
+      // what moves in it does in each copy on its own, and at each asking
+      const moves = copy.rules.some((rule) => rule.moves);
+      let done = moves ? undefined : styled.get(target);
       if (!done) {
         let into: Map<Element, ShapeStyle> | null = null;
-        let part = '';
-        copyRuns = false;
-        for (const { el, at, candidates } of copy.rules) {
-          const own = resolve(candidates, false, style.custom, el, {
-            use,
-            top: target,
-            into,
-          });
+        let part = moves ? `${i};` : '';
+        for (const rule of copy.rules) {
+          const { el, at, candidates } = rule;
+          const own = rule.moves
+            ? resolve(candidates, false, style.custom, el, {
+                use,
+                target,
+                into,
+              })
+            : resolve(candidates, false);
           if (!own) continue;
           (into ??= new Map()).set(el, own);
           part += named(own, at);
         }
         done = { into, key: part };
-        // one that is animated is what it is now, and starts from what this
-        // `<use>` hands it
-        if (!copyRuns) styled.set(target, done);
-        else if (done.key && made?.has(target)) key += `@${done.key}`;
+        if (!moves) styled.set(target, done);
       }
-      if (!made?.has(target)) {
+      const first = !made?.has(target);
+      if (first || moves) {
         (made ??= new Set()).add(target);
-        for (const next of copy.uses) uses.push(next);
+        if (first) for (const next of copy.uses) uses.push(next);
         // its place in the key is after what came before it
         if (done.key) key += `@${place + 1}:${done.key}`;
         place += copy.size;
@@ -16823,6 +16830,55 @@ function shapeClipAttribute(el: Element): string | undefined {
     ? svgAttributeLengths(attr)
     : undefined;
 }
+
+/** What a drawing's element, or one in the copy a `<use>` makes, would
+ *  inherit of a property: the nearest value around it, as the rules (`of`,
+ *  and `copy.into` in the copy) or an attribute give it, and else the
+ *  drawing's own. Null where none says. */
+function aboveInDrawing(
+  prop: string,
+  el: Element,
+  root: Element,
+  of: ReadonlyMap<Element, ShapeStyle> | null,
+  copy: {
+    use: Element;
+    target: Element;
+    into: ReadonlyMap<Element, ShapeStyle> | null;
+  } | null,
+  ctx: ShapeContext,
+  style: ComputedStyle,
+): string | null {
+  let inCopy = copy;
+  let at: Element | null = el;
+  while (at && at !== root) {
+    if (inCopy && at === inCopy.target) {
+      at = inCopy.use;
+      inCopy = null;
+    } else at = at.parent && isTag(at.parent) ? (at.parent as Element) : null;
+    if (!at) break;
+    const own = (inCopy ? inCopy.into : of)?.get(at)?.[prop];
+    if (own !== undefined && own !== 'inherit') return own;
+    if (own === 'inherit' || at === root) continue;
+    const attribute = at.attribs[prop];
+    const read = attribute && shapeValue(prop, attribute, ctx);
+    if (read && read !== 'inherit') return read;
+  }
+  if (prop === 'color') return style.color;
+  if (prop === 'font-size') {
+    return String(style.fontSize / (ctx.units.scale || 1));
+  }
+  const attribute = root.attribs[prop];
+  return (attribute && shapeValue(prop, attribute, ctx)) || null;
+}
+
+/** The motion of a drawing's element no rule moves, which a page's script
+ *  animates. */
+const UNMOVED: ShapeMotion = {
+  animations: NO_ANIMATIONS,
+  transform: null,
+  origin: null,
+  box: null,
+};
 
 const INLINE_MOTION =
   /(?:^|[;\s])(?:transform(?:-origin|-box)?|translate|rotate|scale|animation(?:-[a-z-]+)?|offset-(?:path|distance|rotate|anchor|position))\s*:/i;

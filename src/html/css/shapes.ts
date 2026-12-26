@@ -359,8 +359,7 @@ const INITIAL: Record<string, string> = {
   'font-weight': '400',
 };
 
-/** Whether an element takes a shape's property from the one around it where
- *  nothing says. */
+/** Whether a shape's property is inherited. */
 export function shapeInherits(prop: string): boolean {
   return PROPS[prop] === true;
 }
