@@ -106,6 +106,8 @@ import type {
 } from './boxes.js';
 import type { FloatContext } from './floats.js';
 import {
+  uprightGlyphOf,
+  uprightCells,
   FRAMES,
   framed,
   inFrame,
@@ -235,7 +237,8 @@ type IdeographicRun = DocumentRun & { ideographic?: number };
  *  colour and the string each is. */
 export interface EmphasisMark {
   under: boolean;
-  /** Whether its line has a central baseline (`centralBaseline`). */
+  /** Whether its line has a central baseline (`centralBaseline`), where a
+   *  mark stands upright, whatever it is. */
   central: boolean;
   color: string;
   mark: string;
@@ -401,7 +404,10 @@ export function marksOf(
     const chars = [...span.text];
     const room = emphasisRoom(fonts, span);
     const drawn = markLayout(fonts, span, mark, room.size);
-    const width = drawn.width;
+    // one that stands upright is as long as its cell, which the layout's
+    // width leaves out the end of
+    const cell = mark.central ? uprightCells(drawn)?.[0][0] : undefined;
+    const width = cell?.width ?? drawn.width;
     const baseline = line.y + line.baseline;
     const top = room.under
       ? baseline + room.descent
@@ -411,9 +417,13 @@ export function marksOf(
     // centred on the character and not on the room `letter-spacing` adds
     // after it, which the engine sets to its right whichever way the text
     // runs (WPT's letter-spacing-211)
-    const spacing = Number.isFinite(span.letterSpacing)
+    const spaced = Number.isFinite(span.letterSpacing)
       ? (span.letterSpacing as number)
       : 0;
+    // of an upright character's, what the page set, and not what fills its
+    // cell (`uprightPieces`)
+    const upright = mark.central ? uprightGlyphOf(span) : undefined;
+    const cellLength = upright && (cellLengthOf(upright) ?? span.size ?? 16);
     for (let i = run.start; i < run.end; i += 1) {
       const char = chars[i - from];
       if (char === undefined || !takesEmphasis(char)) continue;
@@ -424,8 +434,14 @@ export function marksOf(
           : { x: line.x + run.x + run.width, line: left.line };
       const x0 = left.x;
       const x1 = right.line === left.line ? right.x : x0;
+      const spacing =
+        x1 === x0
+          ? 0
+          : cellLength === undefined
+            ? spaced
+            : Math.abs(x1 - x0) - cellLength;
       (marks ??= []).push({
-        x: (x0 + x1) / 2 - (x1 === x0 ? 0 : spacing / 2) - width / 2,
+        x: (x0 + x1) / 2 - spacing / 2 - width / 2,
         y,
         layout: drawn,
       });
@@ -461,7 +477,7 @@ function markLayout(
   mark: EmphasisMark,
   size: number,
 ): TextLayoutLike {
-  const key = `${span.family}|${size}|${span.weight}|${span.style}|${mark.color}|${mark.mark}`;
+  const key = `${span.family}|${size}|${span.weight}|${span.style}|${mark.color}|${mark.mark}|${mark.central}`;
   let cache = MARK_LAYOUTS.get(fonts);
   if (!cache) {
     cache = new Map();
@@ -469,17 +485,18 @@ function markLayout(
   }
   let laid = cache.get(key);
   if (!laid) {
+    const run: DocumentRun = {
+      text: mark.mark,
+      family: span.family,
+      size,
+      weight: span.weight,
+      style: span.style,
+      color: mark.color,
+    };
     laid = fonts.layout(
-      [
-        {
-          text: mark.mark,
-          family: span.family,
-          size,
-          weight: span.weight,
-          style: span.style,
-          color: mark.color,
-        },
-      ],
+      // upright in a line set down the page, a letter too (WPT's
+      // text-emphasis-style-property-005)
+      (mark.central && uprightRuns(run, fonts)) || [run],
       {},
       {},
     );
@@ -10411,6 +10428,20 @@ function clings(cp: number): boolean {
     cp === 0x200d ||
     (cp >= 0x1f3fb && cp <= 0x1f3ff) ||
     (cp >= 0xe0100 && cp <= 0xe01ef)
+  );
+}
+
+/** A run each character of which stands upright, as `uprightPieces` cuts a
+ *  text item, for one that is in no paragraph. */
+function uprightRuns(run: DocumentRun, fonts: FontsLike): TextRun[] | null {
+  const item = { kind: 'text', run, start: 0, length: run.text.length };
+  return (
+    uprightPieces(
+      item as Extract<Item, { kind: 'text' }>,
+      true,
+      fonts,
+      run as Face,
+    )?.map((piece) => piece.run) ?? null
   );
 }
 
