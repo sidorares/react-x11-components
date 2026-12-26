@@ -8244,7 +8244,6 @@ export class HtmlViewNode extends Node {
             stop?.reach,
           );
         }
-        if (this._layouts) LAID_OUT_WITH.set(this._tree, this._layouts.fonts);
         this._questioned = question;
         this._sizedTree = question ? null : this._tree;
         // the sticky boxes the viewport keeps, where the pane is scrolled to
@@ -31645,55 +31644,39 @@ function outsideCorners(
   return false;
 }
 
-/** The text engine each tree was laid out with, whose faces say how tall an
- *  inline box's fragments are (`onFragment`). */
-const LAID_OUT_WITH = new WeakMap<BoxTree, FontsLike>();
-
-/**
- * Whether a point is on an inline box: in the border box of one of its
- * fragments, a rectangle on each line it is on (CSSOM View 6.1), but for a
- * corner its radii round off where the box starts or ends. Its text is found
- * by its runs, so only one with padding or a border has more to it.
- */
-function onFragment(tree: BoxTree, box: Box, x: number, y: number): boolean {
-  if (!(
-    box.padTop + box.padBottom + box.padLeft + box.padRight > 0 ||
-    box.borderTop + box.borderBottom + box.borderLeft + box.borderRight > 0
-  )) {
-    return false;
+/** Whether a point on an inline box's fragment on a line is in a corner its
+ *  radii round off, where the box starts or ends on that line (CSS
+ *  Fragmentation 3, 5.4): a side it goes on from has none. */
+function offInlineCorner(
+  box: Box,
+  line: LineBox,
+  rows: { top: number; bottom: number },
+  x: number,
+  y: number,
+): boolean {
+  const { style } = box;
+  if (style.borderRadius.every((r) => r === 0)) return false;
+  let left: number | null = null;
+  let right: number | null = null;
+  for (const edge of line.edges ?? []) {
+    if (edge.box !== box) continue;
+    if ((edge.side === 'start') !== (style.direction === 'rtl')) {
+      left = edge.x + box.marginLeft;
+    } else right = edge.x + edge.width - box.marginRight;
   }
-  const rects: Rect[] = [];
-  inlineBands(tree.root, box, LAID_OUT_WITH.get(tree) ?? null, rects);
-  for (const rect of rects) {
-    if (
-      x < rect.x ||
-      x >= rect.x + rect.width ||
-      y < rect.y ||
-      y >= rect.y + rect.height
-    ) {
-      continue;
-    }
-    let start = false;
-    let end = false;
-    let block = box.parent;
-    while (block && !block.lines) block = block.parent;
-    const moved = relativeOffsetOf(box).y;
-    for (const line of block?.lines ?? []) {
-      if (!line.edges) continue;
-      const baseline = line.y + line.baseline + moved;
-      if (baseline < rect.y || baseline >= rect.y + rect.height) continue;
-      for (const edge of line.edges) {
-        if (edge.box !== box) continue;
-        if (edge.side === 'start') start = true;
-        else end = true;
-      }
-    }
-    if (box.style.boxDecorationBreak === 'clone') start = end = true;
-    const rtl = box.style.direction === 'rtl';
-    const ends = { left: rtl ? end : start, right: rtl ? start : end };
-    if (!outsideCorners(box.style, rect, x, y, ends)) return true;
-  }
-  return false;
+  if (left === null && right === null) return false;
+  const from = left ?? Math.min(line.x, right!);
+  const to = right ?? Math.max(line.x + line.width, left!);
+  const rect = {
+    x: from,
+    y: rows.top,
+    width: to - from,
+    height: rows.bottom - rows.top,
+  };
+  return outsideCorners(style, rect, x, y, {
+    left: left !== null,
+    right: right !== null,
+  });
 }
 
 function deepestAt(
@@ -32111,20 +32094,6 @@ function deepestAt(
       // css-pseudo/marker-hit-testing)
       const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
       take(named, style, key, false, null, child);
-    } else if (
-      named &&
-      child.kind === 'inline' &&
-      clipped.length === 0 &&
-      onFragment(tree, child, x, y)
-    ) {
-      // An inline box is painted with its line, before what it holds and in
-      // the document's order. Its padding was nobody's but the block's, and
-      // a link a page pads was pressed on its words alone. For the selection
-      // the point is in the block, whose lines have the text nearest it
-      let block: Box = child;
-      while (child.el && !block.lines && block.parent) block = block.parent;
-      const key = [...context, HIT_INLINE, (order += 1)];
-      take(named, style, key, false, null, block);
     }
     if (contentCut && own) {
       if (!holdsAbsolute(child)) return;
@@ -32234,8 +32203,7 @@ function deepestAt(
   };
   // An inline box has no box of its own — its extent is the runs on its
   // line — so the element under a point inside a paragraph is found from
-  // the run rather than from a rectangle, but for its padding and border
-  // (`onFragment`): from where its text sits in the
+  // the run rather than from a rectangle: from where its text sits in the
   // document, whose text boxes know their element. Not from the run
   // itself, whose layout may be one an earlier parse made
   // (`TextLayoutCache`), and which an engine may hand back with nothing on
@@ -32260,7 +32228,7 @@ function deepestAt(
     }
     // the room an inline box's edges take on the line is a run of the
     // layout's and no text: its margin is nobody's, and its border and its
-    // padding are its own no further than they are drawn (`onFragment`).
+    // padding are its own no further than they are drawn (`inlinesAt`).
     // On a line whose text an offset moved, the edges are where they were
     if (line.edges && !shifted) {
       for (const edge of line.edges) {
@@ -32317,7 +32285,13 @@ function deepestAt(
         if (px < left || px >= right) continue;
         const rows = fragmentRows(at, line, fonts!);
         const py = y - (moved?.y ?? 0);
-        if (py >= rows.top && py < rows.bottom) (hits ??= []).push(at);
+        if (
+          py >= rows.top &&
+          py < rows.bottom &&
+          !offInlineCorner(at, line, rows, px, py)
+        ) {
+          (hits ??= []).push(at);
+        }
       }
     };
     for (const text of line.texts) {
