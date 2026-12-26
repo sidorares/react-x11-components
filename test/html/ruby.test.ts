@@ -103,6 +103,21 @@ metric(
   },
 );
 
+metric('table cells a ruby holds are an inline table in its base', async () => {
+  // WPT's ruby-inlinize-blocks-003: a table between two lines
+  const cells =
+    'a<i style="display:table-cell">b</i><i style="display:table-cell">c</i>d';
+  const { node } = await render(
+    `<p id=p style="font: 20px/1 monospace"><ruby>${cells}<rt>e</rt></ruby></p>` +
+      `<p id=q style="font: 20px/1 monospace">${cells}</p>`,
+  );
+  const el = view(node);
+  const [{ base }] = columnsIn(boxIn(el, 'p')).map(parts);
+  assert.equal(base.lines?.length, 1);
+  assert.equal(textIn(base), 'abcd');
+  assert.ok(Math.abs(base.height - boxIn(el, 'q').height) < 0.5);
+});
+
 metric('ruby-position: under puts the annotation below its base', async () => {
   const { node } = await render(
     '<p id=p style="font: 20px/1 sans-serif"><ruby style="ruby-position: under">b<rt>c</rt></ruby></p>',
