@@ -362,6 +362,36 @@ test('contain-intrinsic-size runs as one longhand a side: from auto and a length
   assert.deepStrictEqual(size('b'), [false, 20, false, 15], 'over');
 });
 
+test('a line height and a tab size run as one longhand each: from a number to a length nothing runs, and neither goes below nothing', async (t) => {
+  // each is a number and whether it is of pixels, and the number ran while
+  // the pixels went over at once: `line-height: 4` to `14px` went through 7px
+  // (WPT's line-height-interpolation and tab-size-interpolation)
+  const doc = await holding(
+    t,
+    '<style>#w{padding:10px}' +
+      '#w div{height:10px;line-height:4;tab-size:4;' +
+      'transition:line-height 160ms linear,tab-size 160ms linear}' +
+      '#w:hover div{line-height:14px;tab-size:14px}' +
+      '#b{transition-behavior:allow-discrete !important}' +
+      '#w #c{line-height:30px;tab-size:10px;' +
+      'transition-timing-function:cubic-bezier(0,-9,0,-9)}' +
+      '#w:hover #c{line-height:40px;tab-size:20px}</style>' +
+      '<div id="w"><div id="a"></div><div id="b"></div><div id="c"></div></div>',
+  );
+  const after = async (ms: number) => doc.at(animationClock.now() + ms);
+  const read = (id: string) => {
+    const s = doc.style(id);
+    return [s.lineHeight, s.lineHeightIsLength, s.tabSize, s.tabSizeIsLength];
+  };
+  doc.hover('w');
+  await after(48);
+  assert.deepStrictEqual(read('a'), [14, true, 14, true], 'at once');
+  assert.deepStrictEqual(read('b'), [4, false, 4, false], 'not yet');
+  assert.deepStrictEqual(read('c'), [0, true, 0, true], 'and no less');
+  await after(64);
+  assert.deepStrictEqual(read('b'), [14, true, 14, true], 'over');
+});
+
 test('a gap runs as one longhand: from normal to a length nothing runs, and under allow-discrete it goes over whole half way', async (t) => {
   // a gap is a length and whether it is `normal`, and its length ran from
   // nothing while `normal` went over at once (WPT's css-align
