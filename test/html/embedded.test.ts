@@ -842,6 +842,44 @@ for (const [name, style, at, not] of [
   });
 }
 
+for (const [name, style, attributes, at, colour] of [
+  ['turned', 'transform:rotate(90deg)', ' sandbox=""', [95, 5], [0, 0, 0]],
+  [
+    'cut by a path',
+    'clip-path:circle(50px at 10px 10px)',
+    ' sandbox=""',
+    [5, 5],
+    [0, 0, 0],
+  ],
+  [
+    'under a filter of a function',
+    'filter:invert(0.5)',
+    ' sandbox=""',
+    [5, 5],
+    [128, 128, 128],
+  ],
+  [
+    'turned, of another address',
+    'transform:rotate(90deg)',
+    ' src="https://other.example/"',
+    [95, 5],
+    [0, 0, 0],
+  ],
+] as const) {
+  test(`a frame of another origin ${name} is drawn as a picture, and looked at again once a time`, async () => {
+    // looked at, it was reported again for being of another origin, which
+    // looked at it again, till the stack ran out and the page drew nothing
+    const { asked, at: pixel } = await framedUnder(style, attributes, '', [
+      at[0],
+      at[1],
+      [...colour],
+    ]);
+    const rect = asked.at(-1);
+    assert.ok(rect?.veiled, 'its mount shows nothing');
+    assert.ok(isNear(await pixel(at[0], at[1]), [...colour], 8), 'its square');
+  });
+}
+
 test('a filter naming an SVG filter is left off a frame sandboxed into an origin of its own', async () => {
   // browsers leave such a filter off a frame of another origin, whose
   // pixels it would read: the frame is mounted as though it were not there

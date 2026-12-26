@@ -2495,6 +2495,9 @@ export class HtmlViewNode extends Node {
   /** The frames under a filter whose documents this one draws in their
    *  boxes, their mounts veiled (`embeddedRectsOf`'s `filtered`). */
   private _picturedFrames = new Set<Element>();
+  /** Which of them were of another origin as they were last reported
+   *  (`_frameForeign`): what a look at one again compares with. */
+  private readonly _picturedForeign = new Set<Element>();
   /** The document whose picture of this one's is drawn in a frame's box
    *  under a filter, told when this one changes (`_framePictureChanged`). */
   private _picturedBy: HtmlViewNode | null = null;
@@ -10258,6 +10261,10 @@ export class HtmlViewNode extends Node {
     }
 
     this._picturedFrames = pictured;
+    this._picturedForeign.clear();
+    for (const el of pictured) {
+      if (this._frameForeign(el)) this._picturedForeign.add(el);
+    }
     this._publishEmbedded();
     if (unpictured) this.invalidate(false, this);
     if (pictured.size) this._linkPictured();
@@ -10316,8 +10323,12 @@ export class HtmlViewNode extends Node {
         view._picturedBy = this;
         changed = true;
       }
-      // or one that has come to hold a frame of another origin
-      else if (this._frameForeign(el)) changed = true;
+      // or one that has come to hold a frame of another origin, or holds
+      // none now: not one that is of another as it was when it was
+      // reported, which reported again would be looked at again, for good
+      else if (this._frameForeign(el) !== this._picturedForeign.has(el)) {
+        changed = true;
+      }
       // and the frames in it, which its picture draws, tell it in turn
       if (view._linkInner()) changed = true;
     }
