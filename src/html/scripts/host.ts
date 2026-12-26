@@ -6764,13 +6764,26 @@ export class DomHost {
       return;
     }
     const frame = this._frameOf.get(doc);
-    if (frame && this._s.live.has(doc) && this._loadsFrame(frame)) {
-      this._tell(frame, {
-        type: 'attributes',
-        target: frame,
-        attributeName: '-rx-framed',
-      });
-    }
+    if (frame && this._s.live.has(doc)) this._sizeAnew(frame);
+  }
+
+  private _sizeAnew(frame: Element): void {
+    if (!this._loadsFrame(frame)) return;
+    this._tell(frame, {
+      type: 'attributes',
+      target: frame,
+      attributeName: '-rx-framed',
+    });
+  }
+
+  /** `frame` shows `doc` from here on. An `<object>` or an `<embed>` that
+   *  was the size of the drawing it showed is that no more. */
+  private _showDocument(frame: Element, doc: Document): void {
+    const sized =
+      (frame.name === 'object' || frame.name === 'embed') &&
+      this.framed(frame)?.root;
+    this._frames.set(frame, doc);
+    if (sized) this._sizeAnew(frame);
   }
 
   /** A placeholder canvas's bitmap is `width` by `height` now
@@ -21053,7 +21066,7 @@ export class DomHost {
     // 7.3.1.2)
     setQuirksDocument(doc, true);
     this._keepFocusIn(frame, doc);
-    this._frames.set(frame, doc);
+    this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
     this._takeContainer(frame, doc);
     this._s.sandboxes.set(doc, this._frameSandbox(frame));
@@ -22334,7 +22347,7 @@ export class DomHost {
     const owed = !realm && this._waitsForView(frame);
     if (owed) this._loadsOwed.set(doc, loaded);
     this._keepFocusIn(frame, doc);
-    this._frames.set(frame, doc);
+    this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
     this._takeContainer(frame, doc);
     this._frameAt.set(frame, address);

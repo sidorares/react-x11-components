@@ -2568,6 +2568,7 @@ scripted(
     const { logs, until } = await framing(
       `<div style="width:500px"><object id="o" data="plain.svg"></object></div>
        <object id="s" data="sized.svg" style="display:block;width:200px;height:100px"></object>
+       <embed id="e" src="sized.svg">
        ${HEARS}<script>
        addEventListener('load', () => {
          const size = (el) => {
@@ -2590,6 +2591,10 @@ scripted(
          const fills = [size(inner)];
          s.style.width = '150px';
          fills.push(size(inner));
+         const e = document.getElementById('e');
+         const before = size(e);
+         e.onload = () => console.log('gone ' + before + ' ' + size(e));
+         e.src = 'about:blank';
          console.log('fills ' + fills.join(' '));
        });
      </script>`,
@@ -2601,7 +2606,7 @@ scripted(
         },
       },
     );
-    await until('fills 200x100 150x100').catch(() => {});
+    await until('gone 100x50 300x150').catch(() => {});
     assert.ok(
       logs.includes(
         'sizes 300x150 100x150 100x80 300x80 300x150 500x400 100x80',
@@ -2609,6 +2614,9 @@ scripted(
       logs.join(' | '),
     );
     assert.ok(logs.includes('fills 200x100 150x100'), logs.join(' | '));
+    // and one sent elsewhere has no size of a drawing's (WPT's
+    // embed-svg-navigation-resets-size)
+    assert.ok(logs.includes('gone 100x50 300x150'), logs.join(' | '));
   },
 );
 
