@@ -46,6 +46,7 @@ import {
   FRAMES,
   FRAME_ROOTS,
   ROWS_MIRRORED,
+  frameModeOf,
   frameTurn,
   frameOf,
   framed,
@@ -1005,6 +1006,9 @@ function reachOf(
   // its border box and all it holds, but for its margin box, which is the
   // container's in-flow bounds (`reachable`)
   let group: Took[] | null = null;
+  // the frame a scroll container is laid out in, which may have put its
+  // blocks back across, their margins with them (`marginsPutBack`)
+  const mode = framed.any && holder ? frameModeOf(holder) : null;
   const take = (
     x1: number,
     y1: number,
@@ -1254,28 +1258,42 @@ function reachOf(
         // own, end (`COLLAPSED_END`)
         const end = COLLAPSED_END.get(child);
         const through = end !== undefined && collapsesThrough(child);
-        const marginTop = through ? 0 : child.marginTop;
-        const marginBottom = through ? Math.max(0, end) : child.marginBottom;
+        let { marginTop, marginRight, marginBottom, marginLeft } = child;
+        if (through) {
+          marginTop = 0;
+          marginBottom = Math.max(0, end);
+        }
+        if (mode) {
+          const put = marginsPutBack(
+            {
+              style: child.style,
+              marginTop,
+              marginRight,
+              marginBottom,
+              marginLeft,
+            },
+            mode,
+          );
+          [marginTop, marginRight, marginBottom, marginLeft] = put;
+        }
+        // the end margin is the one away from the scroll origin, and as it
+        // is: at the left of a right-to-left scroller
+        const endLeft = origin?.endX === true;
+        const endTop = origin?.endY === true;
+        const x1 =
+          child.x + dx - (endLeft ? marginLeft : Math.max(0, marginLeft));
+        const y1 = child.y + dy - (endTop ? marginTop : Math.max(0, marginTop));
+        const right = x2 + (endLeft ? Math.max(0, marginRight) : marginRight);
+        const under = y2 + (endTop ? Math.max(0, marginBottom) : marginBottom);
         if (ox || oy) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
-          take(
-            child.x + dx - ox - Math.max(0, child.marginLeft),
-            child.y + dy - oy - Math.max(0, marginTop),
-            x2 - ox + child.marginRight,
-            y2 - oy + marginBottom,
-            false,
-          );
-        } else {
-          take(
-            child.x + dx - Math.max(0, child.marginLeft),
-            child.y + dy - Math.max(0, marginTop),
-            x2 + child.marginRight,
-            y2 + marginBottom,
-            false,
-          );
-        }
+          take(x1 - ox, y1 - oy, right - ox, under - oy, false);
+        } else take(x1, y1, right, under, false);
         // and its border box, where a negative one ends that inside it
-        if (child.marginRight < 0 || marginBottom < 0) {
+        if (
+          (endLeft ? marginLeft : marginRight) < 0 ||
+          (endTop ? marginTop : marginBottom) < 0
+        ) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
         }
       } else take(child.x + dx, child.y + dy, x2, y2, outOfFlow, true);
