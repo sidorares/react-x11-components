@@ -43,13 +43,13 @@ test('captureClipRect takes a viewport strip from the near edge when fully above
   assert.deepEqual(clip, { x0: 0, y0: -1600, x1: 100, y1: -1000 });
 });
 
-test('an element that ends just above the viewport still intersects the band', () => {
+test('an element that ends just above the viewport has a viewport of itself taken', () => {
   // WPT on-top-offscreen: inset-block-start -40100, height 40000 → [-40100, -100]
   const clip = captureClipRect(
     { x: 0, y: -40100, width: 100, height: 40000 },
     vp(),
   );
-  assert.deepEqual(clip, { x0: 0, y0: -600, x1: 100, y1: -100 });
+  assert.deepEqual(clip, { x0: 0, y0: -700, x1: 100, y1: -100 });
 });
 
 test('captureClipRect takes a viewport strip from the near edge when fully to the right of the band', () => {
@@ -230,9 +230,11 @@ metric(
     // WPT css-view-transitions/new-content-container-writing-modes and the
     // massive-element ones under vertical-lr: on macOS the page sets a
     // turned frame's text through the turn (`paintThroughInside`), and a
-    // picture of it painted level and turned had every glyph set otherwise
+    // picture of it painted level and turned had every glyph set otherwise.
+    // Its line has room for any face: one taller in whole pixels than its
+    // `normal` line has its ink a hair past the box, and a column more here
     const { node } = await render(
-      '<style>body{margin:0}.lr{writing-mode:vertical-lr}' +
+      '<style>body{margin:0;line-height:20px}.lr{writing-mode:vertical-lr}' +
         '#t{width:80px;height:120px;view-transition-name:t;' +
         'background:#00a000;contain:paint}</style>' +
         '<div class="lr"><div id="t">Shared</div></div>',
