@@ -10104,11 +10104,23 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.flush();
         const r = this._ranges.get(Number(a));
-        const rects = this._inDocument(r.sc)
+        const inDocument = this._inDocument(r.sc);
+        const rects = inDocument
           ? this._handle.textRects?.(r.sc, r.so, r.ec, r.eo)
           : null;
-        return rects
-          ? rects.map((q) => `${q.x},${q.y},${q.width},${q.height}`).join(',')
+        // and the border boxes of each element it holds whole whose parent
+        // it does not (CSSOM View 6.2): two empty boxes between four lines
+        // were left out (WPT's range-bounding-client-rect-with-nested-text)
+        const boxes: Rect[] = [];
+        if (rects && this._handle.elementRects) {
+          for (const el of this._ranges.selectedElements(r)) {
+            const own = this._handle.elementRects(el as Element);
+            if (own) boxes.push(...own);
+          }
+        }
+        const all = rects ? [...boxes, ...rects] : null;
+        return all
+          ? all.map((q) => `${q.x},${q.y},${q.width},${q.height}`).join(',')
           : '';
       },
     ],

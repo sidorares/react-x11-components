@@ -758,6 +758,45 @@ export class Ranges {
     return compare ? 0 : true;
   }
 
+  /** The elements a range holds whole whose parents it does not, in tree
+   *  order: what adds its border boxes to the range's client rects (CSSOM
+   *  View 6.2). */
+  selectedElements(r: LiveRange): AnyNode[] {
+    const out: AnyNode[] = [];
+    const contained = (node: AnyNode): boolean => {
+      const parent = node.parent;
+      if (!parent) return false;
+      const index = indexOf(node);
+      return (
+        compareBoundaryPoints(parent, index, r.sc, r.so) >= 0 &&
+        compareBoundaryPoints(parent, index + 1, r.ec, r.eo) <= 0
+      );
+    };
+    // from what holds both ends, down only into what it holds in part
+    let common: AnyNode | null = r.sc;
+    while (common && !inclusiveAncestor(common, r.ec)) common = common.parent;
+    if (!common) return out;
+    const walk = (parent: AnyNode): void => {
+      const children = (parent as ParentNode).children;
+      if (!children) return;
+      for (const child of children) {
+        if (contained(child)) {
+          if (
+            child.type === 'tag' ||
+            child.type === 'script' ||
+            child.type === 'style'
+          ) {
+            out.push(child);
+          }
+        } else if (this.intersects(r, child)) {
+          walk(child);
+        }
+      }
+    };
+    walk(common);
+    return out;
+  }
+
   /** `intersectsNode` (DOM 5.5). */
   intersects(r: LiveRange, node: AnyNode): boolean {
     if (rootOf(node) !== rootOf(r.sc)) return false;

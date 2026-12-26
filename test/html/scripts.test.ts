@@ -23322,6 +23322,27 @@ test('an async script waits for no sheet, and a deferred one or a module for eve
   );
 });
 
+test('a range reads the border box of each element it holds whole whose parent it does not, beside its text', async () => {
+  // CSSOM View 6.2: the two empty boxes between four lines are two rects
+  // of no size beside the four lines' (WPT's range-bounding-client-rect-
+  // with-nested-text)
+  const doc = await hosted(
+    '<style>.n { width: 0; height: 0 } .n > div { position: absolute; left: 10px }</style>' +
+      '<div><div class="n"><div id="a" style="top: 10px">Hello</div></div>' +
+      '<div class="n"><div style="top: 40px">Firefox</div></div>' +
+      '<div class="n"><div style="top: 70px">Firefox again</div></div>' +
+      '<div class="n"><div id="b" style="top: 100px">World</div></div></div>' +
+      '<p id="out"></p><script>' +
+      'var r = document.createRange(); r.setStart(document.getElementById("a").firstChild, 0);' +
+      'r.setEnd(document.getElementById("b").firstChild, 5);' +
+      'var rects = Array.from(r.getClientRects());' +
+      'document.getElementById("out").textContent = [rects.length,' +
+      '  rects.filter(function (q) { return q.width > 0 && q.height > 0 }).length].join("|");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '6|4');
+});
+
 test('normalize moves a live range in a text it merges, or just before one, into the text it merges into', async () => {
   // DOM 4.4, normalize() steps 6.4.1 to 6.4.4 (WPT's Node-normalize-2 and
   // Range-mutations-normalize)
