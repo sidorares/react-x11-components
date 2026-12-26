@@ -55,6 +55,9 @@ export interface FaceSettings {
     stretch: number,
     angle?: number | null,
   ): FaceSetting | null;
+  /** The list without the families a `size-adjust` scales
+   *  (`WebFonts.unscaled`), or null where it has none. */
+  unscaled?(list: string): string | null;
   /** A family list from its first available font on, which is the one a
    *  face asked for by the list is measured by (`WebFonts.primary`). */
   primary(list: string): string;
@@ -210,6 +213,20 @@ function isFollower(point: number): boolean {
   );
 }
 
+/** Whether a face has a character, kept by the face: every character of a
+ *  text in a list with a scaled face is asked for. */
+const HAS_GLYPH = new WeakMap<object, Map<number, boolean>>();
+function hasCharacter(
+  face: { hasGlyph(point: number): boolean },
+  point: number,
+): boolean {
+  let known = HAS_GLYPH.get(face);
+  if (!known) HAS_GLYPH.set(face, (known = new Map()));
+  let has = known.get(point);
+  if (has === undefined) known.set(point, (has = face.hasGlyph(point)));
+  return has;
+}
+
 /**
  * Runs whose `font-size-adjust` holds every face to its metric (CSS Fonts 5,
  * 2.5, which applies the value to each face used), cut where another face of
@@ -224,6 +241,12 @@ function isFollower(point: number): boolean {
  * fallback is no face this can measure. And a family whose `unicode-range`
  * leaves a character out is no face for it (`forText`), whose pieces this
  * cuts further.
+ *
+ * Runs in a list with a face a `size-adjust` scales are cut the same way,
+ * each piece in the list from its own face on, so that each is scaled by
+ * its own rule: a run was scaled whole by its first face's, the characters
+ * of the faces after it and of the engine's fallback with it (WPT's
+ * size-adjust-unicode-range-system-fallback).
  */
 function adjustedByFace(
   engine: FontsLike,
@@ -241,7 +264,8 @@ function adjustedByFace(
     const size = run.size ?? style.size;
     const text = run.text;
     if (
-      metric === undefined ||
+      (metric === undefined &&
+        !(typeof asked === 'string' && faces.unscaled?.(asked))) ||
       typeof asked !== 'string' ||
       typeof size !== 'number' ||
       !(size > 0) ||
@@ -252,6 +276,7 @@ function adjustedByFace(
     }
     const at = faceAsked(run, style as Partial<DocumentRun>);
     const aspect = (list: string): number => {
+      if (metric === undefined) return 1;
       const key = `${metric}|${list}|${at.key}`;
       let found = aspects.get(key);
       if (found === undefined) {
@@ -296,7 +321,7 @@ function adjustedByFace(
             hasGlyph?(point: number): boolean;
           } | null;
           if (typeof found?.hasGlyph !== 'function') return k;
-          if (found.hasGlyph(point)) return k;
+          if (hasCharacter(found as Required<typeof found>, point)) return k;
         }
         return -1;
       };
@@ -305,9 +330,12 @@ function adjustedByFace(
       const close = (end: number): void => {
         if (end <= start) return;
         const k = current ?? 0;
-        const family = k >= 0 ? lists[k] : piece.family;
+        const family =
+          k >= 0 ? lists[k] : (faces.unscaled?.(piece.family) ?? piece.family);
         const set =
-          k < 0 || family === primary ? size : target / aspect(family);
+          metric === undefined || k < 0 || family === primary
+            ? size
+            : target / aspect(family);
         parts.push({ ...run, text: text.slice(start, end), family, size: set });
         start = end;
       };
@@ -315,7 +343,8 @@ function adjustedByFace(
       while (i < piece.end) {
         const point = text.codePointAt(i)!;
         const width = point > 0xffff ? 2 : 1;
-        if (!isFollower(point)) {
+        // a line feed or a tab is in no face, and is drawn in none
+        if (point >= 0x20 && !isFollower(point)) {
           const k = which(point);
           if (current !== null && k !== current) close(i);
           current = k;
@@ -341,7 +370,11 @@ export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
     const ranged = faces.ranged;
     let content = given;
     for (const run of given) {
-      if (run.adjustBy !== undefined) {
+      const list = run.family ?? style.family;
+      if (
+        run.adjustBy !== undefined ||
+        (typeof list === 'string' && faces.unscaled?.(list))
+      ) {
         content = adjustedByFace(engine, faces, given, style);
         break;
       }

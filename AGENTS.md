@@ -10717,6 +10717,8 @@ The pair is one object, as the engine tells runs apart by theirs: **anything new
 Letters spaced apart take no optional ligature, which comes between the two (CSS Fonts 4, 6.12: default, `@font-face`, `font-variant`, letter spacing, `font-feature-settings`).
 ntk turns `liga`, `clig`, `dlig` and `hlig` off under whatever features it is handed, so what it is handed says so: `featuresOf` writes 0 for each `font-variant-ligatures` turned on, and `unligated` for each a face's rule did, and only the style's `font-feature-settings` puts one back.
 **Anything new that hands a letter-spaced run features asks `OPTIONAL_LIGATURES` first.**
+A list with a scaled face in it is cut at the characters its other faces draw (`adjustedByFace`, `WebFonts.unscaled`), since the descriptor is its own face's: **anything new that sizes a run by its list's first face asks which face draws each character**, or a fallback letter is scaled with it.
+And the face whose range has U+0020 is loaded for any document with text (`WebFonts._measure`), as it holds its lines open whether or not a space is drawn.
 
 **A font-relative length in what picks a face is the parent's font's**
 (`FONT_PARENT_UNITS`, `ctxFont`; w3c/csswg-drafts#8169): `font-weight`,

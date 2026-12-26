@@ -350,6 +350,62 @@ test('font-size-adjust holds each face a list sets text in to its own metric', (
   assert.ok(Math.abs((a.size as number) - 200) < 1e-9, `${a.size}`);
 });
 
+test("a size-adjust scales the characters its own face draws, and none of the list's others or the engine's fallback", () => {
+  // CSS Fonts 5, 4.11 (WPT's size-adjust-unicode-range-system-fallback): a
+  // run was scaled whole, by its first face's rule
+  const has: Record<string, string> = { a: 'x ', b: 'A', c: 'Z' };
+  const seen: { text: string; family?: string; size?: number }[][] = [];
+  const engine = {
+    layout(content: (typeof seen)[number]) {
+      seen.push(
+        content.map(({ text, family, size }) => ({ text, family, size })),
+      );
+      return { lines: [], width: 0, height: 0 };
+    },
+    match(list: string) {
+      const family = list.split(',')[0].trim();
+      return {
+        hasGlyph: (point: number) =>
+          has[family].includes(String.fromCodePoint(point)),
+      };
+    },
+  } as unknown as FontsLike;
+  const scaled = (family: string) => ({
+    family,
+    variations: null,
+    metrics: { scale: 1.5, ascent: null, descent: null, lineGap: null },
+  });
+  const laid = fontAxes(engine, {
+    active: true,
+    ranged: false,
+    setting: ((list: string) =>
+      list.startsWith('b') ? scaled(list) : null) as never,
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+    unscaled: (list: string) =>
+      list.includes('b') ? list.replace(/b(?:, )?/, '') || 'other' : null,
+  });
+  laid.layout([{ text: 'x AxZ\nZ?x', family: 'a, b, c', size: 100 }], {}, {});
+  assert.deepStrictEqual(seen[0], [
+    { text: 'x ', family: 'a, b, c', size: 100 },
+    { text: 'A', family: 'b, c', size: 150 },
+    { text: 'x', family: 'a, b, c', size: 100 },
+    // a line feed is in no face, and stays in its text's
+    { text: 'Z\nZ', family: 'c', size: 100 },
+    { text: '?', family: 'a, c', size: 100 },
+    { text: 'x', family: 'a, b, c', size: 100 },
+  ]);
+  // the scaled face first, and nothing else in the list
+  laid.layout([{ text: 'A?', family: 'b', size: 100 }], {}, {});
+  assert.deepStrictEqual(seen[1], [
+    { text: 'A', family: 'b', size: 150 },
+    { text: '?', family: 'other', size: 100 },
+  ]);
+  // and a list with no scaled face is handed on as it was
+  laid.layout([{ text: 'xZ', family: 'a, c', size: 100 }], {}, {});
+  assert.deepStrictEqual(seen[2], [{ text: 'xZ', family: 'a, c', size: 100 }]);
+});
+
 test('font-stretch is a percentage, inherited, and the font shorthand sets its keywords', async () => {
   // CSS Fonts 4, 2.3 and 2.7: a keyword or a percentage not below 0%,
   // computed as the percentage; `font` takes the keywords alone, and sets
