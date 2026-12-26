@@ -26,6 +26,8 @@ import {
 import type { HtmlHandle, HtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { MemoryIndexedDB } from '../../src/html/scripts/idb-memory.js';
+import { defaultStorage } from '../../src/html/storage.js';
 
 const h = React.createElement;
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
@@ -297,6 +299,53 @@ test("a worker's answer takes the network's place, and one it leaves alone goes 
   const page = await show(site.url('/page'), network, keeper);
   assert.equal(await page.text('out'), 'the worker: cors  a client');
   assert.ok(!site.asked.includes('/made'), 'the network never heard');
+});
+
+test("a service worker's databases are the page's, where the host keeps any past the document", async (t) => {
+  // WPT's service-workers/indexeddb: the page reads what its worker put
+  const site = await serve(
+    {
+      '/': `<!doctype html><p id="out"></p><script>
+        navigator.serviceWorker.register('/sw.js').then(function (r) {
+          return navigator.serviceWorker.ready;
+        }).then(function (r) {
+          navigator.serviceWorker.onmessage = function (e) {
+            var open = indexedDB.open('db');
+            open.onsuccess = function () {
+              var get = open.result.transaction('s').objectStore('s').get('k');
+              get.onsuccess = function () {
+                document.getElementById('out').textContent = e.data + ' ' + get.result;
+              };
+            };
+          };
+          r.active.postMessage('go');
+        });
+      </script>`,
+      '/sw.js': `onmessage = function (e) {
+        e.waitUntil(new Promise(function (resolve) {
+          var open = indexedDB.open('db');
+          open.onupgradeneeded = function () { open.result.createObjectStore('s'); };
+          open.onsuccess = function () {
+            var tx = open.result.transaction('s', 'readwrite');
+            tx.objectStore('s').put('value', 'k');
+            tx.oncomplete = function () {
+              open.result.close();
+              e.source.postMessage('put');
+              resolve();
+            };
+          };
+        }));
+      };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/'), network, keeper, {
+    storage: { ...defaultStorage(), indexedDB: new MemoryIndexedDB() },
+  });
+  assert.equal(await page.text('out'), 'put value');
 });
 
 test("a prefetch of a page the worker controls is a fetch event that says Sec-Purpose and makes no client, and its answer is the navigation's", async (t) => {

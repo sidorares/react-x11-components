@@ -18,6 +18,7 @@ import type { FromWorker, ToWorker, WorkerThreadData } from './workers.js';
 import { TransportProxy } from './transport-relay.js';
 import { SocketProxy } from './socket-relay.js';
 import { addKeySecret } from './subtle.js';
+import { remoteDatabases } from './idb-remote.js';
 import { FsError } from './opfs.js';
 import {
   MODULE_ACCEPT,
@@ -460,6 +461,22 @@ seams.ownerBlob = (url) => {
   );
   return answer?.value ?? null;
 };
+
+/** Its IndexedDB databases, where the page process keeps them. */
+if (threadData.databases) {
+  seams.databases = remoteDatabases((ask) => {
+    const id = ++syncSeq;
+    sync.postMessage({ id, databases: ask });
+    const answer = waitFor(
+      (m): m is { id: number; value?: unknown; failed?: string } =>
+        (m as { id?: number }).id === id,
+      performance.now() + 60_000,
+    );
+    if (!answer) throw new Error('The databases did not answer.');
+    if (answer.failed !== undefined) throw new Error(answer.failed);
+    return answer.value;
+  }, threadData.databases.blobs);
+}
 
 seams.opfs = (origin, op, a, b, c) => {
   const id = ++syncSeq;

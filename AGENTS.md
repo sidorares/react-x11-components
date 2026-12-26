@@ -10109,8 +10109,11 @@ connection meets that first.
   store and an index are their ids, so a rename is a change to the schema
   alone. A transaction that writes keeps its writes on the host (the
   engine's `Overlay`), which its reads see over the store's and a commit
-  hands the store at once; an abort drops them. Five things are
-  load-bearing. **An index's entries are kept, never worked out from the
+  hands the store at once; an abort drops them. A worker's store is its
+  page's process's (`idb-remote.ts`), asked and slept on for each method,
+  so **a method added to `HtmlIndexedDB` joins `ASKED` there**, or a worker
+  finds none of it; whose records it is asked for is that process's to say.
+  Five things are load-bearing. **An index's entries are kept, never worked out from the
   records**: the realm computes each record's index keys as it writes it
   (`indexKeys`, since a key path reads a page's objects), and `createIndex`
   fills a new index a page of records at a time (`idbPopulate`), as a step

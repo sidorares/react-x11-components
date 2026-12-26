@@ -574,6 +574,7 @@ import type {
 } from '../service-workers.js';
 import type { ServiceClient } from './sw-registry.js';
 import type {
+  HtmlIndexedDB,
   HtmlStorage,
   HtmlStorageArea,
   HtmlStorageChange,
@@ -1816,6 +1817,10 @@ export interface HostSeams {
    *  another thread's: a worker's, whose page holds it (`opfs.ts`). Throws
    *  an `FsError` where the op failed. */
   opfs?(origin: string, op: string, a: string, b: string, c: string): Primitive;
+  /** Where this realm's IndexedDB databases are kept, where that is another
+   *  thread's to hold: a worker's, whose page process does
+   *  (`idb-remote.ts`). */
+  databases?: HtmlIndexedDB;
   /** A blob URL a worker's page made, which the worker's realm reads as its
    *  own (`blobAt`): its type and its bytes as base64, asked of the page
    *  process, which answers for the worker's own origin alone. Null for
@@ -27030,9 +27035,17 @@ export class DomHost {
    *  the document's own memory, which goes with it. A sandbox's are its
    *  own memory's whatever the host keeps: every opaque origin is `null`. */
   private _idbEngine: IdbEngine | null = null;
+  /** Where this document's databases are kept, for its workers. */
+  databases(): HtmlIndexedDB {
+    return this._idbOf().store;
+  }
+  /** The same where they outlast it, or null: a service worker does too. */
+  keptDatabases(): HtmlIndexedDB | null {
+    return this._storageOf().indexedDB ?? null;
+  }
   private _idbOf(): IdbEngine {
     if (!this._idbEngine) {
-      const kept = this._storageOf().indexedDB;
+      const kept = this._seams.databases ?? this._storageOf().indexedDB;
       const origin = this._origin();
       this._idbEngine = new IdbEngine(
         kept && origin !== 'null' ? kept : new MemoryIndexedDB(),

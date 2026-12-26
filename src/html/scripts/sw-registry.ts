@@ -55,7 +55,9 @@ import type {
   HtmlCacheAsk,
   HtmlCacheStore,
 } from '../cache-storage.js';
+import { MemoryIndexedDB } from './idb-memory.js';
 import { defaultStorage } from '../storage.js';
+import type { HtmlIndexedDB } from '../storage.js';
 import type { CookieListItem } from '../cookies.js';
 
 declare const URL: UrlClass;
@@ -137,6 +139,9 @@ export interface ServiceClientSeams {
   /** What a worker started while it is the latest is given of the page. */
   workerSeams(): Partial<PageWorkersSeams> & { keySecrets?: Uint8Array[] };
   caches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer;
+  /** Where its host keeps IndexedDB databases past the document, or null
+   *  for nowhere. */
+  databases?(): HtmlIndexedDB | null;
   /** A blob URL its realm made, for a worker of its origin that reads it. */
   blob?(url: string): { type: string; base64: string } | null;
   /** Whether its policies let a module service worker it registers import
@@ -482,6 +487,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
   /** The memory `caches` where no client's host hands a store. */
   private _ownCaches: HtmlCacheStore | null = null;
 
+  /** Where a worker's IndexedDB databases are kept: where the host of the
+   *  client that came last keeps its own, which is the origin's store, or a
+   *  memory the workers have to themselves where none keeps any past its
+   *  document. */
+  private _databases: HtmlIndexedDB | null = null;
+
   constructor(private readonly _keeper: HtmlServiceWorkers) {}
 
   // --- clients ---------------------------------------------------------------
@@ -504,6 +515,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     const client = new ServiceClient(this, reserved ?? uuid(), seams);
     this._clients.set(client.id, client);
     this._latest = client;
+    this._databases = seams.databases?.() ?? this._databases;
     if (!/^https?:/i.test(url)) client.controller = parent?.controller ?? null;
     else if (!this._keeper.bypassing.delete(key)) {
       client.controller = this._match(url, client.key)?.active ?? null;
@@ -834,6 +846,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       script: (id, url, type) => this._importScript(id, url, type),
       exited: (id) => this._threadGone(id),
       caches: (origin, ask) => Promise.resolve(this.caches(origin, ask)),
+      databases: () => (this._databases ??= new MemoryIndexedDB()),
       cookie: (thread, op, url, arg) => this._cookie(thread, op, url, arg),
       // a blob URL one of its origin's clients made: the store is the
       // agent's, and a worker has no page of its own to ask (File API 8.3)
