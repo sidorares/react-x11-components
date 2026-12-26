@@ -5123,7 +5123,7 @@ export class HtmlViewNode extends Node {
    *  the parse waits at a script, once that script has run: the handler it
    *  sets on what the parser made just before it hears, as in a browser,
    *  whose parser reaches the script before any task of the fetch's. */
-  private _tellAfterScript(el: Element, outcome: 'load' | 'error'): void {
+  private _tellAfterScript(el: Element, outcome: ImageOutcome): void {
     const owed = this._imageTells.size > 0;
     this._imageTells.set(el, outcome);
     if (owed) return;
