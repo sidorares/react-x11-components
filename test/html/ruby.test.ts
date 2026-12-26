@@ -103,6 +103,34 @@ metric(
   },
 );
 
+metric(
+  "an annotation is on the right of its base in both vertical modes, and the base on the line's middle",
+  async () => {
+    // the over side of a line is at the right in vertical-lr as well (CSS
+    // Writing Modes 4, 6.3), where the column was put back across with the
+    // blocks (WPT's ruby-overhang-spaces-vertical-006)
+    for (const mode of ['vertical-rl', 'vertical-lr']) {
+      const { node } = await render(
+        `<p style="writing-mode:${mode};margin:0;font:20px/3 monospace">` +
+          '<b id="out">漢</b><ruby><b id="base">漢</b>' +
+          '<rt><i id="over">k</i></rt></ruby></p>',
+      );
+      const el = view(node);
+      const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+      const [out, base, over] = ['out', 'base', 'over'].map(rect);
+      assert.ok(
+        over.x > base.x + base.width / 2,
+        `${mode}: the annotation at ${over.x}, the base at ${base.x}`,
+      );
+      assert.ok(
+        Math.abs(out.x - base.x) < 0.6,
+        `${mode}: the base at ${base.x}, the line at ${out.x}`,
+      );
+      cleanup();
+    }
+  },
+);
+
 metric('ruby-position: under puts the annotation below its base', async () => {
   const { node } = await render(
     '<p id=p style="font: 20px/1 sans-serif"><ruby style="ruby-position: under">b<rt>c</rt></ruby></p>',
