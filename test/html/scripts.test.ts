@@ -24106,6 +24106,22 @@ test("an <object> showing its fallback has no window, and one's window keeps the
   await waitFor(() => assert.equal(doc.text('page', 'out'), 'true|true|o|o'));
 });
 
+test('an <object> that is not rendered loads nothing and holds no load, and loads once a script shows it', async () => {
+  // HTML 4.8.7, step 2 (WPT's object-in-display-none-load-event)
+  const doc = await hostedFrames(
+    '<p id="out"></p><div id="d" style="display:none">' +
+      '<object data="shown.html" onload="say(\'object\')"></object></div>' +
+      '<script>var r = []; function say(what) {' +
+      '  r.push(what); document.getElementById("out").textContent = r.join("|"); }' +
+      'onload = function () { say("window"); setTimeout(function () {' +
+      '  say("shown"); document.getElementById("d").style.display = "block"; }, 30); };</script>',
+    { 'shown.html': '<p>shown</p>' },
+  );
+  await waitFor(() =>
+    assert.equal(doc.text('page', 'out'), 'window|shown|object'),
+  );
+});
+
 test('an <object> whose data is no URL hears error and no load', async () => {
   const doc = await hostedFrames(
     '<p id="out">-</p><script>var o = document.createElement("object");' +
