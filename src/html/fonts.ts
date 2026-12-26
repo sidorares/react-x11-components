@@ -523,6 +523,10 @@ export class WebFonts implements FontFamilies {
     if (known !== undefined) return known;
     const out: string[] = [];
     const used: Family[] = [];
+    // the system's families in it that stand for a face as it is, which is
+    // every character of theirs: one marked below is a face's at another
+    // size or for a range, and the same family after it is there again
+    const whole = new Set<string>();
     for (const raw of list.split(',')) {
       const name = raw.trim();
       if (!name) continue;
@@ -540,19 +544,17 @@ export class WebFonts implements FontFamilies {
         const ready = group.faces.filter((f) => f.state === 'ready');
         for (const name of namesOf(ready)) out.push(name);
         for (const face of ready) {
-          if (face.local !== null && !out.includes(face.local)) {
+          if (face.local !== null && !whole.has(face.local)) {
+            if (metricsOf(face.rule) || group.ranges) {
+              if (out.includes(face.name)) continue;
+            } else whole.add(face.local);
             out.push(face.local);
             // and a face that sets the alias at another size or its lines
             // at another height says so by its group's name after it,
             // which no engine has, and `setting` takes out again; so does
             // one declared for a range, which is the alias's only under
             // this rule (`rangedAt`)
-            if (
-              (metricsOf(face.rule) || group.ranges) &&
-              !out.includes(face.name)
-            ) {
-              out.push(face.name);
-            }
+            if (!whole.has(face.local)) out.push(face.name);
           }
         }
       }

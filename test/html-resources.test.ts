@@ -3398,6 +3398,68 @@ withRanges(
   },
 );
 
+withRanges(
+  'two families of one local() font are both in the list, where the first is for a range or at another size',
+  async () => {
+    // WPT's css-font-loading/fontface-size-adjust-descriptor: the second
+    // family was left out, its font being in the list already, and the
+    // characters the first is not for fell past it
+    const faces =
+      `@font-face { font-family: Caps; src: local("${LOCAL}");` +
+      '  size-adjust: 200%; unicode-range: U+41-5A }' +
+      `@font-face { font-family: Dots; src: local("${LOCAL}");` +
+      '  unicode-range: U+2E }' +
+      `@font-face { font-family: Whole; src: local("${LOCAL}") }`;
+    const { node } = await mount(
+      `<style>${faces}</style>` +
+        '<p id="both" style="font-family: Caps, Whole">Ab</p>' +
+        '<p id="three" style="font-family: Caps, Dots, Whole, Caps">Ab.</p>' +
+        '<p id="first" style="font-family: Whole, Caps">Ab</p>',
+      rangeHost(),
+      {},
+      true,
+    );
+    await settle(node);
+    const listOf = (id: string) =>
+      boxOf(node, id).style.fontFamily.replace(/html webfont [a-z]+/g, '*');
+    assert.strictEqual(
+      listOf('both'),
+      `${LOCAL}, *, ${LOCAL}, sans-serif`,
+      'the marked one, and after it the font as it is',
+    );
+    assert.strictEqual(
+      listOf('three'),
+      `${LOCAL}, *, ${LOCAL}, *, ${LOCAL}, sans-serif`,
+    );
+    assert.strictEqual(
+      listOf('first'),
+      `${LOCAL}, sans-serif`,
+      'the font as it is has every character it could give',
+    );
+    // and what the first is not for is set in the second
+    const runs = (
+      boxOf(node, 'both') as unknown as {
+        lines: {
+          texts: {
+            layout: {
+              lines: { runs: { span?: { text: string; family: string } }[] }[];
+            };
+          }[];
+        }[];
+      }
+    ).lines[0].texts.flatMap((text) =>
+      text.layout.lines[0].runs.map((run) => [
+        run.span?.text,
+        run.span?.family,
+      ]),
+    );
+    assert.deepStrictEqual(runs, [
+      ['A', `${LOCAL}, ${LOCAL}, sans-serif`],
+      ['b', `${LOCAL}, sans-serif`],
+    ]);
+  },
+);
+
 test('a run is handed on in pieces where its characters are set in different lists', () => {
   const seen: unknown[] = [];
   const matched: string[] = [];
