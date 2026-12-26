@@ -9988,16 +9988,16 @@ function uprightPieces(
   };
   for (let at = 0; at < text.length;) {
     const cp = text.codePointAt(at)!;
-    if (all && cp === 0xad) {
-      piece(at, false);
-      softHyphen(at + 1);
-      any = true;
-      at += 1;
-      continue;
-    }
     const upright = all ? !SPACE_LIKE.test(text[at]) : uprightInMixed(cp);
     let end = at + (cp > 0xffff ? 2 : 1);
     if (!upright) {
+      at = end;
+      continue;
+    }
+    if (all && cp === 0xad) {
+      piece(at, false);
+      softHyphen(end);
+      any = true;
       at = end;
       continue;
     }
