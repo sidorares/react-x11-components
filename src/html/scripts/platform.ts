@@ -126,7 +126,10 @@ export interface VmModule {
 }
 
 export interface UtilModule {
-  types: { isProxy(value: unknown): boolean };
+  types: {
+    isProxy(value: unknown): boolean;
+    isSharedArrayBuffer(value: unknown): boolean;
+  };
 }
 
 // --- node:worker_threads -----------------------------------------------------
@@ -171,6 +174,12 @@ export interface WorkerThreadsModule {
   parentPort: MessagePortLike | null;
   workerData: unknown;
   receiveMessageOnPort(port: MessagePortLike): { message: unknown } | undefined;
+  /** A port whose messages are made in a context, and are that realm's
+   *  objects. Node's alone. */
+  moveMessagePortToContext?(
+    port: MessagePortLike,
+    context: VmContext,
+  ): MessagePortLike;
 }
 
 /**

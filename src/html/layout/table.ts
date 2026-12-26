@@ -85,11 +85,21 @@ export function layoutTable(
   // — and one its ratio makes a width of its height for has that width,
   // as a block has (CSS Sizing 4, 5.1; WPT's
   // grid-item-aspect-ratio-justify-self-002)
+  // — but a fixed table that is a percentage wide is as wide as anything
+  // lets it be where that is asked of it (`ENDLESS`)
+  const endless =
+    table.style.tableLayout === 'fixed' &&
+    isPct(table.style.width) &&
+    !Number.isFinite(contentWidth);
+  if (endless) {
+    table.width = ENDLESS;
+    contentWidth = ENDLESS - table.horizontalExtra;
+  }
   const own =
     (table.style.width === AUTO &&
       table.style.widthKeyword !== 'stretch' &&
       ratioWidth(table) === null) ||
-    cyclicWidth(table.style, table.parent?.width ?? contentWidth);
+    (!endless && cyclicWidth(table.style, table.parent?.width ?? contentWidth));
   // — and one a grid stretches across its area is as wide as that, as a
   // table with a width of its own is (`STRETCHED_ACROSS`)
   const auto = own && !STRETCHED_ACROSS.has(table);
@@ -154,6 +164,17 @@ export function layoutTable(
   if (cut < grid.rows.length) setRowsAside(table, grid, cut, height, ctx);
   return height;
 }
+
+/**
+ * The max-content width of a `table-layout: fixed` table whose width is a
+ * percentage, in the units it is laid out in: wider than anything it could be
+ * in, so that a float, a cell or a flex box around one is as wide as its own
+ * room and the table fills it, as all three engines have it. What its columns
+ * would come to says nothing, since a fixed table's content sizes none of
+ * them. Its narrowest is still its columns' (WPT's css-tables/tentative/
+ * table-fixed-minmax).
+ */
+const ENDLESS = 1e6;
 
 /** Whether a table whose width reads as `auto` is still one fixed layout
  *  applies to: a keyword other than `max-content`, or a `calc-size()`. */
@@ -525,7 +546,9 @@ function withOwnHeight(box: Box, natural: number): number {
   const set = Math.max(0, specified);
   return Math.max(
     natural,
-    box.style.boxSizing === 'border-box' ? Math.max(set, extra) : set + extra,
+    box.style.boxSizing === 'border-box'
+      ? Math.max(set, extra)
+      : Math.max(set + box.setExtraY, extra),
   );
 }
 
@@ -1128,8 +1151,7 @@ function fixedColumns(
           if (percent[c] === null) percent[c] = share / span;
         } else if (percent[c] === null || share > (percent[c] as number)) {
           percent[c] = share;
-          added[c] =
-            box.style.boxSizing === 'border-box' ? 0 : box.horizontalExtra;
+          added[c] = box.style.boxSizing === 'border-box' ? 0 : box.setExtraX;
         }
       }
       continue;
@@ -1820,7 +1842,7 @@ function cellLimits(box: Box): { floor: number; cap: number } {
 function outerWidth(box: Box, width: number): number {
   return box.style.boxSizing === 'border-box'
     ? Math.max(width, box.horizontalExtra)
-    : width + box.horizontalExtra;
+    : Math.max(width + box.setExtraX, box.horizontalExtra);
 }
 
 /** A cell's, a column's or a column group's `width` as the columns read
