@@ -14969,6 +14969,9 @@ export function settleButton(style: ComputedStyle): void {
 export function settleFieldset(style: ComputedStyle): void {
   const written = style.display;
   style.displayAsWritten = null;
+  // nor is it a line-clamp container: what it holds is in a box of its own,
+  // which no engine clamps (WPT's line-clamp-form-fieldset-001)
+  style.lineClamp = null;
   // a ruby box too: no fix-up pairs what a fieldset holds
   if (style.rubyKind) {
     const block = style.display === 'block';

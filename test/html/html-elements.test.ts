@@ -177,6 +177,25 @@ test("a button told to be a table's part is an atomic inline, in no table and no
   );
 });
 
+test('a fieldset clamps none of its lines, whatever its line-clamp says', async () => {
+  // HTML 15.3.13: what a fieldset holds is in an anonymous box of its own,
+  // so the fieldset is no line-clamp container, and no engine clamps it
+  // (WPT's line-clamp-form-fieldset-001)
+  const lines = '<i></i>'.repeat(4);
+  const { node } = await render(
+    '<style>body{margin:0}fieldset{margin:0;padding:0;border:0}' +
+      'i{display:block;height:10px}p{margin:0;font-size:10px}</style>' +
+      `<fieldset id="f" style="line-clamp:2">${lines}` +
+      '<p id="p">a<br>b<br>c</p></fieldset>' +
+      `<div id="d" style="line-clamp:2"><p id="q">a<br>b<br>c</p></div>`,
+  );
+  const el = view(node);
+  const { y, height } = boxOf(el, 'p');
+  assert.strictEqual(y, 40);
+  assert.strictEqual(boxOf(el, 'f').height, y + height, 'all it holds');
+  assert.ok(boxOf(el, 'd').height < height, 'where a block is clamped');
+});
+
 test('a -webkit-box fieldset is laid out as a block, and reads back -webkit-box', async () => {
   // only `flex` and `grid` reach a fieldset's content box; Blink lays a
   // `-webkit-box` one out as a block (WPT's compat/webkit-box-fieldset)
