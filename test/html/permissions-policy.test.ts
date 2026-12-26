@@ -351,6 +351,26 @@ test('a page that refuses itself a feature in its Permissions-Policy has it nowh
   assert.equal(await said(logs, 'under'), 'false');
 });
 
+test("'src' of a data: URL is the document it brings, and no other of an opaque origin", async () => {
+  // WPT's iframe-allow
+  const data = (body: string) =>
+    `data:text/html;base64,${Buffer.from(body).toString('base64')}`;
+  const moves = `<script>location = ${JSON.stringify(data(reports('moved')))};</script>`;
+  const logs = await scene(
+    `${LISTENS}
+    <iframe allow="fullscreen" src="${data(reports('named'))}"></iframe>
+    <iframe src="${data(reports('silent'))}"></iframe>
+    <iframe allow="fullscreen 'self'" src="${data(reports('self'))}"></iframe>
+    <iframe allow="fullscreen" sandbox="allow-scripts" src="${data(reports('sandboxed'))}"></iframe>
+    <iframe allow="fullscreen" src="${data(moves)}"></iframe>`,
+  );
+  assert.equal(await said(logs, 'named'), 'true');
+  assert.equal(await said(logs, 'silent'), 'false');
+  assert.equal(await said(logs, 'self'), 'false');
+  assert.equal(await said(logs, 'sandboxed'), 'false');
+  assert.equal(await said(logs, 'moved'), 'false');
+});
+
 test("what a frame's allow says after its navigation began changes nothing of the document it brought", async () => {
   const logs = await scene(
     `${LISTENS}
