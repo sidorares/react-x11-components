@@ -625,6 +625,30 @@ function space(
 }
 
 /**
+ * Whether a box is the anonymous block around the start of an inline box a
+ * block in it broke, with nothing on its line. A break between the two is
+ * one to avoid: a block in a `<span>` that is all a bordered box holds goes
+ * on to the next column with the border, as one straight in the box does
+ * (CSS Fragmentation 3, 4.1; WPT's css-break/block-in-inline-009). Where no
+ * column holds both, the block goes on without the border.
+ */
+function emptyStart(box: Box, among: readonly Box[]): boolean {
+  if (box.kind !== 'block' || box.el || box.pseudo || box.height > EPS) {
+    return false;
+  }
+  if (!flows(box) || !box.children.some((c) => c.kind === 'inline')) {
+    return false;
+  }
+  const next = among[among.indexOf(box) + 1];
+  if (!next || !BROKEN_BY.has(next) || !flows(next)) return false;
+  let held = false;
+  eachAside(box, () => {
+    held = true;
+  });
+  return !held;
+}
+
+/**
  * The units of a box's content, in the strip, and which box or line each
  * is: a line for each line, a box for each box that goes whole, and the
  * content of any other block in its turn — whose own top edge goes with its
@@ -866,7 +890,9 @@ function gather(
         pendingBelow = Math.max(pendingBelow, child.y + child.height);
       } else if (!beside) pending = false;
       if (shun) unit.avoid = true;
-      shunning = avoids(child.style.passive['break-after']);
+      shunning =
+        avoids(child.style.passive['break-after']) ||
+        emptyStart(child, children);
     };
     // the room clearance set it down by, which is none of its margin
     const clear = CLEARED_FROM.get(child);
