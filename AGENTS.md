@@ -10100,6 +10100,13 @@ connection meets that first.
   source last said (`across`), and anything new that is the player's crosses
   as `said` or `show`, or a worker's stream plays with a page that knows
   nothing of it.
+- **What a source holds moves through `setRanges`, and how much is ahead of
+  its clock through `monitor`** (`mse.ts`). A `ManagedMediaSource`'s buffers
+  tell each change of `buffered`, so a path that sets `ranges` itself tells
+  the page nothing; and it says `startstreaming` and `endstreaming` as the
+  room ahead of the clock crosses two marks, asked at each append, removal,
+  end and quarter second of play. A worker's source has no clock of its own,
+  and is told the element's once a second (`'time'`, down its handle's port).
 - **Encrypted media is Clear Key's, and nothing in it decrypts yet**
   (`eme.ts`). `requestMediaKeySystemAccess` takes `org.w3.clearkey` alone,
   every other key system a `NotSupportedError`: a DRM system's module is a
