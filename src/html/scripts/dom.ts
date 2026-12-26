@@ -21625,7 +21625,7 @@ export function installDom(
       scrollY: () => frameViewport(current).scrollY,
       pageXOffset: () => frameViewport(current).scrollX,
       pageYOffset: () => frameViewport(current).scrollY,
-      devicePixelRatio: () => viewport().dpr,
+      devicePixelRatio: () => dprOf(view),
       visualViewport: () => visualOf(view),
       // a frame's document is told nothing of the display's segments
       viewport: () => frameViewportApi(win),
@@ -41929,6 +41929,9 @@ export function installDom(
     /** Its width and height as the resize steps last saw them, null
      *  before they first did. */
     size: number[] | null;
+    /** And its device pixels a CSS pixel, which a `zoom` on its frame
+     *  changes with its size as it was. */
+    dpr: number;
     /** What its media queries were last answered from (`rendering`). */
     media: string;
     /** Its media query lists a listener hears, oldest first. */
@@ -41951,6 +41954,9 @@ export function installDom(
     }
     return String(call('frameSize', v.doc()._id)).split(' ').map(Number);
   };
+  /** Its device pixels a CSS pixel now. */
+  const dprOf = (v: Viewport): number =>
+    v.frame ? Number(call('frameDpr', v.doc()._id)) || 1 : viewport().dpr;
   /** Whether a media query holds in it now. */
   const holdsIn = (v: Viewport, query: string): boolean =>
     v.frame
@@ -41963,6 +41969,7 @@ export function installDom(
       target,
       visual: null,
       size: null,
+      dpr: 0,
       media: '',
       lists: [],
       callbacks: frame ? new Map() : frameCallbacks,
@@ -41987,13 +41994,17 @@ export function installDom(
   const watchedFrames = new Set<Viewport>();
   const watchViewport = (v: Viewport): void => {
     if (!v.frame) {
-      if (v.size === null) v.size = sizeOf(v);
+      if (v.size === null) {
+        v.size = sizeOf(v);
+        v.dpr = dprOf(v);
+      }
       return;
     }
     if (watchedFrames.has(v)) return;
     // what the next resize steps compare with: the size it has now, what
     // came before being no listener's
     v.size = sizeOf(v);
+    v.dpr = dprOf(v);
     v.media = '';
     watchedFrames.add(v);
     // the host is told of it at the next frame's steps (`rendering`)
@@ -42117,13 +42128,17 @@ export function installDom(
       call('rendering', shown.map((v) => v.doc()._id).join(' ')),
     ).split('\n');
     shown.forEach((v, i) => {
-      let [width, height] = (lines[i] ?? '').split(' ', 2).map(Number);
+      let [width, height, dpr] = (lines[i] ?? '').split(' ', 3).map(Number);
       // the size a script set, which the host is yet to lay the window out
       // at (`resizeWindow`)
       if (v === ownViewport && windowSize) [width, height] = windowSize;
       const was = v.size;
       v.size = [width, height];
-      if (was && (was[0] !== width || was[1] !== height)) {
+      // a frame zoomed is as many CSS pixels as it was, each of more of the
+      // display's, and every browser tells a `resize` for it
+      const zoomed = was !== null && v.dpr !== 0 && dpr > 0 && v.dpr !== dpr;
+      if (dpr > 0) v.dpr = dpr;
+      if (was && (was[0] !== width || was[1] !== height || zoomed)) {
         fireTrusted(v.target, 'resize');
         if (v.visual) fireTrusted(v.visual, 'resize');
         // a transition under way in it is skipped at this frame, which is
