@@ -78,6 +78,22 @@ test('math-depth scales a script by the face’s own fraction, or 0.71 a level',
   assert.ok(Math.abs(mathFontScale(0, 3, scales) - 0.5 * 0.71) < 1e-12);
 });
 
+test('math-depth takes a calculation, to the nearest integer, and one in add()', async () => {
+  // MathML Core, 4.5, and WPT's math-script-level-001
+  const { node } = await render(
+    '<div style="math-depth: 9; --n: 3">' +
+      ['calc(var(--n)/2 + 10)', 'add(calc(3*4 - 5))', 'add(calc(var(--n)/2))']
+        .concat('calc(-1.5)', 'add(2)', '1.5', 'calc(1px)', 'add(1 2)')
+        .map((v, i) => `<p id="d${i}" style="math-depth: ${v}"></p>`)
+        .join('') +
+      '</div>',
+  );
+  assert.deepEqual(
+    [0, 1, 2, 3, 4, 5, 6, 7].map((i) => boxIn(node, `d${i}`).style.mathDepth),
+    [12, 16, 11, -1, 11, 9, 9, 9],
+  );
+});
+
 test("a script sized by math-depth reads its parent's face, and is computed again as one arrives", async () => {
   // its size is the parent's scaled by that face's MATH table, which a web
   // font that comes after the first style changes (WPT's
