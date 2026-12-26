@@ -616,6 +616,7 @@ import {
   lineHeightOf,
   runFor,
   fontOf,
+  uncutLine,
 } from './layout/inline.js';
 import type { DocumentRun, FontsLike } from './layout/inline.js';
 import type { SvgMeasure } from './scripts/svg-geometry.js';
@@ -30977,8 +30978,13 @@ function lineBands(
     if (lines[mid].textEnd > from) hi = mid;
     else lo = mid + 1;
   }
+  // An ellipsis is how a line is drawn, and an inline box on it is as wide
+  // as it was laid out (CSS Overflow 3, 5.1), as every browser measures one:
+  // a script finds a label cut short by its `offsetWidth`. So a line's text
+  // may go on past where the cut left it
+  if (laidOut && lo > 0) lo -= 1;
   for (let i = lo; i < lines.length; i += 1) {
-    const line = lines[i];
+    const line = laidOut ? uncutLine(lines[i]) : lines[i];
     if (line.textStart >= to) break;
     if (line.textEnd > from && line.textStart < to) {
       for (const text of line.texts) {
