@@ -1473,8 +1473,10 @@ export class ScriptEngine {
   preloadModule(
     url: string,
     type: ModuleType = 'javascript',
+    /** The link's fetch options, which are the host's to read. */
+    options: unknown = null,
   ): Promise<boolean> {
-    return this._fetch(url, type).then(
+    return this._fetch(url, type, false, { url: '', options }).then(
       () => true,
       (error: unknown) => !UNFETCHED.has(error as object),
     );

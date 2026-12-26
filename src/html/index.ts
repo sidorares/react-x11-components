@@ -1879,6 +1879,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     cssEventsHeard: props._cssEventsHeard,
     onSnapsOwed: props._onSnapsOwed,
     onImage: imageTold ? handleImage : undefined,
+    onModulePreload: props._onModulePreload,
     canvasImage: props.canvasImage,
     canvasOpaque: props.canvasOpaque,
     canvasLayer: props.canvasLayer,

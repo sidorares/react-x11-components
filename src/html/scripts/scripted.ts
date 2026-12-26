@@ -110,6 +110,9 @@ function initiatorOf(request: ResourceRequest): string {
     return 'early-hints';
   }
   if (tag === 'link') {
+    // a module preload's module is a script's fetch, and no link's (Resource
+    // Timing 2; WPT's initiator-type/link)
+    if (request.kind === 'script' && !isPreloadRequest(request)) return 'other';
     // what a `<link>` names itself, and not what the sheet it names
     // imports or draws with, an `@import`, a font, an image
     const href = (request.element.attribs.href ?? '').trim();
@@ -796,6 +799,9 @@ export interface InternalHtmlProps extends HtmlProps {
   _onSnapsOwed?: () => void;
   /** What an `<img>` came to (`HtmlViewProps`). */
   _onImage?: (element: Element, outcome: 'load' | 'error') => void;
+  /** A `rel=modulepreload` link of the response's `Link` header, which the
+   *  realm's module map fetches (`DomHost.preloadHeaderModule`). */
+  _onModulePreload?: (link: Element, document: Document) => void;
   /** What a player with no picture said, for the page that played it
    *  (`HtmlViewProps.onMediaEvent`). */
   _onMediaEvent?: MediaEventHandler;
@@ -1154,7 +1160,11 @@ export function useScriptedHtml(
           owner.attribs.charset || encoding || latest.current.props.charset;
         // a module, imported or not, is UTF-8, whatever the response names
         // (HTML's "fetch a single module script")
-        const utf8 = !!type || !element || scriptTypeOf(element) === 'module';
+        const utf8 =
+          !!type ||
+          !element ||
+          tagOf(element) === 'link' ||
+          scriptTypeOf(element) === 'module';
         const request: ResourceRequest = {
           url,
           kind: 'script',
@@ -1585,6 +1595,7 @@ export function useScriptedHtml(
     _cssEventsHeard: scripts.cssEventsHeard,
     _onSnapsOwed: scripts.snapsOwed,
     ...(scripts.imageSettled && { _onImage: onImage }),
+    _onModulePreload: scripts.modulePreload,
     _onMediaEvent: scripts.mediaEvent,
     _unloadCheck: unloadCheck,
     _evaluate: evaluate,

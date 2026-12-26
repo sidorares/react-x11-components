@@ -51,6 +51,7 @@ import {
   scriptTypeOf,
   scriptUrlOf,
   sourcePositionOf,
+  tagOf,
   unendedScript,
 } from '../dom.js';
 import type { ParserCustom } from '../dom.js';
@@ -87,6 +88,7 @@ import type {
   FramePost,
   HostSeams,
   WorkerInit,
+  ModuleOptions,
 } from './host.js';
 import type { Popup, PopupAsk } from './popups.js';
 import {
@@ -252,16 +254,6 @@ interface Queued {
   /** An inline script whose policies are asked as its turn comes, the
    *  scripts before it having run (`_preparesLater`). */
   checkInline?: boolean;
-}
-
-/** A module's fetch options as this runner hands them to the engine, which
- *  keeps them by module (`ModuleReferrer`): the element of its graph's root,
- *  whose CORS setting and nonce its imports are fetched with, and the
- *  referrer policy they are fetched under — the root's `referrerpolicy`, or
- *  what a module's response set in its place. */
-interface ModuleOptions {
-  element: Element | null;
-  policy: string;
 }
 
 /** A script in the in-order list, and its source once it is here. */
@@ -764,7 +756,8 @@ export class ScriptRunner {
       load: (url, type, _dynamic, from) => {
         const held = from?.options as ModuleOptions | null | undefined;
         const element = held ? held.element : this._executing;
-        return this._scriptFrom(url, null, true, type, element, null, {
+        const own = held?.own ? element : null;
+        return this._scriptFrom(url, own, true, type, element, null, {
           referrer: from?.url,
           policy: held?.policy ?? '',
         }).then(
@@ -2711,7 +2704,9 @@ export class ScriptRunner {
       nonce:
         element || referring ? this.host.nonceOf((element ?? referring)!) : '',
       integrity: element?.attribs.integrity ?? '',
-      parserInserted: !!element && !!parserDocumentOf(element),
+      // a module preload is no parser's, whoever wrote it (HTML 4.6.7.13)
+      parserInserted:
+        !!element && tagOf(element) !== 'link' && !!parserDocumentOf(element),
     };
     if (!this.host.csp.request(csp, element)) return null;
     // and to its integrity policies, which a script with no metadata to

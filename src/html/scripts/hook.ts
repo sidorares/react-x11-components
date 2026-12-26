@@ -157,6 +157,8 @@ export interface ScriptProps {
   /** What an `<img>` came to, which the page hears at the element.
    *  `<Html>`'s `onImage`. */
   imageSettled?: (element: Element, outcome: 'load' | 'error') => void;
+  /** A `rel=modulepreload` link of the document's response. Not a prop. */
+  modulePreload?: (link: Element, document: Document) => void;
   /** What a player with no picture said, which the page's media element
    *  hears (`HtmlViewProps.onMediaEvent`). */
   mediaEvent?: MediaEventHandler;
@@ -678,6 +680,10 @@ export function useScripts(
     bound.current = null;
   }, []);
 
+  /** The modules a response's `Link` header preloads, of a document whose
+   *  realm is still to be made (`modulePreload`). */
+  const headerModules = useRef<[Document, Element][]>([]);
+
   /** The runner of a document, made with the engine that is here. */
   const start = useCallback((loaded: ScriptRuntime, document: Document) => {
     const link = linked.current;
@@ -747,6 +753,9 @@ export function useScripts(
       }) ?? null;
     ran();
     for (const go of waitingForRunner.current.splice(0)) go();
+    for (const [of, link] of headerModules.current.splice(0)) {
+      if (of === document) runner.current?.host.preloadHeaderModule(link);
+    }
   }, []);
 
   /** What a subresource comes to where a service worker controls the
@@ -874,6 +883,12 @@ export function useScripts(
     },
     [],
   );
+  // asked for as the document's source is read, before its realm is there
+  const modulePreload = useCallback((link: Element, document: Document) => {
+    const host = runner.current?.host;
+    if (host?.document === document) host.preloadHeaderModule(link);
+    else headerModules.current.push([document, link]);
+  }, []);
   // what a sound's player says before the engine is here is nothing the
   // page could hear: it has played nothing yet
   const mediaEvent = useCallback<MediaEventHandler>(
@@ -979,6 +994,7 @@ export function useScripts(
     cssEventsHeard,
     snapsOwed,
     imageSettled,
+    modulePreload,
     mediaEvent,
     canvasImage,
     canvasOpaque,

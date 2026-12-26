@@ -4263,8 +4263,27 @@ export interface Entries {
   /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
   readonly frozen?: boolean;
   /** A module preload's module, fetched into the realm's module map
-   *  (`ScriptEngine.preloadModule`): whether it came. */
-  preloadModule?(url: string, type?: ModuleType): Promise<boolean>;
+   *  (`ScriptEngine.preloadModule`) under the link's fetch options: whether
+   *  it came. */
+  preloadModule?(
+    url: string,
+    type?: ModuleType,
+    options?: ModuleOptions,
+  ): Promise<boolean>;
+}
+
+/** What a module's own imports are fetched under (HTML's "descendant
+ *  script fetch options"), and what a runner hands the engine as a
+ *  module's options, to be handed back as they are: the element of the
+ *  graph's root, whose CORS setting and nonce its imports are fetched with,
+ *  and the referrer policy they are fetched under — the root's
+ *  `referrerpolicy`, or what a module's response set in its place. */
+export interface ModuleOptions {
+  element: Element | null;
+  policy: string;
+  /** Whether the module is the element's own, a `<link rel=modulepreload>`'s,
+   *  which its `integrity` is for (HTML 4.6.7.13), and not one it imports. */
+  own?: boolean;
 }
 
 /**
@@ -23636,6 +23655,18 @@ export class DomHost {
       );
       return;
     }
+    this._preloadModule(el, tell);
+  }
+
+  /** A `rel=modulepreload` link of the document's response, or of an Early
+   *  Hints one (HTML 4.6.4 and 7.4.6): fetched into the module map as an
+   *  element's is, and told nothing, as no element waits on it. */
+  preloadHeaderModule(el: Element): void {
+    this._preloadModule(el, () => {});
+  }
+
+  /** What a `<link rel=modulepreload>` preloads (HTML 4.6.7.13). */
+  private _preloadModule(el: Element, tell: (type: string) => void): void {
     // a module of a destination no module is for is an error and no
     // request (HTML 4.6.7.13); an `as` no destination is, `script`
     const as = (el.attribs.as ?? '').trim().toLowerCase();
@@ -23645,7 +23676,7 @@ export class DomHost {
     }
     let url: string;
     try {
-      url = this._resolve(href);
+      url = this._resolve(el.attribs.href);
     } catch {
       return;
     }
@@ -23656,7 +23687,11 @@ export class DomHost {
       // of the module type its `as` names: `json`, `style` and `text` are
       // a JSON, a CSS and a text module's, and any other a script's
       const type = MODULE_PRELOAD_TYPES[as] ?? 'javascript';
-      preload.call(this.entries, url, type).then(
+      // fetched as its link says, by its nonce, its `integrity`, its
+      // `crossorigin` and its `referrerpolicy`: one whose integrity fails
+      // did not come, and a `<script>` after it asks for the module again
+      const options: ModuleOptions = { element: el, policy: '', own: true };
+      preload.call(this.entries, url, type, options).then(
         (came) => tell(came ? 'load' : 'error'),
         () => tell('error'),
       );

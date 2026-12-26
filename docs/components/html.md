@@ -6928,6 +6928,13 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   and its entry says `initiatorType: "early-hints"`; the final response's
   same link is that preload, and no second one.
   They are asked for once the document is in, not as the 103 arrives.
+- **A `<link rel=modulepreload>` is fetched into the document's module map**,
+  by its own nonce, `integrity`, `crossorigin` and `referrerpolicy`, and a
+  `<script type=module>` or an `import()` after it asks for nothing.
+  One whose module fails its `integrity` is an `error`, and leaves nothing in
+  the map: what asks after it asks again.
+  A `Link` header's `rel=modulepreload`, and a 103's, is one too, which
+  tells nobody what it came to.
 - **A `<link rel=prefetch>` a script puts in is the document's own
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features
