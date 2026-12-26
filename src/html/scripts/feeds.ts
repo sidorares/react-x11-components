@@ -398,6 +398,9 @@ export interface FeedAnswer {
   init?: { width: number; height: number; duration: number | null };
   /** `timestampOffset`, where a `sequence` buffer moved it. */
   offset?: number;
+  /** Where the frames it added end, at most: MSE's group end timestamp,
+   *  which makes a shorter stream longer (3.5.8). */
+  end?: number;
   /** The buffer is too full to take the bytes, and took none of them:
    *  `appendBuffer` throws `QuotaExceededError` (MSE 3.5.10). */
   refused?: true;
@@ -474,6 +477,7 @@ class SourceStore {
       }
       buffer.add(frame);
       this._groupEnd = Math.max(this._groupEnd, end);
+      out.end = Math.max(out.end ?? 0, end);
     }
     if (this.reader.failed) out.failed = true;
     out.ranges = this.ranges();
