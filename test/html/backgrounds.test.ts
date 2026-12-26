@@ -3269,7 +3269,7 @@ test("background-repeat: space sets an image's tiles from the box's own edge, on
     }),
   });
   assert.deepStrictEqual(
-    ops.flatMap((op) => (op.op === 'image' ? [[op.x, op.y, op.w, op.h]] : [])),
+    shownImages(ops).map(({ x, y, w, h }) => [x, y, w, h]),
     // 40px tiles 60px apart, and 20px ones 24px apart
     [
       [20, 10, 40, 20],
