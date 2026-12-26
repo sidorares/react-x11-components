@@ -28681,6 +28681,11 @@ export class DomHost {
     const source = this._referrerSource(request.referrerSource);
     return {
       ...rest,
+      // in its header list before a worker hears of it, where the page set
+      // none (Fetch, "fetch", step 12)
+      headers: rest.headers.some(([k]) => k.toLowerCase() === 'accept')
+        ? rest.headers
+        : [...rest.headers, ['accept', '*/*']],
       referrer:
         source === null
           ? ''
