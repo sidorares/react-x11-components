@@ -13,7 +13,10 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { FetchRequest } from '../../src/html/scripts/host.js';
-import type { ResourceRequest } from '../../src/html/resources.js';
+import type {
+  ResourceRequest,
+  ResourceResult,
+} from '../../src/html/resources.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -27,6 +30,8 @@ export async function policed(
   head: string,
   body: string,
   headers: [string, string][] = [],
+  /** What its scripts answer with, by the URL it asks for. */
+  scripts: Record<string, string> = {},
 ): Promise<{
   logs: string[];
   sent: FetchRequest[];
@@ -44,10 +49,12 @@ export async function policed(
       source: `<!doctype html><html><head>${head}</head><body>${body}</body></html>`,
       partial: false,
       baseUrl: PAGE_URL,
-      onResource: (request: ResourceRequest) => {
+      onResource: (request: ResourceRequest): ResourceResult | null => {
         asked.push(request.url);
         requests.push(request);
-        return null;
+        return request.kind === 'script' && scripts[request.url] !== undefined
+          ? { kind: 'script', text: scripts[request.url] }
+          : null;
       },
       scripts: {
         headers,

@@ -118,14 +118,18 @@ export interface SessionRecord {
  *  "navigate": the initiator origin snapshot and the about base URL), which
  *  an `about:blank` it makes takes, and which its entry keeps for a step
  *  back to it or a reload of it (HTML 7.4.1.2, its document state): the
- *  initiator's base URL, which its origin is read from where it is a tuple
- *  one, its opaque origin where it is one, the document that origin is had
- *  from, `document.domain` and all, and its policies. Opaque here. */
+ *  initiator's address, which its origin is read from where it is a tuple
+ *  one, its opaque origin where it is one, its base URL, which a `<base>`
+ *  can take to another origin, the document its origin is had from,
+ *  `document.domain` and all, and its policies. Opaque here. */
 export interface SessionInitiator {
   readonly creator: string;
+  readonly creatorBase: string;
   readonly creatorOrigin: object | null;
   readonly creatorDocument: object | null;
   readonly csp: unknown;
+  readonly embedderPolicy: unknown;
+  readonly referrerPolicy: string;
 }
 
 /** A navigation the page started to another document, which the next
@@ -171,6 +175,11 @@ export interface SessionArrival {
   /** What the document that planned the navigation here handed it, where
    *  one did (`SessionPlan.textDirective`). */
   textDirective?: TextDirectiveSent;
+  /** What first sent the window to the entry's document, for a step back to
+   *  it or a reload of it, where something did: the document made again is
+   *  referred by that one, as its entry's document state has it (HTML
+   *  7.4.1.2, "request referrer"), and by neither what stepped nor itself. */
+  sentBy?: HtmlNavigationSource;
   /** Who made the entry's document, where a navigation said so: the one
    *  that asked for it, or for a step back to the entry or a reload of it,
    *  the one that first did (`SessionInitiator`). */
@@ -656,6 +665,10 @@ export function arriveAt(
   }
   leave(state, left, from, entry);
   const initiator = state.initiators.get(entry.doc);
+  const again =
+    type === 'traverse' || type === 'reload'
+      ? state.sources.get(entry.doc)
+      : undefined;
   const arrival: SessionArrival = {
     session,
     type,
@@ -664,6 +677,7 @@ export function arriveAt(
     doc: entry.doc,
     ...(plan?.textDirective && { textDirective: plan.textDirective }),
     ...(initiator && { initiator }),
+    ...(again && { sentBy: again }),
   };
   state.shown = arrival;
   // a document kept under the number this one takes — a host that loaded
