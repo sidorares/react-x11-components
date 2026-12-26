@@ -25,6 +25,7 @@ import tls from 'node:tls';
 
 import { CookieJar } from '../../src/html/cookies.js';
 import { HtmlNetwork, earlyHintsOf } from '../../src/html/network.js';
+import type { ResourceClock } from '../../src/html/resource-timing.js';
 import type { WebSocketConnectionLike } from '../../src/html/socket.js';
 import {
   fixedVersion,
@@ -228,6 +229,70 @@ test("a document's Early Hints, a 103 over HTTP/2 which a fetch goes past, are k
   assert.ok(hop.interimAt! <= hop.answered!, 'the 103 came first');
   const plain = await network.html(`${base}/plain`);
   assert.equal(plain.earlyHints, undefined);
+});
+
+test('what a 103 preloads is asked for as it arrives, by a server that holds its document until it was, and is what the document takes', async (t) => {
+  const asked: string[] = [];
+  const held: (() => void)[] = [];
+  const server = createSecureServer({ ...certs! }, (req, res) => {
+    asked.push(req.url!);
+    if (req.url === '/page' || req.url === '/policed') {
+      res.writeEarlyHints({
+        link: '</a.js>; rel=preload; as=script, </b.css>; rel=preload; as=style; media=print, </c>; rel=preload',
+        ...(req.url === '/policed' && {
+          'content-security-policy': "script-src 'none'",
+        }),
+      });
+      const answer = () => {
+        res.writeHead(200, { 'content-type': 'text/html' });
+        res.end('<!doctype html><p>hi');
+      };
+      if (req.url === '/page') held.push(answer);
+      else setTimeout(answer, 50);
+      return;
+    }
+    // nothing of it may be kept, so only the preload itself can answer
+    res.writeHead(200, {
+      'content-type': 'text/javascript',
+      'cache-control': 'no-store',
+    });
+    res.end('1');
+    for (const answer of held.splice(0)) answer();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const roots = trusting.getCACertificates!('default');
+  trusting.setDefaultCACertificates!([...roots, certs!.cert]);
+  t.after(() => {
+    trusting.setDefaultCACertificates!(roots);
+    server.close();
+  });
+  const base = `https://localhost:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork();
+  const page = await network.html(`${base}/page`, {
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(page.status, 200, 'the document came once its script had');
+  assert.deepEqual(asked, ['/page', '/a.js'], 'only what it is sure to want');
+  const timing: ResourceClock = { start: performance.now(), hops: [] };
+  const taken = await network.load(
+    `${base}/a.js`,
+    'script',
+    page.url,
+    undefined,
+    undefined,
+    undefined,
+    { timing },
+  );
+  assert.ok('fetched' in taken, 'the document has what was fetched');
+  assert.deepEqual(asked, ['/page', '/a.js'], 'in one request');
+  assert.equal(timing.hops.length, 1, 'which its entry tells of');
+  await network.load(`${base}/a.js`, 'script', page.url);
+  assert.equal(asked.length, 3, 'and once: the next asks again');
+
+  // one the 103 says a policy for waits for the document, which holds it to it
+  await network.html(`${base}/policed`);
+  assert.deepEqual(asked.slice(3), ['/policed']);
 });
 
 test("a page's stream is sent as it is over HTTP/2, and an empty one ends its request", async (t) => {

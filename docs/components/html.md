@@ -6946,7 +6946,11 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   Each is asked for as a header's preload is, held to the 103's own policies,
   and its entry says `initiatorType: "early-hints"`; the final response's
   same link is that preload, and no second one.
-  They are asked for once the document is in, not as the 103 arrives.
+  `HtmlNetwork` asks for a script's, a sheet's, a font's or an image's as the
+  103 arrives, since a server may hold its final response until they have been,
+  and the document takes each as it asks for it.
+  One a policy of the 103's could refuse, or with a `media`, a `type` or an
+  `imagesrcset` to go by, is asked for once the document is in.
 - **A `<link rel=prefetch>` a script puts in is the document's own
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features

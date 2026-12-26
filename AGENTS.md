@@ -6193,9 +6193,15 @@ marked (`EARLY_HINT_LINKS`, which `initiatorOf` names `early-hints`), and a
 final link the same as one is that preload. Two things are load-bearing.
 **A host that loads a document hands its `earlyHints` on** with its
 `headers`, `scripts.earlyHints` where scripts run, or nothing is preloaded
-early. And **they are asked for once the document is in, not as the 103
-comes**: a server that holds its final response until the preload arrives
-(WPT's `preload-finished-before-final-response`) waits out its time.
+early. And **the network asks for them as the 103 comes**
+(`HtmlNetwork._preloadHints`), since a server may hold its final response
+until they are asked for (WPT's `preload-finished-before-final-response`),
+and what it asked for waits in `_hinted` for the document's own request of
+the same key, which takes it once, whatever the cache may keep. It asks only
+for what the document is sure to ask for the same way: one a policy of the
+103's holds, or with a `media`, a `type` or an `imagesrcset`, waits for the
+document. **Anything new that goes in where `load` keeps a resource goes in
+`_keyOf`**, or the document's request misses its preload and is a second one.
 
 **A paint timing entry is marked by what the host says the document
 painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,

@@ -134,6 +134,7 @@ import {
   locationText,
   redirectTainted,
 } from './scripts/fetch-hops.js';
+import { linksOf } from './link-header.js';
 import { nodeModule } from './scripts/platform.js';
 import { MediaRelay } from './media-relay.js';
 import { lenientFetch, parseFailed, unsendable } from './lenient-http.js';
@@ -684,6 +685,22 @@ export function earlyHintsOf(
   return kept;
 }
 
+/** The first 103 response of a request heard as it arrives: its headers, and
+ *  the URL of the hop it answered. */
+type EarlyHintsHeard = (headers: [string, string][], url: string) => void;
+
+/** What a header's preload is fetched as, by its `as`: what the document that
+ *  asks for it asks this network for (`preloadKind`). `fetch` and `track` are
+ *  its page's requests, which `request` answers. */
+const HINTED_KINDS: Readonly<Record<string, ResourceKind>> = {
+  script: 'script',
+  style: 'stylesheet',
+  font: 'font',
+  image: 'image',
+};
+/** How long what a 103 had fetched waits for its document, in ms. */
+const HINT_KEPT_MS = 60_000;
+
 export interface DocumentResponse {
   url: string;
   /** Whether a redirect brought it — after a POST, the GET that the
@@ -850,6 +867,13 @@ interface Queued {
  */
 export class HtmlNetwork {
   private _cache = new Map<string, Kept>();
+  /** What a 103 had fetched ahead of its document (`_preloadHints`), by where
+   *  the memory keeps it: the first request of the same key takes it, whatever
+   *  the cache may keep, and its timing is that one's. */
+  private readonly _hinted = new Map<
+    string,
+    { loaded: Promise<Loaded>; clock: ResourceClock; until: number }
+  >();
   private readonly _store: HtmlHttpCacheStore | null;
   /** When `clear()` was last called: a response asked for before it is
    *  not used again, nor asked about. */
@@ -1168,9 +1192,12 @@ export class HtmlNetwork {
    *  `fetch`, Node's told how long a connection may take first. */
   private async _send(
     url: string,
-    timed: Parameters<HtmlTransport>[1] & { clock?: ResourceClock },
+    timed: Parameters<HtmlTransport>[1] & {
+      clock?: ResourceClock;
+      onEarlyHints?: EarlyHintsHeard;
+    },
   ): Promise<ResponseLike> {
-    const { clock, ...asked } = timed;
+    const { clock, onEarlyHints, ...asked } = timed;
     // a dictionary kept for the URL is said, and a response coded against
     // it decoded with it (`compression-dictionary.ts`)
     const dictionary = this._dictionaries.forRequest(url, asked.headers);
@@ -1193,7 +1220,10 @@ export class HtmlNetwork {
     // the first informational response of the hop, a 103's Early Hints
     const onInterim: InterimHeaders = (status, headers) => {
       if (hop.interimAt === undefined) hop.interimAt = timingNow();
-      if (status === 103 && !hop.earlyHints) hop.earlyHints = headers;
+      if (status === 103 && !hop.earlyHints) {
+        hop.earlyHints = headers;
+        onEarlyHints?.(headers, url);
+      }
     };
     const response = trimmedHeaders(
       await this._sendNow(url, { ...init, onInterim }),
@@ -1364,6 +1394,7 @@ export class HtmlNetwork {
     url: string,
     init: Omit<Parameters<HtmlTransport>[1], 'redirect'> & {
       clock?: ResourceClock;
+      onEarlyHints?: EarlyHintsHeard;
     },
     cookies: CookieRequest | null,
     manual = false,
@@ -1457,6 +1488,7 @@ export class HtmlNetwork {
     url: string,
     init: Omit<Parameters<HtmlTransport>[1], 'redirect'> & {
       clock?: ResourceClock;
+      onEarlyHints?: EarlyHintsHeard;
     },
     cookies: CookieRequest | null,
     /** Whether a redirect is answered as it is, for whoever takes the next
@@ -2168,11 +2200,7 @@ export class HtmlNetwork {
     const opaque = !!asker.opaqueOrigin;
     // nor is a sandbox's the site's: what it was answered with, cookies and
     // all, is kept apart, and what the site's own pages were is none of it
-    const key =
-      this._cacheKey(url, page) +
-      (cors ? ` cors ${cors.origin} ${cors.mode}` : '') +
-      (opaque ? ' opaque' : '') +
-      (asker.credentialless && !cors ? ' credentialless' : '');
+    const key = this._keyOf(url, page, cors, opaque, !!asker.credentialless);
     // only what goes to a server is sent with header fields, and a
     // `data:` URL of megabytes is not parsed again to make them
     // under the policy its element or its document says (Referrer Policy)
@@ -2182,9 +2210,20 @@ export class HtmlNetwork {
     const headers = http
       ? this._headers(kind, url, referrer, cors, module, policy)
       : null;
+    const clock = asker.timing;
+    // what the document's 103 had asked for already is this request, on its
+    // way or in, and tells of itself as the fetch it was
+    const hinted = this._hinted.get(key);
+    if (hinted) {
+      this._hinted.delete(key);
+      const loaded = hinted.loaded.then((answer) => {
+        if (clock) Object.assign(clock, hinted.clock);
+        return answer;
+      });
+      return this._corp(loaded, cors, asker, page);
+    }
     const id = this._begin(kind, url, 'GET', headers ?? {}, null, page);
     const kept = this._cache.get(key);
-    const clock = asker.timing;
     if (kept && this._answers(kept, headers, key)) {
       if (clock) clock.cache = 'memory';
       // most recently used goes to the end, oldest is evicted first
@@ -2293,6 +2332,103 @@ export class HtmlNetwork {
     );
     this._cache.set(key, mine);
     return this._corp(mine.loaded, cors, asker, page);
+  }
+
+  /**
+   * What a navigation's 103 preloads in its `Link` header, asked for as it
+   * arrives (HTML 7.4.6): a server may be holding its final response back
+   * until it has been (WPT's `preload-finished-before-final-response`). The
+   * document asks for each again once it is in (`HtmlViewNode._headerLinks`)
+   * and takes it from `_hinted`; what it does not ask for is let go.
+   *
+   * Only what it is sure to ask for the same way: a policy of the 103's own is
+   * the document's to hold it to, and what turns on its viewport or a `type`
+   * is the document's to choose. What was asked for answers the keys, for
+   * `document` to let go of where a redirect leaves the origin.
+   */
+  private _preloadHints(headers: [string, string][], page: string): string[] {
+    const now = Date.now();
+    for (const [key, { until }] of this._hinted) {
+      if (until < now) this._hinted.delete(key);
+    }
+    if (
+      headers.some(([name]) =>
+        /^(?:content-security|cross-origin-embedder)-policy$/i.test(name),
+      )
+    ) {
+      return [];
+    }
+    const keys: string[] = [];
+    for (const { href, params } of linksOf(headers)) {
+      const rel = (params.rel ?? '').toLowerCase().split(/[\t\n\f\r ]+/);
+      const as = (params.as ?? '').trim().toLowerCase();
+      if (
+        !rel.includes('preload') ||
+        rel.includes('stylesheet') ||
+        !Object.hasOwn(HINTED_KINDS, as) ||
+        !href ||
+        params.media !== undefined ||
+        params.type !== undefined ||
+        params.imagesrcset !== undefined
+      ) {
+        continue;
+      }
+      let url: string;
+      try {
+        url = new URL(href, page).href;
+      } catch {
+        continue;
+      }
+      const mode = params.crossorigin;
+      const cors: ResourceCors | undefined =
+        mode === undefined
+          ? undefined
+          : {
+              origin: originOf(page),
+              mode:
+                mode.toLowerCase() === 'use-credentials'
+                  ? 'use-credentials'
+                  : 'anonymous',
+            };
+      const key = this._keyOf(url, page, cors);
+      if (this._hinted.has(key)) continue;
+      const clock: ResourceClock = { start: timingNow(), hops: [] };
+      const loaded = this.load(
+        url,
+        HINTED_KINDS[as],
+        page,
+        undefined,
+        cors,
+        undefined,
+        {
+          timing: clock,
+          referrerPolicy:
+            referrerPolicyOf(params.referrerpolicy) ||
+            referrerPolicyOfHeaders(headers),
+        },
+      );
+      void loaded.then(() => (clock.end ??= timingNow()));
+      this._hinted.set(key, { loaded, clock, until: now + HINT_KEPT_MS });
+      keys.push(key);
+    }
+    return keys;
+  }
+
+  /** Where the memory keeps what `page` asks for, by the CORS it asks in and
+   *  what it asks as. */
+  private _keyOf(
+    url: string,
+    page: string,
+    cors: ResourceCors | undefined,
+    opaque = false,
+    credentialless = false,
+  ): string {
+    return (
+      this._cacheKey(url, page) +
+      (cors ? ` cors ${cors.origin} ${cors.mode}` : '') +
+      (opaque ? ' opaque' : '') +
+      (credentialless && !cors ? ' credentialless' : '')
+    );
   }
 
   /**
@@ -2738,6 +2874,27 @@ export class HtmlNetwork {
     let response: ResponseLike;
     const redirects: HtmlDocumentHop[] = [];
     const clock: ResourceClock = { start: timingNow(), hops: [] };
+    // what its first 103 preloads, which a redirect to another origin drops
+    // with it (`earlyHintsOf`); a prefetch's waits for its document
+    const hinted: {
+      headers: [string, string][] | null;
+      origin: string;
+      keys: string[];
+    } = { headers: null, origin: '', keys: [] };
+    const letGo = () => {
+      for (const key of hinted.keys) this._hinted.delete(key);
+      hinted.keys = [];
+    };
+    const onEarlyHints: EarlyHintsHeard | undefined = options.prefetch
+      ? undefined
+      : (said, at) => {
+          const origin = originOf(at);
+          if (hinted.headers && hinted.origin === origin) return;
+          letGo();
+          hinted.headers = said;
+          hinted.origin = origin;
+          hinted.keys = this._preloadHints(said, at);
+        };
     const initiator =
       options.initiator !== undefined
         ? options.initiator
@@ -2753,6 +2910,7 @@ export class HtmlNetwork {
           signal: AbortSignal.any([signal, stall.signal]),
           headers,
           clock,
+          onEarlyHints,
         },
         {
           credentials: 'include',
@@ -2780,6 +2938,7 @@ export class HtmlNetwork {
       );
     } catch (error) {
       stall.stop();
+      letGo();
       this._failed(id, error);
       if (signal.aborted) throw error;
       throw networkError(error, stall.signal.aborted);
@@ -2788,6 +2947,7 @@ export class HtmlNetwork {
     stall.progress();
     const { type, charset } = contentType(response.headers.get('content-type'));
     const hints = earlyHintsOf(clock.hops);
+    if (hints !== hinted.headers) letGo();
     return {
       url: response.url || url,
       redirected: response.redirected,
