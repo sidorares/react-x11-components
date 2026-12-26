@@ -55,6 +55,26 @@ const ACTIONS = {
       ] },
     ]).then(function () { end(pressed.join()); }, function (e) { end('failed: ' + e); });
   </script>`,
+  // a pause of another source beside the move, as testdriver writes
+  // `.pointerMove().pause(300).pointerUp()`
+  'pause.html': `${LOAD}<button id="a">a</button><script>
+    var a = document.getElementById('a'), heard = [];
+    a.addEventListener('mouseover', function () {
+      heard.push('over');
+      setTimeout(function () { heard.push('later'); }, 100);
+    });
+    a.addEventListener('mouseup', function () { heard.push('up'); });
+    test_driver_internal.action_sequence([
+      { type: 'none', id: 'n', actions: [
+        { type: 'pause' }, { type: 'pause', duration: 300 }, { type: 'pause' },
+      ] },
+      { type: 'pointer', id: 'p', actions: [
+        { type: 'pointerDown', button: 0 },
+        { type: 'pointerMove', x: 0, y: 0, origin: a },
+        { type: 'pointerUp', button: 0 },
+      ] },
+    ]).then(function () { end(heard.join()); }, function (e) { end('failed: ' + e); });
+  </script>`,
 };
 
 test("an action's element origin is its in-view centre point, and each pointer source presses where it is", async () => {
@@ -68,4 +88,7 @@ test("an action's element origin is its in-view centre point, and each pointer s
   // each tick runs the first source's action, then the second's: the second
   // moved the pointer to b last, and the first presses at a all the same
   assert.deepEqual(await names('sources.html'), ['a,b']);
+  // a tick is as long as its pause, from its start: the pause is time for
+  // what the move beside it brings about
+  assert.deepEqual(await names('pause.html'), ['over,later,up']);
 });
