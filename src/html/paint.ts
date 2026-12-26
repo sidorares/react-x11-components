@@ -7221,6 +7221,8 @@ function thingsDrawn(box: Box): number {
   }
   if (box.collapsed) things += 2;
   if (style.boxShadow !== null) things += 1;
+  // drawn under all the rest of the box, over what is behind it
+  if (style.backdropFilter !== null) things += 1;
   if (style.outlineStyle !== 'none' && style.outlineWidth > 0) things += 1;
   if (style.textShadow !== null || style.textDecorationLine !== 'none') {
     things += 1;

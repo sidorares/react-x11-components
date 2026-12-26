@@ -1881,18 +1881,19 @@ test("a box's backdrop holds the backdrop of a box with one painted before it, m
 test("a drop-shadow() in a backdrop-filter is cast by what is behind the box, in the box's colour", async () => {
   // WPT's filter-effects/drop-shadow-currentcolor-dynamic-003: the box's
   // backdrop is the 50px of its half faded parent, whose shadow falls on
-  // the other half of the box
+  // the other half of the box. The parent and that backdrop are one group,
+  // faded once
   const { result } = await render(
-    '<style>body{margin:0}.root{opacity:.98;width:50px;height:100px;' +
+    '<style>body{margin:0}.root{opacity:.5;width:50px;height:100px;' +
       'background:#008000;color:#0000ff}' +
       '.card{width:100px;height:100px;' +
       'backdrop-filter:drop-shadow(50px 0 0 currentcolor)}</style>' +
       '<div class="root"><div class="card"></div></div>',
   );
   await waitFor(async () => {
-    await expectPixel(result.ctx, 75, 50, '#0505ff');
+    await expectPixel(result.ctx, 75, 50, '#8080ff');
   });
-  await expectPixel(result.ctx, 25, 50, '#058205');
+  await expectPixel(result.ctx, 25, 50, '#80c080');
   await expectPixel(result.ctx, 110, 50, '#ffffff');
 });
 
