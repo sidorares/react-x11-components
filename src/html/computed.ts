@@ -49,6 +49,7 @@ import {
   physicalSide,
   positionCountsOf,
   listGradientOf,
+  OUTLINE_INSET,
   THICKNESS_FROM_FONT,
   urlOf,
   variationSettingsText,
@@ -1437,7 +1438,9 @@ function ruleAndScrollProperties(
   out['scroll-padding-right'] = len(style.scrollPaddingRight, scale);
   out['scroll-padding-bottom'] = len(style.scrollPaddingBottom, scale);
   out['scroll-padding-left'] = len(style.scrollPaddingLeft, scale);
-  out['outline-offset'] = px(style.outlineOffset, scale);
+  const offset = style.outlineRead ? style.outlineRead[1] : style.outlineOffset;
+  out['outline-offset'] =
+    offset === OUTLINE_INSET ? 'inset' : px(offset, scale);
   // its box first, left out where it is the padding box, and its length,
   // left out where it is nothing beside another box (CSS Overflow 4, 3.2),
   // as Chromium writes it
@@ -1825,13 +1828,17 @@ function cssomAt(
     bottom: len(style.bottom, scale),
     left: len(style.left, scale),
     'outline-style': style.outlineStyle,
-    'outline-width': px(style.outlineWidth, scale),
-    'outline-color': cssomColor(
-      style.outlineColor,
-      style.outlineColorSource,
-      color,
-      style.colorSource,
-    ),
+    'outline-width': px(style.outlineRead?.[0] ?? style.outlineWidth, scale),
+    // `auto` is the ring's own colour, and the text's to any other style
+    'outline-color':
+      style.outlineStyle === 'auto' && style.outlineColorSource === 'auto'
+        ? 'auto'
+        : cssomColor(
+            style.outlineRead?.[2] ?? style.outlineColor,
+            style.outlineRead ? style.outlineRead[3] : style.outlineColorSource,
+            color,
+            style.colorSource,
+          ),
     // `auto` resolves to the text's colour, as Chrome answers it
     'caret-color': cssomColor(
       style.caretColor ?? 'currentColor',
