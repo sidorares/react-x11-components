@@ -43,6 +43,7 @@
 import { CONTAIN_LAYOUT, CONTAIN_SIZE, scrolls } from '../css/style.js';
 import { AUTO, gapOf } from '../css/values.js';
 import {
+  clampHeight,
   columnLineTrim,
   contained,
   establishesBFC,
@@ -52,7 +53,9 @@ import {
 } from './block.js';
 import { lanesAreRows, rowSubgrid } from './css-grid.js';
 import type { FontsLike } from './inline.js';
+import { LINE_GAPS, pastLine } from './annotations.js';
 import {
+  annotated,
   CLEARED_FROM,
   PUSHED_FROM,
   COLUMN_BOXES,
@@ -174,6 +177,10 @@ interface Parallel {
   /** Whether each lane is items one under another, a line of a column
    *  flex box or a lane of grid lanes down the page (`laneSets`). */
   lines?: true;
+  /** By the first unit of an item in such a lane, the item before it, where
+   *  that has a height of its own: a break in it uses up as much of that
+   *  height as it leaves at the column's foot. */
+  held?: Map<Unit, Box>;
   /** Whether each lane's box has no height of its own, which the row
    *  stretches it to: what it holds under its content is no room it takes
    *  in a column, where the row is taller by being broken. */
@@ -227,6 +234,8 @@ interface Group {
  * break leaves to the user agent): the room is shorter by what the breaks
  * in it left at the columns' feet, down to nothing, and what follows it
  * starts that much higher. Its content goes on from where each break fell.
+ * And longer by what a break dropped, a margin or a gap past the foot, in a
+ * box of a height of its own: it is as tall for being broken there.
  */
 interface Room {
   box: Box;
@@ -237,6 +246,11 @@ interface Room {
   /** How much of the room is in its content box, which a break may take:
    *  its padding and border under that are its own. */
   spare: number;
+  /** How much taller the breaks may make the box before they take any: a
+   *  `max-height` it is under (`heldTo`). */
+  grow?: number;
+  /** Whether the box is no shorter for a margin a break in it dropped. */
+  gives?: boolean;
 }
 
 /** A box's room taken in a column: the column, and where the column's top
@@ -701,9 +715,11 @@ function gather(
     let under = box.contentY;
     for (const line of lines) {
       // room a line was set below — a `<br clear>`, a line that did not
-      // fit beside a float — is no margin for a break to drop
-      if (line.y - under > EPS) {
-        const room = space(under, line.y, box, into);
+      // fit beside a float — is no margin for a break to drop, where what
+      // an annotation moved it down by is one
+      const gap = annotated.any ? (LINE_GAPS.get(line) ?? 0) : 0;
+      if (line.y - gap - under > EPS) {
+        const room = space(under, line.y - gap, box, into);
         first ??= room;
       }
       under = line.y + line.height;
@@ -1201,10 +1217,16 @@ function laneSets(
     let top = Infinity;
     let end = -Infinity;
     const lanes: Unit[][] = [];
+    const held = new Map<Unit, Box>();
     for (const line of byLine.values()) {
       const units: Unit[] = [];
-      for (const item of line) {
+      for (const [i, item] of line.entries()) {
         LANE_BOXES.add(item.box);
+        const before = line[i - 1]?.box;
+        if (before && Number.isFinite(laneHeld(before))) {
+          const first = item.units.reduce((a, b) => (b.top < a.top ? b : a));
+          held.set(first, before);
+        }
         for (const unit of item.units) {
           units.push(unit);
           top = Math.min(top, unit.top);
@@ -1219,6 +1241,7 @@ function laneSets(
       lanes,
       stretched: lanes.map(() => false),
       lines: true,
+      held: held.size ? held : undefined,
     });
     return;
   }
@@ -1756,12 +1779,35 @@ function fill(
   const ats = [top];
   /** What each break left at the foot of its column, and how far up what
    *  follows a box was moved for it (`Room`). */
-  const slacks: { y: number; slack: number }[] = [];
+  const slacks: {
+    y: number;
+    slack: number;
+    foot: number;
+    dropped: number;
+  }[] = [];
   const shifts: { y: number; shift: number }[] = [];
   const taken: Taken[] = [];
   const lanes = new Map<Unit, LanePlace>();
   const hang: number[] = [];
   const roomed = new Set<number>();
+  /** Whether the flow is at its column's start before a group, whatever the
+   *  column holds: the box before it, of a height of its own, ends at the
+   *  column's top, and what it holds there overflows it (WPT's css-break/
+   *  flexbox/single-line-column-flex-fragmentation-038). The room a flex
+   *  container leaves between the two is the margin of the one after. */
+  const flush = (index: number): boolean => {
+    for (let k = index; k > head; k -= 1) {
+      const { rooms } = groups[k];
+      if (
+        rooms?.some((r) => r.spare === Infinity && r.bottom - columnTop <= EPS)
+      ) {
+        return true;
+      }
+      const before = groups[k - 1];
+      if (!before.sliced || before.block?.kind !== 'flex') return false;
+    }
+    return false;
+  };
   /** Where to break, for a break before a group: before it, or, where a
    *  break there is avoided (`break-before` or `break-after: avoid`), at
    *  the last break before it in the column that is not, past something
@@ -1775,7 +1821,16 @@ function fill(
   };
   const next = (at: number, from: number, inside: boolean, y = from): void => {
     if (!inside) {
-      slacks.push({ y: from, slack: Math.max(0, columnTop + height - from) });
+      const foot = columnTop + height;
+      // what of the strip is between what the column holds, or its foot, and
+      // the break: a margin or a gap the break drops
+      const under = at > head ? Math.max(foot, groups[at - 1].bottom) : foot;
+      slacks.push({
+        y: from,
+        slack: Math.max(0, foot - from),
+        foot: under,
+        dropped: Math.max(0, from - under),
+      });
     }
     const lift = clones ? clones.start(at, inside, y) : 0;
     const trim = inside ? 0 : trimStart(at);
@@ -1829,7 +1884,8 @@ function fill(
       instead?: Unit;
     } | null => {
       const own = new Map<Unit, LanePlace>();
-      const tops = new Map<number, number>([[k, columnTop]]);
+      let tops = new Map<number, number>([[k, columnTop]]);
+      const spared: { y: number; left: number }[] = [];
       let column = k;
       let top = columnTop;
       let has = false;
@@ -1849,6 +1905,7 @@ function fill(
         }
       };
       const on = (from: number): void => {
+        spared.push({ y: from, left: top + tall(column) - from });
         column += 1;
         top = from;
         tops.set(column, top);
@@ -1860,6 +1917,22 @@ function fill(
           // room under the content is set where the content ends
           own.set(unit, { first: column, last: column, tops, set, end: 0 });
           continue;
+        }
+        // the item before it, of a height of its own, ends as much sooner
+        // as the breaks in it left at their columns' feet (`takeRoom`)
+        const sooner = set.held?.get(unit);
+        if (sooner) {
+          const foot = sooner.y + sooner.height;
+          let left = 0;
+          for (const s of spared) {
+            if (s.y > sooner.y + EPS && s.y < foot - EPS) left += s.left;
+          }
+          left = Math.min(left, foot - top);
+          if (left > EPS) {
+            // what is before it in the column stays where it is
+            top += left;
+            tops = new Map(tops).set(column, top);
+          }
         }
         // a forced break before it, where something is before it
         if (
@@ -2001,13 +2074,44 @@ function fill(
     // inside it left, but what a box in it was moved up by already
     let left = 0;
     for (const b of slacks) {
-      if (b.y > room.top + EPS && b.y < room.bottom - EPS) left += b.slack;
+      if (b.y <= room.top + EPS) continue;
+      if (b.y < room.bottom - EPS) left += b.slack;
+      if (room.gives) {
+        // as much of what the break dropped as is in the box
+        const dropped = Math.min(b.y, room.bottom) - Math.max(b.foot, room.top);
+        if (b.dropped > 0 && dropped > 0) left -= dropped;
+      }
     }
     for (const t of shifts) {
       if (t.y > room.top + EPS && t.y <= room.from + EPS) left -= t.shift;
     }
-    const shift = Math.min(left, room.spare);
-    if (shift <= EPS) return;
+    left -= room.grow ?? 0;
+    // and starts no higher than the column does, where what the box holds
+    // went on past the column the box ends in
+    if (room.spare === Infinity) {
+      left = Math.min(left, Math.max(0, room.bottom - columnTop));
+    }
+    let shift = Math.min(left, room.spare);
+    if (Math.abs(shift) <= EPS || (shift < 0 && !room.gives)) return;
+    // a room the breaks made longer is cut at the foot of each column it
+    // reaches
+    while (
+      shift < 0 &&
+      room.from - shift - columnTop > height + EPS &&
+      room.from - columnTop < height - EPS &&
+      starts.length < MOST_COLUMNS
+    ) {
+      const fits = height - (room.from - columnTop);
+      shift += fits;
+      // in its room, or after it and before what follows
+      const inside = room.spare !== Infinity;
+      if (inside) {
+        const at = { y: room.from, slack: fits, dropped: 0 };
+        slacks.push({ ...at, foot: columnTop + height });
+      }
+      next(i, room.from, inside);
+    }
+    if (shift >= -EPS && shift <= EPS) return;
     const last = tops.length - 1;
     taken.push({ box: room.box, column: last, top: tops[last] });
     tops[last] += shift;
@@ -2023,6 +2127,7 @@ function fill(
     if (
       group.forced !== undefined &&
       i !== head &&
+      !flush(i) &&
       !bare(i, true) &&
       starts.length < MOST_COLUMNS
     ) {
@@ -2455,6 +2560,7 @@ export function layoutColumns(
       bottom: room.y + room.height,
       from: unit.top,
       spare,
+      gives: Number.isFinite(heldTo(room)) && room.style.height !== AUTO,
     });
   }
   // a box with a height of its own: a break inside it uses up what is left
@@ -2470,12 +2576,20 @@ export function layoutColumns(
       item.parent?.kind === 'flex' &&
       !item.style.columns &&
       (item.style.height !== AUTO || !!item.style.heightSize);
-    if (!(ofFlex || heightOwn(item)) || (laned && LANE_BOXES.has(item))) {
+    const most = heldTo(item);
+    if (
+      !(ofFlex || heightOwn(item) || Number.isFinite(most)) ||
+      (laned && LANE_BOXES.has(item))
+    ) {
       continue;
     }
     const bottom = item.y + item.height;
     if (span[1].bottom < bottom - EPS) continue;
-    const next = groups.find((g) => g.top >= bottom - EPS);
+    // what follows the box, and not what it holds past its own end (WPT's
+    // css-break/flexbox/auto-block-size-with-max-block-size-dynamic)
+    const held =
+      span[1].bottom > bottom + EPS ? groups.indexOf(span[1].group) : -1;
+    const next = groups.find((g, i) => i > held && g.top >= bottom - EPS);
     let rooms: Room[];
     if (next) rooms = next.rooms ??= [];
     else if (!heightOwn(item)) continue;
@@ -2489,6 +2603,8 @@ export function layoutColumns(
       bottom,
       from: bottom,
       spare: Infinity,
+      gives: Number.isFinite(most) && item.style.height !== AUTO,
+      grow: ofFlex || heightOwn(item) ? 0 : Math.max(0, most - item.height),
     });
   }
   const clones = clonesOf(
@@ -3368,6 +3484,15 @@ export function cutClipColumns(clipper: Box): number[] | null {
   if (!own?.length) return null;
   const lefts = own.map((p) => p.x);
   const first = own[0].x;
+  // where the strip had the box, across
+  const strip = STRIP.get(clipper);
+  const base = strip ? clipper.x - strip.dx : NaN;
+  const add = (left: number): void => {
+    if (!lefts.some((l) => Math.abs(l - left) < EPS)) {
+      lefts.push(left);
+      more = true;
+    }
+  };
   // the pieces of what it holds, each moved back to where it would be in
   // the box's first column, by how far its first piece is from the box's
   const stack = [...clipper.children];
@@ -3377,17 +3502,15 @@ export function cutClipColumns(clipper: Box): number[] | null {
     if (at.outOfFlow) continue;
     const pieces = COLUMN_PIECES.get(at);
     if (!pieces) {
+      // one that stands whole in a column, by how far the columns moved it
+      // (WPT's css-break/grid/grid-lanes/overflow-clip-005)
+      const by = STRIP.get(at)?.dx;
+      if (by !== undefined && !Number.isNaN(base)) add(base + by);
       for (const child of at.children) stack.push(child);
       continue;
     }
     const offset = pieces[0].x - first;
-    for (const piece of pieces) {
-      const left = piece.x - offset;
-      if (!lefts.some((l) => Math.abs(l - left) < EPS)) {
-        lefts.push(left);
-        more = true;
-      }
-    }
+    for (const piece of pieces) add(piece.x - offset);
   }
   return more ? lefts.sort((a, b) => a - b) : null;
 }
@@ -3516,6 +3639,8 @@ export function rowGridOf(box: Box, limit: number): RowGrid | null {
  * the container's first formatted line alone, where it has one. The
  * innermost trim wins: a line a box in it trimmed already is left as it
  * is, and so is one in a box that trims that side and does not clone.
+ * An annotation past such a line takes room of the column instead, and so
+ * is a trim of less than nothing (`pastLine`).
  * Null where nothing trims: nothing is asked of the columns then.
  */
 function trimmedColumns(
@@ -3529,7 +3654,9 @@ function trimmedColumns(
     return trim === 'trim-both' || trim === (end ? 'trim-end' : 'trim-start');
   };
   const cloning = gathered.cloned.filter((b) => b.style.textBoxTrim !== 'none');
-  if (box.style.textBoxTrim === 'none' && !cloning.length) return null;
+  if (box.style.textBoxTrim === 'none' && !cloning.length && !annotated.any) {
+    return null;
+  }
   const lineOf = new Map<Group, LineBox>();
   for (const [line, unit] of gathered.lines) {
     if (unit.group.block === unit.block) lineOf.set(unit.group, line);
@@ -3565,6 +3692,15 @@ function trimmedColumns(
         const own =
           i === 0 && !end ? line === first : trimmedBy(group.block, end);
         if (own) by = columnLineTrim(fonts, line, group.block, end);
+        // and the room an annotation past the line takes of the column, as
+        // where a formatting context starts, but for what the line stands
+        // down in its group already
+        const past = annotated.any && pastLine(line, group.block, fonts);
+        if (past && !end && i > 0) {
+          by -= Math.max(0, past.start - (line.y - group.top));
+        } else if (past && end) {
+          by -= Math.max(0, past.end - (group.bottom - line.y - line.height));
+        }
       }
       memo.set(key, by);
     }
@@ -4819,14 +4955,30 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     }
   }
   const was = { x: box.x, y: box.y, width: box.width, height: box.height };
+  // The columns leave a box they cut, and what it holds, other than its own
+  // layout did, so a flex box or a grid laid out again keeps no layout of it
+  // as an item: its width was the one around its pieces, and each piece was
+  // that wide the next time (WPT's css-break/flexbox/multi-line-row-flex-
+  // fragmentation-056 and -057, multi-line-column-flex-fragmentation-046)
+  if (span) box.layoutSerial = -Math.abs(box.layoutSerial);
   // A box whose height is not what it holds came to — one of its own, or
   // one its content runs out of — is that tall across its pieces, the room
   // a break leaves at a column's foot taken out of it, as Blink consumes
   // it: pushed on past it, a grid item 200px tall over 250px of lines took
   // a third column, and it ends where the second ends (WPT's
   // css-break/grid/grid-item-fragmentation-017)
-  const own =
+  const strict =
     span !== null && !laned && (overflowsInFlow(box) || heightOwn(box));
+  const most = strict
+    ? box.height
+    : span === null
+      ? Infinity
+      : !laned
+        ? heldTo(box)
+        : laned.set.held && LANE_BOXES.has(box)
+          ? laneHeld(box)
+          : Infinity;
+  const own = Number.isFinite(most);
   // what it holds, by its own column tops where its room took some (`Room`)
   const inner = to.holds?.get(box) ?? to;
   const lines = box.lines;
@@ -4933,7 +5085,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       return total;
     };
     /** What is left of the height of a box that has one of its own. */
-    let left = was.height;
+    let left = most;
     const overflowing = span?.[1].below !== undefined && !span[1].stays;
     /** What is left of the box where it overflows a box that ends it
      *  sooner for the breaks. */
@@ -4944,13 +5096,31 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       // a column on
       if (c > first && !toRowEnd && to.tops[c] >= end - EPS) break;
       if (own && c > first && left <= EPS) break;
-      const from = c === first ? was.y : to.tops[c];
+      // one that starts past the column's foot starts in the next as far
+      // down as that: what it is gathered with starts higher (WPT's
+      // css-break/grid/grid-lanes/row-multi-lane-fragmentation-014 and
+      // css-break/table/section-with-overflow-002) — but not at the column's
+      // head, where it is in a column of no height too
+      const down = was.height > EPS;
+      if (
+        down &&
+        c < last &&
+        was.y > to.tops[c] + EPS &&
+        was.y >= to.room(c) - EPS &&
+        to.tops[c + 1] < end - EPS
+      ) {
+        continue;
+      }
+      const from =
+        c === first ? was.y : down ? Math.max(to.tops[c], was.y) : to.tops[c];
       // past the column's foot where what cannot break in the box hangs
       // out of it
       const hung = to.hang?.[c];
+      // — as far as the box itself goes (WPT's css-break/monolithic-
+      // overflow-005)
       const foot =
-        hung !== undefined && hung > to.room(c) && hung > from && hung <= end
-          ? hung
+        hung !== undefined && hung > to.room(c) && hung > from
+          ? Math.max(to.room(c), Math.min(hung, end))
           : to.room(c);
       let until = c === last ? end : toRowEnd ? foot : Math.min(end, foot);
       // a box whose last child's bottom margin a break falls in ends at the
@@ -5028,6 +5198,42 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       x2 = Math.max(x2, piece.x + piece.width);
       y2 = Math.max(y2, piece.y + piece.height);
     }
+    // a box of a height of its own is as tall for a margin a break in it
+    // dropped (`Room.gives`): it fills each column it is in to the foot,
+    // and ends where its height is used up
+    const filled =
+      left > EPS &&
+      !laned &&
+      !clone &&
+      !to.breaks &&
+      pieces.length > 0 &&
+      box.style.height !== AUTO &&
+      Number.isFinite(heldTo(box));
+    if (filled) {
+      const [head] = pieces;
+      const on = beyond(to, to.tops[last] + most);
+      left = most;
+      pieces.length = 0;
+      for (let c = first; left > EPS && c < on.tops.length; c += 1) {
+        const from = c === first ? was.y : on.tops[c];
+        const foot = c <= last ? to.room(c) : on.tops[c] + to.geometry.height;
+        const height = Math.min(left, Math.max(0, foot - from));
+        const y = from + on.dy(c);
+        pieces.push({
+          ...head,
+          x: was.x + on.dx(c),
+          y,
+          height,
+          wholeY: y - (most - left),
+          wholeHeight: was.height,
+        });
+        left -= height;
+      }
+      x1 = Math.min(...pieces.map((p) => p.x));
+      y1 = Math.min(...pieces.map((p) => p.y));
+      x2 = Math.max(...pieces.map((p) => p.x + p.width));
+      y2 = Math.max(...pieces.map((p) => p.y + p.height));
+    }
     // what runs on past the foot of the last column the flow came to goes
     // on at the top of the columns after it, as a browser makes columns
     // for an item's overflow (WPT's css-break/flexbox/multi-line-row-flex-
@@ -5042,7 +5248,8 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     if (
       tail &&
       last === to.tops.length - 1 &&
-      !own &&
+      !strict &&
+      !filled &&
       !toRowEnd &&
       !clone &&
       !to.breaks &&
@@ -5425,6 +5632,44 @@ function heightOwn(box: Box): boolean {
     box.style.boxDecorationBreak !== 'clone' &&
     !box.style.columns
   );
+}
+
+/**
+ * The most a box's pieces come to together, where that is not what its
+ * content does: its height, where it has one of its own, or its
+ * `max-height`; and Infinity where it has neither. A break inside a box
+ * leaves room at the foot of a column, which Blink counts as much of the
+ * box as what it holds: one of a height of its own ends that much sooner in
+ * the next column, what it holds going on past its end, and what follows it
+ * starts there (WPT's css-break/grid/grid-container-fragmentation-009). Not
+ * a table's part, which is as tall as its rows make it, nor a box whose
+ * edges a break clones.
+ */
+function heldTo(box: Box): number {
+  const { style } = box;
+  if (
+    (box.kind !== 'block' && box.kind !== 'flex') ||
+    style.boxDecorationBreak === 'clone' ||
+    style.columns
+  ) {
+    return Infinity;
+  }
+  // an item of a flex box is as tall as its flexing made it
+  if (box.parent?.kind === 'flex' && !box.parent.style.grid) return Infinity;
+  if (style.height !== AUTO || style.heightSize) return box.height;
+  return style.maxHeight === 'none' ? Infinity : clampHeight(box, Infinity);
+}
+
+/** The same of an item in a line of a column flex box, or in a lane of grid
+ *  lanes: its height, where that is its own. */
+function laneHeld(box: Box): number {
+  const { style } = box;
+  return (box.kind === 'block' || box.kind === 'flex') &&
+    style.boxDecorationBreak !== 'clone' &&
+    !style.columns &&
+    (style.height !== AUTO || style.heightSize)
+    ? box.height
+    : Infinity;
 }
 
 /**

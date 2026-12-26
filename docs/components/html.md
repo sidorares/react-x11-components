@@ -879,6 +879,8 @@ two files. The sources are tried in order: one whose `format()` is not a
 font a text engine reads (`embedded-opentype`, `svg`) is passed over, and so
 is one the host declines, one whose bytes are not a font, and one the engine
 reads and cannot set text in, below.
+So is a font whose outlines the engine cannot read, which it opens and
+cannot draw a letter of.
 
 **A WOFF2 is a font on every backend.** It is what the web serves — most
 pages name no other format — and not every text engine reads the container:
@@ -1380,7 +1382,8 @@ that says one, its old words (`never`, `always`, `default`,
 in `Referrer-Policy` (`headers`); a frame's `about:blank` or `srcdoc`
 document has its parent's, and is referred from its parent's address, a worker its script's response's, a blob URL's
 worker its owner's, and a service worker its main script's. An `<img>`, a
-`<script>`, a `<link>` and an `<iframe>` with `referrerpolicy` say their
+`<script>`, a `<link>`, a drawing's `<image>` and an `<iframe>` with
+`referrerpolicy` say their
 own. A page's `fetch` takes the `referrer` and `referrerPolicy` it is
 given, and its `Referer` is worked out again at each hop of a redirect,
 from what the hop before came to, so one that went to another origin under
@@ -2157,9 +2160,20 @@ them, and to another peer the host can reach.
   and for an `<img>` in no document; elsewhere it draws nothing.
   Its `:target` is the fragment its request carried to where it landed, a
   redirect's own where its `Location` had one (Fetch 4.4).
-  Drawn larger than its natural size it is that raster scaled, so a
-  `createImageBitmap` with a `resizeWidth` past it comes out soft, where a
-  browser draws the drawing again at that size.
+  Drawn larger than its natural size it is that raster scaled.
+  `createImageBitmap` with a `resizeWidth` or a `resizeHeight` draws the
+  drawing again at that size, as browsers do.
+- **`createImageBitmap` resizes smoothly** unless `resizeQuality` is
+  `pixelated`: the crop's own pixels and none past it, each of a much smaller
+  bitmap the mean of those it covers at `medium` and `high`.
+- **A placeholder canvas is the size of its last frame**
+  (`transferControlToOffscreen`): setting `width` on the `OffscreenCanvas`
+  resizes the element once a frame of that size is shown.
+  A canvas transferred to a worker keeps the `lang` and `direction` its
+  element had, for a context's `lang = 'inherit'` and `direction = 'inherit'`.
+- **A canvas filter's colours are CSS's** (`ctx.filter`): a `drop-shadow()` in
+  a system colour or a `light-dark()` is the canvas's own, where the whole
+  list was ignored.
 - **A context's colours are CSS's** (`css/color.ts`, through the host's
   `color` and `canvasColor` ops): what the cascade refuses a context
   ignores, `currentColor` is the canvas's `color` as it is set and black
@@ -2350,7 +2364,9 @@ them, and to another peer the host can reach.
   transform, clip and compositing operator a path goes through. A `font`
   names what the document's `@font-face` rules and `new FontFace` do, and a
   face not loaded yet is asked for and drawn in what the list has until it
-  lands, as a browser draws it. `strokeText` is a band along the glyphs'
+  lands, as a browser draws it.
+  A string of two directions is drawn as its runs are, side by side.
+  `strokeText` is a band along the glyphs'
   edges, so its joins are round and it draws no dash, and a worker has no
   fonts, so an `OffscreenCanvas` there draws no text and measures it as a
   guess. The tentative parts of `TextMetrics`, `getSelectionRects` and its
@@ -4033,6 +4049,11 @@ later, and text the user selects with a key or the pointer is told as
 no selection answers null and refuses one, and `select()` also selects in
 an `email` or a `number` field. Offsets are UTF-16 code units, as the
 DOM's are.
+`select()` gives the field the focus and scrolls nothing for it, as every
+engine has it.
+`getSelection().toString()` is the selected text of the last field the focus
+came into, whatever has the focus since, until the page or the reader selects
+elsewhere.
 
 The widget's half is core's (`selectionStart`, `selectionEnd`,
 `selectionDirection` and `setSelectionRange()` on its fields,
@@ -4341,6 +4362,18 @@ element has them, and MathML's `<a>` is a `MathMLAnchorElement` with an
 HTML `<a>`'s hyperlink members, followed when it is clicked. What a script
 makes keeps the namespace it was made in. How MathML is laid out is under
 "What renders".
+
+**A drawing's attributes keep SVG's case** (HTML 13.2.6.1).
+A page reads and writes `viewBox`, `preserveAspectRatio` and `gradientTransform` by those names on an inline `<svg>` and what it holds, as in a browser, and `[viewBox]` finds them in a stylesheet and in `querySelector`.
+A copy of an element of a drawing, by `cloneNode()` or `importNode()`, is SVG's as well, wherever it is put.
+
+**A `<script>` in a drawing is an `SVGScriptElement`**, one the markup wrote as
+much as one a script made, with an animated `href` and no place in
+`document.scripts`.
+A link a script follows, a drawing's `<a>` among them, goes under its own
+`referrerpolicy` or `rel=noreferrer`.
+An `href` in XLink's namespace with no prefix stays beside one in none, and is
+what a drawing's `href` reads once the other is gone.
 
 **A drawing's geometry is worked out from its styles and its attributes.** No
 box stands for what an inline `<svg>` holds, so `getBBox`, `getCTM`,
@@ -8691,14 +8724,16 @@ what was read once.
 A box that moves a fraction of a pixel at a time — under a transform, a hover
 lifting a card — is drawn from what was read, moved with it and resampled, and
 read again where it is once it has been still for a moment.
-An inline box's filter is not drawn.
+An inline box's filter is run over what it has on its lines, its text, its
+background and the images in it, and a `<filter>`'s region is of the rectangle
+around its fragments; one on no line draws nothing of its `<filter>`.
 A `url()` to an SVG `<filter>` runs its primitives over the box in the order
 the list has it, read back as the colour functions are, on every backend:
 `feFlood`, `feOffset`, `feGaussianBlur`, `feDropShadow`, `feColorMatrix`,
 `feComponentTransfer`, `feComposite`, `feBlend`, `feMerge`, `feTile`,
 `feMorphology`, `feDisplacementMap`, `feConvolveMatrix`, `feTurbulence`,
-the two lighting primitives, and `feImage` of an element in an inline
-drawing; each in its `color-interpolation-filters` space, cut to its
+the two lighting primitives, and `feImage` of an image, of a drawing and of an
+element; each in its `color-interpolation-filters` space, cut to its
 subregion and the filter region, a tenth of the border box past it each way
 where the filter says nothing.
 A `url()` that names nothing has the whole list ignored, as a reference to a
@@ -8708,8 +8743,14 @@ An element of an inline `<svg>` is filtered the same way, its `filter`
 attribute or its `style`, a `url()` or the functions: it is drawn alone,
 read back, run through the list and drawn where it was, its transform, clip,
 mask and opacity after the filter.
-`feImage` of an image file draws nothing yet, and a turned or skewed user
-space is taken by its scale.
+A drawing hidden by its `visibility` draws what is `visible` again in it, and
+what a filter makes of what is not.
+An `feImage` fits its image into the subregion it is given, though the filter
+region cuts it, and in a box's filter draws an element of the document from
+that subregion's corner, as Chromium and WebKit place one.
+A filtered shape in a `<mask>` masks by the luminance of what the filter made.
+In an inline drawing's filter an `feImage` of an image file draws nothing yet,
+and a turned or skewed user space is taken by its scale.
 Where react-x11's context runs a filter graph itself (`drawFilterGraph`, Metal
 on macOS), an element of an inline drawing whose list is one `url()` is run on
 the GPU instead, from the element painted on a surface and with nothing read
@@ -8728,15 +8769,16 @@ The backdrop is the document painted from its canvas up to the box, over the
 box's border box, at a scale that keeps the blur's standard deviation two
 pixels across — the blur takes everything finer away, and a 64-pixel blur at
 2x paints a thirty-second of it — with its edges mirrored out as far as the
-blur reaches, as Chrome reads one, so what the page has just outside the box
-does not bleed in; then drawn through canvas's `filter`, `blur()` and the
-colour functions, which react-x11's native context runs, onto a surface the
-box's size, kept for the paint: a later box's backdrop draws an earlier one's
+blur reaches, again and again where that is further than the box is wide, as
+Chrome reads one, so what the page has just outside the box does not bleed in;
+then drawn through canvas's `filter`, `blur()` and the colour functions, which
+react-x11's native context runs, onto a surface the box's size, kept for the paint: a later box's backdrop draws an earlier one's
 from it.
 On X11 and Wayland, whose contexts run no filter, the backdrop is read back
 and the colour functions and the blur are run over its pixels here, a round
 trip late: it shows from the paint after the read lands.
-A `drop-shadow()` in a backdrop list is not run there.
+So is one with a `drop-shadow()` in its list on every backend, a shadow cast by
+what is behind the box and cut to the box.
 It is not drawn where the box's own background is opaque, which hides it, or
 the box is drawn through a transform.
 A box with a backdrop filter is never lifted onto a layer of its own —
@@ -9376,9 +9418,13 @@ a thirtieth of its size far across a wide window, or flatter than can be seen
 On every backend a box's corner is snapped to the pixel it is drawn from
 before its transform, as a browser snaps it, so a quarter turn of a box a
 fraction of a pixel down the page stays on the grid.
+The transform's own translation is not: a box moved `10.5px` and scaled is drawn
+from the half pixel.
 A box drawn through its matrix casts its shadows through it too, and its text
 its text shadows: turned, scaled and offset with the box, their blur scaled as
 it is, as a browser casts them as part of the box.
+An SVG image that is paths and gradients alone goes through it as an inline
+drawing does, crisp at any scale.
 
 Out of the plane: `rotateX()`, `rotateY()`, `rotate3d()`, `translateZ()`,
 `translate3d()`, `scaleZ()`, `scale3d()`, `perspective()` and `matrix3d()` are
@@ -10496,6 +10542,8 @@ neighbours, its colours mixed in the space its interpolation method names
 (`in oklab`, as Tailwind 4 writes it, or `in hsl longer hue`), in oklab where
 a stop is no legacy colour (CSS Color 4's own functions, a relative colour, a
 component left `none`), and in sRGB otherwise (CSS Images 4, 3.5.2).
+A transition round the hue is drawn as its two halves are, stopped at the
+colour it has between them.
 A transition mixed in another space, or eased by a hint between two stops, is
 drawn as many straight runs between colours worked out in that space; one stop
 fills the box with its colour.
@@ -10647,6 +10695,8 @@ place, cut to the mask painting area.
 its border box leaves the padding between.
 That is how Wikipedia and every design system that draws its icons with CSS
 writes an icon: a `background-color` masked by an SVG.
+An image is asked for by CORS, as every browser asks for a mask's, so another
+origin's that does not let the page have it masks the element away.
 A layer whose image has not arrived is transparent, so an icon is not drawn at
 all until its image is, rather than as a solid square.
 A mask is an image's alpha: `mask-mode: luminance` is read and not honoured,
@@ -10932,6 +10982,9 @@ that under the baseline, a pixel each at the least — the font size of the
 element that set it, so one line runs through whatever is inside (CSS Text
 Decoration 4, 2.4 and 2.9; neither text engine reports a face's own underline,
 so `from-font` is `auto`).
+Each element that decorates a text draws its own lines through it, the
+outermost's under the rest: an underlined word in an underlined paragraph is
+underlined twice, the paragraph's line on the paragraph's own baseline.
 A line through is as thick, by the same element's font size, and in the same
 five styles; its middle is a third of the ascent above the baseline — the
 ascent of the text it crosses, a font size at a time, so text of another size
@@ -11056,10 +11109,19 @@ annotation over several bases spanning them, and a `ruby-base-container` or a
 A column is an atomic inline, so a line breaks between columns and never
 inside one, as wide as the widest of what it holds, each part centred in it
 but where `ruby-align: start` says otherwise.
-An annotation is set against the edge of its base's font, above its ascent or
-below its descent by `ruby-position`, and a line grows only by what an
-annotation reaches past it: one the line's leading has room for grows nothing,
-as in Blink.
+An annotation is set against what its base holds, over it or under it by
+`ruby-position`: its em box on the em box of the base's text, or on a box on
+the base's line, whatever the ruby's own font.
+A line is no taller for one, as in Chrome and Firefox: an annotation reaches
+into the leading of the line beside it, and the two lines are set apart only
+by what that has no room for, so a paragraph spaced for its ruby has every
+line where it would be without it.
+On a block's first line it has the padding and the margins above the line and
+the leading of the line before it, up to a border or the edge of a formatting
+context or a column, which keeps it in.
+Past the last line it makes the block taller, by what its bottom padding does
+not hold.
+At an edge `text-box-trim` trims to the text it takes no room.
 Under `ruby-overhang: spaces` an annotation wider than its base hangs over a
 space beside its ruby, a plain, no-break or ideographic one, as far as it
 passes the base on that side and no further than the space is wide, so the
@@ -11170,10 +11232,9 @@ being no face's to draw by id.
 A mark is drawn over or under each character but a space, a separator, a
 punctuation mark and a control or format character, centred on it and not on
 the `letter-spacing` after it, and where a ruby annotation of the mark would
-be: at half the text's size, on a line of `line-height: normal` against the
-edge of the text's face (`placeMarks`).
-A line makes room for its marks as for an annotation, so a paragraph with
-marks is laid out a line at a time.
+be: at half the text's size, its em box against the text's (`placeMarks`).
+Marks take the room annotations take between lines, so a paragraph with marks
+is laid out a line at a time.
 The five shapes filled and open, and a string's first character; a shape left
 out is a circle across and a sesame down.
 Set down, `right` is over the text and `left` under it.
