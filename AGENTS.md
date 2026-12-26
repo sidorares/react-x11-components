@@ -2444,7 +2444,12 @@ mounted, and the one a widget had as it went (`WidgetBoxes`' `leaving` and
 `came`), is kept for the next widget. **Anything new that sets a field's
 selection goes through `Forms.setSelection`.** It keeps the selection for a
 widget not mounted yet, and it notes it as `seen`, so the user's next key
-is not told as `select` for the script's selection.
+is not told as `select` for the script's selection. **And a field's range is
+its own where core's is the window's**: core keeps one range lit, and a field
+that lost its to another's has it back, for a page's read and with the focus
+(`noteRange`, `lostRange`), until its widget's caret moves. A field nothing
+has selected in takes the focus with its caret at its start, not where core
+mounts it, at the end.
 
 **A focusable area is the host's to say, rendered and not inert** (the
 `focusable` op, HTML 6.6.2): the markup's answer (`focusableElement`) is
@@ -6745,6 +6750,15 @@ again in the shadow's colour, moved by its offset (`inColour`), as CSS has it.
 Cast, each run was set on a whole pixel from the first, and two glyphs' edges
 on one pixel came out a level off.
 
+**A run says one line of each kind, the innermost element's, and the lines of
+the elements around it are found at paint** (`nestedSetters`, `rulesOf`,
+`decoratingBoxes`, CSS Text Decoration 3, 2.1): only a text with a run two
+elements decorate is drawn a pass an element, each on its element's baseline
+(`ruleDrop`) and inset at its own ends. So **anything new a rule reads of the
+element that set it is read of the pass's element**, never of the nearest one
+that sets such a line, and anything that asks how far rules reach asks
+`coveredRules` too, or a repaint cuts the outer line.
+
 **An underline leaves out the glyphs it crosses, glyph by glyph**
 (`text-decoration-skip-ink`, `inkGapsOf` in `paint.ts`, the `InkGaps`
 `paintRunRules` takes). `auto` is the initial value, so every underlined
@@ -8024,7 +8038,8 @@ closes a way out a DOM binding opens by accident:
   read through. Set in the page's fallback, every CanvasTest square of
   WPT's worker text tests was another glyph. **Anything new a worker's text
   is set from crosses the same way**, and a document's faces are no
-  worker's. `strokeText` is a band of
+  worker's. A string of two directions is set a run at a time
+  (`directionalRuns`), each from an origin of its own. `strokeText` is a band of
   the coverage's distance field, since no engine hands over outlines on
   every backend, so its joins are round and it draws no dash. **A font's
   lengths are its file's where its engine's are not** (`fileLengths`): the
@@ -8060,7 +8075,11 @@ closes a way out a DOM binding opens by accident:
   `{ k, s, d }`, that the realm with the placeholder puts (`canvasRoutes`,
   `canvasFrame`), and keeps: a page reads its placeholder as what it shows
   (`PLACEHOLDER_OF`, `PLACEHOLDER_FRAMES`, in `canvasBitmap`), and drew it,
-  waiting for a worker's first frame, for good. **Anything new that can make a canvas's bitmap show or
+  waiting for a worker's first frame, for good. The placeholder is the size
+  of the frame it shows (`PLACEHOLDER_SIZES`), never of the canvas that has
+  its control: that canvas's new size reaches the element with its next
+  frame, so **anything new that asks how large a canvas is for the page asks
+  the frame first**. **Anything new that can make a canvas's bitmap show or
   stop showing answers in `canvasShown`**, which `markCanvas` asks first:
   a canvas nothing shows marks nothing, and a placeholder's own bitmap
   must never reach the host over the frames of the canvas it gave its
@@ -11573,23 +11592,34 @@ properties on `*`, as Tailwind does, asks them of no icon that reads none.
 **Anything new kept from a sheet's rules for drawings is taken over in
 `_takeOver`**, as these are.
 
-**A drawing's elements run their CSS animations on a clock of their own**
-(`css/shape-animations.ts`, `ShapeAnimations`). The document's timeline
-restyles boxes, and an element in a drawing has none, so an `.fx {
-opacity: 0 }` that an animation filling forwards takes to 1 stayed at 0:
-sshhole.com's diagrams, built up a group at a time, were empty. So
+**A drawing's elements run their animations on the document's timeline, and
+no frame of the document's draws one** (`css/shape-animations.ts`,
+`ShapeAnimations`). A frame restyles boxes, and an element in a drawing has
+none, so an `.fx { opacity: 0 }` that an animation filling forwards takes to 1
+stayed at 0: sshhole.com's diagrams, built up a group at a time, were empty. So
 `shapeStyles` reads the animation lists, `transform`, `transform-origin`
 and `transform-box` with the shape properties (`isShapeMotion`, which files
-a rule in `_shapes`), samples them where it resolves an element, and writes
-a transform into the copy's `transform`, where `SvgView` reads one. Three
-things are load-bearing. **The clock outlives a cascade**: it is the
-element's (`HtmlViewNode._shapeMotion`), handed to each cascade it makes or
-keeps, or every build would start each animation again. **A drawing with
-one under way says when it next changes**, and is asked again then
-(`_shapeFrame`, through `_askShapes`), which is what repaints it: no frame
-of the document's reaches it. And **the root's animations are its box's**,
+a rule in `_shapes`), samples them where it resolves an element
+(`_samples`), and writes a transform into the copy's `transform`, where
+`SvgView` reads one. The runs are the document's timeline's, so
+`getAnimations()` lists them, a page pauses and seeks them and hears their
+events, and what a page's scripts made for the element is sampled over them.
+Five things are load-bearing. **What asks for an element's frames is the
+drawing it is in**: one with an animation under way says when it next changes
+and is asked again then (`_shapeFrame`, through `_askShapes`), which is what
+repaints it, and `_skipLifted` keeps the document's frames off it (`runs`).
+**A pass that styles every element passes it over**, so `endPass` is told it
+goes on, and what ends it is the drawing asked again without it (`end`) or
+taken out (`forget`). **A `<use>`'s copy runs its own** (`_instance`), by an
+object that stands for the element and is none: `isCopy` keeps it out of what
+a page lists and hears, and anything new that hands a page the timeline's
+elements asks it. **What moves in a copy is styled for that copy**
+(`CopyMatch.rules`' `moves`), where the rest is styled once a build for all of
+them. And **the root's animations are its box's**,
 which the document runs, so the root is never sampled here. Anything new a
-drawing's animation sets joins `mix`, or goes from frame to frame half way.
+drawing's animation sets joins `mix`, or goes from frame to frame half way,
+and a clip path is laid down after the sample, since what it comes to and the
+box it is of may both be animated.
 An element no rule reaches is resolved where its `style` says how it moves
 (`INLINE_MOTION`), an `animation` among it: **anything new a shape's
 `style` can set that `SvgView` does not draw joins `INLINE_MOTION`**, or it
@@ -13234,7 +13264,10 @@ filtered box is drawn from a surface its own size, which a transform around
 it scales up soft. That is the cause left for any other filter under a scale.
 **What an `feImage` names is read with the source**, drawn below it a
 region's height apart on the one surface (`CompiledFilter.stacked`), since
-a second read would land a round trip apart from the first; one that names
+a second read would land a round trip apart from the first. A box's are drawn
+below its own surface the same way (`drawnImages`, `FilterPicture`), from the
+row `stackTop` says, and a list's functions before its `<filter>` are run over
+the box and not over them (`stackedImages`). One that names
 an image file is no element, and its pixels are fitted into its subregion as
 the graph is compiled for a box (`namedImages`, `feImagePixels`), asked for
 late where they are not in (`askImage`), with whether they are in the step's
@@ -13246,6 +13279,12 @@ a drawing made again after a page's change was painted as one with no filter,
 and its filtered elements drew nothing; asked of the attributes alone, so was
 one whose filter a rule gives. **Anything new that decides how a drawing is
 drawn asks `filteredWith(shapes)`**, never `hasFilters`.
+In a `<mask>` that masks by luminance `SvgView` draws each mark as the
+luminance it makes, and knows nothing of what an object draws, so what a
+filter made there is drawn that way here (`DrawingFilter`'s `luminance`, the
+`luminance` step): what is under it erased by its alpha, its luminance added.
+**Anything new the document draws into a copy's `<mask>` asks whether it is
+in one**, or its alpha is the mask, whatever its colour.
 
 **Where the context runs the graph itself, nothing is read**
 (`drawGraphed`, `docs/prd-svg-filters-gpu.md`): react-x11's
@@ -13341,6 +13380,11 @@ paint does not destroy (`Backdrop.kept`): destroyed, the next paint drew
 another surface's pixels. **The canvas is painted into the backdrop**
 (`groundCanvas`): the window's ground is under the document and in no
 surface of it, so a page's white under `brightness(50%)` came out white.
+**The surface is the box from edge to edge** (`kx`, `ky`), a hair more or less
+than the scale a pixel, where the blur reaches a fair part of the way across
+it: rounded up at the scale, its last pixel was partly of the page past the
+box, which a wide blur spread over all of it. And a blur
+wider than the box mirrors it again and again (`mirrorEdges`).
 Three more things are load-bearing. **A paint that makes a
 backdrop stops at its box**: `paintBox` returns there, and `stoppingAt`
 drops every draw after it, so a thing painted after the box from outside
@@ -13365,6 +13409,14 @@ the backdrop's read, where no context's `filter` runs one; its version is in
 the read's key, so a page's change to the `<filter>` reads again. Only where
 the backdrop is read back: a context that filters a backdrop itself draws
 none for a `url()` yet.
+
+**A backdrop read back is read again where what is behind it draws
+otherwise** (`_staleBehind`, from `_dropSprites` and a restyle in place): its
+key moves with the tree, and an image that arrives, a frame of one, a canvas
+or a hover moves nothing of that. Only what the change is behind, and not what
+it holds, or every frame of a hover inside a card would read the page under it
+again; and never as a read lands, or two that meet would ask for each other's
+without end.
 
 **Where backdrops are read back, one waits for the earlier ones it meets**
 (`BackdropPaint.waiting`, the `ready` in `makeBackdrop`'s key): each read
@@ -13990,8 +14042,13 @@ is on the lines is faded where it is painted (`inlineFade`), and none of
 it may be text faded through the context's alpha, which ntk's glyphs do
 not take (`fadesGlyphs`).
 
-**An inline element's filter is lent to what stands outside its lines**
-(`lendFilter`): a block that broke it and a float in it are painted by
+**An inline element's filter is run over what it has on its lines, and lent
+to what stands outside them** (`paintApart`, `lendFilter`). Its text is laid
+out and painted apart from its lines (`laidApart`), as one a clip path or a
+mask cuts is, so what it draws is a group a surface can be made of; its
+reference box is the rectangle around its fragments (`fragmentsRect`), since
+an inline box has no rect.
+A block that broke it and a float in it are painted by
 their own boxes, so each takes a style of its own with the filters of the
 inline boxes around it at the end of its list, as the boxes are built, the
 way a broken block takes the opacity (`FADED_BLOCKS`). No restyle of the
