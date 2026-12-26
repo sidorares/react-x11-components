@@ -249,6 +249,9 @@ interface Taken {
 }
 
 interface Gathered {
+  /** Where what is gathered starts down the strip: under the rows of columns
+   *  before it, where spanners part them (`layoutRows`). */
+  start: number;
   units: Unit[];
   lines: Map<LineBox, Unit>;
   /** The boxes that go whole. */
@@ -870,6 +873,14 @@ function gather(
     if (clear !== undefined && child.y - clear > EPS) {
       const room = space(clear, child.y, null, into);
       if (!parallel) first ??= room;
+    } else if (!first && !parallel && establishesBFC(child)) {
+      // and the room a formatting context first in the box was set down by,
+      // under a float it does not fit beside: a break falls there, with the
+      // float before it (CSS Fragmentation 3, 4.1's class C; WPT's css-break/
+      // class-c-breakpoint-after-float-003)
+      const at = child.y - Math.max(0, child.marginTop);
+      const under = Math.max(box.contentY, into.start);
+      if (at - under > EPS) first = space(under, at, null, into);
     }
     const tall = into.tall?.has(child) ?? false;
     if (!tall && whole(child)) {
@@ -2410,6 +2421,7 @@ export function layoutColumns(
   ROWS_CUT.delete(box);
   const gatherAll = (tall?: Set<Box>): Gathered => {
     const into: Gathered = {
+      start: from,
       units: [],
       lines: new Map(),
       boxes: new Map(),

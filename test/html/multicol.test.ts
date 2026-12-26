@@ -1770,6 +1770,49 @@ test('a row of columns after a spanner in a multicol container in the columns ar
   );
 });
 
+test('a formatting context set down under a float goes on to the next column without it', async () => {
+  // WPT's css-break/class-c-breakpoint-after-float-003, and Chrome's
+  // rectangles: the break falls between the float and the context, in the
+  // block they are in. Beside a float it fits by, it goes with the float
+  const root = (style: string) =>
+    '<div id="r" style="display:flow-root;break-inside:avoid;height:100px;' +
+    `${style}"></div>`;
+  for (const [float, held, w, f, r] of [
+    [
+      'width:100%;height:5px',
+      root('width:50px'),
+      '0,90,50,10 50,0,50,100',
+      '0,90,50,5',
+      '50,0,50,100',
+    ],
+    [
+      'width:10px;height:100px',
+      root('width:40px'),
+      '50,0,50,100',
+      '50,0,10,100',
+      '60,0,40,100',
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:2;' +
+        'gap:0;column-fill:auto;width:100px;height:100px">' +
+        '<div style="height:90px"></div><div id="w">' +
+        `<div id="f" style="float:left;${float}"></div>${held}</div></div>`,
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      ['w', 'f', 'r'].map((id) =>
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((q) => [q.x, q.y, q.width, q.height].join())
+          .join(' '),
+      ),
+      [w, f, r],
+      float,
+    );
+  }
+});
+
 test('what is positioned after a spanner in a block it breaks stands where that row of columns starts', async () => {
   // the block is in the strip as its first row has it, and the box out of
   // the flow in its second row stood from where that row had the block:
