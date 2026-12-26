@@ -1257,7 +1257,7 @@ function layoutGridDown(
           ? sizeFrom(
               sized,
               inArea,
-              child.verticalExtra,
+              child.setExtraY,
               child.style.boxSizing,
               tall,
             )
@@ -1291,6 +1291,10 @@ function layoutGridDown(
           takesPercentHeights(child) ||
           itemsTakeHeight(child, height, ctx) ||
           (child.kind === 'flex' && height !== child.height) ||
+          // and an orthogonal flow, whose lines run that way, along all of
+          // that height: laid out at its content's, its text stayed at the
+          // top of an item that starts it at the bottom, or centres it
+          (framed.any && FRAMES.has(child) && height !== child.height) ||
           (child.kind === 'table' && height > child.height + 0.01))
       ) {
         FLEXED_HEIGHT.set(child, Math.max(0, height - child.verticalExtra));
@@ -2835,7 +2839,7 @@ export function layoutItem(
       : null;
   let width: number;
   if (style.width !== AUTO) {
-    const extra = style.boxSizing === 'border-box' ? 0 : child.horizontalExtra;
+    const extra = style.boxSizing === 'border-box' ? 0 : child.setExtraX;
     width = resolve(style.width, area, room - extra) + extra;
   } else if (through !== null) {
     width = clampWidth(child, through, area, ctx);
@@ -3326,7 +3330,7 @@ export function rowItem(
       const style = box.style;
       if (style.height !== AUTO && !isPct(style.height)) return outer();
       if (style.minHeight !== AUTO) {
-        const extra = style.boxSizing === 'border-box' ? 0 : box.verticalExtra;
+        const extra = style.boxSizing === 'border-box' ? 0 : box.setExtraY;
         const least =
           typeof style.minHeight === 'number' ? style.minHeight + extra : 0;
         return least + margins;
@@ -3440,7 +3444,10 @@ export function leastWidthInside(box: Box): number {
   }
   const least = minWidth === AUTO ? null : resolveOrNull(minWidth, base);
   if (least === null || !Number.isFinite(least)) return 0;
-  const edges = boxSizing === 'border-box' ? box.horizontalExtra : 0;
+  const edges =
+    boxSizing === 'border-box'
+      ? box.horizontalExtra
+      : box.horizontalExtra - box.setExtraX;
   return Math.max(0, least - edges);
 }
 
@@ -3473,7 +3480,10 @@ export function mostAlong(box: Box, rows: boolean): number {
   if (rows) return greatestHeight(box) ?? NaN;
   const { maxWidth, boxSizing } = box.style;
   if (typeof maxWidth !== 'number') return NaN;
-  const edges = boxSizing === 'border-box' ? box.horizontalExtra : 0;
+  const edges =
+    boxSizing === 'border-box'
+      ? box.horizontalExtra
+      : box.horizontalExtra - box.setExtraX;
   return Math.max(0, maxWidth - edges);
 }
 
@@ -3486,7 +3496,9 @@ export function greatestHeight(box: Box): number | null {
   if (px === null || !Number.isFinite(px)) return null;
   return Math.max(
     0,
-    style.boxSizing === 'border-box' ? px - box.verticalExtra : px,
+    style.boxSizing === 'border-box'
+      ? px - box.verticalExtra
+      : px + box.setExtraY - box.verticalExtra,
   );
 }
 
@@ -3499,7 +3511,9 @@ export function leastHeight(box: Box): number {
   if (px === null || !Number.isFinite(px)) return 0;
   return Math.max(
     0,
-    style.boxSizing === 'border-box' ? px - box.verticalExtra : px,
+    style.boxSizing === 'border-box'
+      ? px - box.verticalExtra
+      : px + box.setExtraY - box.verticalExtra,
   );
 }
 

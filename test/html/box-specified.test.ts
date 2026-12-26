@@ -286,11 +286,12 @@ test('translate takes lengths and percentages, its depth a length, and drops wha
 });
 
 test('a transform list is written as Chromium writes it', () => {
-  // CSS Transforms 1, 9: names in lower case, a scale's percentages as
-  // numbers, a bare nought angle in degrees
+  // CSS Transforms 1, 9: each name as the specification has it, which every
+  // engine writes and WPT's transform-valid.html does not, a scale's
+  // percentages as numbers, a bare nought angle in degrees
   assert.strictEqual(
     specifiedValue('transform', 'scaleX(720%)'),
-    'scalex(7.2)',
+    'scaleX(7.2)',
   );
   assert.strictEqual(
     specifiedValue('transform', 'scale3d(50%, 250%, 300%)'),
@@ -301,8 +302,8 @@ test('a transform list is written as Chromium writes it', () => {
     'skew(0deg, -90deg)',
   );
   assert.strictEqual(
-    specifiedValue('transform', 'translateX(1px) rotate(0)'),
-    'translateX(1px) rotate(0deg)',
+    specifiedValue('transform', 'TRANSLATEX(1px) rotate(0) SkewY(0)'),
+    'translateX(1px) rotate(0deg) skewY(0deg)',
   );
   assert.strictEqual(specifiedValue('transform', 'scale(1px)'), null);
 });
