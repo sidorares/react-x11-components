@@ -4613,6 +4613,13 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       box.parent?.style.gridLanes &&
       (box.style.height !== AUTO || !!box.style.heightSize)
     ) &&
+    // nor an item of a row with a height of its own
+    !(
+      !laned.set.lines &&
+      box.kind !== 'table-cell' &&
+      box.kind !== 'table' &&
+      (box.style.height !== AUTO || !!box.style.heightSize)
+    ) &&
     box.y + box.height >= laned.set.bottom - EPS;
   if (stretched) last = Math.max(last, laned.end);
   if (span && first === last && !gathered.loose.has(box)) {
