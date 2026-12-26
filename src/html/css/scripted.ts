@@ -545,9 +545,12 @@ export function sampleScripts(
     const at = scriptProgress(timing, local, rate < 0);
     const { progress, phase, directed, beforeActive, activeAfter, iteration } =
       at;
-    if (phase !== 'after' || progress !== null) {
-      willChange |= animatedWillChange(rule);
-    }
+    // current, which goes by the way it plays: one before its start that
+    // plays backwards has nothing to come, and one past its end that does
+    // has all of it (Web Animations 1, 4.5.4), or in effect
+    const current =
+      phase === 'active' || (phase === 'before' ? rate > 0 : rate < 0);
+    if (current || progress !== null) willChange |= animatedWillChange(rule);
     let left = 0;
     if (moves) {
       if (phase === 'active') {
