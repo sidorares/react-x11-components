@@ -152,6 +152,9 @@ export interface HtmlServiceWorkerRequest extends FetchRequest {
   clientId?: string;
   /** Whether a reload made it. */
   reload?: boolean;
+  /** Whether it outlives its document (Fetch 2.2.5, a request's
+   *  keepalive), which the worker's `Request` says. */
+  keepalive?: boolean;
   /** It is a navigation's prefetch (Speculation Rules), whose resulting
    *  client is not made yet: its `fetch` event's `resultingClientId` is ''
    *  (WICG/nav-speculation#346). */
