@@ -77,6 +77,28 @@ test('a line after a block, in an element of its own white space, moves into the
   ]);
 });
 
+test("a line that joins a block's ends at a <br> inside an inline element, which is split there", async () => {
+  // the reference looked for the break among the block's own children, and
+  // moved every line the <b> holds
+  const out = await inPage(
+    `return [
+       join('abc<div data-at><b>def<br>ghi</b></div>'),
+       join('abc<div data-at><i><b>def<br></b></i>ghi</div>'),
+       join('abc<div data-at><b>def</b><br>ghi</div>'),
+       join('abc<div data-at><b>def<br></b></div>'),
+       join('abc<div data-at><b>d<span contenteditable="false">e<br>f</span>g</b>h</div>'),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    'abc<b>def</b><div data-at=""><b>ghi</b></div>',
+    'abc<i><b>def</b></i><div data-at="">ghi</div>',
+    'abc<b>def</b><div data-at="">ghi</div>',
+    'abc<b>def</b>',
+    // what is not editable is on its line whole, whatever breaks it holds
+    'abc<b>d<span contenteditable="false">e<br>f</span>g</b>h',
+  ]);
+});
+
 test('blocks of one white space join as the reference joins them, and a <pre> gives up its first line alone, keeping no white space', async () => {
   // WPT's join-pre-and-other-block: the line moves with no <span>, and what
   // is after it stays in its block

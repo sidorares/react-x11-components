@@ -5553,7 +5553,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         endOffset = getNodeIndex(at);
         break;
       }
-      if (isHtmlElement(at, 'br')) {
+      if (isHtmlElement(at, 'br') && isEditable(at)) {
         br = at;
         endNode = at.parentNode;
         endOffset = getNodeIndex(at);
@@ -5561,6 +5561,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       }
       if (
         at.nodeType == 3 &&
+        isEditable(at) &&
         at.data.indexOf('\n') >= 0 &&
         keepsFeeds(computedStyle(at.parentNode, 'whiteSpace'))
       ) {
@@ -5569,7 +5570,8 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         endOffset = at.data.indexOf('\n');
         break;
       }
-      if (at.firstChild) {
+      // what is not editable is on the line whole, whatever breaks it holds
+      if (at.firstChild && !isNonEditableIsland(at)) {
         at = at.firstChild;
         continue;
       }
@@ -5613,6 +5615,35 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       left = up;
     }
     return line;
+  }
+
+  /** Where the first line of a block ends at a `<br>` in an inline element
+   *  of it, that element split there: the line's part and then a `<br>` are
+   *  children of the block, and what follows it is after them. */
+  function breakOutFirstLine(block: Any): void {
+    var top: Any = block.firstChild;
+    while (top && isInlineNode(top) && !isHtmlElement(top, 'br')) {
+      if (
+        top.nodeType == 1 &&
+        isEditable(top) &&
+        getDescendants(top).some(isEditableBreak) &&
+        !hasBlockDescendant(top)
+      ) {
+        var line = takeFirstLine(block, block.firstChild);
+        line.appendChild(document.createElement('br'));
+        block.insertBefore(line, block.firstChild);
+        return;
+      }
+      top = top.nextSibling;
+    }
+  }
+
+  function isEditableBreak(node: Any): boolean {
+    return isHtmlElement(node, 'br') && isEditable(node);
+  }
+
+  function hasBlockDescendant(element: Any): boolean {
+    return getDescendants(element).some(isBlockNode);
   }
 
   /** The white space of each node at the top of the last line
@@ -6157,6 +6188,13 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         restoreStatesAndValues(overrides);
         return;
       }
+
+      // the line ends at a `<br>` wherever that is: one inside an inline
+      // element splits it, where the reference, which looks for one among
+      // the block's children alone, moved every line the element holds
+      // (WPT's join-different-white-space-style tests, as Chromium and
+      // Gecko have it)
+      breakOutFirstLine(endBlock);
 
       // "Let children be a list of nodes, initially empty."
       var children: Any[] = [];
