@@ -1290,6 +1290,7 @@ export class HtmlNetwork {
         ...(sent.body !== undefined && { body: sent.body }),
         signal: sent.signal,
         redirect: sent.redirect,
+        ...(onInterim && { onInterim }),
       });
     if (lenient && unsendable(Object.entries(sent.headers))) {
       return leniently();
@@ -2071,6 +2072,7 @@ export class HtmlNetwork {
     charset: string | null;
     bytes: Uint8Array;
     chunks?: AsyncIterable<Uint8Array>;
+    cached: 'memory' | 'disk' | 'revalidated';
   } {
     this._whole(
       id,
@@ -2086,6 +2088,7 @@ export class HtmlNetwork {
       redirected: false,
       headers: kept.headers,
       charset,
+      cached: via,
     };
     return request.stream
       ? { ...answer, bytes: new Uint8Array(0), chunks: once(kept.bytes) }
@@ -3082,6 +3085,12 @@ export class HtmlNetwork {
     /** The body as it arrives, where the request asked for it so; `bytes`
      *  is then empty. */
     chunks?: AsyncIterable<Uint8Array>;
+    /** Where it was answered from, where that is a cache
+     *  (`FetchResponse.cached`). */
+    cached?: 'memory' | 'disk' | 'revalidated';
+    /** When its first informational response came
+     *  (`FetchResponse.interimAt`). */
+    interimAt?: number;
   }> {
     const scheme = schemeOf(request.url);
     if (scheme !== 'http' && scheme !== 'https') {
@@ -3255,6 +3264,9 @@ export class HtmlNetwork {
     const validators = kept && conditionalHeaders(kept);
     const sent = validators ? { ...headers, ...validators } : headers;
     const requestTime = Date.now();
+    /** Its hops here, of which the page is told when the last one's first
+     *  informational response came. */
+    const clock: ResourceClock = { start: timingNow(), hops: [] };
     let response: ResponseLike;
     try {
       response = await this._paced(request.url, signal, () => {
@@ -3284,6 +3296,7 @@ export class HtmlNetwork {
               ? { streamedBody: true }
               : {}),
             signal: AbortSignal.any([signal, timer.signal]),
+            clock,
           },
           {
             credentials: request.credentials ?? 'same-origin',
@@ -3330,6 +3343,7 @@ export class HtmlNetwork {
       if (timeout !== null) stallClock.disarm(timeout);
     }
     const responseTime = Date.now();
+    const interimAt = clock.hops.at(-1)?.interimAt;
     const entries = [...response.headers.entries()];
     // an unsafe method that worked leaves what was kept of its URL, and of
     // the URLs its answer names on its origin, stale (RFC 9111, 4.4)
@@ -3364,6 +3378,7 @@ export class HtmlNetwork {
       redirected: response.redirected,
       headers: entries,
       charset,
+      ...(interimAt !== undefined && { interimAt }),
     };
     // whether what comes may be kept: a GET's own answer, where neither the
     // page nor its cache mode said not to

@@ -315,6 +315,11 @@ when:
     them, so they read as one reused: `domainLookup…` and `connect…` are
     `fetchStart`, and `nextHopProtocol` is `http/1.1`, whatever undici
     spoke.
+  - **A page's own request says what its network says of it**
+    (`FetchResponse`): when its first informational response came
+    (`interimAt`), which is `firstInterimResponseStart` and `responseStart`,
+    and the cache that answered it (`cached`), which is a `deliveryType` of
+    `cache`, for a body a 304 let be used again as well.
   - **Another origin shows what it lets the page see.** Its times, its
     `transferSize` and its `serverTiming` need its `Timing-Allow-Origin`, at
     every hop, and `null` is what it names once a redirect has left the

@@ -385,7 +385,9 @@ export function resourceEntry(
     startTime: clock.start,
     duration: end - clock.start,
     initiatorType: context.initiatorType,
-    deliveryType: cached ? 'cache' : '',
+    // a cached body a 304 let be used again as much as one used as it was
+    // (Resource Timing 2, `deliveryType`)
+    deliveryType: cached || clock.revalidated ? 'cache' : '',
     nextHopProtocol: '',
     workerStart: 0,
     redirectStart: 0,
