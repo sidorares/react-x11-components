@@ -131,6 +131,7 @@ import {
   notePreferredSet,
   frameInserted,
   frameOrderOf,
+  outermostHost,
   isElement,
   animateClass,
   classOf,
@@ -3075,9 +3076,35 @@ const ALIGN_SPECIFIED = new Set([
   ...BOX_SPECIFIED,
   ...GRID_SPECIFIED,
 ]);
+/** The shorthands a block writes back whole wherever it has all their
+ *  longhands, and its stored text with it, which is the `style` attribute a
+ *  page reads: `el.style.overflow = 'hidden'` writes `overflow: hidden`, as
+ *  every browser does. Only those the cascade reads the same either way. */
+const SIDES = ['top', 'right', 'bottom', 'left'];
+const STORED_SHORTHANDS: Record<string, readonly string[]> = {
+  ...BOX_SHORTHANDS,
+  overflow: ['overflow-x', 'overflow-y'],
+  'overscroll-behavior': ['overscroll-behavior-x', 'overscroll-behavior-y'],
+  'text-decoration': [
+    'text-decoration-line',
+    'text-decoration-thickness',
+    'text-decoration-style',
+    'text-decoration-color',
+  ],
+  'list-style': ['list-style-position', 'list-style-image', 'list-style-type'],
+  transition: [
+    'transition-property',
+    'transition-duration',
+    'transition-timing-function',
+    'transition-delay',
+    'transition-behavior',
+  ],
+  'scroll-margin': SIDES.map((side) => `scroll-margin-${side}`),
+  'scroll-padding': SIDES.map((side) => `scroll-padding-${side}`),
+};
 const ALIGN_SHORTHANDS: Record<string, readonly string[]> = {
   ...ALIGN_ONLY_SHORTHANDS,
-  ...BOX_SHORTHANDS,
+  ...STORED_SHORTHANDS,
   ...GRID_SHORTHANDS,
 };
 
@@ -3219,18 +3246,21 @@ function declarationsIn(block: string | null | undefined) {
     // what a block says of box alignment, the gaps and flex layout is
     // held to their grammars and its shorthands read as their longhands,
     // as `el.style` sets them (`align-specified.ts`)
-    if (!ALIGN_SPECIFIED.has(decl.prop)) return [decl];
+    if (!ALIGN_SPECIFIED.has(decl.prop) && !(decl.prop in STORED_SHORTHANDS)) {
+      return [decl];
+    }
     const specified = specifiedValue(decl.prop, value);
     if (specified === null) return [];
-    if (specified === undefined) return [decl];
-    const longhands = expandShorthand(decl.prop, specified);
+    if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [decl];
+    const kept = specified ?? value;
+    const longhands = expandShorthand(decl.prop, kept);
     return longhands
       ? longhands.map(([prop, v]) => ({
           prop,
           value: v,
           important: decl.important,
         }))
-      : [{ ...decl, value: specified }];
+      : [{ ...decl, value: kept }];
   });
   // and of those, only a longhand's last declaration stands, as a block
   // that parses one again keeps it (CSSOM 6.7, "set a CSS declaration")
@@ -3390,13 +3420,15 @@ function withAlignShorthands(
   const said = new Set<string>();
   for (const d of decls) {
     if (said.has(d.prop)) continue;
-    // the text a block keeps, which the cascade reads, says only a box's
-    // sides as their shorthand: an alignment shorthand would drop both its
+    // the text a block keeps, which the cascade reads, says no alignment
+    // shorthand (`STORED_SHORTHANDS`): one would drop both its
     // halves where the cascade refuses one, as Chromium's refuses
     // `align-content: last baseline`. Of the shorthands a longhand is in,
     // the one with the most longhands is tried first, and the next where
     // its value makes none: `grid`, then `grid-template` (CSSOM 6.7.2)
-    const shorthands = Object.keys(stored ? BOX_SHORTHANDS : ALIGN_SHORTHANDS)
+    const shorthands = Object.keys(
+      stored ? STORED_SHORTHANDS : ALIGN_SHORTHANDS,
+    )
       .filter((s) => ALIGN_SHORTHANDS[s].includes(d.prop))
       .sort((a, b) => ALIGN_SHORTHANDS[b].length - ALIGN_SHORTHANDS[a].length);
     const composed = shorthands.find((shorthand) => {
@@ -5977,7 +6009,7 @@ export class DomHost {
     origin: () => this._cspSelf(),
     referrer: () => this.referrer,
     status: () => (/^https?:/i.test(this.url) ? 200 : 0),
-    tell: (v, target) => this._tellViolation(v, target),
+    tell: (v, target) => this._tellViolation(v, target, this.document),
     send: (url, body, type) => this._sendReport(url, body, type),
     endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
     // at once where nothing of the page's is running, so the next script is
@@ -10935,6 +10967,7 @@ export class DomHost {
         // where its document is this realm's, once its `navigate` lets it
         // (`frameAttributeNavigate`), which the address answered is for
         if (this._sendsFrame(el, name, true)) {
+          if (this._toItsFragment(el)) return null;
           const asked = this._attributeNavigation(el);
           if (asked) return asked;
           this._attributeStep(el);
@@ -12053,6 +12086,7 @@ export class DomHost {
         // sanitized before any of it is in the document, where a sanitizer
         // was named (HTML 8.6, "sanitize")
         if (typeof d === 'string') kids = this._sanitized(kids, d);
+        this._judgeSet(parent, kids);
         // and with `runScripts`, its scripts unmarked, to run as they go
         // in: but one the parse left with no end tag, which stays started
         // (HTML 13.2.6.4.8)
@@ -12086,6 +12120,7 @@ export class DomHost {
             ? null
             : around;
         const kids = this._parseIn(context, text(c));
+        this._judgeSet(node, kids);
         // `outerHTML`'s: the element replaced by the fragment, as one change
         // (HTML 8.5.1, "replace a child with a fragment"), which an observer
         // hears as one record
@@ -21723,6 +21758,27 @@ export class DomHost {
   }
 
   /**
+   * A frame whose document runs in a realm of its own, given as its `src`
+   * that document's own address with a fragment: the document goes to the
+   * fragment (HTML 7.4.2.2, "navigate", step 14), and nothing is loaded, nor
+   * asked of `frame-src`, where the frame loaded its document again. Whether
+   * it is one.
+   */
+  private _toItsFragment(frame: Element): boolean {
+    if (frame.name !== 'iframe' && frame.name !== 'frame') return false;
+    if ('srcdoc' in frame.attribs || !this.windows) return false;
+    const doc = this._frames.get(frame);
+    if (!doc || !this._s.realms.has(doc)) return false;
+    const to = this._frameSrc(frame);
+    const at = this._realmOf(doc)?.url;
+    if (!to?.includes('#') || at?.split('#')[0] !== to.split('#')[0]) {
+      return false;
+    }
+    this.navigateFrameFrom(frame, to, null);
+    return true;
+  }
+
+  /**
    * The address a frame of this realm's goes to as its `src` or `srcdoc`
    * changes, where its window's `navigation` is to hear of it first (HTML
    * 7.4.2.2, "navigate": a document of the origin that asked, and no
@@ -24223,6 +24279,20 @@ export class DomHost {
         }
         if (el.name === 'style') {
           this._contextlessStyle(el);
+          // judged as it goes in (HTML 4.2.6, "update a style block"), a
+          // shadow tree's as much as the document's, which a page waits to
+          // hear of: left to whatever next read the document's sheets, one in
+          // a closed tree was told of by nothing
+          if (
+            this.csp.policies.length &&
+            tagOf(el) === 'style' &&
+            isStyleOrScript(el) &&
+            styleIsCss(el) &&
+            DomUtils.textContent(el) &&
+            this._isDocument(shadowIncludingRoot(el))
+          ) {
+            this._styleSheetAllowed(el);
+          }
           continue;
         }
         // a `content-language` pragma sets the document's language as it
@@ -25090,6 +25160,13 @@ export class DomHost {
       judged.set(key, allowed);
     }
     return allowed;
+  }
+  /** And of what a page's markup made, `innerHTML`'s, put in at `parent`: a
+   *  violation is told of where the page set it, and not of where something
+   *  came to run it. */
+  private _judgeSet(parent: AnyNode, kids: readonly AnyNode[]): void {
+    if (!this.csp.policies.length) return;
+    if (this._ownerOf(parent) === this.document) this._judgeMade(kids);
   }
   /** The `on…` attributes of what the parser made, judged as they were set
    *  there. */
@@ -26465,10 +26542,13 @@ export class DomHost {
    *  policy in its head says (WPT's `inline-style-attribute-on-html`). */
   private _policedBefore(el: Element): boolean {
     if (this.csp.policies.some((p) => p.source !== 'meta')) return true;
+    // an element in a shadow tree is where its host is, since a `<meta>` is
+    // before nothing in another tree: a style put in one was held by none
+    const stands = outermostHost(el);
     // domutils answers where its first node is from its second: PRECEDING
     // is a `<meta>` before the element, which never holds it
     return this._cspMetas.some(
-      (meta) => DomUtils.compareDocumentPosition(meta, el) & 2,
+      (meta) => DomUtils.compareDocumentPosition(meta, stands) & 2,
     );
   }
   /** The `<meta>` policies the parser has put in the head: those before
@@ -26520,19 +26600,47 @@ export class DomHost {
     return originOf(this.url) || 'null';
   }
 
+  /** The violations told once the scripts the document's parse met have run,
+   *  while they are held (`holdViolations`). */
+  private _violationsHeld: (() => void)[] | null = null;
+  /** A frame's document is parsed whole before any of its scripts run, and
+   *  its images are asked for with them still to come: what a policy refused
+   *  of those is held until they have, as a script before the image is
+   *  listening by the time a browser asks for it (WPT's
+   *  inheritance/iframe-srcdoc-inheritance). */
+  holdViolations(held: boolean): void {
+    const told = this._violationsHeld;
+    if (held === !!told) return;
+    this._violationsHeld = held ? [] : null;
+    for (const tell of told ?? []) setTimeout(tell, 0);
+  }
+
   /** A violation told to the page a task later (CSP 3, 5.3, step 2): at its
    *  element, which the page fires it at where it is in its document, or at
    *  the document. */
-  private _tellViolation(v: CspViolation, target: Element | null): void {
+  private _tellViolation(
+    v: CspViolation,
+    target: Element | null,
+    /** The document whose policy it is, where one it left is no target of
+     *  it: told of an element moved into a frame since, it is the
+     *  document's (CSP 3, 5.5, "report a violation", step 3). */
+    of: Document | null = null,
+  ): void {
     const id = target ? this.idOf(target) : 0;
     // what the document refused before its realm came is told once it has
     const tell = (tries: number): void => {
       if (this._disposed) return;
+      if (this._violationsHeld) {
+        this._violationsHeld.push(() => tell(0));
+        return;
+      }
       if (!this.entries) {
         if (tries < 500) setTimeout(() => tell(tries + 1), 10);
         return;
       }
-      this.entries.call('__cspViolation', [JSON.stringify(v), id]);
+      const left = of && target && shadowIncludingRoot(target) !== of;
+      const at = left ? 0 : id;
+      this.entries.call('__cspViolation', [JSON.stringify(v), at]);
     };
     setTimeout(() => tell(0), 0);
   }
@@ -29070,6 +29178,9 @@ export class DomHost {
   private _markTiming(
     clock: ResourceClock,
     context: Omit<ResourceContext, 'origin'>,
+    /** The document of this realm's that fetched it, where that is a
+     *  frame's. */
+    doc: Document = this.document,
   ): void {
     if (this._disposed) return;
     // an entry is a page's record of a fetch, and nothing the fetch itself
@@ -29077,9 +29188,9 @@ export class DomHost {
     try {
       const record = resourceEntry(clock, {
         ...context,
-        origin: this._origin(),
+        origin: this._originOfDocument(doc),
       });
-      if (record) this._entryMade(record);
+      if (record) this._entryMade(record, 0, doc);
     } catch (error) {
       this._seams.log('warn', `A resource timing entry was not made: ${error}`);
     }
@@ -29092,7 +29203,11 @@ export class DomHost {
 
   /** A resource timing entry told, its times moved from `later` before this
    *  thread's clock to the realm's own. */
-  private _entryMade(record: ResourceEntryRecord, later = 0): void {
+  private _entryMade(
+    record: ResourceEntryRecord,
+    later = 0,
+    doc: Document = this.document,
+  ): void {
     const moved = later - this.clockFrom;
     if (moved) {
       for (const key of ENTRY_TIMES) {
@@ -29100,7 +29215,10 @@ export class DomHost {
         if (record[key]) record[key] = Math.max(record[key] + moved, 0.005);
       }
     }
-    this.entries?.call('__resourceTiming', [record]);
+    this.entries?.call('__resourceTiming', [
+      record,
+      doc === this.document ? 0 : this.idOf(doc),
+    ]);
   }
 
   /** A resource the document's host fetched for it, timed as it went
@@ -29108,7 +29226,13 @@ export class DomHost {
   resourceTimed(
     clock: ResourceClock,
     context: Omit<ResourceContext, 'origin'>,
+    /** A frame's document with no realm of its own, which asked for it. */
+    frame?: Document,
   ): void {
+    if (frame) {
+      this._markTiming(clock, context, frame);
+      return;
+    }
     // a preload a render-blocking sheet or script took up is that one's
     // fetch, and blocks as it does
     if (

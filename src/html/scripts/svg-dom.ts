@@ -1311,6 +1311,8 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
     const space = (): void => {
       while (i < text.length && /[\s,]/.test(text[i])) i += 1;
     };
+    // a comma before the first number is an error
+    if (/^\s*,/.test(text)) return out;
     const number = (): number | null => {
       NUMBER_AT.lastIndex = i;
       const m = NUMBER_AT.exec(text);
@@ -1419,11 +1421,10 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
     }
   };
   const stringsOf = (raw: string, state: Any): string[] =>
+    // a set of comma-separated tokens keeps an empty one (HTML 2.3.8), so
+    // an attribute of nothing is one of them
     state.separator === ','
-      ? raw
-          .split(',')
-          .map((w) => w.trim())
-          .filter(Boolean)
+      ? raw.split(',').map((w) => w.trim())
       : raw.split(/\s+/).filter(Boolean);
   /** An item a list is handed, as the list holds it: a copy where it is
    *  anything's already (SVG 2, 4.5.5, "newItem" steps). */
