@@ -791,6 +791,7 @@ export function collapseFonts<
       if (
         name === 'font' &&
         width !== undefined &&
+        systemFontOf(width) === null &&
         !WIDTHS.includes(width.trim().toLowerCase())
       ) {
         continue;
