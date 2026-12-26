@@ -8236,7 +8236,7 @@ test("a classic script's import() is fetched under its fetch options, its nonce 
   assert.equal(doc.text('out'), 'v eval', doc.logs.join('\n'));
 });
 
-test("a string handed to a timer is run as the script that set it, whose base URL and nonce its import() has", async () => {
+test('a string handed to a timer is run as the script that set it, whose base URL and nonce its import() has', async () => {
   // HTML 8.6, the timer initialization steps, step 9: the initiating
   // script's. WPT's dynamic-import/string-compilation-*
   const value = (name: string) => `export const name = '${name}';`;
@@ -8273,11 +8273,7 @@ test("a string handed to a timer is run as the script that set it, whose base UR
     },
   );
   await settled(doc, 'out', (text) => text !== '');
-  assert.equal(
-    doc.text('out'),
-    '3 2 landed lib module',
-    doc.logs.join('\n'),
-  );
+  assert.equal(doc.text('out'), '3 2 landed lib module', doc.logs.join('\n'));
 });
 
 test("an import map's keys are URLs as specifiers are, and a key mapped to nothing or a step above a prefix is an error no other map is asked past", async () => {
