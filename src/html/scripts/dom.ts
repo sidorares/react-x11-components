@@ -1267,6 +1267,30 @@ export function installDom(
   /** The event a window's global is handling (DOM 2.10, `window.event`):
    *  none of a listener in a shadow tree's. */
   let currentEvent: Any = undefined;
+  /** And of each frame's window of no realm of its own: it is the window of
+   *  the callback that handles it, whichever window dispatched it. */
+  const FRAME_EVENTS = new WeakMap<object, Any>();
+  /** The frames' documents, of no realm of their own, whose scripts ran in
+   *  this one: a function of theirs is told from none of the page's, so
+   *  their windows' `event` is the page's. */
+  const FRAME_SCRIPTED = new WeakSet<object>();
+  /** The globals of this page's other realms, which this one reaches. */
+  const foreignRealms = new WeakSet<object>();
+  /** Set the event a callback's window handles, and answer what it was: this
+   *  realm's (null), a frame's of no realm of its own, or another realm's. */
+  const handles = (where: Any, event: Any): Any => {
+    if (where === null) {
+      const was = currentEvent;
+      currentEvent = event;
+      return was;
+    }
+    if (foreignRealms.has(where)) return where.__eventHere(event);
+    const was = FRAME_EVENTS.get(where);
+    FRAME_EVENTS.set(where, event);
+    return was;
+  };
+  /** The window a callback is of, as `handles` takes it. */
+  let callbackWindow: (fn: Any) => Any = () => null;
 
   /** An event's attributes are accessors on `Event.prototype`, as WebIDL
    *  makes every attribute, over state of the event's own that only the
@@ -3062,16 +3086,19 @@ export function installDom(
     }
     // what runs is the list as it was: one a listener adds is not heard
     const listeners = list?.length ? list.slice() : NO_LISTENERS;
-    const was = currentEvent;
-    if (!(step.flags & IN_SHADOW_TREE)) currentEvent = event;
+    const inShadow = (step.flags & IN_SHADOW_TREE) !== 0;
     // a handler is a listener in the place it was first set in
     // (`activateHandler`), but for an `on…` attribute the parser set, which
     // has had the first place since before anything could listen
     if (!capture && !listeners.some((l) => l.handler) && listenersRun(target)) {
+      const where = inShadow
+        ? undefined
+        : callbackWindow(handlerOf(target, event._type));
+      const was = where === undefined ? undefined : handles(where, event);
       if (runHandler(target, self, event) && top) call('microtaskCheckpoint');
+      if (where !== undefined) handles(where, was);
       if (event._stopNow) {
         event._type = modern;
-        currentEvent = was;
         return;
       }
     }
@@ -3081,10 +3108,19 @@ export function installDom(
       // asked at each listener, since one may remove the frame the target
       // or the next callback is of
       if (!listenersRun(target)) break;
+      if (!l.handler && !callbackRuns(l.fn)) continue;
+      // the event of the window the callback is of, while it runs and what
+      // it throws is reported
+      const where = inShadow
+        ? undefined
+        : callbackWindow(l.handler ? handlerOf(target, event._type) : l.fn);
+      const was = where === undefined ? undefined : handles(where, event);
       if (l.handler) {
-        if (!runHandler(target, self, event)) continue;
-      } else if (!callbackRuns(l.fn)) continue;
-      else {
+        if (!runHandler(target, self, event)) {
+          if (where !== undefined) handles(where, was);
+          continue;
+        }
+      } else {
         if (l.once) list!.splice(list!.indexOf(l), 1);
         event._passive = l.passive;
         try {
@@ -3108,11 +3144,11 @@ export function installDom(
       }
       // the callback's own, so `window.event` is still the event in it
       if (top) call('microtaskCheckpoint');
+      if (where !== undefined) handles(where, was);
       event._passive = false;
       if (event._stopNow) break;
     }
     event._type = modern;
-    currentEvent = was;
   };
   /** The legacy names a trusted event is heard by where its own is not
    *  listened for (`invoke`). */
@@ -21491,6 +21527,7 @@ export function installDom(
     if (!win) return undefined;
     const was = entryFrameDocument;
     entryFrameDocument = doc;
+    FRAME_SCRIPTED.add(doc);
     try {
       return new NativeFunction(
         'window',
@@ -22029,6 +22066,11 @@ export function installDom(
       origin: () => str(call('originOfDocument', current._id)),
       crossOriginIsolated: () =>
         call('crossOriginIsolated', current._id) === true,
+      // the event its own callbacks handle (`handles`)
+      event: () =>
+        FRAME_EVENTS.get(target) ??
+        FRAME_EVENTS.get(proxy) ??
+        (FRAME_SCRIPTED.has(current) ? currentEvent : undefined),
       // its document's navigation entry, the page's for the rest
       performance: () => framePerformanceOf(frame, current),
       // its own session history (`makeSession`), made as it is asked for
@@ -41065,6 +41107,25 @@ export function installDom(
       return false;
     }
   };
+  callbackWindow = (fn: Any): Any => {
+    if (fn === null || (typeof fn !== 'object' && typeof fn !== 'function')) {
+      return null;
+    }
+    const made = FUNCTION_WINDOWS.get(fn) ?? HANDLER_WINDOWS.get(fn);
+    if (made) return made;
+    try {
+      const proto = Object.getPrototypeOf(fn);
+      const F =
+        typeof fn === 'function'
+          ? proto?.constructor
+          : proto?.constructor?.constructor;
+      if (typeof F !== 'function' || F === Function) return null;
+      const global = FOREIGN_GLOBALS.get(F);
+      return global && foreignRealms.has(global) ? global : null;
+    } catch {
+      return null;
+    }
+  };
   /** A document's child navigables' containers, in tree order, which its
    *  window's `length` and indices count (HTML 7.2.3.3): none where it is
    *  not fully active, a removed frame's. */
@@ -48511,8 +48572,12 @@ export function installDom(
     entry.duration = at;
     queueEntry(entry);
   };
+  /** The resource timing entries of what each frame's document with no
+   *  realm of its own fetched (`__resourceTiming`). */
+  const frameResources = new WeakMap<object, Any[]>();
   /** A frame's `performance` where its document has no realm of its own:
-   *  the page's, but for the navigation entry, which is its document's. */
+   *  the page's, but for the entries of its navigation and of what it
+   *  fetched, which are its document's. */
   const framePerformances = new WeakMap<object, Any>();
   const framePerformanceOf = (frame: Any, doc: Any): Any => {
     let made = framePerformances.get(doc);
@@ -48525,8 +48590,12 @@ export function installDom(
         session?.arrived?.type ?? null,
       );
     };
-    const own = (): Any[] => [nav()];
+    const own = (): Any[] => [nav(), ...(frameResources.get(doc) ?? [])];
     made = Object.create(G.performance, {
+      clearResourceTimings: {
+        value: () => void frameResources.delete(doc),
+        configurable: true,
+      },
       getEntries: { value: own, configurable: true },
       getEntriesByType: {
         value: (type: Any) => entryList(own()).getEntriesByType(type),
@@ -76795,8 +76864,16 @@ export function installDom(
   });
   // an entry the host made of a fetch the document made (`resource-timing.ts`)
   entry('__resourceTiming', () => {
-    const [record] = input();
-    resourceTiming.internals.add(record);
+    const [record, id] = input();
+    // what a frame's document with no realm of its own fetched is read in
+    // its window (`framePerformanceOf`)
+    const doc = id && wrap(id);
+    if (doc) {
+      const held = frameResources.get(doc);
+      const entry = resourceTiming.internals.made(record);
+      if (held) held.push(entry);
+      else frameResources.set(doc, [entry]);
+    } else resourceTiming.internals.add(record);
     return true;
   });
   // what came of a `fetch`
@@ -77747,6 +77824,7 @@ export function installDom(
     const own = FRAME_OWN;
     const was = entryFrameDocument;
     entryFrameDocument = doc;
+    FRAME_SCRIPTED.add(doc);
     try {
       new NativeFunction(
         'window',
@@ -77837,6 +77915,13 @@ export function installDom(
   });
   // whether this realm's document is fully active, which another realm asks
   // of a listener's callback of this one's (`callbackRuns`)
+  // the event a callback of this realm's another one runs handles
+  Object.defineProperty(G, '__eventHere', {
+    value: (event: Any): Any => handles(null, event),
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
   Object.defineProperty(G, '__fullyActiveHere', {
     value: () => realmActive(),
     configurable: false,
@@ -77919,7 +78004,12 @@ export function installDom(
       // (`callbackRuns`), known by its `Function` as it was handed over
       try {
         const F = global?.Function;
-        if (typeof F === 'function') FOREIGN_GLOBALS.set(F, global);
+        if (typeof F === 'function') {
+          FOREIGN_GLOBALS.set(F, global);
+          if (typeof global.__eventHere === 'function') {
+            foreignRealms.add(global);
+          }
+        }
       } catch {}
       crossLinked.delete(Number(id));
     }
