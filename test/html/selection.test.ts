@@ -11,14 +11,18 @@ import {
   screen,
 } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
+import type { Text } from 'domhandler';
+import type { BoxTree } from '../../src/html/layout/boxes.js';
 import { Html } from '../../src/index.js';
 import { HtmlViewNode } from '../../src/html/index.js';
+import { pointOfUnit, unitOfPoint } from '../../src/html/dom-text.js';
 import { cocoaShapedLayout } from '../cocoa-shaped.js';
 import type { ShapedLayout } from '../cocoa-shaped.js';
 import {
   FONTS,
   boxOf,
   drawnText,
+  findById,
   h,
   linesOf,
   metric,
@@ -988,6 +992,48 @@ metric(
       surface.selectedText().replace(/\s+/g, ''),
       'BeforeInnerAfter',
     );
+  },
+);
+
+metric(
+  'a point in text a case made longer or shorter is at the letter it is before',
+  async () => {
+    // it was as many letters into the drawn text as into the node's, so a
+    // selection of a Greek capital that loses its tonos took the letter
+    // after it (WPT's text-transform-upperlower-106)
+    const { node } = await render(
+      '<style>p{text-transform:uppercase}</style>' +
+        '<p id="el" lang="el">\u03b9\u0308\u0301\u03c1\u03b1</p>' +
+        '<p id="de">stra\u00dfe \ufb01n</p>' +
+        '<p id="lt" lang="lt">i\u0307\u0303b</p>' +
+        '<p id="cap" style="text-transform:capitalize">\u00dfa b</p>' +
+        '<p id="low" style="text-transform:lowercase">\u0130B</p>',
+    );
+    const el = view(node);
+    const { _tree: tree } = el as unknown as { _tree: BoxTree };
+    const drawn = (id: string, from: number, to: number): string => {
+      const text = findById(el.document, id)!.firstChild as Text;
+      const at = (offset: number) => unitOfPoint(tree, text, offset);
+      for (const offset of [from, to]) {
+        // and back again
+        const back = pointOfUnit(tree, at(offset), offset > 0);
+        assert.equal(back?.node, text, id);
+        assert.equal(back?.offset, offset, `${id} ${offset}`);
+      }
+      return tree.text.slice(at(from), at(to));
+    };
+    assert.equal(drawn('el', 0, 3), '\u0399\u0308', 'a tonos dropped');
+    assert.equal(drawn('el', 3, 4), '\u03a1', 'and the letter after it');
+    assert.equal(drawn('de', 4, 5), 'SS');
+    assert.equal(drawn('de', 5, 6), 'E');
+    assert.equal(drawn('de', 7, 8), 'FI');
+    assert.equal(drawn('de', 8, 9), 'N');
+    assert.equal(drawn('lt', 0, 3), 'I\u0303', 'a dot dropped');
+    assert.equal(drawn('lt', 3, 4), 'B');
+    assert.equal(drawn('cap', 0, 1), 'Ss');
+    assert.equal(drawn('cap', 1, 2), 'a');
+    assert.equal(drawn('low', 0, 1), 'i\u0307');
+    assert.equal(drawn('low', 1, 2), 'b');
   },
 );
 

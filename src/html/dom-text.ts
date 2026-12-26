@@ -7,6 +7,8 @@
 import type { AnyNode, ChildNode, Element, Text } from 'domhandler';
 import { isTag, isText } from 'domhandler';
 import type { BoxTree, TextSource } from './layout/boxes.js';
+import { languageOf } from './css/cascade.js';
+import { lowerIn, tailoredLanguage, upperIn } from './css/text-transform.js';
 import {
   ShadowRoot,
   flatChildrenOf,
@@ -16,6 +18,47 @@ import {
 
 const isSpace = (c: number): boolean =>
   c === 32 || c === 9 || c === 10 || c === 13 || c === 12;
+
+/** A mark that sits on the letter before it, which a case may compose with
+ *  it, drop or leave: a Greek capital's tonos. */
+const isMark = (c: number): boolean => c >= 0x300 && c <= 0x36f;
+
+const isHigh = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
+
+/**
+ * How many units of a node's data at `i` came to how many of its text at
+ * `j`, where a `text-transform` changed the letter there: its upper, lower
+ * or title case in the node's language or in none, which may be longer than
+ * the letter and its marks, as `SS` is than `ß`, or shorter, as a Greek
+ * capital is without its tonos. A character for a character otherwise, as
+ * `full-width` and `math-auto` are.
+ */
+function changedAt(
+  data: string,
+  i: number,
+  text: string,
+  j: number,
+  lang: string | null,
+): [number, number] {
+  let end = i + (isHigh(data.charCodeAt(i)) ? 2 : 1);
+  while (end < data.length && isMark(data.charCodeAt(end))) end += 1;
+  const letter = data.slice(i, end);
+  for (const of of lang ? [lang, null] : [null]) {
+    const upper = upperIn(letter, of);
+    const first = String.fromCodePoint(upper.codePointAt(0)!);
+    const title = first + upper.slice(first.length).toLowerCase();
+    for (const form of [upper, lowerIn(letter, of), title]) {
+      if (!text.startsWith(form, j)) continue;
+      // and no part of a letter with marks the text goes on with
+      if (isMark(text.charCodeAt(j + form.length))) continue;
+      return [letter.length, form.length];
+    }
+  }
+  return [
+    isHigh(data.charCodeAt(i)) ? 2 : 1,
+    isHigh(text.charCodeAt(j)) ? 2 : 1,
+  ];
+}
 
 /**
  * Walk a text node's data and the text it came to side by side, to `offset`
@@ -30,14 +73,19 @@ function walk(
   /** Past the white space collapsed away where the walk stops, to the
    *  letter it is drawn before. */
   pastCollapsed = false,
+  /** The language a case is tailored for in the node (`tailoredLanguage`),
+   *  asked where one changed a letter to other than one. */
+  language: () => string | null = () => null,
 ) {
   let i = 0;
   let j = 0;
+  let lang: string | null | undefined;
   while (inData ? i < offset : j < offset) {
     if (i >= data.length) break;
     const c = data.charCodeAt(i);
     const d = text.charCodeAt(j);
-    if (c === d && !isSpace(c)) {
+    const marked = isMark(data.charCodeAt(i + 1));
+    if (c === d && !isSpace(c) && !marked) {
       i += 1;
       j += 1;
       continue;
@@ -59,9 +107,18 @@ function walk(
       } else i += 1; // collapsed away
       continue;
     }
-    // a letter `text-transform` changed
-    i += 1;
-    j += 1;
+    // a letter `text-transform` changed, or may have
+    if (c < 0x80 && d < 0x80 && !marked) {
+      i += 1;
+      j += 1;
+      continue;
+    }
+    if (lang === undefined) lang = language();
+    const [from, to] = changedAt(data, i, text, j, lang);
+    // a place inside it is as far into what it came to
+    if (inData && offset < i + from) j += Math.min(offset - i, to);
+    else j += to;
+    i += from;
   }
   while (
     pastCollapsed &&
@@ -73,6 +130,14 @@ function walk(
     i += 1;
   }
   return inData ? Math.min(j, text.length) : Math.min(i, data.length);
+}
+
+/** The language a node's text is cased for, where it has rules of its own. */
+function languageIn(node: Text): () => string | null {
+  return () => {
+    const el = flatParentOf(node);
+    return el && isTag(el) ? tailoredLanguage(languageOf(el as Element)) : null;
+  };
 }
 
 function sourceOf(tree: BoxTree, node: Text): TextSource | null {
@@ -159,7 +224,12 @@ export function unitOfPoint(
 ): number {
   if (isText(node)) {
     const s = sourceOf(tree, node);
-    if (s) return s.start + walk(node.data, textOf(tree, s), offset, true);
+    if (s) {
+      const text = textOf(tree, s);
+      return (
+        s.start + walk(node.data, text, offset, true, false, languageIn(node))
+      );
+    }
     const after = following(node, true);
     return after ? unitBefore(tree, after, breakAt) : tree.text.length;
   }
@@ -220,6 +290,13 @@ export function pointOfUnit(
   const into = Math.min(unit - s.start, text.length);
   return {
     node: s.node,
-    offset: walk(s.node.data, text, into, false, pastCollapsed && !end),
+    offset: walk(
+      s.node.data,
+      text,
+      into,
+      false,
+      pastCollapsed && !end,
+      languageIn(s.node),
+    ),
   };
 }
