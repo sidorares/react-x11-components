@@ -990,6 +990,46 @@ test('a gradient mixed in another space is drawn within a level or two of the mi
   assert.ok(worst <= 2, `${worst.toFixed(1)} levels from the mix`);
 });
 
+test('a gradient round the hue is drawn as the two halves of it are, stopped at the colour it has between them', async () => {
+  // WPT's gradient-longer-hue-hsl-001 and three like it compare the two:
+  // each transition was 64 runs whatever its arc, so the whole was cut where
+  // the halves are not, and what lay on a half came to either side of it
+  const pairs = ['hsl', 'lch', 'oklch', 'hwb'].flatMap((space) => [
+    `linear-gradient(to right in ${space} longer hue,#ff0000,#0000ff)`,
+    `linear-gradient(to right in ${space},#ff0000,color-mix(in ${space} longer hue,#ff0000,#0000ff),#0000ff)`,
+  ]);
+  const { node } = await render(
+    '<style>body{margin:0}div{width:200px;height:10px}</style>' +
+      pairs.map((g) => `<div style="background-image:${g}"></div>`).join(''),
+  );
+  const drawn = (await fillsOf(view(node)))
+    .map((f) => f.style as { line?: number[]; stops?: [number, string][] })
+    .filter((f) => f && f.line)
+    .map((g) => g.stops!.map(([at, c]) => [at, parseRgb(c)] as const));
+  assert.strictEqual(drawn.length, pairs.length);
+  const at = (stops: (typeof drawn)[number], t: number): number[] => {
+    let j = 1;
+    while (j < stops.length - 1 && stops[j][0] < t) j += 1;
+    const [t0, c0] = stops[j - 1];
+    const [t1, c1] = stops[j];
+    const f = t1 > t0 ? (t - t0) / (t1 - t0) : 0;
+    return c0.map((v, k) => v + (c1[k] - v) * f);
+  };
+  for (let i = 0; i < drawn.length; i += 2) {
+    let worst = 0;
+    for (let x = 0.5; x < 200; x += 1) {
+      const whole = at(drawn[i], x / 200);
+      at(drawn[i + 1], x / 200).forEach((v, k) => {
+        // the colour between them is one of whole levels, and the run either
+        // side of it is off by what that left out
+        if (Math.abs(x - 100) > 2)
+          worst = Math.max(worst, Math.abs(v - whole[k]));
+      });
+    }
+    assert.ok(worst < 0.02, `${pairs[i]}: ${worst} of a level apart`);
+  }
+});
+
 /** A colour's channels, 0 to 255, from a hex or an rgb()/rgba() string. */
 function parseRgb(color: string): number[] {
   const hex = /^#([0-9a-f]{6})$/i.exec(color);
