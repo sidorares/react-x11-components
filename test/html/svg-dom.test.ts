@@ -686,6 +686,63 @@ test("getComputedStyle answers SVG's properties for every element, from rules, s
   );
 });
 
+test("a drawing's lists, enumerations and owners read as SVG 2 has them, and what a reader's language passes over has no box", async () => {
+  // WPT's svg/struct/systemLanguage-parsing and -matching,
+  // SVGPointList-error-handling, SVGAnimatedEnumeration-SVGMarkerElement,
+  // viewBox-invalid-attribute-baseval, SVGElement.ownerSVGElement-01 and
+  // currentScale-outermost
+  assert.deepEqual(
+    await run(
+      'const tags = (v) => [...make("rect", { systemLanguage: v }).systemLanguage].join("|");' +
+        'const lang = navigator.language; const shown = (el) => el.getBoundingClientRect().width > 0;' +
+        'const box = (v) => { const el = make("rect", { width: 5, height: 5 }); if (v !== null) el.setAttribute("systemLanguage", v); return el; };' +
+        'const points = (v) => { const el = make("polyline", { points: v }); return `${el.points.numberOfItems}:${el.getBBox().width}`; };' +
+        'const sw = make("switch"); const kids = ["x-aa", null, null].map((v) => sw.appendChild(box(v)));' +
+        'const m = make("marker"); m.orientType.baseVal = SVGMarkerElement.SVG_MARKER_ORIENT_AUTO_START_REVERSE;' +
+        'const vb = make("svg", { viewBox: "0 0 -100 50" }).viewBox.baseVal;' +
+        'const held = make("foreignObject").appendChild(document.createElementNS(NS, "svg")); const inner = held.appendChild(document.createElementNS(NS, "rect")); held.currentScale = 3;' +
+        'return [tags("en ,fr,,de"), make("rect", { systemLanguage: "" }).systemLanguage.numberOfItems, make("rect").systemLanguage.numberOfItems,' +
+        ' shown(box(lang)), shown(box("x-aa, " + lang + "-sub")), shown(box("x-aa")), shown(box("")), kids.map(shown).join(),' +
+        ' points("1,1 7,1 4,5 2"), points("bogus 1,1 7,1"), points(",1,1 7,1"), m.orientType.baseVal, m.getAttribute("orient"),' +
+        ' vb.width, vb.height, held.ownerSVGElement, inner.ownerSVGElement === held, held.currentScale];',
+    ),
+    [
+      'en|fr||de',
+      1,
+      0,
+      true,
+      true,
+      false,
+      false,
+      'false,true,false',
+      '3:6',
+      '0:0',
+      '0:0',
+      3,
+      'auto-start-reverse',
+      0,
+      0,
+      null,
+      true,
+      3,
+    ],
+  );
+});
+
+test("a drawing's <a> is a link by XLink's href as well, once its own is gone", async () => {
+  // WPT's svg/linking/reftests/href-a-element-attr-change
+  assert.deepEqual(
+    await run(
+      'const a = svg.querySelector("a"); const r = a.firstElementChild; const now = () => a.matches(":link") + " " + getComputedStyle(r).fill;' +
+        'const out = [now()]; a.removeAttribute("href"); out.push(now()); a.removeAttributeNS("http://www.w3.org/1999/xlink", "href"); out.push(now());' +
+        'return out;',
+      '<style>rect { fill: rgb(255, 0, 0) } a:link rect { fill: rgb(0, 128, 0) }</style>' +
+        '<a href="a.html" xlink:href="b.html"><rect width="5" height="5"/></a>',
+    ),
+    ['true rgb(0, 128, 0)', 'true rgb(0, 128, 0)', 'false rgb(255, 0, 0)'],
+  );
+});
+
 test("a drawing's CSS animations are listed and sought as a box's are", async () => {
   // no frame of the document's samples a shape, so `getAnimations()` listed
   // one only where its style had been read (WPT's
@@ -1179,6 +1236,42 @@ test("a chart library's page sets its geometry through baseVal and reads it back
       // WebKit have it; Firefox writes no viewBox where there was none
       [45, 17.5],
       20,
+    ],
+  );
+});
+
+test('a computed `d` is absolute, `23.` is no number, and a move alone is a point', async () => {
+  // WPT's svg/path/property/serialization.svg and d-interpolation-*.svg, and
+  // svg/path/parsing's number-error-trailing-decimal, number-exponent and
+  // moveto-absolute; and svg/styling/invalidation/attribute-style-invalidation
+  assert.deepEqual(
+    await run(
+      'const path = (d) => make("path", { d });' +
+        'const d = (text) => { const p = make("path"); p.style.d = text; return [p.style.d, getComputedStyle(p).d].join(" | "); };' +
+        'const out = [d("path(\'m 10 20 q 30 60 40 50 h 5 z l 1 2 a 3 4 0 1 0 5 6\')"), d("path(\'M 0 0 L 23. 4\')"), getComputedStyle(path("m 1 2 l 3 4")).d];' +
+        'const p = make("path"); const a = p.animate([{ d: "path(\'m 0 0 l 10 10\')" }, { d: "path(\'M 20 20 L 40 60\')" }], 1000); a.pause(); a.currentTime = 500; out.push(getComputedStyle(p).d);' +
+        'const arc = make("path").animate([{ d: "path(\'M 0 0 A 1 1 0 1 0 5 5\')" }, { d: "path(\'M 0 0 A 1 1 0 0 1 5 5\')" }], 1000); arc.pause(); arc.currentTime = 250; out.push(getComputedStyle(arc.effect.target).d);' +
+        'const by = make("rect", { "data-w": "7" }); by.style.strokeWidth = "attr(data-w px)"; out.push(getComputedStyle(by).strokeWidth); by.setAttribute("data-w", "9"); out.push(getComputedStyle(by).strokeWidth);' +
+        'const at = (text) => { const q = path(text); const e = q.getPointAtLength(q.getTotalLength()); return [Math.round(e.x), Math.round(e.y)].join(); };' +
+        'out.push(at("M 10,10 L 50,50 L 23.,100"), at("M0 0L15. 20"), at("M0 0 1.5.5"), at("M 1e+2,2e+1"), at("m5-6"), tried(() => at("")), tried(() => at("L 1 2")));' +
+        'return out;',
+    ),
+    [
+      'path("m 10 20 q 30 60 40 50 h 5 Z l 1 2 a 3 4 0 1 0 5 6") | path("M 10 20 Q 40 80 50 70 H 55 Z L 11 22 A 3 4 0 1 0 16 28")',
+      ' | none',
+      'path("M 1 2 L 4 6")',
+      'path("M 10 10 L 25 35")',
+      // a flag between 1 and 0 is set, and an attr() is the attribute's
+      'path("M 0 0 A 1 1 0 1 1 5 5")',
+      '7px',
+      '9px',
+      '50,50',
+      '0,0',
+      '2,1',
+      '100,20',
+      '5,-6',
+      'throws InvalidStateError',
+      'throws InvalidStateError',
     ],
   );
 });

@@ -907,6 +907,7 @@ export class ScriptRunner {
               this._workerFetch(request, signal, id),
             caches: (origin, ask) =>
               Promise.resolve(this.host.askCaches(origin, ask)),
+            databases: () => this.host.databases(),
             started: (id, init) => this._workerClient(id, init),
             exited: (id) => {
               this._workerClients.get(id)?.detach();
@@ -1191,6 +1192,7 @@ export class ScriptRunner {
           mayIsolate: options.crossOriginIsolation === 'concrete',
         }),
         caches: (origin, ask) => this.host.askCaches(origin, ask),
+        databases: () => this.host.keptDatabases(),
         blob: (url) => this._blobOf(url),
         workerAllowed: (url) => {
           this.host.cspScan();
