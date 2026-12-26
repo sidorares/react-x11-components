@@ -444,7 +444,7 @@ test('a press on the bar of a box that is scaled, turned, fixed or in a vertical
   }
 });
 
- leave room for its classic bars, along its lines and down them", async () => {
+test("a text area's cols and rows leave room for its classic bars, along its lines and down them", async () => {
   // WPT's textarea-scrollbar-sizing-001 and -002
   const areas = (css: string) =>
     [
