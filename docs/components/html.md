@@ -4404,7 +4404,7 @@ past the path's end is not drawn.
 `textLength` spreads an element's characters or, with `lengthAdjust`,
 stretches their glyphs; what reads from right to left is in its order on the
 line and anchored by the side it starts at; and a mark that combines with a
-letter goes with it.
+letter goes with it, as the one glyph the face has of the two.
 
 **A path's `d` is segments to a script** (SVG Paths, `SVGPathData`,
 `src/html/scripts/path-data.ts`). `getPathData()` reads the attribute as
