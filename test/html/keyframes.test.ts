@@ -50,6 +50,54 @@ test("a keyframe-like object's getters are called for its animatable properties 
   assert.deepEqual(out, [order, order]);
 });
 
+test('Web Animations’ interfaces are in Web IDL’s shape', async () => {
+  const out = await inPage(
+    `function threw(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+     var A = Animation.prototype;
+     var a = e.animate(null, { duration: 100, id: 'x' });
+     var ev = new AnimationPlaybackEvent('finish', { currentTime: 5 });
+     return [
+       ['id', 'effect', 'replaceState', 'ready', 'onfinish', 'play', 'commitStyles'].filter(function (k) {
+         return Object.keys(A).indexOf(k) < 0;
+       }),
+       ['getTiming', 'getComputedTiming', 'updateTiming'].filter(function (k) {
+         return Object.keys(AnimationEffect.prototype).indexOf(k) < 0;
+       }),
+       Object.keys(KeyframeEffect.prototype).sort(),
+       [a.id, a.replaceState, Object.keys(a).filter(function (k) { return k[0] !== '_'; })],
+       threw(function () { return A.playState; }),
+       threw(function () { return AnimationTimeline.prototype.currentTime; }),
+       threw(function () { return Document.prototype.timeline; }),
+       threw(function () { new AnimationEffect(); }),
+       threw(function () { new KeyframeEffect(null, null).setKeyframes(); }),
+       KeyframeEffect.length,
+       A.ready instanceof Promise && (A.ready.catch(function () {}), true),
+       [ev.currentTime, ev.timelineTime, Object.keys(ev).join()],
+     ];`,
+  );
+  assert.deepEqual(out, [
+    [],
+    [],
+    [
+      'composite',
+      'getKeyframes',
+      'iterationComposite',
+      'pseudoElement',
+      'setKeyframes',
+      'target',
+    ],
+    ['x', 'active', []],
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    1,
+    true,
+    [5, null, 'isTrusted'],
+  ]);
+});
+
 test('commitStyles writes the values of an element the script made a moment ago', async () => {
   const out = await inPage(
     `var d = document.createElement('div');
@@ -137,6 +185,38 @@ test('getAnimations() takes a pseudo-element, and a document lists only what is 
      ];`,
   );
   assert.deepEqual(out, [1, 1, 2, 2, '::before', 'SyntaxError']);
+});
+
+test('getKeyframes writes a value as CSS serializes it, and one that is none as it was given', async () => {
+  const out = await inPage(
+    `return new KeyframeEffect(e, [{ backgroundColor: 'rgb(1,2,3)', left: 'nonsense', opacity: '.5', '--x': 'A  b' }, {}])
+       .getKeyframes().slice(0, 1).map(function (f) { return [f.backgroundColor, f.left, f.opacity, f['--x'], f.offset, f.easing]; });`,
+  );
+  assert.deepEqual(out, [
+    ['rgb(1, 2, 3)', 'nonsense', '0.5', 'A  b', null, 'linear'],
+  ]);
+});
+
+test('a CSS animation and a transition tell their objects cancel where their element is removed', async () => {
+  const page = await scriptedPage(
+    `<style>@keyframes a { to { opacity: 0; } }</style>
+     <div id="a" style="animation: a 100s"></div>
+     <div id="t" style="transition: opacity 100s; opacity: 1"></div>
+     <script>
+     var a = document.getElementById('a'), t = document.getElementById('t');
+     getComputedStyle(t).opacity;
+     t.style.opacity = '0';
+     var told = [];
+     var note = function (what) { told.push(what); if (told.length === 2) console.log('out ' + told.sort()); };
+     var both = [a, t].map(function (el) {
+       var x = el.getAnimations()[0];
+       x.oncancel = function () { note(x.constructor.name + ' ' + x.playState); };
+       return x.ready;
+     });
+     Promise.all(both).then(function () { a.remove(); t.remove(); });
+     </script>`,
+  );
+  assert.equal(await page.until('out'), 'CSSAnimation idle,CSSTransition idle');
 });
 
 test('an animation-name no @keyframes answers is no animation, a shadow tree’s keyframes its own', async () => {
