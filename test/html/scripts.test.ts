@@ -31664,6 +31664,34 @@ test("a trigger's play resumes what a page paused, plays no finished animation a
   );
 });
 
+test("a text's shadows run and add up as a box's do: from none, in currentColor, a blur no less than nothing, one list after another", async () => {
+  // CSS Text Decoration 3, 4 (WPT's css-transitions/animations/text-shadow-
+  // interpolation and text-shadow-composition): each went over half way
+  const doc = await hosted(
+    '<p id="p" style="color: rgb(0, 128, 0)">x</p><p id="out"></p><script>' +
+      'var p = document.getElementById("p");' +
+      'function at(from, to, time, how) { p.style.textShadow = (how && how.under) || "";' +
+      '  var a = p.animate([{ textShadow: from }, { textShadow: to }], { duration: 100, composite: (how && how.composite) || "replace" });' +
+      '  a.pause(); a.currentTime = time; var said = getComputedStyle(p).textShadow; a.cancel(); return said; }' +
+      'document.getElementById("out").textContent = [' +
+      '  at("none", "rgb(0, 128, 0) 20px 20px 20px", 30),' +
+      '  at("black 10px 10px 10px", "currentColor 10px 10px 10px", 50),' +
+      '  at("black 15px 10px 0px", "rgb(0, 0, 0) 5px 0px 30px, rgb(9, 9, 9) 2px 4px 6px", 50),' +
+      '  at("rgb(100, 100, 100) 10px 20px 30px", "rgb(200, 200, 200) 20px 40px 60px", 50, { composite: "add", under: "rgb(10, 20, 30) 1px 2px 3px" })' +
+      '].join("|");</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      'rgba(0, 128, 0, 0.3) 6px 6px 6px',
+      'rgb(0, 64, 0) 10px 10px 10px',
+      'rgb(0, 0, 0) 10px 5px 15px, rgba(9, 9, 9, 0.5) 1px 2px 3px',
+      'rgb(10, 20, 30) 1px 2px 3px, rgb(150, 150, 150) 15px 30px 45px',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS animation is a CSSAnimation in getAnimations(), on the timeline its style names, one object for its run', async () => {
   const doc = await hosted(
     '<style>@keyframes fade { from { opacity: 0 } }' +
