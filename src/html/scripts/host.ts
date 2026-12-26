@@ -7451,6 +7451,15 @@ export class DomHost {
     if (told && !this._disposed) this._frameDone(frame);
   }
 
+  /** `document.open()` of a frame's document (HTML 8.4.2, "iframe load in
+   *  progress"): opened as its frame hears its `load`, its next is muted,
+   *  and opened again past that before it came, it tells the one of what is
+   *  written now. */
+  private _muteAsOpened(doc: Document): void {
+    if (this._s.loadsFiring.has(doc)) this._s.mutedLoads.add(doc);
+    else this._s.mutedLoads.delete(doc);
+  }
+
   /** A frame hears `load` (HTML 4.8.5, "iframe load event steps"), but for
    *  that of a document a listener of its last one opened and wrote, which
    *  HTML has muted: a page whose `onload` writes the frame's document heard
@@ -14120,6 +14129,7 @@ export class DomHost {
     [
       'openAtEntry',
       function (op, a, b, c, d) {
+        this._muteAsOpened(this.document);
         // no window's initial `about:blank` any more (step 10)
         this.windows?.wrote();
         const entry = this._openedFrom();
@@ -14522,10 +14532,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._openParsers.delete(this._node(a) as Document);
         this._writtenRealms.delete(this._node(a) as Document);
-        // HTML 8.4.2, step 12's "iframe load in progress"
-        if (this._s.loadsFiring.has(this._node(a) as Document)) {
-          this._s.mutedLoads.add(this._node(a) as Document);
-        }
+        this._muteAsOpened(this._node(a) as Document);
         // and what its own parser had yet to read is read by nobody
         parseOf(this._node(a) as Document)?.stop();
         // no initial `about:blank` from here on (HTML 8.4.2, step 10), so

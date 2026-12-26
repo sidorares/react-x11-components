@@ -34074,6 +34074,27 @@ test("a frame's document its onload writes is told no load of its own, so the ha
   );
 });
 
+test("a frame's document its onload writes, written again before that load is due, tells the second", async () => {
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), n = 0;' +
+      'function write(t) { var d = f.contentDocument; d.open(); d.write("<p id=t>" + t + "</p><script>var x;<\\/script>"); d.close(); }' +
+      'f.onload = function () { n++; if (n === 1) { write("one"); setTimeout(function () { write("two"); }, 0); }' +
+      '  else document.getElementById("out").textContent = n + f.contentDocument.getElementById("t").textContent; };' +
+      '</script>',
+    { 'p.html': '<!doctype html><p>p</p><script>var own;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '2two',
+    logs.join('\n'),
+  );
+});
+
 test("a step a frame in a realm of its own takes in its document, a fragment or a pushState, is counted by the page's history.length at once", async () => {
   // HTML 7.4.2.3.3, "finalize a same-document navigation": the step is the
   // traversable's as the frame takes it, where the page read the length
