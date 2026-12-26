@@ -158,6 +158,7 @@ import {
   isSpanner,
   containingParent,
   joinedGeometry,
+  lastRowTop,
   noteLastRow,
   forgetStripStatic,
   restateStripStatic,
@@ -2307,16 +2308,17 @@ function layoutDocumentPass(
       reflectFrame(box, box.contentHeight, translate, moveLine, establishesBFC);
     }
     if (strip) {
+      const through = throughRow(box, containing, strip);
       stripReach.reach(
         box,
         containing,
         strip.geometry.container,
         containingBlockFor,
-        strip.y,
+        lastRowTop(box, strip.geometry),
       );
       cutIntoColumns(
         box,
-        throughRow(box, containing, strip),
+        through,
         (b, dx, dy) => translate(b, dx, dy, () => false),
         clipDownStrip(containing, strip.geometry.container),
         overflowAt(containing),

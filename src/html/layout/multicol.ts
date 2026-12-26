@@ -3051,18 +3051,19 @@ export const stripReach = {
     container: Box,
     /** What a box out of the flow is positioned against. */
     against: (box: Box) => Box | null,
-    /** Where down the strip the box it is positioned against starts. */
-    start: number,
+    /** Where down the strip the last row it may be in starts: the last of
+     *  what it is positioned against (`lastRowTop`). */
+    latest: number,
   ): void {
     if (!this.decided.length) return;
     let entry: (typeof this.decided)[number] | null = null;
     for (const d of this.decided) {
       if (d.box !== container) continue;
-      // at the foot of a row it starts in that one, and not the one after
-      // (WPT's css-multicol/column-balancing-with-span-and-oof-002), but
-      // where what it is positioned against does
+      // at the foot of the last row what it is positioned against is in, it
+      // is of that row, and not of the one after (WPT's css-multicol/
+      // column-balancing-with-span-and-oof-002)
       const top = container.contentY + d.from;
-      if (!entry || top < box.y - EPS || top <= start + EPS) entry = d;
+      if (!entry || top <= Math.min(box.y, latest) + EPS) entry = d;
     }
     if (!entry) return;
     // only where what it is positioned against is in the container's
@@ -3818,6 +3819,16 @@ export function throughRow(
     dy: (c) => (c < made ? geometry.dy(c) : own.dy(c - from)),
     all: geometry,
   };
+}
+
+/** Where down the strip the last row a positioned box goes on into starts,
+ *  once `throughRow` has said which that is. */
+export function lastRowTop(box: Box, geometry: ColumnGeometry): number {
+  const row = HELD_ROW.get(box);
+  const rows = JOINED.get(geometry);
+  return row !== undefined && rows?.[row]
+    ? rows[row].geometry.tops[0]
+    : Infinity;
 }
 
 /** The row a block that starts at a point down the strip starts in: at a
