@@ -168,6 +168,10 @@ export class ShapeAnimations {
   /** Where an element takes up its user space (`getBBox`), for a
    *  `transform-box: fill-box`; null where it cannot be measured. */
   bbox: ((el: Element) => ShapeBox | null) | null = null;
+  /** The size in user units an outermost `<svg>` was laid out at, which its
+   *  style may give it over its attributes; null where it has no box. */
+  laidOut:
+    ((root: Element) => { width: number; height: number } | null) | null = null;
   /** And its stroke bounding box, where it is a container: what is in it
    *  grown by the strokes it has (`strokeBoxOf`), which the rules may give
    *  it (`styles`). */
@@ -277,7 +281,7 @@ export class ShapeAnimations {
       if (at.progress === null) continue;
       const easing = animations.easings[i % animations.easings.length];
       for (const [prop, frames] of tracksOf(rule)) {
-        const span = spanAt(frames, at.progress, easing);
+        const span = spanAt(frames, at.progress, easing, at.before);
         if (prop === 'translate' || prop === 'rotate' || prop === 'scale') {
           const listOf = (text: string | null | undefined) =>
             this._transformOf(individualTransform(prop, text ?? null), ctx);
@@ -507,15 +511,51 @@ export class ShapeAnimations {
     if (view.length === 4 && view.every(Number.isFinite)) {
       return { x: 0, y: 0, width: view[2], height: view[3] };
     }
-    const width = parseFloat(root.attribs.width ?? '');
-    const height = parseFloat(root.attribs.height ?? '');
+    return { x: 0, y: 0, ...this._viewportSize(root) };
+  }
+
+  /** The size of the viewport an `<svg>` with no `viewBox` makes, in its
+   *  user units: the outermost's as it was laid out, and another's of the
+   *  viewport around it, all of which it fills where it says nothing. */
+  private _viewportSize(svg: Element): { width: number; height: number } {
+    let outer: Element | null = null;
+    for (let at = svg.parent; at?.type === 'tag'; at = at.parent) {
+      if ((at as Element).name.toLowerCase() === 'svg') {
+        outer = at as Element;
+        break;
+      }
+    }
+    const laid = outer ? null : (this.laidOut?.(svg) ?? null);
+    if (laid && laid.width > 0 && laid.height > 0) return laid;
+    const width = (svg.attribs.width ?? '').trim();
+    const height = (svg.attribs.height ?? '').trim();
+    let around = { width: 300, height: 150 };
+    if (outer && (sizedBy(width) || sizedBy(height))) {
+      const view = (outer.attribs.viewBox ?? outer.attribs.viewbox ?? '')
+        .trim()
+        .split(/[\s,]+/)
+        .map(Number);
+      around =
+        view.length === 4 && view.every(Number.isFinite)
+          ? { width: view[2], height: view[3] }
+          : this._viewportSize(outer);
+    }
+    const along = (value: string, of: number): number => {
+      const n = parseFloat(value);
+      if (!Number.isFinite(n)) return of;
+      return value.endsWith('%') ? (n / 100) * of : n;
+    };
     return {
-      x: 0,
-      y: 0,
-      width: Number.isFinite(width) ? width : 300,
-      height: Number.isFinite(height) ? height : 150,
+      width: along(width, around.width),
+      height: along(height, around.height),
     };
   }
+}
+
+/** Whether a viewport's side is of the viewport around it: a percentage of
+ *  it, or all of it where the `<svg>` says nothing. */
+function sizedBy(value: string): boolean {
+  return value.endsWith('%') || !Number.isFinite(parseFloat(value));
 }
 
 /** The elements whose stroke box is what they hold's (`strokeBoxOf`). */

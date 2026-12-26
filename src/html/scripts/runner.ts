@@ -86,6 +86,7 @@ import type {
   FetchResponse,
   FramePost,
   HostSeams,
+  ModuleOptions,
   WorkerInit,
 } from './host.js';
 import type { Popup, PopupAsk } from './popups.js';
@@ -115,6 +116,7 @@ import {
   requestsOriginKeying,
 } from './agent-cluster.js';
 import type {
+  HtmlSessionEntry,
   HtmlSessionHistory,
   SessionArrival,
   SessionRecord,
@@ -254,16 +256,6 @@ interface Queued {
   checkInline?: boolean;
 }
 
-/** A module's fetch options as this runner hands them to the engine, which
- *  keeps them by module (`ModuleReferrer`): the element of its graph's root,
- *  whose CORS setting and nonce its imports are fetched with, and the
- *  referrer policy they are fetched under — the root's `referrerpolicy`, or
- *  what a module's response set in its place. */
-interface ModuleOptions {
-  element: Element | null;
-  policy: string;
-}
-
 /** A script in the in-order list, and its source once it is here. */
 interface InOrder {
   queued: Queued;
@@ -328,6 +320,22 @@ export function openWindowApart(
     (blank, address, windowSeams) =>
       new ScriptRunner(blank, address, windowSeams),
   );
+}
+
+/** The documents of each frame's session that were its `srcdoc`, by their
+ *  numbers: at their parent's address, which their entries have, and loaded
+ *  again from the attribute (`entryAddress`). */
+const SRCDOCS = new WeakMap<HtmlSessionHistory, Set<number>>();
+
+/** What an entry of a frame's session is loaded again from: its address, or
+ *  `about:srcdoc` for one of a `srcdoc` document (HTML 7.4.1.2, the entry's
+ *  document state's resource). Sent to its address, the frame showed the page
+ *  it is in. */
+function entryAddress(
+  session: HtmlSessionHistory,
+  entry: HtmlSessionEntry,
+): string {
+  return SRCDOCS.get(session)?.has(entry.document) ? 'about:srcdoc' : entry.url;
 }
 
 /**
@@ -396,9 +404,10 @@ export function frameSeams(
     },
     reload: () => {
       session.reload();
+      const { current } = session;
       host.navigateFrame(
         frame,
-        session.current?.url ?? url,
+        current ? entryAddress(session, current) : url,
         null,
         '',
         'reload',
@@ -410,7 +419,10 @@ export function frameSeams(
       const to = session.go(delta);
       // a step to another document's entry, which keeps what that entry was
       // made with: a blank's origin is not the stepping document's
-      if (to) host.navigateFrame(frame, to.url, null, '', 'traverse');
+      if (to) {
+        const at = entryAddress(session, to);
+        host.navigateFrame(frame, at, null, '', 'traverse');
+      }
     },
     // nothing of the window it is in is a frame's
     popup: null,
@@ -532,16 +544,21 @@ export class ScriptRunner {
     // window's opener, or the document a tab was opened from — or nothing,
     // the host's own navigation
     const sentBy = popup?.source ?? _options.sentBy;
-    // a document in a window of no opener is referred by what sent the
-    // window here, under that document's policy (HTML 7.4.2.2; Referrer
-    // Policy 3, 8.3): a tab a page opened, or the page's own window sent on.
-    // A popup's is its opener's (`WindowSlot`), and a frame's its own
-    if (!popup && !_link && _options.sentBy?.referrer) {
+    // a document is referred by what sent the window here, under that
+    // document's policy (HTML 7.4.2.2; Referrer Policy 3, 8.3): a tab a page
+    // opened, or a page's own window sent on; one a step or a reload makes
+    // again by what first did. A window's first document is its opener's
+    // (`WindowSlot.adopt`), and a frame's its own
+    const referring =
+      arrival?.type === 'traverse' || arrival?.type === 'reload'
+        ? arrival.sentBy
+        : _options.sentBy;
+    if (!_link && (!popup || popup.referred) && referring?.referrer) {
       this.host.referrer =
         determineReferrer(
-          _options.sentBy.referrer,
+          referring.referrer,
           url,
-          _options.sentBy.referrerPolicy ?? '',
+          referring.referrerPolicy ?? '',
         ) ?? '';
     }
     const sent =
@@ -751,6 +768,7 @@ export class ScriptRunner {
     this.engine = new ScriptEngine(this.host.bridge, {
       timeout: _options.timeout ?? SCRIPT_TIMEOUT_MS,
       onTimeout: _options.onTimeout,
+      sharedMemory: () => this.host.memoryCluster(),
       log: _options.log,
       settled: () => this.host.settled(),
       evaluating: (on) => {
@@ -767,6 +785,7 @@ export class ScriptRunner {
         return this._scriptFrom(url, null, true, type, element, null, {
           referrer: from?.url,
           policy: held?.policy ?? '',
+          integrity: held?.integrity,
         }).then(
           (s) =>
             s && {
@@ -1138,6 +1157,7 @@ export class ScriptRunner {
           language: options.language,
           globalPrivacyControl: options.globalPrivacyControl,
           keySecrets: this.host.keySecretsOf(),
+          mayIsolate: options.crossOriginIsolation === 'concrete',
         }),
         caches: (origin, ask) => this.host.askCaches(origin, ask),
         blob: (url) => this._blobOf(url),
@@ -1455,6 +1475,14 @@ export class ScriptRunner {
       // takes the place of its last entry (`takeFrameReplace`)
       if (session && this.host.takeFrameReplace(frame)) session.replace();
       const arrival = session ? arriveAt(session, url, seams.redirects) : null;
+      if (
+        session &&
+        arrival &&
+        this.host.frameAddressOf(frame) === 'about:srcdoc'
+      ) {
+        const kept = SRCDOCS.get(session) ?? new Set<number>();
+        SRCDOCS.set(session, kept.add(arrival.doc));
+      }
       seat = Object.assign(made, {
         runner: new ScriptRunner(
           document,
@@ -1721,7 +1749,14 @@ export class ScriptRunner {
       };
       if (!this._preparedLater(request, prepare)) prepare();
     }
-    if (request.src) {
+    // a module the realm's map has, an `import()`'s or a preload's, is this
+    // script's with no request of its own, and the engine takes it from there
+    const mapped =
+      module && request.src ? this.engine.mappedModule(request.src) : null;
+    if (mapped) {
+      queued.base = request.src!;
+      queued.source = mapped.then((came) => (came ? '' : null));
+    } else if (request.src) {
       queued.base = request.src;
       queued.source = request.src.startsWith('blob:')
         ? Promise.resolve(
@@ -2384,6 +2419,13 @@ export class ScriptRunner {
     this._workers?.freeze();
   }
 
+  /** The documents the window's session keeps to show again go, and are
+   *  loaded again where they are gone back to (`./session.ts`). */
+  forgetKept(): void {
+    const { session } = this.topmost._options;
+    if (session) forgetKept(session);
+  }
+
   /** Something a frozen document cannot go on with came to it: it goes, as
    *  one the cache drops, with the page it is in, which a frame's document
    *  is kept as a part of. It is told nothing (`dispose`). */
@@ -2661,8 +2703,13 @@ export class ScriptRunner {
     worklet: { destination: string; credentials: string } | null = null,
     /** A module another imports: the importer's URL, its referrer, and the
      *  referrer policy the importer's response set, if any, which its own
-     *  `referrerpolicy` gives way to. */
-    imported: { referrer?: string; policy: string } | null = null,
+     *  `referrerpolicy` gives way to; or one a link preloads, with the
+     *  `integrity` its body is held to. */
+    imported: {
+      referrer?: string;
+      policy: string;
+      integrity?: string;
+    } | null = null,
   ): Promise<{
     text: string;
     muted: boolean;
@@ -2670,6 +2717,7 @@ export class ScriptRunner {
     url: string;
   } | null> {
     const origin = this.host.origin;
+    const metadata = element?.attribs.integrity ?? imported?.integrity ?? '';
     // a module imported is fetched with its graph's root's CORS setting
     // (HTML's "descendant script fetch options")
     const set = corsSetting((element ?? referring)?.attribs.crossorigin);
@@ -2710,7 +2758,7 @@ export class ScriptRunner {
         (type === 'javascript' ? 'script' : type === 'css' ? 'style' : type),
       nonce:
         element || referring ? this.host.nonceOf((element ?? referring)!) : '',
-      integrity: element?.attribs.integrity ?? '',
+      integrity: metadata,
       parserInserted: !!element && !!parserDocumentOf(element),
     };
     if (!this.host.csp.request(csp, element)) return null;
@@ -2757,8 +2805,7 @@ export class ScriptRunner {
     // error (SRI 3.3.5), as is one that cannot be checked, another origin's
     // with no CORS; a script's that is is reported by hash where a policy
     // asks (CSP 3, "potentially report hash")
-    const integrity = element?.attribs.integrity ?? '';
-    if (integrity && !integrityMatches(integrity, judged.text, !judged.muted)) {
+    if (metadata && !integrityMatches(metadata, judged.text, !judged.muted)) {
       return null;
     }
     if (csp.destination === 'script' && this.host.csp.policies.length) {

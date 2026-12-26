@@ -70,10 +70,11 @@ export interface SvgPlace {
 const MEASURING_USES = new Set<Element>();
 
 /** What a drawing holds and does not draw: it is drawn by what names it. */
-const NEVER_DRAWN = /^(defs|symbol|clippath|mask|marker|pattern)$/;
+const NEVER_DRAWN =
+  /^(defs|symbol|clippath|mask|marker|pattern|lineargradient|radialgradient|filter|desc|title|metadata|style|script|view)$/;
 /** Whether an element is one nothing renders (SVG 2, w3c/svgwg#1018), which
- *  has a box of nothing. */
-function unrendered(el: Element, measure: SvgMeasure): boolean {
+ *  has a box of nothing, and is no focusable area. */
+export function unrendered(el: Element, measure: SvgMeasure): boolean {
   for (let at: Element | null = el; at; at = at.parent as Element | null) {
     if (!(at instanceof Element) || isSvg(at)) return measure.hidden(el);
     // what a `<use>` draws is drawn wherever it is kept
@@ -1028,6 +1029,19 @@ interface Pen {
 /** What a text element and the `<tspan>`s in it take up. Each line, a `x`
  *  or a `y` starts a new one, is anchored by itself. */
 function textBox(el: Element, measure: SvgMeasure): Box | null {
+  // a `<tspan>`'s is where its text writes it, after what comes before it:
+  // laid out alone, it started at the text's corner (WPT's css/cssom-view/
+  // cssom-getBoundingClientRect-003)
+  const root = textRootOf(el);
+  if (root && root !== el) {
+    let box: Box | null = null;
+    for (const run of textRuns(root, measure)) {
+      let at: AnyNode | null = run.el;
+      while (at && at !== el) at = at.parent;
+      if (at) box = union(box, run.box);
+    }
+    return box;
+  }
   const pen: Pen = { x: 0, y: 0, box: null };
   const anchorOf = (at: Element): string => {
     for (let up: AnyNode | null = at; up; up = up.parent) {
@@ -1267,6 +1281,11 @@ export interface PlacedChar {
   rotate: number;
   /** Whether it runs down. */
   vertical: boolean;
+  /** The `Text` it is of, and where it starts there and how long it is, in
+   *  UTF-16 code units. */
+  node: Text;
+  at: number;
+  units: number;
 }
 /** The text element an element of text is in. */
 function textRootOf(el: Element): Element | null {
@@ -1289,15 +1308,26 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
   const root = textRootOf(el);
   if (!root) return [];
   // the characters, each with the elements around it and its index in each
-  const chars: Array<{ ch: string; chain: Element[] }> = [];
+  const chars: Array<{
+    ch: string;
+    chain: Element[];
+    node: Text;
+    at: number;
+    units: number;
+  }> = [];
   let space = true;
   const collect = (at: Element, chain: Element[]): void => {
     for (const kid of at.children) {
       if (kid instanceof Text) {
-        for (const ch of kid.data.replace(/[\n\r]/g, '').replace(/\t/g, ' ')) {
+        let at = 0;
+        for (const c of kid.data) {
+          const start = at;
+          at += c.length;
+          if (c === '\n' || c === '\r') continue;
+          const ch = c === '\t' ? ' ' : c;
           if (ch === ' ' && space) continue;
           space = ch === ' ';
-          chars.push({ ch, chain });
+          chars.push({ ch, chain, node: kid, at: start, units: c.length });
         }
       } else if (kid instanceof Element && !measure.hidden(kid)) {
         collect(kid, [...chain, kid]);
@@ -1371,7 +1401,9 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     if (y !== undefined) pen.y = y;
     pen.x += valueFor(i, c.chain, 'dx') ?? 0;
     pen.y += valueFor(i, c.chain, 'dy') ?? 0;
-    const run = measure.text(owner, c.ch);
+    // a space alone is a line's end to a text engine, and of no width there:
+    // it is as wide as a space that ends no line
+    const run = measure.text(owner, c.ch === ' ' ? '\u00a0' : c.ch);
     // down a line every character takes an em, as a sideways glyph does
     const advance = vertical ? measure.fontSize(owner) : run.width;
     out.push({
@@ -1383,6 +1415,9 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
       descent: run.descent,
       rotate: rotateFor(i, c.chain),
       vertical,
+      node: c.node,
+      at: c.at,
+      units: c.units,
     });
     if (vertical) pen.y += advance;
     else pen.x += advance;
@@ -1415,6 +1450,61 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
   if (root === el) return out;
   // an element's own: the characters it holds, those of what is in it too
   return out.filter((_, i) => chars[i].chain.includes(el));
+}
+
+/**
+ * Where the parts of an SVG text's `Text`s a range holds are drawn, in the
+ * document's CSS pixels: a rectangle a run of characters on one line, each
+ * its em cell, through the text's matrices (CSSOM View 6.2). Null for a
+ * `Text` in no SVG text, or none of whose characters are laid out.
+ */
+export function svgTextRects(
+  parts: readonly { node: Text; from: number; to: number }[],
+  measure: SvgMeasure,
+): Box[] {
+  const placed = new Map<Element, PlacedChar[]>();
+  const out: Box[] = [];
+  for (const { node, from, to } of parts) {
+    const parent = node.parent;
+    const root = parent instanceof Element ? textRootOf(parent) : null;
+    if (!root) continue;
+    let chars = placed.get(root);
+    if (!chars) placed.set(root, (chars = placedChars(root, measure)));
+    const m = screenCtmOf(root, measure);
+    if (!m) continue;
+    let run: Box | null = null;
+    let last: PlacedChar | null = null;
+    for (const c of chars) {
+      if (c.node !== node || c.at + c.units <= from || c.at >= to) continue;
+      const cell: Box = c.vertical
+        ? {
+            x: c.x - (c.ascent + c.descent) / 2,
+            y: c.y,
+            width: c.ascent + c.descent,
+            height: c.advance,
+          }
+        : {
+            x: c.x,
+            y: c.y - c.ascent,
+            width: c.advance,
+            height: c.ascent + c.descent,
+          };
+      const follows: boolean =
+        !!last &&
+        last.vertical === c.vertical &&
+        (c.vertical
+          ? last.x === c.x && Math.abs(last.y + last.advance - c.y) < 0.01
+          : last.y === c.y && Math.abs(last.x + last.advance - c.x) < 0.01);
+      if (run && !follows) {
+        out.push(through(m, run));
+        run = null;
+      }
+      run = union(run, cell);
+      last = c;
+    }
+    if (run) out.push(through(m, run));
+  }
+  return out;
 }
 
 /** `getBBox` (SVG 2, 8.10): what an element takes up in its own user units,
@@ -1797,8 +1887,10 @@ export function svgAnswer(
         !(b.width > 0 && b.height > 0);
       return box(none ? null : b);
     }
+    // an element nothing renders has no layout box, so no client rect (CSSOM
+    // View, `getClientRects`)
     case 'drawn':
-      return box(drawnBox(el, measure));
+      return unrendered(el, measure) ? null : box(drawnBox(el, measure));
     case 'hit':
       return box(hitBox(el, measure));
     case 'ctm':

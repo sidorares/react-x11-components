@@ -481,10 +481,6 @@ export function installPointers(deps: PointerDeps): PointerInternals {
         was.isConnected ? was : deps.document(),
         atPointer('lostpointercapture', at, captured),
       );
-      // the microtask checkpoint after its listeners, with the stack empty
-      // but for the host's entry (HTML 8.1.4.4): a promise its listener
-      // settled may take out what was to have the pointer next
-      call('microtaskCheckpoint');
     }
     // what heard it lost may have taken out what was to have it next
     if (state.pending && !state.pending.isConnected) state.pending = null;
