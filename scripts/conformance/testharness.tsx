@@ -1232,7 +1232,7 @@ function Tab(props: {
         // so a key a test sends to the document element reaches the page:
         // the document's surface takes it here, where nothing of the
         // page's has it, as a press on the document would give it.
-        if (!handleOf.activeElement) focusSurface(view?.parent, view);
+        if (!handleOf.activeElement) focusSurface(view?.parent);
       },
       // one kept to show again is laid out nowhere
       style: visible ? { flexGrow: 1 } : { display: 'none' },
@@ -2435,59 +2435,20 @@ async function runReftest(test: string, source: string): Promise<Outcome> {
 
 /** `WPT_SHOTS=<dir>`: the test and its reference side by side, as a PNG. */
 /**
- * Focus the document's surface as a browser's focused document is, which
- * scrolls nothing. Core scrolls a focused node into view through the pane
- * around it at its next pass, and has no `preventScroll` (DOM's
- * `focus({ preventScroll })`), so a surface the window's width at the
- * document's left took a page scrolled across back to its left edge. The
- * scroll is put back if that pass moves it, for the frames that pass may
- * come in, only while the same document is shown — the harness's window
- * is the next test's once this one is done — and only from where that pass
- * takes it.
+ * Focus the document's surface as a press on it does, which is the focus a
+ * browser's window gives its document: with no ring round it, and scrolling
+ * nothing. Core scrolls a node focused any other way into view through the
+ * pane around it, at the pane's next pass, and a surface the window's width
+ * at the document's left took a page that had scrolled across since back to
+ * its left edge (WPT's fixed-positioned-001).
  */
-function focusSurface(
-  surface:
-    | { focus?: () => void; parent?: unknown; destroyed?: boolean }
-    | null
-    | undefined,
-  view: object | null | undefined,
-): void {
-  type Pane = {
-    parent?: Pane | null;
-    isScroller?: () => boolean;
-    scrollX: number;
-    scrollY: number;
-    scale: number;
-    scrollTo(to: { x: number }): void;
-  };
-  let pane = surface?.parent as Pane | null | undefined;
-  while (pane && !pane.isScroller?.()) pane = pane.parent;
-  // where the page has it, a viewport origin `<Html>` holds for the pane
-  // included
-  const held = (
-    view as { pageScrollX?: () => number | null } | null
-  )?.pageScrollX?.();
-  // across alone: the surface is as tall as the document, which a focus
-  // keeps in view however far down the pane is, and a scroll down core
-  // holds for its next pass reads 0 here
-  const at = pane && { x: held ?? pane.scrollX, s: pane.scale || 1 };
-  surface?.focus?.();
-  if (!pane || !at || at.x === 0) return;
-  let left = 6;
-  const put = () => {
-    if ((view as { destroyed?: boolean } | null)?.destroyed || !pane) return;
-    if (pane.scrollX !== at.x) {
-      // only from the left edge, where core's scroll into view takes a
-      // surface the window's width at the document's left: any other move is
-      // someone else's, the page's own `scrollLeft` among them, which put
-      // back left an anchored box read in the next frame where the page had
-      // not scrolled (WPT's anchor-scroll-position-try-005, one run in two)
-      if (pane.scrollX === 0) pane.scrollTo({ x: at.x / at.s });
-      return;
-    }
-    if (--left > 0) setTimeout(put, 16);
-  };
-  setTimeout(put, 16);
+function focusSurface(surface: object | null | undefined): void {
+  const root = (
+    surface as {
+      root?: { events?: { focus(node: object, reason: 'pointer'): void } };
+    } | null
+  )?.root;
+  if (surface) root?.events?.focus(surface, 'pointer');
 }
 
 function shots(test: string, a: Uint8ClampedArray, b: Uint8ClampedArray) {
