@@ -3148,3 +3148,33 @@ test('a scroll across held where the pane was short is handed over once the box 
   await act();
   assert.equal(pane.scrollX, 2400, 'taken at the paint the box asked for');
 });
+
+test('a layout that leaves a scroll container less to scroll keeps it where that put it, and tells a scroll', async () => {
+  // Chromium and Firefox clamp the scroll as the layout ends, and tell it
+  // (dom/events/scrolling/scrollend-event-fired-after-layout-clamping)
+  const told: string[] = [];
+  // with no anchor to keep where it is, which would scroll it as well
+  const { el: node } = await renderScrolled(
+    LIST.replace('#s{', '#s{overflow-anchor:none;'),
+    300,
+    400,
+    { onElementScroll: (element: El) => void told.push(element.attribs.id) },
+  );
+  const list = el(node, 's');
+  node.scrollElementTo(list, { y: 200 });
+  assert.equal(node.scrollStateOf(list)?.y, 200);
+  told.length = 0;
+  const rows = [...list.children] as El[];
+  const heights = (px: number) => {
+    for (const row of rows) row.attribs.style = `height:${px}px`;
+    node.touchDocument(null);
+  };
+  heights(15);
+  assert.equal(node.scrollStateOf(list)?.y, 50, 'as far as it goes');
+  await act();
+  assert.deepEqual(told, ['s']);
+  heights(40);
+  assert.equal(node.scrollStateOf(list)?.y, 50, 'and stays there');
+  await act();
+  assert.deepEqual(told, ['s'], 'nothing more to tell');
+});
