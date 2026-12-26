@@ -711,6 +711,10 @@ test('a sandbox opens no window, unless it may, and what it opens is sandboxed t
     (opened.get(url) as unknown as { sandbox: number }).sandbox;
   assert.ok(sandboxOf(`${APP}b1`) & SB_ORIGIN);
   assert.equal(sandboxOf(`${APP}c1`), 0);
+  // nor may it save a file, which the host that loads its documents reads
+  // (WPT's iframe_sandbox_anchor_download_block_downloads)
+  assert.equal(opened.get(`${APP}b1`)!.downloads, false);
+  assert.equal(opened.get(`${APP}c1`)!.downloads, true);
 });
 
 test('a window a sandbox lets out is of the opaque origin that opened it, and no real one', async () => {

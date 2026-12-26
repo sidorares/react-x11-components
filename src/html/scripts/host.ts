@@ -26849,11 +26849,11 @@ export class DomHost {
     return false;
   }
 
-  /** Whether the document is still where a user can see it: not one whose
-   *  frame has gone. */
+  /** Whether the document is fully active (HTML 7.3.3): not one whose
+   *  frame has gone, or shows another, nor one in a frame of such a
+   *  document. */
   private _fullyActive(): boolean {
-    const frame = this._frameOf.get(this.document);
-    return !frame || shadowIncludingRoot(frame) instanceof Document;
+    return this._documentActive(this.document) !== false;
   }
 
   /** Whether a document of a browsing context is fully active (HTML 7.3.3),

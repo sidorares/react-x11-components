@@ -105,6 +105,7 @@ import {
   useHtmlHandle,
 } from '../../src/html/index.js';
 import { MemoryIndexedDB } from '../../src/html/scripts/idb-memory.js';
+import { dispositionOf } from '../../src/html/download.js';
 import { WebFonts } from '../../src/html/fonts.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
 import {
@@ -849,17 +850,25 @@ function Tab(props: {
         shown: n,
       }));
     };
+    // a window a sandbox opened with no `allow-downloads` cancels what would
+    // be saved, and stays as it was (WPT's
+    // iframe_sandbox_anchor_download_block_downloads)
+    let cancelled = false;
     void (
       url === 'about:blank'
         ? Promise.resolve(blank)
         : network.html(url, {
             post: post ? { ...post, from: session.current?.url ?? url } : null,
             source,
+            ...(popup?.downloads === false && {
+              refuse: (response) =>
+                (cancelled = dispositionOf(response.disposition).attachment),
+            }),
           })
     )
       .then(show)
       .catch((error) => {
-        if (page !== current) return;
+        if (page !== current || cancelled) return;
         if (page.errors.length < 8) {
           page.errors.push(`navigation to ${url}: ${String(error)}`);
         }

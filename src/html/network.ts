@@ -3554,6 +3554,10 @@ export class HtmlNetwork {
        *  activation is behind it (`HtmlNavigationSource`): absent, the
        *  browser's own navigation. */
       source?: HtmlNavigationSource | null;
+      /** Asked of the response as its head arrives: true gives it up, the
+       *  rest of it never read, and throws a `NetworkError`. A window that may
+       *  save nothing (`HtmlPopup.downloads`) refuses what is to be saved. */
+      refuse?: (response: DocumentResponse) => boolean;
     } = {},
   ): Promise<{
     url: string;
@@ -3570,7 +3574,11 @@ export class HtmlNetwork {
     /** Its navigation's Early Hints (`HtmlScripts.earlyHints`). */
     earlyHints?: [string, string][];
   }> {
-    const signal = options.signal ?? new AbortController().signal;
+    const refused = options.refuse ? new AbortController() : null;
+    const signal =
+      options.signal && refused
+        ? AbortSignal.any([options.signal, refused.signal])
+        : (options.signal ?? refused?.signal ?? new AbortController().signal);
     const from = options.source;
     const response = await this.document(
       url,
@@ -3587,6 +3595,10 @@ export class HtmlNetwork {
           }
         : {},
     );
+    if (refused && options.refuse!(response)) {
+      refused.abort();
+      throw new NetworkError(`${response.url} was refused.`, 'ERR_ABORTED');
+    }
     const chunks: Uint8Array[] = [];
     for await (const chunk of response.body) chunks.push(chunk);
     const bytes = concat(chunks);

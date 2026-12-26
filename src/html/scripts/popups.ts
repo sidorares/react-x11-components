@@ -65,7 +65,7 @@ import { DomShared, blankDocument, trustworthy } from './host.js';
 import type { FramePost } from './host.js';
 import type { RunnerSeams, ScriptRunner } from './runner.js';
 import { ScriptEngine } from './engine.js';
-import { SB_ORIGIN, sandboxOfPolicy } from './sandbox.js';
+import { SB_DOWNLOADS, SB_ORIGIN, sandboxOfPolicy } from './sandbox.js';
 import type { SetTimeout, UrlClass } from './platform.js';
 import type { HtmlStorageArea } from '../storage.js';
 
@@ -942,6 +942,10 @@ export class Popup implements HtmlPopup {
   /** The sandboxing flags each document it shows has. */
   get sandbox(): number {
     return this.slot?.sandbox ?? 0;
+  }
+
+  get downloads(): boolean {
+    return !(this.sandbox & SB_DOWNLOADS);
   }
 
   /** Whether its flags turn a document down (`refusedAt`): a network error,
