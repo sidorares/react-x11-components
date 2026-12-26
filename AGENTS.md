@@ -14998,7 +14998,7 @@ out** (`<Html scrollbars="classic">`, `layout/gutters.ts`, `takeGutter` in
 `resolveEdges`). So whatever is measured from the padding box — the
 content's width, the clip, what a positioned box is placed against,
 `clientWidth` — leaves the bar out with no reader knowing, and overlay bars,
-the default, take none of it. Four things are load-bearing. **A width or a
+the default, take none of it. Five things are load-bearing. **A width or a
 height of the box's own adds `setExtraX` and `setExtraY`, never
 `horizontalExtra` and `verticalExtra`**: `width: 200px` is 200 with the bar in
 it, so anything new that turns a `content-box` size into a border box, or the
@@ -15012,7 +15012,11 @@ document's to draw** (`_viewportBars`), pinned as the pane's scroll blits, its
 layout width less the bar while `_laidOutWidth` and media queries stay the
 pane's. A `vw` leaves out only what the bars always take (`viewportReserve`,
 `Cascade.unitWidth`), so **anything new that resolves a viewport unit reads
-`unitWidth` and `unitHeight`**, and what asks a media query `viewportWidth`. WPT's runner lays out with them, as wpt.fyi's browsers do
+`unitWidth` and `unitHeight`**, and what asks a media query `viewportWidth`.
+And **anything new that scrolls the viewport, or asks what it shows, goes by
+`_scrollportSize`** in the view and by the root's `clientWidth` or `barRoom` in
+the realm, never by the pane's size: a sticky box, a snap, a scroll into view
+and an observer's root each ran under the bar. WPT's runner lays out with them, as wpt.fyi's browsers do
 (`WPT_SCROLLBARS=overlay` turns them off).
 
 Three things sit on that. **A sticky box is placed again at every scroll
