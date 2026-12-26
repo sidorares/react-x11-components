@@ -5922,10 +5922,13 @@ was handed, and a step that makes the selection a new one, as collapsing it
 does, left the selection behind the range it went on moving. **A key's edit in
 a rich host is the command's** (`editedByCommand`), which is what carries a
 bold the caret holds to what is typed and keeps typed white space visible; a
-`plaintext-only` host's typed inserts stay `edit`'s, since the specification
-knows nothing of one, and its deletes, and the paragraph and the line break a
-page's `execCommand` inserts, are the commands', as Chromium and Gecko make
-them.
+`plaintext-only` host's text and its deletes, and the paragraph and the line
+break a page's `execCommand` inserts, are the commands' too, as Chromium and
+Gecko make them, and only its Enter and its paste stay `edit`'s, since the
+specification knows nothing of one.
+Text goes in the place of the break that holds an empty line (`paddingAt`), so
+**anything new that puts text at a caret takes that break out first**, or an
+empty line stays under what was typed.
 Enter in one is a line break, never a paragraph, and **a line break is a line
 feed or a `<br>` by the white space where it goes** (`feedsAt`), never by the
 host, while the break that holds a line a break ends open is a `<br>`

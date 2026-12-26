@@ -54,3 +54,37 @@ test('a paragraph in a host laid out inline is a line break, and one in an inlin
     '<div><p data-at="" style="display:inline-block">a</p></div><div><p data-at="" style="display:inline-block">bc</p></div>',
   ]);
 });
+
+test('text typed on an empty line takes the place of the break that held it, and one after what it replaces stays', async () => {
+  // WPT's inserttext-before-unnecessary-linebreak, and a `plaintext-only`
+  // host's typing, which is the command's
+  const out = await inPage(
+    `var typed = function (html, setup) {
+       host.innerHTML = html;
+       setup(host.querySelector('p'));
+       document.execCommand('insertText', false, 'x y');
+       return host.innerHTML;
+     };
+     var caret = function (o) { return function (p) { getSelection().collapse(p, o); }; };
+     var all = [
+       typed('<p>abc<br><br></p>', caret(2)),
+       typed('<p>abc<br></p>', caret(1)),
+       typed('<p>abc<br></p>', function (p) { getSelection().selectAllChildren(p); getSelection().extend(p, 1); }),
+       typed('<p><br><i>b</i></p>', caret(0)),
+     ];
+     host.contentEditable = 'plaintext-only';
+     all.push(typed('<p>abc<br><br></p>', caret(2)));
+     host.style.whiteSpace = 'pre';
+     all.push(typed('<p>abc\\n\\n</p>', function (p) { getSelection().collapse(p.firstChild, 4); }));
+     return all;`,
+  );
+  assert.deepEqual(out, [
+    '<p>abc<br>x y</p>',
+    '<p>abcx y<br></p>',
+    '<p>x y<br></p>',
+    // a break something follows is a line's end, and stays
+    '<p>x y<br><i>b</i></p>',
+    '<p>abc<br>x y</p>',
+    '<p>abc\nx y</p>',
+  ]);
+});

@@ -66587,7 +66587,7 @@ export function installDom(
     inserttext(host, value) {
       value.split('\n').forEach((line, i) => {
         if (i) edit(host, 'insertParagraph', null, null, false);
-        if (line) edit(host, 'insertText', line, null, false);
+        if (line) richCommand('inserttext', line);
       });
     },
     // markup's text alone, a line a paragraph or a `<br>`, each line
@@ -66763,7 +66763,12 @@ export function installDom(
   const editedByCommand = (host: Any, inputType: string): boolean => {
     const name = KEY_COMMANDS[inputType];
     if (!name) return false;
-    return !plainHost() || name === 'delete' || name === 'forwarddelete';
+    return (
+      !plainHost() ||
+      name === 'delete' ||
+      name === 'forwarddelete' ||
+      name === 'inserttext'
+    );
   };
   const keyCommand = (inputType: string, data: string | null): void => {
     // a word from a caret, which the commands delete as they would what is

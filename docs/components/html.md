@@ -4135,7 +4135,7 @@ and it is Firefox's: a new style goes outside what is there
 (`<i><b>x</b></i>`, where Chromium nests it inside), and Enter at the end of
 a host's first line wraps that line too (`<div>ab</div><div><br></div>`).
 `selectAll` selects what the editing host holds, as Chromium does, and a
-`plaintext-only` host takes text and its deletes and no formatting. Where the
+`plaintext-only` host takes text, by the same command, and its deletes and no formatting. Where the
 specification predates what the browsers agree on, they are followed: a host
 that cannot hold a paragraph, a `<span>` or a `<p>`, breaks its line at Enter;
 `insertLineBreak` where white space keeps line feeds puts in a line feed and
@@ -4165,6 +4165,8 @@ spaces around it as it is, where the specification rebalances the whole run
 first.
 A run with a space in it, which may collapse, is made canonical as the
 specification has it.
+A space typed between inline elements rebalances the text it goes in alone, and ends it with a no-break space, so it shows whatever becomes of what is after it.
+Text typed on an empty line takes the place of the `<br>`, or the line feed, that held the line, and one after what it replaces stays.
 Of the halves it leaves, a line break rebalances the line it starts, an image
 or markup put in rebalances the text before it, ending it with a no-break
 space, and a paragraph rebalances neither, as Chromium does and Gecko follows.

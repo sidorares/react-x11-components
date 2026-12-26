@@ -9136,6 +9136,20 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     range.collapse(true);
   }
 
+  /** The line break that does nothing but hold the empty line a caret is on:
+   *  a `<br>`, or a line feed its white space keeps, with nothing before it
+   *  on its line and a block or its block's end after it. What is typed there
+   *  holds the line, and the break goes, as Chromium and Gecko take it out
+   *  (WPT's inserttext-before-unnecessary-linebreak). */
+  function paddingAt(range: Any): Any {
+    var brk = besidePoint(range.startContainer, range.startOffset, false);
+    if (!breaksEmptyLine(brk)) return null;
+    if (brk.kind == 'br' && !isEditable(brk.node)) return null;
+    var past = pointBeside(brk, true);
+    var then = besidePoint(past[0], past[1], false).kind;
+    return then == 'block' || then == 'end' ? brk : null;
+  }
+
   /** The white space around `offset` in `text` alone rebalanced, as
    *  Chromium rebalances a text node's after an insertion at a caret, which
    *  the selection's deletion left alone (`inserting`), and Gecko follows
@@ -10103,13 +10117,33 @@ export function installEditing(deps: EditingDeps): EditingInternals {
   ///// The insertText command /////
   //@{
   commands.inserttext = {
-    action: function (value: Any) {
+    action: function (value: Any, keepsBreak?: boolean) {
+      // a line break after what is replaced ended its line, and stays;
+      // any other that holds the empty line the text goes on is taken out
+      // (`paddingAt`)
+      if (!keepsBreak && !getActiveRange().collapsed) {
+        var after = besidePoint(
+          getActiveRange().endContainer,
+          getActiveRange().endOffset,
+          false,
+        );
+        keepsBreak = after.kind == 'br' || after.kind == 'feed';
+      }
+
       // whether a link's edge takes a typed letter, asked of what it
       // replaces before the deletion moves the range's points
       var edgeMoves = typing && linkEdgeMoves(getActiveRange());
 
+      // nothing put in at a caret changes nothing around it
+      if (value == '' && getActiveRange().collapsed) return true;
+
       // "Delete the selection, with strip wrappers false."
-      deleteSelection({ stripWrappers: false, selected: true });
+      //
+      // At a caret there is nothing to delete, and the white space around
+      // it is the insertion's below.
+      if (!getActiveRange().collapsed) {
+        deleteSelection({ stripWrappers: false, selected: true });
+      }
 
       // And out of what a `<select>` holds, after it, as every engine puts
       // text typed there; or nowhere, where the select is the host.
@@ -10145,7 +10179,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         // "For each element el in value, take the action for the
         // insertText command, with value equal to el."
         for (var i = 0; i < value.length; i++) {
-          commands.inserttext.action(value[i]);
+          commands.inserttext.action(value[i], keepsBreak);
         }
 
         // "Return true."
@@ -10162,6 +10196,13 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       if (value == '\n') {
         commands.insertparagraph.action();
         return true;
+      }
+
+      var padding = keepsBreak ? null : paddingAt(getActiveRange());
+      if (padding) {
+        if (padding.kind == 'br')
+          padding.node.parentNode.removeChild(padding.node);
+        else padding.node.deleteData(padding.offset, 1);
       }
 
       // "Let node and offset be the active range's start node and offset."
@@ -10200,7 +10241,20 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       getActiveRange().setEnd(node, offset);
 
       // "Canonicalize whitespace at (node, offset)."
-      canonicalizeWhitespace(node, offset);
+      //
+      // Not where a space goes in in the middle of a line, between inline
+      // elements: only the text it goes in is rebalanced there, as Chromium
+      // has it and Gecko follows (`rebalanceInText`; WPT's chrome-compat
+      // inserttext).
+      var spaces = /^[ \xa0]$/.test(value);
+      if (
+        !spaces ||
+        node.nodeType != 3 ||
+        followsLineBreak(node) ||
+        precedesLineBreak(node)
+      ) {
+        canonicalizeWhitespace(node, offset);
+      }
 
       // "Let (node, offset) be the active range's start."
       node = getActiveRange().startContainer;
@@ -10233,6 +10287,8 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         // FIXME: IE incorrectly returns false here instead of true
         // sometimes?
         if (
+          !keepsBreak &&
+          !padding &&
           node.childNodes.length == 1 &&
           isCollapsedLineBreak(node.firstChild)
         ) {
@@ -10260,19 +10316,27 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
       // "Canonicalize whitespace at the active range's start, with fix
       // collapsed space false."
-      canonicalizeWhitespace(
-        getActiveRange().startContainer,
-        getActiveRange().startOffset,
-        false,
-      );
-
+      //
       // "Canonicalize whitespace at the active range's end, with fix
       // collapsed space false."
-      canonicalizeWhitespace(
-        getActiveRange().endContainer,
-        getActiveRange().endOffset,
-        false,
-      );
+      if (spaces && getActiveRange().startContainer.nodeType == 3) {
+        rebalanceInText(
+          getActiveRange().startContainer,
+          getActiveRange().startOffset,
+          {},
+        );
+      } else {
+        canonicalizeWhitespace(
+          getActiveRange().startContainer,
+          getActiveRange().startOffset,
+          false,
+        );
+        canonicalizeWhitespace(
+          getActiveRange().endContainer,
+          getActiveRange().endOffset,
+          false,
+        );
+      }
 
       // "If value is a space character, autolink the active range's start."
       if (/^[ \t\n\f\r]$/.test(value)) {
