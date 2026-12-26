@@ -1056,6 +1056,11 @@ export class ScriptRunner {
     return out;
   }
 
+  /** The realm that runs a frame's document, whichever view of it is up. */
+  realmOf(document: Document): ScriptRunner | null {
+    return this._seats.get(document)?.runner ?? null;
+  }
+
   /** The realm of a frame of this document, by its id here. */
   frameRealm(id: number): ScriptRunner | null {
     const document = this.host.frameDocumentAt(id);

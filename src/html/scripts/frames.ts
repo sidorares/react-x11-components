@@ -286,14 +286,16 @@ function FrameDocument({
   // before its view first styles it (`frameStylePolicies`): made once
   if (!realm) host.frameStylePolicies(document);
   // what it fetches is told to its own page, where it has one, and is the
-  // document's whichever view of it asks
+  // document's whichever view of it asks: its realm is its container's to
+  // say, since a view may ask before it is bound to it, or after it was
   const view = useRef({}).current;
+  const own = () => context.parent.realmOf(document);
   const fetchSeams: DocumentFetchSeams = {
     document: () => document,
-    host: () => scripts.runner?.()?.host ?? null,
+    host: () => own()?.host ?? null,
     baseUrl: () => base ?? url,
     blobBytes: (blob) =>
-      scripts.runner?.()?.blobBytes(blob) ?? context.parent.blobBytes(blob),
+      own()?.blobBytes(blob) ?? context.parent.blobBytes(blob),
   };
   let fetches = FETCHES.get(document)!;
   if (fetches) fetches.seams = fetchSeams;
