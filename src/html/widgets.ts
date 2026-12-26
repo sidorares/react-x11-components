@@ -31,12 +31,24 @@ import type {
   DrawnNode,
   TextInputNode,
   Theme,
+  KeyboardEvent as X11KeyboardEvent,
   MouseEvent as X11MouseEvent,
 } from 'react-x11';
+import type { Node as ElementNode } from 'react-x11/node';
 import type { Style } from 'react-x11/style';
 
 import type {} from 'react-x11/jsx-runtime';
-import { XK_DOWN, XK_END, XK_ESCAPE, XK_HOME, XK_UP } from 'react-x11/keysyms';
+import {
+  XK_DOWN,
+  XK_END,
+  XK_ESCAPE,
+  XK_HOME,
+  XK_LEFT,
+  XK_PAGE_DOWN,
+  XK_PAGE_UP,
+  XK_RIGHT,
+  XK_UP,
+} from 'react-x11/keysyms';
 
 import { codeUnitOffsets } from '../internal/text.js';
 import { cancelLater, later } from '../internal/timers.js';
@@ -202,6 +214,8 @@ export interface Forms {
   /** A key on an option of an open customizable drop-down: true where it
    *  walked the picker, chose the option or shut the picker. */
   pickerKey(el: Element, keysym: number, activates: boolean): boolean;
+  /** A key on a list box: true where it is one that moves its selection. */
+  listKey(el: Element, ev: X11KeyboardEvent<DrawnNode>): boolean;
   /** A file input's dialog, under a press of its own or a script's
    *  `click()`: nothing where the host handed `onPickFiles` none. */
   pickFiles(el: Element): void;
@@ -292,6 +306,10 @@ export interface Forms {
    *  do, to `x` and `y` from its start, each left as it is where it is
    *  undefined: false where no widget that scrolls is mounted for it. */
   scrollField(el: Element, x?: number, y?: number): boolean;
+  /** How far a text field's widget has scrolled what it holds, in logical
+   *  pixels from its start: `along` its lines, and `down` them in a text
+   *  area. Null for what is no text field or has no widget. */
+  scrolled(el: Element): { along: number; down: number } | null;
   /** Drop a `<select>`'s menu as a script's `showPicker()` does, where its
    *  widget can be asked to (`holdsOpen`): false where nothing opens — a
    *  list box, a disabled one, what has no picker here. */
@@ -975,6 +993,8 @@ export function useForms(options: FormsOptions): Forms {
 
   // the option a list box was last pressed on, which a Shift-press runs from
   const anchors = React.useRef(new WeakMap<Element, Element>()).current;
+  // and the one it was last pressed on or walked to, which a key goes on from
+  const ends = React.useRef(new WeakMap<Element, Element>()).current;
   /**
    * A press on an option of a list box (HTML 4.10.7): it alone is selected,
    * or, in one that takes many, a Ctrl- or Cmd-press toggles it and a
@@ -984,7 +1004,7 @@ export function useForms(options: FormsOptions): Forms {
   const pickOption = (
     select: Element,
     option: Element,
-    ev: X11MouseEvent<DrawnNode>,
+    ev: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean },
   ) => {
     // what a reset puts back, before anything changes it
     forms.remember(select);
@@ -997,13 +1017,17 @@ export function useForms(options: FormsOptions): Forms {
         : null;
     const toggle = several && !span && (ev.ctrlKey || ev.metaKey);
     if (!span) anchors.set(select, option);
+    ends.set(select, option);
     // each option's content attribute kept apart, and what the user
     // chose dirty (`setSelectedness`)
     const changes: HtmlChange[] = [];
     const wanted = options.map((o, i) => {
       const was = attr(o, 'selected') !== undefined;
+      // a disabled one among those a Shift-press runs over is left as it is
       return span
-        ? i >= span[0] && i <= span[1]
+        ? optionDisabled(o)
+          ? was
+          : i >= span[0] && i <= span[1]
         : o === option
           ? !toggle || !was
           : toggle && was;
@@ -1018,6 +1042,89 @@ export function useForms(options: FormsOptions): Forms {
     changed(select, optionValue(option), changes);
     fire('input', select);
     fire('change', select);
+  };
+
+  /** A list box scrolled as little as shows one of its options whole. */
+  const showOption = (select: Element, option: Element) => {
+    const node = view.current;
+    const port = node?.elementRect(select);
+    const at = node?.elementRect(option);
+    const now = node?.scrollStateOf(select);
+    if (!node || !port || !at || !now) return;
+    const by = (start: number, end: number, from: number, room: number) =>
+      start < from ? start - from : Math.max(0, end - from - room);
+    const x = port.x + now.clientLeft;
+    const y = port.y + now.clientTop;
+    const dx = by(at.x, at.x + at.width, x, now.clientWidth);
+    const dy = by(at.y, at.y + at.height, y, now.clientHeight);
+    if (dx || dy)
+      node.scrollElementTo(select, { x: now.x + dx, y: now.y + dy });
+  };
+
+  /**
+   * The keys that move a list box's selection, as Blink's do: the arrows
+   * along its rows, which go across the page in a vertical writing mode,
+   * Page Up and Down by as many rows as it shows less one, and Home and
+   * End. The option it comes to is selected alone, or with Shift, in one
+   * that takes many, with those from the one last picked to it. One with
+   * none selected starts at the end the key goes from.
+   */
+  const listKey = (select: Element, ev: X11KeyboardEvent<DrawnNode>) => {
+    if (tagOf(select) !== 'select' || isDropDown(select)) return false;
+    if (isDisabled(select) || ev.ctrlKey || ev.altKey || ev.metaKey) {
+      return false;
+    }
+    const node = view.current;
+    const mode = node?.computedStyle(select)?.['writing-mode'];
+    const [next, back] =
+      !mode || mode === 'horizontal-tb'
+        ? [XK_DOWN, XK_UP]
+        : mode.endsWith('-rl')
+          ? [XK_LEFT, XK_RIGHT]
+          : [XK_RIGHT, XK_LEFT];
+    const rows = optionElements(select).filter(
+      (o) => !optionDisabled(o) && node?.elementRect(o),
+    );
+    const key = ev.keysym;
+    const forward = key === next || key === XK_PAGE_DOWN;
+    // from the one the last key or press came to, while it is selected, or
+    // else the last selected in the way the key goes
+    const chosen = rows.filter((o) => attr(o, 'selected') !== undefined);
+    const end = ends.get(select);
+    const from =
+      end && chosen.includes(end)
+        ? end
+        : chosen[forward ? chosen.length - 1 : 0];
+    const at = from ? rows.indexOf(from) : forward ? -1 : rows.length;
+    const size = parseInt(attr(select, 'size') ?? '', 10);
+    const page = Math.max(1, (size > 1 ? size : 4) - 1);
+    const to =
+      key === next
+        ? at + 1
+        : key === back
+          ? at - 1
+          : key === XK_PAGE_DOWN
+            ? at + page
+            : key === XK_PAGE_UP
+              ? at - page
+              : key === XK_HOME
+                ? 0
+                : key === XK_END
+                  ? rows.length - 1
+                  : null;
+    if (to === null) return false;
+    const option = rows[Math.min(Math.max(to, 0), rows.length - 1)];
+    if (!option) return true;
+    // where a Shift-key runs from, which a script's choice moves
+    const anchor = anchors.get(select);
+    if (from && !(anchor && chosen.includes(anchor))) anchors.set(select, from);
+    pickOption(select, option, {
+      shiftKey: ev.shiftKey,
+      ctrlKey: false,
+      metaKey: false,
+    });
+    showOption(select, option);
+    return true;
   };
 
   /** A summary's activation behaviour (HTML 4.11.2): its details open, or
@@ -1418,6 +1525,32 @@ export function useForms(options: FormsOptions): Forms {
       field.scrollBy({ x: x ?? 0, y: y ?? 0 });
       return true;
     },
+    scrolled: (el) => {
+      if (!isTextField(el)) return null;
+      // `contentBox` is core's `Node`'s, which its `TextInputNode` declares
+      // nothing of
+      const field = widgets.fieldOf(el) as
+        (TextInputNode & Pick<ElementNode, 'contentBox'>) | null;
+      if (!field) return null;
+      // core keeps how far it has scrolled to itself, and says where it draws
+      // what the field holds: past the start edge by as far as it scrolled
+      const area = tagOf(el) === 'textarea';
+      const rects = field.textRangeRects(
+        0,
+        area ? 1 : (field.textContent() ?? '').length,
+      );
+      if (!rects.length) return { along: 0, down: 0 };
+      const { x, y, width } = field.contentBox();
+      const over =
+        field.direction === 'rtl'
+          ? Math.max(...rects.map((r) => r.x + r.width)) - x - width
+          : x - Math.min(...rects.map((r) => r.x));
+      const scale = field.scale || 1;
+      return {
+        along: Math.max(0, over / scale),
+        down: area ? Math.max(0, (y - rects[0].y) / scale) : 0,
+      };
+    },
     showPicker: (el) => {
       // a date field's picker is the widget's own popup, dropped from its
       // first render where its widget is still to mount
@@ -1486,7 +1619,7 @@ export function useForms(options: FormsOptions): Forms {
             shiftKey: false,
             ctrlKey: false,
             metaKey: false,
-          } as X11MouseEvent<DrawnNode>);
+          });
         }
         pickerChanged(select, false);
         return true;
@@ -1515,6 +1648,7 @@ export function useForms(options: FormsOptions): Forms {
       pickerChanged(el, want);
       return true;
     },
+    listKey,
     pickFiles,
     setFiles,
     focused,

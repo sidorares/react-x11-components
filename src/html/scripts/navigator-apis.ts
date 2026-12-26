@@ -35,6 +35,9 @@
 //   target (`HtmlScripts.share`), else none, and a share is aborted.
 // - `navigator.install()` (Web Install, tentative): nothing installs here,
 //   so a call its checks let through is aborted.
+// - `navigator.getGamepads()` (Gamepad): no gamepad is read here, so the
+//   list is empty, no `gamepadconnected` is told, and a `GamepadEvent` a
+//   page makes carries none.
 // - `window.viewport` (CSS Viewport 1): one segment, the viewport whole.
 //
 // What crosses is primitives and JSON, as everywhere in the facade: the
@@ -839,6 +842,92 @@ export function installNavigatorApis(
   idlAttributes(Viewport);
   expose(Viewport, WINDOW);
 
+  // --- Gamepad ---------------------------------------------------------------
+
+  // the interfaces a gamepad and its parts would have, which nothing here
+  // makes one of: a page finds each where it looks for it
+  /** An interface of read-only attributes no object here has. */
+  const readOnly = (Kind: Any, kind: string, names: string[]): void => {
+    for (const name of names) {
+      const get = function (this: Any): Any {
+        return slot(this, kind)[name];
+      };
+      Object.defineProperty(get, 'name', { value: `get ${name}` });
+      Object.defineProperty(Kind.prototype, name, {
+        get,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    expose(Kind, WINDOW);
+  };
+  class Gamepad {
+    constructor() {
+      illegal();
+    }
+  }
+  readOnly(Gamepad, 'gamepad', [
+    'id',
+    'index',
+    'connected',
+    'timestamp',
+    'mapping',
+    'axes',
+    'buttons',
+    'touches',
+    'vibrationActuator',
+  ]);
+  class GamepadButton {
+    constructor() {
+      illegal();
+    }
+  }
+  readOnly(GamepadButton, 'gamepadbutton', ['pressed', 'touched', 'value']);
+  class GamepadHapticActuator {
+    constructor() {
+      illegal();
+    }
+    playEffect(_type: Any, _params: Any = undefined): Any {
+      return rejectIllegal('playEffect', 'GamepadHapticActuator');
+    }
+    reset(): Any {
+      return rejectIllegal('reset', 'GamepadHapticActuator');
+    }
+  }
+  readOnly(GamepadHapticActuator, 'actuator', ['effects']);
+  class GamepadEvent extends Event {
+    constructor(type: Any, init: Any = undefined) {
+      if (arguments.length === 0) {
+        throw new TypeError(
+          "Failed to construct 'GamepadEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      super(type, init);
+      const gamepad = init?.gamepad ?? null;
+      if (gamepad !== null && !(gamepad instanceof Gamepad)) {
+        throw new TypeError(
+          "Failed to construct 'GamepadEvent': Failed to read the 'gamepad' property from 'GamepadEventInit': Failed to convert value to 'Gamepad'.",
+        );
+      }
+      slots.set(this, { kind: 'gamepadevent', gamepad });
+    }
+  }
+  Object.defineProperty(GamepadEvent, 'length', { value: 1 });
+  readOnly(GamepadEvent, 'gamepadevent', ['gamepad']);
+  /** `navigator.getGamepads()` (Gamepad, 6.1): none, and a `SecurityError`
+   *  where the document's permissions policy keeps `gamepad` from it. One
+   *  that is not fully active has none either, and is asked nothing. */
+  function getGamepads(this: Any): Any[] {
+    const doc = navDoc(this, 'getGamepads');
+    if (doc && active(doc) && !allowed('gamepad', doc)) {
+      throw new DOMException(
+        "Failed to execute 'getGamepads' on 'Navigator': Access to the feature \"gamepad\" is disallowed by permissions policy.",
+        'SecurityError',
+      );
+    }
+    return [];
+  }
+
   // --- the navigator's members -----------------------------------------------
 
   /** `navigator.vibrate()` (Vibration API, 3): a pattern is validated and,
@@ -1179,6 +1268,7 @@ export function installNavigatorApis(
     },
     vibrate: { e: WINDOW, value: vibrate },
     getAutoplayPolicy: { e: WINDOW, value: getAutoplayPolicy },
+    getGamepads: { e: WINDOW, value: getGamepads },
     audioSession: {
       e: WINDOW,
       get: (nav) => once(nav, 'audioSession', () => make(AudioSession)),
