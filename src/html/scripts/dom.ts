@@ -60821,9 +60821,11 @@ export function installDom(
   const untilFound = (el: Any): boolean =>
     el.nodeType === 1 &&
     asciiLower(String(el.getAttribute('hidden') ?? '')) === 'until-found';
+  /** Set while an SVG document's fragment is scrolled to, which scrolls
+   *  nothing around the document (`_intoView`). */
+  let fragmentKeepsIn = false;
   /** Scroll to a fragment's element, or to the top for none (HTML
    *  7.4.6.4, "scroll to the fragment"). */
-  let fragmentKeepsIn = false;
   const scrollToFragment = (
     doc: Any,
     url: string,
