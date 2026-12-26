@@ -4213,8 +4213,7 @@ metric(
     set('a', 'fill', '#0000ff');
     set('b', 'fill', '#0000ff');
     set('c', 'fill', 'var(--g)');
-    // the parser lowercased it, as an HTML parse does
-    set('d', 'viewbox', '0 0 10 10');
+    set('d', 'viewBox', '0 0 10 10');
     set('x', 'id', 'g');
     set('e', 'fill', 'url(#g)');
     el.touchDocument();
@@ -7514,7 +7513,7 @@ metric(
           const holder = by(`h${i}`)!;
           // out and back, changed on the way, which is all that is told
           removeElement(d);
-          d.attribs.viewbox = '0 0 30 30';
+          d.attribs.viewBox = '0 0 30 30';
           appendChild(holder, d);
           return [
             {

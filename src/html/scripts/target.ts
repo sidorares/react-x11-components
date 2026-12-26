@@ -88,3 +88,26 @@ export function linkTarget(
     );
   return targetChecked(base?.attribs.target ?? '');
 }
+
+/** The link each click no pointer made is of (`syntheticClick`), which may
+ *  be drawn nowhere: a script's, on a drawing's empty `<a>`. */
+const CLICKED = new WeakMap<object, Element>();
+
+/** `ev` is a click on `el`, whatever is at its point. */
+export function clickIsOf<E extends object>(ev: E, el: Element): E {
+  CLICKED.set(ev, el);
+  return ev;
+}
+
+/** The link a click `<Html onLink>` was told is of: the one it says, or the
+ *  nearest around what is at its point. */
+export function linkClicked(
+  ev: { x: number; y: number },
+  elementAt: (x: number, y: number) => Element | null,
+): Element | null {
+  let link = CLICKED.get(ev) ?? elementAt(ev.x, ev.y);
+  while (link && link.name !== 'a' && link.name !== 'area') {
+    link = link.parent?.type === 'tag' ? (link.parent as Element) : null;
+  }
+  return link;
+}

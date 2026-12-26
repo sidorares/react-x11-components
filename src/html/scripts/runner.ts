@@ -399,7 +399,8 @@ export function frameSeams(
         frame,
         to,
         post ?? null,
-        '',
+        // a followed link's own policy, over its document's
+        source?.referrerPolicy ?? '',
         '',
         own
           ? {

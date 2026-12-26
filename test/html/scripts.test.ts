@@ -1558,6 +1558,37 @@ test("a frame in a frame's document with no script is referred by that document,
   assert.ok(said.endsWith('/f.html'), `${said}\n${logs.join('\n')}`);
 });
 
+test('a link a script follows is under its own referrer policy, a drawing’s as much', async () => {
+  // HTML 7.4.2.2, "follow the hyperlink": WPT's svg/linking/scripted
+  // a.rel-noreferrer-policy and a-referrerpolicy-navigation. In a document
+  // that runs scripts the policy was the document's
+  const click = (markup: string) =>
+    `${markup}<script>document.querySelector('a').dispatchEvent(new MouseEvent('click', { view: window, bubbles: true, cancelable: true }));</script>`;
+  const said = '<script>parent.said(name, document.referrer);</script>';
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'function said(name, referrer) { r.push(name + " " + referrer.replace(/^https?:/, "").replace(/^\\/\\/[^/]*/, "at "));' +
+      '  if (r.length === 4) document.getElementById("out").textContent = r.sort().join("|"); }' +
+      '</script><iframe name="a" src="a.html"></iframe><iframe name="b" src="b.html"></iframe>' +
+      '<iframe name="c" src="c.html"></iframe><iframe name="d" src="d.html"></iframe>',
+    {
+      'a.html': click('<svg><a href="t.html" rel="noreferrer"></a></svg>'),
+      'b.html': click(
+        '<svg><a href="t.html" referrerpolicy="origin"></a></svg>',
+      ),
+      'c.html': click('<a href="t.html" rel="noreferrer">x</a>'),
+      'd.html': click('<svg><a href="t.html"></a></svg>'),
+      't.html': said,
+    },
+  );
+  const out = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+    6000,
+  );
+  assert.match(out, /^a \|b at \/\|c \|d at \/.*d\.html$/, logs.join('\n'));
+});
+
 test('a frame may be sent to the address of the document it is in once, and no deeper', async () => {
   // HTML 4.8.5, "shared attribute processing steps": the URLs of the
   // navigables above the frame's own document stop it, not that document's
