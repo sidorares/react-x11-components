@@ -442,6 +442,9 @@ export function useScripts(
     get globalPrivacyControl() {
       return latest.current.globalPrivacyControl;
     },
+    get crossOriginIsolation() {
+      return latest.current.crossOriginIsolation;
+    },
     get language() {
       return latest.current.language;
     },
