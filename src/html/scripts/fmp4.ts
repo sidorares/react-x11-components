@@ -369,6 +369,17 @@ export class Fmp4Reader {
     this._decodeNext.clear();
   }
 
+  /** MSE's append state PARSING_MEDIA_SEGMENT: a `moof` or the media data
+   *  after one is part here. */
+  get parsing(): boolean {
+    return (
+      this._mdatEnd >= 0 ||
+      this._next < this._due.length ||
+      (this._to - this._from >= 8 &&
+        typeAt(this._bytes, this._from + 4) === 'moof')
+    );
+  }
+
   private _pos(): number {
     return this._gone + this._from;
   }

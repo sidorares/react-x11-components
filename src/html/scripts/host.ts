@@ -534,7 +534,7 @@ import {
 } from './media.js';
 import type { Playlist } from './media.js';
 import { removeClip, VideoClips, writeClip } from './clips.js';
-import { Feeds, feedTakes } from './feeds.js';
+import { Feeds, feedTakes, generatesTimes } from './feeds.js';
 import type { AppendParams } from './feeds.js';
 import { serve, unserve } from './loopback.js';
 import { PageContexts } from './gl.js';
@@ -17924,9 +17924,13 @@ export class DomHost {
         const id = this._mseNext;
         if (this._feedsPlay() && feedTakes(type)) {
           this._mseNext += 1;
-          this._feeds.open(id, el, text(c), Number(d) || 0);
+          this._feeds.open(id, el, text(c), Number(d) || 0, type);
           this._mse.set(id, { feed: true, id });
-          return JSON.stringify({ id, stream: true });
+          return JSON.stringify({
+            id,
+            stream: true,
+            generates: generatesTimes(type),
+          });
         }
         const clip = this._clips.open(type, el);
         if (!clip) return JSON.stringify({ id: 0 });
@@ -17955,6 +17959,9 @@ export class DomHost {
                 ? Infinity
                 : Number(asked.windowEnd),
             time: Number(asked.time) || 0,
+            ...(asked.group !== undefined && {
+              group: asked.group === 'end' ? 'end' : Number(asked.group) || 0,
+            }),
           }),
         );
       },
@@ -17982,13 +17989,15 @@ export class DomHost {
     [
       'mseChangeType',
       function (op, a, b, c, d) {
-        // a feed takes another type it takes, as a reset of its parser
+        // a feed takes another type it takes, and says whether that one's
+        // frames have times of their own
         const held = this._mse.get(Number(a));
-        if (!held?.feed || !this._feedsPlay() || !feedTakes(text(b))) {
-          return false;
+        const type = text(b);
+        if (!held?.feed || !this._feedsPlay() || !feedTakes(type)) {
+          return '';
         }
-        this._feeds.reset(held.id);
-        return true;
+        this._feeds.changeType(held.id, type);
+        return generatesTimes(type) ? 'generates' : 'says';
       },
     ],
     // what a feed's buffer holds with its stream ended or not, and how far

@@ -50,6 +50,7 @@
 import type { Element } from 'domhandler';
 
 import { Fmp4Reader, initSegment, mediaSegment } from './fmp4.js';
+import { MpegAudioReader } from './mpeg-audio.js';
 import type { Fmp4Track, SegmentSample } from './fmp4.js';
 
 /** A segment's longest, in seconds: the playlist's target duration. */
@@ -83,7 +84,10 @@ type Kind = 'video' | 'audio';
 /** The codecs a feed takes, as RFC 6381 names them: H.264 and AAC, which
  *  the player decodes in HLS's fragmented MP4. */
 const VIDEO_CODEC = /^avc[13](?:\.[0-9a-f]{6}|\.\d+\.\d+)?$/i;
-const AUDIO_CODEC = /^mp4a(?:\.40\.0?(?:2|5|29)|\.40)?$/i;
+const AUDIO_CODEC = /^mp4a\.40\.0?(?:2|5|29)$/i;
+/** Raw MPEG audio (`mpeg-audio.ts`), whose types have no `codecs` parameter
+ *  (its byte stream format, 2). */
+const MPEG_AUDIO = new Set(['audio/mpeg', 'audio/aac']);
 
 /** A MIME type's essence and parameters, quoted values unquoted. */
 function parseType(type: string): {
@@ -116,14 +120,22 @@ function parseType(type: string): {
   return { essence: parts[0].trim().toLowerCase(), params };
 }
 
+/** Whether a buffer of `type` makes its frames' times itself (MSE 3.3's
+ *  generate timestamps flag): one of raw MPEG audio, whose frames have
+ *  none. */
+export function generatesTimes(type: string): boolean {
+  return MPEG_AUDIO.has(parseType(type).essence);
+}
+
 /**
  * Whether a feed takes a `SourceBuffer` of `type`: MP4 whose codecs are all
- * H.264 or AAC, and none at all, which Chrome takes too. Its other
- * parameters — `width`, `bitrate`, YouTube's `decode-to-texture` — are no
- * part of the answer, as they are none of Chrome's.
+ * H.264 or AAC, and none at all, which Chrome takes too, or raw MPEG audio.
+ * Its other parameters — `width`, `bitrate`, YouTube's `decode-to-texture` —
+ * are no part of the answer, as they are none of Chrome's.
  */
 export function feedTakes(type: string): boolean {
   const { essence, params } = parseType(type);
+  if (MPEG_AUDIO.has(essence)) return !params.has('codecs');
   if (essence !== 'video/mp4' && essence !== 'audio/mp4') return false;
   const codecs = params.get('codecs');
   if (codecs === undefined) return true;
@@ -387,6 +399,10 @@ export interface AppendParams {
   windowStart: number;
   windowEnd: number;
   time: number;
+  /** MSE's group start timestamp, where a `sequence` buffer was given one
+   *  since its last append: a time, or `'end'` for where its last group
+   *  ended. */
+  group?: number | 'end';
 }
 
 /** What an append came to, as the page's realm reads it. */
@@ -394,6 +410,9 @@ export interface FeedAnswer {
   ranges: [number, number][];
   /** The stream cannot be read any further. */
   failed?: true;
+  /** Part of a media segment is here, which its timestamps cannot be moved
+   *  in the middle of (MSE's append state PARSING_MEDIA_SEGMENT). */
+  parsing?: true;
   /** Its first initialization segment, once it has had one. */
   init?: { width: number; height: number; duration: number | null };
   /** `timestampOffset`, where a `sequence` buffer moved it. */
@@ -408,15 +427,38 @@ export interface FeedAnswer {
 
 /** A `SourceBuffer`'s bytes and frames. */
 class SourceStore {
-  readonly reader = new Fmp4Reader();
+  reader: Fmp4Reader | MpegAudioReader;
+  /** MSE's generate timestamps flag (`generatesTimes`). */
+  private _generates = false;
   readonly tracks = new Map<Kind, TrackBuffer>();
   /** Which of its kinds each `track_ID` of the last init segment is. */
   private _ids = new Map<number, { kind: Kind; config: Config }>();
   initialized = false;
-  /** Where a `sequence` buffer's next group starts. */
+  /** MSE's group end timestamp, and its group start timestamp where a
+   *  `sequence` buffer has one. */
   private _groupEnd = 0;
+  private _groupStart: number | null = null;
 
-  constructor(readonly feed: Feed) {}
+  constructor(
+    readonly feed: Feed,
+    type: string,
+  ) {
+    this.reader = this._readerOf(type);
+  }
+
+  private _readerOf(type: string): Fmp4Reader | MpegAudioReader {
+    this._generates = generatesTimes(type);
+    return this._generates
+      ? new MpegAudioReader(parseType(type).essence)
+      : new Fmp4Reader();
+  }
+
+  /** MSE 3.5's `changeType`: what is appended next is of `type`, from an
+   *  initialization segment of its own on. */
+  changeType(type: string): void {
+    this.reset();
+    this.reader = this._readerOf(type);
+  }
 
   bytes(): number {
     let n = 0;
@@ -432,6 +474,10 @@ class SourceStore {
       return { ranges: this.ranges(), refused: true };
     }
     let offset = params.offset;
+    const sequence = params.mode === 'sequence';
+    if (params.group !== undefined) {
+      this._groupStart = params.group === 'end' ? this._groupEnd : params.group;
+    }
     for (const item of this.reader.push(bytes)) {
       if ('init' in item) {
         if (!this._initialize(item.init.tracks, item.init.duration, out)) {
@@ -445,28 +491,47 @@ class SourceStore {
       if (!held) continue;
       const buffer = this.tracks.get(held.kind)!;
       const scale = held.config.track.timescale;
-      if (params.mode === 'sequence' && buffer.lastDts === null) {
-        // 3.5.8 step 1.3: a group follows on from where the last ended
-        offset = this._groupEnd - sample.pts / scale;
-        out.offset = offset;
-      }
-      const frame: Frame = {
-        pts: sample.pts / scale + offset,
-        dts: sample.dts / scale + offset,
-        duration: sample.duration / scale,
-        sync: sample.sync,
-        data: sample.data,
-        config: held.config,
+      const at = (): Frame => {
+        if (sequence && this._groupStart !== null) {
+          // 3.5.8 step 1.3: a group starts where it was told to
+          offset = this._groupStart - sample.pts / scale;
+          out.offset = offset;
+          this._groupEnd = this._groupStart;
+          this._groupStart = null;
+          for (const t of this.tracks.values()) t.needKey = true;
+        }
+        return {
+          pts: sample.pts / scale + offset,
+          dts: sample.dts / scale + offset,
+          duration: sample.duration / scale,
+          sync: sample.sync,
+          data: sample.data,
+          config: held.config,
+        };
       };
-      // 3.5.8 step 6: a discontinuity starts every track's group again
+      let frame = at();
+      // 3.5.8 step 6: a discontinuity starts every track's group again, a
+      // `sequence` buffer's where the last ended
       if (
         buffer.lastDts !== null &&
         (frame.dts < buffer.lastDts ||
           frame.dts - buffer.lastDts > 2 * buffer.lastDuration)
       ) {
         for (const t of this.tracks.values()) t.resetGroup();
+        if (sequence) {
+          this._groupStart = this._groupEnd;
+          frame = at();
+        } else {
+          this._groupEnd = frame.pts;
+        }
       }
       const end = frame.pts + frame.duration;
+      if (this._generates) {
+        // the last step, which Chrome takes for a frame the window drops as
+        // well: the next frame goes where this one ends
+        offset = end;
+        out.offset = offset;
+      }
       if (frame.pts < params.windowStart || end > params.windowEnd) {
         buffer.needKey = true;
         continue;
@@ -480,6 +545,7 @@ class SourceStore {
       out.end = Math.max(out.end ?? 0, end);
     }
     if (this.reader.failed) out.failed = true;
+    if (this.reader.parsing) out.parsing = true;
     out.ranges = this.ranges();
     return out;
   }
@@ -496,7 +562,7 @@ class SourceStore {
       const takes =
         track.kind === 'video'
           ? VIDEO_CODEC.test(track.codec)
-          : AUDIO_CODEC.test(track.codec);
+          : this._generates || AUDIO_CODEC.test(track.codec);
       // an encrypted track, and one of another codec, is none the player
       // is handed anything of
       if (!takes) return false;
@@ -1337,14 +1403,20 @@ export class Feeds {
   /** A `SourceBuffer` for the element whose source the page set as
    *  `pageSrc`, by the id it is to be known by; `time` is where its clock
    *  is. */
-  open(id: number, element: Element, pageSrc: string, time: number): void {
+  open(
+    id: number,
+    element: Element,
+    pageSrc: string,
+    time: number,
+    type: string,
+  ): void {
     let feed = this._feeds.get(element);
     if (!feed || feed.disposed || feed.pageSrc !== pageSrc) {
       feed?.dispose();
       feed = new Feed(element, pageSrc, this._seams, time);
       this._feeds.set(element, feed);
     }
-    const store = new SourceStore(feed);
+    const store = new SourceStore(feed, type);
     feed.stores.add(store);
     this._stores.set(id, store);
   }
@@ -1386,6 +1458,10 @@ export class Feeds {
   /** `abort()`, and `changeType()` to a type a feed takes. */
   reset(id: number): void {
     this._stores.get(id)?.reset();
+  }
+
+  changeType(id: number, type: string): void {
+    this._stores.get(id)?.changeType(type);
   }
 
   end(id: number): void {
