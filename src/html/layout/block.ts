@@ -184,6 +184,9 @@ import {
   noteStrips,
   stripOf,
   stripStatic,
+  acrossBreaks,
+  heldStrip,
+  sameColumns,
 } from './multicol.js';
 import type { ColumnGeometry, Columns, SpannedRows } from './multicol.js';
 import {
@@ -2415,12 +2418,13 @@ function layoutDocumentPass(
         strip.geometry.container,
         containingBlockFor,
         lastRowTop(box, strip.geometry),
+        strip.geometry,
       );
       cutIntoColumns(
         box,
         through,
         (b, dx, dy) => translate(b, dx, dy, () => false),
-        clipDownStrip(containing, strip.geometry.container),
+        clipDownStrip(containing, strip.geometry),
         overflowAt(containing),
       );
       if (mirrored) acrossColumns(box, strip.geometry);
@@ -4517,7 +4521,9 @@ function escapingClamp(hidden: Box): Box[] | null {
  *  in none of them. */
 function overflowAt(containing: Box): number {
   const strip = stripOf(containing);
-  return strip ? strip.y + strip.height : Infinity;
+  if (!strip) return Infinity;
+  const held = heldStrip(containing, strip);
+  return held.y + held.height;
 }
 
 /** Where down a multicol container's strip the nearest box from a
@@ -4525,12 +4531,18 @@ function overflowAt(containing: Box): number {
  *  what overflows it, `overflow: clip`, ends, or Infinity: what is
  *  positioned in it is clipped there, in the column the box ends in
  *  (`cutIntoColumns`). */
-function clipDownStrip(containing: Box, container: Box): number {
+function clipDownStrip(containing: Box, geometry: ColumnGeometry): number {
   let bottom = Infinity;
-  for (let at: Box | null = containing; at && at !== container;) {
+  for (let at: Box | null = containing; at && at !== geometry.container;) {
     if (at.style.overflowY === 'clip' && !at.style.columns) {
       const strip = stripOf(at);
-      if (strip) bottom = Math.min(bottom, strip.y + strip.height);
+      if (strip) {
+        const held = heldStrip(at, strip);
+        bottom = Math.min(
+          bottom,
+          acrossBreaks(held.y + held.height, held.geometry, geometry, true),
+        );
+      }
     }
     at = at.parent;
   }
@@ -12989,11 +13001,11 @@ function anchorRect(anchor: Box, box: Box, ctx: LayoutContext): CbRect {
     columnsSet.any && anchor.kind !== 'inline' ? containingBlockFor(box) : null;
   const strip = containing ? inColumns(box, containing) : null;
   const anchorStrip = strip ? stripOf(anchor) : null;
-  if (anchorStrip && anchorStrip.geometry === strip!.geometry) {
+  if (anchorStrip && sameColumns(anchorStrip.geometry, strip!.geometry)) {
     rect.x = anchorStrip.x;
-    rect.y = anchorStrip.y;
+    rect.y = acrossBreaks(anchorStrip.y, anchorStrip.geometry, strip!.geometry);
     rect.width = anchorStrip.width;
-    rect.height = anchorStrip.height;
+    rect.height = heldStrip(anchor, anchorStrip).height;
   }
   const moved = movedAnchorRect(rect, anchor, box);
   if (ctx.anchorRoot) {
@@ -13969,9 +13981,11 @@ function inColumns(box: Box, containing: Box): ReturnType<typeof stripOf> {
     if (at.kind === 'inline' || (p !== 'absolute' && p !== 'fixed')) continue;
     const holder = containingBlockFor(at);
     const outer = holder ? inColumns(at, holder) : null;
-    return outer && outer.geometry === strip.geometry ? strip : null;
+    return outer && sameColumns(outer.geometry, strip.geometry)
+      ? heldStrip(containing, strip)
+      : null;
   }
-  return strip;
+  return heldStrip(containing, strip);
 }
 
 /**
@@ -14083,7 +14097,12 @@ function positionedContaining(
   // box is laid out there and cut into the columns after (CSS
   // Fragmentation 3; CSS Anchor Positioning 1, 2)
   const strip = inColumns(box, containing);
-  if (strip) return stripPadding(containing, strip);
+  if (strip) {
+    return (
+      (grid ? gridArea(box, containing, ctx) : null) ??
+      stripPadding(containing, strip)
+    );
+  }
   // around the root of an orthogonal flow, where that contains nothing
   const root = heldByTurn(box, containing);
   const outer = root && containingBlockFor(root);
@@ -14119,7 +14138,10 @@ function positionedIn(
   // what `getComputedStyle` reads its insets against, from the grid's
   // padding box, which the grid's own place may move after (`placedIn`)
   if (area) {
-    const pad = containingRect(containing, ctx);
+    const strip = inColumns(box, containing);
+    const pad = strip
+      ? stripPadding(containing, strip)
+      : containingRect(containing, ctx);
     GRID_AREA_IN.set(box, {
       x: area.x - pad.x,
       y: area.y - pad.y,
@@ -14248,7 +14270,7 @@ function positionedIn(
   // inside a multicol container's columns, where the strip had it, which
   // the box is laid out in before it is cut into them (`inColumns`)
   const strip = flowAt && !flowAt.inside ? inColumns(box, containing) : null;
-  const stripAt = strip ? stripStatic(box) : null;
+  const stripAt = strip ? stripStatic(box, strip.geometry) : null;
   // and moved by the relative offsets of the boxes between it and what it
   // is positioned against, which are known now and applied after the
   // columns cut it: a fixed box's static position in a relative box in a
@@ -14295,7 +14317,14 @@ function positionedIn(
         ...staticAlignment(box, containing, false),
       }
     : at?.inside
-      ? { ...wholeInsideRect(at.from, at.inside.box), ...at.inside }
+      ? {
+          ...wholeInsideRect(
+            at.from,
+            at.inside.box,
+            columnsSet.any ? inColumns(box, containing)?.geometry : undefined,
+          ),
+          ...at.inside,
+        }
       : null;
   // and a shrink-to-fit box's room starts at the offset on the side it has
   // one, or at its static position: `left: 50%` leaves it half the width —
@@ -14984,6 +15013,9 @@ function insideRect(
 function wholeInsideRect(
   box: Box,
   which: 'content' | 'padding',
+  /** The columns what is positioned in it is laid out down the strip of
+   *  (`inColumns`). */
+  into?: ColumnGeometry,
 ): { x: number; y: number; width: number; height: number } {
   const rect = insideRect(box, which);
   const pieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
@@ -14994,8 +15026,10 @@ function wholeInsideRect(
   // aligned to the end of a flex container a column after its start)
   const strip = stripOf(box);
   if (strip) {
-    rect.y += strip.y - box.y;
-    rect.height += strip.height - box.height;
+    const held = heldStrip(box, strip);
+    const y = into ? acrossBreaks(held.y, held.geometry, into) : held.y;
+    rect.y += y - box.y;
+    rect.height += held.height - box.height;
   } else rect.height += pieces[0].wholeHeight - box.height;
   return rect;
 }
@@ -15054,7 +15088,15 @@ function gridArea(
   // was placed in its `grid-area` (WPT's grid-abspos-staticpos-*-vertWM)
   if (framed.any && byTurnAlone(containing, box)) return null;
   const style = box.style;
-  const pad = containingRect(containing, ctx);
+  // in a multicol container's columns, the tracks where the strip had them,
+  // each line where the breaks before it moved it (`inColumns`)
+  const strip = inColumns(box, containing);
+  const whole = strip && stripOf(containing);
+  const pad = strip
+    ? stripPadding(containing, strip)
+    : containingRect(containing, ctx);
+  const originX = containing.contentX + (whole ? whole.x - containing.x : 0);
+  const originY = containing.contentY + (whole ? whole.y - containing.y : 0);
   // columns that run right to left are from the grid's right, their lines
   // and its padding edges read from there
   const mirror = tracks.mirror;
@@ -15065,7 +15107,7 @@ function gridArea(
       ? tracks.cols
       : tracks.cols.map(([a, b]) => [mirror - b, mirror - a]),
     tracks.colLines,
-    containing.contentX,
+    originX,
     pad.x,
     pad.width,
     mirror !== undefined,
@@ -15077,11 +15119,17 @@ function gridArea(
   const [y, height] = areaSpan(
     style.gridRowStart,
     style.gridRowEnd,
-    down === undefined
-      ? tracks.rows
-      : tracks.rows.map(([a, b]) => [down - b, down - a]),
+    down !== undefined
+      ? tracks.rows.map(([a, b]) => [down - b, down - a])
+      : strip && whole && strip.geometry !== whole.geometry
+        ? tracks.rows.map(([a, b]) => [
+            acrossBreaks(originY + a, whole.geometry, strip.geometry) - originY,
+            acrossBreaks(originY + b, whole.geometry, strip.geometry, true) -
+              originY,
+          ])
+        : tracks.rows,
     tracks.rowLines,
-    containing.contentY,
+    originY,
     pad.y,
     pad.height,
     down !== undefined,
@@ -15589,7 +15637,9 @@ function columnedInlineRect(
   if (!anchorStrip) return null;
   const holder = containingBlockFor(box);
   const boxStrip = holder ? inColumns(box, holder) : null;
-  if (boxStrip && boxStrip.geometry === anchorStrip.geometry) return null;
+  if (boxStrip && sameColumns(boxStrip.geometry, anchorStrip.geometry)) {
+    return null;
+  }
   let block = anchor.parent;
   while (block && block.kind === 'inline') block = block.parent;
   const face = ctx.fonts ? faceExtentOf(ctx.fonts, anchor.style) : null;
@@ -18053,7 +18103,16 @@ function placedIn(
   const strip = inColumns(box, containing);
   const own = strip ? stripOf(box) : null;
   if (strip && own) {
-    const cb = stripPadding(containing, strip);
+    const pad = stripPadding(containing, strip);
+    const area = GRID_AREA_IN.get(box);
+    const cb = area
+      ? {
+          x: pad.x + area.x,
+          y: pad.y + area.y,
+          width: area.width,
+          height: area.height,
+        }
+      : pad;
     const y = stripMirrored(box, containing, strip)
       ? 2 * strip.y + strip.height - own.y - own.height
       : own.y;
