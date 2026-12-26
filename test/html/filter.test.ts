@@ -2783,6 +2783,61 @@ test("a box's filter shows an feImage of an element and an feImage of a drawing,
   await waitForPixel(ctx, 5, 50, '#000000', { message: 'as the box is' });
 });
 
+test("an inline box's filter is run over what it has on its lines", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // its text, its background and an inline-block in it, and nothing beside
+  // it on the line; and a <filter>'s region is of its fragments
+  const inner =
+    '<i style="display:inline-block;width:10px;height:10px;background:red"></i>';
+  const { result, node } = await render(
+    '<style>body { margin: 0; font: 20px/30px sans-serif } div { height: 30px }' +
+      ' span { background: red } #a { filter: brightness(0) }' +
+      ' #b { filter: url(#blue) }</style>' +
+      `<div>${inner}<span id="a">${inner} xx</span>${inner}</div>` +
+      `<div>${inner}<span id="b">${inner} xx</span>${inner}</div>` +
+      '<svg width="0" height="0"><filter id="blue" x="0" y="0" width="1" height="1"' +
+      ' color-interpolation-filters="sRGB"><feColorMatrix' +
+      ' values="0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 1 0"/></filter></svg>',
+  );
+  const ctx = result.ctx;
+  const el = view(node);
+  const spot = async (id: string, color: string) => {
+    const box = el.elementRect(findById(el.document, id)!)!;
+    const y = Math.round(box.y + 2);
+    const right = Math.floor(box.x + box.width);
+    await waitForPixel(ctx, right - 2, y, color, { message: `#${id}'s end` });
+    await expectPixel(ctx, Math.ceil(box.x) + 1, y, color, {
+      message: `#${id}'s start`,
+    });
+    // what is beside it on the line is as it was
+    const beside = Math.round(box.y + box.height / 2);
+    await expectPixel(ctx, 2, beside, '#ff0000', { message: 'before it' });
+    await expectPixel(ctx, right + 5, beside, '#ff0000', {
+      message: 'after it',
+    });
+  };
+  await spot('a', '#000000');
+  await spot('b', '#0000ff');
+  // and taken off, it is drawn as it was
+  const a = findById(el.document, 'a')!;
+  a.attribs.style = 'filter: none';
+  await act(() => {
+    el.touchDocument([
+      { type: 'attributes', target: a, attributeName: 'style' },
+    ]);
+  });
+  const box = el.elementRect(a)!;
+  await waitForPixel(
+    ctx,
+    Math.ceil(box.x) + 1,
+    Math.round(box.y + 2),
+    '#ff0000',
+    {
+      message: 'unfiltered',
+    },
+  );
+});
+
 test('a hidden drawing draws what is visible in it again, and what a filter makes of what is not', async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   const { result } = await render(

@@ -4942,10 +4942,13 @@ function filteredFor(
   /** Whether the box may be drawn over its shadows as it is: not faded,
    *  blended or moved through a matrix. */
   plain = false,
+  /** What draws the group, where it is not the box's own paint: an inline
+   *  box's, on its block's lines (`paintApart`). */
+  group: (on: PaintContext, at: PaintOptions) => void = (on, at) =>
+    paintGroupOf(on, box, at),
 ): Kept | null | undefined {
   const store = options.filters;
   if (!store || !options.surface || !ctx.drawImage) return null;
-  if (box.kind === 'inline') return null;
   // a shadow in `currentColor` is in the box's colour
   let steps = colour.steps && resolvedSteps(colour.steps, box.style.color);
   let own =
@@ -5054,11 +5057,10 @@ function filteredFor(
   // `filter` — is handed the group this paint makes, and nothing lags
   if (!store.unfiltered && !graphed && 'filter' in ctx) {
     if (!kept.fresh) {
-      const group = store.group(kept, fx, fy);
-      if (!group) return null;
-      paintGroupOf(
-        group.ctx as PaintContext,
-        box,
+      const made = store.group(kept, fx, fy);
+      if (!made) return null;
+      group(
+        made.ctx as PaintContext,
         through
           ? onSurface(options, x0, y0, w, h)
           : inGroup(options, x0, y0, w, h),
@@ -5089,7 +5091,7 @@ function filteredFor(
       on.rect?.(0, 0, w, h);
       on.clip?.();
     }
-    paintGroupOf(on, box, {
+    group(on, {
       ...(through
         ? onSurface(options, x0, y0, w, h)
         : inGroup(options, x0, y0, w, h)),
@@ -5197,12 +5199,20 @@ function compileFor(
   if (!el) return null;
   const ids = documentIds(box);
   const s = scale > 0 ? scale : 1;
-  const ref = FILTER_REFERENCE.get(box) ?? {
+  let ref = FILTER_REFERENCE.get(box) ?? {
     x: 0,
     y: 0,
     width: box.width,
     height: box.height,
   };
+  // an inline box's is the rectangle around its fragments
+  if (box.kind === 'inline') {
+    const around = fragmentsRect(box);
+    if (!around) return 'none';
+    ex += around.x - box.x;
+    ey += around.y - box.y;
+    ref = { ...around, x: 0, y: 0 };
+  }
   return compileFilter(
     el,
     {
@@ -5213,7 +5223,10 @@ function compileFor(
         width: ref.width / s,
         height: ref.height / s,
       },
-      viewport: [box.width / s, box.height / s],
+      viewport:
+        box.kind === 'inline'
+          ? [ref.width / s, ref.height / s]
+          : [box.width / s, box.height / s],
       color: box.style.color,
       em: box.style.fontSize / s,
     },
@@ -14458,6 +14471,23 @@ function paintApart(ctx: PaintContext, box: Box, options: PaintOptions): void {
   let block = box.parent;
   while (block && block.kind === 'inline') block = block.parent;
   if (!block) return;
+  // what it has on the lines, through its filter, which comes before its
+  // clip and its mask (CSS Masking 1, 1.1)
+  const drawn = (on: PaintContext, at: PaintOptions): void => {
+    const colour = box.style.filter && colourOf(box.style.filter);
+    if (runsOverPixels(colour)) {
+      const kept = filteredFor(on, box, at, null, colour!, false, (to, there) =>
+        paintLines(to, block, there, box),
+      );
+      if (kept) {
+        drawThrough(on, kept.surface, null, kept.x, kept.y, 1);
+        return;
+      }
+      // nothing read of it yet
+      if (kept === undefined) return;
+    }
+    paintLines(on, block, at, box);
+  };
   const content = (on: PaintContext, at: PaintOptions): void => {
     // under its `clip-path`, measured in its first fragment
     let pushed = false;
@@ -14468,7 +14498,7 @@ function paintApart(ctx: PaintContext, box: Box, options: PaintOptions): void {
       if (!(path.rect.w > 0 && path.rect.h > 0)) return;
       pushed = pushPathClip(on, path);
     }
-    paintLines(on, block, at, box);
+    drawn(on, at);
     if (pushed) on.restore();
   };
   // and its mask, laid down in its fragments (`maskAreas`)
@@ -14545,6 +14575,23 @@ function maskAreas(box: Box): { areas: MaskArea[]; bounds: Rect } | null {
  */
 function firstFragmentBox(box: Box): Box | null {
   return fragmentBoxes(box, true)[0] ?? null;
+}
+
+/** The rectangle around an inline box's fragments, which its `<filter>`'s
+ *  region is of, in the document's coordinates; null for a box on no line. */
+function fragmentsRect(
+  box: Box,
+): { x: number; y: number; width: number; height: number } | null {
+  const pieces = fragmentBoxes(box);
+  if (!pieces.length) return null;
+  const x = Math.min(...pieces.map((p) => p.x));
+  const y = Math.min(...pieces.map((p) => p.y));
+  return {
+    x,
+    y,
+    width: Math.max(...pieces.map((p) => p.x + p.width)) - x,
+    height: Math.max(...pieces.map((p) => p.y + p.height)) - y,
+  };
 }
 
 /** Each fragment of an inline box as `firstFragmentBox` makes the first, in

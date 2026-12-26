@@ -8599,7 +8599,9 @@ what was read once.
 A box that moves a fraction of a pixel at a time — under a transform, a hover
 lifting a card — is drawn from what was read, moved with it and resampled, and
 read again where it is once it has been still for a moment.
-An inline box's filter is not drawn.
+An inline box's filter is run over what it has on its lines, its text, its
+background and the images in it, and a `<filter>`'s region is of the rectangle
+around its fragments; one on no line draws nothing of its `<filter>`.
 A `url()` to an SVG `<filter>` runs its primitives over the box in the order
 the list has it, read back as the colour functions are, on every backend:
 `feFlood`, `feOffset`, `feGaussianBlur`, `feDropShadow`, `feColorMatrix`,

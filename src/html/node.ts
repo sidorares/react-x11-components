@@ -48,7 +48,10 @@ import {
 } from './frame-sizing.js';
 import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
-import { connected as elementConnected } from './layout/boxes.js';
+import {
+  connected as elementConnected,
+  laidApart,
+} from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import {
   isInputButton,
@@ -34102,6 +34105,7 @@ function takesInPlace(
   now: ComputedStyle,
   diff: HoverChange,
 ): boolean {
+  if (box.kind === 'inline' && laidApart(was) !== laidApart(now)) return false;
   if (!diff.wills && !diff.stacks) return true;
   if (box.kind === 'inline') return false;
   const before = askedIn(box, was, stacksLayers);
