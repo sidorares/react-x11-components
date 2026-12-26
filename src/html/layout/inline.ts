@@ -9733,8 +9733,10 @@ function combinedItem(
   // a composition is one cell, which no line ends in or breaks inside, so
   // a space in it neither hangs nor is a place to break: held as a no-break
   // space, an em along the line as the rest is (CSS Writing Modes 4, 9.1.1;
-  // WPT's tcy-white-space-processing-003)
-  const text = item.run.text.replace(/ /g, '\u00a0');
+  // WPT's tcy-white-space-processing-003). And so is a line feed that white
+  // space keeps, which breaks no line in it (WPT's
+  // text-combine-upright-break-inside-001a)
+  const text = item.run.text.replace(/[ \n]/g, '\u00a0');
   const em = item.run.size ?? 16;
   let units = 0;
   for (const ch of text) if (!clings(ch.codePointAt(0)!)) units += 1;
