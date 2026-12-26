@@ -235,6 +235,7 @@ import {
   CUT_LINES,
   caretX,
   blockIndent,
+  blockIndents,
   cutByEngine,
   emptyLinePoint,
   EMPTY_BASE_BASELINES,
@@ -10998,6 +10999,7 @@ export function intrinsicWidth(
     // width, as does a row of them beside no line
     const fonts = narrowest?.fonts;
     const whole = box.style.whiteSpace === 'nowrap';
+    let indents: ReturnType<typeof blockIndents> | undefined;
     for (const line of lines) {
       let width = (fonts ? uncutLine(line, fonts, whole) : null) ?? line.width;
       // what is on a line at a percentage gave up width to it with no
@@ -11014,6 +11016,41 @@ export function intrinsicWidth(
         width = whole
           ? width + Math.max(0, least - laid)
           : Math.max(width, least);
+      }
+      // a negative margin after a box takes back what the line is wide by,
+      // and at its widest a box is no less than at its narrowest, which that
+      // box makes it (CSS Sizing 3, 5.1; csswg-drafts#12076; WPT's
+      // min-content-le-max-content.tentative) — but where the line does not
+      // wrap, which is one width at either. What starts the line has its
+      // `text-indent` there too, and what wraps to a line of its own only the
+      // one `hanging` gives it
+      if (!narrowest && !whole && box.style.whiteSpace !== 'pre') {
+        for (const [i, { box: atomic, before }] of line.atomics.entries()) {
+          indents ??= blockIndents(box, NaN);
+          const starts = i === 0 && before === 0;
+          const lead = !starts
+            ? indents.soft
+            : line === lines[0]
+              ? indents.first
+              : indents.forced;
+          const laid =
+            atomic.width + atomic.marginLeft + atomic.marginRight + lead;
+          if (laid <= width) continue;
+          const { width: own } = atomic.style;
+          if (
+            typeof own === 'number' ||
+            (own === AUTO && atomic.kind === 'replaced')
+          ) {
+            width = laid;
+          } else if (atWidest) {
+            width = Math.max(
+              width,
+              itemAtNarrowest(atomic, false, atWidest, () =>
+                narrowestOf(atomic, atWidest),
+              )! + lead,
+            );
+          }
+        }
       }
       widest = Math.max(widest, width + (line.floats ?? 0));
     }
