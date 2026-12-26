@@ -508,6 +508,25 @@ test('a frame’s document’s navigation entry tells of the fetch that brought 
   );
 });
 
+test('a page’s fetch is an entry of what its network says of it: its first informational response, and the cache that answered it', async () => {
+  const doc = await hosted(
+    '<script>' +
+      "Promise.all(['new', 'interim', 'kept', 'checked'].map(function (name) { return fetch(name).then(function (r) { return r.text() }) })).then(function () { setTimeout(function () {" +
+      "console.log('entries:' + performance.getEntriesByType('resource').map(function (e) { return e.name.split('/').pop() + ' ' + (e.firstInterimResponseStart > 0 && e.responseStart === e.firstInterimResponseStart) + ' ' + (e.deliveryType || '-') + ' ' + (e.transferSize > 0) }).sort().join(',')) }, 20) });" +
+      '</script>',
+    (url) => ({
+      ...ok(url),
+      ...(url.endsWith('interim') && { interimAt: performance.now() }),
+      ...(url.endsWith('kept') && { cached: 'disk' as const }),
+      ...(url.endsWith('checked') && { cached: 'revalidated' as const }),
+    }),
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('entries:')),
+    'entries:checked false cache true,interim true - true,kept false cache false,new false - true',
+  );
+});
+
 test('a frame taken out while its document is on its way holds its container’s load no more', async () => {
   const doc = await hosted(
     '<iframe id=f src="never.html"></iframe>' +
@@ -677,6 +696,29 @@ test('a buffer size set in the full event lets no waiting entry in until the eve
     (url) => ok(url),
   );
   assert.equal(await doc.until((l) => l.includes('after')), 'inside:1 after:2');
+});
+
+test('an entry of a worker’s is on the clock its performance.now() reads, which starts as the worker is made and not as its thread did', async () => {
+  const doc = await hosted(
+    '<script>' +
+      "new Worker('w.js').onmessage = function (e) { console.log('worker:' + e.data) };" +
+      '</script>',
+    (url) =>
+      url.endsWith('/w.js')
+        ? {
+            ...ok(url, [['content-type', 'text/javascript']]),
+            body:
+              "var before = performance.now(); importScripts('i.js');" +
+              "var one = performance.getEntriesByType('resource')[0];" +
+              'postMessage([one.startTime >= before, one.responseEnd >= one.startTime,' +
+              ' one.responseEnd <= performance.now() + 1].join())',
+          }
+        : { ...ok(url, [['content-type', 'text/javascript']]), body: '' },
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('worker:')),
+    'worker:true,true,true',
+  );
 });
 
 test('a dedicated worker’s own script is an entry of the document that made it, and what it imports an entry of its own', async () => {

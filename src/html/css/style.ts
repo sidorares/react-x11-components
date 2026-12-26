@@ -358,6 +358,17 @@ export interface GradientStop {
   at: Len | null;
 }
 
+/** How a gradient's colours mix where one of them waits for
+ *  `currentColor`: outside sRGB, or by a hint, with a stop whose colour is
+ *  the element's, which only its use has (`gradientInInk`). The stops'
+ *  colours as written, the hint before each, and the interpolation. */
+export interface GradientMix {
+  written: string[];
+  hints: (Len | null)[];
+  space: string;
+  hue: string;
+}
+
 /** A `linear-gradient()` (CSS Images 3, 3.1): its direction, an angle
  *  clockwise from up or a corner the box's shape turns into one, and its
  *  colour stops. */
@@ -369,6 +380,7 @@ export interface LinearGradient {
   /** A `repeating-linear-gradient()` (CSS Images 3, 3.4): its stops, from
    *  the first to the last, again and again along the whole line. */
   repeating?: true;
+  mix?: GradientMix;
 }
 
 /** A `radial-gradient()` (CSS Images 3, 3.2): its ending shape, a circle or
@@ -386,6 +398,7 @@ export interface RadialGradient {
   /** A `repeating-radial-gradient()`, its rings again and again out to
    *  every corner of the box (CSS Images 3, 3.4). */
   repeating?: true;
+  mix?: GradientMix;
 }
 
 export type RadialExtent =
@@ -403,6 +416,7 @@ export interface ConicGradient {
   stops: GradientStop[];
   /** A `repeating-conic-gradient()`: its stops again and again round. */
   repeating?: true;
+  mix?: GradientMix;
 }
 
 export type Gradient = LinearGradient | RadialGradient | ConicGradient;
@@ -1301,7 +1315,9 @@ export interface ComputedStyle {
    *  inherited. */
   mathLengths: Readonly<Record<string, Len>> | null;
   /** `display: flow-root`: a block that makes a formatting context of its
-   *  own, which is what `display` is then (CSS Display 3, 2.3). */
+   *  own, which is what `display` is then (CSS Display 3, 2.3); and beside
+   *  `list-item` or `inline-block`, a `flow-root list-item`, block or inline
+   *  (`isItemStyle`). */
   flowRoot: boolean;
   /** The `display` a `<fieldset>` was given where it is laid out as
    *  another (`settleFieldset`), which `getComputedStyle` reads: the used
@@ -3132,7 +3148,7 @@ function zoomFn(f: TransformFunction, r: number): TransformFunction {
         : undefined;
   if ('by' in f) {
     const by: [Len, Len] = [zoomLen(f.by[0], r), zoomLen(f.by[1], r)];
-    return f.z === undefined ? { by } : { by, z: f.z * r };
+    return f.z === undefined ? { ...f, by } : { ...f, by, z: f.z * r };
   }
   if ('matrix' in f) {
     const [a, b, c, d, e, g] = f.matrix;
@@ -6371,8 +6387,9 @@ export function applyDeclaration(
       // `none`, or one of the values SVG gives it, which are `auto` on
       // anything that is not SVG's to draw
       const v = value.trim().toLowerCase();
-      if (v === 'none') style.pointerEvents = 'none';
-      else if (POINTER_EVENTS.has(v)) style.pointerEvents = 'auto';
+      if (v !== 'none' && !POINTER_EVENTS.has(v)) return;
+      style.pointerEvents = v === 'none' ? v : 'auto';
+      svgPointerEvents(style, v === 'none' || v === 'auto' ? undefined : v);
       return;
     }
     case 'fill':
@@ -7041,11 +7058,21 @@ const INNER_DISPLAYS = new Set([
 const FLOW_ROOT_ITEM = 'flow-root list-item';
 
 /** An inline list item that makes a formatting context of its own: an
- *  inline block to the box tree, whose marker is not drawn yet, and a
- *  `flowRoot` style that reads back as written. Refused, it stayed inline,
- *  and took no `::first-letter` (WPT's css-pseudo/first-letter-exclude-
- *  inline-marker). */
+ *  inline block to the box tree whose style says `flowRoot`, as no other
+ *  inline block's does (`isItemStyle`). Refused, it stayed inline, and took
+ *  no `::first-letter` (WPT's css-pseudo/first-letter-exclude-inline-
+ *  marker). */
 const INLINE_FLOW_ROOT_ITEM = 'inline flow-root list-item';
+
+/** Whether a style's `display` is a list item's, which counts and has a
+ *  marker: `list-item`, a formatting context of its own or none, or the
+ *  inline block an `inline flow-root list-item` is laid out as. */
+export function isItemStyle(style: ComputedStyle): boolean {
+  return (
+    style.display === 'list-item' ||
+    (style.flowRoot && style.display === 'inline-block')
+  );
+}
 
 /** A `math-depth` in the range Blink keeps it in, past which no script
  *  could be told from the one before it anyway. */
@@ -9279,7 +9306,7 @@ function parseLinearGradient(
   }
   const stops = parseStops(args.slice(from), ctx, interpolationOf(args[0]));
   if (!stops) return null;
-  out.stops = stops;
+  Object.assign(out, stops);
   return out;
 }
 
@@ -9362,7 +9389,7 @@ function parseRadialGradient(
   }
   const stops = parseStops(args.slice(from), ctx, interpolationOf(args[0]));
   if (!stops) return null;
-  out.stops = stops;
+  Object.assign(out, stops);
   return out;
 }
 
@@ -9420,7 +9447,7 @@ function parseStops(
   /** How a stop's or a hint's position is read: a length, or for a conic
    *  gradient an angle as its share of a turn. */
   position: (part: string) => Len | null = (part) => parseLength(part, ctx),
-): GradientStop[] | null {
+): { stops: GradientStop[]; mix?: GradientMix } | null {
   const stops: GradientStop[] = [];
   /** Each stop's colour as written, which a transition is mixed from:
    *  the stop's own is clipped to sRGB for the context to draw. */
@@ -9479,8 +9506,50 @@ function parseStops(
   }
   const space = method?.space ?? (modern ? 'oklab' : 'srgb');
   const hue = method?.hue ?? 'shorter';
-  if (space === 'srgb' && !hints.some((h) => h != null)) return stops;
-  return expandStops(stops, written, hints, space, hue) ?? stops;
+  if (space === 'srgb' && !hints.some((h) => h != null)) return { stops };
+  // one with `currentColor` in it is mixed where it is used, whose colour
+  // that is
+  if (written.some((c) => /currentcolor/i.test(c))) {
+    return { stops, mix: { written, hints, space, hue } };
+  }
+  return { stops: expandStops(stops, written, hints, space, hue) ?? stops };
+}
+
+/** Each gradient that waits for `currentColor` in the colour it was last
+ *  used in: an element draws its own every paint. */
+const IN_INK = new WeakMap<Gradient, { ink: string; gradient: Gradient }>();
+
+/** A gradient as it is drawn on an element whose colour is `ink`: one that
+ *  mixes outside sRGB, or by a hint, with `currentColor` in a stop has its
+ *  stops made many here (`expandStops`), as any other has them as it is
+ *  parsed. Mixed in sRGB for want of the colour, a `color-mix()` of it ran
+ *  as a legacy colour does (WPT's css-backgrounds
+ *  background-image-gradient-currentcolor-self-repaint). Every other
+ *  gradient is itself. */
+export function gradientInInk(gradient: Gradient, ink: string): Gradient {
+  const { mix } = gradient;
+  if (!mix) return gradient;
+  const kept = IN_INK.get(gradient);
+  if (kept?.ink === ink) return kept.gradient;
+  const inked = (color: string) => color.replace(/currentcolor/gi, ink);
+  const stops = gradient.stops.map((stop) => ({
+    ...stop,
+    color: parseColor(inked(stop.color)) ?? stop.color,
+  }));
+  const out: Gradient = {
+    ...gradient,
+    stops:
+      expandStops(
+        stops,
+        mix.written.map(inked),
+        mix.hints,
+        mix.space,
+        mix.hue,
+      ) ?? stops,
+  };
+  delete out.mix;
+  IN_INK.set(gradient, { ink, gradient: out });
+  return out;
 }
 
 /** The math functions a colour's channel may be a calculation of. */
@@ -9822,7 +9891,7 @@ function parseConicGradient(
     },
   );
   if (!stops) return null;
-  out.stops = stops;
+  Object.assign(out, stops);
   return out;
 }
 
@@ -11795,6 +11864,16 @@ function splitTopLevelSlash(value: string): string[] {
 
 // --- logical properties ----------------------------------------------------
 
+/** Keep which of SVG's values an element's `pointer-events` is, in its
+ *  inherited passive record, or that it is none of them. */
+function svgPointerEvents(style: ComputedStyle, v: string | undefined): void {
+  if (style.passiveInherited['pointer-events'] === v) return;
+  const next = { ...style.passiveInherited };
+  if (v === undefined) delete next['pointer-events'];
+  else next['pointer-events'] = v;
+  style.passiveInherited = next;
+}
+
 /** `pointer-events`' values besides `none` (CSS UI 4, SVG 2 15.6). */
 const USER_SELECT = new Set(['auto', 'text', 'none', 'contain', 'all']);
 
@@ -11845,7 +11924,7 @@ const CURSORS = new Set([
 const CURSOR_IMAGE =
   /^(?:url\(.*\)|(?:-webkit-)?image-set\(.*\))(?:\s+[-+]?[\d.]+\s+[-+]?[\d.]+)?$/is;
 
-const POINTER_EVENTS = new Set([
+export const POINTER_EVENTS: ReadonlySet<string> = new Set([
   'auto',
   'bounding-box',
   'visiblepainted',
@@ -12548,6 +12627,62 @@ export function isShorthandProperty(name: string): boolean {
 
 let SHORTHAND_NAMES: ReadonlySet<string> | null = null;
 
+/**
+ * The longhands a shorthand's keyframes run as, each a track of its own
+ * (Web Animations 1, 5.3.4), or null for a property that runs as itself:
+ * a longhand, and a shorthand no longhands of which set all it sets. `all`
+ * keeps a track of its own ahead of them, for what no longhand here runs.
+ */
+export function longhandNames(name: string): readonly string[] | null {
+  const prop = PREFIXED_ALIASES[name] ?? name;
+  let names = LONGHAND_NAMES.get(prop);
+  if (names === undefined) {
+    LONGHAND_NAMES.set(prop, (names = longhandsRun(prop)));
+  }
+  return names;
+}
+
+const LONGHAND_NAMES = new Map<string, readonly string[] | null>();
+
+function longhandsRun(name: string): readonly string[] | null {
+  // the two sides of one list, which no field of theirs tells apart
+  const POSITION = ['background-position-x', 'background-position-y'];
+  if (name === 'background-position') return POSITION;
+  const all = name === 'all';
+  // a gap rule's parts are parts of one record, which no field tells apart
+  if (
+    !all &&
+    (/^(?:column-|row-)?rule/.test(name) || !isShorthandProperty(name))
+  )
+    return null;
+  const wanted = all ? null : new Set<string>(animatedFields(name) ?? []);
+  const found: [string, readonly string[]][] = [];
+  for (const other of [
+    ...Object.keys(INHERIT_TARGETS),
+    ...Object.keys(COLOR_PROPS),
+  ]) {
+    if (other.startsWith('-') || other === name) continue;
+    if (other === 'direction' || other === 'unicode-bidi') continue;
+    if (isShorthandProperty(other)) continue;
+    const fields = animatedFields(other);
+    if (!fields?.length) continue;
+    if (wanted && !fields.every((f) => wanted.has(f))) continue;
+    found.push([other, fields]);
+  }
+  // the least of them first, so none is one that another two make up
+  found.sort((a, b) => a[1].length - b[1].length);
+  const covered = new Set<string>();
+  const out = all ? ['all'] : [];
+  for (const [other, fields] of found) {
+    if (fields.every((f) => covered.has(f))) continue;
+    for (const f of fields) covered.add(f);
+    if (POSITION.includes(other) || other === 'background-position') {
+      out.push(...POSITION);
+    } else out.push(other);
+  }
+  return wanted && covered.size < wanted.size ? null : out;
+}
+
 function shorthandNames(): ReadonlySet<string> {
   const sets: [string, ReadonlySet<string>][] = [];
   for (const name of [
@@ -13038,6 +13173,9 @@ function inheritOne(
 ): void {
   // a passive property is its record's entry, the parent's taken over
   const passive = PASSIVE[name];
+  if (name === 'pointer-events') {
+    svgPointerEvents(style, parent.passiveInherited['pointer-events']);
+  }
   if (passive) {
     const key = passive.inherited ? 'passiveInherited' : 'passive';
     const next = { ...style[key] };
@@ -14821,6 +14959,11 @@ export function blockify(style: ComputedStyle, inFlexContainer: boolean): void {
   ) {
     INLINE_BEFORE_ABSOLUTE.add(style);
   }
+  // a list item stays one: an `inline flow-root list-item` is the block one
+  if (out === 'inline-block' && style.flowRoot) {
+    style.display = 'list-item';
+    return;
+  }
   switch (out) {
     case 'inline':
     case 'inline-block':
@@ -14880,7 +15023,12 @@ export function inlinify(style: ComputedStyle): void {
   }
   switch (style.display) {
     case 'block':
-      if (style.rubyKind === null) style.display = 'inline-block';
+      if (style.rubyKind === null) {
+        // which is a formatting context whatever the block was, and no list
+        // item for having been a `flow-root` one (`isItemStyle`)
+        style.display = 'inline-block';
+        style.flowRoot = false;
+      }
       return;
     case 'inline':
       INLINIFYING.add(style);

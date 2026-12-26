@@ -1616,6 +1616,24 @@ function hintShown(el: Element): boolean {
   return !controlValue(el, typedText) && !!attr(el, 'placeholder');
 }
 
+/** How wide a one-line text field's text is, in device pixels, or null for
+ *  any other control: what it scrolls in the inline axis of its content
+ *  box, which it clips to there (CSSOM View 6, w3c/csswg-drafts#13502). A
+ *  placeholder is none of it, as in Chromium. */
+export function fieldTextWidth(
+  el: Element,
+  style: ComputedStyle,
+  fonts: FontsLike | null,
+): number | null {
+  if (tagOf(el) !== 'input' || !CONTENT_SIZED_TYPES.has(inputType(el))) {
+    return null;
+  }
+  const value = controlValue(el, typedText);
+  if (!value) return 0;
+  const text = contentShown(el);
+  return textWidth(text, style, fonts, charWidth(style, fonts));
+}
+
 /** The style a control's placeholder is set in, its `::placeholder`'s, or
  *  the control's where no rule reaches it. */
 function hintStyle(
