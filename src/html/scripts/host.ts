@@ -249,6 +249,7 @@ import {
   unendedScript,
 } from '../dom.js';
 import { scrollMarkerState } from '../scroll-marker-state.js';
+import { PAGE_BREAKS, pageBreakLonghand } from '../css/passive-properties.js';
 import {
   canonicalHighlights,
   composeShorthand,

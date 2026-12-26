@@ -10,7 +10,12 @@
 // padding — are the used values a layout came to, where the element has a
 // box, and the computed ones where it has none; and a colour is `rgb()` or
 // `rgba()`, as a browser serializes every one.
-import { PASSIVE, passiveValue } from './css/passive-properties.js';
+import {
+  PAGE_BREAKS,
+  pageBreakText,
+  PASSIVE,
+  passiveValue,
+} from './css/passive-properties.js';
 
 /** The passive properties, in the order a computed style lists them. */
 const PASSIVE_NAMES = Object.keys(PASSIVE);
