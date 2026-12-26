@@ -10628,8 +10628,9 @@ has its header row at the left with the rows under it.
   size says, between an ideograph and a letter or a numeral of another script
   beside it, inside a text and across the inline boxes the two are in, put
   after the character before the boundary in its style, in the ems of its
-  `::first-line` where it is on the first line; `normal` and `auto` space
-  both, as Chrome does; an atomic between them parts them, and the
+  `::first-line` where it is on the first line, and none where a line ends
+  there; `normal` and `auto` space both, as Chrome does; an atomic between
+  them parts them, and the
   `punctuation` class and `replace` are read and do nothing)
 - `text-spacing-trim` (fullwidth punctuation beside another set at half its
   width with the face's `halt`, or `vhal` down a vertical line, as Chrome sets

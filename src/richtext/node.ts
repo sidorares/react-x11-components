@@ -161,6 +161,11 @@ export interface TextRun {
    *  as a browser shapes it. ntk's, from 8.15.0; CoreText takes a spaced
    *  glyph's spacing in place of its pairs either way. */
   kernAcross?: boolean;
+  /** Its letter spacing is between two letters on a line, and none after the
+   *  last of one: a line that ends in the run is fitted and aligned without
+   *  it, as `text-autospace`'s room is (CSS Text 4, 6.4). ntk's, from
+   *  8.31.0; another engine spaces a line's last letter too. */
+  withinLine?: boolean;
   /**
    * Drawn in place of the run's text — an icon in a line. The run takes
    * `width` logical pixels on its line, kept with the text after it as a

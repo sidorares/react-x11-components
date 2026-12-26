@@ -8047,7 +8047,8 @@ function autospaceClass(ch: string): -1 | 0 | 1 | 2 | 3 {
  * `text-autospace` (CSS Text 4, 6.4): room between an ideograph and a letter
  * or a numeral of another script beside it, `text-autospace-size` ems of
  * the text before the boundary, which the style of that text has to ask
- * for. It goes on as letter spacing on the character before the boundary,
+ * for, and none where a line ends there (`withinLine`). It goes on as letter
+ * spacing on the character before the boundary,
  * split from its run into one of its own, inside a text and across the
  * edges of the inline boxes the two are in; an atomic between them parts
  * them. `marks` are indexes into `items`, moved along with the items they
@@ -8138,6 +8139,9 @@ function autospaced(items: Item[], marks: { index: number }[]): Item[] {
             ? {
                 letterSpacing: (run.letterSpacing ?? 0) + extra,
                 kernAcross: true,
+                // none at a line's end, but where it is the element's own
+                // letter spacing as well, which is
+                ...(run.letterSpacing ? null : { withinLine: true }),
                 autospace: style.textAutospaceSize,
               }
             : null),

@@ -306,6 +306,7 @@ export const RUN_FIELDS = [
   'nowrap',
   'shapeApart',
   'kernAcross',
+  'withinLine',
   'inline',
   'stretch',
   'slant',
@@ -359,6 +360,7 @@ function sameRun(a: DocumentRun, b: DocumentRun): boolean {
     a.features === b.features &&
     a.shapeApart === b.shapeApart &&
     a.kernAcross === b.kernAcross &&
+    a.withinLine === b.withinLine &&
     a.inline === b.inline &&
     a.stretch === b.stretch &&
     a.slant === b.slant &&
@@ -403,6 +405,7 @@ function sameStyle(
     a.nowrap === b.nowrap &&
     a.shapeApart === b.shapeApart &&
     a.kernAcross === b.kernAcross &&
+    a.withinLine === b.withinLine &&
     a.inline === b.inline &&
     a.stretch === b.stretch &&
     a.slant === b.slant &&

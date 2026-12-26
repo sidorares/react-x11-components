@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act, cleanup } from 'react-x11/test';
 
-import { findById, metric, render, view } from './harness.js';
+import { findById, linesOf, metric, render, view } from './harness.js';
 
 afterEach(cleanup);
 
@@ -88,6 +88,39 @@ metric(
     assert.ok(near(x('half') - x('off'), 20), `${x('half')}`);
     // punctuation is no ideograph
     assert.ok(near(x('punct'), x('punct-off')), `${x('punct')}`);
+  },
+);
+
+metric(
+  'the room is within a line: none is left at the end of one that ends there',
+  async () => {
+    // it was counted in the line, so an ideograph that fits went to the
+    // next, and a box as narrow as its widest word was that much wider
+    // (WPT's text-autospace-break-001, word-break-keep-all-011)
+    const { node } = await render(
+      '<style>body{margin:0}p{font:40px/1 monospace;margin:0}' +
+        '.min{width:min-content}</style>' +
+        '<div id="room" style="font:40px/1 monospace;float:left">国国</div>' +
+        '<p class="min" id="spaced">国X</p>' +
+        '<p class="min" id="plain" style="text-autospace:no-autospace">国X</p>',
+    );
+    const el = view(node);
+    await act();
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    assert.ok(
+      Math.abs(rect('spaced').width - rect('plain').width) < 0.1,
+      `${rect('spaced').width}, not ${rect('plain').width}`,
+    );
+    const two = rect('room').width;
+    cleanup();
+    const narrow = await render(
+      '<style>body{margin:0}p{font:40px/1 monospace;margin:0}</style>' +
+        `<p id="p" style="width:${two + 1}px">国国X国</p>`,
+    );
+    const at = view(narrow.node);
+    const [first] = linesOf(at, 'p');
+    assert.equal(first.textEnd - first.textStart, 2, 'two on the first line');
+    assert.ok(Math.abs(first.width - two) < 0.1, `${first.width}`);
   },
 );
 
