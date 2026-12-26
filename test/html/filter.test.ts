@@ -40,6 +40,7 @@ import {
   boxOf,
   fillsOf,
   h,
+  pixelsIn,
   render,
   pixelsPng,
   render2x,
@@ -48,7 +49,7 @@ import {
   view,
 } from './harness.js';
 import type { PaintOp } from './harness.js';
-import { parseColor } from '../../src/html/css/values.js';
+import { colorEnd, parseColor } from '../../src/html/css/values.js';
 import { parseDocument } from 'htmlparser2';
 import type { Element as DomElement } from 'domhandler';
 import {
@@ -56,6 +57,7 @@ import {
   feImagePixels,
   filterGraphOf,
   runFilter,
+  shiftedFilter,
   turbulence,
 } from '../../src/html/css/svg-filter.js';
 import type { FilterSpace } from '../../src/html/css/svg-filter.js';
@@ -1316,6 +1318,28 @@ test("a context that runs a filter itself is handed the group, kept and drawn th
   assert.strictEqual(none.unfiltered, true, 'no filter at all');
 });
 
+test('a box that changed size while it was read is painted again as the read lands', async () => {
+  // the paint at the new size asks for no read, one being under way, and
+  // that one is of the old size: nothing asked again, and the box stayed
+  // undrawn until something else repainted it
+  const painted: object[] = [];
+  const store = new FilterStore(null, (box) => painted.push(box));
+  const el = {};
+  const box = {};
+  let land: (pixels: unknown) => void = () => {};
+  const ctx = {
+    getImageData: () => new Promise((done) => (land = done)),
+  };
+  const surface = { getContext: () => ctx } as never;
+  assert.ok(store.read(store.at(el, '', box, 30, 20, 'k'), surface, ctx));
+  const kept = store.at(el, '', box, 40, 20, 'k');
+  assert.deepStrictEqual([kept.fresh, kept.reading], [false, true]);
+  land({ width: 30, height: 20, data: new Uint8ClampedArray(30 * 20 * 4) });
+  await new Promise((done) => setImmediate(done));
+  assert.deepStrictEqual([kept.reading, kept.raw], [false, null]);
+  assert.deepStrictEqual(painted, [box]);
+});
+
 // --- backdrop-filter ---------------------------------------------------------
 
 test('a backdrop filter is read into its functions under either name, and makes a box a stacking context and the containing block of the absolute boxes in it', async () => {
@@ -1464,7 +1488,7 @@ test('what is painted behind a box with a backdrop filter is painted small, its 
     9,
     'the inside and its edges and corners, mirrored',
   );
-  assert.ok(padded.ops.includes('transform -1 0 0 1 12 0'), 'the left edge');
+  assert.ok(padded.ops.includes('transform -1 0 0 1 6 0'), 'the left edge');
   assert.deepStrictEqual(
     out.ops,
     ['filter blur(2px) saturate(2)', `drawImage ${padded.name} -6 -6`],
@@ -1529,6 +1553,66 @@ test("where the context runs no filter, what is behind a box with a backdrop fil
   await waitForPixel(ctx, 100, 20, '#ffffff', {
     message: 'and none past the box',
   });
+});
+
+test('a backdrop blurred wider than its box holds what is behind the box and nothing past it', async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // the box is painted a few pixels across for such a blur, and was
+  // rounded up to whole ones, the last of them partly of the page past the
+  // box, which the blur spread over all of it; and its edges were mirrored
+  // out once, where the blur reads several times the box's size past them,
+  // so the backdrop was translucent (WPT's backdrop-filter-boundary)
+  const result = await drawn(
+    '<style>body { margin: 0 } div { position: absolute }' +
+      ' #page { left: 0; top: 0; width: 200px; height: 90px; background: #00ff00 }' +
+      ' #under { left: 10px; top: 10px; width: 70px; height: 50px; background: #ff0000 }' +
+      ' #glass { left: 10px; top: 10px; width: 70px; height: 50px;' +
+      ' backdrop-filter: blur(48px) }' +
+      ' #mark { left: 100px; top: 10px; width: 20px; height: 20px;' +
+      ' backdrop-filter: invert(1) }</style>' +
+      '<div id="page"></div><div id="under"></div><div id="glass"></div>' +
+      '<div id="mark"></div>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 110, 20, '#ff00ff', { message: 'the filters ran' });
+  for (const [x, y] of [
+    [12, 12],
+    [45, 35],
+    [77, 57],
+  ]) {
+    await waitForPixel(ctx, x, y, '#ff0000', {
+      message: `red alone at ${x},${y}`,
+    });
+  }
+});
+
+test('what is behind a box with a backdrop filter is read again where an image behind it arrives', async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // read before the image was in, it was kept: no change to the tree says
+  // that what is behind it is another (WPT's filter-effects/
+  // backdrop-filter-boundary)
+  let arrive: (bytes: Uint8Array) => void = () => {};
+  const coming = new Promise<Uint8Array>((go) => (arrive = go));
+  const { ctx } = await renderX11(
+    h(Html, {
+      source:
+        '<body style="margin:0"><style>div { position: absolute; top: 0 }' +
+        ' #under { left: 0; width: 80px; height: 40px; background: url(p.png) }' +
+        ' #glass { left: 20px; width: 40px; height: 40px;' +
+        ' backdrop-filter: invert(1) }</style>' +
+        '<div id="under"></div><div id="glass"></div>',
+      partial: false,
+      onResource: async () => ({
+        kind: 'image' as const,
+        bytes: await coming,
+      }),
+    }),
+    { width: 200, height: 60, fonts: FONTS },
+  );
+  await waitForPixel(ctx, 40, 20, '#000000', { message: 'the canvas' });
+  arrive(solidPng(80, 40, [255, 0, 0]));
+  await waitForPixel(ctx, 10, 20, '#ff0000', { message: 'the image' });
+  await waitForPixel(ctx, 40, 20, '#00ffff', { message: 'and inverted' });
 });
 
 test("an inline box's backdrop filter is drawn under each of its fragments", async (t: TestContext) => {
@@ -1637,6 +1721,71 @@ test("a box's clip, clip-path and mask cut what its filter made, after it", asyn
     await expectPixel(ctx, 20, y, '#ff0000', { message: `in its ${what}` });
     await expectPixel(ctx, 60, y, '#ffffff', { message: `cut by its ${what}` });
   }
+});
+
+test("an inline box's blur reaches past its text, and is a float's in it too", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // WPT's filter-effects/filtered-inline-applies-to-float: with the span's
+  // own layer filtered as well as its lines, the float was in a group of
+  // no size
+  const result = await drawn(
+    '<style>span{filter:blur(4px)}</style>' +
+      '<div style="padding:20px 30px;width:140px">' +
+      '<span><b style="background:#ff0000">wide</b>' +
+      '<i style="float:right;width:40px;height:40px;background:#0000ff">' +
+      '</i></span></div>',
+  );
+  await waitForPixel(result.ctx, 150, 40, '#0000ff', {
+    message: 'the float',
+  });
+  const data = await pixelsIn(result.ctx, {
+    x: 26,
+    y: 30,
+    width: 1,
+    height: 1,
+  });
+  assert.ok(
+    data[1] < 250 && data[1] > 100,
+    `the glow four pixels before it: ${data.join()}`,
+  );
+});
+
+test('a filtered shape in a mask masks by the luminance the filter made of it', async () => {
+  // WPT's css-masking/mask-svg-content/mask-with-filter: drawn as itself,
+  // its alpha was what the mask let through, whatever its colour
+  const result = await drawn(
+    '<style>body{margin:0}</style><svg width="120" height="60" ' +
+      'style="display:block"><filter id="f"><feGaussianBlur ' +
+      'stdDeviation="0.001"/></filter><mask id="m">' +
+      '<rect width="120" height="60" fill="white"/>' +
+      '<rect x="40" width="40" height="60" fill="black" filter="url(#f)"/>' +
+      '<rect x="80" width="40" height="60" fill="#808080" ' +
+      'filter="url(#f)"/></mask>' +
+      '<rect width="120" height="60" fill="#0000ff" mask="url(#m)"/></svg>',
+  );
+  await waitForPixel(result.ctx, 60, 30, '#ffffff', { message: 'under black' });
+  await waitForPixel(result.ctx, 100, 30, '#7f7fff', {
+    message: 'under grey',
+    tolerance: 4,
+  });
+  await waitForPixel(result.ctx, 20, 30, '#0000ff', { message: 'under white' });
+});
+
+test('a filter named in a data: URL is run over a block and over an inline box', async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // WPT's filter-effects/blur-text, a paragraph blurred so: a url() was
+  // looked for in the document alone
+  const url =
+    "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'>" +
+    "<filter id='green'><feFlood flood-color='rgb(0,128,0)'/>" +
+    "<feComposite in2='SourceAlpha' operator='in'/></filter></svg>#green";
+  const result = await drawn(
+    `<style>.f{filter:url("${url}")}</style>` +
+      '<div class="f" style="width:40px;height:20px;background:#ff0000"></div>' +
+      '<span class="f" style="background:#ff0000">wide enough</span>',
+  );
+  await waitForPixel(result.ctx, 20, 10, '#008000', { message: 'a block' });
+  await waitForPixel(result.ctx, 2, 32, '#008000', { message: 'an inline' });
 });
 
 test('a box both filtered and blended blends what its filter made', async (t: TestContext) => {
@@ -1817,6 +1966,25 @@ test("a box's backdrop holds the backdrop of a box with one painted before it, m
   );
 });
 
+test("a drop-shadow() in a backdrop-filter is cast by what is behind the box, in the box's colour", async () => {
+  // WPT's filter-effects/drop-shadow-currentcolor-dynamic-003: the box's
+  // backdrop is the 50px of its half faded parent, whose shadow falls on
+  // the other half of the box. The parent and that backdrop are one group,
+  // faded once
+  const { result } = await render(
+    '<style>body{margin:0}.root{opacity:.5;width:50px;height:100px;' +
+      'background:#008000;color:#0000ff}' +
+      '.card{width:100px;height:100px;' +
+      'backdrop-filter:drop-shadow(50px 0 0 currentcolor)}</style>' +
+      '<div class="root"><div class="card"></div></div>',
+  );
+  await waitFor(async () => {
+    await expectPixel(result.ctx, 75, 50, '#8080ff');
+  });
+  await expectPixel(result.ctx, 25, 50, '#80c080');
+  await expectPixel(result.ctx, 110, 50, '#ffffff');
+});
+
 test("a box's backdrop is read from the nearest backdrop root around it, and nothing painted outside that", async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // Filter Effects 2, 3.1: an opacity under 1, a filter, a clip path, a
@@ -1883,6 +2051,33 @@ test("a filter's amount and turn take a length of the element's units in a calcu
     parseFilter('hue-rotate(calc(sign(1em - 1px) * 2deg))', ctx),
     [{ fn: 'hue-rotate', angle: 2 }],
   );
+});
+
+test("a drop-shadow in currentColor runs as the element's colour, and a shorter list as the longer's functions at nothing at either end", () => {
+  // WPT's filter-interpolation-002 and -004: kept as the keyword, no colour
+  // mixed with it, and the list went over half way
+  const ctx = { em: 16, rem: 16, vw: 800, vh: 600, scale: 1 };
+  const style = {
+    color: '#ffffff',
+    colorSource: null,
+    filter: parseFilter('drop-shadow(0 0)', ctx),
+  };
+  assert.deepEqual(
+    interpolateField(
+      'filter',
+      colorEnd(style, 'filter'),
+      parseFilter('drop-shadow(20px 10px 30px #008000)', ctx),
+      0.5,
+    ),
+    [{ fn: 'drop-shadow', x: 10, y: 5, blur: 15, color: '#80c080' }],
+  );
+  const short = parseFilter('blur(6px)', ctx);
+  const long = parseFilter('blur(10px) hue-rotate(180deg)', ctx);
+  assert.deepEqual(interpolateField('filter', short, long, 0), [
+    { fn: 'blur', radius: 6 },
+    { fn: 'hue-rotate', angle: 0 },
+  ]);
+  assert.deepEqual(interpolateField('filter', short, long, 1), long);
 });
 
 test('none run to a filter list is that list at nothing at either end', () => {
@@ -2717,6 +2912,168 @@ test('an feImage that names an image fills its subregion with it, as its preserv
   const start = pixels('xMinYMin meet');
   assert.deepStrictEqual(start(10, 10), [255, 0, 0, 255], 'at the top');
   assert.deepStrictEqual(start(10, 60), [0, 0, 0, 0], 'and nothing below');
+});
+
+test("an feImage's subregion places its image whole, where the filter region cuts it", () => {
+  // a subregion three times the region each way, and the image's middle
+  // third is what the region shows (WPT's
+  // feimage-subregion-beyond-filter-region)
+  const image = { width: 9, height: 1, data: new Uint8ClampedArray(36) };
+  for (let x = 0; x < 9; x += 1) {
+    const green = x >= 3 && x < 6;
+    image.data.set(green ? [0, 128, 0, 255] : [255, 0, 0, 255], x * 4);
+  }
+  const { el, lookup } = filterIn(
+    `<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="90" height="90">` +
+      `<feImage x="-90" y="-90" width="270" height="270" href="a.png" preserveAspectRatio="none"/></filter>`,
+  );
+  const compiled = compileFilter(el, SPACE, lookup);
+  assert.ok(compiled && compiled !== 'none');
+  const moved = shiftedFilter(compiled, 7, 0);
+  for (const filter of [compiled, moved]) {
+    const out = feImagePixels(filter.primitives[0], filter.region, image);
+    for (const x of [20, 45, 70]) {
+      const i = (45 * out.width + x) * 4;
+      assert.deepStrictEqual(
+        [...out.data.slice(i, i + 4)],
+        [0, 128, 0, 255],
+        `at ${x}`,
+      );
+    }
+  }
+});
+
+test("a box's filter shows an feImage of an element and an feImage of a drawing, read with the box", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // an element is drawn from its subregion's corner, as a <use> of it is,
+  // and a drawing fitted into its own; what the functions before the
+  // <filter> do to the box they do to neither
+  const drawing =
+    "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'>" +
+    "<rect width='1' height='1' fill='green'/></svg>";
+  const { result } = await render(
+    '<style>body { margin: 0 } div { width: 40px; height: 20px;' +
+      ' background: red } #shown { fill: blue }' +
+      ' #a { filter: url(#element) } #b { filter: url(#drawn) }' +
+      ' #c { filter: brightness(0) url(#element) }</style>' +
+      '<div id="a"></div><div id="b"></div><div id="c"></div>' +
+      '<svg width="0" height="0"><defs>' +
+      '<rect id="shown" x="10" width="10" height="20"/></defs>' +
+      '<filter id="element" x="0" y="0" width="1" height="1">' +
+      '<feImage href="#shown" x="10" y="0"/>' +
+      '<feMerge><feMergeNode in="SourceGraphic"/><feMergeNode/></feMerge>' +
+      '</filter>' +
+      '<filter id="drawn" primitiveUnits="objectBoundingBox" x="0" y="0"' +
+      ` width="1" height="1"><feImage href="${drawing}" x="0" y="0"` +
+      ' width=".5" height="1" preserveAspectRatio="none"/><feTile/></filter>' +
+      '</svg>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 25, 10, '#0000ff', { message: 'the element' });
+  await waitForPixel(ctx, 5, 10, '#ff0000', { message: 'the box beside it' });
+  await waitForPixel(ctx, 5, 30, '#008000', { message: 'the drawing' });
+  await waitForPixel(ctx, 35, 30, '#008000', { message: 'and its tile' });
+  await waitForPixel(ctx, 25, 50, '#0000ff', { message: 'not darkened' });
+  await waitForPixel(ctx, 5, 50, '#000000', { message: 'as the box is' });
+});
+
+test("an inline box's filter is run over what it has on its lines", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // its text, its background and an inline-block in it, and nothing beside
+  // it on the line; and a <filter>'s region is of its fragments
+  const inner =
+    '<i style="display:inline-block;width:10px;height:10px;background:red"></i>';
+  const { result, node } = await render(
+    '<style>body { margin: 0; font: 20px/30px sans-serif } div { height: 30px }' +
+      ' span { background: red } #a { filter: brightness(0) }' +
+      ' #b { filter: url(#blue) }</style>' +
+      `<div>${inner}<span id="a">${inner} xx</span>${inner}</div>` +
+      `<div>${inner}<span id="b">${inner} xx</span>${inner}</div>` +
+      '<svg width="0" height="0"><filter id="blue" x="0" y="0" width="1" height="1"' +
+      ' color-interpolation-filters="sRGB"><feColorMatrix' +
+      ' values="0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 1 0"/></filter></svg>',
+  );
+  const ctx = result.ctx;
+  const el = view(node);
+  const spot = async (id: string, color: string) => {
+    const box = el.elementRect(findById(el.document, id)!)!;
+    const y = Math.round(box.y + 2);
+    const right = Math.floor(box.x + box.width);
+    await waitForPixel(ctx, right - 2, y, color, { message: `#${id}'s end` });
+    await expectPixel(ctx, Math.ceil(box.x) + 1, y, color, {
+      message: `#${id}'s start`,
+    });
+    // what is beside it on the line is as it was
+    const beside = Math.round(box.y + box.height / 2);
+    await expectPixel(ctx, 2, beside, '#ff0000', { message: 'before it' });
+    await expectPixel(ctx, right + 5, beside, '#ff0000', {
+      message: 'after it',
+    });
+  };
+  await spot('a', '#000000');
+  await spot('b', '#0000ff');
+  // and taken off, it is drawn as it was
+  const a = findById(el.document, 'a')!;
+  a.attribs.style = 'filter: none';
+  await act(() => {
+    el.touchDocument([
+      { type: 'attributes', target: a, attributeName: 'style' },
+    ]);
+  });
+  const box = el.elementRect(a)!;
+  await waitForPixel(
+    ctx,
+    Math.ceil(box.x) + 1,
+    Math.round(box.y + 2),
+    '#ff0000',
+    {
+      message: 'unfiltered',
+    },
+  );
+});
+
+test('a filter runs over a box in which something that draws nothing reaches past the viewer', async (t: TestContext) => {
+  // WPT's filter-unbounded-child-in-layer-plane: a child faded to nothing,
+  // turned through its perspective's eye, has no end on the page, and the
+  // filter of all the box shows was dropped as too large to run
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  const { result, node } = await render(
+    '<style>body { margin: 0 } #f { position: relative; width: 200px;' +
+      ' height: 100px; perspective: 100px; filter: drop-shadow(60px 0 #0000ff) }' +
+      ' #f i { position: absolute; top: 0; left: 0; width: 2000px; height: 100px;' +
+      ' background: red; transform: rotateY(70deg); opacity: 0 }' +
+      ' #f b { position: absolute; top: 20px; left: 20px; width: 40px;' +
+      ' height: 40px; background: #00ff00 }</style>' +
+      '<div id="f"><i></i><b></b></div>',
+  );
+  const { x, y } = view(node).abs;
+  await waitForPixel(result.ctx, x + 100, y + 40, '#0000ff', {
+    message: 'its shadow',
+  });
+  await expectPixel(result.ctx, x + 40, y + 40, '#00ff00');
+  await expectPixel(result.ctx, x + 150, y + 40, '#ffffff');
+});
+
+test('a hidden drawing draws what is visible in it again, and what a filter makes of what is not', async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  const { result } = await render(
+    '<style>body { margin: 0 } svg { display: block; visibility: hidden }' +
+      ' .shown { visibility: visible }</style>' +
+      '<svg width="60" height="20"><rect width="20" height="20" fill="red"/>' +
+      '<rect class="shown" x="20" width="20" height="20" fill="blue"/>' +
+      '<g visibility="visible"><rect x="40" width="20" height="20" fill="blue"/></g></svg>' +
+      '<svg width="60" height="20"><filter id="f" filterUnits="userSpaceOnUse"' +
+      ' x="0" y="0" width="20" height="20"><feFlood flood-color="green"/></filter>' +
+      '<rect width="60" height="20" fill="red" filter="url(#f)"/></svg>' +
+      '<svg width="60" height="20"><rect width="60" height="20" fill="red"/></svg>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 30, 10, '#0000ff', { message: 'by a rule' });
+  await waitForPixel(ctx, 50, 10, '#0000ff', { message: 'by an attribute' });
+  await waitForPixel(ctx, 10, 30, '#008000', { message: 'the flood' });
+  await expectPixel(ctx, 10, 10, '#ffffff', { message: 'hidden as it was' });
+  await expectPixel(ctx, 40, 30, '#ffffff', { message: 'past the region' });
+  await expectPixel(ctx, 30, 50, '#ffffff', { message: 'and one all hidden' });
 });
 
 test("a box's filter shows the image an feImage names, once it is in", async (t: TestContext) => {
