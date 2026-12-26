@@ -132,7 +132,11 @@ export interface ServiceClientSeams {
   fetch(request: FetchRequest, signal: AbortSignalLike): Promise<FetchResponse>;
   navigate(url: string, how: 'here' | 'tab'): void;
   /** What a worker started while it is the latest is given of the page. */
-  workerSeams(): Partial<PageWorkersSeams> & { keySecrets?: Uint8Array[] };
+  workerSeams(): Partial<PageWorkersSeams> & {
+    keySecrets?: Uint8Array[];
+    /** `WorkerInit.mayIsolate`. */
+    mayIsolate?: boolean;
+  };
   caches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer;
   /** A blob URL its realm made, for a worker of its origin that reads it. */
   blob?(url: string): { type: string; base64: string } | null;
@@ -1003,6 +1007,9 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         storage: registration.key,
         secure: true,
         keySecrets: this._latest?.seams.workerSeams().keySecrets ?? [],
+        ...(this._latest?.seams.workerSeams().mayIsolate && {
+          mayIsolate: true,
+        }),
         referrerPolicy: version.referrerPolicy,
         csp: version.csp,
         embedder: version.embedder,
