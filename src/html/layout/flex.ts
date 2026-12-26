@@ -2292,8 +2292,19 @@ function applyItem(
           : style.height === AUTO && limitedDown(style))
       ) {
         const width = inner + box.horizontalExtra;
-        const kept = keptNatural(box, ctx, width, containingWidth);
-        let content = kept?.content ?? NaN;
+        // through its ratio, where it is as tall as that makes its width:
+        // only an automatic least height holds it to what is in it (CSS
+        // Sizing 4, 5.1), and it has one of its own (WPT's css-flexbox/
+        // intrinsic-size/col-wrap-018)
+        const shaped =
+          !contentColumn && box.kind !== 'table' && style.minHeight !== AUTO
+            ? heightFromWidth(box, width)
+            : null;
+        const kept =
+          shaped === null
+            ? keptNatural(box, ctx, width, containingWidth)
+            : null;
+        let content = shaped ?? kept?.content ?? NaN;
         if (Number.isNaN(content)) {
           if (kept === null || kept.serial !== box.layoutSerial) {
             layoutNaturally(box, ctx, width, containingWidth, laid);
