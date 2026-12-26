@@ -21348,6 +21348,7 @@ export class HtmlViewNode extends Node {
     if (changes) this._takenOut(changes);
     this._startMoved(changes);
     this._focusTakenOut(changes);
+    this._pressTakenOut(changes);
     this._updateBase(changes ?? undefined);
     this._sweep();
     // a preload of what is here already settles as it is asked for, which
@@ -21434,6 +21435,26 @@ export class HtmlViewNode extends Node {
       within: new Set([...was.within].filter((el) => elementConnected(el))),
     };
     this.setFocus(null);
+  }
+
+  /**
+   * What was last pressed taken out of the document: the scroll keys start
+   * from what it was in instead, so a list whose pressed row a page removes
+   * goes on taking them, as in every browser.
+   */
+  private _pressTakenOut(changes: readonly HtmlChange[] | null): void {
+    if (!this._pressed || !changes) return;
+    for (const change of changes) {
+      if (change.type !== 'childList' || isMove(change)) continue;
+      if (!change.removedNodes.length || !this._pressed) continue;
+      if (this._removedFrom(this._pressed, [change])) {
+        const held: unknown =
+          change.target instanceof ShadowRoot
+            ? change.target.host
+            : change.target;
+        this._pressed = isElement(held as AnyNode) ? (held as Element) : null;
+      }
+    }
   }
 
   /** Whether a change that is no move took out `el` or what holds it. */
