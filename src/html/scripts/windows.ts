@@ -66,6 +66,8 @@ export interface WindowDeps {
   openInFrame(name: string, href: string | null, noopener: boolean): any;
   /** This window sent to `href`. */
   openHere(href: string, name: string): void;
+  /** This realm's document is the `about:blank` a window opened with. */
+  openedBlank(): void;
   /** The page's document was asked of what it has left to run: true while
    *  it unloads, when `window.open` answers null (HTML 7.2.2.1). */
   unloading(): boolean;
@@ -541,7 +543,10 @@ export function installWindows(deps: WindowDeps): WindowInternals {
     screenTop = Number(top) || 0;
     if (typeof name === 'string') deps.setWindowName(name);
     isBlank = !!blank;
-    if (blank) baseline = new Set(Object.getOwnPropertyNames(G));
+    if (blank) {
+      baseline = new Set(Object.getOwnPropertyNames(G));
+      deps.openedBlank();
+    }
     return deps.windowName();
   });
   entry('__coopWatch', () => {

@@ -76168,6 +76168,14 @@ export function installDom(
       cspOf?.queueReport(type, url, body),
     openInFrame,
     openHere,
+    // a window has no size until it is shown, so its first rendering update
+    // finds a viewport of another and tells its `resize` (CSSOM View 13.1),
+    // as every engine tells a window a page opens
+    openedBlank: () => {
+      ownViewport.size = [0, 0];
+      renderingOwed = true;
+      wantFrame();
+    },
     unloading: () => !!document._unloaded || document._unloadCounter > 0,
     windowTarget,
     windowName: () => windowName,

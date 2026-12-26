@@ -856,6 +856,27 @@ test('a link whose target holds a newline and a < opens a tab with no name, as _
   assert.equal(s.popups.length, 0);
 });
 
+test('a window a page opens hears a resize as it is first shown, sized by the page or not', async () => {
+  // WPT's open-close/open_fires_resize
+  const s = await scene(
+    pressed(`
+      (async () => {
+        for (const features of ['width=200,height=150', 'popup', '']) {
+          const w = window.open('about:blank', '_blank', features);
+          await new Promise((go) => (w.onresize = go));
+          console.log('resized ' + (features || 'plain'), w.innerWidth > 0);
+        }
+      })();
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('resized width=200,height=150'), 'true');
+  assert.equal(await s.until('resized popup'), 'true');
+  assert.equal(await s.until('resized plain'), 'true');
+});
+
 test('the host hears focus, and closing it by hand tells the opener', async () => {
   const s = await scene(
     pressed(`
