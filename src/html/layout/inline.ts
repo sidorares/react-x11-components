@@ -7927,47 +7927,6 @@ function wordSpaced(
   push(from, text.length, 0);
 }
 
-/** The spaces word spacing goes after, a run of them being one item. */
-const WORD_SPACES = /^[ \u00a0]+$/;
-
-/**
- * The text of the boxes whose `word-spacing` is another on the first line,
- * cut at its spaces (`wordSpaced`), so that the line can space them
- * (`firstLineSetting`). In every line's items, since the first line's are
- * the same ones restyled, by one index; a space cut so and not spaced kerns
- * as it did in its text.
- */
-function spacesApart(
-  items: Item[],
-  block: Box,
-  how: NonNullable<InlineOptions['firstLineStyle']>,
-): void {
-  for (let i = 0; i < items.length; i += 1) {
-    const item = items[i];
-    if (item.kind !== 'text' || item.control) continue;
-    const on = onFirstLine(item.box, block, how);
-    if (on.wordSpacing === item.box.style.wordSpacing) continue;
-    const { text } = item.run;
-    const cuts: Item[] = [];
-    let from = 0;
-    for (const word of text.split(/([ \u00a0]+)/)) {
-      if (!word) continue;
-      const run: TextRun = { ...item.run, text: word };
-      if (WORD_SPACES.test(word)) run.kernAcross = true;
-      cuts.push({
-        ...item,
-        run,
-        start: item.start + from,
-        length: word.length,
-      });
-      from += word.length;
-    }
-    if (cuts.length < 2) continue;
-    items.splice(i, 1, ...cuts);
-    i += cuts.length - 1;
-  }
-}
-
 /**
  * The ideographic spaces a line may end on, handed to the engine as spaces
  * (CSS Text 3, 4.1.3): white space and other space separators at the end
@@ -8749,6 +8708,47 @@ const ON_FIRST_LINE = new WeakMap<
   Box,
   { parent: ComputedStyle; style: ComputedStyle }
 >();
+
+/** The spaces word spacing goes after, a run of them being one item. */
+const WORD_SPACES = /^[ \u00a0]+$/;
+
+/**
+ * The text of the boxes whose `word-spacing` is another on the first line,
+ * cut at its spaces (`wordSpaced`), so that the line can space them
+ * (`firstLineSetting`). In every line's items, since the first line's are
+ * the same ones restyled, by one index; a space cut so and not spaced kerns
+ * as it did in its text.
+ */
+function spacesApart(
+  items: Item[],
+  block: Box,
+  how: NonNullable<InlineOptions['firstLineStyle']>,
+): void {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item.kind !== 'text' || item.control) continue;
+    const on = onFirstLine(item.box, block, how);
+    if (on.wordSpacing === item.box.style.wordSpacing) continue;
+    const { text } = item.run;
+    const cuts: Item[] = [];
+    let from = 0;
+    for (const word of text.split(/([ \u00a0]+)/)) {
+      if (!word) continue;
+      const run: TextRun = { ...item.run, text: word };
+      if (WORD_SPACES.test(word)) run.kernAcross = true;
+      cuts.push({
+        ...item,
+        run,
+        start: item.start + from,
+        length: word.length,
+      });
+      from += word.length;
+    }
+    if (cuts.length < 2) continue;
+    items.splice(i, 1, ...cuts);
+    i += cuts.length - 1;
+  }
+}
 
 /** A box's style on the first line of the block it is in. */
 function onFirstLine(
