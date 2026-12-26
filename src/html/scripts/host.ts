@@ -6714,6 +6714,11 @@ export class DomHost {
     });
   }
 
+  /** The address each document's target element is still at: the target
+   *  moves as the document is scrolled to a fragment (HTML 7.4.6.4), which an
+   *  intercepted navigation does after it commits, or never. */
+  private _targetHeld = new WeakMap<Document, string>();
+
   /** An `<object>`'s or an `<embed>`'s document has come to need showing as
    *  it stands: told as a change of an attribute nothing has, which builds
    *  the element's box, a frame now where it was an image. */
@@ -16187,6 +16192,18 @@ export class DomHost {
     // origin: this is what every check of a document's origin reads
     // the page's document went to a fragment of itself: its view draws
     // `:target` and seeks the text directives there (`fragmentShown`)
+    // an intercepted navigation committed, whose scroll is still to come: the
+    // target element stays the one at the address it left (`_targetHeld`),
+    // and with no address is the document's own again
+    [
+      'targetHeld',
+      function (op, a, b, c, d) {
+        const doc = this._node(a) as Document;
+        if (!text(b)) this._targetHeld.delete(doc);
+        else if (!this._targetHeld.has(doc)) this._targetHeld.set(doc, text(b));
+        return null;
+      },
+    ],
     [
       'fragmentShown',
       function (op, a, b, c, d) {
@@ -19091,7 +19108,9 @@ export class DomHost {
         const doc = this._ownerOf(el);
         let fragment = '';
         try {
-          fragment = new URL(this._documentUrl(doc)).hash.slice(1);
+          fragment = new URL(
+            this._targetHeld.get(doc) ?? this._documentUrl(doc),
+          ).hash.slice(1);
         } catch {}
         // and no fragment directive is part of it (`splitFragment`)
         const directive = fragment.indexOf(':~:');
