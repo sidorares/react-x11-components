@@ -21808,15 +21808,14 @@ function foreignPainter(
   objects: ReadonlyMap<Element, ForeignObject>,
   options: PaintOptions,
 ): ForeignPainter {
-  // one drawn on a surface of its element's own is all of it: the damage is
-  // the window's, in the window's coordinates, and the surface is kept past
-  // the paint that made it
-  const whole = { ...options, damage: null };
-  return (el, ctx, box, alone) => {
+  return (el, ctx, box, apart) => {
     const object = objects.get(el);
-    if (object) {
-      paintForeign(ctx as PaintContext, object, box, alone ? whole : options);
-    }
+    if (!object) return;
+    // on a surface of the drawing's, a masked object's, the window's damage
+    // is of other pixels: cut by it, what a mask is laid over was not
+    // painted but where the two happened to meet (WPT's mask-clip-5)
+    const on = apart ? { ...options, damage: null } : options;
+    paintForeign(ctx as PaintContext, object, box, on);
   };
 }
 
