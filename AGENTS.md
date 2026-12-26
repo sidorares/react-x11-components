@@ -7089,7 +7089,10 @@ closes a way out a DOM binding opens by accident:
   in its place with no load of its own (`writeWindow`), so `close()` runs
   the declarative refresh there, which otherwise runs at a document's
   `load`: **anything new a document does as it loads is done for a written
-  `about:blank` at its `close()` too**. **What reads as a window through a proxy goes through `seen`**:
+  `about:blank` at its `close()` too**. And one the page sends to
+  `about:blank` before its host mounted anything is loaded by no host, so its
+  runner tells the `load` in the window it keeps (`blankLoaded`).
+  **What reads as a window through a proxy goes through `seen`**:
   `popup.opener === window` needs this realm's name for it, since a proxy is a
   realm's own. **A slot is found by what a window's
   documents share** (`windowKey`): a host's `session`, a frame's element, so an
@@ -9163,6 +9166,8 @@ scroll at a document's load does not yet.
   reaches, is taken out at once and the page evicted (`evictFrozen`, the
   `frozen` and `evict` every `LockRequest` carries), as Chromium does and
   WPT's `web-locks/bfcache/` holds it to — a frozen client never lets go.
+  A `BroadcastChannel` it, or a worker of it, has open does the same as
+  another posts to it (`postChannel`), since it could not hear the message.
   That stands on a worker's locks being in the page process's table
   (`HostSeams.locks`): a worker's thread had a table of its own, and a page
   and its worker each held one exclusive lock. So **anything new that a
@@ -11277,10 +11282,19 @@ reads the prolog's instructions reads an HTML document's as well**, and
 Nothing here lays out what an `<svg>` holds, so `getBBox`, `getCTM`,
 `getScreenCTM`, `getBoundingClientRect` and a shape's lengths are worked out by
 `src/html/scripts/svg-geometry.ts` over the DOM, with `SvgMeasure` the only
-thing asked of `<Html>`: a run of text, an `<svg>`'s box and whether a style
-hides an element. It reads `transform` and never a CSS transform, and each
-curve is cut a fixed number of times, so a box is a fraction of a pixel from
-the drawing's. mermaid measures every label with `getBBox`. **Anything new a
+thing asked of `<Html>`: a run of text, an `<svg>`'s box, whether a style
+hides an element, and what the drawing's own cascade gives one
+(`SvgMeasure.shape`, the `ShapeStyles` the copy is drawn from). Each curve is
+cut a fixed number of times, so a box is a fraction of a pixel from the
+drawing's. mermaid measures every label with `getBBox`. **Anything new that
+reads a geometry property, a paint or a `transform` there reads it through
+`geometry`, `styledProperty` or `ownTransform` with the measure**, never the
+attribute, or a page is told of the shape as it would be with no rules. And
+those styles may be asked for while they are worked out, by a box a clip, a
+mask or a transform is of: what is styled so far answers
+(`ShapeAnimations.styling`), so **a container's box is asked for once what it
+holds is styled** (`isContainer`, the `boxed` list in `shapeStyles`), or a
+`<g>` clipped to its fill box is cut to the attributes' size. **Anything new a
 drawing is asked goes through `svgAnswer`**, whose answer is numbers, as a
 bridge's has to be. `SvgView`'s private `_bbox` is not reached for, as nothing
 of it is here.

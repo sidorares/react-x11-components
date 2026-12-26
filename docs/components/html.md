@@ -4325,14 +4325,15 @@ HTML `<a>`'s hyperlink members, followed when it is clicked. What a script
 makes keeps the namespace it was made in. How MathML is laid out is under
 "What renders".
 
-**A drawing's geometry is worked out from its attributes.** No box stands for
-what an inline `<svg>` holds, so `getBBox`, `getCTM`, `getScreenCTM`,
-`getBoundingClientRect` and a shape's `getTotalLength` and `getPointAtLength`
-are read from `transform`, `viewBox` and each shape's own attributes
-(`src/html/scripts/svg-geometry.ts`), and a run of text is measured in the
-element's font. Each element has its interface, `createSVGMatrix` and
-`createSVGPoint` among what an `<svg>` makes. A CSS transform on a shape does
-not count, since its matrices are read from the attribute.
+**A drawing's geometry is worked out from its styles and its attributes.** No
+box stands for what an inline `<svg>` holds, so `getBBox`, `getCTM`,
+`getScreenCTM`, `getBoundingClientRect` and a shape's `getTotalLength` and
+`getPointAtLength` are read from `transform`, `viewBox` and each shape's own
+geometry (`src/html/scripts/svg-geometry.ts`), a rule's and a `style`'s over
+its attributes', a CSS transform's too, and a run of text is measured in the
+element's font.
+Each element has its interface, `createSVGMatrix` and `createSVGPoint` among
+what an `<svg>` makes.
 A negative width, height or radius is `auto`, so a shape with one has a box of
 nothing, an ellipse's `auto` radius is its other one, and an `<image>`'s `auto`
 or negative size is its image's natural size, or of its other side through its
@@ -4364,14 +4365,26 @@ the stroke's width, caps and dashes.
 A stroke's join is a miter while `stroke-miterlimit` allows it and a bevel
 past it, or round or a bevel as `stroke-linejoin` says; a dash ends as
 `stroke-linecap` says; and a `vector-effect: non-scaling-stroke` width is
-the screen's, as much narrower in user units as they are drawn larger. So does what
-a point over an inline drawing is over (`svgElementAt`): `elementFromPoint`,
-and every press, move and hover, find the shape drawn topmost there through
-the transforms around it, its fill where `pointer-events` asks for a
-painted or any fill and its stroke likewise, a text's run by the box it
-takes up, an image's rectangle, and the `<svg>` itself where the point is
-over none. What a rule of the document's says of `pointer-events`, `fill` or
-`visibility` is not read there, only the attributes and `style`.
+the screen's, as much narrower in user units as they are drawn larger.
+What a point over an inline drawing is over goes by them too
+(`svgElementAt`): `elementFromPoint`, and every press, move and hover, find
+the shape drawn topmost there through the transforms around it, its fill
+where `pointer-events` asks for a painted or any fill and its stroke
+likewise, a text's run by the box it takes up, or a character's where a list
+places it, an image's rectangle, and the `<svg>` itself where the point is
+over none.
+What its `clip-path` cuts away of an element, and of what it holds, is not
+hit, by a basic shape or by a `<clipPath>`, clipped in its turn and holding
+text or a `<use>`.
+`pointer-events: bounding-box` hits all of an element's box, a `<g>`'s too.
+The geometry all of these read is what the drawing is drawn with: a rule's
+`width`, `r` or `d`, a `transform` in CSS, an animation's, and the attribute
+under them.
+`getComputedStyle` reads the used `width` and `height` of a `<rect>`, an
+`<image>` and a `<foreignObject>`, `auto` of an image its natural size, or
+300 by 150 where it has none.
+What a script's `animate()` sets on a drawing's element is in none of it
+yet.
 A text's characters are laid out as SVG 2's text
 layout has them (`placedChars`), white space collapsed, each at the `x`
 and `y` its element's lists give it or where the one before ended, moved by
@@ -6091,6 +6104,9 @@ plays a playlist from its URL. Where the answer for MP4 is not `''` either,
 `canPlayMedia` answers for the platform's player, where
 `useSupports('mediaPlayback')` says there is one; the example browser hands
 it on.
+Where the player is not asked, it goes by the codecs: `'probably'` for those
+every Mac decodes, `'maybe'` for one only some do or a type that names none,
+and `''` for one none does.
 
 **A source's codecs are the player's to judge.** A page lists a video's AV1
 file before its H.264 one, and AVFoundation decodes AV1 only on a Mac with
@@ -11497,6 +11513,8 @@ The root is the item of a flex box or a grid in the table's place, with the
 table's `flex`, its `order`, its alignment and its grid lines, and the table
 fills what the container makes of it: as wide as the height it is given and as
 tall as its width, as a horizontal table that is an item is.
+A horizontal table in a vertical flow's frame is its own frame, turned back:
+its rows run down the page.
 Not yet: a table flexed down a column, and one with a size of its own across
 the line, which keeps that size in a root stretched as though it had none.
 
@@ -13511,8 +13529,11 @@ takes many, Ctrl or Cmd adds it or takes it away, and Shift selects every
 option from the one last pressed. Each change is told as `input` and
 `change`. A single-select list box selects none of its options until one is
 pressed, where a drop-down box shows its first. It has no widget, and the
-palette has no look for it, so one the page leaves alone is the web's. The
-keyboard does not move its selection, and an `<optgroup>` draws no label.
+palette has no look for it, so one the page leaves alone is the web's.
+The arrow keys, Page Up, Page Down, Home and End move its selection and
+scroll to show it, and Shift extends it in one that takes many.
+In a vertical writing mode the arrows are the left and right ones.
+Typing does not find an option, and an `<optgroup>` draws no label.
 
 **A list box at `appearance: base-select` is a customizable select's**
 (CSS UI 4), as Chrome 158 draws one.

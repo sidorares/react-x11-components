@@ -29642,7 +29642,8 @@ export function installDom(
       if (!m) continue;
       const seconds =
         Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3]);
-      if (Number.isFinite(seconds) && seconds > 0) {
+      // a page's own seek goes before its URL's
+      if (Number.isFinite(seconds) && seconds > 0 && !(ask.startAt > 0)) {
         ask.time = seconds;
         ask.startAt = seconds;
       }
@@ -29960,7 +29961,10 @@ export function installDom(
     mediaDelay(el, false);
     mediaLazyForget(el);
     ask.poster = true;
-    ask.startAt = 0;
+    // where a page sought before it had anything to play is where it starts
+    // (4.8.11.5, "default playback start position"), and where the media it
+    // had started is not
+    if (network !== 0) ask.startAt = 0;
     // what was current of its cues exits with what it played
     if (network !== 0) textTracksOf?.timeMarchesOn(el, false);
     const load = ask.load;
@@ -76085,6 +76089,18 @@ export function installDom(
       dispatchTask(svg, loaded);
     }
   };
+  // the `about:blank` the window opened with, sent to `about:blank` before
+  // anything else was loaded (`ScriptRunner.blankLoaded`): loaded and shown
+  // again, and on its way nowhere
+  entry('__blankLoaded', () => {
+    const s = pageSession.session;
+    s.leaving = false;
+    s.ongoing = null;
+    dispatchOverridden(windowTarget, document, asTrusted(new Event('load')));
+    document._pageShowing = false;
+    pageShown();
+    return true;
+  });
   // a frame's document shown, once the page heard its frame's `load`
   entry('__shown', () => {
     pageShown();
