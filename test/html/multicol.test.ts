@@ -211,7 +211,9 @@ test("a list item's marker goes to the column its first line does, where the ite
         `<div style="height:40px"></div><div id="i" style="display:` +
         `list-item;margin-left:20px">${html}</div></div>`,
     );
-    const { marker } = boxOf(view(node), 'i');
+    const { marker } = boxOf(view(node), 'i') as unknown as {
+      marker: { x: number; y: number } | null;
+    };
     assert.ok(marker, 'a marker');
     const edge = column * 100 + 20;
     assert.ok(
