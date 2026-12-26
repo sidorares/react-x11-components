@@ -37698,6 +37698,7 @@ export function installDom(
         this._ready = 'loading';
         // it starts again from nothing (HTML 8.4.2): a loader tldraw uses
         // builds an `<html>` of its own in a frame's document after `open`
+        call('unloadFrames', this._id);
         this.replaceChildren();
       } else if (
         this === document &&
@@ -37717,6 +37718,7 @@ export function installDom(
         this._written = '';
         this._parsing = undefined;
         eraseListeners(this);
+        call('unloadFrames', this._id);
         this.replaceChildren();
       }
       return this;
@@ -76338,7 +76340,10 @@ export function installDom(
   entry('__unload', () => {
     // the document shown in its place, where there is one: what its
     // `pageswap` is told
-    const [swap] = input() ?? [];
+    const [swap, gone] = input() ?? [];
+    // a frame's whose frame was taken out is asked nothing: a `beforeunload`
+    // is a navigation's (HTML 7.4.2.4, "check if unloading is canceled")
+    if (gone) document._leaveChecked = true;
     // the navigation that took the document to the one shown in its place
     // leaves its promises as they are, never to settle; anything else still
     // under way as the document goes — its frame taken out of the page —
@@ -76501,9 +76506,11 @@ export function installDom(
   // a frame's document in this realm is going: the host puts another in
   // its place, or its frame left the document
   entry('__unloadDocument', () => {
-    const [id] = input();
+    const [id, gone] = input();
     const doc = wrap(id);
     if (!doc) return false;
+    // its frame taken out, nothing navigated it, and it is asked nothing
+    if (gone) doc._leaveChecked = true;
     const target = frameTargets.get(doc);
     if (target) unloadTree(doc, target);
     else doc._unloaded = true;
