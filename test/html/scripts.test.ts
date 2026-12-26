@@ -11998,6 +11998,25 @@ test("a page's scroll of the viewport there and back in one task is told, scroll
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'scroll|end');
 });
 
+test('a scroll container taken out of the document as it scrolled is told no scrollend', async () => {
+  // WPT's scrollend-event-not-fired-after-removing-scroller
+  const doc = await hosted(
+    '<div id="a"><div id="s" style="height:50px;overflow:auto"><div style="height:400px"></div></div></div>' +
+      '<div id="k" style="height:50px;overflow:auto"><div style="height:400px"></div></div>' +
+      '<p id="out"></p><script>var r = [];' +
+      'function by(id) { return document.getElementById(id); }' +
+      '["s", "k"].forEach(function (id) {' +
+      '  by(id).addEventListener("scroll", function () { r.push(id + "+"); if (id === "s") by("a").remove(); });' +
+      '  by(id).addEventListener("scrollend", function () { r.push(id + "."); });' +
+      '});' +
+      'onload = function () { setTimeout(function () {' +
+      '  by("s").scrollTop = 100; by("k").scrollTop = 100;' +
+      '  setTimeout(function () { by("out").textContent = r.join(" "); }, 400);' +
+      '}, 50); };</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 's+ k+ k.');
+});
+
 test("the user's wheel ends a smooth scroll under way, where the page lets it scroll", async () => {
   // CSSOM View 7 (WPT's css/cssom-view/user-scroll-interrupts-smooth-scroll,
   // whose key starts one in its own `keydown` too): it went on to its end
@@ -24880,6 +24899,29 @@ test('an option put into a select selected is what it selects, through a wrapper
   assert.equal(
     doc.text('out'),
     ['Two', 'true', 'Two', 'Two', 'Two,Three', 'Two', 'Two'].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
+test('the option a drop-down shows with none marked is selected still as it is taken out, and the next one shown is another', async () => {
+  // HTML 4.10.7 and 4.10.10, as Blink and Gecko have it; WPT
+  // moveBefore/select-option-optgroup
+  const doc = await hosted(
+    '<select id="s"><option disabled>0</option><option>A</option><optgroup><option>B</option></optgroup><option>C</option></select>' +
+      '<select id="m" size="3"><option>D</option></select><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), o = Array.from(s.options);' +
+      'var is = function () { r.push(o.filter(function (x) { return x.selected; }).map(function (x) { return x.text; }).join("")); };' +
+      'is(); o[3].remove(); is(); s.insertBefore(o[3], null); is();' +
+      'document.body.moveBefore(o[1], null); is(); o[2].remove(); is();' +
+      's.insertBefore(o[1], o[3]); is();' +
+      'r.push(o.some(function (x) { return x.hasAttribute("selected"); }), s.value);' +
+      'var d = document.getElementById("m").options[0]; d.remove(); r.push(d.selected);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'A|A|A|AB|ABC|AB|false|A|false',
     doc.logs.join('\n'),
   );
 });

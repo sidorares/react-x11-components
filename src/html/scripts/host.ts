@@ -454,6 +454,7 @@ import {
   selectOf,
   selectedDefault,
   selectednessSettles,
+  selectedTakenOut,
   setSelectedAttribute,
   setSelectedness,
   inputType,
@@ -8220,6 +8221,13 @@ export class DomHost {
   elementsScrolledEnd(targets: Iterable<Element | Document>): void {
     if (this._disposed || !this.entries) return;
     for (const target of targets) {
+      // one taken out of its document as it scrolled ends no scroll
+      if (
+        target instanceof Element &&
+        !(shadowIncludingRoot(target) instanceof Document)
+      ) {
+        continue;
+      }
       if (target instanceof Element) this.snapEvent(target, 'change');
       this.entries.call('__fire', [
         this.idOf(target),
@@ -19040,6 +19048,9 @@ export class DomHost {
     if (added.length || removed.length) this._styleBlockChanged(parent);
     if (added.length || removed.length) {
       this._pictureMutated(parent, added, removed, next);
+    }
+    if (removed.length) {
+      this._toldSelectedness(selectedTakenOut(parent, removed, previous));
     }
     if (added.length) this._optionsInserted(added);
     if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);
