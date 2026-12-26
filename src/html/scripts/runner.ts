@@ -1118,6 +1118,7 @@ export class ScriptRunner {
           this._link
             ? this._link.parent.host.focusedFrame === this._link.frame
             : !this.engine.frozen && !this._disposed,
+        focusedAt: () => this.host.focusedAt,
         visibility: () => (this.engine.frozen ? 'hidden' : 'visible'),
         frozen: () => this.engine.frozen,
         evict: () => this._letGo(),
@@ -1184,6 +1185,7 @@ export class ScriptRunner {
           url: () => init.url,
           type: init.shared ? 'sharedworker' : 'worker',
           frameType: () => 'none',
+          focusedAt: () => 0,
           tell() {},
         },
         page,

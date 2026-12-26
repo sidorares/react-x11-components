@@ -124,6 +124,9 @@ export interface ServiceClientSeams {
   /** Its storage key (`DomHost.storageKey`). Absent, its origin. */
   storageKey?(): string;
   focused(): boolean;
+  /** When it last came to have the focus, in the order of every window's:
+   *  0 where it never did. */
+  focusedAt?(): number;
   visibility(): string;
   /** Whether it is in the back-forward cache: no client a worker can reach. */
   frozen(): boolean;
@@ -2413,6 +2416,15 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
             (type === 'all' || client.seams.type === type) &&
             (m.includeUncontrolled || client.controller === version),
         );
+        // windows first, the ones that have had the focus by when they last
+        // had it, the latest first, and the rest as they were made (Service
+        // Workers 1, 4.3.2)
+        const window = (c: ServiceClient) =>
+          c.seams.type === 'window' ? 1 : 0;
+        const at = new Map(
+          list.map((c) => [c, window(c) ? (c.seams.focusedAt?.() ?? 0) : 0]),
+        );
+        list.sort((a, b) => window(b) - window(a) || at.get(b)! - at.get(a)!);
         answer({ clients: list.map((c) => this._clientView(c)) });
         return;
       }

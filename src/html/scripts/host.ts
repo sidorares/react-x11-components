@@ -4419,6 +4419,11 @@ function rereferred(
   };
 }
 
+/** When each document last came to have the focus, by a count of every such
+ *  move in the process (`DomHost.focusedAt`). */
+const FOCUSED_AT = new WeakMap<Document, number>();
+let focusCount = 0;
+
 export class DomShared {
   /** The page's shared workers, by the origin that made each, its script
    *  and its name (HTML 10.2.6.4, "the SharedWorker constructor"): one
@@ -9231,6 +9236,10 @@ export class DomHost {
     this._s.focused = doc;
     this._s.lastIn.set(top, doc);
     if (was === doc) return;
+    // the one it was in until now had it before this one, a top-level
+    // document from the start
+    if (!FOCUSED_AT.has(was)) FOCUSED_AT.set(was, ++focusCount);
+    FOCUSED_AT.set(doc, ++focusCount);
     // what a document the focus goes down from had focused is its frame's
     // now (the focusing steps of a navigable set each ancestor's focused
     // area to its navigable container): it lets it go
@@ -9273,6 +9282,14 @@ export class DomHost {
       return;
     }
     to.focusCameTo(this._s.lastIn.get(to.document) ?? to.document, true, true);
+  }
+
+  /** When this realm's document last came to have the focus, among every
+   *  document's: 0 where it never did (`Clients.matchAll()`'s order). A
+   *  top-level one has it from the start. */
+  get focusedAt(): number {
+    const at = FOCUSED_AT.get(this.document);
+    return at ?? (this._frameParent(this.document) ? 0 : 0.5);
   }
 
   /** Whether `above` holds `doc` in one of its frames, however deep. */

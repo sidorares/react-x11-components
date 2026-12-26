@@ -1388,6 +1388,76 @@ test("a waiting worker's matchAll lists none of the clients the active one contr
   );
 });
 
+test("a worker's matchAll lists the windows that have had the focus first, the latest first, and the rest as they were made", async (t) => {
+  // WPT's clients-matchall-order: they came as they were made whatever had
+  // the focus since
+  const site = await serve(
+    {
+      '/sw.js': `onmessage = function (e) {
+        e.waitUntil(clients.matchAll(e.data).then(function (all) {
+          e.source.postMessage(all.map(function (c) {
+            return c.url.split('?')[1] || 'page'; }).join(''));
+        }));
+      };`,
+      '/in/frame': '<!doctype html><p>framed',
+      '/page': `<!doctype html><p id="out"></p><script>
+        var sw = navigator.serviceWorker, active, frames = [];
+        var ask = function (options) {
+          return new Promise(function (go) {
+            sw.addEventListener('message', function (e) { go(e.data); }, { once: true });
+            active.postMessage(options);
+          });
+        };
+        var frame = function (name) {
+          return new Promise(function (go) {
+            var f = document.createElement('iframe');
+            f.src = '/in/frame?' + name;
+            f.onload = function () { frames.push(f); go(); };
+            document.body.append(f);
+          });
+        };
+        var told = [];
+        sw.register('/sw.js', { scope: '/in/' }).then(function (r) {
+          var w = active = r.installing;
+          return new Promise(function (go) {
+            w.onstatechange = function () { if (w.state === 'activated') go(); };
+          });
+        }).then(function () {
+          sw.startMessages();
+          return frame('a');
+        }).then(function () { return frame('b'); }).then(function () {
+          return frame('c');
+        }).then(function () { return ask({}); }).then(function (all) {
+          told.push(all);
+          frames[2].contentWindow.focus();
+          frames[0].contentWindow.focus();
+          return ask({});
+        }).then(function (all) {
+          told.push(all);
+          return ask({ includeUncontrolled: true });
+        }).then(function (all) {
+          told.push(all);
+          window.focus();
+          return ask({ includeUncontrolled: true });
+        }).then(function (all) {
+          told.push(all);
+          document.getElementById('out').textContent = told.join(' ');
+        });
+      </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'abc acb acpageb pageacb',
+    page.logs.join('\n'),
+  );
+});
+
 test("a frame the scope of a worker holds is that worker's client", async (t) => {
   const site = await serve(
     {
