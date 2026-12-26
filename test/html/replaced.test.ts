@@ -7942,6 +7942,66 @@ metric(
 );
 
 metric(
+  "a gradient in a pseudo-element's content is as large as its box, and of no height where that has none",
+  async () => {
+    // WPT's css-content/pseudo-element-gradient, and the rest as Chrome has
+    // it: an image across the box's width, which the text after it wraps past
+    const gradient = 'content:linear-gradient(#00ff00,#00ff00)';
+    const { result, node } = await render(
+      '<style>body{margin:0;font:16px/20px sans-serif}' +
+        `#a::before{${gradient};display:block;width:60px;height:30px}` +
+        '#b::before{content:"x" linear-gradient(#00ff00,#00ff00);' +
+        'display:block;width:40px;height:20px}' +
+        `#c::before,#d::before{${gradient}}` +
+        '#b{margin-bottom:20px}#d{display:flex}</style>' +
+        '<div id="a"></div><div id="b"></div><div id="c">t</div><div id="d">t</div>',
+    );
+    const el = view(node);
+    const { abs } = node as unknown as DrawnNode;
+    await act();
+    const green = async (x: number, y: number, is: boolean) =>
+      expectPixel(
+        result.ctx,
+        abs.x + x,
+        abs.y + y,
+        is ? '#00ff00' : '#ffffff',
+        {
+          message: `${x}, ${y}`,
+        },
+      );
+    await green(1, 1, true);
+    await green(58, 28, true);
+    await green(62, 15, false);
+    // after a line of its box's text
+    await green(38, 35, false);
+    await green(2, 52, true);
+    await green(38, 68, true);
+    await green(42, 60, false);
+    assert.strictEqual(
+      el.elementRect(findById(el.document, 'c')!)!.height,
+      40,
+      'a line for it, and one after',
+    );
+    assert.strictEqual(
+      el.elementRect(findById(el.document, 'd')!)!.height,
+      20,
+      'no width in a flex item',
+    );
+  },
+);
+
+metric("a video shows its content's image in its poster's place", async () => {
+  // as Chrome does (WPT's css-content/element-replacement-on-replaced-element)
+  const { result, node } = await renderWithImages(
+    '<style>body{margin:0}</style><video poster="red.png" width="40" height="40"' +
+      ' style="display:block;object-fit:cover;content:url(green.png)"></video>',
+    { 'red.png': RED_PNG, 'green.png': solidPng(8, 8, [0, 255, 0]) },
+  );
+  const { abs } = node as unknown as DrawnNode;
+  await waitForPixel(result.ctx, abs.x + 20, abs.y + 20, '#00ff00');
+});
+
+metric(
   'an element whose content is one gradient is replaced by it, and what it holds makes no boxes',
   async () => {
     // an image of no size of its own, drawn across the content box (CSS

@@ -5699,10 +5699,14 @@ class Builder {
     // Content 3, 1): its picture is the image's and what it holds makes no
     // boxes, an `<img>`'s own image as much as a `<div>`'s text. A control,
     // a frame and a drawing keep what they are, as Blink's do, but for an
-    // image button, which Blink lays out as the image it shows
+    // image button, which Blink lays out as the image it shows, and a video,
+    // which shows it where its poster was
     const replacing =
       Array.isArray(style.content) &&
-      (replaced === 'none' || tag === 'img' || isImageButton(el, tag)) &&
+      (replaced === 'none' ||
+        tag === 'img' ||
+        tag === 'video' ||
+        isImageButton(el, tag)) &&
       !isMathMLElement(el)
         ? replacingImage(style.content)
         : null;
@@ -5896,7 +5900,7 @@ class Builder {
         flush = true;
         markerImage = null;
         const only = pieces.length === 1 ? pieces[0] : null;
-        if (only && typeof only !== 'string') {
+        if (only && typeof only !== 'string' && 'url' in only) {
           const size = this._options.urlSize?.(only.url, markerStyle) ?? null;
           this._contentImages.push({
             url: only.url,
@@ -6640,6 +6644,8 @@ class Builder {
       for (const piece of pieces) {
         if (typeof piece === 'string') {
           this._textNode(piece, button, buttonStyle, el);
+        } else if ('gradient' in piece) {
+          this._contentGradient(piece.gradient, button, buttonStyle);
         } else {
           this._contentImage(
             piece.url,
@@ -7027,7 +7033,9 @@ class Builder {
     }
     for (const piece of pieces) {
       if (typeof piece === 'string') this._textNode(piece, box, style, el);
-      else {
+      else if ('gradient' in piece) {
+        this._contentGradient(piece.gradient, box, style);
+      } else {
         this._contentImage(piece.url, box, style, el, undefined, piece.density);
       }
     }
@@ -7300,8 +7308,8 @@ class Builder {
     items: ContentItem[],
     style: ComputedStyle,
     el: Element,
-  ): (string | { url: string; density: number })[] {
-    const pieces: (string | { url: string; density: number })[] = [];
+  ): GeneratedPiece[] {
+    const pieces: GeneratedPiece[] = [];
     let text = '';
     for (const item of items) {
       switch (item.kind) {
@@ -7312,6 +7320,11 @@ class Builder {
           if (text) pieces.push(text);
           text = '';
           pieces.push({ url: item.url, density: item.density ?? 1 });
+          break;
+        case 'gradient':
+          if (text) pieces.push(text);
+          text = '';
+          pieces.push({ gradient: item.image });
           break;
         case 'attr':
           text += attr(el, item.name) ?? '';
@@ -7408,6 +7421,32 @@ class Builder {
     this._lettered = false;
     this._abandonLetter();
     return box;
+  }
+
+  /**
+   * A gradient in a pseudo-element's `content`: an inline image with no size
+   * of its own, so as large as the box it is in, where that has a height to
+   * take, and of none where it has not, as Chromium has it (CSS Images 3,
+   * 4.3: the default object size).
+   */
+  private _contentGradient(
+    gradient: GradientImage,
+    into: Box,
+    style: ComputedStyle,
+  ): void {
+    const box = new Box('replaced', null, {
+      ...inherit(style, this._options.cascade.initial),
+      display: 'inline',
+      width: { pct: 100 },
+      height: { pct: 100 },
+    });
+    box.replaced = 'image';
+    into.append(box);
+    CONTENT_GRADIENTS.set(box, gradient);
+    box.intrinsic = { width: 0, height: 0, missing: 0, ratio: 0 };
+    this._ws = after('atomic', this._ws, this._ws);
+    this._lettered = false;
+    this._abandonLetter();
   }
 
   /**
@@ -8904,6 +8943,10 @@ function inSelect(option: Element): boolean {
   if (up && isElement(up) && tagOf(up) === 'optgroup') up = up.parent;
   return !!up && isElement(up) && tagOf(up) === 'select';
 }
+
+/** A part of what `content` generates: its text, or an image. */
+type GeneratedPiece =
+  string | { url: string; density: number } | { gradient: GradientImage };
 
 /** The image an element's `content` replaces it with: one image and
  *  nothing else (CSS Content 3, 1). */
