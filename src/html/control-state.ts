@@ -4,7 +4,7 @@
 // cannot hear two things. The pure half is `form.ts`.
 import type { Element } from 'domhandler';
 
-import { hasCustomState } from './dom.js';
+import { SVG_NS, hasCustomState, namespaceOf, tagOf } from './dom.js';
 import { directionOf } from './direction.js';
 import {
   isActuallyDisabled,
@@ -22,6 +22,14 @@ import {
   isValid,
   placeholderShown,
 } from './form.js';
+
+/** Whether an `<a>` or an `<area>` has an `href`: a drawing's `<a>` by
+ *  XLink's as well as by its own (SVG 2, 16.4). */
+const hasHref = (el: Element): boolean =>
+  el.attribs.href !== undefined ||
+  (el.attribs['xlink:href'] !== undefined &&
+    tagOf(el) === 'a' &&
+    namespaceOf(el) === SVG_NS);
 
 /**
  * css-select's `aliases` come before a function of the same name, so a
@@ -48,15 +56,16 @@ export const CONTROL_PSEUDOS = {
   'read-write': ':-rx-read-write',
   '-rx-read-only': (el: Element) => isReadOnly(el),
   '-rx-read-write': (el: Element) => isReadWrite(el),
-  // a link is an `<a>` or an `<area>` with an `href`, and no `<link>`
-  // (HTML 16.1, `:link`, `:any-link`)
   // a checkbox's or a radio's `checked`, as css-select has it, and an
   // option's selectedness, as it has not (`optionChecked`)
   checked:
     ':is(:is(input[type=radio], input[type=checkbox])[checked], option:-rx-option-checked)',
   '-rx-option-checked': (el: Element) => optionChecked(el),
-  'any-link': ':is(a, area)[href]',
-  link: ':is(a, area)[href]:not(:visited)',
+  // a link is an `<a>` or an `<area>` with an `href`, and no `<link>`
+  // (HTML 16.1, `:link`, `:any-link`)
+  'any-link': ':is(a, area):-rx-link',
+  link: ':is(a, area):-rx-link:not(:visited)',
+  '-rx-link': (el: Element) => hasHref(el),
   // a control is required only where `required` applies to its type: no
   // hidden input, button, range or colour well (HTML 4.10.5.3.4)
   required:
