@@ -788,7 +788,7 @@ function subtreeBounds(
  * 3.2), the box `overflow-clip-margin` names moved out by its length, on
  * an axis that clips, and nowhere on one that lets overflow show. Null for
  * a scroll container, and for an edge no further out than the padding
- * box, which lets nothing past it.
+ * box on both axes, which lets nothing past it.
  */
 function clipEdgeOf(
   box: Box,
@@ -810,11 +810,16 @@ function clipEdgeOf(
   const r = inset(box.borderRight, box.padRight) - margin;
   const b = inset(box.borderBottom, box.padBottom) - margin;
   const l = inset(box.borderLeft, box.padLeft) - margin;
-  // nothing past the padding box on an axis that clips
+  // nothing past the padding box on either axis: one that lets overflow show
+  // on the other lets it reach as far as it goes there (WPT's css-break/
+  // out-of-flow-in-multicolumn-105 and -106)
   if (
-    (!clipX || (l >= box.borderLeft && r >= box.borderRight)) &&
-    (!clipY || (t >= box.borderTop && b >= box.borderBottom)) &&
-    (clipX || clipY)
+    clipX &&
+    clipY &&
+    l >= box.borderLeft &&
+    r >= box.borderRight &&
+    t >= box.borderTop &&
+    b >= box.borderBottom
   ) {
     return null;
   }

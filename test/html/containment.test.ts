@@ -1016,6 +1016,34 @@ test('what overflow: clip lets past its padding box is scrollable overflow of th
   assert.deepStrictEqual(size('c'), [100, 100], 'nothing past the box');
 });
 
+test('a box that clips on one axis lets what it holds reach on the other, for the scroller around it', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-105 and -106, and Chrome's
+  // scrollWidth and scrollHeight, in columns and out of them
+  for (const around of ['', 'columns:2;column-fill:auto;height:100px']) {
+    for (const [clip, width, height] of [
+      ['', 5000, 10000],
+      ['overflow-x:clip', 200, 10000],
+      ['overflow-y:clip', 5000, 200],
+      ['overflow:clip', 200, 200],
+    ] as const) {
+      const { node } = await render(
+        '<div id="s" style="overflow:auto;width:200px;height:200px">' +
+          `<div style="${around}"><div style="position:relative;` +
+          `width:100px;height:100px;${clip}"><div style="position:absolute;` +
+          'width:5000px"><div style="contain:size;height:10000px"></div>' +
+          '</div></div></div></div>',
+      );
+      const n = view(node);
+      const state = n.scrollStateOf(findById(n.document, 's') as never)!;
+      assert.deepStrictEqual(
+        [state.width, state.height],
+        [width, height],
+        `${clip}, ${around}`,
+      );
+    }
+  }
+});
+
 test('overflow-clip-margin narrows a scroller to its content box, or in by a length', async () => {
   // WPT's overflow-clip-margin-018 to -022: a scroll container cuts at its
   // padding box, and a content box or a length in cuts it further, where
