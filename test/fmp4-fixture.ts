@@ -24,6 +24,9 @@ export interface FixtureTrack {
   height?: number;
   /** The edit list's media time: what every time is taken back by. */
   shift?: number;
+  /** An empty edit ahead of that, in the movie's ticks: how much later the
+   *  track starts. */
+  delay?: number;
   /** H.264's level, which names the codec: `avc1.4d40<level>`. */
   level?: number;
   /** The stream's length in the movie's ticks, in `mehd`. */
@@ -132,7 +135,7 @@ export function fmp4Init(track: FixtureTrack): Uint8Array {
           u32((track.width ?? 0) * 0x10000),
           u32((track.height ?? 0) * 0x10000),
         ),
-        ...(track.shift
+        ...(track.shift || track.delay
           ? [
               box(
                 'edts',
@@ -140,9 +143,12 @@ export function fmp4Init(track: FixtureTrack): Uint8Array {
                   'elst',
                   0,
                   0,
-                  u32(1),
+                  u32(track.delay ? 2 : 1),
+                  ...(track.delay
+                    ? [u32(track.delay), u32(0xffffffff), u32(0x00010000)]
+                    : []),
                   u32(0),
-                  u32(track.shift),
+                  u32(track.shift ?? 0),
                   u32(0x00010000),
                 ),
               ),

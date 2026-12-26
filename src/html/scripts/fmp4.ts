@@ -42,7 +42,8 @@ export interface Fmp4Track {
   height: number;
   /** What its edit list starts it at, in ticks, which every time is taken
    *  back by: Chrome's MSE reads the first edit so, and YouTube's video
-   *  starts its first frame a frame in for its B-frames. */
+   *  starts its first frame a frame in for its B-frames. Less what empty
+   *  edits before that one delay it by. */
   shift: number;
   defaults: Defaults;
 }
@@ -272,18 +273,22 @@ export function readInit(b: Uint8Array): Fmp4Init | null {
       const version = b[elst[1]];
       const count = u32At(b, elst[1] + 4);
       let at = elst[1] + 8;
+      let delay = 0;
       for (let i = 0; i < count; i += 1) {
+        const lasts = version === 1 ? u64At(b, at) : u32At(b, at);
         const time =
           version === 1
             ? Number(new DataView(b.buffer, b.byteOffset).getBigInt64(at + 8))
             : s32At(b, at + 4);
         at += version === 1 ? 20 : 12;
-        // an empty edit, which delays the track, Chrome passes over
         if (time >= 0) {
           shift = time;
           break;
         }
+        // an empty edit, in the movie's ticks, delays the track by as much
+        delay += lasts;
       }
+      if (movieScale) shift -= Math.round((delay * timescale) / movieScale);
     }
     tracks.push({
       id,
