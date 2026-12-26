@@ -23372,8 +23372,12 @@ test("an element in a frame's document measures from the frame's viewport as the
       '    var now = [p.getBoundingClientRect().top, p.getClientRects()[0].top, range.getBoundingClientRect().top,' +
       '      r.getBoundingClientRect().top, r.getScreenCTM().f].map(Math.round);' +
       '    base = base || now; said.push(now.map(function (n, i) { return n - base[i]; }).join(" ")); }' +
-      '  read(); w.scrollTo(0, 150); read(); scrollTo(0, 300); read(); w.scrollTo(0, 0); read();' +
-      '  document.getElementById("out").textContent = said.join("|") + "|" + base[0]; };' +
+      // each once the frame's view has drawn what came before
+      '  var steps = [function () {}, function () { w.scrollTo(0, 150); }, function () { scrollTo(0, 300); }, function () { w.scrollTo(0, 0); }];' +
+      '  function frames(n, go) { if (!n) return go(); requestAnimationFrame(function () { setTimeout(function () { frames(n - 1, go); }); }); }' +
+      '  (function next() { var step = steps.shift();' +
+      '    if (!step) { document.getElementById("out").textContent = said.join("|") + "|" + base[0]; return; }' +
+      '    frames(3, function () { step(); frames(3, function () { read(); next(); }); }); })(); };' +
       '</script></body>',
   );
   assert.equal(
