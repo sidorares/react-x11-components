@@ -109,6 +109,15 @@ export function interpolateField(
     );
     if (list !== undefined) return list;
   }
+  // and a shorter list of shadows has shadows of nothing for the longer's, at
+  // its end as anywhere (CSS Backgrounds 3, 7.2; WPT's box-shadow-
+  // interpolation and box-shadow-composition)
+  if (key === 'boxShadow' && (q === 0 || q === 1)) {
+    const [from, to] = [a, b] as (readonly BoxShadow[] | null)[];
+    if ((from?.length ?? 0) !== (to?.length ?? 0)) {
+      return interpolateShadows(from, to, q) ?? (q ? b : a);
+    }
+  }
   // a repeatable list is repeated to the length both divide at its ends
   // too, where an animation between two of other lengths is at either
   if (key === 'backgroundPositions') {

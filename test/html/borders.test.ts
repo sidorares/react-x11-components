@@ -2,7 +2,7 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { cleanup, expectPixel, renderX11, screen } from 'react-x11/test';
-import { parseColor } from '../../src/html/css/values.js';
+import { isTransparent, parseColor } from '../../src/html/css/values.js';
 import { NO_BORDER_IMAGE, drawnShadows } from '../../src/html/css/style.js';
 import type { BorderImage, ComputedStyle } from '../../src/html/css/style.js';
 import { SurfaceCache } from '../../src/html/surfaces.js';
@@ -2392,6 +2392,23 @@ test('a shadow in no colour is read back and runs with the one in its place, and
     ],
   );
   assert.equal(parseColor(half[1].color), parseColor('red'));
+  // and a shorter list is as long as the other at its own end
+  const nothing = { x: 0, y: 0, blur: 0, spread: 0, inset: false };
+  for (const [from, to, q] of [
+    [null, shadows('plain'), 0],
+    [shadows('plain'), null, 1],
+  ] as const) {
+    const end = interpolateField('boxShadow', from, to, q) as {
+      color: string;
+    }[];
+    assert.deepEqual(
+      end.map(({ color, ...rest }) => [isTransparent(color), rest]),
+      [
+        [true, nothing],
+        [true, nothing],
+      ],
+    );
+  }
   const reds = (await fillsOf(el)).filter((f) => f.style === '#0000');
   assert.equal(reds.length, 0);
 });
