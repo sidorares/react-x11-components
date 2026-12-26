@@ -1898,6 +1898,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onLayout: lifecycle.onLayout,
     onSheet: onDomEvent ? handleSheet : undefined,
     batched: props._batched,
+    takesPreload: props._takesPreload,
     parserCustom: props._parserCustom,
     ref: viewRef as React.Ref<unknown>,
     // grown with the component, where an application grows it: the root's

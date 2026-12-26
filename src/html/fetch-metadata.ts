@@ -14,6 +14,11 @@ import type { UrlClass, UrlLike } from './scripts/platform.js';
 
 declare const URL: UrlClass;
 
+/** What a navigation asks for (`Accept`), and so what a prefetch does, whose
+ *  response one may be answered with. */
+export const DOCUMENT_ACCEPT =
+  'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
+
 /** A request's mode (Fetch, "request mode"), as Fetch Metadata names it. */
 export type FetchMode =
   'navigate' | 'same-origin' | 'no-cors' | 'cors' | 'websocket';

@@ -116,6 +116,9 @@ export interface ScriptProps {
   /** Host work that tells the page several things in a row, run under one
    *  watchdog (`ScriptRunner.batched`): an internal prop of `<Html>`'s. */
   _batched?: (fn: () => void) => void;
+  /** Whether the document's policies let a request be answered by what a
+   *  preload fetched: an internal prop of `<Html>`'s. */
+  _takesPreload?: (request: ResourceRequest) => boolean;
   /** What constructs the page's custom elements as the parse meets their
    *  start tags (`ScriptRunner.parserCustom`): an internal prop of
    *  `<Html>`'s. */
@@ -951,6 +954,16 @@ export function useScripts(
     );
   }, [refused]);
 
+  const takesPreload = useCallback((request: ResourceRequest) => {
+    const host = runner.current?.host;
+    const destination = destinationOf(request);
+    if (!host || !destination) return true;
+    host.cspScan(request.element);
+    const { url, element } = request;
+    const nonce = element ? host.nonceOf(element) : '';
+    return !host.csp.refuses({ url, destination, nonce });
+  }, []);
+
   const openApart = useCallback((ask: PopupAsk, flags: number) => {
     void loadScriptRuntime().then((loaded) =>
       loaded.openWindowApart(ask, address.current, flags, seams.current),
@@ -967,6 +980,7 @@ export function useScripts(
     onLoaded,
     _onParserBlocked: onParserBlocked,
     _batched: batched,
+    _takesPreload: takesPreload,
     _parserCustom: parserCustom,
     onDomEvent,
     movesHeard,

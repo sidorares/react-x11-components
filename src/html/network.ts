@@ -122,6 +122,7 @@ import {
   metadataHeaders,
   plainSite,
   trustworthy,
+  DOCUMENT_ACCEPT,
 } from './fetch-metadata.js';
 import type { FetchMetadata, FetchMode } from './fetch-metadata.js';
 import type { HtmlNavigationSource } from './popups.js';
@@ -548,7 +549,7 @@ export const HTML_USER_AGENT =
   '(+https://github.com/sidorares/react-x11-components)';
 
 const ACCEPT = {
-  document: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  document: DOCUMENT_ACCEPT,
   // no AVIF: under Node nothing here decodes it, and a server that
   // negotiates sends WebP, PNG or JPEG to a client that does not ask
   image:

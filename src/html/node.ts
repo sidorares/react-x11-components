@@ -1056,6 +1056,9 @@ export interface HtmlViewProps {
   /** Host work that tells the page several things in a row, run under one
    *  watchdog where the page's scripts run (`ScriptRunner.batched`). */
   batched?: (fn: () => void) => void;
+  /** Whether what a preload fetched may answer a request, as the document's
+   *  policies stand (`ResourceStore.takesPreload`). */
+  takesPreload?: (request: ResourceRequest) => boolean;
   /** What constructs the page's custom elements as the parse meets their
    *  start tags past a script it waited at (`HtmlSource.custom`), where the
    *  page's scripts run. */
@@ -2598,6 +2601,8 @@ export class HtmlViewNode extends Node {
       this._imageSettled(key);
       this._lifecycle();
     };
+    this._resources.takesPreload = (url, request) =>
+      this._props().takesPreload?.({ ...request, url }) ?? true;
     this._images = new ImageSources({
       request: (url, element) => {
         if (this._waitsLazily(element, url)) return;
@@ -4316,6 +4321,7 @@ export class HtmlViewNode extends Node {
     for (const el of [...this._headerLinks(), ...facts.resources]) {
       const tag = tagOf(el);
       const preload = tag === 'link' ? preloadKind(el) : null;
+      if (preload && !this._preloadMatches(el)) continue;
       const url =
         preload === 'image'
           ? this._preloadImageUrl(el)
@@ -4521,17 +4527,35 @@ export class HtmlViewNode extends Node {
   /**
    * Ask for what each `<link rel=preload as=image imagesrcset>`, of the
    * markup and of the response's `Link` header, chooses for the viewport the
-   * document is about to be laid out in, where it chose nothing before it.
+   * document is about to be laid out in, where it chose nothing before it,
+   * and for each whose `media` that viewport matches.
    */
   private _preloadSets(width: number, height: number): void {
     const facts = this._source.facts();
     for (const el of [...this._headerLinks(), ...facts.resources]) {
-      if (tagOf(el) !== 'link' || preloadKind(el) !== 'image') continue;
-      if (!preloadsFromSet(el) || this._preloadChoices.has(el)) continue;
-      const url = this._preloadImageUrl(el, { width, height });
+      const kind = tagOf(el) === 'link' ? preloadKind(el) : null;
+      if (!kind) continue;
+      const set = kind === 'image' && preloadsFromSet(el);
+      if (set ? this._preloadChoices.has(el) : !attr(el, 'media')) continue;
+      if (!this._preloadMatches(el, width)) continue;
+      const url =
+        kind === 'image'
+          ? this._preloadImageUrl(el, { width, height })
+          : preloadSheetUrl(el);
       if (!url) continue;
-      this._resources.request({ url, kind: 'image', element: el }, true);
+      if (kind === 'script' || kind === 'font') this._askPreload(el, url, kind);
+      else this._resources.request({ url, kind, element: el }, true);
     }
+  }
+
+  /** Whether a preload's `media` matches the document's environment: one
+   *  that does not fetches nothing and is told nothing (HTML 4.6.7.12), and
+   *  before there is a viewport to ask it of it waits for the first layout
+   *  (`_preloadSets`). */
+  private _preloadMatches(el: Element, width = this._laidOutWidth): boolean {
+    const media = attr(el, 'media')?.trim();
+    if (!media) return true;
+    return width > 0 && this.matchMedia(media, width);
   }
 
   /** What each `<link rel=preload>` of a script or a font was last asked
@@ -7328,7 +7352,7 @@ export class HtmlViewNode extends Node {
       // is for is told nothing more as it comes to style the document
       const held = heldSheet(el);
       const preload = held ? null : preloadKind(el);
-      if (!held && !preload) continue;
+      if (!held && !(preload && this._preloadMatches(el))) continue;
       const href =
         preload === 'image' ? this._preloadImageUrl(el) : preloadSheetUrl(el);
       if (!href) continue;
@@ -12961,8 +12985,8 @@ export class HtmlViewNode extends Node {
    * preference for motion and whether it is scripted — so a page's script
    * and its sheets never disagree about which side of a query it is on.
    */
-  matchMedia(query: string): boolean {
-    return this._mediaHolds([parseMediaQuery(query)]);
+  matchMedia(query: string, width?: number): boolean {
+    return this._mediaHolds([parseMediaQuery(query)], width);
   }
 
   /**
@@ -13392,10 +13416,13 @@ export class HtmlViewNode extends Node {
 
   /** Whether media conditions hold, as the document's `@media` rules are
    *  matched (`matchMedia`). */
-  private _mediaHolds(conditions: MediaCondition[][]): boolean {
+  private _mediaHolds(
+    conditions: MediaCondition[][],
+    /** The viewport's width, where the element has yet to be given it. */
+    width = this.abs.width || this._cascade?.viewportWidth || 1,
+  ): boolean {
     const props = this._props();
     const s = this._scale;
-    const width = this.abs.width || this._cascade?.viewportWidth || 1;
     return mediaMatches(
       conditions,
       Math.max(1, Math.floor(width)) / s,

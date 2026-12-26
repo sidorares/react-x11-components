@@ -6932,8 +6932,20 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features
   tests ask for a resource that way and wait for one or the other, so each
-  waited out its time where it was told neither. One the parser met is not
-  asked for.
+  waited out its time where it was told neither.
+  It asks for what a navigation does (`Accept`), since one may be answered with
+  it, and says `Sec-Purpose: prefetch`.
+  Any response is its `load`, a 404 as much as a 200, and only a network error
+  its `error`.
+- **A `<link>` that comes to name something else fetches that**: a new `href`,
+  `rel`, `as`, `type`, `media` or `crossorigin` on a prefetch or a preload is
+  asked for as it is set, and the same thing once.
+- **A preload whose `media` the viewport does not match fetches nothing**, a
+  `Link` header's as much as the markup's, and one with a `media` waits for the
+  first layout.
+- **What a preload fetched is held to the document's policies again as
+  something takes it**, so an image one brought before a `<meta>` forbade it is
+  an `error`.
 
 A `mousemove` is told at every move the pointer makes over what the
 document draws, a hit test each, which is why a host decides what crossing

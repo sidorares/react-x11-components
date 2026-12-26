@@ -47,6 +47,7 @@ import {
   headerSize,
 } from './image-header.js';
 import type { ExifResolution } from './image-header.js';
+import { preloadKind } from './dom.js';
 import { CORS_MARK, corsOfKey } from './url.js';
 import { sriMatches } from './sri.js';
 import type { UrlResolver } from './url.js';
@@ -318,8 +319,14 @@ export type MediaAnswer<K extends PlayerKind = PlayerKind> =
 /** Where a video request is (`MediaAnswer`). */
 export type VideoAnswer = MediaAnswer<'video'>;
 
+/** Whether what asks is a `<link rel=preload>`. */
+const isPreloadLink = (el: Element | null | undefined): boolean =>
+  !!el && el.name === 'link' && preloadKind(el) !== null;
+
 interface Entry {
   state: 'pending' | 'ready' | 'failed';
+  /** Asked for by `<link rel=preload>`s alone, and taken by nothing yet. */
+  preload?: boolean;
   /** What it was first asked for as. */
   asked?: ResourceRequest['kind'];
   /** A stylesheet's own URL, after redirects, as the host said it. */
@@ -473,6 +480,14 @@ export class ResourceStore {
    *  is kept (`keyOf`). */
   settled: ((key: string) => void) | null = null;
 
+  /** Whether what a `<link rel=preload>` fetched may answer a request of
+   *  something else, as the document's policies stand now. One that may not
+   *  is asked for as though nothing had fetched it, which is refused, and
+   *  reported, as any request is (HTML 4.6.7.12: a preloaded resource is
+   *  consumed from the request's own fetch, which is held to them). */
+  takesPreload: ((url: string, request: ResourceRequest) => boolean) | null =
+    null;
+
   /** How many of the requests the document's `load` waits for are on their
    *  way: asked for, and neither answered nor failed, an image's decode
    *  included. A lazy image holds no `load` (HTML's "delay load event"). */
@@ -533,7 +548,15 @@ export class ResourceStore {
     if (this._destroyed || !request.url) return;
     const url = this._key(request.url);
     const lazily = late === 'lazily';
-    const known = this._entries.get(url);
+    const preloads = isPreloadLink(request.element);
+    let known = this._entries.get(url);
+    if (known?.preload && !preloads) {
+      known.preload = false;
+      if (this.takesPreload?.(corsOfKey(url).url, request) === false) {
+        this._entries.delete(url);
+        known = undefined;
+      }
+    }
     if (known) {
       if (!paintOnly) known.layout = true;
       if (!lazily) known.lazily = false;
@@ -553,6 +576,7 @@ export class ResourceStore {
       lazily,
       quiet: !!request.speculative,
       paints: paintOnly && request.kind === 'image',
+      ...(preloads && { preload: true }),
       ...(request.speculative && { taken: { by: false } }),
     };
     if (!request.speculative) notePainter(entry, request.element);

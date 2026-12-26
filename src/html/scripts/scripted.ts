@@ -821,6 +821,9 @@ export interface InternalHtmlProps extends HtmlProps {
   /** Host work that tells the page several things in a row, run under one
    *  watchdog (`HtmlViewProps.batched`). */
   _batched?: (fn: () => void) => void;
+  /** Whether the document's policies let a request be answered by what a
+   *  preload fetched (`HtmlViewProps.takesPreload`). */
+  _takesPreload?: (request: ResourceRequest) => boolean;
   /** What constructs the page's custom elements as the parse meets their
    *  start tags (`HtmlViewProps.parserCustom`). */
   _parserCustom?: ParserCustom;
@@ -1594,6 +1597,7 @@ export function useScriptedHtml(
     _testReport: testReport,
     _onParserBlocked: scripts._onParserBlocked,
     _batched: scripts._batched,
+    _takesPreload: scripts._takesPreload,
     _parserCustom: scripts._parserCustom,
     _framed: scripts.framed,
     _movesHeard: movesHeard,
