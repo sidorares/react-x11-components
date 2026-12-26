@@ -6,7 +6,7 @@ import { act, renderX11 } from 'react-x11/test';
 import { Html } from '../../src/html/index.js';
 import type { FetchRequest } from '../../src/html/scripts/host.js';
 import type { ResourceRequest } from '../../src/html/resources.js';
-import { PAGE_URL, scripted } from './csp-harness.js';
+import { PAGE_URL, policed, scripted } from './csp-harness.js';
 
 scripted(
   "a frame's document with no script asks for nothing its own policies refuse, and hears of it, where only its styles were held to them",
@@ -93,5 +93,42 @@ scripted(
       'open-late.png',
       'shown.png',
     ]);
+  },
+);
+
+scripted(
+  "a string compiled in the window of a frame's document with no script is that document's policies' to say of, and a timer goes by the window it is called on",
+  async () => {
+    // WPT's eval-scripts-setTimeout-setInterval-policy-added-later and
+    // -cross-realm: the page's policies, none, were asked
+    const page = await policed(
+      '',
+      '<script>' +
+        'var f = document.createElement("iframe");' +
+        'f.srcdoc = "<p>nothing runs here</p>";' +
+        'f.onload = function () {' +
+        '  var w = f.contentWindow, r = [];' +
+        '  r.push(w.eval("1 + 1"), w.Function("return 3")());' +
+        '  window.ran = function (what) { r.push(what); };' +
+        // set before the policy, it runs after it
+        '  r.push(w.setTimeout("ran(\'before\')", 0) !== 0);' +
+        '  var m = w.document.createElement("meta");' +
+        '  m.httpEquiv = "Content-Security-Policy"; m.content = "script-src \'self\'";' +
+        '  w.document.head.append(m);' +
+        '  function thrown(run) { try { run(); return "ran"; } catch (e) { return e instanceof w.EvalError; } }' +
+        '  r.push(thrown(function () { w.eval("1"); }), thrown(function () { w.Function("1"); }));' +
+        '  r.push(w.setTimeout("ran(\'after\')", 0), setInterval.call(w, "ran(\'after\')", 0));' +
+        // on the page's window, whose policies say nothing, whoever's it is
+        '  r.push(w.setTimeout.call(window, "ran(\'page\')", 0) !== 0, eval("2"));' +
+        '  setTimeout(function () { console.log("said " + r.join(" ")); }, 100);' +
+        '};' +
+        'document.body.appendChild(f);' +
+        '</script>',
+    );
+    assert.equal(
+      await page.until('said'),
+      '2 3 true true true 0 0 true 2 before page',
+      page.logs.join('\n'),
+    );
   },
 );

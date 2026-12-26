@@ -25287,6 +25287,15 @@ export class DomHost {
         return this.csp.said;
       case 'eval':
         return this.csp.compile(text(a), where);
+      // a string compiled in the window of a frame's document that has no
+      // realm of its own, which that document's policies say of
+      case 'evalIn': {
+        const doc = this._node(a);
+        const held =
+          doc instanceof Document ? this.frameStylePolicies(doc) : null;
+        held?.cspScan();
+        return held ? held.csp.compile(text(b), where) : true;
+      }
       case 'wasm':
         return this.csp.compile(null, where);
       case 'attr': {

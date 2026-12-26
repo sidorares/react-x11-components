@@ -20854,6 +20854,28 @@ export function installDom(
   /** The window each frame's document has (HTML 7.2.2), made as it is
    *  first reached. */
   const frameWindows = new WeakMap<object, Any>();
+  /** A window's `setTimeout` and `setInterval`, by which it is. */
+  type WindowTimer = (
+    fn: Any,
+    ms: Any,
+    args: Any[],
+    repeat: boolean,
+    name: string,
+  ) => number;
+  /** The timers of the windows of frames' documents with no realm of their
+   *  own, by window. */
+  const windowTimers = new WeakMap<object, WindowTimer>();
+  /** Whether a string may be compiled in the window of such a document,
+   *  whose own policies say (CSP 3, 4.4, "EnsureCSPDoesNotBlockStringCompilation",
+   *  asked of the realm the code is of), a violation told where it may not. */
+  const compilesIn = (doc: Any, source: string): boolean =>
+    call('csp', 'evalIn', doc._id, source) !== false;
+  const ensureCompilesIn = (doc: Any, source: string): void => {
+    if (compilesIn(doc, source)) return;
+    throw new EvalError(
+      "Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script in the frame's Content Security Policy.",
+    );
+  };
   /** Each frame document's session history: its entries are the frame's,
    *  and what leaves them is the frame's navigation (`frameNavigate`). */
   const frameSessions = new WeakMap<object, Any>();
@@ -21413,10 +21435,11 @@ export function installDom(
       name: string,
     ): number => {
       const handler = timerHandler(fn, name);
-      return stringRefused(handler)
+      return typeof handler !== 'function' && !compilesIn(current, str(handler))
         ? 0
         : setTimer(handler, timeoutOf(ms), args, repeat, true, owner);
     };
+    windowTimers.set(proxy, frameTimer);
     // its named properties are its document's, as the realm's own window's
     // are the page's: a frame's document with no script runs in no realm
     // of its own, and this is the only window it has
@@ -21459,6 +21482,11 @@ export function installDom(
     // 3.11, "invoke a callback function"; `reportFor`)
     const PageFunction = win.Function;
     const OwnFunction = function Function(...args: Any[]): Any {
+      const params = args.slice(0, -1).map(str).join(',');
+      ensureCompilesIn(
+        current,
+        `(${params}\n) {\n${args.length ? str(args[args.length - 1]) : ''}\n}`,
+      );
       const made = reflectApply(PageFunction, undefined, args);
       FUNCTION_WINDOWS.set(made, target);
       return made;
@@ -21485,6 +21513,7 @@ export function installDom(
       value: {
         eval(code: Any): Any {
           if (typeof code !== 'string') return code;
+          ensureCompilesIn(current, code);
           // the window's own `eval` under `with` would be this one again:
           // the realm's is bound inside it, which keeps the call direct
           return new NativeFunction(
@@ -21867,10 +21896,24 @@ export function installDom(
       },
       // its timers are its document's tasks, which run only while that is
       // fully active (HTML 8.6): a removed frame's never do
-      setTimeout: (fn: Any, ms?: Any, ...args: Any[]) =>
-        frameTimer(fn, ms, args, false, 'setTimeout'),
-      setInterval: (fn: Any, ms?: Any, ...args: Any[]) =>
-        frameTimer(fn, ms, args, true, 'setInterval'),
+      setTimeout: function setTimeout(fn: Any, ms?: Any, ...args: Any[]) {
+        return timersOf(this as Any, frameTimer)(
+          fn,
+          ms,
+          args,
+          false,
+          'setTimeout',
+        );
+      },
+      setInterval: function setInterval(fn: Any, ms?: Any, ...args: Any[]) {
+        return timersOf(this as Any, frameTimer)(
+          fn,
+          ms,
+          args,
+          true,
+          'setInterval',
+        );
+      },
       // and its idle callbacks are its document's, which a removed frame's
       // window asks for and never hears
       requestIdleCallback: function requestIdleCallback(fn: Any) {
@@ -70577,18 +70620,29 @@ export function installDom(
   // what the facade arms for itself, a Web Audio event 1e300s off, is not
   // one (`_armClock`)
   const timeoutOf = (ms: Any): number => Number(ms) | 0;
-  define('setTimeout', (fn: Any, ms?: Any, ...args: Any[]) => {
-    const handler = timerHandler(fn, 'setTimeout');
+  const pageTimer: WindowTimer = (fn, ms, args, repeat, name) => {
+    const handler = timerHandler(fn, name);
     return stringRefused(handler)
       ? 0
-      : setTimer(handler, timeoutOf(ms), args, false, true);
-  });
-  define('setInterval', (fn: Any, ms?: Any, ...args: Any[]) => {
-    const handler = timerHandler(fn, 'setInterval');
-    return stringRefused(handler)
-      ? 0
-      : setTimer(handler, timeoutOf(ms), args, true, true);
-  });
+      : setTimer(handler, timeoutOf(ms), args, repeat, true);
+  };
+  /** The timers of the window a `setTimeout` was called on, whichever
+   *  window's function it is (HTML 8.6, the timer initialization steps go
+   *  by `this`'s global): `own` where it was called on none. */
+  const timersOf = (self: Any, own: WindowTimer): WindowTimer =>
+    self === G ? pageTimer : ((self && windowTimers.get(self)) ?? own);
+  define(
+    'setTimeout',
+    function setTimeout(this: Any, fn: Any, ms?: Any, ...args: Any[]) {
+      return timersOf(this, pageTimer)(fn, ms, args, false, 'setTimeout');
+    },
+  );
+  define(
+    'setInterval',
+    function setInterval(this: Any, fn: Any, ms?: Any, ...args: Any[]) {
+      return timersOf(this, pageTimer)(fn, ms, args, true, 'setInterval');
+    },
+  );
   define('clearTimeout', clearTimer);
   define('clearInterval', clearTimer);
   define('requestAnimationFrame', requestFrame);
