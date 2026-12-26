@@ -246,11 +246,11 @@ function fontSize(word: string): string | null | undefined {
 }
 
 /** `line-height`: `normal`, a number, a length or a percentage, none
- *  below nought, or a calculation, as written but its number canonical. */
+ *  below nought, or a calculation of one of them. */
 function lineHeight(word: string): string | null | undefined {
   const lower = word.toLowerCase();
   if (lower === 'normal') return lower;
-  if (MATH.test(word)) return undefined;
+  if (MATH.test(word)) return specifiedMath('line-height', word);
   const m = LENGTH.exec(word);
   if (!m) return null;
   if (Number(m[1]) < 0) return null;
