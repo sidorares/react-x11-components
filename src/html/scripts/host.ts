@@ -20673,6 +20673,8 @@ export class DomHost {
         if (realm) {
           this.windows?.navigateFrame(this.idOf(frame), url, false);
           this._javascriptRan(frame);
+        } else if (!this._runsJavascript(doc, source)) {
+          this._javascriptRan(frame);
         } else if (
           this.entries?.call('__javascriptUrl', [this.idOf(frame), url]) !==
           true
@@ -20684,6 +20686,14 @@ export class DomHost {
       }
     }, 0);
     return true;
+  }
+
+  /** Whether a frame's document with no realm of its own lets the script of
+   *  a `javascript:` URL it is sent run, by its own policies, as inline
+   *  script (CSP 3, 4.2.4): one with a realm asks them there. */
+  private _runsJavascript(doc: Document, source: string): boolean {
+    const own = this.frameStylePolicies(doc);
+    return !own?.policed() || own.csp.inline('navigation', source, '', null);
   }
 
   /** The `load` a frame's first `javascript:` URL held, let go (`javascriptRan`). */

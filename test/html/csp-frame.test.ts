@@ -132,3 +132,36 @@ scripted(
     );
   },
 );
+
+scripted(
+  "a javascript: URL a page sends a frame's document with no script to runs where that document's own policy lets it, and is its violation where not",
+  async () => {
+    // WPT's navigation/to-javascript-parent-initiated-child-csp
+    const page = await policed(
+      '',
+      `<script>
+        const said = [];
+        onmessage = (e) => said.push(e.data);
+        const frame = (policy, name) => {
+          const f = document.createElement('iframe');
+          f.srcdoc = '<meta http-equiv="Content-Security-Policy" content="' + policy + '">held';
+          f.onload = () => {
+            f.onload = null;
+            f.contentWindow.addEventListener('securitypolicyviolation', (e) =>
+              said.push(name + ' ' + e.effectiveDirective + ' ' + e.blockedURI));
+            f.contentWindow.location.href = "javascript:void parent.postMessage('" + name + " ran', '*')";
+          };
+          document.body.append(f);
+        };
+        frame("script-src 'none'", 'none');
+        frame("script-src 'unsafe-inline'", 'inline');
+        setTimeout(() => console.log('out ' + said.sort().join('|')), 400);
+      </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      'inline ran|none script-src-elem inline',
+    );
+    page.unmount();
+  },
+);
