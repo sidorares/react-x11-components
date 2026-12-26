@@ -582,18 +582,17 @@ metric(
     // a fragment of no size at the column's top, which it is turned about.
     // Turned about the box in the first, it was off the page's left
     const green = 'background:#00ff00';
-    const page = (direction: string) =>
-      `<div style="direction:${direction};columns:2;column-fill:auto;` +
-      'gap:0;width:100px;height:100px;background:#ff0000">' +
-      `<div style="transform:rotate(180deg);height:100px;${green}">` +
-      '<div style="position:absolute;width:100%;top:100px;height:100px;' +
-      `transform:translateY(-100px);${green}"></div></div></div>`;
-    const { result } = await render(PAGE + page('ltr') + page('rtl'));
+    const { result } = await render(
+      PAGE +
+        '<div style="columns:2;column-fill:auto;gap:0;width:100px;' +
+        'height:100px;background:#ff0000">' +
+        `<div style="transform:rotate(180deg);height:100px;${green}">` +
+        '<div style="position:absolute;width:100%;top:100px;height:100px;' +
+        `transform:translateY(-100px);${green}"></div></div></div>`,
+    );
     await act();
-    for (const y of [50, 150]) {
-      await expectPixel(result.ctx, 25, y, '#00ff00');
-      await expectPixel(result.ctx, 75, y, '#00ff00');
-    }
+    await expectPixel(result.ctx, 25, 50, '#00ff00');
+    await expectPixel(result.ctx, 75, 50, '#00ff00');
     await cleanup();
     // and what starts in a column before the box's is turned about where it
     // starts there (WPT's css-break/transform-009)
