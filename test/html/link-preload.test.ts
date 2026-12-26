@@ -3,6 +3,10 @@
 // a `type` its destination does not take.
 
 import assert from 'node:assert/strict';
+import { act, renderX11 } from 'react-x11/test';
+import { Html } from '../../src/html/index.js';
+import type { ResourceRequest, ResourceResult } from '../../src/html/index.js';
+import { h } from './harness.js';
 import { policed, scripted } from './csp-harness.js';
 import { preloadKind, preloadTypeSupported } from '../../src/html/dom.js';
 import { parseDocument } from 'htmlparser2';
@@ -96,5 +100,149 @@ scripted(
     assert.equal(preloadKind(link('as=font type="font/foobar"')), null);
     assert.ok(preloadTypeSupported('fetch', 'anything/at-all'));
     assert.ok(preloadTypeSupported('style', 'text/css; charset=utf-8'));
+  },
+);
+
+scripted(
+  'a module preload is asked for under its link’s referrerpolicy, crossorigin and integrity, none where its media holds nowhere, and is the module a script of its URL runs',
+  async () => {
+    // HTML 4.6.7.13; WPT's modulepreload-referrerpolicy and preload/modulepreload
+    const at = (name: string): string => `https://example.test/${name}.js`;
+    const page = await policed(
+      '',
+      `<script>
+      function preload(name, set) {
+        return new Promise(function (done) {
+          var l = document.createElement('link');
+          l.rel = 'modulepreload';
+          for (var key in set) l[key] = set[key];
+          l.href = 'https://example.test/' + name + '.js';
+          l.onload = function () { done('load'); };
+          l.onerror = function () { done('error'); };
+          document.head.append(l);
+          setTimeout(function () { done('none'); }, 300);
+        });
+      }
+      Promise.all([
+        preload('quiet', { referrerPolicy: 'no-referrer' }),
+        preload('named', { crossOrigin: 'use-credentials' }),
+        preload('held', { integrity: 'sha256-doesnotmatch' }),
+        preload('unseen', { media: 'not all' }),
+      ]).then(function (r) {
+        console.log('preloaded ' + r.join('|'));
+        var s = document.createElement('script');
+        s.type = 'module';
+        s.src = 'https://example.test/quiet.js';
+        s.onload = function () { console.log('ran ' + window.ran); };
+        document.head.append(s);
+      });
+    </script>`,
+      [],
+      {
+        [at('quiet')]:
+          'import "./child.js"; window.ran = (window.ran || 0) + 1;',
+        [at('child')]: '',
+        [at('named')]: '',
+        [at('held')]: '',
+        [at('unseen')]: '',
+      },
+    );
+    assert.equal(await page.until('preloaded'), 'load|load|error|none');
+    assert.equal(await page.until('ran'), '1');
+    const of = (name: string) =>
+      page.requests.filter((r) => r.url === at(name));
+    assert.equal(of('unseen').length, 0);
+    assert.deepEqual(
+      ['quiet', 'child', 'named'].map((name) =>
+        of(name).map((r) => [r.referrerPolicy, r.cors?.mode]),
+      ),
+      [
+        [['no-referrer', 'anonymous']],
+        [['no-referrer', 'anonymous']],
+        [['', 'use-credentials']],
+      ],
+    );
+    page.unmount();
+  },
+);
+
+scripted(
+  "a preload's outcome is told after the inline script that follows it, which may be there to hear it",
+  async () => {
+    // the host declines each at once, so each has come to something before
+    // the parse reaches the script
+    const page = await policed(
+      '',
+      `<link rel=preload as=style href="a.css">
+    <link rel=preload as=IMAGE href="a.png">
+    <link rel=preload as=script href="a.js">
+    <script>
+      var told = [];
+      document.querySelectorAll('link').forEach(function (l) {
+        l.onload = l.onerror = function (e) {
+          told.push(l.as + ' ' + e.type);
+          if (told.length === 3) console.log('told ' + told.sort().join('|'));
+        };
+      });
+    </script>`,
+    );
+    assert.equal(
+      await page.until('told'),
+      'image error|script error|style error',
+    );
+    page.unmount();
+  },
+);
+
+scripted(
+  "a preload holds no load of the window's, until something shows or reads what it asked for",
+  async () => {
+    const show = async (markup: string) => {
+      const logs: string[] = [];
+      const answers = new Map<string, (r: ResourceResult | null) => void>();
+      const result = await renderX11(
+        h(Html, {
+          source: `<!doctype html><head>${markup}</head><script>
+            addEventListener('load', function () { console.log('window'); });
+          </script>`,
+          partial: false,
+          baseUrl: 'https://example.test/',
+          onResource: (request: ResourceRequest) =>
+            new Promise<ResourceResult | null>((done) =>
+              answers.set(request.url.split('/').pop()!, done),
+            ),
+          scripts: { log: (_level: string, text: string) => logs.push(text) },
+        }),
+        { backend: 'mock' },
+      );
+      const turns = async (until: () => boolean) => {
+        const end = Date.now() + 3000;
+        while (!until() && Date.now() < end) {
+          await act(() => new Promise((r) => setTimeout(r, 5)));
+        }
+      };
+      return { logs, answers, turns, unmount: () => result.unmount() };
+    };
+    const alone = await show(
+      '<link rel=preload as=style href=a.css><link rel=preload as=image href=a.png>',
+    );
+    await alone.turns(() => alone.logs.length > 0);
+    assert.deepEqual([...alone.answers.keys()].sort(), ['a.css', 'a.png']);
+    assert.deepEqual(alone.logs, ['window']);
+    alone.unmount();
+
+    const read = await show(
+      '<link rel=preload as=style href=a.css><link rel=stylesheet href=a.css>',
+    );
+    await read.turns(() => read.answers.size > 0);
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    assert.deepEqual(read.logs, []);
+    read.answers.get('a.css')!({
+      kind: 'stylesheet',
+      text: 'p { color: red }',
+    });
+    await read.turns(() => read.logs.length > 0);
+    assert.deepEqual(read.logs, ['window']);
+    read.unmount();
   },
 );

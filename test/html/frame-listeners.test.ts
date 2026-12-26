@@ -65,6 +65,34 @@ test("a target a removed frame's realm made runs its listeners no more, and is s
   );
 });
 
+test("a node's listeners go by its document, whichever realm made it: a removed frame's node the page took hears on, and one of the page's the frame took does not", async () => {
+  // the relevant global is the node document's (HTML 8.1.4), as WPT's
+  // event-listener-not-fully-active-adopted-node has it
+  const frame =
+    'await addFrame("<body><script>parent.api = { doc: document,' +
+    " make: function () { return document.createElement('div'); } };<\\/script>\")";
+  assert.equal(
+    await logged(
+      `var f = ${frame}, n = 0;` +
+        'var taken = api.make(); document.body.append(taken);' +
+        'taken.addEventListener("x", function () { n++; }); taken.onclick = function () { n++; };' +
+        'function both(el) { el.dispatchEvent(new Event("x")); el.dispatchEvent(new Event("click")); }' +
+        'both(taken); f.remove(); both(taken);' +
+        `f = ${frame};` +
+        'var given = document.createElement("div"), m = 0; api.doc.body.append(given);' +
+        'given.addEventListener("x", function () { m++; }); given.onclick = function () { m++; };' +
+        'both(given); f.remove(); both(given);' +
+        `f = ${frame};` +
+        'var moved = document.createElement("div"), seen = []; document.body.append(moved);' +
+        'moved.addEventListener("x", function () { seen.push(1); api.doc.body.append(moved); f.remove(); });' +
+        'moved.addEventListener("x", function () { seen.push(2); });' +
+        'moved.dispatchEvent(new Event("x"));' +
+        'console.log([n, m, seen.join()].join(" "));',
+    ),
+    '4 2 1',
+  );
+});
+
 test("a callback a removed frame's realm made runs no more, as a listener or a handler, on a target of the page's", async () => {
   assert.equal(
     await logged(
