@@ -224,6 +224,31 @@ const FALLBACK_FONT = [
   '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
 ].find((file) => existsSync(file));
 if (FALLBACK_FONT) FONTS['Arial Unicode MS'] = FALLBACK_FONT;
+/** And faces for the scripts of South-East Asia that one lacks, as a
+ *  browser has the system's: with none, every letter was a missing-glyph
+ *  box, and a syllable as many boxes as it has code points (WPT's
+ *  letter-spacing-ligatures-003 and -004 in Khmer, word-break-break-all-007
+ *  in Burmese). */
+const SCRIPT_FONTS: [family: string, files: string[]][] = [
+  [
+    'Khmer Sangam MN',
+    [
+      `${MAC}/Khmer Sangam MN.ttf`,
+      '/usr/share/fonts/truetype/noto/NotoSansKhmer-Regular.ttf',
+    ],
+  ],
+  [
+    'Noto Sans Myanmar',
+    [
+      '/System/Library/Fonts/NotoSansMyanmar.ttc',
+      '/usr/share/fonts/truetype/noto/NotoSansMyanmar-Regular.ttf',
+    ],
+  ],
+];
+for (const [family, files] of SCRIPT_FONTS) {
+  const file = files.find((path) => existsSync(path));
+  if (file) FONTS[family] = file;
+}
 /** The generic families' bold, italic and bold italic faces, which a
  *  browser's standard fonts have: with the regular face alone, text set
  *  bold was the regular, and italic the upright, so a page that asks for
