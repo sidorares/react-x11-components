@@ -383,6 +383,7 @@ export function installDom(
       op !== 'holdsDocument' &&
       op !== 'framePending' &&
       op !== 'scriptsSandboxed' &&
+      op !== 'downloadsSandboxed' &&
       op !== 'refreshSandboxed' &&
       op !== 'parsedForm' &&
       op !== 'selection' &&
@@ -606,6 +607,7 @@ export function installDom(
     'frameOrders',
     'framePending',
     'scriptsSandboxed',
+    'downloadsSandboxed',
     'refreshSandboxed',
     'docNames',
     'lastModified',
@@ -61569,6 +61571,10 @@ export function installDom(
    *  realm's to hand over. Another origin's `download` says nothing, as a
    *  browser takes it, or a link could name any file it likes. */
   const downloadLink = (anchor: Any): boolean => {
+    // a sandboxed document saves nothing without `allow-downloads` (HTML
+    // 4.6.5, "allowed to download"), whoever clicks its link
+    const doc = anchor.ownerDocument;
+    if (doc && call('downloadsSandboxed', doc._id) === true) return false;
     const href = str(anchor.href);
     let foreign = false;
     try {

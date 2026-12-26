@@ -1217,8 +1217,31 @@ function Tab(props: {
       },
       // a link activated in a window the test opened goes where it says, as
       // that window's own navigation: only the test's window keeps its
-      // document, or the harness that reports for it would go
-      ...(!main && { onLink: (href: string) => load(href) }),
+      // document, or the harness that reports for it would go. One aimed at
+      // a new window opens it from either: a script's `click()` reaches
+      // `navigate` as a tab, and a user's press this (WPT's
+      // target_blank_useractivation)
+      onLink: (href, ev) => {
+        let link = handleOf.elementAt(ev.x, ev.y);
+        while (link && link.name !== 'a' && link.name !== 'area') {
+          link = link.parent?.type === 'tag' ? (link.parent as Element) : null;
+        }
+        if (/^_blank$/i.test(link?.attribs.target ?? '')) props.open(href);
+        else if (!main) load(href);
+      },
+      // what a page has saved is read to its end and kept nowhere, which is
+      // all a server that waits for it hears of a browser's download (WPT's
+      // iframe_sandbox_anchor_download_allow_downloads)
+      onDownload: (request) => {
+        void (async () => {
+          const file = await network.download(
+            request,
+            new AbortController().signal,
+            session.current?.url ?? null,
+          );
+          for await (const _ of file.body);
+        })().catch(() => {});
+      },
       scripts,
       onLoaded: () => {
         if (!main) return;

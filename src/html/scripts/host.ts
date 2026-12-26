@@ -16998,6 +16998,16 @@ export class DomHost {
       },
     ],
     [
+      'downloadsSandboxed',
+      function (op, a, b, c, d) {
+        const doc = this._node(a);
+        return (
+          doc instanceof Document &&
+          ((this._s.sandboxes.get(doc) ?? 0) & SB_DOWNLOADS) !== 0
+        );
+      },
+    ],
+    [
       'frameNamed',
       function (op, a, b, c, d) {
         const frame = navigableFor(this.document, text(a));
