@@ -11980,6 +11980,35 @@ test("a page's scroll of the viewport there and back in one task is told, scroll
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'scroll|end');
 });
 
+test("the user's wheel ends a smooth scroll under way, where the page lets it scroll", async () => {
+  // CSSOM View 7 (WPT's css/cssom-view/user-scroll-interrupts-smooth-scroll,
+  // whose key starts one in its own `keydown` too): it went on to its end
+  // against the user
+  const doc = await hosted(
+    '<body style="margin: 0; height: 5000px"><p id="out"></p><script>' +
+      'var said = document.getElementById("out"), keep = false;' +
+      'addEventListener("wheel", function (e) {' +
+      '  if (keep) e.preventDefault();' +
+      '  scrollTo({ top: 1000, behavior: "smooth" });' +
+      '  var n = 0; requestAnimationFrame(function f() {' +
+      '    if (++n < 60 && scrollY < 1000) return requestAnimationFrame(f);' +
+      '    said.textContent += (scrollY < 1000 ? "ended" : "there") + "|";' +
+      '    scrollTo(0, 0); keep = true;' +
+      '  });' +
+      '}, { passive: false });</script>',
+    { pane: 300 },
+  );
+  const node = doc.view as unknown as DrawnNode;
+  const at = { dx: 0, dy: 100 - node.abs.height / 2, deltaY: 1 };
+  await act(async () => fireEvent.wheel(node, at));
+  assert.equal(await settled(doc, 'out', (t) => t !== '', 8000), 'ended|');
+  await act(async () => fireEvent.wheel(node, at));
+  assert.equal(
+    await settled(doc, 'out', (t) => t.length > 6, 8000),
+    'ended|there|',
+  );
+});
+
 test('a scroll container scrolls as a script sets it, reads back where it is, and is told its scroll', async () => {
   const doc = await hosted(
     '<style>body{margin:0}#s{height:100px;overflow:auto;border:2px solid;padding:3px}' +
@@ -14055,6 +14084,26 @@ test("scrollIntoView lines an element up by its scroller's direction: start is t
       '</script>',
   );
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '-200|-150');
+});
+
+test('scrollIntoView goes up the flat tree: a slot that scrolls, and what scrolls around a shadow host', async () => {
+  // CSSOM View 7.1 (WPT's css/cssom-view/scrollIntoView-should-treat-slot-
+  // as-scroll-container): the DOM's parents alone were asked
+  const doc = await hosted(
+    '<style>#s { overflow: hidden; width: 100px; height: 100px }</style>' +
+      '<div id="s"><div style="height: 300px"></div><div id="h">' +
+      '<div style="height: 200px"></div><div id="t" style="height: 100px"></div>' +
+      '</div></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s"), h = document.getElementById("h");' +
+      'var root = h.attachShadow({ mode: "closed" });' +
+      'root.innerHTML = "<slot style=display:block;overflow:hidden;height:100px></slot><p style=margin:0;height:100px></p>";' +
+      'var slot = root.firstChild, r = [];' +
+      'document.getElementById("t").scrollIntoView(); r.push(slot.scrollTop, s.scrollTop);' +
+      's.scrollTop = 0; root.lastChild.scrollIntoView(); r.push(s.scrollTop);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '200|300|400');
 });
 
 test('scrollIntoViewIfNeeded scrolls nothing for what shows already, and centres what does not, or shows as little where it is told false', async () => {
@@ -23417,6 +23466,26 @@ test('an async script waits for no sheet, and a deferred one or a module for eve
   );
 });
 
+test("a tspan's box is where its text is written, after the text before it", async () => {
+  // SVG 2, 8.10 (WPT's css/cssom-view/cssom-getBoundingClientRect-003): it
+  // was laid out alone, from the text's corner
+  const doc = await hosted(
+    '<svg width="400" height="100"><text id="t" y="50" font-size="20">ab<tspan id="s">cd<tspan id="n">e</tspan></tspan></text></svg>' +
+      '<p id="out"></p><script>' +
+      'var box = function (id) { return document.getElementById(id).getBBox(); };' +
+      'var t = box("t"), s = box("s"), n = box("n");' +
+      'var close = function (a, b) { return Math.abs(a - b) < 0.01; };' +
+      'document.getElementById("out").textContent = [s.x > 0, close(s.x + s.width, t.x + t.width),' +
+      '  n.x > s.x, close(n.x + n.width, t.x + t.width), s.y === t.y,' +
+      '  close(document.getElementById("s").getBoundingClientRect().x - document.getElementById("t").getBoundingClientRect().x, s.x)].join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|true|true|true|true|true',
+  );
+});
+
 test('normalize moves a live range in a text it merges, or just before one, into the text it merges into', async () => {
   // DOM 4.4, normalize() steps 6.4.1 to 6.4.4 (WPT's Node-normalize-2 and
   // Range-mutations-normalize)
@@ -23457,6 +23526,25 @@ test('a range out of the document, or collapsed where no text is, has no client 
       '</script>',
   );
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '0|0|true|0|true');
+});
+
+test('a range that ends between the halves of a character measures all of it', async () => {
+  // as every engine has it (WPT's cssom-view/range-client-rects-surrogate-
+  // indexing)
+  const doc = await hosted(
+    '<div id="a">\u{1F320}a\u{1F320}</div><p id="out"></p><script>' +
+      'var t = document.getElementById("a").firstChild, r = document.createRange();' +
+      'function w(s, e) { r.setStart(t, s); r.setEnd(t, e);' +
+      '  return r.getClientRects()[0].width; }' +
+      'var all = w(0, 5), out = [all > 0, w(1, 5) === all, w(0, 4) === all, w(1, 4) === all,' +
+      '  w(0, 1) === w(0, 2), w(0, 1) > 0, w(2, 3) < all];' +
+      'document.getElementById("out").textContent = out.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true true true true true true true',
+  );
 });
 
 test('a range follows the tree it is in, and takes and copies what it holds as DOM’s ranges do', async () => {
@@ -30610,9 +30698,11 @@ test("an animation's delay, iterations, direction and easing are drawn as Web An
     await frames(clock, 1);
     return drawnStyle(doc, 'd').opacity;
   };
-  // its delay filled backwards from a quarter in, then the first iteration
-  // forwards, the second backwards, part of a third, and held there
-  assert.equal(await at(0), 0.25);
+  // its delay filled backwards from a quarter in, where the step to a
+  // quarter has not been made yet (CSS Easing 2's "before flag"), then the
+  // first iteration forwards, the second backwards, part of a third, and
+  // held there
+  assert.equal(await at(0), 0);
   assert.equal(await at(750), 0.5);
   assert.equal(await at(1500), 0.75);
   assert.equal(await at(2400), 0);
