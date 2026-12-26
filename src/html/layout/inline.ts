@@ -6111,7 +6111,9 @@ function levelled(
     const item: LineText = {
       layout,
       layoutLine: 0,
-      drawX: text.drawX + (at - p.at),
+      // from where the fragment starts: one wider than its room is drawn
+      // from past there, by as far as its engine set it past the room's left
+      drawX: text.drawX + Math.min(0, natural.x) + (at - p.at),
       drawY: 0,
       textStart: docStart,
       textEnd: docEnd,
