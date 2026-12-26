@@ -551,6 +551,8 @@ export function installDom(
     'eventPath',
     'pointerChain',
     'pointerOver',
+    'capture',
+    'captureKept',
     'pointIn',
     'movesHeard',
     'cssEventsHeard',
