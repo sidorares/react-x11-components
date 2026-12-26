@@ -21,6 +21,7 @@ import {
 } from './math.js';
 import { splitCommas, splitValue } from './values.js';
 import { readString } from './grammars.js';
+import { fontPaletteText } from './palette-mix.js';
 
 const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
 
@@ -433,16 +434,6 @@ function fontLanguageOverride(value: string): string | null {
   return stringText(s.value.replace(/ +$/, ''));
 }
 
-/** `font-palette`: a keyword or a dashed identifier, `--` among them. */
-function fontPalette(value: string): string | null | undefined {
-  const v = value.trim();
-  const lower = v.toLowerCase();
-  if (lower === 'normal' || lower === 'light' || lower === 'dark') return lower;
-  if (/^--[\w-]*$/.test(v)) return v;
-  if (/^palette-mix\(/i.test(v)) return undefined;
-  return null;
-}
-
 const oneOf =
   (...words: string[]) =>
   (value: string): string | null => {
@@ -472,7 +463,7 @@ export const FONT_GRAMMARS: Readonly<
   'font-optical-sizing': oneOf('auto', 'none'),
   'font-feature-settings': fontFeatureSettings,
   'font-language-override': fontLanguageOverride,
-  'font-palette': fontPalette,
+  'font-palette': fontPaletteText,
 };
 
 // --- font-variant ------------------------------------------------------
