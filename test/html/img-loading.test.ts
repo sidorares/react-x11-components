@@ -729,6 +729,65 @@ test('decode() rejects where a src takes over its request, or its document is no
   ]);
 });
 
+test("an image in no document chooses again as its document's viewport changes", async () => {
+  // HTML 4.8.4.3.13; WPT's source-media-outside-doc
+  const inner =
+    "<script>var p = document.createElement('picture'), i = document.createElement('img');" +
+    "[['(min-width: 300px)', 'data:,a'], ['(min-width: 200px)', 'data:,b']].forEach(function (s) {" +
+    "  var e = document.createElement('source'); e.media = s[0]; e.srcset = s[1]; p.append(e); });" +
+    "i.src = 'data:,c'; p.append(i);" +
+    'queueMicrotask(function () { parent.log(i.currentSrc);' +
+    "  matchMedia('(min-width: 300px)').addEventListener('change', function () {" +
+    '    queueMicrotask(function () { parent.log(i.currentSrc); i.remove();' +
+    '      queueMicrotask(function () { parent.log(i.currentSrc); }); }); });' +
+    '  parent.go(); });</script>';
+  const page = await show(
+    '<script>function go() { setTimeout(function () { f.width = 250; }, 30); }</script>' +
+      `<iframe id="f" width="350" height="100" srcdoc="${inner}"></iframe>`,
+  );
+  assert.deepEqual(await logged(page, 3), ['data:,a', 'data:,b', 'data:,c']);
+});
+
+test('decode() rejects where a <picture> takes the image over, and where there is no image to choose', async () => {
+  // WPT's decode/image-decode-with-quick-attach and image-decode-picture
+  const page = await show(
+    '<picture id="empty"></picture><picture id="full"><source srcset="b.png"></picture>' +
+      '<script>var tell = function (what, p) {' +
+      '  p.then(function () { log(what, "decoded"); }, function (e) { log(what, e.name); }); };' +
+      'var into = function (what, src, picture) {' +
+      '  var i = new Image(); i.src = src; tell(what, i.decode()); picture.appendChild(i); };' +
+      'into("on its way", "a.png", empty); into("on its way, chosen past", "a.png", full);' +
+      'var have = new Image(); have.src = "c.png"; have.onload = function () {' +
+      '  into("in", "c.png", empty); into("in, chosen past", "c.png", full); };' +
+      'var p = document.createElement("picture"), i = new Image();' +
+      'p.append(document.createElement("source"), i); tell("none", i.decode());' +
+      '</script>',
+    {
+      'a.png': Promise.resolve(RED_PNG),
+      'b.png': RED_PNG,
+      'c.png': RED_PNG,
+    },
+  );
+  assert.deepEqual([...(await logged(page, 5))].sort(), [
+    'in decoded',
+    'in, chosen past EncodingError',
+    'none EncodingError',
+    'on its way EncodingError',
+    'on its way, chosen past EncodingError',
+  ]);
+});
+
+test('a src of nothing given a srcset in the same task is told no error of it', async () => {
+  const page = await show(
+    '<script>var i = new Image(); i.src = ""; i.srcset = "a.png";' +
+      'i.onload = i.onerror = function (e) { log(e.type); };</script>',
+    { 'a.png': Promise.resolve(RED_PNG) },
+  );
+  assert.deepEqual(await logged(page, 1), ['load']);
+  await turns();
+  assert.equal(page.log().length, 1);
+});
+
 test("an SVG image's decode() waits for what its href names, and rejects where there is none or a new href takes over", async () => {
   const page = await show(
     '<script>var e = function (x) { return x.name; };' +
@@ -1142,6 +1201,58 @@ test('a lazy source set straight after its src, in one task, is lazy', async () 
   assert.deepEqual(await logged(page, 1), ['load']);
 });
 
+test('a lazy image is asked for against the base the document had as it began to wait', async () => {
+  // HTML 4.8.4.3.4 sets the request up as the source is chosen; WPT's
+  // image-loading-lazy-base-url
+  const urls: string[] = [];
+  const page = await show(
+    '<base href="https://example.test/then/">' +
+      FAR +
+      '<img id="a" loading="lazy" src="a.png" onload="log(\'a\', this.naturalWidth)">' +
+      '<img id="b" loading="lazy" srcset="b.png" onload="log(\'b\', this.currentSrc)">' +
+      '<script>setTimeout(function () {' +
+      '  document.querySelector("base").href = "https://example.test/now/"; log("moved");' +
+      '}, 30);</script>',
+    {},
+    {
+      onResource: (request) => {
+        if (request.kind !== 'image') return null;
+        urls.push(request.url);
+        return { kind: 'image', bytes: RED_PNG };
+      },
+    },
+  );
+  assert.deepEqual(await logged(page, 1), ['moved']);
+  assert.deepEqual(urls, []);
+  await page.scroll(4000);
+  const [, ...told] = await logged(page, 3);
+  assert.deepEqual(told.sort(), ['a 10', 'b https://example.test/then/b.png']);
+  assert.deepEqual(urls.sort(), [
+    'https://example.test/then/a.png',
+    'https://example.test/then/b.png',
+  ]);
+});
+
+test('what a script puts in after a pushState is asked for against the address it moved to, though the host has not followed', async () => {
+  const urls: string[] = [];
+  const page = await show(
+    '<div id="to"></div><script>history.pushState(null, "", "then/");' +
+      'to.innerHTML = "<img src=a.png>"; log(document.baseURI, to.firstChild.src);' +
+      'to.firstChild.onload = function () { log("load"); };</script>',
+    {},
+    {
+      onResource: (request) => {
+        if (request.kind !== 'image') return null;
+        urls.push(request.url);
+        return { kind: 'image', bytes: RED_PNG };
+      },
+    },
+  );
+  const at = new URL('then/', PAGE).href;
+  assert.deepEqual(await logged(page, 2), [`${at} ${at}a.png`, 'load']);
+  assert.deepEqual(urls, [`${at}a.png`]);
+});
+
 test('what the document already has shows in a lazy image however far it is, and is heard', async () => {
   const page = await show(
     '<img id="e" src="a.png" width="5" height="5">' +
@@ -1154,15 +1265,52 @@ test('what the document already has shows in a lazy image however far it is, and
   assert.deepEqual(page.asked, ['a.png']);
 });
 
-test('a background that asks first for what a lazy image shows sizes the image as it lands', async () => {
+test('a background that asks first for what a lazy image shows sizes the image once it is near', async () => {
   const page = await show(
     '<div style="height:5px;background-image:url(a.png)"></div>' +
       FAR +
-      '<img id="a" loading="lazy" src="a.png" onload="log(\'load\', this.offsetWidth)">',
+      '<img id="a" loading="lazy" src="a.png" onload="log(\'load\', this.offsetWidth)">' +
+      '<script>setTimeout(function () { log(a.complete, a.naturalWidth, a.offsetWidth); }, 60);</script>',
     { 'a.png': Promise.resolve(RED_PNG) },
   );
-  assert.deepEqual(await logged(page, 1), ['load 10']);
+  assert.deepEqual(await logged(page, 1), ['false 0 0']);
+  await page.scroll(4000);
+  assert.deepEqual(await logged(page, 2), ['false 0 0', 'load 10']);
   assert.deepEqual(page.asked, ['a.png']);
+});
+
+test('a lazy image that waits hears nothing of another image of its source, nor has its size', async () => {
+  // whatwg/html#10671; WPT's update-the-image-data/lazy-out-of-band-load
+  const page = await show(
+    '<div id="head"></div>' +
+      FAR +
+      '<img id="a" loading="lazy" src="a.png">' +
+      '<img id="b" loading="lazy" srcset="b.png">' +
+      '<img id="c" loading="lazy" src="none.png">' +
+      '<img id="d" loading="lazy" src="a.png" style="display:none">' +
+      '<script>[a, b, c, d].forEach(function (i) {' +
+      '  i.onload = i.onerror = function (e) { log(i.id, e.type, i.naturalWidth); }; });' +
+      'setTimeout(function () {' +
+      '  var left = 3; ["a.png", "b.png", "none.png"].forEach(function (src) {' +
+      '    var i = document.createElement("img"); i.src = src;' +
+      '    i.onload = i.onerror = function () { if (!--left) setTimeout(function () {' +
+      '      log([a, b, c, d].map(function (i) { return [i.complete, i.naturalWidth, i.currentSrc]; }).join(" "));' +
+      '    }, 40); };' +
+      '    head.appendChild(i); });' +
+      '}, 30);</script>',
+    {
+      'a.png': Promise.resolve(RED_PNG),
+      'b.png': Promise.resolve(RED_PNG),
+    },
+  );
+  assert.deepEqual(await logged(page, 1), [
+    'false,0, false,0, false,0, false,0,',
+  ]);
+  assert.deepEqual([...page.asked].sort(), ['a.png', 'b.png', 'none.png']);
+  await page.scroll(4000);
+  const [, ...told] = await logged(page, 4);
+  assert.deepEqual(told.sort(), ['a load 10', 'b load 10', 'c error 0']);
+  assert.equal(page.asked.length, 3, 'and what is in is not asked for again');
 });
 
 test('a lazy image a script puts in for what a background asked for takes its size from it', async () => {
@@ -1197,6 +1345,45 @@ test('a lazy srcset chooses as the rest do and asks for what it chose alone, onc
   await page.scroll(4000);
   assert.deepEqual(await logged(page, 1), ['load l.png']);
   assert.deepEqual(page.asked, ['l.png']);
+});
+
+test('an unrendered sizes="auto" chooses by the width it last had in the document, and loading set eager asks for that', async () => {
+  // HTML's "last auto-sizes width"; WPT's sizes/sizes-auto-unrendered
+  const set =
+    '"s.png?" + n + " 50w, l.png?" + n + " 500w, x.png?" + n + " 1200w"';
+  const page = await show(
+    '<div id="box"></div><script>' +
+      `var set = function (n) { return ${set}; };` +
+      'var wait = function (ms) { return new Promise(function (go) { setTimeout(go, ms); }); };' +
+      'var loaded = function (i) { return new Promise(function (go) { i.addEventListener("load", go, { once: true }); }); };' +
+      'var said = function (what, i) { log(what, i.currentSrc.split("/").pop(), i.complete); };' +
+      'var make = async function (sizes, n) {' +
+      '  var i = document.createElement("img"); i.loading = "lazy"; i.sizes = sizes;' +
+      '  i.style.cssText = "width:50px;height:10px"; var in_ = loaded(i); i.srcset = set(n);' +
+      '  box.append(i); await in_; return i; };' +
+      'var again = async function (i, change) {' +
+      '  var in_ = loaded(i); change(); await wait(0); i.loading = "eager"; await in_; };' +
+      '(async function () {' +
+      '  var a = await make("auto", "a"); a.style.display = "none"; await wait(40); said("hidden", a);' +
+      '  await again(a, function () { a.srcset = set("a2"); }); said("kept", a);' +
+      '  var b = await make("auto, 500px", "b"); b.remove(); await wait(40); said("out", b);' +
+      '  await again(b, function () { b.srcset = set("b2"); }); said("let go", b);' +
+      '  var c = await make("auto", "c"); c.style.display = "none"; await wait(40);' +
+      '  c.loading = "eager"; var in_ = loaded(c); c.srcset = set("c2"); await in_; said("eager", c);' +
+      '})();</script>',
+    { 's.png': RED_PNG, 'l.png': RED_PNG, 'x.png': RED_PNG },
+    {
+      onResource: (request) =>
+        request.kind === 'image' ? { kind: 'image', bytes: RED_PNG } : null,
+    },
+  );
+  assert.deepEqual(await logged(page, 5), [
+    'hidden s.png?a true',
+    'kept s.png?a2 true',
+    'out s.png?b true',
+    'let go l.png?b2 true',
+    'eager l.png?c2 true',
+  ]);
 });
 
 test('a lazy sizes="auto" asks for what its laid-out width picks, once it is near', async () => {

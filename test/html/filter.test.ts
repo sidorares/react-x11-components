@@ -679,6 +679,37 @@ test("the root element's filter runs over the canvas", async (t) => {
   await waitForPixel(result.ctx, 10, 60, '#0000ff', { message: 'the canvas' });
 });
 
+test("an SVG image's own style sheet colours its canvas, and what it links to is not asked for", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // WPT's svg-img-with-external-stylesheet
+  const bytes = (markup: string) =>
+    new TextEncoder().encode(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">${markup}</svg>`,
+    );
+  const { result } = await renderWithBytes(
+    '<body style="margin:0;background:#ffffff">' +
+      '<img src="a.svg" style="display:block">' +
+      '<img src="b.svg" style="display:block">',
+    {
+      'a.svg': bytes(
+        '<style xmlns="http://www.w3.org/1999/xhtml">:root { background-color: #008000 }</style>' +
+          '<link xmlns="http://www.w3.org/1999/xhtml" rel="stylesheet" href="red.css"/>',
+      ),
+      'b.svg': bytes(
+        '<style>svg { color: #0000ff; background: currentColor }</style>' +
+          '<rect width="10" height="20" fill="#ff0000"/>',
+      ),
+    },
+  );
+  await waitForPixel(result.ctx, 20, 10, '#008000', { message: 'the canvas' });
+  await waitForPixel(result.ctx, 20, 30, '#0000ff', {
+    message: 'in the current colour',
+  });
+  await expectPixel(result.ctx, 5, 30, '#ff0000', {
+    message: 'under what it draws',
+  });
+});
+
 test("an SVG image is drawn through its root's filter", async (t) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // Filter Effects 1, 5: a filter applies to the root of an SVG image as to

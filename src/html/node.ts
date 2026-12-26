@@ -48,6 +48,7 @@ import {
 } from './frame-sizing.js';
 import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
+import type { ImageOutcome } from './parsed.js';
 import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import {
@@ -1012,7 +1013,7 @@ export interface HtmlViewProps {
    *  what a page hears as the element's `load` or `error`. An image told
    *  of is watched, one in no document with the rest, and a host with no
    *  use for it leaves it out and pays for none of that. */
-  onImage?: (element: Element, outcome: 'load' | 'error') => void;
+  onImage?: (element: Element, outcome: ImageOutcome) => void;
   /** The pane that scrolls the element — the nearest scroll container
    *  around it, the host's — scrolled: noticed as the element paints, which
    *  a scroll that moves the document under the pane's viewport makes it
@@ -2661,13 +2662,15 @@ export class HtmlViewNode extends Node {
     };
     this._images = new ImageSources({
       request: (url, element) => {
-        if (this._waitsLazily(element, url)) return;
+        const key = this._toAsk(element, url);
+        if (key === null) return;
         this._resources.request(
-          { url, kind: 'image', element },
+          { url: key, kind: 'image', element },
           false,
           this._waited.has(element) && 'lazily',
         );
       },
+      waits: (element, url) => this._waits(element, url),
       state: (url) => this._resources.state(url),
       sized: (url) => this._resources.imageSize(url) !== null,
     });
@@ -4073,7 +4076,12 @@ export class HtmlViewNode extends Node {
         without === url ? null : { document: doc, url, without };
     } else this._directiveUrl = null;
     const hash = url ? url.indexOf('#') : -1;
-    const given = url && hash >= 0 ? url.slice(0, hash) : url;
+    let given = url && hash >= 0 ? url.slice(0, hash) : url;
+    // where its script has moved it since the host said (`addressMoved`)
+    const now = this._movedTo;
+    if (now?.document === doc && now.from === this._props().baseUrl) {
+      given = now.url;
+    }
     const href = this._source.facts().base;
     // a query is in the document's encoding, `<base href>`'s as much as any
     const charset = this._props().charset;
@@ -4119,6 +4127,30 @@ export class HtmlViewNode extends Node {
       if (cascade?.targetSensitive) this._invalidate(Stale.Boxes);
     }
     this._noteTextDirectives(directive);
+  }
+
+  /** Where the document's own script moved its address to
+   *  (`addressMoved`), and the `baseUrl` prop it moved it from. */
+  private _movedTo: {
+    document: Document;
+    from: string | null | undefined;
+    url: string;
+  } | null = null;
+
+  /**
+   * The page's script moved the document's address (`history.pushState`),
+   * which is its base where no `<base>` says another (HTML 2.4.1), from then
+   * on: what the script puts in next is resolved against it, and a host that
+   * follows says so only once it has rendered. The `baseUrl` prop is the
+   * document's again when it changes.
+   */
+  addressMoved(url: string): void {
+    this._movedTo = {
+      document: this._source.document,
+      from: this._props().baseUrl,
+      url: url.split('#')[0],
+    };
+    this._updateBase();
   }
 
   /**
@@ -4399,10 +4431,11 @@ export class HtmlViewNode extends Node {
       }
       // what a `<link rel=preload>` fetches is nobody's yet: its arrival
       // changes nothing, until a sheet's link or an image asks for it too
-      if (tag !== 'img' || !this._waitsLazily(el, url)) {
+      const key = tag === 'img' ? this._toAsk(el, url) : url;
+      if (key !== null) {
         this._resources.request(
           {
-            url,
+            url: key,
             kind:
               tag === 'link' && preload !== 'image' ? 'stylesheet' : 'image',
             element: el,
@@ -4695,7 +4728,7 @@ export class HtmlViewNode extends Node {
   private _imagesOwed = new Set<Element>();
   /** What the next microtask tells: one outcome an element, and none for
    *  one that asked for something else since. */
-  private _imageTells = new Map<Element, 'load' | 'error'>();
+  private _imageTells = new Map<Element, ImageOutcome>();
   /** The images a page's script changed, which the end of its task asks
    *  for (`_askDue`). */
   private _imagesDue = new Set<Element>();
@@ -4708,18 +4741,24 @@ export class HtmlViewNode extends Node {
    */
   askImage(el: Element): void {
     if (!this._props().onImage) return;
+    // what it asks for from here on is a request of its own, against the
+    // document's base as it is now (`_toAsk`)
+    this._asked.delete(el);
+    this._images.mutated(el);
     const chooses = choosesSource(el);
     if (chooses && inDocument(el, this._source.document)) {
       // `_update` chooses for it now, whatever it was due out of the document
       this._imagesDue.delete(el);
       this._imagesOwed.add(el);
+      void Promise.resolve().then(() => this._images.settle(el));
       return;
     }
-    // what the store has is there as it is asked for, and no src is no image
+    // what the store has is there as it is asked for
     if (!chooses) {
       const url = imageUrlOf(el);
-      const state = url ? this._resources.state(url) : 'failed';
-      if (state === 'ready' || state === 'failed') {
+      const state = url ? this._resources.state(url) : null;
+      if (state === 'ready' || (state === 'failed' && !loadsLazily(el))) {
+        this._toAsk(el, url!);
         this._watchImage(el, true);
         return;
       }
@@ -4728,6 +4767,19 @@ export class HtmlViewNode extends Node {
       void Promise.resolve().then(() => this._askDue());
     }
     this._imagesDue.add(el);
+  }
+
+  /** An `<img>`'s `loading` was set or taken away: one that waited and is
+   *  lazy no more asks for what it waited with (HTML 2.5.7, its attribute
+   *  change steps), whether or not it is in the document. */
+  imageLoadingChanged(el: Element): void {
+    if (!this._asked.get(el)?.waits || loadsLazily(el)) return;
+    void Promise.resolve().then(() => {
+      const asked = this._asked.get(el);
+      if (asked?.waits && !loadsLazily(el) && !this.destroyed) {
+        this._resumeImage(el, asked);
+      }
+    });
   }
 
   /**
@@ -4748,12 +4800,18 @@ export class HtmlViewNode extends Node {
             this._laidOutWidth > 0 ? this._laidOutWidth : this._width,
             this._viewportHeight(),
           ),
+          !elementConnected(el),
         );
+        if (!elementConnected(el) && !this._apartNoted.has(el)) {
+          this._apartNoted.add(el);
+          this._apart.add(new WeakRef(el));
+        }
       } else {
         const url = imageUrlOf(el);
-        if (url && !this._waitsLazily(el, url)) {
+        const key = url ? this._toAsk(el, url) : null;
+        if (key !== null) {
           this._resources.request(
-            { url, kind: 'image', element: el },
+            { url: key, kind: 'image', element: el },
             false,
             true,
           );
@@ -4767,10 +4825,64 @@ export class HtmlViewNode extends Node {
   //
   // HTML's lazy loading (2.5.7): an `<img loading="lazy">` in a document
   // whose scripts run is asked for once it comes near the viewport, and
-  // holds no `load`. Nothing is kept of which images wait: one waits for as
-  // long as what it shows has not been asked for, by it or by anything else
-  // (`_waitsLazily`). An element with no box is near nothing, so one under
-  // `display: none`, or in no document at all, waits until it has one.
+  // holds no `load`. Each waits by itself (`_asked`): its request is set up
+  // as its source is chosen, and is unavailable until it is made, whatever
+  // another element has loaded of the same URL since (whatwg/html#10671).
+  // An element with no box is near nothing, so one under `display: none`,
+  // or in no document at all, waits until it has one.
+
+  /**
+   * What each `<img>` asked for last, or waits to: the URL as it is
+   * written, and where the store keeps it, resolved against the base the
+   * document had then, which the request keeps whatever a `<base>` or a
+   * `pushState` says after (HTML 4.8.4.3.4). `waits` while a lazy one is
+   * not near the viewport. Only where a page's scripts run.
+   */
+  private _asked = new WeakMap<
+    Element,
+    { url: string; key: string; waits: boolean }
+  >();
+
+  /** Whether an image waits for `url` still, its request not made. */
+  private _waits(el: Element, url: string): boolean {
+    const asked = this._asked.get(el);
+    return asked?.waits === true && asked.url === url;
+  }
+
+  /** Where the store keeps `url` for an element: as it asked for it, or as
+   *  it resolves now. */
+  private _keptAt(el: Element, url: string): string {
+    const asked = this._asked.get(el);
+    return asked?.url === url ? asked.key : url;
+  }
+
+  /** What an `<img>` shows once it is in: its source or the one it chose,
+   *  where it is kept, and undefined for one that has none or waits. */
+  private _requestOf(el: Element): string | undefined {
+    const url = choosesSource(el)
+      ? this._images.chosen(el)?.url
+      : imageUrlOf(el);
+    return url && !this._waits(el, url) ? this._keptAt(el, url) : undefined;
+  }
+
+  /** A lazy image's request made, by the viewport or by `loading` turned
+   *  eager: told at once where another element has brought it in since. */
+  private _resumeImage(
+    el: Element,
+    asked: { url: string; key: string; waits: boolean },
+  ): void {
+    asked.waits = false;
+    const here = this._resources.state(asked.key);
+    if (this._props().onImage) this._watchImage(el, true);
+    this._resources.request(
+      { url: asked.key, kind: 'image', element: el },
+      false,
+      'lazily',
+    );
+    if (here !== null && here !== 'failed') {
+      this._imageArrived(here === 'ready', this._resources.keyOf(asked.key));
+    }
+  }
 
   /** Whether an image may wait in the document as it is: some did the last
    *  time anything asked, so a paint asks again (`_askNear`). */
@@ -4784,20 +4896,40 @@ export class HtmlViewNode extends Node {
   private _lazySeen: { rect: Rect; geometry: number } | null = null;
 
   /**
-   * Whether an `<img>`'s image waits to be near the viewport: HTML's "will
-   * lazy load element steps", which are false where scripting is disabled,
-   * since a server could read a reader's way down a document from what it
-   * was asked for and when. Not where the URL is in the store, as it is in
-   * HTML's list of available images, and asked for by another element: it
-   * is shown as it arrives.
+   * Where to ask for an `<img>`'s image, or null where it waits to be near
+   * the viewport: HTML's "will lazy load element steps", which are false
+   * where scripting is disabled, since a server could read a reader's way
+   * down a document from what it was asked for and when. Not where the image
+   * is in as it is chosen, HTML's list of available images: that shows at
+   * once.
    */
-  private _waitsLazily(el: Element, url: string): boolean {
-    if (!(this._props().scripting ?? false) || !loadsLazily(el)) return false;
-    if (this._resources.state(url) !== null) return false;
-    this._resources.expect(url);
+  private _toAsk(el: Element, url: string): string | null {
+    if (!(this._props().scripting ?? false)) return url;
+    let asked = this._asked.get(el);
+    if (asked?.url !== url) {
+      asked = {
+        url,
+        // with no base there is nothing to keep it by: the host's to resolve
+        key: this._urls.base ? this._resources.keyOf(url) : url,
+        waits: this._resources.state(url) !== 'ready',
+      };
+      this._asked.set(el, asked);
+    }
+    if (!asked.waits) return asked.key;
+    // made eager since it began to wait: resumed by itself, which tells what
+    // it comes to (`imageLoadingChanged`)
+    if (!loadsLazily(el)) {
+      if (this._waited.has(el)) {
+        this.imageLoadingChanged(el);
+        return null;
+      }
+      asked.waits = false;
+      return asked.key;
+    }
+    this._resources.expect(asked.key);
     this._waited.add(el);
     this._lazyWaits = true;
-    return true;
+    return null;
   }
 
   /**
@@ -4835,14 +4967,14 @@ export class HtmlViewNode extends Node {
     // what a `<foreignObject>` holds is in a tree of its own, laid out
     // against the object, and drawn as the drawing is reached
     const foreign = tree.foreign && foreignImages(tree.foreign);
-    const near: { el: Element; url: string; away: number }[] = [];
+    const near: { el: Element; away: number }[] = [];
     let waits = false;
     const ask = (el: Element): void => {
-      if (!loadsLazily(el)) return;
+      if (!this._asked.get(el)?.waits) return;
       const url = choosesSource(el)
         ? this._images.chosen(el)?.url
         : imageUrlOf(el);
-      if (!url || this._resources.state(url) !== null) return;
+      if (!url || !this._waits(el, url)) return;
       const box = boxes.get(el);
       const away = box
         ? this._lazyAway(tree, box, seen, shift)
@@ -4850,7 +4982,7 @@ export class HtmlViewNode extends Node {
           ? 0
           : null;
       if (away === null) waits = true;
-      else near.push({ el, url, away });
+      else near.push({ el, away });
     };
     for (const el of facts.resources) ask(el);
     for (const el of facts.pictures) ask(el);
@@ -4861,13 +4993,9 @@ export class HtmlViewNode extends Node {
     const doc = this._source.document;
     void Promise.resolve().then(() => {
       if (this._source.document !== doc || this.destroyed) return;
-      for (const { el, url } of near) {
-        if (this._props().onImage) this._watchImage(el);
-        this._resources.request(
-          { url, kind: 'image', element: el },
-          false,
-          'lazily',
-        );
+      for (const { el } of near) {
+        const asked = this._asked.get(el);
+        if (asked?.waits) this._resumeImage(el, asked);
       }
     });
   }
@@ -4959,7 +5087,7 @@ export class HtmlViewNode extends Node {
     const chosen = chooses ? this._images.chosen(el) : null;
     if (chosen === undefined) return;
     const url = chooses ? chosen?.url : imageUrlOf(el);
-    const key = url ? this._resources.keyOf(url) : '';
+    const key = url ? this._resources.keyOf(this._keptAt(el, url)) : '';
     const was = this._imageKeys.get(el);
     if (was === key && !again) return;
     const doc = this._source.document;
@@ -4987,19 +5115,18 @@ export class HtmlViewNode extends Node {
       // nothing to show is news only where a source was named, as in every
       // engine: an empty `srcset`, or a `<picture>` with nothing to offer,
       // is told nothing, which HTML's "uses srcset or picture" would tell
-      if (
-        isSvgImage(el)
-          ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
-          : attr(el, 'src') !== undefined
-      ) {
-        this._tellImage(el, 'error');
-      }
+      const named = isSvgImage(el)
+        ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
+        : attr(el, 'src') !== undefined;
+      this._tellImage(el, named ? 'error' : 'none');
       return;
     }
-    const state = this._resources.state(url);
+    // one that waits is told nothing of what another's request came to
+    if (this._waits(el, url)) return;
+    const state = this._resources.state(key);
     if (state === 'ready' || state === 'failed') {
       this._imageShown.set(el, key);
-      this._tellImage(el, this._resources.image(url) ? 'load' : 'error');
+      this._tellImage(el, this._resources.image(key) ? 'load' : 'error');
       return;
     }
     const waiting = this._imagesWaiting.get(key);
@@ -5035,7 +5162,7 @@ export class HtmlViewNode extends Node {
   /** Tell what an image came to, as a task of its own: never inside the
    *  script that asked, and before the document's `load`, which `_lifecycle`
    *  tells a microtask after the one that settled it. */
-  private _tellImage(el: Element, outcome: 'load' | 'error'): void {
+  private _tellImage(el: Element, outcome: ImageOutcome): void {
     // a drawing a page's canvas may draw is a raster first, which its
     // `load` waits for (`_svgRaster`)
     if (outcome === 'load') {
@@ -5054,7 +5181,7 @@ export class HtmlViewNode extends Node {
    *  the parse waits at a script, once that script has run: the handler it
    *  sets on what the parser made just before it hears, as in a browser,
    *  whose parser reaches the script before any task of the fetch's. */
-  private _tellAfterScript(el: Element, outcome: 'load' | 'error'): void {
+  private _tellAfterScript(el: Element, outcome: ImageOutcome): void {
     const owed = this._imageTells.size > 0;
     this._imageTells.set(el, outcome);
     if (owed) return;
@@ -5098,7 +5225,9 @@ export class HtmlViewNode extends Node {
   /**
    * What a page reads of an `<img>`: whether its image has come to
    * something (`complete`), its size in CSS pixels at the density it was
-   * chosen at, 0 until that is known and for one that failed, and the URL
+   * chosen at, 0 until that is known and for one that failed — as it is
+   * drawn, and its natural one, turned as its EXIF says whatever its
+   * `image-orientation` does (HTML 4.8.4.3.15) — and the URL
    * it has shown (`_imageShown`). A broken image is complete, and shows
    * nothing (`available`). And where what it shows came from, which a canvas
    * it is drawn on is tainted by (`ResourceStore.response`).
@@ -5108,26 +5237,33 @@ export class HtmlViewNode extends Node {
     available: boolean;
     width: number;
     height: number;
+    naturalWidth: number;
+    naturalHeight: number;
     src: string;
     response: ImageResponse | null;
   } {
     const chooses = choosesSource(el);
     const chosen = chooses ? this._images.chosen(el) : null;
-    const url = chooses ? chosen?.url : imageUrlOf(el);
+    const named = chooses ? chosen?.url : imageUrlOf(el);
+    const url = this._requestOf(el);
     const state = url ? this._resources.state(url) : null;
     const available =
       !!url && state === 'ready' && !!this._resources.image(url);
     const size = available
       ? defaultSized(this._imageSize(el))
       : this._imageSize(el);
+    const turned = this._imageSize(el, null);
+    const natural = available ? defaultSized(turned) : turned;
     return {
       complete:
         !this._imagesOwed.has(el) &&
         chosen !== undefined &&
-        (!url || state === 'ready' || state === 'failed'),
+        (!named || state === 'ready' || state === 'failed'),
       available,
       width: Math.floor(size?.width ?? 0),
       height: Math.floor(size?.height ?? 0),
+      naturalWidth: Math.floor(natural?.width ?? 0),
+      naturalHeight: Math.floor(natural?.height ?? 0),
       // where it is kept, less the CORS mode it was asked in (`corsKeyed`)
       src: corsOfKey(this._imageShown.get(el) ?? '').url,
       response: url ? this._resources.response(url) : null,
@@ -5145,13 +5281,18 @@ export class HtmlViewNode extends Node {
    * made, as Chrome has it: HTML sets its URL all the same.
    */
   imageSelected(el: Element): string {
-    const keyed = (url: string | null | undefined): string =>
-      !url ||
-      ((this._props().scripting ?? false) &&
-        loadsLazily(el) &&
-        this._resources.state(url) === null)
+    const keyed = (url: string | null | undefined): string => {
+      if (!url) return '';
+      const waits =
+        this._asked.get(el)?.url === url
+          ? this._waits(el, url)
+          : (this._props().scripting ?? false) &&
+            loadsLazily(el) &&
+            this._resources.state(url) !== 'ready';
+      return waits
         ? ''
-        : corsOfKey(this._resources.keyOf(url)).url;
+        : corsOfKey(this._resources.keyOf(this._keptAt(el, url))).url;
+    };
     if (!choosesSource(el)) return keyed(imageUrlOf(el));
     const owed = this._imagesOwed.has(el) || this._imagesDue.has(el);
     const chosen = owed ? undefined : this._images.chosen(el);
@@ -5175,9 +5316,7 @@ export class HtmlViewNode extends Node {
     data: Uint8Array | Uint8ClampedArray;
     space?: 'display-p3';
   } | null {
-    const url = choosesSource(el)
-      ? this._images.chosen(el)?.url
-      : imageUrlOf(el);
+    const url = this._requestOf(el);
     // as its file stores it where the element says `image-orientation:
     // none`, which a canvas draws it by as Blink does (csswg-drafts#4666;
     // WPT's image-orientation-none-cross-origin-canvas)
@@ -5243,9 +5382,7 @@ export class HtmlViewNode extends Node {
     if (!this._canvasSeen && !this._holdsCanvas() && this._drawnHere(el)) {
       return null;
     }
-    const url = choosesSource(el)
-      ? this._images.chosen(el)?.url
-      : imageUrlOf(el);
+    const url = this._requestOf(el);
     if (!url) return null;
     const have = this._svgRasters.get(url);
     if (have !== undefined) return have instanceof Promise ? have : null;
@@ -5766,7 +5903,7 @@ export class HtmlViewNode extends Node {
    */
   private _sizePending(el: Element): boolean {
     if (choosesSource(el)) return this._images.sizePending(el);
-    const url = imageUrlOf(el) ?? '';
+    const url = this._requestOf(el) ?? '';
     return (
       this._resources.state(url) === 'pending' &&
       !this._resources.imageSize(url)
@@ -9573,6 +9710,7 @@ export class HtmlViewNode extends Node {
    * or null where nothing was chosen again.
    */
   private _choose(target: number, viewport: number): SourceChanges | null {
+    this._chooseApart(target, viewport);
     const facts = this._source.facts();
     if (!facts.pictures.length) return null;
     const s = this._scale;
@@ -9587,6 +9725,30 @@ export class HtmlViewNode extends Node {
       facts.pictures,
       this._sourceEnv(target, viewport),
     );
+  }
+
+  /** The images in no document that chose their source (`_askDue`), each
+   *  held for no longer than the page holds it. */
+  private _apart = new Set<WeakRef<Element>>();
+  private _apartNoted = new WeakSet<Element>();
+
+  /** Choose again for the images in no document, which react to a change of
+   *  the viewport or the scheme as every `<img>` does (HTML 4.8.4.3.13,
+   *  "reacting to environment changes"). One that is in a document since is
+   *  the document's to choose for. */
+  private _chooseApart(target: number, viewport: number): void {
+    if (!this._apart.size) return;
+    const env = this._sourceEnv(target, viewport);
+    for (const ref of this._apart) {
+      const el = ref.deref();
+      if (!el || elementConnected(el) || !choosesSource(el)) {
+        this._apart.delete(ref);
+        if (el) this._apartNoted.delete(el);
+        continue;
+      }
+      const { shown } = this._images.choose([el], env, true);
+      if (shown.length && this._props().onImage) this._watchImage(el);
+    }
   }
 
   /** What a source is chosen in, at `target` and `viewport`, in device
@@ -9767,7 +9929,10 @@ export class HtmlViewNode extends Node {
   /** Where an image element's image is: what an `<img>` that chooses its
    *  source shows of it (`_choose`), or what the element names. */
   private _imageUrl(el: Element): string | undefined {
-    return choosesSource(el) ? this._images.shown(el)?.url : imageUrlOf(el);
+    const url = choosesSource(el)
+      ? this._images.shown(el)?.url
+      : imageUrlOf(el);
+    return url && !this._waits(el, url) ? this._keptAt(el, url) : undefined;
   }
 
   /** Whether an `<img>`'s image could not be had: what it shows was asked
@@ -9788,18 +9953,18 @@ export class HtmlViewNode extends Node {
   private _imageSize(
     el: Element,
     /** The element's style, where it is being built and the tree has none
-     *  for it yet. */
-    style?: ComputedStyle,
+     *  for it yet; null for the size whatever its style says. */
+    style?: ComputedStyle | null,
   ): IntrinsicSize | null {
     // as its file stores it, under `image-orientation: none`
-    const own = style ?? this._tree?.styles.get(el)?.style;
+    const own =
+      style === null ? null : (style ?? this._tree?.styles.get(el)?.style);
     const stored = !!own && storedAsWritten(own);
-    if (!choosesSource(el)) {
-      return this._resources.imageSize(imageUrlOf(el) ?? '', stored);
-    }
+    const url = this._imageUrl(el) ?? '';
+    const size = this._resources.imageSize(url, stored);
+    if (!size || !choosesSource(el)) return size;
     const shown = this._images.shown(el);
-    const size = shown && this._resources.imageSize(shown.url, stored);
-    return shown && size ? atDensity(size, shown.density) : null;
+    return shown && atDensity(size, shown.density);
   }
 
   /** What a range's thumb and track and a file input's button are styled as
@@ -21770,6 +21935,20 @@ export class HtmlViewNode extends Node {
    * DOM 4.2.3, `isMove`) is no such element: it keeps what it was running.
    */
   private _takenOut(changes: readonly HtmlChange[]): void {
+    // and an image what it was last laid out at, for an `auto` in its
+    // `sizes` (HTML 4.8.3)
+    if (this._images.measured) {
+      for (const change of changes) {
+        if (change.type !== 'childList' || isMove(change)) continue;
+        const gone: AnyNode[] = [...change.removedNodes];
+        while (gone.length) {
+          const el = gone.pop()!;
+          if (!isElement(el)) continue;
+          if (tagOf(el) === 'img') this._images.removed(el);
+          else gone.push(...el.children);
+        }
+      }
+    }
     const tree = this._tree;
     if (!tree) return;
     const timeline = this._timeline;
@@ -28731,6 +28910,13 @@ export class HtmlViewNode extends Node {
               this._resources.image(url, storedAsWritten(box.style)),
               box,
             );
+      },
+      imagePending: (box) => {
+        const url =
+          CONTENT_IMAGES.get(box) ?? (box.el ? this._imageUrl(box.el) : null);
+        return url
+          ? this._resources.state(url) === 'pending'
+          : !!box.el && this._asked.get(box.el)?.waits === true;
       },
       mounted: this._mounted,
       backgroundImageFor: (url, box) => {

@@ -30,6 +30,7 @@ import type {
   ScriptRequest,
 } from '../index.js';
 import type { MediaEventHandler } from '../media.js';
+import type { ImageOutcome } from '../parsed.js';
 import type { DomHost, FramePost } from './host.js';
 import type {
   PageSwap,
@@ -95,7 +96,7 @@ interface Early {
   css: boolean;
   /** What the document's images came to before the engine was here, which
    *  an `onload` in their markup is still to hear. */
-  images: [Element, 'load' | 'error'][];
+  images: [Element, ImageOutcome][];
 }
 
 /** What `useScripts` hands back: `<Html>`'s props, and a few that are the
@@ -157,7 +158,7 @@ export interface ScriptProps {
   snapsOwed?: () => void;
   /** What an `<img>` came to, which the page hears at the element.
    *  `<Html>`'s `onImage`. */
-  imageSettled?: (element: Element, outcome: 'load' | 'error') => void;
+  imageSettled?: (element: Element, outcome: ImageOutcome) => void;
   /** What a player with no picture said, which the page's media element
    *  hears (`HtmlViewProps.onMediaEvent`). */
   mediaEvent?: MediaEventHandler;
@@ -883,8 +884,10 @@ export function useScripts(
     [],
   );
   const imageSettled = useCallback(
-    (element: Element, outcome: 'load' | 'error') => {
-      if (runner.current) void fireDomEvent(onDomEvent, outcome, element);
+    (element: Element, outcome: ImageOutcome) => {
+      // a page not running yet waits on no `decode()`
+      if (outcome === 'none') runner.current?.host.imageNone(element);
+      else if (runner.current) void fireDomEvent(onDomEvent, outcome, element);
       else if (early.current.document) {
         early.current.images.push([element, outcome]);
       }

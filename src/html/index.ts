@@ -147,7 +147,7 @@ import type {
 } from './scripts/scripted.js';
 import type { HandleInternals } from './scripts/host.js';
 import type { MarginLength } from './paint.js';
-import { useParsedOnceLaidOut } from './parsed.js';
+import { useParsedOnceLaidOut, type ImageOutcome } from './parsed.js';
 import type { ResourceRequest, ResourceResult } from './resources.js';
 
 export {
@@ -1832,8 +1832,9 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   // a `<link>`'s sheet applied, or not to be had, and what an `<img>` came
   // to: told as the page's `load` or `error` at the element, after the fact
   const handleSheet = React.useCallback(
-    (element: Element, outcome: 'load' | 'error') =>
-      void fireDomEvent(onDomEvent, outcome, element),
+    (element: Element, outcome: ImageOutcome) => {
+      if (outcome !== 'none') void fireDomEvent(onDomEvent, outcome, element);
+    },
     [onDomEvent],
   );
 
@@ -1843,7 +1844,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   const imageToldRef = React.useRef(imageTold);
   imageToldRef.current = imageTold;
   const handleImage = React.useCallback(
-    (element: Element, outcome: 'load' | 'error') => {
+    (element: Element, outcome: ImageOutcome) => {
       const told = imageToldRef.current;
       if (told) lifecycle.imageHeld(told, element, outcome);
     },
@@ -2171,6 +2172,8 @@ export function makeHtmlHandle(
     accessibility: (element: Element) =>
       nodeRef.current?.accessibility(element) ?? null,
     askImage: (element) => nodeRef.current?.askImage(element),
+    imageLoadingChanged: (element) =>
+      nodeRef.current?.imageLoadingChanged(element),
     imageSelected: (element) => nodeRef.current?.imageSelected(element) ?? '',
     imagePixels: (element, wide) =>
       nodeRef.current?.imagePixels(element, wide) ?? null,
@@ -2257,6 +2260,7 @@ export function makeHtmlHandle(
     selectionKey: () => nodeRef.current?.selectionKey() ?? '',
     hoverAgain: () => nodeRef.current?.hoverAgain(),
     fragmentShown: (url: string) => nodeRef.current?.fragmentShown(url),
+    addressMoved: (url: string) => nodeRef.current?.addressMoved(url),
     canvasSeen: () => nodeRef.current?.canvasSeen(),
     hoverOn: (element) => nodeRef.current?.hoverOn(element),
     pointIn: (how, element, x, y) =>
