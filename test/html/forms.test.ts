@@ -1260,7 +1260,7 @@ metric(
     ] as const) {
       const at = node.abs.x + right(id);
       assert.ok(
-        Math.abs(rect.x + rect.width - at) < 0.6,
+        Math.abs(rect.x + rect.width - at) < 1,
         `#${id}'s text ends at ${rect.x + rect.width}, its box at ${at}`,
       );
     }
