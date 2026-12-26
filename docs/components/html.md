@@ -10418,6 +10418,8 @@ neighbours, its colours mixed in the space its interpolation method names
 (`in oklab`, as Tailwind 4 writes it, or `in hsl longer hue`), in oklab where
 a stop is no legacy colour (CSS Color 4's own functions, a relative colour, a
 component left `none`), and in sRGB otherwise (CSS Images 4, 3.5.2).
+A transition round the hue is drawn as its two halves are, stopped at the
+colour it has between them.
 A transition mixed in another space, or eased by a hint between two stops, is
 drawn as many straight runs between colours worked out in that space; one stop
 fills the box with its colour.
