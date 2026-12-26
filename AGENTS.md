@@ -3367,6 +3367,12 @@ spaced here on every engine. And **anything that stands in for the engine
 answers `justifies` as the engine does** — `withLayout` forwards what an
 engine has, and the layout cache and the recorder say it themselves: a
 wrapper that dropped it would send every paragraph back to the spacing.
+Where the room goes is `sharesIn`'s to say on both roads: after each
+separator, and either side of an ideograph, once between two. ntk says so of
+itself (`justifiesIdeographs`), and `engineShares` keeps a paragraph from an
+engine that would share it out otherwise: one with ideographs under
+`inter-word`, or on an engine that spaces only words, and one with an element
+of `text-justify: none` in it.
 
 **A line made a piece at a time is cut for `text-overflow` after the
 lines are placed** (`ellipsizeLines`, CSS Overflow 3, 5.1). A line with an
@@ -5418,6 +5424,8 @@ line's and an inline flex box's first. The legacy rule that stands a block
 container that clips on its bottom margin edge is `auto`'s alone, and
 `vertical-align` sets the property back to `auto` (`applyDeclaration`), since
 it is its shorthand.
+A `<textarea>` holds no line here, its text being its widget's, so where its
+first line stands is noted as it is built (`CONTROL_BASELINES`' `line`).
 
 **An inline box's `text-box-trim` trims its content area and nothing else**
 (`trimmedExtent`, CSS Inline 3, 5.1): the ascent and descent its fragments'
@@ -6416,10 +6424,21 @@ each styled all of the page again. Six things are load-bearing:
   a node, and its custom elements connected, from the handler's `addNode`.
   `<Html>` parsed it and restyles for it itself, so none of it goes
   through `_tell`.
-- **A frame's document is parsed whole**, by the page's realm, before its
-  scripts run (`adopt`), so a frame's classic scripts still run after its
-  parse, in order, and its `document.write` is the fragment the host puts
-  after the script. An `async` script queued behind one of them waits for
+- **A frame's document with a script in it is parsed by the view that draws
+  it, as a page's is** (`parseInto`, `HtmlSource.readInto`). The page's realm
+  reads its markup once, for whether it has a script and so takes a realm of
+  its own, and hands the document over empty, since the page reaches it from
+  the moment the frame shows it. The parse is the document's and not the
+  view's (`parseOf`): a frame hidden and shown again has another view, which
+  goes on with it, and tells the runner again of the script it waits at, which
+  the runner is running (`_blocking`). A document opened again stops it
+  (`HtmlSource.stop`). So **anything new that reads a frame's document as the
+  page's realm loads it reads the markup's scratch tree, before
+  `_frameLoaded` empties it**, and anything new a page's parse is told goes
+  through a frame's too.
+- **An XML frame's document is parsed whole**, by the page's realm, before its
+  scripts run (`adopt`), so its classic scripts run after its
+  parse, in order. An `async` script queued behind one of them waits for
   that pass, as it always did. **What preparing a script does goes in that
   pass too, in its place** (`_preparedLater`): an import map registered and
   an inline module's graph fetched at once took the base before a
@@ -6539,7 +6558,7 @@ is put in it. Four things are load-bearing. **It constructs only as the
 parse reads on past a script or reads what one writes**
 (`HtmlSource._constructing`): a stream's chunk is read in `<Html>`'s
 render, where no page code may run, and its custom elements are upgraded
-after, as are those of a frame's document, which is parsed whole. **The
+after, as are those of an XML frame's document, which is parsed whole. **The
 constructor and the check are two entries**, so the microtasks the
 constructor queued run between them, as they do in a browser where the
 stack is empty, and one that gave it an attribute fails the check: so
@@ -6709,6 +6728,10 @@ glyphs, as every engine stacks them; drawn as a pass of their own, every
 decoration's shadow was under every glyph's. **Anything new a text draws
 that is no glyph — a mark, a rule — is drawn in each shadow there**, through
 the same `rules` callback, or a shadowed text casts none of it.
+A shadow with no blur is no cast where the layout is ntk's: the layout is drawn
+again in the shadow's colour, moved by its offset (`inColour`), as CSS has it.
+Cast, each run was set on a whole pixel from the first, and two glyphs' edges
+on one pixel came out a level off.
 
 **An underline leaves out the glyphs it crosses, glyph by glyph**
 (`text-decoration-skip-ink`, `inkGapsOf` in `paint.ts`, the `InkGaps`
@@ -7180,7 +7203,12 @@ closes a way out a DOM binding opens by accident:
   that document's base, origin, origin root and policies (`SessionInitiator`,
   from the realm whose code is running as the plan is made), kept by the
   document's number for a step back to it or a reload, and the runner takes them
-  over the opener's. A window's and a frame's initial `about:blank` is
+  over the opener's. So is a frame's (`DomHost.blankInitiatorOf`), which has a
+  realm of its own wherever that document's origin is had from another than the
+  document around the frame (`_blankApart`): run in the parent's, no document of
+  its origin could reach it, and it had the parent's policies. **Its base is
+  apart from its address** (`creatorBase`): a `<base>` names whatever origin it
+  likes, and a blank's origin is read from `creator`. A window's and a frame's initial `about:blank` is
   referred by its creator's URL as it stands, whatever its referrer policy
   (HTML 7.3.1.2, step 13): the window's as its first document comes in
   (`adopt`), the frame's as it is made (`_frameDocument`); the first document
@@ -9185,6 +9213,17 @@ scroll at a document's load does not yet.
   it ahead of the timers due (`_runUrgent`, at most `URGENT_RUNS` a turn),
   as Chromium ranks its queues, and no idle period starts while the
   scheduler has a task waiting.
+- **A step back to a document made again puts its frames where they were
+  left** (HTML 7.4.1's nested histories, `keepFrames`, `claimNested`,
+  `_restoreFrame`): as the document is left, each of its entries keeps what
+  its frames' entries are and the steps they took, by which frame each was
+  among those put in before `load` and its name; a `traverse` loads each frame
+  at the entry it was at at the step gone to, and a reload what its attributes
+  name. So a step is a number the host's session keeps
+  (`SessionRecord.step`, `steps`, `SessionArrival.step`), which `history.length`
+  counts across documents: **anything new that plans a traversal in the session
+  says its `step`**, and anything that adds an entry to it gives it the step
+  after the one the window is at, or a Back takes the page and not the frame.
 - **A document in the back-forward cache is frozen at its engine, and its
   `<Html>` is the host's to keep** (`backForwardCache`, `swapOut` and
   `reactivate` in `session.ts`, `ScriptRunner.freeze`). The context runs
@@ -10414,7 +10453,9 @@ not before. Three things are load-bearing:
   A drawing is also an image, which the store decodes from what `onResource`
   answers, so its box has the size an image has and `object-fit` reaches it.
   It stays that picture until something can change it: a script in it from the
-  start (`_frameLoaded`), a page's write into it from then on (`_tell`). Then
+  start (`_frameLoaded`), a page's write into it from then on (`_tell`); and
+  where a picture has less than the document, as one with HTML in a
+  `<foreignObject>` or a background on its root is (`drawnAsDocument`). Then
   it goes live (`_goLive`): told as `-rx-framed`, which builds its box as a
   frame, of the size the image gave it, with the picture gone, since a mount
   over a picture shows the picture through what a script took away. Three
@@ -11218,8 +11259,7 @@ What is left, each against the engines or html5lib's tests: what htmlparser2's
 tokenizer reads otherwise than HTML's, a doctype's ids written with nothing
 between them, a `</b` at the end of the input; processing instructions, which Chrome alone keeps; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
-context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser
-meets them in a frame's document, which is parsed whole before they run.
+context, as `innerHTML` on a `<textarea>` reads.
 
 **An image or a media file served at the top is a document that shows it**
 (`showsMedia`, `mediaDocumentHtml`, HTML 7.5.5 and 7.5.6): one `<img>` in the
@@ -11600,6 +11640,12 @@ the server's own transform or its templates', is its fallback in the copy,
 or `none`. **Anything new `SvgView` reads of a paint server that the cascade
 decides is written into the copy the same way**, and joins `serversToRead`,
 or the drawing is drawn from the tree as it stands.
+A gradient's lengths in a unit, its `fr`, its stops of `currentcolor` and its
+`color-interpolation` go the same way, as stops of its own
+(`settleGradient`), and so does a shape's `paint-order`, the shape once for
+each thing it paints (`inOrder`). What is inherited there, the ink and the
+order, is kept as the copy goes down (`ink`, `order`), so **a return from
+`copy` before its end puts both back**.
 
 **A colour no context reads is worked out in the drawing's copy**
 (`coloursToWorkOut`, `workOutColours`). `SvgView` hands a paint to the context as
@@ -11791,7 +11837,9 @@ load-bearing:
   from what it holds, which read as nothing, so every label came to 0 by 0
   and hid its text. It goes by a walk of the object's tree, since
   `_firstBoxesOf` keeps one tree's index and would be made again at each
-  read. `offsetWidth` and its kin are not there yet.
+  read. `offsetWidth` and its kin read the same box (`_foreignBoxOf`), at
+  the object's scale: **anything new a page reads from a box asks it where
+  `_measuredBoxOf` has none**, and divides by the scale it answers.
 - **`tree.foreign` is absent where the document has none, and every path
   asks it first** — the layout, the paint, the restyle, the scope of a
   change. A document with none takes the paths it took: keep any new
@@ -11849,6 +11897,16 @@ load-bearing:
   the floor's ntk carries it. A copy of the tree the view is handed
   (`copyTree`) holds none of an object's HTML and maps each copy to its
   element (`FOREIGN_COPIES`), which the hook is handed.
+
+**An SVG image's `<foreignObject>` is drawn by a view of the image as a document
+of its own** (`SvgDrawing.markup`, `HtmlViewNode._imageDocument`), which no
+window draws, made as the image comes in: the image is in once what that view
+loads is, a `data:` URL and nothing else. `SvgDrawing.objects` hands the drawing
+what paints its HTML, so **anything that draws an SVG image draws it through
+`drawImage`**, a canvas's raster included, and gets the HTML with no more said.
+The view is made for an image with text and an `@font-face` as well, whose
+families the image's own cascade maps its lists through (`setFamilies`): styled
+again as each look finds more in, since a list is mapped as the faces are then.
 
 And one finding it made: **a type selector matches no element with a
 capital in its name.** The parser keeps SVG's camelCase (`foreignObject`,
@@ -12935,6 +12993,14 @@ keeps no raster, an inline one as much as an image (`keptAs`). **`keptAs` asks
 that of the tree, never of the last draw**: a drawing told of a change is made
 again and asked before it is drawn, and answered from what a draw had read, it
 found the raster of another moment and stood still on it.
+**An element's classes are `classOf`'s to the cascade**, since SMIL may have
+it in others than its `class` says (`animateClass`): anything new that reads
+an element's classes for its rules asks it, and what a page reads of the
+attribute does not. And **elements whose begin and end lists lead into a ring
+of syncbases are run through together, in time order** (`Ring` in `smil.ts`),
+from where the last pass stopped for as long as their attributes and the
+times events gave them stand: worked out one at a time, an element in the
+middle of its own list has no intervals, and each ran once.
 
 **On macOS a clip that is not a rectangle of whole pixels is a mask**, and
 CoreGraphics draws through one at some four times the cost of a
@@ -14971,6 +15037,14 @@ on its way, the blurred picture stayed round the frame's mount. And
 **`_framePicture` itself is ungated**: a view transition captures its old
 state through it before it has a `_vt`, so the gate is the paint's
 (`_filteredFramePicture`).
+
+**A frame drawn as a picture is looked at again until it is as it was
+reported, never until it is some way in particular** (`_linkPictured`,
+`_picturedForeign`). A look that finds a change reports the frames, which
+looks again: asked whether the frame is of another origin and not whether that
+moved, a sandboxed frame under a turn or a `blur()` was reported until the stack
+ran out. So anything new a look asks of a frame is compared with what the last
+report was made from.
 
 **A frame no mount can stand for is drawn the same way, its mount hidden**
 (`unmountedOf` in `media.ts`): one drawn through a turn, a skew or a

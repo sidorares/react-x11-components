@@ -1,6 +1,7 @@
 // <Html> — replaced elements: images, SVG, aspect-ratio and object-fit.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 import {
   act,
   cleanup,
@@ -17,7 +18,11 @@ import type { ChildNode, Document, Element, ParentNode } from 'domhandler';
 import { appendChild, getOuterHTML, removeElement } from 'domutils';
 import { parseDocument } from 'htmlparser2';
 import { Html, useHtmlHandle } from '../../src/index.js';
-import type { HtmlChange, HtmlViewNode } from '../../src/html/index.js';
+import type {
+  HtmlChange,
+  HtmlViewNode,
+  ResourceResult,
+} from '../../src/html/index.js';
 import { decodesImageType } from '../../src/html/image-types.js';
 import { isJxl, jxlToPng } from '../../src/html/jxl.js';
 import {
@@ -3242,6 +3247,109 @@ metric(
 );
 
 metric(
+  'an SVG image draws the HTML its <foreignObject>s hold, styled by its own sheets, with the data: images in it',
+  async (t) => {
+    // a page that draws a part of itself on a canvas puts the part's markup
+    // in such an image, and it drew nothing of it; WPT's
+    // image-embedding-svg-nested-svg-in-foreignobject is one as well
+    withForeignObjects(t);
+    const png = solidPng(20, 20, [0, 0, 255]);
+    const pngUrl =
+      'data:image/png;base64,' + Buffer.from(png).toString('base64');
+    const image =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 50">' +
+      '<style>.a { background: #00aa00; height: 20px }</style>' +
+      '<rect width="100" height="50" fill="#ff0000"/>' +
+      '<foreignObject x="10" width="60" height="50">' +
+      '<div xmlns="http://www.w3.org/1999/xhtml"><p style="margin:0" class="a"></p>' +
+      `<img style="display:block" src="${pngUrl}"/><img src="other.png"/></div>` +
+      '</foreignObject></svg>';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}img{display:block} .a{background:#ff00ff}</style>' +
+        '<img src="outer.svg"><img src="outer.svg" width="200" height="100">',
+      {
+        'outer.svg': new TextEncoder().encode(image),
+        [pngUrl]: png,
+        'other.png': solidPng(20, 20, [255, 255, 0]),
+      },
+    );
+    const ctx = result.ctx;
+    await waitForPixel(ctx, 40, 10, '#00aa00', { message: 'a box of its own' });
+    await expectPixel(ctx, 20, 30, '#0000ff', { message: 'an image in it' });
+    await expectPixel(ctx, 5, 10, '#ff0000', { message: 'before the object' });
+    await expectPixel(ctx, 75, 10, '#ff0000', { message: 'after the object' });
+    await expectPixel(ctx, 40, 45, '#ff0000', {
+      message: 'nothing of a URL that is no data: one',
+    });
+    // and twice the size
+    await expectPixel(ctx, 80, 70, '#00aa00');
+    await expectPixel(ctx, 40, 110, '#0000ff');
+    await expectPixel(ctx, 10, 70, '#ff0000');
+  },
+);
+
+metric(
+  "an SVG image's text is set in the faces its own sheets load, and in the font a rule gives its root",
+  async () => {
+    // an exported diagram carries its fonts in it as data: URLs; WPT's
+    // text-font-face-load-image
+    const bytes = readFileSync(FONTS!.monospace);
+    const face =
+      '@font-face { font-family: Own;' +
+      ` src: url(data:font/ttf;base64,${bytes.toString('base64')}) }`;
+    const drawing = (css: string) =>
+      '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40">' +
+      `<style>${css}</style>` +
+      '<text x="4" y="30">Willing</text></svg>';
+    const drawn = async (source: string, files: Record<string, string>) => {
+      const result = await renderX11(
+        h(Html, {
+          source: `<style>body { margin: 0 } img, svg { display: block }</style>${source}`,
+          partial: false,
+          'data-testname': 'doc',
+          onResource: (r: { url: string; kind: string }) => {
+            const data = /^data:font[^,]*,(.*)$/.exec(r.url);
+            if (r.kind === 'font' && data) {
+              // a task later, as a network answers
+              return new Promise<ResourceResult>((go) =>
+                setImmediate(go, {
+                  kind: 'font',
+                  bytes: new Uint8Array(Buffer.from(data[1], 'base64')),
+                }),
+              );
+            }
+            return r.kind === 'image' && files[r.url]
+              ? {
+                  kind: 'image' as const,
+                  bytes: new TextEncoder().encode(files[r.url]),
+                }
+              : null;
+          },
+        }),
+        { width: 220, height: 60, fonts: FONTS! },
+      );
+      const el = view(screen.getByTestName('doc') as DrawnNode);
+      await imagesIn(el);
+      await act(() => el.fontsSettled());
+      await act();
+      const pixels = await snapshot(result, el);
+      await cleanup();
+      return pixels;
+    };
+    const css = 'svg { font: 24px Own }';
+    const image = await drawn('<img src="a.svg">', {
+      'a.svg': drawing(face + css),
+    });
+    const inline = await drawn(drawing(face + css), {});
+    assert.strictEqual(bytesApart(image, inline), 0, 'as in a page');
+    const without = await drawn('<img src="a.svg">', { 'a.svg': drawing(css) });
+    assert.ok(bytesApart(image, without) > 0, 'in its own face');
+    const small = await drawn('<img src="a.svg">', { 'a.svg': drawing(face) });
+    assert.ok(bytesApart(without, small) > 0, "at its root's size");
+  },
+);
+
+metric(
   'a paint that names no paint server is its fallback, or none, and a url() names the element its decoded id is',
   async () => {
     // SVG 2, 13.2: `fill="url(#x) green"` is green where #x is no paint
@@ -3771,6 +3879,50 @@ metric(
           );
         }
       }
+    }
+  },
+);
+
+metric(
+  "a paint naming another document's paint server that is not to be had is its fallback",
+  async () => {
+    // WPT's svg/linking/reftests/url-processing-fetch-properties-002, whose
+    // server is another origin's: nothing was drawn
+    const paints = svgBytes(
+      '<svg xmlns="http://www.w3.org/2000/svg"><linearGradient id="g">' +
+        '<stop stop-color="#ff0000"/></linearGradient></svg>',
+    );
+    const square = (attributes: string): string =>
+      `<svg width="20" height="20" style="display:block"><rect width="20" height="20" ${attributes}/></svg>`;
+    const far = "url('https://other.test/paints.svg#g')";
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 200, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0}.r{fill:url(gone.svg#g) #008000}</style>' +
+            square(`fill="${far} #008000"`) +
+            square(`style="fill:${far} #008000"`) +
+            square('class="r"'),
+          baseUrl: 'https://app.test/',
+          partial: false,
+          onResource: (r: { url: string; kind: string }) =>
+            r.url.startsWith('https://other.test/')
+              ? { kind: 'image' as const, bytes: paints, url: r.url }
+              : null,
+        }),
+      ),
+      { width: 240, height: 100, fonts: FONTS ?? undefined },
+    );
+    await act(() => new Promise((ok) => setTimeout(ok, 20)));
+    await act();
+    for (const [y, what] of [
+      [10, 'an attribute'],
+      [30, 'a style'],
+      [50, 'a rule'],
+    ] as const) {
+      await expectPixel(result.ctx, 10, y, '#008000', { message: what });
     }
   },
 );
@@ -5630,6 +5782,96 @@ metric(
   },
 );
 
+test('what blends in a foreignObject meets what it holds, and an object that blends or is filtered is drawn with its HTML', async (t) => {
+  // CSS Compositing 1, 3.2, and WPT's svg/extensibility/foreignObject/
+  // isolation-with-svg and svg/render/reftests/blending-svg-foreign-object:
+  // the first was blended with the drawing behind the object, and the
+  // second drew none of its HTML
+  withForeignObjects(t);
+  const { result } = await render(
+    ALONE +
+      '<div style="background:#008000;width:160px;height:40px"><svg width="160" height="40" style="display:block">' +
+      '<rect width="40" height="40" fill="#ffff00"/>' +
+      '<foreignObject width="40" height="40"><svg width="40" height="40">' +
+      '<rect width="40" height="40" style="fill:#00ff00;mix-blend-mode:difference"/></svg></foreignObject>' +
+      '<foreignObject x="80" width="40" height="40" style="mix-blend-mode:multiply">' +
+      '<div style="width:40px;height:40px;background:#ff0000"></div></foreignObject>' +
+      '</svg></div>',
+    200,
+  );
+  await expectPixel(result.ctx, 20, 20, '#00ff00', {
+    message: 'a difference with nothing',
+  });
+  await expectPixel(result.ctx, 100, 20, '#000000', {
+    message: 'red multiplied by the green under the object',
+  });
+  await expectPixel(result.ctx, 60, 20, '#008000', {
+    message: 'between them',
+  });
+});
+
+test('a filtered foreignObject is read whole, whatever part of the window the paint that reads it repaints', async (t) => {
+  // WPT's svg/extensibility/foreignObject/filter-repaint, one run in three:
+  // the HTML was cut to the paint's damage on the surface the filter reads,
+  // and a paint beside it left the object drawn from an empty one
+  withForeignObjects(t);
+  const { result, node } = await render(
+    ALONE +
+      '<div style="position:relative;width:160px;height:40px"><svg width="160" height="40" style="display:block">' +
+      '<filter id="f"><feOffset dx="0"/></filter>' +
+      '<foreignObject width="40" height="40" filter="url(#f)">' +
+      '<div style="width:40px;height:40px;background:#ff0000"></div></foreignObject></svg>' +
+      '<div id="over" style="position:absolute;left:120px;top:0;width:20px;height:20px;background:#0000ff"></div></div>',
+    200,
+  );
+  await waitForPixel(result.ctx, 20, 20, '#ff0000', { message: 'filtered' });
+  const el = view(node);
+  const over = findById(el.document, 'over') as unknown as Element;
+  over.attribs.style = over.attribs.style!.replace('#0000ff', '#008000');
+  await act(() =>
+    el.touchDocument([
+      { type: 'attributes', target: over, attributeName: 'style' },
+    ]),
+  );
+  await waitForPixel(result.ctx, 130, 10, '#008000', { message: 'beside it' });
+  await waitFor(() => {
+    const store = (el as unknown as { _filtered: { busy: boolean } })._filtered;
+    assert.ok(!store.busy, 'the read is in');
+  });
+  await act();
+  await expectPixel(result.ctx, 20, 20, '#ff0000', {
+    message: 'still filtered from all of it',
+  });
+});
+
+test('a page asking whether a filtered foreignObject has painted reads nothing of it', async (t) => {
+  // paint timing draws a drawing on a context that records what it fills,
+  // which asked for the filter's read as a paint does: of an object with no
+  // HTML, which the paint after it kept
+  withForeignObjects(t);
+  const { result, node } = await render(
+    ALONE +
+      '<svg width="160" height="40" style="display:block">' +
+      '<filter id="f"><feOffset dx="0"/></filter>' +
+      '<foreignObject width="40" height="40" filter="url(#f)">' +
+      '<div id="in" style="width:40px;height:40px;background:#ff0000"></div></foreignObject></svg>',
+    200,
+  );
+  await waitForPixel(result.ctx, 20, 20, '#ff0000', { message: 'filtered' });
+  const el = view(node);
+  const inside = findById(el.document, 'in') as unknown as Element;
+  inside.attribs.style = inside.attribs.style!.replace('#ff0000', '#008000');
+  await act(() => {
+    el.touchDocument([
+      { type: 'attributes', target: inside, attributeName: 'style' },
+    ]);
+    el.paintTiming();
+  });
+  await waitForPixel(result.ctx, 20, 20, '#008000', {
+    message: 'filtered from what it holds now',
+  });
+});
+
 test("a percentage height in a foreignObject is of the object's height", async (t) => {
   withForeignObjects(t);
   // what an object holds is laid out in its rectangle, as Chromium has it
@@ -5895,6 +6137,63 @@ metric(
       96,
     );
     assert.ok(text > 20, `turned: its text, beside the block (${text})`);
+  },
+);
+
+metric(
+  "a gradient's stops are its own colour, mixed in the space it says from its focal radius out, a pattern with no tile paints nothing, and a shape is painted in its paint-order",
+  async () => {
+    // WPT's svg/pservers stop-color-currentcolor-dynamic-001,
+    // gradient-color-interpolation, gradient-objectBoundingBox-absolute-units,
+    // radialgradient-basic-002 and pattern-inheritance-template-pattern-removed
+    // and svg/painting paint-order-001: ntk's `SvgView` reads none of it
+    const { result } = await render(
+      ALONE +
+        '<style>svg{color:#0000ff}.o{paint-order:stroke}</style>' +
+        '<svg width="200" height="140"><defs>' +
+        '<linearGradient id="ink" color="#00ff00"><stop stop-color="currentcolor"/></linearGradient>' +
+        '<linearGradient id="light" color-interpolation="linearRGB"><stop stop-color="#000000"/><stop offset="1" stop-color="#ffffff"/></linearGradient>' +
+        '<linearGradient id="inch" x2="1in"><stop stop-color="#ff0000"/><stop offset="1" stop-color="#ffffff"/></linearGradient>' +
+        '<radialGradient id="focal" fr="25%"><stop stop-color="#ff00ff"/><stop offset="0" stop-color="#00ff00"/><stop offset="1" stop-color="#00ff00"/></radialGradient>' +
+        '<pattern id="none" href="#gone"/>' +
+        '<pattern id="flat" width="10" height="10" viewBox="0 0 0 5"><rect width="9" height="9" fill="#ff0000"/></pattern>' +
+        '</defs>' +
+        '<rect width="20" height="20" fill="url(#ink)"/>' +
+        '<rect x="40" width="100" height="20" fill="url(#light)"/>' +
+        '<rect y="40" width="20" height="20" fill="url(#inch)"/>' +
+        '<rect x="40" y="40" width="40" height="40" fill="url(#focal)"/>' +
+        '<rect y="100" width="20" height="20" fill="url(#none) #00ff00"/>' +
+        '<rect x="40" y="100" width="20" height="20" fill="url(#flat)"/>' +
+        '<rect class="o" x="110" y="50" width="20" height="20" fill="#00ff00" stroke="#ff0000" stroke-width="20"/>' +
+        '<rect x="160" y="50" width="20" height="20" fill="color-mix(in srgb, currentColor 100%, transparent 0%)"/>' +
+        '</svg>' +
+        // and in the order its `<use>` says, with no rule in the drawing
+        // beside one that says none
+        '<svg width="100" height="40"><defs><rect id="u" x="10" y="10" width="20" height="20" fill="#00ff00" stroke="#ff0000" stroke-width="20"/></defs>' +
+        '<use href="#u" x="50"/><use href="#u" style="paint-order:stroke"/></svg>',
+      200,
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00ff00', { message: 'its own colour' });
+    // half way from black to white is 188 in light, where it is 128 in sRGB
+    await expectPixel(ctx, 90, 10, '#bcbcbc', {
+      tolerance: 6,
+      message: 'mixed in light',
+    });
+    await expectPixel(ctx, 18, 50, '#ff0303', {
+      tolerance: 4,
+      message: 'ninety-six boxes wide',
+    });
+    await expectPixel(ctx, 56, 60, '#ff00ff', { message: 'in the focus' });
+    await expectPixel(ctx, 74, 60, '#00ff00', { message: 'and out of it' });
+    await expectPixel(ctx, 10, 110, '#00ff00', { message: 'the fallback' });
+    await expectPixel(ctx, 45, 105, '#ffffff', { message: 'no tile' });
+    await expectPixel(ctx, 113, 60, '#00ff00', { message: 'fill over stroke' });
+    await expectPixel(ctx, 105, 60, '#ff0000', { message: 'and its stroke' });
+    await expectPixel(ctx, 170, 60, '#0000ff', { message: 'a mix of ink' });
+    await expectPixel(ctx, 13, 160, '#00ff00', { message: "a use's order" });
+    await expectPixel(ctx, 5, 160, '#ff0000', { message: 'and stroke' });
+    await expectPixel(ctx, 63, 160, '#ff0000', { message: 'the usual one' });
   },
 );
 

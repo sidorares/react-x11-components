@@ -52,6 +52,8 @@ import {
   anyXmlDocuments,
   assignedSlot,
   attr,
+  classAnimated,
+  classOf,
   attributeName,
   flatParentOf,
   isDefinedElement,
@@ -1107,7 +1109,7 @@ class RuleIndex {
       if (id && this.byId.has(this.key(id))) return true;
     }
     if (this.byClass.size) {
-      const className = attr(el, 'class');
+      const className = classOf(el);
       if (className) {
         for (const name of className.split(CLASS_SPACE)) {
           if (name && this.byClass.has(this.key(name))) return true;
@@ -5644,7 +5646,7 @@ export class ChangeAnchors {
     const fold = this._fold ? asciiLower : (name: string) => name;
     const id = el.attribs.id;
     if (id) ask(byKey.get(`#${fold(id)}`));
-    for (const name of classesOf(el.attribs.class ?? null)) {
+    for (const name of classesOf(classOf(el) ?? null)) {
       ask(byKey.get(`.${fold(name)}`));
     }
     ask(this._rest);
@@ -6997,6 +6999,11 @@ export class Cascade {
         ? localNameOf
         : (el: Element) =>
             el.name.endsWith(':svg') ? tagOf(el) : typeNameOf(el),
+      // and an element is in the classes SMIL has it in (`classOf`)
+      getAttributeValue: (el: Element, name: string) =>
+        name === 'class' ? classOf(el) : el.attribs?.[name],
+      hasAttrib: (el: Element, name: string) =>
+        (name === 'class' ? classOf(el) : el.attribs?.[name]) !== undefined,
       isHovered: (el: Element) => now.cascade._pointer.hovered.has(el),
       isActive: (el: Element) => now.cascade._pointer.active.has(el),
       // true only in the pass that works out a visited style
@@ -8795,7 +8802,7 @@ export class Cascade {
       if (key && this._askedIds.has(key)) own = [`#${key}`];
     }
     if (this._askedClasses.size) {
-      const className = attr(el, 'class');
+      const className = classOf(el);
       if (className) {
         for (const name of className.split(CLASS_SPACE)) {
           const key = name && this._fold(name);
@@ -10801,6 +10808,8 @@ export class Cascade {
     // its user agent's declarations are of its place among its siblings,
     // which no sharing key says (`mathmlUserAgent`)
     if (isMathMLElement(el)) return false;
+    // nor what classes an animation has it in, where its `class` says others
+    if (classAnimated(el)) return false;
     if (index.ownStyleTags.size && index.ownStyleTags.has(bucketTag(el))) {
       return false;
     }
@@ -10815,7 +10824,7 @@ export class Cascade {
       if (id && index.ownStyleIds.has(index.key(id))) return false;
     }
     if (index.ownStyleClasses.size) {
-      const className = attr(el, 'class');
+      const className = classOf(el);
       if (className) {
         for (const name of className.split(CLASS_SPACE)) {
           if (name && index.ownStyleClasses.has(index.key(name))) {
@@ -14469,7 +14478,7 @@ export class Cascade {
         if (key && needs.ids.has(key)) found.add(`#${key}`);
       }
       if (needs.classes.size) {
-        const className = attr(el, 'class');
+        const className = classOf(el);
         if (className) {
           for (const name of className.split(CLASS_SPACE)) {
             const key = this._fold(name);
@@ -15342,7 +15351,7 @@ export class Cascade {
 
     const id = attr(el, 'id');
     if (id) consider(index.byId.get(index.key(id)));
-    const className = attr(el, 'class');
+    const className = classOf(el);
     if (className) {
       for (const name of className.split(CLASS_SPACE)) {
         if (name) consider(index.byClass.get(index.key(name)));
@@ -16193,7 +16202,7 @@ const PSEUDOS = {
   // a class name `classesBeyondAscii` read out of a selector, as code
   // points in hex
   '-rx-class': (el: Element, points: string | null): boolean => {
-    const value = el.attribs.class;
+    const value = classOf(el);
     if (!value || !points) return false;
     const name = points
       .split(' ')

@@ -33697,6 +33697,35 @@ test('a refresh pragma a script puts in once its document has loaded runs from t
   );
 });
 
+test("the page's history is one with the documents its <object> and its <embed> show: a link followed there is a step, and a step back takes it back", async () => {
+  // HTML 7.3.3: each holds a child navigable (WPT's javascript-url-object-
+  // embed-history); neither was in the joint history, whose length stood
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'function gone(el, go) { return new Promise(function (ok) { el.onload = function () { setTimeout(ok, 0); }; go(); }); }' +
+      'onload = async function () { for (var tag of ["object", "embed"]) {' +
+      '  var el = document.createElement(tag); el[tag === "object" ? "data" : "src"] = "one.html";' +
+      '  await gone(el, function () { document.body.append(el); });' +
+      '  var w = window[window.length - 1], before = history.length;' +
+      '  await gone(el, function () { w.location.href = "two.html"; });' +
+      '  r.push(w.location.pathname.split("/").pop(), history.length - before);' +
+      '  await gone(el, function () { history.back(); });' +
+      '  r.push(w.location.pathname.split("/").pop(), history.length - before); el.remove();' +
+      '} document.getElementById("out").textContent = r.join(" "); };' +
+      '</script>',
+    { 'one.html': '<p>one</p>', 'two.html': '<p>two</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'two.html 1 one.html 1 two.html 1 one.html 1',
+    logs.join('\n'),
+  );
+});
+
 test("a push on a frame's initial about:blank replaces its entry, which history.length does not count", async () => {
   // HTML 7.4.4, "URL and history update steps" (WPT's
   // iframe-src-204-pushState-replaceState)
@@ -34956,6 +34985,115 @@ test("a frame's about:blank a script wrote a script into runs it in a realm of i
     (t) => t.includes('ping'),
   );
   assert.equal(page, 'written|ping,number,true,true', logs.join('\n'));
+});
+
+test("a frame's document is parsed as its scripts run: one sees what came before it, and a handler of its element writes at the insertion point", async () => {
+  // HTML 13.2.6.4.8; WPT's script-onload-insertion-point and its kin, and
+  // move-back-iframe-*
+  const sees =
+    '[document.readyState, document.querySelectorAll("p").length,' +
+    ' document.scripts.length, document.compatMode].join()';
+  const files: Record<string, string> = {
+    'inline.html':
+      `<!doctype html><p>1</p><script>parent.say("a", ${sees})</script>` +
+      `<p>2</p><script>parent.say("b", ${sees})</script><p>3</p>`,
+    'onload.html':
+      'Some <script src="te.js" onload="document.write(\'xt\');' +
+      " parent.say('c', document.documentElement.textContent)\"></script>\n",
+    'onerror.html':
+      'Some <script src="none.js" onerror="document.write(\'text\');' +
+      " parent.say('d', document.documentElement.textContent)\"></script>\n",
+  };
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var said = {};' +
+      'function say(name, what) {' +
+      '  said[name] = what;' +
+      '  if (Object.keys(said).length === 5) document.getElementById("out").textContent = JSON.stringify(said);' +
+      '}</script>' +
+      `<iframe srcdoc='<p>1</p><script>parent.say("e", ${sees})</script><p>2</p>'></iframe>` +
+      Object.keys(files)
+        .map((name) => `<iframe src="${name}"></iframe>`)
+        .join(''),
+    files,
+    false,
+    {},
+    {},
+    {
+      load: async (url: string) =>
+        url.endsWith('te.js') ? 'document.write("te");' : null,
+    },
+  );
+  const out = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.deepEqual(
+    JSON.parse(out || '{}'),
+    {
+      a: 'loading,1,1,CSS1Compat',
+      b: 'loading,2,2,CSS1Compat',
+      c: 'Some text',
+      d: 'Some text',
+      e: 'loading,1,1,CSS1Compat',
+    },
+    logs.join('\n'),
+  );
+});
+
+test('a frame hidden and shown while its parse waits at a script goes on from there', async () => {
+  const release: (() => void)[] = [];
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var said = [];' +
+      'function say(what) {' +
+      '  said.push(what); document.getElementById("out").textContent = said.join("|"); }' +
+      '</script>' +
+      '<iframe id="f" src="slow.html" onload="say(\'f\' + Array.from(this.contentDocument.querySelectorAll(\'p\'), (p) => p.textContent).join(\'\'))"></iframe>' +
+      '<iframe id="g" src="slow.html"></iframe>',
+    {
+      'slow.html':
+        '<!doctype html><p>1</p><script src="slow.js"></script><p>2</p>' +
+        '<script>parent.say(document.querySelectorAll("p").length)</script><p>3</p>',
+    },
+    false,
+    {},
+    {},
+    {
+      load: (url: string) =>
+        new Promise((go) => {
+          release.push(() =>
+            go(url.endsWith('slow.js') ? 'var slow = 1;' : ''),
+          );
+        }),
+    },
+  );
+  const root = screen.getByTestName('page') as unknown as {
+    children: HtmlViewNode[];
+  };
+  await waitFor(() => assert.equal(release.length, 2));
+  const view = root.children[0];
+  const frame = findById(view.document, 'f')!;
+  const shown = (display: string) => {
+    const old = frame.attribs.style ?? null;
+    frame.attribs.style = `display:${display}`;
+    view.touchDocument([
+      {
+        type: 'attributes',
+        target: frame,
+        attributeName: 'style',
+        oldValue: old,
+      },
+    ]);
+  };
+  shown('none');
+  await settle(30);
+  shown('inline');
+  await settle(30);
+  for (const go of release) go();
+  const out = await until(
+    () => text('page', 'out'),
+    (t) => t.includes('f'),
+  );
+  assert.equal(out.split('|').sort().join('|'), '2|2|f123', logs.join('\n'));
 });
 
 test('a frame loads however a script put it in: innerHTML and replaceChildren as appendChild, with nothing reading its window', async () => {
