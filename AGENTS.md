@@ -6954,7 +6954,10 @@ closes a way out a DOM binding opens by accident:
   `getComputedStyle`. So **anything new that calls the host from the page
   goes through the bridge, and anything new that runs the page's code from
   the host goes through `_enter` and `_leave`**, or the clock counts one's
-  time as the other's. A cut inside an op still runs no `finally` under it,
+  time as the other's. Making the context is on neither clock, nor under a
+  watchdog: all it runs is the facade, before there is any page code, and
+  under the page's ceiling a slow machine cut it half way, with nobody to
+  catch the throw. A cut inside an op still runs no `finally` under it,
   and the host has `<Html>` make the document again
   (`interruptedSince`, `HtmlViewNode.interrupted`): **a flag of `<Html>`'s
   that a `finally` puts back is put back in `interrupted()` too.**
