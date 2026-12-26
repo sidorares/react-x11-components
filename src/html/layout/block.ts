@@ -16749,6 +16749,7 @@ export function preserves3d(box: Box): boolean {
       !(box.el && isRootElement(box.el))) ||
     style.opacity < 1 ||
     style.filter !== null ||
+    style.backdropFilter !== null ||
     style.clipPath !== null ||
     style.clip !== null ||
     masked(style) ||

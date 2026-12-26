@@ -1780,11 +1780,10 @@ test('what preserve-3d holds is turned through its parent in space, not flattene
   const flat = Math.cos(Math.PI / 8) ** 2 * 141.421356;
   assert.ok(Math.abs((await height('')) - flat) < 0.01, 'flattened');
   // and a grouping property flattens it all the same (CSS Transforms 2, 4)
-  assert.ok(
-    Math.abs((await height('transform-style:preserve-3d;opacity:0.9')) - flat) <
-      0.01,
-    'opacity flattens',
-  );
+  for (const grouping of ['opacity:0.9', 'backdrop-filter:invert(0)']) {
+    const is = await height(`transform-style:preserve-3d;${grouping}`);
+    assert.ok(Math.abs(is - flat) < 0.01, `${grouping} flattens`);
+  }
 });
 
 test('a transformed box reads in single precision, so turns that undo each other in 3D come back to its size', async () => {
