@@ -4124,6 +4124,55 @@ metric(
   },
 );
 
+test('a table in columns breaks down the order it stacks its captions and groups in, and inside a row that says it scrolls', async () => {
+  // Chrome's rectangles
+  for (const [table, rects] of [
+    [
+      '<div id="c" style="display:table-caption;caption-side:bottom;' +
+        'height:60px"></div><div id="a" style="display:table-caption;' +
+        'height:30px"></div><div style="display:table-row"><div id="b" ' +
+        'style="display:table-cell;height:90px"></div></div>',
+      ['0,0,100,30', '0,30,100,70 100,0,100,20', '100,20,100,60'],
+    ],
+    [
+      '<div style="display:table-footer-group"><div id="c" ' +
+        'style="height:60px"></div></div><div style="display:table-row">' +
+        '<div id="b" style="display:table-cell;height:90px"></div></div>' +
+        '<div style="display:table-header-group"><div id="a" ' +
+        'style="height:30px"></div></div>',
+      ['0,0,100,30', '0,30,100,70 100,0,100,20', '100,20,100,60'],
+    ],
+    // `overflow` applies to neither a row nor a row group
+    [
+      '<div id="a" style="display:table-row;overflow:scroll;height:170px">' +
+        '<br></div>',
+      ['0,0,100,100 100,0,100,70'],
+    ],
+    [
+      '<div id="a" style="display:table-row-group;overflow:hidden">' +
+        '<div style="height:170px"></div></div>',
+      ['0,0,100,100 100,0,100,70'],
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div style="columns:4;gap:0;' +
+        'column-fill:auto;width:400px;height:100px"><div style="' +
+        `display:table;width:100%">${table}</div></div>`,
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      ['a', 'b', 'c'].slice(0, rects.length).map((id) =>
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join())
+          .join(' '),
+      ),
+      rects,
+      table,
+    );
+  }
+});
+
 test('a table with no rows is cut wherever a column ends, as tall as its height', async () => {
   const { node } = await render(
     '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
