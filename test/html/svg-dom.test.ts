@@ -7,12 +7,12 @@
 // were run in all three through Playwright.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { act, cleanup, renderX11 } from 'react-x11/test';
+import { act, cleanup, expectPixel, renderX11 } from 'react-x11/test';
 
 import { Html, useHtmlHandle } from '../../src/html/index.js';
 import { useScripts } from '../../src/html/scripts/hook.js';
 import type { ScriptsOptions } from '../../src/html/scripts/runner.js';
-import { FONTS, h } from './harness.js';
+import { FONTS, h, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 
@@ -685,6 +685,86 @@ test("getComputedStyle answers SVG's properties for every element, from rules, s
   );
 });
 
+test('currentcolor is inherited as a keyword by a paint, and marker reads as its three', async () => {
+  // CSS Color 4, 9.2; WPT's stop-color-inheritance-currentcolor and
+  // marker-computed
+  assert.deepEqual(
+    await run(
+      'const g = (id, p) => getComputedStyle(document.getElementById(id))[p];' +
+        'const a = document.getElementById("a"); a.style.marker = "url(#m)"; const both = g("a", "marker");' +
+        'a.style.markerMid = "none"; const items = [...getComputedStyle(a)];' +
+        'return [g("st", "stopColor"), g("c", "fill"), g("c", "stroke"), g("e", "fill"), both, g("a", "marker"), g("c", "marker"), items.includes("marker")];',
+      '<g color="red"><linearGradient stop-color="currentcolor"><stop id="st" stop-color="inherit" color="green"/></linearGradient>' +
+        '<g fill="currentcolor" stroke="url(#x) currentcolor"><circle id="c" color="blue"/><g fill="lime"><circle id="e" color="blue"/></g></g></g>' +
+        '<path id="a"/>',
+    ),
+    [
+      'rgb(0, 128, 0)',
+      'rgb(0, 0, 255)',
+      'url("#x") rgb(0, 0, 255)',
+      'rgb(0, 255, 0)',
+      'url("#m")',
+      '',
+      'none',
+      false,
+    ],
+  );
+});
+
+test('a var() that comes to a bare number is a length of an attribute in quirks mode alone', async () => {
+  // WPT's svg/styling/css-var-on-length-attributes-quirk
+  for (const [doctype, ink] of [
+    ['', '#00aa00'],
+    ['<!doctype html>', '#ffffff'],
+  ]) {
+    const page = await scriptedPage(
+      '<style>svg{display:block} rect{--w:20}</style><svg width="40" height="10">' +
+        '<rect width="var(--w)" height="10" fill="#00aa00"/></svg>' +
+        '<script>console.log("mode", document.compatMode)</script>',
+      5000,
+      {},
+      1,
+      doctype,
+    );
+    try {
+      const mode = await page.until('mode');
+      assert.equal(mode, doctype ? 'CSS1Compat' : 'BackCompat');
+      await act();
+      await expectPixel(page.result.ctx, 10, 5, ink, { message: mode });
+    } finally {
+      page.result.unmount();
+    }
+  }
+});
+
+test('an outermost <svg> is drawn and measured at its currentScale, moved by its currentTranslate', async () => {
+  // SVG 2, 5.15.1; WPT's svg/struct/reftests/currentScale
+  const page = await scriptedPage(
+    '<body style="margin:0"><svg id="s" width="200" height="200" style="display:block"><rect id="r" width="80" height="80" fill="#00ff00"/></svg>' +
+      '<script>addEventListener("load", () => { const s = document.getElementById("s"), r = document.getElementById("r");' +
+      's.currentScale = 0.5; s.currentTranslate.x = 100;' +
+      'const b = r.getBoundingClientRect();' +
+      'console.log("out", JSON.stringify([s.currentScale, b.x, b.y, b.width, document.elementFromPoint(120, 20).id, document.elementFromPoint(20, 20).id])); });</script>',
+  );
+  try {
+    assert.deepEqual(JSON.parse(await page.until('out')), [
+      0.5,
+      100,
+      0,
+      40,
+      'r',
+      's',
+    ]);
+    await act();
+    const { ctx } = page.result;
+    await expectPixel(ctx, 120, 20, '#00ff00');
+    await expectPixel(ctx, 20, 20, '#ffffff', { message: 'not where it was' });
+    await expectPixel(ctx, 150, 20, '#ffffff', { message: 'half its size' });
+  } finally {
+    page.result.unmount();
+  }
+});
+
 test("getComputedStyle reads SVG's properties as the element's animations run them, each frame worked out against the parent and the units as they are now", async () => {
   // Web Animations 1, 5.3.3: an animation of fill-opacity, flood-color, d
   // or stroke-dasharray read as nothing ran, since no computed style keeps
@@ -881,8 +961,9 @@ test("an SVG element's presentation attributes are the properties SVG 2 names, o
       'matrix(2, 0, 0, 2, 0, 0)',
       'none',
       'matrix(1, 0, 0, 1, 3, 4)',
+      // the used size, as the rectangle is drawn (WPT's height-computed)
       '7px',
-      '50%',
+      '50px',
       'auto',
       'auto',
       'rgb(0, 0, 0)',
@@ -1062,4 +1143,31 @@ test("a chart library's page sets its geometry through baseVal and reads it back
       20,
     ],
   );
+});
+
+test("a shape's box and its used size are the ones its rules, its style and its attributes come to", async () => {
+  const out = await run(
+    'const at = (id) => document.getElementById(id);' +
+      'const box = (id) => { const b = at(id).getBBox(); return [b.x, b.y, b.width, b.height]; };' +
+      'const size = (id) => { const c = getComputedStyle(at(id)); return [c.width, c.height, c.pointerEvents]; };' +
+      'at("g").style.pointerEvents = "visibleFill";' +
+      'return [box("r"), box("g"), at("r").getCTM().a, size("r"), size("f"), size("none"),' +
+      ' getComputedStyle(at("g")).pointerEvents, at("g").style.pointerEvents];',
+    '<style>#r { width: 50%; height: 2em; font-size: 10px; x: 5px; transform: scale(3) }' +
+      ' #f { width: 40px; height: 25% }</style>' +
+      '<rect id="r" width="1" height="1" transform="scale(2)"/>' +
+      '<g id="g"><rect style="width:30px;height:calc(10px + 5px)"/></g>' +
+      '<foreignObject id="f"></foreignObject>' +
+      '<rect id="none" width="-5" height="7"/>',
+  );
+  assert.deepEqual(out, [
+    [5, 0, 100, 20],
+    [0, 0, 30, 15],
+    3,
+    ['100px', '20px', 'auto'],
+    ['40px', '25px', 'auto'],
+    ['0px', '7px', 'auto'],
+    'visiblefill',
+    'visiblefill',
+  ]);
 });

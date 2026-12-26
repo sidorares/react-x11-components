@@ -1302,6 +1302,42 @@ test("a page's scrollLeft scrolls a text area's widget, whose line scrolled to i
   page.result.unmount();
 });
 
+test("a page reads how far a field's widget has scrolled, from where its text starts", async () => {
+  // its box scrolls nothing, so both read 0 however far the user or the page
+  // had gone, and a page lays its highlights behind a field by them (WPT's
+  // text-input-scroll-on-blur)
+  const page = await scriptedPage(
+    '<style>input, textarea { width: 80px; height: 40px }' +
+      ' .r { direction: rtl } .v { writing-mode: vertical-rl }</style>' +
+      ['', 'r', 'v'].map((c) => `<input class="${c}">`).join('') +
+      `<textarea>${'one two three four '.repeat(9)}</textarea>` +
+      '<input value="ab"><script>' +
+      'const all = [...document.querySelectorAll("input,textarea")];' +
+      'const turn = () => new Promise((go) => requestAnimationFrame(() => setTimeout(go)));' +
+      'const say = (el) => [el.scrollLeft, el.scrollTop].map((n) => Math.sign(n)).join();' +
+      '(async () => {' +
+      '  await turn();' +
+      '  const out = [];' +
+      '  for (const el of all) {' +
+      '    if (el.localName === "input" && !el.value) el.value = (el.className === "r" ? "\u05d0\u05d1\u05d2" : "very").repeat(12);' +
+      '    el.focus();' +
+      '    if (el.localName === "input") el.setSelectionRange(99, 99);' +
+      '    else { el.scrollTop = 30; out.push("t" + Math.round(el.scrollTop)); }' +
+      '    await turn(); await turn();' +
+      '    out.push(say(el));' +
+      '    el.blur(); await turn(); await turn();' +
+      '    if (el.localName === "input") out.push(say(el));' +
+      '  }' +
+      '  console.log("done " + out.join(" "));' +
+      '})();</script>',
+  );
+  assert.strictEqual(
+    await page.until('done'),
+    '1,0 0,0 -1,0 0,0 0,1 0,0 t30 0,1 0,0 0,0',
+  );
+  page.result.unmount();
+});
+
 metric(
   "a field the page only rounded or recoloured takes Chrome's edges",
   async () => {

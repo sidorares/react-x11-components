@@ -1467,6 +1467,48 @@ metric('a kept tab goes to its stop', async () => {
   assert.ok(Math.abs(g - 40) < 0.5, `G at ${g}px`);
 });
 
+metric(
+  "a tab's stops are the block's, from the right in a right-to-left one, whatever embedding, float or ruby it is in",
+  async () => {
+    const { node } = await render(
+      '<style>body{margin:0}pre{margin:0;width:400px;font:10px monospace;' +
+        'tab-size:100px}i{float:left;width:30px;height:5px}' +
+        '.r{direction:rtl}</style>' +
+        '<pre id="a">ab\tc</pre>' +
+        '<pre id="rtl" class="r">de\tf</pre>' +
+        '<pre id="iso"><span dir="rtl">\t7</span></pre>' +
+        '<pre id="f"><i></i>gh\ti</pre>' +
+        '<pre id="ruby">jk<ruby>\tl<rt>z</rt></ruby></pre>' +
+        '<pre id="deep">mn<ruby>o<ruby>\tp<rt>z</rt></ruby>\tq' +
+        '<rt>z</rt></ruby></pre>',
+      600,
+    );
+    const el = view(node);
+    const text = el.textContent();
+    // where a character of a block is, from the block's left
+    const at = (id: string, ch: string): number => {
+      const box = boxOf(el, id) as unknown as { x: number };
+      return el.textCaretRect(text.indexOf(ch))!.x - box.x;
+    };
+    const near = (got: number, want: number, what: string) =>
+      assert.ok(Math.abs(got - want) < 0.6, `${what}: ${got}, not ${want}`);
+    near(at('a', 'c'), 100, 'from the left');
+    // a tab is at the paragraph's level (UAX #9, L1), so its words are
+    // either side of it the paragraph's way, and it ends at the stop 100px
+    // from the right, where the caret after it is
+    near(at('rtl', 'f'), 400 - 100, 'from the right');
+    // in an isolate that reads right to left the tab stays before the
+    // number (WPT's bidi-tab-001)
+    near(at('iso', '7'), 100, 'before the number');
+    // WPT's tab-stop-with-float-001
+    near(at('f', 'i'), 100, 'beside a float');
+    // WPT's ruby-tab-in-base-001 to -003
+    near(at('ruby', 'l'), 100, 'in a ruby');
+    near(at('deep', 'p'), 100, 'in a ruby in one');
+    near(at('deep', 'q'), 200, 'and after it');
+  },
+);
+
 metric("a tab goes to the stops its own text's tab-size sets", async () => {
   // `tab-size` applies to text (CSS Text 3, 4.2), so a span's own sets the
   // stops of its tabs, in the block's spaces: WPT's tab-size-inline-001

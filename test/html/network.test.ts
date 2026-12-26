@@ -2933,6 +2933,20 @@ test("a video's sources and canPlayType go by what the platform's player says of
   assert.strictEqual(videoSource(url, AV1, page, unsure), url);
   assert.strictEqual(canPlayMedia(AV1, unsure), 'maybe');
   assert.strictEqual(canPlayMedia(AV1), 'maybe');
+  // by its codecs where the player is not asked (WPT's canPlayType)
+  assert.deepEqual(
+    [
+      H264,
+      'video/mp4; codecs="mp4a.40.2, avc1.42E01E"',
+      'audio/wav; codecs="1"',
+      'video/mp4; codecs="avc1.42E01E, av01.0.05M.08"',
+      'video/mp4;codecs=',
+      'video/mp4; codecs="bogus"',
+      'video/mp4; codecs="avc1.42E01E, bogus"',
+      'video/webm; codecs="vp8"',
+    ].map((type) => canPlayMedia(type)),
+    ['probably', 'probably', 'probably', 'maybe', 'maybe', '', '', ''],
+  );
   assert.strictEqual(canPlayMedia('video/webm', unsure), '');
   assert.strictEqual(canPlayMedia(''), '');
   // and the network's onResource hands the next source on, read through

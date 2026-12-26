@@ -39,7 +39,7 @@ import {
   shapeInitial,
   shapeValue,
 } from './shapes.js';
-import type { ShapeContext } from './shapes.js';
+import type { ShapeContext, ShapeStyle } from './shapes.js';
 import { IDENTITY, multiply, parseTransform } from './transform.js';
 import type { Matrix, TransformFunction } from './transform.js';
 import { specifiedValue, transformOriginSpecified } from './specified.js';
@@ -187,9 +187,19 @@ export class ShapeAnimations {
    *  it (`styles`). */
   strokeBox: ((el: Element, styles?: ShapeStylesOf) => ShapeBox | null) | null =
     null;
+  /** The drawing whose shapes' styles are being worked out, and what is
+   *  styled of it so far (`Cascade.shapeStyles`), which a box asked for on
+   *  the way is of. */
+  styling: {
+    root: Element;
+    of: ReadonlyMap<Element, ShapeStyle> | null;
+  } | null = null;
   /** Told when a drawing is noted with a time it next changes at. */
   onDue: (() => void) | null = null;
   private _starts = new WeakMap<Element, Map<string, number>>();
+  /** And in the copies `<use>`s make of an element, whose animations are
+   *  the copies' own (SVG 2, 5.6.1): all of them start as the first does. */
+  private _copyStarts = new WeakMap<Element, Map<string, number>>();
   private _due = new Map<Element, number>();
 
   constructor(now: () => number) {
@@ -250,11 +260,18 @@ export class ShapeAnimations {
     /** What the rules give the drawing's other elements, which a
      *  container's stroke box reads its children's strokes from. */
     styles?: ShapeStylesOf,
+    /** What the element takes from the one around it, where the property is
+     *  inherited and nothing sets its own: what a frame an animation leaves
+     *  out is. */
+    inherited?: (prop: string) => string | null,
+    /** Whether it is a `<use>`'s copy of the element. */
+    copied = false,
   ): MotionResult {
     const { animations } = motion;
+    const allStarts = copied ? this._copyStarts : this._starts;
     const running = this.running();
     const now = this.now();
-    const starts = this._starts.get(el);
+    const starts = allStarts.get(el);
     const kept = new Map<string, number>();
     let out: Record<string, string> | null = null;
     // the transform at its keyframes, which are interpolated as lists
@@ -272,7 +289,7 @@ export class ShapeAnimations {
         attr === undefined
           ? null
           : (attributeGeometry(prop, attr) ?? shapeValue(prop, attr, ctx));
-      return read ?? shapeInitial(prop) ?? '';
+      return read ?? inherited?.(prop) ?? shapeInitial(prop) ?? '';
     };
     for (let i = 0; i < animations.names.length; i += 1) {
       const name = animations.names[i];
@@ -334,8 +351,8 @@ export class ShapeAnimations {
         (out ??= {})[prop] = mix(prop, a === 'inherit' ? b : a, b, span.q);
       }
     }
-    if (kept.size) this._starts.set(el, kept);
-    else if (starts) this._starts.delete(el);
+    if (kept.size) allStarts.set(el, kept);
+    else if (starts) allStarts.delete(el);
     if (next < Infinity) this._note(root, next);
     // an individual transform an animation sets goes before the others and
     // the transform list, as the ones the rules give do (CSS Transforms 2,
@@ -588,14 +605,18 @@ function sizedBy(value: string): boolean {
 /** The elements whose stroke box is what they hold's (`strokeBoxOf`). */
 const CONTAINERS = new Set(['g', 'a', 'switch', 'svg']);
 
-/** Whether an element's transform is about its stroke box as what it holds
- *  is stroked (`strokeBoxOf`): a container's, with `stroke-box` or
- *  `border-box`, which its children's strokes have to be known for. */
+/** Whether an element's transform is about a box of what it holds, which
+ *  the rules may size and stroke (`strokeBoxOf`): a container's, which its
+ *  children have to be styled for. */
 export function placedByWhatItHolds(el: Element, motion: ShapeMotion): boolean {
-  return (
-    (motion.box === 'stroke-box' || motion.box === 'border-box') &&
-    CONTAINERS.has(el.name.toLowerCase())
-  );
+  return motion.box !== null && motion.box !== 'view-box' && isContainer(el);
+}
+
+/** Whether an element's boxes are of what it holds or names, which is
+ *  styled after it. */
+export function isContainer(el: Element): boolean {
+  const name = el.name.toLowerCase();
+  return CONTAINERS.has(name) || name === 'use';
 }
 
 /** A length, or a percentage of `of`. */
@@ -664,6 +685,8 @@ const NUMERIC = new Set([
   'r',
   'rx',
   'ry',
+  // where both are lengths, and no keyword of a size
+  'font-size',
 ]);
 
 /** A shape's property `q` of the way from `a` to `b`, as CSS interpolates

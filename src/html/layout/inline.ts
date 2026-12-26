@@ -44,8 +44,21 @@ import {
   scrolls,
   THICKNESS_FROM_FONT,
 } from '../css/style.js';
-import { inkColor, isTransparent, parseColor, resolve } from '../css/values.js';
+import {
+  inkColor,
+  isTransparent,
+  parseColor,
+  resolve,
+  splitCommas,
+} from '../css/values.js';
 import { passiveValue } from '../css/passive-properties.js';
+import {
+  type Hyphenator,
+  type HyphenLimits,
+  hyphenatorFor,
+  hyphenLimits,
+  hyphenPlaces,
+} from './hyphenation.js';
 import { overEdge, underEdge } from '../css/text-box.js';
 import { slantOf } from '../fonts.js';
 import {
@@ -95,6 +108,8 @@ import {
   FRAMES,
   framed,
   inFrame,
+  liftOf,
+  setHyphenGlyphs,
   setUpright,
   uprightInMixed,
 } from './writing.js';
@@ -195,6 +210,10 @@ export interface DocumentRun extends TextRun {
    *  (`axes.ts`). Absent where the run's style says none, and for
    *  `ic-height`, which is an em in every face. */
   adjustBy?: 'ex-height' | 'cap-height' | 'ch-width' | 'ic-width';
+  /** A run of a `break-spaces` line, whose spaces are no-break spaces to the
+   *  engine: its text as written (`keptRun`), which says where it may break
+   *  (`widestPiece`). Absent for any other run. */
+  asWritten?: string;
 }
 
 /** A run with `text-autospace` room in its letter spacing, in ems of its
@@ -317,7 +336,7 @@ export interface EmphasisRoom {
 
 export function emphasisRoom(fonts: FontsLike, run: DocumentRun): EmphasisRoom {
   const size = (run.size ?? 16) / 2;
-  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.emphasis}`;
+  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.emphasis}|${centralLines}`;
   let cache = EMPHASIS_ROOMS.get(fonts);
   if (!cache) {
     cache = new Map();
@@ -339,6 +358,7 @@ export function emphasisRoom(fonts: FontsLike, run: DocumentRun): EmphasisRoom {
       .match(run.family ?? '', options as never)
       .metrics(options.size);
     face = { ascent: own.ascent, descent: own.descent };
+    if (centralLines) face = wholePixels(face);
     // the line the mark is set on, an annotation's strut (`strutOf`)
     const small = fonts
       .match(run.family ?? '', { ...options, size } as never)
@@ -832,7 +852,7 @@ export function lineRuns(
       out.push(
         start === from && end === to
           ? run
-          : { ...run, text: run.text.slice(start - from, end - from) },
+          : slicedRun(run, start - from, end - from),
       );
     }
     from = to;
@@ -852,6 +872,9 @@ export function lineRuns(
  * kana and their hyphens are moved by `line-break` (`word-break.ts`), and a
  * dictionary's letters are another breaker's.
  *
+ * A space `break-spaces` keeps (`asWritten`) is room on its piece, and a
+ * line may break after it, between two of them as well.
+ *
  * A text with a hyphen or a question mark in it is no text of spaces alone
  * (`spaceBreaksOnly`), nor one a `<strong>` runs through with no room of
  * its own, and each was probed a line a word: a long ProseMirror document,
@@ -859,21 +882,42 @@ export function lineRuns(
  * of layouts, which held Speedometer's TipTap task past its time on a Mac.
  */
 export function widestPiece(fonts: FontsLike, runs: TextRun[]): number | null {
+  // what is written, which a `break-spaces` run's no-break spaces are not
   let text = '';
+  const written: string[] = [];
   for (const run of runs) {
-    for (let i = 0; i < run.text.length; i += 1) {
-      const c = run.text.charCodeAt(i);
+    const kept = (run as DocumentRun).asWritten;
+    const own = kept ?? run.text;
+    // cut apart from the text it was made from, it says nothing
+    if (own.length !== run.text.length) return null;
+    for (let i = 0; i < own.length; i += 1) {
+      const c = own.charCodeAt(i);
       if (c === 0xad || (c >= 0x590 && (c < 0x1e00 || c > 0x2bff))) {
         return null;
       }
+      // a kept tab is as wide as where it stands on its line
+      if (c === 9 && kept !== undefined) return null;
     }
-    text += run.text;
+    written.push(own);
+    text += own;
   }
   if (!text) return 0;
   const cut = new Set<number>();
   const breaker = new LineBreaker(text);
   for (let bk = breaker.nextBreak(); bk; bk = breaker.nextBreak()) {
     if (bk.position < text.length) cut.add(bk.position);
+  }
+  // a line breaks after each space `break-spaces` keeps, between two of
+  // them as well (CSS Text 3, 4.1.3), and the space takes its room
+  let from = 0;
+  for (let k = 0; k < runs.length; k += 1) {
+    const own = written[k];
+    if ((runs[k] as DocumentRun).asWritten !== undefined) {
+      for (let i = 0; i < own.length; i += 1) {
+        if (own[i] === ' ' && from + i + 1 < text.length) cut.add(from + i + 1);
+      }
+    }
+    from += own.length;
   }
   let at = 0;
   const pieces = runs.map((run) => {
@@ -1013,6 +1057,10 @@ type Item =
       /** A bidi control `unicode-bidi` stands for (`bidiControls`): laid
        *  out, and no text of the document's. */
       control?: true;
+      /** Where the run's text has a soft hyphen `hyphens: auto` put there
+       *  (`hyphenated`), ascending: laid out, and no text of the
+       *  document's either. */
+      hyphens?: readonly number[];
     }
   | { kind: 'atomic'; box: Box }
   | { kind: 'edge'; box: Box; side: 'start' | 'end'; width: number }
@@ -1868,8 +1916,21 @@ function sameStarts(a: readonly LineBox[], b: readonly LineBox[]): boolean {
   );
 }
 
-/** The lines of a block's inline content, gathered into `items`. */
+/** The lines of a block's inline content, gathered into `items`, their
+ *  leading shared as the block's dominant baseline has it
+ *  (`centralLines`). */
 function linesOf(
+  block: Box,
+  options: InlineOptions,
+  items: Item[],
+  floatCount: number,
+): InlineResult {
+  return withCentralLines(block.style, () =>
+    layLinesOf(block, options, items, floatCount),
+  );
+}
+
+function layLinesOf(
   block: Box,
   options: InlineOptions,
   items: Item[],
@@ -1962,6 +2023,8 @@ function linesOf(
       block.style,
       blockIndent(block, options.width),
       wraps(block.style) ? options.width : undefined,
+      TAB_ORIGINS.get(block) ?? 0,
+      besideTabs(items, block.style, options),
     );
   }
   // an override on the block is one on all of its inline content (CSS 2.1
@@ -1985,6 +2048,13 @@ function linesOf(
   reopenAfterBreaks(items);
   if (options.firstLine) firstLineColour(items, options.firstLine);
   if (options.prettyAt) separateAt(items, options.prettyAt);
+  // the last of the passes over the text, since the soft hyphens it puts in
+  // are at no place of the document's: into items of their own, as what
+  // reads the paragraph's after its lines knows nothing of them
+  const plain = items;
+  if (wraps(blockStyle) && !breakSpaced && !vertical) {
+    items = hyphenated(items, fonts);
+  }
 
   const style = blockStyle;
   // and what its `text-overflow` is read from, which an anonymous block's
@@ -1994,15 +2064,16 @@ function linesOf(
   // a line may break between any two letters, an edge between them or not
   const breaksAnywhere =
     style.wordBreak === 'break-all' || style.lineBreakAnywhere;
-  const pretty = options.prettyAt
-    ? null
-    : prettySetting(
-        block,
-        items,
-        options,
-        keepsSpaces || breaksAnywhere,
-        wrapWords,
-      );
+  const pretty =
+    options.prettyAt || items !== plain
+      ? null
+      : prettySetting(
+          block,
+          items,
+          options,
+          keepsSpaces || breaksAnywhere,
+          wrapWords,
+        );
   const base = {
     family: style.fontFamily,
     size: style.textSize,
@@ -2034,6 +2105,10 @@ function linesOf(
   let hasEdges = false;
   let hasOffset = false;
   let raised = false;
+  // whether any text is in an inline box whose own font holds a line open
+  // past the block's (`BoxRooms.deep`), which no box of a line `text-fit`
+  // scaled does: its font is at the text's size and not its style's
+  let deep = false;
   for (const item of items) {
     if (item.kind === 'atomic') hasAtomics = true;
     else if (item.kind === 'text') {
@@ -2042,6 +2117,9 @@ function linesOf(
       if (!raised && fonts && inBoxOwningLeading(fonts, block, item.box)) {
         hasOffset = true;
         raised = true;
+      }
+      if (!deep && fonts && !options.fit) {
+        deep = inDeeperBox(fonts, block, item.box);
       }
     } else if (item.kind === 'edge') {
       hasEdges = true;
@@ -2080,7 +2158,9 @@ function linesOf(
     : null;
   // and where one makes a line taller than its text's boxes are, a glyph
   // set in a font the box's own is not (`tallerThanBoxes`)
-  const boxed: BoxRooms | null = fonts ? { fonts, styleOf: ownStyle } : null;
+  const boxed: BoxRooms | null = fonts
+    ? { fonts, styleOf: ownStyle, deep }
+    : null;
   // and the first line holds what it is handed besides: a marker's room
   const firstStrut = withRoom(strut, options.firstStrut);
   // text with emphasis marks, whose lines make room for them a piece at a
@@ -2271,11 +2351,7 @@ function linesOf(
     let runs: TextRun[] = [];
     let spans = new SpanMap();
     for (const item of textItems) {
-      spans.add(
-        item.start,
-        item.run.text.length,
-        item.control ? null : item.box,
-      );
+      spans.addText(item);
       runs.push(item.run);
     }
     // justified lines fill their width, so where all but the last are,
@@ -2306,6 +2382,7 @@ function linesOf(
       style.textJustify !== 'inter-character' &&
       engineJustifies(
         fonts,
+        runs,
         layoutOptions,
         options.width,
         justifyOption(justifyRest, justifyLast),
@@ -3615,13 +3692,9 @@ function layoutSpaced(
       spans.add(doc, 1, null);
       runs.push(spacerRun(fonts, style, item.width));
     } else if (item.kind === 'text') {
-      spans.add(
-        item.start,
-        item.run.text.length,
-        item.control ? null : item.box,
-      );
+      const end = spans.addText(item);
       runs.push(item.run);
-      if (!item.control) doc = item.start + item.run.text.length;
+      if (!item.control) doc = end;
     }
   }
   const layoutOptions = {
@@ -3932,7 +4005,7 @@ function layoutChunked(
 
   for (const item of items) {
     let text = item.run.text;
-    let docStart = item.start;
+    let done = 0;
     while (text.length) {
       // Scan up to the budgets, remembering the last newline: the split has
       // to land just after one for the chunking to be exact.
@@ -3957,7 +4030,7 @@ function layoutChunked(
         chunkRuns.push(
           text === item.run.text ? item.run : { ...item.run, text },
         );
-        chunkSpans.add(docStart, text.length, item.box);
+        chunkSpans.addText(item, done);
         chars = taken;
         hardLines = lines2;
         break;
@@ -3973,17 +4046,17 @@ function layoutChunked(
         const next = text.indexOf('\n', i);
         const end = next < 0 ? text.length : next + 1;
         chunkRuns.push({ ...item.run, text: text.slice(0, end) });
-        chunkSpans.add(docStart, end, item.box);
+        chunkSpans.addText(item, done, done + end);
         flush();
-        docStart += end;
+        done += end;
         text = text.slice(end);
         continue;
       }
       const cut = lastBreak + 1;
       chunkRuns.push({ ...item.run, text: text.slice(0, cut) });
-      chunkSpans.add(docStart, cut, item.box);
+      chunkSpans.addText(item, done, done + cut);
       flush();
-      docStart += cut;
+      done += cut;
       text = text.slice(cut);
     }
   }
@@ -4096,10 +4169,7 @@ function layoutBreakSpaces(
         hi - lo,
         item.control ? null : item.box,
       );
-      if (keepsBreakSpaces(item)) {
-        const piece = own[at];
-        own[at] = { ...piece, text: piece.text.replace(/ /g, '\u00a0') };
-      }
+      if (keepsBreakSpaces(item)) own[at] = keptRun(own[at]);
       at += 1;
     }
     // a layout of its own, which two lines of the same text would share
@@ -4117,6 +4187,18 @@ function layoutBreakSpaces(
     from = to;
   }
   return { lines, height: y, width: widest };
+}
+
+/** A run as a `break-spaces` line is laid out: its spaces as no-break
+ *  spaces, which an engine measures, aligns and never hangs, and its text as
+ *  written beside it, which says where it breaks (`widestPiece`). */
+function keptRun(run: TextRun): TextRun {
+  if (!run.text.includes(' ')) return run;
+  return {
+    ...run,
+    text: run.text.replace(/ /g, '\u00a0'),
+    asWritten: run.text,
+  } as DocumentRun;
 }
 
 /** Whether a text of a paragraph breaks where UAX #14 does not say: the
@@ -4143,10 +4225,16 @@ function breaksOwnWay(items: readonly Item[]): boolean {
 /** Whether a box's text is in the Chinese or Japanese writing system, by
  *  its content language (`CJK_WRITING`). */
 function writtenInCjk(box: Box): boolean {
+  return CJK_WRITING.test(contentLanguage(box));
+}
+
+/** The content language of a box's text: its element's, or the nearest
+ *  one's around it. */
+function contentLanguage(box: Box): string {
   for (let at: Box | null = box; at; at = at.parent) {
-    if (at.el) return CJK_WRITING.test(languageOf(at.el));
+    if (at.el) return languageOf(at.el);
   }
-  return false;
+  return '';
 }
 
 /**
@@ -4389,10 +4477,7 @@ function layoutOwnBreaks(
       );
       // the spaces `break-spaces` keeps as no-break spaces, which an
       // engine measures, aligns and never hangs (`layoutBreakSpaces`)
-      if (rules[k].breakSpaces) {
-        const run = own[piece];
-        own[piece] = { ...run, text: run.text.replace(/ /g, '\u00a0') };
-      }
+      if (rules[k].breakSpaces) own[piece] = keptRun(own[piece]);
       piece += 1;
     }
     // a layout of its own, as a `break-spaces` line is
@@ -5225,6 +5310,14 @@ function finishLine(
         own = Math.min(own, room.ascent);
         under = Math.min(under, room.descent);
       }
+    }
+    // and no shorter than the first font of each box it is in
+    const fontsOwn = boxed?.deep
+      ? boxFonts(boxed, open.texts[i], natural)
+      : null;
+    if (fontsOwn) {
+      own = Math.max(own, fontsOwn.ascent);
+      under = Math.max(under, fontsOwn.descent);
     }
     // and no shorter than the fonts on it reach, where every box's line
     // height is `normal` (`reachOfFonts`)
@@ -6318,6 +6411,29 @@ export function centralBaseline(style: ComputedStyle): boolean {
   );
 }
 
+/** Whether the lines being laid out have the central baseline for their
+ *  dominant one, which their leading is shared about (`ascentOnLine`). */
+let centralLines = false;
+
+/** What `lay` comes to with `centralLines` as `style` has it. What an
+ *  atomic on a line holds is laid out in the middle of that line, in a
+ *  writing mode of its own. */
+export function withCentralLines<T>(style: ComputedStyle, lay: () => T): T {
+  const was = centralLines;
+  centralLines = hasCentralLines(style);
+  try {
+    return lay();
+  } finally {
+    centralLines = was;
+  }
+}
+
+/** Whether a line in `style` has the central baseline for its dominant one:
+ *  a vertical one whose text is not set sideways. */
+function hasCentralLines(style: ComputedStyle): boolean {
+  return style.writingMode !== 'horizontal-tb' && centralBaseline(style);
+}
+
 /** How far a vertical box's dominant baseline is above the alphabetic one
  *  its frame lays its lines out on: the central one's lift where its text
  *  is not set sideways (`centralBaseline`), and none for a horizontal box,
@@ -6340,19 +6456,26 @@ function offCentre(fonts: FontsLike, box: Box): boolean {
   );
 }
 
-/** How far a font's central baseline is above its alphabetic one: half
- *  way between its ascent and its descent. */
+/** How far a font's central baseline is above its alphabetic one
+ *  (`liftOf`). */
 function centralLift(fonts: FontsLike, style: ComputedStyle): number {
-  const face = faceExtent(fonts, style);
-  return (face.ascent - face.descent) / 2;
+  return liftOf(faceExtent(fonts, style));
+}
+
+/** A face's reach about its baseline as a line with a central one takes it
+ *  (`ascentOnLine`). */
+function wholePixels(face: InlineDecoration): InlineDecoration {
+  return {
+    ascent: Math.round(face.ascent),
+    descent: Math.round(face.descent),
+  };
 }
 
 /** How far an atomic set by its middle on its parent's central baseline is
  *  raised above the parent's alphabetic one (`atomicRaise`). */
 function centred(fonts: FontsLike, box: Box, parent: ComputedStyle): number {
   const h = box.height + box.marginTop + box.marginBottom;
-  const face = faceExtent(fonts, parent);
-  return (face.ascent - face.descent) / 2 + h / 2 - atomicBaseline(box);
+  return centralLift(fonts, parent) + h / 2 - atomicBaseline(box);
 }
 
 /**
@@ -7831,6 +7954,40 @@ function pushControls(
 /** The controls that open an embedding, an override or an isolate. */
 const OPENS = /^[‪‫‭‮⁦-⁨]$/;
 
+/** Whether a control opens an isolate, which a PDI closes. */
+function opensIsolate(control: string): boolean {
+  return control >= '\u2066' && control <= '\u2068';
+}
+
+/** `open`, the controls open so far, with one more of the paragraph's
+ *  taken in. */
+function trackControl(
+  open: Extract<Item, { kind: 'text' }>[],
+  item: Extract<Item, { kind: 'text' }>,
+): void {
+  const c = item.run.text;
+  if (OPENS.test(c)) {
+    open.push(item);
+    return;
+  }
+  // a PDF closes the last embedding or override, a PDI the last isolate and
+  // all opened after it; any other mark closes nothing
+  const pdi = c === '\u2069';
+  if (!pdi && c !== '\u202c') return;
+  for (let k = open.length - 1; k >= 0; k -= 1) {
+    const isolate = opensIsolate(open[k].run.text);
+    if (pdi && isolate) {
+      open.length = k;
+      return;
+    }
+    if (!pdi) {
+      // no further out than the isolate it is in
+      if (!isolate) open.splice(k, 1);
+      return;
+    }
+  }
+}
+
 /**
  * The bidi controls open at each forced break opened again after it. A
  * line feed is a paragraph separator to UAX #9, which ends every
@@ -7842,34 +7999,15 @@ const OPENS = /^[‪‫‭‮⁦-⁨]$/;
  * again, a copy of the item that opened it, at no document index.
  */
 function reopenAfterBreaks(items: Item[]): void {
-  let open: Extract<Item, { kind: 'text' }>[] | null = null;
+  const open: Extract<Item, { kind: 'text' }>[] = [];
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     if (item.kind !== 'text') continue;
     if (item.control) {
-      const c = item.run.text;
-      if (OPENS.test(c)) (open ??= []).push(item);
-      else if (open?.length) {
-        // a PDF closes the last embedding or override, a PDI the last
-        // isolate and all opened after it
-        const pdi = c === '⁩';
-        for (let k = open.length - 1; k >= 0; k -= 1) {
-          const kind = open[k].run.text;
-          const isolate = kind >= '⁦' && kind <= '⁨';
-          if (pdi && isolate) {
-            open.length = k;
-            break;
-          }
-          if (!pdi) {
-            // no further out than the isolate it is in
-            if (!isolate) open.splice(k, 1);
-            break;
-          }
-        }
-      }
+      trackControl(open, item);
       continue;
     }
-    if (!open?.length) continue;
+    if (!open.length) continue;
     const text = item.run.text;
     const at = text.indexOf('\n');
     if (at < 0) continue;
@@ -7896,6 +8034,122 @@ function reopenAfterBreaks(items: Item[]): void {
     i += again.length;
   }
 }
+
+/**
+ * A paragraph's items with a soft hyphen at each place `hyphens: auto` may
+ * break a word (CSS Text 3, 5.4), which the engine then breaks at, and ends
+ * the line in a hyphen, as at one the author wrote. New items, where any
+ * word has a place, and the same ones where none does. Inside a run, and
+ * not a run of its own: a line's width is its runs' parts of it each rounded
+ * up (`PARAGRAPH_FIT`), and a word cut at each place no longer fitted the
+ * room it fits.
+ *
+ * Text that breaks where UAX #14 does not say goes its own way
+ * (`breaksOwnWay`), with no hyphen in it, and nothing is hyphenated by an
+ * engine that would draw none (`drawsHyphens`).
+ */
+function hyphenated(items: Item[], fonts: FontsLike): Item[] {
+  const auto = items.find(
+    (item): item is Extract<Item, { kind: 'text' }> =>
+      isText(item) &&
+      !item.control &&
+      item.box.style.passiveInherited['hyphens'] === 'auto',
+  );
+  if (!auto || breaksOwnWay(items) || !drawsHyphens(fonts, auto.run)) {
+    return items;
+  }
+  let out: Item[] | null = null;
+  for (let i = 0; i < items.length; i += 1) {
+    // the text to the next thing that is none, which a word may run through
+    const from = i;
+    let text = '';
+    const ends: number[] = [];
+    for (; i < items.length; i += 1) {
+      const item = items[i];
+      if (!isText(item) || item.control) break;
+      text += item.run.text;
+      ends.push(text.length);
+    }
+    if (!text) continue;
+    const said = new Map<number, ReturnType<typeof hyphenation>>();
+    let k = 0;
+    const itemAt = (offset: number): number => {
+      while (k > 0 && offset < ends[k - 1]) k -= 1;
+      while (offset >= ends[k]) k += 1;
+      return k;
+    };
+    const places = hyphenPlaces(text, (offset) => {
+      const n = itemAt(offset);
+      let known = said.get(n);
+      if (known === undefined) {
+        const item = items[from + n] as Extract<Item, { kind: 'text' }>;
+        known = hyphenation(item);
+        said.set(n, known);
+      }
+      return known;
+    });
+    if (!places.length) continue;
+    out ??= items.slice();
+    let next = 0;
+    let start = 0;
+    ends.forEach((end, n) => {
+      const item = items[from + n] as Extract<Item, { kind: 'text' }>;
+      let own = '';
+      let at = start;
+      const hyphens: number[] = [];
+      // one between two items is the end of the first, whose style it has
+      for (; next < places.length && places[next] <= end; next += 1) {
+        own += text.slice(at, places[next]);
+        hyphens.push(own.length);
+        own += '\u00ad';
+        at = places[next];
+      }
+      if (hyphens.length) {
+        own += text.slice(at, end);
+        const run = { ...item.run, text: own };
+        out![from + n] = { ...item, run, length: own.length, hyphens };
+      }
+      start = end;
+    });
+  }
+  return out ?? items;
+}
+
+const DRAWS_HYPHENS = new WeakMap<object, boolean>();
+
+/** Whether an engine ends a line it breaks at a soft hyphen in a hyphen, as
+ *  ntk's does from 8.30.0 and no native one does yet: asked of it once. */
+function drawsHyphens(fonts: FontsLike, { family }: TextRun): boolean {
+  const engine = fonts.engine ?? fonts;
+  let draws = DRAWS_HYPHENS.get(engine);
+  if (draws === undefined) {
+    const { lines } = fonts.layout(
+      [{ text: 'a\u00ada', family, size: 16 }],
+      {},
+      { maxWidth: 1, overflowWrap: 'normal' },
+    );
+    const runs = (lines[0] as { runs?: readonly { hyphen?: boolean }[] })?.runs;
+    draws = lines.length === 2 && !!runs?.some((run) => run.hyphen);
+    DRAWS_HYPHENS.set(engine, draws);
+  }
+  return draws;
+}
+
+/** What hyphenates a text item, and its limits: null where its `hyphens` is
+ *  not `auto`, it does not wrap, or its language has no patterns. */
+function hyphenation(
+  item: Extract<Item, { kind: 'text' }>,
+): { language: Hyphenator; limits: HyphenLimits } | null {
+  const { style } = item.box;
+  const inherited = style.passiveInherited;
+  if (inherited['hyphens'] !== 'auto' || !wraps(style)) return null;
+  const language = hyphenatorFor(contentLanguage(item.box));
+  if (!language) return null;
+  const said = passiveValue(inherited, 'hyphenate-limit-chars');
+  return { language, limits: hyphenLimits(said, language.after) };
+}
+
+const NO_HYPHENS: readonly number[] = [];
 
 function hasControls(items: Item[]): boolean {
   for (const item of items)
@@ -8545,17 +8799,34 @@ export function faceExtentOf(
 }
 
 function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
+  const { byStyle } = faceExtentsOf(fonts);
+  let extent = byStyle.get(style);
+  if (extent) return extent;
+  extent = exactExtent(fonts, style);
+  // about a central baseline, in whole pixels (`ascentOnLine`)
+  if (hasCentralLines(style)) extent = wholePixels(extent);
+  byStyle.set(style, extent);
+  return extent;
+}
+
+/** What `FACE_EXTENTS` keeps for a font manager. */
+function faceExtentsOf(fonts: FontsLike) {
   let cache = FACE_EXTENTS.get(fonts);
   if (!cache) {
     cache = { byStyle: new WeakMap(), byFace: new Map() };
     FACE_EXTENTS.set(fonts, cache);
   }
-  let extent = cache.byStyle.get(style);
-  if (extent) return extent;
+  return cache;
+}
+
+/** A style's face's ascent and descent as the face has them, whatever its
+ *  lines' dominant baseline is. */
+function exactExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
+  const { byFace } = faceExtentsOf(fonts);
   // the font the text is set in, at the size `font-size-adjust` sets it
   const size = style.textSize;
   const key = `${style.fontFamily}|${size}|${style.fontWeight}|${style.fontStyle}`;
-  extent = cache.byFace.get(key);
+  let extent = byFace.get(key);
   if (!extent) {
     try {
       const m = fonts
@@ -8569,10 +8840,9 @@ function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
     } catch {
       extent = { ascent: size * 0.8, descent: size * 0.2 };
     }
-    if (cache.byFace.size > 64) cache.byFace.clear();
-    cache.byFace.set(key, extent);
+    if (byFace.size > 64) byFace.clear();
+    byFace.set(key, extent);
   }
-  cache.byStyle.set(style, extent);
   return extent;
 }
 
@@ -8706,7 +8976,7 @@ function firstLineSetting(
     // css-pseudo/first-line-line-height-002)
     strut: strut && own,
     lifts: new Lifts(fonts, style, of),
-    boxed: { fonts, styleOf: of },
+    boxed: { fonts, styleOf: of, deep: true },
     justify: justify && {
       ...justify,
       base,
@@ -8866,8 +9136,14 @@ function firstLineColour(
  * spaces, and its inline boxes' edges and its atomics as the room they
  * take, wrapped where the block wraps, and read again with each tab at
  * its stop, since a tab moves what follows it and so may move a break,
- * until the tabs land where they were set from. Floats are left out, and
- * a right-to-left line sets its tabs a space wide.
+ * until the tabs land where they were set from. A stop is as far from the
+ * block's own edge whatever is there: the float the first line starts
+ * beside moves its tabs (`beside`), and a tab in a ruby is of the line
+ * around the ruby (`origin`).
+ *
+ * A line of a right-to-left paragraph has its stops from its right. And a
+ * tab is a segment separator to UAX #9 (rule L1), at the paragraph's own
+ * level whatever embedding it is in, which a space is not (`tabsApart`).
  *
  * Read off each tab's run, which the tab is given of its own, and not off
  * a caret: CoreText puts a caret after a spaced glyph part of the way
@@ -8881,12 +9157,14 @@ function setTabs(
   indent: number,
   /** The width a line wraps at, where the block wraps. */
   width?: number,
+  /** How far the block is from the edge its stops are counted from. */
+  origin = 0,
+  /** And its first line from the block's own. */
+  beside = 0,
 ): void {
   const rtl = block.direction === 'rtl';
-  const space =
-    advanceOf(fonts, fontOf(block), ' ') +
-    block.letterSpacing +
-    block.wordSpacing;
+  tabsApart(items, rtl);
+  const space = spaceOf(fonts, block) + block.letterSpacing + block.wordSpacing;
   // a tab's own `tab-size` (CSS Text 3, 4.2: it applies to text), in
   // the block's spaces
   const everyFor = (style: ComputedStyle): number =>
@@ -8909,6 +9187,7 @@ function setTabs(
       everyFor,
       half,
       rtl,
+      (line) => origin + (line === 0 ? beside : 0),
     );
     let same = next.size === extra.size;
     for (const [unit, by] of next) {
@@ -8963,6 +9242,115 @@ function setTabs(
   items.splice(0, items.length, ...out);
 }
 
+/** Where the stops of a block's tabs are counted from, how far before its
+ *  own start: a ruby column's base is laid out on its own, and its text is
+ *  in the line the ruby is in (`placeRubyTabs` in block.ts). */
+export const TAB_ORIGINS = new WeakMap<Box, number>();
+
+/** How far from its block's edge the first line starts, where a float is
+ *  beside it: one before the block, or ahead of the line's own content,
+ *  which is placed when the line is (`InlineOptions.floatBoxes`). */
+function besideTabs(
+  items: readonly Item[],
+  block: ComputedStyle,
+  options: InlineOptions,
+): number {
+  const rtl = block.direction === 'rtl';
+  const band = bandAt(options, 0, 1);
+  let beside = rtl ? options.width - band.right : band.left;
+  if (!Number.isFinite(beside)) beside = 0;
+  // with none to place, they were by an earlier pass, and are in the band
+  if (!options.floatBoxes) return beside;
+  for (const item of items) {
+    if (item.kind === 'edge') continue;
+    if (item.kind !== 'float') break;
+    if (item.box.style.float !== (rtl ? 'right' : 'left')) continue;
+    beside += options.floatBoxes.size(item.box);
+  }
+  return beside;
+}
+
+/**
+ * How wide a block's space is: its first face's that has one. An engine
+ * draws a space in the first of a list whether it has one or not, whose
+ * missing glyph is any width, and `tab-size` counted by that (WPT's
+ * tab-size-integer-005).
+ */
+function spaceOf(fonts: FontsLike, block: ComputedStyle): number {
+  const face = fontOf(block);
+  const has = (family: string): boolean => {
+    const found = fonts.match(family, face as never) as {
+      hasGlyph?(point: number): boolean;
+    } | null;
+    return typeof found?.hasGlyph !== 'function' || found.hasGlyph(0x20);
+  };
+  if (!has(face.family!)) {
+    const family = splitCommas(face.family!).find((name) => has(name.trim()));
+    if (family)
+      return advanceOf(fonts, { ...face, family: family.trim() }, ' ');
+  }
+  return advanceOf(fonts, face, ' ');
+}
+
+/**
+ * Each tab of a paragraph that may turn on a line at the paragraph's own
+ * level, as UAX #9 has a segment separator (rule L1): out of whatever
+ * embeddings and isolates it is in, which are closed before it and opened
+ * again after, and with a mark of the paragraph's direction before it, so
+ * that the space it is laid out as goes the paragraph's way between two
+ * words that go the other. In an isolate that reads right to left, a tab
+ * before a number was drawn after it (WPT's bidi-tab-001).
+ */
+function tabsApart(items: Item[], rtl: boolean): void {
+  if (
+    !rtl &&
+    !items.some(
+      (i) => i.kind === 'text' && (i.control || RTL_TEXT.test(i.run.text)),
+    )
+  ) {
+    return;
+  }
+  const open: Extract<Item, { kind: 'text' }>[] = [];
+  const out: Item[] = [];
+  for (const item of items) {
+    if (item.kind !== 'text') {
+      out.push(item);
+      continue;
+    }
+    if (item.control) trackControl(open, item);
+    const { text } = item.run;
+    if (item.control || !text.includes('\t')) {
+      out.push(item);
+      continue;
+    }
+    const piece = (from: number, to: number): void => {
+      if (to <= from) return;
+      out.push({
+        ...item,
+        run: { ...item.run, text: text.slice(from, to) },
+        start: item.start + from,
+        length: to - from,
+      });
+    };
+    let done = 0;
+    for (let p = text.indexOf('\t'); p >= 0; p = text.indexOf('\t', p + 1)) {
+      piece(done, p);
+      const start = item.start + p;
+      const closing = open
+        .map((o) => (opensIsolate(o.run.text) ? '\u2069' : '\u202c'))
+        .reverse()
+        .join('');
+      const mark = rtl ? '\u200f' : '\u200e';
+      pushControls(out, closing + mark, item.box, start);
+      piece(p, p + 1);
+      for (const o of open) out.push({ ...o, start: start + 1 });
+      done = p + 1;
+    }
+    piece(done, text.length);
+  }
+  items.splice(0, items.length, ...out);
+}
+
 /**
  * Where each tab of a paragraph reaches its stop, laid out with the tabs
  * spaced out by `extra` past the space each is laid out as, and wrapped at
@@ -8979,6 +9367,8 @@ function tabAdvances(
   everyFor: (style: ComputedStyle) => number,
   half: number,
   rtl: boolean,
+  /** How far a line starts from the edge the stops are counted from. */
+  startOf: (line: number) => number,
 ): Map<number, number> {
   // the paragraph as it will be laid out, an inline box's edges and an
   // atomic as the room they take, each tab a run of its own
@@ -9042,9 +9432,15 @@ function tabAdvances(
   /** Where each tab starts, by its place in the layout's text. */
   const found = new Map<number, { x: number; line: number }>();
   natural.lines.forEach((line, i) => {
-    for (const run of line.runs ?? []) {
-      if (tabs.has(run.start))
-        found.set(run.start, { x: line.x + run.x, line: i });
+    const runs = line.runs ?? [];
+    // where a line read from its right starts, the spaces it ends on
+    // hanging past its left
+    let right = 0;
+    if (rtl) for (const run of runs) right = Math.max(right, run.x + run.width);
+    for (const run of runs) {
+      if (!tabs.has(run.start)) continue;
+      const x = rtl ? right - run.x - run.width : line.x + run.x;
+      found.set(run.start, { x, line: i });
     }
   });
   let offsets: number[] | null | undefined;
@@ -9055,7 +9451,9 @@ function tabAdvances(
   for (const [unit, item] of tabs) {
     const own = extra.get(unit - lead) ?? 0;
     let advance = 0;
-    if (!rtl) {
+    // a line read from its right whose engine says nothing of its runs
+    // sets its tabs a space wide
+    if (!rtl || found.has(unit)) {
       let caret = found.get(unit);
       if (!caret) {
         // an engine that says nothing of its runs has a caret to go by
@@ -9077,6 +9475,7 @@ function tabAdvances(
       const x =
         caret.x +
         before +
+        startOf(caret.line) +
         (caret.line === 0 && width === undefined ? indent : 0);
       const every = everyFor(item.box.style);
       let stop = x;
@@ -9324,6 +9723,15 @@ function shortOfStrut(
     ) {
       return true;
     }
+    const fonts =
+      boxed?.deep && text && natural ? boxFonts(boxed, text, natural) : null;
+    if (
+      fonts &&
+      (ascent < fonts.ascent - 0.5 ||
+        line.height - ascent < fonts.descent - 0.5)
+    ) {
+      return true;
+    }
   }
   return liftsApart(lines);
 }
@@ -9378,6 +9786,11 @@ function restrutLines(
         own = Math.max(own, reach.ascent);
         under = Math.max(under, reach.descent);
       }
+    }
+    const fontsOwn = boxed?.deep ? boxFonts(boxed, text, natural) : null;
+    if (fontsOwn) {
+      own = Math.max(own, fontsOwn.ascent);
+      under = Math.max(under, fontsOwn.descent);
     }
     const ascent = holds ? Math.max(holds.ascent, own) : own;
     const descent = holds ? Math.max(holds.descent, under) : under;
@@ -9438,6 +9851,82 @@ function reachOfFonts(
 }
 
 /**
+ * How far the first fonts of the inline boxes a text is in reach about its
+ * baseline, those of a `normal` line height, the boxes around them as well:
+ * such a box is as tall as its first available font's line whatever its
+ * letters are set in (CSS 2.1 10.8.1), and the fonts they fell back to only
+ * add to it. An engine's line is as tall as the fonts it set letters in, so
+ * a word its box's large font has none of stood on a line of the fallback's
+ * height (WPT's size-adjust-unicode-range-system-fallback). Null where no
+ * box says any.
+ */
+function boxFonts(
+  boxed: BoxRooms,
+  text: LineText,
+  natural: TextLayoutLike['lines'][number],
+): InlineDecoration | null {
+  let ascent = -Infinity;
+  let descent = -Infinity;
+  let seen: Box | null = null;
+  for (const run of natural.runs) {
+    const parent = text.spans.boxAt?.(run.start)?.parent ?? null;
+    if (parent === seen) continue;
+    seen = parent;
+    for (let at = parent; at?.kind === 'inline'; at = at.parent) {
+      const style = boxed.styleOf(at);
+      // one raised off the baseline is `Lifts`' to place
+      if (style.verticalAlign !== 'baseline') break;
+      if (style.lineHeight !== 'normal') continue;
+      const room = strutOf(boxed.fonts, style);
+      ascent = Math.max(ascent, room.ascent);
+      descent = Math.max(descent, room.descent);
+    }
+  }
+  return ascent === -Infinity ? null : { ascent, descent };
+}
+
+/** Whether a text is in an inline box of a `normal` line height whose first
+ *  font reaches past the block's strut (`BoxRooms.deep`). Asked of every
+ *  text of every paragraph, so a box in its block's font is past at once
+ *  and any other answer is kept on its style, as `ownsLeading`'s is. */
+function inDeeperBox(fonts: FontsLike, block: Box, text: Box): boolean {
+  const outer = block.style;
+  for (let at = text.parent; at && at !== block; at = at.parent) {
+    if (at.kind !== 'inline') break;
+    const style = at.style;
+    if (
+      style.lineHeight !== 'normal' ||
+      (outer.lineHeight === 'normal' &&
+        style.textSize === outer.textSize &&
+        style.fontFamily === outer.fontFamily &&
+        style.fontWeight === outer.fontWeight &&
+        style.fontStyle === outer.fontStyle)
+    ) {
+      continue;
+    }
+    let known = DEEPER.get(style);
+    if (!known || known.block !== outer || known.fonts !== fonts) {
+      const own = strutOf(fonts, style);
+      const holds = strutOf(fonts, outer);
+      known = {
+        fonts,
+        block: outer,
+        deeper:
+          own.ascent > holds.ascent + 0.5 || own.descent > holds.descent + 0.5,
+      };
+      DEEPER.set(style, known);
+    }
+    if (known.deeper) return true;
+  }
+  return false;
+}
+
+const DEEPER = new WeakMap<
+  ComputedStyle,
+  { fonts: FontsLike; block: ComputedStyle; deeper: boolean }
+>();
+
+/**
  * Whether a run of a line is the bidi controls alone that an inline box's
  * `unicode-bidi` opens and closes it with, which are no box's text: they
  * take no room on the line, and say nothing of how tall a box's text is.
@@ -9459,6 +9948,10 @@ function controlsAlone(run: { span?: unknown }): boolean {
 interface BoxRooms {
   fonts: FontsLike;
   styleOf: (box: Box) => ComputedStyle;
+  /** Whether some text may be in an inline box of a `normal` line height
+   *  whose first font is taller than the block's line (`inDeeperBox`), so
+   *  that a line is asked for its boxes' own fonts (`boxFonts`). */
+  deep: boolean;
 }
 
 /** How far a text's room may differ from its boxes' before it counts. */
@@ -9651,8 +10144,9 @@ function smallCapsPieces(
 
 /**
  * The characters a vertical line sets upright (CSS Writing Modes 4, 5.1):
- * every one but white space under `text-orientation: upright`, and under
- * `mixed` those whose orientation is upright (`uprightInMixed`); none in a
+ * every one under `text-orientation: upright`, a space among them where its
+ * face says how long one is down a line (`spaceDown`), and under `mixed`
+ * those whose orientation is upright (`uprightInMixed`); none in a
  * `sideways-*` mode or under `sideways`, whose glyphs the frame's turn sets
  * on their sides. Each is a run of its own, with a mark or a joiner after
  * it, spaced out to an em, which is how far a vertical line advances over
@@ -9954,6 +10448,12 @@ function uprightPieces(
   const own = item.run.letterSpacing ?? 0;
   let from = 0;
   let any = false;
+  let spaces: boolean | null = null;
+  /** Whether the face says how long a space is down a line, which a browser
+   *  steps it by, and draws what glyph it has for one: most have none, and
+   *  a space is as long there as across. */
+  const spaceDown = (): boolean =>
+    (spaces ??= cellLengthOf(cellGlyph(fonts, item.run, ' ')) !== null);
   const piece = (to: number, upright: boolean): void => {
     if (to === from) return;
     const chars = text.slice(from, to);
@@ -9972,7 +10472,7 @@ function uprightPieces(
       const features = withoutAlternates(item.run.features);
       const glyphRun =
         features === item.run.features ? item.run : { ...item.run, features };
-      const glyph = uprightGlyph(fonts, glyphRun, chars);
+      const glyph = cellGlyph(fonts, glyphRun, chars);
       // as long down the line as the face's vertical advance for it, which
       // its `vmtx` says, and an em where it has none (CSS Writing Modes 4,
       // 5.1), and a hair under, which the line's rounding of each run's
@@ -9990,11 +10490,40 @@ function uprightPieces(
     pieces.push({ ...item, run, start: item.start + from, length: to - from });
     from = to;
   };
+  // a soft hyphen, which is nothing until a line breaks at it, and then its
+  // hyphen, a cell a character: `hyphenate-character`'s, or the engine's own
+  // choice, which it makes for the run the word ends in
+  const softHyphen = (to: number): void => {
+    const styled: DocumentRun = item.run;
+    const shown = styled.hyphen ?? hyphenOf(fonts, styled);
+    const run: DocumentRun = { ...styled, text: '\u00ad' };
+    const glyphs = Array.from(shown, (ch) => uprightGlyph(fonts, item.run, ch));
+    if (glyphs.length) {
+      const length = glyphs.reduce((n, g) => n + (cellLengthOf(g) ?? em), 0);
+      const room = length - advanceOf(fonts, face, shown);
+      run.hyphen = shown;
+      run.letterSpacing = own + room / glyphs.length - HAIR;
+      setHyphenGlyphs(run, glyphs);
+    }
+    pieces.push({ ...item, run, start: item.start + from, length: to - from });
+    from = to;
+  };
   for (let at = 0; at < text.length;) {
     const cp = text.codePointAt(at)!;
-    const upright = all ? !SPACE_LIKE.test(text[at]) : uprightInMixed(cp);
+    const upright = all
+      ? !SPACE_LIKE.test(text[at]) ||
+        cp === 0x3000 ||
+        ((cp === 0x20 || cp === 0xa0) && spaceDown())
+      : uprightInMixed(cp);
     let end = at + (cp > 0xffff ? 2 : 1);
     if (!upright) {
+      at = end;
+      continue;
+    }
+    if (all && cp === 0xad) {
+      piece(at, false);
+      softHyphen(end);
+      any = true;
       at = end;
       continue;
     }
@@ -10015,6 +10544,16 @@ function uprightPieces(
   }
   piece(text.length, false);
   return any ? pieces : null;
+}
+
+/** The hyphen a line that breaks at a soft one ends in where the page names
+ *  none, as the engine picks it: U+2010 where the run's font has it, and a
+ *  hyphen-minus where it does not. */
+function hyphenOf(fonts: FontsLike, run: TextRun): string {
+  const face = fonts.match(run.family ?? 'sans-serif', run as never) as {
+    hasGlyph?(point: number): boolean;
+  } | null;
+  return face?.hasGlyph?.(0x2010) ? '\u2010' : '-';
 }
 
 /** White space, which a vertical line sets as it is in any orientation. */
@@ -10093,6 +10632,45 @@ function uprightGlyph(
     kept.set(key, glyph);
   }
   return glyph;
+}
+
+/** What an upright cell of `chars` is drawn from. A layout hangs a space it
+ *  ends on and draws no glyph of it, so a space is laid out with a character
+ *  after it, which is left out — and not as a no-break one, whose glyph is
+ *  another, with no vertical form (WPT's text-orientation-upright-vrl-100). */
+function cellGlyph(
+  fonts: FontsLike,
+  run: TextRun,
+  chars: string,
+): TextLayoutLike {
+  if (chars !== ' ') return uprightGlyph(fonts, run, chars);
+  const laid = uprightGlyph(fonts, run, ' !');
+  let space = SPACE_GLYPHS.get(laid);
+  if (!space) SPACE_GLYPHS.set(laid, (space = firstGlyphOf(laid)));
+  return space;
+}
+
+const SPACE_GLYPHS = new WeakMap<TextLayoutLike, TextLayoutLike>();
+
+/** A layout with its first glyph alone, or as it is where its engine hands
+ *  over no glyphs. */
+function firstGlyphOf(laid: TextLayoutLike): TextLayoutLike {
+  const [line] = laid.lines;
+  const placed = line?.runs[0] as
+    { start: number; run?: { glyphs?: readonly { ax: number }[] } } | undefined;
+  const glyph = placed?.run?.glyphs?.[0];
+  if (!placed || !glyph) return laid;
+  const width = glyph.ax;
+  const first = {
+    ...placed,
+    width,
+    end: placed.start + 1,
+    run: { ...placed.run, glyphs: [glyph], width },
+  };
+  return Object.create(laid, {
+    width: { value: width },
+    lines: { value: [{ ...line, width, runs: [first] }] },
+  }) as TextLayoutLike;
 }
 
 const GLYPHS = new WeakMap<FontsLike, Map<string, TextLayoutLike>>();
@@ -10654,6 +11232,32 @@ class SpanMap {
     this.laidOut += length;
   }
 
+  /** A text item's part of the laid-out text, from `from` to `to` in its
+   *  run, less the soft hyphens in it that are none of the document's
+   *  (`hyphenated`). Answers where in the document it ends. */
+  addText(
+    item: Extract<Item, { kind: 'text' }>,
+    from = 0,
+    to = item.run.text.length,
+  ): number {
+    const box = item.control ? null : item.box;
+    let doc = item.start + from;
+    let at = from;
+    for (const hyphen of item.hyphens ?? NO_HYPHENS) {
+      if (hyphen < from) {
+        doc -= 1;
+        continue;
+      }
+      if (hyphen >= to) break;
+      if (hyphen > at) this.add(doc, hyphen - at, box);
+      doc += hyphen - at;
+      this.add(doc, 1, null);
+      at = hyphen + 1;
+    }
+    if (to > at) this.add(doc, to - at, box);
+    return doc + to - at;
+  }
+
   /** Give a line's text the gaps in its part of the laid-out text, where
    *  it has any. Set after the text is made rather than spread into it: a
    *  spread in an object literal costs every line that has none. */
@@ -10729,7 +11333,7 @@ function segmentFrom(items: Item[], index: number, offset: number): Segment {
     if (item.kind !== 'text') break;
     const text = skip > 0 ? item.run.text.slice(skip) : item.run.text;
     if (text) {
-      spans.add(item.start + skip, text.length, item.control ? null : item.box);
+      spans.addText(item, skip);
       runs.push(skip > 0 ? { ...item.run, text } : item.run);
     }
     skip = 0;
@@ -11114,9 +11718,8 @@ function ellipsized(
   for (const item of items) {
     if (left <= 0) break;
     const length = Math.min(item.run.text.length, left);
-    spans.add(item.start, length, item.control ? null : item.box);
+    at = spans.addText(item, 0, length);
     left -= length;
-    at = item.start + length;
   }
   // one piece, which breaks at none of its spaces: a block ellipsis wider
   // than its line stays on it, and runs past it for `text-overflow` to cut
@@ -11857,13 +12460,29 @@ function sliceRuns(
   for (const run of runs) {
     const next = at + run.text.length;
     if (next > from && at < to) {
-      const text = run.text.slice(Math.max(0, from - at), to - at);
-      out.push(text === run.text ? run : { ...run, text });
+      const lo = Math.max(0, from - at);
+      const hi = Math.min(run.text.length, to - at);
+      out.push(
+        lo === 0 && hi === run.text.length ? run : slicedRun(run, lo, hi),
+      );
     }
     at = next;
     if (at >= to) break;
   }
   return out;
+}
+
+/** A run's text from one code unit to another, and its text as written
+ *  with it where it has one. */
+function slicedRun(run: TextRun, from: number, to: number): TextRun {
+  const written = (run as DocumentRun).asWritten;
+  return written === undefined
+    ? { ...run, text: run.text.slice(from, to) }
+    : ({
+        ...run,
+        text: run.text.slice(from, to),
+        asWritten: written.slice(from, to),
+      } as DocumentRun);
 }
 
 /** Whether anything but whitespace lies past a code-unit offset into the
@@ -12787,7 +13406,11 @@ function justifiedLayout(
   // separators, from the shaping the paragraph keeps — where spacing every
   // space through letter spacing shaped the text again at every width
   const mode = justifyOption(rest, last);
-  if (!chars && engineJustifies(fonts, options, width, mode) && !skip?.size) {
+  if (
+    !chars &&
+    engineJustifies(fonts, runs, options, width, mode) &&
+    !skip?.size
+  ) {
     const out = fonts.layout(runs, base, { ...options, justify: mode });
     LAYOUT_RUNS.set(out, runs);
     return { layout: out, runs };
@@ -12810,9 +13433,12 @@ function justifiedLayout(
 }
 
 /** Whether the engine sets a layout's lines to fill `width` itself: one
- *  that says it takes `justify`, laying out at that width. */
+ *  that says it takes `justify`, laying out at that width. Not text with a
+ *  soft hyphen in it, whose glyph is a space's to ntk 8.31: it opened a gap
+ *  there as between two words (WPT's text-align-justify-shy-001). */
 function engineJustifies(
   fonts: FontsLike,
+  runs: readonly TextRun[],
   options: Parameters<FontsLike['layout']>[2],
   width: number,
   mode: true | 'last' | 'all',
@@ -12821,7 +13447,8 @@ function engineJustifies(
     (fonts.justifies === true ||
       (fonts.justifies === 'rest' && mode === true)) &&
     options.maxWidth !== undefined &&
-    Math.abs(options.maxWidth - width) < 1e-9
+    Math.abs(options.maxWidth - width) < 1e-9 &&
+    !runs.some((run) => run.text.includes('\u00ad'))
   );
 }
 
@@ -12955,18 +13582,22 @@ function naturalLineHeight(fonts: FontsLike, style: ComputedStyle): number {
   }
   const known = cache.byStyle.get(style);
   if (known !== undefined) return known;
-  const key = `${style.fontFamily}|${style.fontSize}|${style.fontWeight}|${style.fontStyle}`;
-  let height = cache.byFace.get(key);
+  // the font the text is set in, at the size `font-size-adjust` sets it, as
+  // its ascent and descent are read (`faceExtent`)
+  const size = style.textSize;
+  const key = `${style.fontFamily}|${size}|${style.fontWeight}|${style.fontStyle}`;
+  // no size is no line, and CoreText reads a size of 0 as twelve points
+  let height = size > 0 ? cache.byFace.get(key) : 0;
   if (height === undefined) {
     try {
       const font = fonts.match(style.fontFamily, {
-        size: style.fontSize,
+        size,
         weight: style.fontWeight,
         style: style.fontStyle,
       });
-      height = faceLineHeight(font.metrics(style.fontSize));
+      height = faceLineHeight(font.metrics(size));
     } catch {
-      height = style.fontSize * 1.2;
+      height = size * 1.2;
     }
     if (cache.byFace.size > 64) cache.byFace.clear();
     cache.byFace.set(key, height);
@@ -12995,17 +13626,23 @@ export function strutOf(
       return NO_EXTENT;
     }
     const target = style.lineHeight as number;
-    const ascent = ascentOnLine(0, 0, target);
+    const ascent = ascentOnLine(0, 0, target, hasCentralLines(style));
     return { ascent, descent: target - ascent };
   }
-  const face = faceExtent(fonts, style);
+  // the exact one, which `ascentOnLine` rounds where it has to
+  const face = exactExtent(fonts, style);
   const target =
     style.lineHeight === 'normal'
       ? naturalLineHeight(fonts, style)
       : style.lineHeightIsLength
         ? (style.lineHeight as number)
         : (style.lineHeight as number) * style.fontSize;
-  const ascent = ascentOnLine(face.ascent, face.descent, target);
+  const ascent = ascentOnLine(
+    face.ascent,
+    face.descent,
+    target,
+    hasCentralLines(style),
+  );
   return { ascent, descent: target - ascent };
 }
 
@@ -13021,12 +13658,32 @@ export function strutOf(
  * 15 and 2px under. Split evenly, that box reached half a pixel above the
  * 12px strut beside it, whose 4px of leading divides, and every such line
  * came out 18.5px tall.
+ *
+ * On a line with a central baseline Blink takes the face's ascent and
+ * descent in whole pixels, and so the baseline (`centralLift`): half a line
+ * of a whole number of pixels, whatever the font. Rounded about the exact
+ * alphabetic one, the central one was up to a pixel off the line's middle,
+ * by another amount in each size of font, and so were the items a flex box
+ * or a grid lines up by it (WPT's flex-align-baseline-001 to -003).
+ *
+ * A line as tall as its face is, which `line-height: normal` makes one, has
+ * no leading to take back, though the face in whole pixels may be taller:
+ * DejaVu Sans is 18.625px tall at 16px, and 15 and 4 in whole ones. Blink's
+ * is 19 there, its normal line whole as well, where ours keeps the engine's
+ * height; taken for a line shorter than its face, it had its text a pixel
+ * out of it.
  */
 export function ascentOnLine(
   ascent: number,
   descent: number,
   height: number,
+  central = centralLines,
 ): number {
+  if (central) {
+    const face = wholePixels({ ascent, descent });
+    const own = ascentOnLine(face.ascent, face.descent, height, false);
+    return height - ascent - descent < -1e-6 ? own : Math.max(own, face.ascent);
+  }
   return ascent + Math.floor((height - ascent - descent) / 2 + 1e-6);
 }
 
