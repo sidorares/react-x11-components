@@ -11039,6 +11039,7 @@ document's order there, which a selection across it shows.
   `math-shift`, `math-depth` and `font-size: math`, which `getComputedStyle`
   reads back; `display: math` on an element that is no MathML element, and on
   a pseudo-element, is `inline` or `block`
+- a calculation in `math-depth` and in its `add()`, to the nearest integer
 - the attributes MathML Core maps to CSS: `dir`, `mathcolor`,
   `mathbackground`, `mathsize`, `displaystyle`, `scriptlevel` and `<mi
 mathvariant="normal">`

@@ -5823,12 +5823,19 @@ export function applyDeclaration(
         style.mathDepth = parent.mathDepth + (compact ? 1 : 0);
         return;
       }
-      const add = /^add\(\s*([+-]?\d+)\s*\)$/.exec(v);
-      if (add) {
-        style.mathDepth = clampDepth(parent.mathDepth + Number(add[1]));
-        return;
-      }
-      if (/^[+-]?\d+$/.test(v)) style.mathDepth = clampDepth(Number(v));
+      const add = /^add\((.*)\)$/s.exec(v);
+      const text = (add ? add[1] : v).trim();
+      // a calculation comes to the nearest integer, the greater of two (CSS
+      // Values 4, 10.9)
+      const n = /^[+-]?\d+$/.test(text)
+        ? Number(text)
+        : isMathFunction(text)
+          ? mathNumberIn(text, ctx)
+          : null;
+      if (n === null || Number.isNaN(n)) return;
+      style.mathDepth = clampDepth(
+        Math.floor(n + 0.5) + (add ? parent.mathDepth : 0),
+      );
       return;
     }
     case 'font-weight': {
