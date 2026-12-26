@@ -11960,6 +11960,14 @@ whole 4×4 and which the render server draws on the GPU (see "A box out of
 the plane is lifted" below): the perspective is `perspectiveAround`, one
 copy of it for both.
 
+**A box drawn through a matrix is painted from its corner as layout alone has
+it, snapped to a pixel, and the shift of its transform is drawn as it is**
+(`snappedCorner`), as browsers draw one. Layout has moved the box by that
+shift (`translationOf`), so anything new that paints a box through its matrix
+takes its origin and its offset from there, or the shift is rounded with the
+corner. And two transforms that come to the same are a rounding error apart, so
+what is cut to whole pixels of a projection allows a hair for it (`HAIR`).
+
 **A 3D rendering context is painted by its root, sorted by depth**
 (`paint3d`, CSS Transforms 2, 4 and 5). A box whose parent in the flat tree
 preserves 3D as used (`preserves3d`: no grouping property flattens it) and

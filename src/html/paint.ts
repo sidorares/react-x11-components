@@ -3536,6 +3536,64 @@ function fragmentRegion(
   return { x, y: top, width: right - x, height: bottom - top };
 }
 
+/**
+ * Where a box drawn through a matrix is painted from. In the window's
+ * coordinates, where the document's origin is the options', the matrix is
+ * T(origin) · matrix · T(-origin). And about an origin moved with the box's
+ * corner to the pixel it is drawn from (`ox`, `oy`): what is painted is
+ * snapped to the pixel grid a box at a time, so a box a fraction of a pixel
+ * down the page is drawn from a whole one, and turned about where it was
+ * laid out it came back off the grid — a square mirrored onto itself showed
+ * a line of what was under it along each side. A browser snaps a transformed
+ * box's corner before its transform the same way.
+ *
+ * Before its transform: the shift of the transform itself, which layout has
+ * moved the box by, is drawn as it is (`dx`, `dy`, the part of it that is no
+ * whole pixel), and what the box holds is painted as it is without it
+ * (`on`). Snapped with the corner, a box turned about an origin off its
+ * plane was drawn half a pixel from the same box turned between two shifts
+ * that come to that (WPT's transform3d-translate3d-001 and
+ * transform3d-translatez-001).
+ */
+function snappedCorner(
+  box: Box,
+  corner: { x: number; y: number },
+  options: PaintOptions,
+): { on: PaintOptions; ox: number; oy: number; dx: number; dy: number } {
+  let on = options;
+  let dx = 0;
+  let dy = 0;
+  // a fragment's is its own matrix's (`fragmentMatrix`)
+  if (corner === box) {
+    const [tx, ty] = translationOf(box);
+    dx = fractionOf(tx);
+    dy = fractionOf(ty);
+    if (dx || dy) {
+      on = {
+        ...options,
+        originX: options.originX - dx,
+        originY: options.originY - dy,
+      };
+    }
+  }
+  const left = corner.x + on.originX;
+  const top = corner.y + on.originY;
+  return {
+    on,
+    ox: on.originX + Math.round(left) - left,
+    oy: on.originY + Math.round(top) - top,
+    dx,
+    dy,
+  };
+}
+
+/** What of a shift is no whole pixel, less what a whole one in single
+ *  precision comes to (`matrixOf`). */
+function fractionOf(shift: number): number {
+  const part = shift - Math.round(shift);
+  return Math.abs(part) < 1e-3 ? 0 : part;
+}
+
 /** `paintTurned`'s box through `matrix`, and only what `region` holds of it
  *  where one is given (`fragmentRegion`). */
 function paintThrough(
@@ -3550,20 +3608,17 @@ function paintThrough(
   /** What of it is painted, drawn in perspective (`paint3d`). */
   cut: PlaneCut | null = null,
 ): void {
-  // In the window's coordinates, where the document's origin is the
-  // options': T(origin) · matrix · T(-origin). And about an origin moved
-  // with the box's corner to the pixel it is drawn from: what is painted is
-  // snapped to the pixel grid a box at a time, so a box a fraction of a
-  // pixel down the page is drawn from a whole one, and turned about where
-  // it was laid out it came back off the grid — a square mirrored onto
-  // itself showed a line of what was under it along each side. A browser
-  // snaps a transformed box's corner before its transform the same way.
-  const left = corner.x + options.originX;
-  const top = corner.y + options.originY;
-  let ox = options.originX + Math.round(left) - left;
-  let oy = options.originY + Math.round(top) - top;
+  const { on, ox, oy, dx, dy } = snappedCorner(box, corner, options);
+  let within = on;
   if (matrix.length === 9) {
-    paintProjected(ctx, box, options, projectionMoved(matrix, ox, oy), cut);
+    const moved = projectionMoved(matrix, ox, oy);
+    paintProjected(
+      ctx,
+      box,
+      within,
+      dx || dy ? projectionAfter([1, 0, 0, 1, dx, dy], moved) : moved,
+      cut,
+    );
     return;
   }
   const [a, b, c, d] = matrix;
@@ -3572,10 +3627,9 @@ function paintThrough(
     b,
     c,
     d,
-    matrix[4] + ox - (a * ox + c * oy),
-    matrix[5] + oy - (b * ox + d * oy),
+    matrix[4] + ox + dx - (a * ox + c * oy),
+    matrix[5] + oy + dy - (b * ox + d * oy),
   ];
-  let within = options;
   // A frame of a writing mode is a quarter turn, which maps whole pixels to
   // whole pixels where its translation is whole. So it is drawn at the
   // translation that puts what it holds exactly where its turn does, made
@@ -4020,6 +4074,22 @@ function paintProjected(
   // hero scrolled out of the viewport is not drawn again for a strip
   if (bound && !meetsProjected(total, box, options, bound)) return;
   const tolerance = TILE_ERROR * (options.scale ?? 1);
+  // what it draws, from the pixel its corner is snapped to: a surface is
+  // made a pixel larger where the corner has a fraction in it, and tiles cut
+  // from that were others than the same box's a fraction away
+  const all = ownBounds(box);
+  const cornerX = box.x + options.originX;
+  const cornerY = box.y + options.originY;
+  const inkX = all.x + options.originX + Math.round(cornerX) - cornerX;
+  const inkY = all.y + options.originY + Math.round(cornerY) - cornerY;
+  const ink: Rect = {
+    x: Math.floor(inkX + HAIR),
+    y: Math.floor(inkY + HAIR),
+    width: 0,
+    height: 0,
+  };
+  ink.width = Math.ceil(inkX + all.width - HAIR) - ink.x;
+  ink.height = Math.ceil(inkY + all.height - HAIR) - ink.y;
   ctx.save();
   try {
     if (undo) {
@@ -4047,6 +4117,7 @@ function paintProjected(
         opacity,
         bound,
         tolerance,
+        ink,
       );
       return;
     }
@@ -4118,6 +4189,7 @@ function paintProjected(
         opacity,
         bound,
         tolerance,
+        ink,
       );
     } finally {
       surface.destroy?.();
@@ -4187,6 +4259,10 @@ function projectionTimes(a: Projection, b: Projection): Projection {
  *  crosses from one tile to the next can be off by where it does. */
 const TILE_ERROR = 0.25;
 
+/** What a transform's arithmetic is off by, and nothing drawn shows, in
+ *  pixels. */
+const HAIR = 1e-4;
+
 /** A tile no wider and no taller than this is not cut again, whatever its
  *  matrix is off by, and past this many tiles none is: only near the
  *  horizon, where a pixel of the device is a field of the surface's. */
@@ -4219,6 +4295,8 @@ function drawProjected(
   opacity: number,
   bound: Rect | null,
   tolerance: number,
+  /** What of the surface is drawn on, where it is larger. */
+  ink: Rect = { x: x0, y: y0, width, height },
 ): void {
   // where the part of it in front of the viewer lands
   let X0 = Infinity;
@@ -4226,10 +4304,10 @@ function drawProjected(
   let X1 = -Infinity;
   let Y1 = -Infinity;
   for (const [x, y] of inFront(p, [
-    [x0, y0],
-    [x0 + width, y0],
-    [x0 + width, y0 + height],
-    [x0, y0 + height],
+    [ink.x, ink.y],
+    [ink.x + ink.width, ink.y],
+    [ink.x + ink.width, ink.y + ink.height],
+    [ink.x, ink.y + ink.height],
   ])) {
     const to = project(p, x, y);
     if (!to) continue;
@@ -4238,10 +4316,12 @@ function drawProjected(
     X1 = Math.max(X1, to[0]);
     Y1 = Math.max(Y1, to[1]);
   }
-  X0 = Math.max(Math.floor(X0), -FIXED_LIMIT);
-  Y0 = Math.max(Math.floor(Y0), -FIXED_LIMIT);
-  X1 = Math.min(Math.ceil(X1), FIXED_LIMIT);
-  Y1 = Math.min(Math.ceil(Y1), FIXED_LIMIT);
+  // on the pixel an edge is a hair from: two transforms that come to the same
+  // are that far apart, and with a pixel more to cut one had other tiles
+  X0 = Math.max(Math.floor(X0 + HAIR), -FIXED_LIMIT);
+  Y0 = Math.max(Math.floor(Y0 + HAIR), -FIXED_LIMIT);
+  X1 = Math.min(Math.ceil(X1 - HAIR), FIXED_LIMIT);
+  Y1 = Math.min(Math.ceil(Y1 - HAIR), FIXED_LIMIT);
   // The tiles are cut from all of it, whatever the bound, and those the
   // bound misses are passed over before they are cut again: a paint of part
   // of the box draws the very tiles a paint of all of it does there. Cut
@@ -11786,7 +11866,8 @@ function pushContextClips(
           ctx.save();
           pushed += 1;
           ctx.transform!(...through);
-          if (pushEdgeClip(ctx, clipEdge(at, options))) pushed += 1;
+          const { on } = snappedCorner(at, at, options);
+          if (pushEdgeClip(ctx, clipEdge(at, on))) pushed += 1;
           ctx.transform!(...back);
         }
       }
@@ -11800,18 +11881,15 @@ function pushContextClips(
  *  coordinates, about its corner snapped to the pixel grid, as
  *  `paintThrough` draws it. */
 function throughOf(box: Box, options: PaintOptions, matrix: Matrix): Matrix {
-  const left = box.x + options.originX;
-  const top = box.y + options.originY;
-  const ox = options.originX + Math.round(left) - left;
-  const oy = options.originY + Math.round(top) - top;
+  const { ox, oy, dx, dy } = snappedCorner(box, box, options);
   const [a, b, c, d] = matrix;
   return [
     a,
     b,
     c,
     d,
-    matrix[4] + ox - (a * ox + c * oy),
-    matrix[5] + oy - (b * ox + d * oy),
+    matrix[4] + ox + dx - (a * ox + c * oy),
+    matrix[5] + oy + dy - (b * ox + d * oy),
   ];
 }
 

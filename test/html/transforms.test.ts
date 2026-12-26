@@ -843,6 +843,41 @@ metric(
 );
 
 metric(
+  'the shift a transform comes to is drawn as it is, and not to a whole pixel with the corner of its box',
+  async () => {
+    // the same turn, about an origin off the plane and between two shifts
+    // (WPT's transform3d-translatez-001 and transform3d-translate3d-001)
+    const box = (style: string, around = '') =>
+      `<div style="height:80px;${around}"><div style="width:40px;` +
+      `height:40px;background:#0000ff;color:#ff0000;${style}">Tx</div></div>`;
+    for (const around of ['', 'perspective:1000px;perspective-origin:0 0']) {
+      const { result } = await render(
+        PAGE +
+          box(
+            'transform:translate3d(10px,30px,-10px) rotateX(45deg) ' +
+              'translate3d(-10px,-30px,10px);transform-origin:0 0 0',
+            around,
+          ) +
+          box(
+            'transform:rotateX(45deg);transform-origin:10px 30px -10px',
+            around,
+          ),
+      );
+      await act();
+      const region = { x: 0, y: 0, width: 60, height: 80 };
+      const one = await pixelsIn(result.ctx, region);
+      const two = await pixelsIn(result.ctx, { ...region, y: 80 });
+      let off = 0;
+      for (let i = 0; i < one.length; i += 1) {
+        off = Math.max(off, Math.abs(one[i] - two[i]));
+      }
+      assert.ok(off <= 1, `${off} levels apart, ${around || 'flat'}`);
+      cleanup();
+    }
+  },
+);
+
+metric(
   'a large picture drawn small in a turned box far across a wide window is drawn',
   async () => {
     // ntk draws an image under a matrix through a transform the server
