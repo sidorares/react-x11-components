@@ -148,7 +148,9 @@ async function scene(
           return { kind: 'script' as const, text: found };
         }
         const text = found.body ?? '';
-        return settle(found.after ?? 0).then(() => ({
+        // no `settle`, whose `act` begun inside a render stays open for every
+        // test after this one
+        return new Promise((r) => setTimeout(r, found.after ?? 0)).then(() => ({
           kind: 'script' as const,
           text,
         }));
