@@ -22392,15 +22392,27 @@ export function installDom(
     // a frame taken out of the document discards its navigable, and the
     // proxy stays the window it was (HTML 7.2.3): asked of the host, a frame
     // with no document was given a new `about:blank`, whose window the
-    // proxy then was (WPT's document-attribute.window)
-    let last: Any = null;
+    // proxy then was (WPT's document-attribute.window). Another realm's
+    // window is held weakly: this proxy is reached for as long as the page
+    // lives — by the frame's first document, which is kept for good — so
+    // held, it kept the realm of every frame ever taken out, and
+    // Speedometer's tab ran out of its heap. A realm stays while the page
+    // holds anything of it, its document among them
+    let own: Any = null;
+    let other: Any = null;
+    const last = (): Any => (other ? (other.deref() ?? null) : own);
     const current = (): Any => {
-      if (!frame.isConnected || navigable() !== mine) return last;
-      if (crossLinked.has(frame._id)) return (last = null);
+      if (!frame.isConnected || navigable() !== mine) return last();
+      if (crossLinked.has(frame._id)) return (own = other = null);
       const linked = linkedFrames.get(frame._id);
-      if (linked) return (last = linked);
+      if (linked) {
+        own = null;
+        other = RealWeakRef ? new RealWeakRef(linked) : { deref: () => linked };
+        return linked;
+      }
+      other = null;
       const doc = frameDocumentOf(frame);
-      return (last = doc ? frameWindowOf(doc, frame) : null);
+      return (own = doc ? frameWindowOf(doc, frame) : null);
     };
     let cross: Any = null;
     proxy = windowProxy({
