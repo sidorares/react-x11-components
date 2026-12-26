@@ -2354,6 +2354,56 @@ test('a 101 to a request that asked for no upgrade is the response, with no body
   await assert.rejects(get('/103'), 'a 103 and then no response');
 });
 
+test('a request says when its first informational response came, a 100 it never asked for among them, and which cache answered it', async (t) => {
+  // WPT's resource-timing/interim-response-times: undici's client takes a
+  // 100 no request expected for a bad response, and a browser goes past it
+  const { createServer: createNetServer } = await import('node:net');
+  const server = createNetServer((socket) => {
+    let head = '';
+    socket.on('error', () => {});
+    socket.on('data', (chunk) => {
+      head += chunk.toString('latin1');
+      if (!head.includes('\r\n\r\n')) return;
+      const interim = head.split(' ')[1].slice(1);
+      head = '';
+      if (interim !== 'none') {
+        socket.write(`HTTP/1.1 ${interim} Interim\r\n\r\n`, 'latin1');
+      }
+      setTimeout(() => {
+        socket.end(
+          'HTTP/1.1 200 OK\r\nCache-Control: max-age=100\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi',
+          'latin1',
+        );
+      }, 40);
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork();
+  const get = (path: string) =>
+    network.request(
+      { url: `${base}${path}`, method: 'GET', headers: [], body: null },
+      `${base}/`,
+      new AbortController().signal,
+    );
+  for (const interim of ['100', '103']) {
+    const sent = performance.now();
+    const answer = await get(`/${interim}`);
+    const over = performance.now();
+    assert.equal(answer.status, 200, interim);
+    assert.equal(answer.cached, undefined);
+    assert.ok(
+      answer.interimAt! >= sent && answer.interimAt! < over - 20,
+      `${interim}: ${sent} ${answer.interimAt} ${over}`,
+    );
+  }
+  assert.equal((await get('/none')).interimAt, undefined);
+  const again = await get('/none');
+  assert.ok(again.cached === 'disk' || again.cached === 'memory');
+});
+
 test("an assertion undici's parser fails on a 101 it did not ask for is a parse failure, whatever its message says", async () => {
   // Node 24's undici asserts with no message, so the error says only
   // `false == true`, and its stack names the parser's `onUpgrade`: taken

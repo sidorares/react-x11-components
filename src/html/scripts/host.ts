@@ -1022,6 +1022,13 @@ export interface FetchResponse {
    *  response's range-requested flag): an opaque one is no answer
    *  to a request with none, which a worker can hand it to. */
   rangeRequested?: boolean;
+  /** Where the network answered it from, where that is a cache, a 304's
+   *  answer to one it asked about among them: what a page's resource timing
+   *  entry says. */
+  cached?: 'memory' | 'disk' | 'revalidated';
+  /** When the first informational (1xx) response to it came, on the clock a
+   *  page reads (`performance.now()`), if any. */
+  interimAt?: number;
 }
 
 /** A page's request as the facade hands it over, with what decides
@@ -26779,7 +26786,14 @@ export class DomHost {
         this._s.containers.get(doc) ?? parentRealm._containerAttributes(frame);
       const list = containerPolicy(container, parentOrigin).get(feature);
       value = list
-        ? allowlistMatches(list, origin)
+        ? allowlistMatches(list, origin) ||
+          // `'src'` of a `data:` URL is the document it brought, which no
+          // origin says, and none the frame went to after (WPT's
+          // iframe-allow)
+          (origin === 'null' &&
+            list.src === 'null' &&
+            container.data !== undefined &&
+            parentRealm._frameAt.get(frame) === container.data)
         : defaultAllowlist(feature) === '*' ||
           (origin !== 'null' && origin === parentOrigin);
     }
@@ -26839,11 +26853,14 @@ export class DomHost {
     const iframe = frame.name === 'iframe';
     const ownerOrigin = this._docOrigin(this._ownerOf(frame));
     let declared = ownerOrigin;
+    let data: string | undefined;
     if (this._frameSandbox(frame) & SB_ORIGIN) declared = 'null';
     else if (iframe && frame.attribs.srcdoc === undefined) {
       const raw = frame.attribs.src;
       if (raw !== undefined) {
-        declared = originOf(this._resolve(raw.trim(), frame, true)) || declared;
+        const url = this._resolve(raw.trim(), frame, true);
+        declared = originOf(url) || declared;
+        if (/^data:/i.test(url)) data = url;
       }
     }
     return {
@@ -26851,6 +26868,7 @@ export class DomHost {
       allow: frame.attribs.allow ?? '',
       allowfullscreen: frame.attribs.allowfullscreen !== undefined,
       declared,
+      data,
     };
   }
 
@@ -27698,7 +27716,16 @@ export class DomHost {
       status: response.status,
       headers: response.headers,
       ...(isPreflight(request) ? { preflight: true } : {}),
+      ...(response.interimAt !== undefined && {
+        interimAt: response.interimAt,
+      }),
     });
+    // the last hop's, which the entry tells of
+    if (clock) {
+      const { cached } = response;
+      clock.revalidated = cached === 'revalidated';
+      clock.cache = cached === 'revalidated' ? undefined : cached;
+    }
     return response;
   }
 
@@ -28833,6 +28860,7 @@ export class DomHost {
       hop.answered = performance.now();
       hop.status = fetched.status;
       hop.headers = fetched.headers;
+      hop.interimAt = fetched.interimAt;
     }
     if (cuts) {
       const disposition = headerOf(fetched.headers, 'content-disposition');
