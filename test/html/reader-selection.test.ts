@@ -26,9 +26,27 @@ const SAY =
   '<script>const say = (w) => { const s = getSelection(), t = (n) => n && (n.data ?? n.nodeName);' +
   ' console.log([w, String(s), t(s.anchorNode) + ":" + s.anchorOffset, t(s.focusNode) + ":" + s.focusOffset, s.direction].join("|")); };</script>';
 
+const LINUX = 'Mozilla/5.0 (X11; Linux x86_64)';
+const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)';
+
+/** The keys a caret moves by, as X names them. */
+const KEYS = {
+  Home: 0xff50,
+  Left: 0xff51,
+  Up: 0xff52,
+  Right: 0xff53,
+  Down: 0xff54,
+  End: 0xff57,
+  Shift: 0xffe1,
+  Control: 0xffe3,
+  Alt: 0xffe9,
+  Meta: 0xffeb,
+  a: 0x61,
+};
+
 /** A page in a window of 400 by 300, what its `console.log` says, and the
  *  server's pointer. Text is 20px in lines of 40. */
-async function page(body: string, scripts = true) {
+async function page(body: string, scripts = true, userAgent = LINUX) {
   const log: string[] = [];
   const result = await renderX11(
     React.createElement(
@@ -42,7 +60,10 @@ async function page(body: string, scripts = true) {
         partial: false,
         baseUrl: 'https://example.test/',
         ...(scripts && {
-          scripts: { log: (_: string, text: string) => log.push(text) },
+          scripts: {
+            log: (_: string, text: string) => log.push(text),
+            userAgent,
+          },
         }),
       } as never),
     ),
@@ -96,6 +117,19 @@ async function page(body: string, scripts = true) {
         await button(true, which);
         if (!hold || i < times - 1) await button(false, which);
       }
+    },
+    view,
+    /** A key, with what is held as it is pressed, and what the page says of
+     *  its selection after. */
+    key: async (name: keyof typeof KEYS, ...held: (keyof typeof KEYS)[]) => {
+      const code = (key: keyof typeof KEYS): number =>
+        server.keymap.keycodeForKeysym(KEYS[key]);
+      for (const key of held) server.injectKey(code(key), true);
+      server.injectKey(code(name), true);
+      server.injectKey(code(name), false);
+      for (const key of held) server.injectKey(code(key), false);
+      await step();
+      return log[log.length - 1];
     },
     shift: async (down: boolean) => {
       server.injectKey(server.keymap.keycodeForKeysym(0xffe1), down);
@@ -308,4 +342,181 @@ test('any button moves an editing host’s caret, Shift extends its selection, a
   assert.equal(p.said(), 'h||one two three:1|one two three:1|none');
   await p.press(p.on('ree'), 1, false, 2);
   assert.equal(p.said(), 'h||one two three:10|one two three:10|none');
+});
+
+/** An editing host with the focus, that says its selection after a key. */
+const typed = (html: string, style = '') =>
+  `<div id="h" contenteditable style="${style}">${html}</div>` +
+  '<script>const h = document.getElementById("h"); h.focus();' +
+  'h.addEventListener("keyup", (e) => /^(Shift|Control|Alt|Meta)$/.test(e.key) || say(e.key));</script>';
+
+test('an editing host that takes the focus has its caret at the first place one goes, before its focus is told', async () => {
+  // WPT's selection/contenteditable/initial-selection-on-focus and
+  // initial-selection-during-focus-event-propagation
+  const p = await page(
+    '<div id="t" contenteditable></div>' +
+      '<script>const t = document.getElementById("t");' +
+      't.addEventListener("focus", () => say("focus"));' +
+      'for (const html of ["<p>abc</p>", "<p> </p><p> <b> abc</b></p>", "<p><br></p>", "<ul><li><br></li></ul>",' +
+      ' "<div><input>abc</div>", "<div><span></span><span contenteditable=false>no</span>abc</div>", ""]) {' +
+      ' t.blur(); getSelection().removeAllRanges(); t.innerHTML = html; t.focus(); }</script>',
+  );
+  assert.deepEqual(p.log, [
+    'focus||abc:0|abc:0|none',
+    'focus|| abc:1| abc:1|none',
+    'focus||P:0|P:0|none',
+    'focus||LI:0|LI:0|none',
+    'focus||DIV:0|DIV:0|none',
+    'focus||DIV:0|DIV:0|none',
+    'focus||DIV:0|DIV:0|none',
+  ]);
+});
+
+test('the arrow keys move an editing host’s caret, and Shift extends its selection', async () => {
+  // nothing moved it but the page: an arrow scrolled the document
+  const p = await page(typed('<p>one two</p><p>four</p>'));
+  assert.equal(await p.key('Right'), 'ArrowRight||one two:1|one two:1|none');
+  assert.match(await p.key('Down'), /^ArrowDown\|\|four:[12]\|/);
+  assert.equal(await p.key('End'), 'End||four:4|four:4|none');
+  assert.match(await p.key('Up'), /^ArrowUp\|\|one two:3\|/);
+  await p.key('Right');
+  assert.equal(
+    await p.key('Right', 'Shift'),
+    'ArrowRight|t|one two:4|one two:5|forward',
+  );
+  assert.equal(
+    await p.key('End', 'Shift'),
+    'End|two|one two:4|one two:7|forward',
+  );
+  // over what is selected, to its end that way
+  assert.equal(await p.key('Left'), 'ArrowLeft||one two:4|one two:4|none');
+  assert.equal(await p.key('Home'), 'Home||one two:0|one two:0|none');
+});
+
+test('a word, a line’s end and the whole of an editing host are the platform’s keys', async () => {
+  const html = '<p>one two</p><p>four</p>';
+  const linux = await page(typed(html));
+  assert.equal(
+    await linux.key('Right', 'Control'),
+    'ArrowRight||one two:3|one two:3|none',
+  );
+  assert.equal(await linux.key('End', 'Control'), 'End||four:4|four:4|none');
+  assert.equal(
+    await linux.key('Home', 'Control'),
+    'Home||one two:0|one two:0|none',
+  );
+  assert.equal(
+    await linux.key('a', 'Control'),
+    'a|one two\n\nfour|DIV:0|DIV:2|forward',
+  );
+  await cleanup();
+  const mac = await page(typed(html), true, MAC);
+  assert.equal(
+    await mac.key('Right', 'Alt'),
+    'ArrowRight||one two:3|one two:3|none',
+  );
+  assert.equal(
+    await mac.key('Right', 'Meta'),
+    'ArrowRight||one two:7|one two:7|none',
+  );
+  assert.equal(await mac.key('Down', 'Meta'), 'ArrowDown||four:4|four:4|none');
+});
+
+test('the end of an editing host is after its last letter, or before a <br> with a line to itself', async () => {
+  for (const [html, at] of [
+    ['<p>a</p><p>bc <br></p>\n', 'bc :2'],
+    ['<p>a</p><p><br></p>', 'P:0'],
+    ['<p>a<br><br></p>', 'P:2'],
+    ['<p>a<img></p>', 'P:2'],
+    ['', 'DIV:0'],
+  ]) {
+    const p = await page(typed(html));
+    assert.equal(await p.key('End', 'Control'), `End||${at}|${at}|none`, html);
+    await cleanup();
+  }
+});
+
+test('a page that cancels an arrow key keeps an editing host’s caret where it is', async () => {
+  const p = await page(
+    typed('<p>one</p>') +
+      '<script>h.addEventListener("keydown", (e) => e.preventDefault());</script>',
+  );
+  assert.equal(await p.key('Right'), 'ArrowRight||one:0|one:0|none');
+});
+
+test('a caret goes down through lines with no text and past generated content, and keeps the place across it set out from', async () => {
+  // WPT's selection/caret/move-around-generated-content
+  const p = await page(
+    '<style>li { list-style: none } ul { margin: 0; padding: 0 }' +
+      'li::before { content: "*\\00a0"; display: inline-block }</style>' +
+      typed(
+        '<p>abcdefgh</p><ul><li>one</li><li><br></li><li>three</li></ul><p>vwxyz</p>',
+      ),
+  );
+  for (let i = 0; i < 6; i += 1) await p.key('Right');
+  assert.equal(await p.key('Down'), 'ArrowDown||one:3|one:3|none');
+  assert.equal(await p.key('Down'), 'ArrowDown||LI:0|LI:0|none');
+  assert.match(await p.key('Down'), /^ArrowDown\|\|three:[345]\|/);
+  assert.equal(await p.key('Down'), 'ArrowDown||vwxyz:5|vwxyz:5|none');
+  await p.key('Up');
+  await p.key('Up');
+  assert.equal(await p.key('Up'), 'ArrowUp||one:3|one:3|none');
+  assert.equal(await p.key('Up'), 'ArrowUp||abcdefgh:6|abcdefgh:6|none');
+});
+
+test('a caret goes over what is not editable in a host as over one thing, and from one block’s end to the next one’s start', async () => {
+  // WPT's modify-around-non-editable-span and
+  // caret/move-around-contenteditable-false
+  const p = await page(
+    typed('<p>a</p><p><i contenteditable="false">no</i>b</p>'),
+  );
+  assert.equal(await p.key('Right'), 'ArrowRight||a:1|a:1|none');
+  assert.equal(await p.key('Right'), 'ArrowRight||P:0|P:0|none');
+  assert.equal(await p.key('Right'), 'ArrowRight||b:0|b:0|none');
+  assert.equal(await p.key('Left'), 'ArrowLeft||P:0|P:0|none');
+  assert.equal(await p.key('Left'), 'ArrowLeft||a:1|a:1|none');
+});
+
+test('Left and Right go the way they say through text that reads right to left', async () => {
+  // WPT's selection/bidi/modify-move-by-character: one is before the letter
+  // before in the text and the other after it
+  const p = await page(typed('ab אבג cd'));
+  const at: string[] = [];
+  const walk = async (key: 'Left' | 'Right', times: number) => {
+    at.length = 0;
+    for (let i = 0; i < times; i += 1) {
+      at.push((await p.key(key)).split('|')[2].split(':')[1]);
+    }
+    return at.join(' ');
+  };
+  assert.equal(await walk('Right', 9), '1 2 3 5 4 6 7 8 9');
+  assert.equal(await walk('Left', 9), '8 7 6 4 5 3 2 1 0');
+});
+
+test('a range collapsed at the start of a paragraph is measured there, and not at the end of the one before', async () => {
+  const p = await page(
+    '<p>one</p><p id="b">two</p><script>const r = document.createRange();' +
+      'r.setStart(document.getElementById("b").firstChild, 0);' +
+      'const { x, y, width, height } = r.getBoundingClientRect(); console.log(x, y, width, height);</script>',
+  );
+  assert.equal(p.said(), '0 40 0 40');
+});
+
+test('a key that moves a caret, or types at it, scrolls it into view', async () => {
+  const p = await page(
+    typed(
+      Array.from({ length: 12 }, (_, i) => `<p>line ${i}</p>`).join(''),
+      'height: 100px; overflow: auto',
+    ) +
+      '<script>h.addEventListener("keyup", () => console.log(h.scrollTop));</script>',
+  );
+  await p.key('Down');
+  assert.equal(p.said(), '0');
+  await p.key('Down');
+  const down = Number(p.said());
+  assert.ok(down > 10 && down <= 20, `the third line, 120 down: ${down}`);
+  await p.key('End', 'Control');
+  assert.equal(p.said(), '380');
+  await p.key('Home', 'Control');
+  assert.ok(Number(p.said()) <= 13, `and back: ${p.said()}`);
 });

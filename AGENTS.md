@@ -6019,6 +6019,27 @@ a word asks `text-units.ts`. And **a press counts from the first at its place
 this document heard, that was not dragged away** (`pressesBefore`), as the
 page's `detail` does.
 
+**A press in an editing host is two halves, the page's and the document's**
+(`editForPress` in `scripts/dom.ts`, `_selectingIn` in `node.ts`). The realm
+focuses the host and puts the page's caret there, and the press goes on, so
+core begins a drag that `<Html>` keeps within the host (`_hostUnits`): turned
+down once the caret was placed, as it was, nothing in a `contenteditable`
+could be selected with the pointer. So the press leaves no `_pressCaret` of
+its own there, or the page reads a second caret, on a line with no text among
+them the wrong one. **The keys that move a caret are the realm's**
+(`caretForKey`), over the same moves `modify()` makes, and **anything new that
+moves or types at a caret for a key goes through `editForKey`**, whose caller
+scrolls it into view (`revealCaret`).
+
+**A place between two letters is one number and may be two places**: a
+paragraph's end and the next one's start, and either side of where text turns.
+`movedPoint` goes from the one to the other of the first two as a step of its
+own (`across`), and to the left or right through a line some of which reads
+right to left it goes by the line as it is drawn (`turnedLine`, `besideAt` in
+`text-units.ts`), keeping the edge it came to (`_edgeGoal`), as Up and Down
+keep how far across they set out from (`_lineGoal`). **Generated content holds
+no caret**: anything new that finds a place on a line asks `generatedAt`.
+
 **`Selection.modify` by a line walks the lines the boxes hold, and a point is
 told which line it is on** (`lineAt`, `lineStep`, in `node.ts`). Two blocks'
 texts meet at one unit of the document's text, with nothing between them,

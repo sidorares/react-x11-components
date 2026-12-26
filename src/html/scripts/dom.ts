@@ -14926,6 +14926,9 @@ export function installDom(
       /** Whether the page named the alignment, which no snap area's own
        *  lines it up over. */
       named = false,
+      /** A part of it to bring into view and not all of it, in the
+       *  document: a caret's place, which it may scroll itself. */
+      part: (() => number[] | null) | null = null,
     ): void {
       // what a `content-visibility: auto` element skips is laid out to be
       // scrolled to, and the element relevant to the user (CSS Containment
@@ -15019,6 +15022,7 @@ export function installDom(
           (this.localName === 'input' &&
             typeof (this as Any).selectionEnd === 'number'));
       const target = (): number[] | null => {
+        if (part) return part();
         const r = docRect(this);
         if (!r || !field) return r;
         const end = Number((this as Any).selectionEnd ?? 0);
@@ -15055,10 +15059,17 @@ export function installDom(
       const lined = quiet ? undefined : named ? -this._id : this._id;
       // up to its own document's root, whose scroll is its viewport's
       const root = this.ownerDocument.documentElement;
-      for (let at = this.parentElement; at; at = at.parentElement) {
+      for (
+        let at = part ? this : this.parentElement;
+        at;
+        at = at.parentElement
+      ) {
         if (at === root) break;
         const s = scrollStateOf(at);
-        if (!s || call('scrollMoves', at._id, this._id) !== true) continue;
+        if (!s) continue;
+        if (at !== this && call('scrollMoves', at._id, this._id) !== true) {
+          continue;
+        }
         const me = shown(moved(target()));
         passed.push(at);
         const port = docRect(at);
@@ -65793,56 +65804,70 @@ export function installDom(
   };
   /** The host whose focus has had its caret put, until `focus()` returns. */
   let caretPut: Any = null;
-  /** Where the caret of an editing host that takes the focus goes, as every
-   *  engine has it: before its first letter that is drawn, or its first
-   *  `<br>`, however deep; and at the start of the block that holds what no
-   *  caret goes into, a control or what is not editable, where that comes
-   *  first. At the host's own start where it holds none of them. */
-  const caretAtStart = (host: Any): void => {
+  /** The first place in an editing host a caret goes, or the last: before
+   *  the first letter that is drawn, or the first `<br>`, however deep, as
+   *  every engine puts the caret of a host that takes the focus; and at the
+   *  start of the block that holds what no caret goes into, a control or
+   *  what is not editable, where that comes first. The last is after the
+   *  last letter, or before a `<br>` with a line to itself. At the host's
+   *  own edge where it holds none of them. */
+  const caretEdge = (host: Any, end = false): [Any, number] => {
     const stop = (el: Any): boolean =>
       !el.isContentEditable || EDIT_ATOMS.has(el.localName);
-    const find = (node: Any): boolean => {
-      for (const child of [...node.childNodes]) {
+    const blockOf = (node: Any): Any => {
+      let at = node;
+      while (
+        at !== host &&
+        /^(?:inline|contents$)/.test(getComputedStyle(at).display)
+      ) {
+        at = at.parentNode;
+      }
+      return at;
+    };
+    const indexIn = (node: Any, child: Any): number =>
+      Array.prototype.indexOf.call(node.childNodes, child);
+    // the last `<br>`, which ends the line of a text before it
+    let held: [Any, number] | null = null;
+    const find = (node: Any): [Any, number] | null => {
+      const children = [...node.childNodes];
+      if (end) children.reverse();
+      for (const child of children) {
         if (child.nodeType === 3) {
           const ws = String(
             getComputedStyle(node).getPropertyValue('white-space-collapse'),
           );
-          const at =
+          const drawn =
             ws === 'collapse' || ws === ''
-              ? child.data.search(/[^ \t\n\r\f]/)
+              ? /[^ \t\n\r\f]/
               : ws === 'preserve-breaks'
-                ? child.data.search(/[^ \t\r\f]/)
-                : child.data
-                  ? 0
-                  : -1;
-          if (at < 0) continue;
-          selection.collapse(child, at);
-          return true;
+                ? /[^ \t\r\f]/
+                : /[^]/;
+          if (!drawn.test(child.data)) continue;
+          if (held && blockOf(held[0]) !== blockOf(node)) return held;
+          if (!end) return [child, child.data.search(drawn)];
+          let at = child.data.length;
+          while (!drawn.test(child.data[at - 1])) at -= 1;
+          return [child, at];
         }
         if (child.nodeType !== 1) continue;
+        if (held && (child.localName === 'br' || stop(child))) return held;
         if (child.localName === 'br') {
-          selection.collapse(
-            node,
-            Array.prototype.indexOf.call(node.childNodes, child),
-          );
-          return true;
+          held = [node, indexIn(node, child)];
+          if (!end) return held;
+          continue;
         }
         if (stop(child)) {
-          let block = node;
-          while (
-            block !== host &&
-            /^(?:inline|contents$)/.test(getComputedStyle(block).display)
-          ) {
-            block = block.parentNode;
-          }
-          selection.collapse(block, 0);
-          return true;
+          return end ? [node, indexIn(node, child) + 1] : [blockOf(node), 0];
         }
-        if (find(child)) return true;
+        const found = find(child);
+        if (found) return found;
       }
-      return false;
+      return null;
     };
-    if (!find(host)) selection.collapse(host, 0);
+    return find(host) ?? held ?? [host, end ? host.childNodes.length : 0];
+  };
+  const caretAtStart = (host: Any): void => {
+    selection.collapse(...caretEdge(host));
   };
   /** The selections of the documents a frame of the page shows that have
    *  no realm of their own, which a window of this realm stands for
@@ -67750,6 +67775,88 @@ export function installDom(
     dispatch(field, trusted(new Event('change', { bubbles: true })));
     return true;
   };
+  /** What a key that moves a caret does in an editing host, by the
+   *  platform's keys: an arrow a letter or a line, or a word or a line's end
+   *  with the modifier for it, Home and End to a line's ends or the host's,
+   *  and the chord that selects all of the host. Shift extends. An arrow
+   *  over what is selected goes to its end that way first. */
+  const caretForKey = (host: Any, e: Any): boolean => {
+    const mac = platform === 'MacIntel';
+    const key = String(e.key ?? '');
+    const primary = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (primary && !e.altKey && !e.shiftKey && key.toLowerCase() === 'a') {
+      selection.selectAllChildren(host);
+      return true;
+    }
+    const arrow = /^Arrow(Left|Right|Up|Down)$/.exec(key)?.[1];
+    if (!arrow && key !== 'Home' && key !== 'End') return false;
+    const byWord = mac ? e.altKey : e.ctrlKey;
+    if (mac ? e.ctrlKey : e.altKey || e.metaKey) return false;
+    const range = editRange(host);
+    if (!range) return false;
+    const alter = e.shiftKey ? 'extend' : 'move';
+    const whole = (end: boolean) => {
+      const [node, offset] = caretEdge(host, end);
+      if (e.shiftKey) selection.extend(node, offset);
+      else selection.collapse(node, offset);
+    };
+    if (!arrow) {
+      const end = key === 'End';
+      if (primary) whole(end);
+      else
+        selection.modify(alter, end ? 'forward' : 'backward', 'lineboundary');
+      return true;
+    }
+    const across = arrow === 'Left' || arrow === 'Right';
+    const on = arrow === 'Right' || arrow === 'Down';
+    if (mac && e.metaKey) {
+      if (across) selection.modify(alter, arrow.toLowerCase(), 'lineboundary');
+      else whole(on);
+      return true;
+    }
+    if (!e.shiftKey && !range.collapsed) {
+      const ended = on ? 'collapseToEnd' : 'collapseToStart';
+      selection[ended]();
+      if (across && !byWord) return true;
+    }
+    if (across) {
+      selection.modify(
+        alter,
+        arrow.toLowerCase(),
+        byWord ? 'word' : 'character',
+      );
+    } else {
+      selection.modify(
+        alter,
+        on ? 'forward' : 'backward',
+        byWord ? 'paragraph' : 'line',
+      );
+    }
+    return true;
+  };
+  /** Brings the caret a key moved, or typed at, into view, as little as
+   *  shows it, in each container that scrolls it and in the viewport. */
+  const revealCaret = (): void => {
+    const node = selection.focusNode;
+    const el = node?.nodeType === 3 ? node.parentElement : node;
+    if (!(el instanceof Element) || !el.isConnected) return;
+    const caret = (): number[] | null => {
+      const offset = selection.focusOffset;
+      let range = selection._range;
+      if (!range?.collapsed) {
+        range = document.createRange();
+        range.collapse(true);
+        range.setStart(node, offset);
+        range.collapse(true);
+      }
+      const at = node.nodeType === 3 ? call('rangeRects', range._id) : null;
+      if (at) return String(at).split(',').slice(0, 4).map(Number);
+      // on a line with no text, the `<br>` it is before
+      const next = node.childNodes[offset];
+      return docRect(next instanceof Element ? next : el);
+    };
+    el._intoView('nearest', 'nearest', true, 'instant', false, caret);
+  };
   const editForKey = (target: Any, e: Any): boolean => {
     const key = String(e.key ?? '');
     const chord = e.ctrlKey || e.metaKey;
@@ -67766,6 +67873,7 @@ export function installDom(
     if (!host) return false;
     const undoing = historyChord(e);
     if (undoing) return undoOrRedo(undoing, true) || true;
+    if (caretForKey(host, e)) return true;
     // a chord deletes a word from a caret, and what is selected as a key
     // does
     if (chord && key !== 'Backspace' && key !== 'Delete') return false;
@@ -74158,7 +74266,10 @@ export function installDom(
         }
         if (!go) return false;
         // a key typed in an editing host is an edit of it, and its own
-        if (editForKey(target, e)) return false;
+        if (editForKey(target, e)) {
+          revealCaret();
+          return false;
+        }
         // an arrow up or down steps a number field
         if (numberStepKey(target, e)) return false;
         // and in a field the widget's, once the page has been told of it

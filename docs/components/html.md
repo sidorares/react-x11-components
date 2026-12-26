@@ -3645,6 +3645,20 @@ A drag from either goes on by whole words or paragraphs, and any drag stays
 as it was while it is over what `user-select: none` keeps out.
 A double click on a box that holds no text, an overlay or a picture, takes
 no word.
+In an editing host all of that selects within the host and gives it the focus;
+a press of any button moves its caret, Shift extends its selection instead,
+and a secondary press on what is selected leaves it selected.
+An editing host that takes the focus has its caret before its first letter or
+`<br>`, however deep, by the time its `focus` is told.
+The arrow keys, Home and End move the caret there, with Shift extending the
+selection, by the platform the page's user agent names: Ctrl goes a word or a
+paragraph at a time and to the host's ends, and on a Mac Option goes a word and
+Cmd to a line's end or the host's.
+Ctrl+A, or Cmd+A, selects the host.
+Left and Right go the way they say through text that reads right to left, Up
+and Down keep the place across they set out from, and what is not editable in
+the host is stepped over whole.
+A key that moves the caret or types at it scrolls it into view.
 In an editing host that has the focus, the
 caret is drawn, as a browser draws it: a line as tall as the line it is
 on, or at the start of the content of a block with no text, in the

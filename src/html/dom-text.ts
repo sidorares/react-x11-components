@@ -101,6 +101,23 @@ export function nodeTextAround(
   unit: number,
 ): { start: number; end: number } | null {
   const list = tree.textNodes ?? [];
+  let first = sourceAt(list, unit);
+  if (first < 0) return null;
+  let last = first;
+  while (first > 0 && list[first - 1].end >= list[first].start) first -= 1;
+  while (last + 1 < list.length && list[last + 1].start <= list[last].end) {
+    last += 1;
+  }
+  return { start: list[first].start, end: list[last].end };
+}
+
+/** Whether a unit of the document's text came from a text node of it. */
+export function isNodeText(tree: BoxTree, unit: number): boolean {
+  return sourceAt(tree.textNodes ?? [], unit) >= 0;
+}
+
+/** The source that holds a unit, or -1 where none does. */
+function sourceAt(list: readonly TextSource[], unit: number): number {
   let lo = 0;
   let hi = list.length;
   while (lo < hi) {
@@ -111,13 +128,7 @@ export function nodeTextAround(
   let first = lo - 1;
   // of two that start at one unit, one has no text
   while (first > 0 && list[first].end <= unit) first -= 1;
-  if (first < 0 || list[first].end <= unit) return null;
-  let last = first;
-  while (first > 0 && list[first - 1].end >= list[first].start) first -= 1;
-  while (last + 1 < list.length && list[last + 1].start <= list[last].end) {
-    last += 1;
-  }
-  return { start: list[first].start, end: list[last].end };
+  return first < 0 || list[first].end <= unit ? -1 : first;
 }
 
 /**
