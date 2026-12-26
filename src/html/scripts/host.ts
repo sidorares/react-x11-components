@@ -369,6 +369,7 @@ import {
   animatedMoved,
   drawnWithin,
   svgAnswer,
+  svgTextRects,
   unitSize,
 } from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
@@ -10105,31 +10106,61 @@ export class DomHost {
         this.flush();
         const r = this._ranges.get(Number(a));
         const inDocument = this._inDocument(r.sc);
-        const rects = inDocument
+        let rects = inDocument
           ? this._handle.textRects?.(r.sc, r.so, r.ec, r.eo)
           : null;
-        // and the border boxes of each element it holds whole whose parent
-        // it does not (CSSOM View 6.2): two empty boxes between four lines
-        // were left out (WPT's range-bounding-client-rect-with-nested-text)
         const boxes: Rect[] = [];
-        if (rects && this._handle.elementRects) {
-          // an element of `display: contents` has no box, and what it holds
-          // has the box's place, as in browsers (WPT's range-bounding-
-          // client-rect-with-display-contents)
+        if (inDocument) {
+          const measure = (
+            this._drawing(
+              r.sc instanceof Element ? r.sc : (r.sc.parent as Element),
+            ) as Partial<HandleInternals> | null
+          )?.svgMeasure?.();
+          // the border boxes of each element it holds whole whose parent it
+          // does not (CSSOM View 6.2): two empty boxes between four lines
+          // were left out (WPT's range-bounding-client-rect-with-nested-
+          // text), and an image selected alone read its parent's box
           const add = (el: AnyNode): void => {
             if (!(el instanceof Element)) return;
             const own = this._handle.elementRects?.(el);
             if (own?.length) boxes.push(...own);
+            // an element of `display: contents` has no box, and what it
+            // holds has the box's place, as in browsers (WPT's range-
+            // bounding-client-rect-with-display-contents)
             else if (this._handle.computedStyle(el)?.display === 'contents') {
               el.children.forEach(add);
             }
+            // and what an `<svg>` holds is where it is drawn, a text's
+            // characters below
+            else if (
+              measure &&
+              svgStandIn(el) !== el &&
+              !SVG_TEXT_CONTENT.has(tagOf(el))
+            ) {
+              const drawn = svgAnswer('drawn', el, measure, 0);
+              if (drawn) {
+                const [x, y, width, height] = drawn;
+                boxes.push({ x, y, width, height });
+              }
+            }
           };
           this._ranges.selectedElements(r).forEach(add);
+          // an SVG text's characters, which are in none of the document's
+          // text (WPT's svg/text/scripted/range-getboundingclientrect-
+          // scaled)
+          const drawn = (node: AnyNode): boolean => {
+            const el = node instanceof Element ? node : node.parent;
+            return el instanceof Element && svgStandIn(el) !== el;
+          };
+          const within = drawn(r.sc) && drawn(r.ec);
+          if (measure && (within || !rects?.length)) {
+            // the document has the drawing's box for a point inside it
+            if (within) rects = null;
+            boxes.push(...svgTextRects(this._ranges.textParts(r), measure));
+          }
         }
-        const all = rects ? [...boxes, ...rects] : null;
-        return all
-          ? all.map((q) => `${q.x},${q.y},${q.width},${q.height}`).join(',')
-          : '';
+        const all = [...boxes, ...(rects ?? [])];
+        return all.map((q) => `${q.x},${q.y},${q.width},${q.height}`).join(',');
       },
     ],
     // where an `OpaqueRange`'s text is drawn in its field: x, y, width and

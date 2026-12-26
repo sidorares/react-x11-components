@@ -23359,6 +23359,35 @@ test('a range reads the boxes in a display: contents element it holds whole, whi
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '60');
 });
 
+test("a range over an element alone reads that element's box, and one over an SVG text its characters'", async () => {
+  // CSSOM View 6.2 (WPT's svg/text/scripted/range-getboundingclientrect-
+  // scaled): each read the box of the element around it
+  const doc = await hosted(
+    '<style>#b { width: 300px; height: 40px } #i { display: inline-block; width: 30px; height: 20px }</style>' +
+      '<div id="b"><span id="i"></span></div>' +
+      '<svg width="400" height="100"><text id="t" y="50" font-size="20" transform="scale(2 1)">abc<tspan>de</tspan></text>' +
+      '<rect id="r" x="7" y="9" width="11" height="13"/></svg>' +
+      '<p id="out"></p><script>' +
+      'var r = document.createRange(), t = document.getElementById("t"), out = [];' +
+      'function box() { return r.getBoundingClientRect(); }' +
+      'function same(a, b) { return Math.abs(a - b) < 0.01; }' +
+      'r.selectNode(document.getElementById("i")); out.push(box().width + "x" + box().height);' +
+      'r.selectNode(document.getElementById("r")); out.push(box().width + "x" + box().height);' +
+      // a character at a time, through the text\'s matrix
+      'var x0 = t.getBoundingClientRect().x;' +
+      'r.setStart(t.firstChild, 1); r.setEnd(t.firstChild, 2);' +
+      'out.push(same(box().x - x0, 2 * t.getStartPositionOfChar(1).x), same(box().right - x0, 2 * t.getEndPositionOfChar(1).x));' +
+      'r.setStart(t.firstChild, 2); r.setEnd(t.lastChild.firstChild, 1);' +
+      'out.push(r.getClientRects().length, same(box().right - x0, 2 * t.getEndPositionOfChar(3).x));' +
+      'document.getElementById("out").textContent = out.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '30x20|11x13|true|true|2|true',
+  );
+});
+
 test('normalize moves a live range in a text it merges, or just before one, into the text it merges into', async () => {
   // DOM 4.4, normalize() steps 6.4.1 to 6.4.4 (WPT's Node-normalize-2 and
   // Range-mutations-normalize)

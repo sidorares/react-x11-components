@@ -723,6 +723,25 @@ export class Ranges {
     return out;
   }
 
+  /** Each `Text` a range holds any of, and the part of it that it holds, in
+   *  tree order. */
+  textParts(r: LiveRange): { node: Text; from: number; to: number }[] {
+    const out: { node: Text; from: number; to: number }[] = [];
+    const visit = (node: AnyNode): void => {
+      if (node instanceof Text) {
+        const from = node === r.sc ? r.so : 0;
+        const to = node === r.ec ? r.eo : node.data.length;
+        if (to > from) out.push({ node, from, to });
+        return;
+      }
+      for (const child of (node as ParentNode).children ?? []) {
+        if (this.intersects(r, child)) visit(child);
+      }
+    };
+    visit(this.commonAncestor(r));
+    return out;
+  }
+
   /** `isPointInRange` and `comparePoint` (DOM 5.5). */
   point(
     r: LiveRange,
