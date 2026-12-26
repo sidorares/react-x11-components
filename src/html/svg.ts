@@ -34,6 +34,7 @@ import type { HtmlChange } from './dom.js';
 import { Cascade, drawingVars } from './css/cascade.js';
 import { parseMediaQuery, parseStylesheet } from './css/parse.js';
 import type { Stylesheet } from './css/parse.js';
+import { uaStylesheet } from './css/ua.js';
 import {
   CLIP_PATH,
   FONT_SIZES,
@@ -379,6 +380,23 @@ export type ForeignPainter = (
   ctx: ClipContext,
   box: ForeignBox,
 ) => void;
+
+/** An SVG image's HTML to lay out (`SvgDrawing.html`): its root and the
+ *  `<foreignObject>`s in it, the cascade of its own sheets, its viewport in
+ *  device pixels, `scale` of them to a CSS pixel, and the pictures it names
+ *  by a `data:` URL. */
+export interface ImageHtmlJob {
+  root: Element;
+  objects: readonly Element[];
+  cascade: Cascade;
+  width: number;
+  height: number;
+  scale: number;
+  nested: ReadonlyMap<string, NestedImage>;
+}
+
+/** What lays that HTML out and answers with what paints it. */
+export type ImageHtml = (job: ImageHtmlJob) => ForeignPainter | null;
 
 function svgViewClass(): SvgViewConstructor | null {
   const ctor = (ntk as unknown as Record<string, unknown>).SvgView;
@@ -792,22 +810,44 @@ export function nestedImageUrl(el: Element): string | null {
   return /^data:/i.test(href) ? href : null;
 }
 
-/** The `data:` URLs an SVG image's `<image>`s name, each once, in its
- *  order: what its store asks for before it is in. */
+/** The `data:` URL an HTML `<img>` in an SVG image names, or null. */
+export function imageSourceOf(el: Element): string | null {
+  const src = el.attribs.src?.trim();
+  return src && /^data:/i.test(src) ? src : null;
+}
+
+/** The `data:` URLs an SVG image's `<image>`s name, and the `<img>`s and the
+ *  styles of the HTML in it, each once, in its order: what its store asks
+ *  for before it is in. */
 export function nestedImageUrls(root: Element): string[] {
   const out = new Set<string>();
-  const walk = (el: Element): void => {
+  /** The images a style names, which a font's `url()` is not. */
+  const styled = (css: string): void => {
+    for (const m of css.matchAll(
+      /url\(\s*(?:"(data:image\/[^"]*)"|'(data:image\/[^']*)'|(data:image\/[^"'()\s]*))\s*\)/gi,
+    )) {
+      out.add(m[1] ?? m[2] ?? m[3]);
+    }
+  };
+  const walk = (el: Element, html: boolean): void => {
     for (const child of el.children) {
-      if (child.type !== 'tag') continue;
+      if (child.type !== 'tag' && child.type !== 'style') continue;
       const c = child as Element;
-      if (localName(c.name) === 'image') {
+      const name = localName(c.name);
+      if (name === 'image') {
         const url = nestedImageUrl(c);
         if (url) out.add(url);
       }
-      walk(c);
+      if (html) {
+        const url = name === 'img' ? imageSourceOf(c) : null;
+        if (url) out.add(url);
+        if (c.attribs.style) styled(c.attribs.style);
+        if (name === 'style') styled(rawTextOf(c));
+      }
+      walk(c, html || name === 'foreignobject');
     }
   };
-  walk(root);
+  walk(root, false);
   return [...out];
 }
 
@@ -1900,30 +1940,7 @@ export class SvgDrawing {
     }
     const box = viewBoxOf(root);
     // the viewport in user units, which a percentage is of
-    let vw = w / scale;
-    let vh = h / scale;
-    // An image with no `viewBox` is laid out at its own size, along an
-    // axis it has one on, and stretched to the rectangle along it, as a
-    // raster image is: Blink gives it a `viewBox` of its own size that
-    // `preserveAspectRatio: none` fits. Drawn at its own size, an icon of
-    // `width="24" height="24"` shown 48 wide was a quarter of its box.
-    // Not where a size of its own is 0, which makes no ratio: its viewport
-    // is the rectangle, which a percentage is of — stretched from its 20px
-    // height, a circle of `r="50%"` in one `width="0"` was a bar down its
-    // box (WPT's grid-item-no-aspect-ratio-stretch-4 and 5)
-    let kx = 1;
-    let ky = 1;
-    const own = this.intrinsics;
-    if (!box && this._standalone && own.width !== 0 && own.height !== 0) {
-      if (own.width !== null && own.width > 0) {
-        kx = vw / own.width;
-        vw = own.width;
-      }
-      if (own.height !== null && own.height > 0) {
-        ky = vh / own.height;
-        vh = own.height;
-      }
-    }
+    const [vw, vh, kx, ky] = this._viewport(w, h, scale);
     this._scheme = scheme;
     const paint =
       (fill === null ? '' : `fill:${fill};`) +
@@ -2396,7 +2413,7 @@ export class SvgDrawing {
       surface,
       null,
       '',
-      null,
+      this._htmlPainter(w, h, scale, scheme),
       null,
       CUT_BOTH,
       scheme,
@@ -2414,9 +2431,93 @@ export class SvgDrawing {
    */
   readonly nested = new Map<string, NestedImage>();
 
-  /** The `data:` URLs its `<image>`s name (`nestedImageUrls`). */
+  /** The `data:` URLs its `<image>`s name, and its HTML's `<img>`s and
+   *  styles (`nestedImageUrls`). */
   nestedUrls(): string[] {
     return nestedImageUrls(this._root);
+  }
+
+  /** What builds and lays out the HTML its `<foreignObject>`s hold, where it
+   *  is an image that holds any (`svg-html.ts`): the document's, which has
+   *  the fonts. Null draws nothing of them. */
+  html: ImageHtml | null = null;
+  /** What paints that HTML, by the size, the scale and the scheme it was
+   *  laid out for. */
+  private readonly _laidHtml = new Map<string, ForeignPainter | null>();
+
+  /** What paints its HTML drawn `w` by `h` device pixels (`html`). */
+  private _htmlPainter(
+    w: number,
+    h: number,
+    scale: number,
+    scheme: 'light' | 'dark',
+  ): ForeignPainter | null {
+    if (!this.html || !this._standalone) return null;
+    const objects = this.foreignObjects();
+    if (!objects.length) return null;
+    const key = `${w}x${h}|${scale}|${scheme}`;
+    const kept = this._laidHtml.get(key);
+    if (kept !== undefined) return kept;
+    let painter: ForeignPainter | null = null;
+    try {
+      const { cascade } = this._cascadeAt(w, h, scale, scheme, true);
+      const [vw, vh] = this._viewport(w, h, scale);
+      painter = this.html({
+        root: this._root,
+        objects,
+        cascade,
+        width: vw * scale,
+        height: vh * scale,
+        scale,
+        nested: this.nested,
+      });
+    } catch {
+      // what this cannot lay out leaves the drawing without its HTML
+    }
+    // a background drawn at many sizes keeps a few of them
+    if (this._laidHtml.size >= 8) this._laidHtml.clear();
+    this._laidHtml.set(key, painter);
+    return painter;
+  }
+
+  /** The viewport of the drawing `w` by `h` device pixels in, in user units,
+   *  and how far it is stretched along each axis: an image with no `viewBox`
+   *  is laid out at its own size, along an axis it has one on. */
+  private _viewport(
+    w: number,
+    h: number,
+    scale: number,
+  ): [vw: number, vh: number, kx: number, ky: number] {
+    let vw = w / scale;
+    let vh = h / scale;
+    // An image with no `viewBox` is laid out at its own size, along an
+    // axis it has one on, and stretched to the rectangle along it, as a
+    // raster image is: Blink gives it a `viewBox` of its own size that
+    // `preserveAspectRatio: none` fits. Drawn at its own size, an icon of
+    // `width="24" height="24"` shown 48 wide was a quarter of its box.
+    // Not where a size of its own is 0, which makes no ratio: its viewport
+    // is the rectangle, which a percentage is of — stretched from its 20px
+    // height, a circle of `r="50%"` in one `width="0"` was a bar down its
+    // box (WPT's grid-item-no-aspect-ratio-stretch-4 and 5)
+    let kx = 1;
+    let ky = 1;
+    const own = this.intrinsics;
+    if (
+      !viewBoxOf(this._root) &&
+      this._standalone &&
+      own.width !== 0 &&
+      own.height !== 0
+    ) {
+      if (own.width !== null && own.width > 0) {
+        kx = vw / own.width;
+        vw = own.width;
+      }
+      if (own.height !== null && own.height > 0) {
+        ky = vh / own.height;
+        vh = own.height;
+      }
+    }
+    return [vw, vh, kx, ky];
   }
 
   /** What draws an SVG image's `<image>`s (`PicturePainter`): the picture
@@ -2489,26 +2590,7 @@ export class SvgDrawing {
       this._rootFiltered ??= /filter/i.test(root.attribs.style ?? '');
       if (!this._vars && !this._rootFiltered) return null;
     }
-    const made = `${scheme}|${scale}`;
-    let entry = this._cascades.get(made);
-    if (!entry) {
-      const cascade = new Cascade(
-        sheets,
-        imageLook(scheme, scale),
-        w,
-        h,
-        scale,
-        null,
-        null,
-        null,
-        null,
-        this._root,
-        this._target,
-      );
-      entry = { cascade, own: new Map() };
-      this._cascades.set(made, entry);
-    }
-    const { cascade, own } = entry;
+    const { cascade, own } = this._cascadeAt(w, h, scale, scheme);
     // An image's viewport is the rectangle it is drawn in, which is what a
     // `@media (min-width)` in it, or a `vw`, is of: the answer is kept by
     // that size only where a sheet asks.
@@ -2519,8 +2601,6 @@ export class SvgDrawing {
     const key = sized ? `${w}x${h}` : '';
     const kept = own.get(key);
     if (kept !== undefined) return kept;
-    cascade.viewportWidth = w;
-    cascade.viewportHeight = h;
     let paint: ImagePaint | null = null;
     try {
       const root = this._root;
@@ -2543,6 +2623,42 @@ export class SvgDrawing {
     if (own.size >= 8) own.clear();
     own.set(key, paint);
     return paint;
+  }
+
+  /** The cascade of an image's own sheets for a scale and a scheme, its
+   *  viewport `w` by `h` device pixels: over the user agent's for the HTML
+   *  in it (`html`), which has no part in how its shapes are drawn. */
+  private _cascadeAt(
+    w: number,
+    h: number,
+    scale: number,
+    scheme: 'light' | 'dark',
+    html = false,
+  ): { cascade: Cascade; own: Map<string, ImagePaint | null> } {
+    const made = `${scheme}|${scale}${html ? '|html' : ''}`;
+    let entry = this._cascades.get(made);
+    if (!entry) {
+      const look = imageLook(scheme, scale);
+      const sheets = (this._sheets ??= ownSheets(this._root));
+      const cascade = new Cascade(
+        html ? [uaStylesheet(look), ...sheets] : sheets,
+        look,
+        w,
+        h,
+        scale,
+        null,
+        null,
+        null,
+        null,
+        this._root,
+        this._target,
+      );
+      entry = { cascade, own: new Map() };
+      this._cascades.set(made, entry);
+    }
+    entry.cascade.viewportWidth = w;
+    entry.cascade.viewportHeight = h;
+    return entry;
   }
 
   private _viewFor(

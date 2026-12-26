@@ -11747,6 +11747,16 @@ load-bearing:
   paint needs from the host goes in. Its tree's palette scheme is the
   object's own, so no opaque canvas is drawn under it (`paintDocument`):
   an object is transparent.
+- **An SVG image's objects go through the same boxes, layout and paint, and
+  `svg.ts` can reach none of them** (`svg-html.ts`, `SvgDrawing.html`): the
+  box tree and the paint import `svg.ts`, so the document hands each image
+  its store decodes what lays the HTML out, with the document's fonts. It is
+  styled by a cascade of its own (`_cascadeAt`'s `html`), the user agent's
+  sheet under the image's, since the one its shapes are painted by has no
+  user agent's sheet and drew every `<div>` inline. **Anything new that makes
+  an `SvgDrawing` of an image sets its `html`**, or the image draws none of
+  it, and anything new that HTML may load is a `data:` URL
+  `nestedImageUrls` lists, which its store has decoded before the image is in.
 - **Where the matrix to the context is a move and no more, it is painted
   with none** (`setTransform`, the move in its origin), so its text is set
   on the pixel grid and the damage culls it. Otherwise it is drawn through

@@ -3182,6 +3182,49 @@ metric(
 );
 
 metric(
+  "an SVG image draws the HTML in its <foreignObject>, styled by its own sheets and laid out in the object's viewport",
+  async () => {
+    // SVG 2, 23.2: it drew none of it, where every engine does, which is how
+    // a page's own markup is turned into a picture (WPT's svg-script-is-
+    // ignored, content-visibility-auto-svg-image)
+    const png = solidPng(10, 10, [0, 0, 255]);
+    const pngUrl =
+      'data:image/png;base64,' + Buffer.from(png).toString('base64');
+    const image = (attributes: string) =>
+      new TextEncoder().encode(
+        `<svg xmlns="http://www.w3.org/2000/svg" ${attributes}>` +
+          '<foreignObject x="10" width="50%" height="100%">' +
+          '<div xmlns="http://www.w3.org/1999/xhtml" style="height:20px">' +
+          '<style>div { background: #00aa00 } p { margin: 0; height: 10px;' +
+          ' width: 50% ; background: #ff00ff } img { display: block }</style>' +
+          `<p></p><img src="${pngUrl}"/><img src="other.png"/></div>` +
+          '</foreignObject></svg>',
+      );
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}img{display:block}p{background:#ff0000}</style>' +
+        '<img src="a.svg"><img src="b.svg" style="width:160px;height:80px">',
+      {
+        'a.svg': image('width="80" height="40"'),
+        'b.svg': image('viewBox="0 0 80 40"'),
+        [pngUrl]: png,
+        'other.png': solidPng(10, 10, [255, 0, 0]),
+      },
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 5, 5, '#ffffff', { message: 'beside the object' });
+    await expectPixel(ctx, 20, 5, '#ff00ff', { message: 'its paragraph' });
+    await expectPixel(ctx, 40, 5, '#00aa00', { message: 'half as wide' });
+    await expectPixel(ctx, 15, 15, '#0000ff', { message: 'its data: image' });
+    await expectPixel(ctx, 40, 15, '#00aa00', { message: 'beside the image' });
+    await expectPixel(ctx, 20, 30, '#ffffff', { message: 'below its height' });
+    await expectPixel(ctx, 55, 5, '#ffffff', { message: 'past the object' });
+    // and one its viewBox scales
+    await expectPixel(ctx, 50, 50, '#ff00ff', { message: 'twice the size' });
+    await expectPixel(ctx, 80, 70, '#00aa00', { message: 'its ground' });
+  },
+);
+
+metric(
   'a paint that names no paint server is its fallback, or none, and a url() names the element its decoded id is',
   async () => {
     // SVG 2, 13.2: `fill="url(#x) green"` is green where #x is no paint

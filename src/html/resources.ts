@@ -18,7 +18,12 @@ import * as ntk from 'react-x11/ntk';
 import { decodeStylesheet } from './css/decode.js';
 import type { DecodedStylesheet } from './css/decode.js';
 import { svgFromBytes } from './svg.js';
-import type { IntrinsicSize, NestedImage, SvgDrawing } from './svg.js';
+import type {
+  ImageHtml,
+  IntrinsicSize,
+  NestedImage,
+  SvgDrawing,
+} from './svg.js';
 import { decodeBmp } from './bmp.js';
 import { GifCanvas, readGif } from './gif.js';
 import {
@@ -470,6 +475,10 @@ export class ResourceStore {
     this._urls = urls;
   }
 
+  /** What lays out the HTML in an SVG image (`SvgDrawing.html`), which the
+   *  document sets: it has the fonts. */
+  imageHtml: ImageHtml | null = null;
+
   /** Told when a request that was on its way is not any more: arrived,
    *  declined, failed, or decoded — whatever it came to, and whether or
    *  not it changed anything (`HtmlViewNode`'s `onLoaded`) — with where it
@@ -737,6 +746,7 @@ export class ResourceStore {
       fragmentOf(landed || corsOfKey(url).url),
     );
     if (svg) {
+      svg.html = this.imageHtml;
       const take = (): void => {
         entry.image = svg;
         entry.size = svg.intrinsics;
@@ -846,6 +856,7 @@ export class ResourceStore {
     }
     const inner = svgFromBytes(result.bytes, fragmentOf(url));
     if (inner) {
+      inner.html = this.imageHtml;
       await this._nestedImages(inner, element, depth + 1);
       return { image: inner, size: inner.intrinsics };
     }

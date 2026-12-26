@@ -10341,6 +10341,14 @@ not, as a browser draws draw.io's exports.
 So is one whose `requiredExtensions` names only XHTML's and MathML's
 namespaces, which are what an object draws (SVG 1.1, 5.8.4).
 
+An SVG image draws the HTML in its `<foreignObject>`s too, on the page and on
+a canvas, which is how a page turns part of itself into a picture.
+The image is a document of its own: that HTML is styled by the image's
+`<style>` elements over the user agent's sheet and by nothing of the page's,
+set in the fonts installed, and shows a `data:` image alone, an `<img>`'s or
+one its styles name.
+A form control in it is an empty box, since no widget is mounted in an image.
+
 The drawing hands each object over through ntk's `SvgView`, whose hook for it
 is new in [sidorares/ntk#549](https://github.com/sidorares/ntk/pull/549): an
 ntk from before it draws nothing of an object, as before, and nothing is built

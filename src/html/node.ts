@@ -794,6 +794,7 @@ import {
   namersOf,
   SvgDrawing,
 } from './svg.js';
+import { imageHtml } from './svg-html.js';
 import {
   around,
   askMedia,
@@ -2633,6 +2634,10 @@ export class HtmlViewNode extends Node {
     );
     // a request that came to nothing changes nothing the layout reads, and
     // still counts to the document's `load`
+    this._resources.imageHtml = imageHtml(
+      () => this._fonts(),
+      (width, height) => this._surface(width, height),
+    );
     this._resources.settled = (key) => {
       this._imageSettled(key);
       this._lifecycle();

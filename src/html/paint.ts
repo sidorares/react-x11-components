@@ -21898,6 +21898,26 @@ function foreignPainter(
   };
 }
 
+/** What paints an SVG image's `<foreignObject>`s (`svg-html.ts`): as an
+ *  inline drawing's, with the image's own pictures and none of what the
+ *  document around it is painted with. */
+export function imageForeignPainter(
+  objects: ReadonlyMap<Element, ForeignObject>,
+  options: Pick<
+    PaintOptions,
+    'scale' | 'surface' | 'imageFor' | 'backgroundImageFor'
+  >,
+): ForeignPainter {
+  return foreignPainter(objects, {
+    ...options,
+    originX: 0,
+    originY: 0,
+    damage: null,
+    selection: null,
+    selectionColor: null,
+  });
+}
+
 /** How near a matrix's terms are to a translation's for the paint through
  *  it to be one: well under what a pixel's worth of the largest surface
  *  comes to. */

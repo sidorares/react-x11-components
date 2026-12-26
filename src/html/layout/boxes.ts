@@ -1806,6 +1806,21 @@ export function buildSkipped(
   return new Builder(options).runSkipped(el, style, parentStyle, width, height);
 }
 
+/**
+ * The HTML of an SVG image's `<foreignObject>`s, each a tree of its own
+ * (`ForeignObject`) as an inline drawing's are: `root` is the image's root,
+ * its viewport `width` by `height` device pixels, and its cascade its own.
+ */
+export function buildImageObjects(
+  root: Element,
+  objects: readonly Element[],
+  width: number,
+  height: number,
+  options: BuildOptions,
+): ReadonlyMap<Element, ForeignObject> {
+  return new Builder(options).runImage(root, objects, width, height);
+}
+
 /** Build the box tree for a document. */
 export function buildBoxes(
   root: Element | { children: unknown },
@@ -4765,6 +4780,32 @@ class Builder {
       paletteScheme: style.colorScheme,
       viewportOverflow: VIEWPORT_AUTO,
     });
+  }
+
+  /** An SVG image's objects (`buildImageObjects`), outside any document's
+   *  build: under a box that stands for the image's root, whose size is all
+   *  a layout of them asks of it. */
+  runImage(
+    root: Element,
+    objects: readonly Element[],
+    width: number,
+    height: number,
+  ): ReadonlyMap<Element, ForeignObject> {
+    const cascade = this._options.cascade;
+    let top: Element = root;
+    while (isElement(top.parent)) top = top.parent;
+    this._copies = new ShapeCopies(idIndex(top));
+    cascade.beginSharing(null);
+    try {
+      const style = cascade.styleFor(root, cascade.initial, false);
+      const box = new Box('block', root, style);
+      box.width = width;
+      box.height = height;
+      this._foreignObjects(root, box, style, objects);
+    } finally {
+      cascade.endSharing();
+    }
+    return this._foreign ?? new Map<Element, ForeignObject>();
   }
 
   /**

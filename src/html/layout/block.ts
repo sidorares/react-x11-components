@@ -2696,7 +2696,7 @@ export function layoutApart(
  * fixed boxes among them (SVG 2, 23.2). Before the drawing's box is laid
  * out it has no size, and a percentage of its viewport is of none.
  */
-function layoutForeign(
+export function layoutForeign(
   objects: ReadonlyMap<Element, ForeignObject>,
   fonts: FontsLike | null,
   scale: number,
