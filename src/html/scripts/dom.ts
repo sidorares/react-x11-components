@@ -9038,8 +9038,13 @@ export function installDom(
    * the element's in composite order sets as well is removed, and told so.
    * Run where the procedure would be, in a microtask after what made one
    * replaceable (`removeReplacedSoon`) and at each frame.
+   *
+   * Told once those that finished have said so, in composite order: a
+   * `remove` is scheduled for the frame's time and a `finish` for the
+   * animation's end, which came before it (4.4.18).
    */
   const removeReplaced = (): void => {
+    const removed: Any[] = [];
     const groups = new Map<Any, Map<string | null, Any[]>>();
     for (const a of liveAnimations) {
       if (!a._replaceable?.()) continue;
@@ -9062,12 +9067,17 @@ export function installDom(
             a._replaced = 'removed';
             liveAnimations.delete(a);
             a._report();
-            a._tell('remove', a._out(a._cur()));
+            removed.push(a);
           }
           for (const p of props) covered.add(p);
         });
       }
     }
+    if (!removed.length) return;
+    removed.sort((x, y) => x._hostId - y._hostId);
+    queueMicrotask(() => {
+      for (const a of removed) a._tell('remove', a._out(a._cur()));
+    });
   };
   let replacedOwed = false;
   const removeReplacedSoon = (): void => {
@@ -10020,6 +10030,9 @@ export function installDom(
       const fill = this._effect?.getTiming().fill;
       return (
         this._replaced === 'active' &&
+        // finished as the last update had it, and not by the time since: the
+        // frame that finds it past its end updates it first
+        (this._finishedDone || this._notifyQueued) &&
         this.playState === 'finished' &&
         (fill === 'forwards' || fill === 'both') &&
         this._effect?.target instanceof Element
