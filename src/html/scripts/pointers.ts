@@ -49,7 +49,9 @@ export interface PointerDeps {
   dispatch(target: unknown, event: unknown): boolean;
   call(op: string, ...args: unknown[]): unknown;
   wrap(id: number): unknown;
-  view: unknown;
+  /** The window of the document an event's target is in, which is its
+   *  `view`: a frame's where the target is a frame's. */
+  viewOf(target: unknown): unknown;
   document(): unknown;
   /** How far the page is scrolled now. */
   scrolled(): { scrollX: number; scrollY: number };
@@ -123,7 +125,12 @@ export function installPointers(deps: PointerDeps): PointerInternals {
   const PointerEvent = deps.PointerEvent as Any;
   const MouseEvent = deps.MouseEvent as Any;
   const TouchEvent = deps.TouchEvent as Any;
-  const { dispatch, call, scrolled, view, lightDismiss } = deps;
+  const { call, scrolled, lightDismiss } = deps;
+  /** Tells an event, its view the window of what it is told at. */
+  const dispatch = (target: Any, event: Any): boolean => {
+    event._view = deps.viewOf(target);
+    return deps.dispatch(target, event);
+  };
   const wrap = deps.wrap as (id: number) => Any;
   const MOUSE_ID = 1;
   /** A finger's, as Chromium numbers its first touch pointer. */
@@ -327,7 +334,6 @@ export function installPointers(deps: PointerDeps): PointerInternals {
         bubbles: true,
         cancelable: true,
         composed: true,
-        view,
         detail,
         clientX,
         clientY,
@@ -398,7 +404,6 @@ export function installPointers(deps: PointerDeps): PointerInternals {
         bubbles: true,
         cancelable,
         composed: true,
-        view,
         detail: 0,
         touches: deps.touchList(on),
         targetTouches: deps.touchList(on),

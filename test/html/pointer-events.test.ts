@@ -942,6 +942,44 @@ test('a frame with no realm of its own has its pointer’s events heard in the p
   ]);
 });
 
+test('a user’s event in a frame has the frame’s window for its view, and one in the page the page’s', async () => {
+  // UI Events 3.1; WPT's pointerevent_pointermove_in_pointerlock asks it of
+  // a locked mouse's moves
+  const p = await page(
+    `<style>body{margin:0}</style><div id="d" style="height:50px"></div>
+    <iframe id="f" style="border:0;width:200px;height:100px" srcdoc='<body style="margin:0"><div id="s" style="width:100px;height:60px"></div>'></iframe>
+    <script>
+    const f = document.getElementById('f');
+    f.addEventListener('load', () => {
+      const s = frames[0].document.getElementById('s');
+      for (const el of [s, document.getElementById('d')])
+        for (const n of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
+          el.addEventListener(n, (e) => console.log(n + ' ' + (e.view === window ? 'page' : e.view === frames[0] ? 'frame' : e.view)));
+    });
+    </script>`,
+  );
+  await p.step();
+  await p.step();
+  await p.move(20, 70);
+  await p.press();
+  await p.release();
+  assert.deepEqual(
+    p.log.splice(0),
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map(
+      (n) => `${n} frame`,
+    ),
+  );
+  await p.move(20, 20);
+  await p.press();
+  await p.release();
+  assert.deepEqual(
+    p.log,
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map(
+      (n) => `${n} page`,
+    ),
+  );
+});
+
 test('a press on a button whose commandfor shows a popover is a press on that popover’s invoker, which light dismiss leaves showing', async () => {
   // HTML 6.12, "get the target popover": a button with a popover command
   // counts as its popover's invoker, as one with `popovertarget` does, so
