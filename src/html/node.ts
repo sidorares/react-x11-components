@@ -29381,20 +29381,6 @@ function rootPaint(style: ComputedStyle): Record<string, string> {
 /** The elements of a drawing whose `width` and `height` size them. */
 const SIZED_SHAPES = new Set(['rect', 'image', 'foreignobject']);
 
-/** The outermost `<svg>` an SVG element is in the drawing of, itself where
- *  it is that; null for an element of another namespace, or in none. */
-function outermostSvg(element: Element): Element | null {
-  if (namespaceOf(element) !== SVG_NS) return null;
-  let svg: Element | null = null;
-  for (let at: AnyNode | null = element; isElement(at); at = at.parent) {
-    if (namespaceOf(at) !== SVG_NS) break;
-    if (tagOf(at).toLowerCase() === 'foreignobject') {
-      if (at !== element) break;
-    } else if (tagOf(at) === 'svg') svg = at;
-  }
-  return svg;
-}
-
 function sameChain(a: Element[], b: Element[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
