@@ -10943,7 +10943,7 @@ export function intrinsicWidth(
     return (
       intrinsicContained(box, 'width') ??
       (box.style.grid ? GRID_TRACKS.get(box)?.empty?.width : undefined) ??
-      columnsWide(box, 0)
+      columnsWide(box, 0, Number.isFinite(box.width))
     );
   }
   // a formula wraps nowhere, so it is as wide at its narrowest as at its
