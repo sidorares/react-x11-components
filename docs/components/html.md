@@ -4160,12 +4160,12 @@ space.
 Under `white-space: nowrap` it is the specification's, as Chromium has it.
 WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
 `editing/run` takes either.
+Text inserted at a caret a script put in an `<img>`, a `<br>` or another element that can hold nothing goes before it, at the end of the text on its line.
 An insertion at a caret, by a key or by `execCommand`, leaves a run of no-break
 spaces around it as it is, where the specification rebalances the whole run
 first.
 A run with a space in it, which may collapse, is made canonical as the
 specification has it.
-Text inserted at a caret a script put in an `<img>`, a `<br>` or another element that can hold nothing goes before it, at the end of the text on its line.
 Of the halves it leaves, a line break rebalances the line it starts, an image
 or markup put in rebalances the text before it, ending it with a no-break
 space, and a paragraph rebalances neither, as Chromium does and Gecko follows.
