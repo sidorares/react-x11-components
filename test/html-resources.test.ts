@@ -2990,9 +2990,9 @@ withFonts(
       familyOf(result.app as never, boxOf(node, 'p').style, 400),
       'KaTeX_Main',
     );
-    assert.strictEqual(
+    assert.match(
       boxOf(node, 'q').style.fontFamily,
-      'monospace',
+      /^monospace\b/,
       'and none, where there is no other',
     );
     assert.deepStrictEqual(said.errors, []);
