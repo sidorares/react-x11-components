@@ -1502,6 +1502,51 @@ test('a window a window opened has it for its opener, and a name finds it from a
   assert.equal(await s.until('found'), 'true');
 });
 
+test('document.open() of a document with frames unloads theirs before it returns, asking them nothing, as a frame taken out is asked nothing', async () => {
+  // WPT's unloading-documents/002 ('016789Z'): the frame's documents went at
+  // the end of the task, and heard a beforeunload first. One with a script
+  // has a realm of its own, and one with none is its page's to run
+  const inner = (name: string, script: string): string =>
+    `<!doctype html>${script}<body onbeforeunload="top.opener.say('${name} asked')" ` +
+    `onpagehide="top.opener.say('${name} hides')" onunload="top.opener.say('${name} goes')">in`;
+  const s = await scene(
+    pressed(`
+      const heard = [];
+      window.say = (what) => {
+        heard.push(what);
+        if (what === 'end') console.log('heard', heard.join(', '));
+      };
+      window.open('${APP}opens');
+    `),
+    {
+      [`${APP}opens`]: `<!doctype html><body>
+        <iframe src="${APP}bare"></iframe><iframe src="${APP}live"></iframe>
+        <iframe id=out src="${APP}out"></iframe><script>
+        onload = () => setTimeout(() => {
+          document.getElementById('out').remove();
+          setTimeout(() => {
+            opener.say('opens');
+            document.open();
+            opener.say('opened');
+            document.write('written');
+            document.close();
+            opener.say('closed');
+            setTimeout(() => opener.say('end'), 50);
+          }, 50);
+        }, 0);
+      </script>`,
+      [`${APP}bare`]: inner('bare', ''),
+      [`${APP}live`]: inner('live', '<script>1</script>'),
+      [`${APP}out`]: inner('out', '<script>1</script>'),
+    },
+  );
+  await s.press();
+  assert.equal(
+    await s.until('heard'),
+    'out hides, out goes, opens, bare hides, bare goes, live hides, live goes, opened, closed, end',
+  );
+});
+
 test('a frame has an index and is counted, and a window has its bars', async () => {
   const s = await scene(
     page(`

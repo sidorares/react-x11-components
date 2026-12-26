@@ -8876,7 +8876,10 @@ scroll at a document's load does not yet.
   the host puts another in its place, while the frame still shows it, or as
   the task that took the frame out of the document ends
   (`_unloadFrameDocument`) — never from inside an op, since what it tells
-  runs the page's listeners. And a navigation to another document asks the
+  runs the page's listeners, but for the op that does nothing else, which
+  `document.open()` asks before it empties the document (`unloadFrames`). A
+  frame taken out is asked no `beforeunload` (`gone`), which is a
+  navigation's. And a navigation to another document asks the
   one it leaves first, after its `navigate` (`unloadAllowed`). **Anything
   new that swaps a frame's document, drops a runner or hands the host a
   navigation goes through these**, or a page never hears its `pagehide`,
