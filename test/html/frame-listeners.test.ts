@@ -141,3 +141,52 @@ test("a traversal's filter a removed frame's realm made is not called, and the s
     'NotSupportedError false',
   );
 });
+
+test("window.event is the event of the window a callback is of, whichever window's target it is told at", async () => {
+  // DOM 2.10, "inner invoke", steps 8 and 10: the callback's global's current
+  // event is set while it runs, and what it was put back. WPT's
+  // dom/events/event-global-extra.window.
+  assert.equal(
+    await logged(
+      'var f = await addFrame("<script>parent.told = [];' +
+        'window.listener = function (e) {' +
+        ' parent.told.push(window.event === e, parent.event && parent.event.type); };<\\/script>");' +
+        'var plain = document.createElement("iframe"); document.body.append(plain);' +
+        'var there = [];' +
+        'document.addEventListener("outer", function () {' +
+        '  document.addEventListener("hi", f.contentWindow.listener);' +
+        '  document.addEventListener("hi", function (e) {' +
+        '    told.push(window.event === e, String(f.contentWindow.event)); });' +
+        '  document.dispatchEvent(new Event("hi"));' +
+        '  told.push(window.event.type); });' +
+        'document.dispatchEvent(new Event("outer"));' +
+        // a frame with no script of its own, whose target the page listens at
+        'var el = plain.contentDocument.body;' +
+        'el.addEventListener("yo", function (e) {' +
+        '  there.push(window.event === e, String(plain.contentWindow.event)); });' +
+        'el.dispatchEvent(new Event("yo"));' +
+        'console.log(told.join(" ") + " | " + there.join(" ") + " | " + window.event);',
+    ),
+    'true outer true undefined outer | true undefined | undefined',
+  );
+});
+
+test("window.event is set on the window whose Function made a handler, and on another's for the error it throws", async () => {
+  // WPT's dom/events/event-global-is-still-set-when-reporting-exception-onerror
+  const seen = (name: string) =>
+    `top.${name} = [top.event, top.frames[0].event, top.frames[1].event];`;
+  assert.equal(
+    await logged(
+      'for (var i = 0; i < 2; i++) document.body.append(document.createElement("iframe"));' +
+        `frames[0].onerror = new frames[1].Function(${JSON.stringify(seen('second'))});` +
+        `window.onerror = new frames[0].Function(${JSON.stringify(`${seen('first')} foo;`)});` +
+        'var mine = new ErrorEvent("error", { error: new Error("mine") });' +
+        'var is = function (e) { return e === mine ? "mine" : e === undefined ? "none" : e === outer ? "outer" : e.error ? e.error.name : e.type; };' +
+        'var outer, t = new EventTarget();' +
+        't.addEventListener("go", function (e) { outer = e; window.dispatchEvent(mine); });' +
+        't.dispatchEvent(new Event("go"));' +
+        'console.log(first.map(is).join(" ") + " | " + second.map(is).join(" ") + " | " + [window.event, frames[0].event, frames[1].event].map(is).join(" "));',
+    ),
+    'outer mine none | outer mine ReferenceError | none none none',
+  );
+});
