@@ -178,6 +178,18 @@ export function interpolateField(
       return typeof a === 'number' && typeof b === 'number'
         ? clamp(a + (b - a) * q, 0, 1)
         : undefined;
+    case 'zoom': {
+      // one of nothing or less is `normal`, as every engine has `zoom: 0`
+      // (CSS Viewport 1, 3; WPT's zoom-interpolation)
+      const zoom = mix(a, b, q);
+      return typeof zoom === 'number' && !(zoom > 0) ? 1 : zoom;
+    }
+    case 'fontSizeAdjust': {
+      const adjust = mix(a, b, q) as { value?: unknown } | null | undefined;
+      return adjust && typeof adjust.value === 'number' && adjust.value < 0
+        ? { ...adjust, value: 0 }
+        : adjust;
+    }
     case 'widthSize':
     case 'heightSize':
     case 'minWidthSize':
@@ -1057,6 +1069,17 @@ const NOT_NEGATIVE = new Set([
   // interpolation saw once #2451 had the property compute
   'containIntrinsicWidth',
   'containIntrinsicHeight',
+  // and the rest whose grammars take nothing below it: `border-spacing`
+  // ran from 0px to 20px at -0.3 to -6px, which drew a table's cells over
+  // one another (WPT's border-spacing-interpolation)
+  'borderSpacing',
+  'borderSpacingY',
+  'tabSize',
+  'scrollPaddingTop',
+  'scrollPaddingRight',
+  'scrollPaddingBottom',
+  'scrollPaddingLeft',
+  'shapeMargin',
 ]);
 
 /**

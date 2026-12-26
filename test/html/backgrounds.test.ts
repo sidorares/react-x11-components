@@ -4212,6 +4212,36 @@ test('two background position lists run repeated to the length both divide, at t
   );
 });
 
+test('a length that takes nothing below zero runs to no less than nothing, and a zoom of nothing is normal', async () => {
+  // an easing that overshoots, at -0.5 (WPT's border-spacing-, font-size-
+  // adjust- and zoom-interpolation)
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  for (const field of [
+    'borderSpacing',
+    'borderSpacingY',
+    'tabSize',
+    'scrollPaddingTop',
+    'scrollPaddingLeft',
+    'shapeMargin',
+  ]) {
+    assert.strictEqual(interpolateField(field, 0, 20, -0.5), 0, field);
+    assert.strictEqual(interpolateField(field, 0, 20, 1.5), 30, field);
+  }
+  assert.deepStrictEqual(
+    interpolateField('scrollPaddingTop', { pct: 0 }, { pct: 20 }, -0.5),
+    { pct: 0 },
+  );
+  const adjust = (value: number) => ({ metric: 'ex-height', value });
+  assert.deepStrictEqual(
+    interpolateField('fontSizeAdjust', adjust(0.2), adjust(1.2), -0.5),
+    adjust(0),
+  );
+  assert.strictEqual(interpolateField('zoom', 1, 2, -0.3), 0.7);
+  assert.strictEqual(interpolateField('zoom', 1, 2, -5), 1);
+  assert.strictEqual(interpolateField('zoom', 1, 3, -0.5), 1);
+});
+
 test('a background size runs to no less than nothing', async () => {
   // an easing that overshoots, at 1.25 (WPT's background-size-interpolation)
   const { interpolateField } =
