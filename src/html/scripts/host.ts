@@ -21482,13 +21482,33 @@ export class DomHost {
         if (clock && clock.hops.length) {
           clock.end = performance.now();
           clock.bytes = response.bytes?.length ?? response.body?.length ?? 0;
-          if (told) {
-            this._markTiming(clock, {
-              name: asked,
-              initiatorType: frame.name,
-              mode: 'navigate',
-            });
-          }
+        }
+        const disposition = dispositionOf(
+          headerOf(response.headers, 'content-disposition'),
+        );
+        // what it says it is, or where it says nothing, `*/*` among it,
+        // what its first bytes are (MIME Sniffing 7): WPT's
+        // a-type.historical serves `text/plain` with a byte order mark as
+        // `*/*`, and a page with no type at all is HTML where it starts as
+        // HTML
+        const type = computedMimeType(
+          response.headers,
+          response.bytes ??
+            new TextEncoder().encode((response.body ?? '').slice(0, 1445)),
+        );
+        // an attachment is a download, and in an `<iframe>` so is what is no
+        // type of document (HTML 7.4.2.3.3, "handle as a download", and
+        // 7.5.1, "loading a document"), which was shown as text
+        const saved =
+          disposition.attachment ||
+          (frame.name === 'iframe' && type === 'application/octet-stream');
+        // a navigation that comes to no document reports no timing
+        if (clock && clock.hops.length && told && !saved) {
+          this._markTiming(clock, {
+            name: asked,
+            initiatorType: frame.name,
+            mode: 'navigate',
+          });
         }
         // where redirects took it is held to the policies too
         if (
@@ -21509,13 +21529,9 @@ export class DomHost {
           this._frameDone(frame);
           return;
         }
-        // nor is an attachment: a download, which the host's to save where
-        // it saves anything (HTML 7.4.2.3.3, "handle as a download"), and the
-        // frame goes on showing what it was
-        const disposition = dispositionOf(
-          headerOf(response.headers, 'content-disposition'),
-        );
-        if (disposition.attachment) {
+        // nor is a download, which is the host's to save where it saves
+        // anything, and the frame goes on showing what it was
+        if (saved) {
           release(response);
           if (!(sandboxed & SB_DOWNLOADS)) {
             this._handle.download?.({
@@ -21538,16 +21554,6 @@ export class DomHost {
           this._frameRefused(frame, response.url || src!, refused, loaded);
           return;
         }
-        // what it says it is, or where it says nothing, `*/*` among it,
-        // what its first bytes are (MIME Sniffing 7): WPT's
-        // a-type.historical serves `text/plain` with a byte order mark as
-        // `*/*`, and a page with no type at all is HTML where it starts as
-        // HTML
-        const type = computedMimeType(
-          response.headers,
-          response.bytes ??
-            new TextEncoder().encode((response.body ?? '').slice(0, 1445)),
-        );
         // an `<object>` that could not be had shows its fallback (HTML
         // 4.8.7), and an `<embed>` holds a document where it is answered
         // one: an image is its picture, and anything else a plugin's, which

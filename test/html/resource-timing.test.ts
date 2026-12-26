@@ -679,6 +679,44 @@ test('a buffer size set in the full event lets no waiting entry in until the eve
   assert.equal(await doc.until((l) => l.includes('after')), 'inside:1 after:2');
 });
 
+test('a frame sent to what is saved and not shown, an attachment or a type of no document, is a download, and makes no entry and hears no load', async () => {
+  // WPT's iframe-with-download
+  const saved: string[] = [];
+  const doc = await hosted(
+    '<script>' +
+      "['page.html', 'file.bin', 'notes.txt'].forEach(function (name) {" +
+      "  var f = document.createElement('iframe'); f.src = name;" +
+      "  f.onload = function () { console.log('loaded:' + name) };" +
+      '  document.body.appendChild(f); });' +
+      "setTimeout(function () { console.log('entries:' + performance.getEntriesByType('resource').map(function (e) { return e.name.split('/').pop() }).join()) }, 300);" +
+      '</script>',
+    (url) => ({
+      ...ok(
+        url,
+        url.endsWith('.bin')
+          ? [['content-type', 'application/octet-stream']]
+          : url.endsWith('.txt')
+            ? [
+                ['content-type', 'text/plain'],
+                ['content-disposition', 'attachment; filename="notes.txt"'],
+              ]
+            : [['content-type', 'text/html']],
+      ),
+      body: '12312313',
+    }),
+    undefined,
+    {
+      onDownload: (request: { url: string }) =>
+        void saved.push(request.url.split('/').pop()!),
+    },
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('entries:')),
+    'loaded:page.html entries:page.html',
+  );
+  assert.deepEqual(saved.sort(), ['file.bin', 'notes.txt']);
+});
+
 test('a dedicated worker’s own script is an entry of the document that made it, and what it imports an entry of its own', async () => {
   const doc = await hosted(
     '<script>' +
