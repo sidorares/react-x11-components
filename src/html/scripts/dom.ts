@@ -16519,7 +16519,7 @@ export function installDom(
   const orTrusted = (v: Any, convert: (v: Any) => string): Any =>
     v !== null && typeof v === 'object' && ttOf?.isTrusted(v) ? v : convert(v);
   /** What an IDL attribute is given the content attribute it reflects. */
-  type Reflection = (attr: string, property: string) => PropertyDescriptor;
+  type Reflection = (attr: string, property?: string) => PropertyDescriptor;
   /** A `DOMString`, as it is written; a `USVString`, its lone surrogates
    *  replaced; and one `[LegacyNullToEmptyString]`, where null is "". */
   const TEXT: Reflection = (attr) =>
@@ -17264,7 +17264,7 @@ export function installDom(
           return list;
         },
         function (v) {
-          this[property].value = v;
+          this[property ?? attr].value = v;
         },
       );
   // what the `focusgroup` attribute takes, `focusgroup.ts`'s list again,
