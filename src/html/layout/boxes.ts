@@ -1152,6 +1152,11 @@ export type MaskTyper = ((mask: Element) => 'alpha' | 'luminance' | null) & {
  *  its answer put here again (`HtmlViewNode._hoverInPlace`). */
 export const SHAPE_STYLES = new WeakMap<Box, ShapeStyles | null>();
 
+/** The content box a drawing's shapes were placed in, where one is placed
+ *  by the viewport it makes (`ShapeAnimations.readsViewport`): in another,
+ *  they are asked for again. */
+const SHAPES_PLACED_IN = new WeakMap<Box, readonly [number, number]>();
+
 /** The device pixels a user unit of an inline drawing's is, by its box: the
  *  document's scale and the box's zoom, as it was built. What it paints
  *  past its box is worked out from it (`SvgDrawing.reach`). */
@@ -5161,9 +5166,17 @@ class Builder {
     const cascade = this._options.cascade;
     return (box) => {
       let shapes = SHAPE_STYLES.get(box);
-      if (shapes === undefined) {
+      const placed = SHAPES_PLACED_IN.get(box);
+      const { contentWidth: width, contentHeight: height } = box;
+      if (
+        shapes === undefined ||
+        (placed && (placed[0] !== width || placed[1] !== height))
+      ) {
         shapes = box.el ? cascade.shapeStyles(box.el, box.style, copies) : null;
         SHAPE_STYLES.set(box, shapes);
+        if (cascade.shapeAnimations?.readsViewport) {
+          SHAPES_PLACED_IN.set(box, [width, height]);
+        } else if (placed) SHAPES_PLACED_IN.delete(box);
       }
       return shapes;
     };
