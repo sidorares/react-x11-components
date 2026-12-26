@@ -13557,7 +13557,8 @@ function positionedIn(
   const table =
     box.kind === 'table' || (framed.any && FRAMES.get(box)?.kind === 'table');
   const fits = table;
-  const fitsDown = fits && style.alignSelf !== 'stretch';
+  const fitsDown =
+    fits && (style.alignSelf !== 'stretch' || style.alignSelfText === 'normal');
   const fitsAcross = fits && style.justifySelf !== 'stretch';
   const between =
     top !== null && bottom !== null && (alignY ? alignY.stretch : !fitsDown)
@@ -14099,8 +14100,11 @@ function selfAligned(
   container: ComputedStyle | null = null,
 ): SelfAligned | null {
   const style = box.style;
-  const value = down ? style.alignSelf : style.justifySelf;
   const text = down ? style.alignSelfText : style.justifySelfText;
+  // `normal` said outright is laid out as `stretch` outside a grid
+  // (`settleAlign`), and in a `position-area` is none
+  const value =
+    text === 'normal' ? 'normal' : down ? style.alignSelf : style.justifySelf;
   const anchorCentre = anchoring?.centre
     ? down
       ? anchoring.centre.y
