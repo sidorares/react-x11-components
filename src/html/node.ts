@@ -2731,11 +2731,20 @@ export class HtmlViewNode extends Node {
     };
     if (settled()) return null;
     return new Promise((done) => {
+      let over = false;
       const look = (): void => {
-        if (settled()) done();
-        else view._looked = look;
+        if (over) return;
+        over = settled();
+        if (over) done();
+        else wait();
       };
-      view._looked = look;
+      // a face that comes is told of by no lifecycle of a view that draws
+      // nothing, which its frame would run
+      const wait = (): void => {
+        view._looked = look;
+        if (view._webFonts.loading) void view._webFonts.settled().then(look);
+      };
+      wait();
     });
   }
 

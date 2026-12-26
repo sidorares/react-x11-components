@@ -18,7 +18,11 @@ import type { ChildNode, Document, Element, ParentNode } from 'domhandler';
 import { appendChild, removeElement } from 'domutils';
 import { parseDocument } from 'htmlparser2';
 import { Html, useHtmlHandle } from '../../src/index.js';
-import type { HtmlChange, HtmlViewNode } from '../../src/html/index.js';
+import type {
+  HtmlChange,
+  HtmlViewNode,
+  ResourceResult,
+} from '../../src/html/index.js';
 import { decodesImageType } from '../../src/html/image-types.js';
 import { isJxl, jxlToPng } from '../../src/html/jxl.js';
 import {
@@ -3147,10 +3151,13 @@ metric(
           onResource: (r: { url: string; kind: string }) => {
             const data = /^data:font[^,]*,(.*)$/.exec(r.url);
             if (r.kind === 'font' && data) {
-              return {
-                kind: 'font' as const,
-                bytes: new Uint8Array(Buffer.from(data[1], 'base64')),
-              };
+              // a task later, as a network answers
+              return new Promise<ResourceResult>((go) =>
+                setImmediate(go, {
+                  kind: 'font',
+                  bytes: new Uint8Array(Buffer.from(data[1], 'base64')),
+                }),
+              );
             }
             return r.kind === 'image' && files[r.url]
               ? {
@@ -3164,7 +3171,7 @@ metric(
       );
       const el = view(screen.getByTestName('doc') as DrawnNode);
       await imagesIn(el);
-      await act();
+      await act(() => el.fontsSettled());
       await act();
       const pixels = await snapshot(result, el);
       await cleanup();
