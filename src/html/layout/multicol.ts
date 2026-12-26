@@ -43,6 +43,7 @@
 import { CONTAIN_LAYOUT, CONTAIN_SIZE, scrolls } from '../css/style.js';
 import { AUTO, gapOf } from '../css/values.js';
 import {
+  clampHeight,
   columnLineTrim,
   contained,
   establishesBFC,
@@ -237,6 +238,9 @@ interface Room {
   /** How much of the room is in its content box, which a break may take:
    *  its padding and border under that are its own. */
   spare: number;
+  /** How much taller the breaks may make the box before they take any: a
+   *  `max-height` it is under (`heldTo`). */
+  grow?: number;
 }
 
 /** A box's room taken in a column: the column, and where the column's top
@@ -2006,6 +2010,12 @@ function fill(
     for (const t of shifts) {
       if (t.y > room.top + EPS && t.y <= room.from + EPS) left -= t.shift;
     }
+    left -= room.grow ?? 0;
+    // and starts no higher than the column does, where what the box holds
+    // went on past the column the box ends in
+    if (room.spare === Infinity) {
+      left = Math.min(left, Math.max(0, room.bottom - columnTop));
+    }
     const shift = Math.min(left, room.spare);
     if (shift <= EPS) return;
     const last = tops.length - 1;
@@ -2023,6 +2033,14 @@ function fill(
     if (
       group.forced !== undefined &&
       i !== head &&
+      // nor where the box before it, of a height of its own, ends at the
+      // top of the column: what it holds there overflows it, and the flow
+      // is at the column's start (WPT's css-break/flexbox/single-line-
+      // column-flex-fragmentation-038)
+      !group.rooms?.some(
+        (room) =>
+          room.spare === Infinity && room.bottom - columnTop <= EPS && i > head,
+      ) &&
       !bare(i, true) &&
       starts.length < MOST_COLUMNS
     ) {
@@ -2469,7 +2487,11 @@ export function layoutColumns(
       item.parent?.kind === 'flex' &&
       !item.style.columns &&
       (item.style.height !== AUTO || !!item.style.heightSize);
-    if (!(ofFlex || heightOwn(item)) || (laned && LANE_BOXES.has(item))) {
+    const most = heldTo(item);
+    if (
+      !(ofFlex || heightOwn(item) || Number.isFinite(most)) ||
+      (laned && LANE_BOXES.has(item))
+    ) {
       continue;
     }
     const bottom = item.y + item.height;
@@ -2488,6 +2510,7 @@ export function layoutColumns(
       bottom,
       from: bottom,
       spare: Infinity,
+      grow: ofFlex || heightOwn(item) ? 0 : Math.max(0, most - item.height),
     });
   }
   const clones = clonesOf(
@@ -4658,8 +4681,13 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
   // it: pushed on past it, a grid item 200px tall over 250px of lines took
   // a third column, and it ends where the second ends (WPT's
   // css-break/grid/grid-item-fragmentation-017)
-  const own =
-    span !== null && !laned && (overflowsInFlow(box) || heightOwn(box));
+  const most =
+    span !== null && !laned
+      ? overflowsInFlow(box) || heightOwn(box)
+        ? box.height
+        : heldTo(box)
+      : Infinity;
+  const own = Number.isFinite(most);
   // what it holds, by its own column tops where its room took some (`Room`)
   const inner = to.holds?.get(box) ?? to;
   const lines = box.lines;
@@ -4766,7 +4794,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       return total;
     };
     /** What is left of the height of a box that has one of its own. */
-    let left = was.height;
+    let left = most;
     const overflowing = span?.[1].below !== undefined && !span[1].stays;
     /** What is left of the box where it overflows a box that ends it
      *  sooner for the breaks. */
@@ -5258,6 +5286,32 @@ function heightOwn(box: Box): boolean {
     box.style.boxDecorationBreak !== 'clone' &&
     !box.style.columns
   );
+}
+
+/**
+ * The most a box's pieces come to together, where that is not what its
+ * content does: its height, where it has one of its own, or its
+ * `max-height`; and Infinity where it has neither. A break inside a box
+ * leaves room at the foot of a column, which Blink counts as much of the
+ * box as what it holds: one of a height of its own ends that much sooner in
+ * the next column, what it holds going on past its end, and what follows it
+ * starts there (WPT's css-break/grid/grid-container-fragmentation-009). Not
+ * a table's part, which is as tall as its rows make it, nor a box whose
+ * edges a break clones.
+ */
+function heldTo(box: Box): number {
+  const { style } = box;
+  if (
+    (box.kind !== 'block' && box.kind !== 'flex') ||
+    style.boxDecorationBreak === 'clone' ||
+    style.columns
+  ) {
+    return Infinity;
+  }
+  // an item of a flex box is as tall as its flexing made it
+  if (box.parent?.kind === 'flex' && !box.parent.style.grid) return Infinity;
+  if (style.height !== AUTO || style.heightSize) return box.height;
+  return style.maxHeight === 'none' ? Infinity : clampHeight(box, Infinity);
 }
 
 /**

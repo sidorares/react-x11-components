@@ -1970,6 +1970,80 @@ metric(
   },
 );
 
+test('a break takes the room it leaves from a box of a height of its own, and what follows starts where that ends', async () => {
+  // Chrome's rectangles, in which #a goes on whole to the second column
+  const place = async (cb: string, a: number): Promise<string[]> => {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div style="columns:4;gap:0;' +
+        `column-fill:auto;width:400px;height:100px"><div id="cb" ` +
+        `style="${cb}"><div style="contain:size;height:50px;flex:none">` +
+        `</div><div id="a" style="contain:size;height:${a}px;flex:none">` +
+        '</div></div><div id="z" style="height:10px"></div></div>',
+    );
+    const n = view(node);
+    return ['cb', 'a', 'z'].map((id) =>
+      n
+        .elementRects(findById(n.document, id) as never)!
+        .map((r) => [r.x, r.y, r.width, r.height].join())
+        .join(' '),
+    );
+  };
+  for (const box of ['', 'display:flex;flex-direction:column;']) {
+    for (const [style, a, second, z] of [
+      ['height:140px', 90, 40, '100,40,100,10'],
+      ['height:150px', 90, 50, '100,50,100,10'],
+      ['max-height:140px', 90, 40, '100,40,100,10'],
+      ['max-height:150px', 90, 50, '100,50,100,10'],
+      ['max-height:300px', 90, 90, '100,90,100,10'],
+      ['max-height:180px', 150, 80, '100,80,100,10'],
+      ['max-height:200px', 150, 100, '200,0,100,10'],
+      ['min-height:180px', 90, 90, '100,90,100,10'],
+    ] as const) {
+      assert.deepStrictEqual(
+        await place(box + style, a),
+        [`0,0,100,100 100,0,100,${second}`, `100,0,100,${a}`, z],
+        box + style,
+      );
+    }
+  }
+  // the lines of one, and a box after it that is cut
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0}i{display:inline-block;width:25px}' +
+      '</style><div style="columns:4;gap:0;column-fill:auto;width:400px;' +
+      'height:100px;line-height:0"><div id="a" style="height:110px">' +
+      '<i style="height:80px"></i><br><i style="height:30px"></i></div>' +
+      '<div id="b" style="height:95px"></div></div>',
+  );
+  const n = view(node);
+  assert.deepStrictEqual(
+    ['a', 'b'].map((id) =>
+      n
+        .elementRects(findById(n.document, id) as never)!
+        .map((r) => [r.x, r.y, r.width, r.height].join()),
+    ),
+    [
+      ['0,0,100,100', '100,0,100,10'],
+      ['100,10,100,90', '200,0,100,5'],
+    ],
+  );
+});
+
+test('a forced break after a box of a height of its own that ends at the top of a column makes no other', async () => {
+  // WPT's css-break/flexbox/single-line-column-flex-fragmentation-038
+  const { node } = await render(
+    '<style>body{margin:0}</style><div style="columns:4;gap:0;' +
+      'column-fill:auto;width:400px;height:100px"><div style="display:flex;' +
+      'flex-flow:column"><div id="a" style="height:100px">' +
+      '<div style="height:50px"></div>' +
+      '<div style="height:10px;break-before:column"></div></div>' +
+      '<div id="b" style="height:50px;margin-top:10px;' +
+      'break-before:column"></div></div></div>',
+  );
+  const n = view(node);
+  const b = n.elementRect(findById(n.document, 'b') as never)!;
+  assert.deepStrictEqual([b.x, b.y, b.width, b.height], [100, 10, 100, 50]);
+});
+
 test('what cannot break inside a positioned box in the columns goes on whole to the next column, which the box grows to hold', async () => {
   // WPT's css-break/out-of-flow-in-multicolumn-012: a box positioned by
   // its bottom, its height its content's 190px, in two columns of 100px.
