@@ -686,6 +686,122 @@ Promise.all([['/m?j', 'json'], ['/m?c', 'css'], ['/m?x', 'text'], ['/s.js']].map
   );
 });
 
+test("a fetch event's request says its Accept, its element's integrity, and the stylesheet that named it as its referrer", async (t) => {
+  // WPT's fetch-event, fetch-request-xhr, fetch-request-resources and
+  // fetch-request-css-base-url: a worker read no Accept, no integrity, and
+  // the document as what referred every image
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html>
+        <link rel="stylesheet" href="/css/s.css" integrity=" sha384-abc ">
+        <p id="out"></p><i></i>
+        <script>
+          var s = document.createElement('script');
+          s.src = '/a.js';
+          s.integrity = 'sha256-foo sha256-abc';
+          document.head.appendChild(s);
+          fetch('/mine', { headers: { Accept: 'text/mine' } });
+          var left = setInterval(function () {
+            fetch('/made').then(function (r) { return r.text(); }).then(function (text) {
+              if (text.split('; ').length < 5) return;
+              clearInterval(left);
+              document.getElementById('out').textContent = text;
+            });
+          }, 50);
+        </script>`,
+      '/sw.js': `
+        var said = {};
+        self.onfetch = function (e) {
+          var url = new URL(e.request.url);
+          if (url.pathname === '/page') return;
+          said[url.pathname] = [
+            url.pathname,
+            (e.request.headers.get('accept') || 'none').split(',')[0],
+            '[' + e.request.integrity + ']',
+            new URL(e.request.referrer).pathname,
+          ].join(' ');
+          if (url.pathname === '/made') {
+            e.respondWith(new Response(Object.keys(said).sort().map(function (k) { return said[k]; }).join('; ')));
+          } else if (url.pathname === '/css/s.css') {
+            e.respondWith(new Response('i { background: url(pic.png) }', { headers: { 'content-type': 'text/css' } }));
+          } else e.respondWith(new Response(''));
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    '/a.js */* [sha256-foo sha256-abc] /page; ' +
+      '/css/pic.png image/webp [] /css/s.css; ' +
+      '/css/s.css text/css [ sha384-abc ] /page; ' +
+      '/made */* [] /page; /mine text/mine [] /page',
+    page.logs.join('\n'),
+  );
+});
+
+test("a navigation's fetch event names no client, a reload's says so and asks the server again, and a fetch's keepalive and only-if-cached reach the worker", async (t) => {
+  // WPT's fetch-event: a frame's navigation named the page around it as its
+  // client and said no Accept, a reload read as any navigation, keepalive was
+  // always false, and an `only-if-cached` request was never answered
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p>
+        <script>
+          var frame = document.createElement('iframe');
+          var said = [];
+          function read() {
+            return frame.contentDocument.body.textContent;
+          }
+          frame.onload = function () {
+            said.push(read());
+            if (said.length === 1) return frame.contentWindow.location.reload();
+            fetch('/made', {
+              cache: 'only-if-cached',
+              mode: 'same-origin',
+              keepalive: true,
+            }).then(function (r) { return r.text(); }).then(function (text) {
+              said.push(text);
+              document.getElementById('out').textContent = said.join('; ');
+            });
+          };
+          frame.src = '/inner';
+          document.body.appendChild(frame);
+        </script>`,
+      '/sw.js': `
+        self.onfetch = function (e) {
+          var path = new URL(e.request.url).pathname;
+          if (path !== '/inner' && path !== '/made') return;
+          e.respondWith(new Response([
+            path,
+            (e.request.headers.get('accept') || 'none').split(',')[0],
+            e.clientId ? 'a client' : 'no client',
+            e.request.cache,
+            'reload ' + e.request.isReloadNavigation,
+            'keepalive ' + e.request.keepalive,
+          ].join(' '), { headers: { 'content-type': 'text/html' } }));
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    '/inner text/html no client default reload false keepalive false; ' +
+      '/inner text/html no client no-cache reload true keepalive false; ' +
+      '/made */* a client only-if-cached reload false keepalive true',
+    page.logs.join('\n'),
+  );
+});
+
 test("a worker's script is referred by the page that registered it, and a controlled page's request reaches its worker with the referrer its policy made", async (t) => {
   // WPT's referrer-toplevel-script-fetch and fetch-event-referrer-policy: a
   // worker's script was referred by its scope's page, and a request's

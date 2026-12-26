@@ -51662,10 +51662,12 @@ export function installDom(
         ? { body: bytesOfBase64(wire.base64), duplex: 'half' }
         : {}),
       credentials: wire.credentials,
-      cache: wire.cache,
       redirect: wire.redirect,
       ...(signal ? { signal } : {}),
     });
+    // set after, as its mode is: `only-if-cached` with a mode a page may not
+    // give one is refused, and the event was never answered
+    request._cache = wire.cache ?? 'default';
     request._mode = wire.mode ?? 'cors';
     // what a request was made with crosses as it reads, and a referrer
     // that is a URL as the URL
@@ -51680,6 +51682,7 @@ export function installDom(
     request._integrity = wire.integrity ?? '';
     request._destination = wire.destination ?? '';
     request._isReloadNavigation = !!wire.reload;
+    request._keepalive = !!wire.keepalive;
     // a prefetch's `Sec-Purpose`, which the user agent puts in the
     // request's header list before a worker hears it (Speculation Rules)
     // and no page may set, is the request's all the same: the guard is a
