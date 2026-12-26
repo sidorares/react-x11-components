@@ -68,7 +68,7 @@ metric('letter-spacing opens no gap in a word whose letters join', async () => {
     );
     const el = view(probe.node);
     const [line] = linesOf(el, 'p');
-    const runs = lineRuns(line.texts[0].layout, 0)!;
+    const runs = lineRuns(line.texts[0].layout as never, 0)!;
     const spaced = runs.map((run) => [run.text, run.letterSpacing ?? 0]);
     await probe.result.unmount();
     return { width: line.width, spaced };
