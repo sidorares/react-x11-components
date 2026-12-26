@@ -15015,7 +15015,10 @@ export function installDom(
           (this.localName === 'input' &&
             typeof (this as Any).selectionEnd === 'number'));
       const target = (): number[] | null => {
-        const r = docRect(this);
+        // what an `<svg>` holds has no box, and is where it is drawn
+        const r =
+          docRect(this) ??
+          ((this as Any).ownerSVGElement ? svgNumbers(this, 'drawn') : null);
         if (!r || !field) return r;
         const end = Number((this as Any).selectionEnd ?? 0);
         const lines =
@@ -15048,7 +15051,13 @@ export function installDom(
       // rests on the slide nearest the middle
       // and an alignment the page named goes as the id negated, which no
       // container that snaps passes over and every other one does
-      const lined = quiet ? undefined : named ? -this._id : this._id;
+      // and what an `<svg>` holds has no box of its own to be a snap area
+      const lined =
+        quiet || (this as Any).ownerSVGElement
+          ? undefined
+          : named
+            ? -this._id
+            : this._id;
       // up to its own document's root, whose scroll is its viewport's
       const root = this.ownerDocument.documentElement;
       for (let at = this.parentElement; at; at = at.parentElement) {

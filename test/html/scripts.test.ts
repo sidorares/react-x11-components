@@ -13994,6 +13994,29 @@ test("a control's form attribute names a form in its own tree, only while it is 
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '|||true');
 });
 
+test('scrollIntoView brings what an svg holds into view, where it is drawn', async () => {
+  // CSSOM View 7.1 (WPT's css/cssom-view/scrollIntoView-svg-shape and
+  // -svg-container): a shape has no box, and nothing scrolled for one
+  const doc = await hosted(
+    '<style>body { margin: 0 } #s { overflow: auto; width: 200px; height: 200px }</style>' +
+      '<div id="s"><svg width="4000" height="4000" style="display: block">' +
+      '<rect id="r" x="1000" y="1200" width="100" height="100"/>' +
+      '<g id="g" transform="translate(2000 100)"><rect width="50" height="50"/></g>' +
+      '</svg></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      'function to(id, how) { document.getElementById(id).scrollIntoView(how);' +
+      '  r.push(s.scrollLeft + "," + s.scrollTop); }' +
+      'to("r", { block: "start", inline: "start" });' +
+      'to("r", { block: "end", inline: "end" });' +
+      'to("r", { block: "nearest", inline: "nearest" });' +
+      'to("g", { block: "start", inline: "start" });' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t.split('|').length > 3);
+  assert.equal(text, '1000,1200|900,1100|900,1100|2000,100');
+});
+
 test("scrollIntoView lines an element up by its scroller's direction: start is the right edge in rtl", async () => {
   const doc = await hosted(
     '<div id="s" style="direction:rtl;overflow:hidden;width:100px;height:50px">' +

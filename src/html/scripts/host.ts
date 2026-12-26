@@ -14267,7 +14267,8 @@ export class DomHost {
       'atViewport',
       function (op, a, b, c, d) {
         this.flush();
-        const element = this._element(a);
+        // what is inside an `<svg>` moves with the drawing's box
+        const element = svgStandIn(this._element(a));
         const moves = this._handle.viewportMoves?.(element);
         if (moves !== undefined) return moves;
         return this._handle.drawnAtViewport?.(element) === true ? '' : 'xy';
@@ -14293,8 +14294,10 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.flush();
         return (
-          this._handle.scrollMoves?.(this._element(a), this._element(b)) !==
-          false
+          this._handle.scrollMoves?.(
+            this._element(a),
+            svgStandIn(this._element(b)),
+          ) !== false
         );
       },
     ],
