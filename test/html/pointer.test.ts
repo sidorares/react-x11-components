@@ -2724,6 +2724,68 @@ test('a point in the margin of a block an inline box broke around is the inline 
   assert.strictEqual(at(150, 150), 't', 'and the block itself');
 });
 
+test('a point in an anonymous table cell is the element the cell is made in', async () => {
+  // Chrome's answers, which Firefox and Safari share
+  const inner = '<div id="i" style="width:20px;height:20px"></div>';
+  const row = `<div id="r" style="display:table-row">${inner}</div>`;
+  const group = (html: string) =>
+    `<div id="g" style="display:table-row-group">${html}</div>`;
+  for (const [html, spacing, points] of [
+    [row, 0, { '10,10': 'i', '50,10': 'r' }],
+    [group(inner), 0, { '10,10': 'i', '50,10': 'g' }],
+    [group(row), 0, { '10,10': 'i', '50,10': 'r' }],
+    [inner, 0, { '10,10': 'i', '50,10': 't' }],
+    // and the room between cells is the table's
+    [row, 10, { '5,5': 't', '15,15': 'i', '50,15': 'r', '50,5': 't' }],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div id="t" style="display:table;' +
+        `width:100px;border-spacing:${spacing}px">${html}</div>`,
+    );
+    const el = view(node);
+    for (const [at, id] of Object.entries(points)) {
+      const [x, y] = at.split(',').map(Number);
+      const found = el.elementAtPoint(x, y);
+      assert.strictEqual(found?.attribs.id, id, `${html} at ${at}`);
+    }
+  }
+});
+
+test('a table header repeated at the head of a column is under the pointer there', async () => {
+  // WPT's css-break/table/repeated-section/hit-test-relative-in-transform
+  for (const [transform, by] of [
+    ['', 0],
+    ['transform:translateX(30px)', 30],
+    ['transform:translateX(30px) scale(1)', 30],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div style="columns:2;width:200px;' +
+        `gap:0;column-fill:auto;height:100px"><div style="${transform}">` +
+        '<div style="display:table;width:100%"><div id="h" style="display:' +
+        'table-header-group;break-inside:avoid"><div id="i" style="position:' +
+        'relative;left:30px;width:20px;height:20px"></div></div>' +
+        '<div style="display:table-row;break-inside:avoid"><div id="a" ' +
+        'style="height:60px"></div></div><div style="display:table-row;' +
+        'break-inside:avoid"><div id="b" style="height:60px"></div></div>' +
+        '</div></div></div>',
+    );
+    const el = view(node);
+    for (const [x, y, id] of [
+      [29, 10, 'h'],
+      [40, 10, 'i'],
+      [61, 10, 'h'],
+      [40, 30, 'a'],
+      [129, 10, 'h'],
+      [140, 10, 'i'],
+      [151, 10, 'h'],
+      [140, 30, 'b'],
+    ] as const) {
+      const found = el.elementAtPoint(x + by, y);
+      assert.strictEqual(found?.attribs.id, id, `${transform} at ${x},${y}`);
+    }
+  }
+});
+
 test('a point in a corner a box rounds off is no point of the box', async () => {
   // CSS Backgrounds 3, 5.3: neither the background nor the border is drawn
   // there, and the point is what is under it, the body here (WPT's
