@@ -1235,7 +1235,8 @@ metric(
     // trailing-space-and-text-alignment-rtl-001)
     const { node } = await render(
       '<style>textarea,input{border:1px solid;padding:0;margin:0;' +
-        'direction:rtl;font:40px/1 sans-serif;width:3ch}</style>' +
+        // a pixel past the letters, since core's box is whole pixels
+        'direction:rtl;font:40px/1 sans-serif;width:calc(3ch + 1px)}</style>' +
         '<textarea id="a">000 0</textarea><input id="i" value="00">',
     );
     await waitFor(() =>
