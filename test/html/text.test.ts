@@ -1363,10 +1363,9 @@ metric(
       a.some((line) => line.includes('aaa bbb')),
       `aaa and bbb on one line: ${JSON.stringify(a)}`,
     );
-    // the space the element ends on is its block's to break after, at the
-    // space of no advance that stands for the one after it
+    // the space the element ends on is its block's to break after
     assert.deepStrictEqual(
-      lineTextsOf(el, 'b').map((line) => line.replace(/\u200b/g, '').trim()),
+      lineTextsOf(el, 'b').map((line) => line.trim()),
       ['AA', 'BB'],
     );
   },
@@ -1419,11 +1418,7 @@ metric(
       '<style>p{margin:0;font:10px monospace}</style>' +
         `<p id="a" style="width:100px">${spans.join(' ')}</p>`,
     );
-    // the space of no advance a line may break at, where a space after
-    // the element's own collapsed, is none a line shows
-    const lines = lineTextsOf(view(node), 'a').map((line) =>
-      line.replace(/\u200b/g, '').trim(),
-    );
+    const lines = lineTextsOf(view(node), 'a').map((line) => line.trim());
     assert.ok(lines.length > 1, JSON.stringify(lines));
     for (const line of lines) {
       assert.match(line, /^w\d(\sw\d)*$/, JSON.stringify(lines));
@@ -1453,24 +1448,54 @@ metric(
     );
     const el = view(node);
     const lines = (id: string) =>
-      lineTextsOf(el, id).map((line) => line.replace(/[\s\u200b]+$/, ''));
+      lineTextsOf(el, id).map((line) => line.trimEnd());
     assert.deepStrictEqual(lines('a'), ['12345', '67890']);
     assert.deepStrictEqual(lines('b'), ['12345 67890']);
-    // the space of no advance that stands for it is no space a line shows
-    assert.deepStrictEqual(
-      lineTextsOf(el, 'c').map((line) => line.replace(/\u200b/g, '')),
-      ['12345 67890'],
+    assert.deepStrictEqual(lineTextsOf(el, 'c'), ['12345 67890']);
+  },
+);
+
+metric(
+  'a nowrap element’s space at a line’s end takes no room, with a collapsed space after it',
+  async () => {
+    // a line's last space goes (CSS Text 3, 4.1.2), whatever its own white
+    // space, and so its element is as wide as the text before it. With a
+    // space after it that collapsed it was drawn, the element's background
+    // with it: at the end of a block (WPT's CSS2 white-space-processing-044),
+    // before a forced break, and where the line breaks after it
+    const { node } = await render(
+      '<style>div{margin:0;font:10px monospace}span{white-space:nowrap}</style>' +
+        '<div><span id="word">12345</span></div>' +
+        '<div>\n<span id="end">12345 </span>\n</div>' +
+        '<div><span id="forced">12345 </span> <br>67890</div>' +
+        '<div style="width:7ch"><span id="wrapped">12345 </span> 67890</div>' +
+        '<div style="width:7ch"><span id="held">12345 </span> ' +
+        '<span>67890</span></div>' +
+        '<div><span id="inside">12345 </span> 67890</div>',
     );
+    const el = view(node);
+    const width = (id: string) => {
+      return el.elementRect(findById(el.document, id)!)!.width;
+    };
+    const word = width('word');
+    for (const id of ['end', 'forced', 'wrapped', 'held']) {
+      assert.ok(
+        Math.abs(width(id) - word) < 0.1,
+        `${id}: ${width(id)} for ${word}`,
+      );
+    }
+    // and in a line it is there, and the element's
+    assert.ok(width('inside') > word + 3, `inside: ${width('inside')}`);
   },
 );
 
 metric(
   'a copy across a collapsed space after nowrap text takes the space alone',
   async () => {
-    // the space of no advance a line breaks at, where the space after a
-    // `nowrap` element's own collapsed, is the engine's: what the document
-    // holds, and a copy of all of it, is the text as written, with no
-    // U+200B (WPT's white-space-wrap-after-nowrap-001 breaks there)
+    // a line breaks where the space after a `nowrap` element's own
+    // collapsed, and what the document holds, and a copy of all of it, is
+    // the text with that space gone and nothing in its place (WPT's
+    // white-space-wrap-after-nowrap-001 breaks there)
     const { node } = await render(
       '<style>div{margin:0;font:10px monospace;width:10ch}</style>' +
         '<div id="a" style="white-space:nowrap"><span style="white-space:normal">' +
@@ -1478,7 +1503,7 @@ metric(
     );
     const el = view(node);
     assert.deepStrictEqual(
-      lineTextsOf(el, 'a').map((line) => line.replace(/[\s\u200b]+$/, '')),
+      lineTextsOf(el, 'a').map((line) => line.trimEnd()),
       ['12345', '67890'],
       'still a break',
     );

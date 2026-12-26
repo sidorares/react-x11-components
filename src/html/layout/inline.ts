@@ -74,6 +74,7 @@ import type { Element } from '../dom.js';
 import {
   containmentApplies,
   BOX_RAISES,
+  BREAKS_AT_END,
   CLAMPED,
   COLUMN_ROWS,
   columned,
@@ -7875,7 +7876,8 @@ function breaksWords(style: ComputedStyle): boolean {
  * the call of the nearest element holding both (CSS Text 3, 5.1), so the
  * space such an element ends on stays one to break at where the text after
  * it is not the same element's: text that wraps, or another `nowrap`
- * element's — two tags side by side, a collapsed space between them.
+ * element's — two tags side by side, a collapsed space between them. One
+ * that a space after it collapsed into is no element's to hold.
  */
 function holdNoWrap(items: Item[], block: Box): void {
   let last = true;
@@ -7883,6 +7885,25 @@ function holdNoWrap(items: Item[], block: Box): void {
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i];
     if (item.kind !== 'text') continue;
+    // the space one that wraps collapsed into, which a line may break after
+    // whatever is next, on its own
+    if (endsBreakable(item)) {
+      const { box, start } = item;
+      const at = item.length - 1;
+      const text = item.run.text;
+      const space = { ...item, start: start + at, length: 1 };
+      space.run = { ...item.run, text: text.slice(at) };
+      last = false;
+      nextGroup = null;
+      if (!at) {
+        items[i] = space;
+        continue;
+      }
+      const run = { ...item.run, text: text.slice(0, at) };
+      items.splice(i, 1, { kind: 'text', run, box, length: at, start }, space);
+      i += 1;
+      continue;
+    }
     const group = wraps(item.box.style) ? null : noWrapGroup(item.box, block);
     if (group) {
       const text = item.run.text;
@@ -7901,6 +7922,19 @@ function holdNoWrap(items: Item[], block: Box): void {
   }
 }
 
+/** Whether a text ends in a space of `nowrap` text that a line may break
+ *  after all the same (`BREAKS_AT_END`). */
+function endsBreakable(item: Extract<Item, { kind: 'text' }>): boolean {
+  return (
+    BREAKS_AT_END.has(item.box) &&
+    !item.control &&
+    item.length > 0 &&
+    item.start + item.length === item.box.textEnd &&
+    // ideographic spaces hang together, in a run of their own already
+    (item.run as IdeographicRun).ideographic === undefined
+  );
+}
+
 /** The element a text that does not wrap is held together by: the outermost
  *  one inside the block that does not wrap either. */
 function noWrapGroup(box: Box, block: Box): Box {
@@ -7916,11 +7950,15 @@ function noWrapGroup(box: Box, block: Box): Box {
 }
 
 /** Whether a block that does not wrap holds text that does: a span of
- *  `white-space: normal` in a `<pre>`. */
+ *  `white-space: normal` in a `<pre>`, or one whose space collapsed. */
 function wrapsWithin(style: ComputedStyle, items: readonly Item[]): boolean {
   if (wraps(style)) return false;
   for (const item of items) {
-    if (item.kind === 'text' && !item.control && wraps(item.box.style)) {
+    if (
+      item.kind === 'text' &&
+      !item.control &&
+      (wraps(item.box.style) || endsBreakable(item))
+    ) {
       return true;
     }
   }
