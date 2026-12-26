@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, test as nodeTest } from 'node:test';
 import type { TestContext } from 'node:test';
+import v8 from 'node:v8';
 import vm from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import assert from 'node:assert/strict';
@@ -1666,6 +1667,55 @@ test("a window held across its frame's removal is still the window of the docume
     'true|true||true',
     logs.join('\n'),
   );
+});
+
+test('a frame taken out and held by nothing keeps nothing of its realm', async () => {
+  // its window proxy, which the frame element and the frame's first document
+  // reach for as long as the page lives, kept the realm of every frame a
+  // page ever took out, and Speedometer's tab ran out of its heap
+  const { text, logs, runner } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="b.html"></iframe><script>' +
+      'var f = document.getElementById("f");' +
+      'var out = document.getElementById("out");' +
+      // read at once, the frame's first \`about:blank\`'s window
+      'f.contentWindow.status;' +
+      'f.onload = function () {' +
+      '  if (f.contentWindow.kept) out.textContent = "loaded";' +
+      '  setTimeout(function () { f.remove(); out.textContent = "removed"; }, 1000);' +
+      '};' +
+      '</script>',
+    { 'b.html': '<script>var kept = {};</script>' },
+  );
+  const out = () => text('page', 'out');
+  assert.equal(await until(out, (t) => t === 'loaded'), 'loaded');
+  const kept = (() => {
+    const seats = (
+      runner() as unknown as {
+        _seats: Map<
+          unknown,
+          { runner: { engine: { _global: { kept: object } } } }
+        >;
+      }
+    )._seats;
+    assert.equal(seats.size, 1);
+    return new WeakRef([...seats.values()][0].runner.engine._global.kept);
+  })();
+  assert.equal(await until(out, (t) => t === 'removed'), 'removed');
+  // a heap snapshot collects all V8 can, where `gc()` leaves a `vm`
+  // context's realm standing on Node 20
+  const collect = () =>
+    new Promise<void>((resolve) => {
+      v8.getHeapSnapshot()
+        .on('data', () => {})
+        .on('end', () => resolve());
+    });
+  for (let i = 0; i < 3 && kept.deref(); i++) {
+    // a turn apart, since a `deref()` keeps its target till the turn ends
+    await settle(20);
+    await collect();
+    await settle(20);
+  }
+  assert.equal(kept.deref() ? 'held' : 'gone', 'gone', logs.join('\n'));
 });
 
 test("a frame's initial about:blank keeps its URL once the frame goes on to another document", async () => {
@@ -4159,10 +4209,14 @@ test("an iframe's sandbox is a token list of the tokens HTML has", async () => {
   );
 });
 
-test("a frame's listener that runs away under the page's dispatch is stopped by the page's watchdog, and both go on", async () => {
+test("a frame's listener that runs away under the page's dispatch is stopped by the page's watchdog, and both go on", async (t) => {
   // an entry made while another runs is under that one's watchdog, and
   // starts none of its own (`ScriptEngine._bare`): stopped by it, it is put
-  // back, and its realm and the page's are cut
+  // back, and its realm and the page's are cut.
+  // The page's time held (`taskClock`): the watchdog, which is the wall
+  // clock's, stops the runaway, and a runner that stalls the honest scripts
+  // past their 100 ms stops none of them
+  t.mock.method(taskClock, 'now', () => 0);
   let timeouts = 0;
   const { text } = await hostedFrames(
     '<p id="out">-</p>' +
@@ -4199,10 +4253,14 @@ test("a frame's listener that runs away under the page's dispatch is stopped by 
   assert.ok(timeouts >= 1, 'the run away was stopped');
 });
 
-test('a timer that runs away among timers due together is stopped, and the ones before and after it run', async () => {
+test('a timer that runs away among timers due together is stopped, and the ones before and after it run', async (t) => {
   // the timers due together run under one watchdog (`DomHost._runDue`,
   // `ScriptEngine.batched`): the one it stops is cut, and the next is still
-  // armed for its own turn
+  // armed for its own turn.
+  // The page's time held (`taskClock`): the watchdog, which is the wall
+  // clock's, stops the runaway, and a runner that stalls the honest scripts
+  // past their 100 ms stops none of them
+  t.mock.method(taskClock, 'now', () => 0);
   let timeouts = 0;
   const { text } = await hostedFrames(
     '<p id="out">-</p><script>var log = [];' +
@@ -4434,27 +4492,16 @@ test('an op the ceiling cuts half way leaves the document to be styled and laid 
   assert.equal(doc.timeouts, 1);
 });
 
-test('a classic script that runs away leaves the engine timed out, for the host to repair its tree, and one cut inside an op for it to make the document again', () => {
-  // Node makes the timeout's error in the context's realm, so a script the
-  // host runs is told it timed out only by the page (`__fault`), and the
-  // tree a bridge op was moving when V8 stopped it still wants repairing
-  const source = new HtmlSource();
-  source.setSource('<html><body></body></html>', true);
-  // a forced style as long as it is told to be, and what the host tells
-  // `<Html>` of a cut inside one
-  let slow = 0;
-  let interrupted = 0;
-  const host = new DomHost(
+/** A document's host with no `<Html>` over it, for an engine to run on its
+ *  own: `handle` is what the test answers of the document. */
+function bareHost(source: HtmlSource, handle: object = {}): DomHost {
+  return new DomHost(
     source.document,
     {
       handle: {
         refresh() {},
         base: null,
-        computedStyle: () => {
-          spin(slow);
-          return {};
-        },
-        interrupted: () => void (interrupted += 1),
+        ...handle,
       } as unknown as HtmlHandle,
       userAgent: 'test',
       language: 'en-US',
@@ -4478,9 +4525,47 @@ test('a classic script that runs away leaves the engine timed out, for the host 
     },
     'https://example.test/',
   );
+}
+
+test("a page's context is made however little time the page has, and its own scripts are still stopped", () => {
+  // the facade is the host's own code, run before there is any of the
+  // page's: under the page's ceiling, 500 ms of it ran out on a slow runner
+  // before the page began, and the throw reached whoever mounted the page.
+  // Five here, which no machine installs it in
+  const source = new HtmlSource();
+  source.setSource('<html><body></body></html>', true);
+  const host = bareHost(source);
   let timeouts = 0;
-  // a ceiling long enough for the facade to install on a slow runner,
-  // which it is installed under
+  const engine = new ScriptEngine(host.bridge, {
+    timeout: 1,
+    onTimeout: () => void (timeouts += 1),
+    log() {},
+    settled() {},
+  });
+  host.entries = engine;
+  assert.equal(timeouts, 0, 'none of it was on the page');
+  assert.equal(engine.exec('for (;;) {}', 'a', 0), false);
+  assert.ok(timeouts >= 1, 'the run away was stopped');
+});
+
+test('a classic script that runs away leaves the engine timed out, for the host to repair its tree, and one cut inside an op for it to make the document again', () => {
+  // Node makes the timeout's error in the context's realm, so a script the
+  // host runs is told it timed out only by the page (`__fault`), and the
+  // tree a bridge op was moving when V8 stopped it still wants repairing
+  const source = new HtmlSource();
+  source.setSource('<html><body></body></html>', true);
+  // a forced style as long as it is told to be, and what the host tells
+  // `<Html>` of a cut inside one
+  let slow = 0;
+  let interrupted = 0;
+  const host = bareHost(source, {
+    computedStyle: () => {
+      spin(slow);
+      return {};
+    },
+    interrupted: () => void (interrupted += 1),
+  });
+  let timeouts = 0;
   const engine = new ScriptEngine(host.bridge, {
     timeout: 200,
     onTimeout: () => void (timeouts += 1),
@@ -8745,6 +8830,24 @@ test("a page's own formatter is handed its frames, and nothing of the host's", a
   }
 });
 
+test('an inline async module that does not parse is told in its turn, after the one put in before it has run', async () => {
+  // WPT's module/inline-async-inserted-execorder
+  const doc = await hosted(
+    '<p id="out"></p><script>var r = [];' +
+      'window.addEventListener("error", function () { r.push("error"); });' +
+      'var put = function (text) { var s = document.createElement("script");' +
+      '  s.type = "module"; s.async = true; s.textContent = text; document.head.append(s); };' +
+      'put("r.push(\'ran\');"); r.push("put"); put("+++++"); r.push("put");' +
+      'queueMicrotask(function () { r.push("microtask"); });' +
+      'setTimeout(function () { document.getElementById("out").textContent = r.join(); }, 50);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (s) => s !== ''),
+    'put,put,microtask,ran,error',
+  );
+});
+
 test('a module that throws, runs away or does not parse is reported, and the page goes on', async (t) => {
   // the page's time held: only the ceiling stops a task, and only the module
   // that runs away runs into it. Counted on the wall clock, a task a busy
@@ -11980,6 +12083,25 @@ test("a page's scroll of the viewport there and back in one task is told, scroll
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'scroll|end');
 });
 
+test('a scroll container taken out of the document as it scrolled is told no scrollend', async () => {
+  // WPT's scrollend-event-not-fired-after-removing-scroller
+  const doc = await hosted(
+    '<div id="a"><div id="s" style="height:50px;overflow:auto"><div style="height:400px"></div></div></div>' +
+      '<div id="k" style="height:50px;overflow:auto"><div style="height:400px"></div></div>' +
+      '<p id="out"></p><script>var r = [];' +
+      'function by(id) { return document.getElementById(id); }' +
+      '["s", "k"].forEach(function (id) {' +
+      '  by(id).addEventListener("scroll", function () { r.push(id + "+"); if (id === "s") by("a").remove(); });' +
+      '  by(id).addEventListener("scrollend", function () { r.push(id + "."); });' +
+      '});' +
+      'onload = function () { setTimeout(function () {' +
+      '  by("s").scrollTop = 100; by("k").scrollTop = 100;' +
+      '  setTimeout(function () { by("out").textContent = r.join(" "); }, 400);' +
+      '}, 50); };</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 's+ k+ k.');
+});
+
 test("the user's wheel ends a smooth scroll under way, where the page lets it scroll", async () => {
   // CSSOM View 7 (WPT's css/cssom-view/user-scroll-interrupts-smooth-scroll,
   // whose key starts one in its own `keydown` too): it went on to its end
@@ -14142,6 +14264,25 @@ test("a field's selection a script changes tells selectionchange at the field, o
       '</script>',
   );
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '1|1');
+});
+
+test('elementsFromPoint lists an element again where a box is between it and its ::after', async () => {
+  // Blink's list, and WPT's css/cssom-view/elementsFromPoint-simple
+  const doc = await hosted(
+    '<style>#a, #b { position: relative; width: 50px; height: 50px }' +
+      '#b { margin-top: -50px } #a::after { content: ""; position: absolute; z-index: 1;' +
+      ' left: 0; top: 0; width: 20px; height: 20px }</style>' +
+      '<div id="a"></div><div id="b"></div><p id="out"></p><script>' +
+      'var r = document.getElementById("b").getBoundingClientRect();' +
+      'function ids(x, y) { return document.elementsFromPoint(r.x + x, r.y + y)' +
+      '.map(function (e) { return e.id || e.localName; }).join(","); }' +
+      'document.getElementById("out").textContent = ids(5, 5) + "|" + ids(40, 40);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'a,b,a,body,html|b,a,body,html',
+  );
 });
 
 test('elementsFromPoint lists every box under the point, the topmost first, and no table row', async () => {
@@ -23597,6 +23738,27 @@ test('normalize moves a live range in a text it merges, or just before one, into
   );
 });
 
+test('a range over the soft hyphen a line breaks at is as wide as its hyphen', async () => {
+  // WPT's css/cssom-view/getBoundingClientRect-shy
+  const doc = await hosted(
+    '<div style="font: 20px monospace; width: 9ch"><p id="a">12\u00ad456\u00ad789012</p>' +
+      '<p>12\u00ad456<b id="b" style="font: inherit">\u00ad</b>789012</p><p><span id="c">456</span></p></div>' +
+      '<p id="out"></p><script>' +
+      'function wide(id, s, e) { var r = document.createRange(), t = document.getElementById(id).firstChild;' +
+      '  r.setStart(t, s); r.setEnd(t, e); return Math.round(r.getBoundingClientRect().width); }' +
+      'var three = wide("c", 0, 3), one = Math.round(three / 3);' +
+      'document.getElementById("out").textContent = [Math.abs(wide("a", 6, 7) - one) <= 1,' +
+      '  wide("a", 3, 6) === three, Math.abs(wide("a", 3, 7) - three - one) <= 1,' +
+      '  wide("a", 0, 8) === wide("a", 0, 7), Math.abs(wide("b", 0, 1) - one) <= 1].join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'true true true true true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a range out of the document, or collapsed where no text is, has no client rects', async () => {
   // CSSOM View 6.2: a range in a detached tree, and one a boundary point
   // set across trees collapsed at a shadow root, measure as nothing; one
@@ -24862,6 +25024,29 @@ test('an option put into a select selected is what it selects, through a wrapper
   assert.equal(
     doc.text('out'),
     ['Two', 'true', 'Two', 'Two', 'Two,Three', 'Two', 'Two'].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
+test('the option a drop-down shows with none marked is selected still as it is taken out, and the next one shown is another', async () => {
+  // HTML 4.10.7 and 4.10.10, as Blink and Gecko have it; WPT
+  // moveBefore/select-option-optgroup
+  const doc = await hosted(
+    '<select id="s"><option disabled>0</option><option>A</option><optgroup><option>B</option></optgroup><option>C</option></select>' +
+      '<select id="m" size="3"><option>D</option></select><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), o = Array.from(s.options);' +
+      'var is = function () { r.push(o.filter(function (x) { return x.selected; }).map(function (x) { return x.text; }).join("")); };' +
+      'is(); o[3].remove(); is(); s.insertBefore(o[3], null); is();' +
+      'document.body.moveBefore(o[1], null); is(); o[2].remove(); is();' +
+      's.insertBefore(o[1], o[3]); is();' +
+      'r.push(o.some(function (x) { return x.hasAttribute("selected"); }), s.value);' +
+      'var d = document.getElementById("m").options[0]; d.remove(); r.push(d.selected);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'A|A|A|AB|ABC|AB|false|A|false',
     doc.logs.join('\n'),
   );
 });
@@ -30915,7 +31100,7 @@ test('commitStyles writes what an animation comes to into the style attribute, u
   const text = await settled(doc, 'out', (t) => t !== '');
   assert.equal(
     text,
-    '0.5|translate(40px, 0px)|InvalidStateError|NoModificationAllowedError',
+    '0.5|translateX(40px)|InvalidStateError|NoModificationAllowedError',
     doc.logs.join('\n'),
   );
   // and with the animation gone, the element is drawn as it was written
@@ -32635,6 +32820,26 @@ test('an IntersectionObserver in a frame measures against the top-level viewport
       (t) => t.split('|').length === 3,
     ),
     'doc true 30 20 100 50|own true 20 400|top false 0',
+  );
+});
+
+test('a ResizeObserver tells device pixels as the box is painted, each edge on a pixel, and an SVG shape at the zoom around it', async () => {
+  // Resize Observer 1, 3.4.8 (WPT's resize-observer/devicepixel2 and svg):
+  // three thirds of 100 were 33 each, and left a column between two of them
+  const doc = await hosted(
+    '<body style="margin: 0"><div style="display: flex; width: 100px"><i style="flex: 1; height: 20px"></i>' +
+      '<i style="flex: 1; height: 20px"></i><i style="flex: 1; height: 20px"></i></div>' +
+      '<div style="zoom: 2"><svg><rect width="50" height="30"/></svg></div><p id="out"></p><script>' +
+      'var all = Array.from(document.querySelectorAll("i")).concat(document.querySelector("rect"));' +
+      'var ro = new ResizeObserver(function (es) { ro.disconnect();' +
+      '  document.getElementById("out").textContent = es.map(function (e) { var s = e.devicePixelContentBoxSize[0];' +
+      '    return s.inlineSize + "x" + s.blockSize; }).join(" "); });' +
+      'all.forEach(function (el) { ro.observe(el, { box: "device-pixel-content-box" }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '33x20 34x20 33x20 100x60',
   );
 });
 
@@ -35055,6 +35260,53 @@ test('scrollIntoView in a frame goes on through what scrolls around it, in a rea
     (t) => t !== '',
   );
   assert.equal(page, '300|300|205|205|0', logs.join('\n'));
+});
+
+test("an SVG document's fragment scrolls that document and nothing around its frame, where a page's in a frame scrolls both", async () => {
+  // svgwg#1219, as browsers have it (WPT's
+  // embedded-svg-document-fragment-does-not-scroll-parent)
+  const scrolled: number[][] = [];
+  const at = { scrollX: 0, scrollY: 0 };
+  const { logs } = await hostedFrames(
+    '<style>body { margin: 0 } .gap { height: 1000px }' +
+      ' iframe { display: block; border: 5px solid; width: 200px; height: 80px }</style>' +
+      '<div class="gap"></div><iframe id="svg" src="mark.svg#g"></iframe>' +
+      '<div class="gap"></div><iframe id="plain" src="plain.html#t"></iframe>' +
+      '<div class="gap"></div>',
+    {
+      'mark.svg':
+        '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="900"><rect id="g" y="700" width="9" height="9"/></svg>',
+      'plain.html':
+        '<style>html, body { margin: 0 } div { height: 400px }</style>' +
+        '<div></div><div id="t" style="height: 20px"></div><div></div>',
+    },
+    true,
+    {},
+    { 'mark.svg': [['content-type', 'image/svg+xml']] },
+    {
+      viewport: () => ({
+        width: 400,
+        height: 300,
+        ...at,
+        zoom: 1,
+        dpr: 1,
+        left: 0,
+        top: 0,
+      }),
+      scrollTo: (x, y) => {
+        scrolled.push([x, y]);
+        at.scrollX = x;
+        at.scrollY = y;
+      },
+    },
+  );
+  await until(
+    () => String(scrolled.length),
+    (t) => t !== '0',
+  );
+  await settle(100);
+  // the second frame's content box at the top, and the first's never
+  assert.deepEqual(scrolled, [[0, 2095]], logs.join('\n'));
 });
 
 test('a scriptless frame is scrolled to its fragment, its scroll-margin taken off, after the page hears its load', async () => {
