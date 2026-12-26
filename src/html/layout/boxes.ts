@@ -739,11 +739,12 @@ export type ReplacedKind =
  * face centred in its content box — that face's ascent and descent — and a
  * checkbox, a radio button or a range on its border box's bottom, its
  * bottom margin under the line. A `<textarea>` is none of these, and sits
- * on its bottom margin edge as a box that scrolls does.
+ * on its bottom margin edge as a box that scrolls does, but where
+ * `baseline-source` names its first line (`line`, that line's height).
  */
 export const CONTROL_BASELINES = new WeakMap<
   Box,
-  InlineDecoration | 'border'
+  (InlineDecoration & { line?: number }) | 'border'
 >();
 
 function controlBaseline(
@@ -751,11 +752,15 @@ function controlBaseline(
   kind: ReplacedKind,
   style: ComputedStyle,
   options: BuildOptions,
-): InlineDecoration | 'border' | null {
+): (InlineDecoration & { line?: number }) | 'border' | null {
   if (kind === 'checkbox' || kind === 'radio' || kind === 'range') {
     return 'border';
   }
+  const first =
+    kind === 'textarea' &&
+    passiveValue(style.passive, 'baseline-source') === 'first';
   if (
+    !first &&
     kind !== 'input' &&
     kind !== 'select' &&
     kind !== 'button' &&
@@ -765,12 +770,13 @@ function controlBaseline(
   }
   // a list box shows rows, and sits on its bottom edge
   if (kind === 'select' && Number(attr(el, 'size') ?? 1) > 1) return null;
-  return (
-    options.faceExtent?.(style) ?? {
-      ascent: style.fontSize * 0.8,
-      descent: style.fontSize * 0.2,
-    }
-  );
+  const face = options.faceExtent?.(style) ?? {
+    ascent: style.fontSize * 0.8,
+    descent: style.fontSize * 0.2,
+  };
+  if (!first) return face;
+  const line = options.lineHeight?.(style) ?? face.ascent + face.descent;
+  return { ...face, line };
 }
 
 /** A replaced box's intrinsic dimensions, in device pixels. */
@@ -882,6 +888,13 @@ export const COLLAPSED_CELLS = new WeakSet<Box>();
  *  they would have been, placed over what is left of their span, and
  *  clipped to it. */
 export const CLIPPED_CELLS = new WeakSet<Box>();
+
+/** The `nowrap` texts whose last space a line may break after: one after it
+ *  that wraps collapsed into it, and a line may break where that was, as
+ *  its own white space says (CSS Text 3, 4.1.1 and 5.1). The space is held
+ *  out of what keeps the text together (`holdNoWrap`), so the engine breaks
+ *  after it and hangs it where a line ends on it. */
+export const BREAKS_AT_END = new WeakSet<Box>();
 
 /** The boxes after a line-clamp container's clamp point (CSS Overflow 4,
  *  5.3.1): invisible, with all they hold, and no taller than nothing to
@@ -1742,6 +1755,11 @@ export interface ForeignObject {
 
 export interface BuildOptions {
   cascade: Cascade;
+  /** Whether a `<canvas>` shows its fallback content, an inline box as any
+   *  element's, since nothing may ever draw in it: a document whose sandbox
+   *  takes its scripts away (HTML 4.12.5, "the element instead represents
+   *  its fallback content"). */
+  canvasFallback?: boolean;
   /** A view transition's tree, where one is under way: what hangs off the
    *  root element in the top layer (`TransitionTree`). */
   transition?:
@@ -1790,6 +1808,9 @@ export interface BuildOptions {
    *  in device pixels: where a control sets its text, which is where its
    *  baseline is (`CONTROL_BASELINES`). */
   faceExtent?(style: ComputedStyle): InlineDecoration | undefined;
+  /** How tall a line of a style's text is, in device pixels: where a text
+   *  area's first line is, whose baseline it may sit on. */
+  lineHeight?(style: ComputedStyle): number | undefined;
   /** The size a real widget wants, so the box in the flow is the size the
    *  control will be drawn at. */
   controlSize(
@@ -4583,13 +4604,6 @@ class Builder {
   /** Where the inline content being built stands, for collapsing white
    *  space across element boundaries. */
   private _ws: Collapse = 'start';
-  /** Whether the space `_ws` says the content ends in is text that does not
-   *  wrap, so that no line may break at it. */
-  private _spaceHeld = false;
-  /** Where the last space of no advance `_textNode` put in for a collapsed
-   *  space a line may break at stands in the text, or -1: a character of
-   *  the drawn text alone, which no text node and no selection holds. */
-  private _breakMark = -1;
   /** Whether the word the inline content being built is in has had its
    *  first letter, for `text-transform: capitalize`: a word runs on across
    *  element boundaries, as white space collapses across them. */
@@ -5689,7 +5703,9 @@ class Builder {
             ? this._options.imageSize(el)
               ? 'image'
               : 'button'
-            : replacedKind(el, tag);
+            : tag === 'canvas' && this._options.canvasFallback
+              ? 'none'
+              : replacedKind(el, tag);
     // An `<img>` whose image could not be had and that says what it is
     // (HTML 15.4.2, "images"): a phrasing element of its alt text, as
     // Chromium and Gecko draw one, where it was an empty box of no size
@@ -7511,25 +7527,16 @@ class Builder {
       // no space before the H, and `Hi <b> there</b>` has one between.
       // One after a space in text that does not wrap is gone as well, but a
       // line may still break where it was, as its own white space says
-      // (CSS Text 3, 4.1.1 and 5.1): a space of no advance, which a line
-      // may break at, stands for it. A `nowrap` span's `12345 ` and a
-      // space after it broke nowhere (WPT's white-space-wrap-after-nowrap)
+      // (CSS Text 3, 4.1.1 and 5.1), which is after the space there is
+      // (`BREAKS_AT_END`). A `nowrap` span's `12345 ` and a space after it
+      // broke nowhere (WPT's white-space-wrap-after-nowrap)
       if (text.charCodeAt(0) === 32 && this._ws !== 'content') {
-        const breaks =
-          this._ws === 'space' && this._spaceHeld && ws !== 'nowrap';
-        text = breaks ? '\u200b' + text.slice(1) : text.slice(1);
-        if (breaks) this._breakMark = this._length;
+        text = text.slice(1);
+        if (this._ws === 'space' && ws !== 'nowrap') this._breakAtSpace();
       }
       if (!text) return;
       const last = text.charCodeAt(text.length - 1);
-      // where that space is all there is, the content still ends in one
-      this._ws =
-        last === 32 || text === '\u200b'
-          ? 'space'
-          : last === 10
-            ? 'start'
-            : 'content';
-      this._spaceHeld = last === 32 && ws === 'nowrap';
+      this._ws = last === 32 ? 'space' : last === 10 ? 'start' : 'content';
     }
     // after the white space collapses and before the case changes, so an
     // expanded separator neither collapses nor is left out of `full-width`
@@ -7713,6 +7720,7 @@ class Builder {
     // a space combined upright is in its cell, which the line does not end
     // in (CSS Writing Modes 4, 9.1.1; WPT's tcy-white-space-processing-003)
     if (combinesUpright(box.style)) return;
+    BREAKS_AT_END.delete(box);
     box.text = box.text.slice(0, -1);
     box.textEnd -= 1;
     this._length -= 1;
@@ -7738,13 +7746,23 @@ class Builder {
     }
   }
 
-  /** Note a text node's slice of the document text, where it came to any:
-   *  past the space of no advance it starts with where a collapsed space
-   *  became one, which is no character of the node's, so `innerText`, an
-   *  accessible name and a point in the DOM read the node as they would
-   *  with the space gone (`dom-text.ts`). */
+  /** A line may break after the space the content ends in, where that is a
+   *  `nowrap` text's (`BREAKS_AT_END`). */
+  private _breakAtSpace(): void {
+    const box = this._textBoxes[this._textBoxes.length - 1];
+    if (
+      box &&
+      box.textEnd === this._length &&
+      box.style.whiteSpace === 'nowrap' &&
+      // `full-width` has made one an ideographic space
+      /[ \u3000]$/.test(box.text)
+    ) {
+      BREAKS_AT_END.add(box);
+    }
+  }
+
+  /** Note a text node's slice of the document text, where it came to any. */
   private _textSource(node: Text, start: number): void {
-    if (start === this._breakMark) start += 1;
     if (this._length > start) {
       this._textNodes.push({ node, start, end: this._length });
     }
@@ -7761,14 +7779,6 @@ class Builder {
       if (ranges[ranges.length - 1] === box.textStart) {
         ranges[ranges.length - 1] = box.textEnd;
       } else ranges.push(box.textStart, box.textEnd);
-    } else if (box.textStart === this._breakMark && text) {
-      // the space of no advance that stands for a collapsed space is no
-      // text a copy or `textContent()` takes: it is there for the engine
-      // to break the line at
-      const ranges = this._unselectable;
-      if (ranges[ranges.length - 1] === box.textStart) {
-        ranges[ranges.length - 1] = box.textStart + 1;
-      } else ranges.push(box.textStart, box.textStart + 1);
     }
     if (box.kind === 'text') {
       this._textBoxes.push(box);

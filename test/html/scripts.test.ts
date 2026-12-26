@@ -26,6 +26,7 @@ import {
   XK_BACKSPACE,
   XK_DELETE,
   XK_DOWN,
+  XK_END,
   XK_ESCAPE,
   XK_LEFT,
   XK_RETURN,
@@ -15269,7 +15270,8 @@ test('a press a page cancels leaves the focus where it was, which is where it st
   await act(async () => fireEvent.char('x', { target: node }));
   await settle();
   await act(() => doc.run('say(t.value)'));
-  assert.ok(doc.text('out').endsWith('textx'), doc.text('out'));
+  // where a script's focus put the caret, the start of the text
+  assert.ok(doc.text('out').endsWith('xtext'), doc.text('out'));
 });
 
 test('a press a page cancels on what takes the focus leaves it where it was as well', async () => {
@@ -15539,7 +15541,8 @@ test('a key whose keydown, keypress or beforeinput listener hid its field types 
     ),
   );
   await settle();
-  assert.equal(doc.text('out'), 'v|v|v|vxy|true|false');
+  // a script's focus puts the caret at the start of the text
+  assert.equal(doc.text('out'), 'v|v|v|xyv|true|false');
 });
 
 test('a field a script focuses before its widget is mounted has the focus from then on, and the widget takes it however late it comes', async () => {
@@ -20911,6 +20914,7 @@ test('text the user selects in a field is the page’s select event', async (t) 
   await waitFor(() =>
     assert.ok((screen.getByRole('textbox') as DrawnNode).focused),
   );
+  await userEvent.key(XK_END);
   await userEvent.key(XK_LEFT, { modifiers: ['Shift'] });
   await userEvent.key(XK_LEFT, { modifiers: ['Shift'] });
   assert.strictEqual(
@@ -32283,6 +32287,27 @@ test('a CSS animation on a view timeline whose subject comes later is pending un
   );
 });
 
+test("a page hears a drawing's CSS animation start and end", async () => {
+  // no frame of the document's samples a shape, so nothing was told (WPT's
+  // clip-path-animation-neutral-keyframe-svg-smil waits on the start)
+  const doc = await hosted(
+    '<style>@keyframes k { to { opacity: 0 } } rect { animation: k 40ms }</style>' +
+      '<svg width="50" height="50"><rect id="r" width="5" height="5"/></svg><p id="out"></p><script>' +
+      'var heard = [];' +
+      '["animationstart", "animationend"].forEach(function (type) {' +
+      '  document.addEventListener(type, function (e) {' +
+      '    heard.push(e.type + " " + e.target.id + " " + e.animationName);' +
+      '    if (type === "animationend") document.getElementById("out").textContent = heard.join();' +
+      '  });' +
+      '});</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 6000),
+    'animationstart r k,animationend r k',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS animation on a view timeline of a shape in an inline svg is listed, and runs as its shape is seen', async () => {
   // WPT's svg-graphics-element-001: the shape has no box, and is seen
   // where it is drawn in its drawing
@@ -34992,6 +35017,115 @@ test("a frame's about:blank a script wrote a script into runs it in a realm of i
     (t) => t.includes('ping'),
   );
   assert.equal(page, 'written|ping,number,true,true', logs.join('\n'));
+});
+
+test("a frame's document is parsed as its scripts run: one sees what came before it, and a handler of its element writes at the insertion point", async () => {
+  // HTML 13.2.6.4.8; WPT's script-onload-insertion-point and its kin, and
+  // move-back-iframe-*
+  const sees =
+    '[document.readyState, document.querySelectorAll("p").length,' +
+    ' document.scripts.length, document.compatMode].join()';
+  const files: Record<string, string> = {
+    'inline.html':
+      `<!doctype html><p>1</p><script>parent.say("a", ${sees})</script>` +
+      `<p>2</p><script>parent.say("b", ${sees})</script><p>3</p>`,
+    'onload.html':
+      'Some <script src="te.js" onload="document.write(\'xt\');' +
+      " parent.say('c', document.documentElement.textContent)\"></script>\n",
+    'onerror.html':
+      'Some <script src="none.js" onerror="document.write(\'text\');' +
+      " parent.say('d', document.documentElement.textContent)\"></script>\n",
+  };
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var said = {};' +
+      'function say(name, what) {' +
+      '  said[name] = what;' +
+      '  if (Object.keys(said).length === 5) document.getElementById("out").textContent = JSON.stringify(said);' +
+      '}</script>' +
+      `<iframe srcdoc='<p>1</p><script>parent.say("e", ${sees})</script><p>2</p>'></iframe>` +
+      Object.keys(files)
+        .map((name) => `<iframe src="${name}"></iframe>`)
+        .join(''),
+    files,
+    false,
+    {},
+    {},
+    {
+      load: async (url: string) =>
+        url.endsWith('te.js') ? 'document.write("te");' : null,
+    },
+  );
+  const out = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.deepEqual(
+    JSON.parse(out || '{}'),
+    {
+      a: 'loading,1,1,CSS1Compat',
+      b: 'loading,2,2,CSS1Compat',
+      c: 'Some text',
+      d: 'Some text',
+      e: 'loading,1,1,CSS1Compat',
+    },
+    logs.join('\n'),
+  );
+});
+
+test('a frame hidden and shown while its parse waits at a script goes on from there', async () => {
+  const release: (() => void)[] = [];
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var said = [];' +
+      'function say(what) {' +
+      '  said.push(what); document.getElementById("out").textContent = said.join("|"); }' +
+      '</script>' +
+      '<iframe id="f" src="slow.html" onload="say(\'f\' + Array.from(this.contentDocument.querySelectorAll(\'p\'), (p) => p.textContent).join(\'\'))"></iframe>' +
+      '<iframe id="g" src="slow.html"></iframe>',
+    {
+      'slow.html':
+        '<!doctype html><p>1</p><script src="slow.js"></script><p>2</p>' +
+        '<script>parent.say(document.querySelectorAll("p").length)</script><p>3</p>',
+    },
+    false,
+    {},
+    {},
+    {
+      load: (url: string) =>
+        new Promise((go) => {
+          release.push(() =>
+            go(url.endsWith('slow.js') ? 'var slow = 1;' : ''),
+          );
+        }),
+    },
+  );
+  const root = screen.getByTestName('page') as unknown as {
+    children: HtmlViewNode[];
+  };
+  await waitFor(() => assert.equal(release.length, 2));
+  const view = root.children[0];
+  const frame = findById(view.document, 'f')!;
+  const shown = (display: string) => {
+    const old = frame.attribs.style ?? null;
+    frame.attribs.style = `display:${display}`;
+    view.touchDocument([
+      {
+        type: 'attributes',
+        target: frame,
+        attributeName: 'style',
+        oldValue: old,
+      },
+    ]);
+  };
+  shown('none');
+  await settle(30);
+  shown('inline');
+  await settle(30);
+  for (const go of release) go();
+  const out = await until(
+    () => text('page', 'out'),
+    (t) => t.includes('f'),
+  );
+  assert.equal(out.split('|').sort().join('|'), '2|2|f123', logs.join('\n'));
 });
 
 test('a frame loads however a script put it in: innerHTML and replaceChildren as appendChild, with nothing reading its window', async () => {

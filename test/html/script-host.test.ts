@@ -17,6 +17,7 @@ import { ThemeProvider } from 'react-x11';
 import type { DrawnNode } from 'react-x11';
 import {
   XK_BACKSPACE,
+  XK_END,
   XK_LEFT,
   XK_RETURN,
   XK_SHIFT_L,
@@ -657,6 +658,9 @@ metric(
     const api = doc.el.interactive!;
     textbox().focus();
     await act();
+    // the focus puts the caret at the start of the text
+    await userEvent.key(XK_END);
+    assert.deepStrictEqual(doc.told(['select']), [], 'End');
     await userEvent.key(XK_LEFT, { modifiers: ['Shift'] });
     assert.deepStrictEqual(doc.told(['select']), ['select:a'], 'Shift+Left');
     await userEvent.key(XK_LEFT);
