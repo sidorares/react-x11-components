@@ -660,6 +660,95 @@ test('an inline-block in a vertical-lr line keeps its left margin at its left, a
   }
 });
 
+test("a child's margin in a vertical flow is stopped by the border or padding on its own side of the box, whichever way the blocks run", async () => {
+  // `vertical-lr` is laid out as `vertical-rl` and put back across, its
+  // margins the other way round for it and its borders not, so a border at
+  // the left let a left margin through and one at the right stopped it
+  // (WPT's margin-collapse-vlr-023)
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    const { node } = await render(
+      `<style>body{margin:0}.t{writing-mode:${mode};width:200px;height:20px;` +
+        'border:10px solid}.w>div{inline-size:20px;block-size:10px}' +
+        '#a,#c{border-block-start:10px solid}#b{border-block-end:10px solid}' +
+        '#a{block-size:40px}#a>div,#b>div,#c>div{margin-block-start:20px}' +
+        '#d,#e{border-block-end:10px solid}#d>div,#e>div,#f>div{' +
+        'margin-block-end:20px}#e{padding-block-end:5px}</style>' +
+        ['a', 'b', 'c', 'd', 'e', 'f']
+          .map(
+            (id) =>
+              `<div class="t"><div class="w" id="${id}"><div id="${id}i">` +
+              `</div></div><div id="${id}n" style="inline-size:20px;` +
+              'block-size:10px"></div></div>',
+          )
+          .join(''),
+    );
+    const el = view(node);
+    /** How far a box starts from the block start of what it is in, and its
+     *  size that way. */
+    const at = (id: string) => {
+      const { x, width } = rectOf(el, id);
+      return [mode === 'vertical-lr' ? x - 10 : 210 - x - width, width];
+    };
+    // a border at the start keeps the margin in the box, whatever its size
+    assert.deepStrictEqual(at('a'), [0, 50], mode);
+    assert.deepStrictEqual(at('ai'), [30, 10], mode);
+    assert.deepStrictEqual(at('c'), [0, 40], mode);
+    // one at the end alone lets it through the start, and moves the box
+    assert.deepStrictEqual(at('b'), [20, 20], mode);
+    assert.deepStrictEqual(at('bi'), [20, 10], mode);
+    // and the same at the end: kept in, and let through to what is after
+    assert.deepStrictEqual(at('d'), [0, 40], mode);
+    assert.deepStrictEqual(at('dn'), [40, 10], mode);
+    assert.deepStrictEqual(at('e'), [0, 45], mode);
+    assert.deepStrictEqual(at('f'), [0, 10], mode);
+    assert.deepStrictEqual(at('fn'), [30, 10], mode);
+  }
+});
+
+test('an absolute box in a vertical flow nothing positions is placed against what is around the flow', async () => {
+  // The turn the flow is drawn through is a transform, and made its root the
+  // containing block of all it holds (WPT's margin-collapse-vrl-022)
+  for (const mode of ['vertical-lr', 'vertical-rl', 'sideways-lr']) {
+    const abs =
+      'position:absolute;top:4px;left:6px;width:50%;height:50%;margin:0';
+    const flow = `writing-mode:${mode};height:50px;margin:11px;padding:3px`;
+    const around = 'width:200px;height:100px;border:5px solid;margin:7px';
+    const { node } = await render(
+      '<style>body{margin:0}</style>' +
+        `<div style="position:relative;${around}"><div style="${flow}">` +
+        `<p>x</p><div id="a" style="${abs}"></div></div></div>` +
+        // a horizontal block in the flow is a flow of its own
+        `<div style="position:relative;${around}"><div style="${flow}">` +
+        '<div style="writing-mode:horizontal-tb;width:60px">' +
+        `<div id="b" style="${abs}"></div></div></div></div>` +
+        // the flow's root contains it where it is positioned or transformed
+        `<div id="c" style="position:relative;${flow};width:90px">` +
+        `<div id="ci" style="${abs}"></div></div>` +
+        `<div id="d" style="transform:translate(0,0);${flow};width:90px">` +
+        `<div id="di" style="${abs}"></div></div>` +
+        // and with nothing around it, it is the initial containing block
+        `<div style="${flow}"><div id="e" style="${abs}"></div></div>`,
+    );
+    const el = view(node);
+    const rect = (id: string) => {
+      const { x, y, width, height } = rectOf(el, id);
+      return [x, y, width, height];
+    };
+    assert.deepStrictEqual(rect('a'), [18, 16, 100, 50], mode);
+    // margins collapse between the two: 7, then 110 of the first, then 7
+    assert.deepStrictEqual(rect('b'), [18, 133, 100, 50], mode);
+    for (const id of ['c', 'd']) {
+      const { x, y } = rectOf(el, id);
+      assert.deepStrictEqual(
+        rect(`${id}i`),
+        [x + 6, y + 4, 48, 28],
+        `${mode} ${id}`,
+      );
+    }
+    assert.deepStrictEqual(rect('e').slice(0, 2), [6, 4], mode);
+  }
+});
+
 test('an absolute horizontal box in a vertical-lr root is a frame of its own, its lines across the page', async () => {
   // A box out of the flow in a `vertical-lr` flow's frame is placed after
   // the frame is put back across (`placedAfterReflection`), so it holds a
