@@ -23358,6 +23358,28 @@ test('normalize moves a live range in a text it merges, or just before one, into
   );
 });
 
+test('a range out of the document, or collapsed where no text is, has no client rects', async () => {
+  // CSSOM View 6.2: a range in a detached tree, and one a boundary point
+  // set across trees collapsed at a shadow root, measure as nothing; one
+  // in a shadow tree, and one collapsed in a text, as something (WPT's
+  // range-bounding-client-rect-with-shadow-dom)
+  const doc = await hosted(
+    '<span id="light">Light</span><span id="host"></span><p id="out"></p><script>' +
+      'var sr = document.getElementById("host").attachShadow({ mode: "open" });' +
+      'sr.innerHTML = "<mark id=m>Shadow</mark>"; var m = sr.getElementById("m");' +
+      'function n(r) { return r.getClientRects().length; }' +
+      'var across = document.createRange(); across.setStartBefore(document.getElementById("light")); across.setEndAfter(m);' +
+      'var inside = document.createRange(); inside.selectNode(m);' +
+      'var d = document.createElement("div"); d.textContent = "detached";' +
+      'var detached = document.createRange(); detached.selectNodeContents(d);' +
+      'var t = document.getElementById("light").firstChild, caret = document.createRange(); caret.setStart(t, 1); caret.setEnd(t, 1);' +
+      'document.getElementById("out").textContent = [n(across), across.getBoundingClientRect().width,' +
+      '  n(inside) > 0, n(detached), n(caret) > 0].join("|");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '0|0|true|0|true');
+});
+
 test('a range follows the tree it is in, and takes and copies what it holds as DOM’s ranges do', async () => {
   const doc = await hosted(
     '<div id="box"><p id="p">12345</p><h1 id="h">Hello <em>Wonderful</em> Kitty</h1><p id="q">How?</p></div>' +

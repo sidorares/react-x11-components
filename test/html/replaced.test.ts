@@ -5965,6 +5965,21 @@ metric("a video's poster and an embedded image are drawn", async () => {
   await expectPixel(ctx, 10, 30, '#ff0000', { message: 'the embed' });
 });
 
+metric(
+  'an embed with neither a src nor a type draws nothing, its background included',
+  async () => {
+    // it represents nothing (HTML 4.8.6; WPT's embed-represent-nothing-01)
+    const ctx = await renderWithImages(
+      '<style>body{margin:0} embed{display:block;width:20px;height:20px;background:red}</style>' +
+        '<embed><embed src="e.png">',
+    );
+    await expectPixel(ctx, 10, 10, '#ff0000', {
+      message: 'the embed with a src, laid out where the empty one is not',
+    });
+    await expectPixel(ctx, 10, 30, '#ffffff', { message: 'nothing after it' });
+  },
+);
+
 test('a box sized by its content measures it again where the height its content takes percentages of moves', async () => {
   // a `width: min-content` box `height: 100%` around a canvas `height:
   // 100%` is as wide as the canvas its height makes: measured once, while

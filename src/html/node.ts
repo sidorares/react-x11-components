@@ -14708,9 +14708,36 @@ export class HtmlViewNode extends Node {
     // (WPT's css-position/position-absolute-in-inline-002)
     const cut = box.cut ? CUT_BLOCKS.get(box) : undefined;
     const blocks = cut?.length ? new Set(cut) : undefined;
-    for (const at of piecesOf(tree.root, box, blocks)) {
+    const sequence = piecesOf(tree.root, box, blocks);
+    for (let i = 0; i < sequence.length; i += 1) {
+      const at = sequence[i];
       if (!blocks?.has(at)) {
+        const had = bands.length;
         inlineBands(tree.root, at, fonts, bands);
+        // a piece with nothing on a line is a fragment of no size where
+        // the block beside it starts, or ends after it, as Blink and Gecko
+        // measure the empty edges of an inline box broken around a block
+        // (WPT's cssom-view/getClientRects-inline-with-block-child)
+        if (blocks && bands.length === had) {
+          const after = sequence[i + 1];
+          const before = sequence[i - 1];
+          const block =
+            after && blocks.has(after)
+              ? after
+              : before && blocks.has(before)
+                ? before
+                : null;
+          const around = block?.parent;
+          if (block && around) {
+            const rtl = around.style.direction === 'rtl';
+            bands.push({
+              x: around.contentX + (rtl ? around.contentWidth : 0),
+              y: block === after ? block.y : block.y + block.height,
+              width: 0,
+              height: 0,
+            });
+          }
+        }
         continue;
       }
       const block = at;

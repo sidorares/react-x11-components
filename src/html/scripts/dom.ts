@@ -164,6 +164,9 @@ export function installDom(
   /** The realm's own `Map`, which a clone of a page's map is made as, and
    *  which a page's maps are told apart by. */
   const NativeMap: MapConstructor = G.Map;
+  /** `%TypedArray%.prototype.at`, taken before page code runs: a clone
+   *  asks it whether a view is out of its buffer's bounds (`viewRefused`). */
+  const TYPED_AT: Any = Object.getPrototypeOf(G.Uint8Array.prototype).at;
   /** This facade's own tables: a `Map` whose methods are its own, copied
    *  from the realm's before any page code ran, so that a page that
    *  freezes a `Map.prototype` of broken methods breaks none of them — its
@@ -38608,9 +38611,26 @@ export function installDom(
      *  document lays it out (CSSOM View 6.2); where it holds no text the
      *  document draws, the box of the element it is in. */
     getClientRects(): Any {
+      // a range collapsed where no text is selects nothing (CSSOM View 6.2):
+      // one at a shadow root, after a boundary point set across trees
+      // collapsed it there (WPT's range-bounding-client-rect-with-shadow-dom);
+      // one collapsed in a text is a caret, which Blink and Gecko measure
+      if (this.collapsed && this.startContainer.nodeType !== 3) {
+        return listMade(DOMRectList, [], null, false, null);
+      }
       const flat = String(call('rangeRects', this._id));
       if (!flat) {
-        return listMade(DOMRectList, [this._elementRect()], null, false, null);
+        // and none where that is no element in the document: a range in a
+        // detached tree, or one at a shadow root, which no element holds
+        // (CSSOM View 6.2; WPT's range-bounding-client-rect-with-shadow-dom)
+        const el = this._rectElement();
+        return listMade(
+          DOMRectList,
+          el ? [el.getBoundingClientRect()] : [],
+          null,
+          false,
+          null,
+        );
       }
       const n = flat.split(',').map(Number);
       const v = viewport();
@@ -38643,10 +38663,12 @@ export function installDom(
       }
       return new DOMRect(left, top, right - left, bottom - top);
     }
-    _elementRect(): Any {
+    /** The element a range that holds no text drawn measures as: the one
+     *  around it, where that is in the document. */
+    _rectElement(): Any {
       let at = this.commonAncestorContainer;
       while (at && !(at instanceof Element)) at = at.parentNode;
-      return at ? at.getBoundingClientRect() : new DOMRect();
+      return at && at.isConnected ? at : null;
     }
     createContextualFragment(html: Any): Any {
       // its one argument is required (Web IDL 3.6.8)
@@ -48638,12 +48660,25 @@ export function installDom(
     else if (tag === 'RegExp') out = new RegExp(value.source, value.flags);
     else if (tag === 'ArrayBuffer') out = copiedBuffer(value);
     else if (ArrayBuffer.isView(value)) {
+      refuseView(value);
+      const tracks = tracksLength(value);
       const buffer = structuredCopy(value.buffer, seen);
-      const View = value.constructor as Any;
-      out =
-        tag === 'DataView'
+      const View =
+        tag === 'DataView' ? DataView : ((G as Any)[tag] ?? value.constructor);
+      out = tracks
+        ? new View(buffer, value.byteOffset)
+        : tag === 'DataView'
           ? new DataView(buffer, value.byteOffset, value.byteLength)
           : new View(buffer, value.byteOffset, (value as Any).length);
+    } else if (value instanceof FileList) {
+      // a file list is serializable, its files with it (File API 5)
+      out = listMade(
+        FileList,
+        Array.from(value as Any, (file: Any) => structuredCopy(file, seen)),
+        null,
+        false,
+        null,
+      );
     } else if (tag === 'Map') {
       // through the realm's own methods, which a page's tampering misses
       out = new NativeMap();
@@ -49291,7 +49326,59 @@ export function installDom(
    */
   /** An `ArrayBuffer` copied for a clone in this realm, a resizable one as
    *  far as it may grow, which `slice` does not keep. */
+  /** A view `structuredClone` may not serialize (HTML 2.7.3,
+   *  StructuredSerializeInternal, step 14): one whose buffer is detached, or
+   *  that is out of its buffer's bounds, which `%TypedArray%.prototype.at`
+   *  and a `DataView`'s `byteOffset` refuse as `IsViewOutOfBounds` does. */
+  const viewRefused = (view: Any): boolean => {
+    try {
+      if (view instanceof DataView) void view.byteOffset;
+      else Reflect.apply(TYPED_AT, view, [0]);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const refuseView = (view: Any): void => {
+    if (!viewRefused(view)) return;
+    throw new DOMException(
+      'An ArrayBufferView that is detached or out of bounds could not be cloned.',
+      'DataCloneError',
+    );
+  };
+  /** Whether a view on a resizable buffer tracks its length, which nothing
+   *  says outright: it ends where the buffer does, and moves with it as the
+   *  buffer is resized a step and back. */
+  const tracksLength = (view: Any): boolean => {
+    const buffer = view.buffer;
+    if (!buffer.resizable) return false;
+    const size = buffer.byteLength;
+    if (view.byteOffset + view.byteLength !== size) return false;
+    const step = view instanceof DataView ? 1 : view.BYTES_PER_ELEMENT;
+    const before = view.byteLength;
+    if (size + step <= buffer.maxByteLength) {
+      buffer.resize(size + step);
+      const moved = view.byteLength !== before;
+      buffer.resize(size);
+      return moved;
+    }
+    if (size < step || view.byteOffset > size - step) return false;
+    const tail = new Uint8Array(buffer, size - step, step).slice();
+    buffer.resize(size - step);
+    const moved = view.byteLength !== before;
+    buffer.resize(size);
+    new Uint8Array(buffer, size - step, step).set(tail);
+    return moved;
+  };
   const copiedBuffer = (value: Any): Any => {
+    // a detached one is no buffer to serialize (StructuredSerializeInternal,
+    // step 13)
+    if (value.detached === true) {
+      throw new DOMException(
+        'A detached ArrayBuffer could not be cloned.',
+        'DataCloneError',
+      );
+    }
     if (!value.resizable) return value.slice(0);
     const out = new (ArrayBuffer as Any)(value.byteLength, {
       maxByteLength: value.maxByteLength,
@@ -49548,6 +49635,12 @@ export function installDom(
         return { i: index, t: 'R', s: v.source, f: v.flags };
       }
       if (tag === 'ArrayBuffer') {
+        if ((v as Any).detached === true) {
+          throw new DOMException(
+            'A detached ArrayBuffer could not be cloned.',
+            'DataCloneError',
+          );
+        }
         // a resizable one stays one, as far as it may grow (HTML 2.7.3,
         // StructuredSerializeInternal, step 13)
         return {
@@ -49558,13 +49651,19 @@ export function installDom(
         };
       }
       if (ArrayBuffer.isView(v)) {
+        refuseView(v);
+        // one that tracks its buffer's length goes with none, and so tracks
+        // the copy's
+        const tracks = tracksLength(v);
         return {
           i: index,
           t: 'V',
           c: tag,
           b: walk(v.buffer),
           o: v.byteOffset,
-          l: tag === 'DataView' ? v.byteLength : (v as Any).length,
+          ...(!tracks && {
+            l: tag === 'DataView' ? v.byteLength : (v as Any).length,
+          }),
         };
       }
       if (tag === 'Map') {
@@ -49966,7 +50065,10 @@ export function installDom(
           made[v.i] = null;
           const buffer = make(v.b);
           const View = v.c === 'DataView' ? DataView : (G as Any)[v.c];
-          out = new View(buffer, v.o, v.l);
+          out =
+            v.l === undefined
+              ? new View(buffer, v.o)
+              : new View(buffer, v.o, v.l);
           break;
         }
         case 'M':
