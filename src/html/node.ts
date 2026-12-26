@@ -234,7 +234,7 @@ import {
   svgStepsOf,
 } from './css/svg-properties.js';
 import type { SvgUnits } from './css/svg-properties.js';
-import { substitute } from './css/vars.js';
+import { hasVar } from './css/vars.js';
 import type { UsedBox } from './computed.js';
 import {
   Cascade,
@@ -482,7 +482,12 @@ import {
   accumulated4,
   backHidden,
 } from './layout/block.js';
-import { containingParent, stripSize } from './layout/multicol.js';
+import {
+  containingParent,
+  REPEATED,
+  stripArea,
+  stripSize,
+} from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
 import { columnPartArea, columnPartPieces } from './layout/grid.js';
 import type { PlacedTransition } from './layout/block.js';
@@ -1713,10 +1718,18 @@ function containerSizer(
     // a box in a vertical flow's frame is laid out in the frame's axes,
     // which a quarter turn makes the page's other way round: a query's
     // `height` is the page's, its inline size in `vertical-rl`
-    if (tree.vertical && quarterTurnsOf(box) % 2) {
-      return { width: box.contentHeight, height: box.contentWidth };
+    const turned = tree.vertical && quarterTurnsOf(box) % 2 === 1;
+    const size: ContainerSize = turned
+      ? { width: box.contentHeight, height: box.contentWidth }
+      : { width: box.contentWidth, height: box.contentHeight };
+    const gutter = gutters.any ? GUTTERS.get(box) : undefined;
+    if (gutter?.comesX || gutter?.comesY) {
+      const across = gutter.comesY ? gutter.left + gutter.right : 0;
+      const down = gutter.comesX ? gutter.top + gutter.bottom : 0;
+      size.barsWidth = turned ? down : across;
+      size.barsHeight = turned ? across : down;
     }
-    return { width: box.contentWidth, height: box.contentHeight };
+    return size;
   };
 }
 
@@ -1735,6 +1748,9 @@ interface UserScroll {
   /** Where a scroll key's glide is going, in device pixels: what the next
    *  key on the way steps from, as a held key's repeats add up. */
   keyTo?: { x: number; y: number };
+  /** Whether it goes to a place, as a dragged thumb and the End key do, and
+   *  not a way: `scrolled` is not told of it (`_toPlace`). */
+  placed?: boolean;
 }
 
 /** How long the wheel rests on a snap container before it snaps: past the
@@ -12327,7 +12343,33 @@ export class HtmlViewNode extends Node {
     const origin = this._scrolledOrigin();
     const local = this._toDocument(x, y, origin);
     const at = tree && this._unitsAt(local.x, local.y, origin);
-    return tree && at !== null ? pointOfUnit(tree, at) : null;
+    return tree && at !== null ? this._pointAtUnit(tree, at, local.y) : null;
+  }
+
+  /** The boundary point of the place in the text a point at `y` is nearest:
+   *  where one line ends and the next starts there, a wrapped line's or two
+   *  blocks', the end of the first where the point is on that one, and on an
+   *  empty line before the `<br>` that holds it. */
+  private _pointAtUnit(
+    tree: BoxTree,
+    unit: number,
+    y: number,
+  ): { node: AnyNode; offset: number } | null {
+    const before = lineAt(tree.root, unit, true);
+    const after = lineAt(tree.root, unit, false);
+    if (!before || before.frame || after?.frame) {
+      return pointOfUnit(tree, unit);
+    }
+    const away = (line: LineBox): number =>
+      axisDistance(y, line.y, line.height);
+    const end =
+      unit > before.line.textStart &&
+      before.line !== after?.line &&
+      (!after || away(before.line) < away(after.line));
+    // before the line break that ends the line, not after it
+    return end && tree.text[unit - 1] === '\n'
+      ? pointInText(tree, unit - 1, false)
+      : pointInText(tree, unit, end);
   }
 
   /**
@@ -12436,6 +12478,7 @@ export class HtmlViewNode extends Node {
     if (!points || !tree) {
       if (this.selectionRange) surface.clearSelection();
       this._pageRangeKey = '';
+      this._svgSelectionMoved();
       return;
     }
     const index = (node: AnyNode, offset: number): number =>
@@ -12447,6 +12490,40 @@ export class HtmlViewNode extends Node {
     );
     const range = this.selectionRange;
     this._pageRangeKey = range ? `${range.start}:${range.end}` : '';
+    this._svgSelectionMoved();
+  }
+
+  /** The drawings with text the page's selection paints. */
+  private _svgLit: ReadonlySet<Element> = new Set();
+
+  /**
+   * Repaint the drawings whose text the page's selection paints now or
+   * painted before: core claims what the selection covers of the document's
+   * text, which a drawing's is no part of, so one drawn before the page
+   * selected in it kept its colours until something else repainted it.
+   */
+  private _svgSelectionMoved(): void {
+    const range = this._pageRange;
+    const lit = new Set<Element>();
+    if (range && (range.sc !== range.ec || range.so !== range.eo)) {
+      for (const el of this._source.facts().drawings) {
+        if (this._svgSelected(el)) lit.add(el);
+      }
+    }
+    const before = this._svgLit;
+    this._svgLit = lit;
+    if (!lit.size && !before.size) return;
+    // where they are is the layout's, which a selection leaves owed
+    this._prepare(this._width);
+    const tree = this._tree;
+    if (!tree) return;
+    const boxes = this._firstBoxesOf(tree);
+    const inks: Rect[] = [];
+    for (const el of new Set([...before, ...lit])) {
+      const box = boxes.get(el);
+      if (box) this._drawnOtherwise(box, inks);
+    }
+    this._repaintInk(inks);
   }
 
   /** The page's selection as the DOM points it set (`selectPoints`), and
@@ -12534,45 +12611,82 @@ export class HtmlViewNode extends Node {
   ): { node: AnyNode; offset: number } | null {
     this._prepare(this._width);
     const tree = this._tree;
-    if (!tree?.textNodes?.length) return null;
+    if (!tree?.text) return null;
     const text = tree.text;
-    const back = direction === 'backward' || direction === 'left';
-    let at = unitOfPoint(tree, node, offset);
+    // a `<br>` is a place of its own, which is all an empty line has
+    const breakAt = (br: Element): number | null => {
+      const box = this._boxOf(tree, br);
+      return box?.kind === 'break' ? box.textStart : null;
+    };
+    const unitOf = (n: AnyNode, o: number): number =>
+      unitOfPoint(tree, n, o, breakAt);
+    const sizeOf = (n: AnyNode): number =>
+      isText(n) ? n.data.length : ((n as Element).children?.length ?? 0);
+    // a line break that ends its block, or the host, holds the line before
+    // it open and starts none: no caret goes after it
+    const ends = (unit: number, from: number): number =>
+      unit > from && text[unit - 1] === '\n' ? unit - 1 : unit;
+    let at = unitOf(node, offset);
+    // the end of a text, or of an element's children, is the end of the
+    // line it is on, where it is also where the next line starts: past all
+    // of it that is drawn, white space collapsed away after it or not
+    let atEnd =
+      at > unitOf(node, 0) &&
+      at >= unitOf(node, sizeOf(node)) &&
+      text[at - 1] !== '\n';
+    const rtl =
+      (direction === 'left' || direction === 'right') &&
+      lineAt(tree.root, at, atEnd)?.box.style.direction === 'rtl';
+    const back =
+      direction === 'backward' || direction === (rtl ? 'right' : 'left');
+    const lowest = within ? unitOf(within, 0) : 0;
+    const highest = within ? unitOf(within, sizeOf(within)) : text.length;
     let end = !back;
     const keepIn = (): void => {
       if (!within) return;
-      const lo = unitOfPoint(tree, within, 0);
-      const kids = (within as Element).children?.length ?? 0;
-      const hi = unitOfPoint(tree, within, kids);
-      if (at <= lo) {
-        at = lo;
+      const hi = ends(highest, lowest);
+      if (at <= lowest) {
+        at = lowest;
         end = false;
       } else if (at >= hi) {
         at = hi;
-        end = true;
+        end = hi === highest;
       }
     };
+    // what an editing host holds that is not editable is passed over whole:
+    // a caret goes before it or after it, and never into it
+    const whole = (
+      point: { node: AnyNode; offset: number } | null,
+    ): { node: AnyNode; offset: number } | null => {
+      const island = within && point && islandIn(within, point.node);
+      const parent = island ? (island.parent as Element | null) : null;
+      if (!island || !parent) return point;
+      const index = parent.children.indexOf(island);
+      const after =
+        at >= unitOf(parent, index + 1) || (at > unitOf(island, 0) && !back);
+      return { node: parent, offset: after ? index + 1 : index };
+    };
     if (granularity !== 'character' && granularity !== 'word') {
-      // the end of a text, or of an element's children, is the end of the
-      // line it is on, where it is also where the next line starts: past
-      // all of it that is drawn, white space collapsed away after it or not
-      const length = isText(node)
-        ? node.data.length
-        : ((node as Element).children?.length ?? 0);
-      const atEnd =
-        at > unitOfPoint(tree, node, 0) &&
-        at >= unitOfPoint(tree, node, length);
+      const goal = this._lineGoal;
+      const x =
+        granularity === 'line' && goal?.node === node && goal.offset === offset
+          ? goal.x
+          : undefined;
       const moved =
         granularity === 'line'
-          ? lineStep(tree, at, back, atEnd)
+          ? lineStep(tree, at, back, atEnd, x)
           : granularity === 'paragraph'
             ? paragraphStep(tree, at, back, atEnd)
             : lineEdge(tree, at, direction, atEnd);
+      this._lineGoal = null;
       if (!moved) return null;
       at = moved.units;
       end = moved.end;
       keepIn();
-      return pointOfUnit(tree, at, end, true);
+      const to = whole(pointInText(tree, at, end, true));
+      const across = (moved as { x?: number }).x;
+      if (to && across !== undefined) this._lineGoal = { ...to, x: across };
+      return to;
     }
     const high = (i: number) => /[\uD800-\uDBFF]/.test(text[i] ?? '');
     const low = (i: number) => /[\uDC00-\uDFFF]/.test(text[i] ?? '');
@@ -12582,16 +12696,51 @@ export class HtmlViewNode extends Node {
       else at += high(at) && low(at + 1) ? 2 : 1;
       return true;
     };
-    if (granularity === 'character') step();
-    else {
+    if (granularity === 'character') {
+      // from a block's last place to the next block's first, and back: the
+      // two are one unit of the text, or a line break apart
+      const [lo, hi] = blockSpan(tree, at, atEnd);
+      if (back ? at <= lo : at >= ends(hi, lo)) {
+        if (back ? lo <= lowest : hi >= highest) {
+          return whole(pointInText(tree, at, atEnd));
+        }
+        if (back) {
+          const [from, to] = blockSpan(tree, lo, true);
+          at = ends(to, from);
+          end = at === to;
+        } else {
+          at = hi;
+          end = false;
+        }
+        return whole(pointInText(tree, at, end));
+      }
+      // past what is drawn and came from no text, a `<wbr>`'s place to break
+      const from = pointInText(tree, at, atEnd);
+      while (step()) {
+        end = !back && text[at - 1] !== '\n';
+        const to = pointInText(tree, at, end);
+        if (to?.node !== from?.node || to?.offset !== from?.offset) break;
+      }
+    } else {
       const word = (i: number) => /[\p{L}\p{N}_]/u.test(text[i] ?? '');
       const next = () => (back ? at - 1 : at);
       while (!word(next()) && step());
-      while (word(next()) && step());
+      // the word is its block's: the text of the next block follows on with
+      // nothing between them, and is no part of it
+      const [lo, hi] = blockSpan(tree, at, back);
+      while (word(next()) && (back ? at > lo : at < hi) && step());
+      atEnd = !back;
+      end = atEnd;
     }
     keepIn();
-    return pointOfUnit(tree, at, end);
+    return whole(pointInText(tree, at, end));
   }
+
+  /** Where a caret moved line by line set out from across the page, which
+   *  the next line goes by whatever a short line between them made of it,
+   *  as an arrow key held down keeps its column: good while the caret is
+   *  where that move left it. */
+  private _lineGoal: { node: AnyNode; offset: number; x: number } | null = null;
 
   // --- the caret ------------------------------------------------------------
   //
@@ -14335,8 +14484,13 @@ export class HtmlViewNode extends Node {
         const property = SVG_PROPERTIES[name];
         if (!property) return undefined;
         let v = value.trim();
-        if (/\bvar\(/i.test(v)) {
-          const done = substitute(v, style?.custom ?? null);
+        if (hasVar(v)) {
+          const done = cascade.substitutedFor(
+            el,
+            name,
+            v,
+            style?.custom ?? null,
+          );
           if (done === null) return undefined;
           v = done.trim();
         }
@@ -18203,7 +18357,13 @@ export class HtmlViewNode extends Node {
     const size = this._laidOutSize(element);
     if (!size) return size;
     const s = this._scale;
-    return { ...size, width: size.width / s, height: size.height / s };
+    return {
+      ...size,
+      width: size.width / s,
+      height: size.height / s,
+      barsWidth: (size.barsWidth ?? 0) / s,
+      barsHeight: (size.barsHeight ?? 0) / s,
+    };
   }
 
   /** …and a scroll-state container's scroll states, for the same reason
@@ -18494,6 +18654,37 @@ export class HtmlViewNode extends Node {
       }
     }
     this._invalidate(Stale.Boxes, moved, true);
+  }
+
+  /** Whether the scroll under way is to a place (`_toPlace`). */
+  private _placing = false;
+
+  /**
+   * A scroll to a place, and not a way: `scrollTo()` and `scrollTop`, an
+   * element brought into view, the Home and End keys and a dragged thumb.
+   * `scroll-state(scrolled)` answers for the last scroll that went a way
+   * alone (CSS Conditional 5, 3.2.6; WPT's scroll-state-scrolled-
+   * programmatic-absolute-scrolls), so one of these leaves it as it was.
+   */
+  private _toPlace<T>(placed: boolean, scroll: () => T): T {
+    if (!placed) return scroll();
+    const was = this._placing;
+    this._placing = true;
+    try {
+      return scroll();
+    } finally {
+      this._placing = was;
+    }
+  }
+
+  /** The viewport is about to be scrolled to a place: the way it went
+   *  before is noted, and where it is next is where it is noted from. */
+  private _viewportToPlace(): void {
+    if (!this._cascade?.readsScrollState) return;
+    if (this._noteRootScroll()) {
+      void Promise.resolve().then(() => this._askScrollStates());
+    }
+    this._viewportWas = null;
   }
 
   /** The way the pane scrolled the root since it was last asked, noted as
@@ -24277,8 +24468,10 @@ export class HtmlViewNode extends Node {
     // area, which an `overflow: visible` box has too): a box of no height
     // around a box that is 32px tall is 32px of scrollable overflow
     const reach = scrollStateOf(box);
-    let reachWidth = reach.width;
-    let reachHeight = reach.height;
+    // in a multicol container's columns, as if they broke nothing
+    const area = columned.any && box.kind !== 'table' ? stripArea(box) : null;
+    let reachWidth = area?.reachX ?? reach.width;
+    let reachHeight = area?.reachY ?? reach.height;
     // a text area's is what it holds, which its box holds none of: its
     // lines, or its placeholder's, wrapped at its width, and a line where
     // it holds nothing. One a vertical writing mode turns is measured as it
@@ -24378,8 +24571,10 @@ export class HtmlViewNode extends Node {
     return {
       scrollWidth: (turned ? reachHeight : reachWidth) / s,
       scrollHeight: (turned ? reachWidth : reachHeight) / s,
-      width: pagePadding.width / s,
-      height: pagePadding.height / s,
+      width:
+        (area ? (turned ? area.height : area.width) : pagePadding.width) / s,
+      height:
+        (area ? (turned ? area.width : area.height) : pagePadding.height) / s,
       top: (pagePadding.y - pageBorder.y) / s,
       left: (pagePadding.x - pageBorder.x) / s,
     };
@@ -24686,7 +24881,9 @@ export class HtmlViewNode extends Node {
       };
       return vertical ? scrollOnPage(box, kept) : kept;
     }
-    const moved = this._scrollBox(box, at.x / s, at.y / s);
+    const moved = this._toPlace(!relative, () =>
+      this._scrollBox(box, at.x / s, at.y / s),
+    );
     return vertical ? scrollOnPage(box, moved) : moved;
   }
 
@@ -25665,6 +25862,7 @@ export class HtmlViewNode extends Node {
   ): { x: number; y: number } {
     this._prepare(this._width);
     this._scrolledBy.add(this._source.document);
+    if (!relative) this._viewportToPlace();
     const s = this._scale;
     const pane = relative && !from ? this._pane() : null;
     const began = from
@@ -26288,17 +26486,21 @@ export class HtmlViewNode extends Node {
   private _holdGesture(
     key: Element | Document,
     from: { x: number; y: number },
+    /** Whether what has hold of it is a bar's thumb (`UserScroll.placed`). */
+    placed = false,
   ): void {
     const gesture = this._userScrolls.get(key);
     if (gesture) {
       this._stopGesture(gesture);
       gesture.flinging = false;
       gesture.held = true;
+      gesture.placed = placed;
     } else {
       this._userScrolls.set(key, {
         from: { x: from.x, y: from.y },
         timer: null,
         held: true,
+        placed,
       });
     }
   }
@@ -26662,8 +26864,14 @@ export class HtmlViewNode extends Node {
       const at = done
         ? to
         : { x: to.x + (x - to.x) * l, y: to.y + (y - to.y) * l };
-      if (now) this._scrollBox(now, at.x / s, at.y / s);
-      else this._pane()?.scrollTo({ x: at.x / s, y: at.y / s });
+      if (now) {
+        this._toPlace(!!gesture.placed, () =>
+          this._scrollBox(now, at.x / s, at.y / s),
+        );
+      } else {
+        if (gesture.placed) this._viewportToPlace();
+        this._pane()?.scrollTo({ x: at.x / s, y: at.y / s });
+      }
       if (done) {
         this._userScrolls.delete(key);
         return;
@@ -26695,6 +26903,8 @@ export class HtmlViewNode extends Node {
     key: Element | Document,
     box: Box | null,
     to: { x: number; y: number },
+    /** Whether the key goes to an end, and not a way (`UserScroll.placed`). */
+    placed: boolean,
   ): void {
     const s = this._scale;
     const pane = box ? null : this._pane();
@@ -26702,8 +26912,12 @@ export class HtmlViewNode extends Node {
     if (was) this._stopGesture(was);
     if (!this._animating() || (!box && !pane)) {
       this._userScrolls.delete(key);
-      if (box) this._scrollBox(box, to.x / s, to.y / s);
-      else pane?.scrollTo({ x: to.x / s, y: to.y / s });
+      if (box) {
+        this._toPlace(placed, () => this._scrollBox(box, to.x / s, to.y / s));
+      } else {
+        if (placed) this._viewportToPlace();
+        pane?.scrollTo({ x: to.x / s, y: to.y / s });
+      }
       return;
     }
     const at = box
@@ -26714,6 +26928,7 @@ export class HtmlViewNode extends Node {
       timer: null,
       held: false,
       keyTo: { x: to.x, y: to.y },
+      placed,
     };
     this._userScrolls.set(key, gesture);
     // a cubic ease out, over a fixed time
@@ -26785,13 +27000,15 @@ export class HtmlViewNode extends Node {
           (axis === 'y' ? to : y) * s,
           scroll(state.x, state.y),
         );
-        this._keyScrollTo(el, box, snapped);
+        this._keyScrollTo(el, box, snapped, how === 'end');
         return true;
       }
-      this._keyScrollTo(el, box, {
-        x: (axis === 'x' ? to : x) * s,
-        y: (axis === 'y' ? to : y) * s,
-      });
+      this._keyScrollTo(
+        el,
+        box,
+        { x: (axis === 'x' ? to : x) * s, y: (axis === 'y' ? to : y) * s },
+        how === 'end',
+      );
       return true;
     }
     // the pane around the document, where the document lets it scroll
@@ -26831,16 +27048,26 @@ export class HtmlViewNode extends Node {
           y * ps,
           scroll(paneX, paneY),
         );
-        this._keyScrollTo(this._source.document, null, {
-          x: (snapped.x / ps) * this._scale,
-          y: (snapped.y / ps) * this._scale,
-        });
+        this._keyScrollTo(
+          this._source.document,
+          null,
+          {
+            x: (snapped.x / ps) * this._scale,
+            y: (snapped.y / ps) * this._scale,
+          },
+          how === 'end',
+        );
         return true;
       }
-      this._keyScrollTo(this._source.document, null, {
-        x: (axis === 'x' ? to : paneX / ps) * this._scale,
-        y: (axis === 'y' ? to : paneY / ps) * this._scale,
-      });
+      this._keyScrollTo(
+        this._source.document,
+        null,
+        {
+          x: (axis === 'x' ? to : paneX / ps) * this._scale,
+          y: (axis === 'y' ? to : paneY / ps) * this._scale,
+        },
+        how === 'end',
+      );
       return true;
     }
     return false;
@@ -27038,10 +27265,12 @@ export class HtmlViewNode extends Node {
       this._inputAt = owedClock.now();
       this._runNear(0);
     }
-    this._scrolledLast.set(
-      el,
-      scrolledTowards(to.x - was.x, to.y - was.y, this._scrolledLast.get(el)),
-    );
+    if (!this._placing) {
+      this._scrolledLast.set(
+        el,
+        scrolledTowards(to.x - was.x, to.y - was.y, this._scrolledLast.get(el)),
+      );
+    }
     const tree = this._tree!;
     computePaintBounds(tree.root, tree.movedInline);
     // what a read of the pixels or a layer holds of what moved
@@ -27343,6 +27572,10 @@ export class HtmlViewNode extends Node {
       this._noSelection = false;
       if (ev.button !== 1 || (!refused && this.startsSelectionAt(ev.x, ev.y))) {
         super.defaultMouseDown?.(ev);
+      } else if (this.pseudoAtPoint(ev.x, ev.y)?.which === 'scroll-marker') {
+        // a scroll marker's press takes the selection away, where any other
+        // that starts none leaves it: it scrolls to what it marks
+        this.clearSelection();
       }
       return;
     }
@@ -27359,7 +27592,16 @@ export class HtmlViewNode extends Node {
         grab: along - hit.bar.thumbStart,
       };
       // the user's scroll of it, which comes to rest at its release
-      if (hit.box?.el) this._holdGesture(hit.box.el, scrollStateOf(hit.box));
+      const pane = hit.box ? null : this._pane();
+      if (hit.box?.el) {
+        this._holdGesture(hit.box.el, scrollStateOf(hit.box), true);
+      } else if (pane) {
+        this._holdGesture(
+          this._source.document,
+          { x: pane.scrollX, y: pane.scrollY },
+          true,
+        );
+      }
       ev.capturePointer();
       return;
     }
@@ -27427,16 +27669,21 @@ export class HtmlViewNode extends Node {
     const whole = Math.round(
       (Math.min(bar.travel, Math.max(0, at)) / bar.travel) * bar.range,
     );
-    if (!drag.box) {
+    const box = drag.box;
+    if (!box) {
+      this._scrolledBy.add(this._source.document);
+      this._viewportToPlace();
       this._scrollBarTo(bar, whole);
       return;
     }
     const to = whole / s;
-    const state = scrollStateOf(drag.box);
-    this._scrollBox(
-      drag.box,
-      drag.axis === 'x' ? to : state.x / s,
-      drag.axis === 'y' ? to : state.y / s,
+    const state = scrollStateOf(box);
+    this._toPlace(true, () =>
+      this._scrollBox(
+        box,
+        drag.axis === 'x' ? to : state.x / s,
+        drag.axis === 'y' ? to : state.y / s,
+      ),
     );
   }
 
@@ -27445,7 +27692,8 @@ export class HtmlViewNode extends Node {
     if (drag) {
       this._barDrag = null;
       // a thumb let go of snaps, as a finger that stopped does
-      if (drag.box?.el) this._comeToRest(drag.box.el, 0, 0);
+      const key = drag.box ? drag.box.el : this._source.document;
+      if (key) this._comeToRest(key, 0, 0);
       return;
     }
     super.defaultMouseUp?.(ev);
@@ -31880,7 +32128,9 @@ function lineAt(
       let hi = lines.length;
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
-        if (lines[mid].textStart > units) hi = mid;
+        // the line before the one that starts there, for an end
+        const from = lines[mid].textStart;
+        if (atEnd ? from >= units : from > units) hi = mid;
         else lo = mid + 1;
       }
       for (let i = Math.max(0, lo - 1); i < lines.length; i += 1) {
@@ -31892,7 +32142,18 @@ function lineAt(
           const caret = text.layout.caretPosition(
             codePointAtOffset(offsets, layoutOffsetOf(text, units)),
           );
-          found = { line, x: text.drawX + caret.x, frame, box: node };
+          // the end of a wrapped line is one place in its layout with the
+          // start of the next, which is what the layout answers
+          const natural = text.layout.lines[text.layoutLine];
+          const wrapped =
+            atEnd &&
+            natural &&
+            units === text.textEnd &&
+            text.layoutLine + 1 < text.layout.lines.length;
+          const x = wrapped
+            ? natural.x + (node.style.direction === 'rtl' ? 0 : natural.width)
+            : caret.x;
+          found = { line, x: text.drawX + x, frame, box: node };
           return;
         }
       }
@@ -31982,7 +32243,10 @@ function lineStep(
   units: number,
   back: boolean,
   atEnd: boolean,
-): { units: number; end: boolean; box: Box } | null {
+  /** Where across the page it goes by, where that is not where it is
+   *  (`_lineGoal`). */
+  goal?: number,
+): { units: number; end: boolean; box: Box; x: number } | null {
   const from = lineAt(tree.root, units, atEnd);
   if (!from) return null;
   // a `vertical-lr` frame is laid out as `vertical-rl` is and put back
@@ -31996,7 +32260,7 @@ function lineStep(
   }
   const top = from.line.y;
   const bottom = from.line.y + from.line.height;
-  const x = from.x;
+  const x = goal ?? from.x;
   // half a pixel each way, for lines that share an edge as they round
   const SLACK = 0.5;
   let best: CaretLine | null = null;
@@ -32030,10 +32294,13 @@ function lineStep(
   }
   const natural = text.layout.lines[text.layoutLine]!;
   const to = textOffsetAt(text, x, text.drawY + natural.y + natural.height / 2);
+  // before the line break that ends the line, never after it
+  const place = to > text.textStart && tree.text[to - 1] === '\n' ? to - 1 : to;
   return {
-    units: to,
-    end: to >= text.textEnd && to > text.textStart,
+    units: place,
+    end: place >= text.textEnd && place > text.textStart,
     box: best.box,
+    x,
   };
 }
 
@@ -32072,6 +32339,26 @@ function paragraphStep(
   return at;
 }
 
+/** The stretch of the document's text on the lines of the block a point is
+ *  in: at a unit two blocks' texts meet at, the block before it where
+ *  `atEnd`. */
+function blockSpan(
+  tree: BoxTree,
+  units: number,
+  atEnd: boolean,
+): [number, number] {
+  const found = lineAt(tree.root, units, atEnd);
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const line of found?.box.lines ?? []) {
+    for (const t of line.texts) {
+      lo = Math.min(lo, t.textStart);
+      hi = Math.max(hi, t.textEnd);
+    }
+  }
+  return lo <= units && units <= hi ? [lo, hi] : [0, tree.text.length];
+}
+
 /** Where the line a caret is on begins, or ends (Selection API's
  *  `modify` by a line's boundary, as Home and End move one): to the left
  *  is its start in a block that runs left to right and its end in one
@@ -32090,9 +32377,56 @@ function lineEdge(
     direction === 'backward' ||
     (direction === 'left' && !rtl) ||
     (direction === 'right' && rtl);
-  return back
-    ? { units: Math.min(...texts.map((t) => t.textStart)), end: false }
-    : { units: Math.max(...texts.map((t) => t.textEnd)), end: true };
+  const start = Math.min(...texts.map((t) => t.textStart));
+  if (back) return { units: start, end: false };
+  // before the line break that ends the line
+  const end = Math.max(...texts.map((t) => t.textEnd));
+  return end > start && tree.text[end - 1] === '\n'
+    ? { units: end - 1, end: false }
+    : { units: end, end: true };
+}
+
+/** The boundary point of a place a caret was moved to (`movedPoint`): in the
+ *  text it is of, or before the `<br>` that holds an empty line, which no
+ *  text is on. */
+function pointInText(
+  tree: BoxTree,
+  unit: number,
+  end: boolean,
+  pastCollapsed = false,
+): { node: AnyNode; offset: number } | null {
+  if (!end && tree.text[unit] === '\n') {
+    const [lo] = blockSpan(tree, unit, false);
+    if (unit === lo || tree.text[unit - 1] === '\n') {
+      const br = breakBoxAt(tree.root, unit)?.el;
+      const parent = br?.parent as Element | null | undefined;
+      if (br && parent) {
+        return { node: parent, offset: parent.children.indexOf(br) };
+      }
+    }
+  }
+  return pointOfUnit(tree, unit, end, pastCollapsed);
+}
+
+/** The outermost element around `node` in the editing host `within` that is
+ *  not editable, which an edit takes or leaves whole; null where none is. */
+function islandIn(within: AnyNode, node: AnyNode): Element | null {
+  let out: Element | null = null;
+  for (let at: AnyNode | null = node; at && at !== within; at = at.parent) {
+    if (isElement(at) && !isEditable(at)) out = at;
+  }
+  return out;
+}
+
+/** The box of the `<br>` whose line feed is at a unit of the text. */
+function breakBoxAt(box: Box, unit: number): Box | null {
+  if (box.kind === 'break') return box.textStart === unit ? box : null;
+  for (const child of box.children) {
+    if (unit < child.subtreeTextStart || unit >= child.subtreeTextEnd) continue;
+    const found = breakBoxAt(child, unit);
+    if (found) return found;
+  }
+  return null;
 }
 
 /**
@@ -32521,6 +32855,17 @@ const TABLE_PARTS_UNHIT = new Set([
   'table-column-group',
 ]);
 
+/** The element a point in an anonymous table cell is on: the nearest around
+ *  it, the row's or the row group's it is made in, which are no target of
+ *  their own (`TABLE_PARTS_UNHIT`), as every engine has it. Undefined for any
+ *  other box. */
+function cellHolder(box: Box): Element | undefined {
+  if (box.kind !== 'table-cell' || box.el) return undefined;
+  let at = box.parent;
+  while (at && !at.el) at = at.parent;
+  return at?.el ?? undefined;
+}
+
 /** Whether a point is on an outside marker: its image, or its text's
  *  layout, where it was set. */
 function onMarker(marker: Marker, x: number, y: number): boolean {
@@ -32861,22 +33206,15 @@ function deepestAt(
     // screen reader alone under `clip-path: inset(50%)` took the hover and
     // the press of what was drawn where it lay.
     if (pathClips(child) && !inClipPath(child, x, y)) return;
-    // `clip` is not that rule as paint has it. It shows the part of an
-    // absolute box it names (CSS 2.1 11.1.2), and past that part nothing is
-    // drawn of the box, nor of what is painted with it. A stacking context
-    // paints all it holds, inside its clip. A box that is none leaves its
-    // positioned boxes to the context around it, which cuts each to the
-    // clips its containing block is under (`clipsFor`): this one for all
-    // but a fixed box, which is under none and is drawn past it. So past
-    // its clip the first is left, and the second is walked as a box that
-    // clips its overflow is past its edge — whether or not the point is in
-    // its own rectangle, which a clip may show only a part of. Both were
-    // walked as if they showed whole: a label hidden for a screen reader
-    // alone under `clip: rect(0, 0, 0, 0)` took the hover and the press of
-    // the link drawn where it lay.
-    let cut = !inClip(child, x, y);
+    // `clip` is that rule for the part of an absolute box it names (CSS 2.1
+    // 11.1.2): past it nothing is drawn of the box, nor of what it holds, a
+    // fixed box as much as one positioned against something outside it
+    // (`clipsFor`). Walked as if it showed whole, a label hidden for a
+    // screen reader alone under `clip: rect(0, 0, 0, 0)` took the hover and
+    // the press of the link drawn where it lay.
+    if (!inClip(child, x, y)) return;
+    let cut = false;
     const stacks = stacksLayers(child);
-    if (cut && stacks) return;
     // A box painted with the positioned ones (`layered`) — positioned, a
     // flex item with a `z-index`, or a stacking context unpositioned:
     // transformed, translucent, contained, isolated, a float or a flex item
@@ -33006,7 +33344,8 @@ function deepestAt(
     // panel, as it does in a browser. Named by nothing, it kept nothing
     // under the pointer, and a panel that slid down its cable on `:hover`
     // lost the hover in the frame it left the pointer and slid back.
-    const named = child.el ?? GENERATED_FROM.get(child) ?? null;
+    const named =
+      child.el ?? GENERATED_FROM.get(child) ?? cellHolder(child) ?? null;
     if (own && named && clipped.length === 0) {
       const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
       take(named, style, key, false, null, child);
@@ -33085,6 +33424,18 @@ function deepestAt(
     } else if (node.kind === 'inline') {
       const own = apartOf(node);
       if (own) walkLines(own.lines, own.skip, context, stack, clipped, node);
+    }
+    // and a table's header and footer in the columns it repeats them in,
+    // where they are drawn again (`REPEATED`; WPT's css-break/table/
+    // repeated-section/hit-test.tentative)
+    if (columned.any && node.kind === 'table') {
+      for (const { group, dx, dy } of REPEATED.get(node) ?? []) {
+        x -= dx;
+        y -= dy;
+        enter(group, context, stack, clipped);
+        x += dx;
+        y += dy;
+      }
     }
   };
   const walkLines = (
