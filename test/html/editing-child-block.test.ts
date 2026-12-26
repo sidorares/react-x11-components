@@ -48,16 +48,6 @@ async function inPage(code: string): Promise<unknown> {
 
 const html = 'abc<br><br><div id="child">def<br>ghi</div>';
 
-test('a selection into a child block deletes what it held and leaves the block whole', async () => {
-  const out = await inPage(
-    `return [run('${html}', 2, 0, 'delete'), run('${html}', 2, 1, 'forwardDelete')];`,
-  );
-  assert.deepEqual(out, [
-    'abc<br><div id="child">Xdef<br>ghi</div>',
-    'abc<br><div id="child">Xef<br>ghi</div>',
-  ]);
-});
-
 test('a Backspace or a Delete between blocks in indented markup joins them, whatever line feeds are between', async () => {
   // the white space there is drawn nowhere: the reference took it for text,
   // so the key deleted it and nothing else, and a join kept it as a space
@@ -99,5 +89,15 @@ test('a Backspace or a Delete between blocks in indented markup joins them, what
     'abcd',
     'abcd',
     '<pre>abcd</pre>',
+  ]);
+});
+
+test('a selection into a child block deletes what it held and leaves the block whole', async () => {
+  const out = await inPage(
+    `return [run('${html}', 2, 0, 'delete'), run('${html}', 2, 1, 'forwardDelete')];`,
+  );
+  assert.deepEqual(out, [
+    'abc<br><div id="child">Xdef<br>ghi</div>',
+    'abc<br><div id="child">Xef<br>ghi</div>',
   ]);
 });
