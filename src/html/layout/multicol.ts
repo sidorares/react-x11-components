@@ -2807,6 +2807,15 @@ export function layoutColumns(
   const across = (c: number): number => (rtl ? -c * step : c * step);
   const origin = rtl ? box.contentWidth - columns.width : 0;
   const used = groups.length ? done.starts.length : 0;
+  // the columns past the flow's, which only what is positioned has, go on
+  // in its last row beyond the container's edge: the columns about it are
+  // broken for what is in the flow alone, as Blink has them
+  if (rowOf && nested && !ownRows) {
+    const rowIn = rowOf;
+    const last = rowIn(Math.max(1, used) - 1);
+    rowOf = (c) => Math.min(rowIn(c), last);
+    columnHeight = Math.max(rowHeight(last), 1);
+  }
   /** Where a column is across, and the top of its row, and how tall it
    *  is: in one row of `top`, or in the rows `column-wrap` makes. */
   const slot = (c: number): number => (rowOf ? c - rowOf(c) * count : c);
@@ -3883,7 +3892,7 @@ export function stripOf(box: Box): {
  * multicol container, before the frame is put back across (`reflectFrame`),
  * or a container holds, before the columns about it cut its rows
  * (`setNested`), and answer what keeps those places after it: neither moves
- * a box down the strip, and a place is kept as how far the box is from it
+ * a box in the strip, and a place is kept as how far the box is from it
  * (`StripPlace`). Of `box` itself too where `inside` is the
  * columns it is in. What is out of the flow is placed after the frame, and
  * is in none yet.
@@ -3892,7 +3901,7 @@ export function noteStrips(box: Box, inside?: ColumnGeometry): () => void {
   const noted: {
     box: Box;
     geometry: ColumnGeometry;
-    dx: number;
+    x: number;
     from: number;
     width: number;
     height: number;
@@ -3904,7 +3913,7 @@ export function noteStrips(box: Box, inside?: ColumnGeometry): () => void {
     noted.push({
       box: at,
       geometry,
-      dx: at.x - strip.x,
+      x: strip.x,
       from: strip.y - geometry.tops[0],
       width,
       height,
@@ -3924,7 +3933,8 @@ export function noteStrips(box: Box, inside?: ColumnGeometry): () => void {
     }
   }
   return () => {
-    for (const { box: at, geometry, dx, from, width, height } of noted) {
+    for (const { box: at, geometry, x, from, width, height } of noted) {
+      const dx = at.x - x;
       const dy = at.y - (geometry.tops[0] + from);
       STRIP.set(at, { geometry, dx, dy, width, height });
     }
@@ -4025,10 +4035,15 @@ export function cutIntoColumns(
     ends && c < ends.length ? ends[c] : topOf(c) + height;
   let c = 0;
   while (c + 1 < MOST_COLUMNS && topOf(c + 1) <= held(box.y) + EPS) c += 1;
-  // a box of no height where a column ends stays in it, as Blink keeps
-  // one at the end of a row of columns a spanner ends rather than in the
-  // row after it
-  if (c > 0 && !(box.height > 0) && Math.abs(endOf(c - 1) - box.y) <= EPS) {
+  // a box of no height where a column of the flow's ends stays in it, as
+  // Blink keeps one, and one where a column only it has would end is at the
+  // next one's top (WPT's css-break/out-of-flow-in-multicolumn-024)
+  if (
+    c > 0 &&
+    c <= tops.length &&
+    !(box.height > 0) &&
+    Math.abs(endOf(c - 1) - box.y) <= EPS
+  ) {
     c -= 1;
   }
   const was = { x: box.x, y: box.y, width: box.width, height: box.height };
