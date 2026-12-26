@@ -179,6 +179,8 @@ import {
   FRAME_ROOTS,
   allUpright,
   frameOf,
+  offPage,
+  onPage,
   frameTurn,
   framed,
   pageSides,
@@ -12965,7 +12967,8 @@ export function inClip(box: Box, x: number, y: number): boolean {
  * to the rectangle a path's shape is, its corners left square. A rectangle
  * of no area where none of it shows. Painting cuts what it draws as it
  * walks down; this is for what is not painted here and has to be cut all
- * the same, a control's widget (`controlRectsOf`).
+ * the same, a control's widget (`controlRectsOf`). On the page, which a
+ * vertical flow's boxes are laid out across (`onPage`).
  */
 export function clipAround(box: Box, scale = 1): Rect | null {
   const space: ClipSpace = { originX: 0, originY: 0, scale, damage: null };
@@ -12974,25 +12977,30 @@ export function clipAround(box: Box, scale = 1): Rect | null {
   let x1 = Infinity;
   let y1 = Infinity;
   let cut = false;
-  const under = (rect: { x: number; y: number; w: number; h: number }) => {
+  const under = (
+    by: Box,
+    { x, y, w, h }: { x: number; y: number; w: number; h: number },
+  ) => {
+    let rect = { x, y, width: w, height: h };
+    if (framed.any) rect = onPage(by, rect);
     cut = true;
     x0 = Math.max(x0, rect.x);
     y0 = Math.max(y0, rect.y);
-    x1 = Math.min(x1, rect.x + rect.w);
-    y1 = Math.min(y1, rect.y + rect.h);
+    x1 = Math.min(x1, rect.x + rect.width);
+    y1 = Math.min(y1, rect.y + rect.height);
   };
-  if (box.outOfFlow && box.style.clip) under(clipOf(box, space));
+  if (box.outOfFlow && box.style.clip) under(box, clipOf(box, space));
   // what holds a box, as clips go: its parent, or out of the flow its
   // containing block, and the boxes between them do not clip it
   const holder = (inner: Box): Box | null =>
     inner.outOfFlow ? containingBlockOf(inner) : inner.parent;
   for (let outer = holder(box); outer; outer = holder(outer)) {
-    if (outer.outOfFlow && outer.style.clip) under(clipOf(outer, space));
-    if (clipsOverflow(outer)) under(clipEdge(outer, space).rect);
+    if (outer.outOfFlow && outer.style.clip) under(outer, clipOf(outer, space));
+    if (clipsOverflow(outer)) under(outer, clipEdge(outer, space).rect);
   }
   // up to a box in the top layer, which nothing around it cuts
   for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
-    if (pathClips(at)) under(clipPathOf(at, space).rect);
+    if (pathClips(at)) under(at, clipPathOf(at, space).rect);
   }
   if (!cut) return null;
   return {
@@ -14873,8 +14881,10 @@ export function coverersAfter(
  * it that is one of its context's layers is after it, and a box in its
  * context's own flow is under every layer the context paints (CSS 2.1
  * Appendix E). In-flow boxes painted after it, which reach it only by a
- * negative margin, are not asked about. Null where the outline of a context
- * around it reaches the extent.
+ * negative margin, are not asked about, but for the inline boxes on its own
+ * line (`inlineFillsAfter`). The extent is on the page, as is `fixedExtent`:
+ * a layer in a vertical flow is asked about in the flow's coordinates. Null
+ * where the outline of a context around it reaches the extent.
  */
 export function layersOver(
   box: Box,
@@ -14894,6 +14904,60 @@ export function layersOver(
     true,
   );
   return stopped === false ? found : null;
+}
+
+/**
+ * Where the inline boxes a line draws after `box`, an atomic on it, fill it
+ * with an opaque background, in the coordinates the line is laid out in: a
+ * label a negative margin pulls back over its checkbox (WPT's css-writing-
+ * modes/forms/checkbox-appearance-native-vertical-*-baseline). A line's
+ * content is drawn in the order of the tree, so what comes after an atomic
+ * is over it. Asked only where something on the line has such a margin,
+ * since nothing meets otherwise.
+ */
+export function inlineFillsAfter(box: Box): Rect[] {
+  const line = linesAround(box)?.find((l) =>
+    l.atomics.some((atomic) => atomic.box === box),
+  );
+  const pulled = (at: Box): boolean => at.marginLeft < 0 || at.marginRight < 0;
+  if (!line || !(pulled(box) || line.edges?.some((e) => pulled(e.box)))) {
+    return [];
+  }
+  let place = -1;
+  placesOn(line, (item, at) => {
+    if ('box' in item && item.box === box) place = at;
+  });
+  const out: Rect[] = [];
+  for (const [at, fragments] of fragmentsOn(line, true) ?? []) {
+    const { visibility, backgroundColor, color } = at.style;
+    if (
+      visibility !== 'visible' ||
+      backgroundColor === null ||
+      isTransparent(backgroundColor) ||
+      alphaOf(inkColor(backgroundColor, color)) < 1 ||
+      inlineFade(at) < 1
+    ) {
+      continue;
+    }
+    const face = at.decoration!;
+    const raise = SHIFTED_LINES.has(line)
+      ? (LINE_BOX_RAISES.get(line)?.get(at) ?? BOX_RAISES.get(at) ?? 0)
+      : 0;
+    const moved = offsetOf(at);
+    const baseline = line.y + line.baseline - raise + (moved?.y ?? 0);
+    const top = baseline - face.ascent - at.padTop - at.borderTop;
+    const bottom = baseline + face.descent + at.padBottom + at.borderBottom;
+    for (const f of fragments) {
+      if ((f.first ?? -1) <= place) continue;
+      out.push({
+        x: f.left + (moved?.x ?? 0),
+        y: top,
+        width: f.right - f.left,
+        height: bottom - top,
+      });
+    }
+  }
+  return out;
 }
 
 /**
@@ -15111,7 +15175,12 @@ function walkPaintedAfter(
    */
   zoomed = false,
 ): boolean | null {
+  // a layer of a vertical flow is laid out across the page, where the
+  // extent of a box in the flow is on it (`layersOver`)
+  const page = extent;
+  const turned = framed.any && flow === true;
   const over = (later: Box): boolean => {
+    if (turned) extent = offPage(later, page);
     // a layer of its own over this one's, with all it holds (`above`)
     if (above?.has(later)) return false;
     // a view transition's tree, whose images are the document's own: a
@@ -15178,6 +15247,7 @@ function walkPaintedAfter(
     for (let k = index + 1; k < list!.length; k += 1) {
       if (over(list![k])) return true;
     }
+    if (turned) extent = offPage(context!, page);
     if (outlineMeets(context!, extent)) return true;
     item = context!;
   }
