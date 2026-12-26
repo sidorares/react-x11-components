@@ -10729,6 +10729,7 @@ cannot say carries it as `slant`, in `RUN_FIELDS` as `stretch` is. **Anything
 that matches a face of the document's asks `bestFace` with a `Slant`**, or an
 italic under `oblique-only` is set in the oblique face, and an oblique in the
 italic one.
+And a style that has no bold made of a lighter face (`font-synthesis-weight: none`) says so on its run (`synthesizesBold`), since the setting otherwise leaves such a bold to the engine, which moves the weight axis past the rule (`emboldened`).
 Among oblique faces the angle decides, an upright face being one of 0deg, so an oblique falls back through the smaller angles to the upright before an italic, and an upright to the obliques before an italic (csswg-drafts#9389).
 So **anything that matches a face hands `bestFace` the angle too**, as `setting`, `note` and `arrivals` do, or the face a style is set in is not the one that was loaded for it; and an upright that fell to an oblique face sets its `slnt` at the angle of its rule nearest 0deg (`slantAxes`).
 A page's `font-variation-settings` is the run's own `variations` from the start (`runFor`), in any family, since it is what the page asked of whatever font sets the text, and one object a value (`variationSettingsOf`).

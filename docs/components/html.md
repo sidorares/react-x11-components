@@ -996,7 +996,12 @@ at its file's default, and every heading of a page set in a variable font
 was the regular on macOS. A rule that declares one weight, or none, says
 nothing about an axis, and its face is set as the engine sets it. A browser
 also emboldens a face asked for a weight past its range — the 900 above —
-and that is not done: the text is the 500. A form control's text is its
+and that is not done: the text is the 500.
+A face declared at one weight under 600 and asked for a bold one, which a
+browser would embolden, is left for the engine to make as bold as it can,
+and under `font-synthesis-weight: none` or `font-synthesis: none` it is set
+at the weight its rule declares.
+A form control's text is its
 widget's, which is handed the family and the weight and no axis.
 
 **And at the width.** `font-stretch` — a keyword or a percentage — is a
