@@ -8283,20 +8283,27 @@ closes a way out a DOM binding opens by accident:
   another realm is an op on its number, refused on the host**, and a window
   moving between origins links or unlinks in `adopt`, so nothing keeps a global
   past it.
-- **A frame reaches the frames beside it through a parent of another origin
-  by their numbers in the parent's document** (`siblingOf`, `parentFrame`,
-  HTML 7.2.3.3). The parent's stub answers `length` and an index from the
-  host, which hands back the frame's number there; the window made of it is
-  made once a number, so a message's `source` is the window the page reached
-  it by. It posts as any window of another origin does, to `SIBLING` plus
-  the number (`realmAt`), and its `location` takes a set of `href` and
-  `replace()` and nothing else. An index past the parent's frames is a
-  `SecurityError`, not `undefined`, since the window is not same origin.
-  **`SIBLING` is written in the facade and in `popups.ts`, and the two must
-  agree.**
-  Of this realm's origin-domain the window is the frame's own global,
-  handed at each reach (`siblingGlobal`, the runner's `handSibling`), so
-  `document.domain` parts the two and joins them as it moves.
+- **A window of another origin answers for its frames, and the host says what
+  this realm calls each** (`DomHost._calls`, HTML 7.2.3.3). `framesAcross`
+  asks how many a window has, which one an index or a name is, and
+  `windowCalled` makes the window of the name it is told: a frame's id for
+  one in a document of this realm's, `SIBLING` and its id there for one beside
+  this realm's in the parent's document, 0 for the parent, `TOP_REALM` for
+  the top, and `DEEP_REALM` plus the frame's number (`frameNumberOf`) for any
+  other, in whichever window of the group. **A frame has one name in a realm,
+  however the page came to it**, a message's `source` among the ways, or
+  `e.source === frames[0][1]` is false: so anything new that names a window
+  goes by `_calls` on the host and `nameFor` in `popups.ts`, which have to
+  agree. A frame's number is its element's, so its window stays the same
+  across the documents it shows, and the realm there now is found as it is
+  reached (`realmAt`). The numbers are written in the facade and in `host.ts`,
+  and the two must agree.
+  Of this realm's origin-domain the window is the frame's own global, handed
+  at each reach (`windowGlobal`, `WindowOps.hand`), so `document.domain` parts
+  the two and joins them as it moves; of another, a window that posts, whose
+  `location` takes a set of `href` and `replace()` and nothing else. An index
+  past its frames is a `SecurityError`, not `undefined`, since the window is
+  not same origin, and so is a name it has nothing of, `in` included.
 - **And its top is the host's to say** (`ScriptRunner.linkTop`,
   `__linkTop`): a window of another origin says nothing of what is above it,
   so behind a parent of another origin that is not the top, the parent's
@@ -8304,11 +8311,8 @@ closes a way out a DOM binding opens by accident:
   `top.postMessage` went to the frame between, which IntersectionObserver's
   nested-frame tests wait on. Of the frame's origin-domain the top is handed
   its global, as a parent is; of another, it is a window that posts to
-  `TOP_REALM`. The top calls such a frame `DEEP_REALM` plus its realm's
-  number (`realmNumber`), since it has no frame for it, and answers it
-  through a window of another origin whatever its origin. **Those two are
-  written in the facade and in `popups.ts` too**, and anything new that links
-  a frame to its parent calls `linkTop` after, as `relinkFrames` does.
+  `TOP_REALM`. **Anything new that links a frame to its parent calls
+  `linkTop` after**, as `relinkFrames` does.
   A frame's realm is no window of the group either, so nothing links it to
   the window that opened its top: `topOpener` links it as it is read, handed
   the opener's global where the two are of one origin-domain and the link
