@@ -2151,6 +2151,10 @@ async function perform(
   // a driver is a round trip away: what a page asked for just now, a frame's
   // worth of focus among it, has been done by the time it arrives
   await pump(20);
+  // and one command's press is no second click of the last one's: a driver
+  // counts within a command alone (chromedriver's `click` is always one),
+  // and this runner's come faster than a double click
+  (server as unknown as { _time: number })._time += 1000;
   const ticks = Math.max(0, ...actions.map((s) => s.actions.length));
   // where the server's one pointer is, and where each pointer source is:
   // WebDriver keeps a position per source, and two sources' presses are

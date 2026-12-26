@@ -16089,7 +16089,9 @@ export function installDom(
             parent,
             Array.prototype.indexOf.call(parent.childNodes, this),
           );
-          sel._set(range, false, null, false);
+          // told at the field, where the selection now is, with what is
+          // done to it there in the same task
+          sel._set(range, false, null, false, this);
         }
       }
       // the focusing steps bring it into view, through the scroll
@@ -18446,28 +18448,11 @@ export function installDom(
     const [start, end, dir] = answer.split(' ');
     return { start: Number(start), end: Number(end), dir };
   };
-  /** HTML's "set the selection range": the offsets as WebIDL's `unsigned
-   *  long` takes them, clamped to the value and the start to the end, and
-   *  `select` where the start, the end or the direction moved from `was`. */
-  const selectField = (
-    el: Any,
-    start: Any,
-    end: Any,
-    dir: Any,
-    was: FieldSelection = fieldSelectionOf(el),
-    length: number = el.value.length,
-  ): void => {
-    const to = Math.min(Number(end) >>> 0, length);
-    let from = Math.min(Number(start) >>> 0, length);
-    if (from > to) from = to;
-    const direction = dir === 'forward' || dir === 'backward' ? dir : 'none';
-    call('setSelection', el._id, from, to, direction);
-    selectionInField.set(el.ownerDocument, el);
-    if (was.start === from && was.end === to && was.dir === direction) return;
-    // and `selectionchange` at the field, bubbling and composed, so that a
-    // field in a shadow tree is heard at the document, once however many
-    // changes a task makes (Selection API 4.1, "schedule a selectionchange
-    // event"), connected or not
+  /** `selectionchange` at a field, bubbling and composed, so that a field in
+   *  a shadow tree is heard at the document, once however many changes a task
+   *  makes (Selection API 4.1, "schedule a selectionchange event"),
+   *  connected or not. */
+  const tellFieldSelection = (el: Any): void => {
     if (!selectionChangeOwed.has(el)) {
       selectionChangeOwed.add(el);
       setTimer(
@@ -18485,6 +18470,30 @@ export function installDom(
         false,
       );
     }
+  };
+  /** HTML's "set the selection range": the offsets as WebIDL's `unsigned
+   *  long` takes them, clamped to the value and the start to the end, and
+   *  `select` where the start, the end or the direction moved from `was`. */
+  const selectField = (
+    el: Any,
+    start: Any,
+    end: Any,
+    dir: Any,
+    was: FieldSelection = fieldSelectionOf(el),
+    length: number = el.value.length,
+  ): void => {
+    const to = Math.min(Number(end) >>> 0, length);
+    let from = Math.min(Number(start) >>> 0, length);
+    if (from > to) from = to;
+    const direction = dir === 'forward' || dir === 'backward' ? dir : 'none';
+    call('setSelection', el._id, from, to, direction);
+    // one in a field the focus is not in is that field's own, for when it
+    // comes
+    if (focusedIn(el.ownerDocument) === el) {
+      selectionInField.set(el.ownerDocument, el);
+    }
+    if (was.start === from && was.end === to && was.dir === direction) return;
+    tellFieldSelection(el);
     // told once, however many changes a task makes (HTML 4.10.5.2.10)
     if (selectOwed.has(el)) return;
     selectOwed.add(el);
@@ -18498,13 +18507,22 @@ export function installDom(
       false,
     );
   };
+  /** `select()` gives a field the focus and scrolls nothing for it, as every
+   *  engine has it, where HTML only selects (WPT's
+   *  stringifier_editable_element). */
+  const focusToSelect = (el: Any): void => {
+    if (el.isConnected && focusedIn(el.ownerDocument) !== el) {
+      el.focus({ preventScroll: true });
+    }
+  };
   /** The fields a `select` is on its way to. */
   const selectOwed = new WeakSet<object>();
-  /** The text field a document's selection is in, by the document: one the
-   *  focus came into or a script selected in, until the page's selection is
-   *  set again, by a script or by the reader. `getSelection().toString()`
-   *  answers with the field's selected text only while the selection is
-   *  there, as Chrome's frame selection moves into a field and out of it. */
+  /** The text field a document's selection is in, by the document: the last
+   *  the focus came into, until the page's selection is set again, by a
+   *  script or by the reader, whatever else has the focus since.
+   *  `getSelection().toString()` answers with the field's selected text only
+   *  while the selection is there, as Chrome's frame selection moves into a
+   *  field and out of it. */
   const selectionInField = new WeakMap<object, Any>();
   /** And those a `selectionchange` is on its way to. */
   const selectionChangeOwed = new WeakSet<object>();
@@ -19354,6 +19372,7 @@ export function installDom(
     }
     select(): void {
       if (!selectsAll(this)) return;
+      focusToSelect(this);
       // all of what it shows, which for an email or a number field is what
       // was typed, its white space and a bad input with it
       const length = selects(this)
@@ -19477,6 +19496,7 @@ export function installDom(
       return this.value.length;
     }
     select(): void {
+      focusToSelect(this);
       selectField(this, 0, this.value.length, 'none');
     }
     setSelectionRange(start: Any, end: Any, direction?: Any): void {
@@ -66025,6 +66045,8 @@ export function installDom(
       /** Whether a page's script set it through the API, which focuses the
        *  editing host it lands in; an edit's own selection does not. */
       byPage = false,
+      /** The text field the selection went into, which hears of it. */
+      field: Any = null,
     ): void {
       const points: [Any, number, Any, number] | null = range
         ? (composed ?? [
@@ -66055,9 +66077,12 @@ export function installDom(
             wasComposed[3] === points[3]));
       this._kept = range;
       this._backward = backward;
-      selectionInField.delete(this._doc);
+      if (field && showsSelectedText(field)) {
+        selectionInField.set(this._doc, field);
+      } else selectionInField.delete(this._doc);
       if (range && points) this._setComposed(range, points);
-      if (!same) this._changed();
+      if (!same && field) tellFieldSelection(field);
+      else if (!same) this._changed();
       // a frame's document's is the realm's to keep, and no host's to draw
       if (this._doc !== document) return;
       // and drawn as the reader's is, from the composed range, where both
@@ -66369,19 +66394,17 @@ export function installDom(
       else this.collapse(node, to);
     }
     toString(): string {
-      // a text field with the focus: what it shows selected, as all three
-      // engines answer, though no range of the document's is in it — but a
-      // password's, which none hands out — while the selection is in it:
-      // a selection the reader or a script makes elsewhere after the focus
-      // came in is the document's, though the field keeps the focus
+      // a text field the selection is in: what it shows selected, as all
+      // three engines answer, though no range of the document's is in it —
+      // but a password's, which none hands out — with the focus or without
+      // it, a button having it since: a selection the reader or a script
+      // makes elsewhere after the focus came in is the document's, though
+      // the field keeps the focus
       const r = this._range;
       if (this._doc === document) {
-        const field = focusedIn(document);
-        if (
-          field &&
-          showsSelectedText(field) &&
-          (selectionInField.get(document) === field || !r)
-        ) {
+        const field =
+          selectionInField.get(document) ?? (r ? null : focusedIn(document));
+        if (field && showsSelectedText(field) && field.isConnected) {
           const text = str(call('fieldText', field._id) ?? '');
           const { start, end } = fieldSelectionOf(field);
           return text.slice(start, end);
