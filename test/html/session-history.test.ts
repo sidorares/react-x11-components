@@ -364,8 +364,9 @@ test("a step back to a document made again puts its frames where they were left,
   assert.deepEqual(await logged(doc, 'a ', 1), ['/one.html 1']);
   const goFrame = async (to: string) => {
     doc.run(
-      `var f = document.querySelectorAll('iframe')[1];` +
-        `f.onload = function () { console.log('went ' + frames.f.location.pathname + ' ' + history.length); };` +
+      // not `f`, which would stand before the frame of that name
+      `var el = document.querySelectorAll('iframe')[1];` +
+        `el.onload = function () { console.log('went ' + frames.f.location.pathname + ' ' + history.length); };` +
         `frames.f.location.href = '${to}';`,
     );
   };
