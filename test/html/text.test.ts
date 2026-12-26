@@ -23,6 +23,7 @@ import {
   findById,
   lineTextsOf,
   linesOf,
+  rectOf,
   metric,
   pixelsIn,
   render,
@@ -182,6 +183,33 @@ metric(
     assert.ok(from < 0.5 && to > 199.5, `justified: ${from}..${to}`);
     const [[, word]] = linesOf(el, 'w').map((line) => extentOf(line.texts[0]));
     assert.ok(word < 100, `no space to share out: ..${word}`);
+  },
+);
+
+metric(
+  'text-justify: inter-character spaces a line with images on it, a run of them as one letter',
+  async () => {
+    // a line with an image on it was spaced at its words alone, which it may
+    // have none of (WPT's text-justify-inter-character-atomic-inline)
+    const image = '<i style="display:inline-block;width:20px;height:9px"></i>';
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;width:200px;text-align-last:justify;' +
+        'text-justify:inter-character}</style>' +
+        `<p id="p">X${image}${image}XX</p><b id="x">X</b>`,
+    );
+    const el = view(node);
+    const x = rectOf(el, 'x').width;
+    const [line] = linesOf(el, 'p');
+    const [first, last] = line.texts.map((text) => extentOf(text));
+    const gap = (200 - 3 * x - 40) / 3;
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) < 0.5, `${what}: ${a}, not ${b}`);
+    near(first[0], 0, 'the first letter');
+    const at = line.atomics.map((one) => one.box.x);
+    near(at[0], x + gap, 'the images');
+    near(at[1], x + gap + 20, 'the two of them together');
+    near(last[0], at[1] + 20 + gap, 'the letter after them');
+    near(last[1], 200, 'the last letter');
   },
 );
 

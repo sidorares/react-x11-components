@@ -10590,7 +10590,8 @@ has its header row at the left with the rows under it.
   text or inline-blocks)
 - `text-justify`: `auto` shares a justified line's room out at its spaces and
   between the letters of Chinese and Japanese, `inter-word` at the spaces
-  alone, `inter-character` after each letter, and `none` nowhere, the spaces
+  alone, `inter-character` between every two letters, images side by side
+  one of them, and `none` nowhere, the spaces
   of an inline element of `none` in a justified block among them
 - `text-indent` (with `hanging`, which indents every line but those that would
   be, and `each-line`, which indents a line after a forced break or a

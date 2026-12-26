@@ -2569,7 +2569,7 @@ function linesOf(
             overflowWrap: wrapWords,
             fit: PARAGRAPH_FIT,
           },
-          ideographs: justify.ideographs,
+          between: justify.between,
         }
       : null;
   // The first line in its `::first-line` fonts, until a line is closed
@@ -12360,11 +12360,9 @@ function justifiedRuns(
   rest = true,
   last = false,
   skip?: ReadonlySet<number>,
-  /** `text-justify: inter-character`: the room is shared out between
-   *  every two typographic character units of a line, not its spaces. */
-  chars = false,
-  /** Whether it is shared out between ideographs too (`sharesIn`). */
-  ideographs = false,
+  /** Which letters it is shared out between, besides the words
+   *  (`sharesIn`). */
+  between: JustifyBetween = 'words',
 ): TextRun[] | null {
   const text = runs.map((run) => run.text).join('');
   // each space's extra, by its offset in the paragraph — or each
@@ -12388,29 +12386,18 @@ function justifiedRuns(
     )
       end -= 1;
     const spaces: number[] = [];
-    if (chars) {
-      // after every cluster but the line's last
-      graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-      const clusters = [...graphemes.segment(text.slice(line.start, end))];
-      for (let k = 0; k < clusters.length - 1; k += 1) {
-        const at = line.start + clusters[k].index;
-        spaces.push(at);
-        lengths.set(at, clusters[k].segment.length);
-      }
-    } else {
-      const at = sharesIn(
-        text,
-        line.start,
-        end,
-        { shared: true, owed: false },
-        ideographs,
-        (k) => !skip?.has(k),
-      );
-      // one glyph takes both of the shares after it
-      for (const [from, length] of at.shares) {
-        spaces.push(from);
-        if (length > 1) lengths.set(from, length);
-      }
+    const at = sharesIn(
+      text,
+      line.start,
+      end,
+      { shared: true, owed: false },
+      between,
+      (k) => !skip?.has(k),
+    );
+    // one glyph takes both of the shares after it
+    for (const [from, length] of at.shares) {
+      spaces.push(from);
+      if (length > 1) lengths.set(from, length);
     }
     // a hair short, so that the engine breaks where it did
     const slack = width - line.width - 0.01;
@@ -12428,6 +12415,12 @@ function justifiedRuns(
 const IDEOGRAPHIC =
   /[\u2e80-\u2fdf\u2ff0-\u312f\u3190-\u4dbf\u4e00-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff01-\uff9f\uffe0-\uffe6\u{1b000}-\u{1b16f}\u{20000}-\u{3ffff}]/u;
 
+/** What a justified line's room is shared out between besides its words
+ *  (`text-justify`, CSS Text 4, 7.5): nothing (`inter-word`), the letters of
+ *  a script written without spaces (`auto`), or every two letters
+ *  (`inter-character`). */
+type JustifyBetween = 'words' | 'ideographs' | 'letters';
+
 /** A cluster that is nothing to justification: a bidi control, a joiner. */
 const FORMAT_ALONE = /^\p{Cf}+$/u;
 
@@ -12442,19 +12435,21 @@ interface Sharing {
 /**
  * Where the room a justified line leaves is shared out in its text from
  * `start` to `end` (CSS Text 3, 7.4, `text-justify: auto` as browsers have
- * it): after each word separator, and with `ideographs` either side of each
- * letter of a script that has none, once between two, and neither before a
- * line's first nor after its last (Blink's expansion opportunities). Each is
+ * it): after each word separator, and either side of each letter `between`
+ * takes, once between two, and neither before a line's first nor after its
+ * last (Blink's expansion opportunities). An atomic is no such letter, and a
+ * run of them is one unit between the two around it. Each is
  * the cluster it goes after, by its offset and its length, twice where two
  * do. `before` is how many go ahead of the piece, after what is on the line
- * before it. `spaces` says whether a separator is one.
+ * before it. `spaces` says whether a separator is one: an inline box's edge
+ * laid out as a spacer is none, nor a letter.
  */
 function sharesIn(
   text: string,
   start: number,
   end: number,
   state: Sharing,
-  ideographs: boolean,
+  between: JustifyBetween,
   spaces: (at: number) => boolean,
 ): { before: number; shares: [number, number][] } {
   const shares: [number, number][] = [];
@@ -12464,11 +12459,14 @@ function sharesIn(
     if (last) shares.push(last);
     else before += 1;
   };
+  const every = between === 'letters';
   const take = (at: number, length: number, ideograph: boolean): void => {
+    const separator = length === 1 && isSeparator(text.charCodeAt(at));
+    if (every && separator && !spaces(at)) return;
     if (state.owed) share();
     state.owed = false;
     const cluster: [number, number] = [at, length];
-    if (length === 1 && isSeparator(text.charCodeAt(at)) && spaces(at)) {
+    if (!every && separator && spaces(at)) {
       shares.push(cluster);
       state.shared = true;
     } else if (ideograph) {
@@ -12479,7 +12477,10 @@ function sharesIn(
     last = cluster;
   };
   const piece = text.slice(start, end);
-  if (!ideographs || !IDEOGRAPHIC.test(piece)) {
+  if (
+    between === 'words' ||
+    (between === 'ideographs' && !IDEOGRAPHIC.test(piece))
+  ) {
     if (!piece) return { before, shares };
     if (state.owed) share();
     state.owed = false;
@@ -12494,7 +12495,7 @@ function sharesIn(
   for (const { segment, index } of graphemes.segment(piece)) {
     if (FORMAT_ALONE.test(segment)) continue;
     const first = String.fromCodePoint(segment.codePointAt(0)!);
-    take(start + index, segment.length, IDEOGRAPHIC.test(first));
+    take(start + index, segment.length, every || IDEOGRAPHIC.test(first));
   }
   return { before, shares };
 }
@@ -12559,8 +12560,8 @@ interface LineJustify {
   fonts: FontsLike;
   base: Record<string, unknown>;
   options: Parameters<FontsLike['layout']>[2];
-  /** Whether its room is shared out between ideographs too (`sharesIn`). */
-  ideographs: boolean;
+  /** What its room is shared out between (`sharesIn`). */
+  between: JustifyBetween;
 }
 
 /**
@@ -12630,7 +12631,7 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
       line.start,
       to,
       state,
-      how.ideographs,
+      how.between,
       (at) => !none?.has(at),
     );
     const inside = shares.filter(([at]) => at < end);
@@ -12713,33 +12714,37 @@ function unjustifiedIn(runs: readonly TextRun[]): Set<number> | null {
 function justification(style: ComputedStyle): {
   rest: boolean;
   last: boolean;
-  chars: boolean;
-  /** Between ideographs as well as words, but for `inter-word`. */
-  ideographs: boolean;
+  between: JustifyBetween;
 } {
   const on = wraps(style) && style.textJustify !== 'none';
   return {
     rest: on && style.textAlign === 'justify',
     last: on && lastAlignOf(style) === 'justify',
-    chars: style.textJustify === 'inter-character',
-    ideographs: style.textJustify !== 'inter-word',
+    between:
+      style.textJustify === 'inter-character'
+        ? 'letters'
+        : style.textJustify === 'inter-word'
+          ? 'words'
+          : 'ideographs',
   };
 }
 
 /** Whether the engine shares a paragraph's room out where it is to be
  *  (`sharesIn`), and not only at every space: none of it is under
- *  `text-justify: none`, and what of it is Chinese or Japanese is spaced
- *  between its letters, or not, as the engine spaces it. */
+ *  `text-justify: none`, none goes between every two letters, and what of it
+ *  is Chinese or Japanese is spaced between its letters, or not, as the
+ *  engine spaces it. */
 function engineShares(
   fonts: FontsLike,
   runs: readonly TextRun[],
-  ideographs: boolean,
+  between: JustifyBetween,
 ): boolean {
-  const between = fonts.justifiesIdeographs === true;
+  if (between === 'letters') return false;
+  const its = fonts.justifiesIdeographs === true ? 'ideographs' : 'words';
   return runs.every(
     (run) =>
       !(run as UnjustifiedRun).unjustified &&
-      (between === ideographs || !IDEOGRAPHIC.test(run.text)),
+      (between === its || !IDEOGRAPHIC.test(run.text)),
   );
 }
 
@@ -12759,7 +12764,7 @@ function justifiedLayout(
   options: Parameters<FontsLike['layout']>[2],
   layout: TextLayoutLike,
   width: number,
-  { rest, last, chars, ideographs }: ReturnType<typeof justification>,
+  { rest, last, between }: ReturnType<typeof justification>,
   skip?: ReadonlySet<number>,
 ): { layout: TextLayoutLike; runs: TextRun[] } {
   if (
@@ -12773,10 +12778,9 @@ function justifiedLayout(
   // space through letter spacing shaped the text again at every width
   const mode = justifyOption(rest, last);
   if (
-    !chars &&
     engineJustifies(fonts, options, width, mode) &&
     !skip?.size &&
-    engineShares(fonts, runs, ideographs)
+    engineShares(fonts, runs, between)
   ) {
     const out = fonts.layout(runs, base, { ...options, justify: mode });
     LAYOUT_RUNS.set(out, runs);
@@ -12794,8 +12798,7 @@ function justifiedLayout(
     rest,
     last,
     none ?? skip,
-    chars,
-    ideographs,
+    between,
   );
   const out = justified ? fonts.layout(justified, base, options) : measured;
   const outRuns = justified ?? spaced;
