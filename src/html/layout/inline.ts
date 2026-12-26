@@ -9916,7 +9916,7 @@ function uprightPieces(
    *  steps it by, and draws what glyph it has for one: most have none, and
    *  a space is as long there as across. */
   const spaceDown = (): boolean =>
-    (spaces ??= cellLengthOf(uprightGlyph(fonts, item.run, ' ')) !== null);
+    (spaces ??= cellLengthOf(cellGlyph(fonts, item.run, ' ')) !== null);
   const piece = (to: number, upright: boolean): void => {
     if (to === from) return;
     const chars = text.slice(from, to);
@@ -9935,7 +9935,7 @@ function uprightPieces(
       const features = withoutAlternates(item.run.features);
       const glyphRun =
         features === item.run.features ? item.run : { ...item.run, features };
-      const glyph = uprightGlyph(fonts, glyphRun, chars);
+      const glyph = cellGlyph(fonts, glyphRun, chars);
       // as long down the line as the face's vertical advance for it, which
       // its `vmtx` says, and an em where it has none (CSS Writing Modes 4,
       // 5.1), and a hair under, which the line's rounding of each run's
@@ -10060,6 +10060,22 @@ function uprightGlyph(
     kept.set(key, glyph);
   }
   return glyph;
+}
+
+/** What an upright cell of `chars` is drawn from: a space's is its no-break
+ *  one's, where the face has that, since a layout hangs a space it ends on
+ *  and draws no glyph of it. */
+function cellGlyph(
+  fonts: FontsLike,
+  run: TextRun,
+  chars: string,
+): TextLayoutLike {
+  if (chars !== ' ') return uprightGlyph(fonts, run, chars);
+  const face = fonts.match(run.family ?? 'sans-serif', run as never) as {
+    hasGlyph?(point: number): boolean;
+  } | null;
+  const own = face?.hasGlyph?.(0xa0) ?? false;
+  return uprightGlyph(fonts, run, own ? '\u00a0' : chars);
 }
 
 const GLYPHS = new WeakMap<FontsLike, Map<string, TextLayoutLike>>();
