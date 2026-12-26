@@ -64,8 +64,6 @@ export interface SmilDeps {
   /** An `on<type>` content attribute's handler, compiled as the facade's
    *  are, or null. */
   attributeHandler(el: unknown, type: string): unknown;
-  /** Reports what a handler threw, as an uncaught exception. */
-  report(error: unknown): void;
 }
 
 /** What `installDom` has of this. */
@@ -82,13 +80,21 @@ export interface SmilInstall {
   styleOf(el: unknown, property: string, base: string): string | undefined;
   /** What moves wherever an animated value may have. */
   generation(): number;
-  /** Whether an `on<type>` handler of an element is SMIL's, which runs for
-   *  `<type>Event` and not for `<type>`. */
-  ownsHandler(el: unknown, type: string): boolean;
+  /** The handler an animation element runs for an event: its `onbegin` for
+   *  a `beginEvent`, whoever dispatches it, and null for one named `begin`,
+   *  which has none; undefined where the event is not SMIL's. */
+  handler(el: unknown, type: string): unknown;
   /** Brings the host up to date with what animation sets now. */
   flush(): void;
+  /** Listens for what the animations' lists name where the document has not
+   *  loaded, whose first update is what does it after: asked before an
+   *  event is dispatched. */
+  hear(): void;
   /** Whether anything in the document animates. */
   active(): boolean;
+  /** Brings the host up to date where an animation has an element in classes
+   *  of its own, whose rules it is about to be read by. */
+  flushClasses(): void;
 }
 
 export function installSmil(deps: SmilDeps): SmilInstall {
@@ -256,9 +262,10 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     at: number;
     /** Where its time 0 is, in `now()`'s milliseconds. */
     origin: number;
-    /** Whether the next update follows a seek, which tells only what
-     *  changed, not what was passed over. */
-    seeked: boolean;
+    /** Where it was sought to since its last update, or null: that is
+     *  told of as what changed, not what was passed over, and what the
+     *  clock has run past since as any update is. */
+    sought: number | null;
     /** Its time at its last update. */
     last: number;
   }
@@ -275,7 +282,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
         paused: false,
         at: 0,
         origin: deps.now(),
-        seeked: false,
+        sought: null,
         last: -1e-9,
       };
       CLOCKS.set(root, c);
@@ -391,17 +398,280 @@ export function installSmil(deps: SmilDeps): SmilInstall {
   const AHEAD = 100;
   const MOST_INTERVALS = 1000;
 
+  /** What bounds an element's intervals: its simple duration, whether it
+   *  has an `end`, its intermediate active duration (SMIL 3, 5.4.5), its
+   *  `min` and `max`, and when it may begin again. */
+  interface Limits {
+    dur: number;
+    freeze: boolean;
+    hasEnd: boolean;
+    iad: number;
+    least: number;
+    most: number;
+    restart: string;
+  }
+  const limitsOf = (el: Any): Limits => {
+    const dur = durOf(el);
+    const rc = countOf(getAttr(el, 'repeatCount'));
+    const rd = repeatDurOf(getAttr(el, 'repeatDur'));
+    let least = clockOf(getAttr(el, 'min') ?? '') ?? 0;
+    const hi = getAttr(el, 'max');
+    let most = hi === null ? Infinity : (clockOf(hi) ?? Infinity);
+    if (most <= 0) most = Infinity;
+    if (least > most) {
+      least = 0;
+      most = Infinity;
+    }
+    return {
+      dur,
+      freeze: getAttr(el, 'fill') === 'freeze',
+      hasEnd: getAttr(el, 'end') !== null,
+      iad:
+        rc === null && rd === null
+          ? dur
+          : min(rc === null ? Infinity : rc * dur, rd === null ? Infinity : rd),
+      least,
+      most,
+      restart: getAttr(el, 'restart') ?? 'always',
+    };
+  };
+  /** Where the first of sorted times not less than `t` is. */
+  const lowerBound = (times: number[], t: number): number => {
+    let lo = 0;
+    let hi = times.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (times[mid] < t) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  /** When an interval that begins at `b` ends, by the first of the end
+   *  list's times past it, or null where the list has none left and nothing
+   *  can bring one (`open`): it is no interval. */
+  const activeEnd = (
+    l: Limits,
+    b: number,
+    after: number,
+    ends: number[],
+    open: boolean,
+  ): number | null => {
+    let pad = l.iad;
+    if (l.hasEnd) {
+      let i = lowerBound(ends, b);
+      while (ends[i] === b && !(b > after)) i++;
+      if (i < ends.length) pad = min(l.iad, ends[i] - b);
+      else if (!open) return null;
+    }
+    return b + min(l.most, max(l.least, pad));
+  };
+
+  // --- syncbases that go round ------------------------------------------------------
+  //
+  // `begin="0s; b.end"` on `a` and `begin="a.end"` on `b`: each one's
+  // intervals are made of the other's, so neither list can be worked out
+  // whole first. Every element whose lists lead into such a ring is run
+  // through together, in time order, each interval handing its begin and its
+  // end on as they come, and the run goes on from where it stopped as the
+  // clock moves.
+
+  /** How far past the time asked about a run goes, how many steps of it one
+   *  ask takes at most, and how many intervals of an element it keeps. */
+  const RUN_AHEAD = 10;
+  const MOST_STEPS = 200000;
+  const KEPT_INTERVALS = 1000;
+
+  /** What an interval of one element adds to another's list. */
+  interface Feed {
+    on: 'begin' | 'end' | 'repeat';
+    n: number;
+    off: number;
+    to: Runner;
+    list: 'begins' | 'ends';
+  }
+  interface Runner extends Limits {
+    timing: Timing;
+    begins: number[];
+    ends: number[];
+    /** The first of `begins` not passed over yet. */
+    at: number;
+    /** When it may begin again, and when it last did. */
+    after: number;
+    last: number;
+    first: boolean;
+    done: boolean;
+    /** The interval it is in, what `after` was as it began, and the next
+     *  repeat of it. */
+    iv: Interval | null;
+    from: number;
+    rep: number;
+    /** What its intervals add to the others' lists, and whether a repeat
+     *  of it does. */
+    feeds: Feed[];
+    repeats: boolean;
+  }
+
+  class Ring {
+    /** From when its intervals are kept, and up to when it has run. */
+    from = -Infinity;
+    upTo = -Infinity;
+    stuck = false;
+    runners: Runner[];
+    byEl: Map<Any, Runner>;
+    els: Any[];
+    key: string;
+    constructor(els: Any[], key: string, runners: Runner[]) {
+      this.els = els;
+      this.key = key;
+      this.runners = runners;
+      this.byEl = new Map();
+      for (const r of runners) this.byEl.set(r.timing.el, r);
+    }
+    nextBegin(r: Runner): number | undefined {
+      if (r.done) return undefined;
+      for (; r.at < r.begins.length; r.at++) {
+        const t = r.begins[r.at];
+        if (r.iv ? t > r.iv.b : t >= r.after && (r.first || t > r.last)) {
+          return t;
+        }
+      }
+      return undefined;
+    }
+    add(r: Runner, list: 'begins' | 'ends', t: number): void {
+      if (!isFinite(t)) return;
+      const times = r[list];
+      let i = times.length;
+      while (i > 0 && times[i - 1] > t) i--;
+      times.splice(i, 0, t);
+      if (list === 'begins') {
+        if (i < r.at) r.at = i;
+      } else if (r.iv) {
+        const e = activeEnd(r, r.iv.b, r.from, r.ends, true);
+        if (e !== null && e < r.iv.e) r.iv.e = e;
+      }
+    }
+    begin(r: Runner, b: number): void {
+      if (r.iv) this.end(r, b);
+      if (r.done) return;
+      r.at++;
+      const from = r.first ? -Infinity : r.after;
+      const e = activeEnd(r, b, from, r.ends, true)!;
+      if (r.first) {
+        // an interval wholly before the document began is none, as in
+        // `Pass.make`
+        const k = r.restart === 'always' ? r.begins[r.at] : undefined;
+        const cut = k !== undefined && k > b && k < e ? k : e;
+        if (!(cut > 0 || (b === 0 && cut === 0))) {
+          r.after = cut === b ? b + 1e-9 : cut;
+          return;
+        }
+      }
+      const iv = { b, e };
+      r.iv = iv;
+      r.from = from;
+      r.first = false;
+      r.last = b;
+      r.rep = 1;
+      r.timing.intervals.push(iv);
+      for (const f of r.feeds) {
+        if (f.on === 'begin') this.add(f.to, f.list, b + f.off);
+        // an offset before the end is known of from the begin on
+        else if (f.on === 'end' && f.off < 0) this.add(f.to, f.list, e + f.off);
+      }
+    }
+    end(r: Runner, t: number): void {
+      r.iv!.e = t;
+      r.iv = null;
+      r.after = t;
+      if (r.restart === 'never') r.done = true;
+      for (const f of r.feeds) {
+        if (f.on === 'end' && f.off >= 0) this.add(f.to, f.list, t + f.off);
+      }
+    }
+    repeat(r: Runner, t: number): void {
+      for (const f of r.feeds) {
+        if (f.on === 'repeat' && f.n === r.rep) {
+          this.add(f.to, f.list, t + f.off);
+        }
+      }
+      r.rep++;
+    }
+    /** Runs until `limit`, which its time has to be past. */
+    run(limit: number): void {
+      if (this.stuck || limit <= this.upTo) return;
+      for (let step = 0; ; step++) {
+        // what comes next: at one time an end, then a repeat, then a begin
+        let at = Infinity;
+        let rank = 3;
+        let who: Runner | null = null;
+        for (const r of this.runners) {
+          if (r.iv) {
+            if (r.iv.e < at || (r.iv.e === at && rank > 0)) {
+              at = r.iv.e;
+              rank = 0;
+              who = r;
+            }
+            if (r.repeats) {
+              const t = r.iv.b + r.rep * r.dur;
+              if (t < r.iv.e && (t < at || (t === at && rank > 1))) {
+                at = t;
+                rank = 1;
+                who = r;
+              }
+            }
+            if (r.restart !== 'always') continue;
+          }
+          const b = this.nextBegin(r);
+          if (b !== undefined && (b < at || (b === at && rank > 2))) {
+            at = b;
+            rank = 2;
+            who = r;
+          }
+        }
+        if (!who || !(at <= limit)) break;
+        if (step >= MOST_STEPS) {
+          this.stuck = true;
+          break;
+        }
+        if (rank === 0) this.end(who, at);
+        else if (rank === 1) this.repeat(who, at);
+        else this.begin(who, at);
+      }
+      this.upTo = limit;
+      for (const r of this.runners) {
+        const ivs = r.timing.intervals;
+        if (ivs.length > 2 * KEPT_INTERVALS) {
+          ivs.splice(0, ivs.length - KEPT_INTERVALS);
+          this.from = max(this.from, ivs[0].b);
+        }
+        if (r.at > KEPT_INTERVALS) {
+          r.begins.splice(0, r.at);
+          r.at = 0;
+        }
+        if (r.ends.length > 2 * KEPT_INTERVALS) {
+          r.ends.splice(0, lowerBound(r.ends, r.iv ? r.iv.b : r.after));
+        }
+      }
+    }
+  }
+  /** The ring last run, for as long as what it is made of stands. */
+  let ring: Ring | null = null;
+
   /** One pass over the document at a time: each element's intervals, made
    *  once each, an element in the middle of its own made as having none. */
   class Pass {
     time: number;
+    least: number;
     horizon: number;
     timings = new Map<Any, Timing | null>();
     making = new Set<Any>();
     byId: Map<string, Any>;
     order: Map<Any, number>;
-    constructor(time: number, els: Any[]) {
+    /** The elements whose lists lead into a ring of syncbases. */
+    looped: Set<Any>;
+    constructor(time: number, least: number, els: Any[]) {
       this.time = time;
+      this.least = least;
       this.horizon = time + AHEAD;
       this.byId = new Map();
       this.order = new Map();
@@ -410,6 +680,112 @@ export function installSmil(deps: SmilDeps): SmilInstall {
         const id = el.id;
         if (id && !this.byId.has(id)) this.byId.set(id, el);
       });
+      this.looped = this.loops(els);
+      if (this.looped.size) this.runRing();
+      else ring = null;
+    }
+    /** The animations an element's lists are made of the intervals of, and
+     *  which of its specifiers name each. */
+    sources(el: Any): Array<[Any, Spec, 'begins' | 'ends']> {
+      const out: Array<[Any, Spec, 'begins' | 'ends']> = [];
+      for (const which of ['begin', 'end'] as const) {
+        for (const s of specsOf(getAttr(el, which))) {
+          if (s.kind !== 'sync' && s.kind !== 'repeat') continue;
+          const src = s.id == null ? el : this.find(s.id);
+          if (isAnimation(src)) {
+            out.push([src, s, which === 'begin' ? 'begins' : 'ends']);
+          }
+        }
+      }
+      return out;
+    }
+    loops(els: Any[]): Set<Any> {
+      const looped = new Set<Any>();
+      // whether an element's lists lead to one it is in the middle of
+      const known = new Map<Any, boolean>();
+      const under = new Set<Any>();
+      const goesRound = (el: Any): boolean => {
+        if (under.has(el)) return true;
+        const was = known.get(el);
+        if (was !== undefined) return was;
+        const sources = this.sources(el);
+        let round = false;
+        if (sources.length) {
+          under.add(el);
+          for (const [src] of sources) if (goesRound(src)) round = true;
+          under.delete(el);
+        }
+        known.set(el, round);
+        if (round && this.order.has(el)) looped.add(el);
+        return round;
+      };
+      for (const el of els) goesRound(el);
+      return looped;
+    }
+    /** Runs what goes round up to past the time asked about, from where the
+     *  last pass left it where nothing it is made of has changed. */
+    runRing(): void {
+      const els: Any[] = [];
+      for (const el of this.looped) {
+        if (turnedOff(el)) this.timings.set(el, null);
+        else els.push(el);
+      }
+      const runners: Runner[] = [];
+      let key = '';
+      for (const el of els) {
+        const limits = limitsOf(el);
+        const begins = this.times(el, 'begin').times;
+        const ends = limits.hasEnd ? this.times(el, 'end').times : [];
+        key += `${getAttr(el, 'begin')}|${getAttr(el, 'end')}|${limits.dur}|${limits.freeze}|${limits.iad}|${limits.least}|${limits.most}|${limits.restart}|${begins.join()}|${ends.join()};`;
+        runners.push({
+          ...limits,
+          timing: {
+            el,
+            intervals: [],
+            dur: limits.dur,
+            freeze: limits.freeze,
+          },
+          begins,
+          ends,
+          at: 0,
+          after: -Infinity,
+          last: -Infinity,
+          first: true,
+          done: false,
+          iv: null,
+          from: -Infinity,
+          rep: 1,
+          feeds: [],
+          repeats: false,
+        });
+      }
+      const was = ring;
+      if (
+        !was ||
+        was.key !== key ||
+        was.els.length !== els.length ||
+        was.els.some((el, i) => el !== els[i]) ||
+        this.least < was.from
+      ) {
+        ring = new Ring(els, key, runners);
+        for (const r of runners) {
+          for (const [src, s, list] of this.sources(r.timing.el)) {
+            const from = ring.byEl.get(src);
+            if (!from) continue;
+            const repeat = s.kind === 'repeat';
+            if (repeat && isFinite(from.dur)) from.repeats = true;
+            from.feeds.push({
+              on: repeat ? 'repeat' : s.which!,
+              n: s.n ?? 0,
+              off: s.t,
+              to: r,
+              list,
+            });
+          }
+        }
+      }
+      ring!.run(this.time + RUN_AHEAD);
+      for (const r of ring!.runners) this.timings.set(r.timing.el, r.timing);
     }
     find(id: string): Any {
       const known = this.byId.get(id);
@@ -444,7 +820,10 @@ export function installSmil(deps: SmilDeps): SmilInstall {
         else if (s.kind === 'indefinite') open = true;
         else if (s.kind === 'event' || s.kind === 'key') open = true;
         else if (s.kind === 'sync') {
+          open = true;
           const src = this.find(s.id!);
+          // the run hands these over as they come (`Ring`)
+          if (this.looped.has(src)) continue;
           const timing = isAnimation(src) ? this.timing(src) : null;
           if (timing) {
             for (const iv of timing.intervals) {
@@ -452,9 +831,10 @@ export function installSmil(deps: SmilDeps): SmilInstall {
               if (isFinite(at)) out.push(at + s.t);
             }
           }
-          open = true;
         } else if (s.kind === 'repeat') {
+          open = true;
           const src = s.id === null ? el : this.find(s.id!);
+          if (this.looped.has(src)) continue;
           const timing = isAnimation(src) ? this.timing(src) : null;
           if (timing && isFinite(timing.dur)) {
             for (const iv of timing.intervals) {
@@ -462,7 +842,6 @@ export function installSmil(deps: SmilDeps): SmilInstall {
               if (s.n! > 0 && at < iv.e) out.push(at + s.t);
             }
           }
-          open = true;
         }
       }
       const st = STATES.get(el);
@@ -473,70 +852,32 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       return { times: out, open };
     }
     make(el: Any): Timing {
-      const dur = durOf(el);
-      const freeze = getAttr(el, 'fill') === 'freeze';
+      const limits = limitsOf(el);
+      const { dur, freeze, restart } = limits;
       const timing: Timing = { el, intervals: [], dur, freeze };
-      // made before the lists are read, so a list that reads this one finds
-      // no interval rather than going round
       const begins = this.times(el, 'begin').times;
-      const hasEnd = getAttr(el, 'end') !== null;
-      const ends = hasEnd ? this.times(el, 'end') : { times: [], open: false };
-      const rc = countOf(getAttr(el, 'repeatCount'));
-      const rd = repeatDurOf(getAttr(el, 'repeatDur'));
-      let lo = clockOf(getAttr(el, 'min') ?? '') ?? 0;
-      let hi = getAttr(el, 'max');
-      let most = hi === null ? Infinity : (clockOf(hi) ?? Infinity);
-      if (most <= 0) most = Infinity;
-      if (lo > most) {
-        lo = 0;
-        most = Infinity;
-      }
-      const restart = getAttr(el, 'restart') ?? 'always';
-      // the intermediate active duration (SMIL 3, 5.4.5)
-      const iad =
-        rc === null && rd === null
-          ? dur
-          : min(rc === null ? Infinity : rc * dur, rd === null ? Infinity : rd);
-      const activeEnd = (b: number, after: number): number | null => {
-        let pad = iad;
-        if (hasEnd) {
-          let e: number | undefined;
-          for (const t of ends.times) {
-            if (t > b || (t === b && t > after)) {
-              e = t;
-              break;
-            }
-          }
-          if (e !== undefined) pad = min(iad, e - b);
-          else if (!ends.open) return null;
-        }
-        return b + min(most, max(lo, pad));
-      };
+      const { times: ends, open } = limits.hasEnd
+        ? this.times(el, 'end')
+        : { times: [], open: false };
       const out = timing.intervals;
       let after = -Infinity;
       let first = true;
-      for (let guard = 0; guard < MOST_INTERVALS * 2; guard++) {
-        let b: number | undefined;
-        for (const t of begins) {
-          if (
-            first
-              ? t >= after
-              : t >= after && (out.length === 0 || t > out[out.length - 1].b)
-          ) {
-            b = t;
-            break;
-          }
+      for (let i = 0; i < begins.length;) {
+        const b = begins[i];
+        if (!first && !(b >= after && b > out[out.length - 1].b)) {
+          i++;
+          continue;
         }
-        if (b === undefined || b > this.horizon) break;
-        let e = activeEnd(b, first ? -Infinity : after);
+        if (first && b < after) {
+          i++;
+          continue;
+        }
+        let e = activeEnd(limits, b, first ? -Infinity : after, ends, open);
         if (e === null) break;
         if (restart === 'always') {
-          for (const t of begins) {
-            if (t > b && t < e) {
-              e = t;
-              break;
-            }
-          }
+          let k = i + 1;
+          while (begins[k] === b) k++;
+          if (begins[k] < e) e = begins[k];
         }
         if (first && !(e > 0 || (b === 0 && e === 0))) {
           // an interval wholly before the document began is none (SMIL 3,
@@ -547,7 +888,10 @@ export function installSmil(deps: SmilDeps): SmilInstall {
         }
         out.push({ b, e });
         first = false;
+        // one past the horizon is the next interval, which `getStartTime`
+        // and a list that reads this one answer from
         if (
+          b > this.horizon ||
           restart === 'never' ||
           !isFinite(e) ||
           out.length >= MOST_INTERVALS
@@ -575,9 +919,11 @@ export function installSmil(deps: SmilDeps): SmilInstall {
   const whereAt = (timing: Timing, t: number): Where | null => {
     const ivs = timing.intervals;
     let index = -1;
-    for (let i = 0; i < ivs.length; i++) {
-      if (ivs[i].b <= t) index = i;
-      else break;
+    let above = ivs.length;
+    while (above - index > 1) {
+      const mid = (index + above) >> 1;
+      if (ivs[mid].b <= t) index = mid;
+      else above = mid;
     }
     if (index < 0) return null;
     const iv = ivs[index];
@@ -1069,6 +1415,8 @@ export function installSmil(deps: SmilDeps): SmilInstall {
   const addVal = (a: Val, b: Val, times = 1): Val | null => {
     if (!interpolable(a, b)) return null;
     if (a.kind === 'path') {
+      // no path is nothing to add
+      if (!b.segs!.length) return null;
       const base = inModes(a.segs!, b.segs!);
       return pathVal(
         b.segs!.map((seg, i) => ({
@@ -1459,6 +1807,11 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       } else if (byRaw !== null) {
         const by = parseIt(byRaw);
         if (!by) return null;
+        // nothing is added to a string, a keyword or a boolean, and a by
+        // animation of one has no effect (SVG Animations 2, 2.14)
+        if (by.kind === 'text' || (by.kind === 'nums' && !by.nums.length)) {
+          return null;
+        }
         if (from) {
           const sum = addVal(from, by);
           if (!sum) return null;
@@ -1486,8 +1839,10 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     ) {
       // what does not interpolate goes from one end to the other at the
       // middle, a to animation from what is under it as much as any (WPT's
-      // animate-display-to-none-001)
-      return f > 0.5 || f === 1 ? vals[1] : vals[0];
+      // animate-display-to-none-001): at it, for a list or a path whose
+      // other end has more in it, and past it for a keyword
+      const texts = vals[0].kind === 'text' || vals[1].kind === 'text';
+      return f > 0.5 || (f === 0.5 && !texts) ? vals[1] : vals[0];
     }
     if (!canInterpolate) mode = 'discrete';
     if (mode === 'paced' && n > 1 && vals[0].kind === 'text') mode = 'discrete';
@@ -2229,7 +2584,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     }
     const raw = getAttr(target, attr);
     if (raw !== null) return raw;
-    if (plan.type === 'length') return '0';
+    if (plan.type === 'length' || plan.type === 'angle') return '0';
     if (plan.type === 'color') return 'black';
     if (plan.type === 'nums' || plan.type === 'integer') return '0';
     if (plan.type === 'number') return NUMBER_DEFAULTS[attr] ?? '0';
@@ -2262,11 +2617,13 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     const times = new Map<Any, number>();
     let sig = '';
     let latest = 0;
+    let least = Infinity;
     for (const el of els) {
       const t = elTime(el);
       times.set(el, t);
       sig += `${t},`;
       if (t > latest) latest = t;
+      if (t < least) least = t;
     }
     if (
       last &&
@@ -2276,7 +2633,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     ) {
       return last;
     }
-    const pass = new Pass(latest, els);
+    const pass = new Pass(latest, least, els);
     const plans = new Map<Any, Plan>();
     const wheres = new Map<Any, Where | null>();
     // by target and attribute, what animates it, in priority order
@@ -2366,6 +2723,8 @@ export function installSmil(deps: SmilDeps): SmilInstall {
 
   /** What the host was last handed, by element. */
   let pushed = new Map<Any, Map<string, string>>();
+  /** Whether a class was among it. */
+  let pushedClass = false;
   const flush = (): void => {
     if (!any()) {
       if (!pushed.size) return;
@@ -2403,7 +2762,19 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       changes.push([el, change]);
     }
     pushed = next;
+    pushedClass = false;
+    for (const vals of next.values()) if (vals.has('class')) pushedClass = true;
     if (changes.length) deps.push(changes);
+  };
+  const flushClasses = (): void => {
+    if (!any()) {
+      if (pushedClass) flush();
+      return;
+    }
+    if (pushedClass) return flush();
+    for (const vals of sample().values.values()) {
+      if (vals.has('class')) return flush();
+    }
   };
 
   /** Whether the document has an element that animates, worked out once a
@@ -2448,29 +2819,19 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     const own = HANDLERS.get(el)?.[short];
     return own !== undefined ? own : deps.attributeHandler(el, short);
   };
-  const SHORT_TYPES: Record<string, true> = {
-    begin: true,
-    end: true,
-    repeat: true,
-  };
-  const SHORT: Record<string, string> = {
-    beginEvent: 'begin',
-    endEvent: 'end',
-    repeatEvent: 'repeat',
-  };
+  /** The handler each of SMIL's events runs, and the names that are none
+   *  of its events though a handler is called so. */
+  const SHORT = new Map<string, string | null>([
+    ['beginEvent', 'begin'],
+    ['endEvent', 'end'],
+    ['repeatEvent', 'repeat'],
+    ['begin', null],
+    ['end', null],
+    ['repeat', null],
+  ]);
   const fire = (el: Any, type: string, detail = 0): void => {
     const view = el?.ownerDocument?.defaultView ?? null;
-    const event = new TimeEvent(type, { view, detail });
-    deps.fire(el, event);
-    // `onbegin` is a handler of `beginEvent` (SVG Animations 2, 2.5)
-    const fn = handlerOf(el, SHORT[type]);
-    if (typeof fn === 'function') {
-      try {
-        Reflect.apply(fn, el, [event]);
-      } catch (error) {
-        deps.report(error);
-      }
-    }
+    deps.fire(el, new TimeEvent(type, { view, detail }));
   };
 
   /** Listens for the events an element's lists name, once a set of them. */
@@ -2508,7 +2869,11 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       if (!base?.addEventListener) continue;
       const fn = (e: Any): void => {
         if (char !== null && e?.key !== char) return;
-        const t = elTime(el) + off;
+        // before the document has loaded its clock stands still, and one
+        // event is after another all the same
+        const c = clockOfEl(el);
+        if (!c.started) c.at += 1e-6;
+        const t = timeOf(c) + off;
         (which === 'begin' ? st.begins : st.ends).push(t);
         wave++;
         schedule(0);
@@ -2553,21 +2918,16 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     const event = (t: number, el: Any, type: string, detail = 0): void => {
       queue.push([t, n++, el, type, detail]);
     };
-    const seekedNow = new Set<Clock>();
-    let running = false;
-    for (const el of els) {
-      const c = clockOfEl(el);
-      if (!c.started) continue;
-      if (!c.paused) running = true;
-      const seeked = c.seeked;
-      if (seeked) seekedNow.add(c);
-      const now = s.times.get(el)!;
-      // an element first met is updated from where its clock last was, or
-      // from just before 0
-      const before = LAST_TIMES.get(el) ?? c.last;
-      LAST_TIMES.set(el, now);
+    /** What an element's going from `before` to `now` tells of: by a seek,
+     *  only what is otherwise there. */
+    const goOn = (
+      el: Any,
+      timing: Timing | null,
+      before: number,
+      now: number,
+      seeked: boolean,
+    ): void => {
       const st = stateOf(el);
-      const timing = s.pass.timing(el);
       const where = timing ? whereAt(timing, now) : null;
       const key = where && where.active ? where.iv.b : null;
       const iteration = where && where.active ? where.iteration : 0;
@@ -2575,7 +2935,12 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       const wasKey = was ? was.key : null;
       if (!seeked && timing && before < now) {
         // every interval passed over between the two updates
-        for (const iv of timing.intervals) {
+        const ivs = timing.intervals;
+        let i = ivs.length;
+        while (i > 0 && ivs[i - 1].e > before) i--;
+        for (; i < ivs.length; i++) {
+          const iv = ivs[i];
+          if (iv.b > now) break;
           if (iv.b === wasKey || iv.b === key) continue;
           if (iv.b > before && iv.e <= now) {
             event(iv.b, el, 'beginEvent');
@@ -2606,8 +2971,29 @@ export function installSmil(deps: SmilDeps): SmilInstall {
         }
       }
       st.was = { key, iteration };
+    };
+    let running = false;
+    for (const el of els) {
+      const c = clockOfEl(el);
+      if (!c.started) continue;
+      if (!c.paused) running = true;
+      const now = s.times.get(el)!;
+      // an element first met is updated from where its clock last was, or
+      // from just before 0
+      let before = LAST_TIMES.get(el) ?? c.last;
+      LAST_TIMES.set(el, now);
+      const timing = s.pass.timing(el);
+      if (c.sought !== null) {
+        // an update comes some time after the seek, and what began or
+        // repeated between is told of too: taken for sought to, a repeat a
+        // hundredth of a second past where a page went was never told
+        const to = min(c.sought, now);
+        goOn(el, timing, before, to, true);
+        before = to;
+      }
+      goOn(el, timing, before, now, false);
     }
-    for (const c of seekedNow) c.seeked = false;
+    for (const c of ALL_CLOCKS) if (c.started) c.sought = null;
     for (const el of els) {
       const c = clockOfEl(el);
       if (c.started) c.last = s.times.get(el)!;
@@ -2683,7 +3069,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       if (t < 0) t = 0;
       const c = clockFor(this);
       setTime(c, t);
-      c.seeked = true;
+      c.sought = t;
       schedule(0);
     }),
   };
@@ -2728,7 +3114,8 @@ export function installSmil(deps: SmilDeps): SmilInstall {
           'InvalidStateError',
         );
       }
-      return Math.fround(found.b);
+      // two finite times may come to more than a float holds
+      return Math.fround(min(found.b, 3.4028234663852886e38));
     }),
     getCurrentTime: method(function (this: Any) {
       return Math.fround(elTime(this));
@@ -2855,14 +3242,21 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     svgMembers,
     animAttr,
     styleOf,
-    ownsHandler: (el: Any, type: string) =>
-      type in SHORT_TYPES && isAnimation(el),
+    handler: (el: Any, type: string) => {
+      const short = SHORT.get(type);
+      if (short === undefined || !isAnimation(el)) return undefined;
+      return short === null ? null : handlerOf(el, short);
+    },
+    flushClasses,
     generation: () => {
       if (any()) sample();
       return generation;
     },
     flush: () => {
       if (any() || pushed.size) flush();
+    },
+    hear: () => {
+      if (!loaded && any()) listenAll();
     },
     active: any,
   };
