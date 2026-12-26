@@ -5717,7 +5717,7 @@ export class DomHost {
     origin: () => this._cspSelf(),
     referrer: () => this.referrer,
     status: () => (/^https?:/i.test(this.url) ? 200 : 0),
-    tell: (v, target) => this._tellViolation(v, target),
+    tell: (v, target) => this._tellViolation(v, target, this.document),
     send: (url, body, type) => this._sendReport(url, body, type),
     endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
     // at once where nothing of the page's is running, so the next script is
@@ -11571,6 +11571,7 @@ export class DomHost {
         // sanitized before any of it is in the document, where a sanitizer
         // was named (HTML 8.6, "sanitize")
         if (typeof d === 'string') kids = this._sanitized(kids, d);
+        this._judgeSet(parent, kids);
         // and with `runScripts`, its scripts unmarked, to run as they go
         // in: but one the parse left with no end tag, which stays started
         // (HTML 13.2.6.4.8)
@@ -11604,6 +11605,7 @@ export class DomHost {
             ? null
             : around;
         const kids = this._parseIn(context, text(c));
+        this._judgeSet(node, kids);
         // `outerHTML`'s: the element replaced by the fragment, as one change
         // (HTML 8.5.1, "replace a child with a fragment"), which an observer
         // hears as one record
@@ -23050,6 +23052,20 @@ export class DomHost {
         }
         if (el.name === 'style') {
           this._contextlessStyle(el);
+          // judged as it goes in (HTML 4.2.6, "update a style block"), a
+          // shadow tree's as much as the document's, which a page waits to
+          // hear of: left to whatever next read the document's sheets, one in
+          // a closed tree was told of by nothing
+          if (
+            this.csp.policies.length &&
+            tagOf(el) === 'style' &&
+            isStyleOrScript(el) &&
+            styleIsCss(el) &&
+            DomUtils.textContent(el) &&
+            this._isDocument(shadowIncludingRoot(el))
+          ) {
+            this._styleSheetAllowed(el);
+          }
           continue;
         }
         // a `content-language` pragma sets the document's language as it
@@ -23908,6 +23924,13 @@ export class DomHost {
       judged.set(key, allowed);
     }
     return allowed;
+  }
+  /** And of what a page's markup made, `innerHTML`'s, put in at `parent`: a
+   *  violation is told of where the page set it, and not of where something
+   *  came to run it. */
+  private _judgeSet(parent: AnyNode, kids: readonly AnyNode[]): void {
+    if (!this.csp.policies.length) return;
+    if (this._ownerOf(parent) === this.document) this._judgeMade(kids);
   }
   /** The `on…` attributes of what the parser made, judged as they were set
    *  there. */
@@ -25264,7 +25287,14 @@ export class DomHost {
   /** A violation told to the page a task later (CSP 3, 5.3, step 2): at its
    *  element, which the page fires it at where it is in its document, or at
    *  the document. */
-  private _tellViolation(v: CspViolation, target: Element | null): void {
+  private _tellViolation(
+    v: CspViolation,
+    target: Element | null,
+    /** The document whose policy it is, where one it left is no target of
+     *  it: told of an element moved into a frame since, it is the
+     *  document's (CSP 3, 5.5, "report a violation", step 3). */
+    of: Document | null = null,
+  ): void {
     const id = target ? this.idOf(target) : 0;
     // what the document refused before its realm came is told once it has
     const tell = (tries: number): void => {
@@ -25273,7 +25303,9 @@ export class DomHost {
         if (tries < 500) setTimeout(() => tell(tries + 1), 10);
         return;
       }
-      this.entries.call('__cspViolation', [JSON.stringify(v), id]);
+      const left = of && target && shadowIncludingRoot(target) !== of;
+      const at = left ? 0 : id;
+      this.entries.call('__cspViolation', [JSON.stringify(v), at]);
     };
     setTimeout(() => tell(0), 0);
   }

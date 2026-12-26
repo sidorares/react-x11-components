@@ -1,0 +1,66 @@
+// Where a violation of inline script or style is told, and of which line
+// (CSP 3, 5.5, "report a violation"): as the page sets it, in a shadow tree
+// as much as the document's, and at the document where the element has left
+// it for another since. WPT's securitypolicyviolation/targeting-for-inline-*.
+
+import assert from 'node:assert/strict';
+import { policed, scripted } from './csp-harness.js';
+
+const POLICY = `<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-n'; style-src 'self'">`;
+
+scripted(
+  'a handler in the markup a shadow tree is given, and a style put in one, are violations told as each is set',
+  async () => {
+    const page = await policed(
+      POLICY,
+      `<div id="host"></div><script nonce="n">
+        const root = document.getElementById('host').attachShadow({ mode: 'closed' });
+        const said = [];
+        const tell = (at) => (e) => said.push(
+          at + ' ' + e.effectiveDirective + ' ' + (e.lineNumber - first) + ' ' + (e.target.id || e.target.localName));
+        const first = Number(/:(\\d+):\\d+\\)?$/.exec(new Error().stack.split('\\n').pop())[1]);
+        root.innerHTML = '<a id=link onclick="void 0">a</a>';
+        document.addEventListener('securitypolicyviolation', tell('document'));
+        root.addEventListener('securitypolicyviolation', tell('tree'));
+        const style = document.createElement('style');
+        style.append('a { color: red }');
+
+        root.append(style);
+        setTimeout(() => console.log('out ' + said.join('|')), 100);
+      </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      [
+        'tree script-src-attr 1 link',
+        'document script-src-attr 1 host',
+        'tree style-src-elem 7 style',
+        'document style-src-elem 7 host',
+      ].join('|'),
+    );
+    page.unmount();
+  },
+);
+
+scripted(
+  "a handler's violation is the document's it was set in, where its element has gone into a frame's since",
+  async () => {
+    const page = await policed(
+      POLICY,
+      `<iframe id="f"></iframe><script nonce="n">
+        const said = [];
+        const inner = document.getElementById('f').contentDocument;
+        const el = document.createElement('div');
+        el.setAttribute('onclick', 'void 0');
+        el.addEventListener('securitypolicyviolation', () => said.push('element'));
+        inner.addEventListener('securitypolicyviolation', () => said.push('frame'));
+        document.addEventListener('securitypolicyviolation', (e) =>
+          said.push('document ' + (e.target === document)));
+        inner.body.append(el);
+        setTimeout(() => console.log('out ' + said.join('|')), 100);
+      </script>`,
+    );
+    assert.equal(await page.until('out'), 'document true');
+    page.unmount();
+  },
+);
