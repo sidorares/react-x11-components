@@ -3435,11 +3435,12 @@ metric(
     );
     const el = view(node);
     const [a] = linesOf(el, 'a');
-    const texts = a.texts.map((text) =>
-      text.layout.lines[text.layoutLine].runs
-        .map((run) => (run.span as { text: string }).text)
-        .join(''),
-    );
+    const texts = a.texts.map((text) => {
+      const line = text.layout.lines[text.layoutLine] as unknown as {
+        runs: { span: { text: string } }[];
+      };
+      return line.runs.map((run) => run.span.text).join('');
+    });
     assert.ok(
       texts.some((text) => text.includes('123456')),
       `the digits are kept: ${texts}`,
