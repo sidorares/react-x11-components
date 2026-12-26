@@ -3358,6 +3358,43 @@ test("a modal dialog in a vertical root element's frame keeps the page's axes, c
   }
 });
 
+test('an orthogonal item its row stretches sets its lines along all of that height, in a grid and a flex box', async () => {
+  // CSS Grid 1, 11.1 and CSS Flexbox 1, 9.4 step 11: a stretched item is
+  // laid out at the size it is stretched to. Its lines kept the length its
+  // content came to, so text that starts at the bottom, or is centred,
+  // stayed at the top (WPT's subgrid/orthogonal-writing-mode-002 and -004).
+  // Every place is Chrome's.
+  const item = (id: string, style: string) =>
+    `<p style="${style}"><b id="${id}"></b></p>`;
+  const up = 'writing-mode:vertical-lr;direction:rtl';
+  const centred = 'writing-mode:vertical-rl;text-align:center';
+  const { node } = await render(
+    '<style>body{margin:0;font:0/0 serif}p{margin:0}.g{display:grid;' +
+      'grid:auto/auto auto}.f{display:flex}.g,.f{width:max-content;' +
+      'height:max-content}b{display:inline-block;width:12px;height:14px}' +
+      'i{display:block;width:9px;height:44px}</style>' +
+      `<div class="g">${item('a', up)}<i></i></div>` +
+      `<div class="g">${item('b', centred)}<i></i></div>` +
+      `<div class="f">${item('c', up)}<i></i></div>` +
+      `<div class="f">${item('d', centred)}<i></i></div>` +
+      '<div class="g" style="writing-mode:vertical-rl">' +
+      `${item('e', 'writing-mode:horizontal-tb')}` +
+      '<i style="width:60px;height:9px"></i></div>',
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const r = el.elementRect(findById(el.document, id)!)!;
+    return [r.x, r.y % 44];
+  };
+  assert.deepStrictEqual(['a', 'b', 'c', 'd'].map(at), [
+    [0, 30],
+    [0, 15],
+    [0, 30],
+    [0, 15],
+  ]);
+  assert.strictEqual(at('e')[0], 0, 'the left of an item 60 across');
+});
+
 test("a vertical box's ratio makes its height no less than its content's narrowest, unless it clips it", async () => {
   // CSS Sizing 4, 5.2 (WPT's css-sizing/aspect-ratio/block-aspect-ratio-017):
   // the automatic minimum of a box with a ratio, which held only where its

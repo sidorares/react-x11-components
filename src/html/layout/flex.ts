@@ -1525,10 +1525,17 @@ function layoutItemAt(
   // in place of that one, down to its rows.
   const given = definite ?? (column ? height : null);
   let shares = false;
-  if (given !== null && (box.kind === 'flex' || box.kind === 'table')) {
+  // and an orthogonal flow's lines run down all of it: laid out at its
+  // content's height, its text stayed at the top of an item that starts it
+  // at the bottom, or centres it
+  const orthogonal = framed.any && FRAMES.has(box);
+  if (
+    given !== null &&
+    (box.kind === 'flex' || box.kind === 'table' || orthogonal)
+  ) {
     const natural = naturalHeight(box, ctx, width, containing, laid);
     shares =
-      box.kind === 'flex'
+      box.kind === 'flex' || orthogonal
         ? !(Math.abs(natural - given) <= 0.01)
         : !(natural >= given - 0.01) ||
           (box.style.height !== AUTO && natural > given + 0.01);

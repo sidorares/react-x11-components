@@ -1285,6 +1285,10 @@ function layoutGridDown(
           takesPercentHeights(child) ||
           itemsTakeHeight(child, height, ctx) ||
           (child.kind === 'flex' && height !== child.height) ||
+          // and an orthogonal flow, whose lines run that way, along all of
+          // that height: laid out at its content's, its text stayed at the
+          // top of an item that starts it at the bottom, or centres it
+          (framed.any && FRAMES.has(child) && height !== child.height) ||
           (child.kind === 'table' && height > child.height + 0.01))
       ) {
         FLEXED_HEIGHT.set(child, Math.max(0, height - child.verticalExtra));
