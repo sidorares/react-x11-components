@@ -1829,6 +1829,64 @@ test('the margins of two spanners with nothing between them in the block they ar
   }
 });
 
+test('a multicol item is broken between the rows its spanners part its columns into', async () => {
+  // WPT's css-break/flexbox/multi-line-row-flex-fragmentation-012 and
+  // single-line-column-flex-fragmentation-012 and -044, and Chrome's
+  // rectangles: a row of columns 80px tall, and a spanner of 30 that no
+  // break may fall inside, which goes on to the next column
+  const div = (id: string, style: string, held = '') =>
+    `<div id="${id}" style="${style}">${held}</div>`;
+  const item = (style: string, after = '') =>
+    div(
+      'w',
+      `width:50px;columns:2;gap:0;column-fill:auto;${style}`,
+      div('a', 'height:160px') +
+        div('s', 'column-span:all;height:30px;break-inside:avoid') +
+        after,
+    );
+  for (const [box, held, w, spanner, z] of [
+    [
+      'display:flex;flex-direction:column',
+      item('', div('b', 'height:20px')),
+      '0,0,50,100 50,0,50,50',
+      '50,0,50,30',
+      '50,50,50,10',
+    ],
+    [
+      'display:grid',
+      item(''),
+      '0,0,50,100 50,0,50,30',
+      '50,0,50,30',
+      '50,30,50,10',
+    ],
+    [
+      'display:grid',
+      item('padding:5px 0'),
+      '0,0,50,100 50,0,50,35',
+      '50,0,50,30',
+      '50,35,50,10',
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:2;' +
+        'gap:0;column-fill:auto;width:100px;height:100px">' +
+        `<div style="${box}">${held}` +
+        `${div('z', 'height:10px;width:50px')}</div></div>`,
+    );
+    const n = view(node);
+    const rects = (id: string) =>
+      n
+        .elementRects(findById(n.document, id) as never)!
+        .map((r) => [r.x, r.y, r.width, r.height].join())
+        .join(' ');
+    assert.deepStrictEqual(
+      [rects('w'), rects('s'), rects('z')],
+      [w, spanner, z],
+      `${box}, ${held}`,
+    );
+  }
+});
+
 test('what is positioned after a spanner in a block it breaks stands where that row of columns starts', async () => {
   // the block is in the strip as its first row has it, and the box out of
   // the flow in its second row stood from where that row had the block:

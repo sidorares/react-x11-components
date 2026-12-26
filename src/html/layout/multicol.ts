@@ -352,7 +352,8 @@ const TABLE_PARTS: ReadonlySet<Box['kind']> = new Set([
  *  formatting context for a reason other than being one of those. */
 function monolithic(box: Box): boolean {
   const style = box.style;
-  if (scrolls(style) || style.columns || style.lineClamp !== null) return true;
+  if (scrolls(style) || style.lineClamp !== null) return true;
+  if (style.columns && !ITEM_ROWS.has(box)) return true;
   if (contained(box, CONTAIN_SIZE)) return true;
   if (style.display.startsWith('inline')) return true;
   return false;
@@ -636,6 +637,26 @@ function gather(
 ): [Unit, Unit] | null {
   let first: Unit | null = null;
   let last: Unit | null = null;
+  // the rows a spanner parts a multicol item's columns into, and the
+  // spanners, each whole
+  const parts = ITEM_ROWS.get(box);
+  if (parts) {
+    for (const [top, bottom] of parts) {
+      const unit: Unit = {
+        top: box.y + top,
+        bottom: box.y + bottom,
+        block: null,
+        sliced: false,
+        size: 0,
+        end: 0,
+        group: NO_GROUP,
+      };
+      into.units.push(clipped(made(unit), clip, stay));
+      first ??= unit;
+      last = unit;
+    }
+    return first && last ? [first, last] : null;
+  }
   // what overflows a flex item, which a height of its own holds to less
   // than it holds, goes on into the columns after without pushing what
   // comes after the item: it is no part of where they break, as content
@@ -3119,6 +3140,33 @@ export const stripReach = {
 const NESTED_ROWS = new WeakSet<Box>();
 
 /**
+ * An item of a flex box or a grid that is a multicol container whose
+ * columns spanners part into rows: where each row and each spanner starts
+ * and ends, from the item's top. The columns about it break between them,
+ * as between what a block holds (CSS Multi-column 1, 8.1), and none is cut:
+ * an item is laid out before it is placed, so its rows cannot end where
+ * those columns do (`NESTED_ROWS`).
+ */
+const ITEM_ROWS = new WeakMap<Box, [number, number][]>();
+
+/** Note the rows of a multicol container (`ITEM_ROWS`), or that it has none
+ *  a spanner makes. */
+export function noteItemRows(
+  box: Box,
+  rows: [number, number][] | null,
+  limit = Infinity,
+): void {
+  if (
+    rows &&
+    rows.length > 1 &&
+    box.parent?.kind === 'flex' &&
+    !Number.isFinite(limit)
+  ) {
+    ITEM_ROWS.set(box, rows);
+  } else ITEM_ROWS.delete(box);
+}
+
+/**
  * A multicol container in another's columns whose own are in rows a
  * spanner makes (`layoutRows`): broken by those columns as one whose rows
  * they cut is (`NESTED_ROWS`), where it has no height of its own to fill
@@ -4686,7 +4734,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
   };
   // a multicol container whose rows these columns cut moves what it holds
   // itself, by where each is (`moveNested`), and nothing of it was gathered
-  const nested = span !== null && NESTED_ROWS.has(box);
+  const nested = span !== null && (NESTED_ROWS.has(box) || ITEM_ROWS.has(box));
   if (nested) {
     // nothing to move here
   } else if (lines?.length) eachAside(box, aside);
