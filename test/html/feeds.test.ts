@@ -1067,14 +1067,15 @@ scriptedTest(
 );
 
 scriptedTest(
-  "a stream's duration goes no lower than its frames, takes the clock with it, and is the longest track's once the stream ends",
+  "a stream's duration goes no lower than its frames, grows with an append past it, takes the clock with it, and is the longest track's once the stream ends",
   async () => {
     const doc = await mount(BUFFER_PAGE, FILES);
     await until(() => events(doc).some((e) => e[0] === 'open'));
     await doc.exec(
       '(async function () {' +
         // the audio first: the active buffers are still in the source's order
-        '  await append(ab, "a-init"); await append(ab, "a-0");' +
+        '  await append(ab, "a-init"); ms.duration = 1; await append(ab, "a-0");' +
+        '  log(["longer", ms.duration > 1, ms.duration === ab.buffered.end(0)]);' +
         '  await append(vb, "v-init"); await append(vb, "v-0"); await append(vb, "v-1");' +
         '  log(["active", ms.activeSourceBuffers[0] === vb, ms.activeSourceBuffers[1] === ab]);' +
         '  ms.duration = 60;' +
@@ -1094,6 +1095,7 @@ scriptedTest(
       events(doc).some((e) => e[0] === 'ended' || e[0] === 'failed'),
     );
     assert.deepEqual(events(doc).slice(1), [
+      ['longer', true, true],
       ['active', true, true],
       ['below', 'InvalidStateError', 60],
       ['cut', true, true, true, true],

@@ -384,6 +384,13 @@ export function installMse(deps: MseDeps): MseInstalled {
     }
     return { last, end };
   };
+  /** MSE 3.5.8's last step: frames past the end of a stream make it that
+   *  much longer. The element hears of it, once it has its metadata. */
+  const longer = (media: Any, end: Any): void => {
+    if (!(end > media.duration)) return;
+    media.duration = end;
+    if (media.metadata) media.element?.durationChanged(end);
+  };
   /** The append or the removal under way stopped, by `abort()` or with its
    *  buffer taken out of its source: `abort`, and no `update` (MSE 3.5). */
   const stop = (buffer: Any, s: Any): void => {
@@ -614,12 +621,20 @@ export function installMse(deps: MseDeps): MseInstalled {
         if (told.init && !s.initialized) {
           s.initialized = true;
           s.init = told.init;
+          // MSE 3.5.7, step 1: the stream's length is its first
+          // initialization segment's, or no end where that says none
+          if (media.duration !== media.duration) {
+            media.duration =
+              told.init.duration > 0 ? told.init.duration : Infinity;
+          }
+          longer(media, told.end);
           initialized(media);
         }
         if (told.width !== undefined) {
           media.duration = told.duration;
           media.element?.metadata(told.duration, told.width, told.height);
         }
+        longer(media, told.end);
         media.element?.buffered();
         if (aborted) return;
         fire(this, new Event('update'));
@@ -737,8 +752,8 @@ export function installMse(deps: MseDeps): MseInstalled {
   }
 
   /** MSE 3.5.7's last step: once every buffer has had an initialization
-   *  segment, the element has its metadata — the length the page set, or
-   *  the stream's own, or no end — and the picture's size. */
+   *  segment, the element has its metadata, the stream's length and the
+   *  picture's size. */
   const initialized = (media: Any): void => {
     if (media.metadata) return;
     const buffers = slotOf(media.buffers, 'list').items.map((b: Any) =>
@@ -747,10 +762,6 @@ export function installMse(deps: MseDeps): MseInstalled {
     if (!buffers.length || buffers.some((b: Any) => !b.initialized)) return;
     media.metadata = true;
     const sized = buffers.find((b: Any) => b.init.width > 0)?.init;
-    if (media.duration !== media.duration) {
-      const said = buffers.find((b: Any) => b.init.duration)?.init.duration;
-      media.duration = said > 0 ? said : Infinity;
-    }
     media.element?.metadata(
       media.duration,
       sized ? sized.width : 0,

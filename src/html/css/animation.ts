@@ -718,15 +718,18 @@ const END_FRAMES = new WeakMap<
 
 /** Where an easing function takes an input progress, 0 to 1 (CSS Easing
  *  2): the same for the identity, a cubic Bézier's curve, the step it is
- *  on, or a `linear()`'s line between the points around it. */
-export function ease(easing: Easing, t: number): number {
+ *  on, or a `linear()`'s line between the points around it. `before` is
+ *  the "before flag", set where the animation is outside its active phase
+ *  on the side it plays from: a step's jump at `t` has not been made yet
+ *  there (2.3.1). */
+export function ease(easing: Easing, t: number, before = false): number {
   switch (easing.type) {
     case 'linear':
       return t;
     case 'cubic':
       return bezier(easing, t);
     case 'steps':
-      return steps(easing.count, easing.position, t);
+      return steps(easing.count, easing.position, t, before);
     case 'points':
       return pointsAt(easing.points, t);
   }
@@ -841,9 +844,15 @@ function bezier(
 }
 
 /** The step `t` is on, as a fraction of the way (CSS Easing 2, 3.1). */
-function steps(count: number, position: StepPosition, t: number): number {
+function steps(
+  count: number,
+  position: StepPosition,
+  t: number,
+  before: boolean,
+): number {
   let step = Math.floor(t * count);
   if (position === 'jump-start' || position === 'jump-both') step += 1;
+  if (before && Number.isInteger(t * count)) step -= 1;
   const jumps =
     position === 'jump-both'
       ? count + 1
@@ -1109,6 +1118,8 @@ export function progressAt(
   forwards: boolean;
   /** How long from `time` the active phase goes on: 0 outside it. */
   left: number;
+  /** The "before flag" an easing of it takes (`ease`), where it is set. */
+  before?: true;
 } {
   const { duration, delay, iterations, direction, fill } = timing;
   const active = duration === 0 || iterations === 0 ? 0 : duration * iterations;
@@ -1159,7 +1170,10 @@ export function progressAt(
     const turn = direction === 'alternate-reverse' ? iteration + 1 : iteration;
     forwards = turn === Infinity || turn % 2 === 0;
   }
-  return { progress: forwards ? simple : 1 - simple, phase, forwards, left };
+  const progress = forwards ? simple : 1 - simple;
+  return phase === (forwards ? 'before' : 'after')
+    ? { progress, phase, forwards, left, before: true }
+    : { progress, phase, forwards, left };
 }
 
 /** One frame of a property's: where it is, the declaration it gives the
@@ -1172,34 +1186,55 @@ export interface TrackFrame {
   easing: Easing | null;
 }
 
+/** A track among `tracks` takes a frame of its property's: in a
+ *  `@keyframes`, over an earlier one's at that offset (CSS Animations 1,
+ *  3), and in a script's effect beside it, where only a later declaration
+ *  of the same keyframe takes its place: which of several at an offset is
+ *  used goes by the side the progress is on (`spanAt`). */
+export function addTrackFrame(
+  tracks: Map<string, TrackFrame[]>,
+  prop: string,
+  given: TrackFrame,
+  script: boolean,
+): void {
+  const track = tracks.get(prop);
+  if (!track) {
+    tracks.set(prop, [given]);
+    return;
+  }
+  const at = track.findIndex(
+    (f) => f.offset === given.offset && (!script || f.frame === given.frame),
+  );
+  if (at >= 0) track[at] = given;
+  else track.push(given);
+}
+
 /**
  * A `@keyframes` by property: for each property its frames set, those
- * frames in order of offset, one at an offset — a later frame's
- * declaration over an earlier one's there (CSS Animations 1, 3). Kept by
- * the rule.
+ * frames in order of offset, one at an offset but for a script's
+ * (`addTrackFrame`). Kept by the rule.
  */
 export function tracksOf(
   rule: KeyframesRule,
 ): ReadonlyMap<string, readonly TrackFrame[]> {
   const known = TRACKS.get(rule);
   if (known) return known;
-  const byProp = new Map<string, Map<number, TrackFrame>>();
+  const tracks = new Map<string, TrackFrame[]>();
   for (const frame of rule.frames) {
     const easing = frame.easing === null ? null : parseEasing(frame.easing);
     for (const offset of frame.offsets) {
       for (const declaration of frame.declarations) {
-        let at = byProp.get(declaration.prop);
-        if (!at) byProp.set(declaration.prop, (at = new Map()));
-        at.set(offset, { offset, declaration, frame, easing });
+        addTrackFrame(
+          tracks,
+          declaration.prop,
+          { offset, declaration, frame, easing },
+          !!rule.script,
+        );
       }
     }
   }
-  const tracks = new Map<string, readonly TrackFrame[]>();
-  for (const [prop, at] of byProp) {
-    tracks.set(
-      prop,
-      [...at.values()].sort((a, b) => a.offset - b.offset),
-    );
+  for (const track of tracks.values()) {
+    track.sort((a, b) => a.offset - b.offset);
   }
   TRACKS.set(rule, tracks);
   return tracks;
@@ -1215,12 +1250,17 @@ const TRACKS = new WeakMap<
  * frame before and the frame after — null for the element's own value,
  * where no frame is at 0 or at 1 and one is made of it (CSS Animations 1,
  * 3) — and how far between them it is, eased by the earlier frame's
- * easing, or the animation's.
+ * easing, or the animation's. Of several at one offset, which a script's
+ * effect may have, the last is where a span starts and the first where one
+ * ends, and past either end of the iteration the outermost is the value
+ * (Web Animations 1, "the effect value of a keyframe effect").
  */
 export function spanAt(
   frames: readonly TrackFrame[],
   progress: number,
   easing: Easing,
+  /** The "before flag" its easing takes (`ease`). */
+  before = false,
 ): {
   from: TrackFrame | null;
   to: TrackFrame | null;
@@ -1237,8 +1277,28 @@ export function spanAt(
   if (frames[frames.length - 1].offset < 1) {
     points.push({ offset: 1, frame: null });
   }
+  const last = points.length - 1;
+  const alone =
+    progress < 0 && points[0].offset === 0 && points[1].offset === 0
+      ? 0
+      : progress >= 1 &&
+          points[last].offset === 1 &&
+          points[last - 1].offset === 1
+        ? last
+        : -1;
+  if (alone >= 0) {
+    const { offset, frame } = points[alone];
+    return {
+      from: frame,
+      to: frame,
+      q: 0,
+      start: offset,
+      end: offset,
+      easing: frame?.easing ?? easing,
+    };
+  }
   let at = 0;
-  for (let i = 1; i < points.length - 1; i += 1) {
+  for (let i = 1; i < last; i += 1) {
     if (points[i].offset <= progress) at = i;
   }
   const a = points[at];
@@ -1253,7 +1313,7 @@ export function spanAt(
   return {
     from: a.frame,
     to: b.frame,
-    q: ease(eases, t),
+    q: ease(eases, t, before),
     start: a.offset,
     end: b.offset,
     easing: eases,
