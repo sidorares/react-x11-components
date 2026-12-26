@@ -85,7 +85,8 @@ test('a Backspace or a Delete between blocks in indented markup joins them, what
     '<div>\n  abcdef\n</div>',
     '<div>abc<b>def</b></div>',
     '<div>abc<b>def</b><i>g</i></div><div>h</div>',
-    '<ul>\n<li>abcdef</li>\n</ul>',
+    // the list's last line feed was in what went, and drawn nowhere
+    '<ul>\n<li>abcdef</li></ul>',
     'abcd',
     'abcd',
     '<pre>abcd</pre>',
