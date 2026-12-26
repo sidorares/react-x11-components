@@ -54,7 +54,6 @@ import {
   attr,
   classAnimated,
   classOf,
-  ADJUSTED_FOREIGN_ATTRIBUTES,
   attributeName,
   flatParentOf,
   isDefinedElement,
@@ -2966,10 +2965,10 @@ const MIXED_ATTRIBUTE = /\[[ \t\n\r\f]*[^\]=~|^$*"' \t\n\r\f]*[A-Z]/;
 /**
  * The test of an attribute selector with a capital in its name, as the inside
  * of its brackets, in an HTML document (Selectors 4, 6.6): the name is in
- * lower case to an HTML element, and as it is written to any other, on which
- * a script's `setAttribute('viewBox')` keeps its case. What HTML's parser
- * made of a drawing keeps its names in lower case here, and has the name it
- * adjusts to (13.2.6.5). css-select has one name for both, in lower case.
+ * lower case to an HTML element, and as it is written to any other, whose
+ * attributes keep their case: a script's `setAttribute('viewBox')`, and what
+ * HTML's parser adjusts on a drawing (`adjustAttributes`). css-select has
+ * one name for both, in lower case.
  */
 function mixedCaseAttribute(inside: string): (el: Element) => boolean {
   const start = inside.search(/[^ \t\n\r\f]/);
@@ -2997,10 +2996,7 @@ function mixedCaseAttribute(inside: string): (el: Element) => boolean {
     const { attribs } = el;
     if (!(lower in attribs) && !(name in attribs)) return false;
     const html = namespaceOf(el) === HTML_NAMESPACE;
-    const adjusted =
-      el.namespace === undefined &&
-      ADJUSTED_FOREIGN_ATTRIBUTES.get(lower) === name;
-    held = attribs[html || (adjusted && !(name in attribs)) ? lower : name];
+    held = attribs[html ? lower : name];
     return held !== undefined && (html ? ofHtml : ofOthers)(el);
   };
 }
