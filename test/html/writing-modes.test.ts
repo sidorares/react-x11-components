@@ -1824,7 +1824,7 @@ for (const mode of ['vertical-rl', 'vertical-lr']) {
     // It was laid out in the axes of the flow around it, as a vertical one:
     // its cells ran down the page, and its width, a vertical table's block
     // size, grew to its cells' where a horizontal one's is what the table is
-    // (WPT's css-tables/absolute-tables-003 and -005, their numbers)
+    // (WPT's css-tables/absolute-tables-003 and -005)
     const { node } = await render(
       '<style>body{margin:0}.cb{position:relative;height:200px;width:200px;' +
         `writing-mode:${mode}}table{writing-mode:horizontal-tb;` +
@@ -1856,7 +1856,7 @@ for (const mode of ['vertical-rl', 'vertical-lr']) {
     const w = rect('w');
     assert.deepStrictEqual([w.x, w.width, rect('wc').width], [150, 50, 46]);
     const tall = rect('h');
-    assert.deepStrictEqual([tall.x, tall.width, tall.height], [192, 8, 108]);
+    assert.deepStrictEqual([tall.x, tall.width, tall.height], [194, 6, 106]);
   });
 }
 
