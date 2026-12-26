@@ -26,6 +26,15 @@ const LOAD = `<!doctype html>
 <script src="/resources/testdriver-vendor.js"></script>`;
 const ACTIONS = {
   'resources/testharness.js': HARNESS,
+  // two wheels turned in one tick, each its own way
+  'wheels.html': `${LOAD}<script>
+    var x = 0, y = 0;
+    document.addEventListener('wheel', function (e) { x += e.deltaX; y += e.deltaY; });
+    test_driver_internal.action_sequence([
+      { type: 'wheel', id: 'v', actions: [{ type: 'scroll', x: 5, y: 5, deltaX: 0, deltaY: 50 }] },
+      { type: 'wheel', id: 'w', actions: [{ type: 'scroll', x: 5, y: 5, deltaX: 30, deltaY: 0 }] },
+    ]).then(function () { end([Math.round(x), Math.round(y)].join()); }, function (e) { end('failed: ' + e); });
+  </script>`,
   'centre.html': `${LOAD}<style>
     #t { position: fixed; left: -100px; top: -25px; width: 200px; height: 75px; background: blue }
   </style><div id="t"></div><script>
@@ -56,6 +65,13 @@ const ACTIONS = {
     ]).then(function () { end(pressed.join()); }, function (e) { end('failed: ' + e); });
   </script>`,
 };
+
+test('two wheel sources turned in one tick each scroll by what they were asked to', async () => {
+  // WPT's uievents/order-of-events/mouse-events/wheel-multiple-sources-
+  // deadlock: the second's pixels took the place of the first's
+  const [outcome] = await runTests(['wheels.html'], ACTIONS, 60000);
+  assert.equal(outcome?.subtests?.[0]?.name, '30,50');
+});
 
 test("an action's element origin is its in-view centre point, and each pointer source presses where it is", async () => {
   const names = async (page: string) =>
