@@ -6112,6 +6112,9 @@ plays a playlist from its URL. Where the answer for MP4 is not `''` either,
 `canPlayMedia` answers for the platform's player, where
 `useSupports('mediaPlayback')` says there is one; the example browser hands
 it on.
+Where the player is not asked, it goes by the codecs: `'probably'` for those
+every Mac decodes, `'maybe'` for one only some do or a type that names none,
+and `''` for one none does.
 
 **A source's codecs are the player's to judge.** A page lists a video's AV1
 file before its H.264 one, and AVFoundation decodes AV1 only on a Mac with
@@ -13540,8 +13543,11 @@ takes many, Ctrl or Cmd adds it or takes it away, and Shift selects every
 option from the one last pressed. Each change is told as `input` and
 `change`. A single-select list box selects none of its options until one is
 pressed, where a drop-down box shows its first. It has no widget, and the
-palette has no look for it, so one the page leaves alone is the web's. The
-keyboard does not move its selection, and an `<optgroup>` draws no label.
+palette has no look for it, so one the page leaves alone is the web's.
+The arrow keys, Page Up, Page Down, Home and End move its selection and
+scroll to show it, and Shift extends it in one that takes many.
+In a vertical writing mode the arrows are the left and right ones.
+Typing does not find an option, and an `<optgroup>` draws no label.
 
 **A list box at `appearance: base-select` is a customizable select's**
 (CSS UI 4), as Chrome 158 draws one.

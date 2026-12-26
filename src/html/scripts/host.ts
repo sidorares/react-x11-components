@@ -17522,7 +17522,12 @@ export class DomHost {
       function (op, a, b, c, d) {
         // an opaque origin talks to itself, whatever else is opaque
         const key = `${this.originless ? this._token : this.storageKey()} ${text(b)}`;
-        const end = { id: Number(a), tell: this._channelTold };
+        const end = {
+          id: Number(a),
+          tell: this._channelTold,
+          frozen: () => !!this.entries?.frozen,
+          evict: () => this.letGo?.(),
+        };
         this._channels.set(Number(a), { key, end });
         // a worker's channels are its page process's (`HostSeams.broadcast`),
         // which keys an opaque one by the worker: every thread's host.ts
