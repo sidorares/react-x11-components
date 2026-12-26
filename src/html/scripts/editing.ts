@@ -1242,6 +1242,14 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
     // "While reference is a descendant of ancestor:"
     while (reference != ancestor) {
+      // the end of a block ends the line before it, so white space after
+      // one starts a line. The node before it in tree order is what that
+      // block holds, whose letters made a line feed between two blocks
+      // visible: a Backspace took it alone, and a join kept it as a space.
+      if (reference.previousSibling && isBlockNode(reference.previousSibling)) {
+        return true;
+      }
+
       // "Let reference be the node before it in tree order."
       reference = previousNode(reference);
 
@@ -6665,6 +6673,21 @@ export function installEditing(deps: EditingDeps): EditingInternals {
    *  whatever follows (`rebalanceInText`). */
   type CanonicalOptions = { spaced?: boolean; breakingEnd?: boolean };
 
+  /** Whether a text's letter at `at` is a space to what is drawn: a space
+   *  (0x0020), or a tab or a line feed where the white space collapses one
+   *  as a space, which the reference took for a letter, so that an edit in
+   *  indented markup deleted the line feed at a block's edge and nothing
+   *  more; and with `nbsp` a non-breaking one. */
+  function isSpaceAt(text: Any, at: number, nbsp?: boolean): boolean {
+    var letter = text.data[at];
+    if (letter == ' ') return true;
+    if (letter == '\xa0') return Boolean(nbsp);
+    return (
+      /^[\t\n\f\r]$/.test(letter) &&
+      /^(normal|nowrap)$/.test(computedStyle(text.parentNode, 'whiteSpace'))
+    );
+  }
+
   function canonicalizeWhitespace(
     node: Any,
     offset: Any,
@@ -6721,7 +6744,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
           computedStyle(startNode.parentNode, 'whiteSpace'),
         ) == -1 &&
         startOffset != 0 &&
-        /[ \xa0]/.test(startNode.data[startOffset - 1])
+        isSpaceAt(startNode, startOffset - 1, true)
       ) {
         startOffset--;
 
@@ -6778,7 +6801,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
           computedStyle(endNode.parentNode, 'whiteSpace'),
         ) == -1 &&
         endOffset != getNodeLength(endNode) &&
-        /[ \xa0]/.test(endNode.data[endOffset])
+        isSpaceAt(endNode, endOffset, true)
       ) {
         // "If fix collapsed space is true, and collapse spaces is true,
         // and the end offsetth code unit of end node's data is a space
@@ -6787,7 +6810,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         if (
           fixCollapsedSpace &&
           collapseSpaces &&
-          ' ' == endNode.data[endOffset]
+          isSpaceAt(endNode, endOffset)
         ) {
           endNode.deleteData(endOffset, 1);
           continue;
@@ -6795,7 +6818,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
         // "Set collapse spaces to true if the end offsetth element of end
         // node's data is a space (0x0020), false otherwise."
-        collapseSpaces = ' ' == endNode.data[endOffset];
+        collapseSpaces = isSpaceAt(endNode, endOffset);
         if (collapseSpaces) holdsSpace = true;
 
         // "Add one to end offset."
@@ -6847,7 +6870,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
             computedStyle(endNode.parentNode, 'whiteSpace'),
           ) == -1 &&
           endOffset == getNodeLength(endNode) &&
-          endNode.data[endNode.data.length - 1] == ' ' &&
+          isSpaceAt(endNode, endNode.data.length - 1) &&
           precedesLineBreak(endNode)
         ) {
           // "Subtract one from end offset."
