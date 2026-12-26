@@ -43,6 +43,7 @@ import {
   masked,
   scrolls,
   THICKNESS_FROM_FONT,
+  undecorated,
 } from '../css/style.js';
 import {
   inkColor,
@@ -3648,7 +3649,9 @@ function spacersHold(style: ComputedStyle, items: Item[]): boolean {
  * its end edge, which stays on the line of the content it closes (CSS Text
  * 3, 5.1), and a line break after a space may come before a no-break space
  * (UAX #14, LB12a), which is what a spacer is. The lines a piece at a time
- * keep it there.
+ * keep it there. The side of a box with no margin, border or padding is no
+ * spacer but a place in the text: the letters either side of it are shaped
+ * together, and a line breaks there as it does anywhere.
  */
 function layoutSpaced(
   items: Item[],
@@ -3664,7 +3667,12 @@ function layoutSpaced(
   const wrapWords = overflowWrapOf(style, items);
   let runs: TextRun[] = [];
   const spans = new SpanMap();
-  const spacers: { at: number; edge: Extract<Item, { kind: 'edge' }> }[] = [];
+  const spacers: {
+    at: number;
+    edge: Extract<Item, { kind: 'edge' }>;
+    /** Whether it is a place in the text and no spacer. */
+    bare: boolean;
+  }[] = [];
   let doc = 0;
   for (const item of items) {
     if (item.kind === 'text') {
@@ -3674,7 +3682,9 @@ function layoutSpaced(
   }
   for (const item of items) {
     if (item.kind === 'edge') {
-      spacers.push({ at: spans.laidOut, edge: item });
+      const bare = item.width === 0 && !hasEdgeOn(item.box, item.side);
+      spacers.push({ at: spans.laidOut, edge: item, bare });
+      if (bare) continue;
       spans.add(doc, 1, null);
       runs.push(spacerRun(fonts, style, item.width));
     } else if (item.kind === 'text') {
@@ -3722,7 +3732,7 @@ function layoutSpaced(
     layout,
     width,
     justification(style),
-    new Set(spacers.map((spacer) => spacer.at)),
+    new Set(spacers.flatMap(({ at, bare }) => (bare ? [] : [at]))),
   ).layout;
   const place = wraps(style) ? null : unwrappedPlacer(style, width);
   const lift = layoutLift(layout);
@@ -3734,17 +3744,31 @@ function layoutSpaced(
     const natural = layout.lines[i];
     const dx = place ? place(natural) : 0;
     const edges: EdgePlacement[] = [];
-    while (next < spacers.length && spacers[next].at < natural.end) {
-      const { at, edge } = spacers[next];
+    const after = layout.lines[i + 1];
+    // where its last letter ends, which its rounded width is a hair past
+    const last = natural.runs?.at(-1);
+    while (next < spacers.length) {
+      const { at, edge, bare } = spacers[next];
+      // a bare end is on the line of the text it closes, and a bare start on
+      // that of the text it opens
+      const here =
+        at < natural.end ||
+        (bare &&
+          (!after ||
+            at < after.start ||
+            (edge.side === 'end' && at === after.start)));
+      if (!here) break;
       next += 1;
       if (at < natural.start) continue;
       if (i > 0 && edge.side === 'end' && at === natural.start) return null;
       const run = natural.runs?.find((r) => r.start === at);
       const x = run
         ? natural.x + run.x
-        : layout.caretPosition(
-            codePointAt((offsets ??= layoutOffsets(layout)), at),
-          ).x;
+        : at >= natural.end
+          ? natural.x + (last ? last.x + last.width : natural.width)
+          : layout.caretPosition(
+              codePointAt((offsets ??= layoutOffsets(layout)), at),
+            ).x;
       edges.push({
         box: edge.box,
         side: edge.side,
@@ -7563,14 +7587,24 @@ function collect(
             (run as UnjustifiedRun).unjustified = true;
           }
           if (run.overline && fonts) overlineOn(run, child, fonts);
-          if (run.underline && fonts) underlineFromFont(run, child, fonts);
-          if (
-            (run.underline || run.overline) &&
-            fonts &&
+          const upright =
             (child.style.writingMode === 'vertical-rl' ||
               child.style.writingMode === 'vertical-lr') &&
-            child.style.textOrientation !== 'sideways'
-          ) {
+            child.style.textOrientation !== 'sideways';
+          if (run.underline && fonts) {
+            underlineFromFont(run, child, fonts, upright);
+          }
+          // and what a highlight's underline of this text is placed by
+          // there, since paint has no font engine to ask
+          const position =
+            child.style.passiveInherited['text-underline-position'];
+          if (fonts && (upright || position)) {
+            if (underneath(position ?? 'auto', upright)) {
+              const { descent } = faceExtent(fonts, child.style);
+              UNDER_DESCENTS.set(child, descent);
+            } else UNDER_DESCENTS.delete(child);
+          }
+          if ((run.underline || run.overline) && fonts && upright) {
             sideRules(run, child, fonts);
           }
           if (child.style.wordSpacing) {
@@ -11162,14 +11196,21 @@ function sideRules(run: TextRun, text: Box, fonts: FontsLike): void {
     run.overline = underline;
     run.overlineStyle = underlineStyle;
     run.overlineThickness = underlineThickness;
+    // as far from the text as `text-underline-offset` says, on this side
+    // as on the other
     const at = setter('underline');
-    if (at) run.overlineAscent = faceExtent(fonts, at.style).ascent;
+    if (at) {
+      run.overlineAscent =
+        faceExtent(fonts, at.style).ascent + (at.style.underlineOffset ?? 0);
+    }
   }
   if (overline) {
     run.underline = overline;
     run.underlineStyle = overlineStyle;
-    const band = overlineThickness ?? 1;
-    placeUnderline(run, band, Math.max(1, Math.ceil(band / 2)));
+    // where an underline on this side is (`underlineFromFont`)
+    const at = setter('overline');
+    const { descent } = faceExtent(fonts, (at ?? text).style);
+    placeUnderline(run, overlineThickness ?? 1, Math.round(descent) + 1);
   }
 }
 
@@ -11206,16 +11247,7 @@ export function decoratingBoxes(box: Box): Box[] {
   for (let at = box.kind === 'text' ? box.parent : box; at; at = at.parent) {
     const style = at.style;
     if (style.textDecorationLine !== 'none') out.push(at);
-    if (
-      style.float !== 'none' ||
-      style.position === 'absolute' ||
-      style.position === 'fixed' ||
-      style.display === 'inline-block' ||
-      style.display === 'inline-table' ||
-      style.display === 'inline-flex'
-    ) {
-      break;
-    }
+    if (undecorated(style)) break;
   }
   return out.reverse();
 }
@@ -11237,6 +11269,36 @@ function placeUnderline(run: TextRun, band: number, top: number): void {
   }
 }
 
+/** Whether a `text-underline-position` puts an underline under the content
+ *  area: `under`, and `auto` in an `upright` vertical line. */
+const underneath = (said: string, upright: boolean): boolean =>
+  said.includes('under') || (upright && !said.includes('from-font'));
+
+/** A run's underline as `style` has it, under a content area that ends
+ *  `descent` under the baseline: `text-underline-offset` from there, and
+ *  `auto` a pixel clear of it. */
+export function underlineUnder(
+  run: TextRun,
+  style: ComputedStyle,
+  descent: number,
+): void {
+  placeUnderline(
+    run,
+    style.underlineThickness ?? autoThickness(style),
+    Math.round(descent + (style.underlineOffset ?? 1)),
+  );
+}
+
+/** How far under its baseline the content area of an element ends, by its
+ *  style, where its underline goes under that and another element inside it
+ *  underlines the text too: paint draws the outer one (`rulesOf`). */
+export const UNDERLINE_DESCENTS = new WeakMap<ComputedStyle, number>();
+
+/** How far under its baseline the content area of a text box ends, where an
+ *  underline of it goes under that: what a highlight's is placed by
+ *  (`highlightRuled`). */
+export const UNDER_DESCENTS = new WeakMap<Box, number>();
+
 /**
  * A run's underline where the element that set it takes it from its font
  * (CSS Text Decoration 4, 2.7 and 2.4): `text-underline-position:
@@ -11247,19 +11309,43 @@ function placeUnderline(run: TextRun, band: number, top: number): void {
  * underline, so it is read off the file an ntk face carries (fontkit's),
  * of the face the element's own first family comes to; a face that reads
  * out no file keeps `ruleRun`'s place and thickness (WPT's
- * text-decoration-thickness-fixed and its kin).
+ * text-decoration-thickness-fixed and its kin). `under` puts it under the
+ * element's content area instead, `text-underline-offset` from there and
+ * `auto` a pixel clear of it, and so does `auto` on a vertical line, whose
+ * letters stand on no baseline (`upright`): half its thickness from the
+ * alphabetic one, a thick rule was drawn over the text's edge.
  */
-function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
+function underlineFromFont(
+  run: TextRun,
+  text: Box,
+  fonts: FontsLike,
+  upright: boolean,
+): void {
   let at: Box | null = text.parent;
   while (at && !at.style.textDecorationLine.split(' ').includes('underline')) {
     at = at.parent;
   }
   if (!at) return;
   const style = at.style;
-  const position = passiveValue(
-    style.passiveInherited,
-    'text-underline-position',
-  ).includes('from-font');
+  // the elements around it that underline this text as well
+  if (at.parent?.style.underline) {
+    for (const outer of decoratingBoxes(at.parent)) {
+      if (!outer.style.textDecorationLine.includes('underline')) continue;
+      const theirs = outer.style.passiveInherited;
+      if (
+        underneath(passiveValue(theirs, 'text-underline-position'), upright)
+      ) {
+        const { descent } = faceExtent(fonts, outer.style);
+        UNDERLINE_DESCENTS.set(outer.style, descent);
+      }
+    }
+  }
+  const said = passiveValue(style.passiveInherited, 'text-underline-position');
+  const position = said.includes('from-font');
+  if (underneath(said, upright)) {
+    underlineUnder(run, style, faceExtent(fonts, style).descent);
+    return;
+  }
   const thick =
     style.textDecorationThickness === null &&
     style.textDecorationThicknessPct === THICKNESS_FROM_FONT;
@@ -11277,8 +11363,8 @@ function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
     return;
   }
   const em = file?.unitsPerEm;
-  const said = file?.post;
-  if (!(typeof em === 'number' && em > 0) || !said) return;
+  const post = file?.post;
+  if (!(typeof em === 'number' && em > 0) || !post) return;
   const scale = style.textSize / em;
   // a variable face's at the axis values its text is set at, which MVAR
   // moves its default instance's by (`metricDeltaOf`)
@@ -11287,8 +11373,8 @@ function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
     typeof value === 'number' && axes
       ? value + metricDeltaOf(face, tag, axes)
       : value;
-  const fromPosition = moved(said.underlinePosition, 'undo');
-  const fromThickness = moved(said.underlineThickness, 'unds');
+  const fromPosition = moved(post.underlinePosition, 'undo');
+  const fromThickness = moved(post.underlineThickness, 'unds');
   const band = thick
     ? typeof fromThickness === 'number'
       ? Math.max(1, Math.round(fromThickness * scale))
@@ -13856,7 +13942,7 @@ export function blockIndent(block: Box, width: number): number {
 
 /** What `text-indent` gives a block's first line, a line after a forced
  *  break, and a line after a soft wrap. */
-function blockIndents(
+export function blockIndents(
   block: Box,
   width: number,
 ): { first: number; forced: number; soft: number } {

@@ -5454,6 +5454,9 @@ shown, hidden or faded in over it, and as a scroll moves a fixed or sticky
 box over it. A translucent veil leaves the widget whole, drawn over it
 rather than seen through it, and so does a box wholly inside the field — an
 icon the page sets in it, which is drawn under the widget.
+A label that a negative margin pulls back over the control before it on its
+line covers it the same way.
+In a vertical flow a widget is placed and cut where the page draws its box.
 
 **Encoded as a browser encodes it.** A form goes in the first encoding its
 `accept-charset` names, UTF-8 where it names none, and with no `accept-charset`
@@ -7522,6 +7525,8 @@ built again at each frame of it, since a marker is drawn in its item's box.
 A list item counts with the `list-item` counter, which `<ol>`, `<ul>` and
 `<menu>` reset, and which `start`, `value`, `reversed` and `type` set as HTML
 has them: an `<ol reversed>` counts down to 1.
+An `inline list-item` counts too, and has its marker inside it, at the start
+of its text, whatever `list-style-position` says.
 A `list-style-type` is any counter style of CSS Counter Styles 3 — the numeric
 ones of twenty-odd scripts, the kana, the Chinese, Japanese and Korean
 longhands to 10¹⁶, `ethiopic-numeric` — one an `@counter-style` rule defines, over
@@ -11002,6 +11007,9 @@ that under the baseline, a pixel each at the least — the font size of the
 element that set it, so one line runs through whatever is inside (CSS Text
 Decoration 4, 2.4 and 2.9; neither text engine reports a face's own underline,
 so `from-font` is `auto`).
+`text-underline-position: under` puts it a pixel under the element's content
+area, or as far under as `text-underline-offset` says, and `auto` does so on a
+vertical line.
 Each element that decorates a text draws its own lines through it, the
 outermost's under the rest: an underlined word in an underlined paragraph is
 underlined twice, the paragraph's line on the paragraph's own baseline.
@@ -11025,7 +11033,9 @@ over whatever smaller or raised text is inside.
 A vertical line's underline goes on its right where `text-underline-position`
 says `right`, or names no side and the element is in Japanese, Korean or
 Mongolian, and on its left otherwise; its overline goes on the side the
-underline leaves (CSS Text Decoration 3, 2.4).
+underline leaves (CSS Text Decoration 3, 2.4), `text-underline-offset` counting
+from the text on either side.
+A ruby's annotation takes no decoration from around it.
 A line set sideways, by its writing mode or its `text-orientation`, keeps its
 underline under it.
 `text-decoration-skip-spaces` (CSS Text Decoration 4, 2.4) leaves spaces out
@@ -11148,6 +11158,8 @@ passes the base on that side and no further than the space is wide, so the
 text beside it closes up.
 White space between two bases or two segments is a space between their
 columns, and any other is dropped.
+What a ruby holds is inline-level: a block in one is an inline block, and a
+`block ruby` a ruby.
 An annotation outside a ruby is in an anonymous one over an empty base.
 The UA sheet sets an annotation at half its base's size, on a line of
 `line-height: normal`, with `rp` hidden.
