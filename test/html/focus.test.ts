@@ -698,6 +698,30 @@ metric(
 );
 
 metric(
+  "Tab reaches a drawing's links and tabindex elements where it draws them, and none in a <defs> or that a style hides",
+  async () => {
+    // SVG 2, 15.6: none was a stop at all (WPT's
+    // focus-inside-hidden-svg-containers-01 to -04)
+    const { focused } = await renderBetween(
+      '<style>.off{display:none}</style><p><a id="a" href="#a">a</a></p>' +
+        '<svg width="100" height="20">' +
+        '<a id="b" href="#b"><rect width="10" height="10"/></a>' +
+        '<defs><rect id="defs" tabindex="0" width="10" height="10"/></defs>' +
+        '<g display="none"><a id="none" href="#n"><rect width="5" height="5"/></a></g>' +
+        '<g class="off"><rect id="ruled" tabindex="0" width="5" height="5"/></g>' +
+        '<rect id="c" tabindex="0" x="20" width="10" height="10"/>' +
+        '<rect id="d" tabindex="-1" x="40" width="10" height="10"/></svg>',
+    );
+    await tabs(2, focused);
+    assert.strictEqual(focused(), 'a');
+    for (const next of ['b', 'c', 'after']) {
+      await userEvent.tab();
+      assert.strictEqual(focused(), next);
+    }
+  },
+);
+
+metric(
   'a ring that stands past its line is drawn whole by a focus restyled in place',
   async () => {
     // The palette's ring stands two pixels round the link, past the line

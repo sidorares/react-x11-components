@@ -18659,6 +18659,37 @@ test("an intercepted traversal's popstate comes before a task its handler queues
   );
 });
 
+test('an intercepted navigation leaves :target as it was until it scrolls', async () => {
+  // HTML 7.4.6.4 (WPT's manual-scroll-clears-target)
+  const doc = await hosted(
+    '<p id="out"></p><p id="a"></p><p id="b"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  function at() { var t = document.querySelector(":target"); return t ? t.id : "none"; }' +
+      '  var r = [], start = location.href, ev, go;' +
+      '  await navigation.navigate("#a").finished; r.push(at());' +
+      '  navigation.onnavigate = function (e) { ev = e; e.intercept({ scroll: "manual",' +
+      '    handler: function () { return new Promise(function (ok) { go = ok; }); } }); };' +
+      '  var n = navigation.navigate(start); await n.committed; r.push(at());' +
+      '  ev.scroll(); r.push(at()); go(); await n.finished; r.push(at());' +
+      // after the transition, where the page leaves the scroll to it
+      '  navigation.onnavigate = function (e) { e.intercept({' +
+      '    handler: function () { r.push(at()); return Promise.resolve(); } }); };' +
+      '  await navigation.navigate("#b").finished; r.push(at());' +
+      // one never scrolled holds it, until a navigation that is not intercepted
+      '  navigation.onnavigate = function (e) { e.intercept({ scroll: "manual" }); };' +
+      '  await navigation.navigate("#a").finished; r.push(at());' +
+      '  navigation.onnavigate = null; location.hash = "#a"; location.hash = "#c"; r.push(at());' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'a|a|none|none|none|b|b|none',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an intercepted navigation resets focus after the transition, unless focusReset is manual or focus moved during it', async () => {
   const doc = await hosted(
     '<p id="out"></p><button id="a">a</button><button id="b">b</button><script>' +
