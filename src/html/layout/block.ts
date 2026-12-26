@@ -6038,11 +6038,53 @@ function limitedByFrame(
   return out;
 }
 
+/**
+ * A frame's inline size where the root's ratio makes one of its width: no
+ * less than what the frame holds at its narrowest, unless the root clips it
+ * or has a least height of its own — the automatic minimum of a box with a
+ * ratio (CSS Sizing 4, 5.2), which down a horizontal box is its content's
+ * height (`finishHeight`). A vertical box `width: 100px; aspect-ratio: 2/1`
+ * around one 100px long was 50 (WPT's css-sizing/aspect-ratio/
+ * block-aspect-ratio-017).
+ */
+function ratioFloor(
+  box: Box,
+  frame: Box,
+  ctx: LayoutContext,
+  given: number,
+): number {
+  const { style } = box;
+  if (
+    !style.aspectRatio ||
+    style.minHeight !== AUTO ||
+    style.minHeightKeyword !== null ||
+    scrolls(style) ||
+    FLEXED_HEIGHT.has(box) ||
+    INSET_HEIGHT.has(box) ||
+    specifiedHeight(box) !== null ||
+    ratioHeight(box) === null
+  ) {
+    return given;
+  }
+  if (frame.intrinsicMinContent < 0) {
+    frame.intrinsicMinContent = measureIntrinsicWidth(
+      frame,
+      ctx,
+      MIN_CONTENT_PROBE,
+    );
+  }
+  if (frame.intrinsicMinContent <= given) return given;
+  return (
+    clampHeight(box, frame.intrinsicMinContent + box.verticalExtra) -
+    box.verticalExtra
+  );
+}
+
 /** How wide a frame is laid out, which is how tall its root's content box
  *  is (`layoutFramed`). */
 function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
   const given = frameGiven(box);
-  if (given !== null) return given;
+  if (given !== null) return ratioFloor(box, frame, ctx, given);
   // the initial containing block's, which is the viewport's height, read
   // as a percentage height on the root reads it (`readsViewportHeight`)
   let base = box.percentHeightBase;
