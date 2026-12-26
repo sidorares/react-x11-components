@@ -14707,7 +14707,7 @@ items are in its parent's rows, so a laned grid's subgrid lanes its own
 rows (`Gathered.subgrid`) and they become lanes of the row it is in.
 Set one after another, the second item of a subgrid's row went on in the
 column the first ended in.
-**A grid's row is its tracks, not its items' boxes** (`gridAreaBottoms`):
+**A grid's row is its tracks, not its items' boxes** (`gridAreaSpans`):
 an item is cut where its area ends, so what it reaches past its row is
 overflow, cut into the columns its own height reaches, and neither makes
 the row below one with it nor follows that row to a later column.

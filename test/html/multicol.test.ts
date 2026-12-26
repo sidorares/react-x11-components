@@ -2827,6 +2827,57 @@ test('an item too tall to keep whole starts a column, and the row it is in goes 
   assert.deepStrictEqual(at(el, 'p', 'm').slice(0, 2), [160, 40]);
 });
 
+test('a grid item a negative margin draws up over the row before its own goes to the next column with its row', async () => {
+  // WPT's css-break/grid/grid-item-fragmentation-027, and Chrome's
+  // rectangles: the grid breaks between its rows, at 90px, and the item
+  // is as far above its row there as it was
+  for (const [columns, items, grid, item] of [
+    [
+      '50px',
+      '<div></div><div id="d" style="margin-top:-10px;height:100px"></div>',
+      '0,0,50,90 50,0,50,90',
+      '50,-10,50,100',
+    ],
+    // beside another
+    [
+      '25px 25px',
+      '<div></div><div></div><div id="d" style="margin-top:-10px;' +
+        'height:100px"></div><div></div>',
+      '0,0,50,90 50,0,50,90',
+      '50,-10,25,100',
+    ],
+    // and with something in it, whole or in lines
+    [
+      '50px',
+      '<div></div><div id="d" style="margin-top:-10px">' +
+        '<div style="height:30px;break-inside:avoid"></div></div>',
+      '0,0,50,90 50,0,50,90',
+      '50,-10,50,100',
+    ],
+    [
+      '50px',
+      '<div></div><div id="d" style="margin-top:-10px;line-height:20px;' +
+        'font-size:10px">a<br>b<br>c</div>',
+      '0,0,50,90 50,0,50,90',
+      '50,-10,50,100',
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="height:90px;' +
+        'columns:2;gap:0;width:100px"><div id="g" style="display:grid;' +
+        `grid-template:90px 90px / ${columns}">${items}</div></div>`,
+    );
+    const n = view(node);
+    const rects = (id: string) =>
+      n
+        .elementRects(findById(n.document, id) as never)!
+        .map((r) => [r.x, r.y, r.width, r.height].join())
+        .join(' ');
+    assert.strictEqual(rects('g'), grid, items);
+    assert.strictEqual(rects('d'), item, items);
+  }
+});
+
 test('items one under another in a lane of grid lanes break in it as one, a break avoided before one going before the one ahead', async () => {
   // grid-lanes/column-early-breaks-001: in the first of two lanes, a box
   // 20px tall, a blue one 40px and an orange one 60px that a break is
