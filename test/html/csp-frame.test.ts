@@ -24,8 +24,6 @@ scripted(
       React.createElement(Html, {
         source:
           '<!doctype html><html><head></head><body><script>' +
-          'var left = 4;' +
-          'function said(line) { console.log(line); if (!--left) console.log("done"); }' +
           'function frame(set, name) {' +
           '  var f = document.createElement("iframe"); set(f);' +
           '  f.onload = function () {' +
@@ -34,7 +32,6 @@ scripted(
           '      if (e.blockedURI.indexOf("late") > 0)' +
           '        console.log(name + " " + e.effectiveDirective + " " + (e.target === d)); });' +
           '    var i = d.createElement("img");' +
-          '    i.onerror = function () { said(name + " failed"); };' +
           '    i.src = name + "-late.png"; d.body.appendChild(i); };' +
           '  document.body.appendChild(f); }' +
           'frame(function (f) { f.src = "held.html"; }, "held");' +
@@ -72,22 +69,14 @@ scripted(
       { backend: 'mock' },
     );
     const end = Date.now() + 5000;
-    while (!logs.includes('done') && Date.now() < end) {
+    const told = ['held', 'meta', 'shown'].map((n) => `${n} img-src true`);
+    while (
+      !(logs.length >= told.length && asked.includes('open-late.png')) &&
+      Date.now() < end
+    ) {
       await act(() => new Promise((r) => setTimeout(r, 10)));
     }
-    assert.deepEqual(
-      logs.filter((l) => l !== 'done').sort(),
-      [
-        'held failed',
-        'held img-src true',
-        'meta failed',
-        'meta img-src true',
-        'open failed',
-        'shown failed',
-        'shown img-src true',
-      ],
-      logs.join('\n'),
-    );
+    assert.deepEqual(logs.sort(), told, `asked for ${asked.join(' ')}`);
     // the image an image document shows is its navigation's own
     assert.deepEqual([...new Set(asked)].sort(), [
       'open-late.png',

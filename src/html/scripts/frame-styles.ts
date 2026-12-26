@@ -65,7 +65,7 @@ export class FrameStylePolicies {
 
   /** The head's `<meta>`s read as far as an element that asks for something,
    *  as a realm's host reads its document's (`DomHost.cspScan`). */
-  cspScan(el?: Element | null): void {
+  cspScan(el?: AnyNode | null): void {
     this._scan(el ?? null);
   }
 
