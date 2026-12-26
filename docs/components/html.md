@@ -4336,6 +4336,7 @@ A link a script follows, a drawing's `<a>` among them, goes under its own
 `referrerpolicy` or `rel=noreferrer`.
 An `href` in XLink's namespace with no prefix stays beside one in none, and is
 what a drawing's `href` reads once the other is gone.
+
 **What a reader's language passes over in a drawing has no box**, an element
 whose `systemLanguage` names none the reader reads and each child of a
 `<switch>` but the one it draws, as it is drawn (SVG 2, 5.8).
