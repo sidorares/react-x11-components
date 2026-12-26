@@ -258,9 +258,10 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     at: number;
     /** Where its time 0 is, in `now()`'s milliseconds. */
     origin: number;
-    /** Whether the next update follows a seek, which tells only what
-     *  changed, not what was passed over. */
-    seeked: boolean;
+    /** Where it was sought to since its last update, or null: that is
+     *  told of as what changed, not what was passed over, and what the
+     *  clock has run past since as any update is. */
+    sought: number | null;
     /** Its time at its last update. */
     last: number;
   }
@@ -277,7 +278,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
         paused: false,
         at: 0,
         origin: deps.now(),
-        seeked: false,
+        sought: null,
         last: -1e-9,
       };
       CLOCKS.set(root, c);
@@ -2864,7 +2865,11 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       if (!base?.addEventListener) continue;
       const fn = (e: Any): void => {
         if (char !== null && e?.key !== char) return;
-        const t = elTime(el) + off;
+        // before the document has loaded its clock stands still, and one
+        // event is after another all the same
+        const c = clockOfEl(el);
+        if (!c.started) c.at += 1e-6;
+        const t = timeOf(c) + off;
         (which === 'begin' ? st.begins : st.ends).push(t);
         wave++;
         schedule(0);
@@ -2909,21 +2914,16 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     const event = (t: number, el: Any, type: string, detail = 0): void => {
       queue.push([t, n++, el, type, detail]);
     };
-    const seekedNow = new Set<Clock>();
-    let running = false;
-    for (const el of els) {
-      const c = clockOfEl(el);
-      if (!c.started) continue;
-      if (!c.paused) running = true;
-      const seeked = c.seeked;
-      if (seeked) seekedNow.add(c);
-      const now = s.times.get(el)!;
-      // an element first met is updated from where its clock last was, or
-      // from just before 0
-      const before = LAST_TIMES.get(el) ?? c.last;
-      LAST_TIMES.set(el, now);
+    /** What an element's going from `before` to `now` tells of: by a seek,
+     *  only what is otherwise there. */
+    const goOn = (
+      el: Any,
+      timing: Timing | null,
+      before: number,
+      now: number,
+      seeked: boolean,
+    ): void => {
       const st = stateOf(el);
-      const timing = s.pass.timing(el);
       const where = timing ? whereAt(timing, now) : null;
       const key = where && where.active ? where.iv.b : null;
       const iteration = where && where.active ? where.iteration : 0;
@@ -2967,8 +2967,29 @@ export function installSmil(deps: SmilDeps): SmilInstall {
         }
       }
       st.was = { key, iteration };
+    };
+    let running = false;
+    for (const el of els) {
+      const c = clockOfEl(el);
+      if (!c.started) continue;
+      if (!c.paused) running = true;
+      const now = s.times.get(el)!;
+      // an element first met is updated from where its clock last was, or
+      // from just before 0
+      let before = LAST_TIMES.get(el) ?? c.last;
+      LAST_TIMES.set(el, now);
+      const timing = s.pass.timing(el);
+      if (c.sought !== null) {
+        // an update comes some time after the seek, and what began or
+        // repeated between is told of too: taken for sought to, a repeat a
+        // hundredth of a second past where a page went was never told
+        const to = min(c.sought, now);
+        goOn(el, timing, before, to, true);
+        before = to;
+      }
+      goOn(el, timing, before, now, false);
     }
-    for (const c of seekedNow) c.seeked = false;
+    for (const c of ALL_CLOCKS) if (c.started) c.sought = null;
     for (const el of els) {
       const c = clockOfEl(el);
       if (c.started) c.last = s.times.get(el)!;
@@ -3044,7 +3065,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       if (t < 0) t = 0;
       const c = clockFor(this);
       setTime(c, t);
-      c.seeked = true;
+      c.sought = t;
       schedule(0);
     }),
   };

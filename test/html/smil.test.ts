@@ -492,3 +492,58 @@ test("an animated class is the rules' and no attribute's", async () => {
     'rgb(255, 0, 0) rgb(0, 0, 0) rgb(0, 0, 255)',
   ]);
 });
+
+test('a repeat between a seek and the update that comes after it is told of', async () => {
+  // an update comes when the page's task is over, however long after the
+  // seek that is: taken for part of the seek, the repeat at 2 was told to
+  // nobody, and the page waited for the one at 4 (WPT's
+  // repeat-iteration-event-006, one run in five)
+  const out = await atLoad(
+    `<rect id="r" width="1" height="1">
+       <animate id="a" attributeName="width" to="9" dur="2s" repeatCount="4"/>
+       <set id="s" attributeName="height" to="5" begin="a.repeat(1)"/>
+     </rect>`,
+    `var out = [];
+     ['a', 's'].forEach(function (id) {
+       ['beginEvent', 'repeatEvent', 'endEvent'].forEach(function (type) {
+         $(id).addEventListener(type, function (e) {
+           out.push(id + ' ' + type + ' ' + e.detail);
+         });
+       });
+     });
+     root.unpauseAnimations();
+     return new Promise(function (go) { setTimeout(go, 50); }).then(function () {
+       out.push('sought');
+       at(1.99);
+       var from = performance.now();
+       while (performance.now() - from < 30) {}
+       return new Promise(function (go) { setTimeout(go, 50); });
+     }).then(function () { return out.slice(out.indexOf('sought')); });`,
+  );
+  assert.deepEqual(out, ['sought', 'a repeatEvent 1', 's beginEvent 0']);
+});
+
+test('an event before the document has loaded is after the one before it', async () => {
+  const page = await scriptedPage(
+    `<svg><circle id="c" r="5" fill="#f00">
+       <set attributeName="fill" to="#0f0" begin="mouseover"/>
+       <set attributeName="fill" to="#00f" begin="mouseout"/>
+     </circle></svg>
+     <script>
+       var c = document.getElementById('c'), out = [document.readyState];
+       ['mouseover', 'mouseout', 'mouseover', 'mouseout'].forEach(function (type) {
+         c.dispatchEvent(new Event(type));
+         out.push(getComputedStyle(c).fill);
+       });
+       console.log('out ' + JSON.stringify(out));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out ')), [
+    'loading',
+    'rgb(0, 255, 0)',
+    'rgb(0, 0, 255)',
+    'rgb(0, 255, 0)',
+    'rgb(0, 0, 255)',
+  ]);
+  page.result.unmount();
+});
