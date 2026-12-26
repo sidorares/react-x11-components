@@ -134,6 +134,8 @@ async function scene(
     headers?: Headers;
     /** The jar `document.cookie` reads. */
     cookies?: CookieJar;
+    /** Windows shown at the first one's size, 640 by 200. */
+    alike?: boolean;
   } = {},
 ): Promise<Scene> {
   const logs: string[] = [];
@@ -315,8 +317,8 @@ async function scene(
               position: 'absolute',
               top: 200,
               left: i * 210,
-              width: 200,
-              height: 150,
+              width: options.alike ? 640 : 200,
+              height: options.alike ? 200 : 150,
               flexDirection: 'column',
             },
           },
@@ -898,25 +900,29 @@ test('a link whose target holds a newline and a < opens a tab with no name, as _
   assert.equal(s.popups.length, 0);
 });
 
-test('a window a page opens hears a resize as it is first shown, sized by the page or not', async () => {
-  // WPT's open-close/open_fires_resize
-  const s = await scene(
-    pressed(`
-      (async () => {
-        for (const features of ['width=200,height=150', 'popup', '']) {
-          const w = window.open('about:blank', '_blank', features);
-          await new Promise((go) => (w.onresize = go));
-          console.log('resized ' + (features || 'plain'), w.innerWidth > 0);
-        }
-      })();
-    `),
-    {},
-    { popups: { unblocked: true } },
-  );
-  await s.press();
-  assert.equal(await s.until('resized width=200,height=150'), 'true');
-  assert.equal(await s.until('resized popup'), 'true');
-  assert.equal(await s.until('resized plain'), 'true');
+test("a window a page opens hears a resize as it is first shown, at its opener's size too", async () => {
+  // WPT's open-close/open_fires_resize: a window has its opener's size until
+  // it is shown, so one shown at that size had never changed
+  for (const alike of [false, true]) {
+    const s = await scene(
+      pressed(`
+        (async () => {
+          for (const features of ['width=200,height=150', 'popup', '']) {
+            const w = window.open('about:blank', '_blank', features);
+            await new Promise((go) => (w.onresize = go));
+            console.log('resized ' + (features || 'plain'), w.innerWidth);
+          }
+        })();
+      `),
+      {},
+      { popups: { unblocked: true }, alike },
+    );
+    await s.press();
+    const width = alike ? '640' : '200';
+    assert.equal(await s.until('resized width=200,height=150'), width);
+    assert.equal(await s.until('resized popup'), width);
+    assert.equal(await s.until('resized plain'), width);
+  }
 });
 
 test('the host hears focus, and closing it by hand tells the opener', async () => {
