@@ -13053,7 +13053,9 @@ beside the content, which is laid out in what it leaves (CSS Overflow 3,
 - kept room for where `scrollbar-gutter: stable` says so, on both sides under
   `both-edges`, though not yet on both sides of the viewport;
 - with a track and a thumb in `scrollbar-color`'s colours, and none where
-  `scrollbar-width: none` or a `::-webkit-scrollbar` of no size hides it.
+  `scrollbar-width: none` or a `::-webkit-scrollbar` of no size hides it;
+- as thick as a `::-webkit-scrollbar`'s `width` and `height` say, in lengths,
+  though drawn as the others are.
 
 The viewport has them too, as the root element's `overflow`, or its body's,
 `scrollbar-gutter`, `scrollbar-width` and `scrollbar-color` say.

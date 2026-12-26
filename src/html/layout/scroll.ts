@@ -1669,14 +1669,16 @@ export function takeGutter(box: Box): void {
               ? across && style.direction === 'rtl'
               : turns === 2 || turns === 3;
           gutter.atLeft = left;
-          if (left || (both && stable === 'y')) gutter.left = size;
-          if (!left || (both && stable === 'y')) gutter.right = size;
+          const wide = hidden.width ?? size;
+          if (left || (both && stable === 'y')) gutter.left = wide;
+          if (!left || (both && stable === 'y')) gutter.right = wide;
         }
         if (takesX) {
           const top = turns === 1 || turns === 2;
           gutter.atTop = top;
-          if (top || (both && stable === 'x')) gutter.top = size;
-          if (!top || (both && stable === 'x')) gutter.bottom = size;
+          const tall = hidden.height ?? size;
+          if (top || (both && stable === 'x')) gutter.top = tall;
+          if (!top || (both && stable === 'x')) gutter.bottom = tall;
         }
       }
     }
@@ -1806,14 +1808,16 @@ export function viewportReserve(tree: BoxTree): {
   const bars = tree.classicBars;
   const viewport = bars?.viewport;
   if (!bars || !viewport || viewport.width === 'none') return NO_ROOM;
+  // nor the page's own, whatever their size, which no engine leaves out
+  // (WPT's viewport-units-scrollbars-custom-001)
+  if (viewport.hidden.own) return NO_ROOM;
   const flow = tree.viewportOverflow;
-  const { hidden, gutter } = viewport;
+  const { gutter, vertical } = viewport;
   const size = viewport.width === 'thin' ? bars.thin : bars.thickness;
-  const down =
-    !hidden.y && (flow.y === 'scroll' || gutter.startsWith('stable'));
-  const both = gutter === 'stable both-edges';
-  const width = down ? (both ? 2 * size : size) : 0;
-  const height = flow.x === 'scroll' && !hidden.x ? size : 0;
+  const stable = gutter.startsWith('stable');
+  const kept = gutter === 'stable both-edges' ? 2 * size : size;
+  const width = stable && !vertical ? kept : flow.y === 'scroll' ? size : 0;
+  const height = stable && vertical ? kept : flow.x === 'scroll' ? size : 0;
   return width || height ? { width, height } : NO_ROOM;
 }
 
@@ -1829,15 +1833,18 @@ export function viewportGutter(tree: BoxTree): Gutter {
   const flow = tree.viewportOverflow;
   const x = (flow.x === 'scroll' || viewport.overflowsX) && !viewport.hidden.x;
   const y = (flow.y === 'scroll' || viewport.overflowsY) && !viewport.hidden.y;
-  const stable = viewport.gutter.startsWith('stable') && !viewport.hidden.y;
-  if (!x && !y && !stable) return NO_GUTTER;
+  const { hidden, vertical } = viewport;
+  const stable = viewport.gutter.startsWith('stable');
+  const down = y || (stable && !vertical && !hidden.y);
+  const along = x || (stable && vertical && !hidden.x);
+  if (!down && !along) return NO_GUTTER;
   const size = viewport.width === 'thin' ? bars.thin : bars.thickness;
   return {
     ...NO_GUTTER,
     x,
     y,
-    right: y || stable ? size : 0,
-    bottom: x ? size : 0,
+    right: down ? (hidden.width ?? size) : 0,
+    bottom: along ? (hidden.height ?? size) : 0,
   };
 }
 

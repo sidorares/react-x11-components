@@ -126,6 +126,16 @@ test("a box its content sizes has room for its bars as well, and a box's limits 
   assert.deepEqual(sizes(el, 'td'), [100, 60, 100 - BAR, 60 - BAR]);
 });
 
+test('a ::-webkit-scrollbar says how thick a classic bar is', async () => {
+  const { node } = await render(
+    '<style>body{margin:0}#s{width:100px;height:100px;overflow:scroll}' +
+      '#s::-webkit-scrollbar{width:8px;height:5px}</style><div id="s"></div>',
+    400,
+    CLASSIC,
+  );
+  assert.deepEqual(sizes(view(node), 's'), [100, 100, 92, 95]);
+});
+
 test('scrollbar-gutter keeps the room of a bar that does not show, on both sides where it says so, and scrollbar-width and ::-webkit-scrollbar say how much', async () => {
   const boxes: [string, string, number, number][] = [
     // its width, and where what it holds starts across it
@@ -249,6 +259,16 @@ test('vw and vh leave out the bars the viewport always has, and count the ones t
     await unit('overflow:scroll;scrollbar-width:none'),
     [400, 200, 1],
   );
+  // the gutter of a document whose lines run down the page is along its
+  // bottom, and a bar the page draws itself is counted
+  assert.deepEqual(
+    await unit('scrollbar-gutter:stable;writing-mode:vertical-rl', 10),
+    [400, 200 - BAR, 1],
+  );
+  assert.deepEqual(
+    await unit('overflow-y:scroll}html::-webkit-scrollbar{width:40px'),
+    [400, 200, 1],
+  );
 });
 
 test("a classic bar is a track beside the content with a thumb in it, in scrollbar-color's colours, and the box's border is its own", async () => {
@@ -290,6 +310,8 @@ test('a scroll container that is a stacking context draws its classic bars, besi
       'relative"></div></div>' +
       // the bar down its side takes its width from under what it holds, and
       // a bar along nothing would be all there is of it (scrollbar-empty-002)
+      '<div class="s" style="transform:translate(200px,0) scale(2);' +
+      'transform-origin:0 0"><div></div></div>' +
       '<div style="width:300px"><div id="none" style="overflow:auto"><div ' +
       'style="height:0;position:relative"><div style="position:absolute;' +
       'width:300px;height:300px"></div></div></div></div>',
@@ -303,6 +325,8 @@ test('a scroll container that is a stacking context draws its classic bars, besi
   assert.deepEqual(tracks, [
     [100 - BAR, 0, BAR, 100],
     [100 - BAR, 100, BAR, 100],
+    // in the coordinates it is laid out in, under its scale
+    [300 - BAR, 200, BAR, 100],
   ]);
   assert.deepEqual(sizes(el, 'none').slice(0, 2), [300, 0]);
 });

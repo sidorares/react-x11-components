@@ -1194,7 +1194,17 @@ class RuleIndex {
 }
 
 /** Both bars, hidden by nothing (`scrollbarHidden`). */
-const SHOWN = { x: false, y: false };
+/** What a page's `::-webkit-scrollbar` makes of an element's scrollbars
+ *  (`Cascade.scrollbarHidden`): which it hides, whether it styles them at
+ *  all, and how thick it makes them. */
+export interface OwnScrollbars {
+  x: boolean;
+  y: boolean;
+  own?: boolean;
+  width?: number;
+  height?: number;
+}
+const SHOWN: OwnScrollbars = { x: false, y: false };
 
 /** The pseudo-elements a rule can style here. */
 type PseudoElement =
@@ -11973,12 +11983,12 @@ export class Cascade {
    * horizontal one at `height: 0`, as Chrome and Safari have it. Pages
    * hide a carousel's bar so, often beside `scrollbar-width: none`, which
    * the computed style holds. It hides nothing where `scrollbar-width` or
-   * `scrollbar-color` is set. Kept by element, as a placeholder's is.
+   * `scrollbar-color` is set. And how thick it makes the ones it leaves, in
+   * device pixels, where it says so in a length: `width` the one down the
+   * side, and `height` the one along the bottom. Kept by element, as a
+   * placeholder's is.
    */
-  scrollbarHidden(
-    el: Element,
-    style: ComputedStyle,
-  ): { x: boolean; y: boolean } {
+  scrollbarHidden(el: Element, style: ComputedStyle): OwnScrollbars {
     // which says nothing where the standard's own properties do (CSS
     // Scrollbars 1, and WPT's scrollbar-width-016)
     if (style.scrollbarWidth !== 'auto' || style.scrollbarThumbColor !== null) {
@@ -11996,7 +12006,13 @@ export class Cascade {
     candidates.sort(byCascade);
     const out = this._computeStyle(el, style, false, candidates);
     const none = out.display === 'none';
-    const hidden = { x: none || out.height === 0, y: none || out.width === 0 };
+    const hidden: OwnScrollbars = {
+      x: none || out.height === 0,
+      y: none || out.width === 0,
+      own: true,
+      ...(typeof out.width === 'number' && { width: out.width }),
+      ...(typeof out.height === 'number' && { height: out.height }),
+    };
     this._scrollbars.set(el, { from: style, key, hidden });
     return hidden;
   }
@@ -12004,7 +12020,7 @@ export class Cascade {
   /** What `scrollbarHidden` keeps, by element. */
   private _scrollbars = new WeakMap<
     Element,
-    { from: ComputedStyle; key: string; hidden: { x: boolean; y: boolean } }
+    { from: ComputedStyle; key: string; hidden: OwnScrollbars }
   >();
 
   /** What `_widgetPart` keeps, by element. */

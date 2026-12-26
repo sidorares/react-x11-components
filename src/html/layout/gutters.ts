@@ -12,6 +12,7 @@
 // know. A `width` or a `height` of the box's own is the outer box's, and the
 // bar comes out of the content (`Box.setExtraX`), and what draws the box's
 // own border and background takes the room back off (`ownBorders`).
+import type { OwnScrollbars } from '../css/cascade.js';
 import type { Box } from './boxes.js';
 
 /** The bars of a document whose scrollbars are classic. */
@@ -20,8 +21,9 @@ export interface ClassicBars {
    *  where `scrollbar-width: thin`. */
   thickness: number;
   thin: number;
-  /** Which of a container's bars its page hides (`::-webkit-scrollbar`). */
-  hidden(box: Box): { x: boolean; y: boolean };
+  /** Which of a container's bars its page hides, and how thick it makes
+   *  them (`::-webkit-scrollbar`). */
+  hidden(box: Box): OwnScrollbars;
   /** The viewport's, where something scrolls the document. */
   viewport: ViewportBars | null;
 }
@@ -30,10 +32,13 @@ export interface ClassicBars {
  *  one layout to the next, which of its `auto` ones show. */
 export interface ViewportBars {
   /** The root element's `scrollbar-gutter` and `scrollbar-width`, and
-   *  which its page hides. */
+   *  what its page's `::-webkit-scrollbar` makes of them. */
   gutter: string;
   width: 'auto' | 'thin' | 'none';
-  hidden: { x: boolean; y: boolean };
+  hidden: OwnScrollbars;
+  /** Whether the document's lines run down the page, whose gutter is then
+   *  the one along its bottom. */
+  vertical: boolean;
   /** Whether the bar down the right, and the one along the bottom, show
    *  because the document overflows. */
   overflowsX: boolean;

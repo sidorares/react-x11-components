@@ -8031,7 +8031,21 @@ function paintContent(
     for (const child of level.deferred) paintPositioned(ctx, child, options);
   }
   // its own bars, where it is a stacking context (`barsPlace`)
-  if (bars?.own.has(box)) paintBarsAt(ctx, [box], options);
+  if (bars?.own.has(box) && !bars.painted.has(box)) {
+    // classic ones have room of their own that nothing else draws in, under
+    // whatever transform the box is painted through, which the context is
+    // under here with the clips around the box
+    if (options.classicBars && ctx.save && ctx.restore) {
+      bars.painted.add(box);
+      drawBars(
+        ctx,
+        scrollBarsOf(box, options.scale ?? 1, options.scrollbarHidden, true),
+        box.style,
+        options.originX,
+        options.originY,
+      );
+    } else paintBarsAt(ctx, [box], options);
+  }
   // over all of it, outside the box's own clip; an inline box's is drawn a
   // fragment at a time, on its lines
   if (box.style.outlineStyle !== 'none' && box.kind !== 'inline') {

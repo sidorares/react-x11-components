@@ -261,6 +261,7 @@ import type {
   KeptStyles,
   MatchedRule,
   MetricFace,
+  OwnScrollbars,
   ShadowSheets,
   SiblingPair,
   SiblingReach,
@@ -551,7 +552,7 @@ import type {
 } from './layout/snap.js';
 
 /** Both of a scroll container's bars, hidden by nothing. */
-const BARS_SHOWN = { x: false, y: false };
+const BARS_SHOWN: OwnScrollbars = { x: false, y: false };
 const NO_BARS: ScrollBar[] = [];
 import { layoutShape, shapesEqual } from './layout/shape.js';
 import {
@@ -11299,9 +11300,14 @@ export class HtmlViewNode extends Node {
       thin: Math.round(CLASSIC_THIN_BAR * s),
       hidden: this._barsHidden,
       viewport:
-        props.viewportBars !== false && this._pane() && !this._fullscreenShown()
+        props.viewportBars !== false &&
+        // what scrolls it, or a view no window draws, which answers for one
+        // (`viewlessOf`)
+        (this._pane() || !this.parent) &&
+        !this._fullscreenShown()
           ? {
               gutter: gutter || 'auto',
+              vertical: verticalMode(this._principalWritingMode()),
               width: root?.style.scrollbarWidth ?? 'auto',
               hidden: root ? this._barsHidden(root) : BARS_SHOWN,
               overflowsX: was?.overflowsX ?? false,
@@ -26396,7 +26402,7 @@ export class HtmlViewNode extends Node {
   /** Which of a container's bars the page hides: a selector match, which
    *  `scrollBarsOf` asks last, of a bar that would show. */
 
-  private _barsHidden = (box: Box): { x: boolean; y: boolean } =>
+  private _barsHidden = (box: Box): OwnScrollbars =>
     box.el && this._cascade
       ? this._cascade.scrollbarHidden(box.el, box.style)
       : BARS_SHOWN;
