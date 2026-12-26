@@ -30,6 +30,9 @@ export interface RenderedTextSeams {
   /** For a range's text: whether the range holds a `<br>`, which gives a
    *  line feed only where it does. */
   holds?(node: Element): boolean;
+  /** Whether the range holds a table cell's or a row's end, after which a
+   *  tab or a line feed is; every one where it is missing. */
+  ends?(node: Element): boolean;
 }
 
 /** An item of the list the steps make: a string, a required line break
@@ -78,7 +81,6 @@ const REPLACED = new Set([
   'img',
   'input',
   'hr',
-  'math',
 ]);
 
 /** What in a drawing is not drawn. */
@@ -387,10 +389,19 @@ export function renderedText(
     if (tag === 'br' && (seams.holds?.(node) ?? true)) {
       items.push(MARKS[EDGE]!, '\n', MARKS[EDGE]!);
     }
-    if (style?.display === 'table-cell' && nextRendered(node, 'table-cell')) {
+    // the tab or the line feed after a cell or a row, where a range holds
+    // its end
+    const ends = style && (seams.ends?.(node) ?? true);
+    if (
+      ends &&
+      style.display === 'table-cell' &&
+      nextRendered(node, 'table-cell')
+    ) {
       items.push('\t');
     }
-    if (style?.display === 'table-row' && laterRow(node)) items.push('\n');
+    if (ends && style.display === 'table-row' && laterRow(node)) {
+      items.push('\n');
+    }
     let around = 0;
     if (tag === 'p' && style?.display !== 'contents') around = 2;
     else if (option || tag === 'option' || tag === 'optgroup') around = 1;
