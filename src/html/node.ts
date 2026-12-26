@@ -716,6 +716,7 @@ import { cornersOf as boxCorners } from './paint.js';
 import type {
   MarginLength,
   PaintContext,
+  EmbedderScheme,
   PaintOptions,
   SpriteSource,
   TransitionDraw,
@@ -1002,7 +1003,7 @@ export interface HtmlViewProps {
   onPaint?: () => void;
   /** The colour scheme of what it is embedded in, for a frame's document,
    *  which a root in another is drawn on an opaque canvas against. */
-  embedderScheme?: 'light' | 'dark';
+  embedderScheme?: EmbedderScheme;
   /** The frame this document is shown in (`Cascade.frameElement`). */
   frameElement?: Element;
   /** The origin of the document that frame is in, which the document's

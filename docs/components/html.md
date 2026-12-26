@@ -12033,6 +12033,8 @@ links the page does not colour are a browser's for that scheme, black on white
 with `#0000ee` links or white on `#121212` with `#9e9eff`.
 So a page that sets dark text on no background is read on white, whatever the
 window is.
+A frame's first `about:blank` shows what is behind the frame in any scheme, as
+in a browser, until a script opens it to write in.
 Its form controls are a browser's in that scheme too (see [Forms](#forms)).
 The rest of what the palette gives stays the palette's: the UA sheet's borders
 and rules, and the shape of a control's widget.

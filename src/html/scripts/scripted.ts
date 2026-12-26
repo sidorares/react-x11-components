@@ -795,7 +795,7 @@ export interface InternalHtmlProps extends HtmlProps {
   /** The element painted (`HtmlViewProps`). */
   _onPaint?: () => void;
   /** The colour scheme of the `<iframe>` a frame's document is drawn in. */
-  _embedderScheme?: 'light' | 'dark';
+  _embedderScheme?: 'light' | 'dark' | 'any';
   /** The scheme a frame's document is told the reader prefers, its
    *  `<iframe>`'s (`RootLook.preferredScheme`). */
   _preferredScheme?: 'light' | 'dark';

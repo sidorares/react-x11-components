@@ -15,6 +15,7 @@ import {
   screen,
   userEvent,
   waitFor,
+  waitForPixel,
 } from 'react-x11/test';
 import type { DrawnNode, KeyboardEvent } from 'react-x11';
 import { XK_BACKSPACE, XK_LEFT } from 'react-x11/keysyms';
@@ -38,6 +39,7 @@ import {
   findById,
   h,
   metric,
+  scriptedPage,
   view,
 } from './harness.js';
 
@@ -860,6 +862,34 @@ test('a frame says the colour scheme of its element, and a document in another i
     message: 'and one of its scheme shows what is under it',
   });
 });
+
+metric(
+  "a frame's first about:blank shows what is behind it, whatever scheme the page is in, and one a script writes into does not",
+  async () => {
+    // csswg-drafts#9624, WPT's color-scheme-iframe-background-about-blank:
+    // an empty frame in a dark page was a white box
+    const page = await scriptedPage(
+      `<style>:root{color-scheme:dark;background:#336699}
+        iframe{border:0;display:block;width:60px;height:30px}</style>
+      <iframe id="blank"></iframe><iframe srcdoc="<p>"></iframe>
+      <iframe id="written"></iframe><script>
+      var doc = document.getElementById('written').contentDocument;
+      doc.open();
+      doc.write('<title>w</title>');
+      doc.close();</script>`,
+    );
+    await waitForPixel(page.result.ctx, 30, 45, '#ffffff', {
+      message: 'a light document of its own is on white',
+    });
+    await waitForPixel(page.result.ctx, 30, 75, '#ffffff', {
+      message: 'and so is one a script wrote',
+    });
+    await waitForPixel(page.result.ctx, 30, 15, '#336699', {
+      message: 'the empty one shows the page',
+    });
+    page.result.unmount();
+  },
+);
 
 test("a frame's document prefers its element's colour scheme, and the page's where the element names none", async () => {
   // CSS Color Adjust 1, 2.3: an iframe's `color-scheme` is what its
