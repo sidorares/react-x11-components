@@ -528,6 +528,7 @@ export function installDom(
    *  never wrong. Setting a style is here because a page's loop over a list
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
+    'adoptedCount',
     'sandboxRefusesNavigation',
     'frameNavigable',
     'gpu',
@@ -12840,6 +12841,7 @@ export function installDom(
     }
     set adoptedStyleSheets(sheets: Any) {
       const held = rootSheets(this);
+      held.settle();
       setAdopted(held.sheets, sheets, 'ShadowRoot', held.changed);
     }
   }
@@ -34931,8 +34933,17 @@ export function installDom(
   };
   /** An `adoptedStyleSheets`: the array a page edits `sheets` in, which
    *  says so as it changes. */
-  const adoptedArray = (sheets: Any[], on: string, changed: () => void): Any =>
+  const adoptedArray = (
+    sheets: Any[],
+    on: string,
+    changed: () => void,
+    settle: () => void = () => {},
+  ): Any =>
     new Proxy(sheets, {
+      get(target: Any, key: Any, receiver: Any): Any {
+        settle();
+        return Reflect.get(target, key, receiver);
+      },
       set(target: Any, key: Any, value: Any): boolean {
         if (typeof key === 'string' && /^\d+$/.test(key)) {
           adoptable(value, on);
@@ -35022,10 +35033,20 @@ export function installDom(
       told = ids;
       call('adoptShadow', root._id, ids);
     };
+    // what the host let go of as the tree went to another document
+    let settled = -1;
+    const settle = (): void => {
+      if (!told || settled === treeEpoch) return;
+      settled = treeEpoch;
+      if (Number(call('adoptedCount', root._id))) return;
+      sheets.length = 0;
+      told = '';
+    };
     held = {
       sheets,
       changed,
-      array: adoptedArray(sheets, 'ShadowRoot', changed),
+      settle,
+      array: adoptedArray(sheets, 'ShadowRoot', changed, settle),
     };
     heldBy.set(root, held);
     return held;

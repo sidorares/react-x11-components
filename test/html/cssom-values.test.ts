@@ -444,6 +444,45 @@ test('adoptedStyleSheets refuses what is no sheet with a TypeError, and hands no
   assert.deepEqual(out, ['TypeError', 'NotAllowedError', 'TypeError', true, 2]);
 });
 
+test('a shadow tree keeps the sheets it adopted through a template, and lets go of them as it goes to another document', async () => {
+  // CSSOM 6.2.1 (WPT's css/cssom/CSSStyleSheet-template-adoption and
+  // CSSStyleSheet-constructable): they went with it into a frame's document
+  const out = await inPage(
+    '<div id="host"></div><template id="t"></template><iframe id="f"></iframe>',
+    `var host = document.getElementById('host'), r = [];
+     var root = host.attachShadow({ mode: 'open' });
+     root.innerHTML = '<b>x</b>';
+     var sheet = new CSSStyleSheet();
+     sheet.replaceSync('b { color: rgb(0, 0, 255) }');
+     root.adoptedStyleSheets = [sheet];
+     var held = root.adoptedStyleSheets;
+     function read() {
+       r.push(held.length + ' ' + getComputedStyle(root.firstChild).color);
+     }
+     read();
+     document.getElementById('t').content.appendChild(host);
+     r.push(held.length);
+     document.body.appendChild(host);
+     read();
+     document.getElementById('f').contentDocument.body.appendChild(host);
+     read();
+     r.push(held === root.adoptedStyleSheets);
+     // and what it adopts there and back here is the page's to say again
+     document.body.appendChild(host);
+     root.adoptedStyleSheets = [sheet];
+     read();
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    '1 rgb(0, 0, 255)',
+    1,
+    '1 rgb(0, 0, 255)',
+    '0 rgb(0, 0, 0)',
+    true,
+    '1 rgb(0, 0, 255)',
+  ]);
+});
+
 test('a grid shorthand in cssText is its longhands, read back as the longest shorthand they make', async () => {
   // WPT's css/css-grid/parsing/grid-shorthand-serialization: `cssText`
   // keeps `grid` as its six longhands, as `el.style.grid` does, and writes
