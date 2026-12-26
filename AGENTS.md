@@ -15390,6 +15390,10 @@ And **anything new that scrolls the viewport, or asks what it shows, goes by
 the realm, never by the pane's size: a sticky box, a snap, a scroll into view
 and an observer's root each ran under the bar. WPT's runner lays out with them, as wpt.fyi's browsers do
 (`WPT_SCROLLBARS=overlay` turns them off).
+**A layout is several passes where bars come and go** (`layoutDocument`), and
+the pane has shown none of them: what one reads of the pane is by where the last
+_layout_ left the document, never the last pass (`drawn`). And what brings the
+viewport's bars up is `viewportReach`, where a box with no area is nothing.
 **A classic bar is painted with its box's background**
 (`paintClassicBars`), under all that is painted after the box, as Blink and
 Gecko have it; the places `arrangeBars` works out are an overlay bar's.

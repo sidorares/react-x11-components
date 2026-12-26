@@ -254,7 +254,8 @@ test('a fixed box anchored in a page that scrolls from its right is placed by wh
       '<!doctype html><html dir="rtl"><style>body{margin:0}' +
         '#anchor{anchor-name:--a;width:50px;height:50px;margin-right:100px}' +
         '#wide{width:10px;height:1px}' +
-        '#f{position:fixed;width:50px;height:50px;position-anchor:--a;' +
+        '#f{display:none;position:fixed;width:50px;height:50px;' +
+        'position-anchor:--a;' +
         'top:anchor(top);left:anchor(right);position-try-fallbacks:--p}' +
         '@position-try --p{left:auto;right:anchor(left)}</style>' +
         '<div id="anchor"></div><div id="wide"></div><div id="f"></div>',
@@ -263,11 +264,18 @@ test('a fixed box anchored in a page that scrolls from its right is placed by wh
       { scrollbars },
     );
     await act();
-    const wide = findById(el.document, 'wide')! as {
-      attribs: Record<string, string>;
+    // shown as the page comes to need the bar, so placed for the first time
+    // in the layout that has it
+    const style = (id: string, text: string) => {
+      const at = findById(el.document, id) as {
+        attribs: Record<string, string>;
+      };
+      at.attribs.style = text;
     };
-    wide.attribs.style = 'width:4000px';
+    style('wide', 'width:4000px');
+    style('f', 'display:block');
     el.touchDocument(null);
+    await act();
     const rect = (id: string) =>
       el.elementRect(findById(el.document, id) as never)!;
     const anchor = rect('anchor');
