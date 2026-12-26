@@ -212,7 +212,8 @@ import {
   GENERATED_FROM,
   PAINT_ORDER,
   INLINE_OFFSETS,
-  laidApart,
+  groupFades,
+  paintsApart,
   MOVED_OFF_LINES,
   SHADOWED_TEXT,
   SHAPE_STYLES,
@@ -14156,36 +14157,6 @@ export function layered(parent: Box, child: Box): boolean {
   return child.kind !== 'inline' || paintsApart(child);
 }
 
-/**
- * Whether an inline box is painted as one of its stacking context's layers
- * rather than by its lines (CSS 2.1 Appendix E, step 8): one an inset moves,
- * so that what is after it in the flow goes under it, and it over a
- * positioned box before it, or one its `z-index` places, under the flow of
- * its context where that is negative. Its text is what makes it possible: a
- * box with an inset has its text laid out apart from the text around it
- * (`collect`), and a line paints a batch a layout, so what is the box's can
- * be left out of the line (`LinesApart`) and drawn at its turn
- * (`paintApart`). A box with every inset and its `z-index` `auto` is in its
- * paragraph's layout, moves nowhere, and stays on its line: laid out apart,
- * joshwcomeau.com's hundreds of them would each take a paragraph off the one
- * layout it is. One with a
- * `view-transition-name` is laid out apart too (`laidApart`): a transition
- * captures it alone, and leaves it out of what it is in. Nor is one in a
- * faded inline box a layer: its fade is in the colours of its text, and
- * the fading box is a group it would be faded in a second time. One that
- * names the fade in `will-change` counts, which one in transition or
- * animated does: its opacity crosses 1 with no gathering of the layers
- * (`hoverChange`), and an answer that turned there would leave the box to
- * neither its lines nor its layer.
- */
-export function paintsApart(box: Box): boolean {
-  if (box.kind !== 'inline' || !laidApart(box.style)) return false;
-  for (let at = box.parent; at?.kind === 'inline'; at = at.parent) {
-    if (at.style.opacity < 1 || at.style.willChange & WILL_STACK) return false;
-  }
-  return true;
-}
-
 /** The nearest inline box at or around `box` that is painted as a layer
  *  (`paintsApart`): the one what is there goes with. */
 export function apartAround(box: Box | null): Box | null {
@@ -14319,13 +14290,68 @@ function paintApart(ctx: PaintContext, box: Box, options: PaintOptions): void {
     if (pushed) on.restore();
   };
   // and its mask, laid down in its fragments (`maskAreas`)
-  if (masked(box.style)) {
-    const areas = maskAreas(box);
-    if (!areas) return;
-    const bounds = areas.bounds;
-    if (paintMaskedAs(ctx, box, options, areas.areas, bounds, content)) return;
+  const whole = (on: PaintContext, at: PaintOptions): void => {
+    if (masked(box.style)) {
+      const areas = maskAreas(box);
+      if (!areas) return;
+      const bounds = areas.bounds;
+      if (paintMaskedAs(on, box, at, areas.areas, bounds, content)) return;
+    }
+    content(on, at);
+  };
+  if (box.style.opacity < 1 && groupFades(box)) {
+    paintFadedLines(ctx, box, options, whole);
+  } else whole(ctx, options);
+}
+
+/** What a faded inline box has on its lines, as the group it is
+ *  (`groupFades`): on a surface of its own, drawn at the box's opacity — or
+ *  where none is to be had, or a native context fades a surface at more than
+ *  it saves (`groupsOnSurfaces`), each thing through the context's alpha. */
+function paintFadedLines(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+  paint: (on: PaintContext, at: PaintOptions) => void,
+): void {
+  const { opacity } = box.style;
+  const { damage } = options;
+  let x0 = Math.floor(box.boundsX + options.originX);
+  let y0 = Math.floor(box.boundsY + options.originY);
+  let x1 = Math.ceil(box.boundsX + box.boundsWidth + options.originX);
+  let y1 = Math.ceil(box.boundsY + box.boundsHeight + options.originY);
+  if (damage) {
+    x0 = Math.max(x0, Math.floor(damage.x));
+    y0 = Math.max(y0, Math.floor(damage.y));
+    x1 = Math.min(x1, Math.ceil(damage.x + damage.width));
+    y1 = Math.min(y1, Math.ceil(damage.y + damage.height));
   }
-  content(ctx, options);
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (!(w > 0 && h > 0)) return;
+  const surface =
+    groupsOnSurfaces(ctx) &&
+    w <= RASTER_SIDE &&
+    h <= RASTER_SIDE &&
+    w * h <= RASTER_LIMIT
+      ? options.surface?.(w, h)
+      : null;
+  if (!surface) {
+    ctx.save();
+    if (typeof ctx.globalAlpha === 'number') ctx.globalAlpha *= opacity;
+    paint(ctx, options);
+    ctx.restore();
+    return;
+  }
+  try {
+    paint(
+      surface.getContext('2d') as PaintContext,
+      inGroup(options, x0, y0, w, h),
+    );
+    drawThrough(ctx, surface, null, x0, y0, opacity);
+  } finally {
+    surface.destroy?.();
+  }
 }
 
 /**

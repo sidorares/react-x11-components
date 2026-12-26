@@ -992,6 +992,83 @@ metric(
 );
 
 metric(
+  'a faded inline element with a ground is one group: its ground does not show through its text, nor under a line of its own',
+  async () => {
+    // CSS Color 4, 3.2 (WPT's t32-opacity-offscreen-multiple-boxes-1 and -2,
+    // a box of two lines that overlap): each thing on its lines was faded
+    // on its own, so text of the ground's colour was darker than the ground
+    const { result } = await render(
+      ROWS +
+        '<div><span style="opacity:.5;background:#0000ff;color:#0000ff">' +
+        'HHHH</span></div>' +
+        '<div style="height:60px;padding-top:30px;box-sizing:border-box;' +
+        'line-height:8px"><span style="opacity:.5;' +
+        'background:#0000ff;color:#0000ff">HHHH<br>HHHH</span></div>' +
+        // text over what is under it as a badge's is, which nothing of the
+        // ground is mixed into
+        '<div><span style="opacity:.5;background:#0000ff;color:#ff0000;' +
+        'font-weight:bold">HHHH</span></div>' +
+        '<div><span style="opacity:.5"><i><a style="background:#0000ff;' +
+        'color:#0000ff">HHHH</a></i></span></div>',
+    );
+    await expectLeast(result.ctx, 0, '#8080ff', 'text of its ground’s colour');
+    await expectLeast(result.ctx, 2, '#8080ff', 'two lines that overlap');
+    await expectLeast(result.ctx, 4, '#8080ff', 'a ground inside it');
+    const row = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 3 * ROW,
+      width: 60,
+      height: ROW,
+    });
+    let red = 255;
+    for (let i = 0; i < row.length; i += 4) {
+      if (row[i] > 250 && row[i + 1] < 200) red = Math.min(red, row[i + 2]);
+    }
+    assert.ok(Math.abs(red - 128) <= 3, `red at half over the page: ${red}`);
+  },
+);
+
+metric(
+  'an inline element with a ground is restyled to the pixels a build draws as a hover fades it, unfades it or gives it the ground',
+  async () => {
+    // its text comes to be laid out apart from its lines, or no longer is,
+    // which only a build does (`laidApart`)
+    const { result, node } = await render(
+      '<style>body{margin:0;font:20px sans-serif;background:#ffffff}' +
+        '#s{background:#ffff00;color:#ff0000}#s:hover{opacity:.5}' +
+        '#o{opacity:.5;background:#ffff00}#o:hover{opacity:1}' +
+        '#g{opacity:.5}#g:hover{background:#00ff00}' +
+        '#i{opacity:.5}#i:hover b{background:#00ff00}</style>' +
+        '<p>text <span id="s">a span</span> in it</p>' +
+        '<p>text <span id="o">a span</span> in it</p>' +
+        '<p>text <span id="g">a span</span> in it</p>' +
+        '<p>text <span id="i">a <b>span</b></span> in it</p>' +
+        '<p id="away">away from them</p>',
+      300,
+    );
+    const el = view(node);
+    for (const id of ['s', 'o', 'g', 'i']) {
+      el.setHover(...pointIn(el, 'away'));
+      const quiet = await snapshot(result, el);
+      for (const at of [id, 'away']) {
+        el.setHover(...pointIn(el, at));
+        const drawn = await snapshot(result, el);
+        assert.strictEqual(
+          bytesApart(drawn, quiet) > 0,
+          at === id,
+          `#${id}: over #${at}`,
+        );
+        assert.strictEqual(
+          bytesApart(drawn, await rebuilt(result, el)),
+          0,
+          `#${id}: over #${at}, not the pixels a build draws`,
+        );
+      }
+    }
+  },
+);
+
+metric(
   'what is on the lines of a faded inline element is faded with it: an inline-block, a text shadow, a selection',
   async () => {
     // The text and an opacity of 0 selected under a `::selection` that
@@ -1538,15 +1615,16 @@ metric(
 );
 
 metric(
-  'a faded inline element is a group of the positioned boxes in it, and of nothing on its lines',
+  'a faded inline element with no ground is a group of the positioned boxes in it, and of nothing on its lines',
   async (t) => {
-    // Its text, its background and the inline-block on its line are drawn
-    // by its block's lines, each faded there, and none of them in its own
-    // paint: a surface for them was a surface with nothing on it. What its
-    // paint draws is the badge it holds, background and text.
+    // Its text and the inline-block on its line are drawn by its block's
+    // lines, each faded there, and neither in its own paint: a surface for
+    // them was a surface with nothing on it. What its paint draws is the
+    // badge it holds, background and text. With a background under its text
+    // it is painted apart from its lines, as a group (`groupFades`).
     const lines = await render(
       '<style>body{margin:0}</style>' +
-        '<p><a style="opacity:.5;background:#ffff00;padding:2px">a link ' +
+        '<p><a style="opacity:.5;padding:2px">a link ' +
         '<span style="display:inline-block;width:16px;height:16px;' +
         'background:#0000ff"></span></a></p>',
     );

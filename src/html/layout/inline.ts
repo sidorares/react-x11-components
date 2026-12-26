@@ -71,6 +71,7 @@ import {
   PADDED_FACES,
   FIT_FACTORS,
   RUBY_COLUMNS,
+  groupFades,
   laidApart,
   letteredAfter,
   SHADOWED_TEXT,
@@ -2048,7 +2049,7 @@ function linesOf(
       ) {
         hasOffset = true;
         raised = true;
-      } else if (!hasOffset && laidApart(item.box.style)) hasOffset = true;
+      } else if (!hasOffset && laidApart(item.box)) hasOffset = true;
     }
   }
   // a float in the content is placed on the line it is on, which only the
@@ -7401,7 +7402,7 @@ function collect(
           hasEdgeOn(child, 'end') ||
           (child.decoration !== null &&
             child.style.borderRadius.some((r) => r !== 0)) ||
-          laidApart(child.style) ||
+          laidApart(child) ||
           child.style.verticalAlign !== 'baseline' ||
           (fonts !== null && ownsLeading(fonts, block, child.style)) ||
           // and one a vertical line lines up by its own middle
@@ -7414,7 +7415,8 @@ function collect(
           out.push({ kind: 'edge', box: child, side: 'start', width: start });
         }
         // what it holds is faded with it, and with the boxes around it
-        const inner = fade * child.style.opacity;
+        // — or in its colours, where it is no group of its own
+        const inner = groupFades(child) ? 1 : fade * child.style.opacity;
         // `unicode-bidi` as the controls it stands for, inside the box's
         // edges and around its text, where it has any
         const controls =

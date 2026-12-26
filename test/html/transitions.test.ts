@@ -527,6 +527,37 @@ test('a hover let go of half way turns back, in half the time', async (t) => {
   assert.strictEqual(doc.clock.pending, false);
 });
 
+test('a faded inline element with a background keeps the boxes it was given as its fade began, and each frame is the pixels a build draws', async (t) => {
+  // its text is laid out apart while it fades (`groupFades`), from the first
+  // frame to the last, which `will-change` names it for
+  const doc = await holding(
+    t,
+    '<style>#a { background: #ffff00; transition: opacity 160ms linear }' +
+      '#p:hover #a { opacity: .2 }</style><p id="p">x <b id="a">word</b> y</p>',
+  );
+  const el = view(doc.node);
+  doc.hover('p');
+  await doc.at(32);
+  for (const [ms, opacity] of [
+    [64, 0.68],
+    [96, 0.52],
+  ]) {
+    const tree = treeOf(el);
+    await doc.at(ms);
+    assert.ok(
+      near(doc.style('a').opacity, opacity),
+      `at ${ms}ms: ${doc.style('a').opacity}`,
+    );
+    const drawn = await snapshot(doc.result, el);
+    assert.ok(treeOf(el) === tree, `built again at ${ms}ms`);
+    assert.strictEqual(
+      bytesApart(drawn, await rebuilt(doc.result, el)),
+      0,
+      `at ${ms}ms, not the pixels a build draws`,
+    );
+  }
+});
+
 test('what transitions and what does not: the first style nothing, a keyword at once, and a document that runs no animation none of it', async (t) => {
   const page =
     '<style>#a { width: 40px; height: 20px; opacity: .5;' +

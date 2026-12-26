@@ -8567,8 +8567,11 @@ shadows and selection drawn with it, its background, borders and outline, the
 inline-blocks and images on its lines, and a block inside it.
 All but the block are drawn on its block's lines, where a paragraph's text is
 one batch of glyphs that no context fades a part of, so each is faded on its
-own, the text in the colours it is set in, and its background shows through
-its text where a browser's group would not let it.
+own, the text in the colours it is set in.
+One with a background, a border or a shadow under its text, its own or an inline
+element's in it, is faded as the group it is, so that none of them shows through
+the text: it is laid out apart from the text around it and painted among the
+positioned boxes, as a browser paints it.
 The floats and positioned boxes in it are faded as an element's are, and a
 hover or an animation that changes its opacity sets its text again in the new
 colours where it is, as a change of colour does — `filter` (and

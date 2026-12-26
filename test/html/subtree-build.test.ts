@@ -3643,6 +3643,8 @@ metric(
             'z-index: 3',
             'z-index: 1',
             'opacity: .2',
+            // of an inline element, a group laid out apart (`groupFades`)
+            'opacity: .5; background: #ccddee',
             'transform: translate(6px, 2px)',
             '',
           ]);

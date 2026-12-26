@@ -13777,6 +13777,13 @@ and all, and re-inks every run under an inline box whose opacity changed
 is on the lines is faded where it is painted (`inlineFade`), and none of
 it may be text faded through the context's alpha, which ntk's glyphs do
 not take (`fadesGlyphs`).
+One with a ground under its text, its own or an inline box's in it, is a group
+instead (`groupFades`):
+laid out apart (`laidApart`), painted as a layer onto a surface
+(`paintFadedLines`), and what is in it kept at full strength by `inlineFade`.
+**What turns `laidApart` for an inline box is no restyle in place**, since only
+a layout sets its text apart: its own style, and in a faded box the ground of
+one inside it.
 
 **An inline element's filter is lent to what stands outside its lines**
 (`lendFilter`): a block that broke it and a float in it are painted by
