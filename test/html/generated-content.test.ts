@@ -413,8 +413,9 @@ metric(
       el.computedStyle(findById(el.document, id)!)!.display;
     const text = drawnText(el);
     assert.ok(text.includes('1. one 2. two'), text);
-    // once, however many pieces a block breaks it into
-    assert.strictEqual(text.split('\u2022').length - 1, 5, text);
+    // once, however many pieces a block breaks it into: `d`'s, the
+    // ::before's and the ruby's
+    assert.strictEqual(text.split('\u2022').length - 1, 3, text);
     assert.ok(/\u2022 four\s*five\s*six/.test(text), text);
     assert.ok(text.includes('\u2022 gx'), text);
     const c = boxOf(el, 'c') as unknown as { marker: { text: string } | null };
