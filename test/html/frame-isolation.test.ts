@@ -1273,38 +1273,54 @@ const VICTIM = `<title>victim-title</title>${script(`
   parent.postMessage('up', '*');
 `)}`;
 
-test("a sandboxed frame that compiles a text the page compiled is handed none of the page's: what its import() brings runs in the frame", async () => {
-  // V8 keeps a compiled text whichever context asks, its import() callback
-  // with it: the frame's module ran in the page, with all the page holds
-  const imports = "const imports = new Function('u', 'return import(u)');";
+test("a sandboxed frame that compiles the texts its page compiled runs what they import in itself, by eval, Function, a timer's string and an on… attribute", async () => {
+  // V8 keeps a compiled text whichever context asks, and whose import() it
+  // is with it: the frame's modules ran in the page, with all the page holds
+  const kinds = ['eval', 'Function', 'timer', 'attribute'];
+  const compile = `
+    (0, eval)('import(from + "?eval")');
+    Function('return import(from + "?Function")')();
+    setTimeout('import(from + "?timer")');
+    const el = document.createElement('p');
+    el.setAttribute('onclick', 'import(from + "?attribute")');
+    el.click();`;
+  const modules = (from: string, body: string) =>
+    Object.fromEntries(
+      kinds.map((kind) => [
+        `${from}?${kind}`,
+        {
+          body,
+          headers: [
+            ['content-type', 'text/javascript'],
+            ['access-control-allow-origin', '*'],
+          ] as [string, string][],
+        },
+      ]),
+    );
   const s = await scene(
     `${script(`
-      var secret = 'page-secret';
-      ${imports}
-      imports('https://app.test/mine.js').then(() => {
+      var secret = 'page-secret', from = 'https://app.test/mine.js', ran = 0;
+      function all() {
+        if (++ran < ${kinds.length}) return;
         const f = document.createElement('iframe');
         f.sandbox = 'allow-scripts';
         f.src = '${FRAME}';
         document.body.append(f);
-      });
+      }
+      ${compile}
     `)}`,
     {
-      'https://app.test/mine.js': "console.log('page module', secret);",
-      'https://evil.test/theirs.js': {
-        body: "console.log('frame module', typeof secret, self.origin);",
-        headers: [
-          ['content-type', 'text/javascript'],
-          ['access-control-allow-origin', '*'],
-        ],
-      },
-      [FRAME]: script(`
-        ${imports}
-        imports('https://evil.test/theirs.js').catch((e) => console.log('frame module', String(e)));
-      `),
+      ...modules('https://app.test/mine.js', 'all();'),
+      ...modules(
+        'https://other.test/theirs.js',
+        "console.log('by', import.meta.url.split('?')[1], typeof secret, self.origin);",
+      ),
+      [FRAME]: script(`var from = 'https://other.test/theirs.js'; ${compile}`),
     },
   );
-  assert.equal(await until(s, 'page module'), 'page-secret');
-  assert.equal(await until(s, 'frame module'), 'undefined null');
+  for (const kind of kinds) {
+    assert.equal(await until(s, `by ${kind}`), 'undefined null', kind);
+  }
 });
 
 test('the probe that finds nothing below finds a frame of the same origin', async () => {

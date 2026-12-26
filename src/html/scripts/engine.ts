@@ -183,17 +183,21 @@ await enableJspi();
 
 /**
  * V8 keeps what an indirect `eval` and the `Function` constructors compile by
- * its text and nothing else, whichever context asks: a second document that
- * ran `new Function('u', 'return import(u)')` was handed the first's, whose
- * `import()` is the first document's. The module ran in that document's realm,
- * with its URL and under its policies, whatever the origins of the two; and
- * where that document was gone it never settled. Two scripts of one document
- * shared one the same way, and so a base URL and a nonce. No callback can
- * say which context asked, and a page's `eval` cannot be wrapped and stay a
- * direct one, so the cache is turned off: a flag of the process's, set before
- * any page's context is made. What it costs is a compile where a page
- * evaluates one text again, some 3µs for a short one. Bun's JavaScriptCore
- * keeps none.
+ * its text and nothing else, whichever context asks, and what the text's own
+ * `import()` asks goes with it: the second document to compile a text was
+ * handed the first's, whose modules run in the first document's realm, under
+ * its URL and its policies, whatever the origins of the two; and where that
+ * document was gone the import never settled. Two scripts of one document
+ * shared one the same way, and so a base URL and a nonce. No callback can say
+ * which context asked, and a page's `eval` cannot be wrapped and stay a direct
+ * one, so the cache is turned off.
+ *
+ * **It is a flag of the whole process's**, the application's own code
+ * included, and set only here, as the engine loads for the first document that
+ * runs scripts: importing the package, or `<Html>`, sets nothing. What it costs
+ * is a compile where one text is evaluated again, some 3µs for a short one. A
+ * worker's thread is an isolate of its own, which shares no cache with its
+ * page. Bun's JavaScriptCore keeps none, and is left alone.
  */
 async function keepCompiledApart(): Promise<void> {
   if (isBun()) return;

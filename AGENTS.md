@@ -7058,13 +7058,16 @@ closes a way out a DOM binding opens by accident:
   `setPrototypeOwn`**, as `__becomeWorker` does.
 - **A text two documents compile is two functions**, which V8 has to be told
   (`keepCompiledApart`). It keeps what an indirect `eval` and `Function`
-  compile by the text alone, whichever context asks, its `import()` callback
-  with it: a sandboxed frame that ran the page's own `new Function('u',
-'return import(u)')` had its module run in the page. The callback cannot say
-  which context asked, and a page's `eval` cannot be wrapped and stay a direct
-  one, so `--no-compilation-cache` is set before any page's context is made.
-  **Anything new that is told of a script by what V8 hands back for it
-  (`_classic`, `_optionsOf`) stands on that flag.**
+  compile by the text alone, whichever context asks, and hands over with it
+  whose `import()` it is: a sandboxed frame's module ran in the page around
+  it. The callback cannot say which context asked, and a page's `eval` cannot
+  be wrapped and stay a direct one, so `--no-compilation-cache` is set before
+  any page's context is made. **That is a flag of the whole process's**, the
+  application's code included, so only `engine.ts` sets it, as the engine
+  loads, and nothing an app imports to show a document with scripts off may
+  reach it. Bun keeps no such cache, and nothing is set there. **Anything new
+  that is told of a script by what V8 hands back for it (`_classic`,
+  `_optionsOf`) stands on that flag.**
 - **A page's stacks are its own frames** (`stacks.ts`). Every task is
   entered from the host, and the runtime wrote every frame into an error's
   `stack`: any page read the user's home directory and the install's
