@@ -362,15 +362,17 @@ test('contain-intrinsic-size runs as one longhand a side: from auto and a length
   assert.deepStrictEqual(size('b'), [false, 20, false, 15], 'over');
 });
 
-test('a line height, and a tab size, run as one longhand: from a number to a length nothing runs, and under allow-discrete it goes over whole half way', async (t) => {
+test('a line height, a tab size and a text indent run as one longhand: from a number to a length nothing runs, and under allow-discrete it goes over whole half way', async (t) => {
   // a line height is a number and whether it is a length, and the number ran
   // from 4 to 14 lines (WPT's CSS2 line-height-interpolation)
   const doc = await holding(
     t,
     '<style>#w{padding:10px}' +
-      '#w div{font-size:20px;line-height:4;tab-size:4;' +
-      'transition:line-height 160ms linear,tab-size 160ms linear}' +
-      '#w:hover div{line-height:14px;tab-size:14px}' +
+      '#w div{font-size:20px;line-height:4;tab-size:4;text-indent:0 hanging;' +
+      'transition:line-height 160ms linear,tab-size 160ms linear,' +
+      'text-indent 160ms linear}' +
+      '#w:hover div{line-height:14px;tab-size:14px;' +
+      'text-indent:50px each-line}' +
       '#b{transition-behavior:allow-discrete !important}' +
       '#w #c{line-height:20px}#w:hover #c{line-height:40px}</style>' +
       '<div id="w"><div id="a"></div><div id="b"></div><div id="c"></div></div>',
@@ -387,8 +389,18 @@ test('a line height, and a tab size, run as one longhand: from a number to a len
     }
     return [style.lineHeight, style.lineHeightIsLength];
   };
+  const indent = (id: string) => {
+    const style = doc.style(id);
+    return [
+      style.textIndent,
+      style.textIndentHanging,
+      style.textIndentEachLine,
+    ];
+  };
   doc.hover('w');
   await after(48);
+  assert.deepStrictEqual(indent('a'), [50, false, true], 'at once');
+  assert.deepStrictEqual(indent('b'), [0, true, false], 'not yet');
   assert.deepStrictEqual(line('a'), [14, true], 'at once');
   assert.deepStrictEqual(line('b'), [4, false], 'not yet');
   const [length, isLength] = line('c');
