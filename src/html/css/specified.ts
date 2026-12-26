@@ -42,6 +42,7 @@ import { lengthIn, parseTransform, webkitLengths } from './transform.js';
 import { parseMathFactor } from './calc.js';
 import { parseFilter } from './filter.js';
 import {
+  POINTER_EVENTS,
   borderImageTakes,
   cascadeTakes,
   containerNamesOf,
@@ -870,6 +871,11 @@ export function specifiedValue(
       }
     }
     return undefined;
+  }
+  if (name === 'pointer-events') {
+    const word = value.trim().toLowerCase();
+    if (CSS_WIDE.test(word)) return undefined;
+    return word === 'none' || POINTER_EVENTS.has(word) ? word : null;
   }
   if (name === 'user-select' || name === '-webkit-user-select') {
     const word = value.trim().toLowerCase();

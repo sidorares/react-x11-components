@@ -804,6 +804,9 @@ export function slotFor(key: object): WindowSlot | null {
  *  after it, and what a page made and named by a URL. */
 const LOCAL = /^(about:blank([?#]|$)|blob:)/i;
 
+/** An address that matches `about:blank` (HTML 2.4.2). */
+const ABOUT_BLANK = /^about:blank(?:[?#]|$)/i;
+
 /** The origin of an address, or `fallback` for none: `about:blank` has one
  *  only by who sent the window there. */
 function originOfUrl(url: string, fallback = 'null'): string {
@@ -1039,6 +1042,10 @@ export class Popup implements HtmlPopup {
       } else {
         this._url = to;
         if (source) this._source = source;
+        // to `about:blank`, which no host loads where the window shows it
+        if (ABOUT_BLANK.test(to)) {
+          this.initial?.blankLoaded(() => this._url === to);
+        }
       }
     };
     return new Proxy({} as RunnerSeams, {
@@ -1096,9 +1103,7 @@ function startWindow(
   // at the address it was opened at where that is `about:blank` with a
   // query or a fragment, which no navigation goes to: the URL and history
   // update steps give the document that address (HTML, "window open steps")
-  const at = /^about:blank(?:[?#]|$)/i.test(popup.openedAt)
-    ? popup.openedAt
-    : 'about:blank';
+  const at = ABOUT_BLANK.test(popup.openedAt) ? popup.openedAt : 'about:blank';
   const blank = make(document, at, popup.seams(seams));
   popup.initial = blank;
   blank.openerPolicy = policy;

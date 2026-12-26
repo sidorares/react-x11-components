@@ -199,7 +199,7 @@ function spacingText(
   return `calc(${percent} ${fixed < 0 ? '-' : '+'} ${px(Math.abs(fixed), scale)})`;
 }
 
-function px(device: number, scale: number): string {
+export function px(device: number, scale: number): string {
   return `${digits6(device / scale)}px`;
 }
 
@@ -1584,7 +1584,8 @@ function cssomAt(
         ? overflowXY[0]
         : `${overflowXY[0]} ${overflowXY[1]}`,
     cursor: cursorText(style.cursor),
-    'pointer-events': style.pointerEvents,
+    'pointer-events':
+      style.passiveInherited['pointer-events'] ?? style.pointerEvents,
     'user-select': style.userSelect,
     isolation: style.isolation,
     'mix-blend-mode': style.mixBlendMode,
