@@ -183,3 +183,36 @@ test('an insertion at a caret leaves a run of no-break spaces as it is, and reba
     '<div>abc<br><br></div>',
   ]);
 });
+
+test('a deletion that leaves a line ending in a no-break space, or nothing on a line in an inline element, keeps the line as the browsers do', async () => {
+  // the line the <b> was on went with it, and the <br> after a no-break
+  // space, which holds the line by itself, stayed (WPT's
+  // delete-chars-following-collapsible-white-space)
+  const out = await inPage(
+    `function deleted(html, data, from, command) {
+       host.innerHTML = html;
+       var walk = document.createTreeWalker(host, 4), text;
+       while ((text = walk.nextNode()) && text.data != data);
+       getSelection().setBaseAndExtent(text, from, text, command ? from : text.length);
+       document.execCommand(command || 'delete');
+       return host.innerHTML;
+     }
+     return [
+       deleted('<p>abc</p><b> d</b>', ' d', 2, 'delete'),
+       deleted('<p>abc</p><i><b>d</b></i><p>e</p>', 'd', 0, 'forwardDelete'),
+       deleted('<p>abc</p><b>def</b><p>e</p>', 'def', 0),
+       deleted('<p>abc d<br></p>', 'abc d', 5, 'delete'),
+       deleted('<p>abc def<br></p>', 'abc def', 4),
+       deleted('<p>a<b>d</b>c</p>', 'd', 1, 'delete'),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    '<p>abc</p><b><br></b>',
+    '<p>abc</p><i><b><br></b></i><p>e</p>',
+    '<p>abc</p><b><br></b><p>e</p>',
+    '<p>abc&nbsp;</p>',
+    '<p>abc&nbsp;</p>',
+    // where the line holds more, nothing is put in
+    '<p>ac</p>',
+  ]);
+});

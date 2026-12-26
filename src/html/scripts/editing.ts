@@ -5657,6 +5657,32 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     return span;
   }
 
+  /** The outermost inline element around `node` that holds nothing but it,
+   *  or `node` where none does. */
+  function emptiedWrapper(node: Any): Any {
+    while (
+      isEditable(node.parentNode) &&
+      isInlineNode(node.parentNode) &&
+      node.parentNode.childNodes.length == 1
+    ) {
+      node = node.parentNode;
+    }
+    return node;
+  }
+
+  /** The `<br>` after a text a deletion left ending in a non-breaking
+   *  space, where it ends the block's last line, which the space holds by
+   *  itself: taken out, as the browsers leave a space before a `<br>` or a
+   *  non-breaking one with none (WPT's
+   *  delete-chars-following-collapsible-white-space). */
+  function dropPaddingAfterSpace(text: Any): void {
+    if (text.nodeType != 3 || !/\xa0$/.test(text.data)) return;
+    var next = text.nextSibling;
+    if (isEditable(next) && isExtraneousLineBreak(next)) {
+      next.parentNode.removeChild(next);
+    }
+  }
+
   /** `container` taken out where it holds nothing now, and each container
    *  above it that then holds nothing, up to `stop`. */
   function removeIfEmpty(container: Any, stop: Any): void {
@@ -5872,15 +5898,16 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       startNode.deleteData(startOffset, endOffset - startOffset);
 
       // a text emptied that was a line of its own leaves a `<br>` in its
-      // place (`heldALine`)
+      // place (`heldALine`), inside the inline elements it was in
       const parentOfText = startNode.parentNode;
+      const wrapper = parentOfText && emptiedWrapper(startNode);
       if (
         !startNode.length &&
         parentOfText &&
         heldALine(
-          startNode.previousSibling,
-          startNode.nextSibling,
-          parentOfText,
+          wrapper.previousSibling,
+          wrapper.nextSibling,
+          wrapper.parentNode,
         )
       ) {
         const br = document.createElement('br');
@@ -5897,6 +5924,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // "Canonicalize whitespace at (start node, start offset), with fix
       // collapsed space false."
       canonicalizeWhitespace(startNode, startOffset, false);
+      dropPaddingAfterSpace(startNode);
 
       // "If direction is "forward", call collapseToStart() on the context
       // object's Selection."
@@ -5962,6 +5990,21 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         !reachesInto(after)
       ) {
         parent_.insertBefore(document.createElement('br'), after);
+      } else if (!parent_.hasChildNodes() && isInlineNode(parent_)) {
+        // or one in inline elements that hold nothing else now, which hold
+        // the line with it
+        const holder = emptiedWrapper(parent_);
+        if (
+          heldALine(
+            holder.previousSibling,
+            holder.nextSibling,
+            holder.parentNode,
+          ) &&
+          !reachesInto(holder.previousSibling) &&
+          !reachesInto(holder.nextSibling)
+        ) {
+          parent_.appendChild(document.createElement('br'));
+        }
       }
 
       // "If the block node of parent has no visible children, and parent is
@@ -6031,6 +6074,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       startBlock == endBlock ||
       keepEndBlock
     ) {
+      if (startBlock == endBlock) dropPaddingAfterSpace(startNode);
       // the caret at the start of what is left of the block kept whole
       if (keepEndBlock && endBlock.parentNode) {
         getSelection().collapse(endBlock, 0);
