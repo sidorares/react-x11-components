@@ -26,6 +26,7 @@ import {
   XK_BACKSPACE,
   XK_DELETE,
   XK_DOWN,
+  XK_END,
   XK_ESCAPE,
   XK_LEFT,
   XK_RETURN,
@@ -15231,7 +15232,8 @@ test('a press a page cancels leaves the focus where it was, which is where it st
   await act(async () => fireEvent.char('x', { target: node }));
   await settle();
   await act(() => doc.run('say(t.value)'));
-  assert.ok(doc.text('out').endsWith('textx'), doc.text('out'));
+  // where a script's focus put the caret, the start of the text
+  assert.ok(doc.text('out').endsWith('xtext'), doc.text('out'));
 });
 
 test('a press a page cancels on what takes the focus leaves it where it was as well', async () => {
@@ -15501,7 +15503,8 @@ test('a key whose keydown, keypress or beforeinput listener hid its field types 
     ),
   );
   await settle();
-  assert.equal(doc.text('out'), 'v|v|v|vxy|true|false');
+  // a script's focus puts the caret at the start of the text
+  assert.equal(doc.text('out'), 'v|v|v|xyv|true|false');
 });
 
 test('a field a script focuses before its widget is mounted has the focus from then on, and the widget takes it however late it comes', async () => {
@@ -20873,6 +20876,7 @@ test('text the user selects in a field is the page’s select event', async (t) 
   await waitFor(() =>
     assert.ok((screen.getByRole('textbox') as DrawnNode).focused),
   );
+  await userEvent.key(XK_END);
   await userEvent.key(XK_LEFT, { modifiers: ['Shift'] });
   await userEvent.key(XK_LEFT, { modifiers: ['Shift'] });
   assert.strictEqual(
@@ -32241,6 +32245,27 @@ test('a CSS animation on a view timeline whose subject comes later is pending un
   assert.equal(
     await settled(doc, 'out', (t) => t !== '', 6000),
     '50px',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a page hears a drawing's CSS animation start and end", async () => {
+  // no frame of the document's samples a shape, so nothing was told (WPT's
+  // clip-path-animation-neutral-keyframe-svg-smil waits on the start)
+  const doc = await hosted(
+    '<style>@keyframes k { to { opacity: 0 } } rect { animation: k 40ms }</style>' +
+      '<svg width="50" height="50"><rect id="r" width="5" height="5"/></svg><p id="out"></p><script>' +
+      'var heard = [];' +
+      '["animationstart", "animationend"].forEach(function (type) {' +
+      '  document.addEventListener(type, function (e) {' +
+      '    heard.push(e.type + " " + e.target.id + " " + e.animationName);' +
+      '    if (type === "animationend") document.getElementById("out").textContent = heard.join();' +
+      '  });' +
+      '});</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 6000),
+    'animationstart r k,animationend r k',
     doc.logs.join('\n'),
   );
 });

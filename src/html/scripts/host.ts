@@ -384,12 +384,13 @@ import {
 } from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
-import { matchesSyntax, syntaxMatch, validSyntax } from '../css/syntax.js';
 import {
+  matchesSyntax,
   RELATIVE_LENGTH,
-  propertyRuleText,
-  readPropertyRule,
-} from '../css/property-rule.js';
+  syntaxMatch,
+  validSyntax,
+} from '../css/syntax.js';
+import { propertyRuleText, readPropertyRule } from '../css/property-rule.js';
 import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
@@ -1305,6 +1306,8 @@ export interface HandleInternals {
   svgComputed(element: Element): Record<string, string> | null;
   /** What a canvas's context asks of the fonts. */
   canvasText(): CanvasText | null;
+  /** The system colours the document's cascade has, for its canvases. */
+  systemColors?(): Map<string, string> | undefined;
   /** Where what a `<foreignObject>` holds was laid out in it. */
   foreignRect(element: Element): { object: Element; rect: Rect } | null;
   /** The CSS animations under way on an element, or on what it holds as
@@ -1436,12 +1439,24 @@ export interface HandleInternals {
   imagePixels?(
     element: Element,
     wide?: boolean,
+    unstyled?: boolean,
   ): {
     width: number;
     height: number;
     data: Uint8Array | Uint8ClampedArray;
     space?: 'display-p3';
   } | null;
+  /** The drawing an image element shows, drawn at a size and read back, or
+   *  null where it shows none (`HtmlViewNode.imagePixelsAt`). */
+  imagePixelsAt?(
+    element: Element,
+    width: number,
+    height: number,
+  ): Promise<{
+    width: number;
+    height: number;
+    data: Uint8Array;
+  } | null> | null;
   /** What a page reads of an `<img>`: `complete` and its kin
    *  (`HtmlViewNode.imageState`). */
   imageState(element: Element): {
@@ -2683,6 +2698,20 @@ function hasScripts(doc: Document): boolean {
   return false;
 }
 
+/** Whether a document holds a frame, an `<object>` or an `<embed>`, in its
+ *  shadow trees as much as in its own. */
+function hasFrames(doc: Document): boolean {
+  const stack: AnyNode[] = [...doc.children];
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if (!isTag(node)) continue;
+    if (/^(?:iframe|frame|object|embed)$/.test(tagOf(node))) return true;
+    stack.push(...node.children);
+    const root = shadowRootOf(node);
+    if (root) stack.push(...root.children);
+  }
+  return false;
+}
+
 /** Whether a drawing's document says something of its root's CSS box, which
  *  a picture of the drawing has none of. */
 const ROOT_BOX =
@@ -2798,10 +2827,16 @@ function closeShown(shown: HtmlShownNotification | null | undefined): void {
 }
 
 /** A colour a canvas is handed, its system colours and `light-dark()`s
- *  made the light scheme's, as a canvas, which is no element, has them. */
-function canvasColorValue(value: string): string {
+ *  made the light scheme's, as a canvas, which is no element, has them. The
+ *  system colours are the document's (`HtmlViewNode.systemColors`), so that
+ *  a canvas's `GrayText` is the one its page's text is set in, and Chrome's
+ *  where no document is drawn, in a worker. */
+function canvasColorValue(
+  value: string,
+  view: Partial<HandleInternals> | null,
+): string {
   let v = value.trim();
-  if (SYSTEM_COLOR.test(v)) v = systemColors(v, undefined);
+  if (SYSTEM_COLOR.test(v)) v = systemColors(v, view?.systemColors?.());
   if (LIGHT_DARK.test(v)) v = lightDark(v, 'light') ?? v;
   return v;
 }
@@ -4958,6 +4993,10 @@ export class DomHost {
       if (!this._disposed) this.entries?.call(entry, value);
     },
   });
+  /** Every address the media an element has was asked for at, its
+   *  redirects' among them, which says whether it is the page's to read
+   *  (`_imageClean`). */
+  private _mediaWay = new WeakMap<Element, string[]>();
   /** What each media element's source is being read for (`_mediaFetch`). */
   private _mediaFetches = new Map<
     Element,
@@ -9896,6 +9935,21 @@ export class DomHost {
         return cut;
       },
     ],
+    // an element asked for the pointer's capture (`setPointerCapture`)
+    [
+      'capture',
+      function (op, a, b, c, d) {
+        this._captureOf = this._node(a);
+        return null;
+      },
+    ],
+    // whether what asked for it was not taken out of the document since
+    [
+      'captureKept',
+      function (op, a, b, c, d) {
+        return this._captureOf !== null;
+      },
+    ],
     // a page came to listen for its selection's changes
     [
       'slotsHeard',
@@ -12929,6 +12983,36 @@ export class DomHost {
         return null;
       },
     ],
+    // the drawing an image element shows, drawn at the size a bitmap of it
+    // is asked for at (`createImageBitmap`): told as a decoded image is,
+    // and false where it shows no drawing the page may read
+    [
+      'imageRaster',
+      function (op, a, b, c, d) {
+        const id = Number(a);
+        const el = this._node(b) as Element;
+        const [width, height] = text(c).split(',').map(Number);
+        const drawn = this._imageDrawn(el);
+        if (!drawn?.imageState?.(el)?.response || !this._imageClean(el)) {
+          return false;
+        }
+        const raster = drawn.imagePixelsAt?.(el, width, height);
+        if (!raster) return false;
+        const tell = (size: string, data: string) => {
+          if (!this._disposed) {
+            this.entries?.call('__imageDecoded', [id, size, data, '']);
+          }
+        };
+        void raster.then(
+          (made) =>
+            made
+              ? tell(`${made.width},${made.height}`, base64Of(made.data))
+              : tell('', ''),
+          () => tell('', ''),
+        );
+        return true;
+      },
+    ],
     // a colour a page names, as straight RGBA bytes
     // a canvas's colours, read as CSS reads one (`css/color.ts`), which
     // keeps to its grammar where ntk's reader is lenient, and closes what
@@ -12936,7 +13020,7 @@ export class DomHost {
     [
       'color',
       function (op, a, b, c, d) {
-        const rgba = rgbaOf(canvasColorValue(text(a)));
+        const rgba = rgbaOf(canvasColorValue(text(a), this._seams.handle));
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
       },
     ],
@@ -12944,7 +13028,10 @@ export class DomHost {
     [
       'colorIn',
       function (op, a, b, c, d) {
-        const rgba = rgbaIn(canvasColorValue(text(a)), text(b));
+        const rgba = rgbaIn(
+          canvasColorValue(text(a), this._seams.handle),
+          text(b),
+        );
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
       },
     ],
@@ -12957,8 +13044,13 @@ export class DomHost {
       'canvasFilter',
       function (op, a, b, c, d) {
         return (
-          parseFilter(text(a), { em: 10, rem: 16, vw: 0, vh: 0, scale: 1 }) !==
-          undefined
+          parseFilter(canvasColorValue(text(a), this._seams.handle), {
+            em: 10,
+            rem: 16,
+            vw: 0,
+            vh: 0,
+            scale: 1,
+          }) !== undefined
         );
       },
     ],
@@ -12967,13 +13059,16 @@ export class DomHost {
     [
       'canvasFilterOf',
       function (op, a, b, c, d) {
-        const list = parseFilter(text(a), {
-          em: Number(b) || 10,
-          rem: 16,
-          vw: 0,
-          vh: 0,
-          scale: 1,
-        });
+        const list = parseFilter(
+          canvasColorValue(text(a), this._seams.handle),
+          {
+            em: Number(b) || 10,
+            rem: 16,
+            vw: 0,
+            vh: 0,
+            scale: 1,
+          },
+        );
         if (!colourFilter(list ?? null)) return '';
         // a `<filter>`'s region may reach anywhere on the canvas
         if (list?.some((f) => f.fn === 'url')) {
@@ -13007,13 +13102,16 @@ export class DomHost {
             m.length === 6 && m.every(Number.isFinite) ? m : null,
           );
         }
-        const list = parseFilter(text(a), {
-          em,
-          rem: 16,
-          vw: 0,
-          vh: 0,
-          scale: 1,
-        });
+        const list = parseFilter(
+          canvasColorValue(text(a), this._seams.handle),
+          {
+            em,
+            rem: 16,
+            vw: 0,
+            vh: 0,
+            scale: 1,
+          },
+        );
         const filter = colourFilter(list ?? null);
         if (!filter) return null;
         const bytes = Buffer.from(text(c), 'base64');
@@ -13058,7 +13156,7 @@ export class DomHost {
                   ...step,
                   color: /^currentcolor$/i.test(step.color)
                     ? 'black'
-                    : canvasColorValue(step.color),
+                    : canvasColorValue(step.color, this._seams.handle),
                 },
           );
           runSteps(data, width, height, steps);
@@ -13083,7 +13181,7 @@ export class DomHost {
     [
       'canvasColor',
       function (op, a, b, c, d) {
-        const value = canvasColorValue(text(a));
+        const value = canvasColorValue(text(a), this._seams.handle);
         const rgba = rgbaOf(value);
         if (!rgba) return '';
         const form = colorFormText(value);
@@ -16620,7 +16718,11 @@ export class DomHost {
           if (!this._imageClean(el)) return '';
           // its colours in Display P3 where `c` asks and the image has
           // colours past sRGB, as `w,h,display-p3|base64`
-          const px = this._imageDrawn(el)?.imagePixels?.(el, c === 'wide');
+          const px = this._imageDrawn(el)?.imagePixels?.(
+            el,
+            c === 'wide',
+            d === true,
+          );
           if (!px) return '';
           const space = px.space ? `,${px.space}` : '';
           const { buffer, byteOffset, length } = px.data;
@@ -19339,6 +19441,21 @@ export class DomHost {
     }
   }
 
+  /** What asked for the pointer's capture last, until a script takes it out
+   *  of the document: put back in the same call, it has lost the capture all
+   *  the same (Pointer Events 3, 10.5). */
+  private _captureOf: AnyNode | null = null;
+  private _captureOut(removed: readonly AnyNode[]): void {
+    let at = this._captureOf;
+    while (at) {
+      if (removed.includes(at)) {
+        this._captureOf = null;
+        return;
+      }
+      at = at instanceof ShadowRoot ? at.host : at.parent;
+    }
+  }
+
   /** Whether what a script took out held the focused element: it lost the
    *  focus as it went (`_focusFixedUp`). */
   private _focusRemoved(removed: readonly AnyNode[]): void {
@@ -19377,6 +19494,7 @@ export class DomHost {
     this._tell(parent, change);
     if (removed.length) {
       if (!this._moving) this._focusRemoved(removed);
+      if (!this._moving && this._captureOf) this._captureOut(removed);
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();
       for (const node of removed) forgetParsedForms(node);
@@ -22804,6 +22922,10 @@ export class DomHost {
     // — and where a service worker can have it for a client, which a secure
     // page's frame of its own origin is, whether or not a scope holds it yet:
     // its `navigator` has to answer for it, and it can be claimed
+    // — and where it is another origin's and holds frames, which this realm
+    // loads none of (`_holdsFrames`): a scriptless page of another origin
+    // showed each frame in it blank (WPT's
+    // svg-filter-render-cross-origin-frame-in-cross-origin-frame)
     this._s.sandboxes.set(doc, sandbox);
     const read = this._frameMarkup.get(doc);
     this._frameMarkup.delete(doc);
@@ -22817,7 +22939,11 @@ export class DomHost {
         (!!this._seams.serviceWorkers &&
           this._secureContext() &&
           !(sandbox & SB_ORIGIN) &&
-          this._sameOrigin(address)));
+          this._sameOrigin(address)) ||
+        (!(sandbox & SB_ORIGIN) &&
+          address !== 'about:srcdoc' &&
+          !this._sameOrigin(address) &&
+          hasFrames(doc)));
     if (realm) this._s.realms.add(doc);
     // its scripts run as its parser meets them, seeing what came before
     // them and no more (HTML 13.2.6.4.8), so its markup is read by the view
@@ -28112,7 +28238,8 @@ export class DomHost {
    * from, whose type is believed where the store knows it — a service
    * worker's answer, or a CORS request's — and by where it came from in the
    * end where not. A video has its pixels in no case (`drawnPixels`), so one
-   * that says it asked by CORS is taken at its word.
+   * that says it asked by CORS is taken at its word, and any other goes by
+   * the addresses its fetch went through.
    */
   private _imageClean(el: Element): boolean {
     if (el.name !== 'video') {
@@ -28126,7 +28253,8 @@ export class DomHost {
       );
     }
     if (el.attribs.crossorigin !== undefined) return true;
-    return this._ownImage(this._resolve(el.attribs.src ?? ''));
+    const way = this._mediaWay.get(el) ?? [this._resolve(el.attribs.src ?? '')];
+    return way.every((url) => this._ownImage(url));
   }
 
   /** Whether what came from `url` is this document's own to read: its
@@ -28787,9 +28915,12 @@ export class DomHost {
       // is, which WPT's fetch/metadata element-audio and element-video hold
       // to in their downgrade-upgrade chain, where that port answers no TLS
       const first = url;
+      const way = [url];
+      this._mediaWay.set(el, way);
       const nextHop = (to: string): string | null => {
         let next = this.csp.upgrade(to);
         if (upgraded && insecureUrl(next)) next = upgradedUrl(next);
+        way.push(next);
         return this.csp.request({ url: first, destination }, el, [next])
           ? next
           : null;
@@ -28880,6 +29011,7 @@ export class DomHost {
           tell('failed');
           return;
         }
+        way.push(response.url || url);
         clock.hops.push({
           url: response.url || url,
           sent: clock.start,

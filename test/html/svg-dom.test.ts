@@ -685,6 +685,21 @@ test("getComputedStyle answers SVG's properties for every element, from rules, s
   );
 });
 
+test("a drawing's CSS animations are listed and sought as a box's are", async () => {
+  // no frame of the document's samples a shape, so `getAnimations()` listed
+  // one only where its style had been read (WPT's
+  // clip-path-animation-svg-zoom)
+  assert.deepEqual(
+    await run(
+      'const a = document.getAnimations(); const at = (ms) => { a[0].currentTime = ms; return getComputedStyle(a[0].effect.target).fill; };' +
+        'return [a.length, a[0].animationName, a[0].effect.target.id, a[1].effect.target.id, a[0].playState, at(500), at(250)];',
+      '<style>@keyframes k { from { fill: rgb(0, 0, 0) } to { fill: rgb(200, 100, 0) } } #a, #b { animation: k 1s linear paused }</style>' +
+        '<g id="b"><rect id="a" width="5" height="5"/></g>',
+    ),
+    [2, 'k', 'b', 'a', 'paused', 'rgb(100, 50, 0)', 'rgb(50, 25, 0)'],
+  );
+});
+
 test('currentcolor is inherited as a keyword by a paint, and marker reads as its three', async () => {
   // CSS Color 4, 9.2; WPT's stop-color-inheritance-currentcolor and
   // marker-computed

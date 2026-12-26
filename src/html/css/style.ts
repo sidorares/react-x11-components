@@ -73,7 +73,7 @@ import {
   readFamilies,
   resolutionOf,
 } from './parse.js';
-import { requestKeyed } from '../url.js';
+import { corsOfKey, requestKeyed } from '../url.js';
 import { readString } from './grammars.js';
 import type { FamilyName } from './parse.js';
 import { decodesImageType } from '../image-types.js';
@@ -794,6 +794,12 @@ export function drawingClipOf(
     } else return null;
   }
   return shape ? { shape, box } : null;
+}
+
+/** A `clip-path`'s value as `parseClipPath` reads it, null for none and for
+ *  what is no value. */
+export function clipPathOf(value: string, ctx: UnitContext): ClipPath | null {
+  return parseClipPath(value, ctx) ?? null;
 }
 
 /**
@@ -8188,12 +8194,25 @@ export function masked(style: ComputedStyle): boolean {
  * SVG `<mask>` element in the document rather than an image to fetch (CSS
  * Masking 1, 7.1), and is never asked for — a gradient, or none, for an
  * image function this does not draw. Undefined where it is no image at all.
+ * One to fetch is asked for by CORS whatever its url says (6.1), so another
+ * origin's that does not let the page have it masks as an image that failed
+ * does: its layer is transparent (7.2).
  */
 function maskImageOf(
   text: string,
   ctx: UnitContext,
 ): BackgroundImage | undefined {
-  return backgroundImageOf(text, ctx);
+  const image = backgroundImageOf(text, ctx);
+  if (typeof image === 'string') return byCors(image);
+  return image && 'url' in image ? { ...image, url: byCors(image.url) } : image;
+}
+
+/** A store's key for an image asked for by CORS, in the mode its url says
+ *  where it says one (`requestKeyed`). */
+function byCors(key: string): string {
+  if (!/^https?:/i.test(key)) return key;
+  const { url, mode, ...request } = corsOfKey(key);
+  return mode ? key : requestKeyed(url, { ...request, mode: 'anonymous' });
 }
 
 /**
@@ -15473,7 +15492,10 @@ const TRY_ORDERS =
 const DASHED = /^--(?:[\w\u0080-\uffff-]|\\.)+$/;
 
 /** A list of `animation-timeline` values, or null for none. */
-function timelinesOf(value: string, ctx: UnitContext): TimelineRef[] | null {
+export function timelinesOf(
+  value: string,
+  ctx: UnitContext,
+): TimelineRef[] | null {
   const out: TimelineRef[] = [];
   for (const part of splitCommas(value)) {
     const v = part.trim();
