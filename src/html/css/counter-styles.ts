@@ -339,40 +339,60 @@ function additive(pairs: string): [number, string][] {
 }
 
 /**
- * A Japanese or Korean longhand style over -9999 to 9999 as its
- * `@counter-style` rule has it (7.1.1): each thousand, hundred and ten a
- * digit and its marker — without the digit where it is one, in the
- * informal styles — and each unit a digit. Past its range a Korean one is
- * written in decimal, as browsers write it, where the rule says
- * `cjk-decimal`.
+ * A Japanese or Korean longhand style: each thousand, hundred and ten a digit
+ * and its marker — without the digit where it is one, in the informal styles
+ * — and each unit a digit (7.1.1). Past 9999, where its `@counter-style` rule
+ * ends, it is written as the language writes it, in groups of four digits
+ * each with its group's marker, as the Chinese ones are and as WPT's
+ * `*-extended-range` tests have it: a Korean one with a space between its
+ * groups, the informal one's ten thousand with no digit where it is one.
  */
 function longhand(
   digits: string,
   markers: string,
+  groups: string,
   dropOne: boolean,
   suffix: string,
   negative: string,
-  fallback = 'cjk-decimal',
 ): CounterStyleRule {
   const digit = [...digits];
   const marker = [...markers];
-  const tuples: [number, string][] = [];
-  for (let place = 3; place >= 1; place -= 1) {
-    for (let d = 9; d >= 1; d -= 1) {
-      const lead = d === 1 && dropOne ? '' : digit[d];
-      tuples.push([d * 10 ** place, lead + marker[place - 1]]);
+  const group = [...groups];
+  const korean = suffix === ', ';
+  const four = (value: number): string => {
+    let out = '';
+    for (let place = 3; place >= 0; place -= 1) {
+      const d = Math.floor(value / 10 ** place) % 10;
+      if (d === 0) continue;
+      if (place === 0) out += digit[d];
+      else out += (d === 1 && dropOne ? '' : digit[d]) + marker[place - 1];
     }
-  }
-  for (let d = 9; d >= 0; d -= 1) tuples.push([d, digit[d]]);
+    return out;
+  };
   return {
-    system: 'additive',
-    range: range(-9999, 9999),
-    additive: tuples,
+    algorithm: (n) => {
+      if (n === 0) return digit[0];
+      const parts: string[] = [];
+      let rest = n;
+      for (let g = 0; rest > 0; g += 1) {
+        const value = rest % 10000;
+        rest = Math.floor(rest / 10000);
+        if (value === 0) continue;
+        const bare = korean && dropOne && g === 1 && value === 1;
+        parts.unshift((bare ? '' : four(value)) + (g ? group[g - 1] : ''));
+      }
+      return parts.join(korean ? ' ' : '');
+    },
+    range: BELOW_10_16,
     suffix,
     negative: [negative, ''],
-    fallback,
+    fallback: korean ? 'decimal' : 'cjk-decimal',
   };
 }
+
+/** Below 10^16 — as near as a double comes to 10^16 - 1 — past which a
+ *  longhand style has no marker for a group. */
+const BELOW_10_16 = range(-9999999999999998, 9999999999999998);
 
 /**
  * A Chinese longhand style (7.1.2, the extended implementation browsers
@@ -434,8 +454,7 @@ function chinese(
       }
       return out;
     },
-    // below 10^16 — as near as a double comes to 10^16 - 1
-    range: range(-9999999999999998, 9999999999999998),
+    range: BELOW_10_16,
     suffix: '、',
     negative: [negative, ''],
     fallback: 'cjk-decimal',
@@ -618,21 +637,35 @@ const PREDEFINED = new Map<string, CounterStyleRule>([
   ],
   [
     'japanese-informal',
-    longhand('〇一二三四五六七八九', '十百千', true, '、', 'マイナス'),
+    longhand(
+      '〇一二三四五六七八九',
+      '十百千',
+      '万億兆',
+      true,
+      '、',
+      'マイナス',
+    ),
   ],
   [
     'japanese-formal',
-    longhand('零壱弐参四伍六七八九', '拾百阡', false, '、', 'マイナス'),
+    longhand(
+      '零壱弐参四伍六七八九',
+      '拾百阡',
+      '萬億兆',
+      false,
+      '、',
+      'マイナス',
+    ),
   ],
   [
     'korean-hangul-formal',
     longhand(
       '영일이삼사오육칠팔구',
       '십백천',
+      '만억조',
       false,
       ', ',
       '마이너스 ',
-      'decimal',
     ),
   ],
   [
@@ -640,10 +673,10 @@ const PREDEFINED = new Map<string, CounterStyleRule>([
     longhand(
       '零一二三四五六七八九',
       '十百千',
+      '萬億兆',
       true,
       ', ',
       '마이너스 ',
-      'decimal',
     ),
   ],
   [
@@ -651,10 +684,10 @@ const PREDEFINED = new Map<string, CounterStyleRule>([
     longhand(
       '零壹貳參四五六七八九',
       '拾百仟',
+      '萬億兆',
       false,
       ', ',
       '마이너스 ',
-      'decimal',
     ),
   ],
   [
