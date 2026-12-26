@@ -878,6 +878,8 @@ const NUMERIC = new Set([
   'r',
   'rx',
   'ry',
+  // where both are lengths, and no keyword of a size
+  'font-size',
 ]);
 
 /** A shape's property `q` of the way from `a` to `b`, as CSS interpolates
