@@ -12728,6 +12728,12 @@ export class Cascade {
         timeline.dropTransitions(el, 'backdrop');
       }
     }
+    // one that is no list item has no `::marker`, and what its marker ran is
+    // over (CSS Animations 1, 3; CSS Transitions 1, 3)
+    if (own && target !== null && timeline && style.display !== 'list-item') {
+      if (!timeline.empty) timeline.drop(el, 'marker');
+      timeline.dropTransitions(el, 'marker');
+    }
     // which faces of the document's own families this family, weight and
     // slant ask for — known only now, with all three computed
     this._families?.note(style);

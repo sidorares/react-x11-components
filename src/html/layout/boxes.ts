@@ -1770,6 +1770,11 @@ export interface BuildOptions {
   };
 }
 
+/** The style of a list item's `::marker` a rule leaves with nothing to
+ *  draw, `content: ""` say, by the item's box: there, and no marker of the
+ *  box's (`Box.marker`). */
+export const UNDRAWN_MARKERS = new WeakMap<Box, ComputedStyle>();
+
 /** A style with `content-visibility: hidden`'s skipping and the size
  *  containment it brings taken off, for what a page measures in what it
  *  skips (`Builder.runSkipped`). */
@@ -5929,6 +5934,9 @@ class Builder {
         };
         if (flush) box.marker.flush = true;
       }
+      // one whose `content` is nothing to draw has a style all the same,
+      // which its transitions start from
+      else if (markerStyle) UNDRAWN_MARKERS.set(box, markerStyle);
       this._noteReads(box);
     }
     const childInFlex =

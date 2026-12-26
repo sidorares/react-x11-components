@@ -29863,6 +29863,31 @@ test("a custom element registry is fixed where an element is made: none under cu
   );
 });
 
+test("getAnimations() lists what a ::marker and a ::backdrop run, and a list item that is one no longer has its marker's cancelled", async () => {
+  // WPT's css-animations/dialog-backdrop-animation and Document-
+  // getAnimations, and css-transitions/non-rendered-element-004
+  const doc = await hosted(
+    '<style>@keyframes k { from { font-size: 10px } to { font-size: 20px } } #l { display: list-item } .m::marker { content: ""; background: red; animation: k 100s; color: red; transition: color 100s } .n::marker { color: green; } dialog::backdrop { animation: k 100s }</style>' +
+      '<div id="l"></div><dialog id="d"></dialog><p id="out"></p><script>' +
+      'var l = document.getElementById("l"), d = document.getElementById("d"), said = [];' +
+      'function list(el) { said.push(el.getAnimations({ subtree: true }).map(function (a) { return a.effect.pseudoElement + (a.transitionProperty || a.animationName); }).join() || "none"); }' +
+      'l.className = "m"; list(l);' +
+      'getComputedStyle(l).color; l.className = "m n"; list(l);' +
+      'd.showModal(); list(d); d.close(); list(d);' +
+      'var told = 0; l.addEventListener("transitioncancel", function (e) { told += e.pseudoElement === "::marker" ? 1 : 10; });' +
+      'requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '  l.style.display = "block"; list(l);' +
+      '  (function wait(n) { if (n && !told) return requestAnimationFrame(function () { wait(n - 1); });' +
+      '    said.push(told); document.getElementById("out").textContent = said.join(" "); })(120); }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '::markerk ::markercolor,::markerk ::backdropk none none 1',
+    doc.logs.join('\n'),
+  );
+});
+
 test('getAnimations() lists a CSS transition under way as a CSSTransition, before the CSS animations', async () => {
   const doc = await hosted(
     '<style>#t { opacity: 1; transition: opacity 20s 1s, margin 30s; animation: spin 10s }' +
