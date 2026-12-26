@@ -15681,14 +15681,17 @@ an annotation of it would be** (`fixUpRuby`, `placeRuby`, `placeMarks`).
 The cascade keeps a ruby's boxes `inline`, with `rubyKind` saying which
 they are, and the fix-up pairs what a ruby holds into atomic inlines, one
 a column (`RUBY_COLUMNS`): an anonymous block for the base and one for
-each annotation level, the base first. So the box tree, the line breaker
-and the intrinsic widths know nothing of ruby; only three things do. A
+each annotation level, the base first. So the box tree and the intrinsic
+widths know nothing of ruby; only four things do. A
 column is laid out as any inline-block and then `placeRuby` moves its
 annotations against the edge of the base's font and makes it as tall as
 they reach, after every `layoutAtomic`, the one `layoutOwn` keeps among
 them, which is why it moves each block by how far it is from where it
 goes. `ownBaseline` asks the base for a column's, since its last line is
-an annotation's. And an annotation that is in no ruby is wrapped in one
+an annotation's. A line breaks beside a column only where it may between
+the letters of the base and of what is beside it (`columnText`, `runsOn`),
+where an atomic has a place to break either side: **anything new that asks
+whether a line may break at an atomic asks `columnText` first**. And an annotation that is in no ruby is wrapped in one
 (`wrapAnnotations`), but in a column's own blocks (`ANNOTATION_HOLDERS`)
 and in a `ruby-text-container`, or the fix-up wraps its own work for good.
 Three things are load-bearing. **The base is before its annotations in a

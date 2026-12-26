@@ -2836,12 +2836,19 @@ function layLinesOf(
       // (`breakDecider`): a `nowrap` row of inline-blocks overflows, as a
       // carousel's does, and does not wrap
       // and none after a character that keeps it beside what follows
-      // (`ATOMIC_GLUE`)
+      // (`ATOMIC_GLUE`), nor beside a ruby where there is none between its
+      // base and the text there (`columnText`)
+      const text = columnText(box);
+      const held = text
+        ? heldAfter(lineItems, index + 1, text, fonts, lineBase, breaksAnywhere)
+        : 0;
       if (
         open.x !== open.indent &&
-        open.x + pendingWidth + outer > roomWidth + FIT_SLACK &&
+        open.x + pendingWidth + outer + held > roomWidth + FIT_SLACK &&
         wraps(breakDecider(lineItems, index, box, block).style) &&
-        !open.glued
+        !open.glued &&
+        (!text ||
+          breaksAfterLine(open, style, fonts, lineBase, text, breaksAnywhere))
       ) {
         close();
         continue;
@@ -3121,8 +3128,29 @@ function layLinesOf(
     // Where the segment has no such place, the word is the line's first,
     // and is measured with what it runs into (below). A word that ends in
     // white space hangs it, and its edges after it with it.
+    // And a ruby is the text of its base to a line, so an opening bracket
+    // goes with one after it as with a letter.
     let glued = 0;
+    const column =
+      !wrapped && wraps(style) ? rubyAt(lineItems, segment.nextIndex) : null;
+    const ruby = column
+      ? column.width +
+        heldAfter(
+          lineItems,
+          column.next,
+          column.text,
+          fonts,
+          lineBase,
+          breaksAnywhere,
+        )
+      : 0;
     if (
+      column &&
+      first.width + ruby > room + FIT_SLACK &&
+      runsOn(segment.runs, column.text, fonts, lineBase, breaksAnywhere)
+    ) {
+      glued = ruby;
+    } else if (
       !wrapped &&
       wraps(style) &&
       lineItems[segment.nextIndex]?.kind === 'edge' &&
@@ -3223,12 +3251,24 @@ function layLinesOf(
     // after an inline-block, or after a float it was cut at, was its first
     // letter at the line's end and the rest on the next.
     // An atomic's break after it is none before a character that keeps the
-    // two together (`ATOMIC_GLUE`)
+    // two together (`ATOMIC_GLUE`), and after a ruby it is where there is
+    // one after its base's text
+    // An edge that closes an inline box around it is no place of its own.
+    let end = open.order.length - 1;
+    while (open.order[end]?.kind === 'edge') end -= 1;
+    const last = open.order[end];
     const startsLine =
       wraps(style) &&
       (open.hang > 0 ||
-        (open.order[open.order.length - 1]?.kind === 'atomic' &&
-          !ATOMIC_GLUE.test(charAt(segment.runs, first.start))));
+        (last?.kind === 'atomic' &&
+          !ATOMIC_GLUE.test(charAt(segment.runs, first.start)) &&
+          !runsOn(
+            columnText(last.item.box),
+            sliceRuns(segment.runs, first.start, runsLength(segment.runs)),
+            fonts,
+            lineBase,
+            breaksAnywhere,
+          )));
     if (
       !isEmpty(open) &&
       (pendingWidth > 0
@@ -4753,7 +4793,9 @@ function breaksAfterLine(
   for (let i = open.order.length - 1; i >= 0; i -= 1) {
     const placed = open.order[i];
     if (placed.kind === 'edge') continue;
-    if (placed.kind === 'atomic') return true;
+    if (placed.kind === 'atomic') {
+      return !runsOn(columnText(placed.item.box), next, fonts, base, anywhere);
+    }
     const text = placed.item;
     const runs = LAYOUT_RUNS.get(text.layout);
     if (!runs || (runs.length > 0 && typeof runs[0] === 'number')) return true;
@@ -4761,6 +4803,111 @@ function breaksAfterLine(
     return breaksBetween(fonts, base, runs as TextRun[], end, next, anywhere);
   }
   return true;
+}
+
+/**
+ * A ruby column's base's text, which is what a line breaks beside: a column
+ * is an atomic inline here, with a place to break before it and after it,
+ * and a ruby is none to CSS, whose line may break beside one only where it
+ * may between the letters there (CSS Ruby 1, 3.2). So an opening bracket
+ * stays before it and a closing one after. Null for any other atomic, and
+ * for a base that holds more than text.
+ */
+function columnText(box: Box): TextRun[] | null {
+  const base = RUBY_COLUMNS.get(box)?.base;
+  if (!base) return null;
+  const runs: TextRun[] = [];
+  const gather = (at: Box): boolean =>
+    at.children.every((child) => {
+      if (child.outOfFlow || child.isFloat) return true;
+      if (child.kind === 'inline') return gather(child);
+      if (child.kind !== 'text') return false;
+      if (child.text) runs.push(runFor(child.text, child.style, child.el));
+      return true;
+    });
+  return gather(base) && runs.length ? runs : null;
+}
+
+/** Two ideographs, or a kana that may start a line after one: a line may
+ *  break between them whatever the engine, which most rubies are among. */
+const IDEOGRAPH_OR_KANA =
+  /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u;
+const KEEPS_OFF_START =
+  /^[々〻ぁぃぅぇぉっゃゅょゎゕゖゝゞァィゥェォッャュョヮヵヶㇰ-ㇿヽヾー]$/u;
+
+/** Whether no line may break between two texts beside each other, one of
+ *  them a ruby's base; not where either is none (`columnText`). */
+function runsOn(
+  before: readonly TextRun[] | null,
+  after: readonly TextRun[] | null,
+  fonts: FontsLike,
+  base: Record<string, unknown>,
+  anywhere: boolean,
+): boolean {
+  if (!before || !after) return false;
+  const end = runsLength(before);
+  const next = charAt(after, 0);
+  if (
+    IDEOGRAPH_OR_KANA.test(charAt(before, end - 1)) &&
+    IDEOGRAPH_OR_KANA.test(next) &&
+    !KEEPS_OFF_START.test(next)
+  ) {
+    return false;
+  }
+  return !breaksBetween(fonts, base, before, end, after, anywhere);
+}
+
+/** The text of the ruby column that is next from `from` on, past the edges
+ *  of inline boxes and the floats before it, how wide it is with those
+ *  edges, and what is after it. Null where something else is next. */
+function rubyAt(
+  items: readonly Item[],
+  from: number,
+): { text: TextRun[]; width: number; next: number } | null {
+  let edges = 0;
+  for (let i = from; i < items.length; i += 1) {
+    const item = items[i];
+    if (item.kind === 'float') continue;
+    if (item.kind === 'edge') {
+      edges += item.width;
+      continue;
+    }
+    if (item.kind !== 'atomic') return null;
+    const { box } = item;
+    const text = columnText(box);
+    const outer = box.width + box.marginLeft + box.marginRight;
+    return text && { text, width: edges + outer, next: i + 1 };
+  }
+  return null;
+}
+
+/** How wide what follows a ruby column is up to where a line may first break:
+ *  the columns after it whose text runs on from its own, and the text after
+ *  those up to its first place to break. */
+function heldAfter(
+  items: readonly Item[],
+  from: number,
+  column: readonly TextRun[],
+  fonts: FontsLike,
+  base: Record<string, unknown>,
+  anywhere: boolean,
+): number {
+  let width = 0;
+  let text = column;
+  for (;;) {
+    const ruby = rubyAt(items, from);
+    if (!ruby) break;
+    if (!runsOn(text, ruby.text, fonts, base, anywhere)) return width;
+    width += ruby.width;
+    ({ text, next: from } = ruby);
+  }
+  const after = textAfterEdges(items, from);
+  if (!after || !runsOn(text, after, fonts, base, anywhere)) return width;
+  const [first] = fonts.layout(after, base, {
+    maxWidth: MIN_CONTENT_WIDTH,
+    overflowWrap: 'normal',
+  }).lines;
+  return width + (first?.width ?? 0);
 }
 
 /**

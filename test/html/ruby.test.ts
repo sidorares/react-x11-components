@@ -103,6 +103,51 @@ metric(
   },
 );
 
+metric(
+  "a line breaks beside a ruby only where it may beside its base's letters",
+  async () => {
+    // a column was an atomic, with a place to break either side of it, so an
+    // opening bracket was left at a line's end and a closing one began the
+    // next (WPT's line-break-around-ruby-001 and ruby-line-breaking-002)
+    const ruby = '<ruby>漢<rt>k</rt></ruby>';
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;font:20px/2 monospace;width:2.2ch}' +
+        '</style>' +
+        `<p id="open">あ（${ruby}か</p>` +
+        `<p id="close">あ${ruby}）か</p>` +
+        `<p id="both" style="width:3.2ch">あ（${ruby}）か</p>` +
+        `<p id="edge">あ（<i style="padding:0 1px">${ruby}</i>か</p>` +
+        // and between two bases: ideographs part, a word does not
+        `<p id="kanji">あ<ruby>漢<rt>k</rt>字<rt>j</rt></ruby></p>` +
+        `<p id="word" style="width:6.2ch">to <ruby>mi<rt>k</rt>le<rt>j</rt></ruby>s</p>`,
+    );
+    const el = view(node);
+    const starts = (id: string) => {
+      const box = boxIn(el, id);
+      const text = el.textContent();
+      return (box.lines as LineBox[]).map((line) => {
+        const [first] = [
+          ...line.texts.map((t) => ({
+            x: t.drawX,
+            text: text.slice(t.textStart, t.textEnd).trim(),
+          })),
+          ...line.atomics.map(({ box: column }) => ({
+            x: column.x,
+            text: textIn(parts(column as never).base),
+          })),
+        ].sort((a, b) => a.x - b.x);
+        return first.text.slice(0, 1);
+      });
+    };
+    assert.deepStrictEqual(starts('open'), ['あ', '（', 'か']);
+    assert.deepStrictEqual(starts('close'), ['あ', '漢', 'か']);
+    assert.deepStrictEqual(starts('both'), ['あ', '（', 'か']);
+    assert.deepStrictEqual(starts('edge'), ['あ', '（', 'か']);
+    assert.deepStrictEqual(starts('kanji'), ['あ', '字']);
+    assert.deepStrictEqual(starts('word'), ['t', 'm']);
+  },
+);
+
 metric('ruby-position: under puts the annotation below its base', async () => {
   const { node } = await render(
     '<p id=p style="font: 20px/1 sans-serif"><ruby style="ruby-position: under">b<rt>c</rt></ruby></p>',
