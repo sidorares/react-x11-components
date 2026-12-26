@@ -7893,7 +7893,9 @@ function wordSpaced(
     });
   };
   let from = 0;
-  for (const m of text.matchAll(/[ \u00A0]+/g)) {
+  // with the marks on the last of them, which are one letter with it: the
+  // room goes after them (WPT's word-spacing-combining-mark-001)
+  for (const m of text.matchAll(/[ \u00A0]+\p{M}*/gu)) {
     push(from, m.index, 0);
     push(m.index, m.index + m[0].length, spacing);
     from = m.index + m[0].length;
