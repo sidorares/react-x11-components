@@ -8745,6 +8745,24 @@ test("a page's own formatter is handed its frames, and nothing of the host's", a
   }
 });
 
+test('an inline async module that does not parse is told in its turn, after the one put in before it has run', async () => {
+  // WPT's module/inline-async-inserted-execorder
+  const doc = await hosted(
+    '<p id="out"></p><script>var r = [];' +
+      'window.addEventListener("error", function () { r.push("error"); });' +
+      'var put = function (text) { var s = document.createElement("script");' +
+      '  s.type = "module"; s.async = true; s.textContent = text; document.head.append(s); };' +
+      'put("r.push(\'ran\');"); r.push("put"); put("+++++"); r.push("put");' +
+      'queueMicrotask(function () { r.push("microtask"); });' +
+      'setTimeout(function () { document.getElementById("out").textContent = r.join(); }, 50);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (s) => s !== ''),
+    'put,put,microtask,ran,error',
+  );
+});
+
 test('a module that throws, runs away or does not parse is reported, and the page goes on', async (t) => {
   // the page's time held: only the ceiling stops a task, and only the module
   // that runs away runs into it. Counted on the wall clock, a task a busy
