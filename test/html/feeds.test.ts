@@ -382,6 +382,7 @@ function feedFor(time = 0) {
   let served = 0;
   const unserved: string[] = [];
   const feeds = new Feeds({
+    plays: () => true,
     show: (_el, url, at) => void shown.push([url, at]),
     serve: (_token, route) => {
       served += 1;
@@ -853,9 +854,13 @@ const PAGE_URL = 'https://example.test/watch';
  * its scripts run, the player reading HLS and MP4 (`canPlayType`), and
  * `files` its `fetch` answers, by the last part of the URL.
  */
-async function mount(source: string, files: Record<string, Uint8Array>) {
+async function mount(
+  source: string,
+  files: Record<string, Uint8Array>,
+  player = true,
+) {
   const app = createMockApp();
-  const players = fakeMediaPlayers(app);
+  const players = (player ? fakeMediaPlayers(app) : null)!;
   const out = {
     handle: null as unknown as HtmlHandle,
     exec: (_code: string): void => {},
@@ -1281,5 +1286,30 @@ scriptedTest(
       ['parsing', 'InvalidStateError', 'InvalidStateError'],
       ['held', 1, 1, true, 'none'],
     ]);
+  },
+);
+
+scriptedTest(
+  "a stream in an app with no player plays to its end by the page's own clock, as a file does, and hands nothing out",
+  async () => {
+    const doc = await mount(
+      PLAYER_PAGE.replace('ms.duration = 600;', ''),
+      FILES,
+      false,
+    );
+    await doc.exec(
+      '["error", "ended"].forEach(function (e) { v.addEventListener(e, function () { log([e, v.error && v.error.message]); }); });' +
+        'v.playbackRate = 16;',
+    );
+    await until(() => events(doc).some((e) => e[0] === 'appended'));
+    await doc.exec('ms.endOfStream();');
+    await until(() =>
+      events(doc).some((e) => e[0] === 'ended' || e[0] === 'error'),
+    );
+    const seen = events(doc).map((e) => e[0]);
+    assert.ok(seen.includes('ended'), JSON.stringify(events(doc)));
+    assert.ok(!seen.includes('error'), JSON.stringify(events(doc)));
+    await doc.exec('log(["at", v.currentTime === ms.duration, v.paused]);');
+    assert.deepEqual(events(doc).at(-1), ['at', true, true]);
   },
 );

@@ -754,6 +754,10 @@ class Session {
 
 /** What a feed needs of the host. */
 export interface FeedSeams {
+  /** Whether there is a player to hand anything to: with none, what a page
+   *  appends is kept for its `buffered` and its own clock, and no stream of
+   *  it is made. */
+  plays(): boolean;
   /** What the element's player is to play, or null for nothing any more,
    *  and where in it, in seconds, it is to start. */
   show(element: Element, url: string | null, at?: number): void;
@@ -796,6 +800,7 @@ export class Feed {
   private _ended = false;
   private _origin: Promise<string> | null = null;
   private _failures: number[] = [];
+  private readonly _plays: boolean;
   disposed = false;
 
   constructor(
@@ -807,6 +812,7 @@ export class Feed {
     time: number,
   ) {
     this._want = time;
+    this._plays = this._seams.plays();
   }
 
   /** The config a track's frames are appended under: one the feed had, if
@@ -850,7 +856,7 @@ export class Feed {
   /** What the page appended or removed: a session started where one is
    *  owed, and what follows on listed. */
   changed(): void {
-    if (this.disposed || !this._ready()) return;
+    if (this.disposed || !this._plays || !this._ready()) return;
     if (this._want !== null) this._start(this._want);
     const s = this._session;
     if (!s || s.ended) return;
