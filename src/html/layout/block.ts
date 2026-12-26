@@ -4586,7 +4586,7 @@ function baseReach(
       } else if (child.kind === 'inline') walk(child, up, down);
       else if (
         child.lines?.length &&
-        !child.replaced &&
+        child.replaced === 'none' &&
         child.verticalExtra === 0 &&
         child.style.height === AUTO
       ) {
