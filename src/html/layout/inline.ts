@@ -10062,20 +10062,43 @@ function uprightGlyph(
   return glyph;
 }
 
-/** What an upright cell of `chars` is drawn from: a space's is its no-break
- *  one's, where the face has that, since a layout hangs a space it ends on
- *  and draws no glyph of it. */
+/** What an upright cell of `chars` is drawn from. A layout hangs a space it
+ *  ends on and draws no glyph of it, so a space is laid out with a character
+ *  after it, which is left out — and not as a no-break one, whose glyph is
+ *  another, with no vertical form (WPT's text-orientation-upright-vrl-100). */
 function cellGlyph(
   fonts: FontsLike,
   run: TextRun,
   chars: string,
 ): TextLayoutLike {
   if (chars !== ' ') return uprightGlyph(fonts, run, chars);
-  const face = fonts.match(run.family ?? 'sans-serif', run as never) as {
-    hasGlyph?(point: number): boolean;
-  } | null;
-  const own = face?.hasGlyph?.(0xa0) ?? false;
-  return uprightGlyph(fonts, run, own ? '\u00a0' : chars);
+  const laid = uprightGlyph(fonts, run, ' !');
+  let space = SPACE_GLYPHS.get(laid);
+  if (!space) SPACE_GLYPHS.set(laid, (space = firstGlyphOf(laid)));
+  return space;
+}
+
+const SPACE_GLYPHS = new WeakMap<TextLayoutLike, TextLayoutLike>();
+
+/** A layout with its first glyph alone, or as it is where its engine hands
+ *  over no glyphs. */
+function firstGlyphOf(laid: TextLayoutLike): TextLayoutLike {
+  const [line] = laid.lines;
+  const placed = line?.runs[0] as
+    { start: number; run?: { glyphs?: readonly { ax: number }[] } } | undefined;
+  const glyph = placed?.run?.glyphs?.[0];
+  if (!placed || !glyph) return laid;
+  const width = glyph.ax;
+  const first = {
+    ...placed,
+    width,
+    end: placed.start + 1,
+    run: { ...placed.run, glyphs: [glyph], width },
+  };
+  return Object.create(laid, {
+    width: { value: width },
+    lines: { value: [{ ...line, width, runs: [first] }] },
+  }) as TextLayoutLike;
 }
 
 const GLYPHS = new WeakMap<FontsLike, Map<string, TextLayoutLike>>();

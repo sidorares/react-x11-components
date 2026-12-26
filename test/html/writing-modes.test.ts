@@ -1164,6 +1164,30 @@ metric(
     assert.ok(Math.abs(spaced - 30) < 1, `three quarters: ${spaced}`);
     const { height: across } = rectOf(el, 'across');
     assert.ok(across > 90 && across < 115, `two ems and a space: ${across}`);
+    // and drawn from the space's own glyph, not a no-break one's
+    const drawn: number[] = [];
+    type Laid = {
+      lines?: { texts: { layout: never; layoutLine: number }[] }[];
+      children: Laid[];
+    };
+    const walk = (box: Laid) => {
+      for (const line of box.lines ?? []) {
+        for (const text of line.texts) {
+          const cells = uprightCells(text.layout);
+          for (const { glyph } of cells?.[text.layoutLine] ?? []) {
+            for (const { run } of glyph.lines[0].runs) {
+              const { glyphs } = run as unknown as {
+                glyphs: { codePoints: number[] }[];
+              };
+              drawn.push(...glyphs.flatMap((g) => g.codePoints));
+            }
+          }
+        }
+      }
+      for (const child of box.children) walk(child);
+    };
+    walk(boxOf(el, 'spaced') as unknown as Laid);
+    assert.deepStrictEqual(drawn, [0x41, 0x20, 0x42]);
   },
 );
 
