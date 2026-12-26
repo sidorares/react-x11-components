@@ -59,6 +59,11 @@ export type LoopbackRoute = (
   request: { method: string; headers: Map<string, string> },
 ) => FeedReply | Promise<FeedReply>;
 
+/** A feed's playlist here (`Feed`'s `show`), and no other address: what a
+ *  worker's page is told to play. */
+export const STREAM_URL =
+  /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/\d+\/master\.m3u8$/;
+
 const routes = new Map<string, LoopbackRoute>();
 let running: Promise<{ server: ServerLike; origin: string }> | null = null;
 

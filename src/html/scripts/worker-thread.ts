@@ -360,6 +360,12 @@ const seams: HostSeams = {
   globalPrivacyControl,
   secureContext: init.secure,
   crossOriginIsolation: init.isolated ? 'logical' : 'none',
+  // what its page's player plays of what a `MediaSource` here is appended
+  canPlayType: (type) =>
+    init.streams &&
+    (type === 'application/vnd.apple.mpegurl' || type === 'video/mp4')
+      ? 'maybe'
+      : '',
 };
 
 /** What this thread's synchronous requests are numbered by, so that one a

@@ -29,8 +29,15 @@
 // A stream that ends with no `SourceBuffer` fails its element, as Chrome's
 // does given no tracks.
 //
-// A worker's global has none of it (`WINDOW_ONLY`), and
-// `canConstructInDedicatedWorker` says so.
+// **A dedicated worker has it too, its element in a page** (MSE 3.4 and 4):
+// the worker hands the page its `MediaSource`'s `handle`, which a `<video>`
+// takes as its `srcObject`. What the page appends stays with the worker, whose
+// host keeps the buffers and serves the player its stream; the page's realm
+// has the element, its clock and its player. Between them is the port the
+// handle was transferred with: what the source tells its element goes one way
+// (`serve`), with all that `buffered` and `seekable` read of it, and where the
+// element's clock is and what its player said the other (`attachAcross`). A
+// shared worker's and a service worker's global have none of it.
 
 /** What `installDom` hands this. */
 export interface MseDeps {
@@ -49,6 +56,22 @@ export interface MseDeps {
   host(op: string, a?: unknown, b?: unknown, c?: unknown): unknown;
   /** Bytes as base64, the form they cross to the host in. */
   base64(bytes: Uint8Array): string;
+  /** Two ports of the realm's own, entangled, that no page holds, and one
+   *  talked through: what a `MediaSourceHandle` is transferred with. */
+  pair(): [unknown, unknown];
+  /** The realm's own `Map`, whose methods no page replaces. */
+  Table: unknown;
+  cross(port: unknown): MsePort;
+}
+
+/** A port as this talks through it: each message a type and its value. */
+export interface MsePort {
+  post(type: string, value: unknown): void;
+  listen(
+    message: (type: unknown, value: unknown) => void,
+    error: () => void,
+  ): void;
+  close(): void;
 }
 
 /** The media element a source is attached to, as the source tells it. */
@@ -69,6 +92,9 @@ export interface MseElement {
   buffered(): void;
   /** The stream has ended, with something to play. */
   ended(): void;
+  /** What its player said, in the page's own time, of a stream another
+   *  realm's source hands it. */
+  played(kind: string, value: string): void;
 }
 
 export interface MseInstalled {
@@ -91,6 +117,30 @@ export interface MseInstalled {
   streams(source: unknown): boolean;
   /** Whether the page ended its stream. */
   ended(source: unknown): boolean;
+  /** The element's clock was set: told to a source of another realm, whose
+   *  host has the stream its player is sought in. */
+  sought(source: unknown, time: number): void;
+  /** What the player of such a source said, or false for any other's. */
+  said(id: number, src: string, kind: string, value: string): boolean;
+  /** What the player of an element in another realm is to play now. */
+  show(id: number, url: string | null, at: number): void;
+  isHandle(value: unknown): boolean;
+  /** A handle was set as a `srcObject`, which no transfer takes after. */
+  use(handle: unknown): void;
+  /** Whether a handle is still its realm's to transfer. */
+  movable(handle: unknown): boolean;
+  /** A handle as it is transferred: the port it goes as, given up once the
+   *  message is serialized (`commit`). */
+  handleOut(handle: unknown): {
+    ports: unknown[];
+    commit(): void;
+    abort(): void;
+  };
+  /** And one made here of such a port. */
+  handleIn(port: unknown): unknown;
+  /** This realm is a worker's: a dedicated one's has the interfaces this
+   *  answers, and any other none. */
+  worker(dedicated: boolean): Record<string, unknown>;
 }
 
 export function installMse(deps: MseDeps): MseInstalled {
@@ -105,6 +155,7 @@ export function installMse(deps: MseDeps): MseInstalled {
   const task: Any = D.task;
   const host: Any = D.host;
   const base64: Any = D.base64;
+  const Table: Any = D.Table;
   const parse: Any = JSON.parse;
   const stringify: Any = JSON.stringify;
   const isView: Any = ArrayBuffer.isView;
@@ -130,6 +181,8 @@ export function installMse(deps: MseDeps): MseInstalled {
     );
 
   const slots = new WM();
+  const slotsOf = (self: Any): Any =>
+    self && typeof self === 'object' ? apply(wmGet, slots, [self]) : null;
   const slotOf = (self: Any, tag: string): Any => {
     const s =
       self && typeof self === 'object' ? apply(wmGet, slots, [self]) : null;
@@ -709,6 +762,8 @@ export function installMse(deps: MseDeps): MseInstalled {
    *  the intersection of theirs, its last range to the highest end of any
    *  once the stream has ended. */
   const holds = (source: Any): [number, number][] => {
+    const across = slotsOf(source)?.across;
+    if (across) return across.ranges;
     const media = slotOf(source, 'source');
     const lists = slotOf(media.active, 'list').items.map(
       (b: Any) => apply(wmGet, slots, [b]).ranges as [number, number][],
@@ -984,6 +1039,7 @@ export function installMse(deps: MseDeps): MseInstalled {
         );
       }
       s.live = [from, to];
+      s.element?.buffered();
     }
     clearLiveSeekableRange(): void {
       const s = slotOf(this, 'source');
@@ -993,9 +1049,10 @@ export function installMse(deps: MseDeps): MseInstalled {
         );
       }
       s.live = null;
+      s.element?.buffered();
     }
     static get canConstructInDedicatedWorker(): boolean {
-      return false;
+      return true;
     }
     /** What a feed takes, where the player reads HLS (`feeds.ts`): never
      *  a clip's VP9, which plays only once the stream ends. */
@@ -1012,45 +1069,288 @@ export function installMse(deps: MseDeps): MseInstalled {
     handler(MediaSource.prototype, name);
   }
 
-  const interfaces = { MediaSource, SourceBuffer, SourceBufferList };
+  /**
+   * A `MediaSource`'s handle (MSE 4), which a worker's transfers to the page
+   * whose element is to play it. Its source is the one it is
+   * `of` in the realm that made it, and at the end of a port anywhere else.
+   */
+  class MediaSourceHandle {
+    constructor(token: Any = undefined) {
+      if (token !== TOKEN) throw illegalConstructor('MediaSourceHandle');
+      apply(wmSet, slots, [
+        this,
+        {
+          handle: true,
+          of: null,
+          port: null,
+          /** Transferred away, or set as an element's `srcObject` once, after
+           *  either of which it is no transferable (MSE 4.1). */
+          detached: false,
+          used: false,
+          /** What its source last said of itself, once an element is
+           *  attached to it, and that element. */
+          across: null,
+          element: null,
+        },
+      ]);
+    }
+  }
+  const interfaces = {
+    MediaSource,
+    MediaSourceHandle,
+    SourceBuffer,
+    SourceBufferList,
+  };
   idl(interfaces);
+  /** Whether this realm has a handle at all (`worker`). */
+  let handles = true;
+
+  const attach = (source: Any, element: MseElement): boolean => {
+    const s = slotOf(source, 'source');
+    if (s.state !== 'closed') return false;
+    s.state = 'open';
+    s.element = element;
+    task(() => fire(source, new Event('sourceopen')));
+    return true;
+  };
+  const detach = (source: Any): void => {
+    const s = slotOf(source, 'source');
+    s.state = 'closed';
+    s.duration = NaN;
+    s.element = null;
+    s.metadata = false;
+    for (const b of [...slotOf(s.buffers, 'list').items]) {
+      const buffer = apply(wmGet, slots, [b]);
+      buffer.removed = true;
+      buffer.updating = false;
+      host('mseClose', buffer.id);
+    }
+    slotOf(s.active, 'list').items.length = 0;
+    slotOf(s.buffers, 'list').items.length = 0;
+    listed(s.active);
+    listed(s.buffers);
+    task(() => fire(s.active, new Event('removesourcebuffer')));
+    task(() => fire(s.buffers, new Event('removesourcebuffer')));
+    task(() => fire(source, new Event('sourceclose')));
+  };
+
+  /** What shows the player of each element of another realm's what to play,
+   *  by the number of what stands for that element here. */
+  const shows = new Table();
+  /**
+   * A source whose element is another realm's, served down the port its
+   * handle went with. An element here stands for that one: what the source
+   * tells it is sent, each time with all the source says of itself, and what
+   * the element's side says — its clock set, its player's news — is the
+   * host's to make of the stream it has.
+   */
+  const serve = (source: Any, port: MsePort): void => {
+    let element: Any = null;
+    let at = 0;
+    const post = (type: string, more: Any = {}): void => {
+      const s = slotOf(source, 'source');
+      port.post(type, {
+        duration: s.duration,
+        ranges: holds(source),
+        live: s.live,
+        ended: s.state === 'ended',
+        ...more,
+      });
+    };
+    port.listen(
+      (type: Any, x: Any) => {
+        if (type === 'attach') {
+          if (element) return;
+          const id = Number(host('mseStand'));
+          at = +x.time;
+          const stand: MseElement = {
+            id,
+            src: '',
+            time: () => at,
+            durationChanged: () => post('duration'),
+            failed: (error?: string) => post('failed', { error }),
+            metadata: (_duration, width, height) =>
+              post('metadata', { width, height }),
+            buffered: () => post('buffered'),
+            ended: () => post('ended'),
+            played: () => {},
+          };
+          if (!attach(source, stand)) {
+            host('mseUnstand', id);
+            post('refused');
+            return;
+          }
+          element = stand;
+          shows.set(id, (url: string | null, time: number) =>
+            post('show', { url, at: time }),
+          );
+        } else if (!element) {
+          return;
+        } else if (type === 'detach') {
+          const { id } = element;
+          element = null;
+          shows.delete(id);
+          detach(source);
+          host('mseUnstand', id);
+          port.close();
+        } else if (type === 'sought') {
+          at = +x.time;
+          const time = host('mseSeek', element.id, at);
+          if (typeof time === 'number') post('seek', { time });
+        } else if (type === 'said') {
+          const said = parse(
+            host('mseSaid', element.id, x.src, stringify([x.kind, x.value])) ??
+              'null',
+          );
+          if (!said) return;
+          if (said.kind === 'time') at = +said.value;
+          post('played', { kind: said.kind, value: said.value });
+        }
+      },
+      () => {},
+    );
+  };
+  /** The elements here attached to another realm's source, by the host's
+   *  number for them, and the handle each is attached by. */
+  const attached = new Table();
+  const attachAcross = (s: Any, element: MseElement): boolean => {
+    if (s.detached || s.across || !s.port) return false;
+    const across = {
+      state: 'open',
+      duration: NaN,
+      ranges: [] as [number, number][],
+      live: null as [number, number] | null,
+    };
+    s.across = across;
+    s.element = element;
+    attached.set(element.id, s);
+    host('mseRemote', element.id, true);
+    s.talk = D.cross(s.port);
+    s.talk.listen(
+      (type: Any, x: Any) => {
+        if (s.element !== element) return;
+        across.duration = x.duration;
+        across.ranges = x.ranges;
+        across.live = x.live;
+        across.state = x.ended ? 'ended' : 'open';
+        if (type === 'duration') element.durationChanged(x.duration);
+        else if (type === 'metadata') {
+          element.metadata(x.duration, x.width, x.height);
+        } else if (type === 'buffered') element.buffered();
+        else if (type === 'ended') element.ended();
+        else if (type === 'failed') element.failed(x.error);
+        else if (type === 'refused') element.failed();
+        else if (type === 'played') element.played(x.kind, x.value);
+        else if (type === 'show') host('mseShow', element.id, x.url, x.at);
+        else if (type === 'seek') host('mseSought', element.id, x.time);
+      },
+      () => {},
+    );
+    s.talk.post('attach', { time: element.time() });
+    return true;
+  };
 
   return {
     interfaces,
+    isHandle: (value: Any): boolean => !!slotsOf(value)?.handle,
+    use(handle: Any): void {
+      slotOf(handle, 'handle').used = true;
+    },
+    movable(handle: Any): boolean {
+      const s = slotOf(handle, 'handle');
+      return !s.detached && !s.used;
+    },
+    handleOut(handle: Any) {
+      const s = slotOf(handle, 'handle');
+      if (s.port) {
+        return {
+          ports: [s.port],
+          commit: () => {
+            s.detached = true;
+            s.port = null;
+          },
+          abort: () => {},
+        };
+      }
+      const [near, far] = D.pair();
+      const port: MsePort = D.cross(near);
+      return {
+        ports: [far],
+        commit: () => {
+          s.detached = true;
+          if (s.of) serve(s.of, port);
+        },
+        abort: () => port.close(),
+      };
+    },
+    handleIn(port: Any): Any {
+      if (!handles) {
+        throw new DOMException(
+          'A MediaSourceHandle cannot be received here.',
+          'DataCloneError',
+        );
+      }
+      const handle = new MediaSourceHandle(TOKEN);
+      slotOf(handle, 'handle').port = port;
+      return handle;
+    },
+    worker(dedicated: boolean): Record<string, unknown> {
+      handles = dedicated;
+      if (!dedicated) return {};
+      // `[SameObject]`, and a dedicated worker's alone (MSE 3)
+      const get = function (this: Any): Any {
+        const s = slotOf(this, 'source');
+        if (!s.own) {
+          s.own = new MediaSourceHandle(TOKEN);
+          slotOf(s.own, 'handle').of = this;
+        }
+        return s.own;
+      };
+      Object.defineProperty(get, 'name', { value: 'get handle' });
+      Object.defineProperty(MediaSource.prototype, 'handle', {
+        get,
+        set: undefined,
+        enumerable: true,
+        configurable: true,
+      });
+      return interfaces;
+    },
+    sought(source: Any, time: number): void {
+      const s = slotsOf(source);
+      if (s?.across) s.talk.post('sought', { time });
+    },
+    said(id: number, src: string, kind: string, value: string): boolean {
+      const s = attached.get(id);
+      if (!s) return false;
+      s.talk.post('said', { src, kind, value });
+      return true;
+    },
+    show(id: number, url: string | null, at: number): void {
+      shows.get(id)?.(url, at);
+    },
     isSource(value: Any): boolean {
       const s =
         value && typeof value === 'object'
           ? apply(wmGet, slots, [value])
           : null;
-      return !!s?.source;
+      return s?.source === true;
     },
     attach(source: Any, element: MseElement): boolean {
-      const s = slotOf(source, 'source');
-      if (s.state !== 'closed') return false;
-      s.state = 'open';
-      s.element = element;
-      task(() => fire(source, new Event('sourceopen')));
-      return true;
+      const s = slotsOf(source);
+      return s?.handle ? attachAcross(s, element) : attach(source, element);
     },
     detach(source: Any): void {
-      const s = slotOf(source, 'source');
-      s.state = 'closed';
-      s.duration = NaN;
-      s.element = null;
-      s.metadata = false;
-      for (const b of [...slotOf(s.buffers, 'list').items]) {
-        const buffer = apply(wmGet, slots, [b]);
-        buffer.removed = true;
-        buffer.updating = false;
-        host('mseClose', buffer.id);
+      const s = slotsOf(source);
+      if (!s?.handle) {
+        detach(source);
+        return;
       }
-      slotOf(s.active, 'list').items.length = 0;
-      slotOf(s.buffers, 'list').items.length = 0;
-      listed(s.active);
-      listed(s.buffers);
-      task(() => fire(s.active, new Event('removesourcebuffer')));
-      task(() => fire(s.buffers, new Event('removesourcebuffer')));
-      task(() => fire(source, new Event('sourceclose')));
+      if (!s.element) return;
+      const { id } = s.element;
+      s.element = null;
+      if (attached.get(id) === s) attached.delete(id);
+      s.talk.post('detach', {});
+      host('mseRemote', id, false);
     },
     buffered(source: Any): Any {
       return timeRanges(holds(source));
@@ -1059,7 +1359,7 @@ export function installMse(deps: MseDeps): MseInstalled {
       // MSE's extension of `seekable`: no duration, nothing; a
       // finite one, all of it; an infinite one, the live seekable range
       // with what is buffered, or what is buffered from 0
-      const s = slotOf(source, 'source');
+      const s = slotsOf(source)?.across ?? slotOf(source, 'source');
       const duration = s.state === 'closed' ? NaN : s.duration;
       if (duration !== duration) return timeRanges([]);
       if (duration !== Infinity) return timeRanges([[0, duration]]);
@@ -1082,9 +1382,12 @@ export function installMse(deps: MseDeps): MseInstalled {
       return -1;
     },
     ended(source: Any): boolean {
-      return slotOf(source, 'source').state === 'ended';
+      const s = slotsOf(source)?.across ?? slotOf(source, 'source');
+      return s.state === 'ended';
     },
     streams(source: Any): boolean {
+      // a worker's takes what plays as it is appended, and nothing else
+      if (slotsOf(source)?.handle) return true;
       const media = slotOf(source, 'source');
       return slotOf(media.buffers, 'list').items.some(
         (b: Any) => apply(wmGet, slots, [b]).stream === true,

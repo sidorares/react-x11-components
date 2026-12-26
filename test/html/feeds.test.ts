@@ -1101,3 +1101,117 @@ scriptedTest(
     ]);
   },
 );
+
+/** A page whose worker has the `MediaSource`: the worker appends `names`
+ *  once it is open, and the page's `<video>` takes its handle. */
+const WORKER_PAGE =
+  '<video id="v" style="display:block;width:320px;height:180px"></video><p id="out"></p><script>' +
+  'var v = document.getElementById("v"), r = [];' +
+  'function log(x) { r.push(x); document.getElementById("out").textContent = JSON.stringify(r); }' +
+  'function name(fn) { try { fn(); return "none"; } catch (e) { return e.name; } }' +
+  '["loadedmetadata", "durationchange", "seeking", "error"].forEach(function (e) {' +
+  '  v.addEventListener(e, function () { log([e]); }); });' +
+  'var w = new Worker(URL.createObjectURL(new Blob([`' +
+  'var ms = new MediaSource(), sb;' +
+  'function name(fn) { try { fn(); return "none"; } catch (e) { return e.name; } }' +
+  'postMessage(["exposed", MediaSource.canConstructInDedicatedWorker, ms.handle === ms.handle,' +
+  '  ms.handle instanceof MediaSourceHandle, name(function () { postMessage(ms.handle); })]);' +
+  'postMessage({ handle: ms.handle }, [ms.handle]);' +
+  'postMessage(["given", name(function () { postMessage(ms.handle, [ms.handle]); })]);' +
+  'ms.onsourceclose = function () { postMessage(["closed", ms.readyState]); };' +
+  'ms.onsourceopen = async function () {' +
+  '  sb = ms.addSourceBuffer(\'video/mp4; codecs="avc1.4D401F"\');' +
+  '  for (const n of ["v-init", "v-0", "v-1", "v-2"]) {' +
+  '    const b = await (await fetch("https://example.test/" + n)).arrayBuffer();' +
+  '    await new Promise(function (go) { sb.addEventListener("updateend", go, { once: true }); sb.appendBuffer(b); });' +
+  '  }' +
+  '  postMessage(["appended", ms.duration === Infinity]);' +
+  '};' +
+  'onmessage = function () { ms.endOfStream(); };' +
+  '`])));' +
+  'w.onerror = function (e) { log(["worker error", e.message]); };' +
+  'w.onmessage = function (e) {' +
+  '  if (!e.data.handle) { log(e.data); return; }' +
+  '  window.handle = e.data.handle;' +
+  '  log(["handle", handle instanceof MediaSourceHandle, "handle" in MediaSource.prototype, name(function () { w.postMessage(handle); })]);' +
+  '  v.srcObject = handle;' +
+  '  log(["taken", v.srcObject === handle, name(function () { w.postMessage(handle, [handle]); })]);' +
+  '  v.play();' +
+  '};' +
+  '</script>';
+
+scriptedTest(
+  "a worker's MediaSource plays in the page's element, which takes its handle",
+  async () => {
+    const doc = await mount(WORKER_PAGE, FILES);
+    const said = (name: string) => events(doc).filter((e) => e[0] === name);
+    await until(
+      () => said('appended').length > 0 && doc.players.players.length > 0,
+      20000,
+    );
+    assert.deepEqual(
+      events(doc).filter((e) =>
+        ['exposed', 'given', 'handle', 'taken', 'appended', 'error'].includes(
+          e[0] as string,
+        ),
+      ),
+      [
+        ['exposed', true, true, true, 'DataCloneError'],
+        ['handle', true, false, 'DataCloneError'],
+        ['taken', true, 'DataCloneError'],
+        ['given', 'DataCloneError'],
+        ['appended', true],
+      ],
+    );
+    assert.equal(said('loadedmetadata').length, 1);
+    // the stream is the worker's, over loopback, and the page says what it
+    // has of it
+    const player = doc.players.last!;
+    assert.match(
+      player.src,
+      /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/1\/master\.m3u8$/,
+    );
+    assert.equal((await fetch(player.src)).status, 200);
+    const end = (3 * GOP * FRAME) / 15360;
+    await doc.exec('log(["has", v.videoWidth, v.buffered.end(0)])');
+    const has = said('has')[0];
+    assert.equal(has[1], 640);
+    assert.ok(Math.abs((has[2] as number) - end) < 0.001, `${has[2]}`);
+    // its clock is its player's
+    await act(() => {
+      player.ready({ duration: Infinity, width: 640, height: 360 });
+      player.state(true);
+      player.time(3);
+    });
+    const time = async () => {
+      await doc.exec('log(["t", v.currentTime])');
+      return said('t').at(-1)![1] as number;
+    };
+    let at = 0;
+    const by = Date.now() + 5000;
+    while (at < 3 && Date.now() < by) {
+      await settle();
+      at = await time();
+    }
+    assert.ok(at >= 3 && at <= 3.6, `${at}`);
+    // the end of the stream is the element's
+    await doc.exec('w.postMessage("end")');
+    await until(() => said('durationchange').length > 0);
+    await doc.exec('log(["length", v.duration])');
+    assert.ok(
+      Math.abs((said('length')[0][1] as number) - end) < 0.001,
+      `${said('length')[0]}`,
+    );
+    // let go of, the source closes and its player goes, and the handle opens
+    // nothing again
+    await doc.exec('v.srcObject = null; log(["none", v.srcObject])');
+    await until(() => said('closed').length > 0);
+    assert.deepEqual(said('closed'), [['closed', 'closed']]);
+    assert.deepEqual(said('none'), [['none', null]]);
+    assert.equal(doc.players.last!.released, true);
+    await doc.exec('v.srcObject = handle');
+    await until(() => said('error').length > 0);
+    assert.equal(said('error').length, 1);
+    await doc.exec('w.terminate()');
+  },
+);
