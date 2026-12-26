@@ -729,6 +729,25 @@ test('decode() rejects where a src takes over its request, or its document is no
   ]);
 });
 
+test("an image in no document chooses again as its document's viewport changes", async () => {
+  // HTML 4.8.4.3.13; WPT's source-media-outside-doc
+  const inner =
+    "<script>var p = document.createElement('picture'), i = document.createElement('img');" +
+    "[['(min-width: 300px)', 'data:,a'], ['(min-width: 200px)', 'data:,b']].forEach(function (s) {" +
+    "  var e = document.createElement('source'); e.media = s[0]; e.srcset = s[1]; p.append(e); });" +
+    "i.src = 'data:,c'; p.append(i);" +
+    'queueMicrotask(function () { parent.log(i.currentSrc);' +
+    "  matchMedia('(min-width: 300px)').addEventListener('change', function () {" +
+    '    queueMicrotask(function () { parent.log(i.currentSrc); i.remove();' +
+    '      queueMicrotask(function () { parent.log(i.currentSrc); }); }); });' +
+    '  parent.go(); });</script>';
+  const page = await show(
+    '<script>function go() { setTimeout(function () { f.width = 250; }, 30); }</script>' +
+      `<iframe id="f" width="350" height="100" srcdoc="${inner}"></iframe>`,
+  );
+  assert.deepEqual(await logged(page, 3), ['data:,a', 'data:,b', 'data:,c']);
+});
+
 test('decode() rejects where a <picture> takes the image over, and where there is no image to choose', async () => {
   // WPT's decode/image-decode-with-quick-attach and image-decode-picture
   const page = await show(
@@ -977,6 +996,68 @@ test("a lazy iframe waits to be near the viewport, holds the page's load only wh
   // 1,250 short of it once the page has loaded
   await page.scroll(4500);
   assert.deepEqual((await logged(page, 4)).slice(3), ['load far far']);
+});
+
+test("a refresh put in a lazy iframe's blank document takes the place of what it waits to load, and one after a pushState is sent where the address then says", async () => {
+  // WPT's iframe-loading-lazy-nav-meta-refresh and iframe-loading-lazy-base-url-2
+  const asked: string[] = [];
+  const page = await show(
+    '<iframe id="f" loading="lazy" src="waits.html" hidden></iframe>' +
+      '<script>var m = f.contentDocument.createElement("meta");' +
+      'm.httpEquiv = "Refresh"; m.content = "0; url=sent.html"; f.contentDocument.head.append(m);' +
+      'f.hidden = false;' +
+      'f.onload = function () { log("f", f.contentWindow.location.pathname); };' +
+      'history.pushState(1, "", "then/");</script>' +
+      FAR +
+      '<iframe id="g" loading="lazy" src="g.html"></iframe>' +
+      '<script>g.onload = function () { log("g", g.contentWindow.location.pathname); };' +
+      'addEventListener("load", function () { history.pushState(2, "", "/now/"); log("moved"); });</script>',
+    {},
+    {
+      scripts: {
+        fetch: async (request) => {
+          asked.push(new URL(request.url).pathname);
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body: '<!doctype html><p>in</p>',
+          };
+        },
+      },
+    },
+  );
+  const dir = new URL('.', PAGE).pathname;
+  assert.deepEqual([...(await logged(page, 2))].sort(), [
+    `f ${dir}sent.html`,
+    'moved',
+  ]);
+  await page.scroll(4500);
+  assert.equal((await logged(page, 3))[2], `g ${dir}then/g.html`);
+  await turns();
+  assert.deepEqual(asked, [`${dir}sent.html`, `${dir}then/g.html`]);
+});
+
+test('what a script puts in after a pushState is asked for against the address it moved to, though the host has not followed', async () => {
+  const urls: string[] = [];
+  const page = await show(
+    '<div id="to"></div><script>history.pushState(null, "", "then/");' +
+      'to.innerHTML = "<img src=a.png>"; log(document.baseURI, to.firstChild.src);' +
+      'to.firstChild.onload = function () { log("load"); };</script>',
+    {},
+    {
+      onResource: (request) => {
+        if (request.kind !== 'image') return null;
+        urls.push(request.url);
+        return { kind: 'image', bytes: RED_PNG };
+      },
+    },
+  );
+  const at = new URL('then/', PAGE).href;
+  assert.deepEqual(await logged(page, 2), [`${at} ${at}a.png`, 'load']);
+  assert.deepEqual(urls, [`${at}a.png`]);
 });
 
 test("a lazy iframe's location.reload() before it loads leaves what it waits to load", async () => {

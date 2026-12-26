@@ -33,6 +33,7 @@ import type {
 } from '../index.js';
 import { hx } from '../hx.js';
 import { throughWorker, useScripts } from './hook.js';
+import { timedResource } from './scripted.js';
 import type { DomHost, FramePost } from './host.js';
 import { frameSeams } from './runner.js';
 import type { ScriptRunner, ScriptsOptions } from './runner.js';
@@ -483,17 +484,34 @@ function FrameDocument({
       // what the frame's document asks for is the frame's: its `Referer`,
       // and for a sandbox no cookie that is the site's alone, where the
       // page's own had the page's
+      // and it is timed on the frame's own timeline
       onResource: (request: ResourceRequest) =>
-        throughWorker(
-          scripts,
+        timedResource(
+          () => {
+            if (!realm) {
+              const { host } = context.parent;
+              return (clock, of) => host.resourceTimed(clock, of, document);
+            }
+            const host = scripts.runner?.()?.host;
+            return host ? (clock, of) => host.resourceTimed(clock, of) : null;
+          },
           asked(request),
-          look.onResource,
-          // a local document of no realm of its own has the policies of the
-          // one it is in (CSP 3, 4.2.1)
-          !realm && /^(about:|blob:|data:)/i.test(url)
-            ? context.parent.host
-            : null,
-        ) as Promise<ResourceResult | null>,
+          (timed) =>
+            throughWorker(
+              scripts,
+              timed,
+              look.onResource,
+              // a local document of no realm of its own has the policies of
+              // the one it is in (CSP 3, 4.2.1)
+              !realm && /^(about:|blob:|data:)/i.test(url)
+                ? context.parent.host
+                : null,
+            ) as Promise<ResourceResult | null>,
+          (element) =>
+            (realm ? scripts.runner?.()?.host : null)?.rendersBlockedBy(
+              element,
+            ) ?? false,
+        ),
       onLink: (href, ev) => {
         let link = handle.elementAt(ev.x, ev.y);
         while (link && link.name !== 'a' && link.name !== 'area') {

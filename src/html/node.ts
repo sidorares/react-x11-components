@@ -4736,6 +4736,10 @@ export class HtmlViewNode extends Node {
           ),
           !elementConnected(el),
         );
+        if (!elementConnected(el) && !this._apartNoted.has(el)) {
+          this._apartNoted.add(el);
+          this._apart.add(new WeakRef(el));
+        }
       } else {
         const url = imageUrlOf(el);
         const key = url ? this._toAsk(el, url) : null;
@@ -9573,6 +9577,7 @@ export class HtmlViewNode extends Node {
    * or null where nothing was chosen again.
    */
   private _choose(target: number, viewport: number): SourceChanges | null {
+    this._chooseApart(target, viewport);
     const facts = this._source.facts();
     if (!facts.pictures.length) return null;
     const s = this._scale;
@@ -9587,6 +9592,30 @@ export class HtmlViewNode extends Node {
       facts.pictures,
       this._sourceEnv(target, viewport),
     );
+  }
+
+  /** The images in no document that chose their source (`_askDue`), each
+   *  held for no longer than the page holds it. */
+  private _apart = new Set<WeakRef<Element>>();
+  private _apartNoted = new WeakSet<Element>();
+
+  /** Choose again for the images in no document, which react to a change of
+   *  the viewport or the scheme as every `<img>` does (HTML 4.8.4.3.13,
+   *  "reacting to environment changes"). One that is in a document since is
+   *  the document's to choose for. */
+  private _chooseApart(target: number, viewport: number): void {
+    if (!this._apart.size) return;
+    const env = this._sourceEnv(target, viewport);
+    for (const ref of this._apart) {
+      const el = ref.deref();
+      if (!el || elementConnected(el) || !choosesSource(el)) {
+        this._apart.delete(ref);
+        if (el) this._apartNoted.delete(el);
+        continue;
+      }
+      const { shown } = this._images.choose([el], env, true);
+      if (shown.length && this._props().onImage) this._watchImage(el);
+    }
   }
 
   /** What a source is chosen in, at `target` and `viewport`, in device

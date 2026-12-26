@@ -47618,8 +47618,12 @@ export function installDom(
     entry.duration = at;
     queueEntry(entry);
   };
+  /** The resource timing entries of what each frame's document with no
+   *  realm of its own fetched (`__resourceTiming`). */
+  const frameResources = new WeakMap<object, Any[]>();
   /** A frame's `performance` where its document has no realm of its own:
-   *  the page's, but for the navigation entry, which is its document's. */
+   *  the page's, but for the entries of its navigation and of what it
+   *  fetched, which are its document's. */
   const framePerformances = new WeakMap<object, Any>();
   const framePerformanceOf = (frame: Any, doc: Any): Any => {
     let made = framePerformances.get(doc);
@@ -47632,8 +47636,12 @@ export function installDom(
         session?.arrived?.type ?? null,
       );
     };
-    const own = (): Any[] => [nav()];
+    const own = (): Any[] => [nav(), ...(frameResources.get(doc) ?? [])];
     made = Object.create(G.performance, {
+      clearResourceTimings: {
+        value: () => void frameResources.delete(doc),
+        configurable: true,
+      },
       getEntries: { value: own, configurable: true },
       getEntriesByType: {
         value: (type: Any) => entryList(own()).getEntriesByType(type),
@@ -75214,8 +75222,16 @@ export function installDom(
   });
   // an entry the host made of a fetch the document made (`resource-timing.ts`)
   entry('__resourceTiming', () => {
-    const [record] = input();
-    resourceTiming.internals.add(record);
+    const [record, id] = input();
+    // what a frame's document with no realm of its own fetched is read in
+    // its window (`framePerformanceOf`)
+    const doc = id && wrap(id);
+    if (doc) {
+      const held = frameResources.get(doc);
+      const entry = resourceTiming.internals.made(record);
+      if (held) held.push(entry);
+      else frameResources.set(doc, [entry]);
+    } else resourceTiming.internals.add(record);
     return true;
   });
   // what came of a `fetch`
