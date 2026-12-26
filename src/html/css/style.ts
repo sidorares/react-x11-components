@@ -12,6 +12,7 @@
 //  - **Nothing here depends on the containing block.** Percentages and `auto`
 //    survive as `Len`s (see values.ts). A style computed at one width is
 //    correct at every width, which is the whole of the resize story.
+import { Document } from 'domhandler';
 import { VISITED_STYLE, visitedSeen } from './visited.js';
 import { parseWhiteSpace } from './white-space.js';
 import { INTRINSIC_AUTO } from '../layout/remembered.js';
@@ -1245,6 +1246,10 @@ export interface ComputedStyle {
    *  the table (CSS 2.1 17.5.5); paint draws `visible` only. */
   visibility: 'visible' | 'hidden' | 'collapse';
   listStyleType: string;
+  /** The shadow root of the tree whose rule named the counter style, null
+   *  for the document's: where its name is looked for first (CSS Scoping 1,
+   *  3.5; `Cascade.counterStylesOf`). */
+  listStyleTypeTree: object | null;
   listStylePosition: 'inside' | 'outside';
   /** `list-style-image`: an image a list item's marker is, where it loads,
    *  in place of its `list-style-type`'s; null for `none`. */
@@ -2191,6 +2196,8 @@ export interface ComputedStyle {
   // generated content (CSS 2.1 12)
   /** What a `::before` or `::after` holds; `normal` and `none` make none. */
   content: ContentItem[] | 'normal' | 'none';
+  /** As `listStyleTypeTree`, of the `counter()`s of `content`. */
+  contentTree: object | null;
   counterReset: CounterChange[] | null;
   counterIncrement: CounterChange[] | null;
   counterSet: CounterChange[] | null;
@@ -2291,6 +2298,7 @@ export const INHERITED = [
   'textCombineUpright',
   'visibility',
   'listStyleType',
+  'listStyleTypeTree',
   'listStylePosition',
   'listStyleImage',
   'cursor',
@@ -2501,6 +2509,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     unicodeBidi: 'normal',
     visibility: 'visible',
     listStyleType: 'disc',
+    listStyleTypeTree: null,
     listStylePosition: 'outside',
     listStyleImage: null,
     cursor: null,
@@ -2853,6 +2862,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     tableLayout: 'auto',
 
     content: 'normal',
+    contentTree: null,
     counterReset: null,
     counterIncrement: null,
     counterSet: null,
@@ -2997,6 +3007,7 @@ export function inherit(
   out.textCombineUpright = parent.textCombineUpright;
   out.visibility = parent.visibility;
   out.listStyleType = parent.listStyleType;
+  out.listStyleTypeTree = parent.listStyleTypeTree;
   out.listStylePosition = parent.listStylePosition;
   out.listStyleImage = parent.listStyleImage;
   out.cursor = parent.cursor;
@@ -13937,8 +13948,13 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'text-orientation': ['textOrientation'],
   'unicode-bidi': ['unicodeBidi'],
   visibility: ['visibility'],
-  'list-style': ['listStyleType', 'listStylePosition', 'listStyleImage'],
-  'list-style-type': ['listStyleType'],
+  'list-style': [
+    'listStyleType',
+    'listStyleTypeTree',
+    'listStylePosition',
+    'listStyleImage',
+  ],
+  'list-style-type': ['listStyleType', 'listStyleTypeTree'],
   'list-style-position': ['listStylePosition'],
   'list-style-image': ['listStyleImage'],
   cursor: ['cursor'],
@@ -13959,7 +13975,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'caption-side': ['captionSide'],
   'empty-cells': ['emptyCells'],
   quotes: ['quotes'],
-  content: ['content'],
+  content: ['content', 'contentTree'],
   'counter-reset': ['counterReset'],
   'counter-increment': ['counterIncrement'],
   'counter-set': ['counterSet'],
@@ -15236,6 +15252,9 @@ export function sameValue(x: unknown, y: unknown): boolean {
   if (x instanceof CustomProps && y instanceof CustomProps) {
     return sameCustom(x, y);
   }
+  // a tree a name was written in (`noteTree`) is itself or another: each
+  // node of it leads back to it
+  if (x instanceof Document || y instanceof Document) return false;
   // a map has no keys of its own to compare, and any two came out the same
   if (x instanceof Map || y instanceof Map) {
     if (!(x instanceof Map && y instanceof Map) || x.size !== y.size) {

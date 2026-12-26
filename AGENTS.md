@@ -15532,6 +15532,17 @@ shadow trees each named their own `--a`, and a target in the second found
 the first card's. **Anything new that names an anchor, or refers to one,
 notes its tree with `noteTree`**: without one, it is the document's.
 
+**A counter style's name is of the tree its rule was written in, and is
+looked for outward** (`counterStylesOf`, CSS Scoping 1, 3.5), where an
+anchor's is of its own tree alone. `noteTree` notes `listStyleTypeTree` and
+`contentTree` beside the names, and `CounterStyles` holds the styles of the
+tree around it, so the `extends` and the `fallback` of a rule are looked for
+from the tree the rule is in. **A name no rule may define (`circle`) is of no
+tree**, or moving it from one tree's rule to another's is a change that starts
+a transition. And `sameValue` takes two shadow roots for two values without
+looking into them, since each node of a tree leads back to it: **a field that
+holds a node goes by identity there.**
+
 **A box's default anchor is found in one place, and an implicit one has no
 name** (CSS Anchor Positioning 1, 2.2 and `position-anchor`;
 `defaultAnchorBox`). `position-anchor: auto`, and `normal` where the box is

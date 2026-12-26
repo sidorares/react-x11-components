@@ -19,6 +19,7 @@ import {
   counterStyleRule,
 } from '../../src/html/css/counter-styles.js';
 import type { CounterStyleRule } from '../../src/html/css/counter-styles.js';
+import { shadowRootOf } from '../../src/html/dom.js';
 import {
   appendChild,
   createHtmlElement as createElement,
@@ -63,7 +64,7 @@ import {
 } from './harness.js';
 import type { LaidBox } from './harness.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
-import { Html } from '../../src/index.js';
+import { Html, useHtmlHandle } from '../../src/index.js';
 
 afterEach(cleanup);
 
@@ -222,6 +223,137 @@ test('@counter-style defines a style, extends one, and falls back', () => {
   );
   assert.strictEqual(s.text(2, 'bad'), '2', 'inherit is no symbol');
   assert.strictEqual(s.text(2, 'decimal'), '2', 'decimal is not redefined');
+});
+
+test("a @counter-style's integers are calculations too, and it keeps what a style between it and its base sets", () => {
+  // WPT's descriptor-calc: a relative length is of the initial font
+  const s = new CounterStyles(
+    new Map(
+      (
+        parseStylesheet(
+          '@counter-style a { system: extends upper-roman; ' +
+            'range: calc(2 - sign(100em - 1px)) calc(5 + sign(100em - 1px)); ' +
+            "pad: max(3, 4) '*'; prefix: '<' }" +
+            '@counter-style b { system: fixed calc(1 + sign(100em - 1px)); symbols: g h }' +
+            '@counter-style c { system: additive; ' +
+            "additive-symbols: calc(2 + sign(100em - 1px)) 'calc(1)', 2 b, 1 a }" +
+            "@counter-style d { system: extends a; suffix: '>' }",
+        ).counterStyles ?? []
+      ).map(({ prelude, declarations }) => {
+        const { name, rule } = counterStyleRule(prelude, declarations)!;
+        return [name, rule] as [string, CounterStyleRule];
+      }),
+    ),
+  );
+  assert.deepStrictEqual(
+    [1, 6, 7].map((n) => s.text(n, 'a')),
+    ['***I', '**VI', '7'],
+  );
+  assert.deepStrictEqual(
+    [1, 2, 3, 4].map((n) => s.text(n, 'b')),
+    ['1', 'g', 'h', '4'],
+  );
+  assert.deepStrictEqual(
+    [1, 2, 3].map((n) => s.text(n, 'c')),
+    ['a', 'b', 'calc(1)'],
+  );
+  assert.deepStrictEqual(s.marker(2, 'd'), {
+    prefix: '<',
+    text: '**II',
+    suffix: '>',
+  });
+});
+
+test('a disclosure triangle points along the lines closed and across them open', () => {
+  // CSS Counter Styles 3, 6.3, and WPT's disclosure-styles: a style that
+  // extends one is one, and a page's own triangle is not turned
+  const s = new CounterStyles(
+    new Map<string, CounterStyleRule>([
+      ['mine', { extends: 'disclosure-closed' }],
+      ['drawn', { system: 'cyclic', symbols: ['▸'] }],
+    ]),
+  );
+  const at = (writingMode: string) =>
+    ['ltr', 'rtl']
+      .map(
+        (direction) =>
+          s.text(1, 'mine', { writingMode, direction }) +
+          s.text(1, 'disclosure-open', { writingMode, direction }),
+      )
+      .join(' ');
+  assert.strictEqual(at('horizontal-tb'), '▸▾ ◂▾');
+  assert.strictEqual(at('vertical-rl'), '▾◂ ▴◂');
+  assert.strictEqual(at('vertical-lr'), '▾▸ ▴▸');
+  assert.strictEqual(at('sideways-rl'), '▾◂ ▴◂');
+  assert.strictEqual(at('sideways-lr'), '▴▸ ▾▸');
+  assert.strictEqual(s.text(1, 'drawn', { direction: 'rtl' }), '▸');
+});
+
+test('a counter style is looked for from the shadow tree whose rule named it, outward', async () => {
+  // CSS Scoping 1, 3.5, WPT's override-in-shadow-dom, fallbacks-in-shadow-dom
+  // and shadow-dom-part: a tree's `@counter-style` rules were not read
+  const html = (inner: string) =>
+    '<style>ol{list-style-position:inside;margin:0;padding:0}' +
+    "@counter-style foo{system:cyclic;symbols:A B;suffix:' '}" +
+    "@counter-style bar{system:fixed 9;symbols:Q;fallback:foo;suffix:' '}" +
+    '#p::part(l){list-style-type:foo}</style>' +
+    '<ol style="list-style-type:foo"><li>doc</li></ol>' +
+    '<div id="p"><template shadowrootmode="open"><style id="own">' +
+    inner +
+    '</style><style>ol{list-style:inside}.f{list-style-type:foo}' +
+    '.b{list-style-type:bar}.z{list-style-type:baz}.k{list-style-type:circle}' +
+    'p::before{counter-increment:c;content:counter(c,foo) " "}' +
+    '::slotted(i){display:list-item;list-style:inside foo}</style>' +
+    '<ol class="f"><li>own</li></ol><ol class="b"><li>outer</li></ol>' +
+    '<ol class="z"><li>fallen</li></ol><ol part="l"><li>part</li></ol>' +
+    '<p>text</p><b class="k"></b><slot></slot></template><i>slotted</i></div>';
+  const rules =
+    "@counter-style foo{system:cyclic;symbols:X Y;suffix:' '}" +
+    "@counter-style baz{system:fixed 9;symbols:R;fallback:foo;suffix:' '}";
+  let handle: ReturnType<typeof useHtmlHandle> | null = null;
+  function Doc() {
+    handle = useHtmlHandle();
+    return h(Html, {
+      source: html(rules),
+      partial: false,
+      ref: handle.ref,
+      'data-testname': 'doc',
+    });
+  }
+  await renderX11(h(Doc), { backend: 'mock' });
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  assert.strictEqual(
+    drawnText(el),
+    'A docX ownA outerX fallenA partX textY slotted',
+  );
+  // a name no rule may define is the same from every tree: what names it
+  // moving to another is no change (WPT's
+  // list-style-type-transition-tree-scope-keyword)
+  const root = shadowRootOf(findById(el.document, 'p')!)!;
+  const treeOf = (cls: string) => {
+    const found = root.children.find(
+      (n) => (n as DomElement).attribs?.class === cls,
+    ) as DomElement;
+    const { styles } = (
+      el as unknown as {
+        _tree: { styles: Map<DomElement, { style: ComputedStyle }> };
+      }
+    )._tree;
+    return styles.get(found)!.style.listStyleTypeTree;
+  };
+  assert.ok(treeOf('f') === root, 'foo is of the tree');
+  assert.ok(treeOf('k') === null, 'circle is of none');
+  // a page's script writes the tree's sheet again
+  const own = root.children[0] as DomElement;
+  const text = own.children[0] as unknown as { data: string };
+  text.data = "@counter-style foo{system:cyclic;symbols:M N;suffix:' '}";
+  await act(() =>
+    handle!.refresh([{ type: 'characterData', target: text as never }]),
+  );
+  assert.strictEqual(
+    drawnText(el),
+    'A docM ownA outer1. fallenA partM textN slotted',
+  );
 });
 
 metric("a list's marker is written in its counter style", async () => {
