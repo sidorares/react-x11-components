@@ -3761,6 +3761,158 @@ test('the columns shorthand takes a column-height after a slash', async () => {
   assert.deepStrictEqual(at(el, 'c', 'm'), [0, 40, 280, 20], 'a row down');
 });
 
+test('columns balanced about a multicol container are as tall as what cannot break in it', async () => {
+  // WPT's css-multicol/multicol-fill-balance-022, and Chrome's rectangles.
+  // The first document with columns in a process kept the inner container's
+  // layout from one height tried to the next, and came out right, and every
+  // one after it was half as tall: so each is laid out twice
+  const u = (height: number): string =>
+    `<div style="contain:size;height:${height}px"></div>`;
+  for (const [style, held, outer, inner] of [
+    ['border-top:3px solid', u(97), 100, '0,0,200,100'],
+    [
+      'border-top:3px solid',
+      u(97) + u(97) + u(97),
+      100,
+      '0,0,200,100 200,0,200,97',
+    ],
+    ['', u(30) + u(70), 70, '0,0,200,70'],
+    [
+      'padding-top:10px',
+      '<div style="height:200px"></div>',
+      55,
+      '0,0,200,55 200,0,200,55',
+    ],
+  ] as const) {
+    for (let time = 0; time < 2; time += 1) {
+      const { node } = await render(
+        '<!DOCTYPE html><style>body{margin:0}</style><div id="a" ' +
+          'style="columns:2;gap:0;width:400px"><div id="b" ' +
+          `style="columns:2;gap:0;${style}">${held}</div></div>`,
+      );
+      const n = view(node);
+      assert.strictEqual(boxOf(n, 'a').height, outer, held);
+      assert.strictEqual(
+        n
+          .elementRects(findById(n.document, 'b') as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join())
+          .join(' '),
+        inner,
+        held,
+      );
+      await cleanup();
+    }
+  }
+});
+
+test('balanced columns about a multicol container are balanced over what is positioned in it too', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-096, and Chrome's
+  // rectangles: the two boxes take a column each of 100px, which leaves the
+  // positioned one after them none, so the columns are 200px
+  for (const [outer, columns] of [
+    ['columns:1;gap:0', 1],
+    ['', 0],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}.u{contain:size;height:100px}' +
+        `</style><div id="a" style="width:200px;${outer}"><div id="b" ` +
+        'style="columns:2;gap:0"><div class="u"></div><div class="u"></div>' +
+        '<div style="position:relative"><div id="d" style="position:absolute;' +
+        'width:10px;height:100px"></div></div></div></div>',
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      ['a', 'b', 'd'].map((id) =>
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join())
+          .join(' '),
+      ),
+      ['0,0,200,200', '0,0,200,200', '100,0,10,100'],
+      `${columns} columns about it`,
+    );
+  }
+});
+
+test('a multicol container balanced about another is as short as its columns can cut that one', async () => {
+  // WPT's css-multicol/multicol-breaking-005, multicol-rule-nested-balancing-
+  // 003, multicol-fill-balance-026, multicol-nested-030 and -031. The inner
+  // one is broken where the outer columns end, whose height is what balancing
+  // is to find. Every place is Chrome's
+  const inner = 'columns:2;column-gap:0;';
+  const lines = (n: number) => 'x<br>'.repeat(n);
+  const places = async (inside: string, style = '') => {
+    const { node } = await render(
+      '<style>body{margin:0;font:16px/20px monospace}</style>' +
+        '<div id="m" style="columns:3;column-gap:0;width:300px;' +
+        `${style}">${inside}</div>`,
+    );
+    const el = view(node);
+    const pieces = (id: string) => {
+      if (!findById(el.document, id)) return '';
+      const box = boxOf(el, id);
+      return (COLUMN_PIECES.get(box as unknown as Box) ?? [box])
+        .map((piece) => `${piece.x},${piece.y},${piece.height}`)
+        .join(' ');
+    };
+    return [boxOf(el, 'm').height, pieces('n'), pieces('b')];
+  };
+  assert.deepStrictEqual(
+    await places(`<div id="n" style="${inner}">${lines(30)}</div>`),
+    [100, '0,0,100 100,0,100 200,0,100', ''],
+  );
+  assert.deepStrictEqual(
+    await places(
+      `<div id="n" style="${inner}">${lines(30)}</div>`,
+      'height:200px',
+    ),
+    [200, '0,0,100 100,0,100 200,0,100', ''],
+    'in a container taller than that',
+  );
+  // after a block with no room for two lines under it: Chrome has no piece
+  // of it in the first column, where this has one with nothing in it
+  const [tall, pieces] = await places(
+    '<div style="height:60px"></div>' +
+      `<div id="n" style="${inner}">${lines(13)}</div>`,
+  );
+  assert.deepStrictEqual(
+    [tall, String(pieces).replace('0,60,20 ', '')],
+    [80, '100,0,80 200,0,60'],
+  );
+  assert.deepStrictEqual(
+    await places(
+      `<div id="n" style="${inner}height:400px">` +
+        '<div id="b" style="height:800px"></div></div>',
+      'columns:2;height:250px',
+    ),
+    [250, '0,0,200 150,0,200', '0,0,200 75,0,200 150,0,200 225,0,200'],
+    'one of a height of its own',
+  );
+  assert.deepStrictEqual(
+    await places(
+      `<div id="n" style="${inner}column-fill:auto">` +
+        '<div id="b" style="height:600px"></div></div>',
+    ),
+    [
+      100,
+      '0,0,100 100,0,100 200,0,100',
+      '0,0,100 50,0,100 100,0,100 150,0,100 200,0,100 250,0,100',
+    ],
+    'one that fills its columns in turn',
+  );
+  for (const fill of ['balance', 'auto']) {
+    assert.deepStrictEqual(
+      await places(
+        `<div id="n" style="${inner}"><div id="b" ` +
+          'style="height:400px;break-inside:avoid"></div></div>',
+        `columns:2;height:100px;column-fill:${fill}`,
+      ),
+      [100, '0,0,100 150,0,100', '0,0,100 75,0,100 150,0,100 225,0,100'],
+      `a box taller than the columns about it is broken, avoid or not: ${fill}`,
+    );
+  }
+});
+
 test('a multicol container in another’s columns starts a row of its columns at each one it reaches', async () => {
   // The inner container starts 40px down a column 100px tall: a row 60px
   // tall there holds 120px of its 300px, and the rest goes to a row at
