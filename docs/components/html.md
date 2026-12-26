@@ -13879,7 +13879,8 @@ word cut to fit it, and a block does where it has a `::first-line` style or
 an inline box with `box-decoration-break: clone` — the inline `<code>` many
 a blog clones its padding onto, which Blink's line breaker turns the scoring
 off for. The places a line may break are UAX #14's, from the `linebreak`
-package ntk breaks every line with, less those Blink's own table for two
+package ntk breaks every line with, and after any space, whatever comes
+next, as ntk breaks there too, less those Blink's own table for two
 ASCII characters leaves out: `and/or` breaks at no slash. A break is asked
 of the text engine by making the space a line ends on a line separator, as
 long as the space, so every offset in the text holds. A place to break with
