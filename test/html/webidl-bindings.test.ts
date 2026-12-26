@@ -181,3 +181,28 @@ test("a name more than one element of the window's document has is a collection 
     JSON.stringify([true, 2, 1, true, 0, 1, true]),
   );
 });
+
+test('a buffer that can change size is a TypeError where an API takes a BufferSource, and one of a fixed size is taken', async () => {
+  assert.equal(
+    await said(`
+      const out = [];
+      const rab = new ArrayBuffer(4, { maxByteLength: 8 });
+      const takes = {
+        response: (b) => new Response(b),
+        blob: (b) => new Blob([b]),
+        decode: (b) => new TextDecoder().decode(b),
+        encodeInto: (b) => new TextEncoder().encodeInto('a', new Uint8Array(b.buffer || b)),
+        send: (b) => { const x = new XMLHttpRequest(); x.open('POST', '/'); x.send(b); x.abort(); },
+      };
+      for (const [name, take] of Object.entries(takes)) {
+        for (const b of [new ArrayBuffer(4), new Uint8Array(4), rab, new Uint8Array(rab)]) {
+          try { take(b); out.push('ok'); } catch (e) { out.push(e.name); }
+        }
+      }
+      // an object that only says so is no buffer
+      out.push(new Blob([{ resizable: true }]).size);
+      console.log('out ' + out.join('|'));
+    `),
+    `${'ok|ok|TypeError|TypeError|'.repeat(5)}15`,
+  );
+});
