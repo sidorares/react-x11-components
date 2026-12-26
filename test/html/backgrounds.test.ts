@@ -3250,6 +3250,38 @@ test("background-repeat's space and round fit whole tiles", async () => {
   );
 });
 
+test('a rounded background stops a pixel under an opaque border, which hides its edge, and goes out to it under any other', async () => {
+  // Out to the border's own edge, both were smoothed over the same pixels at
+  // each corner, and the background showed as a fringe round the border
+  // (WPT's css-backgrounds/background-image-centered-with-border-radius)
+  const box = (style: string) =>
+    '<div style="width:40px;height:20px;border-radius:8px;' +
+    `background:#ff0000;${style}"></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      box('border:4px solid #00ff00') +
+      // a hair of a border, one that lets it through, one with gaps and one
+      // with a side missing
+      box('border:1px solid #00ff00') +
+      box('border:4px solid rgba(0,255,0,0.5)') +
+      box('border:4px dashed #00ff00') +
+      box('border:4px solid #00ff00;border-top:none') +
+      // and square, whose edges fall on whole pixels
+      box('border:4px solid #00ff00;border-radius:0'),
+  );
+  const red = (await fillsOf(view(node)))
+    .filter((f) => f.style === parseColor('#ff0000'))
+    .map((f) => [f.x, f.y, f.w, f.h, f.radii?.[0] ?? 0]);
+  assert.deepStrictEqual(red, [
+    [1, 1, 46, 26, 7],
+    [0, 28, 42, 22, 8],
+    [0, 50, 48, 28, 8],
+    [0, 78, 48, 28, 8],
+    [0, 106, 48, 24, 8],
+    [0, 130, 48, 28, 0],
+  ]);
+});
+
 /** The images a paint drew that show through the clips around them. */
 function shownImages(ops: PaintOp[]) {
   type Area = { x: number; y: number; w: number; h: number };
