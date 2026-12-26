@@ -15049,8 +15049,8 @@ export function inlinifiesChildren(parent: ComputedStyle): boolean {
 /**
  * Make an in-flow box inline-level, as what a ruby holds is (CSS Display 3,
  * 2.7, "inlinify"): its outer display inline, and a flow inner display
- * `flow-root`, so a block is an inline-block, and a table and a flex box
- * their inline kinds. An inline box goes on inlinifying what it holds. An
+ * `flow-root`, so a block is an inline-block, and a `block ruby`, a table
+ * and a flex box their inline kinds. An inline box goes on inlinifying what it holds. An
  * out-of-flow box is left as `blockify` made it.
  */
 export function inlinify(style: ComputedStyle): void {
@@ -15063,12 +15063,13 @@ export function inlinify(style: ComputedStyle): void {
   }
   switch (style.display) {
     case 'block':
-      if (style.rubyKind === null) {
-        // which is a formatting context whatever the block was, and no list
-        // item for having been a `flow-root` one (`isItemStyle`)
-        style.display = 'inline-block';
-        style.flowRoot = false;
-      }
+      // a `block ruby` in a ruby is a `ruby`, whose inner display is no flow
+      // for it to be an inline-block of (WPT's block-ruby-002, -003). An
+      // inline-block is a formatting context whatever the block was, and
+      // neither is a list item for having been a `flow-root` one
+      // (`isItemStyle`)
+      style.display = style.rubyKind === null ? 'inline-block' : 'inline';
+      style.flowRoot = false;
       return;
     case 'inline':
       INLINIFYING.add(style);
