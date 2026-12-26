@@ -8692,7 +8692,9 @@ export function inlineDecoration(
     s.clipPath !== null ||
     masked(s) ||
     // and a backdrop is drawn under its fragments (`paintBackdrop`)
-    (s.backdropFilter?.length ?? 0) > 0;
+    (s.backdropFilter?.length ?? 0) > 0 ||
+    // and a `<filter>`'s region is of them (`compileFor`)
+    !!s.filter?.some((f) => f.fn === 'url');
   if (!decorated) return null;
   if (!fonts) return NO_EXTENT;
   const face = faceExtent(fonts, s);

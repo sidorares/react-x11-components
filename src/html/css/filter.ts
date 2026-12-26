@@ -313,7 +313,10 @@ export type FilterStep =
   | { kind: 'svg'; url: string; scale: number }
   /** A `<filter>` compiled for the box and the surface it is run on: its
    *  region and subregions in the surface's pixels. */
-  | { kind: 'graph'; filter: CompiledFilter; key: string };
+  | { kind: 'graph'; filter: CompiledFilter; key: string }
+  /** What was made, as the luminance it is in a `<mask>`: its luminance
+   *  times its alpha for an alpha, in black (CSS Masking 1, 8.2). */
+  | { kind: 'luminance' };
 
 /** The colour functions, the blur and the shadows of a `filter` list
  *  (`ColourFilter`); null where there are none and alpha is left as it is,
@@ -416,7 +419,9 @@ export function stepsKey(steps: readonly FilterStep[]): string {
           ? `shadow ${step.x} ${step.y} ${step.blur} ${step.color}|`
           : step.kind === 'svg'
             ? `svg ${step.url}|`
-            : `graph ${step.key}|`;
+            : step.kind === 'graph'
+              ? `graph ${step.key}|`
+              : 'luminance|';
   }
   return key;
 }
@@ -490,12 +495,13 @@ export function filterOutsets(
  * their squares, in device pixels, and the rest of it, its colour functions
  * and an `opacity()`, as a list (`colours`). Null for a list that draws
  * nothing, or names a `url()`, which has the whole list ignored (Filter
- * Effects 1, 4); a `drop-shadow()`, which reaches past the backdrop, is
- * left out.
+ * Effects 1, 4). A `drop-shadow()` in it, of what the backdrop itself has
+ * under it, no context's `filter` runs: such a list has its `steps` too, to
+ * run over the backdrop read back.
  */
 export function backdropFilter(
   list: readonly FilterFunction[],
-): { colours: string; blur: number } | null {
+): { colours: string; blur: number; steps?: FilterStep[] } | null {
   if (list.some((f) => f.fn === 'url')) return null;
   const colour = colourFilter(
     list.filter((f) => f.fn !== 'blur' && f.fn !== 'drop-shadow'),
@@ -506,8 +512,12 @@ export function backdropFilter(
   const parts: string[] = [];
   if (colour?.css) parts.push(colour.css);
   if (colour && colour.alpha < 1) parts.push(`opacity(${colour.alpha})`);
-  if (!(blur > 0) && !parts.length) return null;
-  return { colours: parts.join(' '), blur };
+  const steps = list.some((f) => f.fn === 'drop-shadow')
+    ? colourFilter(list)?.steps
+    : null;
+  if (!(blur > 0) && !parts.length && !steps) return null;
+  const made = { colours: parts.join(' '), blur };
+  return steps ? { ...made, steps } : made;
 }
 
 /** One colour function's matrix, null where it leaves every colour as it
@@ -761,16 +771,64 @@ export function runSteps(
   height: number,
   steps: readonly FilterStep[],
 ): void {
-  for (const step of steps) {
+  // what the `feImage`s show is below the source, and is none of what the
+  // functions before their `<filter>` are run over
+  const stacks =
+    steps.length > 1
+      ? steps.map((step) =>
+          step.kind === 'graph' && step.filter.stacked?.length
+            ? stackedImages(data, width, height, step.filter, true)
+            : null,
+        )
+      : null;
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
     if (step.kind === 'colour') {
       if (step.matrices.length) applyMatrices(data, data, step.matrices);
       if (step.blur > 0) blurPixels(data, width, height, step.blur);
     } else if (step.kind === 'shadow') {
       castShadow(data, width, height, step);
     } else if (step.kind === 'graph') {
-      runGraph(data, width, height, step.filter);
+      runGraph(data, width, height, step.filter, stacks?.[i] ?? null);
+    } else if (step.kind === 'luminance') {
+      for (let j = 0; j < data.length; j += 4) {
+        const light =
+          0.2125 * data[j] + 0.7154 * data[j + 1] + 0.0721 * data[j + 2];
+        data[j + 3] = Math.round((light / 255) * data[j + 3]);
+        data[j] = data[j + 1] = data[j + 2] = 0;
+      }
     }
   }
+}
+
+/** What each `feImage` of an element shows, read off the rows below the
+ *  source, a region's height apart (`CompiledFilter.stacked`), by the name
+ *  it goes by there; `taken` off them, where something else is run over the
+ *  pixels before the filter. */
+function stackedImages(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  filter: CompiledFilter,
+  taken = false,
+): Map<string, StraightPixels> {
+  const { x: rx, y: ry, width: rw, height: rh } = filter.region;
+  const from = filter.stackTop ?? ry + rh;
+  const images = new Map<string, StraightPixels>();
+  filter.stacked?.forEach((id, at) => {
+    const out = new Uint8ClampedArray(rw * rh * 4);
+    const x0 = Math.max(0, rx);
+    const x1 = Math.min(width, rx + rw);
+    for (let y = 0; y < rh; y += 1) {
+      const sy = from + at * rh + y;
+      if (sy < 0 || sy >= height || x1 <= x0) continue;
+      const row = data.subarray((sy * width + x0) * 4, (sy * width + x1) * 4);
+      out.set(row, (y * rw + x0 - rx) * 4);
+      if (taken) row.fill(0);
+    }
+    images.set(id, { width: rw, height: rh, data: out });
+  });
+  return images;
 }
 
 /**
@@ -783,6 +841,7 @@ function runGraph(
   width: number,
   height: number,
   filter: CompiledFilter,
+  stacked: ReadonlyMap<string, StraightPixels> | null,
 ): void {
   const { x: rx, y: ry, width: rw, height: rh } = filter.region;
   const source = new Uint8ClampedArray(rw * rh * 4);
@@ -800,30 +859,11 @@ function runGraph(
       source[i + 3] = data[j + 3];
     }
   }
-  // what each `feImage` of an element shows is read below the source, a
-  // region's height apart
-  const stacked = filter.stacked;
-  const image = (id: string): StraightPixels | null => {
-    const at = stacked ? stacked.indexOf(id) : -1;
-    if (at < 0) return null;
-    const top = ry + (at + 1) * rh;
-    const out = new Uint8ClampedArray(rw * rh * 4);
-    for (let y = 0; y < rh; y += 1) {
-      const sy = top + y;
-      if (sy < 0 || sy >= height) continue;
-      for (let x = 0; x < rw; x += 1) {
-        const sx = rx + x;
-        if (sx < 0 || sx >= width) continue;
-        const i = (y * rw + x) * 4;
-        const j = (sy * width + sx) * 4;
-        out[i] = data[j];
-        out[i + 1] = data[j + 1];
-        out[i + 2] = data[j + 2];
-        out[i + 3] = data[j + 3];
-      }
-    }
-    return { width: rw, height: rh, data: out };
-  };
+  const images =
+    stacked ??
+    (filter.stacked?.length
+      ? stackedImages(data, width, height, filter)
+      : null);
   const out = runFilter(
     filter,
     { width: rw, height: rh, data: source },
@@ -832,7 +872,7 @@ function runGraph(
         const href = String(prim.params.href ?? '');
         const named = filter.images?.get(href);
         if (named) return named;
-        return image(href.startsWith('#') ? href.slice(1) : href);
+        return images?.get(href.startsWith('#') ? href.slice(1) : href) ?? null;
       },
     },
   );

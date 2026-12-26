@@ -375,13 +375,13 @@ export class FilterStore {
       surface.destroy?.();
       kept.reading = false;
       if (kept.dropped) return;
-      if (
-        !pixels?.data ||
-        pixels.width !== width ||
-        pixels.height !== height ||
-        kept.width !== width ||
-        kept.height !== height
-      ) {
+      if (kept.width !== width || kept.height !== height) {
+        // the box is another size than was read, and the paint that found
+        // it so asked for no read while this one was under way
+        if (later) this.arrived(kept.box);
+        return;
+      }
+      if (!pixels?.data || pixels.width !== width || pixels.height !== height) {
         return;
       }
       kept.fresh = kept.gen === gen;
@@ -942,6 +942,15 @@ export class FilterStore {
     for (const [owner, slots] of this.kept) {
       if (!('el' in owner) && !touched.has(owner)) continue;
       for (const hit of slots.values()) this._stale(hit);
+    }
+  }
+
+  /** `stale` for what was read behind the boxes `over` says draw over what
+   *  changed (`backdrop-filter`): a read of the page and not of the box. */
+  staleBackdrops(over: (box: object) => boolean): void {
+    for (const slots of this.kept.values()) {
+      const hit = slots.get('backdrop');
+      if (hit?.fresh && over(hit.box)) this._stale(hit);
     }
   }
 

@@ -697,8 +697,9 @@ export function colorEnd(style: Record<string, unknown>, key: string): unknown {
   // a shadow in `currentColor` runs as the colour it is on the element,
   // against a shadow of any other (WPT's box-shadow-interpolation): kept
   // as the keyword, no colour mixed with it and the list went over whole
+  // — a filter's `drop-shadow()` as well (filter-interpolation-002)
   if (
-    key === 'boxShadow' &&
+    (key === 'boxShadow' || key === 'filter' || key === 'backdropFilter') &&
     Array.isArray(value) &&
     value.some((s: { color?: string }) => s.color === 'currentColor')
   ) {

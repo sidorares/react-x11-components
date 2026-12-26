@@ -94,11 +94,12 @@ export function interpolateField(
   if (key === 'textDecorationInset') return interpolateInsets(a, b, q);
   // `none` beside a list is that list's functions at nothing, at either end
   // as well, so `contrast(0)` run to `none` is `contrast(1)` at its end
-  // (Filter Effects 1, 10.4)
+  // (Filter Effects 1, 10.4), and a shorter list has the longer's at nothing
   if (
     (key === 'filter' || key === 'backdropFilter') &&
     (q === 0 || q === 1) &&
-    !a !== !b
+    ((a as unknown[] | null)?.length ?? 0) !==
+      ((b as unknown[] | null)?.length ?? 0)
   ) {
     const list = interpolateFilters(
       a as FilterFunction[] | null,

@@ -8662,14 +8662,16 @@ what was read once.
 A box that moves a fraction of a pixel at a time — under a transform, a hover
 lifting a card — is drawn from what was read, moved with it and resampled, and
 read again where it is once it has been still for a moment.
-An inline box's filter is not drawn.
+An inline box's filter is run over what it has on its lines, its text, its
+background and the images in it, and a `<filter>`'s region is of the rectangle
+around its fragments; one on no line draws nothing of its `<filter>`.
 A `url()` to an SVG `<filter>` runs its primitives over the box in the order
 the list has it, read back as the colour functions are, on every backend:
 `feFlood`, `feOffset`, `feGaussianBlur`, `feDropShadow`, `feColorMatrix`,
 `feComponentTransfer`, `feComposite`, `feBlend`, `feMerge`, `feTile`,
 `feMorphology`, `feDisplacementMap`, `feConvolveMatrix`, `feTurbulence`,
-the two lighting primitives, and `feImage` of an element in an inline
-drawing; each in its `color-interpolation-filters` space, cut to its
+the two lighting primitives, and `feImage` of an image, of a drawing and of an
+element; each in its `color-interpolation-filters` space, cut to its
 subregion and the filter region, a tenth of the border box past it each way
 where the filter says nothing.
 A `url()` that names nothing has the whole list ignored, as a reference to a
@@ -8679,8 +8681,14 @@ An element of an inline `<svg>` is filtered the same way, its `filter`
 attribute or its `style`, a `url()` or the functions: it is drawn alone,
 read back, run through the list and drawn where it was, its transform, clip,
 mask and opacity after the filter.
-`feImage` of an image file draws nothing yet, and a turned or skewed user
-space is taken by its scale.
+A drawing hidden by its `visibility` draws what is `visible` again in it, and
+what a filter makes of what is not.
+An `feImage` fits its image into the subregion it is given, though the filter
+region cuts it, and in a box's filter draws an element of the document from
+that subregion's corner, as Chromium and WebKit place one.
+A filtered shape in a `<mask>` masks by the luminance of what the filter made.
+In an inline drawing's filter an `feImage` of an image file draws nothing yet,
+and a turned or skewed user space is taken by its scale.
 Where react-x11's context runs a filter graph itself (`drawFilterGraph`, Metal
 on macOS), an element of an inline drawing whose list is one `url()` is run on
 the GPU instead, from the element painted on a surface and with nothing read
@@ -8699,15 +8707,16 @@ The backdrop is the document painted from its canvas up to the box, over the
 box's border box, at a scale that keeps the blur's standard deviation two
 pixels across — the blur takes everything finer away, and a 64-pixel blur at
 2x paints a thirty-second of it — with its edges mirrored out as far as the
-blur reaches, as Chrome reads one, so what the page has just outside the box
-does not bleed in; then drawn through canvas's `filter`, `blur()` and the
-colour functions, which react-x11's native context runs, onto a surface the
-box's size, kept for the paint: a later box's backdrop draws an earlier one's
+blur reaches, again and again where that is further than the box is wide, as
+Chrome reads one, so what the page has just outside the box does not bleed in;
+then drawn through canvas's `filter`, `blur()` and the colour functions, which
+react-x11's native context runs, onto a surface the box's size, kept for the paint: a later box's backdrop draws an earlier one's
 from it.
 On X11 and Wayland, whose contexts run no filter, the backdrop is read back
 and the colour functions and the blur are run over its pixels here, a round
 trip late: it shows from the paint after the read lands.
-A `drop-shadow()` in a backdrop list is not run there.
+So is one with a `drop-shadow()` in its list on every backend, a shadow cast by
+what is behind the box and cut to the box.
 It is not drawn where the box's own background is opaque, which hides it, or
 the box is drawn through a transform.
 A box with a backdrop filter is never lifted onto a layer of its own —
