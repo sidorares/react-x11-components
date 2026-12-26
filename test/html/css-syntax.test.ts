@@ -737,6 +737,19 @@ test("::picker() is a select's, and what follows it is its own box's pseudo-elem
   }
 });
 
+test("::scroll-button() is one direction's, or every one's", async () => {
+  // CSS Overflow 5, 3.2 (WPT's parsing/scroll-buttons-valid and -invalid):
+  // it took whatever was in it
+  const { selectorList } = await import('../../src/html/css/parse.js');
+  const valid = (s: string): boolean => selectorList(s) !== null;
+  for (const of of ['*', ' * ', 'up', 'LEFT', 'block-end', 'inline-start']) {
+    assert.ok(valid(`::scroll-button(${of})`), of);
+  }
+  for (const of of ['', "'up'", 'up, down', 'up down', 'north', '5051']) {
+    assert.ok(!valid(`::scroll-button(${of})`), of);
+  }
+});
+
 test("a class prefix, .foo-*, is a selector wherever one is read, a :has()'s argument among them, and .foo* is none", async () => {
   // CSS Selectors 5, tentative: a class ending in `-` and then `*`; a
   // `:has()`'s argument is judged as a sheet's selector, and took it for
