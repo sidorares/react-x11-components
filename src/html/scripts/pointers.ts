@@ -93,8 +93,12 @@ export interface PointerInternals {
   fields(buttons: number): Record<string, unknown>;
   /** The buttons held now. */
   held(): number;
+  /** A press is about to be a drag: the move that made it one is told
+   *  first, and not again where the page turns the drag down and it goes on
+   *  as the pointer's. */
+  dragStarts(e: unknown, target: unknown, mods: unknown): void;
   /** The drag has the pointer from here (Pointer Events 3, 5.1.2). */
-  dragged(target: unknown): void;
+  dragged(e: unknown, target: unknown, mods: unknown): void;
   /** A finger's move that would make it a pan, told as its `touchmove`
    *  alone before the host pans; whether its default goes on. The
    *  `pointermove` of the same move, where the host does not pan, tells no
@@ -166,6 +170,8 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     /** Whether the finger's move now under way was told as a `touchmove`
      *  already (`touchMoved`). */
     touchMoveTold: boolean;
+    /** Where the move a drag set out with was told (`dragStarts`). */
+    moveTold: [number, number] | null;
     /** The element the mouse is locked to (Pointer Lock 2), or null. */
     lock: Any;
     /** Where the mouse was last told to be, before any lock. */
@@ -188,6 +194,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     touchTarget: null,
     tapCancelled: false,
     touchMoveTold: false,
+    moveTold: null,
     lock: null,
     lastAt: null,
     lockAt: null,
@@ -774,6 +781,12 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     state.touch = touch;
     state.contact = touch ? contactOf(e) : null;
     const real = pointAt({ ...e, button: 0 }, mods);
+    // the move a drag that was turned down set out with has been told
+    const was = state.moveTold;
+    state.moveTold = null;
+    if (was && was[0] === real.init.clientX && was[1] === real.init.clientY) {
+      return true;
+    }
     const by = movement(real.init.screenX, real.init.screenY);
     const at = locate(real);
     target = lockedOr(target);
@@ -861,8 +874,15 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     },
     fields,
     held: () => state.held,
-    dragged: (target) => {
-      const at = pointAt({ button: 0 }, {});
+    dragStarts: (e, target: Any, mods) => {
+      const { clientX, clientY } = pointAt(e, mods).init;
+      const on = deps.hit(target.ownerDocument, clientX, clientY) ?? target;
+      move(e, on, mods);
+      state.moveTold = [clientX, clientY];
+    },
+    dragged: (e, target, mods) => {
+      state.moveTold = null;
+      const at = pointAt({ ...(e as Any), button: 0 }, mods);
       const to = state.target ?? target;
       dispatch(
         to,

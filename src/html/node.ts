@@ -26128,10 +26128,17 @@ export class HtmlViewNode extends Node {
   private _barDrag: { box: Box; axis: 'x' | 'y'; grab: number } | null = null;
 
   /** Whether a logical window point is on a bar of a scroll container in
-   *  the document: a press there is the bar's, and no link's, no
-   *  selection's and not the page's (`<Html>`'s `onMouseDownCapture`). */
+   *  the document: a press there is the bar's, and no link's and no
+   *  selection's (`<Html>`'s `onMouseDownCapture`). */
   scrollBarAt(x: number, y: number): boolean {
     return this._barAt(x, y) !== null;
+  }
+
+  /** The scroll container whose bar is under a logical window point, which
+   *  is what a page hears pressed there and `elementFromPoint` answers, as
+   *  in every engine. */
+  scrollBarOwnerAt(x: number, y: number): Element | null {
+    return this._barAt(x, y)?.box.el ?? null;
   }
 
   /** Whether a bar's thumb is being dragged: the release that ends it is

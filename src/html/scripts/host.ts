@@ -7344,6 +7344,9 @@ export class DomHost {
     }
     const el = this._seams.handle.pointerElement?.() ?? null;
     if (!el || el === this._under) return;
+    // `:hover` first, as a move has it: a page's `mouseover` listener reads
+    // the style of what it is told the pointer is over
+    this._seams.handle.hoverAgain?.();
     this.dispatch({
       ...NO_MODIFIERS,
       type: 'mouseover',

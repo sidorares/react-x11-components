@@ -91,6 +91,45 @@ const BOXES =
 const LOGS = (types: string[], at = 'document') =>
   `<script>for (const n of ${JSON.stringify(types)}) ${at}.addEventListener(n, (e) => console.log(n + '@' + (e.target.id || e.target.localName)), true);</script>`;
 
+test('a press on a scroll bar is told at its scroller, which elementFromPoint answers there, and clicks and selects nothing', async () => {
+  // WPT's compat/pointerevent_mouse-pointer-on-scrollbar
+  const p = await page(
+    '<style>body{margin:0}#s{width:100px;height:100px;overflow-y:scroll}#in{height:400px}</style>' +
+      '<div id="s"><div id="in">some text to select</div></div>' +
+      LOGS(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) +
+      '<script>onmousemove = (e) => console.log(document.elementFromPoint(e.clientX, e.clientY).id);' +
+      's.onmouseup = () => console.log(getSelection().type);</script>',
+  );
+  await p.move(50, 80);
+  await p.move(96, 80);
+  assert.deepEqual(p.log, ['in', 's']);
+  p.log.length = 0;
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, [
+    'pointerdown@s',
+    'mousedown@s',
+    'pointerup@s',
+    'mouseup@s',
+    'None',
+  ]);
+});
+
+test('what a page puts under a still pointer is hovered by the time its mouseover is told', async () => {
+  // WPT's uievents/mouse/layout_change_should_fire_mouseover
+  const p = await page(
+    '<style>body{margin:0}div{position:absolute;inset:0;width:100px;height:100px;color:red}div:hover{color:lime}</style>' +
+      '<div id="a"></div><script>onclick = () => setTimeout(() => {' +
+      'const b = document.createElement("div"); b.id = "b"; document.body.append(b);' +
+      'b.onmouseover = () => console.log(getComputedStyle(b).color); });</script>',
+  );
+  await p.move(50, 50);
+  await p.press();
+  await p.release();
+  for (let i = 0; i < 20 && !p.log.length; i += 1) await p.step();
+  assert.deepEqual(p.log, ['rgb(0, 255, 0)']);
+});
+
 test('the boundary events go to what is under the pointer, the pointer’s before the mouse’s, and then the move', async () => {
   const p = await page(
     BOXES +

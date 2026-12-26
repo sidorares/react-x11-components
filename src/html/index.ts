@@ -2142,8 +2142,9 @@ export function makeHtmlHandle(
       force();
     },
     elementAt: (x: number, y: number) =>
-      (nodeRef.current?.settle(), nodeRef.current?.elementAtPoint(x, y)) ??
-      null,
+      (nodeRef.current?.settle(),
+      nodeRef.current?.scrollBarOwnerAt(x, y) ??
+        nodeRef.current?.elementAtPoint(x, y)) ?? null,
     hrefAt: (x: number, y: number) =>
       nodeRef.current?.hrefAtPoint(x, y) ?? null,
     elementRect: (element: Element) =>
@@ -2885,6 +2886,8 @@ function useDocumentEvents(
   /** Whether the press was on a scroll container's bar: no click, no
    *  link, no event of the page's comes of it. */
   const barPress = React.useRef(false);
+  /** The scroller the bar being pressed is of. */
+  const barOwner = React.useRef<Element | null>(null);
   /** The finger down, where the backend says a press is one: where it
    *  was, the last few points it went through, `[ms, x, y]`, for its speed
    *  as it lets go, whether it has become a pan — which no click, no
@@ -3200,6 +3203,12 @@ function useDocumentEvents(
         node.scrollBarAt(ev.x, ev.y)
       ) {
         barPress.current = true;
+        // a page hears it pressed at the scroller, which keeps nothing from
+        // scrolling (WPT's pointerevent_mouse-pointer-on-scrollbar)
+        barOwner.current = node.scrollBarOwnerAt(ev.x, ev.y);
+        if (barOwner.current && onDomEvent) {
+          fire('mousedown', barOwner.current, mouse(ev));
+        }
         return;
       }
       barPress.current = false;
@@ -3280,7 +3289,12 @@ function useDocumentEvents(
         // from panning: its release clicks nothing
         if (f.held) panned.current = true;
       }
-      if (barPress.current) return;
+      if (barPress.current) {
+        const owner = barOwner.current;
+        barOwner.current = null;
+        if (owner && onDomEvent) fire('mouseup', owner, mouse(ev));
+        return;
+      }
       if (!onDomEvent) return;
       const target = pointedAt(ev) ?? (pressed.current && offDocument());
       if (!target) return;

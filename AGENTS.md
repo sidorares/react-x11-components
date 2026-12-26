@@ -15004,7 +15004,8 @@ at the end of `paintDocument` (`paintScrollBars`), over everything, as all
 of them were — but for one in a box faded to nothing, whose group is never
 painted. A press on one is the node's
 (`defaultMouseDown`), and `<Html>`'s capture handlers keep it from the
-links and the page (`scrollBarAt`). `isScroller` is true of a box that
+links (`scrollBarAt`) and tell the page of it at the scroller alone, with no
+click (`scrollBarOwnerAt`). `isScroller` is true of a box that
 is `overflow: hidden`, which shows no bar, and `scrollStateOf` is a walk
 of all a container holds, once a layout: a webmail page keeps a strip of
 12,700 boxes in such a box, and measured it at every paint of a drag for

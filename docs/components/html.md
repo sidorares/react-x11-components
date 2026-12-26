@@ -12894,7 +12894,9 @@ a page's `::-webkit-scrollbar` at `display: none` — or the vertical one at
 `width: 0`, the horizontal at `height: 0` — which is how carousels hide
 theirs; `scrollbar-color`'s thumb colour is the thumb's. A drag of the
 thumb scrolls, and a press on its track pages toward the press; neither is
-a click, a link followed or an event of the page's. The bars are drawn at
+a click or a link followed, and the page hears the press and its release at
+the scroller, which is what `elementFromPoint` answers there, as in every
+browser. The bars are drawn at
 their container's place in the paint order, as Chrome draws them, cut by the
 boxes that clip it: over what it scrolls and the positioned boxes it holds,
 and under what is painted after it, a box positioned over its edge among it.

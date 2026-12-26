@@ -74091,10 +74091,13 @@ export function installDom(
       case 'dragleave':
       case 'drop':
       case 'dragend': {
+        // the move that made the press a drag comes before it, as in every
+        // engine, and with it a capture the press asked for
+        if (e.type === 'dragstart') POINTERS.dragStarts(e, target, mods);
         const go = dragEvent(e.type, target, e, mods);
         // the pointer is the drag's from here, and no release of it will be
         // told (Pointer Events 3, 5.1.2)
-        if (e.type === 'dragstart' && go) POINTERS.dragged(target);
+        if (e.type === 'dragstart' && go) POINTERS.dragged(e, target, mods);
         return go;
       }
       case 'input': {
