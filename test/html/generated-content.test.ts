@@ -167,7 +167,17 @@ test('the predefined counter styles write what CSS Counter Styles 3 has them wri
     [1111, 'japanese-informal', '千百十一'],
     [6001, 'japanese-formal', '六阡壱'],
     [-5, 'korean-hangul-formal', '마이너스 오'],
-    [10000, 'korean-hanja-informal', '10000'],
+    // past 9999, where their `@counter-style` rules end, in groups of four
+    // digits (WPT's `counter-*-extended-range`)
+    [10000, 'korean-hanja-informal', '萬'],
+    [100010000, 'korean-hanja-informal', '一億 萬'],
+    [123456789, 'korean-hanja-formal', '壹億 貳仟參百四拾五萬 六仟七百八拾九'],
+    [-12345, 'korean-hangul-formal', '마이너스 일만 이천삼백사십오'],
+    [1000000000001, 'korean-hangul-formal', '일조 일'],
+    [11000, 'japanese-informal', '一万千'],
+    [110000000, 'japanese-informal', '一億千万'],
+    [2147483647, 'japanese-formal', '弐拾壱億四阡七百四拾八萬参阡六百四拾七'],
+    [1e16, 'japanese-informal', '一〇〇〇〇〇〇〇〇〇〇〇〇〇〇〇〇'],
     [101, 'trad-chinese-formal', '壹佰零壹'],
     [11, 'simp-chinese-informal', '十一'],
     [10010, 'simp-chinese-informal', '一万零十'],
@@ -352,6 +362,44 @@ metric('a pseudo-element set list-item has a marker', async () => {
   assert.strictEqual(after.marker.text, '\u2022');
   assert.ok(drawnText(el).includes('\u2022 y'), 'an inside one, in its text');
 });
+
+metric(
+  'an inline flow-root list-item counts and has its marker, and is the block one as an item or a float',
+  async () => {
+    // WPT's css-lists/inline-block-list and -marker
+    const li = 'display: inline flow-root list-item';
+    const { node } = await render(
+      `<style>.i { ${li} } .b { display: inline-block }</style>` +
+        '<ol style="padding-left: 40px"><li id="a" class="i">a</li> <li id="b" class="i">b</li>' +
+        '<li id="c">c</li></ol>' +
+        '<div style="display: flex"><span id="flex" class="i">x</span></div>' +
+        '<span id="float" class="i" style="float: left">x</span>' +
+        '<ruby><rt id="rt" style="display: flow-root">x</rt></ruby>' +
+        '<span id="plain" class="b">x</span>',
+    );
+    const el = view(node);
+    type Item = { x: number; marker: { text: string; x: number } | null };
+    const box = (id: string) => boxOf(el, id) as unknown as Item;
+    const display = (id: string) =>
+      el.computedStyle(findById(el.document, id)!)!.display;
+    assert.deepStrictEqual(
+      ['a', 'b', 'c'].map((id) => box(id).marker?.text),
+      ['1.', '2.', '3.'],
+    );
+    // outside its own box, on the one line both are on
+    for (const id of ['a', 'b']) {
+      const { x, marker } = box(id);
+      assert.ok(marker && marker.x < x && marker.x > x - 40, id);
+    }
+    assert.strictEqual(display('a'), 'inline flow-root list-item');
+    assert.strictEqual(display('flex'), 'flow-root list-item');
+    assert.strictEqual(display('float'), 'flow-root list-item');
+    assert.ok(box('flex').marker, 'a flex item has its marker');
+    // and an inline block that is none has none, whatever it was made of
+    assert.strictEqual(box('plain').marker ?? null, null);
+    assert.strictEqual(box('rt').marker ?? null, null);
+  },
+);
 
 metric("an outside marker takes its item's emphasis marks", async () => {
   // it is no part of a line, so the marks a line's text takes were not
