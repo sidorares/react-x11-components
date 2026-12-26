@@ -12783,18 +12783,22 @@ function naturalLineHeight(fonts: FontsLike, style: ComputedStyle): number {
   }
   const known = cache.byStyle.get(style);
   if (known !== undefined) return known;
-  const key = `${style.fontFamily}|${style.fontSize}|${style.fontWeight}|${style.fontStyle}`;
-  let height = cache.byFace.get(key);
+  // the font the text is set in, at the size `font-size-adjust` sets it, as
+  // its ascent and descent are read (`faceExtent`)
+  const size = style.textSize;
+  const key = `${style.fontFamily}|${size}|${style.fontWeight}|${style.fontStyle}`;
+  // no size is no line, and CoreText reads a size of 0 as twelve points
+  let height = size > 0 ? cache.byFace.get(key) : 0;
   if (height === undefined) {
     try {
       const font = fonts.match(style.fontFamily, {
-        size: style.fontSize,
+        size,
         weight: style.fontWeight,
         style: style.fontStyle,
       });
-      height = faceLineHeight(font.metrics(style.fontSize));
+      height = faceLineHeight(font.metrics(size));
     } catch {
-      height = style.fontSize * 1.2;
+      height = size * 1.2;
     }
     if (cache.byFace.size > 64) cache.byFace.clear();
     cache.byFace.set(key, height);

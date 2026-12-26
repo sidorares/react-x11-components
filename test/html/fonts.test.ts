@@ -224,6 +224,31 @@ metric(
   },
 );
 
+metric(
+  "a normal line height is the font's at the size font-size-adjust sets it, and a number the computed size's",
+  async () => {
+    // Blink, Gecko and WebKit read it off the primary font, which is the
+    // adjusted one (WPT's font-size-adjust-ic-height): read at the computed
+    // size, text adjusted smaller stood in a line of the size it was not
+    const { node } = await render(
+      '<style>div { font: 100px serif } .s { font-size-adjust: ic-height 0.5 }' +
+        ' .t { font-size-adjust: ic-height 2 }</style>' +
+        '<div id="a">x</div><div id="s" class="s">x</div><div id="t" class="t">x</div>' +
+        '<div id="n" class="s" style="line-height: 1.5">x</div>' +
+        '<div id="lh" class="s" style="width: 1lh">x</div>',
+    );
+    const el = view(node);
+    const box = (id: string) =>
+      boxOf(el, id) as unknown as { width: number; height: number };
+    const own = box('a').height;
+    assert.ok(own > 100, `a line of the font's: ${own}`);
+    assert.ok(Math.abs(box('s').height - own / 2) <= 1, `${box('s').height}`);
+    assert.ok(Math.abs(box('t').height - own * 2) <= 1, `${box('t').height}`);
+    assert.strictEqual(box('n').height, 150);
+    assert.ok(Math.abs(box('lh').width - own / 2) <= 1, `${box('lh').width}`);
+  },
+);
+
 test("a from-font aspect is the element's own font's, which its children inherit", async () => {
   const { node } = await render(
     '<div id="p" style="font: 100px serif; font-size-adjust: from-font">' +

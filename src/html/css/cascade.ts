@@ -12295,7 +12295,8 @@ export class Cascade {
       if (!(line > 0)) line = style.fontSize * 1.2;
       this._normalLines.set(key, line);
     }
-    return line;
+    // and that font is set at the size `font-size-adjust` says
+    return line * this._adjustFactor(style);
   }
 
   /**
