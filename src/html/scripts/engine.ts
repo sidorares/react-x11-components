@@ -1044,14 +1044,15 @@ export class ScriptEngine {
       this._importer,
     );
     // the facade is compiled with the callback too: a page's `eval`, `new
-    // Function` and string timers run from inside it, and are found from it
+    // Function` and string timers run from inside it, and are found from it.
+    // With no watchdog, since all of it is ours and no page code is in the
+    // context yet: under the page's ceiling, a page given little time on a
+    // slow machine had its facade cut half way, and the throw was the host's
     const run = (code: string, filename?: string): unknown =>
       new vm.Script(code, {
         filename,
         importModuleDynamically: this._importer as never,
-      }).runInContext(this._context, {
-        timeout: this._ceiling,
-      });
+      }).runInContext(this._context);
     // the one host object that ever goes in, taken out of the global by
     // the facade before any page code runs, with whether the window can
     // have its named properties
@@ -1220,6 +1221,10 @@ export class ScriptEngine {
             const failed = Promise.reject(error);
             failed.catch(() => {});
             this._modules.set(url, failed);
+          } else {
+            // told in its turn, once a graph with nothing in it would have
+            // run: an inline `async` module put in before it runs first
+            await this._graph(this._compile('', url), false);
           }
           throw error;
         }
