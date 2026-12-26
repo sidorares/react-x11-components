@@ -57,6 +57,7 @@ const LIST =
   `<div id="head"></div><div id="s">${ROWS}</div><div id="foot"></div>`;
 
 const el = (node: HtmlViewNode, id: string) => findById(node.document, id)!;
+type El = ReturnType<typeof el>;
 
 /** The pane around the document: what scrolls it. */
 function paneOf(node: HtmlViewNode): { scrollY: number } {
