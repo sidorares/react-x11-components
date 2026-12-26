@@ -2998,12 +2998,12 @@ function borderImageSource(token: string): string | null {
 }
 
 /**
- * A rectangle as it crosses to a page: four numbers, each the 64th of a
- * pixel it comes to where only a double's last bits set it apart. A page
+ * A rectangle as it crosses to a page: four numbers, each to the nearest
+ * billionth of a pixel, so that none holds the last bits of a double. A page
  * compares what it reads: `576mm` of units came to 576.0000000000001, and
  * the difference of two edges in one place to 1.4e-14, where a browser's
- * layout keeps 64ths and reads 576 and 0 (WPT's mathml
- * lengths-2). Any other fraction is as the layout has it.
+ * layout keeps 64ths and reads 576 and 0 (WPT's mathml lengths-2 and
+ * attribute-overflow).
  */
 export function rectText(rect: {
   x: number;
@@ -3014,12 +3014,9 @@ export function rectText(rect: {
   return `${settled(rect.x)},${settled(rect.y)},${settled(rect.width)},${settled(rect.height)}`;
 }
 
+/** A length to a billionth, up to where a double has no such digit. */
 function settled(length: number): number {
-  const at = Math.round(length * 64) / 64;
-  const apart = Math.abs(at - length);
-  return apart !== 0 && apart <= 1e-9 * Math.max(1, Math.abs(length))
-    ? at
-    : length;
+  return Math.abs(length) < 4e6 ? Math.round(length * 1e9) / 1e9 : length;
 }
 
 /** A declaration block's declarations, from its text: an element's
