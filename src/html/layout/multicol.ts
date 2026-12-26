@@ -1083,6 +1083,12 @@ function gather(
     !lanesAreRows(box.style) &&
     itemsAt.every(([b]) => Math.abs(b.width - itemsAt[0][0].width) < EPS);
   if (laning) laneSets(itemsAt, into, lined || stacked, areas);
+  // and what a grid's items leave of its rows is room of its height as well
+  for (const room of gridRooms(box, unitsFrom, into)) {
+    clipped(room, clip, stay);
+    if (!first || room.top < first.top - EPS) first = room;
+    if (!last || room.bottom > last.bottom + EPS) last = room;
+  }
   into.after = pending;
   into.avoidAfter = shunning;
   return first && last ? [first, last] : null;
@@ -1114,6 +1120,39 @@ function flexRoom(into: Gathered, from: number, box: Box): Unit | null {
     if (top <= box.contentY + EPS) lead = unit;
   }
   return lead;
+}
+
+/** Room for what of a grid's rows its items leave empty down the strip: a
+ *  row with nothing in it, and what is under a short one's items. The grid
+ *  is as tall as its rows, so a break falls in there as in a box with
+ *  nothing in it (CSS Grid 1, 12; WPT's css-break/grid/grid-item-008),
+ *  where the gutters between them are truncated as margins are. */
+function gridRooms(box: Box, from: number, into: Gathered): Unit[] {
+  const tracks = GRID_TRACKS.get(box);
+  if (!tracks || tracks.lanes.stack || rowSubgrid(box)) return [];
+  const covers = into.units
+    .slice(from)
+    .filter((u) => u.bottom > u.top + EPS)
+    .map((u): [number, number] => [u.top, u.bottom])
+    .sort((a, b) => a[0] - b[0]);
+  if (!covers.length) return [];
+  const rooms: Unit[] = [];
+  let i = 0;
+  let reached = -Infinity;
+  for (const track of tracks.lanes.rows) {
+    const end = box.contentY + track[1];
+    let at = Math.max(box.contentY + track[0], reached);
+    while (i < covers.length && covers[i][0] < end - EPS) {
+      if (covers[i][0] > at + EPS) {
+        rooms.push(space(at, covers[i][0], box, into));
+      }
+      reached = Math.max(reached, covers[i][1]);
+      at = Math.max(at, reached);
+      i += 1;
+    }
+    if (end > at + EPS) rooms.push(space(at, end, box, into));
+  }
+  return rooms;
 }
 
 /** Where each item of a grid ends its area down the strip, the end of the
