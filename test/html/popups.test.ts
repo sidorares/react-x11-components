@@ -275,6 +275,12 @@ async function scene(
       source: doc.body,
       partial: false,
       baseUrl: doc.url,
+      onResource: (request) => {
+        const answer = pages[request.url];
+        return request.kind === 'script' && typeof answer === 'string'
+          ? { kind: 'script', text: answer }
+          : null;
+      },
       scripts,
       style: { flexGrow: 1 },
     });
@@ -666,6 +672,34 @@ test('window.open answers at once with a document a page may write', async () =>
   assert.equal(await s.until('held'), 'moved 2');
   assert.equal(await s.until('same'), 'true');
   assert.equal(s.popups.length, 1, 'a name finds the window it named');
+});
+
+test("what a page writes into a window's about:blank is read as it is written: its scripts run in order, an external one holding the parse, at its opener's address, and its load is told", async () => {
+  // WPT's addWindow-urlType?urlType=blank: put in its place whole, the
+  // inline script ran before the ones above it, which it needed
+  const s = await scene(
+    pressed(`
+      const w = window.open();
+      w.document.write('<!doctype html><title>made</title><script>window.first = 1<\\/script>');
+      console.log('at once', w.first, w.document.title);
+      const kept = w.document.head;
+      w.document.write('<script src="${APP}part.js"><\\/script><p id=p>in</p>' +
+        '<script>opener.said(typeof part, document.getElementById("p").textContent, location.href, document.baseURI)<\\/script>');
+      window.said = (...all) => console.log('in order', all.join(' '), kept === w.document.head);
+      w.document.close();
+      w.onload = () => {
+        console.log('loaded', w.document.readyState);
+        w.location.hash = 'on';
+        console.log('fragment', w.location.href, w.document.title);
+      };
+    `),
+    { [`${APP}part.js`]: 'function part() {}' },
+  );
+  await s.press();
+  assert.equal(await s.until('at once'), '1 made');
+  assert.equal(await s.until('in order'), `function in ${APP} ${APP} true`);
+  assert.equal(await s.until('loaded'), 'complete');
+  assert.equal(await s.until('fragment'), `${APP}#on made`);
 });
 
 test("a window opened with an opener has a copy of its opener's sessionStorage as it opened, which neither shares again, and a name that finds it copies nothing", async () => {
@@ -1215,12 +1249,13 @@ test('a window sent to about:blank before what it opened at came keeps its windo
 test("a frame of another origin in a popup reaches the popup's opener through its top, and posts to it", async () => {
   // HTML 7.2.3.1: `opener` is one of a cross-origin window's properties, so
   // a frame of another origin than its top reads the window that opened the
-  // top, and a message to it comes from no window that one can name
+  // top, and a message to it comes from the frame's own window, which the
+  // opener has of the popup's frames
   const s = await scene(
     pressed(`
-      window.open('${APP}popup');
+      const w = window.open('${APP}popup');
       addEventListener('message', (e) => {
-        console.log('page heard ' + e.data, e.origin, e.source);
+        console.log('page heard ' + e.data, e.origin, e.source === w.top[0]);
       });
     `),
     {
@@ -1237,7 +1272,69 @@ test("a frame of another origin in a popup reaches the popup's opener through it
   );
   await s.press();
   assert.equal(await s.until(`[frame ${PROVIDER}framed] opener`), 'true true');
-  assert.equal(await s.until('page heard hi'), `${PROVIDER.slice(0, -1)} null`);
+  assert.equal(await s.until('page heard hi'), `${PROVIDER.slice(0, -1)} true`);
+});
+
+test("a page reaches the frames inside a frame of another origin, by index and by name: its own origin's window itself, and one of another origin", async () => {
+  // HTML 7.2.3.3: a window of another origin answers for its child
+  // navigables, enumerable by index and not by name, and says of its other
+  // properties that they are not enumerable (WPT's cross-origin-objects).
+  // `frames[0].length` read 0 and `frames[0][0]` threw
+  const s = await scene(
+    page(`
+      const f = document.createElement('iframe');
+      f.src = '${PROVIDER}between';
+      document.body.append(f);
+      const refuses = (go) => { try { return go(); } catch (x) { return x.name; } };
+      let up = 0;
+      addEventListener('message', (e) => {
+        const w = frames[0];
+        if (e.data === 'moved') {
+          console.log('moved', e.source === w[1], e.origin);
+          return;
+        }
+        if (e.data === 'own') console.log('from own', e.source === w[0]);
+        if (++up < 2) return;
+        console.log('count', w.length, Object.keys(w).join(), w[2 - 1] === w.other,
+          refuses(() => w[2]), refuses(() => 'nothing' in w), 'close' in w);
+        const own = Object.getOwnPropertyDescriptor(w, '1');
+        const named = Object.getOwnPropertyDescriptor(w, 'other');
+        console.log('told', own.enumerable, own.writable, named.enumerable,
+          named.value === own.value, Object.getOwnPropertyDescriptor(w, 'length').enumerable,
+          Reflect.ownKeys(w).slice(0, 2).join());
+        console.log('own', w[0].document.title, w[0].marker);
+        console.log('other', refuses(() => w[1].document), w[1].parent === w,
+          w[1].top === window, w[1].length);
+        w[1].location = 'https://third.test/moved';
+      });
+    `),
+    {
+      [`${PROVIDER}between`]: page(`
+        for (const src of ['${APP}own', 'https://third.test/other']) {
+          const f = document.createElement('iframe');
+          f.src = src;
+          f.name = src.split('/').pop();
+          document.body.append(f);
+        }
+      `),
+      [`${APP}own`]: page(`
+        document.title = 'mine';
+        window.marker = 7;
+        top.postMessage('own', '*');
+      `),
+      ['https://third.test/other']: page(`top.postMessage('other', '*');`),
+      ['https://third.test/moved']: page(`top.postMessage('moved', '*');`),
+    },
+  );
+  assert.equal(await s.until('from own'), 'true');
+  assert.equal(
+    await s.until('count'),
+    '2 0,1 true SecurityError SecurityError true',
+  );
+  assert.equal(await s.until('told'), 'true false false true false 0,1');
+  assert.equal(await s.until('own'), 'mine 7');
+  assert.equal(await s.until('other'), 'SecurityError true true 0');
+  assert.equal(await s.until('moved'), 'true https://third.test');
 });
 
 test("a frame of the opener's origin in a popup of another origin reaches the opener as a window of its own origin, through a parent of another origin's opener", async () => {
@@ -1544,6 +1641,51 @@ test('a window a window opened has it for its opener, and a name finds it from a
   await s.press();
   assert.equal(await s.until('opener'), 'first true y');
   assert.equal(await s.until('found'), 'true');
+});
+
+test('document.open() of a document with frames unloads theirs before it returns, asking them nothing, as a frame taken out is asked nothing', async () => {
+  // WPT's unloading-documents/002 ('016789Z'): the frame's documents went at
+  // the end of the task, and heard a beforeunload first. One with a script
+  // has a realm of its own, and one with none is its page's to run
+  const inner = (name: string, script: string): string =>
+    `<!doctype html>${script}<body onbeforeunload="top.opener.say('${name} asked')" ` +
+    `onpagehide="top.opener.say('${name} hides')" onunload="top.opener.say('${name} goes')">in`;
+  const s = await scene(
+    pressed(`
+      const heard = [];
+      window.say = (what) => {
+        heard.push(what);
+        if (what === 'end') console.log('heard', heard.join(', '));
+      };
+      window.open('${APP}opens');
+    `),
+    {
+      [`${APP}opens`]: `<!doctype html><body>
+        <iframe src="${APP}bare"></iframe><iframe src="${APP}live"></iframe>
+        <iframe id=out src="${APP}out"></iframe><script>
+        onload = () => setTimeout(() => {
+          document.getElementById('out').remove();
+          setTimeout(() => {
+            opener.say('opens');
+            document.open();
+            opener.say('opened');
+            document.write('written');
+            document.close();
+            opener.say('closed');
+            setTimeout(() => opener.say('end'), 50);
+          }, 50);
+        }, 0);
+      </script>`,
+      [`${APP}bare`]: inner('bare', ''),
+      [`${APP}live`]: inner('live', '<script>1</script>'),
+      [`${APP}out`]: inner('out', '<script>1</script>'),
+    },
+  );
+  await s.press();
+  assert.equal(
+    await s.until('heard'),
+    'out hides, out goes, opens, bare hides, bare goes, live hides, live goes, opened, closed, end',
+  );
 });
 
 test('a frame has an index and is counted, and a window has its bars', async () => {
