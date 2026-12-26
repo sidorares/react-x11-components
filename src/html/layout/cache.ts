@@ -428,6 +428,7 @@ export const OPTION_FIELDS = [
   'overflowWrap',
   'wrap',
   'fit',
+  'wholePixelMetrics',
   'justify',
 ] as const satisfies readonly (keyof Options)[];
 
@@ -450,6 +451,7 @@ function sameOptions(a: Options, b: Options): boolean {
     a.overflowWrap === b.overflowWrap &&
     a.wrap === b.wrap &&
     a.justify === b.justify &&
-    a.fit === b.fit
+    a.fit === b.fit &&
+    a.wholePixelMetrics === b.wholePixelMetrics
   );
 }
