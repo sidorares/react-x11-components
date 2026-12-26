@@ -22,6 +22,7 @@ import {
   linesOf,
   metric,
   render,
+  render2x,
   renderWithBytes,
   view,
 } from './harness.js';
