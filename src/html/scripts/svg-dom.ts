@@ -65,6 +65,8 @@ export interface SvgDomDeps {
   values2D(init: unknown, fail: string): number[];
   /** An interface's attributes as Web IDL has them. */
   idlAttributes(Interface: unknown): void;
+  /** An outermost `<svg>` moved by its `currentTranslate`. */
+  panned(svg: unknown, x: number, y: number): void;
   /** The facade's element interfaces, by name. */
   elements: Record<string, unknown>;
   /** The document interface, for `rootElement`. */
@@ -2739,7 +2741,16 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
       });
     }
     accessor(E.SVGSVGElement, 'currentTranslate', function () {
-      return animatedOf(this, 'currentTranslate', () => pointMade(0, 0));
+      return animatedOf(this, 'currentTranslate', () =>
+        made(SVGPoint, {
+          kind: 'point',
+          x: 0,
+          y: 0,
+          ro: false,
+          list: null,
+          synced: (s: Any) => deps.panned(this, s.x, s.y),
+        }),
+      );
     });
   }
   // the document's `<svg>`, where it is one (SVG 2, 5.15)

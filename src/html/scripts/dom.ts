@@ -16392,8 +16392,16 @@ export function installDom(
       return n ? SVG.point(n[0], n[1]) : SVG.point(0, 0);
     }
   }
+  /** An outermost `<svg>` drawn at its `currentScale`, moved by its
+   *  `currentTranslate` (SVG 2, 5.15.1). */
+  const zoomSvg = (svg: Any): void => {
+    const pan = svg._pan ?? [0, 0];
+    const at = JSON.stringify([svg._scale ?? 1, pan[0], pan[1]]);
+    call('svgZoom', svg._id, at);
+  };
   class SVGSVGElement extends SVGGraphicsElement {
     declare _scale: number | undefined;
+    declare _pan: [number, number] | undefined;
     get currentScale(): number {
       return this._scale ?? 1;
     }
@@ -16404,7 +16412,9 @@ export function installDom(
           "Failed to set the 'currentScale' property on 'SVGSVGElement': The provided float value is non-finite.",
         );
       }
-      if (!this.parentElement?.closest('svg')) this._scale = scale;
+      if (this.parentElement?.closest('svg')) return;
+      this._scale = scale;
+      zoomSvg(this);
     }
     getElementById(id: Any): Any {
       return byIdIn(this, id);
@@ -68537,6 +68547,10 @@ export function installDom(
     getAttr: svgAttr,
     animAttr: (el: Any, name: string) => SMIL.animAttr(el, name),
     animEpoch: () => SMIL.generation(),
+    panned: (svg: Any, x: number, y: number) => {
+      svg._pan = [x, y];
+      zoomSvg(svg);
+    },
     setAttr: (el: Any, name: string, value: string) => {
       let kept = reflectApply(attrNameOwn, el, [name]);
       const lower = kept.toLowerCase();
