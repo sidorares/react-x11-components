@@ -76,13 +76,6 @@ export interface WindowDeps {
   /** HTML's "encoding-parse a URL", the facade's: a query in the
    *  document's encoding. */
   encodingParse(input: string, base?: string): string;
-  /** A timer of the facade's own. */
-  setTimer(
-    fn: () => void,
-    ms: number,
-    args: unknown[],
-    repeat: boolean,
-  ): unknown;
 }
 
 /** What `installDom` has of this. */
@@ -99,12 +92,11 @@ export interface WindowInternals {
   /** A window's name was set from the page. */
   named(name: string): void;
   /** Whether this realm's document is the `about:blank` a window opened
-   *  with, which a page writes into as it writes into one of its own. */
+   *  with, which nothing has opened since. */
   blank(): boolean;
-  /** `document.write`, into that document. */
-  write(document: unknown, text: string): void;
-  /** `document.close`, of that document. */
-  wrote(document: unknown): void;
+  /** `document.open`, of this realm's document: a window's initial
+   *  `about:blank` no longer (HTML 8.4.2, step 10). */
+  opened(): void;
   /** A link goes to a target that is no frame: whether that was seen to. */
   follow(
     href: string,
@@ -673,22 +665,8 @@ export function installWindows(deps: WindowDeps): WindowInternals {
     },
     screen: (across) => (across ? screenLeft : screenTop),
     bars: barsOn,
-    // HTML's parser has what was written as it is written, so a page reads
-    // it straight back; a script in it runs once the page has done writing,
-    // at `close()` or the end of its task, and once
-    write(document: Any, text) {
-      const open = document._written != null;
-      document._written = (document._written ?? '') + text;
-      call('writeWindow', document._written, false);
-      if (!open) {
-        deps.setTimer(() => this.wrote(document), 0, [], false);
-      }
-    },
-    wrote(document: Any) {
-      if (document._written == null) return;
-      const markup = document._written;
-      document._written = null;
-      call('writeWindow', markup, true);
+    opened() {
+      isBlank = false;
     },
   };
 }
