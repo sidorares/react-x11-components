@@ -105,6 +105,7 @@ import {
   inherit,
   isItemStyle,
   listGradientOf,
+  marksInside,
   masked,
   urlOf,
   verticalMode,
@@ -5824,7 +5825,7 @@ class Builder {
     // an outside marker's, since an inside one is an image of the line,
     // which draws a url's pixels and no gradient
     const listGradient =
-      isItemStyle(style) && style.listStylePosition !== 'inside'
+      isItemStyle(style) && !marksInside(style)
         ? listGradientOf(style.listStyleImage)
         : null;
     if (listGradient) {
@@ -5897,7 +5898,7 @@ class Builder {
               gradient: markerImage.gradient,
             }
           : { url: markerImage.url, width, height, gap };
-        if (style.listStylePosition === 'inside') insideImage = image;
+        if (marksInside(style)) insideImage = image;
         else {
           box.marker = {
             text: '',
@@ -5908,7 +5909,7 @@ class Builder {
             image,
           };
         }
-      } else if (text && style.listStylePosition === 'inside') {
+      } else if (text && marksInside(style)) {
         insideMarker = flush ? text : `${text} `;
       } else if (text) {
         // in its own `text-transform`, which the user agent's sheet makes
@@ -6936,7 +6937,7 @@ class Builder {
         .join('');
       flush = true;
     }
-    if (marker && style.listStylePosition !== 'inside') {
+    if (marker && !marksInside(style)) {
       box.marker = {
         text: markerStyle
           ? transformText(

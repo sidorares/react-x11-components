@@ -1052,6 +1052,7 @@ function display(style: ComputedStyle): string {
     return style.display === 'inline-flex' ? `inline-${kind}` : kind;
   }
   if (style.flowRoot) {
+    if (style.display === 'inline') return 'inline list-item';
     if (style.display === 'inline-block') return 'inline flow-root list-item';
     return style.display === 'list-item' ? 'flow-root list-item' : 'flow-root';
   }
