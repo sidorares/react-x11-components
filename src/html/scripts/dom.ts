@@ -384,6 +384,7 @@ export function installDom(
       op !== 'framePending' &&
       op !== 'scriptsSandboxed' &&
       op !== 'downloadsSandboxed' &&
+      op !== 'initialBlank' &&
       op !== 'refreshSandboxed' &&
       op !== 'parsedForm' &&
       op !== 'selection' &&
@@ -608,6 +609,7 @@ export function installDom(
     'framePending',
     'scriptsSandboxed',
     'downloadsSandboxed',
+    'initialBlank',
     'refreshSandboxed',
     'docNames',
     'lastModified',
@@ -11392,7 +11394,10 @@ export function installDom(
     // what a class's fields would have set, which no constructor ran for
     if (Kind === Document || Kind === XMLDocument) {
       node._type = ns ?? null;
-      node._ready = 'loading';
+      // a frame's initial `about:blank` is completely loaded from the start
+      // (HTML 7.3.1.3, "create a new browsing context", its last steps),
+      // whatever the frame has on its way
+      node._ready = call('initialBlank', id) === true ? 'complete' : 'loading';
       node._current = null;
       node._pageShowing = false;
       node._hidden = windowHidden;
@@ -12117,8 +12122,15 @@ export function installDom(
     },
   });
 
-  /** What `append`, `before` and their kin take: nodes, and strings that
-   *  are text. */
+  /** Whether a value is a node, one another realm of this group made among
+   *  them, which is no instance of this one's `Node` (`idOf`). */
+  const anyNode = (value: Any): boolean =>
+    value instanceof Node ||
+    (typeof value === 'object' &&
+      value !== null &&
+      typeof value.__handOver === 'function');
+  /** What `append`, `before` and their kin take: nodes, a frame's or a
+   *  popup's as much as this realm's, and strings that are text. */
   const nodesFrom = (
     items: Any[],
     /** The node they go into or beside, whose node document the fragment
@@ -12128,15 +12140,14 @@ export function installDom(
     of: Any,
   ): number => {
     for (const item of items) notAttr(item);
-    if (items.length === 1 && items[0] instanceof Node) return items[0]._id;
+    if (items.length === 1 && anyNode(items[0])) return idOf(items[0]);
     const doc = of.nodeType === 9 ? of : of.ownerDocument;
     const docId = doc && doc !== document ? doc._id : 0;
     const fragment = Number(call('create', 'fragment', '', docId));
     for (const item of items) {
-      const id =
-        item instanceof Node
-          ? item._id
-          : Number(call('create', 'text', str(item), docId));
+      const id = anyNode(item)
+        ? idOf(item)
+        : Number(call('create', 'text', str(item), docId));
       call('insert', fragment, id, 0);
     }
     return fragment;

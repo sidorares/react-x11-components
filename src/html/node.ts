@@ -4071,7 +4071,7 @@ export class HtmlViewNode extends Node {
    *  (`addressMoved`), and the `baseUrl` prop it moved it from. */
   private _movedTo: {
     document: Document;
-    from: string | undefined;
+    from: string | null | undefined;
     url: string;
   } | null = null;
 
@@ -4849,8 +4849,17 @@ export class HtmlViewNode extends Node {
       };
       this._asked.set(el, asked);
     }
-    asked.waits &&= loadsLazily(el);
     if (!asked.waits) return asked.key;
+    // made eager since it began to wait: resumed by itself, which tells what
+    // it comes to (`imageLoadingChanged`)
+    if (!loadsLazily(el)) {
+      if (this._waited.has(el)) {
+        this.imageLoadingChanged(el);
+        return null;
+      }
+      asked.waits = false;
+      return asked.key;
+    }
     this._resources.expect(asked.key);
     this._waited.add(el);
     this._lazyWaits = true;

@@ -1286,6 +1286,11 @@ export function windowOps(
     popup.creatorEmbedder = runner.host.embedderPolicy;
     popup.creatorReferrerPolicy = runner.host.documentReferrerPolicy();
     if (!popups.open(popup)) return 0;
+    // a document its session keeps from before is of another tree, whose
+    // windows this one's are not: it is loaded again where it is gone back
+    // to, and finds them (WPT's rel-opener-prevents-browsing-context-group-
+    // change)
+    runner.forgetKept();
     const slot = new WindowSlot(from.group, from, popup, popup.id);
     slot.session = runner.host.copySessionShed();
     startWindow(

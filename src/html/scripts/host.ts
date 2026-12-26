@@ -16999,6 +16999,12 @@ export class DomHost {
       },
     ],
     [
+      'initialBlank',
+      function (op, a, b, c, d) {
+        return this._initialBlank.has(this._node(a) as Document);
+      },
+    ],
+    [
       'downloadsSandboxed',
       function (op, a, b, c, d) {
         const doc = this._node(a);

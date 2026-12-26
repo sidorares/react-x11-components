@@ -396,10 +396,10 @@ test('a range expands to the word, the sentence, the block or the document aroun
     'One twothree',
     'Four  five!',
     [true, true, true, true, true],
-    ['world', 'world'],
+    ['world', 'xworld'],
     ['side', 'in side', 'in side', 'in side'],
     true,
-    'words',
+    '',
   ]);
 });
 

@@ -2385,6 +2385,13 @@ export class ScriptRunner {
     this._workers?.freeze();
   }
 
+  /** The documents the window's session keeps to show again go, and are
+   *  loaded again where they are gone back to (`./session.ts`). */
+  forgetKept(): void {
+    const { session } = this.topmost._options;
+    if (session) forgetKept(session);
+  }
+
   /** Something a frozen document cannot go on with came to it: it goes, as
    *  one the cache drops, with the page it is in, which a frame's document
    *  is kept as a part of. It is told nothing (`dispose`). */

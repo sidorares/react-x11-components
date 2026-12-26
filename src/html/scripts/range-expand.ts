@@ -122,8 +122,12 @@ function reached(
         const apart = isBlock(display);
         if (apart) run.text += '\n';
         // what a host holds is drawn where its slots are, and its shadow
-        // tree is another
+        // tree is another: one thing among the text around it
         if (!shadowRootOf(kid) || holds(kid, point[0])) visit(kid);
+        else {
+          run.pieces.push({ at: run.text.length, length: 1, node: kid });
+          run.text += OBJECT;
+        }
         if (apart) run.text += '\n';
       }
       if (index < 0 && kid === point[0]) index = run.text.length;
@@ -173,7 +177,7 @@ function holds(el: Element, node: AnyNode): boolean {
 function pointAt(run: Run, at: number, ends: boolean): TreePoint | null {
   const { pieces } = run;
   const found = ends
-    ? pieces.findLast((p) => p.at < at)
+    ? pieces.filter((p) => p.at < at).pop()
     : pieces.find((p) => at < p.at + p.length);
   if (!found) return null;
   const { node } = found;

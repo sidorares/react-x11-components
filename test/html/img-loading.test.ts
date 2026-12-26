@@ -1324,7 +1324,7 @@ test('a background that asks first for what a lazy image shows sizes the image o
 test('a lazy image that waits hears nothing of another image of its source, nor has its size', async () => {
   // whatwg/html#10671; WPT's update-the-image-data/lazy-out-of-band-load
   const page = await show(
-    '<div id="top"></div>' +
+    '<div id="head"></div>' +
       FAR +
       '<img id="a" loading="lazy" src="a.png">' +
       '<img id="b" loading="lazy" srcset="b.png">' +
@@ -1338,7 +1338,7 @@ test('a lazy image that waits hears nothing of another image of its source, nor 
       '    i.onload = i.onerror = function () { if (!--left) setTimeout(function () {' +
       '      log([a, b, c, d].map(function (i) { return [i.complete, i.naturalWidth, i.currentSrc]; }).join(" "));' +
       '    }, 40); };' +
-      '    top.appendChild(i); });' +
+      '    head.appendChild(i); });' +
       '}, 30);</script>',
     {
       'a.png': Promise.resolve(RED_PNG),
