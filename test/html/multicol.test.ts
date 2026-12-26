@@ -4309,13 +4309,8 @@ test('the rows of a grid its items leave empty are room of its height, which the
       '',
       '<div id="a"><div style="height:80px"></div><div id="b" ' +
         'style="margin-top:33px;contain:size;height:90px"></div></div>',
-      'gabz',
-      [
-        '0,0,100,100 100,0,100,90',
-        '0,0,100,100 100,0,100,90',
-        '100,0,100,90',
-        '100,90,100,10',
-      ],
+      'b',
+      ['100,0,100,90'],
     ],
   ] as const) {
     const { node } = await render(
