@@ -78,6 +78,8 @@ import {
   upperIn,
 } from '../css/text-transform.js';
 import { frameOf, holdsTurnBack, makeFrame } from './writing.js';
+import { GUTTERS, gutters } from './gutters.js';
+import type { ClassicBars } from './gutters.js';
 import type {
   Cascade,
   FirstLetterRules,
@@ -688,6 +690,21 @@ export class Box {
   get verticalExtra(): number {
     return this.borderTop + this.borderBottom + this.padTop + this.padBottom;
   }
+  /** What a `content-box` width of the box's own has around it: its border
+   *  and its padding, and none of the room its scrollbars take, which comes
+   *  out of the content (CSS Overflow 3, 3.2; `gutters.ts`). */
+  get setExtraX(): number {
+    const gutter = gutters.any ? GUTTERS.get(this) : undefined;
+    return gutter
+      ? this.horizontalExtra - gutter.left - gutter.right
+      : this.horizontalExtra;
+  }
+  get setExtraY(): number {
+    const gutter = gutters.any ? GUTTERS.get(this) : undefined;
+    return gutter
+      ? this.verticalExtra - gutter.top - gutter.bottom
+      : this.verticalExtra;
+  }
 }
 
 export type ReplacedKind =
@@ -1151,6 +1168,11 @@ export type MaskTyper = ((mask: Element) => 'alpha' | 'luminance' | null) & {
  *  asked of, which are the ones painted: a box restyled where it is has
  *  its answer put here again (`HtmlViewNode._hoverInPlace`). */
 export const SHAPE_STYLES = new WeakMap<Box, ShapeStyles | null>();
+
+/** The content box a drawing's shapes were placed in, where one is placed
+ *  by the viewport it makes (`ShapeAnimations.readsViewport`): in another,
+ *  they are asked for again. */
+const SHAPES_PLACED_IN = new WeakMap<Box, readonly [number, number]>();
 
 /** The device pixels a user unit of an inline drawing's is, by its box: the
  *  document's scale and the box's zoom, as it was built. What it paints
@@ -1687,6 +1709,9 @@ export interface BoxTree {
    *  (`propagateOverflow`): what the host that scrolls the document is
    *  told it asks of it. */
   viewportOverflow: ViewportOverflow;
+  /** The document's scrollbars, where they are classic and take room
+   *  (`gutters.ts`), which the element sets before a layout. */
+  classicBars?: ClassicBars | null;
 }
 
 /**
@@ -5183,9 +5208,17 @@ class Builder {
     const cascade = this._options.cascade;
     return (box) => {
       let shapes = SHAPE_STYLES.get(box);
-      if (shapes === undefined) {
+      const placed = SHAPES_PLACED_IN.get(box);
+      const { contentWidth: width, contentHeight: height } = box;
+      if (
+        shapes === undefined ||
+        (placed && (placed[0] !== width || placed[1] !== height))
+      ) {
         shapes = box.el ? cascade.shapeStyles(box.el, box.style, copies) : null;
         SHAPE_STYLES.set(box, shapes);
+        if (cascade.shapeAnimations?.readsViewport) {
+          SHAPES_PLACED_IN.set(box, [width, height]);
+        } else if (placed) SHAPES_PLACED_IN.delete(box);
       }
       return shapes;
     };
@@ -5767,12 +5800,14 @@ class Builder {
         // and a cell, whose content is laid out across the page as a
         // horizontal block's is (CSS Writing Modes 4, 7.3)
         kind === 'table-cell' ||
+        // and a table, whose rows run down the page
+        kind === 'table' ||
         (kind === 'flex' && style.grid && !subgridsIn(style, into)) ||
         (kind === 'flex' && !style.grid)) &&
       holdsTurnBack(flowModeAround(into), style, into) &&
       this._inOrthogonal(into)
     ) {
-      // and a horizontal one, a block or a grid, in such a flow's frame,
+      // and a horizontal one, a block, a table or a grid, in such a flow's frame,
       // whose own frame turns back what that one turned (`makeFrame`'s
       // `back`)
       this._turnBack.set(box, flowModeAround(into));
