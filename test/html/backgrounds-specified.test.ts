@@ -101,6 +101,29 @@ test("a mask layer's longhands take what CSS Masking 1 says, and a prefixed oper
   assert.strictEqual(specifiedValue('-webkit-mask-clip', 'no-clip'), 'no-clip');
 });
 
+test('a filter list is kept as Chromium writes it', () => {
+  // WPT's filter-parsing-valid and backdrop-filter-parsing-valid
+  for (const [written, text] of [
+    ['none', 'none'],
+    ['BLUR(0)', 'blur(0px)'],
+    ['blur()', 'blur()'],
+    ['hue-rotate(0) hue-rotate(10.0deg)', 'hue-rotate(0deg) hue-rotate(10deg)'],
+    [
+      'grayscale(300%) opacity(2) sepia(1.0)',
+      'grayscale(100%) opacity(1) sepia(1)',
+    ],
+    ['brightness(300%) saturate(5.5)', 'brightness(300%) saturate(5.5)'],
+    ['drop-shadow(1px 2px 3px red)', 'drop-shadow(red 1px 2px 3px)'],
+    ['drop-shadow(#abc 0 0 0)', 'drop-shadow(rgb(170, 187, 204) 0px 0px 0px)'],
+  ] as const) {
+    assert.equal(kept('filter', written), text, written);
+    assert.equal(kept('backdrop-filter', written), text, written);
+  }
+  for (const written of ['url(#a #b)', 'blur(-1px)', 'opacity(-1)']) {
+    assert.equal(kept('filter', written), null, written);
+  }
+});
+
 test('a box shadow is its colour, its lengths and inset, in that order, whatever order it was written in', () => {
   assert.equal(kept('box-shadow', 'inset 1px 2px red'), 'red 1px 2px inset');
   assert.equal(
