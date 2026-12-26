@@ -1040,10 +1040,13 @@ Fonts 4 (5.2) narrows a family's faces by width, then slant, then weight: at
 or under normal width the nearest narrower face, then the nearest wider;
 over it the other way round. A family that declares a condensed face beside
 its regular sets text at 80% in the condensed one, whatever its weight, and
-asks for that file only when there is such text. The font manager picks
+asks for that file only when there is such text. An oblique tries every
+oblique face before an italic one, the ones that lean its way first, and an
+italic the italic faces before an oblique. The font manager picks
 among one name's faces by weight and slant alone, so the faces of each width
 are registered under a name of their own, and each run is handed the list
-with its width's name first. A family the system has is the engine's to
+with its width's name first; so are the faces of each range of weights, where
+one is declared beside faces of others. A family the system has is the engine's to
 match, and neither engine matches by width: `font-family: "Helvetica Neue";
 font-stretch: condensed` is set at the family's normal width.
 

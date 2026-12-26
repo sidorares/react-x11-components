@@ -701,7 +701,7 @@ test('an oblique face is matched apart from an italic one, and oblique-only keep
   assert.strictEqual(bestFace([upright, oblique], 400, true)?.style, 'oblique');
 });
 
-test('an oblique is matched by its angle: the faces that hold it, then the steeper or the shallower by how steep it is, then the italic, then the other side', () => {
+test('an oblique is matched by its angle: the faces that hold it, then the steeper or the shallower by how steep it is, then the other side, and the italic last', () => {
   // CSS Fonts 4 (5.2) and WPT's matching/*-over-weight* tests: the slant is
   // matched before the weight, an upright is an oblique of 0deg, and a
   // negative angle is matched as its negation
@@ -735,8 +735,18 @@ test('an oblique is matched by its angle: the faces that hold it, then the steep
   // and with none below it, the steeper nearest it
   assert.strictEqual(pick([steep, shallow], 'oblique', 3), 'oblique 5deg 8deg');
   assert.strictEqual(pick([steep, shallow], 'oblique', 9), 'oblique 5deg 8deg');
-  // with nothing on its side, the italic before the other side
-  assert.strictEqual(pick([back, italic], 'oblique', 20), 'italic');
+  // with nothing on its side, the other side before the italic, upright
+  // text too (WPT's at-font-face-font-matching)
+  for (const angle of [0, 10, 20]) {
+    assert.strictEqual(
+      pick([italic, back], 'oblique', angle),
+      'oblique -30deg -20deg',
+    );
+  }
+  assert.strictEqual(
+    pick([italic, back], 'normal', null),
+    'oblique -30deg -20deg',
+  );
   assert.strictEqual(pick([back, upright], 'oblique', 20), 'normal');
   // the negative side mirrors it
   assert.strictEqual(pick(all, 'oblique', -25), 'oblique -30deg -20deg');
@@ -3921,6 +3931,43 @@ withFonts(
     same('c', 'b', '80% is the condensed face');
     same('u', 'b', 'and so is 50%');
     same('e', 'r', '110% is the normal face');
+  },
+);
+
+withFonts(
+  'a family of faces declared for ranges of weight is matched by the ranges',
+  async () => {
+    // CSS Fonts 4 (5.2), WPT's at-font-face-font-matching: text at 430 is
+    // in the range of the first face. The font manager has one weight a
+    // face, 420 and 450 here, and went up from 430 to the second.
+    const { node } = await mount(
+      '<style>' +
+        '@font-face { font-family: F; font-weight: 420 440; src: url(r.woff2) }' +
+        '@font-face { font-family: F; font-weight: 450 460; src: url(b.woff2) }' +
+        '@font-face { font-family: Plain; src: url(r.woff2) }' +
+        '@font-face { font-family: Heavy; src: url(b.woff2) }' +
+        'p { font-family: F, monospace; margin: 0; font-size: 40px }' +
+        '</style>' +
+        '<p><span id="in" style="font-weight: 430">mm</span> ' +
+        '<span id="over" style="font-weight: 455">mm</span> ' +
+        '<span id="under" style="font-weight: 300">mm</span> ' +
+        '<span id="between" style="font-weight: 445">mm</span></p>' +
+        '<p style="font-family: Plain"><span id="r">mm</span></p>' +
+        '<p style="font-family: Heavy"><span id="b">mm</span></p>',
+      fontHost([]),
+      {},
+      true,
+    );
+    await settle(node);
+    const width = (id: string) =>
+      node.elementRect(boxOf(node, id).el as never)!.width;
+    const same = (id: string, face: string) =>
+      assert.ok(Math.abs(width(id) - width(face)) < 0.01, `#${id}`);
+    assert.ok(width('b') > width('r') + 1, 'the bold is the wider face');
+    same('in', 'r');
+    same('over', 'b');
+    same('under', 'r');
+    same('between', 'b');
   },
 );
 
