@@ -762,7 +762,7 @@ function layoutGridDown(
       minContent: () => (measure(item), item.min + (item.shimX ?? 0)),
       maxContent: () => (measure(item), item.max + (item.shimX ?? 0)),
       minimum: () =>
-        leastWidth(item, colTracks, colGap, measure, ctx) + (item.shimX ?? 0),
+        leastWidth(item, colTracks, colGap, measure, ctx, item.shimX),
     });
     const sizes = sizeTracks(colTracks, sizedBy(items, 'cols').map(colItem), {
       available: contentWidth,
@@ -3178,7 +3178,10 @@ export function sizing(track: GridTrack, base: number): SizingTrack {
 /**
  * The least an item makes the columns it is in (CSS Grid 1, 11.5, its
  * "minimum contribution"): its narrowest where it has a width of its own,
- * and its own least width where it has one of those.
+ * and its own least width where it has one of those. What it is moved by to
+ * meet its column's baseline is more margin (11.5, step 1), which leaves an
+ * automatic minimum that much less of a fixed track (WPT's
+ * grid-minimum-contribution-baseline-shim-vertical-lr).
  */
 export function leastWidth(
   item: Item,
@@ -3186,11 +3189,13 @@ export function leastWidth(
   gap: number,
   measure: (item: Item) => void,
   ctx: LayoutContext,
+  shim = 0,
 ): number {
-  if (item.edge) return item.before + item.after;
+  if (item.edge) return item.before + item.after + shim;
   const box = item.box;
   const style = box.style;
-  const margins = marginsInNoRoom(box) + item.before + item.after;
+  const own = marginsInNoRoom(box) + item.before + item.after;
+  const margins = own + shim;
   measure(item);
   // `fit-content` is a width of no size yet, as `auto` and a percentage are
   if (
@@ -3198,7 +3203,7 @@ export function leastWidth(
     style.widthKeyword === 'min-content' ||
     style.widthKeyword === 'max-content'
   ) {
-    return item.min;
+    return item.min + shim;
   }
   if (style.minWidthKeyword || style.minWidth !== AUTO) {
     return ownLeastWidth(box, ctx) + margins;
@@ -3213,7 +3218,7 @@ export function leastWidth(
         gap,
         style.overflowX,
         margins,
-        item.min - margins,
+        item.min - own,
       ),
       ownLeastWidth(box, ctx),
     ) + margins
