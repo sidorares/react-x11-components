@@ -88,17 +88,26 @@ export const FONT_LEGACY_NAMES: Readonly<Record<string, string>> = {
   'font-stretch': 'font-width',
 };
 
+/** The system fonts `font` names (CSS Fonts 4, 2.8), and the three control
+ *  sizes Blink and WebKit take besides. */
 const SYSTEM_FONTS =
-  /^(?:caption|icon|menu|message-box|small-caption|status-bar)$/i;
+  /^(?:caption|icon|menu|message-box|small-caption|status-bar|-webkit-(?:mini-|small-)?control)$/i;
+
+/** The system font a `font` is, in lower case, or null for any other. */
+export function systemFontKeyword(value: string): string | null {
+  const text = value.trim();
+  return SYSTEM_FONTS.test(text) ? text.toLowerCase() : null;
+}
 
 /** The value a system font sets each longhand to, which no longhand
- *  reads back and no cascade takes. */
+ *  reads back, and the cascade takes the system font's for
+ *  (`systemLonghand`). */
 const SYSTEM_PREFIX = '-rx-system-font(';
 function systemFontValue(keyword: string): string {
   return `${SYSTEM_PREFIX}${keyword.toLowerCase()})`;
 }
 /** The system font a longhand's value says, or null. */
-function systemFontOf(value: string | null): string | null {
+export function systemFontOf(value: string | null): string | null {
   if (!value || !value.startsWith(SYSTEM_PREFIX)) return null;
   return value.slice(SYSTEM_PREFIX.length, -1);
 }
