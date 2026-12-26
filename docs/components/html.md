@@ -10052,7 +10052,14 @@ and so does the attribute on an `<svg>` the document lays out, whose
 Its `translate`, `rotate` and `scale` go before its `transform`, a `view-box`
 is the nearest `<svg>` it is in, and a `stroke-box` is its fill's box grown by
 half its stroke's width.
-Not yet: `vector-effect: non-scaling-stroke`, which no drawing here draws.
+A stroke with `vector-effect: non-scaling-stroke`, from the attribute, a
+`style` or a rule, is as wide as it says in CSS pixels, whatever the `viewBox`,
+a transform, a nested `<svg>` or a `<use>` scales its shape by, and so are its
+dashes and the markers sized by it.
+A CSS transform of the `<svg>` itself, or of what is around it, scales it with
+the rest, and so does a `zoom`.
+Under a scale that is not the same both ways, a stroke painted by a gradient or
+a pattern is as wide as the two scales' mean makes it.
 An animation in a drawing runs on a clock of the drawing's elements, from the
 paint that first asks for it, and sets the shape properties above and the
 transform: `.play .fx { animation: rise .5s forwards }` fades a group in and
