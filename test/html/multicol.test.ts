@@ -4067,6 +4067,24 @@ test('a break forced inside an item of a row breaks the row, though all of it fi
   }
 });
 
+test('a block of a height of its own around a line taller than the column is that tall in it, and a break after it is into the next', async () => {
+  // WPT's css-break/tall-line-in-short-fragmentainer-002, and Chrome's
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:2;' +
+      'gap:0;column-fill:auto;width:100px;height:50px">' +
+      '<div id="a" style="height:100px;line-height:200px"><br></div>' +
+      '<div id="b" style="break-before:column;line-height:100px"><br></div>' +
+      '</div>',
+  );
+  const n = view(node);
+  const at = (id: string) => {
+    const [r] = n.elementRects(findById(n.document, id) as never)!;
+    return [r.x, r.y];
+  };
+  assert.deepStrictEqual(at('a'), [0, 0]);
+  assert.deepStrictEqual(at('b'), [50, 0], 'the second column');
+});
+
 test('blocks that overlap in their flow break apart, and what overflows one goes on beside what comes after it', async () => {
   // CSS Fragmentation 3, 3 and 4.1: a parallel flow, and WPT's css-break/
   // block-in-inline-000, overflowed-block-with-no-room-after-000 and -001 and

@@ -1402,18 +1402,32 @@ function flowSet(
   if (overrun(lead)) {
     if (!holdsOne(box)) return null;
     // the block itself, which the flow goes past however what it holds is
-    // broken: as a box with nothing in it is, by its height
-    flow.unshift(
-      made({
-        top: box.y,
-        bottom: box.y + box.height,
-        block: null,
-        sliced: true,
-        size: 0,
-        end: 0,
-        group: NO_GROUP,
-      }),
-    );
+    // broken: as a box with nothing in it is, by its height — but as far as
+    // what cannot break first in it goes, which it is as tall in its column
+    // as (WPT's css-break/tall-line-in-short-fragmentainer-002)
+    const end = box.y + box.height;
+    const first = lead.units.reduce((a, b) => (b.top < a.top ? b : a));
+    const solid =
+      !first.sliced && first.top <= box.contentY + EPS
+        ? Math.min(end, first.bottom)
+        : box.y;
+    for (const [from, to, sliced] of [
+      [solid, end, true],
+      [box.y, solid, false],
+    ] as const) {
+      if (to - from <= EPS) continue;
+      flow.unshift(
+        made({
+          top: from,
+          bottom: to,
+          block: null,
+          sliced,
+          size: 0,
+          end: 0,
+          group: NO_GROUP,
+        }),
+      );
+    }
     lanes.push(lead.units);
   } else {
     if (lead.units.some((u) => u.float || into.rooms?.has(u))) return null;
