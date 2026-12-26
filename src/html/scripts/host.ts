@@ -1412,6 +1412,7 @@ export interface HandleInternals {
   imagePixels?(
     element: Element,
     wide?: boolean,
+    unstyled?: boolean,
   ): {
     width: number;
     height: number;
@@ -16235,7 +16236,11 @@ export class DomHost {
           if (!this._imageClean(el)) return '';
           // its colours in Display P3 where `c` asks and the image has
           // colours past sRGB, as `w,h,display-p3|base64`
-          const px = this._imageDrawn(el)?.imagePixels?.(el, c === 'wide');
+          const px = this._imageDrawn(el)?.imagePixels?.(
+            el,
+            c === 'wide',
+            d === true,
+          );
           if (!px) return '';
           const space = px.space ? `,${px.space}` : '';
           const { buffer, byteOffset, length } = px.data;

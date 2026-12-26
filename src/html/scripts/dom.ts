@@ -27034,6 +27034,7 @@ export function installDom(
     {
       src: string;
       wide: boolean;
+      unstyled: boolean;
       pixels: {
         data: Uint8ClampedArray;
         width: number;
@@ -27051,6 +27052,9 @@ export function installDom(
   const imageElementPixels = (
     el: Any,
     wide = false,
+    /** The image itself, whatever its element's style says of it: what
+     *  `createImageBitmap` copies (HTML 8.10.1, "media data"). */
+    unstyled = false,
   ): {
     data: Uint8ClampedArray;
     width: number;
@@ -27059,10 +27063,22 @@ export function installDom(
   } | null => {
     const src = str(call('image', el._id, 'src') ?? '');
     const kept = imagePixelsKept.get(el);
-    if (kept && kept.src === src && src && kept.wide === wide) {
+    if (
+      kept &&
+      kept.src === src &&
+      src &&
+      kept.wide === wide &&
+      kept.unstyled === unstyled
+    ) {
       return kept.pixels;
     }
-    const answer = call('image', el._id, 'pixels', wide ? 'wide' : '');
+    const answer = call(
+      'image',
+      el._id,
+      'pixels',
+      wide ? 'wide' : '',
+      unstyled,
+    );
     if (typeof answer !== 'string' || !answer) return null;
     const bar = answer.indexOf('|');
     const [w, h, space] = answer.slice(0, bar).split(',');
@@ -27078,7 +27094,7 @@ export function installDom(
       height,
       ...(space ? { space } : {}),
     };
-    imagePixelsKept.set(el, { src, wide, pixels });
+    imagePixelsKept.set(el, { src, wide, unstyled, pixels });
     return pixels;
   };
 
@@ -28234,9 +28250,9 @@ export function installDom(
         // sRGB
         const frame = video
           ? streamFramePixels(image)
-          : imageElementPixels(image);
+          : imageElementPixels(image, false, true);
         if (frame) {
-          const wide = video ? null : imageElementPixels(image, true);
+          const wide = video ? null : imageElementPixels(image, true, true);
           return made(
             {
               data: new Uint8ClampedArray(frame.data),

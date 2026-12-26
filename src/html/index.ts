@@ -2155,8 +2155,8 @@ export function makeHtmlHandle(
       nodeRef.current?.accessibility(element) ?? null,
     askImage: (element) => nodeRef.current?.askImage(element),
     imageSelected: (element) => nodeRef.current?.imageSelected(element) ?? '',
-    imagePixels: (element, wide) =>
-      nodeRef.current?.imagePixels(element, wide) ?? null,
+    imagePixels: (element, wide, unstyled) =>
+      nodeRef.current?.imagePixels(element, wide, unstyled) ?? null,
     imagePixelsAt: (element, width, height) =>
       nodeRef.current?.imagePixelsAt(element, width, height) ?? null,
     sheetResponse: (element) => nodeRef.current?.sheetResponse(element) ?? null,

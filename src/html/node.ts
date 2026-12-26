@@ -5134,6 +5134,8 @@ export class HtmlViewNode extends Node {
   imagePixels(
     el: Element,
     wide = false,
+    /** Turned as its EXIF orientation says whatever the element's style. */
+    unstyled = false,
   ): {
     width: number;
     height: number;
@@ -5146,7 +5148,7 @@ export class HtmlViewNode extends Node {
     // as its file stores it where the element says `image-orientation:
     // none`, which a canvas draws it by as Blink does (csswg-drafts#4666;
     // WPT's image-orientation-none-cross-origin-canvas)
-    const style = url ? this._styleOf(el) : null;
+    const style = url && !unstyled ? this._styleOf(el) : null;
     const image = url
       ? (this._resources.image(url, !!style && storedAsWritten(style)) as {
           width?: number;
