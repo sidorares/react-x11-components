@@ -33,14 +33,14 @@ test("an error a worker's script did not catch has a null error where the page h
   assert.equal(
     await said(`
       let at;
-      const w = new Worker(from('throw "hello"'));
-      w.onerror = (e) => { at = [e.error, /hello/.test(e.message), e.lineno]; };
+      const w = new Worker(from('throw new Error("hello")'));
+      w.onerror = (e) => { at = [e.error === null, /hello/.test(e.message), e.lineno]; };
       window.onerror = (message, file, line, column, error) => {
-        console.log('out ' + JSON.stringify([...at, /hello/.test(message), line, error]));
+        console.log('out ' + JSON.stringify([...at, /hello/.test(message), line, error === null]));
         return true;
       };
     `),
-    '[null,true,1,true,1,null]',
+    '[true,true,1,true,1,true]',
   );
 });
 
