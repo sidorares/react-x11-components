@@ -3761,6 +3761,50 @@ test('the columns shorthand takes a column-height after a slash', async () => {
   assert.deepStrictEqual(at(el, 'c', 'm'), [0, 40, 280, 20], 'a row down');
 });
 
+test('columns balanced about a multicol container are as tall as what cannot break in it', async () => {
+  // WPT's css-multicol/multicol-fill-balance-022, and Chrome's rectangles.
+  // The first document with columns in a process kept the inner container's
+  // layout from one height tried to the next, and came out right, and every
+  // one after it was half as tall: so each is laid out twice
+  const u = (height: number): string =>
+    `<div style="contain:size;height:${height}px"></div>`;
+  for (const [style, held, outer, inner] of [
+    ['border-top:3px solid', u(97), 100, '0,0,200,100'],
+    [
+      'border-top:3px solid',
+      u(97) + u(97) + u(97),
+      100,
+      '0,0,200,100 200,0,200,97',
+    ],
+    ['', u(30) + u(70), 70, '0,0,200,70'],
+    [
+      'padding-top:10px',
+      '<div style="height:200px"></div>',
+      55,
+      '0,0,200,55 200,0,200,55',
+    ],
+  ] as const) {
+    for (let time = 0; time < 2; time += 1) {
+      const { node } = await render(
+        '<!DOCTYPE html><style>body{margin:0}</style><div id="a" ' +
+          'style="columns:2;gap:0;width:400px"><div id="b" ' +
+          `style="columns:2;gap:0;${style}">${held}</div></div>`,
+      );
+      const n = view(node);
+      assert.strictEqual(boxOf(n, 'a').height, outer, held);
+      assert.strictEqual(
+        n
+          .elementRects(findById(n.document, 'b') as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join())
+          .join(' '),
+        inner,
+        held,
+      );
+      await cleanup();
+    }
+  }
+});
+
 test('balanced columns about a multicol container are balanced over what is positioned in it too', async () => {
   // WPT's css-break/out-of-flow-in-multicolumn-096, and Chrome's
   // rectangles: the two boxes take a column each of 100px, which leaves the
