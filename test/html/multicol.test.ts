@@ -1887,6 +1887,80 @@ test('a multicol item is broken between the rows its spanners part its columns i
   }
 });
 
+test("a multicol container of a height of its own with a spanner in it is cut where another's columns end", async () => {
+  // WPT's css-multicol/multicol-span-all-children-height-007, and Chrome's
+  // rectangles: it was drawn whole, down past the first column's foot
+  const div = (id: string, height: number, style = '') =>
+    `<div id="${id}" style="height:${height}px;${style}"></div>`;
+  const spanner = (height: number) => div('s', height, 'column-span:all');
+  for (const [outer, inner, html, rects] of [
+    [
+      110,
+      'height:270px;border:10px solid',
+      div('a', 200) + spanner(50) + div('b', 240),
+      {
+        i: '0,0,100,110 100,0,100,110 200,0,100,70',
+        a: '10,10,40,100 50,10,40,100',
+        s: '110,0,80,50',
+        b: '110,50,40,60 150,50,40,60 210,0,40,60 250,0,40,60',
+        z: '200,70,100,5',
+      },
+    ],
+    // one its content does not fill goes on as far as its height
+    [
+      100,
+      'height:250px',
+      div('a', 60) + spanner(20) + div('b', 20),
+      {
+        i: '0,0,100,100 100,0,100,100 200,0,100,50',
+        s: '0,30,100,20',
+        b: '0,50,50,10 50,50,50,10',
+        z: '200,50,100,5',
+      },
+    ],
+    [
+      100,
+      'height:120px',
+      div('a', 60) + spanner(150),
+      {
+        i: '0,0,100,100 100,0,100,20',
+        s: '0,30,100,70 100,0,100,80',
+        z: '100,20,100,5',
+      },
+    ],
+    // and one that ends in the column it starts in stays whole there
+    [
+      100,
+      'height:80px',
+      div('a', 100) + spanner(20),
+      {
+        i: '0,0,100,80',
+        a: '0,0,50,50 50,0,50,50',
+        s: '0,50,100,20',
+        z: '0,80,100,5',
+      },
+    ],
+  ] as [number, string, string, Record<string, string>][]) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:2;' +
+        `gap:0;column-fill:auto;width:200px;height:${outer}px">` +
+        `<div id="i" style="columns:2;gap:0;${inner}">${html}</div>` +
+        `${div('z', 5)}</div>`,
+    );
+    const n = view(node);
+    const got = Object.fromEntries(
+      Object.keys(rects).map((id) => [
+        id,
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join())
+          .join(' '),
+      ]),
+    );
+    assert.deepStrictEqual(got, rects, inner);
+  }
+});
+
 test('what is positioned after a spanner in a block it breaks stands where that row of columns starts', async () => {
   // the block is in the strip as its first row has it, and the box out of
   // the flow in its second row stood from where that row had the block:
