@@ -117,6 +117,16 @@ export class ScriptAnimations {
     return this._of.size > 0 && this._of.has(el);
   }
 
+  /** Whether anything in the tree under `root` has one. */
+  within(root: object): boolean {
+    for (const el of this._of.keys()) {
+      let at = (el as { parent?: object | null }).parent;
+      while (at && at !== root) at = (at as { parent?: object | null }).parent;
+      if (at) return true;
+    }
+    return false;
+  }
+
   /** An element's animations, or a pseudo-element's, in their composite
    *  order; null where it has none. */
   of(el: object, pseudo: string): readonly ScriptAnimation[] | null {
@@ -545,7 +555,13 @@ export function sampleScripts(
     const at = scriptProgress(timing, local, rate < 0);
     const { progress, phase, directed, beforeActive, activeAfter, iteration } =
       at;
-    if (phase !== 'after' || progress !== null) {
+    // current, with its active phase under way or ahead of it the way it
+    // plays, or in effect (Web Animations 1, 4.5.2 and 4.5.3)
+    if (
+      progress !== null ||
+      phase === 'active' ||
+      (phase === 'before' ? rate > 0 : rate < 0)
+    ) {
       willChange |= animatedWillChange(rule);
     }
     let left = 0;
