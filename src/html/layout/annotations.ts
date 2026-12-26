@@ -113,6 +113,8 @@ function reachOf(
   fonts: FontsLike,
   /** Whether it is a line of a ruby's own part. */
   part = false,
+  /** Whether its emphasis marks count. */
+  marked = true,
 ): Reach {
   const em = part ? 0 : block.style.textSize;
   const central = hasCentralLines(block.style);
@@ -132,7 +134,7 @@ function reachOf(
       const box = emBoxOf(fonts, span, central);
       let over = baseline - box.ascent;
       let under = baseline + box.descent;
-      if (span.emphasis) {
+      if (marked && span.emphasis) {
         const room = emphasisRoom(fonts, span);
         if (room.under) {
           under += room.size;
@@ -152,13 +154,7 @@ function reachOf(
     // in a ruby is inline, reaches as far as what is on them: its leading is
     // no more of the ruby than bare text's is (WPT's ruby-bidi-003)
     const inner =
-      part &&
-      box.replaced === 'none' &&
-      box.verticalExtra === 0 &&
-      box.style.height === AUTO &&
-      !RUBY_COLUMNS.has(box)
-        ? partReach(box, fonts)
-        : null;
+      part && isPlainPart(box) ? partReach(box, fonts, marked) : null;
     if (inner) {
       reach.over = Math.min(reach.over, inner.over);
       reach.under = Math.max(reach.under, inner.under);
@@ -183,13 +179,18 @@ function reachOf(
 /** How far down what a ruby's base or annotation holds reaches, from and to,
  *  where the last layout placed it, or null for one with nothing on a
  *  line. */
-export function partReach(part: Box, fonts: FontsLike): Reach | null {
+export function partReach(
+  part: Box,
+  fonts: FontsLike,
+  /** Whether its emphasis marks count. */
+  marked = true,
+): Reach | null {
   let over = Infinity;
   let under = -Infinity;
   let above = false;
   let below = false;
   for (const line of part.lines ?? []) {
-    const reach = reachOf(line, part, fonts, true);
+    const reach = reachOf(line, part, fonts, true, marked);
     if (!(reach.under >= reach.over)) continue;
     over = Math.min(over, reach.over);
     under = Math.max(under, reach.under);
@@ -197,6 +198,52 @@ export function partReach(part: Box, fonts: FontsLike): Reach | null {
     below ||= reach.below;
   }
   return under >= over ? { over, under, above, below } : null;
+}
+
+/** Whether a block in a ruby's part is no more than what is on its lines. */
+function isPlainPart(box: Box): boolean {
+  return (
+    box.replaced === 'none' &&
+    box.verticalExtra === 0 &&
+    box.style.height === AUTO &&
+    !RUBY_COLUMNS.has(box)
+  );
+}
+
+/**
+ * Put the emphasis marks of a ruby's base past the annotations on their side
+ * of it (CSS Text Decoration 3, 3.4), which end at `over` and `under`, null
+ * where there are none. How far down the base reaches with them, from and
+ * to. Asked again of a base that was not laid out again, so each is put where
+ * it goes from its own text.
+ */
+export function marksPast(
+  part: Box,
+  over: number | null,
+  under: number | null,
+): { over: number; under: number } {
+  const reach = { over: Infinity, under: -Infinity };
+  for (const line of part.lines ?? []) {
+    for (const text of line.texts) {
+      for (const mark of EMPHASIS_MARKS.get(text) ?? []) {
+        const edge = text.drawY + mark.edge;
+        const past = mark.under ? under : over;
+        const out = past === null ? 0 : past - edge;
+        mark.y += out - (mark.out ?? 0);
+        mark.out = out;
+        if (mark.under) {
+          reach.under = Math.max(reach.under, edge + out + mark.size);
+        } else reach.over = Math.min(reach.over, edge + out - mark.size);
+      }
+    }
+    for (const { box } of line.atomics) {
+      if (!isPlainPart(box)) continue;
+      const inner = marksPast(box, over, under);
+      reach.over = Math.min(reach.over, inner.over);
+      reach.under = Math.max(reach.under, inner.under);
+    }
+  }
+  return reach;
 }
 
 /** Whether a line holds an annotation. */

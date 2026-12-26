@@ -15759,6 +15759,11 @@ field of it** (`DocumentRun.emphasis`), in `RUN_FIELDS`, `sameRun` and the
 restyle's `FACE_FIELDS`, since they take room by the line; a paragraph
 with any is laid out a line at a time (`strutted`), where `finishLine`
 keeps the marks by their `LineText` (`EMPHASIS_MARKS`) for paint.
+**A base's marks go outside its annotations** (`marksPast`), as a ruby round it
+would put them: `placeRuby` reads the base's reach without them, moves each
+from its own text once the annotations are placed, and counts them in the
+column's reach last. It is asked again of a base no layout laid out since, so
+a mark keeps how far it was moved (`PlacedMark.out`).
 `ruby-position`, `ruby-align` and `text-emphasis-style` are read from the
 passive records, though they are laid out by.
 

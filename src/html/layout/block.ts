@@ -269,6 +269,7 @@ import type {
 import {
   aboveMoved,
   emBoxOfStyle,
+  marksPast,
   partReach,
   pastLine,
   readsAbove,
@@ -4744,7 +4745,8 @@ function inFlowIn(box: Box): boolean {
 function placeRuby(column: Box, ruby: RubyColumn, ctx: LayoutContext): void {
   const { base } = ruby;
   const { fonts } = ctx;
-  const reach = fonts ? partReach(base, fonts) : null;
+  // without its emphasis marks, which go outside its annotations
+  const reach = fonts ? partReach(base, fonts, false) : null;
   let over = base.y;
   let under = base.y + base.height;
   if (fonts) {
@@ -4792,6 +4794,13 @@ function placeRuby(column: Box, ruby: RubyColumn, ctx: LayoutContext): void {
     if (below) under += before + tall + after;
     else over -= before + tall + after;
   }
+  const marks = marksPast(
+    base,
+    over < from ? over : null,
+    under > to ? under : null,
+  );
+  over = Math.min(over, marks.over);
+  under = Math.max(under, marks.under);
   column.height = base.height + column.verticalExtra;
   ruby.reach = {
     over: over - column.y,
