@@ -7151,6 +7151,11 @@ export class DomHost {
         }
       }
     };
+    // all of it recorded before the observers hear of any: what an observer
+    // set at the first refreshed the document, whose scripts after it were
+    // then prepared as they were written, before the observer had heard of
+    // them
+    this._moHeld = false;
     for (let i = 0; i < list.length; i += 1) {
       replacedUpTo(i);
       const node = list[i];
@@ -7192,6 +7197,9 @@ export class DomHost {
       }
     }
     replacedUpTo(Infinity);
+    const queued = this._moHeld;
+    this._moHeld = null;
+    if (queued) this._moQueued();
     return { body, media: [...media].join(',') };
   }
 
@@ -21119,9 +21127,19 @@ export class DomHost {
    *  observer microtask"). */
   private _moQueued(): void {
     if (this._moSignalled || this._disposed) return;
+    if (this._moHeld !== null) {
+      this._moHeld = true;
+      return;
+    }
     this._moSignalled = true;
     this.entries?.call('__moQueued', []);
   }
+
+  /** Null, or while what the parser made is being recorded, whether a
+   *  record was queued: telling the realm enters it, which runs its
+   *  microtasks, so told at the first record the observers were called
+   *  before the rest were queued (`parserInserted`). */
+  private _moHeld: boolean | null = null;
 
   /** Nodes removed from `parent`: each observed, until the observers are
    *  next notified, by every observer of a subtree they were in (DOM 4.2.3,
