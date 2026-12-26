@@ -9958,7 +9958,7 @@ function uprightPieces(
     const upright = all
       ? !SPACE_LIKE.test(text[at]) ||
         cp === 0x3000 ||
-        (cp === 0x20 && spaceDown())
+        ((cp === 0x20 || cp === 0xa0) && spaceDown())
       : uprightInMixed(cp);
     let end = at + (cp > 0xffff ? 2 : 1);
     if (!upright) {

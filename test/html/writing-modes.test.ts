@@ -1132,6 +1132,7 @@ metric(
         '<span id="short" style="font-family:Short">ABCD</span>' +
         '<span id="plain" style="font-family:Plain">ABCD</span>' +
         '<span id="spaced" style="font-family:Short">A B</span>' +
+        '<span id="held" style="font-family:Short">&nbsp;B</span>' +
         '<span id="across" style="font-family:Plain">A B</span>',
       400,
       {
@@ -1162,6 +1163,8 @@ metric(
     // across (WPT's text-orientation-upright-vrl-100)
     const { height: spaced } = rectOf(el, 'spaced');
     assert.ok(Math.abs(spaced - 30) < 1, `three quarters: ${spaced}`);
+    const { height: held } = rectOf(el, 'held');
+    assert.ok(Math.abs(held - 20) < 1, `a no-break one too: ${held}`);
     const { height: across } = rectOf(el, 'across');
     assert.ok(across > 90 && across < 115, `two ems and a space: ${across}`);
     // and drawn from the space's own glyph, not a no-break one's
