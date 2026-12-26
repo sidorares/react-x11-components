@@ -387,6 +387,7 @@ import {
   CUT_PIECES,
   FIRST_LINE,
   GENERATED_FROM,
+  INITIAL_LETTERS,
   SCROLL_BUTTON_OF,
   scrollMarkerGroupBoxes,
   scrollMarkerGroupsIn,
@@ -3107,6 +3108,15 @@ export class HtmlViewNode extends Node {
           (affects(box.style) || (marker && affects(marker)))
         ) {
           this._oweSetting(ownerOf(box, owners), tree);
+        }
+        // an initial letter is sized by its face and its paragraph's
+        const initial = INITIAL_LETTERS.get(box);
+        if (
+          initial &&
+          (affects(box.style) || affects(initial.paragraph)) &&
+          GENERATED_FROM.has(box)
+        ) {
+          readers.add(GENERATED_FROM.get(box)!);
         }
         // built from the face: a widget's size, a drawing's text
         if (box.el && READS_FACE_AS_BUILT.has(box.replaced)) {

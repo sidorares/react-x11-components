@@ -12137,6 +12137,30 @@ export class Cascade {
     return style;
   }
 
+  /**
+   * Size a `::first-letter` for `initial-letter` (CSS Inline 3, 7.4): its
+   * capitals reach from the first line's to the baseline of the line
+   * `lines` down, in the lines and the font of the paragraph it is in,
+   * whatever its own `font-size` and `line-height` say.
+   */
+  sizeInitialLetter(
+    style: ComputedStyle,
+    paragraph: ComputedStyle,
+    lines: number,
+  ): void {
+    const read = this._faceRead;
+    const tall =
+      (lines - 1) * this._lineHeightOf(paragraph) + this._capOf(paragraph);
+    const by = tall / this._capOf(style);
+    this._faceRead = read;
+    if (by > 0 && Number.isFinite(by)) {
+      style.fontSize *= by;
+      style.textSize *= by;
+    }
+    style.lineHeight = 'normal';
+    style.lineHeightIsLength = false;
+  }
+
   /** Faces came or changed: what was read of one is read again, the list
    *  it is kept under being the same where a family has another weight now
    *  (`HtmlViewNode._takeFaces`). */

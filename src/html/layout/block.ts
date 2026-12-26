@@ -197,6 +197,7 @@ import {
   FIRST_LINE,
   layerMarks,
   GENERATED_FROM,
+  INITIAL_LETTERS,
   INLINE_OFFSETS,
   MOVED_OFF_LINES,
   FOREIGN_ROOTS,
@@ -212,6 +213,7 @@ import {
   unclampBox,
 } from './boxes.js';
 import type {
+  InitialLetter,
   BoxTree,
   ColumnPiece,
   RubyColumn,
@@ -236,7 +238,9 @@ import {
   emptyLinePoint,
   EMPTY_BASE_BASELINES,
   faceExtentOf,
+  capHeight,
   edgeMetric,
+  inkOf,
   featuresOf,
   isButton,
   joinsBefore,
@@ -11423,7 +11427,38 @@ function sizeFloat(
   resolveEdges(box, containingWidth);
   if (box.kind === 'replaced') sizeReplaced(box, containingWidth);
   else layoutOwn(box, ctx, shrinkToFitWidth(box, ctx, containingWidth));
+  const letter = INITIAL_LETTERS.get(box);
+  if (letter && ctx.fonts) cutToLetter(box, letter, ctx.fonts);
   return box.width + box.marginLeft + box.marginRight;
+}
+
+/**
+ * The box of an `initial-letter` (CSS Inline 3, 7.5): as tall as the ink of
+ * its glyphs, with its baseline that of the line it is sized to, so that its
+ * capitals start where the first line's do. One sunk past the lines it is
+ * tall keeps the text out from under it that far down, and one sunk fewer
+ * says how much lower the paragraph's lines start.
+ */
+function cutToLetter(box: Box, letter: InitialLetter, fonts: FontsLike): void {
+  const { paragraph, size, sink, indent } = letter;
+  const strut = strutOf(fonts, paragraph);
+  const line = strut.ascent + strut.descent;
+  letter.raise = Math.max(0, size - sink) * line;
+  // the paragraph's indent is before it, and no line's after it
+  if (paragraph.direction === 'rtl') box.marginRight += indent;
+  else box.marginLeft += indent;
+  const text = box.lines?.[0]?.texts[0];
+  if (!text) return;
+  const cap = capHeight(fonts, box.style);
+  const { above, below } = inkOf(text.layout) ?? { above: cap, below: 0 };
+  const baseline = text.drawY + text.layout.lines[0].baseline;
+  moveContent(box, box.contentY - (baseline - above));
+  box.height = Math.max(0, above + below) + box.verticalExtra;
+  const top = strut.ascent - capHeight(fonts, paragraph) + cap - above;
+  box.marginTop += top;
+  if (sink > size) {
+    box.marginBottom += Math.max(0, sink * line - top - box.height);
+  }
 }
 
 /** Put a float that is laid out as high as it goes from `y`, and to its
@@ -11439,12 +11474,18 @@ function placeFloat(
   pushes = true,
 ): void {
   const outerWidth = box.width + box.marginLeft + box.marginRight;
-  const clearance = floats.clearance(box.style.clear);
+  // an initial letter clears the one before it, and is on the line it
+  // starts beside whatever floats are there over its height
+  const tall = INITIAL_LETTERS.has(box)
+    ? box.marginTop + box.height + box.marginBottom
+    : undefined;
+  const clearance =
+    tall === undefined ? floats.clearance(box.style.clear) : floats.letters;
   const from = Math.max(y, clearance === -Infinity ? y : clearance);
   const left = containingLeft;
   const right = containingLeft + containingWidth;
   const side = box.style.float === 'right' ? 'right' : 'left';
-  let top = floats.placeAt(from, outerWidth, side, left, right);
+  let top = floats.placeAt(from, outerWidth, side, left, right, tall);
   // a float that does not fit what is left of its column goes to the top
   // of the next, and what comes after it is laid out as though it were not
   // here (CSS Fragmentation 3, 4.3, parallel flows; WPT's css-break/
@@ -11455,7 +11496,7 @@ function placeFloat(
     PUSHED_FROM.set(box, top);
     top = floats.placeAt(pushed, outerWidth, side, left, right);
   } else PUSHED_FROM.delete(box);
-  const band = floats.bandAt(top, 1, left, right);
+  const band = floats.bandAt(top, tall ?? 1, left, right);
   const x =
     box.style.float === 'right'
       ? band.right - outerWidth + box.marginLeft
@@ -11477,6 +11518,7 @@ function placeFloat(
     top,
     bottom: top + box.height + box.marginTop + box.marginBottom,
     side: box.style.float === 'right' ? 'right' : 'left',
+    letter: tall !== undefined,
     shape: box.style.shapeOutside
       ? floatShapeOf(box, containingWidth, ctx.shapeImages)
       : null,

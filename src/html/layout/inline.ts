@@ -86,6 +86,7 @@ import {
   RUBY_COLUMNS,
   laidApart,
   letteredAfter,
+  INITIAL_LETTERS,
   SHADOWED_TEXT,
   SHIFTED_LINES,
   TEXT_RAISES,
@@ -2096,7 +2097,15 @@ function layLinesOf(
     style.textAlign !== 'justify' &&
     lastAlign !== 'justify' &&
     alignShift(style.textAlign, rtl) !== alignShift(lastAlign, rtl);
-  const indents = blockIndents(block, options.width);
+  let indents = blockIndents(block, options.width);
+  // an initial letter takes the first line's indent with it (`cutToLetter`)
+  const letter = floatCount
+    ? items.find((it) => it.kind === 'float' && INITIAL_LETTERS.has(it.box))
+    : undefined;
+  if (letter) {
+    INITIAL_LETTERS.get(letter.box)!.indent = indents.first;
+    if (indents.first) indents = { ...indents, first: 0 };
+  }
   const indent = indents.first;
   // whether any line is indented, which no one layout of all of them can do
   const indented = !!(indents.first || indents.forced || indents.soft);
@@ -2804,6 +2813,14 @@ function layLinesOf(
       if (fits) {
         options.floatBoxes!.place(item.box, options.startY + y);
         floatsPlaced.push(item.box);
+        const letter = INITIAL_LETTERS.get(item.box);
+        if (letter && isEmpty(open)) {
+          // the line it starts is where it went, and a raised one's is as
+          // many lines lower
+          const { box } = item;
+          const top = box.y - box.marginTop - options.startY;
+          y = Math.max(y, top) + letter.raise;
+        }
         leftTo(bandAt(options, y, guess).left);
       } else {
         deferred.push(item.box);
@@ -8855,6 +8872,73 @@ function exactExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
  * here says. A face that gives no capital or x height has one synthesized
  * from its size.
  */
+function letterHeight(
+  fonts: FontsLike,
+  style: ComputedStyle,
+  kind: 'cap' | 'ex',
+): number {
+  const size = style.fontSize;
+  let metrics: FaceMetrics | null = null;
+  try {
+    metrics = fonts
+      .match(style.fontFamily, {
+        size,
+        weight: style.fontWeight,
+        style: style.fontStyle,
+      })
+      .metrics(size);
+  } catch {
+    // a face that cannot be had is measured as none
+  }
+  const measured = kind === 'cap' ? metrics?.capHeight : metrics?.xHeight;
+  return typeof measured === 'number' && measured > 0
+    ? measured
+    : size * (kind === 'cap' ? 0.7 : 0.5);
+}
+
+/** How tall a style's capitals are. */
+export const capHeight = (fonts: FontsLike, style: ComputedStyle): number =>
+  letterHeight(fonts, style, 'cap');
+
+/**
+ * How far a layout's first line's glyphs reach above its baseline and below
+ * it, by what they cover, to a part of a pixel. Null where the engine says
+ * nothing of what they cover, or they cover nothing.
+ */
+export function inkOf(
+  layout: TextLayoutLike,
+): { above: number; below: number } | null {
+  const pad = 4;
+  const covered = (
+    layout as {
+      coverage?: (options: { pad: number }) => {
+        width: number;
+        height: number;
+        data: Uint8Array;
+      } | null;
+    }
+  ).coverage?.({ pad });
+  if (!covered) return null;
+  const { width, height, data } = covered;
+  const most = (row: number): number => {
+    let at = 0;
+    for (let i = row * width, end = i + width; i < end; i += 1) {
+      if (data[i] > at) at = data[i];
+    }
+    return at / 255;
+  };
+  let first = 0;
+  while (first < height && !most(first)) first += 1;
+  if (first === height) return null;
+  let last = height - 1;
+  while (last > first && !most(last)) last -= 1;
+  const { baseline } = layout.lines[0];
+  return {
+    above: baseline - (first + 1 - most(first) - pad),
+    below: last + most(last) - pad - baseline,
+  };
+}
+
 export function edgeMetric(
   fonts: FontsLike,
   style: ComputedStyle,
@@ -8870,25 +8954,8 @@ export function edgeMetric(
     case 'alphabetic':
       return 0;
     case 'cap':
-    case 'ex': {
-      const size = style.fontSize;
-      let metrics: FaceMetrics | null = null;
-      try {
-        metrics = fonts
-          .match(style.fontFamily, {
-            size,
-            weight: style.fontWeight,
-            style: style.fontStyle,
-          })
-          .metrics(size);
-      } catch {
-        // a face that cannot be had is measured as none
-      }
-      const measured = kind === 'cap' ? metrics?.capHeight : metrics?.xHeight;
-      return typeof measured === 'number' && measured > 0
-        ? measured
-        : size * (kind === 'cap' ? 0.7 : 0.5);
-    }
+    case 'ex':
+      return letterHeight(fonts, style, kind);
     default: {
       const centre = (face.ascent - face.descent) / 2;
       const half = style.fontSize / 2;

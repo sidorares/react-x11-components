@@ -3174,6 +3174,19 @@ line's start and goes, as one after any float does, where it had been kept
 as after the letter's text. Anything new that splits a text node into boxes
 out of the flow keeps the collapse state the line had before them.
 
+**An `initial-letter` is a float whose size is its paragraph's**
+(`INITIAL_LETTERS`, `sizeInitialLetter`, `cutToLetter`, CSS Inline 3, 7). The
+builder gives the letter the font size its lines ask for and floats it, and
+`sizeFloat` cuts its box to its ink (`inkOf`, off `layout.coverage()`, which
+every engine answers) and moves it down to the first line's capitals. Three
+things are load-bearing. **It is placed as no other float is**: on the line it
+starts whatever float came before it, so beside every float over its whole
+height (`placeAt`'s `height`), and in the float context as a `letter`, which
+no `clear` counts and the next letter does. **The paragraph's indent is the
+letter's** (`InitialLetter.indent`) and its first line's no more. And **it is
+built from two faces**, its own and its paragraph's, so a face that arrives for
+either builds it again (`_takeFaces`): anything new its size reads joins that.
+
 **A first line a `::first-line` restyles stands on that style's strut alone**
 (`firstLineSetting`): the line's root inline box takes the pseudo-element's
 font and line height, as Chrome sets it. The larger of it and the block's kept

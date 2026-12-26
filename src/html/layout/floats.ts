@@ -23,6 +23,9 @@ export interface FloatBox {
    *  left, which lines go around in place of the margin box (CSS Shapes
    *  1, 6); absent for the margin box. */
   shape?: FloatShape | null;
+  /** An `initial-letter`, which text goes around and nothing clears but
+   *  another one (CSS Inline 3, 7.8). */
+  letter?: boolean;
 }
 
 /** The horizontal band available at a height. */
@@ -43,6 +46,7 @@ export class FloatContext {
   private _boxes: FloatBox[] = [];
   private _lowestLeft = -Infinity;
   private _lowestRight = -Infinity;
+  private _lowestLetter = -Infinity;
   /** The top of the float placed last, which no later one goes above. */
   private _lastTop = -Infinity;
   /** The BFC's own content edges, which is what a band is clipped to. */
@@ -65,10 +69,23 @@ export class FloatContext {
 
   add(box: FloatBox): void {
     this._boxes.push(box);
+    this._note(box);
+  }
+
+  private _note(box: FloatBox): void {
+    if (box.letter) {
+      this._lowestLetter = Math.max(this._lowestLetter, box.bottom);
+      return;
+    }
     if (box.top > this._lastTop) this._lastTop = box.top;
     if (box.side === 'left')
       this._lowestLeft = Math.max(this._lowestLeft, box.bottom);
     else this._lowestRight = Math.max(this._lowestRight, box.bottom);
+  }
+
+  /** How far down the initial letters reach, which the next one clears. */
+  get letters(): number {
+    return this._lowestLetter;
   }
 
   /**
@@ -196,7 +213,7 @@ export class FloatContext {
     let lowest = -Infinity;
     for (let i = mark; i < this._boxes.length; i += 1) {
       const float = this._boxes[i];
-      if (clear === 'both' || clear === float.side) {
+      if (!float.letter && (clear === 'both' || clear === float.side)) {
         lowest = Math.max(lowest, float.bottom);
       }
     }
@@ -218,19 +235,15 @@ export class FloatContext {
     }
     this._lowestLeft = -Infinity;
     this._lowestRight = -Infinity;
+    this._lowestLetter = -Infinity;
     this._lastTop = -Infinity;
-    for (const float of this._boxes) {
-      if (float.top > this._lastTop) this._lastTop = float.top;
-      if (float.side === 'left')
-        this._lowestLeft = Math.max(this._lowestLeft, float.bottom);
-      else this._lowestRight = Math.max(this._lowestRight, float.bottom);
-    }
+    for (const float of this._boxes) this._note(float);
   }
 
   /** How far down the floats reach — what a container that establishes a
    *  BFC has to grow to, so it does not end above its own floats. */
   get bottom(): number {
-    return Math.max(this._lowestLeft, this._lowestRight);
+    return Math.max(this._lowestLeft, this._lowestRight, this._lowestLetter);
   }
 
   /**
@@ -248,6 +261,10 @@ export class FloatContext {
    * what keeps a row of floats cheap: from the top of the one before, the
    * floats of the rows above are no candidates at all, where a thousand
    * floated thumbnails walked the bottoms of every row above theirs.
+   *
+   * With a `height`, it is an initial letter's: on the line it starts,
+   * whatever float came before it, and so beside every float over its
+   * whole height.
    */
   placeAt(
     from: number,
@@ -255,10 +272,11 @@ export class FloatContext {
     side: 'left' | 'right',
     left = this.left,
     right = this.right,
+    height?: number,
   ): number {
-    if (from < this._lastTop) from = this._lastTop;
+    if (height === undefined && from < this._lastTop) from = this._lastTop;
     // where it fits at once, as most do, nothing below is looked at
-    if (this._fits(from, width, side, left, right)) return from;
+    if (this._fits(from, width, side, left, right, height)) return from;
     // Candidate positions are the bottom of every float below `from`; there
     // is no other height at which the band can get wider.
     const candidates: number[] = [];
@@ -270,7 +288,9 @@ export class FloatContext {
     for (const candidate of candidates) {
       // a row of floats ends at one height, asked about once
       if (candidate === y) continue;
-      if (this._fits(candidate, width, side, left, right)) return candidate;
+      if (this._fits(candidate, width, side, left, right, height)) {
+        return candidate;
+      }
       y = candidate;
     }
     return y;
@@ -291,13 +311,14 @@ export class FloatContext {
     side: 'left' | 'right',
     left: number,
     right: number,
+    height = 1,
   ): boolean {
     const start = side === 'left';
     let near = start ? left : right;
     let far = start ? Infinity : -Infinity;
     let beside = false;
     for (const box of this._boxes) {
-      if (box.bottom <= y || box.top >= y + 1) continue;
+      if (box.bottom <= y || box.top >= y + height) continue;
       if (box.side === side) {
         beside = true;
         near = start ? Math.max(near, box.right) : Math.min(near, box.left);

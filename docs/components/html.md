@@ -11185,6 +11185,15 @@ letter's style too.
 A list item's marker is no part of it: the letter is the first after the
 marker, an inside marker written as a string included.
 In Dutch, by the language the text is in, `ij` and `IJ` are one letter.
+`initial-letter` makes it some lines tall, sunk beside them (`3`, `3 drop`), sunk
+fewer (`3 2`) or standing above the first (`3 raise`).
+Its capitals start where the first line's do and end on the baseline of the
+line it is as tall as, in the font's own capital height, and its box is its
+glyphs' ink.
+Text goes around it as around a float, but a `clear` does not clear it, and the
+next initial letter does.
+It applies to a `::first-letter` alone, as in Chrome, and not to one that
+floats.
 
 **First lines:** `::first-line` (and `:first-line`) gives the first formatted
 line of a block its colour and background.

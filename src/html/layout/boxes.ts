@@ -840,6 +840,21 @@ export const MOVED_OFF_LINES = new WeakMap<LineBox[], Set<LineBox>>();
  *  among `SHIFTED_LINES` too, as its text is off the line's baseline. */
 export const TEXT_RAISES = new WeakMap<LineText, number>();
 
+/** A `::first-letter` that `initial-letter` makes some lines tall. */
+export interface InitialLetter {
+  size: number;
+  sink: number;
+  /** The style of the block whose lines it is sized to. */
+  paragraph: ComputedStyle;
+  /** The first line's indent, which is before it. */
+  indent: number;
+  /** How much lower the lines start beside one that stands above them. */
+  raise: number;
+}
+
+/** The boxes `initial-letter` sized, floats that text goes around. */
+export const INITIAL_LETTERS = new WeakMap<Box, InitialLetter>();
+
 /** The blocks some of whose text casts a shadow (`text-shadow`), and each
  *  list of shadows it casts: the paint pass looks for them in these blocks
  *  and in no other, and their ink reaches as far past the text as the
@@ -7622,7 +7637,17 @@ class Builder {
   ): { box: Box; text: Box; style: ComputedStyle } {
     const cascade = this._options.cascade;
     const letterStyle = cascade.firstLetterStyle(search.rules, style);
+    const initial = initialLetterOf(letterStyle, into);
+    if (initial) {
+      // a float to the lines beside it, of a size of its own
+      cascade.sizeInitialLetter(letterStyle, initial.paragraph, initial.size);
+      letterStyle.float =
+        initial.paragraph.direction === 'rtl' ? 'right' : 'left';
+      letterStyle.display = 'block';
+      letterStyle.textIndent = 0;
+    }
     const box = new Box(boxKindFor(letterStyle.display), null, letterStyle);
+    if (initial) INITIAL_LETTERS.set(box, initial);
     box.pseudo = 'first-letter';
     if (owner) {
       GENERATED_FROM.set(box, owner);
@@ -8538,6 +8563,30 @@ function graphemeAt(text: string, at: number): number {
  *  before it in the first group, and the typographic space between. */
 const PUNCTUATION_ONLY =
   /^([ \t\n\r\f\u00a0]*)\p{P}(?:\p{P}|\p{M}|(?!\u3000)\p{Zs})*$/u;
+
+/**
+ * What `initial-letter` says of a `::first-letter` in `into` (CSS Inline 3,
+ * 7.2): how many lines tall it is and how many it sinks, `drop` the whole
+ * ones it is tall and `raise` one. Null for `normal`, and for one that
+ * floats, which it does not apply to.
+ */
+function initialLetterOf(
+  style: ComputedStyle,
+  into: Box,
+): InitialLetter | null {
+  const said = style.passive['initial-letter'];
+  if (said === undefined || said === 'normal' || style.float !== 'none') {
+    return null;
+  }
+  const [tall, sunk = 'drop'] = said.split(' ');
+  const size = Number(tall);
+  const sink =
+    sunk === 'drop' ? Math.floor(size) : sunk === 'raise' ? 1 : Number(sunk);
+  if (!(size >= 1 && sink >= 1)) return null;
+  let block = into;
+  while (block.kind === 'inline' && block.parent) block = block.parent;
+  return { size, sink, paragraph: block.style, indent: 0, raise: 0 };
+}
 
 /** A `::first-letter` looking for its letter. */
 interface LetterSearch {
