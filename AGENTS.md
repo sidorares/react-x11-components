@@ -11597,6 +11597,18 @@ copy in place of the original for the next `<use>`. **Anything new that
 copies an element with a viewport sets `viewport` for what it holds**, or a
 `width="100%"` in it is the outermost drawing's width.
 
+**A stroke that does not scale is worked out by the matrix the copy is in**
+(`nonScalingStroke`, `src/html/svg-strokes.ts`, SVG 2, 13.6): `copyTree`
+keeps the matrix from what it copies to the host coordinate space, the root's
+`viewBox` fitted to the size it is drawn at, and divides such a stroke's
+width and dashes by its scale; under a matrix that scales one way more than
+the other, the outline is laid down in the host's coordinates and drawn back
+through the inverse. So such a drawing's copy is keyed by the size it is
+drawn at, and **anything new that puts what it copies through a transform or
+a viewport moves `matrix` with `viewport`**, or a stroke in it is as wide as
+another place's. A CSS pixel of an image is its box's, `zoom` and all
+(`drawSvg`).
+
 **What a `<foreignObject>` holds is a document of its own, which the
 drawing paints.** Its HTML is a `BoxTree` of its own (`ForeignObject`,
 `BoxTree.foreign`, by the object): built by a builder of its own inside

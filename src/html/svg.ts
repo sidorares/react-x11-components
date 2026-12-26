@@ -64,6 +64,11 @@ import { mapRect, multiply } from './css/transform.js';
 import { svgTransformMatrix } from './css/shape-animations.js';
 import { drawImageSized } from './draw-image.js';
 import { pathDataPrefix } from './path-data.js';
+import {
+  holdsNonScaling,
+  leastScale,
+  nonScalingStroke,
+} from './svg-strokes.js';
 import type { Matrix } from './css/transform.js';
 
 export { isSvgRoot, quotedFamilies };
@@ -1597,6 +1602,9 @@ export class SvgDrawing {
    *  asked: a paint asks before the first draw works it out, and a drawing
    *  made again after a page's change was drawn as one with none. */
   private _filters: boolean | null = null;
+  /** Whether a stroke in it does not scale (`nonScalingStroke`), which the
+   *  copy works out for the size it is drawn at; null until asked. */
+  private _nonScaling: boolean | null = null;
   /** Whether it holds an `<image>` (`holdsImages`), which the copy stands an
    *  object for that the document draws the image into (`DrawingImage`). */
   private _images = false;
@@ -1926,9 +1934,16 @@ export class SvgDrawing {
       vw: units?.vw ?? w / scale,
       vh: units?.vh ?? h / scale,
     };
-    const view = box
-      ? this._viewFor(box[2], box[3], paint, shapes, inherited, lengths, images)
-      : this._viewFor(vw, vh, paint, shapes, inherited, lengths, images);
+    const view = this._viewFor(
+      box ? box[2] : vw,
+      box ? box[3] : vh,
+      paint,
+      shapes,
+      inherited,
+      lengths,
+      images,
+      box ? this._hostScale(box, w / scale, h / scale) : [kx, 0, 0, ky, 0, 0],
+    );
     if (!view) return;
     ctx.save();
     // the view draws on the context lent, which counts its saves and keeps
@@ -2044,6 +2059,33 @@ export class SvgDrawing {
     }
   }
 
+  /** Whether a stroke in it, drawn with `shapes`, does not scale. */
+  private _unscaled(shapes: ShapeStyles | null): boolean {
+    this._nonScaling ??= strokesUnscaled(this._root);
+    return this._nonScaling || !!shapes?.key.includes('non-scaling-stroke');
+  }
+
+  /** What a user unit of the root comes to in the host coordinate space,
+   *  fitted by its `viewBox` into a viewport `w` by `h` CSS pixels. */
+  private _hostScale(
+    box: [number, number, number, number],
+    w: number,
+    h: number,
+  ): Matrix {
+    return (
+      svgTransform(
+        fitTransform(
+          box,
+          0,
+          0,
+          w,
+          h,
+          this._fit ?? svgAttr(this._root, 'preserveAspectRatio'),
+        ),
+      ) ?? [1, 0, 0, 1, 0, 0]
+    );
+  }
+
   private _smil: SmilImage | null | undefined;
 
   /** An SVG image's animations (`SmilImage`), which its own clock runs as
@@ -2136,7 +2178,13 @@ export class SvgDrawing {
     const box = viewBoxOf(root);
     const vw = box ? box[2] : w / scale;
     const vh = box ? box[3] : h / scale;
-    const key = `${vw}x${vh}|${em}|${shapes?.key ?? ''}`;
+    // a stroke that does not scale reaches as far as its size on the screen
+    // takes it, so by the size the drawing is drawn at
+    const host =
+      box && this._unscaled(shapes)
+        ? this._hostScale(box, w / scale, h / scale)
+        : null;
+    const key = `${vw}x${vh}|${em}|${host?.join(' ') ?? ''}|${shapes?.key ?? ''}`;
     let kept = this._reached;
     if (!kept || kept.key !== key || moved(kept.end)) {
       const lengths: Lengths = { em, rem: 16, vw: w / scale, vh: h / scale };
@@ -2147,6 +2195,7 @@ export class SvgDrawing {
         lengths,
         shapes?.of ?? null,
         named,
+        host,
       );
       noteNamed(root, named);
       kept = { key, end: endOf(root), edges, outside: named.size > 0 };
@@ -2505,6 +2554,8 @@ export class SvgDrawing {
     lengths: Lengths = DEFAULT_LENGTHS,
     /** What says which of its masks' images came to nothing. */
     images: MaskImagePainter | null = null,
+    /** The matrix from the root's user space to the host's (`copyTree`). */
+    host: Matrix | null = null,
   ): SvgViewLike | null {
     const root = this._root;
     const isFailed = images?.failed;
@@ -2535,19 +2586,23 @@ export class SvgDrawing {
       this._servers = serversToRead(root);
       this._filters = holdsFilters(root) && drawsForeignObjects();
       this._images = holdsImages(root) && drawsForeignObjects();
+      this._nonScaling = strokesUnscaled(root);
     }
+    const unscaled = this._unscaled(shapes) ? host : null;
     // a filter's percentages in user space are of the viewport too
     const sized =
       this._lengths ||
       this._uses ||
       placesByPercent(shapes) ||
+      !!unscaled ||
       this.filteredWith(shapes);
     // and, for a drawing with lengths to work out, what they are of
-    const viewport = !sized
-      ? ''
-      : this._lengths
-        ? `${width}x${height}|${lengths.em}|${lengths.rem}|${lengths.vw}x${lengths.vh}`
-        : `${width}x${height}`;
+    const viewport =
+      (!sized
+        ? ''
+        : this._lengths
+          ? `${width}x${height}|${lengths.em}|${lengths.rem}|${lengths.vw}x${lengths.vh}`
+          : `${width}x${height}`) + (unscaled ? `|${unscaled.join(' ')}` : '');
     const scheme = this._colours ? this._scheme : null;
     // what its animations set now, where an image's run (`SmilImage`)
     const smil = this._smil ?? null;
@@ -2594,6 +2649,7 @@ export class SvgDrawing {
               scheme,
               failed.length ? new Set(failed) : null,
               !!smil || pageSmil !== null,
+              unscaled,
             )
           : root;
       noteNamed(root, named);
@@ -3467,6 +3523,24 @@ function placesByPercent(shapes: ShapeStyles | null): boolean {
   return false;
 }
 
+/** Whether a stroke a drawing draws is one that does not scale, its own or
+ *  that of what a `<use>` in it draws from outside it. */
+function strokesUnscaled(root: Element): boolean {
+  if (holdsNonScaling(root)) return true;
+  const walk = (el: Element): boolean =>
+    el.children.some((child) => {
+      if (child.type !== 'tag') return false;
+      const tag = child as Element;
+      if (isUse(tag)) {
+        const id = useHref(tag);
+        const target = id === null ? null : elementById(documentOf(root), id);
+        if (target && holdsNonScaling(target)) return true;
+      }
+      return walk(tag);
+    });
+  return walk(root);
+}
+
 /** A shape's outline's length in user units, from its attributes as the
  *  copy has worked them out, or null where one is no number. */
 function outlineLength(
@@ -4270,6 +4344,46 @@ function nestedViewport(
   return [along(attribs.width, pw), along(attribs.height, ph)];
 }
 
+/** What is drawn in a user space of its own, whose matrix to the drawing's
+ *  is where it is used. */
+const OWN_SPACES = new Set(['marker', 'pattern', 'mask', 'clippath', 'symbol']);
+
+/** A matrix after `m`, of what is drawn in the space `m` is from. */
+function under(m: Matrix, inner: Matrix | null): Matrix {
+  return inner ? multiply(m, inner) : m;
+}
+
+/** The matrix a nested viewport of `[pw, ph]` puts what is in it through:
+ *  its place, and its `viewBox` fitted to its size. */
+function viewportMatrix(
+  el: Element,
+  attribs: Record<string, string>,
+  [pw, ph]: [number, number],
+): Matrix {
+  const along = (value: string | undefined, of: number, or: number) => {
+    const v = (value ?? '').trim();
+    const length = parseFloat(v);
+    if (!Number.isFinite(length)) return or;
+    return v.endsWith('%') ? (length / 100) * of : length;
+  };
+  const x = along(attribs.x, pw, 0);
+  const y = along(attribs.y, ph, 0);
+  const box = viewBoxOf(el);
+  if (!box) return [1, 0, 0, 1, x, y];
+  return (
+    svgTransform(
+      fitTransform(
+        box,
+        x,
+        y,
+        along(attribs.width, pw, pw),
+        along(attribs.height, ph, ph),
+        svgAttr(el, 'preserveAspectRatio'),
+      ),
+    ) ?? [1, 0, 0, 1, x, y]
+  );
+}
+
 /** A `width` or a `height` that sizes a viewport, as written, or null. */
 function sizeOf(value: string | undefined): string | null {
   if (value === undefined) return null;
@@ -4431,6 +4545,10 @@ function copyTree(
    *  image's, whose animations its own clock runs (`SmilImage`), or an
    *  inline drawing's, whose the page's scripts run. */
   animated = false,
+  /** The matrix from the root's user space to the host coordinate space, a
+   *  CSS pixel a unit, where a stroke in it does not scale
+   *  (`nonScalingStroke`); null where none is asked for. */
+  host: Matrix | null = null,
 ): Element {
   const colon = root.name.indexOf(':');
   const prefix = colon < 0 ? null : `${root.name.slice(0, colon)}:`;
@@ -4454,6 +4572,9 @@ function copyTree(
     }
     return false;
   };
+  /** The matrix from the user space of what is being copied to the host's,
+   *  or null in what is drawn in a space of its own: a marker, a pattern. */
+  let matrix = host;
   /** Whether the element being copied is in a `<symbol>`, whose viewport
    *  is the one each `<use>` of it is in, which the copy does not know. */
   let inSymbol = false;
@@ -4590,7 +4711,9 @@ function copyTree(
       !shapes &&
       !placesHere &&
       !blendDeclared(target.attribs) &&
-      !blendsUnder(target, null)
+      !blendsUnder(target, null) &&
+      // nor a stroke that is worked out where the copy is
+      !(host && holdsNonScaling(target))
     ) {
       return null;
     }
@@ -4610,6 +4733,9 @@ function copyTree(
     const within = resolve;
     const children: ChildNode[] = [];
     const outer = viewport;
+    const outerMatrix = matrix;
+    if (matrix) matrix = under(matrix, svgTransform(transform));
+    ancestry.push(handedOn(attribs));
     if (symbol) {
       // The symbol is the top of the copy, and paints what is in it: its
       // attributes, and what the rules give it there. `SvgView` draws a
@@ -4636,7 +4762,10 @@ function copyTree(
           }
         : null;
       // what is in it is of that viewport
-      if (port && viewport) viewport = nestedViewport(target, port, viewport);
+      if (port && viewport) {
+        matrix &&= under(matrix, viewportMatrix(target, port, viewport));
+        viewport = nestedViewport(target, port, viewport);
+      }
       if (mine?.display !== 'none') {
         copyInto(children, target, within, depth + 1, inner, styles, size);
       }
@@ -4666,6 +4795,8 @@ function copyTree(
       children.push(copy(target, within, depth + 1, hidden, styles, size));
       resizing = null;
     }
+    matrix = outerMatrix;
+    ancestry.pop();
     if (paintsWithContext(children)) {
       // the `<use>` is what a `context-fill` in it paints: it stays one, of
       // a copy at the end of the tree, which is drawn as the group would be
@@ -5235,23 +5366,46 @@ function copyTree(
     // a nested `<svg>` is a viewport of its own, which what it holds is a
     // percentage of, as `SvgView` has it: its `viewBox`'s size, or its own
     const outer = viewport;
+    const outerMatrix = matrix;
+    if (matrix) {
+      matrix = OWN_SPACES.has(local)
+        ? null
+        : el === root
+          ? matrix
+          : under(matrix, svgTransform(attribs.transform));
+    }
+    // the shape as its stroke is drawn: one that does not scale, by the
+    // matrix it is in
+    const drawnBy = matrix;
     const wasInSymbol = inSymbol;
     if (here && viewport && el !== root && localName(el.name) === 'svg') {
+      matrix &&= under(matrix, viewportMatrix(el, attribs, viewport));
       viewport = nestedViewport(el, attribs, viewport);
     }
     if (el !== root && localName(el.name) === 'symbol') inSymbol = true;
     if (!object) copyInto(children, el, here, depth, hidden, styles, size);
     viewport = outer;
+    matrix = outerMatrix;
     inSymbol = wasInSymbol;
     ancestry.pop();
+    const shape = (own: Record<string, string>): Element =>
+      (drawnBy &&
+        nonScalingStroke(
+          strip(el.name),
+          local,
+          own,
+          children,
+          drawnBy,
+          ancestry,
+          splitAfterFilter,
+        )) ??
+      new Element(strip(el.name), own, children);
     // an `<image>` is an object the document draws the image into
     const picture =
       localName(el.name) === 'image' ? imageStand(el, attribs) : null;
     if (list || blend || isolate) {
       const [own, after] = splitAfterFilter(attribs);
-      const made =
-        (picture && imageStand(el, own)) ??
-        new Element(strip(el.name), own, children);
+      const made = (picture && imageStand(el, own)) ?? shape(own);
       const imageIds: string[] = [];
       const dataImages = new Map<string, SvgDrawing | null>();
       for (const prim of [...filters.values()].flatMap((f) => f.children)) {
@@ -5300,7 +5454,7 @@ function copyTree(
       return new Element('g', after, [stand]);
     }
     if (picture) return picture;
-    const made = new Element(strip(el.name), attribs, children);
+    const made = shape(attribs);
     if (object) FOREIGN_COPIES.set(made, el);
     return made;
   };
@@ -5868,6 +6022,8 @@ interface ReachInherited {
   stroke: number;
   markers: readonly Element[];
   size: number;
+  /** The least a length of its user space comes to in the host's. */
+  scale: number;
 }
 
 /** The properties that put a marker on a shape's vertices, each inherited
@@ -6116,13 +6272,23 @@ function reachOf(
       ? up.stroke
       : Math.abs(reachLength(strokeWidth, diagonal, size, ctx, up.stroke));
   const markers = markersOf(el, up.markers, ctx);
-  const inherited: ReachInherited = { stroke, markers, size };
+  const placed = svgTransform(el.attribs.transform);
+  const scale = placed ? up.scale * leastScale(placed) : up.scale;
+  const inherited: ReachInherited = { stroke, markers, size, scale };
+  // how far a stroke that does not scale reaches in user units, where the
+  // element is drawn smaller than it is
+  const unscaled =
+    scale > 0 &&
+    scale < 1 &&
+    propertyOf(el, 'vector-effect', ctx.styles)?.trim() ===
+      'non-scaling-stroke';
   const len = (attr: string, of: number): number =>
     reachLength(svgAttr(el, attr), of, size, ctx);
   // a stroke past the geometry, as far as a miter at the default limit
   // takes it; and the markers on its vertices
   const shape = (edges: Edges | null): Edges | null => {
-    const pad = 2 * stroke + markerReach(markers, stroke, ctx);
+    const wide = unscaled ? stroke / scale : stroke;
+    const pad = 2 * wide + markerReach(markers, wide, ctx);
     return padded(edges, pad);
   };
   let edges: Edges | null = null;
@@ -6277,7 +6443,10 @@ function reachOf(
           : ctx;
         edges = grow(
           { x1: x, y1: y, x2: x + w, y2: y + h },
-          through(fit, childrenReach(target, inner, inherited, depth + 1)),
+          through(
+            fit,
+            childrenReach(target, inner, within(inherited, fit), depth + 1),
+          ),
         );
       } finally {
         ctx.walking.delete(target);
@@ -6308,7 +6477,10 @@ function reachOf(
         : ([1, 0, 0, 1, x, y] as const);
       edges = grow(
         { x1: x, y1: y, x2: x + w, y2: y + h },
-        through(fit, childrenReach(el, inner, inherited, depth + 1)),
+        through(
+          fit,
+          childrenReach(el, inner, within(inherited, fit), depth + 1),
+        ),
       );
       break;
     }
@@ -6358,6 +6530,11 @@ function reachOf(
   return through(svgTransform(el.attribs.transform), edges);
 }
 
+/** What an element hands on to what is in the viewport it fits by `fit`. */
+function within(up: ReachInherited, fit: Matrix | null): ReachInherited {
+  return fit ? { ...up, scale: up.scale * leastScale(fit) } : up;
+}
+
 function childrenReach(
   el: Element,
   ctx: ReachContext,
@@ -6381,6 +6558,8 @@ function drawingReach(
   styles: ReadonlyMap<Element, ShapeStyle> | null,
   /** What it looks for outside the root. */
   named: Named,
+  /** The matrix from its user space to the host's; none is the identity. */
+  host: Matrix | null = null,
 ): Edges | null {
   let ids: Map<string, Element> | null = null;
   const ctx: ReachContext = {
@@ -6401,6 +6580,7 @@ function drawingReach(
     stroke: stroke === undefined ? 1 : Math.abs(parseFloat(stroke)) || 1,
     markers: [],
     size: lengths.em,
+    scale: host ? leastScale(host) : 1,
   };
   up.markers = markersOf(root, [], ctx);
   return childrenReach(root, ctx, up, 0);
