@@ -19,7 +19,7 @@
 // `FormState` remembers what those attributes were so a reset can put them
 // back.
 import { encodingOf, loadedEncodings, outputEncoding } from './encoding.js';
-import { DomUtils } from 'htmlparser2';
+import * as DomUtils from 'domutils';
 import type { AnyNode, ChildNode, Element, ParentNode } from 'domhandler';
 
 import type { HtmlFile } from './files.js';
