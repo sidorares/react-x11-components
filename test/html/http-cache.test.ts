@@ -270,6 +270,30 @@ test('a stale response inside its stale-while-revalidate answers at once, and is
   assert.equal(await get(), '/swr.css v3', 'what the revalidation brought');
 });
 
+test('a small response is kept though its page reads none of its body, and a request for the same waits for it', async (t) => {
+  // WPT's client-hints/accept-ch/cache-revalidation: two fetches one after
+  // the other, of whose answers only the headers are read
+  const site = await cacheSite(t);
+  const network = new HtmlNetwork({ httpCache: new MemoryStore() });
+  const url = `${site.origin}/sized.css`;
+  const get = () =>
+    network.request(
+      { url, method: 'GET', headers: [], body: null, stream: true },
+      site.page,
+      new AbortController().signal,
+    );
+  const read = async (response: Awaited<ReturnType<typeof get>>) => {
+    let out = '';
+    for await (const chunk of response.chunks!) out += text(chunk);
+    return out;
+  };
+  const first = await get();
+  site.change('/sized.css');
+  const second = await get();
+  assert.equal(await read(second), '/sized.css v1', 'the stale one answers');
+  assert.equal(await read(first), '/sized.css v1', 'and the first is whole');
+});
+
 test('a stale response is asked about by its validators, and a 304 takes its fields and drops a Date and an Age it does not have', () => {
   const kept = head([
     ['date', httpDate(NOW - DAY)],
@@ -369,6 +393,12 @@ async function cacheSite(t: { after(fn: () => void): void }) {
     }
     if (path === '/swr.css') {
       return send({ 'cache-control': 'max-age=0, stale-while-revalidate=60' });
+    }
+    if (path === '/sized.css') {
+      return send({
+        'cache-control': 'max-age=0, stale-while-revalidate=60',
+        'content-length': String(body.length),
+      });
     }
     if (path === '/plain.css') return send({});
     if (path === '/vary.css') {
