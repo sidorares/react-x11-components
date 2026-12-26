@@ -8644,9 +8644,9 @@ box's border box, at a scale that keeps the blur's standard deviation two
 pixels across — the blur takes everything finer away, and a 64-pixel blur at
 2x paints a thirty-second of it — with its edges mirrored out as far as the
 blur reaches, again and again where that is further than the box is wide, as
-Chrome reads one, so what the page has just outside the box does not bleed in; then drawn through canvas's `filter`, `blur()` and the
-colour functions, which react-x11's native context runs, onto a surface the
-box's size, kept for the paint: a later box's backdrop draws an earlier one's
+Chrome reads one, so what the page has just outside the box does not bleed in;
+then drawn through canvas's `filter`, `blur()` and the colour functions, which
+react-x11's native context runs, onto a surface the box's size, kept for the paint: a later box's backdrop draws an earlier one's
 from it.
 On X11 and Wayland, whose contexts run no filter, the backdrop is read back
 and the colour functions and the blur are run over its pixels here, a round
