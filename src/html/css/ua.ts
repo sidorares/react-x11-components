@@ -151,8 +151,11 @@ rt {
 
 /* …and where the host runs the document's scripts (<Html scripting>) it
    represents nothing, as a browser that runs JavaScript hides it: Chrome's
-   sheet for a scripted document, which no page's rule shows again */
-@media (scripting: enabled) { noscript { display: none !important; } }
+   sheet for a scripted document, which no page's rule shows again. HTML's
+   alone: an element of the name in another namespace is no noscript */
+@media (scripting: enabled) {
+  html|noscript { display: none !important; }
+}
 
 /* a slot is where what is assigned to it is drawn, and makes no box of its
    own (HTML 15.3.1) */

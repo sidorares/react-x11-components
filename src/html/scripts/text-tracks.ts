@@ -269,6 +269,8 @@ export function installTextTracks(D: TextTrackDeps): {
     chosen: boolean;
     /** The load under way, so that one a new `src` overtook is dropped. */
     load: number;
+    /** The `error` a load a new `src` ended is told, until it has been. */
+    failing: Promise<void> | null;
     /** The address the cues were loaded from. */
     url: string;
     /** The cues active the last time it was looked at, for `cuechange`. */
@@ -405,6 +407,7 @@ export function installTextTracks(D: TextTrackDeps): {
       activeList: null,
       chosen: false,
       load: 0,
+      failing: null,
       url: '',
       activeKey: '',
     };
@@ -1356,8 +1359,10 @@ export function installTextTracks(D: TextTrackDeps): {
     if (!element || !s.media) return;
     const load = (loads += 1);
     s.load = load;
-    // a task later, as the track's processing model runs in parallel
-    D.later(() => {
+    // once the script is over, "await a stable state" (4.8.11.11.3), from
+    // where it is loading: a page that gives it another address in its next
+    // task ends this load, and hears so
+    void Promise.resolve().then(() => {
       // one taken out of its media element since loads nothing
       if (s.load !== load || !s.media) return;
       s.ready = 1;
@@ -1382,8 +1387,9 @@ export function installTextTracks(D: TextTrackDeps): {
               credentials:
                 cors === 'use-credentials' ? 'include' : 'same-origin',
             };
-      D.fetch(url, init).then(
-        (response: Any) => {
+      // what the load it took the place of was told goes first
+      Promise.all([D.fetch(url, init), s.failing]).then(
+        ([response]: Any) => {
           if (s.load !== load) return;
           if (!response.ok) return failed();
           return response.text().then((body: string) => {
@@ -1404,7 +1410,7 @@ export function installTextTracks(D: TextTrackDeps): {
         },
         () => failed(),
       );
-    }, 0);
+    });
   };
 
   /** A `<track>`'s `src` changed: its cues gone, and loaded again where it
@@ -1418,7 +1424,12 @@ export function installTextTracks(D: TextTrackDeps): {
     // a load under way is let go, and told as a failure, as Chromium tells
     // it: what it would have brought never comes
     if (s.ready === 1) {
-      D.later(() => D.fire(element, new Event('error')), 0);
+      s.failing = new Promise<void>((told) =>
+        D.later(() => {
+          D.fire(element, new Event('error'));
+          told();
+        }, 0),
+      );
     }
     s.load = loads += 1;
     for (const c of s.cues) cueState(c).track = null;
@@ -1603,7 +1614,15 @@ export function installTextTracks(D: TextTrackDeps): {
           c.active = false;
           exiting.push([cue, track]);
           touched.add(track);
-        } else if (!now && normal && c.start >= last && c.end <= time) {
+        } else if (
+          !now &&
+          normal &&
+          c.start >= last &&
+          // one that ends before it starts is missed no sooner than its
+          // start, as every browser has it
+          c.start <= time &&
+          c.end <= time
+        ) {
           missed.push([cue, track]);
           touched.add(track);
         }
