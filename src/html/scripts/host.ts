@@ -447,6 +447,7 @@ import {
   selectOf,
   selectedDefault,
   selectednessSettles,
+  selectedTakenOut,
   setSelectedAttribute,
   setSelectedness,
   inputType,
@@ -18926,6 +18927,9 @@ export class DomHost {
     if (added.length || removed.length) this._styleBlockChanged(parent);
     if (added.length || removed.length) {
       this._pictureMutated(parent, added, removed, next);
+    }
+    if (removed.length) {
+      this._toldSelectedness(selectedTakenOut(parent, removed, previous));
     }
     if (added.length) this._optionsInserted(added);
     if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);

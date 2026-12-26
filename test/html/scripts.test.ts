@@ -24629,6 +24629,29 @@ test('an option put into a select selected is what it selects, through a wrapper
   );
 });
 
+test('the option a drop-down shows with none marked is selected still as it is taken out, and the next one shown is another', async () => {
+  // HTML 4.10.7 and 4.10.10, as Blink and Gecko have it; WPT
+  // moveBefore/select-option-optgroup
+  const doc = await hosted(
+    '<select id="s"><option disabled>0</option><option>A</option><optgroup><option>B</option></optgroup><option>C</option></select>' +
+      '<select id="m" size="3"><option>D</option></select><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), o = Array.from(s.options);' +
+      'var is = function () { r.push(o.filter(function (x) { return x.selected; }).map(function (x) { return x.text; }).join("")); };' +
+      'is(); o[3].remove(); is(); s.insertBefore(o[3], null); is();' +
+      'document.body.moveBefore(o[1], null); is(); o[2].remove(); is();' +
+      's.insertBefore(o[1], o[3]); is();' +
+      'r.push(o.some(function (x) { return x.hasAttribute("selected"); }), s.value);' +
+      'var d = document.getElementById("m").options[0]; d.remove(); r.push(d.selected);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'A|A|A|AB|ABC|AB|false|A|false',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an output is a labelable control whose value is its text, its default kept from a script and put back by a reset, and no constraint validates it', async () => {
   // WPT the-output-element/, labelable-elements, resetting-a-form
   const doc = await hosted(
