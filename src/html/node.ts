@@ -24433,6 +24433,19 @@ export class HtmlViewNode extends Node {
     return style && style.display === 'none' ? style : undefined;
   }
 
+  /** Whether a transition or an animation runs on an element, or on one
+   *  around it, whose value it may inherit. */
+  animatedAround(element: Element): 'transition' | 'animation' | null {
+    let found: 'animation' | null = null;
+    for (let at: Element | null = element; at;) {
+      if (this._timeline.transiting(at)) return 'transition';
+      if (this._timeline.animates(at)) found = 'animation';
+      const parent = flatParentOf(at);
+      at = parent && isElement(parent) ? parent : null;
+    }
+    return found;
+  }
+
   cssAnimationsOf(
     element: Element | null,
     subtree: boolean,

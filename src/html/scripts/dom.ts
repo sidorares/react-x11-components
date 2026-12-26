@@ -10383,18 +10383,19 @@ export function installDom(
   /** The timeline objects a CSS animation runs on, by what they are, so a
    *  page reads one object for one timeline. */
   const cssTimelines = new Map<string, Any>();
-  const cssTimelineOf = (t: Any): Any => {
-    if (t.kind === 'document') return documentTimeline;
+  const cssTimelineOf = (t: Any, on: Any): Any => {
+    const doc = on?.ownerDocument ?? document;
+    if (t.kind === 'document') return timelineOf(doc);
     if (t.kind === 'none') return null;
     const key =
       t.kind === 'scroll'
-        ? `s${t.source}:${t.axis}:${t.from ?? ''}`
+        ? `s${t.source || (doc === document ? 0 : `d${doc._id}`)}:${t.axis}:${t.from ?? ''}`
         : `v${t.subject}:${t.axis}:${t.inset.join(' ')}`;
     let tl = cssTimelines.get(key);
     if (!tl) {
       if (t.kind === 'scroll') {
         tl = new ScrollTimeline({
-          source: t.source ? wrap(t.source) : document.scrollingElement,
+          source: t.source ? wrap(t.source) : doc.scrollingElement,
           axis: t.axis,
         });
         // the element it was found from, whose nearest scroll container
@@ -10659,7 +10660,7 @@ export function installDom(
         return;
       }
       if (!info.cancelled) {
-        a._timeline = cssTimelineOf(info.timeline);
+        a._timeline = cssTimelineOf(info.timeline, target);
         applyCss(a, info);
       }
     } finally {
@@ -10668,6 +10669,19 @@ export function installDom(
       a._followedIn = taskEpoch;
     }
   };
+  /** A listing of all of a document, the realm's or a frame's, leaves out
+   *  what its cascade no longer runs, whose objects go. */
+  const forgetGone = (objects: Any, target: Any, keys: Any): void => {
+    const doc = target || document;
+    if (!(doc instanceof Document)) return;
+    for (const [key, a] of [...objects]) {
+      const on = a._effect?._target;
+      if (!keys.has(key) && (on?.ownerDocument ?? document) === doc) {
+        objects.delete(key);
+      }
+    }
+  };
+
   /** The CSS animations under way on `target`, or on what it holds, or in
    *  the document for null, in tree order and then their order in
    *  `animation-name` (CSS Animations 2, 4.1, "the composite order"). */
@@ -10693,23 +10707,19 @@ export function installDom(
           name: info.name,
           pseudo: String(info.pseudo || '').replace(/^:+/, ''),
         };
-        a = new CSSAnimation(effect, cssTimelineOf(info.timeline));
+        a = new CSSAnimation(effect, cssTimelineOf(info.timeline, el));
         a._name = info.name;
         a._key = info.key;
         cssAnimationObjects.set(info.key, a);
       } else {
-        a._timeline = cssTimelineOf(info.timeline);
+        a._timeline = cssTimelineOf(info.timeline, el);
       }
       applyCss(a, info);
       out.push(a);
     }
     // what the cascade no longer runs is no one's
     const keys = new Set(list.map((info: Any) => info.key));
-    if (!target || target === document) {
-      for (const key of [...cssAnimationObjects.keys()]) {
-        if (!keys.has(key)) cssAnimationObjects.delete(key);
-      }
-    }
+    forgetGone(cssAnimationObjects, target, keys);
     return out;
   };
 
@@ -10964,7 +10974,10 @@ export function installDom(
           pseudoElement: info.pseudo || null,
         });
         effect._transition = info.key;
-        t = new CSSTransition(effect, documentTimeline);
+        t = new CSSTransition(
+          effect,
+          timelineOf(effect._target?.ownerDocument),
+        );
         t._property = info.property;
         t._key = info.key;
         cssTransitionObjects.set(info.key, t);
@@ -10979,12 +10992,11 @@ export function installDom(
       out.push(t);
     }
     // what the cascade no longer runs is no one's
-    if (!target || target === document) {
-      const keys = new Set(list.map((info: Any) => info.key));
-      for (const key of [...cssTransitionObjects.keys()]) {
-        if (!keys.has(key)) cssTransitionObjects.delete(key);
-      }
-    }
+    forgetGone(
+      cssTransitionObjects,
+      target,
+      new Set(list.map((info: Any) => info.key)),
+    );
     return out;
   };
 
@@ -11014,7 +11026,7 @@ export function installDom(
           return false;
         }
         return (
-          target === document ||
+          target instanceof Document ||
           on === target ||
           (subtree && target.contains?.(on))
         );
@@ -12834,7 +12846,7 @@ export function installDom(
     }
     /** The animations of what is in the tree (DocumentOrShadowRoot). */
     getAnimations(): Any[] {
-      return animationsOf(document, true).filter((a) => {
+      return animationsOf(this.ownerDocument, true).filter((a) => {
         const on = a.effect?.target;
         return !!on?.isConnected && on.getRootNode() === this;
       });
@@ -36800,7 +36812,7 @@ export function installDom(
     /** The animations of what is in it, and not of what is in a frame, in a
      *  shadow tree or in no document (Web Animations 1, 6.8). */
     getAnimations(): Any[] {
-      return animationsOf(document, true).filter((a) => {
+      return animationsOf(this, true).filter((a) => {
         const on = a.effect?.target;
         return !!on?.isConnected && on.getRootNode() === this;
       });
