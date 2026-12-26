@@ -15456,15 +15456,11 @@ a classic bar is drawn in its box's own coordinates, under every matrix around
 it: anything new that asks a bar about a window point goes through it.
 A `<textarea>`'s thumb is core's, over its text, and only the room for its bar
 is counted here (`textAreaBars`).
-**A bar that comes and goes is out of a container's units**
-(`comingBars`, `unitSize`; w3c/csswg-drafts#10043), and not out of what its
-queries compare: a `cqw` is of the width an `auto` box has with no bar, less
-what `scrollbar-gutter` keeps. A bar is kept across the passes a container
-query makes from the second on, since the first layout sizes what is in an
-unsized container by the viewport and may show a bar for it alone. And **the
-border box a page reads knows nothing of the bars** (`_usedBox`), so what
-works out a content box from it takes `barRoomOf` off as well, as a
-`ResizeObserver` does.
+A bar is kept across the passes a container query makes from the second on,
+since the first layout sizes what is in an unsized container by the viewport
+and may show a bar for it alone. And **the border box a page reads knows
+nothing of the bars** (`_usedBox`), so what works out a content box from it
+takes `barRoomOf` off as well, as a `ResizeObserver` does.
 
 Three things sit on that. **A sticky box is placed again at every scroll
 of its container and after every layout** (`restickWithin`,

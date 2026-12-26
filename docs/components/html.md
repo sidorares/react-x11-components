@@ -12463,6 +12463,9 @@ queries read straight after.
 `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax` are hundredths of the nearest
 size container's content box that has the axis, or the viewport's where none
 has.
+A classic scroll bar that `overflow: auto` shows takes nothing off them, since
+what they size would decide whether it does; one that always shows does, and
+so does a gutter `scrollbar-gutter: stable` keeps.
 A container unit passes over a container whose box takes no size containment,
 to the next one out.
 `inline-size` and `block-size` in a query are the container's own axes, so in
@@ -13356,9 +13359,7 @@ gutter it always keeps (`scrollbar-gutter: stable`), as in Chrome, and count
 one that comes and goes.
 `getComputedStyle(el).width` counts the box's bar, as in Firefox, so a page
 that writes back what it read keeps the box as it was.
-A `ResizeObserver` is told of the content box the bar leaves, and a container
-query compares it; a container's units (`cqw`, `cqh`) leave out only a bar that
-always shows or whose room `scrollbar-gutter` keeps, as the viewport's do.
+A `ResizeObserver` is told of the content box the bar leaves.
 A page laid out in a browser on Linux or Windows is laid out so; one on a Mac
 with a trackpad has overlay bars, which is why they are the default here.
 
