@@ -35073,6 +35073,32 @@ test("a frame in a realm of its own has the page's own window for its parent and
   assert.equal(said, 'back');
 });
 
+test("a page's function a frame's realm calls posts to its own window as the page, and the frame's own code there as the frame", async () => {
+  // HTML 9.4.3, the incumbent settings object: the innermost script's
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'function tell(what) { window.postMessage(what, "*"); }' +
+      'addEventListener("message", function (e) {' +
+      '  r.push(e.data + " " + (e.source === window ? "page" :' +
+      '    e.source === document.getElementById("f").contentWindow ? "frame" : "neither"));' +
+      '  if (r.length === 3) document.getElementById("out").textContent = r.join("|"); });' +
+      '</script><iframe id="f" src="a.html"></iframe>',
+    {
+      'a.html':
+        '<script>parent.tell("called"); parent.postMessage("posted", "*");' +
+        '(0, eval)("parent.postMessage(\\"evaluated\\", \\"*\\")");</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'called page|posted frame|evaluated frame',
+    logs.join('\n'),
+  );
+});
+
 test('a frame in a realm of its own is shown after its load, and the document it leaves for another is asked first and unloads in that realm as it goes', async () => {
   const lifecycle =
     'var tell = function (s) { parent.r.push(s); };' +

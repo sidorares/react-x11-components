@@ -143,28 +143,8 @@ const FACADE_FILES = new Set(['engine:facade', 'evalmachine.<anonymous>']);
  * runtime whose `captureStackTrace` hands no call sites over (Bun).
  */
 export function runningScriptAt(): CspWhere | null {
-  const E = Error as unknown as {
-    prepareStackTrace?: unknown;
-    stackTraceLimit?: number;
-    captureStackTrace?: (target: object) => void;
-  };
-  if (typeof E.captureStackTrace !== 'function') return null;
-  const format = E.prepareStackTrace;
-  const limit = E.stackTraceLimit;
-  let sites: unknown = null;
-  try {
-    E.prepareStackTrace = (_error: unknown, given: unknown) => given;
-    E.stackTraceLimit = 200;
-    const held: { stack?: unknown } = {};
-    E.captureStackTrace(held);
-    sites = held.stack;
-  } finally {
-    E.prepareStackTrace = format;
-    E.stackTraceLimit = limit;
-  }
-  if (!Array.isArray(sites)) return null;
   let inFacade = false;
-  for (const site of sites as CallSite[]) {
+  for (const site of callSites()) {
     const file = site.getFileName();
     if (typeof file === 'string' && FACADE_FILES.has(file)) {
       inFacade = true;
@@ -196,6 +176,48 @@ export function runningScriptAt(): CspWhere | null {
     };
   }
   return null;
+}
+
+/** The file of the innermost page code running, as its realm compiled it
+ *  (`ScriptEngine.ranFile`), code it evaluated being the evaluating code's:
+ *  null where `runningScriptAt` is. */
+export function runningFile(): string | null {
+  let inFacade = false;
+  for (const site of callSites()) {
+    const file = site.getFileName();
+    if (typeof file === 'string' && FACADE_FILES.has(file)) {
+      inFacade = true;
+      continue;
+    }
+    if (!inFacade || site.isEval?.() || site.isNative() || !file) continue;
+    return file.startsWith('node:') || file.startsWith('engine:') ? null : file;
+  }
+  return null;
+}
+
+/** The host's stack, innermost first: none on a runtime whose
+ *  `captureStackTrace` hands no call sites over. */
+function callSites(): CallSite[] {
+  const E = Error as unknown as {
+    prepareStackTrace?: unknown;
+    stackTraceLimit?: number;
+    captureStackTrace?: (target: object) => void;
+  };
+  if (typeof E.captureStackTrace !== 'function') return [];
+  const format = E.prepareStackTrace;
+  const limit = E.stackTraceLimit;
+  let sites: unknown = null;
+  try {
+    E.prepareStackTrace = (_error: unknown, given: unknown) => given;
+    E.stackTraceLimit = 200;
+    const held: { stack?: unknown } = {};
+    E.captureStackTrace(held);
+    sites = held.stack;
+  } finally {
+    E.prepareStackTrace = format;
+    E.stackTraceLimit = limit;
+  }
+  return Array.isArray(sites) ? (sites as CallSite[]) : [];
 }
 
 /**

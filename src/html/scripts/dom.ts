@@ -22115,6 +22115,13 @@ export function installDom(
           streams,
           streamOuts.map((out) => out.kind),
           streamWires,
+          (value: Any) => {
+            try {
+              return serializeClone(value);
+            } catch {
+              return null;
+            }
+          },
         );
       } catch (error) {
         for (const out of outs) out.abort();
@@ -48414,6 +48421,10 @@ export function installDom(
    *  that realm says a frame, an audio data or a chunk of its own is, as
    *  `partsOf` has it, or null for what is none. */
   let foreignCodecs: ((value: Any) => Any) | null = null;
+  /** And any other platform object of that realm's, none of this one's
+   *  classes: serialized there (`serializeClone`), or null for what nothing
+   *  serializes. */
+  let foreignCloned: ((value: Any) => string | null) | null = null;
   /** The most of a page's own buffer a module keeps a copy of (`compiled`):
    *  one larger is posted nowhere, rather than held twice. */
   const WASM_KEPT = 16 * 1024 * 1024;
@@ -48686,10 +48697,17 @@ export function installDom(
     } else if (tag === 'Object') {
       out = {};
     } else {
-      throw new DOMException(
-        `${tag} object could not be cloned.`,
-        'DataCloneError',
-      );
+      // a blob, an image's data or a key of the realm that posted it
+      const text = foreignCloned?.(value);
+      if (typeof text !== 'string') {
+        throw new DOMException(
+          `${tag} object could not be cloned.`,
+          'DataCloneError',
+        );
+      }
+      out = deserializeClone(text);
+      seen.set(value, out);
+      return out;
     }
     seen.set(value, out);
     if (Array.isArray(value) || tag === 'Object') {
@@ -76763,6 +76781,7 @@ export function installDom(
       streams?: Any,
       streamKinds?: Any,
       streamWires?: Any,
+      clonedOf?: Any,
     ) => {
       const across = realmAcross(Number(from));
       const seen = new Map<Any, Any>();
@@ -76812,6 +76831,8 @@ export function installDom(
       // of this one's agent cluster
       const before = foreignWasm;
       const beforeCodecs = foreignCodecs;
+      const beforeCloned = foreignCloned;
+      foreignCloned = typeof clonedOf === 'function' ? clonedOf : null;
       foreignWasm = typeof wasmOf === 'function' ? wasmOf : null;
       foreignCodecs = typeof codecsOf === 'function' ? codecsOf : null;
       let data: Any;
@@ -76820,6 +76841,7 @@ export function installDom(
       } finally {
         foreignWasm = before;
         foreignCodecs = beforeCodecs;
+        foreignCloned = beforeCloned;
       }
       tellMessage(data, str(origin), from, ports);
     },

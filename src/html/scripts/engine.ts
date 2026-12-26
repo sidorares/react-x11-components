@@ -1114,6 +1114,22 @@ export class ScriptEngine {
     watchRejections();
   }
 
+  /** The files this realm compiled its code under. */
+  private readonly _files = new Set<string>();
+
+  /** The name a script is compiled under, by which its frames are found on
+   *  a stack. */
+  private _ranAs(url: string): string {
+    const file = String(url).replace(/\s/g, '%20');
+    this._files.add(file);
+    return file;
+  }
+
+  /** Whether code of this realm's was compiled under a file's name. */
+  ranFile(file: string): boolean {
+    return this._files.has(file);
+  }
+
   /** An entry's script, compiled once for this context. */
   private _entry(name: string): VmScript {
     let script = this._entries.get(name);
@@ -2121,7 +2137,7 @@ export class ScriptEngine {
     try {
       compiled = new vm.Script(code, {
         // as the facade's stack reader finds a frame's file
-        filename: String(url).replace(/\s/g, '%20'),
+        filename: this._ranAs(url),
         ...(at && { lineOffset: at.line - 1, columnOffset: at.column - 1 }),
         importModuleDynamically: this._importer as never,
       });
@@ -2199,7 +2215,7 @@ export class ScriptEngine {
     let compiled: VmScript;
     try {
       compiled = new vm.Script(code, {
-        filename: String(url).replace(/\s/g, '%20'),
+        filename: this._ranAs(url),
         importModuleDynamically: this._importer as never,
       });
       // its base URL its own, as a script from a file's is
