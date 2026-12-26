@@ -228,3 +228,36 @@ test('virtualKeyboardPolicy reflects its attribute, and forced-color-adjust comp
   assert.equal(await shown.until('set'), 'auto');
   assert.equal(await shown.until('adjust'), 'none none auto');
 });
+
+test('no gamepad is read, and the interfaces a page looks for are there', async () => {
+  // Gamepad, 4 to 7: with none connected `getGamepads()` is an empty list,
+  // and a `GamepadEvent` a page makes carries none
+  const shown = await page(`<script>
+    const none = navigator.getGamepads();
+    console.log('pads', Array.isArray(none), none.length, typeof ongamepadconnected,
+      ongamepaddisconnected === null);
+    const e = new GamepadEvent('gamepadconnected', { bubbles: true });
+    console.log('event', e.gamepad, e.bubbles, e.type, e instanceof Event);
+    const errors = [];
+    for (const f of [() => new Gamepad(), () => new GamepadButton(),
+      () => new GamepadEvent(), () => new GamepadEvent('x', { gamepad: {} }),
+      () => Gamepad.prototype.id, () => GamepadEvent.prototype.gamepad]) {
+      try { f(); errors.push('none'); } catch (x) { errors.push(x.name); }
+    }
+    console.log('errors', new Set(errors).size, errors[0]);
+    let heard = 0;
+    window.ongamepadconnected = () => { heard += 1; };
+    dispatchEvent(new GamepadEvent('gamepadconnected'));
+    console.log('heard', heard);
+    const f = document.createElement('iframe');
+    document.body.append(f);
+    const theirs = f.contentWindow.navigator;
+    f.remove();
+    console.log('removed', theirs.getGamepads().length);
+  </script>`);
+  assert.equal(await shown.until('pads'), 'true 0 object true');
+  assert.equal(await shown.until('event'), 'null true gamepadconnected true');
+  assert.equal(await shown.until('errors'), '1 TypeError');
+  assert.equal(await shown.until('heard'), '1');
+  assert.equal(await shown.until('removed'), '0');
+});
