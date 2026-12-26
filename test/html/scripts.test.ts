@@ -23380,6 +23380,25 @@ test('a range out of the document, or collapsed where no text is, has no client 
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '0|0|true|0|true');
 });
 
+test('a range that ends between the halves of a character measures all of it', async () => {
+  // as every engine has it (WPT's cssom-view/range-client-rects-surrogate-
+  // indexing)
+  const doc = await hosted(
+    '<div id="a">\u{1F320}a\u{1F320}</div><p id="out"></p><script>' +
+      'var t = document.getElementById("a").firstChild, r = document.createRange();' +
+      'function w(s, e) { r.setStart(t, s); r.setEnd(t, e);' +
+      '  return r.getClientRects()[0].width; }' +
+      'var all = w(0, 5), out = [all > 0, w(1, 5) === all, w(0, 4) === all, w(1, 4) === all,' +
+      '  w(0, 1) === w(0, 2), w(0, 1) > 0, w(2, 3) < all];' +
+      'document.getElementById("out").textContent = out.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true true true true true true true',
+  );
+});
+
 test('a range follows the tree it is in, and takes and copies what it holds as DOM’s ranges do', async () => {
   const doc = await hosted(
     '<div id="box"><p id="p">12345</p><h1 id="h">Hello <em>Wonderful</em> Kitty</h1><p id="q">How?</p></div>' +
