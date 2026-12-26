@@ -34448,7 +34448,7 @@ test('a frame hidden and shown while its parse waits at a script goes on from th
       'function say(what) {' +
       '  said.push(what); document.getElementById("out").textContent = said.join("|"); }' +
       '</script>' +
-      '<iframe id="f" src="slow.html" onload="say(\'f\' + this.contentDocument.body.textContent.trim())"></iframe>' +
+      '<iframe id="f" src="slow.html" onload="say(\'f\' + Array.from(this.contentDocument.querySelectorAll(\'p\'), (p) => p.textContent).join(\'\'))"></iframe>' +
       '<iframe id="g" src="slow.html"></iframe>',
     {
       'slow.html':
