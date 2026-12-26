@@ -334,6 +334,8 @@ export class WebFonts implements FontFamilies {
   private _primaries = new Map<string, string>();
   /** A list's families, each as the list from it on (`fallbacks`). */
   private _fallbacks = new Map<string, readonly string[]>();
+  /** What `unscaled` came to, by list. */
+  private _unscaled = new Map<string, string | null>();
   /** Whether any loaded group has a `unicode-range` (`forText`); null for
    *  not yet asked since the faces changed. */
   private _ranged: boolean | null = null;
@@ -773,6 +775,33 @@ export class WebFonts implements FontFamilies {
         lists.push(names.slice(i).join(', '));
       }
       this._fallbacks.set(list, (known = lists));
+    }
+    return known;
+  }
+
+  /**
+   * A family list — one `map` made — without the families a `size-adjust`
+   * sets at another size than the text, or null where it has none: what a
+   * character none of the list's faces has is looked for a font by, since
+   * the descriptor is the face's own (CSS Fonts 5, 4.11) and scales no font
+   * the engine falls back to.
+   */
+  unscaled(list: string): string | null {
+    let known = this._unscaled.get(list);
+    if (known === undefined) {
+      const scales = (face: Face): boolean =>
+        face.state === 'ready' && (face.rule.sizeAdjust ?? 1) !== 1;
+      const names = list.split(',').map((n) => n.trim());
+      const kept = names.filter((name, i) => {
+        const at = this._groups.get(name);
+        if (at?.faces.some((f) => f.name === name && scales(f))) return false;
+        // a `local()`'s system family, which the name after it marks
+        const next = this._groups.get(names[i + 1]);
+        return !next?.faces.some((f) => f.local === name && scales(f));
+      });
+      known =
+        kept.length === names.length ? null : kept.join(', ') || this._fallback;
+      this._unscaled.set(list, known);
     }
     return known;
   }
@@ -1385,6 +1414,7 @@ export class WebFonts implements FontFamilies {
     this._spaceless = null;
     this._primaries.clear();
     this._fallbacks.clear();
+    this._unscaled.clear();
     this._ranged = null;
     this._rangedIn.clear();
     this._fileHas.clear();
@@ -1434,6 +1464,10 @@ export class WebFonts implements FontFamilies {
         : 0;
     if (from === 0) this._seen.clear();
     const seen = this._seen;
+    // a family's first available font is the one whose range has the space
+    // (CSS Fonts 4, 5.1), and holds its lines open whether or not a space
+    // is drawn: one at a line's start is collapsed out of the text
+    if (text) seen.add(0x20);
     const size = seen.size;
     for (let i = from; i < text.length; i += 1) {
       const code = text.charCodeAt(i);

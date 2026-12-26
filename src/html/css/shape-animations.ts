@@ -197,6 +197,9 @@ export class ShapeAnimations {
   /** Told when a drawing is noted with a time it next changes at. */
   onDue: (() => void) | null = null;
   private _starts = new WeakMap<Element, Map<string, number>>();
+  /** And in the copies `<use>`s make of an element, whose animations are
+   *  the copies' own (SVG 2, 5.6.1): all of them start as the first does. */
+  private _copyStarts = new WeakMap<Element, Map<string, number>>();
   private _due = new Map<Element, number>();
 
   constructor(now: () => number) {
@@ -257,11 +260,18 @@ export class ShapeAnimations {
     /** What the rules give the drawing's other elements, which a
      *  container's stroke box reads its children's strokes from. */
     styles?: ShapeStylesOf,
+    /** What the element takes from the one around it, where the property is
+     *  inherited and nothing sets its own: what a frame an animation leaves
+     *  out is. */
+    inherited?: (prop: string) => string | null,
+    /** Whether it is a `<use>`'s copy of the element. */
+    copied = false,
   ): MotionResult {
     const { animations } = motion;
+    const allStarts = copied ? this._copyStarts : this._starts;
     const running = this.running();
     const now = this.now();
-    const starts = this._starts.get(el);
+    const starts = allStarts.get(el);
     const kept = new Map<string, number>();
     let out: Record<string, string> | null = null;
     // the transform at its keyframes, which are interpolated as lists
@@ -279,7 +289,7 @@ export class ShapeAnimations {
         attr === undefined
           ? null
           : (attributeGeometry(prop, attr) ?? shapeValue(prop, attr, ctx));
-      return read ?? shapeInitial(prop) ?? '';
+      return read ?? inherited?.(prop) ?? shapeInitial(prop) ?? '';
     };
     for (let i = 0; i < animations.names.length; i += 1) {
       const name = animations.names[i];
@@ -341,8 +351,8 @@ export class ShapeAnimations {
         (out ??= {})[prop] = mix(prop, a === 'inherit' ? b : a, b, span.q);
       }
     }
-    if (kept.size) this._starts.set(el, kept);
-    else if (starts) this._starts.delete(el);
+    if (kept.size) allStarts.set(el, kept);
+    else if (starts) allStarts.delete(el);
     if (next < Infinity) this._note(root, next);
     // an individual transform an animation sets goes before the others and
     // the transform list, as the ones the rules give do (CSS Transforms 2,
@@ -675,6 +685,8 @@ const NUMERIC = new Set([
   'r',
   'rx',
   'ry',
+  // where both are lengths, and no keyword of a size
+  'font-size',
 ]);
 
 /** A shape's property `q` of the way from `a` to `b`, as CSS interpolates
