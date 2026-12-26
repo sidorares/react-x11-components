@@ -15160,7 +15160,9 @@ through `ownBorders`**, or its right border is as wide as the bar. **Which
 `auto` bars show is a layout's to say** (`settleBars`), and the document is
 laid out again for each that came or went, kept by element so that the next
 layout starts from it; a bar goes only the first time round, or one that
-fits without itself comes and goes for good. And **the viewport's bars are the
+fits without itself comes and goes for good, and once more where the container
+queries have settled, since what an earlier pass sized by the window
+overflowed (`KeptBars`). And **the viewport's bars are the
 document's to draw** (`_viewportBars`), pinned as the pane's scroll blits, its
 layout width less the bar while `_laidOutWidth` and media queries stay the
 pane's. A `vw` leaves out only what the bars always take (`viewportReserve`,
