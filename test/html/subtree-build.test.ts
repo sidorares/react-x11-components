@@ -3499,11 +3499,12 @@ metric(
           `seed ${seed}, step ${step} (${what}): line ${at}\n` +
             `kept  ${kept[at]}\nwhole ${whole[at]}\n${markup}`,
         );
-        // and the ink a walk kept is the ink a walk of all of it finds. A
-        // layout inks a box the viewport holds where the flow put it, and
-        // the pane's scroll then moves the box and leaves the ones around
-        // it that large (`boundsAfterMove`): where that is more than there
-        // is, the ink kept may be less, as long as it holds what there is
+        // and the ink a walk kept is the ink a walk of all of it finds, or
+        // where they differ holds all there is. A box moved outside a
+        // layout leaves the ones around it as large as they were
+        // (`boundsAfterMove`): the pane moves one it holds after a layout
+        // inked it where the flow put it, so a whole layout's ink may be
+        // more than there is, and so may the ink after a transform in place
         const wholeInk = inkLines(internals._tree);
         let exact: string[] | null = null;
         const inkAt = keptInk.findIndex((line, i) => {
@@ -3513,7 +3514,11 @@ metric(
             computePaintBounds(tree.root, tree.movedInline);
             exact = inkLines(tree);
           }
-          return !inkHolds(wholeInk[i], line) || !inkHolds(line, exact[i]);
+          const inPlace = kind === 3 || kind === 4;
+          return (
+            !inkHolds(line, exact[i]) ||
+            (!inPlace && !inkHolds(wholeInk[i], line))
+          );
         });
         assert.ok(
           inkAt < 0 && keptInk.length === wholeInk.length,
