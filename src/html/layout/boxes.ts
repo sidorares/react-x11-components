@@ -78,6 +78,8 @@ import {
   upperIn,
 } from '../css/text-transform.js';
 import { frameOf, holdsTurnBack, makeFrame } from './writing.js';
+import { GUTTERS, gutters } from './gutters.js';
+import type { ClassicBars } from './gutters.js';
 import type {
   Cascade,
   FirstLetterRules,
@@ -687,6 +689,21 @@ export class Box {
   }
   get verticalExtra(): number {
     return this.borderTop + this.borderBottom + this.padTop + this.padBottom;
+  }
+  /** What a `content-box` width of the box's own has around it: its border
+   *  and its padding, and none of the room its scrollbars take, which comes
+   *  out of the content (CSS Overflow 3, 3.2; `gutters.ts`). */
+  get setExtraX(): number {
+    const gutter = gutters.any ? GUTTERS.get(this) : undefined;
+    return gutter
+      ? this.horizontalExtra - gutter.left - gutter.right
+      : this.horizontalExtra;
+  }
+  get setExtraY(): number {
+    const gutter = gutters.any ? GUTTERS.get(this) : undefined;
+    return gutter
+      ? this.verticalExtra - gutter.top - gutter.bottom
+      : this.verticalExtra;
   }
 }
 
@@ -1692,6 +1709,9 @@ export interface BoxTree {
    *  (`propagateOverflow`): what the host that scrolls the document is
    *  told it asks of it. */
   viewportOverflow: ViewportOverflow;
+  /** The document's scrollbars, where they are classic and take room
+   *  (`gutters.ts`), which the element sets before a layout. */
+  classicBars?: ClassicBars | null;
 }
 
 /**
