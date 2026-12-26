@@ -440,6 +440,43 @@ metric(
 );
 
 metric(
+  "a press on a scroll marker takes the page's selection away, as in Chrome",
+  async () => {
+    const page = await scriptedPage(
+      '<style>#s{width:100px;height:40px;overflow:scroll;' +
+        'scroll-marker-group:before}#s div{height:60px}' +
+        '#s::scroll-marker-group{display:block;height:20px}' +
+        '#s div::scroll-marker{content:"";display:inline-block;width:20px;' +
+        'height:20px}</style><div id="s"><div id="a">one</div><div>two</div>' +
+        '</div><script>getSelection().selectAllChildren(a);' +
+        'const say = (t) => console.log(t, String(getSelection()), ' +
+        'getSelection().anchorNode === null);' +
+        "addEventListener('mouseup', () => say('up'));say('ready')</script>",
+    );
+    assert.strictEqual(await page.until('ready'), 'one false');
+    const find = (n: unknown): DrawnNode | null => {
+      if (n instanceof HtmlViewNode) return n as unknown as DrawnNode;
+      for (const child of (n as { children?: unknown[] }).children ?? []) {
+        const found = find(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    const doc = find(page.result.windowNode)!;
+    const at = {
+      dx: 10 - (doc.abs.x + doc.abs.width / 2),
+      dy: 10 - (doc.abs.y + doc.abs.height / 2),
+    };
+    await act(async () => {
+      fireEvent.mouseMove(doc, at);
+      fireEvent.mouseDown(doc, at);
+      fireEvent.mouseUp(doc, at);
+    });
+    assert.strictEqual(await page.until('up'), 'true');
+  },
+);
+
+metric(
   'a press nearest text no one can see lands in the text that is seen',
   async () => {
     // Blink passes over a box that is not visible (`IsHitTestCandidate`)
@@ -951,6 +988,66 @@ metric(
     }
     assert.ok(seen.green > 0, `green glyphs: ${JSON.stringify(seen)}`);
     assert.strictEqual(seen.red, 0, 'no red');
+  },
+);
+
+metric(
+  "a drawing's text a page selects once it is painted is painted again, and again as the selection goes",
+  async () => {
+    // nothing repainted it: core claims what is selected of the document's
+    // text, and a drawing's is no part of it
+    const page = await scriptedPage(
+      '<style>::selection{background-color:transparent}text::selection{color:#00ff00}</style>' +
+        '<svg width="100" height="40"><text id="t" x="0" y="30" fill="#ff0000" font-size="40">WW</text></svg>' +
+        '<script>addEventListener("mousemove",(e)=>{const s=getSelection();' +
+        'if(e.clientY<20)s.selectAllChildren(document.getElementById("t"));' +
+        'else s.removeAllRanges();});console.log("ready");</script>',
+    );
+    await page.until('ready');
+    const colours = async (): Promise<string> => {
+      const data = await pixelsIn(page.result.ctx, {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 40,
+      });
+      let red = false;
+      let green = false;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 200 && data[i + 1] < 60) red = true;
+        if (data[i + 1] > 200 && data[i] < 60) green = true;
+      }
+      return `${red ? 'red' : ''}${green ? 'green' : ''}`;
+    };
+    const until = async (want: string, why: string): Promise<void> => {
+      let seen = await colours();
+      for (let tries = 0; tries < 50 && seen !== want; tries += 1) {
+        await new Promise((go) => setTimeout(go, 20));
+        seen = await colours();
+      }
+      assert.strictEqual(seen, want, why);
+    };
+    const find = (n: unknown): DrawnNode | null => {
+      if (n instanceof HtmlViewNode) return n as unknown as DrawnNode;
+      for (const child of (n as { children?: unknown[] }).children ?? []) {
+        const found = find(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    const doc = find(page.result.windowNode)!;
+    const move = (y: number): Promise<void> =>
+      act(async () => {
+        fireEvent.mouseMove(doc, {
+          dx: 50 - (doc.abs.x + doc.abs.width / 2),
+          dy: y - (doc.abs.y + doc.abs.height / 2),
+        });
+      });
+    await until('red', 'drawn before anything is selected');
+    await move(10);
+    await until('green', 'selected');
+    await move(30);
+    await until('red', 'let go of');
   },
 );
 

@@ -12442,6 +12442,7 @@ export class HtmlViewNode extends Node {
     if (!points || !tree) {
       if (this.selectionRange) surface.clearSelection();
       this._pageRangeKey = '';
+      this._svgSelectionMoved();
       return;
     }
     const index = (node: AnyNode, offset: number): number =>
@@ -12453,6 +12454,40 @@ export class HtmlViewNode extends Node {
     );
     const range = this.selectionRange;
     this._pageRangeKey = range ? `${range.start}:${range.end}` : '';
+    this._svgSelectionMoved();
+  }
+
+  /** The drawings with text the page's selection paints. */
+  private _svgLit: ReadonlySet<Element> = new Set();
+
+  /**
+   * Repaint the drawings whose text the page's selection paints now or
+   * painted before: core claims what the selection covers of the document's
+   * text, which a drawing's is no part of, so one drawn before the page
+   * selected in it kept its colours until something else repainted it.
+   */
+  private _svgSelectionMoved(): void {
+    const range = this._pageRange;
+    const lit = new Set<Element>();
+    if (range && (range.sc !== range.ec || range.so !== range.eo)) {
+      for (const el of this._source.facts().drawings) {
+        if (this._svgSelected(el)) lit.add(el);
+      }
+    }
+    const before = this._svgLit;
+    this._svgLit = lit;
+    if (!lit.size && !before.size) return;
+    // where they are is the layout's, which a selection leaves owed
+    this._prepare(this._width);
+    const tree = this._tree;
+    if (!tree) return;
+    const boxes = this._firstBoxesOf(tree);
+    const inks: Rect[] = [];
+    for (const el of new Set([...before, ...lit])) {
+      const box = boxes.get(el);
+      if (box) this._drawnOtherwise(box, inks);
+    }
+    this._repaintInk(inks);
   }
 
   /** The page's selection as the DOM points it set (`selectPoints`), and
@@ -27421,6 +27456,10 @@ export class HtmlViewNode extends Node {
       this._noSelection = false;
       if (ev.button !== 1 || (!refused && this.startsSelectionAt(ev.x, ev.y))) {
         super.defaultMouseDown?.(ev);
+      } else if (this.pseudoAtPoint(ev.x, ev.y)?.which === 'scroll-marker') {
+        // a scroll marker's press takes the selection away, where any other
+        // that starts none leaves it: it scrolls to what it marks
+        this.clearSelection();
       }
       return;
     }
