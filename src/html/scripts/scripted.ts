@@ -195,7 +195,7 @@ function integrityOf(request: ResourceRequest): string {
  * request the host declined without asking anything is no fetch, and makes
  * none; a `<video>`'s and an `<audio>`'s are the player's.
  */
-async function timedResource<T>(
+export async function timedResource<T>(
   /** Where the page is told, asked once the fetch is over: a document's
    *  first resources may be asked for before its engine is up. */
   reporter: () =>

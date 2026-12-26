@@ -51,6 +51,8 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     makePerformance(): unknown;
     /** The resource timing buffer, in the order entries came. */
     buffer(): unknown[];
+    /** An entry of a fetch, as the host recorded it, in no buffer. */
+    made(record: Record<string, unknown>): unknown;
     /** An entry the host made of a fetch the document made. */
     add(record: Record<string, unknown>): void;
     /** A Paint Timing entry, `first-paint` or `first-contentful-paint`,
@@ -727,7 +729,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       },
       buffer: () => primary,
       serverTimings,
-      add(record) {
+      made(record) {
         const entry = new PerformanceResourceTiming(KEY);
         const metrics = serverTimings(record.serverTiming as Any[]);
         slots.set(entry, {
@@ -739,6 +741,10 @@ export function installResourceTiming(D: ResourceTimingDeps): {
           entryType: 'resource',
           serverTiming: metrics,
         });
+        return entry;
+      },
+      add(record) {
+        const entry = this.made(record);
         addToBuffer(entry);
         D.queue(entry);
       },
