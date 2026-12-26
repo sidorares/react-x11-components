@@ -16788,7 +16788,12 @@ export class DomHost {
     [
       'serviceWorkers',
       function (op, a, b, c, d) {
-        return !!this._seams.serviceWorkers;
+        // of an address that may have one, or, at `about:blank`, of an
+        // origin that may: a `srcdoc` document's address is its parent's
+        return (
+          !!this._seams.serviceWorkers &&
+          (/^https?:/i.test(this.url) || /^https?:/.test(this.origin))
+        );
       },
     ],
     // what a page's service worker objects ask of the registry, and what a

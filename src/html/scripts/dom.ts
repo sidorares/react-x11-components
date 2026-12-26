@@ -59766,10 +59766,13 @@ export function installDom(
   }
   // a page's service workers, where the host lets it have them and it is a
   // secure context; left out otherwise, as `clipboard` is. A window's
-  // `about:blank` is of what opened it, and under the same worker
+  // `about:blank` is of what opened it, and under the same worker, and an
+  // `about:srcdoc` of the document around it, whose address the host has: in
+  // a sandbox with no origin it has the object and no controller
   const serviceWorkersOn =
     (/^https?:$/.test(location.protocol) ||
-      (location.protocol === 'about:' && /^https?:/.test(documentOrigin()))) &&
+      (location.protocol === 'about:' &&
+        (/^https?:/.test(documentOrigin()) || documentOrigin() === 'null'))) &&
     call('secureContext') === true &&
     call('serviceWorkers') === true;
   if (serviceWorkersOn) {
