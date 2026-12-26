@@ -36,6 +36,8 @@ export interface ServiceWorkerDeps {
   windowTarget: unknown;
   dispatch(target: unknown, event: unknown): boolean;
   report(error: unknown): void;
+  /** A task of the page's, after what is under way. */
+  later(fn: () => void): void;
   handlerProperty(proto: unknown, type: string): void;
   idlAttributes(target: unknown): void;
   setHandler(target: unknown, type: string, fn: unknown): void;
@@ -89,6 +91,9 @@ export interface ServiceWorkerInternals {
   container: unknown;
   /** Whether this realm is a service worker's. */
   inWorker(): boolean;
+  /** The document's `DOMContentLoaded` has been dispatched, which opens its
+   *  client message queue (HTML 13.2.7, "the end"). */
+  contentLoaded(): void;
   /** Whether a registration has no worker to answer for a notification. */
   noWorker(registration: unknown): boolean;
   /** This realm is a service worker's (`__becomeWorker`). */
@@ -517,9 +522,12 @@ export function installServiceWorkers(
   let controller: Any;
   let readyPromise: Any = null;
   /** Messages a page is not listening for yet (Service Workers 1, the client
-   *  message queue): until its document has been parsed, or it asks. */
+   *  message queue): until its `DOMContentLoaded` has been dispatched, or it
+   *  asks. */
   const held: Any[] = [];
   let messagesOn = false;
+  /** A task under way hands the page the first of them. */
+  let pumping = false;
   const deliver = (m: Any): void => {
     const source = sourceOf(m.from);
     const name = `${m.from.client ? 'c' : 'w'}${m.from.client ? m.from.id : m.from.i}`;
@@ -546,9 +554,22 @@ export function installServiceWorkers(
     ev.isTrusted = true;
     dispatch(container, ev);
   };
+  // each in a task of its own, as a queue that opens hands them: a page's
+  // reaction to one, and the microtasks of the script that asked, run before
+  // the next
+  const pump = (): void => {
+    if (pumping || !held.length) return;
+    pumping = true;
+    D.later(() => {
+      pumping = false;
+      const m = held.shift();
+      pump();
+      if (m) deliver(m);
+    });
+  };
   const startMessages = (): void => {
     messagesOn = true;
-    for (const m of held.splice(0)) deliver(m);
+    pump();
   };
 
   class ServiceWorkerContainer extends EventTarget {
@@ -1858,17 +1879,12 @@ export function installServiceWorkers(
     if (m.message) {
       // what comes along a wire is its port's, which has a queue of its own:
       // it waits here only where the message that brings its port does
-      if (
-        messagesOn ||
-        D.document.readyState !== 'loading' ||
-        (!held.length && m.text.startsWith('{"q":'))
-      ) {
-        deliver(m);
-      } else {
+      // a document parsed before anything listened for its end is open too
+      const open = messagesOn || D.document.readyState === 'complete';
+      if (!held.length && (open || m.text.startsWith('{"q":'))) deliver(m);
+      else {
         held.push(m);
-        D.document.addEventListener('DOMContentLoaded', startMessages, {
-          once: true,
-        });
+        if (open) pump();
       }
       return;
     }
@@ -1948,6 +1964,7 @@ export function installServiceWorkers(
     },
     container,
     inWorker: () => self !== null,
+    contentLoaded: startMessages,
     noWorker: (registration: Any) =>
       !self && !registration._active && !registration._waiting,
     become(service: Any): void {
