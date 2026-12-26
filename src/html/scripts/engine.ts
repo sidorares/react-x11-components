@@ -182,6 +182,33 @@ async function enableJspi(): Promise<void> {
 await enableJspi();
 
 /**
+ * V8 keeps what an indirect `eval` and the `Function` constructors compile by
+ * its text and nothing else, whichever context asks: a second document that
+ * ran `new Function('u', 'return import(u)')` was handed the first's, whose
+ * `import()` is the first document's. The module ran in that document's realm,
+ * with its URL and under its policies, whatever the origins of the two; and
+ * where that document was gone it never settled. Two scripts of one document
+ * shared one the same way, and so a base URL and a nonce. No callback can
+ * say which context asked, and a page's `eval` cannot be wrapped and stay a
+ * direct one, so the cache is turned off: a flag of the process's, set before
+ * any page's context is made. What it costs is a compile where a page
+ * evaluates one text again, some 3µs for a short one. Bun's JavaScriptCore
+ * keeps none.
+ */
+async function keepCompiledApart(): Promise<void> {
+  if (isBun()) return;
+  try {
+    const v8 = await nodeModule<{ setFlagsFromString(flags: string): void }>(
+      'v8',
+    );
+    v8.setFlagsFromString('--no-compilation-cache');
+  } catch {
+    // a runtime with no such flag has no such cache to turn off
+  }
+}
+await keepCompiledApart();
+
+/**
  * The scheduling state a page's task runs with, carried to what descends
  * from it through the page's promises (Prioritized Task Scheduling, the
  * patches to HostMakeJobCallback and HostCallJobCallback): the state the
