@@ -6760,8 +6760,8 @@ function trimmedMarkerAscent(
 
 /** The first line box anywhere under a box, in layout order. */
 /** The lines a box trimmed at their start (`trimTextBox`), as `END_TRIMMED`
- *  has the ones trimmed at their end: a box trims a line no box in it trimmed already, since the innermost trim
- *  wins (CSS Inline 3, 5.1). */
+ *  has the ones trimmed at their end: a box trims a line no box in it
+ *  trimmed already, since the innermost trim wins (CSS Inline 3, 5.1). */
 const START_TRIMMED = new WeakSet<LineBox>();
 
 /**
