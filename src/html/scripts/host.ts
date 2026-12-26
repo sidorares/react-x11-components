@@ -2629,6 +2629,20 @@ function hasScripts(doc: Document): boolean {
   return false;
 }
 
+/** Whether a document holds a frame, an `<object>` or an `<embed>`, in its
+ *  shadow trees as much as in its own. */
+function hasFrames(doc: Document): boolean {
+  const stack: AnyNode[] = [...doc.children];
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if (!isTag(node)) continue;
+    if (/^(?:iframe|frame|object|embed)$/.test(tagOf(node))) return true;
+    stack.push(...node.children);
+    const root = shadowRootOf(node);
+    if (root) stack.push(...root.children);
+  }
+  return false;
+}
+
 /** How long a user's press or key lets a page do what takes one: the realm's
  *  window, as Chrome's (`dom.ts`). */
 const TRANSIENT_ACTIVATION_MS = 5000;
@@ -22283,6 +22297,10 @@ export class DomHost {
     // — and where a service worker can have it for a client, which a secure
     // page's frame of its own origin is, whether or not a scope holds it yet:
     // its `navigator` has to answer for it, and it can be claimed
+    // — and where it is another origin's and holds frames, which this realm
+    // loads none of (`_holdsFrames`): a scriptless page of another origin
+    // showed each frame in it blank (WPT's
+    // svg-filter-render-cross-origin-frame-in-cross-origin-frame)
     this._s.sandboxes.set(doc, sandbox);
     const scripted =
       (type === 'text/html' || isXmlType(type)) && hasScripts(doc);
@@ -22293,7 +22311,11 @@ export class DomHost {
         (!!this._seams.serviceWorkers &&
           this._secureContext() &&
           !(sandbox & SB_ORIGIN) &&
-          this._sameOrigin(address)));
+          this._sameOrigin(address)) ||
+        (!(sandbox & SB_ORIGIN) &&
+          address !== 'about:srcdoc' &&
+          !this._sameOrigin(address) &&
+          hasFrames(doc)));
     if (realm) this._s.realms.add(doc);
     // the one it shows unloads first, while it is still the frame's
     this._unloadFrameDocument(frame);
