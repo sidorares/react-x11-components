@@ -176,7 +176,11 @@ on is tainted by (see "A canvas keeps `origin-clean`"), and an `<img>` with a
 `HtmlNetwork` says all of it. Return `{ kind: 'document' }` where what an
 `<object>`'s `data` holds is a page or some other document rather than an
 image: the object shows it as a frame does, a box `renderEmbedded` mounts
-over, and not its fallback content. A declined or absent resource is an
+over, and not its fallback content.
+One that holds a drawing is the size the drawing's root says it is, `width`,
+`height` and `viewBox`, as a page's script leaves them, and the drawing fills
+an object a style sizes.
+A declined or absent resource is an
 ordinary state:
 images draw as a frame at their attribute size, an `<object>` shows its
 fallback content, linked stylesheets are skipped and text is set in the
@@ -285,6 +289,9 @@ when:
   `HtmlNetwork`'s `document` and `html` answer as `timing`), read as a
   resource timing entry's are; its redirects are counted and timed only
   where every one was of the document's origin.
+  A frame a service worker answered is timed as the network's is, its
+  `workerStart` when the worker was asked, and its sizes those of the body
+  the worker handed over.
   A host that says nothing leaves them 0, and so does a frame's document,
   which no host fetch of the page's is.
   `performance.timing` is the one legacy `PerformanceTiming`, each time the
@@ -879,6 +886,8 @@ two files. The sources are tried in order: one whose `format()` is not a
 font a text engine reads (`embedded-opentype`, `svg`) is passed over, and so
 is one the host declines, one whose bytes are not a font, and one the engine
 reads and cannot set text in, below.
+So is a font whose outlines the engine cannot read, which it opens and
+cannot draw a letter of.
 
 **A WOFF2 is a font on every backend.** It is what the web serves — most
 pages name no other format — and not every text engine reads the container:
@@ -1380,7 +1389,8 @@ that says one, its old words (`never`, `always`, `default`,
 in `Referrer-Policy` (`headers`); a frame's `about:blank` or `srcdoc`
 document has its parent's, and is referred from its parent's address, a worker its script's response's, a blob URL's
 worker its owner's, and a service worker its main script's. An `<img>`, a
-`<script>`, a `<link>` and an `<iframe>` with `referrerpolicy` say their
+`<script>`, a `<link>`, a drawing's `<image>` and an `<iframe>` with
+`referrerpolicy` say their
 own. A page's `fetch` takes the `referrer` and `referrerPolicy` it is
 given, and its `Referer` is worked out again at each hop of a redirect,
 from what the hop before came to, so one that went to another origin under
@@ -3219,8 +3229,12 @@ other captured.
 The old state's pictures are handed across with it, so the new document's
 transition runs from them, its rendering showing the old document until
 its new state is captured.
+The old state is captured in the last rendering update of the document that
+goes, after the `requestAnimationFrame` callbacks a `pageswap` listener asked
+for, and the new document's transition is `ready` before its first ones.
 A frame's documents run one too, where the page sends the frame from one
-of its origin's documents to another.
+of its origin's documents to another; one with no script of its own, whose
+window is the page's to listen on, hears its `pageswap` as any does.
 Also not yet: where a document was scrolled to restored when it is shown
 again, and its `history.scrollRestoration`, which are its own; a traversal
 the host starts with `session.go` told as a `navigate` in the document it
@@ -3432,6 +3446,8 @@ in them and no other tree; and `document.timeline` answers from the realm's
 animations. Under `animate={false}` one that fills
 forwards is drawn at its end and any other not at all, as a CSS animation
 at rest is.
+A frame's document that has no script of its own lists its own the same way,
+and a page seeks, pauses and cancels them, on `contentDocument.timeline`.
 
 **A CSS animation is a `CSSAnimation` in `getAnimations()`** (CSS
 Animations 2, 4.1), listed before a script's, in its element's tree order
@@ -3704,7 +3720,10 @@ A text field's selection is its own widget's, as below.
 Transitions 1). `document.startViewTransition()` captures the old state
 at the next frame and calls its update; once what the update returns
 settles, it captures the new state, is ready, and `<Html>` draws its tree
-until its animations are over, when it is finished.
+until its animations are over.
+It is finished at the start of the rendering update after that, ahead of the
+animation frame callbacks: till then it is the active one and its
+pseudo-elements are there.
 
 - **What a state captures.** Each element with a `view-transition-name` and
   a box is captured by that name, the root element among them by the user
@@ -3718,7 +3737,8 @@ until its animations are over, when it is finished.
   element's border box, where it is from the viewport's corner — its
   transform and those around it included — and a picture of it and all it
   holds, as laid out, with its opacity, filter, mask and clip, past its
-  border box as far as it draws and the viewport reaches again, leaving out
+  border box as far as it draws and the viewport reaches again — or, of one
+  that is off the viewport, a viewport's worth from its edge nearest —, leaving out
   the elements in it captured on their own. A named element is a stacking
   context, as in a browser. An inline element's border box is the box
   around its fragments, and it is captured alone: its text is laid out and
@@ -4360,6 +4380,18 @@ HTML `<a>`'s hyperlink members, followed when it is clicked. What a script
 makes keeps the namespace it was made in. How MathML is laid out is under
 "What renders".
 
+**A drawing's attributes keep SVG's case** (HTML 13.2.6.1).
+A page reads and writes `viewBox`, `preserveAspectRatio` and `gradientTransform` by those names on an inline `<svg>` and what it holds, as in a browser, and `[viewBox]` finds them in a stylesheet and in `querySelector`.
+A copy of an element of a drawing, by `cloneNode()` or `importNode()`, is SVG's as well, wherever it is put.
+
+**A `<script>` in a drawing is an `SVGScriptElement`**, one the markup wrote as
+much as one a script made, with an animated `href` and no place in
+`document.scripts`.
+A link a script follows, a drawing's `<a>` among them, goes under its own
+`referrerpolicy` or `rel=noreferrer`.
+An `href` in XLink's namespace with no prefix stays beside one in none, and is
+what a drawing's `href` reads once the other is gone.
+
 **A drawing's geometry is worked out from its styles and its attributes.** No
 box stands for what an inline `<svg>` holds, so `getBBox`, `getCTM`,
 `getScreenCTM`, `getBoundingClientRect` and a shape's `getTotalLength` and
@@ -4626,8 +4658,8 @@ opener, so `<a target=side>` opens a window as `window.open(url, 'side')` does,
 and a form's `target` carries its POST there (`navigate`'s third argument).
 
 **A name finds the window it names**: this window, `_parent`, `_top`, a frame of
-the document, then any window of its group, by `window.name`. It never reaches
-another tab. With `noopener` a name still finds its window and sends it there,
+the document or of one around it of its origin, then any window of its group, by
+`window.name`. It never reaches another tab. With `noopener` a name still finds its window and sends it there,
 and `window.open` answers null, which is what WPT holds.
 
 **A window needs a press or a key behind it**, read from the page's activation.
@@ -9406,9 +9438,13 @@ a thirtieth of its size far across a wide window, or flatter than can be seen
 On every backend a box's corner is snapped to the pixel it is drawn from
 before its transform, as a browser snaps it, so a quarter turn of a box a
 fraction of a pixel down the page stays on the grid.
+The transform's own translation is not: a box moved `10.5px` and scaled is drawn
+from the half pixel.
 A box drawn through its matrix casts its shadows through it too, and its text
 its text shadows: turned, scaled and offset with the box, their blur scaled as
 it is, as a browser casts them as part of the box.
+An SVG image that is paths and gradients alone goes through it as an inline
+drawing does, crisp at any scale.
 
 Out of the plane: `rotateX()`, `rotateY()`, `rotate3d()`, `translateZ()`,
 `translate3d()`, `scaleZ()`, `scale3d()`, `perspective()` and `matrix3d()` are
@@ -10147,6 +10183,9 @@ So are clip paths, and one from before them
 ([sidorares/ntk#529](https://github.com/sidorares/ntk/pull/529)) draws a
 clipped element whole: an Illustrator drawing cuts its shapes to a `<use>` of
 a circle, and CSS Zen Garden 215's arm reached out of its circle.
+A family it names, in an attribute, a `style` or a rule, may be one of the
+page's `@font-face`s: its face is asked for, and the text is set again as it
+arrives, as is a mask that is text.
 
 An inline `<svg>`'s `fill` and `stroke` are the document's: properties a style
 sheet's rule sets on the element over its attributes, which inherit into it,
@@ -10526,6 +10565,8 @@ neighbours, its colours mixed in the space its interpolation method names
 (`in oklab`, as Tailwind 4 writes it, or `in hsl longer hue`), in oklab where
 a stop is no legacy colour (CSS Color 4's own functions, a relative colour, a
 component left `none`), and in sRGB otherwise (CSS Images 4, 3.5.2).
+A transition round the hue is drawn as its two halves are, stopped at the
+colour it has between them.
 A transition mixed in another space, or eased by a hint between two stops, is
 drawn as many straight runs between colours worked out in that space; one stop
 fills the box with its colour.
@@ -10677,6 +10718,8 @@ place, cut to the mask painting area.
 its border box leaves the padding between.
 That is how Wikipedia and every design system that draws its icons with CSS
 writes an icon: a `background-color` masked by an SVG.
+An image is asked for by CORS, as every browser asks for a mask's, so another
+origin's that does not let the page have it masks the element away.
 A layer whose image has not arrived is transparent, so an icon is not drawn at
 all until its image is, rather than as a solid square.
 A mask is an image's alpha: `mask-mode: luminance` is read and not honoured,
@@ -11089,10 +11132,19 @@ annotation over several bases spanning them, and a `ruby-base-container` or a
 A column is an atomic inline, so a line breaks between columns and never
 inside one, as wide as the widest of what it holds, each part centred in it
 but where `ruby-align: start` says otherwise.
-An annotation is set against the edge of its base's font, above its ascent or
-below its descent by `ruby-position`, and a line grows only by what an
-annotation reaches past it: one the line's leading has room for grows nothing,
-as in Blink.
+An annotation is set against what its base holds, over it or under it by
+`ruby-position`: its em box on the em box of the base's text, or on a box on
+the base's line, whatever the ruby's own font.
+A line is no taller for one, as in Chrome and Firefox: an annotation reaches
+into the leading of the line beside it, and the two lines are set apart only
+by what that has no room for, so a paragraph spaced for its ruby has every
+line where it would be without it.
+On a block's first line it has the padding and the margins above the line and
+the leading of the line before it, up to a border or the edge of a formatting
+context or a column, which keeps it in.
+Past the last line it makes the block taller, by what its bottom padding does
+not hold.
+At an edge `text-box-trim` trims to the text it takes no room.
 Under `ruby-overhang: spaces` an annotation wider than its base hangs over a
 space beside its ruby, a plain, no-break or ideographic one, as far as it
 passes the base on that side and no further than the space is wide, so the
@@ -11203,10 +11255,9 @@ being no face's to draw by id.
 A mark is drawn over or under each character but a space, a separator, a
 punctuation mark and a control or format character, centred on it and not on
 the `letter-spacing` after it, and where a ruby annotation of the mark would
-be: at half the text's size, on a line of `line-height: normal` against the
-edge of the text's face (`placeMarks`).
-A line makes room for its marks as for an annotation, so a paragraph with
-marks is laid out a line at a time.
+be: at half the text's size, its em box against the text's (`placeMarks`).
+Marks take the room annotations take between lines, so a paragraph with marks
+is laid out a line at a time.
 The five shapes filled and open, and a string's first character; a shape left
 out is a circle across and a sesame down.
 Set down, `right` is over the text and `left` under it.

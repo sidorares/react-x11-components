@@ -1559,6 +1559,37 @@ test("a frame in a frame's document with no script is referred by that document,
   assert.ok(said.endsWith('/f.html'), `${said}\n${logs.join('\n')}`);
 });
 
+test('a link a script follows is under its own referrer policy, a drawing’s as much', async () => {
+  // HTML 7.4.2.2, "follow the hyperlink": WPT's svg/linking/scripted
+  // a.rel-noreferrer-policy and a-referrerpolicy-navigation. In a document
+  // that runs scripts the policy was the document's
+  const click = (markup: string) =>
+    `${markup}<script>document.querySelector('a').dispatchEvent(new MouseEvent('click', { view: window, bubbles: true, cancelable: true }));</script>`;
+  const said = '<script>parent.said(name, document.referrer);</script>';
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'function said(name, referrer) { r.push(name + " " + referrer.replace(/^https?:/, "").replace(/^\\/\\/[^/]*/, "at "));' +
+      '  if (r.length === 4) document.getElementById("out").textContent = r.sort().join("|"); }' +
+      '</script><iframe name="a" src="a.html"></iframe><iframe name="b" src="b.html"></iframe>' +
+      '<iframe name="c" src="c.html"></iframe><iframe name="d" src="d.html"></iframe>',
+    {
+      'a.html': click('<svg><a href="t.html" rel="noreferrer"></a></svg>'),
+      'b.html': click(
+        '<svg><a href="t.html" referrerpolicy="origin"></a></svg>',
+      ),
+      'c.html': click('<a href="t.html" rel="noreferrer">x</a>'),
+      'd.html': click('<svg><a href="t.html"></a></svg>'),
+      't.html': said,
+    },
+  );
+  const out = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+    6000,
+  );
+  assert.match(out, /^a \|b at \/\|c \|d at \/.*d\.html$/, logs.join('\n'));
+});
+
 test('a frame may be sent to the address of the document it is in once, and no deeper', async () => {
   // HTML 4.8.5, "shared attribute processing steps": the URLs of the
   // navigables above the frame's own document stop it, not that document's
@@ -14341,6 +14372,77 @@ test("a point of elementFromPoint is of the asked document's viewport: a frame's
     'in|in,body,html||0|page||0||0',
     logs.join('\n'),
   );
+});
+
+test('a media element with a crossorigin asks for its source by CORS, and fails to load what no CORS lets it have', async () => {
+  // WPT's fetch/metadata element-video and fetch-canvas-tainting-video:
+  // every media request was `no-cors`, whatever the element said
+  const clip = mp4(4, 320, 240, 1000);
+  const asked: string[] = [];
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'function load(url, cors) { return new Promise(function (go) {' +
+      '  var v = document.createElement("video");' +
+      '  if (cors !== null) v.setAttribute("crossorigin", cors);' +
+      '  v.onloadedmetadata = function () { go("loaded"); };' +
+      '  v.onerror = function () { go("error " + v.error.code); };' +
+      '  v.src = url; }); }' +
+      'var r = [];' +
+      '[["https://other.test/plain.mp4", null], ["https://other.test/plain.mp4", ""],' +
+      ' ["https://other.test/open.mp4", ""], ["https://other.test/named.mp4", "use-credentials"],' +
+      ' ["own.mp4", ""], ["moved.mp4", ""]].reduce(function (before, one) {' +
+      '  return before.then(function () { return load(one[0], one[1]); })' +
+      '    .then(function (said) { r.push(said); });' +
+      '}, Promise.resolve()).then(function () {' +
+      '  document.getElementById("out").textContent = r.join(", "); });' +
+      '</script>',
+    {
+      network: true,
+      answer: (request) => {
+        if (!request.url.endsWith('.mp4')) return null;
+        const name = request.url.split('/').pop()!;
+        asked.push(`${name} ${request.mode} ${request.credentials}`);
+        const origin = new URL(PAGE).origin;
+        const moved = name === 'moved.mp4';
+        return {
+          url: request.url,
+          status: moved ? 302 : 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [
+            ['content-type', 'video/mp4'],
+            ['content-length', String(clip.length)],
+            ...(moved ? [['location', 'https://other.test/plain.mp4']] : []),
+            ...(name === 'open.mp4'
+              ? [['access-control-allow-origin', '*']]
+              : []),
+            ...(name === 'named.mp4'
+              ? [
+                  ['access-control-allow-origin', origin],
+                  ['access-control-allow-credentials', 'true'],
+                ]
+              : []),
+          ] as [string, string][],
+          body: '',
+          bytes: clip,
+        };
+      },
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'loaded, error 4, loaded, loaded, loaded, error 4',
+    doc.logs.join('\n'),
+  );
+  assert.deepStrictEqual(asked, [
+    'plain.mp4 no-cors include',
+    'plain.mp4 cors omit',
+    'open.mp4 cors omit',
+    'named.mp4 cors include',
+    'own.mp4 cors include',
+    'moved.mp4 cors include',
+    'plain.mp4 cors omit',
+  ]);
 });
 
 test("a trusted event no listener has is heard by its legacy name, and a script's is not", async () => {
@@ -33797,6 +33899,83 @@ test("a step a frame in a realm of its own takes in its document, a fragment or 
   );
 });
 
+test("a step of the page's history in a frame with a realm of its own is taken in its document, popstate, hashchange and all, and a frame's own step is the page's", async () => {
+  // WPT's the-history-interface/001 and 002: the frame's document was loaded
+  // again, and heard neither; and a frame's back() stepped its own entries,
+  // whatever the page had pushed since
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), r = [], loads = 0;' +
+      'function hears(what, type) { return new Promise(function (go) { what.addEventListener(type, function (e) {' +
+      '  r.push((what === window ? "page " : "frame ") + type + (type === "popstate" ? " " + JSON.stringify(e.state) : "")); go();' +
+      '}, { once: true }); }); }' +
+      'f.onload = async function () { if (++loads > 1) { r.push("loaded again"); return; }' +
+      '  await new Promise(function (go) { setTimeout(go, 100); });' +
+      '  var w = f.contentWindow;' +
+      '  w.location.hash = "t"; w.history.pushState("s", "");' +
+      '  await new Promise(function (go) { setTimeout(go, 50); });' +
+      '  var heard = hears(w, "popstate"); history.back(); await heard;' +
+      '  heard = hears(w, "hashchange"); history.back(); await heard; r.push("at " + w.location.hash);' +
+      '  heard = hears(w, "hashchange"); history.go(2); await heard; r.push("at " + w.location.hash + " " + w.history.state);' +
+      '  history.pushState("p", "");' +
+      '  heard = hears(window, "popstate"); w.history.back(); await heard; r.push("frame at " + w.history.state);' +
+      '  heard = hears(w, "popstate"); w.history.back(); await heard;' +
+      '  document.getElementById("out").textContent = r.concat(history.length).join("|");' +
+      '};' +
+      '</script>',
+    { 'p.html': '<!doctype html><body><script>var x = 1;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'frame popstate null|frame hashchange|at |frame hashchange|at #t s|' +
+      'page popstate null|frame at s|frame popstate null|4',
+    logs.join('\n'),
+  );
+});
+
+test("a traversal a frame's navigation asks for that moves the page too is the page's to cancel, and the frame's promises reject with nothing told in it", async () => {
+  // WPT's navigation-traverseTo-in-cross-site-iframe-same-document-
+  // preventDefault: the frame stepped alone, and the page heard nothing
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = async function () { f.onload = null;' +
+      '  await new Promise(function (go) { setTimeout(go, 100); });' +
+      '  var w = f.contentWindow, r = [], first = w.navigation.currentEntry.key;' +
+      '  await w.navigation.navigate("#a").finished;' +
+      '  await new Promise(function (go) { setTimeout(go, 50); });' +
+      '  await navigation.navigate("#b").finished;' +
+      '  w.navigation.onnavigate = function () { r.push("frame navigate"); };' +
+      '  w.navigation.onnavigateerror = function () { r.push("frame navigateerror"); };' +
+      '  navigation.onnavigate = function (e) { r.push("page " + e.navigationType + " " + e.cancelable); e.preventDefault(); };' +
+      '  var said = w.navigation.traverseTo(first);' +
+      '  await said.committed.catch(function (e) { r.push("committed " + e.name); });' +
+      '  await said.finished.catch(function (e) { r.push("finished " + e.name); });' +
+      '  r.push(w.location.hash + location.hash); navigation.onnavigate = null;' +
+      '  var entry = await w.navigation.traverseTo(first).finished;' +
+      '  r.push(entry === w.navigation.currentEntry, "at " + w.location.hash + location.hash);' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '};' +
+      '</script>',
+    { 'p.html': '<!doctype html><body><script>var x = 1;</script>' },
+  );
+  const said = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+    8000,
+  );
+  assert.equal(
+    said,
+    'page traverse true|committed AbortError|finished AbortError|#a#b|' +
+      'frame navigate|true|at ',
+    logs.join('\n'),
+  );
+});
+
 test('a frame that goes to another document before it has loaded is aborted: the frame hears only the next one load, and a replace counts no step', async () => {
   // HTML 7.4.2.2, "navigate": the document left, not yet completely loaded,
   // is aborted, and tells no `load` at its window or at its frame
@@ -36788,6 +36967,32 @@ test('an offline context’s sources its render reaches the end of hear ended, i
   assert.equal(
     await settled(doc, 'out', (t) => t !== '', 15000),
     'a|b|complete',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a worklet compiles no string where its document requires a trusted type of script, having no trustedTypes to make one with', async () => {
+  // WPT's audioworklet-trusted-types-eval-blocked
+  const doc = await hosted(
+    "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self' 'unsafe-inline' 'unsafe-eval'; require-trusted-types-for 'script'\">" +
+      '<p id="out"></p><script>' +
+      'var ctx = new OfflineAudioContext(1, 128, 44100);' +
+      'function made(name) { try { new AudioWorkletNode(ctx, name); return "made"; } catch (e) { return e.name; } }' +
+      'ctx.audioWorklet.addModule("evals.js").then(function () {' +
+      '  document.getElementById("out").textContent = made("evaled") + "|" + made("refused");' +
+      '});' +
+      '</script>',
+    {
+      scripts: {
+        'https://example.test/dir/evals.js':
+          'try { eval("1"); registerProcessor("evaled", class {}); }' +
+          ' catch (e) { registerProcessor("refused", class {}); }',
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'InvalidStateError|made',
     doc.logs.join('\n'),
   );
 });
