@@ -32,6 +32,7 @@ import {
   h,
   metric,
   paneOf,
+  pixelsIn,
   renderScrolled,
   solidPng,
   treeLines,
@@ -1289,5 +1290,56 @@ metric(
     assert.ok(!/webfont/.test(family()), family());
     await faces.arrive('regular.ttf');
     assert.ok(/webfont/.test(family()), family());
+  },
+);
+
+metric(
+  "a face that arrives sets a drawing's text again, and a mask's, named by an attribute, a style or a rule",
+  async () => {
+    // a family in an attribute or a `style` was handed to the text engine as
+    // written, and its face was asked for by nothing; and nothing drew a box
+    // again whose mask is text, which is in no box of its own
+    const text = (own: string): string =>
+      `<text y="30" font-size="30" ${own}>MWiW</text>`;
+    const drawings: Record<string, string> = {
+      'a drawing, by its attribute': `<svg width="120" height="40">${text('font-family="Web"')}</svg>`,
+      'a drawing, by a rule': `<svg width="120" height="40">${text('class="w"')}</svg>`,
+      'a drawing, by its style': `<svg width="120" height="40">${text('style="font-family: Web"')}</svg>`,
+      'a drawing, by a group': `<svg width="120" height="40"><g font-family="Web, serif">${text('')}</g></svg>`,
+      'a mask': `<div class="m"></div><svg height="0" width="0"><mask id="k">${text('class="w" fill="white"')}</mask></svg>`,
+    };
+    const drawn = async (body: string): Promise<string> => {
+      const faces = heldFaces();
+      const rendered = await renderX11(
+        h(Html, {
+          source:
+            '<!doctype html><style>@font-face{font-family:Web;src:url(regular.ttf)}' +
+            'body{margin:0}svg,div{display:block}.w{font-family:Web}' +
+            '.m{width:120px;height:40px;background:#0000ff;mask:url(#k)}</style>' +
+            body,
+          partial: false,
+          baseUrl: 'https://example.test/',
+          onResource: faces.onResource,
+          style: { width: 200 },
+        } as never),
+        { width: 200, height: 60, fonts: FONTS! },
+      );
+      await act();
+      for (let i = 0; i < 5; i += 1) await act();
+      assert.deepStrictEqual(faces.held, ['regular.ttf']);
+      const box = { x: 0, y: 0, width: 120, height: 40 };
+      const before = await pixelsIn(rendered.ctx, box);
+      await faces.arrive('regular.ttf');
+      for (let i = 0; i < 5; i += 1) {
+        await act(() => new Promise((r) => setTimeout(r, 10)));
+      }
+      const after = await pixelsIn(rendered.ctx, box);
+      const moved = after.some((v, i) => v !== before[i]);
+      rendered.unmount();
+      return moved ? 'set again' : 'as it was';
+    };
+    for (const [what, body] of Object.entries(drawings)) {
+      assert.strictEqual(await drawn(body), 'set again', what);
+    }
   },
 );

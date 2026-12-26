@@ -133,6 +133,9 @@ export interface FontFamilies {
   /** A list `map` came to is wanted upright at the regular weight: what a
    *  drawing's rule names for its text, which no computed style holds. */
   want?(mapped: string): void;
+  /** Whether a `font-family` or a `font`, as it is written, may name a
+   *  family of the document's: cheaply, and yes for more than do. */
+  mayName?(written: string): boolean;
 }
 
 /** A `@font-face` rule, and the element whose sheet declared it — the one a
@@ -515,6 +518,16 @@ export class WebFonts implements FontFamilies {
     // the ranges are new, and so is what they cover
     if (this._text !== null) this._measure(this._text, true);
     this._forget();
+  }
+
+  mayName(written: string): boolean {
+    if (!this._families.size) return false;
+    const text = written.toLowerCase();
+    for (const name of this._families.keys()) {
+      // an escape in it is not read here, and may spell any
+      if (text.includes(name) || text.includes('\\')) return true;
+    }
+    return false;
   }
 
   map(list: string): string {

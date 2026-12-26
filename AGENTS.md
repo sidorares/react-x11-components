@@ -10570,7 +10570,9 @@ files, weights and range, and rewrites the cascade's `font-family` lists to
 it. A page's `Inter` must not change what `Inter` means to the window around
 it, and two sites' `Icons` are two fonts. A face loads when a computed style
 wants it and the document has a character in its `unicode-range`, or a
-drawing's rule names it for its text, which holds no computed style
+drawing's rule names it for its text, which holds no computed style — or its
+`font-family` attribute or `style` does (`webFamily`), which `SvgView` would
+hand the engine as written —
 (`WebFonts.want`, from the shape cascade's `families`: **anything new that
 sets text in a family no computed style holds says it wants the family**),
 and its family is out of the list until then: the list changing is what tells every

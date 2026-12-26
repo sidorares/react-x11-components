@@ -14446,7 +14446,10 @@ export class Cascade {
     // `var(--color-primary)` is no colour it can paint with. So a drawing
     // with one is asked of whether a rule reaches it or not.
     const geometry = this._geometryQueue.length ? this._geometry : null;
-    const vars = !index.size && !geometry ? drawingVars(root, byId) : true;
+    const vars =
+      !index.size && !geometry
+        ? drawingVars(root, byId) || this._drawsWebFamily(root, byId)
+        : true;
     if (!vars) return null;
     // and the custom properties a rule sets on an element in it, where the
     // drawing reads one (`_ruleCustoms`): a page that sets them on `*`
@@ -14546,7 +14549,17 @@ export class Cascade {
             (!!inline &&
               (INLINE_MOTION.test(inline) || INLINE_MASK.test(inline))) ||
             clipsToShape(el));
-        if (!ruled && !placed && !presented && !inlineVars && !moves) {
+        // a family of the document's, which `SvgView` would hand the text
+        // engine by a name nobody has (`FontFamilies.map`)
+        const family = el === root ? null : webFamily(el, this._families);
+        if (
+          !ruled &&
+          !placed &&
+          !presented &&
+          !inlineVars &&
+          !moves &&
+          !family
+        ) {
           each(el, null);
           continue;
         }
@@ -14587,7 +14600,19 @@ export class Cascade {
             only: -1,
           });
         }
-        if (candidates.length || inlineVars || moves) {
+        if (family && family !== 'style') {
+          candidates.push({
+            origin: Origin.Presentation,
+            context: tree.depth,
+            tree: tree.root,
+            layer: null,
+            specificity: 0,
+            order: 0,
+            declarations: family,
+            only: -1,
+          });
+        }
+        if (candidates.length || inlineVars || moves || family) {
           if (inline) {
             pushInlineShapes(candidates, inline, tree.depth, tree.root);
           }
@@ -15036,6 +15061,32 @@ export class Cascade {
       if (done.into) (used ??= new Map()).set(use, done.into);
     }
     return of || used ? { of: of ?? NO_SHAPES, used, key } : null;
+  }
+
+  /** Whether a drawing, or what a `<use>` in it draws, sets text in a family
+   *  of the document's by an attribute or a `style` (`webFamily`). */
+  private _drawsWebFamily(
+    root: Element,
+    byId: (id: string) => Element | null,
+  ): boolean {
+    if (!this._families?.mayName) return false;
+    const stack: Element[] = [root];
+    const seen = new Set<Element>();
+    for (let el = stack.pop(); el; el = stack.pop()) {
+      if (el !== root && webFamily(el, this._families)) return true;
+      if (isUse(el)) {
+        const id = useHref(el);
+        const target = id === null ? null : byId(id);
+        if (target && !seen.has(target)) {
+          seen.add(target);
+          stack.push(target);
+        }
+      }
+      for (const child of el.children) {
+        if (child.type === 'tag') stack.push(child as Element);
+      }
+    }
+    return false;
   }
 
   /** `ShapeNeeds`, and each such rule's own (`IndexedRule.needs`). */
@@ -16799,6 +16850,27 @@ function compositionsOf(
   const written = style.passive['animation-composition'];
   if (!written || written === 'replace') return [];
   return written.split(', ') as ('replace' | 'add' | 'accumulate')[];
+}
+
+/** A `font` or a `font-family` in a `style` attribute. */
+const INLINE_FAMILY = /(?:^|[;\s])font(?:-family)?\s*:/i;
+
+/** The family of the document's an element of a drawing may name: its
+ *  `font-family` attribute as a declaration, or `'style'` for one its
+ *  `style` does; null for neither. */
+function webFamily(
+  el: Element,
+  families: FontFamilies | null,
+): Declaration[] | 'style' | null {
+  if (!families?.mayName) return null;
+  const said = el.attribs['font-family'];
+  if (said && !hasVar(said) && families.mayName(said)) {
+    return parseDeclarations(`font-family:${said}`);
+  }
+  const style = el.attribs.style;
+  return style && INLINE_FAMILY.test(style) && families.mayName(style)
+    ? 'style'
+    : null;
 }
 
 /** An element's presentation attributes of a shape's properties that have
