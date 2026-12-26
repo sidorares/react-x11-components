@@ -151,8 +151,11 @@ rt {
 
 /* …and where the host runs the document's scripts (<Html scripting>) it
    represents nothing, as a browser that runs JavaScript hides it: Chrome's
-   sheet for a scripted document, which no page's rule shows again */
-@media (scripting: enabled) { noscript { display: none !important; } }
+   sheet for a scripted document, which no page's rule shows again. HTML's
+   alone: an element of the name in another namespace is no noscript */
+@media (scripting: enabled) {
+  html|noscript { display: none !important; }
+}
 
 /* a slot is where what is assigned to it is drawn, and makes no box of its
    own (HTML 15.3.1) */
@@ -375,7 +378,7 @@ input, button, select, textarea, ::scroll-button(*) {
   font-family: ${look.controlFontFamily ?? look.fontFamily};
   font-size: ${look.controlFontSize ?? look.fontSize}px;
 }
-textarea { font-family: ${mono}; }
+textarea { font-family: ${mono}; white-space: pre-wrap; }
 /* HTML's rendering section (15.3.10): a control's text keeps none of the
    spacing, the line height, the case or the indent of the text around it.
    A button in a paragraph of 'line-height: 1.5' is its own font's line

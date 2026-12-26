@@ -7,6 +7,7 @@ import type { DrawnNode } from 'react-x11';
 import type { Element } from 'domhandler';
 import { Html } from '../../src/index.js';
 import {
+  importHead,
   parseDeclarations,
   parseStylesheet,
   specificityOf,
@@ -561,7 +562,20 @@ test('only a rule that is one closes the imports', () => {
     '# { color: red } :unknownpseudo { color: red } @import "a.css";',
   ]) {
     assert.deepStrictEqual(parseStylesheet(sheet).imports, ['a.css'], sheet);
+    // and what the document places the imports from reads it the same: it
+    // stopped at the first rule, valid or not, and asked for no import
+    // after one (WPT's CSS2/cascade/at-import-010, syntax/at-rule-009)
+    assert.deepStrictEqual(
+      importHead(sheet, null).map((step) => 'url' in step && step.url),
+      ['a.css'],
+      `the head of ${sheet}`,
+    );
   }
+  assert.deepStrictEqual(
+    importHead('p { color: red } @import "a.css";', null),
+    [],
+    'a rule that is one closes them',
+  );
 });
 
 test('an escape is read whole, and stays part of its identifier', () => {
