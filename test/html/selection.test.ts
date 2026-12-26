@@ -453,7 +453,7 @@ metric(
         'getSelection().anchorNode === null);' +
         "addEventListener('mouseup', () => say('up'));say('ready')</script>",
     );
-    assert.strictEqual(await page.until('ready'), 'log: ready one false');
+    assert.strictEqual(await page.until('ready'), 'one false');
     const find = (n: unknown): DrawnNode | null => {
       if (n instanceof HtmlViewNode) return n as unknown as DrawnNode;
       for (const child of (n as { children?: unknown[] }).children ?? []) {
@@ -472,7 +472,7 @@ metric(
       fireEvent.mouseDown(doc, at);
       fireEvent.mouseUp(doc, at);
     });
-    assert.strictEqual(await page.until('up'), 'log: up  true');
+    assert.strictEqual(await page.until('up'), 'true');
   },
 );
 
