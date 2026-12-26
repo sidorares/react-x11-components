@@ -37859,6 +37859,8 @@ export function installDom(
         border: NULL_TEXT,
       },
     ],
+    // and an SVG `<image>`'s, its `crossorigin` (SVG 2, 12.3)
+    [SVGImageElement, { crossOrigin: CORS }],
     [
       HTMLIFrameElement,
       {
