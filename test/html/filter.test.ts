@@ -40,6 +40,7 @@ import {
   boxOf,
   fillsOf,
   h,
+  pixelsIn,
   render,
   pixelsPng,
   render2x,
@@ -1760,7 +1761,12 @@ test("an inline box's blur reaches past its text, and is a float's in it too", a
   await waitForPixel(result.ctx, 150, 40, '#0000ff', {
     message: 'the float',
   });
-  const data = (await result.ctx.getImageData(26, 30, 1, 1)).data;
+  const data = await pixelsIn(result.ctx, {
+    x: 26,
+    y: 30,
+    width: 1,
+    height: 1,
+  });
   assert.ok(
     data[1] < 250 && data[1] > 100,
     `the glow four pixels before it: ${data.join()}`,
