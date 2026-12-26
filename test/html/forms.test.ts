@@ -3325,7 +3325,8 @@ metric(
     // right of it, and by no box over it
     const placed = async (html: string) => {
       const { node } = await render(
-        '<style>body{margin:0;font:16px/20px sans-serif}input{margin:0}' +
+        '<style>body{margin:0;font:16px/20px sans-serif}' +
+          'input{margin:0;vertical-align:top}' +
           'i{display:inline-block;height:300px}' +
           '.v{writing-mode:vertical-rl;height:400px}' +
           '.over{position:absolute;width:60px;height:60px;background:#fff}' +
@@ -3340,8 +3341,8 @@ metric(
       return { x: Math.round(rect.x), y: Math.round(rect.y), clip: c };
     };
     const line = '<i></i><input id=c type=checkbox>';
-    const free = { x: 5, y: 300, clip: null };
-    const hidden = { ...free, clip: { x: 5, y: 300, width: 0, height: 0 } };
+    const free = { x: 7, y: 300, clip: null };
+    const hidden = { ...free, clip: { x: 7, y: 300, width: 0, height: 0 } };
     const over = (style: string) => `<b class=over style="${style}"></b>`;
     assert.deepEqual(
       await placed(`<div class=v>${line}</div>${over('left:290px;top:0')}`),
@@ -3371,7 +3372,7 @@ metric(
         '<div class=v style="width:300px"><div style="writing-mode:horizontal-tb;width:100px">' +
           '<input id=c type=checkbox></div></div>',
       ),
-      { x: 200, y: 3, clip: null },
+      { x: 200, y: 0, clip: null },
     );
   },
 );
