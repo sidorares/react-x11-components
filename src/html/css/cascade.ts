@@ -116,6 +116,7 @@ import {
   rgbaOf,
   SYSTEM_COLOR,
   systemColorTable,
+  systemColors,
   usedColorScheme,
 } from './color.js';
 import {
@@ -12039,6 +12040,17 @@ export class Cascade {
     this._waterWidths.clear();
     this._downAdvances.clear();
     this._normalLines.clear();
+  }
+
+  /** A colour as an element of a colour scheme computes it from: the system
+   *  colours in it the palette's or a browser's, and the branch of each
+   *  `light-dark()` the scheme picks. */
+  inScheme(value: string, scheme: 'light' | 'dark' | null): string {
+    const read = SYSTEM_COLOR.test(value)
+      ? systemColors(value, this._systemColors)
+      : value;
+    if (!LIGHT_DARK.test(read)) return read;
+    return lightDark(read, scheme ?? this.initial.colorScheme) ?? value;
   }
 
   /** What one of a unit comes to in a computed style, in device pixels:

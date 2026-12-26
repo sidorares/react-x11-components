@@ -11984,6 +11984,8 @@ scheme is the palette's — `Canvas` its ground, `CanvasText` its text,
 this renderer's platform, and Chrome's in the other scheme, in an SVG image
 and for the ones the palette has none of.
 The deprecated ones are the colours they are the same as.
+A `<mark>` is drawn in `Mark` and `MarkText`, yellow under black, as the HTML
+standard has it.
 `light-dark()` takes its first colour where the element's colour scheme is
 light and its second where it is dark (CSS Color 5), in any value a colour
 stands in, a custom property's included.

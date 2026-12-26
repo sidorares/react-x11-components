@@ -185,6 +185,50 @@ const VALID: [string, string][] = [
   ['all', 'revert-layer'],
 ];
 
+test('an SVG paint takes a system colour and a light-dark(), in the scheme of the element they are on, and a mark is drawn in Mark', async () => {
+  // WPT's system-color-compute and system-color-consistency: `fill: Menu`
+  // was no paint, and a `<mark>` had colours of its own
+  const page = await scriptedPage(
+    `<style>.menu { fill: Menu; stroke: light-dark(red, blue) }
+      .child { fill: inherit; stroke: inherit }</style>
+    <div class="menu" style="color-scheme: light">
+      <i class="menu" style="color-scheme: dark"></i>
+      <b class="child" style="color-scheme: dark"></b></div>
+    <mark>m</mark><div id="e"></div><script>
+    var read = function (at) {
+      var s = getComputedStyle(document.querySelector(at));
+      return [s.fill, s.stroke];
+    };
+    var e = document.getElementById('e');
+    e.style.fill = 'Menu';
+    e.style.stroke = 'Nothing';
+    var mark = getComputedStyle(document.querySelector('mark'));
+    e.style.color = 'MarkText';
+    e.style.backgroundColor = 'Mark';
+    var named = getComputedStyle(e);
+    console.log('out ' + JSON.stringify([
+      read('div.menu'), read('i'), read('b'), [e.style.fill, e.style.stroke],
+      mark.color === named.color && mark.backgroundColor === named.backgroundColor,
+    ]));</script>`,
+  );
+  const out = JSON.parse(await page.until('out')) as [
+    string[],
+    string[],
+    string[],
+    string[],
+    boolean,
+  ];
+  page.result.unmount();
+  const [light, dark, inherited, kept, same] = out;
+  assert.match(light[0], /^rgb\(/);
+  assert.match(dark[0], /^rgb\(/);
+  assert.notEqual(light[0], dark[0], 'a menu’s ground in each scheme');
+  assert.deepEqual(inherited, light, 'inherited as it computed');
+  assert.deepEqual([light[1], dark[1]], ['rgb(255, 0, 0)', 'rgb(0, 0, 255)']);
+  assert.deepEqual(kept, ['menu', ''], 'as el.style keeps it');
+  assert.ok(same, 'a mark in Mark and MarkText');
+});
+
 test('a value its property does not take is refused alike by the setter, setProperty, cssText and CSS.supports()', async () => {
   const out = await answers(INVALID);
   assert.deepEqual(
