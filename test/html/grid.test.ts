@@ -623,6 +623,35 @@ test("a subgrid's items share the baselines of their parent's rows with the pare
   );
 });
 
+test("a vertical grid's subgrid shares its rows' baselines with the grid's items, as a horizontal one's does", async () => {
+  // CSS Grid 2, 9 (WPT's css-grid/subgrid/subgrid-baseline-005 to -008): in
+  // a vertical grid each item's baseline is in its middle, and the
+  // subgrid's items met only one another
+  for (const mode of ['vertical-rl', 'vertical-lr']) {
+    const { node } = await render(
+      '<style>body{margin:0}.g{display:grid;grid-template:100px/50px 50px;' +
+        `width:100px;writing-mode:${mode};align-items:baseline}` +
+        '.s{display:grid;grid-template:subgrid/subgrid;border:5px solid;' +
+        'align-items:baseline}' +
+        '</style><div class="g"><div class="s">' +
+        '<div id="a" style="width:20px"></div></div>' +
+        '<div id="b" style="width:60px"></div></div>',
+    );
+    const el = view(node);
+    const middle = (id: string) => {
+      const r = el.elementRect(findById(el.document, id)!)!;
+      return r.x + r.width / 2;
+    };
+    assert.strictEqual(middle('a'), middle('b'), mode);
+    assert.strictEqual(
+      middle('b'),
+      mode === 'vertical-lr' ? 30 : 70,
+      `${mode}: the furthest at the row's start`,
+    );
+    cleanup();
+  }
+});
+
 test('an item aligned by its last baseline across a column takes part in the other group, at the column it ends in', async () => {
   // CSS Box Alignment 3, 9.1: a vertical-rl box's lines stack against the
   // columns, so its first baseline is in its column's last group, at the

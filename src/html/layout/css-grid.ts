@@ -279,8 +279,8 @@ function alignBaselines(
   /** Where the grid is a subgrid of its parent's rows, the baselines its
    *  rows share with the parent's items there (`SubgridAxis.baselines`). */
   shared: SubgridAxis['baselines'] = undefined,
-  /** Whether a subgrid's items share the grid's rows' baselines: where its
-   *  rows run down the page. A vertical grid's are no row's yet. */
+  /** Whether a subgrid's items share the grid's rows' baselines: not in a
+   *  horizontal grid in another flow's frame. */
   subgrids = false,
 ): void {
   /** A subgrid's item in the grid's group: the item its subgrid handed on
@@ -915,7 +915,7 @@ function layoutGridDown(
         : true,
       box.style.writingMode === 'horizontal-tb' ? null : ctx.engine,
       sub?.rows?.baselines,
-      box.style.writingMode === 'horizontal-tb' &&
+      box.style.writingMode !== 'horizontal-tb' ||
         !(framed.any && inFrame(box)),
     );
   };
