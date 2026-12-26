@@ -376,12 +376,13 @@ import {
 } from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
-import { matchesSyntax, syntaxMatch, validSyntax } from '../css/syntax.js';
 import {
+  matchesSyntax,
   RELATIVE_LENGTH,
-  propertyRuleText,
-  readPropertyRule,
-} from '../css/property-rule.js';
+  syntaxMatch,
+  validSyntax,
+} from '../css/syntax.js';
+import { propertyRuleText, readPropertyRule } from '../css/property-rule.js';
 import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
