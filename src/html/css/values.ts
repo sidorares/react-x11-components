@@ -19,7 +19,7 @@
 // goes to the context as written. A functional one is read once, in
 // `color.ts`, and written back in the form every context reads the same.
 
-import type { ComputedStyle } from './style.js';
+import type { ComputedStyle, GapRule } from './style.js';
 import { functionalColor, isModernColor, mixInOklab } from './color.js';
 import {
   LARGEST,
@@ -714,6 +714,10 @@ export function colorEnd(style: Record<string, unknown>, key: string): unknown {
   if (value === 'currentColor' && key !== 'color') {
     return colorEnd(style, 'color');
   }
+  // and so does a gap's rule in it, its initial colour, and each of a list
+  if ((key === 'columnRule' || key === 'rowRule') && value) {
+    return ruleInInk(value as GapRule, style.color as string);
+  }
   // a shadow whose colour is no legacy sRGB colour runs in Oklab, as a
   // colour field's does (CSS Color 4, 12.4; WPT's box-shadow-
   // interpolation, `color(srgb 0 0 0)` to white)
@@ -737,6 +741,22 @@ export function colorEnd(style: Record<string, unknown>, key: string): unknown {
   return text !== null && isModernColor(text)
     ? (mixInOklab(text, text, 0) ?? value)
     : value;
+}
+
+/** A gap's rule with the element's colour for `currentColor` (`colorEnd`). */
+function ruleInInk(rule: GapRule, ink: string): GapRule {
+  const inked = (c: string): string => (c === 'currentColor' ? ink : c);
+  const { color, colors } = rule;
+  if (color !== 'currentColor' && !colors) return rule;
+  return {
+    ...rule,
+    color: inked(color),
+    colors: colors && {
+      lead: colors.lead.map(inked),
+      auto: colors.auto && colors.auto.map(inked),
+      trail: colors.trail.map(inked),
+    },
+  };
 }
 
 /** What a colour an animation or a transition came to (`colorEnd`) sets
@@ -1107,3 +1127,16 @@ export function fontSizeBasis(
 // relative to the parent's size: a root-relative unit — an `rem`, an
 // `rlh` — is the root's whatever the parent's family, as Blink has it
 const RELATIVE_SIZE = new RegExp(`^${NUMBER_SRC}(?:em|ex|cap|ch|lh|%)$`);
+
+/**
+ * A border's or an outline's width in whole device pixels, as it computes
+ * (CSS Values 4, "snap as a border width"): down to the pixel, and a
+ * hairline narrower than one pixel up to it — so two borders of 49.75px
+ * leave the box between them its two pixels, and a 0.5px rule is drawn.
+ * The fraction a length in `em` comes to beside a whole number is not
+ * taken for less than it.
+ */
+export function snapBorderWidth(width: number): number {
+  if (width > 0 && width < 1) return 1;
+  return Math.floor(width + 1e-6);
+}
