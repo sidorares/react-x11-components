@@ -40,7 +40,7 @@ import {
   validVars,
 } from './vars.js';
 import type { CustomFunction, FunctionItem, FunctionParam } from './vars.js';
-import { matchesSyntax, validSyntax } from './syntax.js';
+import { matchesSyntax, RELATIVE_LENGTH, validSyntax } from './syntax.js';
 import { evaluateCondition } from './conditions.js';
 import type { Kleene } from './conditions.js';
 import { BROWSER_PROPERTIES } from './property-names.js';
@@ -72,14 +72,12 @@ export interface Declaration {
 /**
  * A custom property an `@property` rule registers (CSS Properties and
  * Values 1, 3): whether it inherits, and what it is where nothing sets it.
- * Its syntax is kept and not checked: a value is the one written.
  */
 export interface PropertyRule {
   name: string;
   syntax: string;
   inherits: boolean;
-  /** Its `initial-value`, or null for none, which only the universal
-   *  syntax may have: the guaranteed-invalid value. */
+  /** Its `initial-value`, or null for none, the guaranteed-invalid value. */
   initial: string | null;
   /** The cascade layer it is in, null for none: the latest layer's rule
    *  of a name is the one that registers it (CSS Cascade 5, 6.4.3). */
@@ -1867,25 +1865,28 @@ function qualifiedAttribute(
 
 /**
  * An `@property` rule (CSS Properties and Values 1, 3), or null where it
- * is not a valid one and is ignored: its prelude a custom property's name,
- * and a `syntax` and an `inherits` among its descriptors, with an
- * `initial-value` unless the syntax is the universal one. An initial value
- * has to stand for itself everywhere, so one with a `var()` or a `random()`
- * is none.
+ * is not a valid one and is ignored, as `readPropertyRule` reads one for a
+ * page: its prelude a custom property's name, and its descriptors a
+ * `syntax`, the universal one where it says none that is one, whether it
+ * `inherits`, which it does where it does not say, and an `initial-value`,
+ * the guaranteed-invalid one where it has none. An initial value has to be
+ * of the syntax and stand for itself everywhere, so one with a `var()`, a
+ * `random()` or, but under the universal syntax, a length of an element's
+ * is none, and nor is its rule.
  */
 function parseProperty(prelude: string, block: string): PropertyRule | null {
   const name = prelude.trim();
   if (!/^--[^\s]/.test(name) || /[\s,;{}()]/.test(name)) return null;
-  let syntax: string | null = null;
-  let inherits: boolean | null = null;
+  let syntax = '*';
+  let inherits = true;
   let initial: string | null = null;
   for (const d of parseDeclarations(block)) {
     if (d.prop === 'syntax') {
       const quoted = /^(["'])(.*)\1$/s.exec(d.value);
-      syntax = quoted ? quoted[2].trim() : null;
+      if (quoted && validSyntax(quoted[2])) syntax = quoted[2].trim();
     } else if (d.prop === 'inherits') {
       const v = d.value.toLowerCase();
-      inherits = v === 'true' ? true : v === 'false' ? false : null;
+      if (v === 'true' || v === 'false') inherits = v === 'true';
     } else if (d.prop === 'initial-value') {
       initial = d.value;
     }
@@ -1894,9 +1895,11 @@ function parseProperty(prelude: string, block: string): PropertyRule | null {
   // universal syntax takes (csswg-drafts#9078) and the declarations' parser
   // reads as no declaration: the last one written says which it is
   if (initial === null && lastEmptyInitial(block)) initial = '';
-  if (syntax === null || !syntax || inherits === null) return null;
-  if (initial === null && syntax !== '*') return null;
-  if (initial === '' && syntax !== '*') return null;
+  if (initial !== null && syntax !== '*') {
+    if (!matchesSyntax(initial, syntax) || RELATIVE_LENGTH.test(initial)) {
+      return null;
+    }
+  }
   if (initial !== null && hasVar(initial)) return null;
   // nor a `random()`, which is a value of an element's (CSS Values 5, 8.2)
   if (initial !== null && hasRandom(initial)) return null;
