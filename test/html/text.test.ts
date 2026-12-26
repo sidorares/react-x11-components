@@ -61,6 +61,43 @@ metric('letter-spacing and word-spacing reach the text', async () => {
   );
 });
 
+metric('letter-spacing opens no gap in a word whose letters join', async () => {
+  // CSS Text 4, 8.2.1: a gap between two letters that join breaks the stroke
+  // they are written with, so a cursive script's take none, whichever spans
+  // they are in, and the rest of the text is spaced (WPT's
+  // letter-spacing-cursive-001, letter-spacing-ligatures-005)
+  const drawn = async (body: string, style: string) => {
+    const probe = await render(
+      `<style>body{margin:0}p{margin:0;font:24px sans-serif}</style>` +
+        `<p id="p" style="${style}">${body}</p>`,
+      600,
+    );
+    const el = view(probe.node);
+    const [line] = linesOf(el, 'p');
+    const runs = lineRuns(line.texts[0].layout as never, 0)!;
+    const spaced = runs.map((run) => [run.text, run.letterSpacing ?? 0]);
+    await probe.result.unmount();
+    return { width: line.width, spaced };
+  };
+  const word = '\u0645\u0631\u062d\u0628\u0627\u064b';
+  for (const body of [
+    word,
+    `<span>${word.slice(0, 2)}</span>${word.slice(2)}`,
+  ]) {
+    const plain = await drawn(body, '');
+    const spaced = await drawn(body, 'letter-spacing:10px');
+    assert.ok(Math.abs(spaced.width - plain.width) < 1e-6, body);
+  }
+  const mixed = await drawn(`ab ${word} cd`, 'letter-spacing:10px');
+  assert.deepStrictEqual(mixed.spaced, [
+    ['ab ', 10],
+    [word, 0],
+    [' cd', 10],
+  ]);
+  const plain = await drawn(`ab ${word} cd`, '');
+  assert.ok(Math.abs(mixed.width - plain.width - 60) < 0.1, 'six of them');
+});
+
 metric('a justified paragraph fills every line but its last', async () => {
   // `justify` was set as `start`. Each line is widened at its spaces to
   // fill the box, but not the paragraph's last, nor one a forced break
@@ -743,6 +780,37 @@ metric(
 );
 
 metric(
+  'an underline under the text stays there through a word underlined inside it, and off an annotation',
+  async () => {
+    const line = 'text-decoration:underline';
+    const p = (id: string, style: string, word: string) =>
+      `<p id="${id}" style="${line} #0000ff;${style}">over ${word} word</p>`;
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;font:20px sans-serif;' +
+        'text-decoration-skip-ink:none}</style>' +
+        p(
+          'u',
+          'text-underline-position:under',
+          `<b style="${line} #008000;text-underline-position:auto">b</b>`,
+        ) +
+        `<div style="writing-mode:vertical-rl;height:300px">${p('v', '', `<b style="${line} #800000">b</b>`)}</div>` +
+        `<p id="r"><u style="text-decoration-color:#ff00ff">漢<ruby>字<rt><u style="text-decoration-color:#00ffff">note</u></rt></ruby></u></p>`,
+    );
+    const fills = await fillsOf(view(node));
+    const of = (color: string) => fills.filter((f) => f.style === color);
+    // the outer lines, each at one height from end to end
+    const heights = new Set(of('#0000ff').map((f) => `${f.y}`));
+    assert.equal(heights.size, 2, `one for each: ${[...heights]}`);
+    // the word's own, on the baseline
+    assert.ok(of('#008000')[0].y < of('#0000ff')[0].y);
+    // the base has the line around it, and the annotation its own alone
+    const note = of('#00ffff');
+    assert.equal(note.length, 1);
+    for (const f of of('#ff00ff')) assert.ok(f.y > note[0].y + 5, `${f.y}`);
+  },
+);
+
+metric(
   "a link's underline goes on under the space it ends on, and not where its line ends there",
   async () => {
     // the space white space collapses to is the first, in the element it
@@ -1203,6 +1271,75 @@ metric(
       ],
       'from-font',
     );
+  },
+);
+
+metric(
+  "an underline goes under the text where text-underline-position says so, and on a vertical line, and none under a ruby's annotation",
+  async () => {
+    // CSS Text Decoration 4, 2.7: `under` is under the element's content
+    // area, `text-underline-offset` from there, and `auto` is on a vertical
+    // line. It was on the alphabetic baseline whatever it said, so a thick
+    // one was drawn over the edge of vertical text, and an underline on the
+    // right took no offset (WPT's text-decoration-thickness-vertical-001,
+    // text-underline-offset-vertical-003, ruby-text-decoration-01)
+    const { node } = await render(
+      '<style>body{margin:0;font:20px sans-serif}p{margin:0}' +
+        'u,ruby{text-decoration:underline #ff0000 3px}</style>' +
+        '<p id="a"><u>aaa</u></p>' +
+        '<p id="b"><u style="text-underline-position:under">aaa</u></p>' +
+        '<p id="c"><u style="text-underline-position:under;' +
+        'text-underline-offset:5px">aaa</u></p>' +
+        '<p id="v" style="writing-mode:vertical-rl"><u>aaa</u></p>' +
+        '<p id="r" style="writing-mode:vertical-rl">' +
+        '<u style="text-underline-position:right;' +
+        'text-underline-offset:7px">aaa</u></p>' +
+        '<p id="y"><ruby><rb id="rb">aaa</rb><rt id="rt">bb</rt></ruby></p>',
+      600,
+    );
+    const el = view(node);
+    // the run each element sets, wherever its lines are
+    const runOf = (id: string): TextRun => {
+      type B = {
+        lines?: { texts: { layout: object; layoutLine: number }[] }[];
+        children: B[];
+      };
+      const found: TextRun[] = [];
+      const walk = (box: B): void => {
+        for (const line of box.lines ?? []) {
+          for (const text of line.texts) {
+            found.push(
+              ...(lineRuns(text.layout as never, text.layoutLine) ?? []),
+            );
+          }
+        }
+        box.children.forEach(walk);
+      };
+      walk(boxOf(el, id) as never);
+      return found[0];
+    };
+    const [line] = linesOf(el, 'a');
+    const natural = line.texts[0].layout.lines[0] as unknown as {
+      ascent: number;
+      descent: number;
+    };
+    const under = Math.round(natural.descent + 1);
+    assert.strictEqual(runOf('a').underlineOffset, 2, 'on the baseline');
+    assert.strictEqual(runOf('b').underlineOffset, under);
+    assert.strictEqual(
+      runOf('c').underlineOffset,
+      Math.round(natural.descent + 5),
+    );
+    assert.strictEqual(runOf('v').underlineOffset, under, 'vertical');
+    assert.ok(
+      Math.abs(runOf('r').overlineAscent! - natural.ascent - 7) < 1,
+      'as far on the right',
+    );
+    const underline = (id: string) =>
+      (boxOf(el, id) as unknown as { style: { underline: string | null } })
+        .style.underline;
+    assert.ok(underline('rb'), 'the base');
+    assert.strictEqual(underline('rt'), null, 'not the annotation');
   },
 );
 
