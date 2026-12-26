@@ -1214,6 +1214,10 @@ export class ScriptEngine {
             const failed = Promise.reject(error);
             failed.catch(() => {});
             this._modules.set(url, failed);
+          } else {
+            // told in its turn, once a graph with nothing in it would have
+            // run: an inline `async` module put in before it runs first
+            await this._graph(this._compile('', url), false);
           }
           throw error;
         }

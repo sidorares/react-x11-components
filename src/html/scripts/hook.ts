@@ -479,11 +479,12 @@ export function useScripts(
         };
       }
       // a JSON or a text module is UTF-8, whatever the response names
-      if (!type) await readyFor(answered.charset);
+      const charset = answered.charset ?? encoding;
+      if (!type) await readyFor(charset);
       return {
         text: type
           ? new TextDecoder().decode(answered.bytes)
-          : decodeText(answered.bytes, answered.charset ?? null),
+          : decodeText(answered.bytes, charset ?? null),
         url: answered.url,
         headers: answered.headers,
       };

@@ -988,6 +988,39 @@ test("a mouse's events at what a disabled control holds stop there, and a pointe
   }
 });
 
+test('a disabled fieldset hears a click, a script’s and a mouse’s, and so does what holds it', async () => {
+  // no engine takes a fieldset for the disabled control HTML 4.10.18.5 keeps
+  // a click from (WPT's fieldset-event-propagation.tentative)
+  const p = await page(
+    '<style>body{margin:0}fieldset{width:200px;height:100px;margin:0;padding:0;border:0}' +
+      'fieldset>*{display:block;width:100px;height:40px}</style>' +
+      '<div id="around"><fieldset id="f" disabled><div id="in">x</div><button id="b">x</button></fieldset></div>' +
+      '<script>for (const id of ["around", "f", "in", "b"])' +
+      '  document.getElementById(id).addEventListener("click", () => console.log(id));</script>',
+  );
+  await p.move(20, 20);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, ['in', 'f', 'around'], 'what it holds, clicked');
+  p.log.length = 0;
+  await p.move(150, 20);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, ['f', 'around'], 'the fieldset itself');
+  p.log.length = 0;
+  await p.move(20, 60);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, [], 'a button it disables');
+  const q = await page(
+    '<div id="around"><fieldset id="f" disabled><div id="in">x</div><button id="b">x</button></fieldset></div>' +
+      '<script>for (const id of ["around", "f", "in", "b"])' +
+      '  document.getElementById(id).addEventListener("click", () => console.log(id));' +
+      'for (const id of ["in", "f", "b"]) document.getElementById(id).click();</script>',
+  );
+  assert.deepEqual(q.log, ['in', 'f', 'around', 'f', 'around']);
+});
+
 test("click() on an input with a picker spends the user's activation", async () => {
   // HTML 6.5.5, "show the picker, if applicable" (WPT's click-user-gesture):
   // it kept the activation for whatever came next
