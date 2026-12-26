@@ -496,9 +496,11 @@ export class AnimationTimeline {
     // Animations 1, 4.2)
     const kept: (Running | undefined)[] = [];
     for (let i = names.length - 1; i >= 0 && was.length > 0; i -= 1) {
+      const name = names[i];
+      if (name === null || !keyframesOf(name)) continue;
       for (let j = was.length - 1; j >= 0; j -= 1) {
         const r = was[j];
-        if (!r || r.name !== names[i] || taken.has(r)) continue;
+        if (!r || r.name !== name || taken.has(r)) continue;
         kept[i] = r;
         taken.add(r);
         break;
