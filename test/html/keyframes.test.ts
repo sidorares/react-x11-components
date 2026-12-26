@@ -475,3 +475,31 @@ test('an animation of infinite duration holds its first frame', async () => {
   );
   assert.deepEqual(out, ['7px']);
 });
+
+drawn(
+  'an animation makes a stacking context while its active phase is ahead of it the way it plays',
+  async () => {
+    // Web Animations 1, 5.6: a current effect acts as `will-change` naming
+    // what it sets, and one played away from its active phase is not current
+    const page = await scriptedPage(
+      `<style>.c { position: relative; width: 50px; height: 20px }
+       .c div { width: 50px; height: 20px } .o { position: absolute; top: 0 }</style>
+     <div class="c"><div class="o"></div><div class="t"></div></div>
+     <div class="c"><div class="o"></div><div class="t"></div></div>
+     <div class="c"><div class="o"></div><div class="t"></div></div>
+     <div class="c"><div class="o"></div><div class="t"></div></div><script>
+     [[500, 1], [500, -1], [2500, 1], [2500, -1]].forEach(function (at, i) {
+       var a = document.querySelectorAll('.t')[i].animate([{ opacity: 1 }, { opacity: 1 }],
+         { duration: 1000, delay: 1000, endDelay: 1000 });
+       a.pause();
+       a.currentTime = at[0];
+       a.playbackRate = at[1];
+     });
+     requestAnimationFrame(function () {
+       console.log('out ' + [10, 30, 50, 70].map(function (y) { return document.elementFromPoint(10, y).className; }));
+     });
+     </script>`,
+    );
+    assert.equal(await page.until('out'), 't,o,o,t');
+  },
+);

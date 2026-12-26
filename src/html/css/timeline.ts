@@ -731,7 +731,13 @@ export class AnimationTimeline {
       const left = rate > 0 ? at.left : Math.max(0, time - timing.delay);
       // in its delay, under way, or filling forwards: what it sets acts as
       // named in `will-change` (Web Animations 1, 5.6)
-      if (phase !== 'after' || progress !== null) {
+      // — or ahead of its active phase the way it plays, which a page may
+      // have turned round
+      if (
+        progress !== null ||
+        phase === 'active' ||
+        (phase === 'before' ? rate > 0 : rate < 0)
+      ) {
         willChange |= animatedWillChange(rule);
         visibility ||= showsThrough(rule);
       }
