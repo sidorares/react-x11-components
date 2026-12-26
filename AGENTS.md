@@ -8362,7 +8362,7 @@ closes a way out a DOM binding opens by accident:
   its members' brand check (`__aliasLocation`), since a proxy cannot stand a
   wrapper in for a method its target holds non-configurable. Its `replace()` is
   told to the host as a replace (`acrossOnly`'s `go(url, true)`), through
-  `frameNavigate`, `siblingNavigate`, `navigateParent` and `navigateTop`
+  `frameNavigate`, `windowGo`, `navigateParent` and `navigateTop`
   alike: the realm that asks plans nothing in the history of the window it
   navigates, so the host marks the frame (`replacesFrame`, taken as its next
   document arrives in `bindFrame`) or plans the replace on the window's
