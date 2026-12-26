@@ -3648,7 +3648,9 @@ function spacersHold(style: ComputedStyle, items: Item[]): boolean {
  * its end edge, which stays on the line of the content it closes (CSS Text
  * 3, 5.1), and a line break after a space may come before a no-break space
  * (UAX #14, LB12a), which is what a spacer is. The lines a piece at a time
- * keep it there.
+ * keep it there. The side of a box with no margin, border or padding is no
+ * spacer but a place in the text: the letters either side of it are shaped
+ * together, and a line breaks there as it does anywhere.
  */
 function layoutSpaced(
   items: Item[],
@@ -3664,7 +3666,12 @@ function layoutSpaced(
   const wrapWords = overflowWrapOf(style, items);
   let runs: TextRun[] = [];
   const spans = new SpanMap();
-  const spacers: { at: number; edge: Extract<Item, { kind: 'edge' }> }[] = [];
+  const spacers: {
+    at: number;
+    edge: Extract<Item, { kind: 'edge' }>;
+    /** Whether it is a place in the text and no spacer. */
+    bare: boolean;
+  }[] = [];
   let doc = 0;
   for (const item of items) {
     if (item.kind === 'text') {
@@ -3674,7 +3681,9 @@ function layoutSpaced(
   }
   for (const item of items) {
     if (item.kind === 'edge') {
-      spacers.push({ at: spans.laidOut, edge: item });
+      const bare = item.width === 0 && !hasEdgeOn(item.box, item.side);
+      spacers.push({ at: spans.laidOut, edge: item, bare });
+      if (bare) continue;
       spans.add(doc, 1, null);
       runs.push(spacerRun(fonts, style, item.width));
     } else if (item.kind === 'text') {
@@ -3722,7 +3731,7 @@ function layoutSpaced(
     layout,
     width,
     justification(style),
-    new Set(spacers.map((spacer) => spacer.at)),
+    new Set(spacers.flatMap(({ at, bare }) => (bare ? [] : [at]))),
   ).layout;
   const place = wraps(style) ? null : unwrappedPlacer(style, width);
   const lift = layoutLift(layout);
@@ -3734,17 +3743,31 @@ function layoutSpaced(
     const natural = layout.lines[i];
     const dx = place ? place(natural) : 0;
     const edges: EdgePlacement[] = [];
-    while (next < spacers.length && spacers[next].at < natural.end) {
-      const { at, edge } = spacers[next];
+    const after = layout.lines[i + 1];
+    // where its last letter ends, which its rounded width is a hair past
+    const last = natural.runs?.at(-1);
+    while (next < spacers.length) {
+      const { at, edge, bare } = spacers[next];
+      // a bare end is on the line of the text it closes, and a bare start on
+      // that of the text it opens
+      const here =
+        at < natural.end ||
+        (bare &&
+          (!after ||
+            at < after.start ||
+            (edge.side === 'end' && at === after.start)));
+      if (!here) break;
       next += 1;
       if (at < natural.start) continue;
       if (i > 0 && edge.side === 'end' && at === natural.start) return null;
       const run = natural.runs?.find((r) => r.start === at);
       const x = run
         ? natural.x + run.x
-        : layout.caretPosition(
-            codePointAt((offsets ??= layoutOffsets(layout)), at),
-          ).x;
+        : at >= natural.end
+          ? natural.x + (last ? last.x + last.width : natural.width)
+          : layout.caretPosition(
+              codePointAt((offsets ??= layoutOffsets(layout)), at),
+            ).x;
       edges.push({
         box: edge.box,
         side: edge.side,
