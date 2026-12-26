@@ -883,9 +883,9 @@ for (const [name, style, wraps] of [
   );
 }
 
-for (const [name, style, x, colour] of [
-  ['turned', 'transform:rotate(90deg)', 95, [0, 0, 0]],
-  ['under a filter', 'filter:invert(0.5)', 5, [128, 128, 128]],
+for (const [name, style, x, grey] of [
+  ['turned', 'transform:rotate(90deg)', 95, 0],
+  ['under a filter', 'filter:invert(0.5)', 5, 128],
 ] as const) {
   test(`a sandboxed frame ${name} is drawn as a picture, and looked at again once a time`, async () => {
     // of another origin, it was reported again each time it was looked at,
@@ -893,10 +893,10 @@ for (const [name, style, x, colour] of [
     const { asked, at } = await framedUnder(style, ' sandbox=""', '', [
       x,
       5,
-      [...colour],
+      [grey, grey, grey],
     ]);
     assert.ok(asked.at(-1)?.veiled, 'its mount shows nothing');
-    assert.ok(isNear(await at(x, 5), [...colour], 8), 'its square');
+    assert.ok(isNear(await at(x, 5), [grey, grey, grey], 8), 'its square');
   });
 }
 
