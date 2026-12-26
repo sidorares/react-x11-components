@@ -11,11 +11,14 @@ import { Html } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
 import { parseColor } from '../../src/html/css/values.js';
+import { snapClock } from '../../src/html/node.js';
+import { holdClock } from '../held-clock.js';
 import {
   boxOf,
   fillsOf,
   findById,
   h,
+  paneOf,
   render,
   renderScrolled,
   view,
@@ -155,6 +158,33 @@ test('a bar a container query is answered by stays, where without it the content
   ]);
   await act();
   assert.deepEqual(now(), [100 - BAR, 50], 'and after a change');
+});
+
+test("a container's units count the bar of overflow: auto as its own, and leave out one that always shows", async () => {
+  // WPT's scrollbar-container-units-inline and -block: what the units size
+  // would decide whether an auto one shows
+  const { node } = await render(
+    '<style>body{margin:0}.c{width:100px;height:100px}' +
+      '.i{container-type:inline-size}.i div{width:100cqw;height:200px}' +
+      '.b{container-type:size}.b div{width:200px;height:100cqh}</style>' +
+      '<div class="c i" style="overflow-y:scroll"><div id="a"></div></div>' +
+      '<div class="c i" style="overflow-y:auto"><div id="b"></div></div>' +
+      '<div class="c i" style="overflow-y:auto;scrollbar-gutter:stable">' +
+      '<div id="c"></div></div>' +
+      '<div class="c b" style="overflow-x:scroll"><div id="d"></div></div>' +
+      '<div class="c b" style="overflow-x:auto"><div id="e"></div></div>',
+    400,
+    CLASSIC,
+  );
+  const el = view(node);
+  assert.deepEqual(
+    ['a', 'b', 'c'].map((id) => boxOf(el, id).width),
+    [100 - BAR, 100, 100 - BAR],
+  );
+  assert.deepEqual(
+    ['d', 'e'].map((id) => boxOf(el, id).height),
+    [100 - BAR, 100],
+  );
 });
 
 test('a ::-webkit-scrollbar says how thick a classic bar is', async () => {
@@ -423,6 +453,44 @@ test("a press on a classic bar's track pages what it scrolls and a drag of its t
   assert.equal(pane(), 200, 'a page of the document');
   await press(outer, 75, 250);
   assert.equal(pane(), 400, 'its thumb dragged to the end');
+});
+
+test("a drag of the window's thumb is held till its release, where the page snaps, and goes to a place and no way", async (t) => {
+  // WPT's scrollsnapchanging-on-user-root-scroll, by its scroll bar, and
+  // scroll-state-scrolled-mouse-drag-scroll
+  const clock = holdClock(t, snapClock);
+  const { el } = await renderScrolled(
+    '<!DOCTYPE html><style>html{scroll-snap-type:y mandatory;' +
+      'container-type:scroll-state}body{margin:0}' +
+      'section{height:200px;scroll-snap-align:start}#way{color:#000000}' +
+      '@container scroll-state(scrolled: bottom){#way{color:#0000ff}}</style>' +
+      '<section id="way"></section><section></section><section></section>',
+    200,
+    400,
+    CLASSIC,
+  );
+  const node = el as unknown as DrawnNode;
+  const pane = paneOf(el);
+  const blue = () =>
+    el.computedStyle(findById(el.document, 'way') as never)!.color ===
+    'rgb(0, 0, 255)';
+  const at = (y: number) => ({
+    dx: 400 - BAR / 2 - el.abs.width / 2,
+    dy: y - el.abs.height / 2,
+  });
+  // the thumb is a third of the 200px track, and 90px down it is 270px on
+  await act(async () => fireEvent.mouseDown(node, at(10)));
+  await act(async () => fireEvent.mouseMove(node, at(100)));
+  await act();
+  assert.equal(Math.round(pane.scrollY), 270, 'where the drag has it');
+  assert.ok(el.scrollGestureOwed(null), 'and under way');
+  assert.ok(!blue(), 'which is no way it was scrolled');
+  await act(async () => fireEvent.mouseUp(node, at(100)));
+  await clock.finish();
+  await act();
+  assert.ok(!el.scrollGestureOwed(null), 'at rest');
+  assert.equal(Math.round(pane.scrollY), 200, 'the nearest section');
+  assert.ok(!blue());
 });
 
 test('a press on the bar of a box that is scaled, turned, fixed or in a vertical flow is found where the bar is drawn', async () => {

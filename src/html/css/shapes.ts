@@ -65,11 +65,24 @@ export interface ShapeStyles {
 }
 
 /** The id a `<use>` names the element it draws by: a fragment of its
- *  `href`. One in another document is none here, where nothing is fetched
- *  for a drawing. */
+ *  `href`, percent-decoded. One in another document is none here, where
+ *  nothing is fetched for a drawing. */
 export function useHref(el: Element): string | null {
   const href = el.attribs.href ?? el.attribs['xlink:href'] ?? '';
-  return href.length > 1 && href.startsWith('#') ? href.slice(1) : null;
+  return href.length > 1 && href.startsWith('#')
+    ? decodedId(href.slice(1))
+    : null;
+}
+
+/** A URL's fragment as the id it names: percent-decoded, and as it is
+ *  written where it is no encoding of anything. */
+export function decodedId(id: string): string {
+  if (!id.includes('%')) return id;
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
+  }
 }
 
 /** What a drawing's element's basic-shape `clip-path` is handed to its
@@ -378,7 +391,8 @@ export function shapeInitial(prop: string): string | null {
 
 /** The elements a rule's subject can be, where it names one by its type,
  *  for the rule to reach into a drawing: the ones `SvgView` draws, or
- *  reads a paint from. `a` is both languages'. */
+ *  reads a paint from, one the document draws for it, and what a filter is
+ *  made of. `a` is both languages'. */
 export const SHAPE_TAGS: ReadonlySet<string> = new Set([
   'svg',
   'g',
@@ -399,6 +413,31 @@ export const SHAPE_TAGS: ReadonlySet<string> = new Set([
   'stop',
   'clippath',
   'mask',
+  'defs',
+  'textpath',
+  'foreignobject',
+  'lineargradient',
+  'radialgradient',
+  'pattern',
+  'marker',
+  'filter',
+  'feblend',
+  'fecolormatrix',
+  'fecomponenttransfer',
+  'fecomposite',
+  'feconvolvematrix',
+  'fediffuselighting',
+  'fedisplacementmap',
+  'fedropshadow',
+  'feflood',
+  'fegaussianblur',
+  'feimage',
+  'femerge',
+  'femorphology',
+  'feoffset',
+  'fespecularlighting',
+  'fetile',
+  'feturbulence',
 ]);
 
 /** What a shape's values are read against: the drawing's own `color` and
