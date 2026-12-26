@@ -279,6 +279,18 @@ export function installMse(deps: MseDeps): MseInstalled {
   const settable = (s: Any, name: string): void => {
     unchanging(s, name);
     reopen(s.source);
+    if (s.parsing) {
+      throw new DOMException(
+        `Failed to set the '${name}' property on 'SourceBuffer': The value may not be set while the SourceBuffer's append state is 'PARSING_MEDIA_SEGMENT'.`,
+        'InvalidStateError',
+      );
+    }
+  };
+  /** A buffer's `mode` set (MSE 3.2, its setter's last steps): a `sequence`
+   *  goes on from where the last group ended. */
+  const become = (s: Any, mode: string): void => {
+    if (mode === 'sequence') s.group = 'end';
+    s.mode = mode;
   };
   /** MSE 3.2 and 3.5: "if the readyState attribute of the parent media source is in
    *  the 'ended' state": `open`, and `sourceopen` in a task. */
@@ -349,6 +361,7 @@ export function installMse(deps: MseDeps): MseInstalled {
       source: Any = null,
       id = 0,
       stream = false,
+      generates = false,
     ) {
       super();
       if (token !== TOKEN) throw illegalConstructor('SourceBuffer');
@@ -369,8 +382,17 @@ export function installMse(deps: MseDeps): MseInstalled {
           /** MSE's active flag: in `activeSourceBuffers`. */
           activeFlag: false,
           init: null,
-          mode: 'segments',
+          /** MSE's generate timestamps flag, of a type whose frames have no
+           *  times: `mode` is `sequence`, and stays so. */
+          generates,
+          mode: generates ? 'sequence' : 'segments',
           offset: 0,
+          /** MSE's group start timestamp, where it was set since the last
+           *  append, which takes it: a time, or `'end'` for the group end
+           *  timestamp, which the host has. */
+          group: undefined,
+          /** Part of a media segment is appended (MSE's append state). */
+          parsing: false,
           windowStart: 0,
           windowEnd: Infinity,
           ranges: [],
@@ -405,8 +427,14 @@ export function installMse(deps: MseDeps): MseInstalled {
       const mode = `${v}`;
       // an enumeration's attribute ignores what is none of its values
       if (mode !== 'segments' && mode !== 'sequence') return;
+      unchanging(s, 'mode');
+      if (s.generates && mode === 'segments') {
+        throw typeError(
+          "Failed to set the 'mode' property on 'SourceBuffer': The mode value provided (segments) is invalid for a byte stream format that uses generated timestamps.",
+        );
+      }
       settable(s, 'mode');
-      s.mode = mode;
+      become(s, mode);
     }
     get timestampOffset(): number {
       return slotOf(this, 'sourceBuffer').offset;
@@ -416,6 +444,7 @@ export function installMse(deps: MseDeps): MseInstalled {
       const s = slotOf(this, 'sourceBuffer');
       const offset = finite(v, 'timestampOffset');
       settable(s, 'timestampOffset');
+      if (s.mode === 'sequence') s.group = offset;
       s.offset = offset;
     }
     get appendWindowStart(): number {
@@ -507,6 +536,7 @@ export function installMse(deps: MseDeps): MseInstalled {
                 windowStart: s.windowStart,
                 windowEnd: s.windowEnd === Infinity ? null : s.windowEnd,
                 time: media.element ? media.element.time() : 0,
+                group: s.group,
               })
             : undefined,
         ),
@@ -522,6 +552,8 @@ export function installMse(deps: MseDeps): MseInstalled {
           'QuotaExceededError',
         );
       }
+      s.group = undefined;
+      s.parsing = told.parsing === true;
       s.updating = true;
       s.run += 1;
       const run = s.run;
@@ -592,6 +624,9 @@ export function installMse(deps: MseDeps): MseInstalled {
       }
       if (s.updating) stop(this, s);
       if (s.stream) host('mseAbort', s.id);
+      // the reset parser state algorithm (MSE 3.5.2)
+      s.parsing = false;
+      if (s.mode === 'sequence') s.group = 'end';
       s.windowStart = 0;
       s.windowEnd = Infinity;
     }
@@ -615,7 +650,8 @@ export function installMse(deps: MseDeps): MseInstalled {
           "This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.",
         );
       }
-      if (!s.stream || host('mseChangeType', s.id, named) !== true) {
+      const taken = s.stream ? host('mseChangeType', s.id, named) : '';
+      if (!taken) {
         throw new DOMException(
           sbFailed(
             'changeType',
@@ -625,6 +661,9 @@ export function installMse(deps: MseDeps): MseInstalled {
         );
       }
       reopen(s.source);
+      s.parsing = false;
+      s.generates = taken === 'generates';
+      become(s, s.generates ? 'sequence' : s.mode);
     }
     /** MSE 3.5, `remove`. */
     remove(start: Any, end: Any): void {
@@ -879,7 +918,13 @@ export function installMse(deps: MseDeps): MseInstalled {
         host('mseClose', id);
         throw notOpen("Failed to execute 'addSourceBuffer' on 'MediaSource'");
       }
-      const buffer = new SourceBuffer(TOKEN, this, id, opened.stream === true);
+      const buffer = new SourceBuffer(
+        TOKEN,
+        this,
+        id,
+        opened.stream === true,
+        opened.generates === true,
+      );
       // in `activeSourceBuffers` only once an initialization segment has
       // selected a track of it (MSE 3.5.7)
       addTo(s.buffers, buffer);

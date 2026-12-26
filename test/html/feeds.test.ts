@@ -31,6 +31,7 @@ import {
 } from '../../src/html/scripts/fmp4.js';
 import type { Fmp4Item, Fmp4Sample } from '../../src/html/scripts/fmp4.js';
 import { Feeds, feedTakes, TARGET } from '../../src/html/scripts/feeds.js';
+import { MpegAudioReader } from '../../src/html/scripts/mpeg-audio.js';
 import type { AppendParams, FeedReply } from '../../src/html/scripts/feeds.js';
 import {
   audioSamples,
@@ -242,6 +243,92 @@ test("a segment of the player's reads back as the frames it was cut from, offset
   );
 });
 
+/** An MP3 frame, 128 kbit/s at 44.1 kHz in two channels: 417 bytes and
+ *  1,152 samples. */
+const mp3Frame = (n: number): Uint8Array => {
+  const b = new Uint8Array(417).fill(n);
+  b.set([0xff, 0xfb, 0x90, 0]);
+  return b;
+};
+/** An ADTS frame of AAC LC at 44.1 kHz in two channels, `size` with its
+ *  seven bytes of header. */
+const adtsFrame = (n: number, size = 100): Uint8Array => {
+  const b = new Uint8Array(size).fill(n);
+  b.set([0xff, 0xf1, 0x50, 0x80 | (size >> 11), (size >> 3) & 255]);
+  b.set([((size & 7) << 5) | 0x1f, 0xfc], 5);
+  return b;
+};
+const text = (t: string) => new TextEncoder().encode(t);
+/** An ID3v2 tag of `size` bytes after its ten. */
+const id3 = (size: number): Uint8Array => {
+  const b = new Uint8Array(10 + size);
+  b.set([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, size >> 7, size & 127]);
+  return b;
+};
+
+test('raw MPEG audio is read a frame at a time as it arrives, its tags and what is no frame passed over', () => {
+  /** What a reader makes of `bytes` in pieces of `size`. */
+  const read = (type: string, bytes: Uint8Array, size = bytes.length) => {
+    const reader = new MpegAudioReader(type);
+    const items = [];
+    for (let at = 0; at < bytes.length; at += size) {
+      items.push(...reader.push(bytes.subarray(at, at + size)));
+    }
+    const init = items.flatMap((i) => ('init' in i ? i.init.tracks : []));
+    const samples = items.flatMap((i) => ('sample' in i ? [i.sample] : []));
+    return { reader, init, samples };
+  };
+  const note = mp3Frame(0);
+  note.set(text('Info'), 36);
+  const tag = new Uint8Array(128).fill(0x20);
+  tag.set(text('TAG'));
+  const stream = join([
+    text('ICY 200 OK\r\nicy-name: t\r\n\r\n'),
+    id3(300),
+    note,
+    mp3Frame(1),
+    mp3Frame(2),
+    id3(5),
+    new Uint8Array([1, 0xff, 2, 3]),
+    mp3Frame(3),
+    tag,
+  ]);
+  for (const size of [stream.length, 1, 100, 418]) {
+    const { reader, init, samples } = read('audio/mpeg', stream, size);
+    assert.deepEqual(
+      samples.map((s) => [s.data.length, s.data[5], s.duration, s.sync]),
+      [1, 2, 3].map((n) => [417, n, 1152, true]),
+      `${size} at a time`,
+    );
+    assert.deepEqual(
+      init.map((t) => [t.kind, t.timescale, t.codec]),
+      [['audio', 44100, 'mp4a.40.34']],
+    );
+    assert.equal(reader.parsing, false);
+  }
+  const { reader, init, samples } = read(
+    'audio/aac',
+    join([adtsFrame(1), adtsFrame(2, 300).subarray(0, 9)]),
+  );
+  assert.deepEqual(
+    samples.map((s) => [s.data.length, s.data[0], s.duration]),
+    [[93, 1, 1024]],
+    'without its header',
+  );
+  assert.equal(init[0].codec, 'mp4a.40.2');
+  // the entry is one a reader of MP4 names the same
+  const again = readInit(initSegment(init[0]).subarray(28));
+  assert.deepEqual(
+    [again?.tracks[0].codec, again?.tracks[0].timescale],
+    ['mp4a.40.2', 44100],
+  );
+  assert.equal(reader.parsing, true, 'part of a frame is here');
+  reader.reset();
+  assert.equal(reader.parsing, false);
+  reader.push(id3(200).subarray(0, 50));
+  assert.equal(reader.parsing, false, 'and part of a tag is nothing');
+});
+
 test('a feed takes MP4 of H.264 and AAC, whatever else the type says, and no other', () => {
   for (const type of [
     'video/mp4; codecs="avc1.42001E"',
@@ -252,6 +339,8 @@ test('a feed takes MP4 of H.264 and AAC, whatever else the type says, and no oth
     'video/mp4; codecs="avc1.42E01E,mp4a.40.2"',
     'video/mp4;codecs=avc1.64002A',
     'video/mp4',
+    'audio/mpeg',
+    'audio/aac',
   ]) {
     assert.equal(feedTakes(type), true, type);
   }
@@ -264,6 +353,10 @@ test('a feed takes MP4 of H.264 and AAC, whatever else the type says, and no oth
     'video/mp4; codecs="hev1.1.6.L93.B0"',
     'video/mp4; codecs=""',
     'video/mp2t; codecs="avc1.42E01E"',
+    'audio/mp4; codecs="mp4a"',
+    'audio/mp4; codecs="mp4a.40"',
+    'audio/mpeg; codecs="mp3"',
+    'audio/aac; codecs="mp4a.40.2"',
   ]) {
     assert.equal(feedTakes(type), false, type);
   }
@@ -303,9 +396,9 @@ function feedFor(time = 0) {
   });
   const element = new Element('video', {});
   let next = 1;
-  const open = () => {
+  const open = (type = 'video/mp4') => {
     const id = next++;
-    feeds.open(id, element, 'blob:page', time);
+    feeds.open(id, element, 'blob:page', time, type);
     return id;
   };
   /** A request under the token, by its path. */
@@ -613,6 +706,63 @@ test('a blocking reload is held until its segment is listed, and let go with the
   );
   away();
   assert.equal((await held).status, 499);
+});
+
+test('raw MPEG audio plays one frame after another from where its group starts, whatever its appends are', async () => {
+  const f = feedFor();
+  const a = f.open('audio/aac');
+  const each = 1024 / 44100;
+  const append = (bytes: Uint8Array, more: Partial<AppendParams>) =>
+    f.feeds.append(a, bytes, { ...PARAMS, mode: 'sequence', ...more });
+  const near = (got: number, want: number, what: string) =>
+    assert.ok(Math.abs(got - want) < 1e-9, `${what}: ${got}, not ${want}`);
+  const frames = join(Array.from({ length: 100 }, () => adtsFrame(1)));
+  const first = append(frames.subarray(0, 9950), {});
+  assert.equal(first.init?.duration, null);
+  assert.equal(first.parsing, true, 'half a frame is here');
+  near(first.offset!, 99 * each, 'the next frame goes after the last');
+  const rest = append(frames.subarray(9950), { offset: first.offset });
+  assert.equal(rest.parsing, undefined);
+  assert.equal(rest.ranges.length, 1);
+  near(rest.ranges[0][1], 100 * each, 'one range of all of them');
+  // told where to go, and then to go on from there
+  const moved = append(frames, { offset: rest.offset, group: 10 });
+  assert.equal(moved.ranges.length, 2);
+  near(moved.ranges[1][0], 10, 'a group starts where it was told');
+  const on = append(frames, { offset: 0, group: 'end' });
+  near(on.ranges[1][1], 10 + 200 * each, 'or where the last ended');
+  // the player is told of AAC, and handed the frames without their headers
+  const g = feedFor();
+  const b = g.open('audio/aac');
+  g.feeds.append(b, frames, { ...PARAMS, mode: 'sequence' });
+  g.feeds.end(b);
+  await tick();
+  assert.match(g.text(await g.get('1/master.m3u8')), /CODECS="mp4a\.40\.2"/);
+  const media = g.text(await g.get('1/a.m3u8'));
+  const path = listed(media).segments[0]?.[1];
+  assert.ok(path, media);
+  const segment = await g.get(`1/${path}`);
+  assert.equal(segment.body!.at(-1)!.length, 93);
+  // and MP3 as it came, after a tag that says when it starts: no player of
+  // macOS's takes it in an MP4
+  const h = feedFor();
+  const c = h.open('audio/mpeg');
+  const mp3 = Array.from({ length: 200 }, (_, i) => mp3Frame(i & 63));
+  h.feeds.append(c, join(mp3), { ...PARAMS, mode: 'sequence' });
+  h.feeds.end(c);
+  await tick();
+  assert.match(h.text(await h.get('1/master.m3u8')), /CODECS="mp4a\.40\.34"/);
+  await h.get('1/a.m3u8');
+  const packed = h.text(await h.get('1/a.m3u8'));
+  assert.doesNotMatch(packed, /EXT-X-MAP/);
+  const names = listed(packed).segments.map(([, name]) => name);
+  assert.deepEqual(names, ['a0.mp3', 'a1.mp3', 'a2.mp3']);
+  const second = (await h.get('1/a1.mp3')).body!;
+  assert.equal(second[0].length, 73);
+  const at = new DataView(second[0].buffer).getUint32(69) / 90_000;
+  const before = (await h.get('1/a0.mp3')).body!.length - 1;
+  assert.ok(Math.abs(at - (before * 1152) / 44100) < 0.0001, `${at}`);
+  assert.equal(hex(second[1]), hex(mp3[before]));
 });
 
 test("the page's end lists the rest and ends the playlist", async () => {
@@ -1155,5 +1305,40 @@ scriptedTest(
     assert.ok(!seen.includes('error'), JSON.stringify(events(doc)));
     await doc.exec('log(["at", v.currentTime === ms.duration, v.paused]);');
     assert.deepEqual(events(doc).at(-1), ['at', true, true]);
+  },
+);
+
+scriptedTest(
+  "a buffer of raw MPEG audio is a sequence's, and none is moved in the middle of a frame",
+  async () => {
+    const doc = await mount(BUFFER_PAGE, {
+      ...FILES,
+      aac: join(Array.from({ length: 100 }, () => adtsFrame(1))),
+    });
+    await until(() => events(doc).some((e) => e[0] === 'open'));
+    await doc.exec(
+      '(async function () {' +
+        '  f.aac = await (await fetch("aac")).arrayBuffer();' +
+        '  log(["types", MediaSource.isTypeSupported("audio/aac"), MediaSource.isTypeSupported("audio/mpeg"), ab.mode]);' +
+        '  ab.changeType("audio/aac");' +
+        '  log(["mode", ab.mode, name(function () { ab.mode = "segments"; }), ab.mode]);' +
+        '  ab.timestampOffset = 1;' +
+        '  f.part = f.aac.slice(0, 150); f.rest = f.aac.slice(150);' +
+        '  await append(ab, "part");' +
+        '  log(["parsing", name(function () { ab.timestampOffset = 2; }), name(function () { ab.mode = "sequence"; })]);' +
+        '  await append(ab, "rest");' +
+        '  log(["held", ab.buffered.length, ab.buffered.start(0), ab.timestampOffset === ab.buffered.end(0),' +
+        '    name(function () { ab.timestampOffset = 2; })]);' +
+        '})().catch(function (e) { log(["failed", String(e)]); });',
+    );
+    await until(() =>
+      events(doc).some((e) => e[0] === 'held' || e[0] === 'failed'),
+    );
+    assert.deepEqual(events(doc).slice(1), [
+      ['types', true, true, 'segments'],
+      ['mode', 'sequence', 'TypeError', 'sequence'],
+      ['parsing', 'InvalidStateError', 'InvalidStateError'],
+      ['held', 1, 1, true, 'none'],
+    ]);
   },
 );
