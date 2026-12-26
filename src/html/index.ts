@@ -909,6 +909,18 @@ export interface HtmlProps {
   monoFamily?: string;
   /** Selection band fill. Default: theme accent at 35% opacity. */
   selectionColor?: string;
+  /**
+   * How the document's scrollbars are laid out. `'overlay'`, the default,
+   * draws a thin bar over what scrolls and takes no room, as core draws a
+   * pane's. `'classic'` is a browser's with its scrollbars always shown: a
+   * bar 15 CSS pixels wide beside the content, which is laid out in what it
+   * leaves, with a track of its own, `scrollbar-gutter` keeping room for one
+   * that does not show. The viewport has them too, drawn by the document at
+   * the edges of the pane that scrolls it, so give that pane
+   * `scrollbar={false}`. See [Scroll
+   * containers](docs/components/html.md#scroll-containers).
+   */
+  scrollbars?: 'overlay' | 'classic';
   /** The root `<box>`'s style. */
   style?: Style | Style[];
   /**
@@ -1283,6 +1295,13 @@ export interface HtmlHandle {
    * widget that scrolls is mounted for it.
    */
   scrollControl(element: Element, x?: number, y?: number): boolean;
+  /**
+   * How far a text field has scrolled what it holds, as a page's
+   * `scrollLeft` and `scrollTop` read it: from where its text starts, and
+   * negative where that runs left or up the page. An unfocused field of one
+   * line shows its start. Null for what is no text field, or has no widget.
+   */
+  controlScroll(element: Element): { x: number; y: number } | null;
   /** What another application is dragging over the document, for a host
    *  that takes drops for it, as one of a `<Frame>` pane does: whether what
    *  is under it takes the drop. A drag from another application reaches the
@@ -1868,6 +1887,10 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onFocusStops: stops.onFocusStops,
     watchStops: stops.watch,
     onViewportOverflow,
+    ...(props.scrollbars && { scrollbars: props.scrollbars }),
+    ...((props as InternalHtmlProps)._viewportBars === false && {
+      viewportBars: false,
+    }),
     onScrollReach: setScrollReach,
     onElementScroll: props.onElementScroll,
     onViewportScroll: props._onViewportScroll,
@@ -2202,6 +2225,7 @@ export function makeHtmlHandle(
     scrollGestureOwed: (element: Element | null) =>
       nodeRef.current?.scrollGestureOwed(element) ?? false,
     takeCssEvents: () => nodeRef.current?.takeCssEvents() ?? [],
+    updateScrollAnimations: () => nodeRef.current?.updateScrollAnimations(),
     scrollInsets: (element: Element, scroller: Element | null) =>
       nodeRef.current?.scrollInsets(element, scroller) ?? [
         0, 0, 0, 0, 0, 0, 0, 0,
@@ -2305,6 +2329,8 @@ export function makeHtmlHandle(
       (nodeRef.current?.settle(), nodeRef.current?.elementsAtPoint(x, y)) ?? [],
     documentSize: () =>
       nodeRef.current?.documentSize() ?? { width: 0, height: 0 },
+    viewportBarRoom: () =>
+      nodeRef.current?.viewportBarRoom() ?? { width: 0, height: 0 },
     requestResize: () => nodeRef.current?.requestResize() ?? false,
     interrupted: () => nodeRef.current?.interrupted(),
     cssAnimations: (element, subtree) =>
@@ -2478,6 +2504,8 @@ export function makeHtmlHandle(
       }) ?? false,
     scrollControl: (element: Element, x?: number, y?: number) =>
       nodeRef.current?.interactive?.scrollControl?.(element, x, y) ?? false,
+    controlScroll: (element: Element) =>
+      nodeRef.current?.controlScroll(element) ?? null,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
     hidePickers: () => nodeRef.current?.interactive?.hidePickers?.(),
@@ -2675,6 +2703,7 @@ function documentInteraction(
       live.current?.forms.setSelection(el, selection) ?? false,
     scrollControl: (el, x, y) =>
       live.current?.forms.scrollField(el, x, y) ?? false,
+    controlScrolled: (el) => live.current?.forms.scrolled(el) ?? null,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
     hidePickers: () => live.current?.forms.hidePickers(),
     download: (request) => {
@@ -2903,7 +2932,8 @@ function useDocumentEvents(
     panning: boolean;
     held?: boolean;
   } | null>(null);
-  /** Whether the last press was a finger's that panned. */
+  /** Whether the last press was a finger's that panned, or that went as far
+   *  and was the page's: neither is a tap. */
   const panned = React.useRef(false);
   const fire = (
     type: HtmlDomEventType,
@@ -3157,7 +3187,10 @@ function useDocumentEvents(
         return false;
       }
       // the whole way from the press, as the content follows the finger
-      if (!node.touchPan(ev.x - f.x, ev.y - f.y)) return false;
+      if (!node.touchPan(ev.x - f.x, ev.y - f.y)) {
+        f.held = true;
+        return false;
+      }
       f.panning = true;
       if (onDomEvent && target) fire('pointercancel', target, mouse(ev));
       return true;
@@ -3191,10 +3224,12 @@ function useDocumentEvents(
         ? { x: ev.x, y: ev.y, samples: [[nowMs(), ev.x, ev.y]], panning: false }
         : null;
       if (finger.current) view.current?.touchStart(ev.x, ev.y);
-      // a press on a scroll container's bar is the bar's (`defaultMouseDown`)
+      // a press on a scroll container's bar is the bar's (`defaultMouseDown`),
+      // but for a finger's, which goes to what the bar is drawn over
       const node = view.current;
       if (
         node &&
+        !finger.current &&
         ev.target === (node as unknown) &&
         node.scrollBarAt(ev.x, ev.y)
       ) {
@@ -3275,6 +3310,9 @@ function useDocumentEvents(
           panned.current = true;
           return;
         }
+        // nor is a finger that went past the slop a tap, whoever kept it
+        // from panning: its release clicks nothing
+        if (f.held) panned.current = true;
       }
       if (barPress.current) return;
       if (!onDomEvent) return;
@@ -3284,7 +3322,11 @@ function useDocumentEvents(
       const pseudo = pseudoAt(ev, target);
       releasedPseudo.current = pseudo;
       // nothing to keep from happening: a cancelled release still clicks
-      fire('mouseup', target, { ...mouse(ev), pseudo });
+      fire('mouseup', target, {
+        ...mouse(ev),
+        pseudo,
+        ...(panned.current && { swiped: true }),
+      });
     },
     onKeyDownCapture: (ev: X11KeyboardEvent<DrawnNode>) => {
       view.current?.noteInput();
@@ -3465,7 +3507,9 @@ function useDocumentEvents(
       if (pressed.current === down) pressed.current = null;
       released.current = null;
       if (!onDomEvent || !down || !up) return true;
-      const target = sharedAncestor(down, up);
+      // a tap clicks what is under it as it ends, whatever the press
+      // listeners did with what it went down on, as every engine has it
+      const target = isTouch(ev) ? up : sharedAncestor(down, up);
       if (!target) return true;
       // the others' click is a click of no default (UI Events 3.5), which
       // a disabled control hears too, as in every engine

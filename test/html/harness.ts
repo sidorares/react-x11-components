@@ -684,6 +684,9 @@ export type PaintOp =
       op: 'text';
       x: number;
       y: number;
+      /** The colour its first run is drawn in, where the layout was drawn
+       *  again in other colours than its own: a hard shadow's. */
+      color?: string;
       shadow?: Fill['shadow'];
       /** The matrix the layout was drawn under, where `transform` set one. */
       matrix?: number[];
@@ -993,12 +996,20 @@ export async function fillsOf(
     });
   }
   for (const layout of layouts) {
-    (layout as { draw: unknown }).draw = (_: unknown, x: number, y: number) => {
+    (layout as { draw: unknown }).draw = function (
+      this: { lines: { runs?: { span?: { color?: string } }[] }[] },
+      _: unknown,
+      x: number,
+      y: number,
+    ) {
       const shadow = shadowOf();
+      const color =
+        this === layout ? undefined : this.lines[0]?.runs?.[0]?.span?.color;
       ops?.push({
         op: 'text',
         x,
         y,
+        ...(color ? { color } : null),
         ...(shadow ? { shadow } : null),
         ...(matrix ? { matrix } : null),
       });
@@ -1012,6 +1023,7 @@ export async function fillsOf(
       selection: null,
       selectionColor: null,
       imageFor: () => null,
+      classicBars: !!(tree as { classicBars?: unknown }).classicBars,
       ...options,
     });
   } finally {
@@ -1044,7 +1056,11 @@ export async function renderScrolled(
       { style: { width, height, flexDirection: 'column' } },
       h(
         'box',
-        { style: { flexGrow: 1, overflow: 'scroll' } },
+        {
+          style: { flexGrow: 1, overflow: 'scroll' },
+          // classic bars are the document's to draw, in place of the pane's
+          ...(props.scrollbars === 'classic' && { scrollbar: false }),
+        },
         h(Html, { source, partial: false, 'data-testname': 'doc', ...props }),
       ),
     );
