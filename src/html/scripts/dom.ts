@@ -651,6 +651,7 @@ export function installDom(
     'atAll',
     'viewport',
     'scrollState',
+    'controlScroll',
     'clientBox',
     'viewportBars',
     'visible',
@@ -690,6 +691,7 @@ export function installDom(
     'takeRecords',
     'rendering',
     'scrolls',
+    'scrollAnimations',
     'cssEvents',
     'intersections',
     'fontFaces',
@@ -8784,7 +8786,13 @@ export function installDom(
     } catch (error) {
       report(error);
     }
-    // then the scroll timelines' times, which the animations on them read
+    // then the document's own animations that a scroll drives, where there
+    // are callbacks to run, which read what they draw (HTML 8.1.7.3,
+    // "update animations", before "run the animation frame callbacks")
+    if (videosWaiting.size || shown.some((v) => v.callbacks.size)) {
+      call('scrollAnimations', shown.map((v) => v.doc()._id).join(' '));
+    }
+    // and the scroll timelines' times, which the animations on them read
     snapTimelines();
     // and the CSS animations on one a page has hold of, as a frame updates
     // every animation (Web Animations 1, 4.4.19); the cascade draws them
@@ -11075,6 +11083,7 @@ export function installDom(
     disabled: (el) => mouseBarred(el),
     lightDismiss: (type, to, x, y) => lightDismiss(type, to, x, y),
     editForPress: (to, x, y) => editForPress(to, x, y),
+    hit: (doc, x, y) => hitAt(x, y, doc),
   });
   /** Whether a page listens for `pointerrawupdate`, which is only made
    *  for one that does (Pointer Events 3, 5.2.2). */
@@ -13768,6 +13777,14 @@ export function installDom(
     const r = call('scrollState', el._id);
     return typeof r === 'string' && r ? r.split(',').map(Number) : null;
   };
+  /** How far a text field has scrolled what it holds, across and down:
+   *  its widget does that, and its box scrolls nothing. Null for any other
+   *  element. */
+  const fieldScrollOf = (el: Any): number[] | null => {
+    if (el.localName !== 'input' && el.localName !== 'textarea') return null;
+    const r = call('controlScroll', el._id);
+    return typeof r === 'string' && r ? r.split(',').map(Number) : null;
+  };
   /** An element's padding box where it is no scroll container — width,
    *  height, and its top and left borders (CSSOM View 6) — or null where
    *  its box is none or inline. */
@@ -14870,7 +14887,7 @@ export function installDom(
     }
     get scrollTop(): number {
       if (this._viewport()) return pageScrollY(this._ownViewport(true));
-      return scrollStateOf(this)?.[1] ?? 0;
+      return (fieldScrollOf(this) ?? scrollStateOf(this))?.[1] ?? 0;
     }
     set scrollTop(v: Any) {
       if (this._quirksRoot()) return;
@@ -14878,7 +14895,7 @@ export function installDom(
     }
     get scrollLeft(): number {
       if (this._viewport()) return pageScrollX(this._ownViewport(true));
-      return scrollStateOf(this)?.[0] ?? 0;
+      return (fieldScrollOf(this) ?? scrollStateOf(this))?.[0] ?? 0;
     }
     set scrollLeft(v: Any) {
       if (this._quirksRoot()) return;
@@ -60231,9 +60248,8 @@ export function installDom(
     ];
     if (!jointFrames) return out;
     const walk = (doc: Any, depth: number): void => {
-      for (const frame of Array.from(
-        doc.querySelectorAll('iframe, frame'),
-      ) as Any[]) {
+      // an `<object>` and an `<embed>` that hold a document among them
+      for (const frame of childFrameList(doc)) {
         // one in a realm of its own keeps its history there, but for the
         // steps this realm sent it to (`unseenSteps`)
         const apart = crossLinked.has(frame._id) || linkedFrames.has(frame._id);
@@ -63731,9 +63747,7 @@ export function installDom(
     initials = false,
   ): [Any, Any][] => {
     out.push([doc, target]);
-    for (const frame of Array.from(
-      doc.querySelectorAll('iframe, frame'),
-    ) as Any[]) {
+    for (const frame of childFrameList(doc)) {
       if (crossLinked.has(frame._id) || linkedFrames.has(frame._id)) continue;
       const kept = keptFrameWindows.get(frame);
       if (!kept || (kept.initial && !initials) || kept.doc._unloaded) continue;

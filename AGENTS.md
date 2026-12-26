@@ -3315,7 +3315,9 @@ paths take nothing else it places, where they had been handed to
 `sans-serif` lost their breaks on every page whose first font lacks the
 script. So **anything new `finishLine` does to a line of text alone
 `restrutLines` does too**, or these paragraphs' lines come out another
-height than the same text broken by the loop. And
+height than the same text broken by the loop: the first fonts of the inline
+boxes a text is in, which hold its line open whatever its letters fell back
+to (`boxFonts`), are asked in both. And
 **`keep-all` and `nowrap` add no word**, as they add no other place. A
 paragraph that fits its room whole, with no forced break, takes none of it
 (`fitsWhole`): it breaks nowhere, which is the engine's one line, and
@@ -5292,6 +5294,16 @@ text takes (`placeMarks`) never reached it. Its run carries its style's
 emphasis, and its marks are placed as a line's are, from its layout's
 origin. An inside one is in the line, and takes them there.
 
+**A tab's stops are the block's, and the tab is at the paragraph's own bidi
+level** (`setTabs`, `tabsApart`, `TAB_ORIGINS`). A tab is laid out as a space,
+which is a neutral where a tab is a segment separator (UAX #9, L1), so in a
+paragraph that may turn the embeddings and isolates open at it are closed
+before it and opened after, with a mark of the paragraph's direction before
+it. A ruby column's base is laid out on its own before its line places it, so
+`placeRubyTabs` lays it out again from where it came to be. **Anything new
+that is an atomic here and part of the line in CSS gives its block a
+`TAB_ORIGINS`**, or a tab in it is set from its own start.
+
 **An outside marker's tabs are spaces to the next stop of its `tab-size`**
 (`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
 engine draws a tab, and a marker's white space is `pre`.
@@ -5900,9 +5912,11 @@ may cancel them**, as its `wheel` is: a page's passive listener reads
 it. **Anything new that lands the user's touch somewhere goes through
 `touchEvent`**, which keeps that. **The move that would pan is the page's
 first**: the host tells it as a `touchmove` (`touchMoved`) before
-`touchPan`, which answers true where nothing can scroll, and a page that
-cancels it keeps the finger a press; the `pointermove` of that move tells no
-second `touchmove` (`touchMoveTold`). And **a pan
+`touchPan`, which answers false where nothing can scroll the way the finger
+set off, and a page that cancels it keeps the finger a press; the
+`pointermove` of that move tells no second `touchmove` (`touchMoveTold`).
+A finger so kept is no tap either: its release says `swiped`, and tells no
+mouse's events and no click. And **a pan
 ends the touch with a `touchcancel`**: the host tells the page no more of a
 finger that panned, not even its release, so without it a page is left with
 a touch that never ends. Chromium goes on telling such a touch's moves,
@@ -6695,6 +6709,10 @@ glyphs, as every engine stacks them; drawn as a pass of their own, every
 decoration's shadow was under every glyph's. **Anything new a text draws
 that is no glyph — a mark, a rule — is drawn in each shadow there**, through
 the same `rules` callback, or a shadowed text casts none of it.
+A shadow with no blur is no cast where the layout is ntk's: the layout is drawn
+again in the shadow's colour, moved by its offset (`inColour`), as CSS has it.
+Cast, each run was set on a whole pixel from the first, and two glyphs' edges
+on one pixel came out a level off.
 
 **An underline leaves out the glyphs it crosses, glyph by glyph**
 (`text-decoration-skip-ink`, `inkGapsOf` in `paint.ts`, the `InkGaps`
@@ -7759,6 +7777,14 @@ closes a way out a DOM binding opens by accident:
   draws as it is, decides no phase, and leaves the target to be sampled
   again after the layout (`STALE_AT`). Anything new that decides a
   scroll-driven animation's phase asks `framing` too.
+  **A page's frame makes that frame itself, before its callbacks**
+  (`updateScrollAnimations`, HTML 8.1.7.3), where a scroll or a layout
+  moved a timeline since: the document's own is on a clock of its own
+  (`animationClock`) and waits up to `PAINT_WAIT_MS` for a paint that is
+  late, while the page's callbacks go on, so on a slow machine two of them
+  ran and read the style before the scroll reached it. Anything new a
+  callback reads that only a document's frame brings up to date is brought
+  there, not waited for.
 - **A page's geometry is in two places, and a read takes the one its
   attribute names.** `getBoundingClientRect` is `elementRect`, drawn
   through every transform and moved by every scroll, a box fixed to the
@@ -10392,7 +10418,9 @@ not before. Three things are load-bearing:
   A drawing is also an image, which the store decodes from what `onResource`
   answers, so its box has the size an image has and `object-fit` reaches it.
   It stays that picture until something can change it: a script in it from the
-  start (`_frameLoaded`), a page's write into it from then on (`_tell`). Then
+  start (`_frameLoaded`), a page's write into it from then on (`_tell`); and
+  where a picture has less than the document, as one with HTML in a
+  `<foreignObject>` or a background on its root is (`drawnAsDocument`). Then
   it goes live (`_goLive`): told as `-rx-framed`, which builds its box as a
   frame, of the size the image gave it, with the picture gone, since a mount
   over a picture shows the picture through what a script took away. Three
@@ -10828,6 +10856,8 @@ The pair is one object, as the engine tells runs apart by theirs: **anything new
 Letters spaced apart take no optional ligature, which comes between the two (CSS Fonts 4, 6.12: default, `@font-face`, `font-variant`, letter spacing, `font-feature-settings`).
 ntk turns `liga`, `clig`, `dlig` and `hlig` off under whatever features it is handed, so what it is handed says so: `featuresOf` writes 0 for each `font-variant-ligatures` turned on, and `unligated` for each a face's rule did, and only the style's `font-feature-settings` puts one back.
 **Anything new that hands a letter-spaced run features asks `OPTIONAL_LIGATURES` first.**
+A list with a scaled face in it is cut at the characters its other faces draw (`adjustedByFace`, `WebFonts.unscaled`), since the descriptor is its own face's: **anything new that sizes a run by its list's first face asks which face draws each character**, or a fallback letter is scaled with it.
+And the face whose range has U+0020 is loaded for any document with text (`WebFonts._measure`), as it holds its lines open whether or not a space is drawn.
 
 **A font-relative length in what picks a face is the parent's font's**
 (`FONT_PARENT_UNITS`, `ctxFont`; w3c/csswg-drafts#8169): `font-weight`,
@@ -11574,6 +11604,12 @@ the server's own transform or its templates', is its fallback in the copy,
 or `none`. **Anything new `SvgView` reads of a paint server that the cascade
 decides is written into the copy the same way**, and joins `serversToRead`,
 or the drawing is drawn from the tree as it stands.
+A gradient's lengths in a unit, its `fr`, its stops of `currentcolor` and its
+`color-interpolation` go the same way, as stops of its own
+(`settleGradient`), and so does a shape's `paint-order`, the shape once for
+each thing it paints (`inOrder`). What is inherited there, the ink and the
+order, is kept as the copy goes down (`ink`, `order`), so **a return from
+`copy` before its end puts both back**.
 
 **A colour no context reads is worked out in the drawing's copy**
 (`coloursToWorkOut`, `workOutColours`). `SvgView` hands a paint to the context as
@@ -11765,7 +11801,9 @@ load-bearing:
   from what it holds, which read as nothing, so every label came to 0 by 0
   and hid its text. It goes by a walk of the object's tree, since
   `_firstBoxesOf` keeps one tree's index and would be made again at each
-  read. `offsetWidth` and its kin are not there yet.
+  read. `offsetWidth` and its kin read the same box (`_foreignBoxOf`), at
+  the object's scale: **anything new a page reads from a box asks it where
+  `_measuredBoxOf` has none**, and divides by the scale it answers.
 - **`tree.foreign` is absent where the document has none, and every path
   asks it first** — the layout, the paint, the restyle, the scope of a
   change. A document with none takes the paths it took: keep any new
@@ -11823,6 +11861,16 @@ load-bearing:
   the floor's ntk carries it. A copy of the tree the view is handed
   (`copyTree`) holds none of an object's HTML and maps each copy to its
   element (`FOREIGN_COPIES`), which the hook is handed.
+
+**An SVG image's `<foreignObject>` is drawn by a view of the image as a document
+of its own** (`SvgDrawing.markup`, `HtmlViewNode._imageDocument`), which no
+window draws, made as the image comes in: the image is in once what that view
+loads is, a `data:` URL and nothing else. `SvgDrawing.objects` hands the drawing
+what paints its HTML, so **anything that draws an SVG image draws it through
+`drawImage`**, a canvas's raster included, and gets the HTML with no more said.
+The view is made for an image with text and an `@font-face` as well, whose
+families the image's own cascade maps its lists through (`setFamilies`): styled
+again as each look finds more in, since a list is mapped as the faces are then.
 
 And one finding it made: **a type selector matches no element with a
 capital in its name.** The parser keeps SVG's camelCase (`foreignObject`,
@@ -14645,7 +14693,11 @@ is around it, and only its own makes it inert. **Anything new that finds what
 the pointer is on goes through `deepestAt`**, and anything that asks it of
 many elements at once asks `inertTest` once, which keeps what it worked out:
 a hit test is a box around the last, and a walk up from each was a walk of
-the document's depth a box.
+the document's depth a box. **And what is mounted beside the document is told**
+(`passedOver`): a widget, a player and a frame's document are nodes of their
+own over it, which core's hit test finds first, so each rect says whether the
+pointer passes over its element, and anything new mounted for one takes no
+pointer where it does.
 
 **A box that spans columns from inside a block breaks the blocks it is
 in, and skips them on the way up** (CSS Multi-column 1, 6; `spannedRows`,
@@ -15139,6 +15191,14 @@ And **anything new that scrolls the viewport, or asks what it shows, goes by
 the realm, never by the pane's size: a sticky box, a snap, a scroll into view
 and an observer's root each ran under the bar. WPT's runner lays out with them, as wpt.fyi's browsers do
 (`WPT_SCROLLBARS=overlay` turns them off).
+**A classic bar is painted with its box's background**
+(`paintClassicBars`), under all that is painted after the box, as Blink and
+Gecko have it; the places `arrangeBars` works out are an overlay bar's.
+**A press is mapped into the box whose bar it may be on** (`_intoBox`), since
+a classic bar is drawn in its box's own coordinates, under every matrix around
+it: anything new that asks a bar about a window point goes through it.
+A `<textarea>`'s thumb is core's, over its text, and only the room for its bar
+is counted here (`textAreaBars`).
 
 Three things sit on that. **A sticky box is placed again at every scroll
 of its container and after every layout** (`restickWithin`,
