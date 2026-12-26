@@ -86,6 +86,15 @@ export function mapList<T, U>(list: RuleList<T>, f: (v: T) => U): RuleList<U> {
   };
 }
 
+/** A list as it computes, its integer repeats written out. */
+export function listText(list: RuleList<string>): string {
+  return [
+    ...list.lead,
+    ...(list.auto ? [`repeat(auto, ${list.auto.join(', ')})`] : []),
+    ...list.trail,
+  ].join(', ');
+}
+
 /**
  * What gap `i` of `n` takes of a list (4.6): with no auto repeat, the list
  * in turn; with one, the values before it for the first gaps, those after
