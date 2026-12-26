@@ -21154,6 +21154,8 @@ export function installDom(
       /** Hands what a page listened for on it, and set on it, to the window
        *  of the realm that takes over its frame (`__linkFrame`). */
       into: (global: Any) => void;
+      /** It was handed to such a realm, so no later document has it. */
+      given?: boolean;
     }
   >();
   /** Each frame's WindowProxy, and the frame each is of. */
@@ -21239,7 +21241,9 @@ export function installDom(
       // a window HTML would make new, where what it showed was no initial
       // `about:blank` (7.4.6.2): what a page kept of the one before is of
       // the document before
-      last.setDoc(doc, !wasInitial);
+      const kept = wasInitial && !last.given;
+      last.given = false;
+      last.setDoc(doc, !kept);
       last.initial = call('frameInitialBlank', frame._id) === true;
       const made = frameSessions.get(previous);
       if (made) {
@@ -21385,7 +21389,7 @@ export function installDom(
       // The first after the initial `about:blank` has that one's window,
       // which HTML keeps with all that was put on it (7.4.6.2)
       const target = frameTargets.get(previous);
-      if (target && !wasInitial) {
+      if (target && !kept) {
         target._handlers = Object.create(null);
         target._listeners = Object.create(null);
       }
@@ -76351,7 +76355,8 @@ export function installDom(
       // its first document after the initial `about:blank` has that one's
       // window (HTML 7.4.6.2): what a page listened for there, and what it
       // set on it, is the realm's from here
-      if (last && last.initial) {
+      if (last && last.initial && !last.given) {
+        last.given = true;
         try {
           last.into(global);
         } catch {
