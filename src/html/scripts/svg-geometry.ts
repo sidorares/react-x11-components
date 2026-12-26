@@ -1181,6 +1181,18 @@ function textBox(el: Element, measure: SvgMeasure): Box | null {
     }
     return box;
   }
+  // a `<tspan>`'s is where its text writes it, after what comes before it:
+  // laid out alone, it started at the text's corner (WPT's css/cssom-view/
+  // cssom-getBoundingClientRect-003)
+  if (root && root !== el) {
+    let box: Box | null = null;
+    for (const run of textRuns(root, measure)) {
+      let at: AnyNode | null = run.el;
+      while (at && at !== el) at = at.parent;
+      if (at) box = union(box, run.box);
+    }
+    return box;
+  }
   const pen: Pen = { x: 0, y: 0, box: null };
   const anchorOf = (at: Element): string => {
     for (let up: AnyNode | null = at; up; up = up.parent) {
@@ -1635,6 +1647,11 @@ export interface PlacedChar {
   shift: number;
   /** Whether it is in such a line. */
   central: boolean;
+  /** The `Text` it is of, and where it starts there and how long it is, in
+   *  UTF-16 code units. */
+  node: Text;
+  at: number;
+  units: number;
 }
 /** The text element an element of text is in. */
 function textRootOf(el: Element): Element | null {
@@ -1841,8 +1858,14 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
   if (!root) return [];
   const styles: ShapeStylesOf = (at) => measure.shape?.(at);
   // the characters, each with the elements around it
-  const chars: Array<{ ch: string; chain: Element[]; path: Element | null }> =
-    [];
+  const chars: Array<{
+    ch: string;
+    chain: Element[];
+    path: Element | null;
+    node: Text;
+    at: number;
+    units: number;
+  }> = [];
   let space = true;
   const collect = (
     at: Element,
@@ -1852,13 +1875,24 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     const keep = keepsSpace(at, styles);
     for (const kid of at.children) {
       if (kid instanceof Text) {
-        const data = keep
-          ? kid.data.replace(/[\t\n\r]/g, ' ')
-          : kid.data.replace(/[\n\r]/g, '').replace(/\t/g, ' ');
-        for (const ch of data) {
+        let at = 0;
+        for (const c of kid.data) {
+          const start = at;
+          at += c.length;
+          // a line break is no character of a text whose space collapses, and
+          // is a space in one that keeps it, as a tab is in either
+          if (!keep && (c === '\n' || c === '\r')) continue;
+          const ch = c === '\t' || c === '\n' || c === '\r' ? ' ' : c;
           if (ch === ' ' && space && !keep) continue;
           space = ch === ' ';
-          chars.push({ ch, chain, path });
+          chars.push({
+            ch,
+            chain,
+            path,
+            node: kid,
+            at: start,
+            units: c.length,
+          });
         }
       } else if (kid instanceof Element && !measure.hidden(kid)) {
         const on = tag(kid) === 'textpath' ? kid : path;
@@ -1949,7 +1983,12 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     property(e, 'direction');
     const key = `${ids.get(e)} ${text}`;
     let m = measured.get(key);
-    if (!m) measured.set(key, (m = measure.text(e, text)));
+    // a space alone is a line's end to a text engine, and of no width there:
+    // it is as wide as a space that ends no line
+    if (!m) {
+      m = measure.text(e, text === ' ' ? '\u00a0' : text);
+      measured.set(key, m);
+    }
     return m;
   };
   const texts: string[] = [];
@@ -2279,6 +2318,9 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
       hidden,
       shift: central ? 0 : shift,
       central,
+      node: chars[i].node,
+      at: chars[i].at,
+      units: chars[i].units,
     });
   }
   if (root === el) return out;
@@ -2322,6 +2364,52 @@ function needsPlacing(text: Element, measure: SvgMeasure): boolean {
     kids(el).some(said);
   // and a list would part a mark from what it combines with
   return said(text) || (placesChars(text) && /\p{M}/u.test(textOf(text)));
+}
+
+/**
+ * Where the parts of an SVG text's `Text`s a range holds are drawn, in the
+ * document's CSS pixels: a rectangle a run of characters on one line, each
+ * its em cell, through the text's matrices (CSSOM View 6.2). Null for a
+ * `Text` in no SVG text, or none of whose characters are laid out.
+ */
+export function svgTextRects(
+  parts: readonly { node: Text; from: number; to: number }[],
+  measure: SvgMeasure,
+): Box[] {
+  const placed = new Map<Element, PlacedChar[]>();
+  const out: Box[] = [];
+  for (const { node, from, to } of parts) {
+    const parent = node.parent;
+    const root = parent instanceof Element ? textRootOf(parent) : null;
+    if (!root) continue;
+    let chars = placed.get(root);
+    if (!chars) placed.set(root, (chars = placedChars(root, measure)));
+    const m = screenCtmOf(root, measure);
+    if (!m) continue;
+    let run: Box | null = null;
+    let last: PlacedChar | null = null;
+    for (const c of chars) {
+      if (c.node !== node || c.at + c.units <= from || c.at >= to) continue;
+      // past its path's end it is drawn nowhere, and a mark is in the cell
+      // of what it combines with
+      if (c.hidden || !(c.advance > 0)) continue;
+      const cell = charBox(c);
+      const [cos, sin] = turned(last?.heading ?? 0);
+      const follows: boolean =
+        !!last &&
+        last.turn === c.turn &&
+        Math.abs(last.x + last.advance * cos - c.x) < 0.01 &&
+        Math.abs(last.y + last.advance * sin - c.y) < 0.01;
+      if (run && !follows) {
+        out.push(through(m, run));
+        run = null;
+      }
+      run = union(run, cell);
+      last = c;
+    }
+    if (run) out.push(through(m, run));
+  }
+  return out;
 }
 
 /** `getBBox` (SVG 2, 8.10): what an element takes up in its own user units,
