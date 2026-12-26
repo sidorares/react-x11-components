@@ -451,7 +451,7 @@ test('a shadow tree keeps the sheets it adopted through a template, and lets go 
     '<div id="host"></div><template id="t"></template><iframe id="f"></iframe>',
     `var host = document.getElementById('host'), r = [];
      var root = host.attachShadow({ mode: 'open' });
-     root.innerHTML = '<b>x</b>';
+     root.innerHTML = '<b>x</b><style>b { color: rgb(1, 2, 3) }</style>';
      var sheet = new CSSStyleSheet();
      sheet.replaceSync('b { color: rgb(0, 0, 255) }');
      root.adoptedStyleSheets = [sheet];
@@ -477,7 +477,7 @@ test('a shadow tree keeps the sheets it adopted through a template, and lets go 
     '1 rgb(0, 0, 255)',
     1,
     '1 rgb(0, 0, 255)',
-    '0 rgb(0, 0, 0)',
+    '0 rgb(1, 2, 3)',
     true,
     '1 rgb(0, 0, 255)',
   ]);
