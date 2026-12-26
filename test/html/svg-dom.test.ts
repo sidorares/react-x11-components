@@ -492,7 +492,8 @@ test('a viewBox, a preserveAspectRatio and the enumerations reflect their attrib
     ),
     [
       '0 0 100 50',
-      '0 0 -10 5',
+      // a negative width is no `viewBox`, as Gecko and WebKit have it
+      '0 0 0 0',
       '0 0 0 0',
       '0 0 0 0',
       '8|2',
@@ -682,6 +683,21 @@ test("getComputedStyle answers SVG's properties for every element, from rules, s
       '5%',
       'rgb(0, 0, 0)',
     ],
+  );
+});
+
+test("a drawing's CSS animations are listed and sought as a box's are", async () => {
+  // no frame of the document's samples a shape, so `getAnimations()` listed
+  // one only where its style had been read (WPT's
+  // clip-path-animation-svg-zoom)
+  assert.deepEqual(
+    await run(
+      'const a = document.getAnimations(); const at = (ms) => { a[0].currentTime = ms; return getComputedStyle(a[0].effect.target).fill; };' +
+        'return [a.length, a[0].animationName, a[0].effect.target.id, a[1].effect.target.id, a[0].playState, at(500), at(250)];',
+      '<style>@keyframes k { from { fill: rgb(0, 0, 0) } to { fill: rgb(200, 100, 0) } } #a, #b { animation: k 1s linear paused }</style>' +
+        '<g id="b"><rect id="a" width="5" height="5"/></g>',
+    ),
+    [2, 'k', 'b', 'a', 'paused', 'rgb(100, 50, 0)', 'rgb(50, 25, 0)'],
   );
 });
 
@@ -1199,6 +1215,85 @@ test('a computed `d` is absolute, `23.` is no number, and a move alone is a poin
       '5,-6',
       'throws InvalidStateError',
       'throws InvalidStateError',
+    ],
+  );
+});
+
+test("a drawing's attributes keep SVG's case, for a script, a selector and a copy", async () => {
+  // HTML 13.2.6.1, "adjust SVG attributes": the parser kept them in lower
+  // case, so `getAttribute('viewBox')` was null and `setAttribute` made a
+  // second one beside it (html5lib's tests11, WPT's
+  // repeatcount-attribute-mutation); and a clone of what only its place says
+  // is SVG's was an unknown HTML element
+  assert.deepEqual(
+    await run(
+      'const g = document.getElementById("g"), $ = (q) => document.querySelectorAll(q).length;' +
+        'const r = [g.getAttribute("viewBox"), g.getAttribute("viewbox"), g.getAttributeNames().join()];' +
+        'g.setAttribute("preserveAspectRatio", "none"); g.removeAttribute("viewBox");' +
+        'r.push(g.outerHTML);' +
+        'g.setAttribute("viewBox", "0 0 5 5");' +
+        'r.push($("svg[viewBox]"), $(\'svg[viewBox="0 0 5 5"]\'), $("[viewBox$=\'9 9\']"), getComputedStyle(g).opacity);' +
+        'const c = document.getElementById("a").cloneNode(false), f = document.getElementById("f").cloneNode(true);' +
+        'r.push(c instanceof SVGElement, c.namespaceURI === NS, c.getAttribute("repeatCount"), f.firstElementChild.getAttribute("stdDeviation"));' +
+        'const m = document.getElementById("m"); r.push(m.getAttribute("definitionURL"), document.getElementById("d").getAttribute("viewbox"));' +
+        'return r;',
+      '<style>svg[viewBox$="5 5"] { opacity: 0.5 }</style>' +
+        '<svg id="g" viewBox="0 0 9 9" preserveaspectratio="xMinYMin"></svg>' +
+        '<animate id="a" REPEATCOUNT="2"/><filter id="f"><feGaussianBlur stddeviation="3"/></filter></svg>' +
+        '<math><mi id="m" definitionurl="u" viewbox="1">x</mi></math><div id="d" viewBox="2"></div><svg>',
+    ),
+    [
+      '0 0 9 9',
+      null,
+      'id,viewBox,preserveAspectRatio',
+      '<svg id="g" preserveAspectRatio="none"></svg>',
+      1,
+      1,
+      0,
+      '0.5',
+      true,
+      true,
+      '2',
+      '3',
+      'u',
+      '2',
+    ],
+  );
+});
+
+test("a drawing's <script> is SVG's, and XLink's href stays beside one in no namespace", async () => {
+  // WPT's svg/linking/scripted href-script-element-markup and
+  // xlink-href-compat: a parsed one was an HTMLScriptElement, with no
+  // animated `href`; and an `href` set in no namespace took the place of one
+  // XLink's has with no prefix
+  assert.deepEqual(
+    await run(
+      'const s = document.getElementById("sc"); const X = "http://www.w3.org/1999/xlink";' +
+        'const out = [s instanceof SVGElement, s.constructor.name, s.href.baseVal, [...document.scripts].includes(s), document.querySelector("script#sc") === s, s.type, s.fetchPriority];' +
+        'const a = make("a"); a.setAttributeNS(X, "href", "x"); out.push(a.href.baseVal);' +
+        'a.setAttributeNS(null, "href", "n"); out.push(a.href.baseVal, a.getAttributeNS(X, "href"), a.getAttributeNS(null, "href"), a.attributes.length);' +
+        'a.removeAttributeNS(null, "href"); out.push(a.href.baseVal, a.hasAttributeNS(X, "href"), a.hasAttributeNS(null, "href"));' +
+        'a.removeAttributeNS(X, "href"); out.push(a.href.baseVal, a.attributes.length); return out;',
+      '<script id="sc" type="text/none" href="a.js"></script></svg><svg>',
+    ),
+    [
+      true,
+      'SVGScriptElement',
+      'a.js',
+      false,
+      true,
+      'text/none',
+      'auto',
+      'x',
+      'n',
+      'x',
+      'n',
+      2,
+      'x',
+      true,
+      false,
+      '',
+      0,
     ],
   );
 });

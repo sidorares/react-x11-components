@@ -117,6 +117,16 @@ export class ScriptAnimations {
     return this._of.size > 0 && this._of.has(el);
   }
 
+  /** Whether anything in the tree under `root` has one. */
+  within(root: object): boolean {
+    for (const el of this._of.keys()) {
+      let at = (el as { parent?: object | null }).parent;
+      while (at && at !== root) at = (at as { parent?: object | null }).parent;
+      if (at) return true;
+    }
+    return false;
+  }
+
   /** An element's animations, or a pseudo-element's, in their composite
    *  order; null where it has none. */
   of(el: object, pseudo: string): readonly ScriptAnimation[] | null {
