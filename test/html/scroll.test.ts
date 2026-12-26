@@ -273,6 +273,41 @@ metric(
   },
 );
 
+test('a box with no area that is moved, or out of the flow, is nothing to scroll to', async () => {
+  // Chrome's numbers; WPT's css-display/run-in-contains-relpos-block-001
+  // has an empty relative block 3em across, and no window scrolls for it
+  const reach = async (inner: string) => {
+    const { el: node } = await renderScrolled(
+      '<!DOCTYPE html><style>body{margin:0}#s{width:200px;height:100px;' +
+        `position:relative;overflow:hidden}</style><div id="s">${inner}</div>`,
+      300,
+      400,
+    );
+    const state = node.scrollStateOf(el(node, 's'))!;
+    cleanup();
+    return [state.width, state.height];
+  };
+  const at = (style: string) => `<div style="${style}"></div>`;
+  const nested = (inner: string) => `<div style="height:10px">${inner}</div>`;
+  for (const inner of [
+    at('position:relative;left:48px;top:20px'),
+    nested(at('position:relative;left:48px')),
+    at('position:absolute;left:300px;top:200px;width:0;height:50px'),
+    at('position:absolute;left:300px;top:200px;width:50px;height:0'),
+    nested(at('transform:translate(48px,200px)')),
+  ]) {
+    assert.deepEqual(await reach(inner), [200, 100], inner);
+  }
+  // and what has an area is, however small, as is what the flow put there
+  assert.deepEqual(
+    await reach(
+      at('position:absolute;left:300px;top:200px;width:1px;height:1px'),
+    ),
+    [301, 201],
+  );
+  assert.deepEqual(await reach(at('width:0;height:250px')), [200, 250]);
+});
+
 test('the wheel over a field in a scroll container scrolls the container, and goes on to the page past its end', async () => {
   // the field's widget is mounted beside the document, where core's walk
   // out from it met nothing of the document's but the page's pane

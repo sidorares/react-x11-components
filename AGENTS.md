@@ -15135,6 +15135,8 @@ where they, collapsed with its own, end (`COLLAPSED_END`, which the flow
 loop notes as it collapses them). **Anything new that places such a child
 in a scroll container's flow notes it there**, or its own margin is
 counted again past the margin it collapsed with.
+A box with no area that is moved from where the flow put it, or is out of the
+flow, reaches nowhere, as Chrome has it.
 And **each child of a scroll container overflows as one rectangle, cut to
 its scroll origin's side** (`reachable`, Blink's
 `AdjustOverflowForScrollOrigin`): `reachOf` holds what it takes for a child

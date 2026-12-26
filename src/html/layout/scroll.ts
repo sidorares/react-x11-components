@@ -1214,6 +1214,12 @@ function reachOf(
     ) {
       const x2 = child.x + dx + child.width;
       const y2 = child.y + dy + child.height;
+      // one with no area that is not where the flow put it, being moved from
+      // there or out of it, is nowhere: an empty `<div>` 48px across by its
+      // `left` scrolled the window (Blink's ScrollableOverflowCalculator
+      // unites no empty rectangle; WPT's css-display/run-in-contains-
+      // relpos-block-001)
+      const area = child.width > 0 && child.height > 0;
       if (margins) {
         // its margin box, an end margin as it is: what the padding is past
         // — but where layout moved it, by a relative offset or by its
@@ -1251,7 +1257,7 @@ function reachOf(
         const marginTop = through ? 0 : child.marginTop;
         const marginBottom = through ? Math.max(0, end) : child.marginBottom;
         if (ox || oy) {
-          take(child.x + dx, child.y + dy, x2, y2, false, true);
+          if (area) take(child.x + dx, child.y + dy, x2, y2, false, true);
           take(
             child.x + dx - ox - Math.max(0, child.marginLeft),
             child.y + dy - oy - Math.max(0, marginTop),
@@ -1272,7 +1278,16 @@ function reachOf(
         if (child.marginRight < 0 || marginBottom < 0) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
         }
-      } else take(child.x + dx, child.y + dy, x2, y2, outOfFlow, true);
+      } else if (
+        area ||
+        !(
+          outOfFlow ||
+          child.style.position === 'relative' ||
+          transformed(child.style)
+        )
+      ) {
+        take(child.x + dx, child.y + dy, x2, y2, outOfFlow, true);
+      }
     }
     // an outside marker hangs off its item's border box, at its start, and
     // is scrollable overflow where it reaches past the container's end: a
