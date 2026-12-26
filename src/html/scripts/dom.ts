@@ -8379,6 +8379,22 @@ export function installDom(
     };
     requestFrame(tick);
   };
+  /** The user is scrolling from `target`, with the wheel or a key: a smooth
+   *  scroll under way of what is around it ends where it is (CSSOM View 7,
+   *  "abort an ongoing smooth scroll"), or its next step takes the user
+   *  back on its way. */
+  const userScrolls = (target: Any): void => {
+    if (!smoothRuns.size) return;
+    const doc = target.nodeType === 9 ? target : target.ownerDocument;
+    for (const key of [...smoothRuns.keys()]) {
+      if (key !== doc?.documentElement && !key.contains?.(target)) continue;
+      smoothRuns.delete(key);
+      smoothEnded(key);
+    }
+  };
+  /** The keys that scroll where nothing else takes them. */
+  const SCROLL_KEYS =
+    /^(?:Arrow(?:Up|Down|Left|Right)|Page(?:Up|Down)|Home|End| )$/;
   /** A scroll happened: the next frame comes soon. */
   const nudgeFrames = (): void => {
     quietFrames = 0;
@@ -73970,7 +73986,7 @@ export function installDom(
         return true;
       case 'wheel': {
         const v = viewport();
-        return dispatch(
+        const go = dispatch(
           target,
           trusted(
             new WheelEvent('wheel', {
@@ -73987,6 +74003,8 @@ export function installDom(
             }),
           ),
         );
+        if (go) userScrolls(target);
+        return go;
       }
       case 'contextmenu': {
         const v = viewport();
@@ -74076,6 +74094,12 @@ export function installDom(
         if (editForKey(target, e)) return false;
         // an arrow up or down steps a number field
         if (numberStepKey(target, e)) return false;
+        if (
+          SCROLL_KEYS.test(key) &&
+          !/^(?:input|textarea|select)$/i.test(target.localName ?? '')
+        ) {
+          userScrolls(target);
+        }
         // and in a field the widget's, once the page has been told of it
         return fieldKey(target, e, since);
       }

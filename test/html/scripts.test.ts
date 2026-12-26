@@ -11955,6 +11955,35 @@ test("a page's scroll of the viewport there and back in one task is told, scroll
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'scroll|end');
 });
 
+test("the user's wheel ends a smooth scroll under way, where the page lets it scroll", async () => {
+  // CSSOM View 7 (WPT's css/cssom-view/user-scroll-interrupts-smooth-scroll,
+  // whose key starts one in its own `keydown` too): it went on to its end
+  // against the user
+  const doc = await hosted(
+    '<body style="margin: 0; height: 5000px"><p id="out"></p><script>' +
+      'var said = document.getElementById("out"), keep = false;' +
+      'addEventListener("wheel", function (e) {' +
+      '  if (keep) e.preventDefault();' +
+      '  scrollTo({ top: 1000, behavior: "smooth" });' +
+      '  var n = 0; requestAnimationFrame(function f() {' +
+      '    if (++n < 60 && scrollY < 1000) return requestAnimationFrame(f);' +
+      '    said.textContent += (scrollY < 1000 ? "ended" : "there") + "|";' +
+      '    scrollTo(0, 0); keep = true;' +
+      '  });' +
+      '}, { passive: false });</script>',
+    { pane: 300 },
+  );
+  const node = doc.view as unknown as DrawnNode;
+  const at = { dx: 0, dy: 100 - node.abs.height / 2, deltaY: 1 };
+  await act(async () => fireEvent.wheel(node, at));
+  assert.equal(await settled(doc, 'out', (t) => t !== '', 8000), 'ended|');
+  await act(async () => fireEvent.wheel(node, at));
+  assert.equal(
+    await settled(doc, 'out', (t) => t.length > 6, 8000),
+    'ended|there|',
+  );
+});
+
 test('a scroll container scrolls as a script sets it, reads back where it is, and is told its scroll', async () => {
   const doc = await hosted(
     '<style>body{margin:0}#s{height:100px;overflow:auto;border:2px solid;padding:3px}' +
