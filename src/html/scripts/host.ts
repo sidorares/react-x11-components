@@ -5971,6 +5971,18 @@ export class DomHost {
     return this._origin() === 'null' && !/^file:/i.test(this.url);
   }
 
+  /** Whose code is opening a document of this realm's (HTML 8.4.2, the
+   *  entry document): the window around this one while another realm's code
+   *  reaches in, whichever realm's code is running for a window with none
+   *  around it, which its opener writes into, and else this one. */
+  private _openedFrom(): DomHost {
+    if (this.entries?.running !== false) return this;
+    if (this.frameParent) return this.frameParent;
+    const running = incumbentEntries();
+    const by = running && ENTRY_HOSTS.get(running);
+    return by && !by._disposed ? by : this;
+  }
+
   /** Which opaque origin this document has, or null for one of a scheme, a
    *  host and a port: what two documents of no address's origin compare. */
   get opaqueOrigin(): object | null {
@@ -13692,11 +13704,17 @@ export class DomHost {
       'openAllowed',
       function (op, a, b, c, d) {
         const doc = this._node(a);
-        const entry =
-          this.entries?.running === false && this.frameParent
-            ? this.frameParent
-            : this;
+        const entry = this._openedFrom();
         if (entry === this || !(doc instanceof Document)) return true;
+        // an opaque origin is one with itself: a sandbox's, which the
+        // `about:blank` of a window it opened shares
+        if (
+          doc === this.document &&
+          this.creatorOrigin &&
+          this.creatorOrigin === entry.opaqueOrigin
+        ) {
+          return true;
+        }
         const origin = this._originOfDocument(doc);
         return origin !== 'null' && origin === entry._origin();
       },
@@ -13732,13 +13750,18 @@ export class DomHost {
     // another realm's code reaches in, as `openAllowed` reads it, else ''
     // where it is this realm's own, whose URL stays
     [
-      'openEntryUrl',
+      'openAtEntry',
       function (op, a, b, c, d) {
-        const entry =
-          this.entries?.running === false && this.frameParent
-            ? this.frameParent
-            : this;
-        return entry === this ? '' : entry.url;
+        // no window's initial `about:blank` any more (step 10)
+        this.windows?.wrote();
+        const entry = this._openedFrom();
+        if (entry === this) return '';
+        // of one origin with it (`openAllowed`), which an `about:blank` has
+        // of what made it: its base is its own address from here
+        this.url = entry.url.split('#')[0];
+        this.creator = null;
+        if (this._ruleSets.size) this._speculateSoon();
+        return this.url;
       },
     ],
     // what `document.domain` reads: the domain it was set to, else its
@@ -16935,20 +16958,6 @@ export class DomHost {
           null,
         );
         return made ?? false;
-      },
-    ],
-    // what a page writes into the `about:blank` a window opened with: read
-    // back as it is written, and the scripts in it run at the end
-    [
-      'writeWindow',
-      function (op, a, b, c, d) {
-        const markup = text(a);
-        this.windows?.wrote();
-        if (!b) this._fill(this.document, markup);
-        else if (/<script/i.test(markup)) {
-          this._replaceAll(this.document, this._htmlTree(markup, true));
-        }
-        return null;
       },
     ],
     [

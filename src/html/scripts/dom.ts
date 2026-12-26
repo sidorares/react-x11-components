@@ -37574,10 +37574,6 @@ export function installDom(
       if (lineFeed) text += '\n';
       notXml(this, method);
       refuseMarkupInsertion(this, method);
-      if (this === document && WINDOWS?.blank()) {
-        WINDOWS.write(this, text);
-        return;
-      }
       if (this !== document) {
         // a document of the page's own, a frame's among them: what is
         // written since `open` is its markup at `close`, and a write to
@@ -37725,17 +37721,18 @@ export function installDom(
         this === document &&
         this._written == null &&
         this._ready !== 'loading' &&
-        !this._parserAborted &&
-        !WINDOWS?.blank()
+        !this._parserAborted
       ) {
         // the realm's own document, its parse over: emptied and its
         // listeners erased, its markup what is written until `close`
         // (HTML 8.4.2). One still being parsed is left to its parser, as
         // `open` from a script it runs does nothing there.
         // At the address of the entry document, with its fragment null,
-        // where another realm's code opened it (HTML 8.4.2, step 12)
-        const entryUrl = String(call('openEntryUrl') ?? '');
-        if (entryUrl) call('setLocation', entryUrl.split('#')[0]);
+        // where another realm's code opened it (HTML 8.4.2, step 12), its
+        // entry with it, or a fragment of it was another document
+        const at = String(call('openAtEntry') ?? '');
+        if (at) currentOf(pageSession.session).url = at;
+        WINDOWS?.opened();
         this._written = '';
         this._parsing = undefined;
         eraseListeners(this);
@@ -37747,15 +37744,6 @@ export function installDom(
     close(): void {
       notXml(this, 'close');
       refuseMarkupInsertion(this, 'close');
-      if (this === document && WINDOWS?.blank()) {
-        WINDOWS.wrote(this);
-        // a window's `about:blank` has completely loaded already, and what
-        // is written there is put in its place with no load of its own, so
-        // a refresh the markup declares runs from here (HTML 4.2.5.3, the
-        // refresh state's "shared declarative refresh steps")
-        declarativeRefresh(document, pageSession.session, navigation);
-        return;
-      }
       if (this._written == null) return;
       if (this === document) {
         const markup = this._written;
@@ -77001,7 +76989,6 @@ export function installDom(
       windowName = name;
     },
     encodingParse,
-    setTimer,
   });
   // a frame of this page's runs in its own realm: its window here is that
   // realm's global from now on
