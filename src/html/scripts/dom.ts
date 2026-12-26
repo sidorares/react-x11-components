@@ -36667,9 +36667,11 @@ export function installDom(
     // the focus in its shadow tree (HTML 6.6.5, DocumentOrShadowRoot)
     get activeElement(): Any {
       const focused = focusedIn(this);
-      if (!focused) return this.body;
-      const seen = retargetTo(focused, this);
-      return seen && seen.getRootNode() === this ? seen : this.body;
+      const seen = focused && retargetTo(focused, this);
+      if (seen && seen.getRootNode() === this) return seen;
+      // the body, or the root of a document with none: an SVG document's
+      // `<svg>` (HTML 6.6.6)
+      return this.body ?? this.documentElement;
     }
     // the root, or in quirks mode the body where it scrolls nothing of
     // its own, and else nothing (CSSOM View 7)
