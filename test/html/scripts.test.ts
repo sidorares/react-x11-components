@@ -35061,10 +35061,16 @@ test("a frame in a realm of its own has the page's own window for its parent and
         'parent.postMessage(["hi", new Blob(["b"])], "*", [c.port2]);</script>',
     },
   );
-  await waitFor(() => {
-    assert.equal(doc.text('page', 'out'), 'true|true|true|true|hi|true');
-    assert.equal(doc.text('page', 'said'), 'back');
-  });
+  const said = await until(
+    () => doc.text('page', 'said'),
+    (t) => t !== '',
+  );
+  assert.equal(
+    doc.text('page', 'out'),
+    'true|true|true|true|hi|true',
+    doc.logs.join('\n'),
+  );
+  assert.equal(said, 'back');
 });
 
 test('a frame in a realm of its own is shown after its load, and the document it leaves for another is asked first and unloads in that realm as it goes', async () => {
