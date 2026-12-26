@@ -161,6 +161,17 @@ interface TreeNode {
   children?: TreeNode[];
 }
 
+/** A navigation's sender under a link's own referrer policy, which goes over
+ *  its document's: `no-referrer` hands no address over at all, and '' leaves
+ *  the sender as it is. */
+export function referredUnder<
+  T extends { referrer?: string | null; referrerPolicy?: ReferrerPolicy },
+>(source: T, policy: ReferrerPolicy): T {
+  if (!policy) return source;
+  if (policy === 'no-referrer') return { ...source, referrer: null };
+  return { ...source, referrerPolicy: policy };
+}
+
 /** What a link's navigation is made under (HTML 7.4.2.2, "follow the
  *  hyperlink"): `no-referrer` where its `rel` says `noreferrer`, else its
  *  `referrerpolicy`. '' for none. */

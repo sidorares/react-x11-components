@@ -790,6 +790,32 @@ test('noopener and noreferrer open a tab, and hand nothing back', async () => {
   assert.deepEqual(s.tabs, [`${APP}a`, `${APP}b`]);
 });
 
+test("a window a link opens is asked for under the link's own referrer policy", async () => {
+  // HTML 4.6.4: one of the page's group, whose host reads its sender
+  const s = await scene(
+    pressed(`
+      ['', 'referrerpolicy="origin"', 'referrerpolicy="no-referrer"'].forEach(function (said, i) {
+        document.body.insertAdjacentHTML('beforeend',
+          '<a target="_blank" rel="opener" ' + said + ' href="${APP}w' + i + '"></a>');
+        document.body.lastElementChild.click();
+      });
+      console.log('done');
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  await s.until('done');
+  assert.deepEqual(
+    s.popups.map((p) => [p.source?.referrer ?? null, p.source?.referrerPolicy]),
+    [
+      [APP, ''],
+      [APP, 'origin'],
+      [null, ''],
+    ],
+  );
+});
+
 test('an invalid address throws, as HTML has it', async () => {
   const s = await scene(
     pressed(`

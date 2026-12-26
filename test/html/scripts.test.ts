@@ -16343,6 +16343,33 @@ test("a window's document is referred by what sent the window there, and a tab o
   );
 });
 
+test("a link a script clicks opens a tab under the link's own referrer policy", async () => {
+  // HTML 4.6.4 and 7.4.2.2 (WPT's mathml/relations/html5-tree/a-rel-policy):
+  // `rel=noreferrer` was dropped on the way to the host
+  const doc = await hosted(
+    `<a target="_blank" href="${PAGE}?a"></a>
+     <a target="_blank" rel="noreferrer" href="${PAGE}?b"></a>
+     <a target="_blank" rel="noopener opener noreferrer" href="${PAGE}?c"></a>
+     <a target="_blank" referrerpolicy="origin" href="${PAGE}?d"></a>
+     <a target="_blank" referrerpolicy="no-referrer" href="${PAGE}?e"></a>
+     <script>
+       document.querySelectorAll('a').forEach(function (a) { a.click(); });
+     </script>`,
+  );
+  await settle();
+  assert.deepEqual(
+    doc.tabs.map((t) => [t?.referrer ?? null, t?.referrerPolicy]),
+    [
+      [PAGE, ''],
+      [null, ''],
+      [null, ''],
+      [PAGE, 'origin'],
+      [null, ''],
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a file input set to a FileList holds the File objects it was given, which its entry list hands back', async () => {
   // HTML 4.10.5.4 and 4.10.21.4 (WPT's constructing-form-data-set): the
   // files were made again from what the host held, and another File came

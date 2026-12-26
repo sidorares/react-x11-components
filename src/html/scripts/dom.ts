@@ -62137,6 +62137,7 @@ export function installDom(
           target,
           anchor.getAttribute('rel') ?? '',
           userInitiated,
+          linkReferrerPolicy({ sourceElement: anchor }),
         );
       }
       const href = address();

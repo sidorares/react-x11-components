@@ -117,12 +117,14 @@ export interface WindowInternals {
   write(document: unknown, text: string): void;
   /** `document.close`, of that document. */
   wrote(document: unknown): void;
-  /** A link goes to a target that is no frame: whether that was seen to. */
+  /** A link goes to a target that is no frame, under the referrer policy of
+   *  its own it has: whether that was seen to. */
   follow(
     href: string,
     target: string,
     rel: string,
     userInitiated: boolean,
+    policy: string,
   ): boolean;
   /** Where this window's features put it, across or down. */
   screen(across: boolean): number;
@@ -671,7 +673,7 @@ export function installWindows(deps: WindowDeps): WindowInternals {
       call('windowName', name);
     },
     blank: () => isBlank,
-    follow(href, target, rel, userInitiated) {
+    follow(href, target, rel, userInitiated, policy) {
       const keyword = target.toLowerCase();
       if (keyword === '_parent' || keyword === '_top') {
         const win = keyword === '_top' ? G.top : G.parent;
@@ -682,11 +684,11 @@ export function installWindows(deps: WindowDeps): WindowInternals {
       // a new window is made for it, which spends the window's activation,
       // as a popup does (HTML 7.3.1.7, "rules for choosing a navigable")
       if (keyword === '_blank') deps.consumeActivation();
-      if (call('windowFollow', href, target, rel) === true) return true;
+      if (call('windowFollow', href, target, rel, policy) === true) return true;
       // a link a script clicked has no point for the host to find it by, so
       // a new tab is asked for here
       if (userInitiated) return false;
-      call('windowTab', href, false, target);
+      call('windowTab', href, policy, target);
       return true;
     },
     screen: (across) => (across ? screenLeft : screenTop),
