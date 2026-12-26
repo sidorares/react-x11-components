@@ -187,6 +187,12 @@ export function blobModuleAllowed(blobType: string, type: ModuleType): boolean {
   return !blockedByType([['content-type', blobType]], true, type);
 }
 
+/** What a server puts before JSON so that no other origin's `<script>` can
+ *  read it, which is no script whatever type it says it is (CORB, "sniffing
+ *  for JSON parser breakers"): blocked, where a page heard its syntax
+ *  error. */
+const JSON_BREAKER = /^\s*(?:\)\]\}'|\{\}\s*&&)/;
+
 /**
  * What a document of `origin` may have of a script it asked for at `asked`:
  * null where it may not run, and otherwise its text and whether its errors
@@ -212,7 +218,11 @@ export function judgeScript(
   // another origin's address is no longer, wherever it landed
   const way = wayOf(asked, came);
   if (cameOwn(way, origin)) return { text, muted: false };
-  if (!cors) return orbBlocksHtml(headers, text) ? null : { text, muted: true };
+  if (!cors) {
+    return orbBlocksHtml(headers, text) || JSON_BREAKER.test(text)
+      ? null
+      : { text, muted: true };
+  }
   if (!headers) return module ? null : { text, muted: true };
   // asked for in nobody's name, where the way left the origin through
   // another (Fetch 3.1.5, "redirect-tainted origin")

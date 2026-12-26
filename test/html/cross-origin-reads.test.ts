@@ -809,6 +809,12 @@ test("another origin's script with no CORS that is HTML by its type and its star
     judged("<!-- comment --> <script type='text/javascript'>", 'text/html'),
   );
   assert.ok(judged('var x = 1;', 'text/html'));
+  // and what guards JSON from being read so is no script under any type
+  // (WPT's script-resource-with-json-parser-breaker)
+  for (const guard of [")]}'", '{}&&', '{} &&']) {
+    assert.equal(judged(`${guard}\n{"a":1}`, 'application/javascript'), null);
+    assert.ok(judged(`${guard}\n{"a":1}`, 'text/plain', 'anonymous'));
+  }
   // what starts as HTML under another type, or asked for with CORS, runs
   assert.ok(judged(page, 'text/plain'));
   assert.ok(judged(page, 'text/html', 'anonymous'));
