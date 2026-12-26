@@ -3703,6 +3703,25 @@ metric(
   },
 );
 
+metric('word-spacing goes after the marks on a space', async () => {
+  // the two are one letter (CSS Text 3, 7.1), so the engine puts the room
+  // after the mark: between them, a mark drawn over the space was moved
+  // off it by the whole of the word-spacing (WPT's
+  // word-spacing-combining-mark-001)
+  const { node } = await render(
+    '<style>body{margin:0}p{margin:0;word-spacing:20px}</style>' +
+      '<p id="p">a \u0301b c</p>',
+  );
+  const [line] = linesOf(view(node), 'p');
+  const spaced = line.texts.flatMap((text) =>
+    text.layout.lines[text.layoutLine].runs
+      .map((run) => (run as unknown as { span?: TextRun }).span)
+      .filter((span) => span?.letterSpacing)
+      .map((span) => span!.text),
+  );
+  assert.deepStrictEqual([...new Set(spaced)], [' \u0301', ' ']);
+});
+
 metric(
   'text that may break between any two letters is as narrow as its widest letter',
   async () => {
