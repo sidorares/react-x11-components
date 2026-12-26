@@ -12377,6 +12377,8 @@ function justifiedRuns(
     const ends =
       i === lines.length - 1 || text[end - 1] === '\n' || text[end] === '\n';
     if (!(ends ? last : rest)) continue;
+    // the break itself is no letter to share room with
+    if (text[end - 1] === '\n') end -= 1;
     while (
       end > line.start &&
       (text[end - 1] === ' ' ||
@@ -12618,6 +12620,7 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
     if (!runs || !line) continue;
     const all = runs.map((run) => run.text).join('');
     let end = line.end;
+    if (all[end - 1] === '\n') end -= 1;
     while (end > line.start && isSeparator(all.charCodeAt(end - 1))) end -= 1;
     // and the spaces it ends on, before what follows it on the line
     let to = end;

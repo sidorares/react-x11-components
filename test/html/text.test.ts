@@ -401,6 +401,8 @@ metric(
     const cases: [string, string, number[]][] = [
       // how many shares are ahead of each character, and then in all
       ['\u6771\u4eac\u90fd', '', [0, 1, 2, 2]],
+      // the break a line ends at is no letter
+      ['\u6771\u4eac<br>x', '', [0, 1, 1]],
       ['a\u6771b', '', [0, 1, 2, 2]],
       ['a \u6771', '', [0, 0, 1, 1]],
       ['\u6771\u2066\u4eac\u90fd\u2069', '', [0, 1, 2, 2]],
