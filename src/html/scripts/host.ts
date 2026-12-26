@@ -4243,6 +4243,19 @@ type Pseudos = Record<
 >;
 
 /** What an entry into the page answers: the engine's `call`. */
+/** A module's fetch options as the runner hands them to the engine, which
+ *  keeps them by module (`ModuleReferrer`): the element of its graph's root,
+ *  whose CORS setting and nonce its imports are fetched with, and the
+ *  referrer policy they are fetched under — the root's `referrerpolicy`, or
+ *  what a module's response set in its place. */
+export interface ModuleOptions {
+  element: Element | null;
+  policy: string;
+  /** A module preload's `integrity`, which its own body is held to and
+   *  nothing it imports is. */
+  integrity?: string;
+}
+
 export interface Entries {
   call(entry: string, input: unknown): Primitive;
   /** Host work that makes several entries in a row, run under one watchdog
@@ -4285,7 +4298,11 @@ export interface Entries {
   readonly frozen?: boolean;
   /** A module preload's module, fetched into the realm's module map
    *  (`ScriptEngine.preloadModule`): whether it came. */
-  preloadModule?(url: string, type?: ModuleType): Promise<boolean>;
+  preloadModule?(
+    url: string,
+    type?: ModuleType,
+    options?: ModuleOptions,
+  ): Promise<boolean>;
 }
 
 /**
@@ -23737,6 +23754,8 @@ export class DomHost {
       void Promise.resolve().then(() => tell('error'));
       return;
     }
+    // one whose `media` holds nowhere is no preload (`hostPreload`)
+    if (sheetConditions(el.attribs.media ?? '') === false) return;
     let url: string;
     try {
       url = this._resolve(href);
@@ -23750,7 +23769,14 @@ export class DomHost {
       // of the module type its `as` names: `json`, `style` and `text` are
       // a JSON, a CSS and a text module's, and any other a script's
       const type = MODULE_PRELOAD_TYPES[as] ?? 'javascript';
-      preload.call(this.entries, url, type).then(
+      // under the link's `crossorigin`, `nonce`, `integrity` and
+      // `referrerpolicy` (HTML 4.6.7.13, its script fetch options)
+      const options = {
+        element: el,
+        policy: '',
+        integrity: el.attribs.integrity ?? '',
+      };
+      preload.call(this.entries, url, type, options).then(
         (came) => tell(came ? 'load' : 'error'),
         () => tell('error'),
       );
