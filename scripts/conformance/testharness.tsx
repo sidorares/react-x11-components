@@ -83,6 +83,7 @@ import { act, fakeVideoCodecs, renderX11 } from 'react-x11/test';
 import type { RenderX11Options, RenderX11Result } from 'react-x11/test';
 import type { Element } from 'domhandler';
 import { Element as DomElement } from 'domhandler';
+import * as DomUtils from 'domutils';
 
 import {
   CookieJar,
@@ -105,6 +106,7 @@ import {
   useHtmlHandle,
 } from '../../src/html/index.js';
 import { MemoryIndexedDB } from '../../src/html/scripts/idb-memory.js';
+import { dispositionOf } from '../../src/html/download.js';
 import { WebFonts } from '../../src/html/fonts.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
 import {
@@ -403,7 +405,40 @@ let harness: RenderX11Result | null = null;
  *  WebDriver acts in the window the element it is handed is in, and each
  *  window a page opens is drawn beside the test's, outside its window, where
  *  no pointer reaches. */
-let fronting: ((url: string | null) => void) | null = null;
+let fronting: ((url: string | null, asking: Asking | null) => boolean) | null =
+  null;
+
+/** The window a command came from: its tab id, null for the test's, its
+ *  handle, and the address of the document in it that asked. */
+interface Asking {
+  tab: number | null;
+  handle: HtmlHandle;
+  client: string | undefined;
+}
+
+/**
+ * Where a frame of another origin that asks for a pointer is in its window:
+ * WebDriver's viewport is the frame's own there, and the vendor script in it
+ * can read nothing of the window around it. Null where no frame of the
+ * window's document was sent to the address.
+ */
+function frameCorner(asking: Asking): { x: number; y: number } | null {
+  const doc = asking.handle.document;
+  const client = asking.client?.split('#')[0];
+  if (!doc || !client) return null;
+  const base = asking.handle.base ?? undefined;
+  for (const frame of DomUtils.getElementsByTagName('iframe', doc, true)) {
+    let src: string;
+    try {
+      src = new URL(frame.attribs.src ?? '', base).href.split('#')[0];
+    } catch {
+      continue;
+    }
+    const rect = src === client ? asking.handle.elementRect(frame) : null;
+    if (rect) return { x: rect.x, y: rect.y };
+  }
+  return null;
+}
 /** The test's windows as WebDriver reaches them: `create_window` opens one
  *  at `about:blank` and answers its handle, and `navigate` loads an address
  *  in the window a handle names, or the one that shows `at` (a
@@ -449,6 +484,7 @@ function Run(props: {
       popup?: HtmlPopup;
       name?: string;
       source?: HtmlNavigationSource;
+      driver?: boolean;
     }[]
   >([]);
   /** A popup's content size after `resizeTo`, keyed by the tab id. */
@@ -461,7 +497,10 @@ function Run(props: {
   /** Each opened window's session, for the address it shows. */
   const sessions = useRef(new Map<number, HtmlSessionHistory>());
   if (props.page === current) {
-    fronting = (url) => {
+    // the window a URL is shown in, or the one that asked where the URL is a
+    // frame's of another origin in it, whose top it cannot name; whether it
+    // was a window's
+    fronting = (url, asking) => {
       const bare = (u: string) => u.split('#')[0];
       let id: number | null = null;
       if (url !== null) {
@@ -469,9 +508,13 @@ function Run(props: {
           const at = session.current?.url;
           if (at && bare(at) === bare(url)) id = tab;
         }
-        if (id === null) return;
+        if (id === null) {
+          if (asking) setFront(asking.tab);
+          return false;
+        }
       }
       setFront(id);
+      return true;
     };
   }
   const add = (
@@ -479,10 +522,12 @@ function Run(props: {
     popup?: HtmlPopup,
     name?: string,
     source?: HtmlNavigationSource,
+    /** Whether WebDriver made it, and no page. */
+    driver = false,
   ) => {
     count.current += 1;
     const id = count.current;
-    setOpened((all) => [...all, { id, url, popup, name, source }]);
+    setOpened((all) => [...all, { id, url, popup, name, source, driver }]);
     return id;
   };
   const open = (url: string, name?: string, source?: HtmlNavigationSource) => {
@@ -494,7 +539,8 @@ function Run(props: {
   const loaders = useRef(new Map<number, (url: string) => void>());
   if (props.page === current) {
     windows = {
-      create: () => `window-${add('about:blank')}`,
+      create: () =>
+        `window-${add('about:blank', undefined, undefined, undefined, true)}`,
       navigate: (url, handle, at) => {
         let id: number | null = handle
           ? Number(/^window-(\d+)$/.exec(handle)?.[1] ?? NaN)
@@ -554,6 +600,7 @@ function Run(props: {
     name?: string,
     id?: number,
     source?: HtmlNavigationSource,
+    driver = false,
   ) =>
     h(Tab, {
       onSession:
@@ -563,6 +610,7 @@ function Run(props: {
       onLoader: (load: (url: string) => void) =>
         loaders.current.set(id ?? 0, load),
       first,
+      id,
       network: props.network,
       page: props.page,
       main,
@@ -572,6 +620,7 @@ function Run(props: {
       close,
       name,
       source,
+      driver,
     });
   return h(
     'box',
@@ -596,7 +645,7 @@ function Run(props: {
     ),
     // beside the test's window, where nothing is drawn: a window of its
     // own size, which its documents are laid out in
-    ...opened.map(({ id, url, popup, name, source }) =>
+    ...opened.map(({ id, url, popup, name, source, driver }) =>
       h(
         'box',
         {
@@ -616,7 +665,7 @@ function Run(props: {
         h(
           'box',
           { style: { flexDirection: 'column', flexGrow: 1 } },
-          tab(false, url, popup, () => closed(id), name, id, source),
+          tab(false, url, popup, () => closed(id), name, id, source, driver),
         ),
       ),
     ),
@@ -701,6 +750,8 @@ function follow(
  */
 function Tab(props: {
   first: Loaded | string;
+  /** Its tab id, where it is no window of the test's. */
+  id?: number;
   network: HtmlNetwork;
   page: Current;
   main: boolean;
@@ -714,6 +765,8 @@ function Tab(props: {
   name?: string;
   /** The document a tab was opened from. */
   source?: HtmlNavigationSource;
+  /** Whether WebDriver made the window. */
+  driver?: boolean;
   /** Hears the window's session, as it is made. */
   onSession?: (session: HtmlSessionHistory) => void;
   /** Hears how the window loads an address as its user would. */
@@ -849,17 +902,25 @@ function Tab(props: {
         shown: n,
       }));
     };
+    // a window a sandbox opened with no `allow-downloads` cancels what would
+    // be saved, and stays as it was (WPT's
+    // iframe_sandbox_anchor_download_block_downloads)
+    let cancelled = false;
     void (
       url === 'about:blank'
         ? Promise.resolve(blank)
         : network.html(url, {
             post: post ? { ...post, from: session.current?.url ?? url } : null,
             source,
+            ...(popup?.downloads === false && {
+              refuse: (response) =>
+                (cancelled = dispositionOf(response.disposition).attachment),
+            }),
           })
     )
       .then(show)
       .catch((error) => {
-        if (page !== current) return;
+        if (page !== current || cancelled) return;
         if (page.errors.length < 8) {
           page.errors.push(`navigation to ${url}: ${String(error)}`);
         }
@@ -976,10 +1037,11 @@ function Tab(props: {
       prefetch: (request) => network.prefetch(request),
       ...(popup && { popup }),
       ...(props.name && { windowName: props.name }),
-      // a tab a script opened with no opener is its own to close, and the
-      // test's window is the harness's
-      close: () => {
-        if (main) return false;
+      // a tab a script opened with no opener is its own to close, one
+      // WebDriver made only while its session has the one entry (HTML
+      // 7.2.2.1, "script-closable"), and the test's window is the harness's
+      close: (alone) => {
+        if (main || (props.driver && !alone)) return false;
         props.close?.();
         return true;
       },
@@ -1018,6 +1080,10 @@ function Tab(props: {
       canPlayType: canPlayMedia,
       clipboard: page.clipboard,
       notifications: page.notifications,
+      // the runner's process holds nothing but WPT's: its jars, its caches
+      // and every page it shows are the tests' (docs/prd-cross-origin-
+      // isolation.md, "The conformance runner may grant it as it is")
+      crossOriginIsolation: 'concrete',
       // a browser keeps a screen on, which here is nobody's to keep
       wakeLock: async () => () => {},
       // a Picture-in-Picture window, as a browser wptrunner drives opens
@@ -1114,7 +1180,11 @@ function Tab(props: {
       fetch: (request, signal) => {
         const path = request.url.replace(/^[a-z]+:\/\/[^/]+/i, '');
         if (path.startsWith('/__testdriver__/')) {
-          return driver(path.slice('/__testdriver__/'.length), request.body)
+          return driver(path.slice('/__testdriver__/'.length), request.body, {
+            tab: props.id ?? null,
+            handle: handleOf,
+            client: request.client,
+          })
             .then((answer) => answer)
             .catch((error) => JSON.stringify({ error: String(error) }))
             .then((body) => ({
@@ -1122,7 +1192,12 @@ function Tab(props: {
               status: 200,
               statusText: 'OK',
               redirected: false,
-              headers: [['content-type', 'application/json']],
+              // a sandboxed frame drives the pointer too, from an origin of
+              // none
+              headers: [
+                ['content-type', 'application/json'],
+                ['access-control-allow-origin', '*'],
+              ],
               body,
               type: 'basic' as const,
             }));
@@ -1181,6 +1256,10 @@ function Tab(props: {
       key: n,
       source: doc.source,
       contentType: doc.contentType,
+      // the bars wpt.fyi's browsers run the suite with, which take room:
+      // WPT's scrollbar tests measure it
+      scrollbars:
+        process.env.WPT_SCROLLBARS === 'overlay' ? 'overlay' : 'classic',
       charset: doc.charset,
       partial: false,
       ...(main && display && { foldingScreen: display }),
@@ -1217,8 +1296,31 @@ function Tab(props: {
       },
       // a link activated in a window the test opened goes where it says, as
       // that window's own navigation: only the test's window keeps its
-      // document, or the harness that reports for it would go
-      ...(!main && { onLink: (href: string) => load(href) }),
+      // document, or the harness that reports for it would go. One aimed at
+      // a new window opens it from either: a script's `click()` reaches
+      // `navigate` as a tab, and a user's press this (WPT's
+      // target_blank_useractivation)
+      onLink: (href, ev) => {
+        let link = handleOf.elementAt(ev.x, ev.y);
+        while (link && link.name !== 'a' && link.name !== 'area') {
+          link = link.parent?.type === 'tag' ? (link.parent as Element) : null;
+        }
+        if (/^_blank$/i.test(link?.attribs.target ?? '')) props.open(href);
+        else if (!main) load(href);
+      },
+      // what a page has saved is read to its end and kept nowhere, which is
+      // all a server that waits for it hears of a browser's download (WPT's
+      // iframe_sandbox_anchor_download_allow_downloads)
+      onDownload: (request) => {
+        void (async () => {
+          const file = await network.download(
+            request,
+            new AbortController().signal,
+            session.current?.url ?? null,
+          );
+          for await (const _ of file.body);
+        })().catch(() => {});
+      },
       scripts,
       onLoaded: () => {
         if (!main) return;
@@ -1559,7 +1661,11 @@ async function webauthnCommand(
   throw new Error('invalid argument');
 }
 
-async function driver(what: string, body: string | null): Promise<string> {
+async function driver(
+  what: string,
+  body: string | null,
+  asking: Asking | null = null,
+): Promise<string> {
   if (what === 'minimize' || what === 'restore') {
     // a driver is across a socket, and a page's next microtask is before it
     await wait(0);
@@ -1848,11 +1954,31 @@ async function driver(what: string, body: string | null): Promise<string> {
   // its `keydown` is heard asks for the next while the last has a `keyUp`
   // to go, and interleaved they hold each other's modifiers
   const turn = sequences.then(() => {
-    fronting?.(at ?? null);
-    return perform(server, actions);
+    const corner =
+      fronting?.(at ?? null, asking) === false && asking
+        ? frameCorner(asking)
+        : null;
+    return perform(server, corner ? movedBy(actions, corner) : actions);
   });
   sequences = turn.catch(() => {});
   return turn;
+}
+
+/** Actions whose places are in a frame's viewport, in its window's. */
+function movedBy(
+  actions: Array<{ type: string; actions: Array<Record<string, unknown>> }>,
+  corner: { x: number; y: number },
+): typeof actions {
+  return actions.map((source) => ({
+    ...source,
+    actions: source.actions.map((a) =>
+      typeof a.x === 'number' &&
+      typeof a.y === 'number' &&
+      (a.origin === undefined || a.origin === 'viewport')
+        ? { ...a, x: a.x + corner.x, y: a.y + corner.y }
+        : a,
+    ),
+  }));
 }
 
 /** A cookie as WebDriver serializes one. */
@@ -2322,6 +2448,14 @@ async function render(
   if (!page.loaded || stillWaiting(crashtest)) {
     return { page, pixels: null, source: doc.source, error: 'TIMEOUT' };
   }
+  // and for the window's `load`, which the frames the document is loading
+  // hold as well (WPT's adopt-from-image-document): `onLoaded` is of what
+  // the document itself asked for
+  const complete = (): boolean => {
+    const state = handle?.evaluate('document.readyState');
+    return !state || state.threw || state.text.includes('complete');
+  };
+  while (!complete() && performance.now() < deadline) await pump(10);
   // wptrunner waits two animation frames once the document is ready for
   // its screenshot (`reftest-wait_webdriver.js`), and a test that resizes
   // something in a `requestAnimationFrame` without `reftest-wait` counts

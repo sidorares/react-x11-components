@@ -68,13 +68,17 @@ export type Matrix = readonly [number, number, number, number, number, number];
  *  its far side smaller than its near one. */
 export type Placed = Matrix | Projection;
 
+/** The axis a function was written along or about, as `translateX()`,
+ *  `scaleY()` and `rotateZ()` are, which it is read back as. */
+export type Axis = 'x' | 'y' | 'z';
+
 /** One function of a `transform` list: a translation by lengths, a
  *  percentage of the box's own width across and its height down, and a
- *  depth in pixels where it moves toward the viewer; a matrix of the
+ *  depth in pixels, 0 too, where it was written with one; a matrix of the
  *  plane; or a 4×4 for a function out of it — each with the function it
  *  was where that is one an animation interpolates by its arguments. */
 export type TransformFunction =
-  | { by: [Len, Len]; z?: number }
+  | { by: [Len, Len]; z?: number; along?: Axis }
   | { matrix: Matrix; fn?: Primitive }
   | { solid: Mat4; fn?: Primitive };
 
@@ -84,9 +88,18 @@ export type TransformFunction =
  *  perspective's distance in pixels, null for `none`. `matrix()` and
  *  `matrix3d()` are none of them. */
 export type Primitive =
-  | { kind: 'scale'; x: number; y: number; z?: number }
-  | { kind: 'rotate'; angle: number }
-  | { kind: 'rotate3d'; x: number; y: number; z: number; angle: number }
+  | { kind: 'scale'; x: number; y: number; z?: number; along?: Axis }
+  /** `solid` says it was `rotateZ()` or a `rotate3d()` about the axis out
+   *  of the page, which read back in space. */
+  | { kind: 'rotate'; angle: number; solid?: true; along?: 'z' }
+  | {
+      kind: 'rotate3d';
+      x: number;
+      y: number;
+      z: number;
+      angle: number;
+      along?: Axis;
+    }
   /** `along` says it was `skewX()` or `skewY()`, which interpolate only
    *  with their own kind and not with `skew()` or each other, as every
    *  engine has it (WPT's transform-interpolation-skew). */
@@ -417,18 +430,20 @@ function functionOf(
       // a depth is a length, and no percentage
       const z = parseOffset(args[2], ctx);
       if (x === null || y === null || typeof z !== 'number') return undefined;
-      return z ? { by: [x, y], z } : { by: [x, y] };
+      return { by: [x, y], z };
     }
     case 'translatex':
     case 'translatey': {
       const by = count === 1 ? parseOffset(args[0], ctx) : null;
       if (by === null) return undefined;
-      return { by: name === 'translatex' ? [by, 0] : [0, by] };
+      return name === 'translatex'
+        ? { by: [by, 0], along: 'x' }
+        : { by: [0, by], along: 'y' };
     }
     case 'translatez': {
       const z = count === 1 ? parseOffset(args[0], ctx) : null;
       if (typeof z !== 'number') return undefined;
-      return z ? { by: [0, 0], z } : { by: [0, 0] };
+      return { by: [0, 0], z, along: 'z' };
     }
     case 'scale': {
       const f = count >= 1 && count <= 2 ? factors() : null;
@@ -448,25 +463,34 @@ function functionOf(
       if (!f) return undefined;
       return primitive(
         name === 'scalex'
-          ? { kind: 'scale', x: f[0], y: 1 }
-          : { kind: 'scale', x: 1, y: f[0] },
+          ? { kind: 'scale', x: f[0], y: 1, along: 'x' }
+          : { kind: 'scale', x: 1, y: f[0], along: 'y' },
       );
     }
     case 'scalez': {
       const f = count === 1 ? factors() : null;
-      return f ? primitive({ kind: 'scale', x: 1, y: 1, z: f[0] }) : undefined;
+      return f
+        ? primitive({ kind: 'scale', x: 1, y: 1, z: f[0], along: 'z' })
+        : undefined;
     }
     case 'rotate':
     case 'rotatez': {
       const a = count === 1 ? angles() : null;
-      return a ? primitive({ kind: 'rotate', angle: a[0] }) : undefined;
+      if (!a) return undefined;
+      return primitive(
+        name === 'rotate'
+          ? { kind: 'rotate', angle: a[0] }
+          : { kind: 'rotate', angle: a[0], solid: true, along: 'z' },
+      );
     }
     case 'rotatex':
     case 'rotatey': {
       const a = count === 1 ? angles() : null;
       if (!a) return undefined;
       const x = name === 'rotatex' ? 1 : 0;
-      return primitive({ kind: 'rotate3d', x, y: 1 - x, z: 0, angle: a[0] });
+      const y = 1 - x;
+      const along = x ? 'x' : 'y';
+      return primitive({ kind: 'rotate3d', x, y, z: 0, angle: a[0], along });
     }
     case 'rotate3d': {
       if (count !== 4) return undefined;
@@ -476,7 +500,10 @@ function functionOf(
       const [x, y, z] = axis as number[];
       // still a function of the list where it turns nothing, which an
       // animation interpolates function by function
-      return primitive(turnAbout(x, y, z, angle));
+      const turn = turnAbout(x, y, z, angle);
+      return primitive(
+        turn.kind === 'rotate' ? { ...turn, solid: true } : turn,
+      );
     }
     case 'skew': {
       const a = count >= 1 && count <= 2 ? angles() : null;

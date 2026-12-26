@@ -3431,6 +3431,47 @@ test("an inline table whose first row has no line stands on that row's first cel
   assert.strictEqual(cells.y + 40, plain.y + 30);
 });
 
+test('a fixed table that is a percentage wide is as wide as what is around it can be, and never narrower than its columns at its narrowest', async () => {
+  // Its max-content width is its columns' in no engine but endless, so that
+  // what shrinks to fit it fills its room (WPT's css-tables/tentative/
+  // table-fixed-minmax). It was its columns', and a float or a cell around
+  // one was as narrow as they are
+  const table = (id: string) =>
+    `<table id="${id}"><tr><td style="width:60px"></td></tr></table>`;
+  const { node } = await render(
+    '<!doctype html><style>body{margin:0}' +
+      'table{table-layout:fixed;width:100%;border-spacing:0}td{padding:0}' +
+      '.auto{table-layout:auto;width:auto}</style>' +
+      `<div id="float" style="float:left">${table('in-float')}</div>` +
+      '<table class="auto" id="outer" style="clear:both"><tr><td>' +
+      `${table('in-cell')}</td></tr></table>` +
+      `<div id="flex" style="display:flex">${table('item')}` +
+      '<i style="flex:0 0 100px"></i></div>' +
+      `<div id="least" style="width:min-content">${table('narrow')}</div>` +
+      `<div id="most" style="width:max-content">${table('wide')}</div>` +
+      // and a length or an auto width is what it was
+      `<div id="set" style="float:left"><table style="width:80px"><tr><td>` +
+      '</td></tr></table></div>',
+  );
+  const el = view(node);
+  const width = (id: string) => boxOf(el, id).width;
+  for (const [id, expected] of [
+    ['float', 400],
+    ['in-float', 400],
+    ['outer', 400],
+    ['in-cell', 400],
+    ['flex', 400],
+    ['item', 300],
+    ['least', 60],
+    ['narrow', 60],
+    ['set', 80],
+  ] as const) {
+    assert.strictEqual(width(id), expected, id);
+  }
+  assert.ok(width('most') > 100000, `${width('most')}`);
+  assert.strictEqual(width('wide'), width('most'));
+});
+
 test('a fixed-layout table with a stretch width is fixed to it, where it was sized by its content', async () => {
   // `stretch` is a width the table has, the room its margins leave, which
   // a fixed layout is fixed to as to a length (csswg-drafts#10937; WPT's
