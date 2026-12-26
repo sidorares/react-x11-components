@@ -106,8 +106,11 @@ export function interpolateField(
   }
   // a repeatable list is repeated to the length both divide at its ends
   // too, where an animation between two of other lengths is at either
-  if (key === 'backgroundPositions' || key === 'backgroundSizes') {
+  if (key === 'backgroundPositions') {
     return repeatedLists(a, b, (x, y) => mix(x, y, q));
+  }
+  if (key === 'backgroundSizes') {
+    return repeatedLists(a, b, (x, y) => sizeInRange(mix(x, y, q)));
   }
   // a colour that is no legacy sRGB colour, which `colorEnd` hands over
   // as an `oklab()`, runs in Oklab, and is one at either end as well (CSS
@@ -199,6 +202,8 @@ export function interpolateField(
       return maskPositions(a, b, (x, y) => mix(x, y, q));
     case 'borderImage':
       return interpolateBorderImage(a, b, q);
+    case 'backgroundSize':
+      return sizeInRange(mix(a, b, q));
     case 'columnRule':
     case 'rowRule': {
       // and a rule is no thinner than nothing
@@ -299,6 +304,18 @@ export function interpolateField(
     return Math.max(AT_LEAST_ONE.has(key) ? 1 : -Infinity, Math.round(value));
   }
   return NOT_NEGATIVE.has(key) ? Math.max(0, value) : value;
+}
+
+/** A background's size no smaller than nothing, as an easing that overshoots
+ *  takes one (CSS Backgrounds 3, 2.9: negative values are invalid; WPT's
+ *  background-size-interpolation). */
+function sizeInRange(size: unknown): unknown {
+  if (!Array.isArray(size)) return size;
+  return size.map((side) =>
+    typeof side === 'number'
+      ? Math.max(0, side)
+      : notBelowNothing('width', side),
+  );
 }
 
 /**

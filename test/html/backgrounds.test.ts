@@ -4212,6 +4212,32 @@ test('two background position lists run repeated to the length both divide, at t
   );
 });
 
+test('a background size runs to no less than nothing', async () => {
+  // an easing that overshoots, at 1.25 (WPT's background-size-interpolation)
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  assert.deepStrictEqual(
+    interpolateField(
+      'backgroundSizes',
+      [[10, 10]],
+      [
+        [20, { pct: 0 }],
+        [0, 0],
+      ],
+      1.25,
+    ),
+    // a percentage beside a length is a calc(), held where it is used
+    [
+      [22.5, { pct: 0, px: -2.5 }],
+      [0, 0],
+    ],
+  );
+  assert.deepStrictEqual(
+    interpolateField('backgroundSize', [{ pct: 50 }, 10], [{ pct: 0 }, 0], 1.5),
+    [{ pct: 0 }, 0],
+  );
+});
+
 test("a gradient computes with a conic's angle in degrees, a currentcolor its border image's colour, and shape-outside's image as background-image's", async () => {
   // CSS Values 4, 7.1 and CSS Images 4, 3 (WPT's border-image-source-
   // computed, shape-outside-gradient-computed, content-computed)

@@ -2457,7 +2457,9 @@ let transitSeq = 0;
  * is a length and whether it is `normal` (CSS Box Alignment 3, 8.1), and
  * from `normal` to `20px` its length ran from nothing while `normal` went
  * over at once, `6px` at 0.3 where it is `20px` (WPT's css-align
- * row-gap-interpolation and column-gap-interpolation).
+ * row-gap-interpolation and column-gap-interpolation). A line height is a
+ * number and whether it is a length, and under `allow-discrete` from `4` to
+ * `14px` the number ran to 14 lines (WPT's line-height-interpolation).
  */
 const HALVES: Readonly<Record<string, string>> = {
   containIntrinsicWidth: 'containIntrinsicAutoWidth',
@@ -2468,6 +2470,8 @@ const HALVES: Readonly<Record<string, string>> = {
   rowGapNormal: 'rowGap',
   columnGap: 'columnGapNormal',
   columnGapNormal: 'columnGap',
+  lineHeight: 'lineHeightIsLength',
+  lineHeightIsLength: 'lineHeight',
 };
 
 /** Whether a field a transition runs on is a custom property's, which is
