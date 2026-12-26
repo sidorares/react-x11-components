@@ -3315,6 +3315,36 @@ test("background-repeat's space and round fit whole tiles", async () => {
   );
 });
 
+test("background-repeat: space sets an image's tiles from the box's own edge, on the pixels each falls nearest", async () => {
+  // A box a fraction of a pixel down the page had that counted twice, so
+  // its tiles were a pixel off the colour under them (WPT's
+  // css-backgrounds/background-repeat/background-repeat-space)
+  const { node } = await render(
+    '<style>body{margin:0;padding:10.4px 0 0 20.3px}' +
+      'div{width:100px;height:44px;background:#0000fe url(t.png) space}' +
+      '</style><div></div>',
+  );
+  const ops: PaintOp[] = [];
+  await fillsOf(view(node), ops, {
+    backgroundImageFor: () => ({
+      image: { width: 40, height: 20 },
+      width: 40,
+      height: 20,
+      ratio: 2,
+    }),
+  });
+  assert.deepStrictEqual(
+    shownImages(ops).map(({ x, y, w, h }) => [x, y, w, h]),
+    // 40px tiles 60px apart, and 20px ones 24px apart
+    [
+      [20, 10, 40, 20],
+      [80, 10, 40, 20],
+      [20, 34, 40, 20],
+      [80, 34, 40, 20],
+    ],
+  );
+});
+
 /** The images a paint drew that show through the clips around them. */
 function shownImages(ops: PaintOp[]) {
   type Area = { x: number; y: number; w: number; h: number };
