@@ -150,6 +150,35 @@ test('a run of white space an edit makes canonical is the browsers’ sequence, 
   ]);
 });
 
+test('a space typed between inline elements rebalances the text it goes in alone, and ends it with a no-break space', async () => {
+  // the reference's walk went on into the text of the next element (WPT's
+  // chrome-compat inserttext)
+  const out = await inPage(
+    `function typed(html, value) {
+       host.innerHTML = html;
+       var text = host.querySelector('span').firstChild;
+       getSelection().collapse(text, text.length);
+       document.execCommand('insertText', false, value);
+       return host.innerHTML;
+     }
+     return [
+       typed('a<span>b&nbsp;</span>c', ' '),
+       typed('a<span>b</span>&nbsp;c', ' '),
+       typed('a<span>b</span> c', ' '),
+       typed('a<span>b</span><i contenteditable="false">c</i>', ' '),
+       typed('a<span>b </span>&nbsp;c', ''),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    'a<span>b&nbsp;&nbsp;</span>c',
+    'a<span>b&nbsp;</span>&nbsp;c',
+    'a<span>b&nbsp;</span> c',
+    'a<span>b&nbsp;</span><i contenteditable="false">c</i>',
+    // and an empty string at a caret changes nothing
+    'a<span>b </span>&nbsp;c',
+  ]);
+});
+
 test('an insertion at a caret leaves a run of no-break spaces as it is, and rebalances only what the browsers rebalance', async () => {
   const out = await inPage(
     `function inserted(html, offset, command, value) {
