@@ -893,6 +893,36 @@ test("an SVG element's presentation attributes are the properties SVG 2 names, o
   );
 });
 
+test('what a drawing does not render has no client rect, no visibility and no focus, and an SVG document with no body has its root active', async () => {
+  // CSSOM View, `getClientRects`, and SVG 2, 15.6: an element in a <defs>
+  // or a <mask>, or in what is `display: none`, was measured where it would
+  // be drawn (WPT's svg-geometry-apis-in-non-rendered-elements)
+  const out = await run(
+    'const r = []; for (const id of ["shown", "defs", "mask", "grad", "none", "hidden"]) {' +
+      ' const el = document.getElementById(id); el.focus();' +
+      ' r.push([id, el.getClientRects().length, el.getBoundingClientRect().width,' +
+      '  el.checkVisibility(), document.activeElement === el]); }' +
+      ' const doc = new DOMParser().parseFromString("<svg xmlns=\'" + NS + "\'/>", "image/svg+xml");' +
+      ' r.push(doc.activeElement === doc.documentElement); return r;',
+    '<rect id="shown" tabindex="0" width="10" height="10"/>' +
+      '<defs><rect id="defs" tabindex="0" width="10" height="10"/></defs>' +
+      '<mask><rect id="mask" tabindex="0" width="10" height="10"/></mask>' +
+      '<linearGradient><rect id="grad" tabindex="0" width="10" height="10"/></linearGradient>' +
+      '<g display="none"><g><rect id="none" tabindex="0" width="10" height="10"/></g></g>' +
+      '<g visibility="hidden"><rect id="hidden" width="10" height="10"/></g>',
+  );
+  assert.deepEqual(out, [
+    ['shown', 1, 10, true, true],
+    ['defs', 0, 0, false, false],
+    ['mask', 0, 0, false, false],
+    ['grad', 0, 0, false, false],
+    ['none', 0, 0, false, false],
+    // hidden, and it has a box all the same
+    ['hidden', 1, 10, true, false],
+    true,
+  ]);
+});
+
 test("an <svg> a foreignObject holds is an outermost one, placed through the object's screen CTM", async () => {
   // SVG 2, 5.1.2: what a foreignObject holds is HTML, and an <svg> in it
   // is an outermost one, whose drawing starts inside its padding, through
