@@ -27686,7 +27686,7 @@ metric(
         ' p { margin: 0 }' +
         ' ::highlight(lines), .r { text-decoration: underline #008000 2px }' +
         ' .far::highlight(lines), .r.far { text-underline-offset: 6px }' +
-        ' .v { writing-mode: vertical-lr; height: 80px }' +
+        ' .v { writing-mode: vertical-lr; height: 100px }' +
         ' .u { text-underline-position: under }</style>' +
         '<p id="t1" class="v">one two</p><p id="r1" class="v r">one two</p>' +
         '<p id="t2" class="v far">one two</p>' +

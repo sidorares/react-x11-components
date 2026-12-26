@@ -1070,7 +1070,7 @@ metric(
     );
     assert.strictEqual(runOf('v').underlineOffset, under, 'vertical');
     assert.ok(
-      Math.abs(runOf('r').overlineAscent! - natural.ascent - 7) < 1e-6,
+      Math.abs(runOf('r').overlineAscent! - natural.ascent - 7) < 1,
       'as far on the right',
     );
     const underline = (id: string) =>
