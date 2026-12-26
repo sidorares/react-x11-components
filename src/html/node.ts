@@ -35012,6 +35012,8 @@ const INK_REACH = new Set([
   'outlineStyle',
   'outlineWidth',
   'outlineOffset',
+  // what a page reads of the three, which draws nothing
+  'outlineRead',
 ]);
 
 /** What transforms a box: it moves, turns or scales where it is, and
