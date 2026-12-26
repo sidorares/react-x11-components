@@ -31359,6 +31359,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.fontSize !== q.fontSize ||
       p.colorScheme !== q.colorScheme ||
       p.accent !== q.accent ||
+      p.caret !== q.caret ||
       p.cursor !== q.cursor ||
       p.passedOver !== q.passedOver ||
       p.textAlign !== q.textAlign ||
