@@ -482,7 +482,12 @@ import {
   accumulated4,
   backHidden,
 } from './layout/block.js';
-import { containingParent, stripSize } from './layout/multicol.js';
+import {
+  containingParent,
+  REPEATED,
+  stripArea,
+  stripSize,
+} from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
 import { columnPartArea, columnPartPieces } from './layout/grid.js';
 import type { PlacedTransition } from './layout/block.js';
@@ -24438,8 +24443,10 @@ export class HtmlViewNode extends Node {
     // area, which an `overflow: visible` box has too): a box of no height
     // around a box that is 32px tall is 32px of scrollable overflow
     const reach = scrollStateOf(box);
-    let reachWidth = reach.width;
-    let reachHeight = reach.height;
+    // in a multicol container's columns, as if they broke nothing
+    const area = columned.any && box.kind !== 'table' ? stripArea(box) : null;
+    let reachWidth = area?.reachX ?? reach.width;
+    let reachHeight = area?.reachY ?? reach.height;
     // a text area's is what it holds, which its box holds none of: its
     // lines, or its placeholder's, wrapped at its width, and a line where
     // it holds nothing. One a vertical writing mode turns is measured as it
@@ -24539,8 +24546,10 @@ export class HtmlViewNode extends Node {
     return {
       scrollWidth: (turned ? reachHeight : reachWidth) / s,
       scrollHeight: (turned ? reachWidth : reachHeight) / s,
-      width: pagePadding.width / s,
-      height: pagePadding.height / s,
+      width:
+        (area ? (turned ? area.height : area.width) : pagePadding.width) / s,
+      height:
+        (area ? (turned ? area.width : area.height) : pagePadding.height) / s,
       top: (pagePadding.y - pageBorder.y) / s,
       left: (pagePadding.x - pageBorder.x) / s,
     };
@@ -32821,6 +32830,17 @@ const TABLE_PARTS_UNHIT = new Set([
   'table-column-group',
 ]);
 
+/** The element a point in an anonymous table cell is on: the nearest around
+ *  it, the row's or the row group's it is made in, which are no target of
+ *  their own (`TABLE_PARTS_UNHIT`), as every engine has it. Undefined for any
+ *  other box. */
+function cellHolder(box: Box): Element | undefined {
+  if (box.kind !== 'table-cell' || box.el) return undefined;
+  let at = box.parent;
+  while (at && !at.el) at = at.parent;
+  return at?.el ?? undefined;
+}
+
 /** Whether a point is on an outside marker: its image, or its text's
  *  layout, where it was set. */
 function onMarker(marker: Marker, x: number, y: number): boolean {
@@ -33299,7 +33319,8 @@ function deepestAt(
     // panel, as it does in a browser. Named by nothing, it kept nothing
     // under the pointer, and a panel that slid down its cable on `:hover`
     // lost the hover in the frame it left the pointer and slid back.
-    const named = child.el ?? GENERATED_FROM.get(child) ?? null;
+    const named =
+      child.el ?? GENERATED_FROM.get(child) ?? cellHolder(child) ?? null;
     if (own && named && clipped.length === 0) {
       const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
       take(named, style, key, false, null, child);
@@ -33378,6 +33399,18 @@ function deepestAt(
     } else if (node.kind === 'inline') {
       const own = apartOf(node);
       if (own) walkLines(own.lines, own.skip, context, stack, clipped, node);
+    }
+    // and a table's header and footer in the columns it repeats them in,
+    // where they are drawn again (`REPEATED`; WPT's css-break/table/
+    // repeated-section/hit-test.tentative)
+    if (columned.any && node.kind === 'table') {
+      for (const { group, dx, dy } of REPEATED.get(node) ?? []) {
+        x -= dx;
+        y -= dy;
+        enter(group, context, stack, clipped);
+        x += dx;
+        y += dy;
+      }
     }
   };
   const walkLines = (
