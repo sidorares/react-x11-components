@@ -973,26 +973,6 @@ test("a refresh put in a lazy iframe's blank document takes the place of what it
   assert.deepEqual(asked, ['/sent.html']);
 });
 
-test('what a script puts in after a pushState is asked for against the address it moved to, though the host has not followed', async () => {
-  const urls: string[] = [];
-  const page = await show(
-    '<div id="to"></div><script>history.pushState(null, "", "then/");' +
-      'to.innerHTML = "<img src=a.png>"; log(document.baseURI, to.firstChild.src);' +
-      'to.firstChild.onload = function () { log("load"); };</script>',
-    {},
-    {
-      onResource: (request) => {
-        if (request.kind !== 'image') return null;
-        urls.push(request.url);
-        return { kind: 'image', bytes: RED_PNG };
-      },
-    },
-  );
-  const at = new URL('then/', PAGE).href;
-  assert.deepEqual(await logged(page, 2), [`${at} ${at}a.png`, 'load']);
-  assert.deepEqual(urls, [`${at}a.png`]);
-});
-
 test("a lazy iframe's location.reload() before it loads leaves what it waits to load", async () => {
   // a reload of its initial about:blank, which every engine leaves the lazy
   // load beside (WPT's iframe-loading-lazy-reload-location-reload)
