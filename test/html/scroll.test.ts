@@ -410,6 +410,40 @@ metric(
   },
 );
 
+test('a document scrolled across by more than its width is still under the pointer', async () => {
+  // the element is as wide as its pane, and scrolled off by all of that no
+  // press was the document's, and no wheel reached what scrolls in it
+  const pressed: string[] = [];
+  const { el: node } = await renderScrolled(
+    '<!DOCTYPE html><style>body{margin:0;width:1200px;height:200px}' +
+      'a{position:absolute;left:1000px;top:0;width:80px;height:40px}' +
+      '#s{position:absolute;left:1000px;top:50px;width:80px;height:80px;' +
+      'overflow:auto}#s div{height:400px}</style>' +
+      '<a href="#there"></a><div id="s"><div></div></div>',
+    200,
+    400,
+    { onLink: (href: string) => void pressed.push(href) },
+  );
+  await act();
+  const pane = paneOf(node) as unknown as {
+    scrollX: number;
+    abs: { x: number; y: number };
+    scrollTo(to: { x: number }): void;
+  };
+  await act(() => pane.scrollTo({ x: 800 }));
+  assert.equal(pane.scrollX, 800);
+  // a point in the pane, from the middle of the element
+  const at = (x: number, y: number) => ({
+    dx: pane.abs.x + x - (node.abs.x + node.abs.width / 2),
+    dy: pane.abs.y + y - (node.abs.y + node.abs.height / 2),
+  });
+  const over = node as unknown as DrawnNode;
+  await act(async () => fireEvent.click(over, at(220, 20)));
+  assert.deepEqual(pressed, ['#there'], 'the link 220px into the pane');
+  await act(async () => fireEvent.wheel(over, { ...at(220, 90), deltaY: 1 }));
+  assert.equal(node.scrollStateOf(el(node, 's'))?.y, 48, 'and the list');
+});
+
 test('a document that spills past its window, scrolled across, claims its repaints with reasons core knows', async (t) => {
   // core warns in development of a reason outside its set, at every claim:
   // the scroll origin followed (`_followOrigin`), the reach told
