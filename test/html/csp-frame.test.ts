@@ -26,6 +26,9 @@ scripted(
           '<!doctype html><html><head></head><body><script>' +
           'function frame(set, name) {' +
           '  var f = document.createElement("iframe"); set(f);' +
+          // one under another: the mock sets no line, and a frame another
+          // is over is mounted in no view, whose images nobody asks for
+          '  f.style.display = "block";' +
           '  f.onload = function () {' +
           '    var d = f.contentDocument;' +
           '    d.addEventListener("securitypolicyviolation", function (e) {' +
