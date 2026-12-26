@@ -10624,6 +10624,9 @@ has its header row at the left with the rows under it.
   since spacing is in addition to kerning, while the text of an element with
   its own `letter-spacing` is shaped apart from its neighbours, as a browser
   shapes it (on ntk's engine; CoreText drops a spaced glyph's pairs)
+- no `letter-spacing` in a word of a script whose letters join, Arabic among
+  them (CSS Text 4, 8.2.1), which a gap would break; the text around it is
+  spaced
 - `white-space` (including collapsed white space with a line break in it,
   which is a space but where a zero width space is beside it, or the
   characters either side of it are both East Asian full-width, wide or

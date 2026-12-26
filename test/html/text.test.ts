@@ -55,6 +55,43 @@ metric('letter-spacing and word-spacing reach the text', async () => {
   );
 });
 
+metric('letter-spacing opens no gap in a word whose letters join', async () => {
+  // CSS Text 4, 8.2.1: a gap between two letters that join breaks the stroke
+  // they are written with, so a cursive script's take none, whichever spans
+  // they are in, and the rest of the text is spaced (WPT's
+  // letter-spacing-cursive-001, letter-spacing-ligatures-005)
+  const drawn = async (body: string, style: string) => {
+    const probe = await render(
+      `<style>body{margin:0}p{margin:0;font:24px sans-serif}</style>` +
+        `<p id="p" style="${style}">${body}</p>`,
+      600,
+    );
+    const el = view(probe.node);
+    const [line] = linesOf(el, 'p');
+    const runs = lineRuns(line.texts[0].layout, 0)!;
+    const spaced = runs.map((run) => [run.text, run.letterSpacing ?? 0]);
+    await probe.result.unmount();
+    return { width: line.width, spaced };
+  };
+  const word = '\u0645\u0631\u062d\u0628\u0627\u064b';
+  for (const body of [
+    word,
+    `<span>${word.slice(0, 2)}</span>${word.slice(2)}`,
+  ]) {
+    const plain = await drawn(body, '');
+    const spaced = await drawn(body, 'letter-spacing:10px');
+    assert.ok(Math.abs(spaced.width - plain.width) < 1e-6, body);
+  }
+  const mixed = await drawn(`ab ${word} cd`, 'letter-spacing:10px');
+  assert.deepStrictEqual(mixed.spaced, [
+    ['ab ', 10],
+    [word, 0],
+    [' cd', 10],
+  ]);
+  const plain = await drawn(`ab ${word} cd`, '');
+  assert.ok(Math.abs(mixed.width - plain.width - 60) < 0.1, 'six of them');
+});
+
 metric('a justified paragraph fills every line but its last', async () => {
   // `justify` was set as `start`. Each line is widened at its spaces to
   // fill the box, but not the paragraph's last, nor one a forced break

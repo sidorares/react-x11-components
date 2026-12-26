@@ -7325,6 +7325,7 @@ function collect(
           ) {
             sideRules(run, child, fonts);
           }
+          const first = out.length;
           if (child.style.wordSpacing) {
             wordSpaced(out, child, run, child.style.wordSpacing);
           } else {
@@ -7335,6 +7336,9 @@ function collect(
               length: child.text.length,
               start: child.textStart,
             });
+          }
+          if (run.letterSpacing && CURSIVE.test(run.text)) {
+            keepCursive(out, first);
           }
         }
         break;
@@ -7899,6 +7903,55 @@ function wordSpaced(
     from = m.index + m[0].length;
   }
   push(from, text.length, 0);
+}
+
+/** The scripts whose letters join (CSS Text 4, Appendix D's cursive ones),
+ *  as a set of characters. */
+const CURSIVE_LETTERS =
+  '\\p{Script=Arabic}\\p{Script=Syriac}\\p{Script=Mandaic}' +
+  '\\p{Script=Mongolian}\\p{Script=Nko}\\p{Script=Phags_Pa}' +
+  '\\p{Script=Manichaean}\\p{Script=Psalter_Pahlavi}\\p{Script=Adlam}' +
+  '\\p{Script=Hanifi_Rohingya}\\p{Script=Sogdian}';
+const CURSIVE = new RegExp(`[${CURSIVE_LETTERS}]`, 'u');
+
+/** A word of them, with its marks and what is invisible in it. */
+const CURSIVE_WORDS = new RegExp(
+  `[${CURSIVE_LETTERS}][${CURSIVE_LETTERS}\\p{M}\\u00ad\\u200c\\u200d]*`,
+  'gu',
+);
+
+/**
+ * The letter-spaced text of a box from item `from` on, with each word of a
+ * cursive script in it a run with no spacing: a gap between two letters that
+ * join breaks the stroke, so none is opened (CSS Text 4, 8.2.1), and the rest
+ * of the text, its spaces among it, is spaced as it was.
+ */
+function keepCursive(out: Item[], from: number): void {
+  for (const item of out.splice(from)) {
+    if (item.kind !== 'text') {
+      out.push(item);
+      continue;
+    }
+    const { text } = item.run;
+    const push = (start: number, end: number, cursive: boolean): void => {
+      if (end <= start) return;
+      const run = { ...item.run, text: text.slice(start, end) };
+      if (cursive) delete run.letterSpacing;
+      out.push({
+        ...item,
+        run,
+        start: item.start + start,
+        length: end - start,
+      });
+    };
+    let at = 0;
+    for (const word of text.matchAll(CURSIVE_WORDS)) {
+      push(at, word.index, false);
+      at = word.index + word[0].length;
+      push(word.index, at, true);
+    }
+    push(at, text.length, false);
+  }
 }
 
 /**
@@ -8738,6 +8791,11 @@ function restyledRun(
   for (const name of RUN_STYLE) {
     if (fresh[name] === undefined) delete out[name];
     else out[name] = fresh[name];
+  }
+  // a cursive word, which takes no spacing in either (`keepCursive`)
+  if (own.letterSpacing && !run.letterSpacing && CURSIVE.test(run.text)) {
+    delete out.letterSpacing;
+    return out as unknown as TextRun;
   }
   let added = (run.letterSpacing ?? 0) - (own.letterSpacing || 0);
   // the autospace room is ems of the text before the boundary, which are
