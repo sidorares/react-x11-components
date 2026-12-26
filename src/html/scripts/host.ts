@@ -7397,7 +7397,8 @@ export class DomHost {
    * of the next one it goes to, `away` — or goes to another in place of its
    * entry, `replace`: what the history its top-level traversable keeps
    * counts as the frame's (`__frameStepped`), with the entry's address, a
-   * task later, since the frame's realm is in an op.
+   * task later, since the frame's realm is in an op, or sooner where a
+   * frame's next document is in first (`_tellFrameSteps`).
    */
   frameStepped(
     frame: Element,
@@ -7407,16 +7408,28 @@ export class DomHost {
     /** A push of a frame in that document's, told on up. */
     nested = false,
   ): void {
-    setTimeout(() => {
-      if (this._disposed || !this.entries) return;
-      this.entries.call('__frameStepped', [
-        this.idOf(frame),
-        kind,
-        url,
-        from,
-        nested,
-      ]);
-    }, 0);
+    this._frameSteps.push([this.idOf(frame), kind, url, from, nested]);
+    setTimeout(() => this._tellFrameSteps(), 0);
+  }
+
+  /** The steps of this document's frames their own realms took that its
+   *  realm is not told of yet (`frameStepped`), in the order taken. */
+  private _frameSteps: [number, string, string, string, boolean][] = [];
+
+  /**
+   * Tells the page's realm the steps its frames took, before a frame's next
+   * document comes in: that document is the step its frame left by, and
+   * where this realm runs it, told of the step after it, it counted the one
+   * navigation twice.
+   */
+  private _tellFrameSteps(): void {
+    const steps = this._frameSteps;
+    if (!steps.length) return;
+    this._frameSteps = [];
+    for (const step of steps) {
+      if (this._disposed) return;
+      this.entries?.call('__frameStepped', step);
+    }
   }
 
   /** This frame's session and its realm's place in the history of the page
@@ -22479,6 +22492,7 @@ export class DomHost {
       setTimeout(() => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
         this._unloadFrameDocument(frame);
+        this._tellFrameSteps();
         if (src) this._frameAt.set(frame, src);
         else {
           // an `about:blank` sent to is referred as a fetched one is, its
@@ -23336,6 +23350,7 @@ export class DomHost {
     }
     // the one it shows unloads first, while it is still the frame's
     this._unloadFrameDocument(frame, { next: address });
+    this._tellFrameSteps();
     if (this._disposed) return;
     // HTML has a frame's `load` wait for its document to be completely
     // loaded (13.2.7, "the end"), images and all, which only the view the
