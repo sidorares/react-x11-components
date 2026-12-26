@@ -1298,6 +1298,34 @@ metric(
 );
 
 metric(
+  'overflow-wrap: break-word cuts a word a letter to a line in less room than a letter, and is as wide as the word where a width is asked',
+  async () => {
+    // The engines keep a word whole where no letter of it fits, which is what
+    // a min-content width asks, and a box that narrow kept its word whole too
+    // (WPT's overflow-wrap-cluster-001)
+    const { node } = await render(
+      '<style>body{margin:0;font:20px monospace;overflow-wrap:break-word}' +
+        'div{width:0}.f{float:left;clear:left;width:min-content}</style>' +
+        '<div id="a">abc de</div>' +
+        '<div id="b" style="width:5px">a\u0301b\u0301</div>' +
+        '<div id="n" style="white-space:nowrap">abc de</div>' +
+        '<div id="o" style="overflow-wrap:normal">abc de</div>' +
+        '<div class="f" id="m">abc de</div>',
+      800,
+    );
+    const el = view(node);
+    const said = (id: string) => lineTextsOf(el, id).map((s) => s.trimEnd());
+    assert.deepStrictEqual(said('a'), ['a', 'b', 'c', 'd', 'e']);
+    assert.deepStrictEqual(said('b'), ['a\u0301', 'b\u0301']);
+    assert.deepStrictEqual(said('n'), ['abc de']);
+    assert.deepStrictEqual(said('o'), ['abc', 'de']);
+    assert.deepStrictEqual(said('m'), ['abc', 'de']);
+    const { width } = boxOf(el, 'm');
+    assert.ok(Math.abs(width - 36) < 1, `as wide as abc: ${width}`);
+  },
+);
+
+metric(
   'a space that collapses between two nowrap elements is a break',
   async () => {
     // CSS Text 3, 4.1.1: a space after another collapses away and keeps its

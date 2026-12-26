@@ -4094,6 +4094,9 @@ function layoutInlineContent(
     originX: contentLeft,
     scale: ctx.scale,
     firstLined: firstLine !== null,
+    // and not in a document laid out a few pixels wide, which is core asking
+    // how narrow it can be
+    cutsInNoRoom: !ctx.probing && ctx.viewportWidth > box.style.fontSize * 2,
     clipText: ctx.clipText,
     firstStrut: MARKER_ROOM.get(box),
     floatBoxes: floated
