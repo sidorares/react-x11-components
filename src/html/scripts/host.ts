@@ -10170,16 +10170,19 @@ export class DomHost {
       'textAt',
       function (op, a, b, c, d) {
         this.flush();
-        const v = this._seams.viewport();
+        // of the document asked, a frame's by its id
+        const view = this._pointView(Number(d) || 0);
+        if (!view) return '';
+        const { handle, v } = view;
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return '';
         const px = v.left + x * v.zoom;
         const py = v.top + y * v.zoom;
-        const hit = this._handle.elementAt(px, py);
-        const caret = hit && this._caretOn(hit, px, py, c === 'range');
+        const hit = handle.elementAt(px, py);
+        const caret = hit && this._caretOn(handle, hit, px, py, c === 'range');
         if (caret) return `${this.idOf(caret.node)},${caret.offset}`;
-        const at = this._handle.textPointAt?.(px, py);
+        const at = handle.textPointAt?.(px, py);
         return at ? `${this.idOf(at.node)},${at.offset}` : '';
       },
     ],
@@ -12937,7 +12940,8 @@ export class DomHost {
         );
       },
     ],
-    // the page's selection, drawn as the reader's is
+    // the page's selection, drawn as the reader's is, or that of a frame's
+    // document this realm runs, by its id, drawn by the frame's view
     [
       'setDocumentSelection',
       function (op, a, b, c, d) {
@@ -12948,16 +12952,20 @@ export class DomHost {
         const points = text(a)
           ? (JSON.parse(text(a)) as [number, number, number, number])
           : null;
-        this._handle.selectPoints?.(
-          points
-            ? {
-                sc: this._node(points[0]),
-                so: points[1],
-                ec: this._node(points[2]),
-                eo: points[3],
-              }
-            : null,
-        );
+        const at = points && {
+          sc: this._node(points[0]),
+          so: points[1],
+          ec: this._node(points[2]),
+          eo: points[3],
+        };
+        const frame = Number(b) ? this._node(b) : null;
+        if (frame) {
+          const view: (HtmlHandle & Partial<HandleInternals>) | undefined =
+            this._s.drawn.get(frame as Document);
+          view?.selectPoints?.(at);
+          return null;
+        }
+        this._handle.selectPoints?.(at);
         // what the page set is what it has heard of
         this._selectionTold = this._handle.selectionPoints?.()?.key ?? '';
         // and its range, live, is drawn again where it moves (`documentCaret`)
@@ -12971,6 +12979,15 @@ export class DomHost {
     [
       'documentCaret',
       function (op, a, b, c, d) {
+        const frame = Number(b) ? this._node(b) : null;
+        if (frame) {
+          this._frameCarets.set(frame as Document, {
+            range: Number(a) || 0,
+            told: '',
+            view: null,
+          });
+          return null;
+        }
         this._caret = Number(a) || 0;
         // the range drawn is this one where its points are what was drawn,
         // and not a composed range's, from one tree into another
@@ -19522,6 +19539,7 @@ export class DomHost {
    * the text nearest the point.
    */
   private _caretOn(
+    handle: HtmlHandle & Partial<HandleInternals>,
     el: Element,
     x: number,
     y: number,
@@ -19533,7 +19551,7 @@ export class DomHost {
       (tag === 'input' && CARET_FIELD_TYPES.has(inputType(el)))
     ) {
       if (range) return { node: el, offset: 0 };
-      const offset = this._handle.controlIndexAt?.(el, x, y);
+      const offset = handle.controlIndexAt?.(el, x, y);
       return { node: el, offset: offset ?? 0 };
     }
     if ((tag === 'audio' || tag === 'video') && el.parent) {
@@ -19726,21 +19744,46 @@ export class DomHost {
    *  from the page, and it is read again at each flush, as the highlights
    *  are. A caret in another document than this realm's is none. */
   private _syncCaret(): void {
-    let point: { node: AnyNode; offset: number } | null = null;
-    if (this._caret) {
-      try {
-        const r = this._ranges.get(this._caret);
-        if (r.sc === r.ec && r.so === r.eo && this._inDocument(r.sc)) {
-          point = { node: r.sc, offset: r.so };
-        }
-      } catch {
-        // a range the page has let go of
-      }
+    const point = this._caretOf(this._caret);
+    const at = point && this._inDocument(point.node) ? point : null;
+    const key = at ? `${this.idOf(at.node)},${at.offset}` : '';
+    if (key !== this._caretTold) {
+      this._caretTold = key;
+      this._seams.handle.setCaret?.(at);
     }
-    const key = point ? `${this.idOf(point.node)},${point.offset}` : '';
-    if (key === this._caretTold) return;
-    this._caretTold = key;
-    this._seams.handle.setCaret?.(point);
+    for (const [doc, held] of this._frameCarets) {
+      const view: (HtmlHandle & Partial<HandleInternals>) | undefined =
+        this._s.drawn.get(doc);
+      if (!view) continue;
+      const own = this._caretOf(held.range);
+      const spot = own && shadowIncludingRoot(own.node) === doc ? own : null;
+      const told = spot ? `${this.idOf(spot.node)},${spot.offset}` : '';
+      if (told === held.told && view === held.view) continue;
+      held.told = told;
+      held.view = view;
+      view.setCaret?.(spot);
+    }
+  }
+
+  /** The caret of each frame's document this realm runs, as its live range's
+   *  id, and what its view was last told (`_syncCaret`). */
+  private readonly _frameCarets = new Map<
+    Document,
+    { range: number; told: string; view: HtmlHandle | null }
+  >();
+
+  /** Where a live range is collapsed, or null where it is not or the page
+   *  let go of it. */
+  private _caretOf(range: number): { node: AnyNode; offset: number } | null {
+    if (!range) return null;
+    try {
+      const r = this._ranges.get(range);
+      return r.sc === r.ec && r.so === r.eo
+        ? { node: r.sc, offset: r.so }
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   /** The custom highlights of each document's registry, as `highlights`
@@ -22080,6 +22123,8 @@ export class DomHost {
     if (!old || !this.entries || this._disposed || !this._ids.has(old)) return;
     if (this._initialBlank.has(old) || this._s.realms.has(old)) return;
     this._framesShown.delete(frame);
+    // its caret goes with it, which held the document
+    this._frameCarets.delete(old);
     // what it kept the screen on for goes with it, whatever it says
     this._wakeLetGo(old);
     this.entries.call('__unloadDocument', [this.idOf(old)]);

@@ -4126,6 +4126,10 @@ preloadHtmlScripts()` answers which, and loads the engine before the
 Turning `scripts` on or off makes a new document, as a browser reloads a
 page for its switch.
 
+**A document a frame shows is edited as the page is**, one written into an `<iframe>` with no script of its own among them, as TinyMCE and other editors make theirs.
+`frame.contentDocument.execCommand()` and its queries, the keys typed there and a press's caret go by that document's own selection, and it has steps to undo of its own.
+`caretPositionFromPoint` and `caretRangeFromPoint` of such a document answer for its viewport, and a mouse event's `clientX` and `clientY` there are the frame's, however either is scrolled.
+
 **`execCommand` is the W3C editing specification's**
 ([execCommand](https://w3c.github.io/editing/docs/execCommand/)): every
 command it defines, `bold` to `insertHTML`, links, lists, `formatBlock`,

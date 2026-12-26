@@ -5901,6 +5901,18 @@ A text field's keys are its own, a `contenteditable` on it or around it
 whatever (`editForKey`): taken for an editing host's, they were put in the
 field as children, where every engine's widget edits its value.
 
+**An edit is of a document, which the realm that makes it need not be of**
+(`editDocument`, `editSelection`, `editingOf`, `editingAt`). A frame's
+document with no realm of its own is this realm's to edit, which is how TinyMCE
+and its kin work: a document written into an `<iframe>`, the page running its
+commands and hearing its keys. So the commands, their state and the steps to
+undo are by document, and the section on editing in the facade reads
+`editDocument` and `editSelection`, never `document` and `selection`:
+**anything new there that names either edits the page where the user is typing
+in a frame**, and anything new that edits for a target goes in through
+`editingAt`. Its caret is drawn by the frame's view (`_frameCarets`), and a
+mouse's event is told in its target's own viewport (`viewportOf`).
+
 **`execCommand` is the editing specification's reference implementation,
 ported, and it asks the page nothing the page could see** (`scripts/editing.ts`,
 source text `installDom` makes the first time a page asks about a command).
@@ -5989,7 +6001,7 @@ selected by, which WPT's editing tests ask, so `addRange` and `collapse` ask
 whether the document is the node's shadow-including root, where they asked
 for its root. A frame's
 document that has no realm of its own has a selection of its own, which its
-window and its document answer, and no host draws: the frame's window had
+window and its document answer, and the frame's view draws: the frame's window had
 the page's, which took no range of the frame's document. And a `Range` a
 same-origin frame's realm made is of no class here, its nodes that realm's,
 so `addRange` takes it at its points into one of this realm's. Three things
