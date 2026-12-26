@@ -14490,6 +14490,14 @@ export function installDom(
       }
       const held = this._attrNS(ns, local);
       const key = held ?? (ns ? qualified : local);
+      // one of a namespace has the name with no prefix, and both stay (DOM
+      // 4.9: an attribute is its namespace and its local name): XLink's
+      // `href` beside one in none
+      if (uri === null && held === null && this._unprefixedSpaces?.has(key)) {
+        extrasSeen = true;
+        this._unprefixedSpaces.delete(key);
+        call('attrAside', this._id, key);
+      }
       if (ns && colon >= 0) (this._attrSpaces ??= new Map()).set(key, str(ns));
       if (ns) {
         call('attrSpace', this._id, key, str(ns));
@@ -38385,6 +38393,11 @@ export function installDom(
         event: TEXT,
         htmlFor: named('for', TEXT),
       },
+    ],
+    // and a drawing's (SVG 2, 5.12): its `href` is animated (`svg-dom.ts`)
+    [
+      SVGScriptElement,
+      { type: TEXT, defer: FLAG, fetchPriority: PRIORITY, crossOrigin: CORS },
     ],
     [
       HTMLTemplateElement,
@@ -63345,7 +63358,9 @@ export function installDom(
       get target() {
         return windowTarget;
       },
-      away: (url, replace) => void call('navigate', url, replace),
+      // under the link's own referrer policy, where one is followed
+      away: (url, replace, referrerPolicy) =>
+        void call('navigate', url, replace, referrerPolicy ?? ''),
       tellsFragments: true,
       // a `javascript:` URL's script, in the global scope as a classic
       // script is
@@ -68442,6 +68457,10 @@ export function installDom(
     let v = call('attr', el._id, kept);
     if (typeof v !== 'string' && kept !== kept.toLowerCase()) {
       v = call('attr', el._id, kept.toLowerCase());
+    }
+    // XLink's `href` a page set with no prefix beside another
+    if (typeof v !== 'string' && name === 'xlink:href' && extrasSeen) {
+      v = extraEntry(el, XLINK_NS, 'href')?.[2];
     }
     return typeof v === 'string' ? v : null;
   };

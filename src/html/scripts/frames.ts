@@ -43,7 +43,7 @@ import {
   SB_TOP_GESTURE,
 } from './sandbox.js';
 import { frameSessionOf, showBare } from './session.js';
-import { linkOpener, linkTarget, navigableFor } from './target.js';
+import { linkClicked, linkOpener, linkTarget, navigableFor } from './target.js';
 
 const h = React.createElement;
 
@@ -561,10 +561,7 @@ function FrameDocument({
             : null,
         ) as Promise<ResourceResult | null>,
       onLink: (href, ev) => {
-        let link = handle.elementAt(ev.x, ev.y);
-        while (link && link.name !== 'a' && link.name !== 'area') {
-          link = link.parent?.type === 'tag' ? (link.parent as Element) : null;
-        }
+        const link = linkClicked(ev, (x, y) => handle.elementAt(x, y));
         send(
           linkTarget(link, document),
           href,

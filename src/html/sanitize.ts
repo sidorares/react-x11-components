@@ -10,12 +10,7 @@
 
 import { Element, Text } from 'domhandler';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
-import {
-  ADJUSTED_FOREIGN_ATTRIBUTES,
-  attributeName,
-  localNameOf,
-  namespaceOf,
-} from './dom.js';
+import { attributeName, localNameOf, namespaceOf } from './dom.js';
 
 /** A name in a configuration: an element's or an attribute's. Null is no
  *  namespace. */
@@ -88,23 +83,11 @@ export function allowsAttribute(
   elementName: string,
   elementNamespace: string,
 ): boolean {
-  // HTML's parser keeps an SVG or MathML attribute's name in lower case
-  // where a browser's adjusts it (`viewBox`, `attributeName`), so the name a
-  // configuration is matched against is the adjusted one (HTML 13.2.6.1,
-  // "adjust SVG attributes" and "adjust MathML attributes")
-  const adjusted =
-    namespace === null && elementNamespace !== HTML_NS
-      ? (ADJUSTED_FOREIGN_ATTRIBUTES.get(local) ?? local)
-      : local;
   const has = (
     list: readonly SanitizerName[] | undefined,
     name: string,
     ns: string | null,
-  ): boolean =>
-    !!list?.some(
-      (a) =>
-        a.namespace === ns && a.name === (name === local ? adjusted : name),
-    );
+  ): boolean => !!list?.some((a) => a.namespace === ns && a.name === name);
   const own = config.elements?.find((e) =>
     same(e, elementName, elementNamespace),
   );
@@ -153,7 +136,7 @@ export function allowsAttribute(
   if (
     elementNamespace === SVG_NS &&
     ANIMATING.has(elementName) &&
-    adjusted === 'attributeName' &&
+    local === 'attributeName' &&
     namespace === null &&
     (value === 'href' || value === 'xlink:href')
   ) {

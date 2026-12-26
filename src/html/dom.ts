@@ -518,13 +518,49 @@ export function typeNameOf(el: Element): string {
   return name.length < 6 || !/[A-Z]/.test(name) ? name : name.toLowerCase();
 }
 
-/** The attribute names HTML's parser adjusts on SVG and MathML elements,
- *  by the lower-case name the tree keeps. */
+/** The attribute names HTML's parser adjusts on SVG and MathML elements
+ *  (13.2.6.1), by the lower-case name its tokenizer reads. */
 export const ADJUSTED_FOREIGN_ATTRIBUTES = new Map(
   'attributeName attributeType baseFrequency baseProfile calcMode clipPathUnits diffuseConstant edgeMode filterUnits glyphRef gradientTransform gradientUnits kernelMatrix kernelUnitLength keyPoints keySplines keyTimes lengthAdjust limitingConeAngle markerHeight markerUnits markerWidth maskContentUnits maskUnits numOctaves pathLength patternContentUnits patternTransform patternUnits pointsAtX pointsAtY pointsAtZ preserveAlpha preserveAspectRatio primitiveUnits refX refY repeatCount repeatDur requiredExtensions requiredFeatures specularConstant specularExponent spreadMethod startOffset stdDeviation stitchTiles surfaceScale systemLanguage tableValues targetX targetY textLength viewBox viewTarget xChannelSelector yChannelSelector zoomAndPan definitionURL'
     .split(' ')
     .map((name) => [name.toLowerCase(), name]),
 );
+
+/** The attributes of a tag HTML's parser read in SVG or MathML, by the
+ *  names the language gives them (13.2.6.1, "adjust SVG attributes" and
+ *  "adjust MathML attributes"): `viewBox`, which a tag's reads as `viewbox`.
+ *  The same object where none is one of those. */
+function adjustAttributes(
+  attribs: Record<string, string>,
+  mathml: boolean,
+): Record<string, string> {
+  const adjusted = (name: string): string | undefined => {
+    const to = ADJUSTED_FOREIGN_ATTRIBUTES.get(name);
+    return (to === 'definitionURL') === mathml ? to : undefined;
+  };
+  let any = false;
+  for (const name in attribs) {
+    if (adjusted(name)) {
+      any = true;
+      break;
+    }
+  }
+  if (!any) return attribs;
+  const out: Record<string, string> = {};
+  for (const name in attribs) out[adjusted(name) ?? name] = attribs[name];
+  return out;
+}
+
+/** An attribute of an element as a selector in an HTML document names it,
+ *  which has lost its case: `[viewBox]` is asked for as `viewbox`, and a
+ *  drawing's keeps its own. */
+export function foldedAttribute(el: Element, name: string): string | undefined {
+  const own = el.attribs?.[name];
+  if (own !== undefined) return own;
+  const adjusted = ADJUSTED_FOREIGN_ATTRIBUTES.get(name);
+  return adjusted === undefined ? undefined : el.attribs?.[adjusted];
+}
+
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 export const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
@@ -7862,9 +7898,15 @@ class DocumentParser extends Parser {
       foreignContext.unshift(frameOf(name, around, stack[0], attribs));
     }
     if (name === 'math') mathSeen = true;
+    // in the language the element is of, which an `<svg>` and a `<math>`
+    // start (`frameOf`)
+    const mathml =
+      around === IN_MATHML
+        ? name !== 'svg'
+        : around !== IN_SVG && name === 'math';
     stack.unshift(name);
     this._made = name;
-    cbs.onopentag(name, attribs);
+    cbs.onopentag(name, adjustAttributes(attribs, mathml));
     cbs.place = null;
     if (positioned(name, attribs)) this._place();
     if (this._duplicated) {

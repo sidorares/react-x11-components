@@ -492,7 +492,8 @@ test('a viewBox, a preserveAspectRatio and the enumerations reflect their attrib
     ),
     [
       '0 0 100 50',
-      '0 0 -10 5',
+      // a negative width is no `viewBox`, as Gecko and WebKit have it
+      '0 0 0 0',
       '0 0 0 0',
       '0 0 0 0',
       '8|2',
@@ -1061,6 +1062,85 @@ test("a chart library's page sets its geometry through baseVal and reads it back
       // WebKit have it; Firefox writes no viewBox where there was none
       [45, 17.5],
       20,
+    ],
+  );
+});
+
+test("a drawing's attributes keep SVG's case, for a script, a selector and a copy", async () => {
+  // HTML 13.2.6.1, "adjust SVG attributes": the parser kept them in lower
+  // case, so `getAttribute('viewBox')` was null and `setAttribute` made a
+  // second one beside it (html5lib's tests11, WPT's
+  // repeatcount-attribute-mutation); and a clone of what only its place says
+  // is SVG's was an unknown HTML element
+  assert.deepEqual(
+    await run(
+      'const g = document.getElementById("g"), $ = (q) => document.querySelectorAll(q).length;' +
+        'const r = [g.getAttribute("viewBox"), g.getAttribute("viewbox"), g.getAttributeNames().join()];' +
+        'g.setAttribute("preserveAspectRatio", "none"); g.removeAttribute("viewBox");' +
+        'r.push(g.outerHTML);' +
+        'g.setAttribute("viewBox", "0 0 5 5");' +
+        'r.push($("svg[viewBox]"), $(\'svg[viewBox="0 0 5 5"]\'), $("[viewBox$=\'9 9\']"), getComputedStyle(g).opacity);' +
+        'const c = document.getElementById("a").cloneNode(false), f = document.getElementById("f").cloneNode(true);' +
+        'r.push(c instanceof SVGElement, c.namespaceURI === NS, c.getAttribute("repeatCount"), f.firstElementChild.getAttribute("stdDeviation"));' +
+        'const m = document.getElementById("m"); r.push(m.getAttribute("definitionURL"), document.getElementById("d").getAttribute("viewbox"));' +
+        'return r;',
+      '<style>svg[viewBox$="5 5"] { opacity: 0.5 }</style>' +
+        '<svg id="g" viewBox="0 0 9 9" preserveaspectratio="xMinYMin"></svg>' +
+        '<animate id="a" REPEATCOUNT="2"/><filter id="f"><feGaussianBlur stddeviation="3"/></filter></svg>' +
+        '<math><mi id="m" definitionurl="u" viewbox="1">x</mi></math><div id="d" viewBox="2"></div><svg>',
+    ),
+    [
+      '0 0 9 9',
+      null,
+      'id,viewBox,preserveAspectRatio',
+      '<svg id="g" preserveAspectRatio="none"></svg>',
+      1,
+      1,
+      0,
+      '0.5',
+      true,
+      true,
+      '2',
+      '3',
+      'u',
+      '2',
+    ],
+  );
+});
+
+test("a drawing's <script> is SVG's, and XLink's href stays beside one in no namespace", async () => {
+  // WPT's svg/linking/scripted href-script-element-markup and
+  // xlink-href-compat: a parsed one was an HTMLScriptElement, with no
+  // animated `href`; and an `href` set in no namespace took the place of one
+  // XLink's has with no prefix
+  assert.deepEqual(
+    await run(
+      'const s = document.getElementById("sc"); const X = "http://www.w3.org/1999/xlink";' +
+        'const out = [s instanceof SVGElement, s.constructor.name, s.href.baseVal, [...document.scripts].includes(s), document.querySelector("script#sc") === s, s.type, s.fetchPriority];' +
+        'const a = make("a"); a.setAttributeNS(X, "href", "x"); out.push(a.href.baseVal);' +
+        'a.setAttributeNS(null, "href", "n"); out.push(a.href.baseVal, a.getAttributeNS(X, "href"), a.getAttributeNS(null, "href"), a.attributes.length);' +
+        'a.removeAttributeNS(null, "href"); out.push(a.href.baseVal, a.hasAttributeNS(X, "href"), a.hasAttributeNS(null, "href"));' +
+        'a.removeAttributeNS(X, "href"); out.push(a.href.baseVal, a.attributes.length); return out;',
+      '<script id="sc" type="text/none" href="a.js"></script></svg><svg>',
+    ),
+    [
+      true,
+      'SVGScriptElement',
+      'a.js',
+      false,
+      true,
+      'text/none',
+      'auto',
+      'x',
+      'n',
+      'x',
+      'n',
+      2,
+      'x',
+      true,
+      false,
+      '',
+      0,
     ],
   );
 });
