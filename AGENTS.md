@@ -11553,6 +11553,11 @@ keywords come to, a marker's and a use's, gradients in the context's space
 among them, is `SvgView`'s; `<Html>`'s part is to keep them: `svgPaint`
 takes them from a rule, and nothing between the cascade and the copy turns
 one into a colour.
+**What moves a copy's element is run as what moves the original is** (`resolve`'s
+`copy`, `ShapeAnimations`' `copied`), on starts of the copies' own, with a frame
+an animation leaves out inherited through the `<use>` (`inheritedBy`). A copy an
+animation runs in is resolved again at each ask (`copyRuns`), so nothing new
+that a copy's style reads of the time is kept in `ShapeCopies`.
 
 **A `url()` into a `data:image/svg+xml` document is one of the copy's own**
 (`dataRefs`, `dataElement`): the document is parsed once, the element its

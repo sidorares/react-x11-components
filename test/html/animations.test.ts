@@ -6686,6 +6686,47 @@ metric(
   },
 );
 
+metric(
+  'what a <use> copies runs its transform and its animations, from what the <use> hands it',
+  async (t) => {
+    // SVG 2, 5.6.1: a copy's animations are its own. A copy was given its
+    // rules' paint and none of what moves it, so a sprite's spinner stood
+    // still; and WPT's use-element-animations runs a `font-size` from the
+    // `<use>`'s in the copy and from the group's where it stands
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        '.move { transform: translate(50px, 0) }' +
+        '.slide { animation: m 160ms linear forwards }' +
+        '@keyframes m { to { transform: translate(40px, 0) } }' +
+        'use.fine { stroke-width: 20 } line { animation: w 1s steps(2, start) paused }' +
+        '@keyframes w { to { stroke-width: 40 } }</style>' +
+        '<svg style="display: none"><symbol id="still">' +
+        '<rect class="move" width="10" height="10" fill="#ff0000"/></symbol>' +
+        '<symbol id="spin"><rect class="slide" width="10" height="10" fill="#0000ff"/></symbol></svg>' +
+        '<svg width="100" height="100" viewBox="0 0 100 100" style="display: block">' +
+        '<use href="#still"/><use href="#spin" y="20"/>' +
+        '<g style="stroke-width: 0"><line id="l" x1="0" y1="70" x2="10" y2="70" stroke="#00ff00"/></g>' +
+        '<use class="fine" href="#l" x="50"/></svg>',
+      100,
+    );
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 55, 5), [255, 0, 0]);
+    // as it starts, and half way
+    assert.deepStrictEqual(await pixelAt(doc, 5, 25), [0, 0, 255]);
+    // half of the way from 0 to 40 where it stands, and from 20 in the copy
+    assert.deepStrictEqual(await pixelAt(doc, 5, 62), [0, 255, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 5, 57), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 55, 57), [0, 255, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 55, 53), [255, 255, 255]);
+    await doc.at(80);
+    assert.deepStrictEqual(await pixelAt(doc, 5, 25), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 25, 25), [0, 0, 255]);
+    await doc.at(400);
+    assert.deepStrictEqual(await pixelAt(doc, 45, 25), [0, 0, 255]);
+  },
+);
+
 test('a clip-path adds onto one of its kind, length by length, and replaces any other', () => {
   // CSS Shapes 1, 4.1: an inset's edges and its corners, a square corner
   // as one of nothing, where `add` replaced what was under it

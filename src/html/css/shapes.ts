@@ -354,6 +354,12 @@ const INITIAL: Record<string, string> = {
   'font-weight': '400',
 };
 
+/** Whether an element takes a shape's property from the one around it where
+ *  nothing says. */
+export function shapeInherits(prop: string): boolean {
+  return PROPS[prop] === true;
+}
+
 /** A shape's property at its initial value, as `SvgView` reads it; null
  *  for one with none here. */
 export function shapeInitial(prop: string): string | null {

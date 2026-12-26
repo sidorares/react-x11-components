@@ -10280,6 +10280,8 @@ It is asked for as the `<use>` goes into the document, and the `<use>` hears
 `load` once that document is in, or `error` where it is no drawing the page may
 read. One of an element in a `data:` URL hears `error`, and one of its own
 document's hears neither.
+What it copies runs its CSS transforms and animations as well, which are the
+copy's own: a sprite's spinner turns in each icon that uses it.
 
 The HTML a `<foreignObject>` in an inline `<svg>` holds is drawn, which is how
 Mermaid sets the labels of its flowcharts and draw.io the text of its shapes.
