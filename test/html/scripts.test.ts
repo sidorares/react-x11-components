@@ -4159,10 +4159,14 @@ test("an iframe's sandbox is a token list of the tokens HTML has", async () => {
   );
 });
 
-test("a frame's listener that runs away under the page's dispatch is stopped by the page's watchdog, and both go on", async () => {
+test("a frame's listener that runs away under the page's dispatch is stopped by the page's watchdog, and both go on", async (t) => {
   // an entry made while another runs is under that one's watchdog, and
   // starts none of its own (`ScriptEngine._bare`): stopped by it, it is put
-  // back, and its realm and the page's are cut
+  // back, and its realm and the page's are cut.
+  // The page's time held (`taskClock`): the watchdog, which is the wall
+  // clock's, stops the runaway, and a runner that stalls the honest scripts
+  // past their 100 ms stops none of them
+  t.mock.method(taskClock, 'now', () => 0);
   let timeouts = 0;
   const { text } = await hostedFrames(
     '<p id="out">-</p>' +
@@ -4199,10 +4203,14 @@ test("a frame's listener that runs away under the page's dispatch is stopped by 
   assert.ok(timeouts >= 1, 'the run away was stopped');
 });
 
-test('a timer that runs away among timers due together is stopped, and the ones before and after it run', async () => {
+test('a timer that runs away among timers due together is stopped, and the ones before and after it run', async (t) => {
   // the timers due together run under one watchdog (`DomHost._runDue`,
   // `ScriptEngine.batched`): the one it stops is cut, and the next is still
-  // armed for its own turn
+  // armed for its own turn.
+  // The page's time held (`taskClock`): the watchdog, which is the wall
+  // clock's, stops the runaway, and a runner that stalls the honest scripts
+  // past their 100 ms stops none of them
+  t.mock.method(taskClock, 'now', () => 0);
   let timeouts = 0;
   const { text } = await hostedFrames(
     '<p id="out">-</p><script>var log = [];' +
@@ -4434,27 +4442,16 @@ test('an op the ceiling cuts half way leaves the document to be styled and laid 
   assert.equal(doc.timeouts, 1);
 });
 
-test('a classic script that runs away leaves the engine timed out, for the host to repair its tree, and one cut inside an op for it to make the document again', () => {
-  // Node makes the timeout's error in the context's realm, so a script the
-  // host runs is told it timed out only by the page (`__fault`), and the
-  // tree a bridge op was moving when V8 stopped it still wants repairing
-  const source = new HtmlSource();
-  source.setSource('<html><body></body></html>', true);
-  // a forced style as long as it is told to be, and what the host tells
-  // `<Html>` of a cut inside one
-  let slow = 0;
-  let interrupted = 0;
-  const host = new DomHost(
+/** A document's host with no `<Html>` over it, for an engine to run on its
+ *  own: `handle` is what the test answers of the document. */
+function bareHost(source: HtmlSource, handle: object = {}): DomHost {
+  return new DomHost(
     source.document,
     {
       handle: {
         refresh() {},
         base: null,
-        computedStyle: () => {
-          spin(slow);
-          return {};
-        },
-        interrupted: () => void (interrupted += 1),
+        ...handle,
       } as unknown as HtmlHandle,
       userAgent: 'test',
       language: 'en-US',
@@ -4478,9 +4475,47 @@ test('a classic script that runs away leaves the engine timed out, for the host 
     },
     'https://example.test/',
   );
+}
+
+test("a page's context is made however little time the page has, and its own scripts are still stopped", () => {
+  // the facade is the host's own code, run before there is any of the
+  // page's: under the page's ceiling, 500 ms of it ran out on a slow runner
+  // before the page began, and the throw reached whoever mounted the page.
+  // Five here, which no machine installs it in
+  const source = new HtmlSource();
+  source.setSource('<html><body></body></html>', true);
+  const host = bareHost(source);
   let timeouts = 0;
-  // a ceiling long enough for the facade to install on a slow runner,
-  // which it is installed under
+  const engine = new ScriptEngine(host.bridge, {
+    timeout: 1,
+    onTimeout: () => void (timeouts += 1),
+    log() {},
+    settled() {},
+  });
+  host.entries = engine;
+  assert.equal(timeouts, 0, 'none of it was on the page');
+  assert.equal(engine.exec('for (;;) {}', 'a', 0), false);
+  assert.ok(timeouts >= 1, 'the run away was stopped');
+});
+
+test('a classic script that runs away leaves the engine timed out, for the host to repair its tree, and one cut inside an op for it to make the document again', () => {
+  // Node makes the timeout's error in the context's realm, so a script the
+  // host runs is told it timed out only by the page (`__fault`), and the
+  // tree a bridge op was moving when V8 stopped it still wants repairing
+  const source = new HtmlSource();
+  source.setSource('<html><body></body></html>', true);
+  // a forced style as long as it is told to be, and what the host tells
+  // `<Html>` of a cut inside one
+  let slow = 0;
+  let interrupted = 0;
+  const host = bareHost(source, {
+    computedStyle: () => {
+      spin(slow);
+      return {};
+    },
+    interrupted: () => void (interrupted += 1),
+  });
+  let timeouts = 0;
   const engine = new ScriptEngine(host.bridge, {
     timeout: 200,
     onTimeout: () => void (timeouts += 1),
