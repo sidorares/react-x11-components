@@ -9119,6 +9119,8 @@ scroll at a document's load does not yet.
   reaches, is taken out at once and the page evicted (`evictFrozen`, the
   `frozen` and `evict` every `LockRequest` carries), as Chromium does and
   WPT's `web-locks/bfcache/` holds it to — a frozen client never lets go.
+  A `BroadcastChannel` it, or a worker of it, has open does the same as
+  another posts to it (`postChannel`), since it could not hear the message.
   That stands on a worker's locks being in the page process's table
   (`HostSeams.locks`): a worker's thread had a table of its own, and a page
   and its worker each held one exclusive lock. So **anything new that a
