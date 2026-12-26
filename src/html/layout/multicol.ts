@@ -3881,9 +3881,10 @@ export function stripOf(box: Box): {
 /**
  * Note where the strip had each box a frame holds in the columns of a
  * multicol container, before the frame is put back across (`reflectFrame`),
- * and answer what keeps those places after it: what moves a box across its
- * column moves nothing down the strip, and a place is kept as how far the
- * box is from it (`StripPlace`). Of `box` itself too where `inside` is the
+ * or a container holds, before the columns about it cut its rows
+ * (`setNested`), and answer what keeps those places after it: neither moves
+ * a box down the strip, and a place is kept as how far the box is from it
+ * (`StripPlace`). Of `box` itself too where `inside` is the
  * columns it is in. What is out of the flow is placed after the frame, and
  * is in none yet.
  */
@@ -4333,6 +4334,18 @@ function moveNested(box: Box, to: Moving): void {
   }
 }
 
+/** Move what a multicol container in the columns holds to them
+ *  (`moveNested`), each box where the container's own strip had it still
+ *  (`noteStrips`): what is positioned in it is laid out against that strip
+ *  after this. Left as they were, a block the container's rows broke over two
+ *  outer columns was taken to start as far up the strip as its piece in the
+ *  second is up the page (WPT's css-multicol/getclientrects-003). */
+function setNested(box: Box, to: Moving): void {
+  const restate = noteStrips(box);
+  moveNested(box, to);
+  restate();
+}
+
 /** Cut a box with nothing in it at each column top down the strip it runs
  *  on past (`moveNested`). */
 function cutAtTops(child: Box, tops: number[]): void {
@@ -4450,7 +4463,10 @@ function moveOne(child: Box, to: Moving): void {
  * around that one whose rows its columns cut.
  */
 export function intoOuterColumns(box: Box, geometry: ColumnGeometry): void {
+  if (!ROWS_CUT.has(geometry.container)) return;
+  const restate = noteStrips(box, geometry);
   outerColumnsFrom(box, geometry.container);
+  restate();
 }
 
 /**
@@ -4783,7 +4799,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     // itself, which what it holds was moved without
     // — or a multicol container whose rows these columns cut, whose content
     // runs on past the column: what it holds by the column each is in
-    if (nested) moveNested(box, beyond(to, flowReach(box)));
+    if (nested) setNested(box, beyond(to, flowReach(box)));
     STRIP.set(box, {
       geometry: to.geometry,
       dx: to.dx(first),
@@ -4983,7 +4999,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     box.y = y1;
     box.width = x2 - x1;
     box.height = y2 - y1;
-    if (nested) moveNested(box, beyond(to, flowReach(box)));
+    if (nested) setNested(box, beyond(to, flowReach(box)));
     const repeat = gathered.repeats?.get(box);
     if (repeat) noteRepeated(box, pieces, repeat);
   }

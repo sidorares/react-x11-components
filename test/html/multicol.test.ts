@@ -4910,6 +4910,33 @@ metric(
   },
 );
 
+test("what is positioned in a multicol container's rows the columns about it cut is in the row its place is in", async () => {
+  // WPT's css-multicol/getclientrects-003, whose numbers these are: the
+  // block it is in goes on in a second outer column, and was taken to start
+  // where its piece there does
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0}</style>' +
+      '<div style="columns:3;gap:50px;column-fill:auto;width:400px;' +
+      'height:100px"><div style="height:50px"></div>' +
+      '<div style="columns:2;column-fill:auto;gap:0">' +
+      '<div style="position:relative;height:350px">' +
+      '<div style="height:160px"></div>' +
+      '<div id="a" style="position:absolute;width:10px;border:10px solid;' +
+      'height:150px"></div></div></div></div>',
+  );
+  const n = view(node);
+  assert.deepStrictEqual(
+    n
+      .elementRects(findById(n.document, 'a') as never)!
+      .map((r) => [r.x, r.y, r.width, r.height]),
+    [
+      [150, 60, 30, 40],
+      [200, 0, 30, 100],
+      [300, 0, 30, 30],
+    ],
+  );
+});
+
 test('what is positioned in a block the columns of a vertical-lr flow broke is in the column its place down the block is in', async () => {
   // the references of WPT's css-break/table/table-row-paint-vlr-rtl and its
   // kin: the flow is laid out as vertical-rl's and put back across a column
