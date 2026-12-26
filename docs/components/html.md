@@ -11150,7 +11150,8 @@ over its neighbours and a ruby reference widens its column for.
 
 - `::before` and `::after`, and CSS 2's `:before` and `:after`, as boxes of
   their own `display` holding what `content` comes to: strings with their
-  escapes, images
+  escapes, images.
+  A form feed in one is drawn as a control character, not as white space
 - `attr()`
 - `counter()` and `counters()` in any counter style
 - `open-quote`/`close-quote` over `quotes`, whose initial `auto` is the marks

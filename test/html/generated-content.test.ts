@@ -294,6 +294,25 @@ test('::before and ::after hold their content, around the element', async () => 
   );
 });
 
+metric(
+  'a form feed in a content string is drawn as the other control characters are',
+  async () => {
+    // it was white space, which collapsed at the start of the line to nothing
+    const { node } = await render(
+      '<style>p{font-size:40px}#f::after{content:"\\00000c"}' +
+        '#e::after{content:"\\00000e"}#n::after{content:""}' +
+        '#t::after{content:"a\\00000c b"}#u::after{content:"a\\00000e b"}' +
+        '</style><p id="f"></p><p id="e"></p><p id="n"></p><p id="t"></p>' +
+        '<p id="u"></p>',
+    );
+    const el = view(node);
+    const widths = (id: string) => linesOf(el, id).map((line) => line.width);
+    assert.ok(widths('f')[0] > 5, `${widths('f')}`);
+    assert.deepStrictEqual(widths('f'), widths('e'));
+    assert.deepStrictEqual(widths('t'), widths('u'), 'and breaks no line');
+  },
+);
+
 test('counters nest, and a reset reaches the siblings after it', async () => {
   assert.strictEqual(
     await documentText(

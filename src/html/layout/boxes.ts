@@ -7325,7 +7325,7 @@ class Builder {
     for (const item of items) {
       switch (item.kind) {
         case 'string':
-          text += item.text;
+          text += item.text.replace(FORM_FEEDS, FORM_FEED_MARK);
           break;
         case 'url':
           if (text) pieces.push(text);
@@ -9696,6 +9696,13 @@ function removesSegmentBreak(cp: number): boolean {
  *  draws nothing and takes no room at any size, and at which no line
  *  breaks, as none broke where the text was left out. */
 const NO_SIZE_TEXT = '\u2060';
+
+/** A form feed in a `content` string is a control character, drawn as the
+ *  others are, and no white space, which it is to HTML's parser alone (CSS
+ *  Text 3, 4.1). A text engine breaks a line at one and draws nothing, so
+ *  another of them, as long and drawn as the same box, stands for it. */
+const FORM_FEEDS = /\f/g;
+const FORM_FEED_MARK = '\u000e';
 
 /** White space that collapsing would change: anything but a lone space.
  *  Most of a document's text has none, and is its own collapsed form. */
