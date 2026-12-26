@@ -11792,7 +11792,8 @@ threw from the request's encoder, which blanks the document. So there only
 a box that is paths and flat colour is drawn through the matrix
 (`drawnAsPaths`), and any other on a surface, the surface through the
 matrix (`paintRaster`). **Anything new a box can draw that is not a path
-goes on `drawnAsPaths`' list**, and the stress that found this is worth
+goes on `drawnAsPaths`' list**, as what in an SVG image is no path goes on
+`NOT_PATHS` (`SvgDrawing.pathsAlone`), and the stress that found this is worth
 rerunning after: hostile values (`scale(1e30)`, `skewX(90deg)`), and an
 image far across a window wider than any test's. **A shadow cast from a
 drawing moved clear of the window is moved by `aside`**: a context takes a

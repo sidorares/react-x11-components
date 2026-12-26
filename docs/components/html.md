@@ -9288,6 +9288,8 @@ from the half pixel.
 A box drawn through its matrix casts its shadows through it too, and its text
 its text shadows: turned, scaled and offset with the box, their blur scaled as
 it is, as a browser casts them as part of the box.
+An SVG image that is paths and gradients alone goes through it as an inline
+drawing does, crisp at any scale.
 
 Out of the plane: `rotateX()`, `rotateY()`, `rotate3d()`, `translateZ()`,
 `translate3d()`, `scaleZ()`, `scale3d()`, `perspective()` and `matrix3d()` are

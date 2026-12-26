@@ -7,6 +7,7 @@ import {
   act,
   cleanup,
   expectPixel,
+  waitForPixel,
   pixelAt,
   renderX11,
   screen,
@@ -460,6 +461,33 @@ metric(
     });
     await expectPixel(ctx, 49, 70, BLUE);
     await expectPixel(ctx, 50, 70, WHITE);
+  },
+);
+
+metric(
+  'an image that is a drawing of paths is drawn through a scale from its paths',
+  async () => {
+    // WPT's svg/coordinate-systems/view-transform-viewBox: the raster of it
+    // was stretched, and every edge in it was soft
+    const { result } = await render(
+      '<style>body{margin:0}img{display:block;transform:scale(8);' +
+        'transform-origin:0 0}</style><img src="a.svg">',
+      800,
+      {
+        onResource: () => ({
+          kind: 'image',
+          bytes: new TextEncoder().encode(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">' +
+              '<rect x="5" width="5" height="10" fill="#0000ff"/></svg>',
+          ),
+        }),
+      },
+    );
+    const { ctx } = result;
+    await waitForPixel(ctx, 60, 40, BLUE);
+    await expectPixel(ctx, 39, 40, WHITE);
+    await expectPixel(ctx, 40, 40, BLUE, { message: 'to its edge' });
+    await expectPixel(ctx, 79, 79, BLUE);
   },
 );
 

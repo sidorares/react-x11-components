@@ -1643,6 +1643,9 @@ export class SvgDrawing {
   /** Whether the drawing has a `<text>` in it, and where the drawing
    *  ended when that was asked (`hasText`). */
   private _text: boolean | null = null;
+  /** Whether it is paths alone (`pathsAlone`), an image's, which no more
+   *  arrives of. */
+  private _paths: boolean | null = null;
   private _textEnd: End | null = null;
 
   /** Its `<foreignObject>`s, and where the drawing ended when they were
@@ -2287,6 +2290,16 @@ export class SvgDrawing {
       this._textEnd = endOf(this._root);
     }
     return this._text;
+  }
+
+  /** Whether it is paths and gradients alone, which a context draws through
+   *  any matrix from what they are: no text, no picture, and nothing drawn on
+   *  a surface of its own first. */
+  pathsAlone(): boolean {
+    return (this._paths ??=
+      !holdsAny(this._root, NOT_PATHS) &&
+      !this.hasFilters &&
+      !/filter|mask/i.test(styleText(this._root)));
   }
 
   /**
@@ -4055,13 +4068,43 @@ function workOutColours(
   attribs.style = kept.join(';');
 }
 
+/** What a drawing's own sheets say, one after another. */
+function styleText(root: Element): string {
+  let text = '';
+  const stack: Element[] = [root];
+  for (let el = stack.pop(); el; el = stack.pop()) {
+    const sheet = localName(el.name) === 'style';
+    for (const child of el.children) {
+      if (child instanceof Element) stack.push(child);
+      else if (sheet && 'data' in child) text += `${child.data}\n`;
+    }
+  }
+  return text;
+}
+
 /** Whether an element under a root is a `<text>`. */
 function holdsText(root: Element): boolean {
+  return holdsAny(root, TEXT);
+}
+
+const TEXT: ReadonlySet<string> = new Set(['text']);
+/** What of a drawing is no path a context draws through its matrix. */
+const NOT_PATHS: ReadonlySet<string> = new Set([
+  'text',
+  'image',
+  'foreignobject',
+  'mask',
+  'pattern',
+  'filter',
+]);
+
+/** Whether an element of one of these names is under a root. */
+function holdsAny(root: Element, names: ReadonlySet<string>): boolean {
   const stack: Element[] = [root];
   for (let el = stack.pop(); el; el = stack.pop()) {
     for (const child of el.children) {
       if (child.type !== 'tag') continue;
-      if (localName((child as Element).name) === 'text') return true;
+      if (names.has(localName((child as Element).name))) return true;
       stack.push(child as Element);
     }
   }
