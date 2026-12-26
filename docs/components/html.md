@@ -4232,6 +4232,7 @@ A space typed between inline elements rebalances the text it goes in alone, and 
 Text typed on an empty line takes the place of the `<br>`, or the line feed, that held the line, and one after what it replaces stays.
 A run with a space in it, which may collapse, is made canonical as the
 specification has it.
+A deletion that leaves a line ending in a no-break space takes out a `<br>` that ended it, which the space holds by itself, and one that empties an inline element alone on its line between blocks leaves it with a `<br>` in it, where the line went.
 Of the halves it leaves, a line break rebalances the line it starts, an image
 or markup put in rebalances the text before it, ending it with a no-break
 space, and a paragraph rebalances neither, as Chromium does and Gecko follows.
