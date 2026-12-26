@@ -13,8 +13,8 @@ import type { ComputedStyle } from '../css/style.js';
 import { AUTO } from '../css/values.js';
 import { tableBytesOf } from '../font-tables.js';
 import type { DocumentRun, FontsLike } from './inline.js';
-import { EMPHASIS_MARKS, centralBaseline, emphasisRoom } from './inline.js';
-import { framed, inFrame, reflects } from './writing.js';
+import { EMPHASIS_MARKS, emphasisRoom, hasCentralLines } from './inline.js';
+import { framed, inFrame, liftOf, reflects } from './writing.js';
 
 /** A font as a run names it. */
 interface FontNamed {
@@ -61,7 +61,7 @@ export function emBoxOf(
       style: font.style,
     } as never);
     const own = face.metrics(size);
-    if (central) ascent = size / 2 + (own.ascent - own.descent) / 2;
+    if (central) ascent = size / 2 + liftOf(own);
     else {
       const os2 = tableBytesOf(face, 'OS/2');
       let { ascent: above, descent: below } = own;
@@ -93,14 +93,8 @@ export function emBoxOfStyle(fonts: FontsLike, style: ComputedStyle): EmBox {
       weight: style.fontWeight,
       style: style.fontStyle,
     },
-    centralLines(style),
+    hasCentralLines(style),
   );
-}
-
-/** Whether the lines of a style's block have a central baseline: a vertical
- *  flow's whose text is not set sideways. */
-function centralLines(style: ComputedStyle): boolean {
-  return style.writingMode !== 'horizontal-tb' && centralBaseline(style);
 }
 
 /** How far down what a line holds reaches, from and to, its annotations in
@@ -121,7 +115,7 @@ function reachOf(
   part = false,
 ): Reach {
   const em = part ? 0 : block.style.textSize;
-  const central = centralLines(block.style);
+  const central = hasCentralLines(block.style);
   const reach = {
     over: Infinity,
     under: -Infinity,

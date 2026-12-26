@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, test as nodeTest } from 'node:test';
 import type { TestContext } from 'node:test';
+import v8 from 'node:v8';
 import vm from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import assert from 'node:assert/strict';
@@ -1666,6 +1667,55 @@ test("a window held across its frame's removal is still the window of the docume
     'true|true||true',
     logs.join('\n'),
   );
+});
+
+test('a frame taken out and held by nothing keeps nothing of its realm', async () => {
+  // its window proxy, which the frame element and the frame's first document
+  // reach for as long as the page lives, kept the realm of every frame a
+  // page ever took out, and Speedometer's tab ran out of its heap
+  const { text, logs, runner } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="b.html"></iframe><script>' +
+      'var f = document.getElementById("f");' +
+      'var out = document.getElementById("out");' +
+      // read at once, the frame's first \`about:blank\`'s window
+      'f.contentWindow.status;' +
+      'f.onload = function () {' +
+      '  if (f.contentWindow.kept) out.textContent = "loaded";' +
+      '  setTimeout(function () { f.remove(); out.textContent = "removed"; }, 1000);' +
+      '};' +
+      '</script>',
+    { 'b.html': '<script>var kept = {};</script>' },
+  );
+  const out = () => text('page', 'out');
+  assert.equal(await until(out, (t) => t === 'loaded'), 'loaded');
+  const kept = (() => {
+    const seats = (
+      runner() as unknown as {
+        _seats: Map<
+          unknown,
+          { runner: { engine: { _global: { kept: object } } } }
+        >;
+      }
+    )._seats;
+    assert.equal(seats.size, 1);
+    return new WeakRef([...seats.values()][0].runner.engine._global.kept);
+  })();
+  assert.equal(await until(out, (t) => t === 'removed'), 'removed');
+  // a heap snapshot collects all V8 can, where `gc()` leaves a `vm`
+  // context's realm standing on Node 20
+  const collect = () =>
+    new Promise<void>((resolve) => {
+      v8.getHeapSnapshot()
+        .on('data', () => {})
+        .on('end', () => resolve());
+    });
+  for (let i = 0; i < 3 && kept.deref(); i++) {
+    // a turn apart, since a `deref()` keeps its target till the turn ends
+    await settle(20);
+    await collect();
+    await settle(20);
+  }
+  assert.equal(kept.deref() ? 'held' : 'gone', 'gone', logs.join('\n'));
 });
 
 test("a frame's initial about:blank keeps its URL once the frame goes on to another document", async () => {
@@ -8745,6 +8795,24 @@ test("a page's own formatter is handed its frames, and nothing of the host's", a
   }
 });
 
+test('an inline async module that does not parse is told in its turn, after the one put in before it has run', async () => {
+  // WPT's module/inline-async-inserted-execorder
+  const doc = await hosted(
+    '<p id="out"></p><script>var r = [];' +
+      'window.addEventListener("error", function () { r.push("error"); });' +
+      'var put = function (text) { var s = document.createElement("script");' +
+      '  s.type = "module"; s.async = true; s.textContent = text; document.head.append(s); };' +
+      'put("r.push(\'ran\');"); r.push("put"); put("+++++"); r.push("put");' +
+      'queueMicrotask(function () { r.push("microtask"); });' +
+      'setTimeout(function () { document.getElementById("out").textContent = r.join(); }, 50);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (s) => s !== ''),
+    'put,put,microtask,ran,error',
+  );
+});
+
 test('a module that throws, runs away or does not parse is reported, and the page goes on', async (t) => {
   // the page's time held: only the ceiling stops a task, and only the module
   // that runs away runs into it. Counted on the wall clock, a task a busy
@@ -11978,6 +12046,25 @@ test("a page's scroll of the viewport there and back in one task is told, scroll
       '</script>',
   );
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'scroll|end');
+});
+
+test('a scroll container taken out of the document as it scrolled is told no scrollend', async () => {
+  // WPT's scrollend-event-not-fired-after-removing-scroller
+  const doc = await hosted(
+    '<div id="a"><div id="s" style="height:50px;overflow:auto"><div style="height:400px"></div></div></div>' +
+      '<div id="k" style="height:50px;overflow:auto"><div style="height:400px"></div></div>' +
+      '<p id="out"></p><script>var r = [];' +
+      'function by(id) { return document.getElementById(id); }' +
+      '["s", "k"].forEach(function (id) {' +
+      '  by(id).addEventListener("scroll", function () { r.push(id + "+"); if (id === "s") by("a").remove(); });' +
+      '  by(id).addEventListener("scrollend", function () { r.push(id + "."); });' +
+      '});' +
+      'onload = function () { setTimeout(function () {' +
+      '  by("s").scrollTop = 100; by("k").scrollTop = 100;' +
+      '  setTimeout(function () { by("out").textContent = r.join(" "); }, 400);' +
+      '}, 50); };</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 's+ k+ k.');
 });
 
 test("the user's wheel ends a smooth scroll under way, where the page lets it scroll", async () => {
@@ -24866,6 +24953,29 @@ test('an option put into a select selected is what it selects, through a wrapper
   );
 });
 
+test('the option a drop-down shows with none marked is selected still as it is taken out, and the next one shown is another', async () => {
+  // HTML 4.10.7 and 4.10.10, as Blink and Gecko have it; WPT
+  // moveBefore/select-option-optgroup
+  const doc = await hosted(
+    '<select id="s"><option disabled>0</option><option>A</option><optgroup><option>B</option></optgroup><option>C</option></select>' +
+      '<select id="m" size="3"><option>D</option></select><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), o = Array.from(s.options);' +
+      'var is = function () { r.push(o.filter(function (x) { return x.selected; }).map(function (x) { return x.text; }).join("")); };' +
+      'is(); o[3].remove(); is(); s.insertBefore(o[3], null); is();' +
+      'document.body.moveBefore(o[1], null); is(); o[2].remove(); is();' +
+      's.insertBefore(o[1], o[3]); is();' +
+      'r.push(o.some(function (x) { return x.hasAttribute("selected"); }), s.value);' +
+      'var d = document.getElementById("m").options[0]; d.remove(); r.push(d.selected);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'A|A|A|AB|ABC|AB|false|A|false',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an output is a labelable control whose value is its text, its default kept from a script and put back by a reset, and no constraint validates it', async () => {
   // WPT the-output-element/, labelable-elements, resetting-a-form
   const doc = await hosted(
@@ -30915,7 +31025,7 @@ test('commitStyles writes what an animation comes to into the style attribute, u
   const text = await settled(doc, 'out', (t) => t !== '');
   assert.equal(
     text,
-    '0.5|translate(40px, 0px)|InvalidStateError|NoModificationAllowedError',
+    '0.5|translateX(40px)|InvalidStateError|NoModificationAllowedError',
     doc.logs.join('\n'),
   );
   // and with the animation gone, the element is drawn as it was written
@@ -32635,6 +32745,26 @@ test('an IntersectionObserver in a frame measures against the top-level viewport
       (t) => t.split('|').length === 3,
     ),
     'doc true 30 20 100 50|own true 20 400|top false 0',
+  );
+});
+
+test('a ResizeObserver tells device pixels as the box is painted, each edge on a pixel, and an SVG shape at the zoom around it', async () => {
+  // Resize Observer 1, 3.4.8 (WPT's resize-observer/devicepixel2 and svg):
+  // three thirds of 100 were 33 each, and left a column between two of them
+  const doc = await hosted(
+    '<body style="margin: 0"><div style="display: flex; width: 100px"><i style="flex: 1; height: 20px"></i>' +
+      '<i style="flex: 1; height: 20px"></i><i style="flex: 1; height: 20px"></i></div>' +
+      '<div style="zoom: 2"><svg><rect width="50" height="30"/></svg></div><p id="out"></p><script>' +
+      'var all = Array.from(document.querySelectorAll("i")).concat(document.querySelector("rect"));' +
+      'var ro = new ResizeObserver(function (es) { ro.disconnect();' +
+      '  document.getElementById("out").textContent = es.map(function (e) { var s = e.devicePixelContentBoxSize[0];' +
+      '    return s.inlineSize + "x" + s.blockSize; }).join(" "); });' +
+      'all.forEach(function (el) { ro.observe(el, { box: "device-pixel-content-box" }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '33x20 34x20 33x20 100x60',
   );
 });
 
@@ -34989,6 +35119,74 @@ test("a scriptless frame's window hears its own scroll, from its document, and i
   assert.equal(page, 'doc true|win true|end 40', logs.join('\n'));
 });
 
+test("scrollIntoView({ container: 'nearest' }) scrolls the nearest scroll container alone, and nothing around a frame", async () => {
+  // WPT's cssom-view/scrollIntoView-container
+  const { text, logs } = await hostedFrames(
+    '<style>.s { overflow: auto; height: 100px } .g { height: 200px } #t { height: 100px }</style>' +
+      '<div id="o" class="s"><div class="g"></div><div id="i" class="s"><div class="g"></div>' +
+      '<div id="t"></div><iframe id="f" src="none.html" height="100"></iframe></div></div>' +
+      '<p id="out"></p><script>' +
+      'var o = document.getElementById("o"), i = document.getElementById("i"), t = document.getElementById("t"), said = [];' +
+      'function at() { said.push(o.scrollTop + "," + i.scrollTop); o.scrollTop = i.scrollTop = 0; }' +
+      'onload = function () { setTimeout(function () {' +
+      '  t.scrollIntoView({ container: "nearest" }); at();' +
+      '  i.scrollIntoView({ container: "nearest" }); at();' +
+      '  t.scrollIntoView({ container: "all" }); at();' +
+      '  var w = document.getElementById("f").contentWindow;' +
+      '  w.document.getElementById("p").scrollIntoView({ container: "nearest" });' +
+      '  setTimeout(function () {' +
+      '    said.push(w.scrollY > 0); at();' +
+      '    document.getElementById("out").textContent = said.join(" ");' +
+      '  }, 100);' +
+      '}, 100); };' +
+      '</script>',
+    {
+      'none.html': '<div style="height: 400px"></div><p id="p">x</p>',
+    },
+    true,
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.equal(page, '0,200 200,0 200,200 true 0,0', logs.join('\n'));
+});
+
+test('scrollIntoView in a frame goes on through what scrolls around it, in a realm of its own or none, and stops at a sandbox', async () => {
+  // CSSOM View 7.1 (WPT's css/cssom-view/scrollIntoView-iframes and
+  // scroll-target-into-view-fragment-in-same-origin-subframe): only the
+  // frame's own viewport was scrolled
+  const inner =
+    '<style>html, body { margin: 0 }</style><div style="height: 300px"></div>' +
+    '<div id="t" style="height: 10px"></div><div style="height: 300px"></div>';
+  const own =
+    inner + '<script>onload = function () { t.scrollIntoView(); };</script>';
+  const { text, logs } = await hostedFrames(
+    '<style>.s { height: 100px; overflow: hidden } .s::before, .s::after { content: ""; display: block; height: 200px }' +
+      ' iframe { display: block; width: 300px; height: 80px; border: 2px solid; padding: 3px }</style>' +
+      '<div class="s"><iframe id="f" src="none.html"></iframe></div>' +
+      '<div class="s"><iframe id="g" src="own.html"></iframe></div>' +
+      '<div class="s"><iframe id="h" src="own.html" sandbox="allow-scripts"></iframe></div>' +
+      '<p id="out"></p><script>' +
+      'var fs = document.querySelectorAll("iframe");' +
+      'onload = function () { setTimeout(function () {' +
+      '  fs[0].contentDocument.getElementById("t").scrollIntoView();' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = [fs[0].contentWindow.scrollY, fs[1].contentWindow.scrollY]' +
+      '      .concat(Array.from(fs).map(function (f) { return f.parentNode.scrollTop; })).join("|");' +
+      '  }, 100);' +
+      '}, 100); };' +
+      '</script>',
+    { 'none.html': inner, 'own.html': own },
+    true,
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.equal(page, '300|300|205|205|0', logs.join('\n'));
+});
+
 test('a scriptless frame is scrolled to its fragment, its scroll-margin taken off, after the page hears its load', async () => {
   // the page realm, which holds the document, tries to scroll it to its
   // fragment, as `scrollIntoView` lines an element up, in a task after the
@@ -35313,6 +35511,87 @@ test('a frame of another origin runs at its own origin, and the two reach each o
     logs.join('\n'),
   );
   assert.equal(text('f', 'got'), '1:https://example.test');
+});
+
+test("a page's function a frame's realm calls posts to its own window as the page, and the frame's own code there as the frame", async () => {
+  // HTML 9.4.3, the incumbent settings object: the innermost script's
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'function tell(what) { window.postMessage(what, "*"); }' +
+      'addEventListener("message", function (e) {' +
+      '  r.push(e.data + " " + (e.source === window ? "page" :' +
+      '    e.source === document.getElementById("f").contentWindow ? "frame" : "neither"));' +
+      '  if (r.length === 3) document.getElementById("out").textContent = r.join("|"); });' +
+      '</script><iframe id="f" src="a.html"></iframe>',
+    {
+      'a.html':
+        '<script>parent.tell("called"); parent.postMessage("posted", "*");' +
+        '(0, eval)("parent.postMessage(\\"evaluated\\", \\"*\\")");</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'called page|posted frame|evaluated frame',
+    logs.join('\n'),
+  );
+});
+
+test("a page's function a frame's realm calls moves the page's own port and stream to its own window, from strict code and from a module", async () => {
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>"use strict"; var r = [];' +
+      'function give() { var c = new MessageChannel();' +
+      '  window.postMessage({ p: c.port1 }, "*", [c.port1]);' +
+      '  var s = new ReadableStream();' +
+      '  window.postMessage({ s: s }, "*", [s]);' +
+      '  window.postMessage({ b: new Blob(["ab"]) }, "*"); }' +
+      'addEventListener("message", function (e) { var d = e.data;' +
+      '  r.push((d.p instanceof MessagePort && e.ports[0] === d.p ? "port" :' +
+      '    d.s instanceof ReadableStream ? "stream" :' +
+      '    d.b instanceof Blob ? "blob " + d.b.size : String(d)) +' +
+      '    " " + (e.source === window));' +
+      '  if (r.length === 4) document.getElementById("out").textContent = r.join("|"); });' +
+      '</script><iframe id="f"></iframe><script type="module">' +
+      'window.fromModule = function () { window.postMessage("module", "*"); };' +
+      'document.getElementById("f").src = "a.html";</script>',
+    { 'a.html': '<script>parent.give(); parent.fromModule();</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'port true|stream true|blob 2 true|module true',
+    logs.join('\n'),
+  );
+});
+
+test("a blob of a frame's realm, alone and inside an object, is a blob of the page's where the frame posts it to its parent", async () => {
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'addEventListener("message", function (e) {' +
+      '  var b = e.data.b || e.data;' +
+      '  var from = e.source === document.getElementById("f").contentWindow;' +
+      '  if (!(b instanceof Blob)) { r.push(String(b)); return; }' +
+      '  b.text().then(function (t) { r.push(t + " " + b.type + " " + from);' +
+      '    if (r.length === 2) document.getElementById("out").textContent = r.join("|"); }); });' +
+      '</script><iframe id="f" src="a.html"></iframe>',
+    {
+      'a.html':
+        '<script>parent.postMessage(new Blob(["one"], { type: "text/a" }), "*");' +
+        'parent.postMessage({ b: new Blob(["two"], { type: "text/b" }) }, "*");</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'one text/a true|two text/b true',
+    logs.join('\n'),
+  );
 });
 
 test('a frame in a realm of its own is shown after its load, and the document it leaves for another is asked first and unloads in that realm as it goes', async () => {

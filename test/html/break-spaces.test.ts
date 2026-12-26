@@ -7,11 +7,17 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act, cleanup } from 'react-x11/test';
 
+import {
+  answerMinContentExactly,
+  minContentsExact,
+} from '../../src/html/layout/block.js';
 import { breakSpacesMemosOn } from '../../src/html/layout/inline.js';
+import type { FontsLike } from '../../src/html/layout/inline.js';
 import { mulberry32 } from '../mulberry32.js';
 import { boxOf, findById, metric, render, view } from './harness.js';
 
 afterEach(cleanup);
+afterEach(() => answerMinContentExactly(true));
 
 interface Lined {
   lines: { textStart: number; textEnd: number; texts: { layout: object }[] }[];
@@ -178,6 +184,146 @@ metric(
     assert.ok(width('i') < 30, `the inline table is ${width('i')} wide`);
   },
 );
+
+// a long ProseMirror document is `break-spaces`, and in a flex item: its
+// narrowest was read off its lines with the spaces as no-break spaces, then
+// refused and probed a word a line, and Speedometer's TipTap never finished
+// a step
+metric(
+  "a flex item's automatic minimum lays out no word of a break-spaces paragraph",
+  async () => {
+    const words = ['a', 'quiet', 'Combray', 'well?', 'mot-clé', 'inoubliable,'];
+    const random = mulberry32(7919);
+    let paragraphs = '';
+    for (let p = 0; p < 12; p += 1) {
+      let text = '';
+      for (let k = 0; k < 30; k += 1) {
+        const word = words[Math.floor(random() * words.length)];
+        text += (k % 7 === 3 ? `<strong>${word}</strong>` : word) + ' ';
+      }
+      paragraphs += `<p style="margin:0">${text}</p>`;
+    }
+    const icon = '<svg width="24" height="24" viewBox="0 0 24 24"></svg>';
+    // TipTap's page: the editor scrolls, in a column, in a row (`body`'s)
+    const source =
+      '<style>body{margin:0;font:14px sans-serif}' +
+      '#page{display:flex;height:400px;padding:5px}' +
+      '#app{flex:1;display:flex;flex-direction:column}' +
+      '#ed{flex:1;overflow:auto;padding:2px 5px}' +
+      '#controls{display:flex}#controls button{display:flex}' +
+      '.pm{white-space:pre-wrap;white-space:break-spaces;word-wrap:break-word}' +
+      '</style><div id="page"><div id="app"><div id="controls">' +
+      `<button>${icon}Create</button></div>` +
+      `<div id="ed"><div class="pm">${paragraphs}</div></div></div></div>`;
+    const first = await render('<p>x</p>', 100);
+    const manager = Object.getPrototypeOf(
+      (first.result.app as unknown as { fonts: FontsLike }).fonts,
+    ) as FontsLike;
+    await cleanup();
+    const layout = manager.layout;
+    let words1 = 0;
+    manager.layout = function (this: FontsLike, runs, style, options) {
+      // a word laid out on its own, as a probe's line is
+      const text = runs.map((run) => run.text).join('');
+      if (text.trim().replace(/\u00a0/g, '') === 'Combray') words1 += 1;
+      return layout.call(this, runs, style, options);
+    };
+    try {
+      await render(source, 500);
+    } finally {
+      manager.layout = layout;
+    }
+    assert.strictEqual(words1, 0, `${words1} lines of a single word laid out`);
+  },
+);
+
+// a `break-spaces` block's narrowest is read off its lines, held to what a
+// probe of it finds: spaces take room and break after each, inline boxes
+// with no room of their own run through words, and a word `break-word` cut
+// between two lines is one word
+test('a break-spaces block comes to what a probe finds, without one', async () => {
+  const words = [
+    'a',
+    'quiet',
+    'Combray',
+    'mot-clé',
+    'and/or',
+    'well?',
+    '™',
+    'inoubliable,',
+    '(see',
+    'it)',
+    'antidisestablishmentarianism',
+    '&nbsp;x&nbsp;',
+  ];
+  const seeds = Number(process.env.BREAK_SPACES_MIN_SEEDS ?? 6);
+  const from = Number(process.env.BREAK_SPACES_MIN_FROM ?? 0);
+  let answeredAny = 0;
+  for (let seed = from; seed < from + seeds; seed += 1) {
+    const random = mulberry32((seed + 1) * 15485863);
+    const pick = (): string => words[Math.floor(random() * words.length)];
+    const ids: string[] = [];
+    let source =
+      '<style>body{margin:0;font:14px monospace}' +
+      '.w{white-space:break-spaces;margin:0}' +
+      '.b{overflow-wrap:break-word}</style>';
+    for (let p = 0; p < 8; p += 1) {
+      let text = '';
+      const n = 2 + Math.floor(random() * 18);
+      for (let k = 0; k < n; k += 1) {
+        const word = pick();
+        const roll = random();
+        text +=
+          roll < 0.15
+            ? `<strong>${word}</strong>`
+            : roll < 0.25
+              ? `${word.slice(0, 2)}<b>${word.slice(2)}</b>`
+              : word;
+        const after = random();
+        text += after < 0.05 ? '<br>' : after < 0.15 ? '    ' : ' ';
+      }
+      const cls = random() < 0.5 ? 'w b' : 'w';
+      const width = 20 + Math.floor(random() * 200);
+      ids.push(`i${p}`);
+      const kind = Math.floor(random() * 5);
+      const inner = `<div class="${cls}">${text}</div>`;
+      source +=
+        kind === 0
+          ? `<div style="display:flex;width:${width}px"><div id="i${p}">${inner}</div>` +
+            '<div style="flex:none;width:30px"></div></div>'
+          : kind === 1
+            ? `<div style="width:${width}px"><div id="i${p}" style="float:left">${inner}</div></div>`
+            : kind === 2
+              ? `<table style="width:${width}px;border-spacing:0"><tr><td id="i${p}">${inner}</td></tr></table>`
+              : kind === 3
+                ? `<div style="display:grid;width:${width}px;grid-template-columns:auto 30px"><div id="i${p}">${inner}</div><div></div></div>`
+                : `<div style="width:${width}px"><span id="i${p}" style="display:inline-block">${inner}</span></div>`;
+    }
+    const sizes = async (exactly: boolean): Promise<number[]> => {
+      answerMinContentExactly(exactly);
+      const { node } = await render(source, 400);
+      const out = ids.flatMap((id) => {
+        const b = boxOf(view(node), id);
+        return [b.width, b.height];
+      });
+      await cleanup();
+      return out;
+    };
+    const before = minContentsExact();
+    const answered = await sizes(true);
+    answeredAny += minContentsExact() - before;
+    const probed = await sizes(false);
+    answerMinContentExactly(true);
+    for (let i = 0; i < answered.length; i += 1) {
+      assert.ok(
+        Math.abs(answered[i] - probed[i]) < 0.01,
+        `seed ${seed}, #${ids[i >> 1]} ${i & 1 ? 'tall' : 'wide'}: ` +
+          `${answered[i]} answered, ${probed[i]} probed\n${source}`,
+      );
+    }
+  }
+  assert.ok(answeredAny > 0, 'none was answered');
+});
 
 metric(
   "a wrapped line's spaces take room, so right alignment keeps it off the edge",
