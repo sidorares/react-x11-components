@@ -1104,9 +1104,9 @@ metric(
     // is hit: a label hidden for a screen reader alone, the older
     // `.sr-only`'s `clip: rect(0, 0, 0, 0)`, took the hover and the press
     // of the link drawn where it lay. What is cut is what paint cuts — the
-    // box, and all it holds but a fixed box where it is no stacking
-    // context, which paints that one itself — so each answer here is held
-    // to the clip its fill was drawn under.
+    // box and all it holds, a fixed box among it, as every browser cuts one
+    // (WPT's css-masking/clip/clip-fixed-pos-transform-descendant-001) — so
+    // each answer here is held to the clip its fill was drawn under.
     const { node } = await render(
       '<style>body{margin:0}div,i,b{position:absolute;left:0;width:200px;' +
         'height:100px}b{position:fixed;left:40px;width:100px}</style>' +
@@ -1145,8 +1145,9 @@ metric(
     assert.strictEqual(at(30, 170), 'abs', 'and what it holds');
     assert.strictEqual(at(180, 170), 'under', 'which the clip cuts with it');
     assert.strictEqual(at(180, 120), 'under', 'as it cuts the box');
-    assert.deepStrictEqual(clips('#ff0000'), [[]], 'a fixed box is let out');
-    assert.strictEqual(at(120, 120), 'far', 'and is hit where it is drawn');
+    assert.deepStrictEqual(clips('#ff0000'), [[shown]], 'a fixed box as well');
+    assert.strictEqual(at(50, 120), 'far', 'and is hit where it is drawn');
+    assert.strictEqual(at(120, 120), 'under', 'and not where it is cut');
     assert.deepStrictEqual(
       clips('#00ff00'),
       [[[0, 200, 60, 100]]],
@@ -1154,8 +1155,13 @@ metric(
     );
     assert.strictEqual(at(50, 250), 'kept', 'hit in the clip');
     assert.strictEqual(at(120, 250), 'under', 'and not past it');
-    assert.deepStrictEqual(clips('#ffff00'), [[]]);
-    assert.strictEqual(at(120, 350), 'out', 'past a clip and an edge at once');
+    // its overflow cuts no fixed box, and its `clip` does
+    assert.deepStrictEqual(clips('#ffff00'), [[[0, 300, 20, 100]]]);
+    assert.strictEqual(
+      at(120, 350),
+      'under',
+      'past a clip and an edge at once',
+    );
     assert.strictEqual(at(30, 350), 'under', 'in the edge, past the clip');
   },
 );

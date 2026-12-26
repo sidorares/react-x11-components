@@ -614,6 +614,47 @@ metric(
   },
 );
 
+test('a turned box columns broke has the edges its fragments would have as boxes of their own', async () => {
+  // WPT's css-break/transform-006: an edge a matrix turns is half covered
+  // pixels, and the clip along it covered them by half again
+  const turned = (height: number) =>
+    `<div style="transform:rotate(25deg);background:#0000ff;` +
+    `height:${height}px"></div>`;
+  const draw = async (html: string) => {
+    const { node, result } = await render(
+      '<!DOCTYPE html><style>body{margin:0;background:#fff}</style>' +
+        `<div style="padding:40px">${html}</div>`,
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    return Array.from(
+      await pixelsIn(result.ctx, {
+        x: abs.x,
+        y: abs.y,
+        width: 220,
+        height: 140,
+      }),
+    );
+  };
+  const broken = await draw(
+    '<div style="columns:2;gap:40px;column-fill:auto;width:140px;' +
+      `height:50px">${turned(80)}</div>`,
+  );
+  await cleanup();
+  const apart = await draw(
+    '<div style="display:flex;gap:40px;width:140px;height:50px">' +
+      `<div style="width:50px">${turned(50)}</div>` +
+      `<div style="width:50px">${turned(30)}</div></div>`,
+  );
+  let off = 0;
+  for (let i = 0; i < apart.length; i += 1)
+    if (apart[i] !== broken[i]) off += 1;
+  assert.ok(
+    apart.some((v) => v !== 255),
+    'something is drawn',
+  );
+  assert.strictEqual(off, 0, 'the same pixels');
+});
+
 metric(
   'a fragment scaled from a fraction of a pixel down is cut where its pieces are, and leaves no line at its head',
   async () => {
@@ -634,6 +675,43 @@ metric(
     await act();
     await expectPixel(result.ctx, 37, 20, BLUE);
     await expectPixel(result.ctx, 62, 20, BLUE);
+  },
+);
+
+metric(
+  'what a transformed box holds in a column it is not in is transformed about a fragment of it there',
+  async () => {
+    // WPT's css-break/transform-016: the box fills the first column, and
+    // what is positioned under it is whole in the second, where the box has
+    // a fragment of no size at the column's top, which it is turned about.
+    // Turned about the box in the first, it was off the page's left
+    const green = 'background:#00ff00';
+    const { result } = await render(
+      PAGE +
+        '<div style="columns:2;column-fill:auto;gap:0;width:100px;' +
+        'height:100px;background:#ff0000">' +
+        `<div style="transform:rotate(180deg);height:100px;${green}">` +
+        '<div style="position:absolute;width:100%;top:100px;height:100px;' +
+        `transform:translateY(-100px);${green}"></div></div></div>`,
+    );
+    await act();
+    await expectPixel(result.ctx, 25, 50, '#00ff00');
+    await expectPixel(result.ctx, 75, 50, '#00ff00');
+    await cleanup();
+    // and what starts in a column before the box's is turned about where it
+    // starts there (WPT's css-break/transform-009)
+    const { result: before } = await render(
+      PAGE +
+        '<div style="columns:2;column-fill:auto;gap:0;width:200px;' +
+        'height:100px"><div style="height:140px"></div>' +
+        '<div style="transform:rotate(180deg);height:20px">' +
+        '<div style="position:absolute;top:-90px;width:100%;height:110px;' +
+        'background:#0000ff"></div></div></div>',
+    );
+    await act();
+    // 50 to 100 in the first column, turned about its top
+    await expectPixel(before.ctx, 50, 25, BLUE);
+    await expectPixel(before.ctx, 50, 75, '#ffffff');
   },
 );
 
