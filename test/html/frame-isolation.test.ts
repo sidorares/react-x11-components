@@ -766,6 +766,72 @@ test("a frame's marginwidth and marginheight are its document's body's, under th
   assert.equal(await until(s, 'blank'), '70px');
 });
 
+test('a document of an opaque origin loads again as it asks to, by its location and by its navigation, which hears nothing of it', async () => {
+  // its Navigation API is disabled (HTML 7.2.6.1), and `navigation.reload()`
+  // did nothing there, nor `location.reload()`, which goes through it: a
+  // sandboxed page never came back (WPT's origin-from-messageevent-opaque)
+  const reloads = (how: string): string =>
+    script(`
+      navigation.onnavigate = () => parent.postMessage('${how} told', '*');
+      parent.postMessage('${how} ran', '*');
+      onmessage = () => {
+        const p = ${how}.reload();
+        for (const x of [p?.committed, p?.finished]) {
+          x?.then(() => parent.postMessage('${how} settled', '*'),
+            () => parent.postMessage('${how} settled', '*'));
+        }
+      };
+    `);
+  const s = await scene(
+    `${script(`
+      const ran = {};
+      addEventListener('message', (e) => {
+        ran[e.data] = (ran[e.data] ?? 0) + 1;
+        if (!e.data.endsWith('ran')) console.log('unexpected', e.data);
+        else if (ran[e.data] === 1) e.source.postMessage('again', '*');
+        else console.log('again', e.data, ran[e.data]);
+      });
+    `)}<iframe sandbox="allow-scripts" srcdoc="${escapeQuotes(reloads('navigation'))}"></iframe>
+    <iframe sandbox="allow-scripts" src="${FRAME}"></iframe>`,
+    { [FRAME]: reloads('location') },
+  );
+  assert.equal(await until(s, 'again navigation ran'), '2');
+  assert.equal(await until(s, 'again location ran'), '2');
+  await settle();
+  assert.ok(!s.logs.some((l) => l.includes('unexpected')), s.logs.join('\n'));
+});
+
+test('a srcdoc frame that reloads, or steps back to its srcdoc from where it went, shows its srcdoc again and not the page it is in', async () => {
+  // its document is at its parent's address, which its entry has, and which
+  // the frame was sent to (HTML 7.4.1.2: an entry's document state keeps the
+  // resource)
+  const s = await scene(
+    `${script(`
+      const said = [];
+      window.ran = (what) => {
+        said.push(what);
+        console.log('ran ' + said.length, said.join(' '));
+        return said.length;
+      };
+    `)}<iframe srcdoc="${escapeQuotes(
+      script(`
+        const n = parent.ran('srcdoc');
+        onload = () => setTimeout(() => {
+          if (n === 1) location.reload();
+          if (n === 2) location.href = '${APP}b';
+        }, 0);
+      `),
+    )}"></iframe>`,
+    {
+      [`${APP}b`]: script(`
+        parent.ran('b');
+        onload = () => setTimeout(() => history.back(), 0);
+      `),
+    },
+  );
+  assert.equal(await until(s, 'ran 4'), 'srcdoc srcdoc b srcdoc');
+});
+
 test("a sandbox's srcdoc reads the origin it has, which its blob URLs say", async () => {
   const s = await scene(
     `<iframe sandbox="allow-scripts" srcdoc="${escapeQuotes(

@@ -5886,7 +5886,11 @@ and no slot, no retargeting and no closed tree. `invoke` takes a step and which
 of the two passes it is in, since a target runs its capturing listeners first.
 **Anything new that dispatches goes through `dispatch`, or `runPath` with steps
 of its own**, as IndexedDB's `fireAt` does: nothing else keeps `target`,
-`composedPath()` and `window.event` true. A step's `seen` is what its listeners
+`composedPath()` and `window.event` true. **What a host's task tells goes through
+`dispatchTask`**, whose every callback has the microtasks it queued run before
+the next (HTML 8.1.4.4), as a browser does where the script stack is empty; an
+event a page's script dispatches has the script under it, and runs none.
+A step's `seen` is what its listeners
 hear it as, the window for `windowTarget`. A touch event's touches are
 retargeted at each step as well (`touchesSeenAt`, a path's touch target list),
 and against the document once it is over, so a kept `Touch` names no node of a
@@ -8888,6 +8892,9 @@ scroll at a document's load does not yet.
   only the attribute, a traversal and a reload make a srcdoc document, and
   a `location` or a `window.open()` of `about:srcdoc` is a network error
   (WPT's about-srcdoc-navigation-blocked).
+  An entry of a frame's own session is at that address of the parent's, so
+  what loads one again goes by `entryAddress`, or a srcdoc frame that reloads
+  shows the page it is in.
   A srcdoc document's realm is at its parent's address, which is its base
   and its origin (`frames()`), and shows `about:srcdoc`: **what a page reads
   as its location or `URL` asks `shownLocation`, and what resolves or
@@ -9011,7 +9018,10 @@ scroll at a document's load does not yet.
   Navigation API disabled (`ctx.disabled`), where `navigation.reload()`
   does nothing, so **a `location` reloads through the API only where it is
   not disabled**, and through the host's `frameNavigate` otherwise: the
-  frame heard no `load` of its reload. **A host follows the session, and a
+  frame heard no `load` of its reload. A document of an opaque origin has it
+  disabled as well, and its `reload()` loads it again all the same, told to
+  nobody: **what the API does where it is disabled asks `ctx.initial`**, or a
+  sandbox's `location.reload()` does nothing. **A host follows the session, and a
   document with no scripts is the host's to show it**: `onChange` tells a
   host each change a microtask after it (`changed`, in `session.ts`), which
   is how the example browser's address bar follows a single-page app's
@@ -10507,7 +10517,9 @@ files, weights and range, and rewrites the cascade's `font-family` lists to
 it. A page's `Inter` must not change what `Inter` means to the window around
 it, and two sites' `Icons` are two fonts. A face loads when a computed style
 wants it and the document has a character in its `unicode-range`, or a
-drawing's rule names it for its text, which holds no computed style
+drawing's rule names it for its text, which holds no computed style — or its
+`font-family` attribute or `style` does (`webFamily`), which `SvgView` would
+hand the engine as written —
 (`WebFonts.want`, from the shape cascade's `families`: **anything new that
 sets text in a family no computed style holds says it wants the family**),
 and its family is out of the list until then: the list changing is what tells every

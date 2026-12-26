@@ -9,6 +9,8 @@ import { maskComposed, maskLonghands, maskTakes } from './mask-shorthand.js';
 import {
   backgroundComposed,
   backgroundLonghands,
+  positionComposed,
+  positionLonghands,
   backgroundTakes,
 } from './background-shorthand.js';
 import { parseWhiteSpace, whiteSpaceText } from './white-space.js';
@@ -1897,6 +1899,11 @@ export function expandShorthand(
     ];
   }
   if (name === 'background') return backgroundLonghands(value);
+  if (name === 'background-position') {
+    // `none` is no position, and is asked here only for the longhands'
+    // names, as `animation-range`'s is
+    return positionLonghands(value === 'none' ? '0% 0%' : value);
+  }
   if (name === 'mask') return maskLonghands(value);
   if (name === 'text-box') {
     // its trim and its edge as each computes (CSS Inline 3, 5.3)
@@ -2083,6 +2090,7 @@ export function composeShorthand(
     return x === y ? x : `${x} ${y}`;
   }
   if (name === 'background') return backgroundComposed(longhand);
+  if (name === 'background-position') return positionComposed(longhand);
   if (name === 'mask') return maskComposed(longhand);
   if (name === 'text-box') {
     const t = longhand('text-box-trim');

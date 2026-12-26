@@ -86,7 +86,12 @@ import type {
   MeasureConstraints,
   MeasuredSize,
 } from 'react-x11/node';
-import type { DrawnNode, MouseEvent as X11MouseEvent, Rect } from 'react-x11';
+import type {
+  DrawnNode,
+  MouseEvent as X11MouseEvent,
+  Rect,
+  WheelEvent as X11WheelEvent,
+} from 'react-x11';
 import type { Style } from 'react-x11/style';
 import { Element, Text } from 'domhandler';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
@@ -329,6 +334,7 @@ import type {
 } from './css/style.js';
 import { storedAsWritten } from './css/passive-properties.js';
 import {
+  masked,
   INLINE_BEFORE_ABSOLUTE,
   COLOR_SOURCE_FIELDS,
   CONTAIN_INLINE_SIZE,
@@ -618,6 +624,7 @@ import {
   lineHeightOf,
   runFor,
   fontOf,
+  uncutLine,
 } from './layout/inline.js';
 import type { DocumentRun, FontsLike } from './layout/inline.js';
 import type { SvgMeasure } from './scripts/svg-geometry.js';
@@ -676,6 +683,7 @@ import {
   inOverflowClip,
   intersectionClips,
   apartFromLines,
+  apartAround,
   apartOf,
   carryLayers,
   layered,
@@ -726,6 +734,7 @@ import {
   shownBy,
   sizedByContent,
   styledField,
+  fieldTextWidth,
   textAreaContent,
   textAreaIndexAt,
 } from './controls.js';
@@ -2490,6 +2499,14 @@ export class HtmlViewNode extends Node {
   /** Where the wheel last turned over the document, in logical window
    *  pixels: what `canScroll` finds a scroll container under. */
   private _wheelAt: { x: number; y: number } | null = null;
+  /** The wheel's gesture under way over the document (`defaultWheel`): when
+   *  it last turned, what of a pixel it owes, and what it scrolls freely on
+   *  both axes, null where the scroll is core's. */
+  private _wheelGoing: {
+    at: number;
+    owed: { x: number; y: number };
+    free: Element | Document | null;
+  } | null = null;
   private _widgets: ReadonlySet<Element> = new Set();
   private _widgetsOf: ControlRect[] | null = null;
   private _reportedDomRevision = -1;
@@ -3036,6 +3053,9 @@ export class HtmlViewNode extends Node {
     const owners = new Map<Box, Box>();
     const aside = asideOf(tree);
     let shapesAsked: Set<Element> | null = null;
+    // and a box cut or masked by text, which is in no box of its own
+    const cut: Box[] | null =
+      affects && tree.maskType?.forgetFamilies?.() ? [] : null;
     const stack: Box[] = [tree.root];
     while (stack.length) {
       const box = stack.pop()!;
@@ -3066,6 +3086,9 @@ export class HtmlViewNode extends Node {
             (shapesAsked ??= new Set()).add(box.el);
           }
         }
+        if (cut && (box.style.clipPath?.url || masked(box.style))) {
+          cut.push(box);
+        }
       }
       const children = aside?.get(box) ?? box.children;
       for (let i = children.length - 1; i >= 0; i -= 1) stack.push(children[i]);
@@ -3084,6 +3107,11 @@ export class HtmlViewNode extends Node {
       }
     }
     if (shapesAsked) this._askShapes(shapesAsked);
+    if (cut?.length) {
+      const inks: Rect[] = [];
+      for (const box of cut) this._drawnOtherwise(box, inks);
+      this._repaintInk(inks);
+    }
     this._warmFaces(tree);
     this._owedTop = this._seenTop();
     this._owedAsk ||= this._owedChunk;
@@ -8349,6 +8377,7 @@ export class HtmlViewNode extends Node {
     }
     this._stale = Stale.Nothing;
     this._keepAnchors();
+    if (!this._partial && !this._questioned) this._settleClamped();
     if (askShapes.size) this._askShapes(askShapes);
     if (!this._owed.size && this._measureOwed) {
       this._measureOwed = false;
@@ -11046,7 +11075,10 @@ export class HtmlViewNode extends Node {
     // document is (an end-of-body `scrollIntoView` on a `vertical-lr`
     // page, WPT `massive-element-left-of-viewport-*`): keep it until that
     // width lands, then hold it for the reach marker as below
-    if (this._documentWidth <= this._laidOutWidth + 0.5) {
+    if (
+      this._laidOutWidth < 0 ||
+      this._documentWidth <= this._laidOutWidth + 0.5
+    ) {
       this._owedScrollX = x;
       return;
     }
@@ -11779,7 +11811,17 @@ export class HtmlViewNode extends Node {
     // 220's "Est. 2003", a fixed `::before`, stands behind its preamble.
     const shift = this._fixedShift(origin);
     const hit = selectionHit(local);
-    deepestAt(tree, local.x, local.y, undefined, shift, hit);
+    deepestAt(
+      tree,
+      local.x,
+      local.y,
+      undefined,
+      shift,
+      hit,
+      null,
+      undefined,
+      this._fonts(),
+    );
     let at: number | null;
     if (hit.text) {
       at = textOffsetAt(hit.text, hit.x, hit.y);
@@ -12492,8 +12534,15 @@ export class HtmlViewNode extends Node {
     this._followViewport();
     const tree = this._tree;
     if (!tree?.textNodes?.length) return null;
-    const from = unitOfPoint(tree, start, startOffset);
-    const to = unitOfPoint(tree, end, endOffset);
+    let from = unitOfPoint(tree, start, startOffset);
+    let to = unitOfPoint(tree, end, endOffset);
+    // a point between the two halves of a character takes in all of it, as
+    // every engine measures it: half a character is drawn nowhere (WPT's
+    // cssom-view/range-client-rects-surrogate-indexing)
+    if (to > from) {
+      if (splitsPair(tree.text, from)) from -= 1;
+      if (splitsPair(tree.text, to)) to += 1;
+    }
     const shift = this._pageShift();
     const s = this._scale;
     const out: Rect[] = [];
@@ -12752,6 +12801,8 @@ export class HtmlViewNode extends Node {
       this._fixedShift(origin),
       hit,
       this._capturedHoles(tree),
+      undefined,
+      this._fonts(),
     );
     for (
       let box: Box | null =
@@ -15101,7 +15152,17 @@ export class HtmlViewNode extends Node {
     if (!tree) return true;
     const local = this._toDocument(x, y);
     const hit = selectionHit(local);
-    deepestAt(tree, local.x, local.y, undefined, this._fixedShift(), hit);
+    deepestAt(
+      tree,
+      local.x,
+      local.y,
+      undefined,
+      this._fixedShift(),
+      hit,
+      null,
+      undefined,
+      this._fonts(),
+    );
     // nor on a button, which Blink starts no selection from either: a
     // press on one leaves the page's selection where it was, and
     // `window.find()` goes on from there (WPT's inert-with-fullscreen-element,
@@ -15160,6 +15221,7 @@ export class HtmlViewNode extends Node {
       undefined,
       this._capturedHoles(tree),
       every,
+      this._fonts(),
     );
     // the latest of equal keys is painted last, so over the others
     const order = every
@@ -15324,6 +15386,8 @@ export class HtmlViewNode extends Node {
           this._fixedShift(origin),
           undefined,
           this._capturedHoles(tree),
+          undefined,
+          this._fonts(),
         );
     if (hit) {
       // an inline drawing is the shape drawn topmost at the point, by its
@@ -15576,6 +15640,8 @@ export class HtmlViewNode extends Node {
       this._fixedShift(),
       at,
       this._capturedHoles(tree),
+      undefined,
+      this._fonts(),
     );
     const cursor = cursorKeyword(
       (el && tree.styles.get(el)?.style.cursor) ?? null,
@@ -23617,6 +23683,32 @@ export class HtmlViewNode extends Node {
     // the page's top and left, and its width the page's
     const pageBorder = framed ? onPage(box, border) : border;
     const pagePadding = framed ? onPage(box, padding) : padding;
+    // a one-line text field clips to its content box in its inline axis and
+    // to its padding box in the other, so its client box leaves the inline
+    // padding out and its text is what it scrolls (w3c/csswg-drafts#13502)
+    const text = box.el
+      ? fieldTextWidth(box.el, box.style, this._fonts())
+      : null;
+    if (text !== null) {
+      const content = {
+        x: padding.x + box.padLeft,
+        y: padding.y + box.padTop,
+        width: Math.max(0, padding.width - box.padLeft - box.padRight),
+        height: Math.max(0, padding.height - box.padTop - box.padBottom),
+      };
+      const inner = framed ? onPage(box, content) : content;
+      const down = verticalMode(box.style.writingMode);
+      const width = down ? pagePadding.width : inner.width;
+      const height = down ? inner.height : pagePadding.height;
+      return {
+        scrollWidth: (down ? width : Math.max(width, text)) / s,
+        scrollHeight: (down ? Math.max(height, text) : height) / s,
+        width: width / s,
+        height: height / s,
+        top: ((down ? inner.y : pagePadding.y) - pageBorder.y) / s,
+        left: ((down ? pagePadding.x : inner.x) - pageBorder.x) / s,
+      };
+    }
     return {
       scrollWidth: (turned ? reachHeight : reachWidth) / s,
       scrollHeight: (turned ? reachWidth : reachHeight) / s,
@@ -23793,6 +23885,8 @@ export class HtmlViewNode extends Node {
       this._fixedShift(origin),
       hit,
       this._capturedHoles(tree),
+      undefined,
+      this._fonts(),
     );
     let box: Box | null =
       hit.box ?? (hit.run >= 0 ? textBoxAt(tree.textBoxes, hit.run) : null);
@@ -25372,6 +25466,64 @@ export class HtmlViewNode extends Node {
     return stops('x', dx) || stops('y', dy);
   }
 
+  /**
+   * The wheel over what the document draws, ahead of core's own scroll. Core
+   * keeps a gesture that starts mostly along one axis to that axis, which is
+   * `scroll-axis-lock: auto`; under `none` (CSS Overflow 5) the wheel moves
+   * the scroll container on both, so the element scrolls it itself: the
+   * innermost under the pointer with room either way, or the viewport, whose
+   * value is the root element's. A gesture is one or the other from its
+   * first turn, as core's keeps what it first moved, so a page flicked past
+   * such a container goes on scrolling.
+   */
+  override defaultWheel(ev: X11WheelEvent<DrawnNode>): void {
+    const now = wheelClock.now();
+    const was = this._wheelGoing;
+    const going = was !== null && now - was.at <= WHEEL_LATCH_MS;
+    const dx = ev.deltaX ?? 0;
+    const dy = ev.deltaY ?? 0;
+    let free = going ? was.free : null;
+    if (!going) {
+      const box = this._wheelScroller(dx, dy);
+      const key = box ? box.el : this._source.document;
+      const style = box ? box.style : this._rootBox()?.style;
+      if (key && style?.passive?.['scroll-axis-lock'] === 'none') free = key;
+    }
+    const s = this._scale;
+    const owed = {
+      x: (going ? was.owed.x : 0) + dx * s,
+      y: (going ? was.owed.y : 0) + dy * s,
+    };
+    // whole device pixels, and the rest owed to the next turn, as core has it
+    const x = Math.trunc(owed.x);
+    const y = Math.trunc(owed.y);
+    this._wheelGoing = {
+      at: now,
+      owed: { x: owed.x - x, y: owed.y - y },
+      free,
+    };
+    if (!free) return;
+    const box = this._gestureBox(free);
+    if (box) {
+      const state = scrollStateOf(box);
+      if (box.style.scrollSnapType) this._armWheelSnap(free, state.x, state.y);
+      this._scrollBox(
+        box,
+        (state.x + (wheelScrolls(box, 'x') ? x : 0)) / s,
+        (state.y + (wheelScrolls(box, 'y') ? y : 0)) / s,
+      );
+    } else if (box === null) {
+      const pane = this._pane();
+      if (!pane || !this._paneRoom(x, y)) return;
+      this._scrolledBy.add(this._source.document);
+      if (this._rootBox()?.style.scrollSnapType) {
+        this._armWheelSnap(free, pane.scrollX, pane.scrollY);
+      }
+      this._panePanBy(x / s, y / s);
+    }
+    ev.preventDefault();
+  }
+
   /** Scroll the scroll container `canScroll` found, by logical pixels. */
   scrollBy(by: { x?: number; y?: number }): void {
     const box = this._wheelScroller(by.x ?? 0, by.y ?? 0);
@@ -26059,11 +26211,36 @@ export class HtmlViewNode extends Node {
   }
 
   /**
-   * Scroll a scroll container's content to an offset in CSS pixels: the
-   * boxes moved by the difference, the ink worked out again, the
-   * scrollport repainted, and what is mounted beside the document told
-   * where its element went. Answers where it came to.
+   * Each scroll container a layout left with less to scroll than it was
+   * scrolled by stays where that layout put it, and its element hears a
+   * `scroll`, as Chromium and Firefox tell one the layout clamped: a list
+   * whose rows went is at its start, and is not back down it once they
+   * return.
    */
+  private _settleClamped(): void {
+    if (!this._scrollOffsets.size) return;
+    const s = this._scale;
+    for (const [el, want] of [...this._scrollOffsets]) {
+      const box = this._scrollerOf(el);
+      if (!box) continue;
+      const state = scrollStateOf(box);
+      const is = {
+        x: (state.x - state.originX) / s,
+        y: (state.y - state.originY) / s,
+      };
+      // but for the fraction of a pixel its place was rounded by
+      if (
+        Math.abs(want.x) - Math.abs(is.x) < 1 / s &&
+        Math.abs(want.y) - Math.abs(is.y) < 1 / s
+      ) {
+        continue;
+      }
+      if (is.x || is.y) this._scrollOffsets.set(el, is);
+      else this._scrollOffsets.delete(el);
+      this._props().onElementScroll?.(el);
+    }
+  }
+
   /** Each scroll container scrolled past how far it can go now, scrolled
    *  back to as far as it can (`scrollContent` clamps). */
   private _clampScrolls(boxes: ReadonlySet<Box>): void {
@@ -26081,6 +26258,12 @@ export class HtmlViewNode extends Node {
     }
   }
 
+  /**
+   * Scroll a scroll container's content to an offset in CSS pixels: the
+   * boxes moved by the difference, the ink worked out again, the
+   * scrollport repainted, and what is mounted beside the document told
+   * where its element went. Answers where it came to.
+   */
   private _scrollBox(box: Box, x: number, y: number): ScrollOffset {
     this._geometry += 1;
     this._scrollBumps += 1;
@@ -28936,6 +29119,7 @@ function offsetParentOf(box: Box, element: Element): Box | null {
   const position = box.style.position;
   const fixed = position === 'fixed';
   if (fixed && !containingBlockOf(box)) return null;
+  const zoom = box.style.effectiveZoom;
   // up its containing blocks, as Blink goes: what is in a spanner has the
   // multicol container it spans next, past the boxes it is laid out through,
   // and a block an inline box was broken around has that box, which the
@@ -28953,6 +29137,10 @@ function offsetParentOf(box: Box, element: Element): Box | null {
     ) {
       return at;
     }
+    // and one drawn at another zoom, so that the offsets are all in one
+    // measure, as Blink and WebKit stop there (WPT's cssom-view/
+    // offsetTop-offsetLeft-with-zoom)
+    if (at.style.effectiveZoom !== zoom) return at;
   }
   return null;
 }
@@ -29200,6 +29388,14 @@ function relativeOffsetOf(box: Box): { x: number; y: number } {
     }
   }
   return { x, y };
+}
+
+/** Whether a place in a text is between the halves of a surrogate pair. */
+function splitsPair(text: string, at: number): boolean {
+  const low = text.charCodeAt(at);
+  if (!(low >= 0xdc00 && low <= 0xdfff) || at === 0) return false;
+  const high = text.charCodeAt(at - 1);
+  return high >= 0xd800 && high <= 0xdbff;
 }
 
 /** Whether a document offset is inside one of a list of runs: sorted,
@@ -31204,8 +31400,13 @@ function lineBands(
     if (lines[mid].textEnd > from) hi = mid;
     else lo = mid + 1;
   }
+  // An ellipsis is how a line is drawn, and an inline box on it is as wide
+  // as it was laid out (CSS Overflow 3, 5.1), as every browser measures one:
+  // a script finds a label cut short by its `offsetWidth`. So a line's text
+  // may go on past where the cut left it
+  if (laidOut && lo > 0) lo -= 1;
   for (let i = lo; i < lines.length; i += 1) {
-    const line = lines[i];
+    const line = laidOut ? uncutLine(lines[i]) : lines[i];
     if (line.textStart >= to) break;
     if (line.textEnd > from && line.textStart < to) {
       for (const text of line.texts) {
@@ -31477,6 +31678,9 @@ function deepestAt(
    *  it was found in, for `elementsFromPoint` (CSSOM View 6), where only
    *  the topmost is the answer. */
   every?: { el: Element; key: readonly number[]; pseudo: boolean }[],
+  /** What an inline box's fragments are as tall as (`fragmentRows`): with
+   *  none, a text on a line is taken over all of the line. */
+  fonts: FontsLike | null = null,
 ): Element | null {
   // what `stacksLayers` and `layerOf` ask, as a paint of the tree has it
   brokenZIndex.any = tree.positionedInline;
@@ -31920,10 +32124,11 @@ function deepestAt(
         context,
         stack,
         clipped,
+        node,
       );
     } else if (node.kind === 'inline') {
       const own = apartOf(node);
-      if (own) walkLines(own.lines, own.skip, context, stack, clipped);
+      if (own) walkLines(own.lines, own.skip, context, stack, clipped, node);
     }
   };
   const walkLines = (
@@ -31932,8 +32137,18 @@ function deepestAt(
     context: readonly number[],
     stack: readonly number[],
     clipped: readonly Box[],
+    /** The block the lines are, or the inline box that is a layer. */
+    owner: Box,
   ): void => {
+    const past = fonts && clipped.length === 0 ? pastLines(owner) : null;
     for (const line of lines) {
+      if (
+        past &&
+        ((y >= line.y - past.above && y < line.y + line.height + past.below) ||
+          (tree.movedInline && SHIFTED_LINES.has(line)))
+      ) {
+        inlinesAt(line, owner, skip !== undefined, context);
+      }
       // its texts and atomics in the document's order, which paint
       // paints them in (`placesOn`): a word an inline-block is under is
       // what the pointer is over
@@ -31991,9 +32206,96 @@ function deepestAt(
         const owner = box?.el;
         if (owner && tree.styles.has(owner)) {
           const key = [...context, HIT_INLINE, at];
-          take(owner, box.style, key, true, text, null, offset, box);
+          // the leading over and under an inline box's text is no part of
+          // its fragment, and is of whatever is around it there: a taller
+          // inline box, or the block (WPT's css/cssom-view/
+          // elementFromPoint-mixed-font-sizes)
+          const over = fonts ? overOnLine(box, line, y, fonts) : box;
+          const el =
+            over === box
+              ? owner
+              : over && (over.el ?? GENERATED_FROM.get(over) ?? null);
+          if (over && el) {
+            take(el, over.style, key, true, text, null, offset, over);
+          }
         }
       }
+    }
+  };
+  // The inline boxes whose fragments on a line the point is in, the outer
+  // under the inner, and all of them under what is on the line: a link's
+  // padding above and below its text is the link's to the pointer, where
+  // the text alone was, and a press on a padded link's edge pressed what
+  // was behind it.
+  const inlinesAt = (
+    line: LineBox,
+    owner: Box,
+    /** Whether inline boxes on these lines are layers, each of which takes
+     *  its own at its turn (`apartAround`). */
+    layers: boolean,
+    context: readonly number[],
+  ): void => {
+    const shifted = tree.movedInline && SHIFTED_LINES.has(line);
+    const layer = owner.kind === 'inline' ? owner : null;
+    let hits: Box[] | null = null;
+    const ask = (from: Box | null, left: number, right: number): void => {
+      if (!shifted && (x < left || x >= right)) return;
+      for (let at = from; at?.kind === 'inline'; at = at.parent) {
+        if (hits?.includes(at)) continue;
+        if (layers && apartAround(at) !== layer) continue;
+        const moved = shifted ? relativeOffsetOf(at) : null;
+        const px = x - (moved?.x ?? 0);
+        if (px < left || px >= right) continue;
+        const rows = fragmentRows(at, line, fonts!);
+        const py = y - (moved?.y ?? 0);
+        if (py >= rows.top && py < rows.bottom) (hits ??= []).push(at);
+      }
+    };
+    for (const text of line.texts) {
+      const natural = text.layout.lines[text.layoutLine];
+      if (!natural) continue;
+      const start =
+        text.drawX +
+        natural.x -
+        (shifted ? (TEXT_SHIFTS.get(text)?.x ?? 0) : 0);
+      for (const run of natural.runs) {
+        const left = start + run.x;
+        if (!shifted && (x < left || x >= left + run.width)) continue;
+        const box = textBoxAt(tree.textBoxes, text.spans.documentAt(run.start));
+        ask(box?.parent ?? null, left, left + run.width);
+      }
+      if (text.trail) {
+        const left = start + natural.width;
+        const box = textBoxAt(tree.textBoxes, text.textEnd - 1);
+        ask(box?.parent ?? null, left, left + text.trail);
+      }
+    }
+    for (const { box } of line.atomics) {
+      ask(
+        box.parent,
+        box.x - box.marginLeft,
+        box.x + box.width + box.marginRight,
+      );
+    }
+    for (const edge of line.edges ?? []) {
+      const { box } = edge;
+      const end = edge.x + edge.width;
+      ask(box.parent, edge.x, end);
+      // and its own but for its margin, which is outside it
+      if ((edge.side === 'start') !== (box.style.direction === 'rtl')) {
+        ask(box, edge.x + box.marginLeft, end);
+      } else ask(box, edge.x, end - box.marginRight);
+    }
+    if (!hits) return;
+    const key = [...context, HIT_INLINE, (order += 1)];
+    const depth = (box: Box): number => {
+      let n = 0;
+      for (let at = box.parent; at?.kind === 'inline'; at = at.parent) n += 1;
+      return n;
+    };
+    for (const at of (hits as Box[]).sort((a, b) => depth(a) - depth(b))) {
+      const el = at.el ?? GENERATED_FROM.get(at);
+      if (el) take(el, at.style, key, false, null, at);
     }
   };
   visit(box, [], [], []);
@@ -32009,6 +32311,75 @@ function deepestAt(
   if (hit) hit.text = viaText;
   return found;
 }
+
+/** An inline box's border box on a line, from its top to its bottom, where
+ *  no relative offset moved it (`fragmentHeights`). */
+function fragmentRows(
+  box: Box,
+  line: LineBox,
+  fonts: FontsLike,
+): { top: number; bottom: number } {
+  const face = fittedFace(faceExtentOf(fonts, box.style), line);
+  const raise = SHIFTED_LINES.has(line) ? raiseOn(line, box) : 0;
+  const baseline = line.y + line.baseline - raise;
+  return {
+    top: baseline - face.ascent - box.padTop - box.borderTop,
+    bottom: baseline + face.descent + box.padBottom + box.borderBottom,
+  };
+}
+
+/**
+ * What a document row on a text's line is on, from the text out: the text's
+ * own box where it is in no inline box or in that box's fragment, else the
+ * nearest inline box around it whose fragment holds the row, else the block
+ * the line is of; null past the block.
+ */
+function overOnLine(
+  text: Box,
+  line: LineBox,
+  y: number,
+  fonts: FontsLike,
+): Box | null {
+  let at = text.parent;
+  if (at?.kind !== 'inline') return text;
+  for (let first = true; at?.kind === 'inline'; at = at.parent) {
+    const { top, bottom } = fragmentRows(at, line, fonts);
+    const moved = SHIFTED_LINES.has(line) ? relativeOffsetOf(at).y : 0;
+    if (y >= top + moved && y < bottom + moved) return first ? text : at;
+    first = false;
+  }
+  while (at && !at.el && !GENERATED_FROM.has(at)) at = at.parent;
+  return at && y >= at.y && y < at.y + at.height ? at : null;
+}
+
+/** How far the inline boxes on a block's lines reach past them, by their
+ *  padding and borders, by the array the lines are. Null where the block
+ *  holds no inline box. */
+function pastLines(owner: Box): { above: number; below: number } | null {
+  let block: Box | null = owner;
+  while (block?.kind === 'inline') block = block.parent;
+  if (!block?.lines) return null;
+  let past = PAST_LINES.get(block.lines);
+  if (past === undefined) {
+    past = null;
+    const stack = block.children.slice();
+    while (stack.length) {
+      const box = stack.pop()!;
+      if (box.kind !== 'inline') continue;
+      past ??= { above: 0, below: 0 };
+      past.above = Math.max(past.above, box.padTop + box.borderTop);
+      past.below = Math.max(past.below, box.padBottom + box.borderBottom);
+      for (const child of box.children) stack.push(child);
+    }
+    PAST_LINES.set(block.lines, past);
+  }
+  return past;
+}
+
+const PAST_LINES = new WeakMap<
+  readonly LineBox[],
+  { above: number; below: number } | null
+>();
 
 const NO_TEXTS: LineText[] = [];
 const NO_BOXES: readonly Box[] = [];
@@ -32474,6 +32845,24 @@ function textChangedAt(change: HtmlChange): AnyNode | null {
 }
 
 /**
+ * The other `<body>`s of a root element one was put into or taken out of:
+ * the first one's `overflow` is the viewport's and the rest keep theirs
+ * (`propagateOverflow`, CSS Overflow 3, 3.3), which no key says.
+ */
+function bodiesMovedIn(change: HtmlChange): Element[] {
+  if (change.type !== 'childList') return [];
+  const { target } = change;
+  if (!isElement(target) || !isRootElement(target)) return [];
+  const body = (node: AnyNode): boolean =>
+    isElement(node) && tagOf(node) === 'body';
+  const moved = [...change.addedNodes, ...change.removedNodes];
+  if (!moved.some(body)) return [];
+  return target.children.filter(
+    (node): node is Element => body(node) && !moved.includes(node),
+  );
+}
+
+/**
  * What a list of changes changed that no record says, as records of the
  * attributes nothing has that `:valid` and its kin and `:dir()` read: an
  * answer read from other elements than the one a change was made to
@@ -32498,6 +32887,9 @@ function derivedChanges(
   for (const change of changes) {
     const fieldset = legendMovedIn(change);
     if (fieldset) disabled.push(told(fieldset, 'disabled'));
+    // read of the `style` alone, which restyles the body and no more
+    for (const body of bodiesMovedIn(change))
+      disabled.push(told(body, 'style'));
   }
   if (!controls && !direction) return disabled;
   const reached = new Set<Element>();
@@ -33221,6 +33613,10 @@ const timers = globalThis as {
  * elsewhere.
  */
 export const wheelClock = { now: (): number => Date.now() };
+
+/** How long after a turn of the wheel the next is of its gesture, as core
+ *  has it for its own scrolls. */
+const WHEEL_LATCH_MS = 250;
 
 export const hoverClock = {
   now(): number {

@@ -288,7 +288,7 @@ export class ShapeAnimations {
       if (at.progress === null) continue;
       const easing = animations.easings[i % animations.easings.length];
       for (const [prop, frames] of tracksOf(rule)) {
-        const span = spanAt(frames, at.progress, easing);
+        const span = spanAt(frames, at.progress, easing, at.before);
         if (prop === 'translate' || prop === 'rotate' || prop === 'scale') {
           const listOf = (text: string | null | undefined) =>
             this._transformOf(individualTransform(prop, text ?? null), ctx);
