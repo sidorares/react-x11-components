@@ -402,6 +402,44 @@ test("a press on a classic bar's track pages what it scrolls and a drag of its t
   assert.equal(pane(), 400, 'its thumb dragged to the end');
 });
 
+test("a text area's cols and rows leave room for its classic bars, along its lines and down them", async () => {
+  // WPT's textarea-scrollbar-sizing-001 and -002
+  const areas = (css: string) =>
+    [
+      ['', ''],
+      ['hidden', 'overflow:hidden'],
+      ['down', 'overflow-block:hidden'],
+      ['along', 'overflow-inline:scroll'],
+      ['thin', 'scrollbar-width:thin'],
+      ['none', 'scrollbar-width:none'],
+      ['pre', 'white-space:pre'],
+    ]
+      .map(
+        ([id, own]) =>
+          `<textarea id="${id || 'plain'}" cols="3" rows="1" style="${css}${own}"></textarea>`,
+      )
+      .join('');
+  for (const [css, along, down] of [
+    ['', 'width', 'height'],
+    ['writing-mode:vertical-lr;', 'height', 'width'],
+  ] as const) {
+    const { node } = await render(areas(css), 600, CLASSIC);
+    const el = view(node);
+    const base = boxOf(el, 'hidden');
+    const over = (id: string) => {
+      const box = boxOf(el, id);
+      return [box[along] - base[along], box[down] - base[down]];
+    };
+    assert.deepEqual(over('plain'), [BAR, 0], css);
+    assert.deepEqual(over('down'), [0, 0], css);
+    assert.deepEqual(over('along'), [BAR, BAR], css);
+    assert.deepEqual(over('thin'), [THIN, 0], css);
+    assert.deepEqual(over('none'), [0, 0], css);
+    assert.deepEqual(over('pre'), [BAR, BAR], css);
+    cleanup();
+  }
+});
+
 test('a box of no height has no room for a classic bar along its bottom', async () => {
   const { node } = await render(
     '<style>body{margin:0}div{overflow:scroll;width:100px}</style>' +

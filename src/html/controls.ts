@@ -1106,6 +1106,32 @@ const RANGE_LENGTH = 129;
 const RANGE_THICKNESS = 16;
 
 /**
+ * The room a text area's `cols` and `rows` leave for classic scrollbars, in
+ * the axes of its lines, as every engine leaves it: for the one down them
+ * wherever its lines may scroll, whether or not they do yet, so that a line
+ * of `cols` characters fits beside it, and for the one along them only where
+ * it always shows or its lines do not wrap (WPT's
+ * textarea-scrollbar-sizing-001 and -002).
+ */
+function textAreaBars(
+  style: ComputedStyle,
+  bars: { thickness: number; thin: number },
+): { along: number; down: number } {
+  if (style.scrollbarWidth === 'none') return { along: 0, down: 0 };
+  const size = style.scrollbarWidth === 'thin' ? bars.thin : bars.thickness;
+  const vertical = style.writingMode !== 'horizontal-tb';
+  const inline = vertical ? style.overflowY : style.overflowX;
+  const block = vertical ? style.overflowX : style.overflowY;
+  // `visible` is `auto` of a text area, which always clips what it holds
+  const may = (o: string): boolean => o === 'auto' || o === 'visible';
+  const wraps = style.whiteSpace !== 'nowrap' && style.whiteSpace !== 'pre';
+  return {
+    along: inline === 'scroll' || (may(inline) && !wraps) ? size : 0,
+    down: block === 'scroll' || may(block) ? size : 0,
+  };
+}
+
+/**
  * The size a control's box takes in the flow.
  *
  * An explicit `width`/`height` in the cascade wins — layout applies it after
@@ -1127,6 +1153,8 @@ export function measureControl(
    *  out at, which its lines wrap in: none for its natural size, which
    *  wraps them nowhere (`HtmlViewNode._fieldsWrapped`). */
   at?: number,
+  /** How thick classic scrollbars are, where the document has them. */
+  bars: { thickness: number; thin: number } | null = null,
 ): { width: number; height: number } {
   const em = style.fontSize;
   const ch = charWidth(style, fonts);
@@ -1244,15 +1272,16 @@ export function measureControl(
       // 0 (4.10.11): 20 characters of 2 lines
       const cols = numberAttr(el, 'cols') ?? 20;
       const rows = numberAttr(el, 'rows') ?? 2;
+      const bar = bars ? textAreaBars(style, bars) : { along: 0, down: 0 };
       if (styledField(kind, style)) {
         return {
-          width: Math.round(ch * cols),
-          height: Math.round(fieldLine(style, fonts) * rows),
+          width: Math.round(ch * cols) + bar.down,
+          height: Math.round(fieldLine(style, fonts) * rows) + bar.along,
         };
       }
       return {
-        width: Math.round(ch * cols + padding * 2 + chrome),
-        height: Math.round(lineHeight * rows + chrome),
+        width: Math.round(ch * cols + padding * 2 + chrome) + bar.down,
+        height: Math.round(lineHeight * rows + chrome) + bar.along,
       };
     }
     case 'input': {

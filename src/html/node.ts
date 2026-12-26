@@ -8041,6 +8041,8 @@ export class HtmlViewNode extends Node {
               look,
               this._scale,
               this._partOf,
+              undefined,
+              this._classicSizes(),
             ),
         });
         this._skipOptions = () => ({
@@ -9702,6 +9704,7 @@ export class HtmlViewNode extends Node {
       this._scale,
       this._partOf,
       at,
+      this._classicSizes(),
     );
   }
 
@@ -11355,20 +11358,30 @@ export class HtmlViewNode extends Node {
    *  next to start from. */
   private _classic: ClassicBars | null = null;
 
+  /** How thick the document's classic scrollbars are, in device pixels, or
+   *  null where it has overlay ones. */
+  private _classicSizes(): { thickness: number; thin: number } | null {
+    if (this._props().scrollbars !== 'classic') return null;
+    const s = this._scale;
+    return {
+      thickness: Math.round(CLASSIC_BAR * s),
+      thin: Math.round(CLASSIC_THIN_BAR * s),
+    };
+  }
+
   /** What a layout is handed of the document's scrollbars where they take
    *  room (`layout/gutters.ts`), or null where they are overlay ones: how
    *  thick they are, and what the root element says of the viewport's, which
    *  the pane that scrolls the document has. */
   private _classicBars(keeps: boolean): ClassicBars | null {
     const props = this._props();
-    if (props.scrollbars !== 'classic') return (this._classic = null);
+    const sizes = this._classicSizes();
+    if (!sizes) return (this._classic = null);
     const was = this._classic?.viewport;
     const root = this._rootBox();
-    const s = this._scale;
     const gutter = root && passiveValue(root.style.passive, 'scrollbar-gutter');
     return (this._classic = {
-      thickness: Math.round(CLASSIC_BAR * s),
-      thin: Math.round(CLASSIC_THIN_BAR * s),
+      ...sizes,
       hidden: this._barsHidden,
       keeps,
       viewport:
