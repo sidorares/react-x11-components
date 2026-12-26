@@ -498,7 +498,9 @@ test("what a frame's document fetches is an entry of the frame's window and not 
     '<script>' +
       "var names = function (w) { return w.performance.getEntriesByType('resource').map(function (e) { return e.initiatorType + ':' + e.name.split('/').pop() + ':' + e.responseStatus }).sort().join(',') };" +
       'var frame = function (src) { return new Promise(function (go) {' +
-      "  var f = document.createElement('iframe'); f.srcdoc = src; f.onload = function () { go(f.contentWindow) }; document.body.appendChild(f); }) };" +
+      // each on a line of its own: with no fonts, frames on one line are
+      // painted one over the other, and the one under is mounted again
+      "  var f = document.createElement('iframe'); f.style.display = 'block'; f.srcdoc = src; f.onload = function () { go(f.contentWindow) }; document.body.appendChild(f); }) };" +
       '(async function () {' +
       "  var bare = await frame('<link rel=stylesheet href=/a.css><img src=/a.png>');" +
       "  var own = await frame('<link rel=stylesheet href=/b.css><script src=/b.js></' + 'script>');" +
