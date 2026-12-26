@@ -57072,7 +57072,10 @@ export function installDom(
       }
       const w = Number(b?.width) || 0;
       const h = Number(b?.height) || 0;
-      return [w, h, w, h, 0, 0, 0];
+      // drawn at the zoom of the drawing it is in
+      let outer = el;
+      while (outer.ownerSVGElement) outer = outer.ownerSVGElement;
+      return [w, h, w, h, 0, 0, 0, effectiveZoomOf(outer), 0, 0];
     }
     // read with the other targets' in one call, or one at a time
     const batched = html && read !== undefined;
@@ -57115,6 +57118,21 @@ export function installDom(
       pt,
       vertical ? 1 : 0,
       zoom,
+      // where the content box starts on the page, zoom and all
+      (o ? o[5] : r![0]) + (bl + pl) * zoom,
+      (o ? o[6] : r![1]) + (bt + pt) * zoom,
+    ];
+  };
+  /** The content box in device pixels, as it is painted: each of its edges
+   *  on the pixel nearest it, so that boxes side by side come to the pixels
+   *  they fill together (Resize Observer 1, 3.4.8; WPT's devicepixel2). */
+  const devicePixelsOf = (sizes: number[], dpr: number): [number, number] => {
+    const px = dpr * (sizes[7] || 1);
+    const x = (sizes[8] ?? 0) * dpr;
+    const y = (sizes[9] ?? 0) * dpr;
+    return [
+      Math.round(x + sizes[2] * px) - Math.round(x),
+      Math.round(y + sizes[3] * px) - Math.round(y),
     ];
   };
   /** What makes a `ResizeObserverSize` or a `ResizeObserverEntry`, which
@@ -57147,7 +57165,6 @@ export function installDom(
       const target = args[1];
       const sizes: number[] = args[2];
       const [bw, bh, cw, ch, x, y, vertical] = sizes;
-      const dpr = (viewport().dpr || 1) * (sizes[7] || 1);
       // its sizes along its own axes: inline across a horizontal one
       const size = (w: number, h: number): Any =>
         vertical
@@ -57158,7 +57175,7 @@ export function installDom(
       this._contentBoxSize = Object.freeze([size(cw, ch)]);
       this._borderBoxSize = Object.freeze([size(bw, bh)]);
       this._devicePixelContentBoxSize = Object.freeze([
-        size(Math.round(cw * dpr), Math.round(ch * dpr)),
+        size(...devicePixelsOf(sizes, viewport().dpr || 1)),
       ]);
     }
     get target(): Any {
@@ -57357,13 +57374,12 @@ export function installDom(
       for (const [el, told] of this._told) {
         if (!all && !this._fresh.has(el)) continue;
         const sizes = boxSizesOf(el, read.get(el)) ?? [0, 0, 0, 0, 0, 0, 0, 1];
-        const px = dpr * (sizes[7] || 1);
         // the size of the box observed, in its own axes
         const [w, h] =
           told.box === 'border-box'
             ? [sizes[0], sizes[1]]
             : told.box === 'device-pixel-content-box'
-              ? [Math.round(sizes[2] * px), Math.round(sizes[3] * px)]
+              ? devicePixelsOf(sizes, dpr)
               : [sizes[2], sizes[3]];
         const now = sizes[6] ? [h, w] : [w, h];
         if (now[0] === told.size[0] && now[1] === told.size[1]) continue;

@@ -14346,7 +14346,7 @@ export class DomHost {
           const style = this._handle.computedStyle(element, null);
           const n = (name: string) => parseFloat(style?.[name] ?? '0') || 0;
           out.push([
-            `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height}`,
+            `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY}`,
             style?.display ?? '',
             style?.['writing-mode'] ?? '',
             style
