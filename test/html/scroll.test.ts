@@ -2231,6 +2231,61 @@ test("a sticky box keeps inside its scroll container's padding", async () => {
   }
 });
 
+test("a sticky box in a vertical flow is held by the page's sides of what scrolls it", async () => {
+  // The box is laid out in its flow's axes, a quarter turned from its
+  // scroll container's: compared as they stood, `top: 50px` held it 50px
+  // from the container's right (WPT's position-sticky-writing-modes)
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}.s{width:130px;height:200px;overflow:hidden}' +
+      '.c{width:200px;height:500px}.t{position:sticky;top:50px;width:30px;' +
+      'height:90px}</style>' +
+      '<div id="a" class="s" style="writing-mode:vertical-lr">' +
+      '<div class="c"><div id="at" class="t" style="left:20px"></div></div></div>' +
+      '<div id="b" class="s" style="writing-mode:vertical-rl">' +
+      '<div class="c"><div id="bt" class="t" style="right:20px"></div></div></div>' +
+      // straight in the scroll container, whose content is all it scrolls
+      '<div id="d" class="s" style="writing-mode:vertical-rl">' +
+      '<div id="dt" class="t"></div><div class="c"></div></div>',
+    700,
+  );
+  node.scrollElementTo(el(node, 'a'), { x: 20, y: 50 });
+  node.scrollElementTo(el(node, 'b'), { x: -25, y: 50 });
+  node.scrollElementTo(el(node, 'd'), { y: 250 });
+  await act();
+  const at = (id: string): number[] => {
+    const rect = node.elementRect(el(node, id))!;
+    return [rect.x, rect.y].map(Math.round);
+  };
+  assert.deepEqual(at('at'), [20, 50], 'left and top of a vertical-lr one');
+  assert.deepEqual(at('bt'), [80, 250], 'right and top of a vertical-rl one');
+  assert.deepEqual(at('dt'), [100, 450], 'with all it scrolls to move in');
+});
+
+test("a sticky box in a vertical flow is held by the page's sides of the viewport", async () => {
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}</style>' +
+      '<div style="writing-mode:vertical-rl;width:200px;height:900px">' +
+      '<div id="t" style="position:sticky;top:10px;width:30px;height:90px">' +
+      '</div></div>',
+    300,
+  );
+  const pane = paneOf(node) as unknown as { scrollTo(to: { y: number }): void };
+  for (const [y, want] of [
+    [0, 10],
+    [100, 10],
+    [500, 10],
+  ]) {
+    await act(() => pane.scrollTo({ y }));
+    await act();
+    const rect = node.elementRect(el(node, 't'))!;
+    assert.deepEqual(
+      [rect.x, rect.y].map(Math.round),
+      [170, want],
+      `scrolled to ${y}`,
+    );
+  }
+});
+
 test('a sticky table cell keeps inside its table, not its row', async () => {
   // WPT's position-sticky-table-td-top: rows of 50px from 100px down, the
   // third row's cell sticky at 25px, its table ending at 300px
