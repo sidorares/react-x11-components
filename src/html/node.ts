@@ -17396,6 +17396,19 @@ export class HtmlViewNode extends Node {
    */
   hiddenFromUser(element: Element): boolean {
     this._prepare(this._width);
+    return this._hiddenIn(element);
+  }
+
+  /** Whether an element has no box because a `content-visibility`, `auto`
+   *  as much as `hidden`, skips what it is in. Laid out first. */
+  skipsElement(element: Element): boolean {
+    this._prepare(this._width);
+    const tree = this._tree;
+    if (!tree || this._ownBoxOf(tree, element)) return false;
+    return !tree.styles.has(element) && inSkipped(tree, element);
+  }
+
+  private _hiddenIn(element: Element): boolean {
     const tree = this._tree;
     if (!tree || this._ownBoxOf(tree, element)) return false;
     const holder = this._skipperOf(tree, element);

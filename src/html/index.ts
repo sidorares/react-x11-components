@@ -2218,6 +2218,8 @@ export function makeHtmlHandle(
     updateContentVisibility: () => nodeRef.current?.updateContentVisibility(),
     revealSkipped: (element: Element) =>
       nodeRef.current?.revealSkipped(element) ?? false,
+    skipsElement: (element: Element) =>
+      nodeRef.current?.skipsElement(element) ?? false,
     hiddenFromUser: (element: Element) =>
       nodeRef.current?.hiddenFromUser(element) ?? false,
     rememberSizes: () => nodeRef.current?.rememberSizes(),

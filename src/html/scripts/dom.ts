@@ -57041,11 +57041,12 @@ export function installDom(
   };
   /** What `boxSizesOf` asks the host of an HTML element, for a list of
    *  them in one call (`resizeBoxes`): an offset geometry, a display, a
-   *  writing mode and the edges. */
-  type BoxRead = [string, string, string, string] | null;
+   *  writing mode and the edges, null for one with no box, and 0 for one a
+   *  `content-visibility` skips. */
+  type BoxRead = [string, string, string, string] | 0 | null;
   const readBoxes = (els: Any[]): Map<Any, BoxRead> => {
     const got = new Map<Any, BoxRead>();
-    if (els.length < 2) return got;
+    if (!els.length) return got;
     const raw = call('resizeBoxes', els.map((el) => el._id).join(','));
     if (typeof raw !== 'string' || !raw) return got;
     const list = JSON.parse(raw) as BoxRead[];
@@ -57076,15 +57077,17 @@ export function installDom(
     }
     // read with the other targets' in one call, or one at a time
     const batched = html && read !== undefined;
-    if (batched && read === null) return null;
+    if (batched && !read) return null;
     const o = html
       ? batched
-        ? read![0].split(',').map(Number)
+        ? (read as string[])[0].split(',').map(Number)
         : offsetOf(el)
       : null;
     const r = html ? null : docRect(el);
     if (!o && !r) return null;
-    const display = batched ? read![1] : getComputedStyle(el).display;
+    const display = batched
+      ? (read as string[])[1]
+      : getComputedStyle(el).display;
     if (
       display === 'inline' &&
       el.namespaceURI === HTML_NS &&
@@ -57092,7 +57095,7 @@ export function installDom(
     ) {
       return [0, 0, 0, 0, 0, 0, 0, 1];
     }
-    const e = batched ? read![3] : call('edges', el._id);
+    const e = batched ? (read as string[])[3] : call('edges', el._id);
     const [pt, pr, pb, pl, bt, br, bb, bl, edgeZoom] =
       typeof e === 'string' && e
         ? e.split(',').map(Number)
@@ -57104,7 +57107,7 @@ export function installDom(
     const w = (o ? o[3] : r![2]) / zoom;
     const h = (o ? o[4] : r![3]) / zoom;
     const vertical = /^(vertical|sideways)/.test(
-      batched ? read![2] : str(getComputedStyle(el).writingMode),
+      batched ? (read as string[])[2] : str(getComputedStyle(el).writingMode),
     );
     return [
       w,
@@ -57356,6 +57359,9 @@ export function installDom(
       );
       for (const [el, told] of this._told) {
         if (!all && !this._fresh.has(el)) continue;
+        // what `content-visibility` skips is not observed until it shows
+        // (CSS Containment 2, 4.1): its size as it was told stands
+        if (read.get(el) === 0) continue;
         const sizes = boxSizesOf(el, read.get(el)) ?? [0, 0, 0, 0, 0, 0, 0, 1];
         const px = dpr * (sizes[7] || 1);
         // the size of the box observed, in its own axes

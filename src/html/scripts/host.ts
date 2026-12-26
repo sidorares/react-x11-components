@@ -1588,6 +1588,9 @@ export interface HandleInternals {
   /** Whether what a `content-visibility` other than `auto` skips holds an
    *  element (`HtmlViewNode.hiddenFromUser`). */
   hiddenFromUser?(element: Element): boolean;
+  /** Whether an element is in what a `content-visibility` skips, which a
+   *  `ResizeObserver` tells nothing of (`HtmlViewNode.skipsElement`). */
+  skipsElement?(element: Element): boolean;
   /** The resize step's last remembered sizes (`HtmlViewNode.rememberSizes`). */
   rememberSizes?(): void;
   /** What the document has painted, as Paint Timing marks it: 0 nothing,
@@ -14329,18 +14332,23 @@ export class DomHost {
     // comma separated) in one call, where it was three for each (`offset`,
     // `computed` for its display and writing mode, `edges`): for each, its
     // offset geometry, display, writing mode and edges as those ops answer
-    // them, or null where it has no offset geometry
+    // them, or null where it has no offset geometry, and 0 where a
+    // `content-visibility` skips it
     [
       'resizeBoxes',
       function (op, a, b, c, d) {
         this.flush();
-        const out: Array<[string, string, string, string] | null> = [];
+        const out: Array<[string, string, string, string] | 0 | null> = [];
         for (const id of text(a).split(',')) {
           let element: Element;
           try {
             element = this._element(Number(id));
           } catch {
             out.push(null);
+            continue;
+          }
+          if (this._handle.skipsElement?.(element)) {
+            out.push(0);
             continue;
           }
           const r = this._handle.offsetRect(element);
