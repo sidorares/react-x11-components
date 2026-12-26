@@ -1195,8 +1195,14 @@ export class HtmlNetwork {
       if (hop.interimAt === undefined) hop.interimAt = timingNow();
       if (status === 103 && !hop.earlyHints) hop.earlyHints = headers;
     };
+    // sent again where the runtime could not read what came: the entry is of
+    // the request that was answered
+    const onResend = (): void => {
+      hop.sent = timingNow();
+      hop.interimAt = undefined;
+    };
     const response = trimmedHeaders(
-      await this._sendNow(url, { ...init, onInterim }),
+      await this._sendNow(url, { ...init, onInterim, onResend }),
     );
     hop.answered = timingNow();
     hop.status = response.status;
@@ -1206,7 +1212,13 @@ export class HtmlNetwork {
 
   private async _sendNow(
     url: string,
-    init: Parameters<HtmlTransport>[1],
+    {
+      onResend,
+      ...init
+    }: Parameters<HtmlTransport>[1] & {
+      /** Told as the request is sent a second time, by `lenientFetch`. */
+      onResend?: () => void;
+    },
   ): Promise<ResponseLike> {
     // the case rides on the record under a symbol, which nothing past here
     // may see: Web IDL's record conversion, `new Request`'s, throws on one
@@ -1290,6 +1302,7 @@ export class HtmlNetwork {
         ...(sent.body !== undefined && { body: sent.body }),
         signal: sent.signal,
         redirect: sent.redirect,
+        ...(onInterim && { onInterim }),
       });
     if (lenient && unsendable(Object.entries(sent.headers))) {
       return leniently();
@@ -1302,6 +1315,7 @@ export class HtmlNetwork {
         });
       } catch (error) {
         if (lenient && SAFE.has(sent.method) && parseFailed(error)) {
+          onResend?.();
           return leniently();
         }
         throw error;
@@ -3255,6 +3269,9 @@ export class HtmlNetwork {
     const validators = kept && conditionalHeaders(kept);
     const sent = validators ? { ...headers, ...validators } : headers;
     const requestTime = Date.now();
+    // stamped for what the page's resource timing entry says of a response
+    // before the last, and of a request sent twice (`FetchResponse.interim`)
+    const clock: ResourceClock = { start: timingNow(), hops: [] };
     let response: ResponseLike;
     try {
       response = await this._paced(request.url, signal, () => {
@@ -3284,6 +3301,7 @@ export class HtmlNetwork {
               ? { streamedBody: true }
               : {}),
             signal: AbortSignal.any([signal, timer.signal]),
+            clock,
           },
           {
             credentials: request.credentials ?? 'same-origin',
@@ -3357,6 +3375,7 @@ export class HtmlNetwork {
     }
     this._responded(id, response, request.url);
     const { charset } = contentType(response.headers.get('content-type'));
+    const last = clock.hops.at(-1);
     const answer = {
       url: response.url || request.url,
       status: response.status,
@@ -3364,6 +3383,12 @@ export class HtmlNetwork {
       redirected: response.redirected,
       headers: entries,
       charset,
+      ...(last?.interimAt !== undefined && {
+        interim: {
+          sent: Math.max(last.sent - clock.start, 0),
+          at: last.interimAt - clock.start,
+        },
+      }),
     };
     // whether what comes may be kept: a GET's own answer, where neither the
     // page nor its cache mode said not to

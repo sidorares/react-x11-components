@@ -5,10 +5,12 @@
 import { afterEach, test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { createServer as createTcp } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import React from 'react';
 import { act, cleanup, renderX11 } from 'react-x11/test';
 
-import { Html } from '../../src/html/index.js';
+import { Html, HtmlNetwork } from '../../src/html/index.js';
 import type { ResourceRequest } from '../../src/html/index.js';
 import {
   contentEncodingOf,
@@ -663,6 +665,75 @@ test('a preload that fails, or fails its integrity, is a network error to what t
     'Failed to load the script https://example.test/dir/w.js. Failed to load the script https://example.test/dir/gone.js. ran done:error,error,load:error,error,load',
   );
   assert.deepEqual(asked.sort(), ['gone.js', 'r.js', 'w.js']);
+});
+
+test("a page's fetch reads on past a 100 and a 103, and its entry says when the first came, which another origin's says only where it is allowed", async (t) => {
+  // WPT's interim-response-times: a 100 the request asked nothing of failed
+  // it, and no page's request said when a 103 came
+  const serve = async (): Promise<string> => {
+    const made = createTcp((socket) => {
+      socket.on('error', () => {});
+      socket.once('data', (chunk) => {
+        const asked = chunk.toString('latin1').split(' ')[1];
+        const first = asked.includes('100')
+          ? 'HTTP/1.1 100 Continue\r\n\r\n'
+          : asked.includes('103')
+            ? 'HTTP/1.1 103 Early Hints\r\nLink: </x>;rel=preconnect\r\n\r\n'
+            : '';
+        if (first) socket.write(first);
+        setTimeout(() => {
+          socket.end(
+            'HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n' +
+              (asked.includes('allow') ? 'Timing-Allow-Origin: *\r\n' : '') +
+              '\r\nthere',
+          );
+        }, 60);
+      });
+    });
+    await new Promise<void>((go) => made.listen(0, '127.0.0.1', go));
+    t.after(() => made.close());
+    return `http://127.0.0.1:${(made.address() as AddressInfo).port}`;
+  };
+  const [own, other] = await Promise.all([serve(), serve()]);
+  const urls = [
+    `${own}/none`,
+    `${own}/103`,
+    `${own}/100`,
+    `${other}/103`,
+    `${other}/103?allow`,
+  ];
+  const network = new HtmlNetwork();
+  const logs: string[] = [];
+  const page = `${own}/page`;
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>(async function () {' +
+        `var out = []; for (var url of ${JSON.stringify(urls)}) { try {` +
+        ' var text = await (await fetch(url)).text(), e = performance.getEntriesByName(url)[0];' +
+        ' out.push([text, e.firstInterimResponseStart > 0, e.responseStart === (e.firstInterimResponseStart || e.finalResponseHeadersStart),' +
+        '  !e.firstInterimResponseStart || (e.firstInterimResponseStart >= e.requestStart && e.finalResponseHeadersStart - e.firstInterimResponseStart > 30)].join(","));' +
+        '} catch (e) { out.push(String(e)); } } console.log(out.join(" ")); })();</script></body></html>',
+      partial: false,
+      baseUrl: page,
+      scripts: {
+        log: (_level: string, line: string) => void logs.push(line),
+        fetch: network.fetcher(page),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.length && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs[0]?.split(' '), [
+    'there,false,true,true',
+    'there,true,true,true',
+    'there,true,true,true',
+    'there,false,true,true',
+    'there,true,true,true',
+  ]);
 });
 
 test('a buffer size set in the full event lets no waiting entry in until the event is over', async () => {

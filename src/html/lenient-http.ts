@@ -252,6 +252,10 @@ export function parseFailed(error: unknown): boolean {
           (cause as { stack?: unknown }).stack,
         )}`,
       )) ||
+    // a 100 to a request that expected none, at which undici's client drops
+    // the connection, and a browser reads on
+    (cause?.code === 'UND_ERR_SOCKET' &&
+      (cause as { message?: unknown }).message === 'bad response') ||
     cause?.code === 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH' ||
     (typeof cause?.code === 'string' && cause.code.startsWith('HPE_'))
   );
@@ -348,6 +352,8 @@ export interface LenientInit {
   body?: string | Uint8Array;
   signal?: AbortSignalLike;
   redirect: 'follow' | 'manual';
+  /** Told each informational (1xx) response, which is passed over. */
+  onInterim?: (status: number, headers: [string, string][]) => void;
 }
 
 export interface LenientResponse {
@@ -614,6 +620,7 @@ async function exchange(
         parsed.status < 200 &&
         parsed.status !== 101
       ) {
+        init.onInterim?.(parsed.status, [...parsed.headers.entries()]);
         if (rest.length) readHead(rest);
         return;
       }

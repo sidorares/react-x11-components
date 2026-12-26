@@ -1017,6 +1017,11 @@ export interface FetchResponse {
    *  response's range-requested flag): an opaque one is no answer
    *  to a request with none, which a worker can hand it to. */
   rangeRequested?: boolean;
+  /** When the network had an informational response before it, a 100 or a
+   *  103, and when the request that was answered had gone, in milliseconds
+   *  from being asked: what its resource timing entry says
+   *  (`firstInterimResponseStart`), and nothing a page is told here. */
+  interim?: { sent: number; at: number };
 }
 
 /** A page's request as the facade hands it over, with what decides
@@ -27597,15 +27602,19 @@ export class DomHost {
     sent: number,
     response: FetchResponse,
   ): FetchResponse {
+    // and taken off it, since what crosses to the page is all of it, and
+    // another origin's timing is not the page's to read
+    const { interim, ...rest } = response;
     clock?.hops.push({
       url: request.url,
-      sent,
+      sent: sent + (interim?.sent ?? 0),
+      ...(interim && { interimAt: sent + interim.at }),
       answered: performance.now(),
       status: response.status,
       headers: response.headers,
       ...(isPreflight(request) ? { preflight: true } : {}),
     });
-    return response;
+    return interim ? rest : response;
   }
 
   /**
