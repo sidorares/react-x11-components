@@ -107,7 +107,7 @@ import {
   WILL_STACK_Z,
 } from './css/style.js';
 import { LARGEST } from './css/calc.js';
-import { lineAngle, stopOffsets } from './css/style.js';
+import { gradientInInk, lineAngle, stopOffsets } from './css/style.js';
 export { lineAngle, stopOffsets };
 import { svgTransformMatrix } from './css/shape-animations.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
@@ -156,6 +156,7 @@ import {
   relativeOffset,
   translationOf,
   ownBackShown,
+  firstLineInk,
 } from './layout/block.js';
 import {
   clipShifts,
@@ -252,6 +253,7 @@ import {
 } from './dom.js';
 import {
   CLIPPED_TEXT,
+  ascentOnLine,
   clipBoxOf,
   depthOf,
   fadeRun,
@@ -3715,6 +3717,17 @@ function paintThroughInside(
   ctx.restore();
 }
 
+/** How far below the middle of an upright cell its glyph's baseline is, as
+ *  a horizontal line as tall as the cell is long has it (`ascentOnLine`):
+ *  an em, half of which is there where a punctuation's was trimmed. */
+function baselineFromMiddle(
+  cell: UprightCell,
+  face: { ascent: number; descent: number },
+): number {
+  const em = Math.round(cell.width * (cell.shift ? 2 : 1) * 64) / 64;
+  return ascentOnLine(face.ascent, face.descent, em, false) - em / 2;
+}
+
 /**
  * The characters a vertical flow's frame sets upright (`setUpright`),
  * drawn over the frame once it is drawn, each glyph level with the page and
@@ -3749,8 +3762,8 @@ function paintUpright(
   const draw = (cells: UprightCell[] | undefined, x0: number, y0: number) => {
     for (const cell of cells ?? []) {
       const glyph = cell.glyph;
-      const x = x0 + cell.x + cell.width / 2 + cell.shift + options.originX;
-      const y = y0 + cell.middle + options.originY;
+      const x = x0 + cell.x + cell.width / 2 + cell.shift + ox;
+      const y = y0 + cell.middle + oy;
       const px = a * x + c * y + e - glyph.width / 2;
       const py = b * x + d * y + f - glyph.height / 2;
       if (
@@ -3766,7 +3779,15 @@ function paintUpright(
       // drawn after the frame, it would be over it, so what covers it is
       // cut out of where it is drawn
       const gx = Math.round(px);
-      const gy = Math.round(py);
+      // its baseline where a line an em tall has it, on a whole pixel, as a
+      // horizontal box of one character does: rounded by its top and then by
+      // its baseline, it came a pixel off that (WPT's
+      // text-combine-upright-compression-001)
+      const line = glyph.lines[0];
+      const gy = line
+        ? Math.round(b * x + d * y + f + baselineFromMiddle(cell, line)) -
+          line.baseline
+        : Math.round(py);
       const hit = over.filter(
         (r) =>
           r.x < gx + glyph.width &&
@@ -7248,6 +7269,7 @@ function luminance(r: number, g: number, b: number): number {
  *  the luminance the colours between them have, since it is linear in
  *  them. */
 function luminanceGradient(gradient: Gradient, current: string): Gradient {
+  gradient = gradientInInk(gradient, current);
   const stops = gradient.stops.map((stop) => {
     const rgba = rgbaOf(inkColor(stop.color, current));
     const a = rgba ? luminance(rgba[0], rgba[1], rgba[2]) * rgba[3] : 0;
@@ -16961,6 +16983,7 @@ function unrolled(
   h: number,
   currentColor: string,
 ): Gradient {
+  gradient = gradientInInk(gradient, currentColor);
   if (!gradient.repeating || gradient.kind === 'conic') return gradient;
   let length: number;
   let reach: number;
@@ -18759,6 +18782,7 @@ function fadedGradient(
   currentColor: string,
 ): Gradient {
   if (!(fade < 1)) return gradient;
+  gradient = gradientInInk(gradient, currentColor);
   return {
     ...gradient,
     stops: gradient.stops.map((stop) => ({
@@ -25504,7 +25528,11 @@ function paintInlineFragment(
     const leftEnds = rtl ? f.end : f.start;
     const rightEnds = rtl ? f.start : f.end;
     const moved = shifted ? offsetOf(box) : null;
-    const style = fragmentStyle(box.style, leftEnds, rightEnds);
+    const style = fragmentStyle(
+      line === lines[0] ? styleOnFirst(box) : box.style,
+      leftEnds,
+      rightEnds,
+    );
     const fragment: Frame = {
       x: f.left + (moved?.x ?? 0),
       y: top + (moved?.y ?? 0),
@@ -25766,6 +25794,27 @@ function stripFor(
   };
 }
 
+/** Each inline box's style in its `::first-line` colour (`styleOnFirst`). */
+const FIRST_LINE_STYLES = new WeakMap<ComputedStyle, ComputedStyle>();
+
+/** An inline box's style on the first line of its block: its own, in the
+ *  `::first-line`'s colour where its text takes that, since what is on the
+ *  line inherits from it (CSS Pseudo 4, 2.1.2). A `linear-gradient()` of
+ *  `currentcolor` was in the block's colour under text in the line's. */
+function styleOnFirst(box: Box): ComputedStyle {
+  let block = box.parent;
+  while (block?.kind === 'inline') block = block.parent;
+  const ink = block && firstLineInk(block, box);
+  if (!ink) return box.style;
+  let out = FIRST_LINE_STYLES.get(box.style);
+  if (out?.color !== ink) {
+    out = copyStyle(box.style);
+    out.color = ink;
+    FIRST_LINE_STYLES.set(box.style, out);
+  }
+  return out;
+}
+
 /** An inline box's style on a line it does not both start and end on: no
  *  rounded corner on a side it goes on from. Made once a style and a pair
  *  of ends, so a repaint copies no style and the layers made of it are
@@ -26013,12 +26062,15 @@ function selectedIn(
       // a highlight's edges each snapped, as its height is, and as an
       // inline box's background's are: a width rounded up from a rounded
       // left ran a column past the background the same text has in a span
-      const left = band.x + text.drawX + options.originX;
+      // — and none over what a `text-overflow` hides of it
+      const shown = shownBand(text, natural, band);
+      if (!shown) continue;
+      const left = shown.x + text.drawX + options.originX;
       const x = Math.round(left);
       out.push({
         x,
         y,
-        width: Math.round(left + band.width) - x,
+        width: Math.round(left + shown.width) - x,
         height,
         style: piece.style,
         fade: piece.fade,
@@ -26028,6 +26080,21 @@ function selectedIn(
       });
     }
   }
+}
+
+/** What of a band of a line's text shows, where a `text-overflow` cut the
+ *  text where it is drawn (`LineText.shown`): the band under the ellipsis
+ *  lit it with the text it hides (WPT's text-overflow-with-selection). Null
+ *  for none of it. */
+function shownBand(
+  text: LineText,
+  natural: LineText['layout']['lines'][number],
+  band: { x: number; width: number },
+): { x: number; width: number } | null {
+  if (!text.shown) return band;
+  const x = Math.max(band.x, natural.x + text.shown[0]);
+  const end = Math.min(band.x + band.width, natural.x + text.shown[1]);
+  return end > x ? { x, width: end - x } : null;
 }
 
 /** A stretch of a line's selected text, in the layout's offsets, that one
@@ -26621,6 +26688,7 @@ export function conicTable(
   gradient: ConicGradient,
   currentColor: string,
 ): Float32Array {
+  gradient = gradientInInk(gradient, currentColor) as ConicGradient;
   const at = stopOffsets(gradient.stops, 360);
   const rgba = gradient.stops.map(
     (stop) => rgbaOf(inkColor(stop.color, currentColor)) ?? [0, 0, 0, 0],
