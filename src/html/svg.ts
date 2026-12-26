@@ -373,12 +373,15 @@ export interface ForeignBox extends ForeignRect {
  * `el` is the document's element, `ctx` the context the drawing draws it
  * on — its matrix the object's user space, clipped to whatever clips the
  * object in the drawing, and lent as the drawing's is (`lend`) — and `box`
- * where the object is in that user space, with its opacity.
+ * where the object is in that user space, with its opacity. `alone` where it
+ * is drawn on a surface of the element's it is in (`_drawSolo`), and not in
+ * the window's paint.
  */
 export type ForeignPainter = (
   el: Element,
   ctx: ClipContext,
   box: ForeignBox,
+  alone?: boolean,
 ) => void;
 
 function svgViewClass(): SvgViewConstructor | null {
@@ -2011,7 +2014,12 @@ export class SvgDrawing {
             }
             return;
           }
-          foreign?.(FOREIGN_COPIES.get(node) ?? node, on, object);
+          foreign?.(
+            FOREIGN_COPIES.get(node) ?? node,
+            on,
+            object,
+            this._alone > 0,
+          );
         };
         opts.foreignObject = handed;
       }
@@ -2117,6 +2125,9 @@ export class SvgDrawing {
     return this.hasFilters || (shapesFilter(shapes) && drawsForeignObjects());
   }
 
+  /** How many elements drawn alone are being drawn, one in another. */
+  private _alone = 0;
+
   /** A filtered element drawn alone, unfiltered, on `ctx` in the user space
    *  its object is drawn in, which the caller has set on it. */
   private _drawSolo(
@@ -2149,10 +2160,13 @@ export class SvgDrawing {
     const [vw, vh] = job.viewport;
     view.naturalWidth = vw;
     view.naturalHeight = vh;
+    this._alone += 1;
     try {
       view.draw(ctx, 0, 0, vw, vh, opts);
     } catch {
       // what ntk cannot draw of it is nothing
+    } finally {
+      this._alone -= 1;
     }
   }
 

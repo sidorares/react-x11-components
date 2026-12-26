@@ -21793,9 +21793,15 @@ function foreignPainter(
   objects: ReadonlyMap<Element, ForeignObject>,
   options: PaintOptions,
 ): ForeignPainter {
-  return (el, ctx, box) => {
+  // one drawn on a surface of its element's own is all of it: the damage is
+  // the window's, in the window's coordinates, and the surface is kept past
+  // the paint that made it
+  const whole = { ...options, damage: null };
+  return (el, ctx, box, alone) => {
     const object = objects.get(el);
-    if (object) paintForeign(ctx as PaintContext, object, box, options);
+    if (object) {
+      paintForeign(ctx as PaintContext, object, box, alone ? whole : options);
+    }
   };
 }
 

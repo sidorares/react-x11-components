@@ -5547,6 +5547,40 @@ test('what blends in a foreignObject meets what it holds, and an object that ble
   });
 });
 
+test('a filtered foreignObject is read whole, whatever part of the window the paint that reads it repaints', async (t) => {
+  // WPT's svg/extensibility/foreignObject/filter-repaint, one run in three:
+  // the HTML was cut to the paint's damage on the surface the filter reads,
+  // and a paint beside it left the object drawn from an empty one
+  withForeignObjects(t);
+  const { result, node } = await render(
+    ALONE +
+      '<div style="position:relative;width:160px;height:40px"><svg width="160" height="40" style="display:block">' +
+      '<filter id="f"><feOffset dx="0"/></filter>' +
+      '<foreignObject width="40" height="40" filter="url(#f)">' +
+      '<div style="width:40px;height:40px;background:#ff0000"></div></foreignObject></svg>' +
+      '<div id="over" style="position:absolute;left:120px;top:0;width:20px;height:20px;background:#0000ff"></div></div>',
+    200,
+  );
+  await waitForPixel(result.ctx, 20, 20, '#ff0000', { message: 'filtered' });
+  const el = view(node);
+  const over = findById(el.document, 'over') as unknown as Element;
+  over.attribs.style = over.attribs.style!.replace('#0000ff', '#008000');
+  await act(() =>
+    el.touchDocument([
+      { type: 'attributes', target: over, attributeName: 'style' },
+    ]),
+  );
+  await waitForPixel(result.ctx, 130, 10, '#008000', { message: 'beside it' });
+  await waitFor(() => {
+    const store = (el as unknown as { _filtered: { busy: boolean } })._filtered;
+    assert.ok(!store.busy, 'the read is in');
+  });
+  await act();
+  await expectPixel(result.ctx, 20, 20, '#ff0000', {
+    message: 'still filtered from all of it',
+  });
+});
+
 test("a percentage height in a foreignObject is of the object's height", async (t) => {
   withForeignObjects(t);
   // what an object holds is laid out in its rectangle, as Chromium has it
