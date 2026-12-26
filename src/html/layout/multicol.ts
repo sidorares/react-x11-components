@@ -180,6 +180,8 @@ interface Parallel {
    *  the boxes are not side by side but one over another (`flowSets`): what
    *  comes after goes on from where that lane ends. */
   flow?: number;
+  /** The units of the flow that are the block the rest goes past. */
+  lead?: Set<Unit>;
   /** Whether a break is forced inside a lane, which breaks the set though
    *  all of it fits in the column. */
   forces?: boolean;
@@ -1399,6 +1401,7 @@ function flowSet(
   }
   const { box } = lead;
   const lanes: Unit[][] = [];
+  const after = flow.length;
   if (overrun(lead)) {
     if (!holdsOne(box)) return null;
     // the block itself, which the flow goes past however what it holds is
@@ -1433,6 +1436,7 @@ function flowSet(
     if (lead.units.some((u) => u.float || into.rooms?.has(u))) return null;
     flow.unshift(...lead.units);
   }
+  const own = flow.length - after;
   lanes.push(flow);
   let top = Infinity;
   let bottom = -Infinity;
@@ -1450,6 +1454,7 @@ function flowSet(
     lanes,
     stretched: lanes.map(() => false),
     flow: lanes.length - 1,
+    lead: lanes.length > 1 ? new Set(flow.slice(0, own)) : undefined,
     forces: forced,
   };
 }
@@ -2139,6 +2144,10 @@ function fill(
         if (unit.avoid && n > 0) {
           const ahead = sorted[n - 1];
           const at = own.get(ahead);
+          // the block a flow goes past beside what overflows it: the break
+          // goes before the block, and takes all of it on (WPT's css-break/
+          // break-between-avoid-011)
+          if (set.lead?.has(ahead) && column === k && before) return null;
           if (
             at &&
             at.first === column &&

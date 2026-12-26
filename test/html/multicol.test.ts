@@ -4085,6 +4085,27 @@ test('a block of a height of its own around a line taller than the column is tha
   assert.deepStrictEqual(at('b'), [50, 0], 'the second column');
 });
 
+test('a break avoided after a block another overflows beside goes before the block, with all it holds', async () => {
+  // WPT's css-break/break-between-avoid-011, and Chrome's rectangles
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:2;' +
+      'gap:0;column-fill:auto;width:100px;height:150px">' +
+      '<div style="height:100px"></div><div id="a" style="height:10px">' +
+      '<div style="height:20px;contain:size"></div>' +
+      '<div id="o" style="height:20px;contain:size"></div></div>' +
+      '<div id="b" style="break-before:avoid;break-inside:avoid;' +
+      'height:90px"></div></div>',
+  );
+  const n = view(node);
+  assert.deepStrictEqual(
+    ['a', 'o', 'b'].map((id) => {
+      const [r] = n.elementRects(findById(n.document, id) as never)!;
+      return [r.x, r.y, r.width, r.height].join();
+    }),
+    ['50,0,50,10', '50,20,50,20', '50,10,50,90'],
+  );
+});
+
 test('blocks that overlap in their flow break apart, and what overflows one goes on beside what comes after it', async () => {
   // CSS Fragmentation 3, 3 and 4.1: a parallel flow, and WPT's css-break/
   // block-in-inline-000, overflowed-block-with-no-room-after-000 and -001 and
