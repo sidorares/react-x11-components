@@ -1584,6 +1584,10 @@ export interface HandleInternals {
   /** The CSS events the document owes, in the order a page hears them,
    *  and the ends held for them let go (`HtmlViewNode.takeCssEvents`). */
   takeCssEvents?(): CssEventInfo[];
+  /** The scroll-driven animations brought to where their timelines are,
+   *  before a page's animation frame callbacks
+   *  (`HtmlViewNode.updateScrollAnimations`). */
+  updateScrollAnimations?(): void;
   /** An element's `scroll-margin` and a scroll container's
    *  `scroll-padding`, the viewport's for null, top first, in CSS pixels
    *  (`HtmlViewNode.scrollInsets`). */
@@ -13944,6 +13948,25 @@ export class DomHost {
         }
         if (told.length) this.onScrollsTold?.(told);
         return JSON.stringify(out);
+      },
+    ],
+    // the rendering update's "update animations", for the CSS animations a
+    // scroll drives: each document's brought to where its scroll steps
+    // left the timelines, by the documents' ids, as `rendering` has them
+    [
+      'scrollAnimations',
+      function (op, a, b, c, d) {
+        for (const id of text(a).split(' ')) {
+          const document = this._nodes.get(Number(id));
+          if (!(document instanceof Document)) continue;
+          const view = (
+            document === this.document
+              ? this._seams.handle
+              : this._s.drawn.get(document)
+          ) as (HtmlHandle & Partial<HandleInternals>) | null | undefined;
+          view?.updateScrollAnimations?.();
+        }
+        return '';
       },
     ],
     // the rendering update's "update animations and send events": the CSS

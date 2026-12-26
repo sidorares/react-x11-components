@@ -31472,6 +31472,43 @@ test("a page's view timeline, and a CSS scroll(nearest)'s, look for a source pas
   );
 });
 
+test("an animation frame callback reads a scroll-driven animation where the frame's scroll steps left it, whenever the document's own frame comes", async (t) => {
+  // HTML 8.1.7.3: the scroll steps, then the animations, then the
+  // callbacks. The document's frames of its animations run on a clock of
+  // their own, which waits for a late paint: held here so that none comes at
+  // all, as two callbacks ran before one on a slow runner
+  t.mock.method(animationClock, 'arm', () => ({}));
+  t.mock.method(animationClock, 'disarm', () => {});
+  const doc = await hosted(
+    '<style>@keyframes z { from { z-index: 0; width: 30px } to { z-index: 100; width: 50px } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px }' +
+      ' #s > div { height: 50px; width: 20px; z-index: -1 }' +
+      ' #t { animation: z 1s linear forwards; animation-timeline: view() }</style>' +
+      '<div id="s"><div></div><div></div><div></div><div id="t"></div>' +
+      '<div></div><div></div><div></div></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s"), t = document.getElementById("t"), r = [];' +
+      'function read() { r.push(getComputedStyle(t).zIndex + " " + t.offsetWidth); }' +
+      's.onscroll = function () { r.push("scroll"); };' +
+      'requestAnimationFrame(function () {' +
+      '  read(); s.scrollTop = 201;' +
+      '  requestAnimationFrame(function () {' +
+      // past its range, filling forwards — and a scroll made here is the
+      // next frame's
+      '    read(); s.scrollTop = 0; read();' +
+      '    requestAnimationFrame(function () {' +
+      '      read(); document.getElementById("out").textContent = r.join("|");' +
+      '    });' +
+      '  });' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '-1 20|scroll|100 50|100 50|scroll|-1 20',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a page's updateTiming() on a CSS animation's effect stands over the longhands it names, in what is drawn and read back, and the rest follow the style", async () => {
   const doc = await hosted(
     '<style>@keyframes z { from { z-index: 0 } to { z-index: 100 } }' +

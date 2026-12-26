@@ -688,6 +688,7 @@ export function installDom(
     'takeRecords',
     'rendering',
     'scrolls',
+    'scrollAnimations',
     'cssEvents',
     'intersections',
     'fontFaces',
@@ -8782,7 +8783,13 @@ export function installDom(
     } catch (error) {
       report(error);
     }
-    // then the scroll timelines' times, which the animations on them read
+    // then the document's own animations that a scroll drives, where there
+    // are callbacks to run, which read what they draw (HTML 8.1.7.3,
+    // "update animations", before "run the animation frame callbacks")
+    if (videosWaiting.size || shown.some((v) => v.callbacks.size)) {
+      call('scrollAnimations', shown.map((v) => v.doc()._id).join(' '));
+    }
+    // and the scroll timelines' times, which the animations on them read
     snapTimelines();
     // and the CSS animations on one a page has hold of, as a frame updates
     // every animation (Web Animations 1, 4.4.19); the cascade draws them
