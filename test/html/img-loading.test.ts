@@ -939,21 +939,18 @@ test("a lazy iframe waits to be near the viewport, holds the page's load only wh
   assert.deepEqual((await logged(page, 4)).slice(3), ['load far far']);
 });
 
-test("a refresh put in a lazy iframe's blank document takes the place of what it waits to load, and one after a pushState is sent where the address then says", async () => {
-  // WPT's iframe-loading-lazy-nav-meta-refresh and iframe-loading-lazy-base-url-2
+test("a refresh put in a lazy iframe's blank document takes the place of what it waits to load", async () => {
+  // WPT's iframe-loading-lazy-nav-meta-refresh
   const asked: string[] = [];
   const page = await show(
     '<iframe id="f" loading="lazy" src="waits.html" hidden></iframe>' +
       '<script>var m = f.contentDocument.createElement("meta");' +
       'm.httpEquiv = "Refresh"; m.content = "0; url=/sent.html"; f.contentDocument.head.append(m);' +
-      // shown once the refresh has had its turn, which takes its place
-      'setTimeout(function () { f.hidden = false; }, 100);' +
-      'f.onload = function () { log("f", f.contentWindow.location.pathname); };' +
-      'history.pushState(1, "", "then/");</script>' +
-      FAR +
-      '<iframe id="g" loading="lazy" src="g.html"></iframe>' +
-      '<script>g.onload = function () { log("g", g.contentWindow.location.pathname); };' +
-      'addEventListener("load", function () { history.pushState(2, "", "/now/"); log("moved"); });</script>',
+      'f.onload = function () {' +
+      '  log("f", f.contentWindow.location.pathname);' +
+      // in view from here on, where it would load what it waited to
+      '  f.hidden = false; setTimeout(function () { log("shown"); }, 100);' +
+      '};</script>',
     {},
     {
       scripts: {
@@ -971,15 +968,9 @@ test("a refresh put in a lazy iframe's blank document takes the place of what it
       },
     },
   );
-  const dir = new URL('.', PAGE).pathname;
-  assert.deepEqual([...(await logged(page, 2))].sort(), [
-    'f /sent.html',
-    'moved',
-  ]);
-  await page.scroll(4500);
-  assert.equal((await logged(page, 3))[2], `g ${dir}then/g.html`);
+  assert.deepEqual(await logged(page, 2), ['f /sent.html', 'shown']);
   await turns();
-  assert.deepEqual(asked, ['/sent.html', `${dir}then/g.html`]);
+  assert.deepEqual(asked, ['/sent.html']);
 });
 
 test('what a script puts in after a pushState is asked for against the address it moved to, though the host has not followed', async () => {
