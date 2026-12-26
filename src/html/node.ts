@@ -212,6 +212,7 @@ import type { HtmlDrop } from './drag.js';
 import type { HtmlFile } from './files.js';
 import {
   alphaOf,
+  colorFieldsOf,
   cursorKeyword,
   inkColor,
   isTransparent,
@@ -300,11 +301,7 @@ import type {
 import type { ShapeStyles } from './css/shapes.js';
 import { urlDocuments } from './css/shapes.js';
 import { uaStylesheet } from './css/ua.js';
-import {
-  AnimationTimeline,
-  animatedFieldsOf,
-  putField,
-} from './css/timeline.js';
+import { AnimationTimeline, animatedFieldsOf } from './css/timeline.js';
 import {
   NO_ANIMATIONS,
   NO_TRANSITIONS,
@@ -25560,7 +25557,7 @@ export class HtmlViewNode extends Node {
         : own;
     const read = (value: unknown): string => {
       const copy = copyStyle(style);
-      putField(copy, field, value);
+      Object.assign(copy, colorFieldsOf(field, value) ?? { [field]: value });
       return cssomStyle(copy, this._scale, null, true)[run.property] ?? '';
     };
     return { property: run.property, from: read(run.from), to: read(run.to) };
