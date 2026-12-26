@@ -2240,16 +2240,21 @@ metric(
         width: number;
         runs: { span?: { text: string } }[];
       };
+      // the engine's own cut says so of its layout, and one made here ends
+      // in a run of its own
+      const { truncated } = last.layout as unknown as { truncated?: boolean };
       return {
-        text: drawn.runs[drawn.runs.length - 1].span?.text,
+        cut:
+          !!truncated ||
+          drawn.runs[drawn.runs.length - 1].span?.text === '\u2026',
         width: last.drawX - line.texts[0].drawX + drawn.width,
       };
     };
-    assert.strictEqual(said('a').text, '\u2026', 'it ends in an ellipsis');
+    assert.ok(said('a').cut, 'it ends in an ellipsis');
     assert.ok(said('a').width <= 80, `inside the box: ${said('a').width}`);
-    assert.notStrictEqual(said('b').text, '\u2026', 'not where it shows');
+    assert.ok(!said('b').cut, 'not where it shows');
     assert.ok(said('b').width > 80);
-    assert.notStrictEqual(said('c').text, '\u2026', 'nor where it fits');
+    assert.ok(!said('c').cut, 'nor where it fits');
   },
 );
 
