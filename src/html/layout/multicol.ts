@@ -3748,6 +3748,17 @@ const JOINED = new WeakMap<
  *  (`throughRow`). */
 const HELD_ROW = new WeakMap<Box, number>();
 
+/** The last row of columns a box a spanner breaks has a piece in, though
+ *  there be nothing in it there, and the columns those rows are of. */
+const LAST_ROW = new WeakMap<Box, { geometry: ColumnGeometry; row: number }>();
+
+/** Note that the last row laid out so far holds a piece of a box a spanner
+ *  breaks (`throughRow`). */
+export function noteLastRow(box: Box, geometry: ColumnGeometry): void {
+  const row = (JOINED.get(geometry)?.length ?? 0) - 1;
+  if (row >= 0) LAST_ROW.set(box, { geometry, row });
+}
+
 /** The row of columns a point down the strip is in, where spanners part a
  *  container's columns into rows: at a row's foot, the one it ends. */
 function rowAtFoot(geometry: ColumnGeometry, y: number): number {
@@ -3785,10 +3796,14 @@ export function throughRow(
     row = HELD_ROW.get(at) ?? (at.outOfFlow ? rows.length - 1 : -1);
   }
   if (row < 0) {
-    row = Math.max(
-      rowAtFoot(geometry, strip.y + strip.height),
-      startRow(rows, strip.y),
-    );
+    const last = LAST_ROW.get(containing);
+    row =
+      last?.geometry === geometry
+        ? last.row
+        : Math.max(
+            rowAtFoot(geometry, strip.y + strip.height),
+            startRow(rows, strip.y),
+          );
   }
   HELD_ROW.set(box, row);
   if (row >= rows.length - 1) return geometry;

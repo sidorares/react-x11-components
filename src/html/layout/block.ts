@@ -158,6 +158,7 @@ import {
   isSpanner,
   containingParent,
   joinedGeometry,
+  noteLastRow,
   forgetStripStatic,
   restateStripStatic,
   setStripPlace,
@@ -6444,6 +6445,9 @@ function layoutRows(
           { from, into: joined, grid },
         );
         from += strip;
+        for (const [b, piece] of broken) {
+          if (r >= piece.first && r <= piece.last) noteLastRow(b, joined);
+        }
       }
       for (const [b, piece] of broken) {
         if (r < piece.first || r > piece.last) continue;
