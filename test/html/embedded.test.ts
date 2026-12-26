@@ -2240,6 +2240,33 @@ scripted(
   },
 );
 
+scripted(
+  'a drawing that holds HTML, or gives its root a background, is drawn as the document it is in an object',
+  async () => {
+    // WPT's svg/extensibility/foreignObject/foreign-object-containing-svg-
+    // in-svg-in-object and svg/as-image/external-resource-inline-sheet: the
+    // picture of it had neither
+    const { drawn, paints, until } = await framing(
+      `<object data="html.svg" style="display:block"></object>
+       <object data="ground.svg" style="display:block"></object>${HEARS}`,
+      {
+        'html.svg': {
+          type: SVG_TYPE,
+          body: `<svg ${SVG} width="60" height="40"><foreignObject width="60" height="40"><div xmlns="http://www.w3.org/1999/xhtml" style="height:40px;background:#00ff00"></div></foreignObject></svg>`,
+        },
+        'ground.svg': {
+          type: SVG_TYPE,
+          body: `<svg ${SVG} width="60" height="40"><style>svg { background-color: #0000ff }</style></svg>`,
+        },
+      },
+    );
+    await until('loaded');
+    await paints(30, 20, '#00ff00', 'the HTML in it');
+    await paints(30, 60, '#0000ff', 'the background of its root');
+    assert.strictEqual(drawn(), 2, 'a frame is mounted over each');
+  },
+);
+
 for (const scale of [1, 2]) {
   for (const [tag, attribute] of [
     ['object', 'data'],
