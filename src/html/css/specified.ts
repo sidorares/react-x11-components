@@ -634,7 +634,8 @@ export function specifiedValue(
   // `symbols()` with its default type left out; any other counter style as it
   // is written
   if (name === 'list-style-type' && /^\s*symbols\(/i.test(value)) {
-    return symbolsText(value.trim(), declarationTaken) ?? undefined;
+    // no engine takes an image in one here (WPT's list-style-type-invalid)
+    return symbolsText(value.trim(), () => false) ?? undefined;
   }
   // a list item's marker (`list-specified.ts`)
   if (name === 'list-style' || name === 'list-style-image') {

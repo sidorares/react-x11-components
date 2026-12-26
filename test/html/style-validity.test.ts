@@ -295,6 +295,7 @@ test('a value Chromium, Firefox and WebKit all take is kept in the form all thre
     ['list-style-type', 'symbols(symbolic "a" "b")', 'symbols("a" "b")'],
     ['list-style-type', 'symbols(cyclic "a")', 'symbols(cyclic "a")'],
     ['list-style-type', 'symbols(numeric "a")', ''],
+    ['list-style-type', 'symbols(fixed url("a.png"))', ''],
     ['list-style', 'inside disc outside', ''],
     ['list-style', 'square circle', ''],
     ['list-style-image', 'auto', ''],
