@@ -383,6 +383,7 @@ export function installDom(
       op !== 'holdsDocument' &&
       op !== 'framePending' &&
       op !== 'scriptsSandboxed' &&
+      op !== 'initialBlank' &&
       op !== 'downloadsSandboxed' &&
       op !== 'refreshSandboxed' &&
       op !== 'parsedForm' &&
@@ -532,6 +533,9 @@ export function installDom(
    *  never wrong. Setting a style is here because a page's loop over a list
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
+    'frameNth',
+    'framesRestored',
+    'adoptedCount',
     'sandboxRefusesNavigation',
     'frameNavigable',
     'gpu',
@@ -614,6 +618,7 @@ export function installDom(
     'frameOrders',
     'framePending',
     'scriptsSandboxed',
+    'initialBlank',
     'downloadsSandboxed',
     'refreshSandboxed',
     'docNames',
@@ -650,7 +655,9 @@ export function installDom(
     'atAll',
     'viewport',
     'scrollState',
+    'controlScroll',
     'clientBox',
+    'viewportBars',
     'visible',
     'skipped',
     'value',
@@ -688,6 +695,7 @@ export function installDom(
     'takeRecords',
     'rendering',
     'scrolls',
+    'scrollAnimations',
     'cssEvents',
     'intersections',
     'fontFaces',
@@ -2680,15 +2688,16 @@ export function installDom(
     // an attribute is a handler only where the element has the handler
     // (HTML 8.1.8.1): `onreadystatechange` is a document's alone, and on a
     // `<div>` it is an attribute like any
-    // a SMIL element's `onbegin` is `beginEvent`'s, which `smil.ts` runs,
-    // and no handler of an event named `begin`
-    if (SMIL?.ownsHandler(target, type)) return null;
     return target instanceof Element && `on${type.toLowerCase()}` in target
       ? target
       : null;
   };
   /** The `on<type>` handler of a target, a property's or its attribute's. */
   const handlerOf = (target: Any, type: string): Any => {
+    // a SMIL element's `onbegin` is `beginEvent`'s, and no handler of an
+    // event named `begin` (SVG Animations 2, 2.5)
+    const smil = SMIL?.handler(target, type);
+    if (smil !== undefined) return smil;
     const own = target._handlers[type];
     if (own !== undefined) return own;
     const el = handlerElement(target, type);
@@ -3230,6 +3239,8 @@ export function installDom(
     'pointerup',
   ]);
   const dispatch = (target: Any, event: Any): boolean => {
+    // an animation is begun by an event before the document has loaded too
+    if (svgSeen) SMIL?.hear();
     // a click on an image button selects the point it is at, a user's and a
     // script's alike, before anything hears of it (HTML 4.10.5.1.20)
     if (event._type === 'click') selectCoordinate(target, event);
@@ -7487,10 +7498,10 @@ export function installDom(
       return {
         x: v.scrollX,
         y: v.scrollY,
-        maxX: Math.max(0, width - v.width),
-        maxY: Math.max(0, height - v.height),
-        width: v.width,
-        height: v.height,
+        maxX: Math.max(0, width - el.clientWidth),
+        maxY: Math.max(0, height - el.clientHeight),
+        width: el.clientWidth,
+        height: el.clientHeight,
         originX: 0,
         originY: 0,
       };
@@ -8782,7 +8793,13 @@ export function installDom(
     } catch (error) {
       report(error);
     }
-    // then the scroll timelines' times, which the animations on them read
+    // then the document's own animations that a scroll drives, where there
+    // are callbacks to run, which read what they draw (HTML 8.1.7.3,
+    // "update animations", before "run the animation frame callbacks")
+    if (videosWaiting.size || shown.some((v) => v.callbacks.size)) {
+      call('scrollAnimations', shown.map((v) => v.doc()._id).join(' '));
+    }
+    // and the scroll timelines' times, which the animations on them read
     snapTimelines();
     // and the CSS animations on one a page has hold of, as a frame updates
     // every animation (Web Animations 1, 4.4.19); the cascade draws them
@@ -11073,6 +11090,7 @@ export function installDom(
     disabled: (el) => mouseBarred(el),
     lightDismiss: (type, to, x, y) => lightDismiss(type, to, x, y),
     editForPress: (to, x, y) => editForPress(to, x, y),
+    hit: (doc, x, y) => hitAt(x, y, doc),
   });
   /** Whether a page listens for `pointerrawupdate`, which is only made
    *  for one that does (Pointer Events 3, 5.2.2). */
@@ -11533,7 +11551,10 @@ export function installDom(
     // what a class's fields would have set, which no constructor ran for
     if (Kind === Document || Kind === XMLDocument) {
       node._type = ns ?? null;
-      node._ready = 'loading';
+      // a frame's initial `about:blank` is completely loaded from the start
+      // (HTML 7.3.1.3, "create a new browsing context", its last steps),
+      // whatever the frame has on its way
+      node._ready = call('initialBlank', id) === true ? 'complete' : 'loading';
       node._current = null;
       node._pageShowing = false;
       node._hidden = windowHidden;
@@ -12995,6 +13016,7 @@ export function installDom(
     }
     set adoptedStyleSheets(sheets: Any) {
       const held = rootSheets(this);
+      held.settle();
       setAdopted(held.sheets, sheets, 'ShadowRoot', held.changed);
     }
   }
@@ -13749,12 +13771,28 @@ export function installDom(
    *  none (`HtmlHandle.scrollState`). */
   /** How far the viewport's scrollable overflow reaches, across and down,
    *  or null where the host cannot say. */
+  /** What the scrollbars of a document's viewport take of it, across and
+   *  down: none where they are drawn over it, which is `<Html>`'s default. */
+  const barRoom = (doc: Any): [number, number] => {
+    const r = call('viewportBars', doc === document ? '' : doc._id);
+    if (!r) return [0, 0];
+    const [width, height] = String(r).split(',').map(Number);
+    return [width, height];
+  };
   const documentSize = (): number[] | null => {
     const r = call('documentSize');
     return typeof r === 'string' && r ? r.split(',').map(Number) : null;
   };
   const scrollStateOf = (el: Any): number[] | null => {
     const r = call('scrollState', el._id);
+    return typeof r === 'string' && r ? r.split(',').map(Number) : null;
+  };
+  /** How far a text field has scrolled what it holds, across and down:
+   *  its widget does that, and its box scrolls nothing. Null for any other
+   *  element. */
+  const fieldScrollOf = (el: Any): number[] | null => {
+    if (el.localName !== 'input' && el.localName !== 'textarea') return null;
+    const r = call('controlScroll', el._id);
     return typeof r === 'string' && r ? r.split(',').map(Number) : null;
   };
   /** An element's padding box where it is no scroll container — width,
@@ -14803,13 +14841,17 @@ export function installDom(
     get clientWidth(): number {
       const s = scrollStateOf(this);
       if (s) return Math.round(s[4]);
-      if (this._viewport()) return this._ownViewport().width;
+      if (this._viewport()) {
+        return this._ownViewport().width - barRoom(this.ownerDocument)[0];
+      }
       return Math.round(clientBoxOf(this)?.[0] ?? 0);
     }
     get clientHeight(): number {
       const s = scrollStateOf(this);
       if (s) return Math.round(s[5]);
-      if (this._viewport()) return this._ownViewport().height;
+      if (this._viewport()) {
+        return this._ownViewport().height - barRoom(this.ownerDocument)[1];
+      }
       return Math.round(clientBoxOf(this)?.[1] ?? 0);
     }
     get clientTop(): number {
@@ -14827,7 +14869,7 @@ export function installDom(
         // the viewport's scrollable overflow, where the host can say it
         const d = this.ownerDocument === document ? documentSize() : null;
         return Math.max(
-          this._ownViewport().width,
+          this.clientWidth,
           Math.round(d ? d[0] : (docRect(this)?.[2] ?? 0)),
         );
       }
@@ -14846,7 +14888,7 @@ export function installDom(
         // is positioned out of the flow below the root included
         const d = this.ownerDocument === document ? documentSize() : null;
         return Math.max(
-          this._ownViewport().height,
+          this.clientHeight,
           Math.round(d ? d[1] : (docRect(this)?.[3] ?? 0)),
         );
       }
@@ -14855,7 +14897,7 @@ export function installDom(
     }
     get scrollTop(): number {
       if (this._viewport()) return pageScrollY(this._ownViewport(true));
-      return scrollStateOf(this)?.[1] ?? 0;
+      return (fieldScrollOf(this) ?? scrollStateOf(this))?.[1] ?? 0;
     }
     set scrollTop(v: Any) {
       if (this._quirksRoot()) return;
@@ -14863,7 +14905,7 @@ export function installDom(
     }
     get scrollLeft(): number {
       if (this._viewport()) return pageScrollX(this._ownViewport(true));
-      return scrollStateOf(this)?.[0] ?? 0;
+      return (fieldScrollOf(this) ?? scrollStateOf(this))?.[0] ?? 0;
     }
     set scrollLeft(v: Any) {
       if (this._quirksRoot()) return;
@@ -15304,11 +15346,12 @@ export function installDom(
       // which its own view scrolls, where it is not this one's
       const own = this.ownerDocument;
       const v = own === document ? viewport() : frameViewport(own);
+      const [barX, barY] = barRoom(own);
       // and on through the frame the document is in, of its origin, whose
       // own document's containers line up what its viewport comes to show
       // of the element (CSSOM View 7.1, "scroll a target into view")
       const onward = (sx: number, sy: number): void => {
-        if (nearest) return;
+        if (nearest || fragmentKeepsIn) return;
         const frame =
           own === document
             ? frameElementNow()
@@ -15318,8 +15361,8 @@ export function installDom(
         const y = r[1] - sy;
         const x1 = Math.max(0, x);
         const y1 = Math.max(0, y);
-        const x2 = Math.min(v.width, x + r[2]);
-        const y2 = Math.min(v.height, y + r[3]);
+        const x2 = Math.min(v.width - barX, x + r[2]);
+        const y2 = Math.min(v.height - barY, y + r[3]);
         const seen = x2 >= x1 && y2 >= y1;
         frame._intoView(
           block,
@@ -15337,13 +15380,13 @@ export function installDom(
         how.x,
         r[0] - ml - (v.scrollX + pl),
         r[2] + ml + mr,
-        v.width - pl - pr,
+        v.width - barX - pl - pr,
       );
       let byY = place(
         how.y,
         r[1] - mt - (v.scrollY + pt),
         r[3] + mt + mb,
-        v.height - pt - pb,
+        v.height - barY - pt - pb,
       );
       if (!moves.includes('x')) byX = 0;
       if (!moves.includes('y')) byY = 0;
@@ -16398,8 +16441,16 @@ export function installDom(
       return n ? SVG.point(n[0], n[1]) : SVG.point(0, 0);
     }
   }
+  /** An outermost `<svg>` drawn at its `currentScale`, moved by its
+   *  `currentTranslate` (SVG 2, 5.15.1). */
+  const zoomSvg = (svg: Any): void => {
+    const pan = svg._pan ?? [0, 0];
+    const at = JSON.stringify([svg._scale ?? 1, pan[0], pan[1]]);
+    call('svgZoom', svg._id, at);
+  };
   class SVGSVGElement extends SVGGraphicsElement {
     declare _scale: number | undefined;
+    declare _pan: [number, number] | undefined;
     get currentScale(): number {
       return this._scale ?? 1;
     }
@@ -16410,7 +16461,9 @@ export function installDom(
           "Failed to set the 'currentScale' property on 'SVGSVGElement': The provided float value is non-finite.",
         );
       }
-      if (!this.parentElement?.closest('svg')) this._scale = scale;
+      if (this.parentElement?.closest('svg')) return;
+      this._scale = scale;
+      zoomSvg(this);
     }
     getElementById(id: Any): Any {
       return byIdIn(this, id);
@@ -20985,6 +21038,9 @@ export function installDom(
     // document's base (Fetch 6.4, 6.5)
     'Request',
     'Response',
+    // a signal its `timeout` makes aborts only while its document is fully
+    // active (HTML 8.6)
+    'AbortSignal',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
@@ -21009,11 +21065,15 @@ export function installDom(
     'DOMParser',
     'Request',
     'Response',
+    'AbortSignal',
   ];
   /** The static methods of a constructor in `BASED_PER_WINDOW` that parse a
-   *  URL, which a frame window's own runs with its document as the current
-   *  settings object's. */
-  const BASED_STATICS: Record<string, string[]> = { Response: ['redirect'] };
+   *  URL, or set a timer, which a frame window's own runs with its document
+   *  as the current settings object's. */
+  const BASED_STATICS: Record<string, string[]> = {
+    Response: ['redirect'],
+    AbortSignal: ['timeout'],
+  };
   let basedConstructors: [string, Any][] = [];
   /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
    *  document its URL is resolved against. */
@@ -21056,9 +21116,18 @@ export function installDom(
         configurable: true,
       });
     }
-    OfWindow.prototype = Object.create(Ctor.prototype, {
-      constructor: { value: OfWindow, writable: true, configurable: true },
-    });
+    // a signal is nobody's own: what the realm's `AbortController` makes is
+    // an `AbortSignal` of any of its windows
+    OfWindow.prototype =
+      name === 'AbortSignal'
+        ? Ctor.prototype
+        : Object.create(Ctor.prototype, {
+            constructor: {
+              value: OfWindow,
+              writable: true,
+              configurable: true,
+            },
+          });
     Object.defineProperty(OfWindow, 'prototype', { writable: false });
     markNative(OfWindow);
     return OfWindow;
@@ -21228,6 +21297,7 @@ export function installDom(
       // and else the step its parent's document came in at, as a frame
       // made in it starts there
       jointFrames = true;
+      claimNested();
       const unseen = unseenSteps.get(frame);
       const first = made.session.entries[0];
       // or where its own realm sent it here, the step that took, which the
@@ -22501,15 +22571,27 @@ export function installDom(
     // a frame taken out of the document discards its navigable, and the
     // proxy stays the window it was (HTML 7.2.3): asked of the host, a frame
     // with no document was given a new `about:blank`, whose window the
-    // proxy then was (WPT's document-attribute.window)
-    let last: Any = null;
+    // proxy then was (WPT's document-attribute.window). Another realm's
+    // window is held weakly: this proxy is reached for as long as the page
+    // lives — by the frame's first document, which is kept for good — so
+    // held, it kept the realm of every frame ever taken out, and
+    // Speedometer's tab ran out of its heap. A realm stays while the page
+    // holds anything of it, its document among them
+    let own: Any = null;
+    let other: Any = null;
+    const last = (): Any => (other ? (other.deref() ?? null) : own);
     const current = (): Any => {
-      if (!frame.isConnected || navigable() !== mine) return last;
-      if (crossLinked.has(frame._id)) return (last = null);
+      if (!frame.isConnected || navigable() !== mine) return last();
+      if (crossLinked.has(frame._id)) return (own = other = null);
       const linked = linkedFrames.get(frame._id);
-      if (linked) return (last = linked);
+      if (linked) {
+        own = null;
+        other = RealWeakRef ? new RealWeakRef(linked) : { deref: () => linked };
+        return linked;
+      }
+      other = null;
       const doc = frameDocumentOf(frame);
-      return (last = doc ? frameWindowOf(doc, frame) : null);
+      return (own = doc ? frameWindowOf(doc, frame) : null);
     };
     let cross: Any = null;
     proxy = windowProxy({
@@ -35287,8 +35369,17 @@ export function installDom(
   };
   /** An `adoptedStyleSheets`: the array a page edits `sheets` in, which
    *  says so as it changes. */
-  const adoptedArray = (sheets: Any[], on: string, changed: () => void): Any =>
+  const adoptedArray = (
+    sheets: Any[],
+    on: string,
+    changed: () => void,
+    settle: () => void = () => {},
+  ): Any =>
     new Proxy(sheets, {
+      get(target: Any, key: Any, receiver: Any): Any {
+        settle();
+        return Reflect.get(target, key, receiver);
+      },
       set(target: Any, key: Any, value: Any): boolean {
         if (typeof key === 'string' && /^\d+$/.test(key)) {
           adoptable(value, on);
@@ -35378,10 +35469,20 @@ export function installDom(
       told = ids;
       call('adoptShadow', root._id, ids);
     };
+    // what the host let go of as the tree went to another document
+    let settled = -1;
+    const settle = (): void => {
+      if (!told || settled === treeEpoch) return;
+      settled = treeEpoch;
+      if (Number(call('adoptedCount', root._id))) return;
+      sheets.length = 0;
+      told = '';
+    };
     held = {
       sheets,
       changed,
-      array: adoptedArray(sheets, 'ShadowRoot', changed),
+      settle,
+      array: adoptedArray(sheets, 'ShadowRoot', changed, settle),
     };
     heldBy.set(root, held);
     return held;
@@ -37157,7 +37258,12 @@ export function installDom(
           storageAccessAsks.set(ask, { ok, fail });
           return;
         }
-        storageAccessSettle({ ok, fail }, answer === 'granted');
+        // what the user agent allows with nobody asked is told before a
+        // navigation under way puts another document here: a frame's goes in
+        // parallel first (HTML 7.4.2.2), and its first document is still the
+        // one that asked (WPT's srcdoc-lifecycle-crash-crbug-1472607)
+        if (answer === 'granted') ok(undefined);
+        else storageAccessSettle({ ok, fail }, false);
       });
     }
     /** HTML 6.8.2: the whole document an editing host, its root element
@@ -37527,10 +37633,6 @@ export function installDom(
       if (lineFeed) text += '\n';
       notXml(this, method);
       refuseMarkupInsertion(this, method);
-      if (this === document && WINDOWS?.blank()) {
-        WINDOWS.write(this, text);
-        return;
-      }
       if (this !== document) {
         // a document of the page's own, a frame's among them: what is
         // written since `open` is its markup at `close`, and a write to
@@ -37672,25 +37774,28 @@ export function installDom(
         this._ready = 'loading';
         // it starts again from nothing (HTML 8.4.2): a loader tldraw uses
         // builds an `<html>` of its own in a frame's document after `open`
+        call('unloadFrames', this._id);
         this.replaceChildren();
       } else if (
         this === document &&
         this._written == null &&
         this._ready !== 'loading' &&
-        !this._parserAborted &&
-        !WINDOWS?.blank()
+        !this._parserAborted
       ) {
         // the realm's own document, its parse over: emptied and its
         // listeners erased, its markup what is written until `close`
         // (HTML 8.4.2). One still being parsed is left to its parser, as
         // `open` from a script it runs does nothing there.
         // At the address of the entry document, with its fragment null,
-        // where another realm's code opened it (HTML 8.4.2, step 12)
-        const entryUrl = String(call('openEntryUrl') ?? '');
-        if (entryUrl) call('setLocation', entryUrl.split('#')[0]);
+        // where another realm's code opened it (HTML 8.4.2, step 12), its
+        // entry with it, or a fragment of it was another document
+        const at = String(call('openAtEntry') ?? '');
+        if (at) currentOf(pageSession.session).url = at;
+        WINDOWS?.opened();
         this._written = '';
         this._parsing = undefined;
         eraseListeners(this);
+        call('unloadFrames', this._id);
         this.replaceChildren();
       }
       return this;
@@ -37698,15 +37803,6 @@ export function installDom(
     close(): void {
       notXml(this, 'close');
       refuseMarkupInsertion(this, 'close');
-      if (this === document && WINDOWS?.blank()) {
-        WINDOWS.wrote(this);
-        // a window's `about:blank` has completely loaded already, and what
-        // is written there is put in its place with no load of its own, so
-        // a refresh the markup declares runs from here (HTML 4.2.5.3, the
-        // refresh state's "shared declarative refresh steps")
-        declarativeRefresh(document, pageSession.session, navigation);
-        return;
-      }
       if (this._written == null) return;
       if (this === document) {
         const markup = this._written;
@@ -39002,6 +39098,26 @@ export function installDom(
       let at = this.commonAncestorContainer;
       while (at && !(at instanceof Element)) at = at.parentNode;
       return at && at.isConnected ? at : null;
+    }
+    /** Blink's and WebKit's, which grows the range to the `word`, the
+     *  `sentence`, the `block` or the `document` around each of its ends
+     *  (`range-expand.ts`). Any other unit, and a range with no text around
+     *  it, leaves it as it is. */
+    expand(unit: Any = ''): void {
+      const by = asciiLower(str(unit));
+      if (this._attr || !['word', 'sentence', 'block', 'document'].includes(by))
+        return;
+      const found = call(
+        'expandRange',
+        idOf(this.startContainer),
+        this.startOffset,
+        by,
+        JSON.stringify([idOf(this.endContainer), this.endOffset]),
+      );
+      if (!found) return;
+      const [a, from, b, to] = JSON.parse(str(found));
+      this.setStart(wrap(a), from);
+      this.setEnd(wrap(b), to);
     }
     createContextualFragment(html: Any): Any {
       // its one argument is required (Web IDL 3.6.8)
@@ -42333,6 +42449,11 @@ export function installDom(
     /** Its width and height as the resize steps last saw them, null
      *  before they first did. */
     size: number[] | null;
+    /** And what of it its visual viewport is, less its classic scrollbars,
+     *  where something hears that resized. */
+    shown: number[] | null;
+    /** Whether a read since found it another size. */
+    barred: boolean;
     /** And its device pixels a CSS pixel, which a `zoom` on its frame
      *  changes with its size as it was. */
     dpr: number;
@@ -42358,6 +42479,11 @@ export function installDom(
     }
     return String(call('frameSize', v.doc()._id)).split(' ').map(Number);
   };
+  /** Its visual viewport's: what its classic scrollbars leave of it. */
+  const visualSizeOf = (v: Viewport, size = sizeOf(v)): number[] => {
+    const [width, height] = barRoom(v.doc());
+    return [size[0] - width, size[1] - height];
+  };
   /** Its device pixels a CSS pixel now. */
   const dprOf = (v: Viewport): number =>
     v.frame ? Number(call('frameDpr', v.doc()._id)) || 1 : viewport().dpr;
@@ -42373,6 +42499,8 @@ export function installDom(
       target,
       visual: null,
       size: null,
+      shown: null,
+      barred: false,
       dpr: 0,
       media: '',
       lists: [],
@@ -42397,6 +42525,7 @@ export function installDom(
    *  is not measured at every frame after. */
   const watchedFrames = new Set<Viewport>();
   const watchViewport = (v: Viewport): void => {
+    if (heard(v.visual, 'resize')) v.shown ??= visualSizeOf(v);
     if (!v.frame) {
       if (v.size === null) {
         v.size = sizeOf(v);
@@ -42542,6 +42671,17 @@ export function installDom(
       // display's, and every browser tells a `resize` for it
       const zoomed = was !== null && v.dpr !== 0 && dpr > 0 && v.dpr !== dpr;
       if (dpr > 0) v.dpr = dpr;
+      // a scrollbar that comes or goes resizes the visual viewport alone
+      const saw = v.shown;
+      const shows = heard(v.visual, 'resize')
+        ? visualSizeOf(v, [width, height])
+        : null;
+      const barred =
+        !!saw &&
+        !!shows &&
+        (v.barred || saw[0] !== shows[0] || saw[1] !== shows[1]);
+      v.shown = shows;
+      v.barred = false;
       if (was && (was[0] !== width || was[1] !== height || zoomed)) {
         fireTrusted(v.target, 'resize');
         if (v.visual) fireTrusted(v.visual, 'resize');
@@ -42550,7 +42690,7 @@ export function installDom(
         // another size (CSS View Transitions 1, 7.9)
         const active = activeOf(v.doc());
         if (active?._phase === 'animating') sizeMoved(active);
-      }
+      } else if (barred) fireTrusted(v.visual, 'resize');
     });
     if (scrollOwed) tellScroll();
     tellScrolls();
@@ -48777,10 +48917,21 @@ export function installDom(
     /** The viewport it is of: the page's, or a frame's (`visualOf`). */
     _of: Viewport | null = null;
     get width(): number {
-      return this._of?.frame ? sizeOf(this._of)[0] : viewport().width;
+      return this._size()[0];
     }
     get height(): number {
-      return this._of?.frame ? sizeOf(this._of)[1] : viewport().height;
+      return this._size()[1];
+    }
+    _size(): number[] {
+      const v = this._of ?? ownViewport;
+      const { width, height } = v.frame ? { width: 0, height: 0 } : viewport();
+      const size = visualSizeOf(v, v.frame ? undefined : [width, height]);
+      // a read lays the document out, so a scrollbar it finds come or gone
+      // is told of at the next frame, whatever happens to it by then
+      if (v.shown && (v.shown[0] !== size[0] || v.shown[1] !== size[1])) {
+        v.barred = true;
+      }
+      return size;
     }
     get offsetLeft(): number {
       return 0;
@@ -56070,12 +56221,17 @@ export function installDom(
     static timeout(ms: Any): Any {
       const delay = enforcedRange(ms, 'AbortSignal', 'timeout');
       const signal = madeSignal(this);
+      const doc = constructingIn;
       setTimer(
-        () =>
+        () => {
+          // the timer steps wait for the global's document to be fully
+          // active (HTML 8.6), which a removed frame's never is again
+          if (!documentRuns(doc)) return;
           signalAbort(
             signal,
             new DOMException('signal timed out', 'TimeoutError'),
-          ),
+          );
+        },
         delay,
         [],
         false,
@@ -56981,6 +57137,7 @@ export function installDom(
       return names;
     };
     const read = (): void => {
+      SMIL?.flushClasses();
       if (readAt === opEpoch && readIn === taskEpoch) return;
       take(call('computed', id, which));
       readAt = opEpoch;
@@ -57396,8 +57553,10 @@ export function installDom(
       // grown by the margin, for the viewport or a document as its root
       let rx = 0;
       let ry = 0;
-      let rw = v.width;
-      let rh = v.height;
+      // and less a classic scrollbar's room, which clips what is under it
+      const [barX, barY] = barRoom(document);
+      let rw = v.width - barX;
+      let rh = v.height - barY;
       // a frame's document for the root answers in its own viewport, which
       // no scroll of this one's moves
       let sx = v.scrollX;
@@ -59797,6 +59956,12 @@ export function installDom(
      *  `persistedFormState`): a traversal back to a document made again
      *  restores it. Every entry of the document holds the same. */
     form?: string;
+    /** The steps of the joint history its document's frames took, as the
+     *  document was left: ones the tree still uses (`jointSteps`). */
+    steps?: number[];
+    /** What each of those frames showed, serialized (`keepFrames`), its
+     *  document's own entries alone. */
+    frames?: string;
     /** An entry of another document's, which the host's session holds
      *  beside this document's (`HtmlSessionHistory`): going to it is
      *  going to that document. */
@@ -60028,7 +60193,13 @@ export function installDom(
   const keepFormState = (s: Session): void => {
     if (!s.host || !s.ctx.form) return;
     const form = s.ctx.form();
-    for (const e of s.entries) if (!e.other) e.form = form;
+    const [steps, frames] = keepFrames();
+    for (const e of s.entries) {
+      if (e.other) continue;
+      e.form = form;
+      e.steps = steps;
+      e.frames = frames;
+    }
   };
   /** The session changed: the host's is told what it holds now, where it
    *  is the host's. */
@@ -60040,7 +60211,7 @@ export function installDom(
    *  document shown takes the plan (`HtmlSessionHistory`). */
   const planAway = (
     s: Session,
-    plan: { type: string; key?: string; navState?: string },
+    plan: { type: string; key?: string; navState?: string; step?: number },
   ): void => {
     if (!s.host) return;
     currentOf(s).scroll = s.ctx.scroll();
@@ -60097,6 +60268,94 @@ export function installDom(
    *  document it comes to is, or a replace of its last entry. */
   const selfArrivals = new WeakMap<object, 'push' | 'replace'>();
 
+  /**
+   * What each frame of the document shows, as the document is left for
+   * another (HTML 7.4.1, a document state's "nested histories"): the steps
+   * they took, and for each the document's parser met, by which it was, its
+   * entries — one that shows only what its attributes name has nothing to
+   * say. A step back to the document, which makes it again, puts each frame
+   * at the entry it was at (`claimNested`), where a reload loads what its
+   * attributes name (whatwg/html#12872, as Chrome and Firefox have it).
+   */
+  const keepFrames = (): [number[] | undefined, string | undefined] => {
+    if (!jointOn || !jointFrames) return [undefined, undefined];
+    const steps = new Set<number>(currentOf(pageSession.session).steps ?? []);
+    const kept: Any[] = [];
+    for (const { s, frame, depth } of jointTree()) {
+      if (!frame) continue;
+      for (const e of s?.entries ?? []) {
+        if (e.step !== undefined) steps.add(e.step);
+      }
+      for (const step of unseenSteps.get(frame) ?? []) steps.add(step);
+      if (depth !== 1) continue;
+      const nth = Number(call('frameNth', frame._id));
+      const entries = s?.entries ?? forgottenEntries.get(frame) ?? [];
+      if (nth < 0 || !entries.length) continue;
+      if (
+        entries.length === 1 &&
+        (s?.ctx.disabled?.() ||
+          frame.hasAttribute('srcdoc') ||
+          entries[0].url === (str(frame.src ?? '') || 'about:blank'))
+      ) {
+        continue;
+      }
+      kept.push({
+        nth,
+        name: str(frame.getAttribute('name') ?? ''),
+        entries: entries.map((e) => ({
+          ...sessionRecordOf(e),
+          doc: e.doc ?? 0,
+          ...(e.hidesUrl && { hidesUrl: true }),
+        })),
+      });
+    }
+    return [
+      steps.size ? [...steps] : undefined,
+      kept.length ? JSON.stringify(kept) : undefined,
+    ];
+  };
+  /** What the frames of a document a step came back to showed as it was
+   *  left, by which frame each was: until the frame is in, which the host
+   *  loads at the entry the step is at (`framesRestored`). */
+  let nestedLeft: Map<number, Any> | null = null;
+  /** The frames the host put back where they were have their entries again:
+   *  the one each shows is the one its next session here stands for
+   *  (`apartTraversals`). */
+  const claimNested = (): void => {
+    if (!nestedLeft) return;
+    const now = str(call('framesRestored') ?? '');
+    if (!now) return;
+    const s = pageSession.session;
+    // what was pushed past the document since cleared the steps after it
+    const end = s.entries.slice(s.index + 1).find((e) => e.other)?.step;
+    for (const pair of now.split(' ')) {
+      const [nth, id] = pair.split(':').map(Number);
+      const was = nestedLeft.get(nth);
+      const frame = wrap(id);
+      if (!was || !frame) continue;
+      nestedLeft.delete(nth);
+      const entries: SessionEntry[] = was.entries
+        .map((r: Any) => ({
+          ...seedEntry(r, false),
+          doc: Number(r.doc) || 0,
+          step: Number(r.step) || 0,
+          hidesUrl: r.hidesUrl === true,
+        }))
+        .filter((e: SessionEntry) => end === undefined || e.step! < end);
+      if (!entries.length) continue;
+      let shown = entries[0];
+      for (const e of entries) if (e.step! <= jointStep) shown = e;
+      jointFrames = true;
+      forgottenEntries.set(frame, entries);
+      unseenSteps.set(
+        frame,
+        entries.map((e) => e.step!),
+      );
+      apartTraversals.set(frame, shown);
+    }
+    if (!nestedLeft.size) nestedLeft = null;
+  };
+
   /** The navigables of the joint history in tree order, the page's first:
    *  each frame this realm keeps a session for, with its document, and each
    *  frame with steps it keeps no session of (`unseenSteps`). A frame that
@@ -60110,11 +60369,11 @@ export function installDom(
     const out: { s: Session | null; frame: Any; doc: Any; depth: number }[] = [
       { s: pageSession.session, frame: null, doc: document, depth: 0 },
     ];
+    claimNested();
     if (!jointFrames) return out;
     const walk = (doc: Any, depth: number): void => {
-      for (const frame of Array.from(
-        doc.querySelectorAll('iframe, frame'),
-      ) as Any[]) {
+      // an `<object>` and an `<embed>` that hold a document among them
+      for (const frame of childFrameList(doc)) {
         // one in a realm of its own keeps its history there, but for the
         // steps this realm sent it to (`unseenSteps`)
         const apart = crossLinked.has(frame._id) || linkedFrames.has(frame._id);
@@ -60141,6 +60400,8 @@ export function installDom(
     for (const { s, frame } of jointTree()) {
       for (const e of s?.entries ?? []) {
         if (e.step !== undefined) used.add(e.step);
+        // and those of the frames of the document it is of
+        for (const step of e.steps ?? []) used.add(step);
       }
       for (const step of (frame && unseenSteps.get(frame)) ?? []) {
         used.add(step);
@@ -60192,7 +60453,11 @@ export function installDom(
           );
         }
       }
-      if (!s || s === except) continue;
+      if (!s) continue;
+      for (const e of s.entries) {
+        if (e.steps) e.steps = e.steps.filter((step) => step <= after);
+      }
+      if (s === except) continue;
       const at = s.entries.findIndex(
         (e, i) => i > s.index && (e.step ?? 0) > after,
       );
@@ -61403,6 +61668,9 @@ export function installDom(
   const untilFound = (el: Any): boolean =>
     el.nodeType === 1 &&
     asciiLower(String(el.getAttribute('hidden') ?? '')) === 'until-found';
+  /** Set while an SVG document's fragment is scrolled to, which scrolls
+   *  nothing around the document (`_intoView`). */
+  let fragmentKeepsIn = false;
   /** Scroll to a fragment's element, or to the top for none (HTML
    *  7.4.6.4, "scroll to the fragment"). */
   const scrollToFragment = (
@@ -61434,7 +61702,14 @@ export function installDom(
     // what hides it until it is found is revealed first (7.4.6.4, step 3)
     if (el) revealAncestors(el);
     if (el?.isConnected) {
-      el.scrollIntoView?.();
+      // an SVG document's scrolls none of those around it, as browsers have
+      // it (svgwg#1219; WPT's embedded-svg-document-fragment)
+      fragmentKeepsIn = doc.documentElement?.localName === 'svg';
+      try {
+        el.scrollIntoView?.();
+      } finally {
+        fragmentKeepsIn = false;
+      }
       if (focus) focusFragment(doc, el);
     } else if (!name || name.toLowerCase() === 'top') {
       // the top of the document is what an empty fragment or `top`
@@ -62559,6 +62834,9 @@ export function installDom(
       },
     );
   };
+  /** The step being taken, for the document it takes the page to
+   *  (`traverseAway`). */
+  let steppingTo: number | null = null;
   /**
    * HTML 7.4.6.1, "apply the traverse history step": each navigable whose
    * entry at `step` is not the one it shows goes to it. The page's first,
@@ -62604,7 +62882,10 @@ export function installDom(
       asked && asked.s === s ? asked : null;
     const page =
       changing[0]?.s === pageSession.session ? changing.shift() : null;
-    if (page && stepNavigable(page.s, page.to, its(page.s)) === 'canceled') {
+    steppingTo = step;
+    const went = page && stepNavigable(page.s, page.to, its(page.s));
+    steppingTo = null;
+    if (page && went === 'canceled') {
       if (asked && asked.s !== page.s) {
         asked.tracker?.fail(
           new DOMException('The navigation was aborted.', 'AbortError'),
@@ -62662,7 +62943,11 @@ export function installDom(
     }
     const delta = s.entries.indexOf(target) - s.index;
     s.leaving = true;
-    planAway(s, { type: 'traverse', key: target.key });
+    planAway(s, {
+      type: 'traverse',
+      key: target.key,
+      step: steppingTo ?? stepFor(s, target),
+    });
     s.ctx.traverseAway?.(delta);
     return 'other';
   };
@@ -63074,6 +63359,8 @@ export function installDom(
       : undefined,
     ...(r.manual === true ? { manual: true } : {}),
     ...(typeof r.form === 'string' ? { form: r.form } : {}),
+    ...(Array.isArray(r.steps) ? { steps: r.steps.map(Number) } : {}),
+    ...(mine && typeof r.frames === 'string' ? { frames: r.frames } : {}),
     other: !mine,
     // what the document that left it said of its URL (`HtmlSessionHistory`)
     hidesUrl: !mine && r.hidesUrl === true,
@@ -63096,6 +63383,11 @@ export function installDom(
     scroll: e.scroll ?? null,
     ...(e.manual ? { manual: true } : {}),
     ...(e.form !== undefined ? { form: e.form } : {}),
+    ...(jointOn && {
+      step: e.step,
+      ...(e.steps && { steps: e.steps }),
+      ...(e.frames !== undefined && { frames: e.frames }),
+    }),
     mine: !e.other,
   });
 
@@ -63261,8 +63553,17 @@ export function installDom(
     // document was shown at (`HtmlSessionHistory`)
     const seeded = seed ? seedEntries(seed) : null;
     if (seeded) {
-      // a step each, as the documents before this one came
-      seeded.forEach((e, i) => (e.step = i));
+      // the step each was at, as the documents before this one said, their
+      // frames' steps between them; one no document's scripts said is the
+      // next
+      let last = -1;
+      seeded.forEach((e, i) => {
+        const step = Number(seed.entries[i].step);
+        const said = Number.isInteger(step) && step > last;
+        e.step = said ? step : last + 1;
+        if (!said) e.steps = e.frames = undefined;
+        last = Math.max(e.step, ...(e.steps ?? []));
+      });
       s.entries = seeded;
       s.index = Math.max(0, Math.min(seeded.length - 1, Number(seed.index)));
       s.host = true;
@@ -63488,6 +63789,7 @@ export function installDom(
           JSON.stringify({
             entries: s.entries.map(sessionRecordOf),
             index: s.index,
+            ...(jointOn && { step: jointStep }),
           }),
         ),
     },
@@ -63497,6 +63799,18 @@ export function installDom(
   // page's session is
   jointOn = call('topLevel') === true;
   jointStep = currentOf(pageSession.session).step ?? 0;
+  if (jointOn && hostSession) {
+    // at the step it was gone to, which may be one its frames took
+    const step = Number(hostSession.step);
+    if (Number.isInteger(step) && step > jointStep) jointStep = step;
+    const frames = currentOf(pageSession.session).frames;
+    if (frames && hostSession.type === 'traverse') {
+      nestedLeft = new Map(
+        JSON.parse(frames).map((was: Any) => [Number(was.nth), was]),
+      );
+    }
+    persist(pageSession.session);
+  }
   const history = pageSession.history;
   const navigation = pageSession.navigation;
   /** `location`'s navigations: to a URL, or in place of the entry, which
@@ -63602,9 +63916,7 @@ export function installDom(
     initials = false,
   ): [Any, Any][] => {
     out.push([doc, target]);
-    for (const frame of Array.from(
-      doc.querySelectorAll('iframe, frame'),
-    ) as Any[]) {
+    for (const frame of childFrameList(doc)) {
       if (crossLinked.has(frame._id) || linkedFrames.has(frame._id)) continue;
       const kept = keptFrameWindows.get(frame);
       if (!kept || (kept.initial && !initials) || kept.doc._unloaded) continue;
@@ -68529,6 +68841,7 @@ export function installDom(
     return typeof v === 'string' ? v : null;
   };
   // --- SMIL (`smil.ts`) --------------------------------------------------------
+  const SMIL_TAGS = 'animate, set, animateMotion, animateTransform';
   let smilAt = -1;
   let smilEls: Any[] = [];
   SMIL = smilApi({
@@ -68563,11 +68876,9 @@ export function installDom(
       if (!svgSeen) return [];
       if (smilAt !== treeEpoch) {
         smilAt = treeEpoch;
-        smilEls = [
-          ...document.querySelectorAll(
-            'animate, set, animateMotion, animateTransform',
-          ),
-        ].filter((el: Any) => el instanceof SVGElement);
+        smilEls = [...document.querySelectorAll(SMIL_TAGS)].filter(
+          (el: Any) => el instanceof SVGElement,
+        );
       }
       return smilEls;
     },
@@ -68587,13 +68898,15 @@ export function installDom(
     },
     isSvg: (el: Any) => el instanceof SVGElement,
     onLoad: (fn: () => void) => {
-      if (document.readyState === 'complete') fn();
+      const start = (): void => {
+        // a page whose scripts have met no drawing yet may still dispatch an
+        // event one of its animations begins by, from its own `onload`
+        if (!svgSeen) document.querySelector(SMIL_TAGS);
+        fn();
+      };
+      if (document.readyState === 'complete') start();
       else {
-        reflectApply(listen, windowTarget, [
-          'load',
-          () => fn(),
-          { once: true },
-        ]);
+        reflectApply(listen, windowTarget, ['load', start, { once: true }]);
       }
     },
     languages: () => {
@@ -68604,7 +68917,6 @@ export function installDom(
       const fn = attributeHandler(el, type);
       return fn === NOT_COMPILED ? null : fn;
     },
-    report: (error: Any) => report(error),
   });
   for (const [key, d] of Object.entries(SMIL.svgMembers)) {
     Object.defineProperty(
@@ -68620,6 +68932,10 @@ export function installDom(
     getAttr: svgAttr,
     animAttr: (el: Any, name: string) => SMIL.animAttr(el, name),
     animEpoch: () => SMIL.generation(),
+    panned: (svg: Any, x: number, y: number) => {
+      svg._pan = [x, y];
+      zoomSvg(svg);
+    },
     setAttr: (el: Any, name: string, value: string) => {
       let kept = reflectApply(attrNameOwn, el, [name]);
       const lower = kept.toLowerCase();
@@ -76255,7 +76571,10 @@ export function installDom(
   entry('__unload', () => {
     // the document shown in its place, where there is one: what its
     // `pageswap` is told
-    const [swap] = input() ?? [];
+    const [swap, gone] = input() ?? [];
+    // a frame's whose frame was taken out is asked nothing: a `beforeunload`
+    // is a navigation's (HTML 7.4.2.4, "check if unloading is canceled")
+    if (gone) document._leaveChecked = true;
     // the navigation that took the document to the one shown in its place
     // leaves its promises as they are, never to settle; anything else still
     // under way as the document goes — its frame taken out of the page —
@@ -76418,9 +76737,11 @@ export function installDom(
   // a frame's document in this realm is going: the host puts another in
   // its place, or its frame left the document
   entry('__unloadDocument', () => {
-    const [id] = input();
+    const [id, gone] = input();
     const doc = wrap(id);
     if (!doc) return false;
+    // its frame taken out, nothing navigated it, and it is asked nothing
+    if (gone) doc._leaveChecked = true;
     const target = frameTargets.get(doc);
     if (target) unloadTree(doc, target);
     else doc._unloaded = true;
@@ -76880,7 +77201,6 @@ export function installDom(
       windowName = name;
     },
     encodingParse,
-    setTimer,
   });
   // a frame of this page's runs in its own realm: its window here is that
   // realm's global from now on

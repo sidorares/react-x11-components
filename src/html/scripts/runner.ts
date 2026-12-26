@@ -14,7 +14,7 @@
 // deferred ones and modules — once the parse has ended, in document order,
 // then `DOMContentLoaded`, then `load` once `<Html>` says everything the
 // document asked for is in. A document parsed whole before its scripts
-// ran, a frame's, runs all of them in that pass, as if every one were
+// ran, a frame's XML one, runs all of them in that pass, as if every one were
 // `defer` (phase 1's order, docs/prd-html-scripts.md), `async` ones after
 // one that blocks the parser among them. Each waits first for the style
 // sheets a browser would have held it for (`scriptsUnblocked`): those
@@ -80,6 +80,7 @@ import {
   determineReferrer,
   referrerPolicyOf,
   referrerPolicyOfHeaders,
+  type ReferrerPolicy,
 } from '../referrer.js';
 import { serverTimingOf } from '../resource-timing.js';
 import type { ResourceClock } from '../resource-timing.js';
@@ -114,6 +115,7 @@ import {
   openerPolicyOf,
   openerReportingOf,
   type DocumentHop,
+  type EmbedderPolicy,
   type OpenerPolicy,
   type OpenerReporting,
 } from './coop.js';
@@ -405,6 +407,7 @@ export function frameSeams(
           ? {
               url: own.referrerSourceUrl(),
               policy: own.documentReferrerPolicy(),
+              host: own,
             }
           : null,
       );
@@ -629,6 +632,7 @@ export class ScriptRunner {
         this.loaded();
       }, 0);
     };
+    this.host.unloadRealm = (doc) => this._seats.get(doc)?.runner.unloadNow();
     // a frame's document a script of this one writes a script into, given
     // a realm as the writing starts (`takeWrittenFrame`)
     this.host.takeWrittenFrame = (doc, frame) =>
@@ -640,14 +644,19 @@ export class ScriptRunner {
     // a window a page opened, whose focus is its own (`_autofocusFlush`)
     this.host.auxiliary = !!slot?.auxiliary;
     // before its realm is made, which asks what context it is as it starts
-    const initiated =
-      !_link && ABOUT_BLANK.test(url) ? arrival?.initiator : null;
+    const initiated = !ABOUT_BLANK.test(url)
+      ? null
+      : _link
+        ? _link.parent.host.blankInitiatorOf(document)
+        : arrival?.initiator;
     if (initiated) {
       // a window's `about:blank` a navigation made is of the document that
       // asked for it, which need not be what opened the window (HTML
       // 7.4.2.2, "navigate": the initiator origin snapshot), and so is one
-      // a step back or a reload comes to again (its entry's document state)
+      // a step back or a reload comes to again (its entry's document state);
+      // and so is a frame's, which need not be of the document around it
       this.host.creator = initiated.creator;
+      this.host.creatorBase = initiated.creatorBase;
       this.host.creatorOrigin = initiated.creatorOrigin;
       this.host.creatorDocument = initiated.creatorDocument as Document | null;
     } else if (popup && slot?.auxiliary && ABOUT_BLANK.test(url)) {
@@ -687,9 +696,11 @@ export class ScriptRunner {
     const address =
       (_link?.frame && _link.parent.host.frameAddressOf(_link.frame)) || url;
     this.host.referrerPolicy =
-      /^about:(blank|srcdoc)\b/.test(address) && _link
-        ? _link.parent.host.documentReferrerPolicy()
-        : referrerPolicyOfHeaders(headers);
+      initiated && _link
+        ? (initiated.referrerPolicy as ReferrerPolicy)
+        : /^about:(blank|srcdoc)\b/.test(address) && _link
+          ? _link.parent.host.documentReferrerPolicy()
+          : referrerPolicyOfHeaders(headers);
     if (_link?.frame) this.host.frameParent = _link.parent.host;
     // the rule sets a top-level document's response names
     if (!_link) this.host.speculationRulesHeader(headers);
@@ -697,14 +708,17 @@ export class ScriptRunner {
     // no response of its own, those of the one that made it (CSP 3, 4.2.1;
     // HTML's policy container)
     const local = /^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address);
-    if (local && _link) this.host.csp.inherit(_link.parent.host.csp);
-    else if (initiated) {
+    if (initiated) {
       this.host.csp.inherit(initiated.csp as PageCsp<unknown>);
+    } else if (local && _link) {
+      this.host.csp.inherit(_link.parent.host.csp);
     } else if (local && popup?.creatorCsp && slot?.auxiliary) {
       this.host.csp.inherit(popup.creatorCsp);
     } else this.host.csp.addHeaders(headers);
     // and its embedder policy, the same way (HTML 7.1.4)
-    if (local && _link) {
+    if (initiated && _link) {
+      this.host.embedderPolicy = initiated.embedderPolicy as EmbedderPolicy;
+    } else if (local && _link) {
       this.host.embedderPolicy = _link.parent.host.embedderPolicy;
     } else if (local && popup && slot?.auxiliary) {
       this.host.embedderPolicy = popup.creatorEmbedder;
@@ -765,12 +779,14 @@ export class ScriptRunner {
     // `document.domain` and the other did not (`sameOriginDomainWith`)
     const foreign =
       !!_link &&
-      ((this.host.origin === 'null'
-        ? !ABOUT_BLANK.test(url) || !!(this.host.sandbox & SB_ORIGIN)
-        : !ABOUT_BLANK.test(url) &&
-          (originOf(url) === 'null' ||
-            originOf(url) !== _link.parent.host.origin)) ||
-        this.host.domain !== _link.parent.host.domain);
+      (initiated
+        ? !this.host.sameOriginDomainWith(_link.parent.host)
+        : (this.host.origin === 'null'
+            ? !ABOUT_BLANK.test(url) || !!(this.host.sandbox & SB_ORIGIN)
+            : !ABOUT_BLANK.test(url) &&
+              (originOf(url) === 'null' ||
+                originOf(url) !== _link.parent.host.origin)) ||
+          this.host.domain !== _link.parent.host.domain);
     this.host.foreignParent = foreign;
     this.engine = new ScriptEngine(this.host.bridge, {
       timeout: _options.timeout ?? SCRIPT_TIMEOUT_MS,
@@ -1556,9 +1572,19 @@ export class ScriptRunner {
       const swap: PageSwap | null = next
         ? { url: next.url, type: 'push', frame: true }
         : null;
-      if (this.engine.running) queueMicrotask(() => seat.runner.dispose(swap));
-      else seat.runner.dispose(swap);
+      const go = (): void => seat.runner.dispose(swap, false, !next);
+      if (this.engine.running) queueMicrotask(go);
+      else go();
     }
+  }
+
+  /** This document unloads, its frames' first, ahead of its realm's going
+   *  (`dispose`), which tells it nothing again: its frame is taken out by a
+   *  `document.open()`, which returns once it has. */
+  unloadNow(): void {
+    if (this._disposed || this.engine.frozen) return;
+    for (const seat of this._seats.values()) seat.runner.unloadNow();
+    this.engine.call('__unload', [null, true]);
   }
 
   /** This document's frame's id in the realm it is in. */
@@ -1708,8 +1734,8 @@ export class ScriptRunner {
     }
     // inline, it runs only where the document's policies let it (step 19:
     // "Should element's inline behavior be blocked?"): asked as it is
-    // prepared, which in a document parsed whole before its scripts run — a
-    // frame's — is once the scripts before it have run (`_preparedLater`),
+    // prepared, which in a document parsed whole before its scripts run — an
+    // XML frame's — is once the scripts before it have run (`_preparedLater`),
     // or a violation it causes is told before a script before it listens
     const inline =
       request.src === null && scriptUrlOf(request.element) === null;
@@ -1912,7 +1938,10 @@ export class ScriptRunner {
    * otherwise wait for it for good.
    */
   async blocked(element: Element): Promise<void> {
-    if (this._disposed) return;
+    // the view of a frame shown again tells of the script the one before it
+    // was told of
+    if (this._disposed || this._blocking === element) return;
+    this._blocking = element;
     this._parserInserted();
     const at = this._queue.findIndex((q) => q.request.element === element);
     if (at >= 0) {
@@ -1924,9 +1953,12 @@ export class ScriptRunner {
       await this._run(queued, code, true);
       if (this._disposed) return;
     }
+    this._blocking = null;
     this._options.handle.parserResume?.(element);
     this._parserInserted();
   }
+  /** The script the parse waits at while it is fetched and run (`blocked`). */
+  private _blocking: Element | null = null;
 
   /**
    * What constructs the page's custom elements as the parser meets their
@@ -2090,6 +2122,7 @@ export class ScriptRunner {
       };
       return;
     }
+    this.host.completed = true;
     this._advance('complete');
   }
 
@@ -2487,7 +2520,12 @@ export class ScriptRunner {
    * hidden already, and is told nothing more: it goes as it is (HTML,
    * "destroy a document").
    */
-  dispose(swap: PageSwap | null = null, quiet = false): void {
+  dispose(
+    swap: PageSwap | null = null,
+    quiet = false,
+    /** Whether its frame was taken out, which no `beforeunload` asks. */
+    gone = false,
+  ): void {
     if (this._disposed) return;
     // what a remote client awaits of a realm that goes comes to nothing
     for (const resolve of this._remotePending.values()) resolve(null);
@@ -2500,12 +2538,14 @@ export class ScriptRunner {
     if (this._scrollEndOwed) clearTimeout(this._scrollEndOwed);
     if (this._paintSeen) clearTimeout(this._paintSeen);
     for (const owed of this._elementScrollEnds.values()) clearTimeout(owed);
-    for (const seat of this._seats.values()) seat.runner.dispose();
+    for (const seat of this._seats.values()) {
+      seat.runner.dispose(null, false, gone);
+    }
     this._seats.clear();
     this._seatsWatched?.();
     this.host.leaving();
     if (!this.engine.frozen && !quiet) {
-      this.engine.call('__unload', swap ? [swap] : null);
+      this.engine.call('__unload', swap || gone ? [swap, gone] : null);
     }
     this._workers?.dispose();
     this._disposed = true;
