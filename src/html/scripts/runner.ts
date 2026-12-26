@@ -14,7 +14,7 @@
 // deferred ones and modules — once the parse has ended, in document order,
 // then `DOMContentLoaded`, then `load` once `<Html>` says everything the
 // document asked for is in. A document parsed whole before its scripts
-// ran, a frame's, runs all of them in that pass, as if every one were
+// ran, a frame's XML one, runs all of them in that pass, as if every one were
 // `defer` (phase 1's order, docs/prd-html-scripts.md), `async` ones after
 // one that blocks the parser among them. Each waits first for the style
 // sheets a browser would have held it for (`scriptsUnblocked`): those
@@ -55,10 +55,17 @@ import {
 } from '../dom.js';
 import type { ParserCustom } from '../dom.js';
 import { holdAnimationClock, releaseAnimationClock } from '../node.js';
+import { encodingOf } from '../encoding.js';
 import type { MediaEventKind } from '../media.js';
 import type { ResourceAsker, ResourceCors } from '../resources.js';
 import { ScriptEngine } from './engine.js';
-import { DomHost, registerEntries, trustworthy, wholeBytes } from './host.js';
+import {
+  DomHost,
+  frameNumberOf,
+  registerEntries,
+  trustworthy,
+  wholeBytes,
+} from './host.js';
 import {
   blobModuleAllowed,
   corsSetting,
@@ -73,6 +80,7 @@ import {
   determineReferrer,
   referrerPolicyOf,
   referrerPolicyOfHeaders,
+  type ReferrerPolicy,
 } from '../referrer.js';
 import { serverTimingOf } from '../resource-timing.js';
 import type { ResourceClock } from '../resource-timing.js';
@@ -86,6 +94,7 @@ import type {
   FetchResponse,
   FramePost,
   HostSeams,
+  ModuleOptions,
   WorkerInit,
 } from './host.js';
 import type { Popup, PopupAsk } from './popups.js';
@@ -106,6 +115,7 @@ import {
   openerPolicyOf,
   openerReportingOf,
   type DocumentHop,
+  type EmbedderPolicy,
   type OpenerPolicy,
   type OpenerReporting,
 } from './coop.js';
@@ -115,6 +125,7 @@ import {
   requestsOriginKeying,
 } from './agent-cluster.js';
 import type {
+  HtmlSessionEntry,
   HtmlSessionHistory,
   SessionArrival,
   SessionRecord,
@@ -254,16 +265,6 @@ interface Queued {
   checkInline?: boolean;
 }
 
-/** A module's fetch options as this runner hands them to the engine, which
- *  keeps them by module (`ModuleReferrer`): the element of its graph's root,
- *  whose CORS setting and nonce its imports are fetched with, and the
- *  referrer policy they are fetched under — the root's `referrerpolicy`, or
- *  what a module's response set in its place. */
-interface ModuleOptions {
-  element: Element | null;
-  policy: string;
-}
-
 /** A script in the in-order list, and its source once it is here. */
 interface InOrder {
   queued: Queued;
@@ -330,6 +331,22 @@ export function openWindowApart(
   );
 }
 
+/** The documents of each frame's session that were its `srcdoc`, by their
+ *  numbers: at their parent's address, which their entries have, and loaded
+ *  again from the attribute (`entryAddress`). */
+const SRCDOCS = new WeakMap<HtmlSessionHistory, Set<number>>();
+
+/** What an entry of a frame's session is loaded again from: its address, or
+ *  `about:srcdoc` for one of a `srcdoc` document (HTML 7.4.1.2, the entry's
+ *  document state's resource). Sent to its address, the frame showed the page
+ *  it is in. */
+function entryAddress(
+  session: HtmlSessionHistory,
+  entry: HtmlSessionEntry,
+): string {
+  return SRCDOCS.get(session)?.has(entry.document) ? 'about:srcdoc' : entry.url;
+}
+
 /**
  * What a frame's document's seams take of the page's and what is the
  * frame's own: where its `location` goes and its history steps (in the
@@ -390,15 +407,17 @@ export function frameSeams(
           ? {
               url: own.referrerSourceUrl(),
               policy: own.documentReferrerPolicy(),
+              host: own,
             }
           : null,
       );
     },
     reload: () => {
       session.reload();
+      const { current } = session;
       host.navigateFrame(
         frame,
-        session.current?.url ?? url,
+        current ? entryAddress(session, current) : url,
         null,
         '',
         'reload',
@@ -410,7 +429,10 @@ export function frameSeams(
       const to = session.go(delta);
       // a step to another document's entry, which keeps what that entry was
       // made with: a blank's origin is not the stepping document's
-      if (to) host.navigateFrame(frame, to.url, null, '', 'traverse');
+      if (to) {
+        const at = entryAddress(session, to);
+        host.navigateFrame(frame, at, null, '', 'traverse');
+      }
     },
     // nothing of the window it is in is a frame's
     popup: null,
@@ -431,15 +453,15 @@ export function frameSeams(
   };
 }
 
-/** The last number a document's realm was given (`realmNumber`). */
-let realmNumbers = 0;
-
 export class ScriptRunner {
   readonly host: DomHost;
   readonly engine: ScriptEngine;
-  /** What the top of this document's frames calls it where it has no frame
-   *  for it, past a parent of another origin's (`realmAt` in `popups.ts`). */
-  readonly realmNumber = ++realmNumbers;
+  /** The number of this document's frame, which every realm of the page's
+   *  with no nearer name for it calls it by (`frameNumberOf`); 0 for a
+   *  top-level document. */
+  get frameNumber(): number {
+    return this._link ? frameNumberOf(this._link.frame) : 0;
+  }
   private readonly _workers: PageWorkers | null;
   private _queue: Queued[] = [];
   private _parsed = false;
@@ -532,16 +554,21 @@ export class ScriptRunner {
     // window's opener, or the document a tab was opened from — or nothing,
     // the host's own navigation
     const sentBy = popup?.source ?? _options.sentBy;
-    // a document in a window of no opener is referred by what sent the
-    // window here, under that document's policy (HTML 7.4.2.2; Referrer
-    // Policy 3, 8.3): a tab a page opened, or the page's own window sent on.
-    // A popup's is its opener's (`WindowSlot`), and a frame's its own
-    if (!popup && !_link && _options.sentBy?.referrer) {
+    // a document is referred by what sent the window here, under that
+    // document's policy (HTML 7.4.2.2; Referrer Policy 3, 8.3): a tab a page
+    // opened, or a page's own window sent on; one a step or a reload makes
+    // again by what first did. A window's first document is its opener's
+    // (`WindowSlot.adopt`), and a frame's its own
+    const referring =
+      arrival?.type === 'traverse' || arrival?.type === 'reload'
+        ? arrival.sentBy
+        : _options.sentBy;
+    if (!_link && (!popup || popup.referred) && referring?.referrer) {
       this.host.referrer =
         determineReferrer(
-          _options.sentBy.referrer,
+          referring.referrer,
           url,
-          _options.sentBy.referrerPolicy ?? '',
+          referring.referrerPolicy ?? '',
         ) ?? '';
     }
     const sent =
@@ -605,6 +632,7 @@ export class ScriptRunner {
         this.loaded();
       }, 0);
     };
+    this.host.unloadRealm = (doc) => this._seats.get(doc)?.runner.unloadNow();
     // a frame's document a script of this one writes a script into, given
     // a realm as the writing starts (`takeWrittenFrame`)
     this.host.takeWrittenFrame = (doc, frame) =>
@@ -616,14 +644,19 @@ export class ScriptRunner {
     // a window a page opened, whose focus is its own (`_autofocusFlush`)
     this.host.auxiliary = !!slot?.auxiliary;
     // before its realm is made, which asks what context it is as it starts
-    const initiated =
-      !_link && ABOUT_BLANK.test(url) ? arrival?.initiator : null;
+    const initiated = !ABOUT_BLANK.test(url)
+      ? null
+      : _link
+        ? _link.parent.host.blankInitiatorOf(document)
+        : arrival?.initiator;
     if (initiated) {
       // a window's `about:blank` a navigation made is of the document that
       // asked for it, which need not be what opened the window (HTML
       // 7.4.2.2, "navigate": the initiator origin snapshot), and so is one
-      // a step back or a reload comes to again (its entry's document state)
+      // a step back or a reload comes to again (its entry's document state);
+      // and so is a frame's, which need not be of the document around it
       this.host.creator = initiated.creator;
+      this.host.creatorBase = initiated.creatorBase;
       this.host.creatorOrigin = initiated.creatorOrigin;
       this.host.creatorDocument = initiated.creatorDocument as Document | null;
     } else if (popup && slot?.auxiliary && ABOUT_BLANK.test(url)) {
@@ -663,9 +696,11 @@ export class ScriptRunner {
     const address =
       (_link?.frame && _link.parent.host.frameAddressOf(_link.frame)) || url;
     this.host.referrerPolicy =
-      /^about:(blank|srcdoc)\b/.test(address) && _link
-        ? _link.parent.host.documentReferrerPolicy()
-        : referrerPolicyOfHeaders(headers);
+      initiated && _link
+        ? (initiated.referrerPolicy as ReferrerPolicy)
+        : /^about:(blank|srcdoc)\b/.test(address) && _link
+          ? _link.parent.host.documentReferrerPolicy()
+          : referrerPolicyOfHeaders(headers);
     if (_link?.frame) this.host.frameParent = _link.parent.host;
     // the rule sets a top-level document's response names
     if (!_link) this.host.speculationRulesHeader(headers);
@@ -673,14 +708,17 @@ export class ScriptRunner {
     // no response of its own, those of the one that made it (CSP 3, 4.2.1;
     // HTML's policy container)
     const local = /^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address);
-    if (local && _link) this.host.csp.inherit(_link.parent.host.csp);
-    else if (initiated) {
+    if (initiated) {
       this.host.csp.inherit(initiated.csp as PageCsp<unknown>);
+    } else if (local && _link) {
+      this.host.csp.inherit(_link.parent.host.csp);
     } else if (local && popup?.creatorCsp && slot?.auxiliary) {
       this.host.csp.inherit(popup.creatorCsp);
     } else this.host.csp.addHeaders(headers);
     // and its embedder policy, the same way (HTML 7.1.4)
-    if (local && _link) {
+    if (initiated && _link) {
+      this.host.embedderPolicy = initiated.embedderPolicy as EmbedderPolicy;
+    } else if (local && _link) {
       this.host.embedderPolicy = _link.parent.host.embedderPolicy;
     } else if (local && popup && slot?.auxiliary) {
       this.host.embedderPolicy = popup.creatorEmbedder;
@@ -741,12 +779,14 @@ export class ScriptRunner {
     // `document.domain` and the other did not (`sameOriginDomainWith`)
     const foreign =
       !!_link &&
-      ((this.host.origin === 'null'
-        ? !ABOUT_BLANK.test(url) || !!(this.host.sandbox & SB_ORIGIN)
-        : !ABOUT_BLANK.test(url) &&
-          (originOf(url) === 'null' ||
-            originOf(url) !== _link.parent.host.origin)) ||
-        this.host.domain !== _link.parent.host.domain);
+      (initiated
+        ? !this.host.sameOriginDomainWith(_link.parent.host)
+        : (this.host.origin === 'null'
+            ? !ABOUT_BLANK.test(url) || !!(this.host.sandbox & SB_ORIGIN)
+            : !ABOUT_BLANK.test(url) &&
+              (originOf(url) === 'null' ||
+                originOf(url) !== _link.parent.host.origin)) ||
+          this.host.domain !== _link.parent.host.domain);
     this.host.foreignParent = foreign;
     this.engine = new ScriptEngine(this.host.bridge, {
       timeout: _options.timeout ?? SCRIPT_TIMEOUT_MS,
@@ -768,6 +808,7 @@ export class ScriptRunner {
         return this._scriptFrom(url, null, true, type, element, null, {
           referrer: from?.url,
           policy: held?.policy ?? '',
+          integrity: held?.integrity,
         }).then(
           (s) =>
             s && {
@@ -945,17 +986,6 @@ export class ScriptRunner {
         this.nestedFrame,
       );
       this.linkTop();
-      // a frame beside its own, of its origin-domain, behind a parent of
-      // another origin's: its global (`siblingOf`)
-      this.host.handSibling = (id) => {
-        const sibling = _link.parent.frameRealm(id);
-        return (
-          !!sibling &&
-          sibling !== this &&
-          this.host.sameOriginDomainWith(sibling.host) &&
-          this.engine.handOver(sibling.engine)
-        );
-      };
     }
     // what the host runs in every document before its own scripts
     // (`HtmlScripts.preludes`): a top-level document's, not a frame's
@@ -1003,7 +1033,7 @@ export class ScriptRunner {
     this.engine.linkTop(
       top.engine,
       this.host.sameOriginDomainWith(top.host),
-      this.realmNumber,
+      this.frameNumber,
       link.parent.parentRealm?.runner === top,
     );
   }
@@ -1457,6 +1487,14 @@ export class ScriptRunner {
       // takes the place of its last entry (`takeFrameReplace`)
       if (session && this.host.takeFrameReplace(frame)) session.replace();
       const arrival = session ? arriveAt(session, url, seams.redirects) : null;
+      if (
+        session &&
+        arrival &&
+        this.host.frameAddressOf(frame) === 'about:srcdoc'
+      ) {
+        const kept = SRCDOCS.get(session) ?? new Set<number>();
+        SRCDOCS.set(session, kept.add(arrival.doc));
+      }
       seat = Object.assign(made, {
         runner: new ScriptRunner(
           document,
@@ -1534,9 +1572,19 @@ export class ScriptRunner {
       const swap: PageSwap | null = next
         ? { url: next.url, type: 'push', frame: true }
         : null;
-      if (this.engine.running) queueMicrotask(() => seat.runner.dispose(swap));
-      else seat.runner.dispose(swap);
+      const go = (): void => seat.runner.dispose(swap, false, !next);
+      if (this.engine.running) queueMicrotask(go);
+      else go();
     }
+  }
+
+  /** This document unloads, its frames' first, ahead of its realm's going
+   *  (`dispose`), which tells it nothing again: its frame is taken out by a
+   *  `document.open()`, which returns once it has. */
+  unloadNow(): void {
+    if (this._disposed || this.engine.frozen) return;
+    for (const seat of this._seats.values()) seat.runner.unloadNow();
+    this.engine.call('__unload', [null, true]);
   }
 
   /** This document's frame's id in the realm it is in. */
@@ -1686,8 +1734,8 @@ export class ScriptRunner {
     }
     // inline, it runs only where the document's policies let it (step 19:
     // "Should element's inline behavior be blocked?"): asked as it is
-    // prepared, which in a document parsed whole before its scripts run — a
-    // frame's — is once the scripts before it have run (`_preparedLater`),
+    // prepared, which in a document parsed whole before its scripts run — an
+    // XML frame's — is once the scripts before it have run (`_preparedLater`),
     // or a violation it causes is told before a script before it listens
     const inline =
       request.src === null && scriptUrlOf(request.element) === null;
@@ -1723,7 +1771,14 @@ export class ScriptRunner {
       };
       if (!this._preparedLater(request, prepare)) prepare();
     }
-    if (request.src) {
+    // a module the realm's map has, an `import()`'s or a preload's, is this
+    // script's with no request of its own, and the engine takes it from there
+    const mapped =
+      module && request.src ? this.engine.mappedModule(request.src) : null;
+    if (mapped) {
+      queued.base = request.src!;
+      queued.source = mapped.then((came) => (came ? '' : null));
+    } else if (request.src) {
       queued.base = request.src;
       queued.source = request.src.startsWith('blob:')
         ? Promise.resolve(
@@ -1883,7 +1938,10 @@ export class ScriptRunner {
    * otherwise wait for it for good.
    */
   async blocked(element: Element): Promise<void> {
-    if (this._disposed) return;
+    // the view of a frame shown again tells of the script the one before it
+    // was told of
+    if (this._disposed || this._blocking === element) return;
+    this._blocking = element;
     this._parserInserted();
     const at = this._queue.findIndex((q) => q.request.element === element);
     if (at >= 0) {
@@ -1895,9 +1953,12 @@ export class ScriptRunner {
       await this._run(queued, code, true);
       if (this._disposed) return;
     }
+    this._blocking = null;
     this._options.handle.parserResume?.(element);
     this._parserInserted();
   }
+  /** The script the parse waits at while it is fetched and run (`blocked`). */
+  private _blocking: Element | null = null;
 
   /**
    * What constructs the page's custom elements as the parser meets their
@@ -2033,6 +2094,21 @@ export class ScriptRunner {
     if (this._ready === 'interactive') this._complete();
   }
 
+  /**
+   * The `about:blank` a window opened with is what the page sent the window
+   * to before its host loaded anything else: the document of that navigation
+   * keeps the window it had, as HTML has it of an initial `about:blank` left
+   * for a document of its origin (7.4.2.3.3, "create and initialize a
+   * Document object"), so what the opener set on the window hears its
+   * `load`, a task later, unless it is on its way elsewhere by then
+   * (`still`).
+   */
+  blankLoaded(still: () => boolean): void {
+    setTimeout(() => {
+      if (!this._disposed && still()) this.engine.call('__blankLoaded', null);
+    }, 0);
+  }
+
   /** `load`, once the frames the document is loading are in, which hold it
    *  (HTML 7.4.5, "delay the load event"): a test that waits for the
    *  page's `load` finds its iframe's document there. */
@@ -2046,6 +2122,7 @@ export class ScriptRunner {
       };
       return;
     }
+    this.host.completed = true;
     this._advance('complete');
   }
 
@@ -2386,6 +2463,13 @@ export class ScriptRunner {
     this._workers?.freeze();
   }
 
+  /** The documents the window's session keeps to show again go, and are
+   *  loaded again where they are gone back to (`./session.ts`). */
+  forgetKept(): void {
+    const { session } = this.topmost._options;
+    if (session) forgetKept(session);
+  }
+
   /** Something a frozen document cannot go on with came to it: it goes, as
    *  one the cache drops, with the page it is in, which a frame's document
    *  is kept as a part of. It is told nothing (`dispose`). */
@@ -2436,7 +2520,12 @@ export class ScriptRunner {
    * hidden already, and is told nothing more: it goes as it is (HTML,
    * "destroy a document").
    */
-  dispose(swap: PageSwap | null = null, quiet = false): void {
+  dispose(
+    swap: PageSwap | null = null,
+    quiet = false,
+    /** Whether its frame was taken out, which no `beforeunload` asks. */
+    gone = false,
+  ): void {
     if (this._disposed) return;
     // what a remote client awaits of a realm that goes comes to nothing
     for (const resolve of this._remotePending.values()) resolve(null);
@@ -2449,12 +2538,14 @@ export class ScriptRunner {
     if (this._scrollEndOwed) clearTimeout(this._scrollEndOwed);
     if (this._paintSeen) clearTimeout(this._paintSeen);
     for (const owed of this._elementScrollEnds.values()) clearTimeout(owed);
-    for (const seat of this._seats.values()) seat.runner.dispose();
+    for (const seat of this._seats.values()) {
+      seat.runner.dispose(null, false, gone);
+    }
     this._seats.clear();
     this._seatsWatched?.();
     this.host.leaving();
     if (!this.engine.frozen && !quiet) {
-      this.engine.call('__unload', swap ? [swap] : null);
+      this.engine.call('__unload', swap || gone ? [swap, gone] : null);
     }
     this._workers?.dispose();
     this._disposed = true;
@@ -2663,8 +2754,13 @@ export class ScriptRunner {
     worklet: { destination: string; credentials: string } | null = null,
     /** A module another imports: the importer's URL, its referrer, and the
      *  referrer policy the importer's response set, if any, which its own
-     *  `referrerpolicy` gives way to. */
-    imported: { referrer?: string; policy: string } | null = null,
+     *  `referrerpolicy` gives way to; or one a link preloads, with the
+     *  `integrity` its body is held to. */
+    imported: {
+      referrer?: string;
+      policy: string;
+      integrity?: string;
+    } | null = null,
   ): Promise<{
     text: string;
     muted: boolean;
@@ -2672,6 +2768,7 @@ export class ScriptRunner {
     url: string;
   } | null> {
     const origin = this.host.origin;
+    const metadata = element?.attribs.integrity ?? imported?.integrity ?? '';
     // a module imported is fetched with its graph's root's CORS setting
     // (HTML's "descendant script fetch options")
     const set = corsSetting((element ?? referring)?.attribs.crossorigin);
@@ -2712,7 +2809,7 @@ export class ScriptRunner {
         (type === 'javascript' ? 'script' : type === 'css' ? 'style' : type),
       nonce:
         element || referring ? this.host.nonceOf((element ?? referring)!) : '',
-      integrity: element?.attribs.integrity ?? '',
+      integrity: metadata,
       parserInserted: !!element && !!parserDocumentOf(element),
     };
     if (!this.host.csp.request(csp, element)) return null;
@@ -2746,7 +2843,12 @@ export class ScriptRunner {
         cors,
         type === 'javascript' ? undefined : type,
         nextHop ? { ...asker, nextHop } : asker,
-        element ? this.host.documentEncodingOf(element) : undefined,
+        // named as it is prepared (HTML 4.12.1.1, step 21): a `charset` set
+        // after that is no part of its fetch
+        element
+          ? (encodingOf(element.attribs.charset ?? '') ??
+              this.host.documentEncodingOf(element))
+          : undefined,
       )
       .catch(() => null);
     const through = laterHops(sent, loaded);
@@ -2759,8 +2861,7 @@ export class ScriptRunner {
     // error (SRI 3.3.5), as is one that cannot be checked, another origin's
     // with no CORS; a script's that is is reported by hash where a policy
     // asks (CSP 3, "potentially report hash")
-    const integrity = element?.attribs.integrity ?? '';
-    if (integrity && !integrityMatches(integrity, judged.text, !judged.muted)) {
+    if (metadata && !integrityMatches(metadata, judged.text, !judged.muted)) {
       return null;
     }
     if (csp.destination === 'script' && this.host.csp.policies.length) {

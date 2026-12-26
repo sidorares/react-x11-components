@@ -23,6 +23,7 @@
 import type { Element } from 'domhandler';
 
 import { attr, blockedByModal, tagOf } from './dom.js';
+import { inertTest } from './focus.js';
 import { codeUnitOffsets } from '../internal/text.js';
 import {
   controlValue,
@@ -55,7 +56,11 @@ import { invert, mapRect, matrixOf } from './css/transform.js';
 import { heldBack, heldShift, placedMatrix } from './layout/block.js';
 import type { Box, BoxTree, ReplacedKind } from './layout/boxes.js';
 import { transformText } from './layout/boxes.js';
-import { lineHeightMultiplier, lineHeightOf } from './layout/inline.js';
+import {
+  lineHeightMultiplier,
+  lineHeightOf,
+  naturalLineHeight,
+} from './layout/inline.js';
 import { frameOf } from './layout/writing.js';
 import type { FontsLike } from './layout/inline.js';
 import {
@@ -132,6 +137,8 @@ export interface FieldHighlightLook {
 export interface ControlRect {
   element: Element;
   kind: ReplacedKind;
+  /** Set where the pointer passes over the element (`passedOver`). */
+  passedOver?: true;
   /** The custom highlights a page's `OpaqueRange`s over the field draw in
    *  its widget, the lowest priority first (`HtmlViewNode.fieldHighlights`).
    *  Absent where none does. */
@@ -387,6 +394,17 @@ export interface RangePart {
   opacity?: number;
 }
 
+/**
+ * Whether the pointer passes over an element to what is under it: one of
+ * `pointer-events: none`, or an inert one (HTML 6.3). What is mounted for it,
+ * a widget, a player or a frame's document, is a node of its own over the
+ * document, so it has to be told, where the document's own hit test asks the
+ * element.
+ */
+export function passedOver(box: Box, inert: (el: Element) => boolean): boolean {
+  return box.style.pointerEvents === 'none' || (!!box.el && inert(box.el));
+}
+
 /** The rectangles every control in a laid-out document landed on. `scale`
  *  is the document's device pixels to a CSS one, `placeholderOf` a text
  *  field's `::placeholder` style (`Cascade.placeholderStyle`), and
@@ -408,6 +426,7 @@ export function controlRectsOf(
   partOf?: PartStyles,
 ): ControlRect[] {
   const out: ControlRect[] = [];
+  const inert = inertTest();
   for (const box of tree.controls) {
     if (!box.el) continue;
     if (box.width <= 0 || box.height <= 0) continue;
@@ -435,6 +454,7 @@ export function controlRectsOf(
       colorScheme: box.style.colorScheme,
       ...(accentOf(box.style) && { accent: accentOf(box.style)! }),
       cursor: shownCursor(box.style.cursor, box.replaced),
+      ...(passedOver(box, inert) && { passedOver: true as const }),
       ...((box.replaced === 'input' || box.replaced === 'textarea') &&
         fieldAlign(box.style.textAlign) && {
           textAlign: fieldAlign(box.style.textAlign)!,
@@ -566,6 +586,11 @@ export function controlRectsOf(
           if (box.style.direction !== 'rtl') content.x += indent;
           content.width = Math.max(0, content.width - indent);
         }
+      }
+      if (fonts && !turn) {
+        const over = fieldOverflow(box, fonts, scale);
+        content.y -= over;
+        content.height += 2 * over;
       }
       rect.bare = {
         ...content,
@@ -1106,6 +1131,32 @@ const RANGE_LENGTH = 129;
 const RANGE_THICKNESS = 16;
 
 /**
+ * The room a text area's `cols` and `rows` leave for classic scrollbars, in
+ * the axes of its lines, as every engine leaves it: for the one down them
+ * wherever its lines may scroll, whether or not they do yet, so that a line
+ * of `cols` characters fits beside it, and for the one along them only where
+ * it always shows or its lines do not wrap (WPT's
+ * textarea-scrollbar-sizing-001 and -002).
+ */
+function textAreaBars(
+  style: ComputedStyle,
+  bars: { thickness: number; thin: number },
+): { along: number; down: number } {
+  if (style.scrollbarWidth === 'none') return { along: 0, down: 0 };
+  const size = style.scrollbarWidth === 'thin' ? bars.thin : bars.thickness;
+  const vertical = style.writingMode !== 'horizontal-tb';
+  const inline = vertical ? style.overflowY : style.overflowX;
+  const block = vertical ? style.overflowX : style.overflowY;
+  // `visible` is `auto` of a text area, which always clips what it holds
+  const may = (o: string): boolean => o === 'auto' || o === 'visible';
+  const wraps = style.whiteSpace !== 'nowrap' && style.whiteSpace !== 'pre';
+  return {
+    along: inline === 'scroll' || (may(inline) && !wraps) ? size : 0,
+    down: block === 'scroll' || may(block) ? size : 0,
+  };
+}
+
+/**
  * The size a control's box takes in the flow.
  *
  * An explicit `width`/`height` in the cascade wins — layout applies it after
@@ -1127,6 +1178,8 @@ export function measureControl(
    *  out at, which its lines wrap in: none for its natural size, which
    *  wraps them nowhere (`HtmlViewNode._fieldsWrapped`). */
   at?: number,
+  /** How thick classic scrollbars are, where the document has them. */
+  bars: { thickness: number; thin: number } | null = null,
 ): { width: number; height: number } {
   const em = style.fontSize;
   const ch = charWidth(style, fonts);
@@ -1244,15 +1297,16 @@ export function measureControl(
       // 0 (4.10.11): 20 characters of 2 lines
       const cols = numberAttr(el, 'cols') ?? 20;
       const rows = numberAttr(el, 'rows') ?? 2;
+      const bar = bars ? textAreaBars(style, bars) : { along: 0, down: 0 };
       if (styledField(kind, style)) {
         return {
-          width: Math.round(ch * cols),
-          height: Math.round(fieldLine(style, fonts) * rows),
+          width: Math.round(ch * cols) + bar.down,
+          height: Math.round(fieldLine(style, fonts) * rows) + bar.along,
         };
       }
       return {
-        width: Math.round(ch * cols + padding * 2 + chrome),
-        height: Math.round(lineHeight * rows + chrome),
+        width: Math.round(ch * cols + padding * 2 + chrome) + bar.down,
+        height: Math.round(lineHeight * rows + chrome) + bar.along,
       };
     }
     case 'input': {
@@ -1564,6 +1618,30 @@ function fieldIndent(style: ComputedStyle, width: number): number {
 }
 
 /**
+ * How far past its content box a one-line field's text is drawn, above and
+ * below, in device pixels: where the box is shorter than its line, `height:
+ * 30px; padding: 10px` around 16px text, the line runs into the padding on
+ * both sides, as every engine draws it, up to the field's border. A widget
+ * the content box tall cut the letters to what was left between the
+ * paddings (WPT's input-scrollable-region-001). All of the smaller of them,
+ * since core centres a line by its capitals and not by its height, and so
+ * says how far it reaches either way; as far on both sides, and whole
+ * logical pixels, which a widget is placed on, so that the line stays
+ * centred where it was.
+ */
+export function fieldOverflow(
+  box: Box,
+  fonts: FontsLike,
+  scale: number,
+): number {
+  if (box.replaced !== 'input') return 0;
+  // a line a fraction of a pixel over its box has no ink there
+  const over = naturalLineHeight(fonts, box.style) - box.contentHeight;
+  if (over < scale) return 0;
+  return Math.floor(Math.min(box.padTop, box.padBottom) / scale) * scale;
+}
+
+/**
  * Whether a control is as large as what it holds (CSS Basic UI 4, 5.1,
  * `field-sizing: content`): a text field, a text area or a drop-down box.
  * The rest are sized as they were: a button is its label's size already,
@@ -1598,6 +1676,24 @@ function contentShown(el: Element): string {
  *  has one. */
 function hintShown(el: Element): boolean {
   return !controlValue(el, typedText) && !!attr(el, 'placeholder');
+}
+
+/** How wide a one-line text field's text is, in device pixels, or null for
+ *  any other control: what it scrolls in the inline axis of its content
+ *  box, which it clips to there (CSSOM View 6, w3c/csswg-drafts#13502). A
+ *  placeholder is none of it, as in Chromium. */
+export function fieldTextWidth(
+  el: Element,
+  style: ComputedStyle,
+  fonts: FontsLike | null,
+): number | null {
+  if (tagOf(el) !== 'input' || !CONTENT_SIZED_TYPES.has(inputType(el))) {
+    return null;
+  }
+  const value = controlValue(el, typedText);
+  if (!value) return 0;
+  const text = contentShown(el);
+  return textWidth(text, style, fonts, charWidth(style, fonts));
 }
 
 /** The style a control's placeholder is set in, its `::placeholder`'s, or
