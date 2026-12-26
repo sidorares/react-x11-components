@@ -1578,9 +1578,11 @@ function fieldIndent(style: ComputedStyle, width: number): number {
  * 30px; padding: 10px` around 16px text, the line runs into the padding on
  * both sides, as every engine draws it, up to the field's border. A widget
  * the content box tall cut the letters to what was left between the
- * paddings (WPT's input-scrollable-region-001). It is as far either way,
- * and whole logical pixels, which a widget is placed on, so that the line
- * stays centred where it was.
+ * paddings (WPT's input-scrollable-region-001). All of the smaller of them,
+ * since core centres a line by its capitals and not by its height, and so
+ * says how far it reaches either way; as far on both sides, and whole
+ * logical pixels, which a widget is placed on, so that the line stays
+ * centred where it was.
  */
 export function fieldOverflow(
   box: Box,
@@ -1588,11 +1590,10 @@ export function fieldOverflow(
   scale: number,
 ): number {
   if (box.replaced !== 'input') return 0;
-  const over = (naturalLineHeight(fonts, box.style) - box.contentHeight) / 2;
   // a line a fraction of a pixel over its box has no ink there
-  if (over < scale / 2) return 0;
-  const room = Math.min(box.padTop, box.padBottom);
-  return Math.min(Math.ceil(over / scale), Math.floor(room / scale)) * scale;
+  const over = naturalLineHeight(fonts, box.style) - box.contentHeight;
+  if (over < scale) return 0;
+  return Math.floor(Math.min(box.padTop, box.padBottom) / scale) * scale;
 }
 
 /**
