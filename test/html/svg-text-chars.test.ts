@@ -215,8 +215,8 @@ test('a letter and its mark on a path are the glyph the face has of the two', as
     }),
     { width: 200, height: 120, fonts: FONTS },
   );
-  const at = async (y: number): Promise<Uint8ClampedArray> =>
-    (await ctx.getImageData(0, y, 200, 60)).data;
+  const at = async (y: number): Promise<Buffer> =>
+    Buffer.from((await ctx.getImageData(0, y, 200, 60)).data);
   const marked = await at(0);
   assert.ok(
     marked.some((v, i) => i % 4 === 0 && v < 64),

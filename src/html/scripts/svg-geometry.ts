@@ -662,10 +662,13 @@ export function shapeLines(
     length(geometry(el, name, measure), em, pw, rel);
   const down = (name: string): number =>
     length(geometry(el, name, measure), em, ph, rel);
+  /** How many lines a quarter of an ellipse is cut into, as `pathLines`
+   *  cuts an arc from `fine` 4 up. */
+  const quarter = Math.ceil(6 * Math.max(4, fine));
   const ring = (cx: number, cy: number, rx: number, ry: number): number[] => {
     const out: number[] = [];
-    for (let s = 0; s <= 96; s += 1) {
-      const t = (s / 96) * Math.PI * 2;
+    for (let s = 0; s <= 4 * quarter; s += 1) {
+      const t = (s / quarter) * (Math.PI / 2);
       out.push(cx + rx * Math.cos(t), cy + ry * Math.sin(t));
     }
     return out;
@@ -698,15 +701,14 @@ export function shapeLines(
       // from the end of its first corner on round, each corner a quarter of
       // an ellipse
       const out = [x + rx, y];
-      const steps = Math.ceil(24 * fine);
       [
         [x + w - rx, y + ry, -1],
         [x + w - rx, y + h - ry, 0],
         [x + rx, y + h - ry, 1],
         [x + rx, y + ry, 2],
       ].forEach(([cx, cy, from]) => {
-        for (let s = 0; s <= steps; s += 1) {
-          const t = (from + s / steps) * (Math.PI / 2);
+        for (let s = 0; s <= quarter; s += 1) {
+          const t = (from + s / quarter) * (Math.PI / 2);
           out.push(cx + rx * Math.cos(t), cy + ry * Math.sin(t));
         }
       });
@@ -1677,7 +1679,7 @@ function lineOfPath(el: Element, measure: SvgMeasure): TextLine | null {
   let scale = 1;
   const own = attr(el, 'path');
   if (own !== undefined) {
-    const cut = pathLines(own, 4).filter((line) => line.length >= 4);
+    const cut = pathLines(own, 16).filter((line) => line.length >= 4);
     const move = cut.length ? null : firstMove(own);
     if (cut.length) lines = cut;
     else if (move) lines = [move];
@@ -1689,7 +1691,9 @@ function lineOfPath(el: Element, measure: SvgMeasure): TextLine | null {
       : null;
     if (!shape || !SHAPES.test(tag(shape))) return null;
     const matrix = ownTransform(shape, measure);
-    const drawn = shapeLines(shape, measure, 4);
+    // a letter turns with the line it is on, so a curve is cut finer here
+    // than for its length
+    const drawn = shapeLines(shape, measure, 16);
     lines = drawn.map((line) => {
       const out: number[] = [];
       for (let i = 0; i + 1 < line.length; i += 2) {
