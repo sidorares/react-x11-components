@@ -21694,9 +21694,8 @@ function drawingClip(
 ): Rect | null {
   const style = box.style;
   if (box.el && isRootElement(box.el)) return null;
-  if (style.overflowX === 'visible' || style.overflowY === 'visible') {
-    return null;
-  }
+  const cut = drawingCut(box);
+  if (!cut.x || !cut.y) return null;
   const [it, ir, ib, il] = edgeInsets(box, style.overflowClipBox);
   const margin = style.overflowClipMargin * (options.scale ?? 1);
   const t = it - box.borderTop - box.padTop;
@@ -21725,12 +21724,16 @@ function drawingClip(
 
 /** The axes an inline drawing is cut to its content box on: those its
  *  `overflow` is not `visible` on, `auto` among them, as every engine cuts
- *  one. A drawing that is its document is cut on both, whatever went to the
- *  viewport (Chrome's `LayoutSVGRoot::ShouldApplyViewportClip`): a `<svg
- *  width="100">` at the top shows a hundred pixels of what it draws. */
+ *  one, and both where paint containment cuts it, whatever its `overflow`
+ *  (CSS Containment 2, 3.4; WPT's paint-containment-svg). A drawing that is
+ *  its document is cut on both, whatever went to the viewport (Chrome's
+ *  `LayoutSVGRoot::ShouldApplyViewportClip`): a `<svg width="100">` at the
+ *  top shows a hundred pixels of what it draws. */
 function drawingCut(box: Box): DrawingCut {
   const { style, el } = box;
-  if (el && isRootElement(el)) return CUT_BOTH;
+  if ((el && isRootElement(el)) || contained(box, CONTAIN_PAINT)) {
+    return CUT_BOTH;
+  }
   const x = style.overflowX !== 'visible';
   const y = style.overflowY !== 'visible';
   return x && y ? CUT_BOTH : { x, y };
