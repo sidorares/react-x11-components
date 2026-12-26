@@ -43,6 +43,7 @@ import {
   quotedFamilies,
   urlDocuments,
   urlIds,
+  decodedId,
   useHref,
 } from './css/shapes.js';
 import type { DrawingUnits, ShapeStyle, ShapeStyles } from './css/shapes.js';
@@ -580,20 +581,25 @@ const EXTERNAL = new WeakMap<
  *  each drawing is read again, as one that `<use>`s it may draw it now. */
 let externalGeneration = 0;
 
+/** Whether a `<use>` names an element by a percent-encoded id. */
+const encodedHref = (use: Element): boolean =>
+  (use.attribs.href ?? use.attribs['xlink:href'] ?? '').includes('%');
+
 /**
  * Where a `<use>` names an element of another document: its `href` as the
- * URL of the document and the id its fragment names. Null for one into its
- * own document, `#id`, or with no fragment, which names no element.
+ * URL of the document and the id its fragment names, empty where it has no
+ * fragment and names the document's root (SVG 2, 5.6; `SvgDrawing.ids`).
+ * Null for one into its own document, `#id`, or with an empty fragment.
  */
 export function externalHref(use: Element): { url: string; id: string } | null {
   const href = (use.attribs.href ?? use.attribs['xlink:href'] ?? '').trim();
   if (!href || href.startsWith('#')) return null;
-  const hash = href.indexOf('#');
-  if (hash <= 0 || hash === href.length - 1) return null;
-  const url = href.slice(0, hash);
   // what a `data:` URL holds is read where it stands (`dataElement`)
-  if (/^data:/i.test(url)) return null;
-  return { url, id: decodedId(href.slice(hash + 1)) };
+  if (/^data:/i.test(href)) return null;
+  const hash = href.indexOf('#');
+  if (hash < 0) return { url: href, id: '' };
+  if (hash <= 0 || hash === href.length - 1) return null;
+  return { url: href.slice(0, hash), id: decodedId(href.slice(hash + 1)) };
 }
 
 /**
@@ -1813,7 +1819,12 @@ export class SvgDrawing {
    *  what a `<use>` in another document finds by a fragment of this one's
    *  URL. An image is never changed once it is read, so this is read once. */
   ids(): Map<string, Element> {
-    return (this._ids ??= idsUnder(this._root));
+    if (!this._ids) {
+      this._ids = idsUnder(this._root);
+      // and the root, which a `<use>` with no fragment names
+      this._ids.set('', this._root);
+    }
+    return this._ids;
   }
 
   private _external: string[] | null = null;
@@ -4264,6 +4275,8 @@ function needsExpanding(root: Element): boolean {
         if (externalHref(tag)) return true;
         const id = useHref(tag);
         if (id !== null) {
+          // an encoded id is no id `SvgView` finds
+          if (encodedHref(tag)) return true;
           ids ??= idsUnder(root);
           const target = ids.get(id);
           if (!target) return true;
@@ -4317,17 +4330,6 @@ const URL_REF = /^\s*url\(\s*(['"]?)#([^'")]*)\1\s*\)\s*(.*)$/is;
 
 /** Any other `url()`, and what follows it. */
 const FAR_URL_REF = /^\s*url\(\s*(?:"[^"]*"|'[^']*'|[^'")]*)\s*\)\s*(.*)$/is;
-
-/** A fragment's id as an element has it: percent-decoded (URL's
- *  "percent-decode"), as a browser looks one up. */
-function decodedId(id: string): string {
-  if (!id.includes('%')) return id;
-  try {
-    return decodeURIComponent(id);
-  } catch {
-    return id;
-  }
-}
 
 /**
  * A paint `SvgView` draws (SVG 2, 13.2): a `url()` to a paint server stays,
@@ -5055,6 +5057,7 @@ function copyTree(
       !kept &&
       !shapes &&
       !placesHere &&
+      !encodedHref(use) &&
       !blendDeclared(target.attribs) &&
       !blendsUnder(target, null) &&
       // nor a stroke that is worked out where the copy is

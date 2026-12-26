@@ -4336,6 +4336,12 @@ A link a script follows, a drawing's `<a>` among them, goes under its own
 `referrerpolicy` or `rel=noreferrer`.
 An `href` in XLink's namespace with no prefix stays beside one in none, and is
 what a drawing's `href` reads once the other is gone.
+**What a reader's language passes over in a drawing has no box**, an element
+whose `systemLanguage` names none the reader reads and each child of a
+`<switch>` but the one it draws, as it is drawn (SVG 2, 5.8).
+A `<use>` finds its element by a percent-encoded id, and one whose URL has no
+fragment draws the document whole.
+A drawing's `<a>` is a link by XLink's `href` as well as by its own.
 
 **A drawing's geometry is worked out from its styles and its attributes.** No
 box stands for what an inline `<svg>` holds, so `getBBox`, `getCTM`,

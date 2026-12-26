@@ -65,11 +65,24 @@ export interface ShapeStyles {
 }
 
 /** The id a `<use>` names the element it draws by: a fragment of its
- *  `href`. One in another document is none here, where nothing is fetched
- *  for a drawing. */
+ *  `href`, percent-decoded. One in another document is none here, where
+ *  nothing is fetched for a drawing. */
 export function useHref(el: Element): string | null {
   const href = el.attribs.href ?? el.attribs['xlink:href'] ?? '';
-  return href.length > 1 && href.startsWith('#') ? href.slice(1) : null;
+  return href.length > 1 && href.startsWith('#')
+    ? decodedId(href.slice(1))
+    : null;
+}
+
+/** A URL's fragment as the id it names: percent-decoded, and as it is
+ *  written where it is no encoding of anything. */
+export function decodedId(id: string): string {
+  if (!id.includes('%')) return id;
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
+  }
 }
 
 /** What a drawing's element's basic-shape `clip-path` is handed to its

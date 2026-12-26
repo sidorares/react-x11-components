@@ -41,6 +41,20 @@ test('elementFromPoint finds the shape drawn topmost, by fill, stroke and pointe
   assert.deepEqual(out, ['over', 'under', 'svg', 'hollow', 'under', 'svg']);
 });
 
+test("a drawing's rounded corners are none of it", async () => {
+  // WPT's svg/interact/scripted/svg-root-border-radius
+  const page = await scriptedPage(
+    `<body style="margin:0"><svg width="100" height="100" style="border-radius:50%;background:blue"></svg>
+     <script>addEventListener('load', function () {
+       var at = function (x, y) { return document.elementFromPoint(x, y).localName; };
+       console.log('out ' + JSON.stringify([at(5, 5), at(95, 5), at(5, 95), at(50, 50)]));
+     });</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, ['body', 'body', 'body', 'svg']);
+});
+
 /** What `at(x, y)` answers for each point once a page has loaded. */
 async function hits(
   body: string,

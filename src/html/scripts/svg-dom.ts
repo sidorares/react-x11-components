@@ -1309,6 +1309,8 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
     const space = (): void => {
       while (i < text.length && /[\s,]/.test(text[i])) i += 1;
     };
+    // a comma before the first number is an error
+    if (/^\s*,/.test(text)) return out;
     const number = (): number | null => {
       NUMBER_AT.lastIndex = i;
       const m = NUMBER_AT.exec(text);
@@ -1417,11 +1419,10 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
     }
   };
   const stringsOf = (raw: string, state: Any): string[] =>
+    // a set of comma-separated tokens keeps an empty one (HTML 2.3.8), so
+    // an attribute of nothing is one of them
     state.separator === ','
-      ? raw
-          .split(',')
-          .map((w) => w.trim())
-          .filter(Boolean)
+      ? raw.split(',').map((w) => w.trim())
       : raw.split(/\s+/).filter(Boolean);
   /** An item a list is handed, as the list holds it: a copy where it is
    *  anything's already (SVG 2, 4.5.5, "newItem" steps). */
@@ -1879,7 +1880,7 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
       load: (m: Any, raw: string | null) => {
         const angle =
           raw === 'auto' || raw === 'auto-start-reverse' ? null : angleOf(raw);
-        m.type = raw === 'auto' ? 1 : raw === 'auto-start-reverse' ? 0 : 2;
+        m.type = raw === 'auto' ? 1 : raw === 'auto-start-reverse' ? 3 : 2;
         for (const a of m.angles) {
           a.n = angle ? angle[0] : 0;
           a.unit = angle ? angle[1] : '';
@@ -1888,7 +1889,7 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
       text: (m: Any) =>
         m.type === 1
           ? 'auto'
-          : m.type === 0
+          : m.type === 3
             ? 'auto-start-reverse'
             : m.angles.length
               ? angleText(markerAngle(m))
@@ -2233,6 +2234,7 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
     SVG_MARKER_ORIENT_UNKNOWN: 0,
     SVG_MARKER_ORIENT_AUTO: 1,
     SVG_MARKER_ORIENT_ANGLE: 2,
+    SVG_MARKER_ORIENT_AUTO_START_REVERSE: 3,
   });
   lengthAttr(E.SVGMarkerElement, 'refX');
   lengthAttr(E.SVGMarkerElement, 'refY');
@@ -2260,7 +2262,7 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
         {
           el: this,
           special: (s: Any, n: number) => {
-            if (n !== 1 && n !== 2) {
+            if (n < 1 || n > 3) {
               throw new TypeError(
                 "Failed to set the 'baseVal' property on 'SVGAnimatedEnumeration': The enumeration value provided is invalid.",
               );
