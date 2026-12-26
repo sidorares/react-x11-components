@@ -7075,7 +7075,10 @@ closes a way out a DOM binding opens by accident:
   in its place with no load of its own (`writeWindow`), so `close()` runs
   the declarative refresh there, which otherwise runs at a document's
   `load`: **anything new a document does as it loads is done for a written
-  `about:blank` at its `close()` too**. **What reads as a window through a proxy goes through `seen`**:
+  `about:blank` at its `close()` too**. And one the page sends to
+  `about:blank` before its host mounted anything is loaded by no host, so its
+  runner tells the `load` in the window it keeps (`blankLoaded`).
+  **What reads as a window through a proxy goes through `seen`**:
   `popup.opener === window` needs this realm's name for it, since a proxy is a
   realm's own. **A slot is found by what a window's
   documents share** (`windowKey`): a host's `session`, a frame's element, so an

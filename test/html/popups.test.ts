@@ -1168,6 +1168,44 @@ test("a blob URL one realm made loads in a frame another realm of the page puts 
   assert.equal(await s.until('framed'), 'from the opener');
 });
 
+test('a window sent to about:blank before what it opened at came keeps its window, which hears the load, and one sent on from there does not', async () => {
+  // WPT's navigate-to-about-blank-while-initial-load-pending: the host reads
+  // where the window goes as it mounts it, found `about:blank` and loaded
+  // nothing, so the `load` never came
+  const s = await scene(
+    pressed(`
+      const w = window.open('${APP}popup');
+      w.location = 'about:blank';
+      w.onload = () => {
+        console.log('blank loaded', w.document.URL, w.document.readyState);
+        w.document.body.textContent = 'written';
+        setTimeout(() => console.log('still', w.document.body.textContent), 50);
+      };
+      const on = window.open('${APP}first', 'on');
+      on.location = 'about:blank';
+      on.onload = () => console.log('blank of the second loaded');
+      on.location = '${APP}second';
+    `),
+    {
+      [`${APP}popup`]: page(`console.log('popup ran')`),
+      [`${APP}first`]: page(`console.log('first ran')`),
+      [`${APP}second`]: page(`console.log('second ran')`),
+    },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('blank loaded'), 'about:blank complete');
+  assert.equal(await s.until('still'), 'written');
+  await s.until('second ran');
+  assert.deepEqual(
+    s.logs.filter(
+      (l) => / ran$|of the second/.test(l) && !/second ran/.test(l),
+    ),
+    [],
+    s.logs.join('\n'),
+  );
+});
+
 test("a frame of another origin in a popup reaches the popup's opener through its top, and posts to it", async () => {
   // HTML 7.2.3.1: `opener` is one of a cross-origin window's properties, so
   // a frame of another origin than its top reads the window that opened the
