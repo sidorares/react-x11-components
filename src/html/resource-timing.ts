@@ -106,6 +106,26 @@ export interface ResourceEntryRecord {
   serverTiming: { name: string; duration: number; description: string }[];
 }
 
+/** The attributes of a record that are times on the clock it was made on,
+ *  0 where they are not told. */
+export const ENTRY_TIMES = [
+  'startTime',
+  'workerStart',
+  'redirectStart',
+  'redirectEnd',
+  'fetchStart',
+  'domainLookupStart',
+  'domainLookupEnd',
+  'connectStart',
+  'connectEnd',
+  'secureConnectionStart',
+  'requestStart',
+  'firstInterimResponseStart',
+  'finalResponseHeadersStart',
+  'responseStart',
+  'responseEnd',
+] as const satisfies readonly (keyof ResourceEntryRecord)[];
+
 /** What a response's head adds to its body on the wire, which a browser
  *  counts in `transferSize`: Chrome's figure. */
 const HEADER_BYTES = 300;
@@ -391,7 +411,9 @@ export function resourceEntry(
     startTime: clock.start,
     duration: end - clock.start,
     initiatorType: context.initiatorType,
-    deliveryType: cached ? 'cache' : '',
+    // a cached body a 304 let be used again as much as one used as it was
+    // (Resource Timing 2, `deliveryType`)
+    deliveryType: cached || clock.revalidated ? 'cache' : '',
     nextHopProtocol: '',
     workerStart: 0,
     redirectStart: 0,

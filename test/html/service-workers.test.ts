@@ -299,6 +299,85 @@ test("a worker's answer takes the network's place, and one it leaves alone goes 
   assert.ok(!site.asked.includes('/made'), 'the network never heard');
 });
 
+test("a navigation preload is the worker's at its head, its redirect opaque and followed by the navigation, and its fetch an entry of the worker's", async (t) => {
+  // WPT's navigation-preload: a redirect was followed out of the worker's
+  // sight, a body that broke off was no response at all, the request did not
+  // say Upgrade-Insecure-Requests, and nothing timed it
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/plain': ['text/plain', 'the network'],
+      '/moved': ['redirect', '/there'],
+      '/there': '<!doctype html><p id="out">there</p>',
+      // cut short of the length it says, and its connection closed
+      '/broken': [
+        'text/plain',
+        'some',
+        { 'content-length': '100', connection: 'close' },
+      ],
+      '/sw.js': `
+        self.addEventListener('activate', function (e) {
+          e.waitUntil(self.registration.navigationPreload.enable());
+        });
+        var seen = '';
+        function shown(text) {
+          return new Response('<!doctype html><p id="out">' + text + '</p>',
+            { headers: { 'content-type': 'text/html' } });
+        }
+        self.onfetch = function (e) {
+          var path = new URL(e.request.url).pathname;
+          if (path === '/plain') {
+            e.respondWith(e.preloadResponse.then(function (r) {
+              return r.text().then(function (text) {
+                var made = performance.getEntriesByName(e.request.url);
+                var one = made[0];
+                return shown([r.type, r.status, text, made.length,
+                  one && one.initiatorType, one && one.decodedBodySize,
+                  one && one.startTime > 0 &&
+                    one.responseStart >= one.requestStart &&
+                    one.responseEnd >= one.responseStart &&
+                    one.responseEnd <= performance.now()].join(', '));
+              });
+            }));
+          } else if (path === '/moved') {
+            e.respondWith(e.preloadResponse.then(function (r) {
+              seen = [r.type, r.status, r.url === e.request.url,
+                Array.from(r.headers).length].join(', ');
+              return r;
+            }));
+          } else if (path === '/seen') e.respondWith(shown(seen));
+          else if (path === '/broken') {
+            e.respondWith(e.preloadResponse.then(function (r) {
+              return r.text().then(
+                function () { return shown('whole'); },
+                function () { return shown(r.status + ', broken off'); });
+            }, function () { return shown('no response'); }));
+          }
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const reads = async (path: string): Promise<string> => {
+    const page = await show(site.url(path), network, keeper);
+    const text = await page.text('out');
+    cleanup();
+    return text;
+  };
+  assert.equal(
+    await reads('/plain'),
+    'basic, 200, the network, 1, navigation, 11, true',
+  );
+  const said = site.headers.get('/plain')!;
+  assert.equal(said['upgrade-insecure-requests'], '1');
+  assert.equal(said['service-worker-navigation-preload'], 'true');
+  assert.equal(await reads('/moved'), 'there');
+  assert.equal(await reads('/seen'), 'opaqueredirect, 0, true, 0');
+  assert.equal(await reads('/broken'), '200, broken off');
+});
+
 test("a prefetch of a page the worker controls is a fetch event that says Sec-Purpose and makes no client, and its answer is the navigation's", async (t) => {
   const site = await serve(
     {
@@ -373,6 +452,59 @@ test("a service worker's global is its own interface's, with no XMLHttpRequest o
   assert.equal(
     await page.text('out'),
     'ServiceWorkerGlobalScope>WorkerGlobalScope>EventTarget>Object|false|false|false|true|true|true',
+    page.logs.join('\n'),
+  );
+});
+
+test("a worker's global inherits WorkerGlobalScope's members, and what returns a promise rejects where it would throw", async (t) => {
+  // WPT's fetch-on-the-right-interface and service-workers/idlharness
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': ANSWERED,
+      '/sw.js': `
+        var scope = Object.getPrototypeOf(Object.getPrototypeOf(self));
+        function place(name) {
+          return name + ' ' + (self.hasOwnProperty(name) ? 'own' : scope.hasOwnProperty(name) ? 'inherited' : 'none');
+        }
+        function refusal(made) {
+          return made.then(function () { return 'kept'; }, function (err) { return err.name; });
+        }
+        var places = ['fetch', 'setTimeout', 'caches', 'performance', 'self', 'importScripts',
+          'clients', 'skipWaiting', 'registration', 'onfetch'].map(place);
+        var clientsGetter = typeof Object.getOwnPropertyDescriptor(self, 'clients').get;
+        self.origin = 'replaced';
+        self.onfetch = function (e) {
+          if (new URL(e.request.url).pathname !== '/made') return;
+          e.respondWith(caches.open('one').then(function (cache) {
+            return Promise.all([
+              refusal(fetch.call({}, '/')),
+              refusal(skipWaiting.call({})),
+              refusal(Clients.prototype.matchAll.call(null)),
+              refusal(cache.match()),
+              refusal(ServiceWorkerRegistration.prototype.update.call({})),
+              String(cache),
+              [Cache, CacheStorage, ServiceWorker, Clients, cache.keys, cache.match, serviceWorker.postMessage]
+                .map(function (f) { return f.length; }).join(''),
+              self.origin,
+            ]);
+          }).then(function (said) {
+            return new Response(places.concat(clientsGetter, said).join(', '));
+          }));
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'fetch inherited, setTimeout inherited, caches inherited, performance inherited, ' +
+      'self inherited, importScripts inherited, clients own, skipWaiting own, ' +
+      'registration own, onfetch own, function, TypeError, TypeError, TypeError, ' +
+      'TypeError, TypeError, [object Cache], 0000011, replaced',
     page.logs.join('\n'),
   );
 });
@@ -607,63 +739,118 @@ Promise.all([['/m?j', 'json'], ['/m?c', 'css'], ['/m?x', 'text'], ['/s.js']].map
   );
 });
 
-test("a frame a worker answers is timed from when the worker was asked, and a redirect's Referrer-Policy says what the rest of its way is referred as", async (t) => {
-  // WPT's navigation-timing, navigation-timing-sizes and
-  // referrer-policy-header: such a frame's entry said nothing at all, and its
-  // document was referred by the page's whole address
+test("a fetch event's request says its Accept, its element's integrity, and the stylesheet that named it as its referrer", async (t) => {
+  // WPT's fetch-event, fetch-request-xhr, fetch-request-resources and
+  // fetch-request-css-base-url: a worker read no Accept, no integrity, and
+  // the document as what referred every image
   const site = await serve(
     {
-      '/page': `<!doctype html><p id="out"></p><script>
-        var frame = function (url) {
-          return new Promise(function (resolve) {
-            var f = document.createElement('iframe');
-            f.src = url;
-            f.onload = function () {
-              var e = f.contentWindow.performance.getEntriesByType('navigation')[0];
-              var mine = performance.getEntriesByType('resource').filter(function (r) {
-                return r.name.indexOf(url) >= 0; })[0];
-              resolve([
-                e.workerStart > 0 && e.workerStart <= e.fetchStart &&
-                  e.fetchStart <= e.requestStart && e.requestStart <= e.responseStart &&
-                  e.responseStart <= e.responseEnd,
-                e.encodedBodySize, e.decodedBodySize, mine && mine.encodedBodySize,
-                f.contentDocument.referrer.replace(location.origin, '')].join(' '));
-            };
-            document.body.append(f);
-          });
-        };
-        navigator.serviceWorker.register('/sw.js', { scope: '/in/' }).then(function (r) {
-          var w = r.installing;
-          return new Promise(function (go) {
-            w.onstatechange = function () { if (w.state === 'activated') go(); };
-          });
-        }).then(function () {
-          return frame('/in/plain');
-        }).then(function (plain) {
-          return frame('/in/moved').then(function (moved) {
-            return frame('/in/skipped').then(function (skipped) {
-              document.getElementById('out').textContent =
-                [plain, moved, skipped].join('|');
+      '/register': REGISTER,
+      '/page': `<!doctype html>
+        <link rel="stylesheet" href="/css/s.css" integrity=" sha384-abc ">
+        <p id="out"></p><i></i>
+        <script>
+          var s = document.createElement('script');
+          s.src = '/a.js';
+          s.integrity = 'sha256-foo sha256-abc';
+          document.head.appendChild(s);
+          fetch('/mine', { headers: { Accept: 'text/mine' } });
+          var left = setInterval(function () {
+            fetch('/made').then(function (r) { return r.text(); }).then(function (text) {
+              if (text.split('; ').length < 5) return;
+              clearInterval(left);
+              document.getElementById('out').textContent = text;
             });
-          });
-        });
-      </script>`,
-      '/sw.js': `onfetch = function (e) {
-        if (e.request.url.indexOf('skipped') < 0) e.respondWith(fetch(e.request));
-      };`,
-      '/in/plain': '<p>12345',
-      '/in/moved': ['redirect', '/in/plain', { 'referrer-policy': 'origin' }],
-      '/in/skipped': '<p>1234',
+          }, 50);
+        </script>`,
+      '/sw.js': `
+        var said = {};
+        self.onfetch = function (e) {
+          var url = new URL(e.request.url);
+          if (url.pathname === '/page') return;
+          said[url.pathname] = [
+            url.pathname,
+            (e.request.headers.get('accept') || 'none').split(',')[0],
+            '[' + e.request.integrity + ']',
+            new URL(e.request.referrer).pathname,
+          ].join(' ');
+          if (url.pathname === '/made') {
+            e.respondWith(new Response(Object.keys(said).sort().map(function (k) { return said[k]; }).join('; ')));
+          } else if (url.pathname === '/css/s.css') {
+            e.respondWith(new Response('i { background: url(pic.png) }', { headers: { 'content-type': 'text/css' } }));
+          } else e.respondWith(new Response(''));
+        };`,
     },
     t,
   );
   const keeper = new HtmlServiceWorkers();
-  t.after(() => keeper.dispose());
   const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
   const page = await show(site.url('/page'), network, keeper);
   assert.equal(
     await page.text('out'),
-    ['true 8 8 8 /page', 'true 8 8 8 /', 'true 7 7 7 /page'].join('|'),
+    '/a.js */* [sha256-foo sha256-abc] /page; ' +
+      '/css/pic.png image/webp [] /css/s.css; ' +
+      '/css/s.css text/css [ sha384-abc ] /page; ' +
+      '/made */* [] /page; /mine text/mine [] /page',
+    page.logs.join('\n'),
+  );
+});
+
+test("a navigation's fetch event names no client, a reload's says so and asks the server again, and a fetch's keepalive and only-if-cached reach the worker", async (t) => {
+  // WPT's fetch-event: a frame's navigation named the page around it as its
+  // client and said no Accept, a reload read as any navigation, keepalive was
+  // always false, and an `only-if-cached` request was never answered
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p>
+        <script>
+          var frame = document.createElement('iframe');
+          var said = [];
+          function read() {
+            return frame.contentDocument.body.textContent;
+          }
+          frame.onload = function () {
+            said.push(read());
+            if (said.length === 1) return frame.contentWindow.location.reload();
+            fetch('/made', {
+              cache: 'only-if-cached',
+              mode: 'same-origin',
+              keepalive: true,
+            }).then(function (r) { return r.text(); }).then(function (text) {
+              said.push(text);
+              document.getElementById('out').textContent = said.join('; ');
+            });
+          };
+          frame.src = '/inner';
+          document.body.appendChild(frame);
+        </script>`,
+      '/sw.js': `
+        self.onfetch = function (e) {
+          var path = new URL(e.request.url).pathname;
+          if (path !== '/inner' && path !== '/made') return;
+          e.respondWith(new Response([
+            path,
+            (e.request.headers.get('accept') || 'none').split(',')[0],
+            e.clientId ? 'a client' : 'no client',
+            e.request.cache,
+            'reload ' + e.request.isReloadNavigation,
+            'keepalive ' + e.request.keepalive,
+          ].join(' '), { headers: { 'content-type': 'text/html' } }));
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    '/inner text/html no client default reload false keepalive false; ' +
+      '/inner text/html no client no-cache reload true keepalive false; ' +
+      '/made */* a client only-if-cached reload false keepalive true',
     page.logs.join('\n'),
   );
 });
@@ -730,6 +917,39 @@ new Worker('/m.js', { type: 'module' }).onmessage = function (e) {
   assert.equal(await page.text('out'), 'done');
   assert.equal(site.headers.get('/static.js')?.referer, undefined);
   assert.equal(site.headers.get('/dynamic.js')?.referer, site.url('/'));
+});
+
+test('a worker whose microtask throws as its script runs is registered, and one whose script throws is not', async (t) => {
+  // WPT's queue-microtask-exceptions.any.serviceworker: whatever the script
+  // reported before it ended failed the registration
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+function register(url, scope) {
+  return navigator.serviceWorker.register(url, { scope: scope }).then(function (r) {
+    return r.scope.slice(location.origin.length);
+  }, function (e) { return e.name; });
+}
+Promise.all([register('/reports.js', '/a/'), register('/throws.js', '/b/')])
+  .then(function (said) { document.getElementById('out').textContent = said.join(' '); });
+</script>`,
+      '/reports.js': [
+        'text/javascript',
+        `importScripts('/part.js');
+        queueMicrotask(function () { throw new Error('its own'); });`,
+      ],
+      '/part.js': [
+        'text/javascript',
+        `queueMicrotask(function () { throw new Error("its part's"); });`,
+      ],
+      '/throws.js': ['text/javascript', `throw new Error('the script');`],
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(await page.text('out'), '/a/ TypeError');
 });
 
 test("a worker is held to the Content Security Policy its script's response said, which its registry keeps and starts it with", async (t) => {
@@ -1611,6 +1831,67 @@ test("a frame's redirect the network follows into a worker's scope is that worke
   await page.text(
     'out',
     () => site.asked.filter((path) => path === '/in/sw.js').length > asked,
+  );
+});
+
+test("a frame a worker answers is timed from when the worker was asked, and a redirect's Referrer-Policy says what the rest of its way is referred as", async (t) => {
+  // WPT's navigation-timing, navigation-timing-sizes and
+  // referrer-policy-header: such a frame's entry said nothing at all, and its
+  // document was referred by the page's whole address
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+        var frame = function (url) {
+          return new Promise(function (resolve) {
+            var f = document.createElement('iframe');
+            f.src = url;
+            f.onload = function () {
+              var e = f.contentWindow.performance.getEntriesByType('navigation')[0];
+              var mine = performance.getEntriesByType('resource').filter(function (r) {
+                return r.name.indexOf(url) >= 0; })[0];
+              resolve([
+                e.workerStart > 0 && e.workerStart <= e.fetchStart &&
+                  e.fetchStart <= e.requestStart && e.requestStart <= e.responseStart &&
+                  e.responseStart <= e.responseEnd,
+                e.encodedBodySize, e.decodedBodySize, mine && mine.encodedBodySize,
+                f.contentDocument.referrer.replace(location.origin, '')].join(' '));
+            };
+            document.body.append(f);
+          });
+        };
+        navigator.serviceWorker.register('/sw.js', { scope: '/in/' }).then(function (r) {
+          var w = r.installing;
+          return new Promise(function (go) {
+            w.onstatechange = function () { if (w.state === 'activated') go(); };
+          });
+        }).then(function () {
+          return frame('/in/plain');
+        }).then(function (plain) {
+          return frame('/in/moved').then(function (moved) {
+            return frame('/in/skipped').then(function (skipped) {
+              document.getElementById('out').textContent =
+                [plain, moved, skipped].join('|');
+            });
+          });
+        });
+      </script>`,
+      '/sw.js': `onfetch = function (e) {
+        if (e.request.url.indexOf('skipped') < 0) e.respondWith(fetch(e.request));
+      };`,
+      '/in/plain': '<p>12345',
+      '/in/moved': ['redirect', '/in/plain', { 'referrer-policy': 'origin' }],
+      '/in/skipped': '<p>1234',
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    ['true 8 8 8 /page', 'true 8 8 8 /', 'true 7 7 7 /page'].join('|'),
+    page.logs.join('\n'),
   );
 });
 

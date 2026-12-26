@@ -230,9 +230,11 @@ metric(
     // WPT css-view-transitions/new-content-container-writing-modes and the
     // massive-element ones under vertical-lr: on macOS the page sets a
     // turned frame's text through the turn (`paintThroughInside`), and a
-    // picture of it painted level and turned had every glyph set otherwise
+    // picture of it painted level and turned had every glyph set otherwise.
+    // Its line has room for any face: one taller in whole pixels than its
+    // `normal` line has its ink a hair past the box, and a column more here
     const { node } = await render(
-      '<style>body{margin:0}.lr{writing-mode:vertical-lr}' +
+      '<style>body{margin:0;line-height:20px}.lr{writing-mode:vertical-lr}' +
         '#t{width:80px;height:120px;view-transition-name:t;' +
         'background:#00a000;contain:paint}</style>' +
         '<div class="lr"><div id="t">Shared</div></div>',

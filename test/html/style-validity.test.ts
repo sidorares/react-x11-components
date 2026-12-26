@@ -815,8 +815,8 @@ test("a property a block declares twice is its once, by the last declaration, bu
   assert.deepEqual(out, [
     ['color: blue;', 1],
     ['color: var(--p);', 1],
-    // the shorthand is its eight longhands, written back as it
-    ['background: green;', 8],
+    // the shorthand is its nine longhands, written back as it
+    ['background: green;', 9],
     ['color: red !important;', 1],
     ['color: blue !important;', 1],
     ['order: 2;', 1],
