@@ -142,6 +142,7 @@ import {
   HtmlSource,
   ShadowRoot,
   parsedForm,
+  takeMergedNonce,
   indicatedElement,
   anyIsValues,
   givenIsValue,
@@ -6780,6 +6781,15 @@ export class DomHost {
       this._noncesSwept = true;
       this._hideNonces(this.document.children);
     } else if (made?.length) this._hideNonces(made);
+    // and one a second `<html>` or `<body>` tag gave the first, which a
+    // dangling tag in the markup makes of the script after it (WPT's
+    // nonce-hiding/dangling-html-or-body)
+    const top = this.document.children.find(
+      (n): n is Element => n instanceof Element && n.name === 'html',
+    );
+    for (const el of top ? [top, ...top.children] : []) {
+      if (el instanceof Element && takeMergedNonce(el)) this._hideNonce(el);
+    }
     if (this._disposed) return null;
     // the first time, the media the parser made before the page's scripts
     // began, which select a source before the first of them runs
@@ -8848,10 +8858,14 @@ export class DomHost {
     if (!this.csp.policies.some((p) => p.source === 'header')) return;
     for (const el of DomUtils.findAll((e) => !!e.attribs.nonce, [...nodes])) {
       // what is in a node that is listed too is met twice, and hidden once
-      if (!el.attribs.nonce || !this._inDocument(el)) continue;
-      this._nonceSlot.set(el, el.attribs.nonce);
-      el.attribs.nonce = '';
+      if (this._inDocument(el)) this._hideNonce(el);
     }
+  }
+  private _hideNonce(el: Element): void {
+    if (!el.attribs.nonce) return;
+    if (!this.csp.policies.some((p) => p.source === 'header')) return;
+    this._nonceSlot.set(el, el.attribs.nonce);
+    el.attribs.nonce = '';
   }
 
   /** A copy's scripts, which a script made, so `async` is forced on in

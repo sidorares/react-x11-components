@@ -4307,6 +4307,7 @@ class Handler extends TreeHandler {
     for (const key in attribs) {
       if (el.attribs[key] !== undefined) continue;
       el.attribs[key] = attribs[key];
+      if (key === 'nonce') MERGED_NONCES.add(el);
       this.recording?.attributes.push({ target: el, name: key, old: null });
     }
   }
@@ -5391,6 +5392,13 @@ const outsideButBeside = (el: Element, form: Element): boolean => {
 /** The controls HTML's parser gave the `<form>` it met last, which they are
  *  not in: `<table><form><tr><td><input>` closes the form as it opens. */
 const PARSED_FORMS = new WeakMap<Element, Element>();
+/** The `<html>`s and `<body>`s a later start tag gave a `nonce`, which is
+ *  no node the parser made for a host to hear of. */
+const MERGED_NONCES = new WeakSet<Element>();
+/** Whether the parser has given an element a `nonce` since it was made, once
+ *  (`mergeAttributes`). */
+export const takeMergedNonce = (el: Element): boolean =>
+  MERGED_NONCES.delete(el);
 
 /** Whether the parser has given any control a form it is not in. */
 let parsedFormsMade = false;
