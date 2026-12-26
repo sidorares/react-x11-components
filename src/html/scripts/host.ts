@@ -16768,17 +16768,18 @@ export class DomHost {
         return null;
       },
     ],
-    // where a frame of the parent's document is among the parent's frames,
-    // by its id there, for a realm linked to its parent to name it as the
-    // parent's own window does (`farWindowOf`), else -1
+    // a frame this realm calls by such a name, as the realm that runs the
+    // document it is in knows it: that realm's global handed to this one,
+    // where the two are of one origin-domain, and the frame's number there,
+    // else 0 (`farWindowOf`)
     [
-      'siblingIndex',
+      'windowHeld',
       function (op, a, b, c, d) {
-        const parent = this.frameParent;
-        const frame = parent?._nodes.get(Number(a));
-        return parent && frame instanceof Element
-          ? this._childNavigables(parent.document).indexOf(frame)
-          : -1;
+        const frame = this._calledFrame(Number(a));
+        const owner = frame && this._runs(documentHolding(frame));
+        return frame && owner && this.windows?.handHost(owner)
+          ? owner.idOf(frame)
+          : 0;
       },
     ],
     // a navigation planned as a task, before which the document's `load`

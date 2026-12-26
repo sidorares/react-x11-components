@@ -609,7 +609,7 @@ export function installDom(
     'windowFrameNamed',
     'windowParent',
     'windowGlobal',
-    'siblingIndex',
+    'windowHeld',
     'frameOrders',
     'framePending',
     'scriptsSandboxed',
@@ -76294,9 +76294,6 @@ export function installDom(
     crossLinked.delete(Number(id));
     return true;
   });
-  /** What is added to a frame's number in the parent's document to name it
-   *  as this frame's sibling, to the host (`_calls` and `realmAt` there). */
-  const SIBLING = 2 ** 30;
   /** The windows of the frames of the page's this realm holds no element of,
    *  by what the host calls each here (`DomHost._calls`): one beside this
    *  one's in the parent's document, or one anywhere else, inside another
@@ -76304,14 +76301,13 @@ export function installDom(
    *  the window a page reached the frame by. */
   const farWindows = new Map<number, Any>();
   const farWindowOf = (name: number): Any => {
-    // a realm linked to its parent names its siblings as the parent does,
-    // by the parent's `frames`, so a message from one is from the window
-    // this one reached it by
-    if (name >= SIBLING && parentLink?.global) {
-      const at = Number(call('siblingIndex', name - SIBLING));
-      const there = at >= 0 ? parentLink.window.frames[at] : null;
-      if (there) return there;
-    }
+    // the window the realm of the document it is in hands out for it, where
+    // this one reaches that realm: a frame beside this one, by the parent's
+    // `frames`, or one in a window this page opened, by that window's, so a
+    // message from it is from the window a page reaches it by
+    const held = Number(call('windowHeld', name));
+    const there = held ? handed()?.__frameElement(held)?.contentWindow : null;
+    if (there) return there;
     let made = farWindows.get(name);
     if (made) return made;
     made = crossWindowOf({

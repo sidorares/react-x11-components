@@ -8263,7 +8263,8 @@ closes a way out a DOM binding opens by accident:
   not the realm whose window it went by: a frame linked to its page by
   `document.domain` reaches a sibling through the page's `frames`, and its
   message is from the frame, named back to it as the page names it
-  (`farWindowOf`, by `siblingIndex`). So **anything new that says who sent
+  (`farWindowOf`, by `windowHeld`, as it names any frame of a document
+  another realm of its origin-domain runs). So **anything new that says who sent
   something across realms asks `incumbentRunner`**. Three things are
   load-bearing. **Anything that reaches another document is refused on the host
   by origin**: `frameDocument`, `frameLocation`, `setFrameLocation`,
@@ -8286,7 +8287,7 @@ closes a way out a DOM binding opens by accident:
 - **A window of another origin answers for its frames, and the host says what
   this realm calls each** (`DomHost._calls`, HTML 7.2.3.3). `framesAcross`
   asks how many a window has, which one an index or a name is, and
-  `windowCalled` makes the window of the name it is told: a frame's id for
+  `windowByName` makes the window of the name it is told: a frame's id for
   one in a document of this realm's, `SIBLING` and its id there for one beside
   this realm's in the parent's document, 0 for the parent, `TOP_REALM` for
   the top, and `DEEP_REALM` plus the frame's number (`frameNumberOf`) for any
