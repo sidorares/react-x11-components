@@ -16650,6 +16650,78 @@ test("a select's selectedcontent holds a copy of what its selected option holds"
   );
 });
 
+test("a click on interactive content in a label is that content's, and one beside it is still the label's", async () => {
+  // HTML 4.10.4 (WPT's clicking-interactive-content): a click on a select, a
+  // details or a link beside the label's button clicked the button too
+  const doc = await hosted(
+    `<p id="out"></p><label id="l"><button id="b" type="button"></button><i id="i">text</i></label>
+     <script>
+       const label = document.getElementById('l');
+       let clicked = 0;
+       document.getElementById('b').addEventListener('click', () => { clicked += 1; });
+       const on = (html) => {
+         const box = document.createElement('div');
+         box.innerHTML = html;
+         label.appendChild(box);
+         clicked = 0;
+         const el = box.firstElementChild;
+         el.click();
+         const inner = document.createElement('span');
+         el.appendChild(inner);
+         inner.click();
+         box.remove();
+         return clicked;
+       };
+       document.getElementById('out').textContent = [
+         '<select></select>', '<details></details>', '<label>x</label>', '<input>',
+         '<img usemap="">', '<iframe></iframe>', '<video controls></video>',
+         '<img>', '<b>x</b>',
+       ].map(on).join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), '0 0 0 0 0 0 0 2 2', doc.logs.join('\n'));
+});
+
+test("the custom elements a selectedcontent's copies hold run their reactions before what selected the option returns", async () => {
+  // WPT's selectedcontent-custom-element-reactions: they waited for a later
+  // change to the tree, and the old copy's went first
+  const doc = await hosted(
+    `<p id="out"></p>
+     <form id="f"><select id="s"><button><selectedcontent></selectedcontent></button>
+       <option><x-log>zero</x-log></option><option id="one"><x-log>one</x-log></option></select></form>
+     <script>
+       let log = [];
+       customElements.define('x-log', class extends HTMLElement {
+         constructor() { super(); log.push('new ' + this.textContent); }
+         connectedCallback() { log.push('in ' + this.textContent); }
+         disconnectedCallback() { log.push('out ' + this.textContent); }
+       });
+       const s = document.getElementById('s');
+       const r = [];
+       const after = (change) => { log = []; change(); r.push(log.join(',')); };
+       after(() => { s.selectedIndex = 1; });
+       after(() => { s.options[0].selected = true; });
+       after(() => { s.selectedIndex = 1; });
+       after(() => { document.getElementById('f').reset(); });
+       after(() => { s.options[0].remove(); });
+       setTimeout(() => {
+         r.push(log.join(','));
+         document.getElementById('out').textContent = r.join('|');
+       }, 0);
+     </script>`,
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  const one = 'new one,in one,out zero';
+  const zero = 'new zero,in zero,out one';
+  assert.equal(
+    doc.text('out'),
+    // a removal's copy waits for the end of the task
+    [one, zero, one, zero, 'out zero', `out zero,${one}`].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test('a selectedcontent in a select nested in another select is disabled, and neither select updates it', async () => {
   // HTML 4.10.17: "recalculate a selectedcontent element's disabledness"
   // makes one with two selects around it disabled, and "update a select's

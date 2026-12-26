@@ -434,7 +434,10 @@ export function installDom(
     // 4.13.6), so a script put in with a custom element runs before the
     // element hears it was connected
     const opQueue: Any[] | null =
-      takesNotes && mutatesHas.call(MUTATES, op) ? [] : null;
+      takesNotes &&
+      (mutatesHas.call(MUTATES, op) || mutatesHas.call(SELECTS, op))
+        ? []
+        : null;
     let r: Any;
     if (opQueue) {
       reactionStack.push(opQueue);
@@ -486,6 +489,15 @@ export function installDom(
         op !== 'setStyle'
       ) {
         afterFullscreenOp();
+      }
+    } else if (opQueue) {
+      reactionStack.push(opQueue);
+      opReactions += 1;
+      try {
+        takeReactions(false);
+      } finally {
+        opReactions -= 1;
+        invokeReactions(reactionStack.pop()!);
       }
     } else if (
       customElementsDefined &&
@@ -785,6 +797,10 @@ export function installDom(
     'fillOwn',
     'fillDocument',
   ]);
+  /** The ops that may change what a select has selected, and so copy the
+   *  option into its `<selectedcontent>`: the custom elements copied and
+   *  let go are told as each returns, as after an op of `MUTATES`. */
+  const SELECTS = new Set(['optionSelect', 'selectIndex', 'setValue', 'reset']);
   /** The ids of a list answer, whose nodes the host numbered for the first
    *  time come with what each is (`_handOut`): their wrappers are made from
    *  that, with no `info` asked. */
