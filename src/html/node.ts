@@ -467,7 +467,7 @@ import {
   accumulated4,
   backHidden,
 } from './layout/block.js';
-import { containingParent, stripSize } from './layout/multicol.js';
+import { containingParent, stripArea, stripSize } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
 import { columnPartArea, columnPartPieces } from './layout/grid.js';
 import type { PlacedTransition } from './layout/block.js';
@@ -23381,8 +23381,10 @@ export class HtmlViewNode extends Node {
     // area, which an `overflow: visible` box has too): a box of no height
     // around a box that is 32px tall is 32px of scrollable overflow
     const reach = scrollStateOf(box);
-    let reachWidth = reach.width;
-    let reachHeight = reach.height;
+    // in a multicol container's columns, as if they broke nothing
+    const area = columned.any && box.kind !== 'table' ? stripArea(box) : null;
+    let reachWidth = area?.reachX ?? reach.width;
+    let reachHeight = area?.reachY ?? reach.height;
     // a text area's is what it holds, which its box holds none of: its
     // lines, or its placeholder's, wrapped at its width, and a line where
     // it holds nothing. One a vertical writing mode turns is measured as it
@@ -23455,8 +23457,10 @@ export class HtmlViewNode extends Node {
     return {
       scrollWidth: (turned ? reachHeight : reachWidth) / s,
       scrollHeight: (turned ? reachWidth : reachHeight) / s,
-      width: pagePadding.width / s,
-      height: pagePadding.height / s,
+      width:
+        (area ? (turned ? area.height : area.width) : pagePadding.width) / s,
+      height:
+        (area ? (turned ? area.width : area.height) : pagePadding.height) / s,
       top: (pagePadding.y - pageBorder.y) / s,
       left: (pagePadding.x - pageBorder.x) / s,
     };
