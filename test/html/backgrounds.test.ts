@@ -23,7 +23,7 @@ import {
 import { parseColor } from '../../src/html/css/values.js';
 import { specifiedValue } from '../../src/html/css/specified.js';
 import { absoluteImageText } from '../../src/html/css/image-text.js';
-import { backgroundImageText } from '../../src/html/computed.js';
+import { backgroundImageText, cssomStyle } from '../../src/html/computed.js';
 import { blend, mixIn } from '../../src/html/css/color.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import { SvgDrawing } from '../../src/html/svg.js';
@@ -4374,6 +4374,24 @@ test("a gradient computes with a conic's angle in degrees, a currentcolor its bo
   );
 });
 
+test("a mask image's lengths compute in the element's own font size, as a background's do", async () => {
+  // WPT's mask-image-computed: read back, an `em` was of 16px
+  const gradient =
+    'radial-gradient(circle 1em at calc(-1em + 10px) 1lh, red, blue)';
+  const { node } = await render(
+    `<style>div { font-size: 40px; line-height: 2 } #a { mask-image: ${gradient} }` +
+      ` #b { mask: ${gradient} }</style><div id="a"></div><div id="b"></div>`,
+  );
+  for (const id of ['a', 'b']) {
+    const style = (boxOf(view(node), id) as unknown as { style: ComputedStyle })
+      .style;
+    assert.equal(
+      cssomStyle(style, 1, null)['mask-image'],
+      'radial-gradient(40px at -30px 80px, rgb(255, 0, 0), rgb(0, 0, 255))',
+    );
+  }
+});
+
 test('a mask on an inline box masks a block that breaks it', async () => {
   // a mask applies to all an element draws (CSS Masking 1, 7), and the
   // block is drawn by its own box (WPT's mask-image-ib-split)
@@ -4389,4 +4407,39 @@ test('a mask on an inline box masks a block that breaks it', async () => {
   ).style;
   // no mask is one layer of no image
   assert.ok(style.mask.images[0], 'the block has the mask');
+});
+
+test('a rounded box draws no colour under an opaque image that hides it, whose edge it would show through', async () => {
+  // WPT's css-borders/border-radius-clip-002: the colour covered each of the
+  // edge's pixels in part, and the image the same part of what was left, so
+  // the corners had a rim twice as strong as one edge has
+  const drawn = async (background: string, png: Uint8Array) => {
+    const { result, el } = await renderWithBytes(
+      '<style>body{margin:0}div{width:40px;height:40px;border-radius:20px}</style>' +
+        `<div style="background:${background}"></div>`,
+      { 'i.png': png },
+      40,
+    );
+    const data = await snapshot(result, el);
+    await cleanup();
+    return data;
+  };
+  const green = solidPng(8, 8, [0, 128, 0]);
+  const bare = await drawn('url(i.png)', green);
+  assert.strictEqual(bytesApart(await drawn('red url(i.png)', green), bare), 0);
+  assert.strictEqual(
+    bytesApart(await drawn('red url(i.png) 0 0 / cover', green), bare),
+    0,
+    'and one that covers it',
+  );
+  // one that leaves some of the box bare leaves its colour there
+  const some = await drawn('red url(i.png) no-repeat 16px 16px', green);
+  assert.deepStrictEqual(
+    [...some.slice((20 * 40 + 4) * 4).slice(0, 3)],
+    [255, 0, 0],
+  );
+  assert.deepStrictEqual(
+    [...some.slice((20 * 40 + 20) * 4).slice(0, 3)],
+    [0, 128, 0],
+  );
 });
