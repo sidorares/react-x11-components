@@ -22,6 +22,7 @@ import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
 import type { ModuleType } from './script-origin.js';
+import { corsSetting } from './script-origin.js';
 import type { SharedThread } from './workers.js';
 import {
   FONT_LEGACY_NAMES,
@@ -130,6 +131,7 @@ import {
   notePreferredSet,
   frameInserted,
   frameOrderOf,
+  outermostHost,
   isElement,
   animateClass,
   classOf,
@@ -1073,6 +1075,9 @@ interface PageRequest extends FetchRequest {
   /** What made it, which its resource timing entry says: `fetch`,
    *  `xmlhttprequest`, `beacon`, `other`. */
   initiator?: string;
+  /** The element that made it, which a policy's violation is told at: a
+   *  media element's CORS request. Never the page's to say. */
+  element?: Element;
   /** The user name and password of the URL an `XMLHttpRequest` was opened
    *  with, which its URL no longer has (Fetch 2.2.5, a request's
    *  use-URL-credentials flag): sent where a 401 asks for them. */
@@ -1689,6 +1694,7 @@ export interface HandleInternals {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
+    frame: Element,
     canvasFallback: boolean,
   ): HtmlHandle | null;
   /** Where a press at a logical window point would put a text field's
@@ -4873,6 +4879,10 @@ function treeRootOf(node: AnyNode): AnyNode {
  *  control's state. */
 const SAME_VALUE_STATEFUL = new Set(['checked', 'value', 'selected', 'open']);
 
+/** The attributes of a drawing's root its natural size is read from
+ *  (`svgIntrinsics`), in lower case. */
+const SVG_SIZED_BY = new Set(['width', 'height', 'viewbox']);
+
 /** A string argument of an op, or '' for anything else. */
 const text = (v: Primitive): string => (typeof v === 'string' ? v : '');
 
@@ -5028,6 +5038,9 @@ export class DomHost {
     Element,
     InstanceType<AbortControllerClass>
   >();
+  /** Whether what a worker answered each media element's source with is the
+   *  page's to read, by its type: absent, its address says. */
+  private _mediaClean = new WeakMap<Element, boolean>();
   /** The bodies being handed to the page a chunk at a time (`_pump`). */
   private _bodies = new Map<number, AsyncIterator<Uint8Array>>();
   /** The document's map of preloaded resources (HTML 4.6.7.12), of the
@@ -5860,7 +5873,12 @@ export class DomHost {
             const list = directiveFor(directives, 'script-src');
             return !list || evalMatches(list, wasm);
           });
-        return { strings: allows(false), wasm: allows(true) };
+        // nor a string at all where script takes a trusted type: a worklet's
+        // global has no `trustedTypes` to make one with (Trusted Types, 4.8)
+        const trusted = enforced.some((directives) =>
+          directives.get('require-trusted-types-for')?.includes("'script'"),
+        );
+        return { strings: !trusted && allows(false), wasm: allows(true) };
       },
     }));
   }
@@ -5956,7 +5974,7 @@ export class DomHost {
     origin: () => this._cspSelf(),
     referrer: () => this.referrer,
     status: () => (/^https?:/i.test(this.url) ? 200 : 0),
-    tell: (v, target) => this._tellViolation(v, target),
+    tell: (v, target) => this._tellViolation(v, target, this.document),
     send: (url, body, type) => this._sendReport(url, body, type),
     endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
     // at once where nothing of the page's is running, so the next script is
@@ -6947,11 +6965,52 @@ export class DomHost {
    * (`DomShared.live`). A drawing with nothing to change it stays a picture,
    * which `object-fit` reaches and a mount over the box would not: one with
    * a script is live from the start, and one a page's script writes into is
-   * from then on.
+   * from then on. And the document's root where it is a drawing, whose own
+   * size is the element's natural one, as it stands (CSS Images 3, 5.1).
+   * Null for an element with no document.
    */
-  framed(element: Element): boolean {
+  framed(element: Element): { live: boolean; root: Element | null } | null {
     const document = this._frames.get(element);
-    return !!document && this._s.live.has(document);
+    if (!document) return null;
+    const root = document.children.find(isElement) ?? null;
+    return {
+      live: this._s.live.has(document),
+      root: root && tagOf(root) === 'svg' ? root : null,
+    };
+  }
+
+  /** A drawing's root in an `<object>` or an `<embed>` says another size:
+   *  told as a change of an attribute nothing has, which sizes the element's
+   *  box by it. */
+  private _objectSized(doc: Document, change: HtmlChange): void {
+    if (
+      change.type !== 'attributes' ||
+      !SVG_SIZED_BY.has((change.attributeName ?? '').toLowerCase()) ||
+      (change.target as Element).parent !== doc
+    ) {
+      return;
+    }
+    const frame = this._frameOf.get(doc);
+    if (frame && this._s.live.has(doc)) this._sizeAnew(frame);
+  }
+
+  private _sizeAnew(frame: Element): void {
+    if (!this._loadsFrame(frame)) return;
+    this._tell(frame, {
+      type: 'attributes',
+      target: frame,
+      attributeName: '-rx-framed',
+    });
+  }
+
+  /** `frame` shows `doc` from here on. An `<object>` or an `<embed>` that
+   *  was the size of the drawing it showed is that no more. */
+  private _showDocument(frame: Element, doc: Document): void {
+    const sized =
+      (frame.name === 'object' || frame.name === 'embed') &&
+      this.framed(frame)?.root;
+    this._frames.set(frame, doc);
+    if (sized) this._sizeAnew(frame);
   }
 
   /** A placeholder canvas's bitmap is `width` by `height` now
@@ -11991,6 +12050,7 @@ export class DomHost {
         // sanitized before any of it is in the document, where a sanitizer
         // was named (HTML 8.6, "sanitize")
         if (typeof d === 'string') kids = this._sanitized(kids, d);
+        this._judgeSet(parent, kids);
         // and with `runScripts`, its scripts unmarked, to run as they go
         // in: but one the parse left with no end tag, which stays started
         // (HTML 13.2.6.4.8)
@@ -12024,6 +12084,7 @@ export class DomHost {
             ? null
             : around;
         const kids = this._parseIn(context, text(c));
+        this._judgeSet(node, kids);
         // `outerHTML`'s: the element replaced by the fragment, as one change
         // (HTML 8.5.1, "replace a child with a fragment"), which an observer
         // hears as one record
@@ -20536,6 +20597,7 @@ export class DomHost {
         size,
         this._documentBase(at),
         this.encodingOfDocument(at),
+        frame,
         !!((this._s.sandboxes.get(at) ?? 0) & SB_SCRIPTS),
       ) ?? null;
     if (view) this._viewlessViews.set(at, { view, ...size });
@@ -21001,6 +21063,7 @@ export class DomHost {
       this._changes.push(change);
       return;
     }
+    if (this._xml.has(doc)) this._objectSized(doc, change);
     if (this._s.drawn.has(doc)) {
       let list = this._s.changes.get(doc);
       if (!list) this._s.changes.set(doc, (list = []));
@@ -21897,7 +21960,7 @@ export class DomHost {
     // 7.3.1.2)
     setQuirksDocument(doc, true);
     this._keepFocusIn(frame, doc);
-    this._frames.set(frame, doc);
+    this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
     this._takeContainer(frame, doc);
     this._s.sandboxes.set(doc, this._frameSandbox(frame));
@@ -23239,7 +23302,7 @@ export class DomHost {
     const owed = !realm && this._waitsForView(frame);
     if (owed) this._loadsOwed.set(doc, loaded);
     this._keepFocusIn(frame, doc);
-    this._frames.set(frame, doc);
+    this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
     this._takeContainer(frame, doc);
     this._frameAt.set(frame, address);
@@ -24132,6 +24195,20 @@ export class DomHost {
         }
         if (el.name === 'style') {
           this._contextlessStyle(el);
+          // judged as it goes in (HTML 4.2.6, "update a style block"), a
+          // shadow tree's as much as the document's, which a page waits to
+          // hear of: left to whatever next read the document's sheets, one in
+          // a closed tree was told of by nothing
+          if (
+            this.csp.policies.length &&
+            tagOf(el) === 'style' &&
+            isStyleOrScript(el) &&
+            styleIsCss(el) &&
+            DomUtils.textContent(el) &&
+            this._isDocument(shadowIncludingRoot(el))
+          ) {
+            this._styleSheetAllowed(el);
+          }
           continue;
         }
         // a `content-language` pragma sets the document's language as it
@@ -24999,6 +25076,13 @@ export class DomHost {
       judged.set(key, allowed);
     }
     return allowed;
+  }
+  /** And of what a page's markup made, `innerHTML`'s, put in at `parent`: a
+   *  violation is told of where the page set it, and not of where something
+   *  came to run it. */
+  private _judgeSet(parent: AnyNode, kids: readonly AnyNode[]): void {
+    if (!this.csp.policies.length) return;
+    if (this._ownerOf(parent) === this.document) this._judgeMade(kids);
   }
   /** The `on…` attributes of what the parser made, judged as they were set
    *  there. */
@@ -26374,10 +26458,13 @@ export class DomHost {
    *  policy in its head says (WPT's `inline-style-attribute-on-html`). */
   private _policedBefore(el: Element): boolean {
     if (this.csp.policies.some((p) => p.source !== 'meta')) return true;
+    // an element in a shadow tree is where its host is, since a `<meta>` is
+    // before nothing in another tree: a style put in one was held by none
+    const stands = outermostHost(el);
     // domutils answers where its first node is from its second: PRECEDING
     // is a `<meta>` before the element, which never holds it
     return this._cspMetas.some(
-      (meta) => DomUtils.compareDocumentPosition(meta, el) & 2,
+      (meta) => DomUtils.compareDocumentPosition(meta, stands) & 2,
     );
   }
   /** The `<meta>` policies the parser has put in the head: those before
@@ -26429,19 +26516,47 @@ export class DomHost {
     return originOf(this.url) || 'null';
   }
 
+  /** The violations told once the scripts the document's parse met have run,
+   *  while they are held (`holdViolations`). */
+  private _violationsHeld: (() => void)[] | null = null;
+  /** A frame's document is parsed whole before any of its scripts run, and
+   *  its images are asked for with them still to come: what a policy refused
+   *  of those is held until they have, as a script before the image is
+   *  listening by the time a browser asks for it (WPT's
+   *  inheritance/iframe-srcdoc-inheritance). */
+  holdViolations(held: boolean): void {
+    const told = this._violationsHeld;
+    if (held === !!told) return;
+    this._violationsHeld = held ? [] : null;
+    for (const tell of told ?? []) setTimeout(tell, 0);
+  }
+
   /** A violation told to the page a task later (CSP 3, 5.3, step 2): at its
    *  element, which the page fires it at where it is in its document, or at
    *  the document. */
-  private _tellViolation(v: CspViolation, target: Element | null): void {
+  private _tellViolation(
+    v: CspViolation,
+    target: Element | null,
+    /** The document whose policy it is, where one it left is no target of
+     *  it: told of an element moved into a frame since, it is the
+     *  document's (CSP 3, 5.5, "report a violation", step 3). */
+    of: Document | null = null,
+  ): void {
     const id = target ? this.idOf(target) : 0;
     // what the document refused before its realm came is told once it has
     const tell = (tries: number): void => {
       if (this._disposed) return;
+      if (this._violationsHeld) {
+        this._violationsHeld.push(() => tell(0));
+        return;
+      }
       if (!this.entries) {
         if (tries < 500) setTimeout(() => tell(tries + 1), 10);
         return;
       }
-      this.entries.call('__cspViolation', [JSON.stringify(v), id]);
+      const left = of && target && shadowIncludingRoot(target) !== of;
+      const at = left ? 0 : id;
+      this.entries.call('__cspViolation', [JSON.stringify(v), at]);
     };
     setTimeout(() => tell(0), 0);
   }
@@ -28713,6 +28828,8 @@ export class DomHost {
         this._ownImage(url),
       );
     }
+    const answered = this._mediaClean.get(el);
+    if (answered !== undefined) return answered;
     if (el.attribs.crossorigin !== undefined) return true;
     const way = this._mediaWay.get(el) ?? [this._resolve(el.attribs.src ?? '')];
     return way.every((url) => this._ownImage(url));
@@ -28977,6 +29094,9 @@ export class DomHost {
   private _markTiming(
     clock: ResourceClock,
     context: Omit<ResourceContext, 'origin'>,
+    /** The document of this realm's that fetched it, where that is a
+     *  frame's. */
+    doc: Document = this.document,
   ): void {
     if (this._disposed) return;
     // an entry is a page's record of a fetch, and nothing the fetch itself
@@ -28984,9 +29104,9 @@ export class DomHost {
     try {
       const record = resourceEntry(clock, {
         ...context,
-        origin: this._origin(),
+        origin: this._originOfDocument(doc),
       });
-      if (record) this._entryMade(record);
+      if (record) this._entryMade(record, 0, doc);
     } catch (error) {
       this._seams.log('warn', `A resource timing entry was not made: ${error}`);
     }
@@ -28999,7 +29119,11 @@ export class DomHost {
 
   /** A resource timing entry told, its times moved from `later` before this
    *  thread's clock to the realm's own. */
-  private _entryMade(record: ResourceEntryRecord, later = 0): void {
+  private _entryMade(
+    record: ResourceEntryRecord,
+    later = 0,
+    doc: Document = this.document,
+  ): void {
     const moved = later - this.clockFrom;
     if (moved) {
       for (const key of ENTRY_TIMES) {
@@ -29007,7 +29131,10 @@ export class DomHost {
         if (record[key]) record[key] = Math.max(record[key] + moved, 0.005);
       }
     }
-    this.entries?.call('__resourceTiming', [record]);
+    this.entries?.call('__resourceTiming', [
+      record,
+      doc === this.document ? 0 : this.idOf(doc),
+    ]);
   }
 
   /** A resource the document's host fetched for it, timed as it went
@@ -29015,7 +29142,13 @@ export class DomHost {
   resourceTimed(
     clock: ResourceClock,
     context: Omit<ResourceContext, 'origin'>,
+    /** A frame's document with no realm of its own, which asked for it. */
+    frame?: Document,
   ): void {
+    if (frame) {
+      this._markTiming(clock, context, frame);
+      return;
+    }
     // a preload a render-blocking sheet or script took up is that one's
     // fetch, and blocks as it does
     if (
@@ -29316,30 +29449,23 @@ export class DomHost {
    *  null where none controls the document, or the worker lets it go to
    *  the network. */
   private async _mediaFromWorker(
-    url: string,
-    destination: string,
+    request: PageRequest,
     signal: AbortSignalLike,
   ): Promise<FetchResponse | null> {
-    if (!this.serviceClient?.controlled || !/^https?:/i.test(url)) return null;
-    const request: PageRequest = {
-      url,
-      method: 'GET',
-      headers: [
-        ['accept', '*/*'],
-        ['range', 'bytes=0-'],
-      ],
-      body: null,
-      mode: 'no-cors',
-      credentials: 'include',
-      destination,
-      uaHeaders: ['range'],
-    };
+    if (!this.serviceClient?.controlled || !/^https?:/i.test(request.url)) {
+      return null;
+    }
     const answered = await this.serviceClient.fetch(
       this._forWorker(request),
       signal,
     );
     if (!answered) return null;
-    if (answered.type === 'opaqueredirect') {
+    // an opaque answer is no answer to a CORS request (Fetch 4.3, "HTTP
+    // fetch", step 5.5): a video with a `crossorigin` fails to load by one
+    if (
+      answered.type === 'opaqueredirect' ||
+      (answered.type === 'opaque' && request.mode !== 'no-cors')
+    ) {
       release(answered);
       throw new TypeError('Failed to fetch');
     }
@@ -29348,6 +29474,7 @@ export class DomHost {
 
   private _mediaFetch(el: Element, load: number, url: string): void {
     this._mediaFetches.get(el)?.abort();
+    this._mediaClean.delete(el);
     const controller = new AbortController();
     this._mediaFetches.set(el, controller);
     const id = this.idOf(el);
@@ -29360,6 +29487,7 @@ export class DomHost {
     const run = async (): Promise<void> => {
       // held to `media-src` before it is asked for (CSP 3, 4.1.2)
       const destination = tagOf(el) === 'audio' ? 'audio' : 'video';
+      const cors = corsSetting(el.attribs.crossorigin);
       this.cspScan(el);
       // sent securely where the document's policies upgrade insecure
       // requests (Fetch 4.1, main fetch, step 4), and where it is mixed
@@ -29409,8 +29537,28 @@ export class DomHost {
         this._markTiming(clock, {
           name: first,
           initiatorType: tagOf(el),
-          mode: 'no-cors',
+          mode: cors ? 'cors' : 'no-cors',
         });
+      };
+      // a potential-CORS request by its `crossorigin` (HTML 2.5.4 and
+      // 4.8.11.5, the resource fetch algorithm), from its start, as a browser
+      // asks for a media resource, so the server answers a range it can go on
+      // with
+      const request: PageRequest = {
+        url,
+        method: 'GET',
+        headers: [
+          ['accept', '*/*'],
+          ['range', 'bytes=0-'],
+        ],
+        body: null,
+        stream: true,
+        mode: cors ? 'cors' : 'no-cors',
+        credentials: cors === 'anonymous' ? 'same-origin' : 'include',
+        redirect: 'follow',
+        destination,
+        uaHeaders: ['range'],
+        element: el,
       };
       let response: FetchResponse;
       // a `data:` or a `blob:` URL is read here, as a frame's document is:
@@ -29441,45 +29589,59 @@ export class DomHost {
           // page's `fetch` does (Fetch 4.3, "HTTP fetch"): its answer is
           // the media's, opaque or not, since only this host reads it
           const worker = await this._mediaFromWorker(
-            url,
-            destination,
+            request,
             controller.signal,
           );
-          // from its start, as a browser asks for a media resource, so the
-          // server answers a range it can go on with (HTML 4.8.11.5)
-          response =
-            worker ??
-            (await this._fetchSeam(
-              {
-                url,
-                method: 'GET',
-                headers: [
-                  ['accept', '*/*'],
-                  ['range', 'bytes=0-'],
-                ],
-                body: null,
-                stream: true,
-                // a media element's request is `no-cors`, with its cookies
-                credentials: 'include',
-                mode: 'no-cors',
-                destination,
-                nextHop,
-              },
-              controller.signal,
-            ));
+          if (cors && !worker) {
+            // each hop held to CORS, as a page's `fetch` is
+            const hops = this._hops(request);
+            let step = hops.next();
+            while (!step.done) {
+              const sent = performance.now();
+              const answered = await this._fetchSeam(
+                step.value,
+                controller.signal,
+              );
+              step = hops.next(
+                this._stamped(clock, step.value, sent, answered),
+              );
+            }
+            response = step.value;
+          } else {
+            response =
+              worker ??
+              (await this._fetchSeam(
+                {
+                  url,
+                  method: request.method,
+                  headers: request.headers,
+                  body: null,
+                  stream: true,
+                  // a media element's request is `no-cors`, with its cookies
+                  credentials: 'include',
+                  mode: 'no-cors',
+                  destination,
+                  nextHop,
+                },
+                controller.signal,
+              ));
+            clock.hops.push({
+              url: response.url || url,
+              sent: clock.start,
+              answered: performance.now(),
+              status: response.status,
+              headers: response.headers,
+            });
+          }
+          // what a canvas it is drawn in is told of it: a worker's answer by
+          // its type, whatever address it was asked for at
+          if (worker) this._mediaClean.set(el, worker.type !== 'opaque');
         } catch {
           timeIt(true);
           tell('failed');
           return;
         }
         way.push(response.url || url);
-        clock.hops.push({
-          url: response.url || url,
-          sent: clock.start,
-          answered: performance.now(),
-          status: response.status,
-          headers: response.headers,
-        });
         timeEnd = timeIt;
       }
       if (controller.signal.aborted) {
@@ -29768,7 +29930,7 @@ export class DomHost {
       if (
         !this.csp.request(
           { url: request.url, destination: request.destination ?? '' },
-          null,
+          request.element ?? null,
           hop.url === request.url ? [] : [hop.url],
         )
       ) {
@@ -30268,7 +30430,7 @@ export class DomHost {
   private _forWorker(request: PageRequest): HtmlServiceWorkerRequest {
     // the URL's credentials are the network's to send, and no worker's to
     // read
-    const { userinfo: _userinfo, ...rest } = request;
+    const { userinfo: _userinfo, element: _element, ...rest } = request;
     // its referrer as main fetch determined it before the worker heard it,
     // under its own policy or its client's, which its `referrerPolicy` then
     // says (Fetch 4.1, steps 8 and 9): handed the client's address as it

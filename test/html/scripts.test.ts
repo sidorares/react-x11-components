@@ -14374,6 +14374,77 @@ test("a point of elementFromPoint is of the asked document's viewport: a frame's
   );
 });
 
+test('a media element with a crossorigin asks for its source by CORS, and fails to load what no CORS lets it have', async () => {
+  // WPT's fetch/metadata element-video and fetch-canvas-tainting-video:
+  // every media request was `no-cors`, whatever the element said
+  const clip = mp4(4, 320, 240, 1000);
+  const asked: string[] = [];
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'function load(url, cors) { return new Promise(function (go) {' +
+      '  var v = document.createElement("video");' +
+      '  if (cors !== null) v.setAttribute("crossorigin", cors);' +
+      '  v.onloadedmetadata = function () { go("loaded"); };' +
+      '  v.onerror = function () { go("error " + v.error.code); };' +
+      '  v.src = url; }); }' +
+      'var r = [];' +
+      '[["https://other.test/plain.mp4", null], ["https://other.test/plain.mp4", ""],' +
+      ' ["https://other.test/open.mp4", ""], ["https://other.test/named.mp4", "use-credentials"],' +
+      ' ["own.mp4", ""], ["moved.mp4", ""]].reduce(function (before, one) {' +
+      '  return before.then(function () { return load(one[0], one[1]); })' +
+      '    .then(function (said) { r.push(said); });' +
+      '}, Promise.resolve()).then(function () {' +
+      '  document.getElementById("out").textContent = r.join(", "); });' +
+      '</script>',
+    {
+      network: true,
+      answer: (request) => {
+        if (!request.url.endsWith('.mp4')) return null;
+        const name = request.url.split('/').pop()!;
+        asked.push(`${name} ${request.mode} ${request.credentials}`);
+        const origin = new URL(PAGE).origin;
+        const moved = name === 'moved.mp4';
+        return {
+          url: request.url,
+          status: moved ? 302 : 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [
+            ['content-type', 'video/mp4'],
+            ['content-length', String(clip.length)],
+            ...(moved ? [['location', 'https://other.test/plain.mp4']] : []),
+            ...(name === 'open.mp4'
+              ? [['access-control-allow-origin', '*']]
+              : []),
+            ...(name === 'named.mp4'
+              ? [
+                  ['access-control-allow-origin', origin],
+                  ['access-control-allow-credentials', 'true'],
+                ]
+              : []),
+          ] as [string, string][],
+          body: '',
+          bytes: clip,
+        };
+      },
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'loaded, error 4, loaded, loaded, loaded, error 4',
+    doc.logs.join('\n'),
+  );
+  assert.deepStrictEqual(asked, [
+    'plain.mp4 no-cors include',
+    'plain.mp4 cors omit',
+    'open.mp4 cors omit',
+    'named.mp4 cors include',
+    'own.mp4 cors include',
+    'moved.mp4 cors include',
+    'plain.mp4 cors omit',
+  ]);
+});
+
 test("a trusted event no listener has is heard by its legacy name, and a script's is not", async () => {
   const doc = await hosted(
     '<style>@keyframes k{from{opacity:0}to{opacity:1}}' +
@@ -27858,6 +27929,40 @@ metric(
 );
 
 metric(
+  "a highlight's underline goes under the text where the element's does: on a vertical line, and where text-underline-position says so",
+  async () => {
+    // WPT's custom-highlight-logical-metrics-002, whose reference is the
+    // element's own underline
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/40px sans-serif }' +
+        ' p { margin: 0 }' +
+        ' ::highlight(lines), .r { text-decoration: underline #008000 2px }' +
+        ' .far::highlight(lines), .r.far { text-underline-offset: 6px }' +
+        ' .v { writing-mode: vertical-lr; height: 100px }' +
+        ' .u { text-underline-position: under }</style>' +
+        '<p id="t1" class="v">one two</p><p id="r1" class="v r">one two</p>' +
+        '<p id="t2" class="v far">one two</p>' +
+        '<p id="r2" class="v r far">one two</p>' +
+        '<p id="t3" class="u">one two</p><p id="r3" class="u r">one two</p>' +
+        '<p id="out"></p><script>' +
+        'var h = new Highlight();' +
+        'for (var id of ["t1", "t2", "t3"]) {' +
+        '  var r = new Range(); var p = document.getElementById(id);' +
+        '  r.setStart(p.firstChild, 0); r.setEnd(p.firstChild, 7); h.add(r); }' +
+        'CSS.highlights.set("lines", h);' +
+        'document.getElementById("out").textContent = "set";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === 'set');
+    await settle(40);
+    assert.equal(await differing(doc, 't1', 'r1'), 0, 'vertical');
+    assert.equal(await differing(doc, 't2', 'r2'), 0, 'as far from it');
+    assert.equal(await differing(doc, 't3', 'r3'), 0, 'under');
+    assert.notEqual(await differing(doc, 't1', 't2'), 0, 'the two differ');
+  },
+);
+
+metric(
   'a change that turns a ::highlight() rule on paints its text again in the new look',
   async () => {
     // the class tests only a highlight's rule, and restyles no element
@@ -36896,6 +37001,32 @@ test('an offline context’s sources its render reaches the end of hear ended, i
   assert.equal(
     await settled(doc, 'out', (t) => t !== '', 15000),
     'a|b|complete',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a worklet compiles no string where its document requires a trusted type of script, having no trustedTypes to make one with', async () => {
+  // WPT's audioworklet-trusted-types-eval-blocked
+  const doc = await hosted(
+    "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self' 'unsafe-inline' 'unsafe-eval'; require-trusted-types-for 'script'\">" +
+      '<p id="out"></p><script>' +
+      'var ctx = new OfflineAudioContext(1, 128, 44100);' +
+      'function made(name) { try { new AudioWorkletNode(ctx, name); return "made"; } catch (e) { return e.name; } }' +
+      'ctx.audioWorklet.addModule("evals.js").then(function () {' +
+      '  document.getElementById("out").textContent = made("evaled") + "|" + made("refused");' +
+      '});' +
+      '</script>',
+    {
+      scripts: {
+        'https://example.test/dir/evals.js':
+          'try { eval("1"); registerProcessor("evaled", class {}); }' +
+          ' catch (e) { registerProcessor("refused", class {}); }',
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'InvalidStateError|made',
     doc.logs.join('\n'),
   );
 });

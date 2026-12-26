@@ -349,6 +349,7 @@ import {
   copyStyle,
   inherit,
   isItemStyle,
+  marksInside,
   physicalDeclarations,
   preferredSchemeOf,
   sameComputedOverflow,
@@ -635,6 +636,7 @@ import { SpriteStore, SurfaceCache, newSurface } from './surfaces.js';
 import { FilterStore } from './filters.js';
 import type { SurfaceLike } from './surfaces.js';
 import {
+  contentAreaOf,
   faceExtentOf,
   faceLineHeight,
   fadeRun,
@@ -815,6 +817,7 @@ import {
   namedBy,
   namersOf,
   SvgDrawing,
+  svgIntrinsics,
 } from './svg.js';
 import {
   around,
@@ -1043,9 +1046,12 @@ export interface HtmlViewProps {
   canvasImage?: (element: Element) => unknown | null;
   canvasOpaque?: (element: Element) => boolean;
   canvasLayer?: (element: Element) => { readonly surface: unknown } | null;
-  /** Whether an `<object>` or an `<embed>` shows its document as it stands,
-   *  over its box, where an image of it could otherwise be drawn. */
-  framed?: (element: Element) => boolean;
+  /** The document an `<object>` or an `<embed>` holds: whether it is shown
+   *  as it stands, over its box, where an image of it could otherwise be
+   *  drawn, and its root where that is a drawing, whose size the box is. */
+  framed?: (
+    element: Element,
+  ) => { readonly live: boolean; readonly root: Element | null } | null;
   /** Whether a `<canvas>` is its fallback content (`BuildOptions`). */
   canvasFallback?: boolean;
   /** The parsed document, once per parse — the DOM handle. */
@@ -2738,11 +2744,20 @@ export class HtmlViewNode extends Node {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
+    /** The element the document is shown in. */
+    frameElement: Element | undefined,
     canvasFallback: boolean,
   ): HtmlViewNode {
     HtmlViewNode.viewlessMade += 1;
     return this._detached(
-      { source: '', document, baseUrl, charset, canvasFallback },
+      {
+        source: '',
+        document,
+        baseUrl,
+        charset,
+        frameElement,
+        canvasFallback,
+      },
       this._props().onResource,
       size,
     );
@@ -2826,6 +2841,7 @@ export class HtmlViewNode extends Node {
       | 'contentType'
       | 'baseUrl'
       | 'charset'
+      | 'frameElement'
       | 'canvasFallback'
     >,
     onResource: HtmlViewProps['onResource'],
@@ -2855,8 +2871,13 @@ export class HtmlViewNode extends Node {
       width: size.width * s,
       height: size.height * s,
     };
+    node._viewless = true;
     return node;
   }
+
+  /** Whether no window draws this view (`viewlessOf`): its viewport is the
+   *  size it was made at, where another with no pane has the window's. */
+  private _viewless = false;
 
   // --- units ----------------------------------------------------------------
   //
@@ -7172,6 +7193,7 @@ export class HtmlViewNode extends Node {
       if (frame > 0) return frame;
       break;
     }
+    if (this._viewless && this.abs.height > 0) return this.abs.height;
     const root = this.root;
     const height = root?.abs?.height;
     return height && height > 0 ? height : 600;
@@ -8225,7 +8247,10 @@ export class HtmlViewNode extends Node {
           imageBroken: (el) => this._imageBroken(el),
           holdsDocument: (el) =>
             this._resources.holdsDocument(imageUrlOf(el) ?? ''),
-          framed: (el) => this._props().framed?.(el) ?? false,
+          framed: (el) => this._props().framed?.(el)?.live ?? false,
+          rootFills: /^(?:object|embed)$/.test(
+            this._props().frameElement?.name ?? '',
+          ),
           canvasFallback: this._props().canvasFallback,
           sizePending: (el) => this._sizePending(el),
           urlSize: (url, style) =>
@@ -10009,6 +10034,12 @@ export class HtmlViewNode extends Node {
     const own = style ?? this._tree?.styles.get(el)?.style;
     const stored = !!own && storedAsWritten(own);
     if (!choosesSource(el)) {
+      // the drawing a script may have changed since its image was read
+      const root =
+        el.name === 'object' || el.name === 'embed'
+          ? this._props().framed?.(el)?.root
+          : null;
+      if (root) return svgIntrinsics(root);
       return this._resources.imageSize(imageUrlOf(el) ?? '', stored);
     }
     const shown = this._images.shown(el);
@@ -18661,7 +18692,7 @@ export class HtmlViewNode extends Node {
       cascade.markerComputedStyle(element, style),
     );
     const read = cssomStyle(own, this._scale, null);
-    const inside = style.listStylePosition === 'inside';
+    const inside = marksInside(style);
     read.display = inside ? 'inline' : 'block';
     const marker = inside ? null : this._boxOf(tree, element)?.marker;
     let size: [number, number] | null = null;
@@ -32201,7 +32232,7 @@ function fragmentHeights(box: Box, bands: Rect[], fonts: FontsLike): void {
   let block = box.parent;
   while (block && !block.lines) block = block.parent;
   if (!block?.lines?.length) return;
-  const face = faceExtentOf(fonts, box.style);
+  const face = contentAreaOf(fonts, box.style);
   const byTop = new Map<number, LineBox>();
   for (const line of block.lines) byTop.set(line.y, line);
   for (let i = 0; i < bands.length; i += 1) {
