@@ -387,7 +387,7 @@ export function collapseBackgrounds<
 
 /** Declarations with a shorthand's longhands written as it, where the
  *  first of them stood; as they came where it does not say them. */
-function collapsed<
+export function collapsed<
   D extends { prop: string; value: string; important: boolean },
 >(
   declarations: readonly D[],

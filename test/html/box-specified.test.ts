@@ -347,6 +347,37 @@ test('a transform list is written as Chromium writes it', () => {
   assert.strictEqual(specifiedValue('transform', 'scale(1px)'), null);
 });
 
+test('line-clamp and -webkit-line-clamp are shorthands, written from their longhands', () => {
+  // CSS Overflow 4, 5.1; WPT's line-clamp-valid, -invalid and
+  // webkit-line-clamp-valid
+  for (const [value, want] of [
+    ['none', 'none'],
+    ['6', '6'],
+    ['ellipsis', 'auto'],
+    ['"  etc. "', 'auto "  etc. "'],
+    ['no-ellipsis 10', '10 no-ellipsis'],
+    ['8 ellipsis', '8'],
+    ['ellipsis AUTO 3', '3 auto'],
+    ['no-ellipsis -webkit-legacy', 'auto no-ellipsis -webkit-legacy'],
+    ['3 ellipsis auto -webkit-legacy', '3 auto -webkit-legacy'],
+    ['0', null],
+    ['none 2', null],
+    ['3 none', null],
+    ['-webkit-legacy', null],
+    ['3 4', null],
+    ['ellipsis no-ellipsis', null],
+  ]) {
+    assert.strictEqual(specifiedValue('line-clamp', value!), want, value!);
+  }
+  assert.strictEqual(specifiedValue('-webkit-line-clamp', '6'), '6');
+  assert.strictEqual(specifiedValue('-webkit-line-clamp', '6 auto'), null);
+  assert.deepStrictEqual(expandShorthand('-webkit-line-clamp', '2'), [
+    ['max-lines', '2'],
+    ['block-ellipsis', 'ellipsis'],
+    ['continue', '-webkit-legacy'],
+  ]);
+});
+
 test('animation-range sets its two ends, and each is written as Chromium writes it', () => {
   // Scroll-driven Animations 1, 5.3: a lone name runs to its own end
   assert.deepStrictEqual(expandShorthand('animation-range', 'cover'), [
