@@ -9110,6 +9110,22 @@ function pieceRules(
   };
 }
 
+/** Whether all a box draws of its own is its background colour, out to its
+ *  corners. */
+function oneColour(box: Box): boolean {
+  const { style } = box;
+  return (
+    style.backgroundImage === null &&
+    style.backgroundGradient === null &&
+    style.backgroundImages === null &&
+    style.backgroundClip === 'border-box' &&
+    style.boxShadow === null &&
+    style.borderImage.source === null &&
+    style.borderRadius.every((r) => r === 0) &&
+    !(box.borderTop + box.borderRight + box.borderBottom + box.borderLeft > 0)
+  );
+}
+
 /** Whether a matrix keeps a rectangle's sides level with the page's. */
 function squareOn([a, b, c, d]: Matrix): boolean {
   return (b === 0 && c === 0) || (a === 0 && d === 0);
@@ -9223,12 +9239,21 @@ function paintColumnPieces(
       paintShadows(ctx, frame, options, false);
       ctx.restore();
     }
-    ctx.save();
-    ctx.beginPath();
     // through a matrix that turns the box its own edges are half covered
     // pixels, which a clip along them would halve again: the cut is only
-    // where a break is
+    // where a break is, and a box of one colour is filled a piece at a time
     const past = options.matrix && !squareOn(options.matrix) ? 1 : 0;
+    if (past && !rules && oneColour(box)) {
+      paintLayers(
+        ctx,
+        pieceFrame(box, piece),
+        options,
+        frameImages(ctx, frame, options),
+      );
+      continue;
+    }
+    ctx.save();
+    ctx.beginPath();
     const over = past && piece.y <= piece.wholeY + 0.5 ? past : 0;
     const under =
       past && piece.y + piece.height >= piece.wholeY + piece.wholeHeight - 0.5
