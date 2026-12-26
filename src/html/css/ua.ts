@@ -252,7 +252,7 @@ small { font-size: 0.83em; }
 big { font-size: 1.17em; }
 sub { vertical-align: sub; font-size: 0.75em; }
 sup { vertical-align: super; font-size: 0.75em; }
-mark { background-color: #fff2a8; color: #1a1a1a; }
+mark { background-color: Mark; color: MarkText; }
 /* the text a URL's text directive names, \`#:~:text=…\` (CSS Pseudo 4's UA
    sheet), lit as a highlight is (\`text-fragments.ts\`) */
 ::target-text { background-color: Mark; color: MarkText; }
