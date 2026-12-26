@@ -547,6 +547,10 @@ function FrameDocument({
       // events, which its realm hears at its rendering update, the page's
       // where it has none of its own (`InternalHtmlProps`)
       ...({
+        // its parse waits at each script that blocks it, and constructs the
+        // custom elements its page defined, as a page's does
+        _onParserBlocked: scripts._onParserBlocked,
+        _parserCustom: scripts._parserCustom,
         _sandbox: sandbox,
         _embedderScheme: scheme,
         _preferredScheme: preferred,
