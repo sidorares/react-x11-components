@@ -42110,6 +42110,8 @@ export function installDom(
     /** And what of it its visual viewport is, less its classic scrollbars,
      *  where something hears that resized. */
     shown: number[] | null;
+    /** Whether a read since found it another size. */
+    barred: boolean;
     /** And its device pixels a CSS pixel, which a `zoom` on its frame
      *  changes with its size as it was. */
     dpr: number;
@@ -42156,6 +42158,7 @@ export function installDom(
       visual: null,
       size: null,
       shown: null,
+      barred: false,
       dpr: 0,
       media: '',
       lists: [],
@@ -42331,9 +42334,12 @@ export function installDom(
       const shows = heard(v.visual, 'resize')
         ? visualSizeOf(v, [width, height])
         : null;
-      v.shown = shows;
       const barred =
-        !!saw && !!shows && (saw[0] !== shows[0] || saw[1] !== shows[1]);
+        !!saw &&
+        !!shows &&
+        (v.barred || saw[0] !== shows[0] || saw[1] !== shows[1]);
+      v.shown = shows;
+      v.barred = false;
       if (was && (was[0] !== width || was[1] !== height || zoomed)) {
         fireTrusted(v.target, 'resize');
         if (v.visual) fireTrusted(v.visual, 'resize');
@@ -48540,14 +48546,21 @@ export function installDom(
     /** The viewport it is of: the page's, or a frame's (`visualOf`). */
     _of: Viewport | null = null;
     get width(): number {
-      return this._of?.frame
-        ? visualSizeOf(this._of)[0]
-        : viewport().width - barRoom(document)[0];
+      return this._size()[0];
     }
     get height(): number {
-      return this._of?.frame
-        ? visualSizeOf(this._of)[1]
-        : viewport().height - barRoom(document)[1];
+      return this._size()[1];
+    }
+    _size(): number[] {
+      const v = this._of ?? ownViewport;
+      const { width, height } = v.frame ? { width: 0, height: 0 } : viewport();
+      const size = visualSizeOf(v, v.frame ? undefined : [width, height]);
+      // a read lays the document out, so a scrollbar it finds come or gone
+      // is told of at the next frame, whatever happens to it by then
+      if (v.shown && (v.shown[0] !== size[0] || v.shown[1] !== size[1])) {
+        v.barred = true;
+      }
+      return size;
     }
     get offsetLeft(): number {
       return 0;

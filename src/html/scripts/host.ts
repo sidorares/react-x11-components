@@ -14689,9 +14689,7 @@ export class DomHost {
       'viewportBars',
       function (op, a, b, c, d) {
         this.flush();
-        const room = barRoomOf(
-          a ? this._s.drawn.get(this._node(a) as Document) : this._handle,
-        );
+        const room = barRoomOf(a ? this._drawing(this._node(a)) : this._handle);
         return room.width || room.height ? `${room.width},${room.height}` : '';
       },
     ],

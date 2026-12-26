@@ -5697,7 +5697,13 @@ function layoutBoxAt(
   // sibling's collapse, which is exactly where an escaped margin goes.
   // Kept as a strut too, for the next sibling's margins to collapse with
   // all of the ones it came to rather than with their sum.
-  if (flow.hanging.pos || flow.hanging.neg) {
+  // Not out of a quirks-mode body stretched past what it holds, whose last
+  // margin is then inside it (`quirkFill`).
+  const past =
+    quirkHeights.any &&
+    box.height > withFloats + box.verticalExtra + 0.01 &&
+    quirkFill(box) !== null;
+  if (!past && (flow.hanging.pos || flow.hanging.neg)) {
     const bottom = join(flow.hanging, box.marginBottom);
     box.bottomStrut = bottom;
     box.marginBottom = marginOf(bottom);
