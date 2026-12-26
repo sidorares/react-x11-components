@@ -269,8 +269,9 @@ test("a press on a classic bar's track pages what it scrolls and a drag of its t
   const target = el as unknown as DrawnNode;
   const box = findById(el.document, 's') as never;
   const pane = (): number => {
-    let at = target.parent as unknown as { scrollY?: number; parent: never };
-    while (typeof at.scrollY !== 'number') at = at.parent;
+    type Pane = { scrollY: number; isScroller?(): boolean; parent: Pane };
+    let at = target.parent as unknown as Pane;
+    while (!at.isScroller?.()) at = at.parent;
     return at.scrollY;
   };
   const at = (x: number, y: number) => ({
