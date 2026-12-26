@@ -1490,10 +1490,9 @@ metric(
       assert.ok(Math.abs(got - want) < 0.6, `${what}: ${got}, not ${want}`);
     near(at('a', 'c'), 100, 'from the left');
     // a tab is at the paragraph's level (UAX #9, L1), so its words are
-    // either side of it the paragraph's way: the second starts, at its
-    // left, a letter short of the stop 100px from the right
-    const letter = at('a', 'b') - at('a', 'a');
-    near(at('rtl', 'f'), 400 - 100 - letter, 'from the right');
+    // either side of it the paragraph's way, and it ends at the stop 100px
+    // from the right, where the caret after it is
+    near(at('rtl', 'f'), 400 - 100, 'from the right');
     // in an isolate that reads right to left the tab stays before the
     // number (WPT's bidi-tab-001)
     near(at('iso', '7'), 100, 'before the number');
