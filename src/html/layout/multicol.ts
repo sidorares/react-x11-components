@@ -4652,6 +4652,12 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     }
   }
   const was = { x: box.x, y: box.y, width: box.width, height: box.height };
+  // The columns leave a box they cut, and what it holds, other than its own
+  // layout did, so a flex box or a grid laid out again keeps no layout of it
+  // as an item: its width was the one around its pieces, and each piece was
+  // that wide the next time (WPT's css-break/flexbox/multi-line-row-flex-
+  // fragmentation-056 and -057, multi-line-column-flex-fragmentation-046)
+  if (span) box.layoutSerial = -Math.abs(box.layoutSerial);
   // A box whose height is not what it holds came to — one of its own, or
   // one its content runs out of — is that tall across its pieces, the room
   // a break leaves at a column's foot taken out of it, as Blink consumes
