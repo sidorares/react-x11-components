@@ -16343,6 +16343,33 @@ test("a window's document is referred by what sent the window there, and a tab o
   );
 });
 
+test("MathML's <a> has the members of a link, each a TypeError off an element, and is written as an object", async () => {
+  // WPT's mathml/idlharness: `href` is no stringifier there, as it is of an
+  // HTML <a>, and a member read off the prototype asked the host for no node
+  const doc = await hosted(
+    `<math><a id="m" href="b" target="t"></a></math><p id="out"></p>
+     <script>
+       const m = document.getElementById('m');
+       const kind = Object.getPrototypeOf(m);
+       const thrown = (run) => { try { return String(run()); } catch (e) { return e.name; } };
+       m.rel = 'noopener';
+       document.getElementById('out').textContent = [
+         m.href, m.target, m.getAttribute('rel'), String(m),
+         thrown(() => kind.href), thrown(() => kind.target),
+         thrown(() => { kind.href = 'c'; }),
+         thrown(() => Object.getOwnPropertyDescriptor(kind, 'rel').get.call({})),
+       ].join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'https://example.test/dir/b t noopener [object MathMLAnchorElement]' +
+      ' TypeError TypeError TypeError TypeError',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a file input set to a FileList holds the File objects it was given, which its entry list hands back', async () => {
   // HTML 4.10.5.4 and 4.10.21.4 (WPT's constructing-form-data-set): the
   // files were made again from what the host held, and another File came
