@@ -250,6 +250,8 @@ interface Registry {
   /** The ones whose file is a variable font with a `wght` or a `wdth`
    *  axis, and the axes. */
   axes: Map<string, FileAxes>;
+  /** The names registered over a file that draws in colour (`hasColour`). */
+  colour: Set<string>;
   /** Faces being loaded, by `faceKey`, so a second document waits for the
    *  first document's request rather than making its own. */
   pending: Map<string, Promise<boolean>>;
@@ -268,12 +270,40 @@ function registryOf(app: object): Registry {
       ready: new Set(),
       locals: new Map(),
       axes: new Map(),
+      colour: new Set(),
       pending: new Map(),
       warned: false,
     };
     REGISTRIES.set(app, registry);
   }
   return registry;
+}
+
+/** A family list as each presentation of an emoji is looked for in it
+ *  (`WebFonts.presented`). */
+export interface Presented {
+  emoji: string;
+  text: string;
+}
+
+/** The tables a font keeps glyphs drawn in colour in. */
+const COLOUR_TABLES = new Set(['COLR', 'CBDT', 'sbix', 'SVG ']);
+
+/** Whether a font file, an sfnt or a WOFF, has glyphs drawn in colour, by
+ *  its table directory. */
+export function hasColour(bytes: Uint8Array): boolean {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 12) return false;
+  const woff = view.getUint32(0) === 0x774f4646;
+  const [head, entry] = woff ? [44, 20] : [12, 16];
+  const count = view.getUint16(woff ? 12 : 4);
+  for (let i = 0; i < count; i += 1) {
+    const at = head + i * entry;
+    if (at + 4 > bytes.length) return false;
+    const tag = String.fromCharCode(...bytes.subarray(at, at + 4));
+    if (COLOUR_TABLES.has(tag)) return true;
+  }
+  return false;
 }
 
 /** A piece of a text, up to an offset in it, and the family list it is set
@@ -334,6 +364,8 @@ export class WebFonts implements FontFamilies {
   private _primaries = new Map<string, string>();
   /** A list's families, each as the list from it on (`fallbacks`). */
   private _fallbacks = new Map<string, readonly string[]>();
+  /** What `presented` came to, by list. */
+  private _presented = new Map<string, Presented | null>();
   /** Whether any loaded group has a `unicode-range` (`forText`); null for
    *  not yet asked since the faces changed. */
   private _ranged: boolean | null = null;
@@ -773,6 +805,42 @@ export class WebFonts implements FontFamilies {
         lists.push(names.slice(i).join(', '));
       }
       this._fallbacks.set(list, (known = lists));
+    }
+    return known;
+  }
+
+  /**
+   * A family list — one `map` made — as an emoji presented in colour and one
+   * presented as text are looked for in it (CSS Fonts 4, 5.3): the
+   * document's colour faces before the rest, or after them, so that a face
+   * of the other kind is taken only where none of the kind asked for has the
+   * character. Null for a list with no colour face of the document's, or
+   * with nothing else: an emoji is where the engine finds it. A name that
+   * only marks the one before it as a `local()` face's goes with that one.
+   */
+  presented(list: string): Presented | null {
+    let known = this._presented.get(list);
+    if (known === undefined) {
+      const drawn = this._app ? registryOf(this._app).colour : null;
+      const colour: string[] = [];
+      const plain: string[] = [];
+      const names = list.split(',').map((n) => n.trim());
+      let into = plain;
+      names.forEach((name, i) => {
+        if (!name) return;
+        if (i === 0 || !this._rangedAt(names, i)?.alias) {
+          into = drawn?.has(name) ? colour : plain;
+        }
+        into.push(name);
+      });
+      known =
+        colour.length && plain.length
+          ? {
+              emoji: [...colour, ...plain].join(', '),
+              text: [...plain, ...colour].join(', '),
+            }
+          : null;
+      this._presented.set(list, known);
     }
     return known;
   }
@@ -1371,6 +1439,7 @@ export class WebFonts implements FontFamilies {
     this._spaceless = null;
     this._primaries.clear();
     this._fallbacks.clear();
+    this._presented.clear();
     this._ranged = null;
     this._rangedIn.clear();
     this._fileHas.clear();
@@ -1677,6 +1746,7 @@ export class WebFonts implements FontFamilies {
       if (axes.wght || axes.wdth || axes.slnt || axes.ital) {
         registryOf(this._app!).axes.set(faceKey(face.name, face.rule), axes);
       }
+      if (hasColour(bytes)) registryOf(this._app!).colour.add(face.name);
       return null;
     } catch {
       return '';

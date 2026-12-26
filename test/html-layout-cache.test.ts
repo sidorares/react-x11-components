@@ -158,6 +158,7 @@ const other: Record<(typeof RUN_FIELDS)[number], TextRun[keyof TextRun]> = {
   slant: 'oblique',
   angle: 10,
   opticalSizing: 'none',
+  emoji: 'text',
   emphasis: 'o\u0000#000000\u0000\u25cf',
   hyphen: '=',
   variations: { wght: 300 },

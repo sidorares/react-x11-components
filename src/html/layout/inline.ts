@@ -161,6 +161,10 @@ export interface DocumentRun extends TextRun {
   /** `font-optical-sizing: none`, which ntk takes as the run's own and
    *  sets no `opsz` from the size for; absent for `auto`. */
   opticalSizing?: 'none';
+  /** How an emoji with no variation selector is presented
+   *  (`font-variant-emoji`), which picks the face it is set in where the
+   *  list has one of each (`axes.ts`); absent for `normal`. */
+  emoji?: 'text' | 'emoji' | 'unicode';
   /** An oblique's angle, in degrees (`fontStyleAngle`), which a face's
    *  `slnt` axis is set at below the layout cache (`axes.ts`); absent for
    *  any other run, and for an `oblique` that says none, which is 14deg. */
@@ -10303,6 +10307,9 @@ export function runFor(
   if (style.fontUnsaidText['font-optical-sizing'] === 'none') {
     run.opticalSizing = 'none';
   }
+  // and how its emoji are presented (CSS Fonts 4, 6.14)
+  const emoji = style.fontUnsaidText['font-variant-emoji'];
+  if (emoji) run.emoji = emoji as DocumentRun['emoji'];
   // and the language system the font shapes it in
   const language = languageSystemOf(style, el);
   if (language) run.language = language;

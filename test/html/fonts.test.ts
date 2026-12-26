@@ -2,7 +2,8 @@
 // asked for.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { act, cleanup, renderX11, screen } from 'react-x11/test';
+import { readFileSync } from 'node:fs';
+import { act, cleanup, renderX11, screen, waitFor } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
 import {
@@ -10,6 +11,7 @@ import {
   hasSmallCaps,
   runFor,
 } from '../../src/html/layout/inline.js';
+import { hasColour } from '../../src/html/fonts.js';
 import { fontAxes } from '../../src/html/layout/axes.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
@@ -314,6 +316,135 @@ test('font-size-adjust holds each face a list sets text in to its own metric', (
   assert.strictEqual(a.family, 'b, c');
   assert.ok(Math.abs((a.size as number) - 200) < 1e-9, `${a.size}`);
 });
+
+test('an emoji is looked for in the faces of its presentation first, which its variation selector says over font-variant-emoji', () => {
+  // CSS Fonts 4, 5.3 and 6.14: an engine sets a character in the first face
+  // of the list that has it, so the run is cut at each emoji the list would
+  // present otherwise (WPT's font-variant-emoji-003 and -004)
+  const seen: { text: string; family?: string }[][] = [];
+  const engine = {
+    layout(content: { text: string; family?: string }[]) {
+      seen.push(content);
+      return { lines: [], width: 0, height: 0 };
+    },
+  } as unknown as FontsLike;
+  const laid = fontAxes(engine, {
+    active: true,
+    ranged: false,
+    setting: () => null,
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+    presented: (list: string) =>
+      list === 'Body, Colour'
+        ? { emoji: 'Colour, Body', text: 'Body, Colour' }
+        : list === 'Colour, Body'
+          ? { emoji: 'Colour, Body', text: 'Body, Colour' }
+          : null,
+  });
+  const pieces = (
+    text: string,
+    family: string,
+    emoji?: 'text' | 'emoji' | 'unicode',
+  ): string[] => {
+    laid.layout([{ text, family, emoji }], {}, {});
+    return seen
+      .pop()!
+      .map(
+        (run) => `${run.family!.startsWith('Colour') ? 'C' : 'B'}:${run.text}`,
+      );
+  };
+  const [heart, face, text, colour] = [
+    '\u2764',
+    '\u{1f600}',
+    '\ufe0e',
+    '\ufe0f',
+  ];
+  // by itself, it is where the engine finds it
+  assert.deepStrictEqual(pieces(`a${heart}${face}`, 'Body, Colour'), [
+    `B:a${heart}${face}`,
+  ]);
+  assert.deepStrictEqual(
+    pieces(`a${heart}${colour}b${heart}${text}c`, 'Body, Colour'),
+    ['B:a', `C:${heart}${colour}`, `B:b${heart}${text}c`],
+  );
+  assert.deepStrictEqual(
+    pieces(`a${heart}${text}b`, 'Colour, Body', 'emoji'),
+    ['C:a', `B:${heart}${text}`, 'C:b'],
+    'the selector over the property',
+  );
+  assert.deepStrictEqual(pieces(`${heart}${face}`, 'Body, Colour', 'emoji'), [
+    `C:${heart}`,
+    `C:${face}`,
+  ]);
+  assert.deepStrictEqual(
+    pieces(`${heart}${face}`, 'Body, Colour', 'unicode'),
+    [`B:${heart}`, `C:${face}`],
+    "each by the character's own default",
+  );
+  assert.deepStrictEqual(pieces(`${heart}${face}`, 'Colour, Body', 'text'), [
+    `B:${heart}`,
+    `B:${face}`,
+  ]);
+  // a sequence is one emoji, and is not cut
+  const family = '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}';
+  const flag = '\u{1f1e6}\u{1f1fa}';
+  const thumb = '\u{1f44d}\u{1f3fd}';
+  assert.deepStrictEqual(
+    pieces(`${family}${flag}${thumb}1${colour}\u20e3`, 'Body, Colour'),
+    [`C:${family}`, `C:${flag}`, `C:${thumb}`, `C:1${colour}\u20e3`],
+  );
+  // digits are text, and a list with one kind of face is left alone
+  assert.deepStrictEqual(pieces('1 #2', 'Body, Colour', 'emoji'), ['B:1 #2']);
+  assert.deepStrictEqual(pieces(`${heart}${colour}`, 'Body'), [
+    `B:${heart}${colour}`,
+  ]);
+});
+
+metric(
+  "a face with colour glyphs is the document's colour face, which an emoji written with U+FE0F is set in wherever it is in the list",
+  async () => {
+    const plain = new Uint8Array(readFileSync(FONTS!.monospace));
+    // the same as a colour font to all that reads its table directory
+    const colour = new Uint8Array(readFileSync(FONTS!['sans-serif']));
+    for (let at = 12; at < 12 + 16 * colour[5]; at += 16) {
+      if (String.fromCharCode(...colour.subarray(at, at + 4)) === 'gasp') {
+        colour.set([0x53, 0x56, 0x47, 0x20], at);
+      }
+    }
+    assert.ok(hasColour(colour) && !hasColour(plain));
+    assert.ok(!hasColour(new Uint8Array(3)), 'a file cut short');
+    const { node } = await render(
+      '<style>@font-face { font-family: Body; src: url(plain.ttf) }' +
+        '@font-face { font-family: Colour; src: url(colour.ttf) }' +
+        'b { display: inline-block; font: 40px Body, Colour }</style>' +
+        '<b id="colour" style="font-family: Colour">\u00a9</b>' +
+        '<b id="plain" style="font-family: Body">\u00a9</b>' +
+        '<b id="a">\u00a9\ufe0f</b><b id="b">\u00a9</b>' +
+        '<b id="c" style="font-variant-emoji: emoji">\u00a9</b>' +
+        '<b id="d" style="font-family: Colour, Body; font-variant-emoji: text">\u00a9</b>',
+      600,
+      {
+        baseUrl: 'https://example.test/',
+        onResource: ({ kind, url }: { kind: string; url: string }) =>
+          kind === 'font'
+            ? { kind: 'font', bytes: url.includes('colour') ? colour : plain }
+            : null,
+      },
+    );
+    const el = view(node);
+    const width = (id: string) =>
+      (boxOf(el, id) as unknown as { width: number }).width;
+    await waitFor(() =>
+      assert.ok(Math.abs(width('colour') - width('plain')) > 1, 'two faces'),
+    );
+    const near = (id: string, as: string) =>
+      assert.ok(Math.abs(width(id) - width(as)) < 0.5, `${id}: ${width(id)}`);
+    near('a', 'colour');
+    near('b', 'plain');
+    near('c', 'colour');
+    near('d', 'plain');
+  },
+);
 
 test('font-stretch is a percentage, inherited, and the font shorthand sets its keywords', async () => {
   // CSS Fonts 4, 2.3 and 2.7: a keyword or a percentage not below 0%,

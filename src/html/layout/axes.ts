@@ -55,6 +55,9 @@ export interface FaceSettings {
     stretch: number,
     angle?: number | null,
   ): FaceSetting | null;
+  /** The list as an emoji in colour, and one as text, is looked for in it
+   *  (`WebFonts.presented`), or null where the two are the same. */
+  presented?(list: string): { emoji: string; text: string } | null;
   /** A family list from its first available font on, which is the one a
    *  face asked for by the list is measured by (`WebFonts.primary`). */
   primary(list: string): string;
@@ -332,6 +335,72 @@ function adjustedByFace(
   return out;
 }
 
+/** An emoji as it is written, a character or a sequence (UTS #51, 1.4.9),
+ *  with the variation selector that says how it is presented. */
+const EMOJI =
+  /\p{RI}\p{RI}|\p{Emoji}(?:\p{EMod}|[\ufe0e\ufe0f]?\u20e3?)(?:\u200d\p{Emoji}(?:\p{EMod}|\ufe0f)?)*/gu;
+
+/** How an emoji is presented: as its variation selector says, whatever the
+ *  style does, a sequence in colour, and a character by itself as
+ *  `font-variant-emoji` has it (CSS Fonts 4, 6.14), or null where that is
+ *  `normal`, which leaves it to the first face that has it. */
+function presentationOf(
+  emoji: string,
+  asked: DocumentRun['emoji'],
+): 'emoji' | 'text' | null {
+  if (emoji.includes('\ufe0f')) return 'emoji';
+  if (emoji.includes('\ufe0e')) return 'text';
+  const first = emoji.codePointAt(0)!;
+  // a digit, `#` or `*` is one only in a keycap
+  if (first < 0x80 && emoji.length === 1) return null;
+  if (emoji.length > (first > 0xffff ? 2 : 1) && !emoji.endsWith('\u20e3')) {
+    return 'emoji';
+  }
+  if (asked !== 'unicode') return asked ?? null;
+  return /^\p{Emoji_Presentation}/u.test(emoji) ? 'emoji' : 'text';
+}
+
+/**
+ * Runs cut at the emoji a list's faces would present otherwise than asked,
+ * each in the list with the faces of its presentation first
+ * (`WebFonts.presented`): an engine sets a character in the first face that
+ * has it, so `font-family: Body, Emoji` drew a heart written with U+FE0F in
+ * the body's face, and one under `font-variant-emoji: text` in whichever
+ * came first. Only a list with a colour face of the document's among others
+ * is asked anything.
+ */
+function presentedByFace(
+  faces: FaceSettings,
+  content: DocumentRun[],
+  style: Record<string, unknown>,
+): DocumentRun[] {
+  let out: DocumentRun[] | null = null;
+  for (let i = 0; i < content.length; i += 1) {
+    const run = content[i];
+    const asked = run.family ?? style.family;
+    const lists =
+      typeof asked === 'string' && run.text ? faces.presented!(asked) : null;
+    let from = 0;
+    if (lists) {
+      for (const found of run.text.matchAll(EMOJI)) {
+        const as = presentationOf(found[0], run.emoji);
+        if (as === null || lists[as] === asked) continue;
+        const at = found.index;
+        out ??= content.slice(0, i);
+        if (at > from) out.push({ ...run, text: run.text.slice(from, at) });
+        out.push({ ...run, text: found[0], family: lists[as] });
+        from = at + found[0].length;
+      }
+    }
+    if (!out) continue;
+    if (from === 0) out.push(run);
+    else if (from < run.text.length) {
+      out.push({ ...run, text: run.text.slice(from) });
+    }
+  }
+  return out ?? content;
+}
+
 /** `engine`, laying each run out in the family list, at the axis values
  *  and at the size `faces` gives its family list, weight, slant and width,
  *  and answering a face's metrics as its rule has them. */
@@ -339,10 +408,12 @@ export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
   const laid = withLayout(engine, (given, style, options) => {
     if (!Array.isArray(given)) return engine.layout(given, style, options);
     const ranged = faces.ranged;
-    let content = given;
+    let content = faces.presented
+      ? presentedByFace(faces, given, style)
+      : given;
     for (const run of given) {
       if (run.adjustBy !== undefined) {
-        content = adjustedByFace(engine, faces, given, style);
+        content = adjustedByFace(engine, faces, content, style);
         break;
       }
     }

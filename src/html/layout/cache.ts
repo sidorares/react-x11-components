@@ -311,6 +311,7 @@ export const RUN_FIELDS = [
   'slant',
   'angle',
   'opticalSizing',
+  'emoji',
   'emphasis',
   'hyphen',
   'variations',
@@ -364,6 +365,7 @@ function sameRun(a: DocumentRun, b: DocumentRun): boolean {
     a.slant === b.slant &&
     a.angle === b.angle &&
     a.opticalSizing === b.opticalSizing &&
+    a.emoji === b.emoji &&
     a.emphasis === b.emphasis &&
     a.hyphen === b.hyphen &&
     a.variations === b.variations &&
@@ -408,6 +410,7 @@ function sameStyle(
     a.slant === b.slant &&
     a.angle === b.angle &&
     a.opticalSizing === b.opticalSizing &&
+    a.emoji === b.emoji &&
     a.emphasis === b.emphasis &&
     a.hyphen === b.hyphen &&
     a.variations === b.variations &&
