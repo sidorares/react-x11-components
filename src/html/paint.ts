@@ -14187,7 +14187,7 @@ export function paintsApart(box: Box): boolean {
 
 /** The nearest inline box at or around `box` that is painted as a layer
  *  (`paintsApart`): the one what is there goes with. */
-function apartAround(box: Box | null): Box | null {
+export function apartAround(box: Box | null): Box | null {
   for (let at = box; at?.kind === 'inline'; at = at.parent) {
     if (paintsApart(at)) return at;
   }

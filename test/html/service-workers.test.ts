@@ -299,6 +299,85 @@ test("a worker's answer takes the network's place, and one it leaves alone goes 
   assert.ok(!site.asked.includes('/made'), 'the network never heard');
 });
 
+test("a navigation preload is the worker's at its head, its redirect opaque and followed by the navigation, and its fetch an entry of the worker's", async (t) => {
+  // WPT's navigation-preload: a redirect was followed out of the worker's
+  // sight, a body that broke off was no response at all, the request did not
+  // say Upgrade-Insecure-Requests, and nothing timed it
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/plain': ['text/plain', 'the network'],
+      '/moved': ['redirect', '/there'],
+      '/there': '<!doctype html><p id="out">there</p>',
+      // cut short of the length it says, and its connection closed
+      '/broken': [
+        'text/plain',
+        'some',
+        { 'content-length': '100', connection: 'close' },
+      ],
+      '/sw.js': `
+        self.addEventListener('activate', function (e) {
+          e.waitUntil(self.registration.navigationPreload.enable());
+        });
+        var seen = '';
+        function shown(text) {
+          return new Response('<!doctype html><p id="out">' + text + '</p>',
+            { headers: { 'content-type': 'text/html' } });
+        }
+        self.onfetch = function (e) {
+          var path = new URL(e.request.url).pathname;
+          if (path === '/plain') {
+            e.respondWith(e.preloadResponse.then(function (r) {
+              return r.text().then(function (text) {
+                var made = performance.getEntriesByName(e.request.url);
+                var one = made[0];
+                return shown([r.type, r.status, text, made.length,
+                  one && one.initiatorType, one && one.decodedBodySize,
+                  one && one.startTime > 0 &&
+                    one.responseStart >= one.requestStart &&
+                    one.responseEnd >= one.responseStart &&
+                    one.responseEnd <= performance.now()].join(', '));
+              });
+            }));
+          } else if (path === '/moved') {
+            e.respondWith(e.preloadResponse.then(function (r) {
+              seen = [r.type, r.status, r.url === e.request.url,
+                Array.from(r.headers).length].join(', ');
+              return r;
+            }));
+          } else if (path === '/seen') e.respondWith(shown(seen));
+          else if (path === '/broken') {
+            e.respondWith(e.preloadResponse.then(function (r) {
+              return r.text().then(
+                function () { return shown('whole'); },
+                function () { return shown(r.status + ', broken off'); });
+            }, function () { return shown('no response'); }));
+          }
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const reads = async (path: string): Promise<string> => {
+    const page = await show(site.url(path), network, keeper);
+    const text = await page.text('out');
+    cleanup();
+    return text;
+  };
+  assert.equal(
+    await reads('/plain'),
+    'basic, 200, the network, 1, navigation, 11, true',
+  );
+  const said = site.headers.get('/plain')!;
+  assert.equal(said['upgrade-insecure-requests'], '1');
+  assert.equal(said['service-worker-navigation-preload'], 'true');
+  assert.equal(await reads('/moved'), 'there');
+  assert.equal(await reads('/seen'), 'opaqueredirect, 0, true, 0');
+  assert.equal(await reads('/broken'), '200, broken off');
+});
+
 test("a prefetch of a page the worker controls is a fetch event that says Sec-Purpose and makes no client, and its answer is the navigation's", async (t) => {
   const site = await serve(
     {
@@ -1157,6 +1236,106 @@ test("a worker's addAll hands each body to the host as it comes, so what it cach
   assert.equal(await page.text('out'), `${PARTS} ${SIZE} true`);
 });
 
+test("a worker's scripts are fetched as Service Workers 1 has them: past the HTTP cache by updateViaCache, an import from a data: URL or through a redirect, and none that a redirect or another origin's Service-Worker-Allowed brought", async (t) => {
+  // WPT's import-scripts-data-url, registration-updateviacache,
+  // registration-scope-module-static-import, update-import-scripts,
+  // update-not-allowed, register-default-scope, registration-security-error
+  // and Service-Worker-Allowed-header
+  const fresh = { 'cache-control': 'max-age=1000' };
+  const worker = (version: string) => `
+    importScripts('data:text/javascript,var fromData = "data"', '/moved.js', '/lib.js');
+    var updating;
+    self.oninstall = function (e) {
+      self.skipWaiting();
+      e.waitUntil(registration.update().then(
+        function () { updating = 'updated'; },
+        function (err) { updating = err.name; }));
+    };
+    self.onfetch = function (e) {
+      if (new URL(e.request.url).pathname === '/made') {
+        e.respondWith(new Response(['${version}', fromData, moved, lib, updating].join(' ')));
+      }
+    };`;
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': ANSWERED,
+      '/sw.js': ['text/javascript', worker('one'), fresh],
+      '/moved.js': ['redirect', '/far.js'],
+      '/far.js': 'var moved = "moved";',
+      '/lib.js': ['text/javascript', 'var lib = "first";', fresh],
+      '/scope/sw.js': ['text/javascript', 'importScripts("/there.js");'],
+      '/there.js': 'self.there = true;',
+      '/scope/moved.js': ['redirect', '/scope/sw.js'],
+      '/scope/allowed.js': [
+        'text/javascript',
+        '',
+        { 'service-worker-allowed': 'http://127.0.0.1/scope/' },
+      ],
+      '/update': `<!doctype html><p id="out"></p><script>
+        var said = [];
+        function refused(url, options) {
+          return navigator.serviceWorker.register(url, options).then(
+            function () { said.push('registered'); },
+            function (err) { said.push(err.name); });
+        }
+        navigator.serviceWorker.getRegistration('/').then(function (reg) {
+          return reg.update();
+        }).then(function () { return refused('/scope/moved.js'); })
+          .then(function () { return refused('/scope/allowed.js'); })
+          .then(function () { return refused('/scope/sw.js', { scope: null }); })
+          .then(function () {
+            return navigator.serviceWorker.register('/scope/sw.js', { updateViaCache: 'none' });
+          }).then(function (reg) {
+            var first = reg.installing;
+            return new Promise(function (go) {
+              first.onstatechange = function () { if (first.state === 'activated') go(); };
+            }).then(function () { return fetch('/gone'); })
+              .then(function () { return reg.update(); })
+              .then(function () { said.push('gone ' + !!reg.installing); });
+          }).then(function () {
+            document.getElementById('out').textContent = said.join(', ');
+          });
+        </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'one data moved first InvalidStateError',
+    page.logs.join('\n'),
+  );
+  cleanup();
+
+  // both new on the server and fresh in the cache: the main script is asked
+  // for again and its import is not. And an import that is there no more is
+  // no new worker
+  site.pages.set('/sw.js', ['text/javascript', worker('two'), fresh]);
+  site.pages.set('/lib.js', ['text/javascript', 'var lib = "second";', fresh]);
+  const gone = site.pages.get.bind(site.pages);
+  site.pages.get = (path) => {
+    if (path === '/gone') site.pages.delete('/there.js');
+    return gone(path);
+  };
+  const update = await show(site.url('/update'), network, keeper);
+  assert.equal(
+    await update.text('out'),
+    'SecurityError, SecurityError, SecurityError, gone false',
+    update.logs.join('\n'),
+  );
+  cleanup();
+  const after = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await after.text('out'),
+    'two data moved first InvalidStateError',
+    after.logs.join('\n'),
+  );
+});
+
 test('a worker with nothing to do gives its thread up, and comes back for what it hears', async (t) => {
   const site = await serve(
     {
@@ -1220,6 +1399,72 @@ test('a worker whose script changed waits for the pages of the one before, unles
   );
   const page = await show(site.url('/page'), network, keeper);
   assert.equal(await page.text('out'), 'second');
+});
+
+test("a waiting worker's matchAll lists none of the clients the active one controls, and may navigate none of them", async (t) => {
+  // WPT's clients-matchall-exact-controller: both versions of a registration
+  // answered with the active one's clients
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+        function state(worker, want) {
+          return new Promise(function (go) {
+            function look() { if (worker.state === want) go(); }
+            worker.addEventListener('statechange', look);
+            look();
+          });
+        }
+        function ask(worker) {
+          return new Promise(function (go) {
+            var channel = new MessageChannel();
+            channel.port1.onmessage = function (e) { go(e.data); };
+            worker.postMessage({ port: channel.port2 }, [channel.port2]);
+          });
+        }
+        var said = [];
+        navigator.serviceWorker.onmessage = null;
+        navigator.serviceWorker.register('/sw.js?claims').then(function (reg) {
+          return state(reg.installing, 'activated');
+        }).then(function () {
+          return navigator.serviceWorker.register('/sw.js?waits');
+        }).then(function (reg) {
+          return state(reg.installing, 'installed').then(function () {
+            return ask(reg.active);
+          }).then(function (text) {
+            said.push('active ' + text);
+            return ask(reg.waiting);
+          });
+        }).then(function (text) {
+          said.push('waiting ' + text);
+          document.getElementById('out').textContent = said.join(', ');
+        });
+        </script>`,
+      '/sw.js': `
+        var claims = location.search === '?claims';
+        self.onactivate = function (e) { e.waitUntil(clients.claim()); };
+        self.onmessage = function (e) {
+          var port = e.data.port;
+          e.waitUntil(clients.matchAll().then(function (own) {
+            return clients.matchAll({ includeUncontrolled: true }).then(function (all) {
+              var text = own.length + ' of ' + all.length;
+              if (claims) return text;
+              return all[0].navigate('/elsewhere').then(
+                function () { return text + ' navigated'; },
+                function (err) { return text + ' ' + err.name; });
+            });
+          }).then(function (text) { port.postMessage(text); }));
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'active 1 of 1, waiting 0 of 1 TypeError',
+    page.logs.join('\n'),
+  );
 });
 
 test("a frame the scope of a worker holds is that worker's client", async (t) => {

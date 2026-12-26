@@ -1018,6 +1018,10 @@ function Tab(props: {
       canPlayType: canPlayMedia,
       clipboard: page.clipboard,
       notifications: page.notifications,
+      // the runner's process holds nothing but WPT's: its jars, its caches
+      // and every page it shows are the tests' (docs/prd-cross-origin-
+      // isolation.md, "The conformance runner may grant it as it is")
+      crossOriginIsolation: 'concrete',
       // a browser keeps a screen on, which here is nobody's to keep
       wakeLock: async () => () => {},
       // a Picture-in-Picture window, as a browser wptrunner drives opens

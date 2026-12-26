@@ -679,6 +679,29 @@ test('a buffer size set in the full event lets no waiting entry in until the eve
   assert.equal(await doc.until((l) => l.includes('after')), 'inside:1 after:2');
 });
 
+test('an entry of a worker’s is on the clock its performance.now() reads, which starts as the worker is made and not as its thread did', async () => {
+  const doc = await hosted(
+    '<script>' +
+      "new Worker('w.js').onmessage = function (e) { console.log('worker:' + e.data) };" +
+      '</script>',
+    (url) =>
+      url.endsWith('/w.js')
+        ? {
+            ...ok(url, [['content-type', 'text/javascript']]),
+            body:
+              "var before = performance.now(); importScripts('i.js');" +
+              "var one = performance.getEntriesByType('resource')[0];" +
+              'postMessage([one.startTime >= before, one.responseEnd >= one.startTime,' +
+              ' one.responseEnd <= performance.now() + 1].join())',
+          }
+        : { ...ok(url, [['content-type', 'text/javascript']]), body: '' },
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('worker:')),
+    'worker:true,true,true',
+  );
+});
+
 test('a dedicated worker’s own script is an entry of the document that made it, and what it imports an entry of its own', async () => {
   const doc = await hosted(
     '<script>' +
