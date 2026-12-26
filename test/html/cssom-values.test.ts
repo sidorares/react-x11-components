@@ -1950,12 +1950,7 @@ test('a script that sets a line clamp sets its longhands, whichever name it was 
   );
   assert.deepStrictEqual(out, [
     ['-webkit-line-clamp: 1;', '1', '1', '1'],
-    [
-      'max-lines: 1; block-ellipsis: no-ellipsis; continue: -webkit-legacy;',
-      '',
-      '1',
-      '',
-    ],
+    ['line-clamp: 1 no-ellipsis -webkit-legacy;', '', '1', ''],
     ['-webkit-line-clamp: 2;', '2', '2', '2'],
     ['line-clamp: 3;', '', '3', ''],
     ['-webkit-line-clamp: none;', 'none', 'auto', 'none'],
