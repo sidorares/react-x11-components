@@ -8058,21 +8058,7 @@ function paintContent(
     for (const child of level.deferred) paintPositioned(ctx, child, options);
   }
   // its own bars, where it is a stacking context (`barsPlace`)
-  if (bars?.own.has(box) && !bars.painted.has(box)) {
-    // classic ones have room of their own that nothing else draws in, under
-    // whatever transform the box is painted through, which the context is
-    // under here with the clips around the box
-    if (options.classicBars) {
-      bars.painted.add(box);
-      drawBars(
-        ctx,
-        scrollBarsOf(box, options.scale ?? 1, options.scrollbarHidden, true),
-        box.style,
-        options.originX,
-        options.originY,
-      );
-    } else paintBarsAt(ctx, [box], options);
-  }
+  if (bars?.own.has(box)) paintBarsAt(ctx, [box], options);
   // over all of it, outside the box's own clip; an inline box's is drawn a
   // fragment at a time, on its lines
   if (box.style.outlineStyle !== 'none' && box.kind !== 'inline') {
@@ -8096,8 +8082,7 @@ interface BarsOrder {
   /** By stacking context, the containers whose bars go after its flow. */
   flow: Map<Box, Box[]>;
   /** The containers that are stacking contexts, whose bars go at the end of
-   *  their own group, outside the clip of what they scroll: a classic bar
-   *  is beside it. */
+   *  their own group, outside the clip of what they scroll. */
   own: Set<Box>;
   /** The containers whose bars have been painted in this paint. */
   painted: Set<Box>;
@@ -8112,6 +8097,8 @@ interface BarsOrder {
 let bars: BarsOrder | null = null;
 
 function arrangeBars(tree: BoxTree, options: PaintOptions): BarsOrder | null {
+  // classic ones go with their box's background (`paintClassicBars`)
+  if (options.classicBars) return null;
   let order: BarsOrder | null = null;
   const damage = options.damage;
   const inDamage = (x: number, y: number, width: number, height: number) =>
@@ -8271,6 +8258,7 @@ function paintScrollBars(
   options: PaintOptions,
   top: Box | null = null,
 ): void {
+  if (options.classicBars) return;
   if (!ctx.save || !ctx.restore || !ctx.beginPath || !ctx.rect || !ctx.clip) {
     return;
   }
@@ -8377,12 +8365,7 @@ function paintBarsOf(
   /** Whether the context is turned through the frames around it already. */
   turned = false,
 ): void {
-  const bars = scrollBarsOf(
-    box,
-    scale,
-    options.scrollbarHidden,
-    options.classicBars,
-  );
+  const bars = scrollBarsOf(box, scale, options.scrollbarHidden);
   if (!bars.length) return;
   // a frame of a writing mode turns them with what they scroll, and any
   // other transform keeps them off
@@ -8506,8 +8489,27 @@ function paintOwnBackground(
   painting = box;
   try {
     paintBackgroundOf(ctx, box, options);
+    if (options.classicBars) paintClassicBars(ctx, box, options);
   } finally {
     painting = was;
+  }
+}
+
+/** A scroll container's classic bars, which are beside what it scrolls: they
+ *  are painted with its background and under everything after it, as Blink
+ *  and Gecko paint them, where an overlay bar goes over what it scrolls
+ *  (`arrangeBars`). */
+function paintClassicBars(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+): void {
+  if (!(wheelScrolls(box, 'x') || wheelScrolls(box, 'y'))) return;
+  if (!isScroller(box) || hidden(box)) return;
+  const scale = options.scale ?? 1;
+  const own = scrollBarsOf(box, scale, options.scrollbarHidden, true);
+  if (own.length) {
+    drawBars(ctx, own, box.style, options.originX, options.originY);
   }
 }
 
@@ -11143,14 +11145,13 @@ function clipEdge(box: Box, options: ClipSpace): ClipEdge {
 /**
  * Whether a point of the document is inside the edge a box that clips its
  * overflow cuts what it holds at (`clipEdge`): its padding box, or the box
- * `overflow-clip-margin` names moved out by its length, and the shape of a
- * border drawn as one inside it. What a hit test asks before it leaves out
- * what the box holds past its own rectangle (`deepestAt`): the margin shows
- * it, and the pointer finds it there.
+ * `overflow-clip-margin` names moved out by its length, in the curve of its
+ * corners, and the shape of a border drawn as one inside it. What a hit test
+ * asks of what the box holds (`deepestAt`): the margin shows it past the
+ * box's own rectangle, and the pointer finds it there.
  */
 export function inOverflowClip(box: Box, x: number, y: number): boolean {
-  const edge = clipEdge(box, DOCUMENT);
-  const { rect, shape } = edge;
+  const { rect, radii, shape } = clipEdge(box, DOCUMENT);
   if (
     x < rect.x ||
     x >= rect.x + rect.w ||
@@ -11159,6 +11160,8 @@ export function inOverflowClip(box: Box, x: number, y: number): boolean {
   ) {
     return false;
   }
+  // corners of another shape are left square, as they were
+  if (radii && !radii.shape && !inCorners(rect, radii, x, y)) return false;
   return !shape || inPolygons(shape.polys, shape.rule, x, y);
 }
 
@@ -13073,9 +13076,20 @@ export function inClipPath(box: Box, x: number, y: number): boolean {
   const bottom = rect.y + rect.h;
   if (x < rect.x || x >= right || y < rect.y || y >= bottom) return false;
   if (polygons) return inPolygons(polygons, rule, x, y);
-  if (!radii) return true;
-  // inside the rectangle, and past a corner's curve: each corner is a
-  // quarter of an ellipse about a centre its radii in from the two edges
+  return !radii || inCorners(rect, radii, x, y);
+}
+
+/** Whether a point inside a rectangle is inside its corners' curves too:
+ *  each corner is a quarter of an ellipse about a centre its radii in from
+ *  the two edges. */
+function inCorners(
+  rect: { x: number; y: number; w: number; h: number },
+  radii: Corners,
+  x: number,
+  y: number,
+): boolean {
+  const right = rect.x + rect.w;
+  const bottom = rect.y + rect.h;
   for (let i = 0; i < 4; i += 1) {
     const rx = radii.x[i];
     const ry = radii.y[i];
@@ -20797,6 +20811,11 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
         at.h,
         box.style.colorScheme,
         options,
+        at.w === w &&
+          at.h === h &&
+          (w !== box.contentWidth || h !== box.contentHeight)
+          ? [box.contentWidth, box.contentHeight]
+          : null,
       );
     } else {
       // what of a large one is drawn: its box within the damage
@@ -21217,11 +21236,16 @@ function externalSprites(
   /** Those what the rules give its elements name (`shapeDocuments`). */
   ruled: readonly string[] = [],
 ): boolean {
-  const own = drawing.externalDocuments();
-  const urls = ruled.length ? [...new Set([...own, ...ruled])] : own;
-  if (!urls.length || !box.el) return false;
+  if (!box.el || !(drawing.externalDocuments().length || ruled.length)) {
+    return false;
+  }
   let news = false;
-  for (const url of urls) {
+  const asked = new Set<string>();
+  const next = (): string | undefined =>
+    [...drawing.externalDocuments(), ...ruled].find((url) => !asked.has(url));
+  // one that is in may name others (`externalDocuments`)
+  for (let url = next(); url !== undefined; url = next()) {
+    asked.add(url);
     const loaded = options.backgroundImageFor?.(url, box);
     if (loaded?.image instanceof SvgDrawing) {
       const readable = options.imageReadable?.(url) ?? false;
@@ -21322,10 +21346,50 @@ function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
         'none',
       );
     } else if (ctx.drawImage) {
-      drawImageSized(ctx, loaded.image, dx, dy, dw, dh);
+      const at = enlargedAt(ctx, loaded.image, dx, dy, dw, dh);
+      if (at) ctx.setTransform!(1, 0, 0, 1, 0, 0);
+      drawImageSized(ctx, loaded.image, ...(at ?? [dx, dy, dw, dh]));
     }
     ctx.restore();
   };
+}
+
+/**
+ * Where on the context's own pixels an image drawn larger than it is goes,
+ * under a transform that only moves and scales it: null for any other draw.
+ * ntk blends the edge of an image it draws through a transform with nothing,
+ * half of one of the image's pixels in, which is most of an icon a few pixels
+ * wide drawn at two hundred (WPT's transform-box/fill-box-mutation-002, one
+ * pixel), and draws one with none to its edge, as a browser does. On whole
+ * pixels, as the document's own images are.
+ */
+function enlargedAt(
+  ctx: PaintContext,
+  image: unknown,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): [number, number, number, number] | null {
+  const m = ctx.getTransform?.();
+  if (!m || !ctx.setTransform || m.b || m.c || !(m.a > 0 && m.d > 0)) {
+    return null;
+  }
+  const own = image as { width?: number; height?: number };
+  if (
+    !(width * m.a > (own.width ?? Infinity)) &&
+    !(height * m.d > (own.height ?? Infinity))
+  ) {
+    return null;
+  }
+  const left = Math.round(m.a * x + m.e);
+  const top = Math.round(m.d * y + m.f);
+  return [
+    left,
+    top,
+    Math.max(1, Math.round(m.a * (x + width) + m.e) - left),
+    Math.max(1, Math.round(m.d * (y + height) + m.f) - top),
+  ];
 }
 
 /**
@@ -22250,6 +22314,9 @@ function drawSvg(
   h: number,
   scheme: 'light' | 'dark',
   options: PaintOptions,
+  /** The size it is laid out at, where `w` by `h` is that on the pixel grid
+   *  (`SvgDrawing.drawImage`). */
+  laid: readonly [number, number] | null = null,
 ): void {
   // a CSS pixel of the image's is the box's, which a `zoom` makes larger: a
   // stroke in it that does not scale is as wide as the zoomed box has it
@@ -22282,11 +22349,23 @@ function drawSvg(
     let n = DRAWINGS.get(svg);
     if (n === undefined) DRAWINGS.set(svg, (n = ++drawings));
     const kept = options.drawingKept(
-      `${n}|${w}x${h}|${scale}|${scheme}`,
+      `${n}|${w}x${h}|${scale}|${scheme}${laid ? `|${laid.join('x')}` : ''}`,
       Math.ceil(w),
       Math.ceil(h),
       (sctx) =>
-        svg.drawImage(sctx, 0, 0, w, h, scale, scheme, surfaceMaker(options)),
+        svg.drawImage(
+          sctx,
+          0,
+          0,
+          w,
+          h,
+          scale,
+          scheme,
+          surfaceMaker(options),
+          null,
+          null,
+          laid,
+        ),
     );
     if (kept) {
       drawImageAt(ctx, kept, x, y);
@@ -22345,6 +22424,7 @@ function drawSvg(
     surfaceMaker(options),
     null,
     filtered,
+    laid,
   );
 }
 

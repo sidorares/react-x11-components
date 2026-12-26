@@ -371,6 +371,7 @@ import type { ChannelEnd } from './page-channels.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
 import {
   ANIMATED,
+  VIEW_ZOOMS,
   animatedMoved,
   drawnWithin,
   svgAnswer,
@@ -1588,6 +1589,10 @@ export interface HandleInternals {
   /** The CSS events the document owes, in the order a page hears them,
    *  and the ends held for them let go (`HtmlViewNode.takeCssEvents`). */
   takeCssEvents?(): CssEventInfo[];
+  /** The scroll-driven animations brought to where their timelines are,
+   *  before a page's animation frame callbacks
+   *  (`HtmlViewNode.updateScrollAnimations`). */
+  updateScrollAnimations?(): void;
   /** An element's `scroll-margin` and a scroll container's
    *  `scroll-padding`, the viewport's for null, top first, in CSS pixels
    *  (`HtmlViewNode.scrollInsets`). */
@@ -2411,6 +2416,8 @@ const CONTENT_HOSTS = new WeakMap<AnyNode, Element>();
  *  one (`_inertDocumentOf`). By the node, as the templates are. */
 const TEMPLATE_DOCUMENTS = new WeakMap<Document, Document>();
 const INERT_TEMPLATE_DOCUMENTS = new WeakSet<Document>();
+/** And the document each is of. */
+const INERT_DOCUMENT_OWNERS = new WeakMap<Document, Document>();
 
 /**
  * A `<template>`'s content (HTML 4.12.3): a fragment over the template's own
@@ -2948,6 +2955,7 @@ const NODE_READS = new Set([
   'scrollInsets',
   'scrollMoves',
   'scrollState',
+  'controlScroll',
   'selection',
   'fieldText',
   'setSelection',
@@ -5499,6 +5507,7 @@ export class DomHost {
       screenY: event.screenY,
       samples: event.samples,
       pointerType: event.pointerType,
+      swiped: event.swiped,
       width: event.width,
       height: event.height,
       pressure: event.pressure,
@@ -5971,6 +5980,18 @@ export class DomHost {
   get originless(): boolean {
     if (this.sandbox & SB_ORIGIN) return true;
     return this._origin() === 'null' && !/^file:/i.test(this.url);
+  }
+
+  /** Whose code is opening a document of this realm's (HTML 8.4.2, the
+   *  entry document): the window around this one while another realm's code
+   *  reaches in, whichever realm's code is running for a window with none
+   *  around it, which its opener writes into, and else this one. */
+  private _openedFrom(): DomHost {
+    if (this.entries?.running !== false) return this;
+    if (this.frameParent) return this.frameParent;
+    const running = incumbentEntries();
+    const by = running && ENTRY_HOSTS.get(running);
+    return by && !by._disposed ? by : this;
   }
 
   /** Which opaque origin this document has, or null for one of a scheme, a
@@ -8793,10 +8814,17 @@ export class DomHost {
       this._documents.add(inert);
       INERT_TEMPLATE_DOCUMENTS.add(inert);
       TEMPLATE_DOCUMENTS.set(owner, inert);
+      INERT_DOCUMENT_OWNERS.set(inert, owner);
       // an HTML document's is HTML, and an XML document's XML
       if (XML_DOCUMENTS.has(owner)) markXmlDocument(inert, 'application/xml');
     }
     return inert;
+  }
+
+  /** The document whose constructed sheets a document's trees may adopt:
+   *  itself, or its template's for an inert template document. */
+  private _sheetsOf(doc: Document): Document {
+    return INERT_DOCUMENT_OWNERS.get(doc) ?? doc;
   }
 
   /** The document a node is in (DOM 4.4, "node document"): a shadow
@@ -8830,6 +8858,10 @@ export class DomHost {
     // what it holds follows it, shadow trees and all (shadow-including),
     // and a template's content goes to the new document's inert template
     // document (HTML 4.12.3, the template's adopting steps)
+    // and a shadow tree lets go of the sheets it adopted, which are of the
+    // document it leaves, a template's inert document being its template's
+    // (CSSOM 6.2.1, `DocumentOrShadowRoot`'s adopting steps)
+    const leaves = old !== doc && this._sheetsOf(old) !== this._sheetsOf(doc);
     const forget = (at: AnyNode): void => {
       const content =
         old !== doc && at instanceof Element
@@ -8845,6 +8877,10 @@ export class DomHost {
       const root = at instanceof Element ? shadowRootOf(at) : null;
       if (root) {
         this._owners.delete(root);
+        if (leaves && root.adopted.length) {
+          for (const sheet of root.adopted) sheet.roots.delete(root);
+          root.adopted = [];
+        }
         forget(root);
       }
     };
@@ -13337,6 +13373,14 @@ export class DomHost {
         return null;
       },
     ],
+    // how many sheets a shadow root holds, which an adoption into another
+    // document leaves with none (`_adopt`)
+    [
+      'adoptedCount',
+      function (op, a, b, c, d) {
+        return (this._node(a) as ShadowRoot).adopted.length;
+      },
+    ],
     // a sheet's text as rules, for a sheet of the page's own and what a
     // grouping rule holds
     // a sheet's text with its `url()`s resolved against a base of its own
@@ -13709,11 +13753,17 @@ export class DomHost {
       'openAllowed',
       function (op, a, b, c, d) {
         const doc = this._node(a);
-        const entry =
-          this.entries?.running === false && this.frameParent
-            ? this.frameParent
-            : this;
+        const entry = this._openedFrom();
         if (entry === this || !(doc instanceof Document)) return true;
+        // an opaque origin is one with itself: a sandbox's, which the
+        // `about:blank` of a window it opened shares
+        if (
+          doc === this.document &&
+          this.creatorOrigin &&
+          this.creatorOrigin === entry.opaqueOrigin
+        ) {
+          return true;
+        }
         const origin = this._originOfDocument(doc);
         return origin !== 'null' && origin === entry._origin();
       },
@@ -13749,13 +13799,18 @@ export class DomHost {
     // another realm's code reaches in, as `openAllowed` reads it, else ''
     // where it is this realm's own, whose URL stays
     [
-      'openEntryUrl',
+      'openAtEntry',
       function (op, a, b, c, d) {
-        const entry =
-          this.entries?.running === false && this.frameParent
-            ? this.frameParent
-            : this;
-        return entry === this ? '' : entry.url;
+        // no window's initial `about:blank` any more (step 10)
+        this.windows?.wrote();
+        const entry = this._openedFrom();
+        if (entry === this) return '';
+        // of one origin with it (`openAllowed`), which an `about:blank` has
+        // of what made it: its base is its own address from here
+        this.url = entry.url.split('#')[0];
+        this.creator = null;
+        if (this._ruleSets.size) this._speculateSoon();
+        return this.url;
       },
     ],
     // what `document.domain` reads: the domain it was set to, else its
@@ -14004,6 +14059,25 @@ export class DomHost {
         }
         if (told.length) this.onScrollsTold?.(told);
         return JSON.stringify(out);
+      },
+    ],
+    // the rendering update's "update animations", for the CSS animations a
+    // scroll drives: each document's brought to where its scroll steps
+    // left the timelines, by the documents' ids, as `rendering` has them
+    [
+      'scrollAnimations',
+      function (op, a, b, c, d) {
+        for (const id of text(a).split(' ')) {
+          const document = this._nodes.get(Number(id));
+          if (!(document instanceof Document)) continue;
+          const view = (
+            document === this.document
+              ? this._seams.handle
+              : this._s.drawn.get(document)
+          ) as (HtmlHandle & Partial<HandleInternals>) | null | undefined;
+          view?.updateScrollAnimations?.();
+        }
+        return '';
       },
     ],
     // the rendering update's "update animations and send events": the CSS
@@ -14727,7 +14801,7 @@ export class DomHost {
     [
       'computedSvg',
       function (op, a, b, c, d) {
-        return JSON.stringify(Object.keys(SVG_PROPERTIES));
+        return JSON.stringify([...Object.keys(SVG_PROPERTIES), 'marker']);
       },
     ],
     // the document's `medium` in CSS pixels, which its keyword sizes are
@@ -14917,6 +14991,18 @@ export class DomHost {
               { requestResize?(): boolean } | undefined)
           : undefined;
         return view?.requestResize?.() ? '1' : '';
+      },
+    ],
+    // how far a text field's widget has scrolled what it holds, in the
+    // element's own CSS pixels, or '' for what is none or has no widget
+    [
+      'controlScroll',
+      function (op, a, b, c, d) {
+        this.flush();
+        const el = this._element(a);
+        const to = this._handle.controlScroll?.(el);
+        const z = this._zoomOf(el);
+        return to ? `${to.x / z},${to.y / z}` : '';
       },
     ],
     // a scroll container in the document: where it is scrolled to, how
@@ -15433,6 +15519,25 @@ export class DomHost {
           }
         }
         animatedMoved();
+        return null;
+      },
+    ],
+    // an outermost `<svg>`'s `currentScale` and `currentTranslate`
+    [
+      'svgZoom',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const [scale, x, y] = JSON.parse(text(b)) as [number, number, number];
+        if (scale === 1 && !x && !y) VIEW_ZOOMS.delete(el);
+        else VIEW_ZOOMS.set(el, [scale, x, y]);
+        // drawn again as a change of an attribute nothing has
+        if (this._isDocument(shadowIncludingRoot(el))) {
+          this._tell(el, {
+            type: 'attributes',
+            target: el,
+            attributeName: '-rx-zoom',
+          });
+        }
         return null;
       },
     ],
@@ -16951,20 +17056,6 @@ export class DomHost {
           null,
         );
         return made ?? false;
-      },
-    ],
-    // what a page writes into the `about:blank` a window opened with: read
-    // back as it is written, and the scripts in it run at the end
-    [
-      'writeWindow',
-      function (op, a, b, c, d) {
-        const markup = text(a);
-        this.windows?.wrote();
-        if (!b) this._fill(this.document, markup);
-        else if (/<script/i.test(markup)) {
-          this._replaceAll(this.document, this._htmlTree(markup, true));
-        }
-        return null;
       },
     ],
     [
@@ -18659,6 +18750,16 @@ export class DomHost {
       ) {
         this._imageDrawn(target)?.askImage?.(target);
         this._imageUpdateOwed(target);
+      }
+      // and a `<use>`'s, which asks for the document it names an element of
+      // while it is in one (SVG 2, 5.6)
+      if (
+        (name === 'href' || name === 'xlink:href') &&
+        target instanceof Element &&
+        tagOf(target) === 'use' &&
+        this._inDocument(target)
+      ) {
+        this._imageDrawn(target)?.askImage?.(target);
       }
       // a `<source>` before an `<img>` in a `<picture>` says which image it
       // shows, so its attributes are the `<img>`'s relevant mutations too
@@ -24578,6 +24679,14 @@ export class DomHost {
     el: Element,
     pseudo: ComputedPseudo,
   ): Record<string, string> | null {
+    // what a shadow tree holds is styled by its tree's own sheets and
+    // inherits from its host, which the view that draws the document knows
+    // and the cascade made here of the document's `<style>`s does not
+    let top: AnyNode = el;
+    while (top.parent) top = top.parent;
+    if (top instanceof ShadowRoot) {
+      return this._drawing(el)?.computedStyle(el, pseudo) ?? null;
+    }
     const style = this._frameComputed(el, pseudo);
     if (!style) return null;
     const read = cssomStyle(style, 1, null);

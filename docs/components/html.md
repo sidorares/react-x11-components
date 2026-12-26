@@ -915,7 +915,9 @@ file holding the characters of its own range, is laid out as it was. And a
 list is measured by its first available font (CSS Fonts 4, 5.1), the first
 family whose range holds the space: an `ex`, a `ch`, the strut and a
 `normal` line height are that family's, and not an icon face's that leads
-the list for a few characters. A `local()` face's range holds in the
+the list for a few characters; and an inline box of such a line height holds
+its line open as far as that family reaches, whatever font its letters fell
+back to. A `local()` face's range holds in the
 lists its own family is named in: another list that names the system's
 family itself is set in it whole.
 
@@ -970,6 +972,8 @@ face's private name after it — no engine has the name, and the layout takes
 it out again — and `Arial, serif` written elsewhere is Arial as Arial is. A
 line of text in faces of more than one rule's metrics, the face whose lines
 are overridden beside another, stands on its line as the engine set it.
+A character the list sets in another face, or that the engine falls back for, is
+set at the text's own size.
 
 **A variable face is set at the weight its rule has for a style's.** The
 weight a style asks for is a place on a variable font's `wght` axis, clamped
@@ -4440,7 +4444,12 @@ reads what SMIL animation sets, below, and is read only. Where the browsers
 differ this follows two of them, Chromium where all three do.
 `getComputedStyle` answers SVG's properties, `fill`, `stroke`, `stop-color`,
 the markers, `cx` to `ry`, a path's `d` as `path("…")`, and the rest, for every
-element, and `el.style` keeps each in its canonical form. The attributes of
+element, and `el.style` keeps each in its canonical form.
+`marker` reads back where its three longhands are one value, and an inherited
+`currentcolor` is the color of the element it reaches.
+An outermost `<svg>`'s `currentScale` and `currentTranslate` zoom and pan what
+it draws, and what a script measures in it.
+The attributes of
 CSS's own properties that SVG has as presentation attributes, `color`,
 `opacity`, `display`, `visibility` and the font's among them, are
 declarations of them on any SVG element (`presentationHints`).
@@ -5452,6 +5461,11 @@ where it holds nothing, so one a page made a pixel tall still scrolls a
 line, and a hint of ten lines in a box of two scrolls.
 A hint its `::placeholder` keeps whole with `white-space: nowrap` reaches
 past a text area's side, and a field's scrolls nothing.
+A field's `scrollLeft` and `scrollTop` are how far its widget has scrolled
+from where its text starts, negative where that runs left or up the page. An
+input that loses the focus shows its start again, as in Chrome.
+A page scrolls a text area by setting them, and an input by moving its
+selection alone, since core's scrolls only to show its caret.
 
 **What was typed lives beside the DOM, not in it.** HTML's `value`
 attribute is a field's _default_ — what a reset puts back — and a
@@ -7066,6 +7080,10 @@ in the order Chromium has it, which is what WPT holds a browser to:
   [Scroll containers](#scroll-containers)): the page hears `pointercancel`,
   then `pointerout` and `pointerleave`, and nothing more of it, no `click`
   among it.
+  One that goes as far and pans nothing, for `touch-action` or for want of
+  anything to scroll that way, is the page's to its `pointerup`, and is no
+  tap: no mouse's events and no `click` follow.
+  A tap clicks what is under the finger as it ends.
 - A finger is told as Touch Events too, each after the pointer's event it
   goes with, as Chromium orders them: `touchstart` after `pointerdown`,
   `touchmove` after `pointermove`, `touchend` after `pointerup` and before
@@ -8456,8 +8474,8 @@ Neither applies in a vertical writing mode yet, where the block fills its line
 and its content starts at the top as before.
 A block that makes a formatting context of its own — an `overflow` that
 scrolls (any but `visible` and `clip`), a table, `display: flow-root`, a list
-item written `flow-root list-item` (an inline one,
-`inline flow-root list-item`, is not drawn yet, and is dropped) — holds its
+item written `flow-root list-item`, or an inline one written
+`inline flow-root list-item` — holds its
 floats and sits beside another block's rather than under them, its margins its
 containing block's: a column with `overflow: hidden` and a 220px margin beside
 a 200px sidebar starts 220px in, the margin overlapping the float, and one the
@@ -10236,6 +10254,10 @@ nothing of it, as Chrome has it.
 A `<use>` in a `<clipPath>` cuts as the shape it names, from this drawing or
 another on the page, and is drawn from no copy: a clipPath takes nothing from
 a group, which is what a copy is.
+A `<use>` of an element in another document, `sprites.svg#icon`, draws it once
+that document is in, whatever its root is, an HTML page with the sprite in its
+body among them, and so does a `<use>` that element holds, of its own document
+or of a third.
 
 `context-fill` and `context-stroke` are the paint of an element's context
 element (SVG 2, 13.3), as an attribute, in a `style` or from a rule: a
@@ -10341,6 +10363,12 @@ A drawing `SvgView` cannot read — a colour it does not know, such as a root's
 own `color: currentColor`, or a `var()` in an attribute of a property not
 among those above — is left undrawn, an empty box, and the rest of the
 document is drawn.
+It is asked for as the `<use>` goes into the document, and the `<use>` hears
+`load` once that document is in, or `error` where it is no drawing the page may
+read. One of an element in a `data:` URL hears `error`, and one of its own
+document's hears neither.
+What it copies runs its CSS transforms and animations as well, which are the
+copy's own: a sprite's spinner turns in each icon that uses it.
 
 The HTML a `<foreignObject>` in an inline `<svg>` holds is drawn, which is how
 Mermaid sets the labels of its flowcharts and draw.io the text of its shapes.
@@ -10748,7 +10776,8 @@ has its header row at the left with the rows under it.
   paragraph of text alone, which is laid out a line at a time for it, and as
   `pre-wrap`'s anywhere else, beside an image, an inline box with edges, a
   float, an indent, a clamp or justified text; and tabs go to their stops,
-  every `tab-size` spaces; white space alone beside a block, between two or
+  every `tab-size` spaces from the block's own edge, its right where it reads
+  right to left, past a float the first line starts beside; white space alone beside a block, between two or
   after the last, is a line of its own under `pre` and `pre-wrap`, and under
   `pre-line` where it holds a line break, as Chromium, Firefox and WebKit
   make it, and no item of a flex box whatever its `white-space`; a line
@@ -11020,8 +11049,8 @@ Not here: `ruby-align`'s `space-between` and `space-around`, which centre;
 its base widens its column and pushes the text beside it apart; an overhang
 over anything but a space, such as the punctuation a `text-spacing-trim`
 halves; `inter-character` and the `alternate` of a second level, which go
-over; an annotation's `::first-line` style; and tabs in a base, measured from
-the column's start.
+over; and an annotation's `::first-line` style.
+A tab in a base goes to the stops of the line the ruby is on.
 A column that pairs a base with an annotation after other bases holds the
 annotation before them in the tree, so the tree's text is out of the
 document's order there, which a selection across it shows.
@@ -11343,6 +11372,8 @@ length, a length over a length a number, and a division by nought an infinity.
 A length in the calculation of a number, an angle or a factor is in the
 element's units, so `calc(sign(1em - 1px) * 2)` is a `scale`, a `zoom` or a
 `z-index`, and `calc(90deg * sign(1em - 1px))` a `rotate`.
+So is one in a colour's component, whatever type the component is:
+`rgb(calc(50% + sign(1em - 10px) * 10%) 0 0)`.
 A percentage times anything but a number is no value yet, since it is a
 different value at every width, and so is a length in a time.
 A value that is one math function is read, as a page's `el.style` keeps it,
@@ -12843,7 +12874,11 @@ holds it for the rest of the gesture; what it moves follows the finger.
 `touch-action` on what was pressed and each element out to the nearest
 scroll container decides the axes it may pan, `none` none, so a drawing
 surface keeps its finger; its zooms are nothing here, so `manipulation` is
-`auto`. Let go while it moves — its speed read across the last tenth of a
+`auto`.
+The way the finger set off decides: one that set off across what pans down
+alone pans nothing until it lifts.
+A range keeps a finger along it, which drags its thumb, and a scroll bar is
+the mouse's: a finger on one pans what the bar is drawn over. Let go while it moves — its speed read across the last tenth of a
 second, as a browser's velocity tracker reads it — it flings on in the
 direction it went, the farther the faster, and a snap container comes to
 rest at the place nearest where the fling would end, ahead of where the
@@ -13141,7 +13176,9 @@ beside the content, which is laid out in what it leaves (CSS Overflow 3,
 - with a track and a thumb in `scrollbar-color`'s colours, and none where
   `scrollbar-width: none` or a `::-webkit-scrollbar` of no size hides it;
 - as thick as a `::-webkit-scrollbar`'s `width` and `height` say, in lengths,
-  though drawn as the others are.
+  though drawn as the others are;
+- counted in the size a `<textarea>`'s `cols` and `rows` give it, though the
+  text area's own widget still draws an overlay thumb.
 
 The viewport has them too, as the root element's `overflow`, or its body's,
 `scrollbar-gutter`, `scrollbar-width` and `scrollbar-color` say.
@@ -13897,6 +13934,9 @@ passes through it to what is, and a box inside it that sets either back
 is still found. A closed menu laid over a page, hidden until it opens,
 takes nothing from the page under it. A box fixed to the viewport is found
 where the scroll draws it, wherever its parent was laid out.
+A form control, a video with controls and a frame are the same, though each is
+mounted over the document: of `pointer-events: none`, or inert, a press and the
+wheel go to what is under them.
 
 **A selection starts in what the press is on.** Selecting asks the same
 hit test, as every browser does (no spec says how a press picks the
