@@ -63,6 +63,7 @@ import {
 } from './animation.js';
 import {
   backgroundSpecified,
+  filterSpecified,
   positionSpecified,
 } from './backgrounds-specified.js';
 import {
@@ -775,7 +776,7 @@ export function specifiedValue(
   }
   // a filter list, or `none` (Filter Effects 1, 5), and a corner's shapes
   // (CSS Borders 4, 3.9): refused where the cascade would refuse them,
-  // kept as written where it would take them
+  // and a list with a math function in it kept as written
   if (name === 'filter' || name === 'backdrop-filter') {
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
@@ -790,7 +791,9 @@ export function specifiedValue(
         ? null
         : undefined;
     }
-    return parseFilter(word, CHECK) === undefined ? null : undefined;
+    return parseFilter(word, CHECK) === undefined
+      ? null
+      : filterSpecified(word);
   }
   // a corner's shape at its shortest, and a shorthand's as its longhands
   // compose back

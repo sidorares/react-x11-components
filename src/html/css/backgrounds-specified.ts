@@ -304,6 +304,48 @@ function shadowText(words: string[]): string | null {
     .join(' ');
 }
 
+/**
+ * A `filter` list as `el.style` keeps it (Filter Effects 1, 5), as Chromium
+ * writes it: each function's argument canonical, a share of an effect past
+ * all of it all of it, a zero with its unit, and a shadow as `box-shadow`'s
+ * are written. Of a list the cascade takes with no math function in it; null
+ * where a `url()` is none.
+ */
+export function filterSpecified(list: string): string | null {
+  const out: string[] = [];
+  for (const part of splitValue(list)) {
+    const m = /^([a-z-]+)\((.*)\)$/is.exec(part.trim());
+    if (!m) return part.trim().toLowerCase() === 'none' ? 'none' : null;
+    const name = m[1].toLowerCase();
+    const arg = m[2].trim();
+    let text: string | null;
+    if (name === 'url') {
+      // written with no quotes, it holds no white space, quote or bracket
+      // (CSS Syntax 3, 4.3.6)
+      if (!/^["']/.test(arg) && /[\s"'(]/.test(arg)) return null;
+      out.push(part.trim());
+      continue;
+    }
+    if (!arg) text = '';
+    else if (name === 'drop-shadow') text = shadowText(splitValue(arg));
+    else if (name === 'blur') text = lengthPercentage(arg, true);
+    else {
+      const [, digits, unit = ''] = DIMENSION.exec(arg) ?? [];
+      let n = Number(digits);
+      if (digits === undefined || Number.isNaN(n)) return null;
+      if (SHARES.has(name)) n = Math.min(n, unit ? 100 : 1);
+      text =
+        num(n) + (unit.toLowerCase() || (name === 'hue-rotate' ? 'deg' : ''));
+    }
+    if (text === null) return null;
+    out.push(`${name}(${text})`);
+  }
+  return out.join(' ');
+}
+
+/** The filter functions whose amount is a share of the effect. */
+const SHARES = new Set(['grayscale', 'invert', 'opacity', 'sepia']);
+
 /** `box-shadow` as `el.style` keeps it: `none`, or each shadow as Chromium
  *  writes it; null for a percentage, which no shadow takes; undefined where
  *  a shadow is none this can say, which is kept as written for the cascade

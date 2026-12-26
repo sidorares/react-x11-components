@@ -48,7 +48,7 @@ import {
   view,
 } from './harness.js';
 import type { PaintOp } from './harness.js';
-import { parseColor } from '../../src/html/css/values.js';
+import { colorEnd, parseColor } from '../../src/html/css/values.js';
 import { parseDocument } from 'htmlparser2';
 import type { Element as DomElement } from 'domhandler';
 import {
@@ -2023,6 +2023,33 @@ test("a filter's amount and turn take a length of the element's units in a calcu
     parseFilter('hue-rotate(calc(sign(1em - 1px) * 2deg))', ctx),
     [{ fn: 'hue-rotate', angle: 2 }],
   );
+});
+
+test("a drop-shadow in currentColor runs as the element's colour, and a shorter list as the longer's functions at nothing at either end", () => {
+  // WPT's filter-interpolation-002 and -004: kept as the keyword, no colour
+  // mixed with it, and the list went over half way
+  const ctx = { em: 16, rem: 16, vw: 800, vh: 600, scale: 1 };
+  const style = {
+    color: '#ffffff',
+    colorSource: null,
+    filter: parseFilter('drop-shadow(0 0)', ctx),
+  };
+  assert.deepEqual(
+    interpolateField(
+      'filter',
+      colorEnd(style, 'filter'),
+      parseFilter('drop-shadow(20px 10px 30px #008000)', ctx),
+      0.5,
+    ),
+    [{ fn: 'drop-shadow', x: 10, y: 5, blur: 15, color: '#80c080' }],
+  );
+  const short = parseFilter('blur(6px)', ctx);
+  const long = parseFilter('blur(10px) hue-rotate(180deg)', ctx);
+  assert.deepEqual(interpolateField('filter', short, long, 0), [
+    { fn: 'blur', radius: 6 },
+    { fn: 'hue-rotate', angle: 0 },
+  ]);
+  assert.deepEqual(interpolateField('filter', short, long, 1), long);
 });
 
 test('none run to a filter list is that list at nothing at either end', () => {
