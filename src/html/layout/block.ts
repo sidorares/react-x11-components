@@ -17459,6 +17459,17 @@ function stickyOffset(
   // its own transform has moved it, and none around it has yet: this pass
   // comes up from the leaves (`movedByTransforms`)
   const [tx, ty] = movedByTransforms(box, box.parent);
+  // in a vertical flow's frame, whose axes are not its scrollport's: what
+  // places it again after every layout reads one in the other's
+  // (`portInFrame`)
+  if (
+    framed.any &&
+    [insideX ? portX : null, insideY ? portY : null].some(
+      (port) => frameOf(box) !== (port ? frameOf(port) : null),
+    )
+  ) {
+    return [0, 0];
+  }
   // the scrollport, at its start: a scroll container's padding box, or
   // the viewport, which the document's top is at
   const px = insideX ? portX.x + portX.borderLeft : 0;
@@ -17895,19 +17906,25 @@ export function restickToViewport(
   for (const box of boxes) {
     const cb = stickyContainer(box);
     if (!cb) continue;
+    const { view, axes } = portInFrame(
+      box,
+      null,
+      port,
+      VIEWPORT_AXES.get(box) ?? 3,
+    );
     const at = placeSticky(
       box,
       cb,
       null,
-      port.x,
-      port.y,
-      port.width,
-      port.height,
+      view.x,
+      view.y,
+      view.width,
+      view.height,
       cb.contentX,
       cb.contentY,
       cb.contentWidth,
       cb.contentHeight,
-      VIEWPORT_AXES.get(box) ?? 3,
+      axes,
     );
     if (at) (moved ??= []).push(box);
   }
@@ -17920,44 +17937,97 @@ export function restickToViewport(
 function restick(box: Box, port: Box, axes = 3): boolean {
   const cb = stickyContainer(box);
   if (!cb) return false;
+  let within: CbRect = {
+    x: cb.contentX,
+    y: cb.contentY,
+    width: cb.contentWidth,
+    height: cb.contentHeight,
+  };
   // the containing block where it is the scroll container is all it
-  // scrolls, from where the scroll has its start
-  let cbx = cb.contentX;
-  let cby = cb.contentY;
-  let cbw = cb.contentWidth;
-  let cbh = cb.contentHeight;
-  if (cb === port) {
+  // scrolls, from where the scroll has its start; and so where the box is
+  // straight in the frame of one in a vertical writing mode, which stands
+  // for it
+  if (
+    cb === port ||
+    (framed.any && FRAME_ROOTS.has(cb) && cb.parent === port)
+  ) {
     const state = scrollStateOf(port);
-    cbx -= state.x;
-    cby -= state.y;
-    cbw = Math.max(cbw, state.width - port.padLeft - port.padRight);
-    cbh = Math.max(cbh, state.height - port.padTop - port.padBottom);
+    within = {
+      x: port.contentX - state.x,
+      y: port.contentY - state.y,
+      width: Math.max(
+        port.contentWidth,
+        state.width - port.padLeft - port.padRight,
+      ),
+      height: Math.max(
+        port.contentHeight,
+        state.height - port.padTop - port.padBottom,
+      ),
+    };
+    if (cb !== port) within = inFrameOf(within, port, box);
   }
   // the scrollport less the container's padding (CSS Position 3, 3.4,
   // "sticky view rectangle"): a header stuck to `top: 0` in a list with
   // padding stands below the padding
+  const { view, axes: own } = portInFrame(
+    box,
+    port,
+    {
+      x: port.x + port.borderLeft + port.padLeft,
+      y: port.y + port.borderTop + port.padTop,
+      width:
+        port.width -
+        port.borderLeft -
+        port.borderRight -
+        port.padLeft -
+        port.padRight,
+      height:
+        port.height -
+        port.borderTop -
+        port.borderBottom -
+        port.padTop -
+        port.padBottom,
+    },
+    axes,
+  );
   return placeSticky(
     box,
     cb,
     port,
-    port.x + port.borderLeft + port.padLeft,
-    port.y + port.borderTop + port.padTop,
-    port.width -
-      port.borderLeft -
-      port.borderRight -
-      port.padLeft -
-      port.padRight,
-    port.height -
-      port.borderTop -
-      port.borderBottom -
-      port.padTop -
-      port.padBottom,
-    cbx,
-    cby,
-    cbw,
-    cbh,
-    axes,
+    view.x,
+    view.y,
+    view.width,
+    view.height,
+    within.x,
+    within.y,
+    within.width,
+    within.height,
+    own,
   );
+}
+
+/**
+ * A scrollport in the axes a sticky box is laid out in, with the axes it
+ * holds the box on: those of the frame of a vertical writing mode the box is
+ * in and the scroll container, or the viewport (`port` null), is not, which
+ * is where the box's own insets are turned to (`framedStyle`). Read as they
+ * stood, a box `top: 50px` in a `vertical-rl` scroller was held 50px from
+ * its right (WPT's position-sticky-writing-modes).
+ */
+function portInFrame(
+  box: Box,
+  port: Box | null,
+  view: CbRect,
+  axes: number,
+): { view: CbRect; axes: number } {
+  if (!framed.any || frameOf(box) === (port ? frameOf(port) : null)) {
+    return { view, axes };
+  }
+  const turned = (quarterTurnsOf(box) - (port ? quarterTurnsOf(port) : 0)) & 1;
+  return {
+    view: offPage(box, port ? onPage(port, view) : view),
+    axes: turned ? ((axes & 1) << 1) | (axes >> 1) : axes,
+  };
 }
 
 /** A sticky box placed against a scrollport (`px`…`ph`) within its
@@ -17987,7 +18057,12 @@ function placeSticky(
   const was = STUCK.get(box) ?? [0, 0];
   const style = box.style;
   const [ownX, ownY] = movedByTransforms(box, cb);
-  const [withX, withY] = movedByTransforms(cb, scroller);
+  // no further than the frame it is in, past which the axes are another's
+  const frame = framed.any ? frameOf(box) : null;
+  const [withX, withY] = movedByTransforms(
+    cb,
+    frame && !(scroller && frameOf(scroller) === frame) ? frame : scroller,
+  );
   const dx = !(axes & 1)
     ? was[0]
     : stuck(
@@ -18016,7 +18091,8 @@ function placeSticky(
         ph,
         resolveOrNull(style.top, ph),
         resolveOrNull(style.bottom, ph),
-        true,
+        // a `vertical-lr` flow's block start is its frame's bottom
+        !putBackAcross(box),
       );
   const mx = dx - was[0];
   const my = dy - was[1];
