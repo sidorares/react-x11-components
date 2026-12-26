@@ -10893,7 +10893,7 @@ export class HtmlViewNode extends Node {
       const value = prop.startsWith('--')
         ? style.custom?.get(prop)
         : prop === 'transform'
-          ? cssomTransform(style.transform, this._scale)
+          ? cssomTransform(style.transform, this._scale, true)
           : record[prop];
       if (value !== undefined) out.push(`${prop}\u0000${value}`);
     }
