@@ -1588,6 +1588,10 @@ export interface HandleInternals {
   /** The CSS events the document owes, in the order a page hears them,
    *  and the ends held for them let go (`HtmlViewNode.takeCssEvents`). */
   takeCssEvents?(): CssEventInfo[];
+  /** The scroll-driven animations brought to where their timelines are,
+   *  before a page's animation frame callbacks
+   *  (`HtmlViewNode.updateScrollAnimations`). */
+  updateScrollAnimations?(): void;
   /** An element's `scroll-margin` and a scroll container's
    *  `scroll-padding`, the viewport's for null, top first, in CSS pixels
    *  (`HtmlViewNode.scrollInsets`). */
@@ -2947,6 +2951,7 @@ const NODE_READS = new Set([
   'scrollInsets',
   'scrollMoves',
   'scrollState',
+  'controlScroll',
   'selection',
   'fieldText',
   'setSelection',
@@ -5498,6 +5503,7 @@ export class DomHost {
       screenY: event.screenY,
       samples: event.samples,
       pointerType: event.pointerType,
+      swiped: event.swiped,
       width: event.width,
       height: event.height,
       pressure: event.pressure,
@@ -14013,6 +14019,25 @@ export class DomHost {
         return JSON.stringify(out);
       },
     ],
+    // the rendering update's "update animations", for the CSS animations a
+    // scroll drives: each document's brought to where its scroll steps
+    // left the timelines, by the documents' ids, as `rendering` has them
+    [
+      'scrollAnimations',
+      function (op, a, b, c, d) {
+        for (const id of text(a).split(' ')) {
+          const document = this._nodes.get(Number(id));
+          if (!(document instanceof Document)) continue;
+          const view = (
+            document === this.document
+              ? this._seams.handle
+              : this._s.drawn.get(document)
+          ) as (HtmlHandle & Partial<HandleInternals>) | null | undefined;
+          view?.updateScrollAnimations?.();
+        }
+        return '';
+      },
+    ],
     // the rendering update's "update animations and send events": the CSS
     // events each document this realm runs owes, its own first and then
     // each frame's (HTML 8.1.7.3), in the order each view has them, and
@@ -14924,6 +14949,18 @@ export class DomHost {
               { requestResize?(): boolean } | undefined)
           : undefined;
         return view?.requestResize?.() ? '1' : '';
+      },
+    ],
+    // how far a text field's widget has scrolled what it holds, in the
+    // element's own CSS pixels, or '' for what is none or has no widget
+    [
+      'controlScroll',
+      function (op, a, b, c, d) {
+        this.flush();
+        const el = this._element(a);
+        const to = this._handle.controlScroll?.(el);
+        const z = this._zoomOf(el);
+        return to ? `${to.x / z},${to.y / z}` : '';
       },
     ],
     // a scroll container in the document: where it is scrolled to, how
