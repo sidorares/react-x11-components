@@ -49,7 +49,7 @@ import {
 import type { ShapeContext, ShapeStyle } from './shapes.js';
 import { IDENTITY, multiply, parseTransform } from './transform.js';
 import type { Matrix, TransformFunction } from './transform.js';
-import { transformOriginSpecified } from './specified.js';
+import { specifiedValue, transformOriginSpecified } from './specified.js';
 import type { ShapeStylesOf } from '../scripts/svg-geometry.js';
 import { parseLength, splitValue } from './values.js';
 import { offsetMatrix } from './motion.js';
@@ -181,7 +181,17 @@ export function addMotion(
     const set = animationLonghand(was.animations, key, v);
     return set ? { ...was, animations: set } : motion;
   }
-  if (prop === 'transform') return { ...was, transform: v };
+  if (prop === 'transform') {
+    if (/^(?:initial|unset|revert)$/i.test(v)) {
+      return { ...was, transform: 'none' };
+    }
+    // one that is no value of the property is as though it were not there:
+    // kept, it left the attribute under it to `SvgView`, which reads the
+    // numbers out of a list that is none of SVG's (WPT's
+    // css-transforms/external-styles/svg-external-styles-014)
+    if (specifiedValue('transform', v) === null) return motion;
+    return { ...was, transform: v };
+  }
   if (prop === 'transform-origin') return { ...was, origin: v };
   if (prop === 'transform-box') return { ...was, box: v.toLowerCase() };
   if (prop === 'translate' || prop === 'rotate' || prop === 'scale') {
@@ -276,10 +286,16 @@ export class ShapeAnimations {
     return next;
   }
 
+  /** Whether what the last drawing asked came to was read of the viewport
+   *  its box makes, whose size a layout changes with no change to the
+   *  drawing (`BoxTree.shapeStyler`). */
+  readsViewport = false;
+
   /** A drawing is asked again: what it noted is of the ask before. What
    *  `end` is handed once it was. */
   begin(root: Element): ReadonlySet<Element> | null {
     this._due.delete(root);
+    this.readsViewport = false;
     const was = this._animated.get(root) ?? null;
     this._animated.delete(root);
     this._roots.delete(root);
@@ -416,6 +432,7 @@ export class ShapeAnimations {
           duration: 0,
           forwards: true,
           left: 0,
+          ...(at.before && { before: true }),
         });
       });
     }
@@ -486,9 +503,9 @@ export class ShapeAnimations {
         (shapeInherits(prop) ? above(prop) : null) ?? shapeInitial(prop) ?? ''
       );
     };
-    for (const { rule, progress, easing } of samples) {
+    for (const { rule, progress, easing, before } of samples) {
       for (const [prop, frames] of tracksOf(rule)) {
-        const span = spanAt(frames, progress, easing);
+        const span = spanAt(frames, progress, easing, before);
         if (prop === 'translate' || prop === 'rotate' || prop === 'scale') {
           const listOf = (text: string | null | undefined) =>
             this._transformOf(individualTransform(prop, text ?? null), ctx);
@@ -590,7 +607,17 @@ export class ShapeAnimations {
     own: Record<string, string> | null,
     styles?: ShapeStylesOf,
   ): Matrix {
-    const box = this.referenceBox(el, root, motion.box, own, styles);
+    // a stroke that does not scale has no box in the element's own user
+    // space, so a transform about it is about the fill's
+    // (csswg-drafts#9640, WPT's transform-box/svgbox-stroke-box-003 and -004)
+    const which =
+      (motion.box === 'stroke-box' || motion.box === 'border-box') &&
+      (own?.['vector-effect'] ?? el.attribs['vector-effect'] ?? '')
+        .trim()
+        .toLowerCase() === 'non-scaling-stroke'
+        ? 'fill-box'
+        : motion.box;
+    const box = this.referenceBox(el, root, which, own, styles);
     // lengths were read in device pixels, which a drawing's user units are
     // not: what scales them is the scale it is drawn at
     const scale = ctx.units.scale || 1;
@@ -734,6 +761,7 @@ export class ShapeAnimations {
         break;
       }
     }
+    if (!outer) this.readsViewport = true;
     const laid = outer ? null : (this.laidOut?.(svg) ?? null);
     if (laid && laid.width > 0 && laid.height > 0) return laid;
     const width = (svg.attribs.width ?? '').trim();
