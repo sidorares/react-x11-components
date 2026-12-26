@@ -6805,6 +6805,50 @@ metric(
 );
 
 metric(
+  "a drawing's element is animated by a page's script, and in a `<use>`'s copy by the rules, its clip path with it",
+  async (t) => {
+    // a chart that moves its bars by `animate()` stood still, an icon in a
+    // sprite whose rules turn it did where it was used, and a basic shape
+    // went from one keyframe to the other half way (WPT's
+    // clip-path-animation-svg, use-keyframes, animated-dashoffset-…)
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        '@keyframes m { from, to { transform: translate(50px, 20px) } }' +
+        '@keyframes c { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0) } }' +
+        '#c { animation: c 10s linear -5s paused }</style>' +
+        '<svg width="100" height="60" viewBox="0 0 100 60">' +
+        '<symbol id="i"><rect style="animation: m 2s infinite" width="10" height="10" fill="#00ff00"/></symbol>' +
+        '<use href="#i"/><rect id="s" width="10" height="10" fill="#ff0000"/>' +
+        '<rect id="c" y="40" width="100" height="20" fill="#0000ff"/></svg>',
+      100,
+    );
+    assert.deepStrictEqual(await pixelAt(doc, 55, 25), [0, 255, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 45, 50), [0, 0, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 55, 50), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 0, 0]);
+    const effect = JSON.stringify([
+      '',
+      [
+        [0, 'linear', []],
+        [1, 'linear', [['transform', 'translateX(80px)']]],
+      ],
+      [0, 0, 'forwards', 0, 1, 1000, 'normal', 'linear'],
+    ]);
+    const el = findById(doc.el.document, 's')!;
+    doc.el.setScriptAnimation(el, 1, effect, '0,500,1');
+    await act();
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 45, 5), [255, 0, 0]);
+    // let go, it is where its attributes put it again
+    doc.el.setScriptAnimation(el, 1, null, null);
+    await act();
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 45, 5), [255, 255, 255]);
+  },
+);
+
+metric(
   'an element of a drawing runs its rotate, scale and translate, before its transform',
   async (t) => {
     // WPT's rotate-animation-on-svg and scale-animation-on-svg: only a
@@ -6830,46 +6874,6 @@ metric(
     // to (80, 40)
     assert.deepStrictEqual(await pixelAt(doc, 75, 35), [0, 0, 255]);
     assert.deepStrictEqual(await pixelAt(doc, 75, 15), [255, 255, 255]);
-  },
-);
-
-metric(
-  "a drawing's text runs a font-size between two lengths, and from the one it inherits",
-  async (t) => {
-    // it went from one to the other half way (WPT's use-element-animations)
-    const doc = await running(
-      t,
-      '<style>body { margin: 0; background: #fff }' +
-        'g { font: 80px sans-serif } text { animation: f 1s steps(2, start) paused }' +
-        '@keyframes f { to { font-size: 20px } }</style>' +
-        '<svg width="200" height="100" style="display: block"><g>' +
-        '<text y="80">███</text></g></svg>',
-      200,
-    );
-    const width = async (): Promise<number> => {
-      const data = await snapshot(doc.result, doc.el);
-      const { width } = (doc.el as unknown as { abs: { width: number } }).abs;
-      let right = 0;
-      for (let x = 0; x < 200; x += 1) {
-        if (data[(75 * width + x) * 4] < 128) right = x;
-      }
-      return right;
-    };
-    const half = await width();
-    const still = await running(
-      t,
-      '<style>body { margin: 0; background: #fff }</style>' +
-        '<svg width="200" height="100" style="display: block">' +
-        '<text y="80" font-size="50" font-family="sans-serif">███</text></svg>',
-      200,
-    );
-    const data = await snapshot(still.result, still.el);
-    const w = (still.el as unknown as { abs: { width: number } }).abs.width;
-    let right = 0;
-    for (let x = 0; x < 200; x += 1) {
-      if (data[(75 * w + x) * 4] < 128) right = x;
-    }
-    assert.ok(right > 0 && Math.abs(half - right) <= 1, `${half}, ${right}`);
   },
 );
 
@@ -6911,6 +6915,46 @@ metric(
     assert.deepStrictEqual(await pixelAt(doc, 25, 25), [0, 0, 255]);
     await doc.at(400);
     assert.deepStrictEqual(await pixelAt(doc, 45, 25), [0, 0, 255]);
+  },
+);
+
+metric(
+  "a drawing's text runs a font-size between two lengths, and from the one it inherits",
+  async (t) => {
+    // it went from one to the other half way (WPT's use-element-animations)
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        'g { font: 80px sans-serif } text { animation: f 1s steps(2, start) paused }' +
+        '@keyframes f { to { font-size: 20px } }</style>' +
+        '<svg width="200" height="100" style="display: block"><g>' +
+        '<text y="80">███</text></g></svg>',
+      200,
+    );
+    const width = async (): Promise<number> => {
+      const data = await snapshot(doc.result, doc.el);
+      const { width } = (doc.el as unknown as { abs: { width: number } }).abs;
+      let right = 0;
+      for (let x = 0; x < 200; x += 1) {
+        if (data[(75 * width + x) * 4] < 128) right = x;
+      }
+      return right;
+    };
+    const half = await width();
+    const still = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }</style>' +
+        '<svg width="200" height="100" style="display: block">' +
+        '<text y="80" font-size="50" font-family="sans-serif">███</text></svg>',
+      200,
+    );
+    const data = await snapshot(still.result, still.el);
+    const w = (still.el as unknown as { abs: { width: number } }).abs.width;
+    let right = 0;
+    for (let x = 0; x < 200; x += 1) {
+      if (data[(75 * w + x) * 4] < 128) right = x;
+    }
+    assert.ok(right > 0 && Math.abs(half - right) <= 1, `${half}, ${right}`);
   },
 );
 

@@ -1280,6 +1280,47 @@ test("a text field's widget is set in its element's text-align and direction", a
   assert.strictEqual(start.style.direction, 'rtl');
 });
 
+metric(
+  "a right-to-left field's lines are as wide as its box, and start at its right edge",
+  async () => {
+    // Core keeps two pixels at the right of such a field for its caret, and
+    // the widget of one the page drew was its content box, so a text area
+    // three letters wide held two a line (WPT's
+    // trailing-space-and-text-alignment-rtl-001)
+    const { node } = await render(
+      '<style>textarea,input{border:1px solid;padding:0;margin:0;' +
+        // a pixel past the letters, since core's box is whole pixels
+        'direction:rtl;font:40px/1 sans-serif;width:calc(3ch + 1px)}</style>' +
+        '<textarea id="a">000 0</textarea><input id="i" value="00">',
+    );
+    await waitFor(() =>
+      assert.strictEqual(screen.all((n) => n.kind === 'textarea').length, 1),
+    );
+    type Rect = { x: number; y: number; width: number };
+    type Field = { textRangeRects(from: number, to: number): Rect[] };
+    const drawn = (kind: string, to: number) =>
+      (
+        screen.all((n) => n.kind === kind)[0] as unknown as Field
+      ).textRangeRects(0, to);
+    const right = (id: string) => {
+      const box = boxOf(view(node), id);
+      return box.x + box.width - 1;
+    };
+    const line = drawn('textarea', 3);
+    assert.strictEqual(line.length, 1, 'three letters on one line');
+    for (const [rect, id] of [
+      [line[0], 'a'],
+      [drawn('textinput', 2)[0], 'i'],
+    ] as const) {
+      const at = node.abs.x + right(id);
+      assert.ok(
+        Math.abs(rect.x + rect.width - at) < 1,
+        `#${id}'s text ends at ${rect.x + rect.width}, its box at ${at}`,
+      );
+    }
+  },
+);
+
 test("a text field's widget cuts its line in its element's text-overflow mark", async () => {
   // Core's field draws a value or a placeholder wider than it cut in a mark
   // while nobody edits it, from its `textOverflow`, which no field was
@@ -2419,6 +2460,39 @@ metric(
     assert.deepStrictEqual(selected('a', 'b', 'c', 'd'), ['c', 'd']);
     await press('b');
     assert.deepStrictEqual(selected('a', 'b', 'c', 'd'), ['b'], 'and alone');
+  },
+);
+
+metric(
+  "a vertical list box's rows go across: as many wide as its size, and scrolled that way",
+  async () => {
+    // It was as many rows tall and scrolled down, whichever way its rows
+    // went (WPT's select-size-scrolling-and-sizing, select-multiple-scrolling)
+    const options = Array.from(
+      { length: 9 },
+      (_, i) => `<option>Option ${i + 1}`,
+    ).join('');
+    const { node } = await render(
+      '<style>body{margin:0}select{font:16px/18px sans-serif;display:block;' +
+        'border:1px solid;margin:0}</style>' +
+        `<select id="down" size="3">${options}</select>` +
+        '<select id="lr" size="3" style="writing-mode:vertical-lr">' +
+        `${options}</select>` +
+        '<select id="rl" size="5" style="writing-mode:vertical-rl">' +
+        `${options}</select>`,
+    );
+    const el = view(node);
+    const row = 16 * 1.2 + 1;
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) < 0.6, `${what}: ${a} and ${b}`);
+    const [down, lr, rl] = ['down', 'lr', 'rl'].map((id) => boxOf(el, id));
+    near(down.height, 3 * row + 2, 'three rows tall');
+    near(lr.width, 3 * row + 2, 'three rows wide');
+    near(rl.width, 5 * row + 2, 'five rows wide');
+    near(lr.height, rl.height, 'and as long as its longest option');
+    const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+    assert.strictEqual(style('lr')['overflow-x'], 'auto');
+    assert.strictEqual(style('lr')['overflow-y'], 'hidden');
   },
 );
 

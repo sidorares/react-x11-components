@@ -55,6 +55,7 @@ import {
   isMathMLElement,
   modalBlockerOf,
   topLayerOf,
+  classOf,
 } from './dom.js';
 import type { Videos } from './videos.js';
 import {
@@ -2135,6 +2136,8 @@ export class HtmlViewNode extends Node {
    *  held, with no frame of their own, and a read styles (`_styleOf`); and
    *  those that draw nothing (`_drawsNothing`). */
   private readonly _skipLifted = (el: object, pseudo: string): boolean =>
+    // a drawing's element's, which `_shapeFrame` asks for
+    this._shapeMotion.runs(el as Element) ||
     (this._liftedTargets.get(el as Element)?.has(pseudo as Pseudo) ?? false) ||
     (!!this._tree &&
       (this._tree.styles.has(el as Element)
@@ -2441,6 +2444,8 @@ export class HtmlViewNode extends Node {
     clock.strokeBox = (el, styles) =>
       strokeBoxOf(el, this._svgMeasureNow(), styles);
     clock.onDue = () => this._armShapes();
+    clock.timeline = () => this._cascade?.timeline ?? null;
+    clock.scripted = (el) => this._scripts.of(el, '');
     return clock;
   })();
   private _shapeTimer: unknown = null;
@@ -2503,6 +2508,9 @@ export class HtmlViewNode extends Node {
   /** The frames under a filter whose documents this one draws in their
    *  boxes, their mounts veiled (`embeddedRectsOf`'s `filtered`). */
   private _picturedFrames = new Set<Element>();
+  /** Which of them were of another origin as they were last reported
+   *  (`_frameForeign`): what a look at one again compares with. */
+  private readonly _picturedForeign = new Set<Element>();
   /** The document whose picture of this one's is drawn in a frame's box
    *  under a filter, told when this one changes (`_framePictureChanged`). */
   private _picturedBy: HtmlViewNode | null = null;
@@ -8176,6 +8184,10 @@ export class HtmlViewNode extends Node {
             const fonts = this._fonts();
             return fonts ? faceExtentOf(fonts, style) : undefined;
           },
+          lineHeight: (style) => {
+            const fonts = this._fonts();
+            return fonts ? lineHeightOf(fonts, style) : undefined;
+          },
           controlSize: (el, kind, style) =>
             measureControl(
               el,
@@ -8237,6 +8249,7 @@ export class HtmlViewNode extends Node {
           // and a drawing's elements, which no build styles: their
           // animations are a read's (`_styleOf`)
           const skipped = (el: object): boolean =>
+            this._shapeMotion.runs(el as Element) ||
             inSkipped(tree, el) ||
             (!tree.styles.has(el as Element) &&
               drawingAround(el as Element) !== null);
@@ -10405,6 +10418,10 @@ export class HtmlViewNode extends Node {
     }
 
     this._picturedFrames = pictured;
+    this._picturedForeign.clear();
+    for (const el of pictured) {
+      if (this._frameForeign(el)) this._picturedForeign.add(el);
+    }
     this._publishEmbedded();
     if (unpictured) this.invalidate(false, this);
     if (pictured.size) this._linkPictured();
@@ -10463,8 +10480,12 @@ export class HtmlViewNode extends Node {
         view._picturedBy = this;
         changed = true;
       }
-      // or one that has come to hold a frame of another origin
-      else if (this._frameForeign(el)) changed = true;
+      // or one that has come to hold a frame of another origin, or holds
+      // none now: not one that is of another as it was when it was
+      // reported, which reported again would be looked at again, for good
+      else if (this._frameForeign(el) !== this._picturedForeign.has(el)) {
+        changed = true;
+      }
       // and the frames in it, which its picture draws, tell it in turn
       if (view._linkInner()) changed = true;
     }
@@ -11050,6 +11071,19 @@ export class HtmlViewNode extends Node {
       if (touched.every((pseudo) => pseudo.startsWith('view-transition'))) {
         return;
       }
+    }
+    // a drawing's element has no style of the document's: its drawing is
+    // asked again, and at each frame that changes it (`_shapeFrame`)
+    const drawing = drawingAround(element);
+    if (drawing && this._tree && !this._tree.styles.has(element)) {
+      this._unboxed = null;
+      // and each that copies it with a `<use>`
+      const asks = new Set([drawing]);
+      namersOf(new Set([element]), this._source.facts().drawings, asks);
+      this._tree.shapeCopies?.forget();
+      this._askShapes(asks);
+      this._armShapes();
+      return;
     }
     // and an element no script animates any more is styled again now: a
     // frame would restyle it, and a page that reads it before then reads
@@ -19019,6 +19053,8 @@ export class HtmlViewNode extends Node {
     const events =
       taken.length && this._tree
         ? taken.filter((e) => {
+            // a `<use>`'s copy's are no element's of the page's
+            if (this._shapeMotion.isCopy(e.el)) return false;
             const held = this.skippedContent(e.el as Element);
             if (held) this._cssEventsHeld.push(e);
             return !held;
@@ -20059,6 +20095,7 @@ export class HtmlViewNode extends Node {
       this._timeline.startPending(animationClock.now());
       this._anchoredTimeline.startPending(animationClock.now());
     }
+    this._shapeMotion.oweChanged();
     // the surfaces kept for an animation that is over: a box drawn on one
     // keeps one from now on only where it is small enough to keep still
     this._sprites?.sweep((box) => {
@@ -22030,6 +22067,7 @@ export class HtmlViewNode extends Node {
           const el = stack.pop()!;
           const style = tree.styles.get(el)?.style;
           if (!style) continue;
+          if (tagOf(el) === 'svg') this._shapeMotion.forget(el);
           this._movedOut.set(el, style);
           for (const pseudo of ['', 'before', 'after']) {
             timeline.dropTransitions(el, pseudo);
@@ -22436,7 +22474,7 @@ export class HtmlViewNode extends Node {
       const reach = cascade.attributeChange(
         name,
         change.oldValue,
-        attr(el, name) ?? null,
+        (name === 'class' ? classOf(el) : attr(el, name)) ?? null,
       );
       if (!reach) return false;
       let bits = reach.bits;
@@ -25028,6 +25066,19 @@ export class HtmlViewNode extends Node {
     return style && style.display === 'none' ? style : undefined;
   }
 
+  /** The drawings a paint has not asked of yet are asked, so that what
+   *  their elements animate by CSS is under way for a page that lists its
+   *  animations, as an unpainted box's are. */
+  private _startShapes(tree: BoxTree): void {
+    const styler = tree.shapeStyler;
+    if (!styler || !this._cascade?.hasKeyframes) return;
+    const boxes = this._firstBoxesOf(tree);
+    for (const el of this._source.facts().drawings) {
+      const box = boxes.get(el);
+      if (box && !SHAPE_STYLES.has(box)) styler(box);
+    }
+  }
+
   cssAnimationsOf(
     element: Element | null,
     subtree: boolean,
@@ -25035,6 +25086,7 @@ export class HtmlViewNode extends Node {
     this._prepare(this._width);
     const tree = this._tree;
     if (!tree || !this._animating()) return [];
+    this._startShapes(tree);
     // one a build does not style, which `content-visibility` skips, is
     // styled for the read, which starts what it runs
     if (element && !tree.styles.has(element)) this._styleOf(element);
@@ -25074,9 +25126,18 @@ export class HtmlViewNode extends Node {
     // place in `animation-name` (CSS Animations 2, 4.1)
     const order = new Map<object, number>();
     for (const el of tree.styles.keys()) order.set(el, order.size);
+    // a drawing's elements after it, and before what comes next
+    for (const [root, all] of this._shapeMotion.drawings()) {
+      let i = 0;
+      for (const el of all) {
+        i += 1;
+        order.set(el, (order.get(root) ?? 0) + i / (all.size + 1));
+      }
+    }
     const PSEUDO_ORDER = ['', 'marker', 'before', 'after'];
     const listed = this._timeline
       .cssAnimations()
+      .filter((a) => !this._shapeMotion.isCopy(a.el))
       .sort(
         (x, y) =>
           (order.get(x.el) ?? 0) - (order.get(y.el) ?? 0) ||
