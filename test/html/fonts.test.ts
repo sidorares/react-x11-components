@@ -176,31 +176,6 @@ test('the font shorthand resets what it does not name', async () => {
 });
 
 metric(
-  "a line of normal height is its adjusted font's, and none at an adjusted size of none",
-  async () => {
-    // CSS Fonts 5, 2.5: the used font size is the adjusted one, which a
-    // `normal` line height is of; WPT's svg/fonts/zero-font-size-adjust
-    const { node } = await render(
-      '<style>body { margin: 0; font: 40px serif }</style>' +
-        '<div id="a">x</div><div id="z" style="font-size-adjust: 0">x</div>' +
-        '<div id="b" style="font-size-adjust: 0.9">x</div>' +
-        '<div id="n" style="font-size-adjust: 0; line-height: 1.5">x</div>',
-    );
-    const el = view(node);
-    const box = (id: string) =>
-      boxOf(el, id) as unknown as { height: number; style: ComputedStyle };
-    const by = box('b').style.textSize / 40;
-    assert.ok(by > 1.2, `${by}`);
-    assert.strictEqual(box('z').height, 0);
-    assert.ok(
-      Math.abs(box('b').height - box('a').height * by) <= 1.5,
-      `${box('b').height} for ${box('a').height} at ${by}`,
-    );
-    assert.strictEqual(box('n').height, 60);
-  },
-);
-
-metric(
   'font-size-adjust sets the text at a size, and its ex, ch and cap, and nothing an em reads',
   async () => {
     // CSS Fonts 5, 2.5: the first available font scaled so that its metric

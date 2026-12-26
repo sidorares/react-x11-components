@@ -12888,22 +12888,18 @@ function naturalLineHeight(fonts: FontsLike, style: ComputedStyle): number {
   }
   const known = cache.byStyle.get(style);
   if (known !== undefined) return known;
-  // at the size the text is set at, which `font-size-adjust` may move, and
-  // nothing at none, which an engine may read as its default
-  const size = style.textSize;
-  if (!(size > 0)) return 0;
-  const key = `${style.fontFamily}|${size}|${style.fontWeight}|${style.fontStyle}`;
+  const key = `${style.fontFamily}|${style.fontSize}|${style.fontWeight}|${style.fontStyle}`;
   let height = cache.byFace.get(key);
   if (height === undefined) {
     try {
       const font = fonts.match(style.fontFamily, {
-        size,
+        size: style.fontSize,
         weight: style.fontWeight,
         style: style.fontStyle,
       });
-      height = faceLineHeight(font.metrics(size));
+      height = faceLineHeight(font.metrics(style.fontSize));
     } catch {
-      height = size * 1.2;
+      height = style.fontSize * 1.2;
     }
     if (cache.byFace.size > 64) cache.byFace.clear();
     cache.byFace.set(key, height);
@@ -12927,12 +12923,11 @@ export function strutOf(
   // above the baseline and half below (CSS 2.1 10.8.1): a line in a
   // `font-size: 0` block under `line-height: 20px` is 20px tall in every
   // engine, and a number or `normal` comes to none
-  if (!(style.textSize > 0)) {
-    if (style.lineHeight === 'normal') return NO_EXTENT;
-    const target = style.lineHeightIsLength
-      ? (style.lineHeight as number)
-      : (style.lineHeight as number) * style.fontSize;
-    if (!target) return NO_EXTENT;
+  if (!(style.fontSize > 0)) {
+    if (!style.lineHeightIsLength || style.lineHeight === 'normal') {
+      return NO_EXTENT;
+    }
+    const target = style.lineHeight as number;
     const ascent = ascentOnLine(0, 0, target);
     return { ascent, descent: target - ascent };
   }
