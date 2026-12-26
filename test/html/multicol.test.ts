@@ -4910,6 +4910,76 @@ metric(
   },
 );
 
+test('what is positioned in a block the columns of a vertical-lr flow broke is in the column its place down the block is in', async () => {
+  // the references of WPT's css-break/table/table-row-paint-vlr-rtl and its
+  // kin: the flow is laid out as vertical-rl's and put back across a column
+  // at a time, and a box placed in it after that was cut from the wrong end
+  // of the strip, the first in the last column. The numbers are Chrome's
+  for (const [direction, places] of [
+    [
+      'ltr',
+      {
+        a: [[0, 0, 50, 100]],
+        b: [
+          [60, 100, 40, 100],
+          [0, 200, 70, 100],
+        ],
+        i: [[60, 100, 20, 100]],
+        e: [[60, 300, 30, 40]],
+        s: [[25, 200, 30, 40]],
+      },
+    ],
+    [
+      'rtl',
+      {
+        a: [[0, 300, 50, 100]],
+        b: [
+          [60, 200, 40, 100],
+          [0, 100, 70, 100],
+        ],
+        i: [[60, 200, 20, 100]],
+        e: [[60, 60, 30, 40]],
+        s: [[25, 160, 30, 40]],
+      },
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}#m>div>div{position:absolute}</style>' +
+        `<div id="m" style="writing-mode:vertical-lr;direction:${direction};` +
+        'columns:4;gap:0;column-fill:auto;inline-size:400px;block-size:100px">' +
+        '<div style="position:relative;block-size:400px;inline-size:100%">' +
+        '<div id="a" style="inset-block-start:0;inline-size:100%;' +
+        'block-size:50px"></div>' +
+        '<div id="b" style="inset-block-start:160px;inline-size:100%;' +
+        'block-size:110px"><div id="i" style="block-size:20px"></div></div>' +
+        '<div id="e" style="inset-block-end:10px;inline-size:40px;' +
+        'block-size:30px"></div>' +
+        '<p style="margin:0;block-size:220px"></p>' +
+        '<div id="s" style="inline-size:40px;block-size:30px;' +
+        'margin-block-start:5px"></div></div></div>',
+    );
+    const n = view(node);
+    const [m] = n.elementRects(findById(n.document, 'm') as never)!;
+    for (const [id, rects] of Object.entries(places)) {
+      assert.deepStrictEqual(
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((r) =>
+            [r.x - m.x, r.y - m.y, r.width, r.height].map(Math.round),
+          ),
+        rects,
+        `${direction} ${id}`,
+      );
+    }
+    const e = n.computedStyle(findById(n.document, 'e')!)!;
+    assert.deepStrictEqual(
+      [e.right, e.left],
+      ['10px', '360px'],
+      `${direction}, the insets a page reads`,
+    );
+  }
+});
+
 test('what runs on out of a spanner in a multicol container the columns about it cut goes on in the columns after', async () => {
   // WPT's css-multicol/spanner-fragmentation-004: the spanner's content
   // past its own height is in the strip of the columns about the

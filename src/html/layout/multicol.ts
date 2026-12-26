@@ -3832,8 +3832,7 @@ export function stripOf(box: Box): {
 } | null {
   let place: StripPlace | null = null;
   let placed: Box | null = null;
-  // the nearest multicol container strictly above, and the nearest box
-  // between that the columns moved, the box itself among them
+  // the nearest multicol container strictly above
   let geometry: ColumnGeometry | null = null;
   for (let at: Box | null = box; at; at = at.parent) {
     // a spanner, and what is in it, is across the columns and in none
@@ -3845,16 +3844,22 @@ export function stripOf(box: Box): {
         break;
       }
     }
-    if (!place) {
-      const p = STRIP.get(at);
-      if (p) {
-        place = p;
-        placed = at;
-      }
-    }
   }
   if (!geometry) return null;
-  if (!place || place.geometry !== geometry) {
+  // and the nearest box between that its columns moved, the box itself
+  // among them: a place an earlier layout's columns gave one is none of
+  // theirs
+  for (
+    let at: Box | null = box;
+    at && at !== geometry.container && !place;
+    at = at.parent
+  ) {
+    const p = STRIP.get(at);
+    if (p?.geometry !== geometry) continue;
+    place = p;
+    placed = at;
+  }
+  if (!place) {
     return {
       geometry,
       x: box.x,
@@ -3870,6 +3875,58 @@ export function stripOf(box: Box): {
     y: box.y - place.dy,
     width: own ? place.width : box.width,
     height: own ? place.height : box.height,
+  };
+}
+
+/**
+ * Note where the strip had each box a frame holds in the columns of a
+ * multicol container, before the frame is put back across (`reflectFrame`),
+ * and answer what keeps those places after it: what moves a box across its
+ * column moves nothing down the strip, and a place is kept as how far the
+ * box is from it (`StripPlace`). Of `box` itself too where `inside` is the
+ * columns it is in. What is out of the flow is placed after the frame, and
+ * is in none yet.
+ */
+export function noteStrips(box: Box, inside?: ColumnGeometry): () => void {
+  const noted: {
+    box: Box;
+    geometry: ColumnGeometry;
+    dx: number;
+    from: number;
+    width: number;
+    height: number;
+  }[] = [];
+  const note = (at: Box): void => {
+    const strip = stripOf(at);
+    if (!strip) return;
+    const { geometry, width, height } = strip;
+    noted.push({
+      box: at,
+      geometry,
+      dx: at.x - strip.x,
+      from: strip.y - geometry.tops[0],
+      width,
+      height,
+    });
+  };
+  if (inside) note(box);
+  const stack: [Box, boolean][] = [[box, !!inside]];
+  while (stack.length) {
+    const [at, held] = stack.pop()!;
+    const columns = held || GEOMETRY.has(at);
+    for (const child of at.children) {
+      if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
+        continue;
+      }
+      if (columns) note(child);
+      stack.push([child, columns]);
+    }
+  }
+  return () => {
+    for (const { box: at, geometry, dx, from, width, height } of noted) {
+      const dy = at.y - (geometry.tops[0] + from);
+      STRIP.set(at, { geometry, dx, dy, width, height });
+    }
   };
 }
 

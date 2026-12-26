@@ -168,10 +168,11 @@ import {
   spannerStrip,
   stripReach,
   moveColumns,
+  noteStrips,
   stripOf,
   stripStatic,
 } from './multicol.js';
-import type { Columns, SpannedRows } from './multicol.js';
+import type { ColumnGeometry, Columns, SpannedRows } from './multicol.js';
 import {
   BOX_RAISES,
   Box,
@@ -2298,13 +2299,17 @@ function layoutDocumentPass(
     if (spanned && cut) {
       [containing.x, containing.y, containing.width, containing.height] = cut;
     }
+    const mirrored = !!strip && stripMirrored(box, containing, strip);
     // a frame is put back across as it is laid out (`layoutFramed`), and a
     // box positioned in one is laid out after that: what it holds is put
     // back across its own content box once it is
-    if (putBackAcross(box)) {
-      reflectFrame(box, box.contentHeight, translate, moveLine, establishesBFC);
-    }
+    if (putBackAcross(box) && !mirrored) putBack(box, box.contentHeight);
     if (strip) {
+      // placed as its frame reads, whose columns were put back across one by
+      // one, and cut into them as the strip runs
+      if (mirrored) {
+        translate(box, 0, 2 * (strip.y - box.y) + strip.height - box.height);
+      }
       stripReach.reach(
         box,
         containing,
@@ -2318,6 +2323,7 @@ function layoutDocumentPass(
         clipDownStrip(containing, strip.geometry.container),
         overflowAt(containing),
       );
+      if (mirrored) acrossColumns(box, strip.geometry);
       intoOuterColumns(box, strip.geometry);
     } else if (spanned) {
       cutFromSpanner(box, spanned.container);
@@ -5777,10 +5783,10 @@ function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
     moveTo(frame, box.contentX, box.contentY + box.contentHeight);
   } else moveTo(frame, box.contentX + room, box.contentY);
   if (reflects(mode)) {
-    reflectFrame(frame, room, translate, moveLine, establishesBFC);
+    putBack(frame, room);
   } else if (mode === 'vertical-rl' || mode === 'sideways-rl') {
     // what in it runs left to right is put back across within itself
-    reflectFrame(frame, room, translate, moveLine, establishesBFC, false);
+    putBack(frame, room, false);
   }
   // top-layer siblings left on the root outside the frame (`makeFrame`):
   // a `::view-transition` is against the viewport in the page's axes
@@ -13230,6 +13236,54 @@ function inColumns(box: Box, containing: Box): ReturnType<typeof stripOf> {
   return strip;
 }
 
+/**
+ * Whether a box positioned in a block of a multicol container's columns, in
+ * a `vertical-lr` flow, is placed against where the block is in the strip
+ * the other way round from it. The flow is laid out as `vertical-rl`'s is
+ * and put back across, a column at a time (`reflectFrame`): the strip runs
+ * from its first column's top, where the frame a box is placed in after that
+ * starts a block at its bottom. Placed so in the strip, a box at the start
+ * of a block of four columns was in the last of them.
+ */
+function stripMirrored(
+  box: Box,
+  containing: Box,
+  strip: NonNullable<ReturnType<typeof stripOf>>,
+): boolean {
+  return (
+    framed.any &&
+    containing.kind !== 'inline' &&
+    ROWS_MIRRORED.has(strip.geometry.container) &&
+    placedAfterReflection(box, containing)
+  );
+}
+
+/** Put a positioned box cut into the columns of a flow that was put back
+ *  across them (`stripMirrored`) back across them itself, a piece of it in
+ *  each, and what it holds across it. */
+function acrossColumns(box: Box, geometry: ColumnGeometry): void {
+  const { container } = geometry;
+  const around = 2 * container.contentY + ROWS_MIRRORED.get(container)!;
+  const restate = noteStrips(box, geometry);
+  const pieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
+  const was = pieces?.map((p) => [p.y, p.wholeY]);
+  translate(box, 0, around - 2 * box.y - box.height);
+  pieces?.forEach((p, i) => {
+    p.y = around - was![i][0] - p.height;
+    p.wholeY = around - was![i][1] - p.wholeHeight;
+  });
+  reflectFrame(box, box.contentHeight, translate, moveLine, establishesBFC);
+  restate();
+}
+
+/** Put what a frame holds back across it (`reflectFrame`), its boxes where
+ *  the strips of the columns they are in had them. */
+function putBack(frame: Box, room: number, leftToRight = true): void {
+  const restate = columnsSet.any ? noteStrips(frame) : null;
+  reflectFrame(frame, room, translate, moveLine, establishesBFC, leftToRight);
+  restate?.();
+}
+
 /** A box's padding box where the strip of the columns it is in had its
  *  border box (`stripOf`). */
 function stripPadding(
@@ -13427,10 +13481,8 @@ function positionedIn(
   const flowAt = placed || inArea || box.topLayer ? null : box.staticPosition;
   // inside a multicol container's columns, where the strip had it, which
   // the box is laid out in before it is cut into them (`inColumns`)
-  const stripAt =
-    flowAt && !flowAt.inside && inColumns(box, containing)
-      ? stripStatic(box)
-      : null;
+  const strip = flowAt && !flowAt.inside ? inColumns(box, containing) : null;
+  const stripAt = strip ? stripStatic(box) : null;
   // and moved by the relative offsets of the boxes between it and what it
   // is positioned against, which are known now and applied after the
   // columns cut it: a fixed box's static position in a relative box in a
@@ -13438,13 +13490,19 @@ function positionedIn(
   // css-break/out-of-flow-in-multicolumn-073). Its containing block's own
   // offset moves it with all its containing block holds, after the cut.
   const folded = stripAt ? foldOffsets(box, flowAt!.from, containing) : null;
+  // and the other way round in one that reads left to right, which the
+  // offsets are not (`stripMirrored`)
+  const mirrored = !!stripAt && stripMirrored(box, containing, strip!);
   const at =
     flowAt && stripAt
       ? {
           ...flowAt,
           x: stripAt.x + (folded?.[0] ?? 0),
-          y: stripAt.y + (folded?.[1] ?? 0),
+          y: stripAt.y + (folded?.[1] ?? 0) * (mirrored ? -1 : 1),
           right: stripAt.right + (folded?.[0] ?? 0),
+          mirror: mirrored
+            ? 2 * (strip!.y - stripAt.fromY) + strip!.height
+            : flowAt.mirror,
           // the box it is from, where the strip had it
           from: Object.assign(Object.create(flowAt.from) as Box, {
             x: stripAt.fromX,
@@ -17136,8 +17194,11 @@ function placedIn(
   const own = strip ? stripOf(box) : null;
   if (strip && own) {
     const cb = stripPadding(containing, strip);
+    const y = stripMirrored(box, containing, strip)
+      ? 2 * strip.y + strip.height - own.y - own.height
+      : own.y;
     return {
-      top: own.y - box.marginTop - cb.y,
+      top: y - box.marginTop - cb.y,
       left: own.x - box.marginLeft - cb.x,
       width: cb.width,
       height: cb.height,
