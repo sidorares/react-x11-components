@@ -95,7 +95,7 @@ import type { AbortSignalLike } from './platform.js';
 import type { ScriptsOptions, ViewLink } from './runner.js';
 import type { FrameContext } from './frames.js';
 import type { HtmlSessionHistory } from './session.js';
-import { linkOpener, linkTarget, navigableFor } from './target.js';
+import { linkClicked, linkOpener, linkTarget, navigableFor } from './target.js';
 
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 declare const performance: { now(): number };
@@ -1377,10 +1377,7 @@ export function useScriptedHtml(
   const onLink = useCallback(
     (href: string, ev: X11MouseEvent<DrawnNode>) => {
       const document = handle.document;
-      let link = handle.elementAt(ev.x, ev.y);
-      while (link && link.name !== 'a' && link.name !== 'area') {
-        link = link.parent?.type === 'tag' ? (link.parent as Element) : null;
-      }
+      const link = linkClicked(ev, (x, y) => handle.elementAt(x, y));
       const target = linkTarget(link, document);
       const to = navigableFor(document, target);
       if (typeof to !== 'string' && scripts.navigateFrame) {
