@@ -23417,6 +23417,26 @@ test('an async script waits for no sheet, and a deferred one or a module for eve
   );
 });
 
+test("a tspan's box is where its text is written, after the text before it", async () => {
+  // SVG 2, 8.10 (WPT's css/cssom-view/cssom-getBoundingClientRect-003): it
+  // was laid out alone, from the text's corner
+  const doc = await hosted(
+    '<svg width="400" height="100"><text id="t" y="50" font-size="20">ab<tspan id="s">cd<tspan id="n">e</tspan></tspan></text></svg>' +
+      '<p id="out"></p><script>' +
+      'var box = function (id) { return document.getElementById(id).getBBox(); };' +
+      'var t = box("t"), s = box("s"), n = box("n");' +
+      'var close = function (a, b) { return Math.abs(a - b) < 0.01; };' +
+      'document.getElementById("out").textContent = [s.x > 0, close(s.x + s.width, t.x + t.width),' +
+      '  n.x > s.x, close(n.x + n.width, t.x + t.width), s.y === t.y,' +
+      '  close(document.getElementById("s").getBoundingClientRect().x - document.getElementById("t").getBoundingClientRect().x, s.x)].join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|true|true|true|true|true',
+  );
+});
+
 test('normalize moves a live range in a text it merges, or just before one, into the text it merges into', async () => {
   // DOM 4.4, normalize() steps 6.4.1 to 6.4.4 (WPT's Node-normalize-2 and
   // Range-mutations-normalize)
