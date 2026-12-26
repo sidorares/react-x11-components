@@ -69,6 +69,31 @@ test('a by animation adds to what is under it, and a later one goes over it', as
   assert.deepEqual(out, [30, 50, 75, 100]);
 });
 
+test('a drawing whose animations go on is drawn as they have it, however often it was drawn before', async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // a raster of it was found under the text it was read from, which says
+  // nothing of its animations, and stood for it from then on
+  const page = await scriptedPage(
+    `<style>body{margin:0}</style>
+     <svg id="root" width="200" height="60" style="display:block">
+       <rect id="r" width="60" height="60" fill="yellow">
+         <animate attributeName="x" from="0" to="100" dur="100s"/>
+         <set attributeName="fill" to="green" begin="50s"/>
+       </rect></svg>
+     <script>addEventListener('load', function () {
+       var root = document.getElementById('root'), t = 0;
+       root.pauseAnimations();
+       (function step() {
+         root.setCurrentTime(t < 6 ? t : 60);
+         if (t++ < 9) setTimeout(step, 40); else console.log('out');
+       })();
+     });</script>`,
+  );
+  await page.until('out');
+  await waitForPixel(page.result.ctx, 90, 30, '#008000');
+  page.result.unmount();
+});
+
 test('an invalid value leaves the attribute as it was', async () => {
   const out = await atLoad(
     `<rect id="r" width="100" height="100" fill="green">

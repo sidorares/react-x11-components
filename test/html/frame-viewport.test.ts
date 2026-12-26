@@ -249,3 +249,42 @@ test('a frame hidden and shown again is where it was scrolled to', async () => {
   );
   assert.equal(await page.until('at'), '60 300 60 300 60 300 60 300');
 });
+
+test('a frame hidden in the task that scrolled it is shown again where that put it', async () => {
+  // its pane takes a scroll across a pass later, once it knows how far the
+  // document reaches: hidden before it said so, the frame came back at its
+  // left edge
+  const doc = (script: string) =>
+    '<style>body{margin:0}</style>' +
+    `<div style='width:400px;height:900px'></div>${script}`;
+  const page = await scriptedPage(
+    ['<script>1</script>', '']
+      .map(
+        (script, i) =>
+          `<iframe id="f${i}" style="border:0;width:100px;height:50px"` +
+          ` srcdoc="${doc(script)}"></iframe>`,
+      )
+      .join('') +
+      '<script>onload = async function () {' +
+      '  var frame = function () {' +
+      '    return new Promise(function (r) { requestAnimationFrame(r); }); };' +
+      '  var said = [];' +
+      '  for (var id of ["f0", "f1"])' +
+      '    for (var to of [[60, 300], [90, 300], [90, 20]]) {' +
+      '      var f = document.getElementById(id), w = f.contentWindow;' +
+      '      w.scrollTo(to[0], to[1]);' +
+      '      f.style.display = "none"; f.offsetTop;' +
+      '      for (var i = 0; i < 5; i++) await frame();' +
+      '      f.style.display = "";' +
+      '      for (i = 0; i < 5; i++) await frame();' +
+      '      for (i = 0; i < 40 && w.scrollX !== to[0]; i++) await frame();' +
+      '      said.push(w.scrollX, w.scrollY);' +
+      '    }' +
+      '  console.log("at " + said.join(" "));' +
+      '};</script>',
+  );
+  assert.equal(
+    await page.until('at'),
+    '60 300 90 300 90 20 60 300 90 300 90 20',
+  );
+});
