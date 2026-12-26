@@ -5613,7 +5613,12 @@ export class DomHost {
             const list = directiveFor(directives, 'script-src');
             return !list || evalMatches(list, wasm);
           });
-        return { strings: allows(false), wasm: allows(true) };
+        // nor a string at all where script takes a trusted type: a worklet's
+        // global has no `trustedTypes` to make one with (Trusted Types, 4.8)
+        const trusted = enforced.some((directives) =>
+          directives.get('require-trusted-types-for')?.includes("'script'"),
+        );
+        return { strings: !trusted && allows(false), wasm: allows(true) };
       },
     }));
   }
