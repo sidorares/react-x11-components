@@ -55,6 +55,9 @@ export interface LaidRun {
   /** Extent within the laid-out text, in **code units** (ntk's vocabulary). */
   start: number;
   end: number;
+  /** The hyphen a line shows where it wraps at a soft one: of no extent, at
+   *  the line's end. */
+  hyphen?: boolean;
   span?: TextRun;
   run?: {
     font: { metrics(size: number): { ascent: number; descent: number } };
@@ -892,6 +895,15 @@ export function lineBands(
 ): { x: number; width: number }[] {
   const spans: [number, number][] = [];
   for (const positioned of line.runs) {
+    // the hyphen a line shows where it wraps at a soft hyphen stands for the
+    // soft hyphen, which no run holds: at the end of what the runs do
+    if (positioned.hyphen) {
+      if (from <= positioned.start && to > positioned.start) {
+        const x = line.x + positioned.x;
+        spans.push([x, x + positioned.width]);
+      }
+      continue;
+    }
     const a = Math.max(from, positioned.start);
     const b = Math.min(to, positioned.end);
     if (b <= a) continue;
