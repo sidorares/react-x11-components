@@ -1155,7 +1155,11 @@ export function specifiedColorText(value: string, digits = 6): string | null {
       formDigits = was;
     }
   }
-  const v = value.trim();
+  // a count of the element's siblings is a number of its own, read here as
+  // the calculation of it, which is written back as itself
+  const v = value
+    .trim()
+    .replace(/(?<![\w-])sibling-(?:index|count)\(\s*\)/gi, 'calc($&)');
   const open = v.indexOf('(');
   if (open < 0 || !v.endsWith(')')) return null;
   const name = v.slice(0, open).toLowerCase();
@@ -1197,7 +1201,9 @@ export function specifiedColorText(value: string, digits = 6): string | null {
       if (math) {
         // and NaN as CSSOM writes it
         const text = math.replace(/(?<![\w-])nan(?![\w-])/g, 'NaN');
-        return text.startsWith('calc(') ? text : `calc(${text})`;
+        return /^(?:calc|sibling-(?:index|count))\(/.test(text)
+          ? text
+          : `calc(${text})`;
       }
     }
     // NaN, which a calculation's value is 0 for, as written

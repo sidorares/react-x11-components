@@ -11707,6 +11707,8 @@ argument, held to the property's type and simplified around:
 `calc(sibling-index() * 2rad * pi)` is `calc(360deg * sibling-index())` in a
 `rotate`, and `sibling-index(1)` or `calc(1px * sibling-index())` in an angle
 is refused.
+A colour's channel takes one the same way: `rgb(calc(sibling-index() * 10) 2 3)`
+is kept as `rgb(calc(10 * sibling-index()) 2 3)`.
 
 **`ident()`** (CSS Values 5, 6.2) makes one name of its arguments, strings,
 integers and names, `ident("--item-" sibling-index())`, wherever a property
