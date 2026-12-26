@@ -466,8 +466,9 @@ test('a replaced animation tells remove after what replaced it finished, in comp
        a.onfinish = function () { told.push('finish ' + name); };
        return a;
      });
+     all[0].finished.then(function () { requestAnimationFrame(function () { told.push('frame'); }); });
      requestAnimationFrame(function wait() {
-       if (told.length < 7) return requestAnimationFrame(wait);
+       if (told.length < 8) return requestAnimationFrame(wait);
        var before = getComputedStyle(d).opacity;
        all[3].cancel();
        var under = getComputedStyle(d).opacity;
@@ -485,6 +486,7 @@ test('a replaced animation tells remove after what replaced it finished, in comp
       'remove A',
       'remove B',
       'remove C',
+      'frame',
     ],
     '0.5',
     '0.1',

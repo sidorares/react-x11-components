@@ -8998,9 +8998,13 @@ export function installDom(
     if (!finishedNow) takeAll();
     if (finishedNow || callbacks.length || videoDue.length) {
       // queued from a microtask, after the finish notifications the
-      // update queued, so the events they tell come first
+      // update queued, so the events they tell come first — and one more on,
+      // after the replaced animations those finishes have removed
+      // (`removeReplacedSoon`), whose `remove` comes before the callbacks
+      // too (WPT's update-and-send-events-replacement)
       frameTimer = -1;
-      Promise.resolve().then(() => {
+      const settled = Promise.resolve().then(() => {});
+      settled.then(() => {
         frameTimer = setTimer(
           () => {
             frameTimer = 0;
