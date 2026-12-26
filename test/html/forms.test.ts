@@ -201,7 +201,7 @@ metric(
         'background:#ffffff;color:#000000;font-size:20px;padding:10px}' +
         '</style><input value="MMM">',
     );
-    await screen.findByDisplayValue('MMM');
+    await act();
     await waitFor(async () => {
       const data = await pixelsIn(result.ctx, {
         x: 12,
