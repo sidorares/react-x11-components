@@ -639,6 +639,33 @@ metric(
 );
 
 metric(
+  'the space after an inline box, before one vertical-align lays out apart, is under no background of the box',
+  async () => {
+    // the space is a run of its own, stripped by the engine from the piece
+    // it ends, and was taken for the last run there is: the box before it
+    // (WPT's CSS2 linebox/vertical-align-negative-leading-001)
+    const { node } = await render(
+      '<style>body{margin:0;font:10px/1 monospace}p{margin:0}' +
+        'span{background:#ffff00}' +
+        'i{vertical-align:top;background:#0000ff}</style>' +
+        '<p><span id="a">bc</span> <i id="b">bc</i></p>',
+    );
+    const el = view(node);
+    await act();
+    const [fill] = (await fillsOf(el)).filter(
+      (f) => f.style === parseColor('#ffff00') && f.w > 0,
+    );
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    const a = rect('a');
+    assert.ok(rect('b').x > a.x + a.width + 2, 'there is a space');
+    assert.ok(
+      Math.abs(fill.x + fill.w - (a.x + a.width)) < 0.75,
+      `the background ends with the box: ${JSON.stringify([fill, a])}`,
+    );
+  },
+);
+
+metric(
   'an overline is drawn over the text, on the ascent of the element that set it',
   async () => {
     // `overline` drew nothing. It is the decorating box's, on its face's

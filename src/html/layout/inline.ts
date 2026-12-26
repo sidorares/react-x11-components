@@ -3213,7 +3213,10 @@ function linesOf(
           if (!text) continue;
           const m = hung.exec(text);
           if (!m) break;
-          if (!trailing) placed.trailRun = segment.runs[i];
+          if (!trailing) {
+            placed.trailRun = segment.runs[i];
+            placed.trailAt = runStarts(segment.runs)[i] + text.length - 1;
+          }
           trailing = m[0] + trailing;
           if (m[0].length < text.length) break;
         }
@@ -6052,6 +6055,7 @@ function levelled(
   if (text.trail && text.trailRun && lastHang > 0) {
     tail.item.trail = lastHang;
     tail.item.trailRun = lastRuns[lastRuns.length - 2];
+    tail.item.trailAt = runStarts(lastRuns)[lastRuns.length - 1] - 1;
   }
   if (text.hung) {
     const rtl = (tail.level! & 1) === 1;

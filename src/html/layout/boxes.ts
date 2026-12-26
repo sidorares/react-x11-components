@@ -324,10 +324,14 @@ export interface LineText {
    * none where the line ends on them, since CSS removes them there (CSS
    * Text 3, 4.1.2). They are the text's, in the elements they are in, and
    * `trailRun` is the run they are the end of: whose underline, line
-   * through and highlight go on under them.
+   * through and highlight go on under them. `trailAt` is where the last of
+   * them is in the text the layout was made of, which says whose box they
+   * are in where they are a run of their own: the engine, stripping them,
+   * leaves no run for it.
    */
   trail?: number;
   trailRun?: TextRun;
+  trailAt?: number;
   /** What of the text is drawn, from its left to its right, from the
    *  left of its line of the layout (`drawX` and the line's `x`), where `text-overflow` cut a line that turns where it is
    *  drawn (`visualCut`): the rest of its layout is hidden. */
