@@ -74956,7 +74956,7 @@ export function installDom(
   });
 
   const parserMutated = (): Primitive => {
-    const [body, media] = input();
+    const [body, media, observed] = input();
     if (media) mediaParsed(String(media));
     if (body === true) {
       const body = document.body;
@@ -74970,6 +74970,8 @@ export function installDom(
       }
     }
     mutated();
+    // the records of what it made, queued together (`__moQueued`)
+    if (observed && observing.size) notifyObservers();
     return true;
   };
   entry('__mutated', parserMutated);

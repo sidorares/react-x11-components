@@ -2033,6 +2033,7 @@ export class ScriptRunner {
       this.engine.call(now ? '__parserInserted' : '__mutated', [
         made.body,
         made.media,
+        made.observed,
       ]);
     }
   }

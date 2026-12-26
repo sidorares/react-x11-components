@@ -6441,7 +6441,11 @@ each styled all of the page again. Six things are load-bearing:
   and not `<Html>`'s** (`takeMade`, `parserInserted`): a mutation record
   a node, and its custom elements connected, from the handler's `addNode`.
   `<Html>` parsed it and restyles for it itself, so none of it goes
-  through `_tell`.
+  through `_tell`. Its records are one batch, which the realm is told of
+  with `__mutated` once they are all queued (`_moHeld`): told of the first
+  as it was queued, with no script running, the observers' microtask ran
+  between two of them. **Anything new the host queues several records for
+  outside an op holds them the same way.**
 - **A frame's document with a script in it is parsed by the view that draws
   it, as a page's is** (`parseInto`, `HtmlSource.readInto`). The page's realm
   reads its markup once, for whether it has a script and so takes a realm of

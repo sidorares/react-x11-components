@@ -419,6 +419,57 @@ test('a selection reads no <br> outside it, and keeps a space it cuts in the mid
   );
 });
 
+test('a style attribute says text-decoration as the shorthand it was set to, and an underline command writes it so', async () => {
+  // CSSOM 6.7.2; WPT's editing/run/underline and strikethrough
+  const p = await editor('abc');
+  assert.deepEqual(
+    await p.run(`
+      select(e.firstChild, 0, e.firstChild, 3);
+      document.execCommand('styleWithCSS', false, 'true');
+      document.execCommand('underline');
+      const lined = e.innerHTML;
+      select(e.firstChild.firstChild, 0, e.firstChild.firstChild, 3);
+      document.execCommand('underline');
+      const plain = e.innerHTML;
+      const s = document.createElement('i'), said = [];
+      const read = () => said.push(s.getAttribute('style'));
+      s.style.textDecoration = 'overline dotted green'; read();
+      said.push(s.style.textDecorationLine, s.style.textDecorationColor);
+      s.style.textDecorationStyle = 'solid'; read();
+      s.style.setProperty('text-decoration-line', 'underline', 'important'); read();
+      s.style.cssText = ''; s.style.textBox = 'trim-both cap alphabetic'; read();
+      report(lined, plain, said);`),
+    [
+      '<span style="text-decoration: underline;">abc</span>',
+      'abc',
+      [
+        'text-decoration: overline dotted green;',
+        'overline',
+        'green',
+        'text-decoration: overline green;',
+        'text-decoration-line: underline !important; text-decoration-thickness: auto; text-decoration-style: solid; text-decoration-color: green;',
+        'text-box: cap alphabetic;',
+      ],
+    ],
+  );
+});
+
+test('an inline-flex box with nothing written in it breaks no line of a selection’s text', async () => {
+  // WPT's plain-text-copy-paste-of-paragraph-ending-with-non-layed-out-content
+  const p = await editor(
+    '<span>test<div style="display: inline-flex"><button> </button></div>;</span>' +
+      '<p>a<span style="display: inline-flex"><b>b</b></span>c</p>',
+  );
+  assert.deepEqual(
+    await p.run(`
+      getSelection().selectAllChildren(e.firstChild);
+      const empty = getSelection().toString();
+      getSelection().selectAllChildren(e.lastChild);
+      report(empty, getSelection().toString());`),
+    ['test;', 'a\nb\nc'],
+  );
+});
+
 test('typed white space stays visible: a space where it would collapse is a no-break one, and goes back to a space once a letter follows it', async () => {
   const p = await editor('a');
   await p.run('e.focus(); select(e.firstChild, 1);');

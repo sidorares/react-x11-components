@@ -3076,10 +3076,27 @@ const ALIGN_SPECIFIED = new Set([
   ...BOX_SPECIFIED,
   ...GRID_SPECIFIED,
 ]);
+/** The shorthands `el.style` keeps as their longhands whose grammar this
+ *  reads whole, which a block says as the shorthand wherever it has every
+ *  longhand of one: what an editing command writes in a `style` attribute,
+ *  `text-decoration: underline`, is what a page and WPT's editing tests
+ *  read there. */
+const WHOLE_SHORTHANDS: Record<string, readonly string[]> = Object.fromEntries(
+  ['text-decoration', 'text-box', 'interest-delay'].map((name) => [
+    name,
+    (expandShorthand(name, 'initial') ?? []).map(([longhand]) => longhand),
+  ]),
+);
+/** The shorthands the text a block keeps says (`withAlignShorthands`). */
+const STORED_SHORTHANDS: Record<string, readonly string[]> = {
+  ...BOX_SHORTHANDS,
+  ...WHOLE_SHORTHANDS,
+};
 const ALIGN_SHORTHANDS: Record<string, readonly string[]> = {
   ...ALIGN_ONLY_SHORTHANDS,
   ...BOX_SHORTHANDS,
   ...GRID_SHORTHANDS,
+  ...WHOLE_SHORTHANDS,
 };
 
 /** A declaration block as CSSOM serializes one (6.7.2), which is what a
@@ -3188,6 +3205,16 @@ function declarationsIn(block: string | null | undefined) {
           ? null
           : maskLonghands(specified ?? value);
       if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // and the shorthands a block writes back whole (`WHOLE_SHORTHANDS`)
+    if (Object.hasOwn(WHOLE_SHORTHANDS, d.prop)) {
+      const specified = specifiedValue(d.prop, value);
+      if (specified === null) return [];
+      const whole =
+        specified === undefined && !CSS_WIDE_VALUE.test(value)
+          ? null
+          : expandShorthand(d.prop, specified ?? value);
+      if (whole) return whole.map(([prop, v]) => ({ ...d, prop, value: v }));
     }
     // a colour is kept in its canonical form, a hex as the `rgb()` it is,
     // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
@@ -3391,13 +3418,16 @@ function withAlignShorthands(
   const said = new Set<string>();
   for (const d of decls) {
     if (said.has(d.prop)) continue;
-    // the text a block keeps, which the cascade reads, says only a box's
-    // sides as their shorthand: an alignment shorthand would drop both its
+    // the text a block keeps, which the cascade reads, says a box's sides
+    // as their shorthand, and those whose grammar is read whole
+    // (`STORED_SHORTHANDS`): an alignment shorthand would drop both its
     // halves where the cascade refuses one, as Chromium's refuses
     // `align-content: last baseline`. Of the shorthands a longhand is in,
     // the one with the most longhands is tried first, and the next where
     // its value makes none: `grid`, then `grid-template` (CSSOM 6.7.2)
-    const shorthands = Object.keys(stored ? BOX_SHORTHANDS : ALIGN_SHORTHANDS)
+    const shorthands = Object.keys(
+      stored ? STORED_SHORTHANDS : ALIGN_SHORTHANDS,
+    )
       .filter((s) => ALIGN_SHORTHANDS[s].includes(d.prop))
       .sort((a, b) => ALIGN_SHORTHANDS[b].length - ALIGN_SHORTHANDS[a].length);
     const composed = shorthands.find((shorthand) => {
@@ -4309,7 +4339,7 @@ interface Observer {
    *  subtree it observes is observed with the same options until the
    *  observers are next notified, `source` the node of the registration
    *  it came of. */
-  transient: { node: AnyNode; options: ObserveOptions; source: AnyNode }[];
+  transient: Map<AnyNode, Map<AnyNode, ObserveOptions>>;
 }
 
 /** How many changes a task may make before `<Html>` is told to restyle
@@ -5062,6 +5092,11 @@ export class DomHost {
   /** Whether the realm was told a record or a transient observer was
    *  queued since the observers were last notified (`__moQueued`). */
   private _moSignalled = false;
+  /** Whether the records being queued are of one stretch of the parse,
+   *  which the realm is told of once they all are (`parserInserted`), and
+   *  whether one was. */
+  private _moHeld = 0;
+  private _moOwed = false;
   /** The names the page's custom elements were defined under, and what has
    *  happened since the facade last asked to the elements that may be
    *  theirs (`_custom…`): null until the first definition, so a page that
@@ -7073,8 +7108,37 @@ export class DomHost {
    * in, which select a source as the parser's insertion would have them
    * (4.8.11.5), as a list of ids.
    */
+  parserInserted(): {
+    body: boolean;
+    media: string;
+    observed: boolean;
+  } | null {
+    // the records of one stretch of the parse are one batch: told of the
+    // first as it was queued, with no script running, the realm ran its
+    // observers there and then, and they heard one record where the parser
+    // made three (`_moQueued`)
+    this._moHeld += 1;
+    let made: ReturnType<DomHost['_parserPut']>;
+    try {
+      made = this._parserPut();
+    } finally {
+      this._moHeld -= 1;
+    }
+    const observed = this._moOwed && !this._moHeld;
+    if (!observed) return made && { ...made, observed: false };
+    this._moOwed = false;
+    // inside an op the realm is told as that op's record is: its microtask
+    // waits for the script that made the op
+    if (this.entries?.running) {
+      this._moQueued();
+      return made && { ...made, observed: false };
+    }
+    this._moSignalled = true;
+    return { ...(made ?? { body: false, media: '' }), observed: true };
+  }
+
   private _noncesSwept = false;
-  parserInserted(): { body: boolean; media: string } | null {
+  private _parserPut(): { body: boolean; media: string } | null {
     // what the parser put before the body holds the document's rendering
     this._renderBlocking.parsed();
     const replaced = this._seams.handle.parserReplaced?.() ?? [];
@@ -18109,17 +18173,15 @@ export class DomHost {
       function (op, a, b, c, d) {
         let observer = this._observers.get(Number(a));
         if (!observer) {
-          observer = { on: new Map(), queue: [], transient: [] };
+          observer = { on: new Map(), queue: [], transient: new Map() };
           this._observers.set(Number(a), observer);
         }
         const raw = JSON.parse(text(c)) as Partial<ObserveOptions>;
         const node = this._node(b);
         // observed again, its registration's transient observers go (DOM
         // 4.3.1, `observe()`, step 7.1)
-        if (observer.on.has(node) && observer.transient.length) {
-          observer.transient = observer.transient.filter(
-            (t) => t.source !== node,
-          );
+        if (observer.on.has(node)) {
+          for (const from of observer.transient.values()) from.delete(node);
         }
         observer.on.set(node, {
           childList: !!raw.childList,
@@ -18149,7 +18211,7 @@ export class DomHost {
         // go, records or none (DOM 4.3, "notify mutation observers", 5.3)
         this._moSignalled = false;
         for (const observer of this._observers.values()) {
-          observer.transient = [];
+          if (observer.transient.size) observer.transient = new Map();
         }
         // the observers with records, in the order they were made
         return [...this._observers]
@@ -21093,18 +21155,12 @@ export class DomHost {
     for (let at: AnyNode | null = target; at; at = at.parent) {
       for (const observer of this._observers.values()) {
         const given = observer.on.get(at);
-        const regs = observer.transient.length
-          ? [
-              ...(given ? [given] : []),
-              ...observer.transient
-                .filter((t) => t.node === at)
-                .map((t) => t.options),
-            ]
-          : given
-            ? [given]
-            : [];
-        for (const options of regs)
+        if (given) {
+          this._interest(observer, given, at, target, record, interested);
+        }
+        for (const options of observer.transient.get(at)?.values() ?? []) {
           this._interest(observer, options, at, target, record, interested);
+        }
       }
     }
     for (const [observer, oldValue] of interested) {
@@ -21119,6 +21175,10 @@ export class DomHost {
    *  observer microtask"). */
   private _moQueued(): void {
     if (this._moSignalled || this._disposed) return;
+    if (this._moHeld) {
+      this._moOwed = true;
+      return;
+    }
     this._moSignalled = true;
     this.entries?.call('__moQueued', []);
   }
@@ -21129,25 +21189,24 @@ export class DomHost {
   private _observeRemoved(parent: AnyNode, removed: readonly AnyNode[]): void {
     let added = false;
     for (const observer of this._observers.values()) {
-      const made: Observer['transient'] = [];
+      // by the node each registration is of, once each: a removal takes on
+      // what every node around it was already observed by, and a list of
+      // them doubled at each of a run of nested removals
+      const made = new Map<AnyNode, ObserveOptions>();
       for (let at: AnyNode | null = parent; at; at = at.parent) {
         const given = observer.on.get(at);
-        if (given?.subtree) {
-          for (const node of removed) {
-            made.push({ node, options: given, source: at });
-          }
-        }
-        for (const t of observer.transient) {
-          if (t.node !== at) continue;
-          for (const node of removed) {
-            made.push({ node, options: t.options, source: t.source });
-          }
+        if (given?.subtree) made.set(at, given);
+        for (const [source, options] of observer.transient.get(at) ?? []) {
+          made.set(source, options);
         }
       }
-      if (made.length) {
-        observer.transient.push(...made);
-        added = true;
+      if (!made.size) continue;
+      for (const node of removed) {
+        const has = observer.transient.get(node);
+        if (!has) observer.transient.set(node, new Map(made));
+        else for (const [source, options] of made) has.set(source, options);
       }
+      added = true;
     }
     if (added) this._moQueued();
   }
@@ -25291,7 +25350,8 @@ export class DomHost {
     if (attribs.nomodule !== undefined || scriptForOther(el)) return;
     if (!this._inlineAllowed(el, code)) return;
     const made = this.parserInserted();
-    if (made) this.entries?.call('__mutated', [made.body, made.media]);
+    if (made)
+      this.entries?.call('__mutated', [made.body, made.media, made.observed]);
     const outer = this.writing;
     this.writing = el;
     try {
