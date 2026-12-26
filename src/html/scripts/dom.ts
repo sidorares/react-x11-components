@@ -50153,6 +50153,9 @@ export function installDom(
       if (next) this._tell(next[0], next[1]);
     }
     start(): void {
+      this._start();
+    }
+    _start(): void {
       if (this._started) return;
       this._started = true;
       for (let i = 0; i < this._waiting.length; i++) {
@@ -50173,7 +50176,8 @@ export function installDom(
     }
     set onmessage(fn: Any) {
       setHandler(this, 'message', handlerValue(fn));
-      this.start();
+      // its message queue enabled, whatever a page left at its `start`
+      this._start();
     }
   }
   /** Set while this realm makes a port, which a page may not. */
@@ -50736,8 +50740,11 @@ export function installDom(
     'PerformanceEventTiming',
     'EventCounts',
     'LargestContentfulPaint',
-    // Navigation Timing 2's legacy timing (`[Exposed=Window]`)
+    // Navigation Timing 2's entry and its legacy timing
+    // (`[Exposed=Window]`)
     'PerformanceTiming',
+    'PerformanceNavigation',
+    'PerformanceNavigationTiming',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
     // a video track's frames and stills (MediaStream Image Capture)
@@ -51071,6 +51078,27 @@ export function installDom(
     call('workerPost', worker._id, JSON.stringify({ rtx: n, d: data }));
     for (const go of later) go();
   };
+  /** An enumerated member of a `WorkerOptions`, read as Web IDL reads one:
+   *  its default where it is undefined, and a TypeError for any string that
+   *  is none of its values. */
+  const workerOption =
+    (options: Any, on: string) =>
+    (
+      key: string,
+      allowed: string[],
+      fallback: string,
+      type: string,
+    ): string => {
+      const value = options[key];
+      if (value === undefined) return fallback;
+      const text = str(value);
+      if (!allowed.includes(text)) {
+        throw new TypeError(
+          `Failed to construct '${on}': Failed to read the '${key}' property from 'WorkerOptions': The provided value '${text}' is not a valid enum value of type ${type}.`,
+        );
+      }
+      return text;
+    };
   class Worker extends EventTarget {
     _id = 0;
     constructor(url: Any, options: Any = {}) {
@@ -51080,21 +51108,37 @@ export function installDom(
           "Failed to construct 'Worker': 1 argument required, but only 0 present.",
         );
       }
-      const { resolved, source } = workerScript(url, 'Worker');
+      const named = options ?? {};
+      if (typeof named !== 'object' && typeof named !== 'function') {
+        throw new TypeError(
+          "Failed to construct 'Worker': The provided value is not of type 'WorkerOptions'.",
+        );
+      }
+      // a dictionary's members, in lexicographical order
+      const member = workerOption(named, 'Worker');
       // a module worker's graph is fetched with the credentials it names
       // (HTML 10.2.6.3, "WorkerOptions"), and a classic one's as its own
-      const credentials = options?.credentials;
+      const credentials = member(
+        'credentials',
+        ['omit', 'same-origin', 'include'],
+        '',
+        'RequestCredentials',
+      );
+      const name = named.name === undefined ? '' : str(named.name);
+      const type = member(
+        'type',
+        ['classic', 'module'],
+        'classic',
+        'WorkerType',
+      );
+      const { resolved, source } = workerScript(url, 'Worker');
       const id = call(
         'workerStart',
         JSON.stringify({
           url: resolved,
-          type: options?.type === 'module' ? 'module' : 'classic',
-          name: str(options?.name ?? ''),
-          ...(credentials === 'omit' ||
-          credentials === 'include' ||
-          credentials === 'same-origin'
-            ? { credentials }
-            : {}),
+          type,
+          name,
+          ...(credentials && { credentials }),
         }),
         source,
       );
@@ -51211,23 +51255,7 @@ export function installDom(
             ? options
             : { name: str(options) };
       const name = str(named.name ?? '');
-      // the dictionary's members, an enum each, read as Web IDL reads them
-      const member = (
-        key: string,
-        allowed: string[],
-        fallback: string,
-        type: string,
-      ): string => {
-        const value = named[key];
-        if (value === undefined) return fallback;
-        const text = str(value);
-        if (!allowed.includes(text)) {
-          throw new TypeError(
-            `Failed to construct 'SharedWorker': Failed to read the '${key}' property from 'WorkerOptions': The provided value '${text}' is not a valid enum value of type ${type}.`,
-          );
-        }
-        return text;
-      };
+      const member = workerOption(named, 'SharedWorker');
       const type = member(
         'type',
         ['classic', 'module'],
@@ -69968,7 +69996,12 @@ export function installDom(
   /** The entries the page's `performance` lists: its document's navigation
    *  entry first, then its marks and measures. */
   const pageEntries = (): Any[] => [
-    navigationTimingOf(document, String(call('location')), pageArrival()),
+    // a window's: a worker is navigated to by nothing
+    ...(workerGlobal
+      ? []
+      : [
+          navigationTimingOf(document, String(call('location')), pageArrival()),
+        ]),
     ...byStartTime([...entries, ...resourceTiming.internals.buffer()]),
   ];
   for (const [name, value] of Object.entries(resourceTiming.interfaces)) {
@@ -74449,7 +74482,12 @@ export function installDom(
         lineno: Number(lineno) || 0,
         colno: Number(colno) || 0,
       };
-      const ev = new ErrorEvent('error', { ...init, cancelable: true });
+      // what it threw is the worker's alone, and null here
+      const ev = new ErrorEvent('error', {
+        ...init,
+        error: null,
+        cancelable: true,
+      });
       ev.isTrusted = true;
       // one its `Worker` does not handle is this global's to report in turn
       // (HTML 10.2.4, "runtime script errors", step 2)
@@ -74553,6 +74591,11 @@ export function installDom(
       for (const name of ['eventCounts', 'interactionCount']) {
         delete performanceProto[name];
       }
+    }
+    // nor the legacy timing and navigation (Navigation Timing 2, A,
+    // `[Exposed=Window]`)
+    for (const name of ['timing', 'navigation']) {
+      delete (G as Any).performance[name];
     }
     // and no `on…` of a window's but its own (`WORKER_HANDLERS`)
     const handlersKept = new Set(WORKER_HANDLERS);
