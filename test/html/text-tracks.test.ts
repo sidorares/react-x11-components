@@ -10,7 +10,7 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { FONTS, PAGE, h, scriptedPage } from './harness.js';
+import { FONTS, PAGE, h, mp4, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -25,6 +25,53 @@ async function inPage(body: string, code: string): Promise<unknown> {
   const out = JSON.parse(await page.until('out'));
   page.result.unmount();
   return out;
+}
+
+/** What a page with a network logs with `out`: `clip.mp4` plays for half a
+ *  second, `slow.vtt` never comes, and any other file is a cue. */
+async function overNetwork(body: string): Promise<(string | number)[]> {
+  const logs: string[] = [];
+  const page = await scriptedPage(
+    body,
+    5000,
+    {},
+    1,
+    undefined,
+    {},
+    {
+      scripts: {
+        log: (_level: string, text: string) => void logs.push(text),
+        fetch: async ({ url }: { url: string }) => {
+          if (url.endsWith('slow.vtt')) await new Promise(() => {});
+          const media = url.endsWith('.mp4');
+          const bytes = media
+            ? mp4(0.5)
+            : new TextEncoder().encode('WEBVTT\n\n00:01.000 --> 00:02.000\nhi');
+          return {
+            url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [
+              ['content-type', media ? 'video/mp4' : 'text/vtt'],
+              ['content-length', String(bytes.length)],
+            ] as [string, string][],
+            body: media ? '' : new TextDecoder().decode(bytes),
+            bytes,
+          };
+        },
+      },
+    },
+  );
+  const end = Date.now() + 5000;
+  const found = () => logs.find((l) => l.startsWith('out '));
+  while (!found() && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  page.result.unmount();
+  const line = found();
+  assert.ok(line, `no answer in:\n${logs.join('\n')}`);
+  return JSON.parse(line.slice(4));
 }
 
 test('addTextTrack makes a hidden track whose cues keep their order', async () => {
@@ -419,4 +466,57 @@ test("a WebVTT file's regions take their settings, split on ASCII white space", 
     null,
   ]);
   result.unmount();
+});
+
+test('a cue that ends before it starts is missed at its start, and no sooner', async () => {
+  // "missed cues" (HTML 4.8.11.8): its end is behind the time from the
+  // first, so it was told at once, before the cues ahead of it
+  const heard = await overNetwork(
+    `<video></video><script>
+       var v = document.querySelector('video'), heard = [];
+       var t = v.addTextTrack('metadata');
+       [['a', 0.1, 0.101], ['negative', 0.3, 0.05], ['empty', 0.2, 0.2]]
+         .forEach(function (c) {
+           var cue = new VTTCue(c[1], c[2], c[0]);
+           cue.onenter = cue.onexit = function (e) {
+             heard.push(e.type + ' ' + c[0]);
+           };
+           t.addCue(cue);
+         });
+       v.onended = function () {
+         setTimeout(function () { console.log('out ' + JSON.stringify(heard)); }, 0);
+       };
+       v.src = 'clip.mp4';
+       v.oncanplaythrough = function () { v.oncanplaythrough = null; v.play(); };
+     </script>`,
+  );
+  assert.deepEqual(heard, [
+    'enter a',
+    'exit a',
+    'enter empty',
+    'exit empty',
+    'enter negative',
+    'exit negative',
+  ]);
+});
+
+test("a <track> given another src while its file is on its way hears `error` for it, and then the other's `load`", async () => {
+  // it is loading once the script that put it in is over (4.8.11.11.3,
+  // "await a stable state"), so the next task's change ends that load
+  const heard = await overNetwork(
+    `<video></video><script>
+       var track = document.createElement('track'), heard = [];
+       track.onload = track.onerror = function (e) {
+         heard.push(e.type, track.readyState, track.track.cues.length);
+         if (e.type === 'load') console.log('out ' + JSON.stringify(heard));
+       };
+       track.src = 'slow.vtt';
+       track.track.mode = 'hidden';
+       document.querySelector('video').appendChild(track);
+       setTimeout(function () { track.src = 'next.vtt'; }, 0);
+     </script>`,
+  );
+  assert.deepEqual(heard.slice(-3), ['load', 2, 1]);
+  assert.equal(heard[0], 'error');
+  assert.equal(heard.length, 6);
 });
