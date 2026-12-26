@@ -5713,33 +5713,6 @@ function placeBy(
   }
 }
 
-/** What an element and what it holds name outside it by an id — a gradient,
- *  a `<clipPath>`, a `<use>`'s element — and what that names in turn. */
-function namedOutside(
-  root: Element,
-  ids: ReadonlyMap<string, Element>,
-): Element[] {
-  const brought: Element[] = [];
-  const seen = new Set<Element>([root]);
-  const named = (el: Element): void => {
-    const each = (id: string): void => {
-      const to = ids.get(id);
-      if (!to || seen.has(to)) return;
-      seen.add(to);
-      brought.push(to);
-      named(to);
-    };
-    urlIds(el.name, el.attribs, each);
-    const href = el.attribs.href ?? el.attribs['xlink:href'];
-    if (href && href[0] === '#') each(href.slice(1));
-    for (const child of el.children) {
-      if ((child as Element).attribs) named(child as Element);
-    }
-  };
-  named(root);
-  return brought;
-}
-
 /** What the document's rules give an element and what it holds, given to a
  *  copy of it (`SvgDrawing.given`). */
 function styleCopy(
