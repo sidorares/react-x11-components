@@ -32708,22 +32708,15 @@ function deepestAt(
     // screen reader alone under `clip-path: inset(50%)` took the hover and
     // the press of what was drawn where it lay.
     if (pathClips(child) && !inClipPath(child, x, y)) return;
-    // `clip` is not that rule as paint has it. It shows the part of an
-    // absolute box it names (CSS 2.1 11.1.2), and past that part nothing is
-    // drawn of the box, nor of what is painted with it. A stacking context
-    // paints all it holds, inside its clip. A box that is none leaves its
-    // positioned boxes to the context around it, which cuts each to the
-    // clips its containing block is under (`clipsFor`): this one for all
-    // but a fixed box, which is under none and is drawn past it. So past
-    // its clip the first is left, and the second is walked as a box that
-    // clips its overflow is past its edge — whether or not the point is in
-    // its own rectangle, which a clip may show only a part of. Both were
-    // walked as if they showed whole: a label hidden for a screen reader
-    // alone under `clip: rect(0, 0, 0, 0)` took the hover and the press of
-    // the link drawn where it lay.
-    let cut = !inClip(child, x, y);
+    // `clip` is that rule for the part of an absolute box it names (CSS 2.1
+    // 11.1.2): past it nothing is drawn of the box, nor of what it holds, a
+    // fixed box as much as one positioned against something outside it
+    // (`clipsFor`). Walked as if it showed whole, a label hidden for a
+    // screen reader alone under `clip: rect(0, 0, 0, 0)` took the hover and
+    // the press of the link drawn where it lay.
+    if (!inClip(child, x, y)) return;
+    let cut = false;
     const stacks = stacksLayers(child);
-    if (cut && stacks) return;
     // A box painted with the positioned ones (`layered`) — positioned, a
     // flex item with a `z-index`, or a stacking context unpositioned:
     // transformed, translucent, contained, isolated, a float or a flex item

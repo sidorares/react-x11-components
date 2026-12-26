@@ -13487,10 +13487,7 @@ function inPolygons(
  * Whether a point of the document is in the part of a box its `clip` shows
  * (CSS 2.1 11.1.2) — anywhere, for a box that is cut to none: what a hit
  * test asks, since what the clip cuts away is not drawn (`deepestAt`). What
- * it cuts away is the box and what is painted with it: all the box holds
- * where it is a stacking context (`stacksLayers`), and elsewhere all but a
- * fixed box, which the context around it paints under no clip
- * (`clipsFor`). Chrome cuts that one too.
+ * it cuts away is the box and all it holds (`clipsFor`).
  */
 export function inClip(box: Box, x: number, y: number): boolean {
   if (!box.outOfFlow || !box.style.clip) return true;
