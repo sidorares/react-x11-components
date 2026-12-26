@@ -13037,6 +13037,12 @@ a drawing made again after a page's change was painted as one with no filter,
 and its filtered elements drew nothing; asked of the attributes alone, so was
 one whose filter a rule gives. **Anything new that decides how a drawing is
 drawn asks `filteredWith(shapes)`**, never `hasFilters`.
+In a `<mask>` that masks by luminance `SvgView` draws each mark as the
+luminance it makes, and knows nothing of what an object draws, so what a
+filter made there is drawn that way here (`DrawingFilter`'s `luminance`, the
+`luminance` step): what is under it erased by its alpha, its luminance added.
+**Anything new the document draws into a copy's `<mask>` asks whether it is
+in one**, or its alpha is the mask, whatever its colour.
 
 **Where the context runs the graph itself, nothing is read**
 (`drawGraphed`, `docs/prd-svg-filters-gpu.md`): react-x11's

@@ -1722,6 +1722,27 @@ test("an inline box's blur reaches past its text, and is a float's in it too", a
   );
 });
 
+test('a filtered shape in a mask masks by the luminance the filter made of it', async () => {
+  // WPT's css-masking/mask-svg-content/mask-with-filter: drawn as itself,
+  // its alpha was what the mask let through, whatever its colour
+  const result = await drawn(
+    '<style>body{margin:0}</style><svg width="120" height="60" ' +
+      'style="display:block"><filter id="f"><feGaussianBlur ' +
+      'stdDeviation="0.001"/></filter><mask id="m">' +
+      '<rect width="120" height="60" fill="white"/>' +
+      '<rect x="40" width="40" height="60" fill="black" filter="url(#f)"/>' +
+      '<rect x="80" width="40" height="60" fill="#808080" ' +
+      'filter="url(#f)"/></mask>' +
+      '<rect width="120" height="60" fill="#0000ff" mask="url(#m)"/></svg>',
+  );
+  await waitForPixel(result.ctx, 60, 30, '#ffffff', { message: 'under black' });
+  await waitForPixel(result.ctx, 100, 30, '#7f7fff', {
+    message: 'under grey',
+    tolerance: 4,
+  });
+  await waitForPixel(result.ctx, 20, 30, '#0000ff', { message: 'under white' });
+});
+
 test('a filter named in a data: URL is run over a block and over an inline box', async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // WPT's filter-effects/blur-text, a paragraph blurred so: a url() was

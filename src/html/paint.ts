@@ -21453,6 +21453,7 @@ function drawingFilterPainter(
       job.list.length === 1 &&
       graphs.size === 1 &&
       !job.blend &&
+      !job.luminance &&
       !job.imageIds.length &&
       drawGraphed(
         ctx,
@@ -21534,88 +21535,102 @@ function drawingFilterPainter(
     const key =
       `drawing ${JSON.stringify(job.list)} ${r.x},${r.y},${r.width},${r.height} ` +
       `${matrix.join(',')} ${treeGeneration()} ${color}`;
-    const kept = store.at(
-      job.element,
-      'drawing filter',
-      box,
-      r.width,
-      tall,
-      key,
-    );
-    if (!kept.fresh && !kept.reading) {
-      const surface = options.surface(r.width, tall);
-      if (!surface) return;
-      const sctx = surface.getContext('2d') as PaintContext & {
-        setTransform?(
-          a: number,
-          b: number,
-          c: number,
-          d: number,
-          e: number,
-          f: number,
-        ): void;
-      };
-      sctx.save?.();
-      if (stacked.length) {
-        sctx.beginPath?.();
-        sctx.rect?.(0, 0, r.width, r.height);
-        sctx.clip?.();
-      }
-      sctx.setTransform?.(t.a, t.b, t.c, t.d, t.e - r.x, t.f - r.y);
-      source(sctx);
-      sctx.restore?.();
-      stacked.forEach((id, i) => {
+    // the element drawn and read, and `run` over it
+    const made = (as: string, run: FilterStep[]) => {
+      const kept = store.at(
+        job.element,
+        `drawing filter${as}`,
+        box,
+        r.width,
+        tall,
+        key,
+      );
+      if (!kept.fresh && !kept.reading) {
+        const surface = options.surface?.(r.width, tall);
+        if (!surface) return null;
+        const sctx = surface.getContext('2d') as PaintContext & {
+          setTransform?(
+            a: number,
+            b: number,
+            c: number,
+            d: number,
+            e: number,
+            f: number,
+          ): void;
+        };
         sctx.save?.();
-        sctx.beginPath?.();
-        sctx.setTransform?.(1, 0, 0, 1, 0, 0);
-        sctx.rect?.(0, (i + 1) * r.height, r.width, r.height);
-        sctx.clip?.();
-        const drawing = job.dataImages.get(id);
-        if (drawing !== undefined) {
-          // an image of a drawing fills its subregion, fitted as the
-          // `feImage` says
-          const prim = [...graphs.values()]
-            .flatMap((g) => g.primitives)
-            .find((p) => p.kind === 'feimage' && p.params.href === id);
-          const sub = prim?.whole ?? prim?.sub;
-          if (drawing && sub && sub.width > 0 && sub.height > 0) {
-            drawing.draw(
-              sctx as unknown as Parameters<SvgDrawing['draw']>[0],
-              sub.x - r.x,
-              sub.y - r.y + (i + 1) * r.height,
-              sub.width,
-              sub.height,
-              scale,
-              color,
-            );
-          }
-        } else {
-          sctx.setTransform?.(
-            t.a,
-            t.b,
-            t.c,
-            t.d,
-            t.e - r.x,
-            t.f - r.y + (i + 1) * r.height,
-          );
-          image(id, sctx);
+        if (stacked.length) {
+          sctx.beginPath?.();
+          sctx.rect?.(0, 0, r.width, r.height);
+          sctx.clip?.();
         }
+        sctx.setTransform?.(t.a, t.b, t.c, t.d, t.e - r.x, t.f - r.y);
+        source(sctx);
         sctx.restore?.();
-      });
-      if (!store.read(kept, surface, sctx)) return;
+        stacked.forEach((id, i) => {
+          sctx.save?.();
+          sctx.beginPath?.();
+          sctx.setTransform?.(1, 0, 0, 1, 0, 0);
+          sctx.rect?.(0, (i + 1) * r.height, r.width, r.height);
+          sctx.clip?.();
+          const drawing = job.dataImages.get(id);
+          if (drawing !== undefined) {
+            // an image of a drawing fills its subregion, fitted as the
+            // `feImage` says
+            const prim = [...graphs.values()]
+              .flatMap((g) => g.primitives)
+              .find((p) => p.kind === 'feimage' && p.params.href === id);
+            const sub = prim?.whole ?? prim?.sub;
+            if (drawing && sub && sub.width > 0 && sub.height > 0) {
+              drawing.draw(
+                sctx as unknown as Parameters<SvgDrawing['draw']>[0],
+                sub.x - r.x,
+                sub.y - r.y + (i + 1) * r.height,
+                sub.width,
+                sub.height,
+                scale,
+                color,
+              );
+            }
+          } else {
+            sctx.setTransform?.(
+              t.a,
+              t.b,
+              t.c,
+              t.d,
+              t.e - r.x,
+              t.f - r.y + (i + 1) * r.height,
+            );
+            image(id, sctx);
+          }
+          sctx.restore?.();
+        });
+        if (!store.read(kept, surface, sctx)) return null;
+      }
+      return kept.raw ? store.filtered(kept, [], key, 0, run) : null;
+    };
+    const draw = (out: ReturnType<typeof made>, op: string | null): void => {
+      if (!out) return;
+      ctx.save!();
+      ctx.setTransform!(1, 0, 0, 1, 0, 0);
+      if (colour.alpha < 1 && typeof ctx.globalAlpha === 'number') {
+        ctx.globalAlpha *= colour.alpha;
+      }
+      if (op) ctx.globalCompositeOperation = op;
+      ctx.drawImage!(out, 0, 0, r.width, r.height, r.x, r.y, r.width, r.height);
+      ctx.restore!();
+    };
+    if (!job.luminance) {
+      draw(made('', steps), job.blend ? compositeOp(ctx, job.blend) : null);
+      return;
     }
-    if (!kept.raw) return;
-    const out = store.filtered(kept, [], key, 0, steps);
-    if (!out) return;
-    ctx.save!();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (colour.alpha < 1 && typeof ctx.globalAlpha === 'number') {
-      ctx.globalAlpha *= colour.alpha;
-    }
-    const op = job.blend ? compositeOp(ctx, job.blend) : null;
-    if (op) ctx.globalCompositeOperation = op;
-    ctx.drawImage(out, 0, 0, r.width, r.height, r.x, r.y, r.width, r.height);
-    ctx.restore!();
+    // in a mask, as `SvgView` draws a mark there: what is under it erased by
+    // its alpha, and its luminance added
+    const light = made(' luminance', [...steps, { kind: 'luminance' }]);
+    const cover = made('', steps);
+    if (!light || !cover) return;
+    draw(cover, 'destination-out');
+    draw(light, 'lighter');
   };
 }
 
