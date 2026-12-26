@@ -37864,11 +37864,10 @@ export function installDom(
       return elementsFromPointIn(this, x, y);
     }
     getSelection(): Any {
-      // a frame's document has its own, which its window answers too
-      if (this !== document && windowOfDocument(this)) {
-        return selectionOf(this);
-      }
-      return G.getSelection();
+      // a frame's document has its own, which its window answers too, and
+      // one with no window has none (Selection API 3.3)
+      if (this === document) return G.getSelection();
+      return windowOfDocument(this) ? selectionOf(this) : null;
     }
     /** The boundary point nearest a point of the viewport's (CSSOM View
      *  6): where a press there would put the caret, which the host finds

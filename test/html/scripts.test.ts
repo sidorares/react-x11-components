@@ -14749,6 +14749,25 @@ test('getSelection() is a Selection, which no page makes, and setting it to what
   );
 });
 
+test('getSelection() of a document with no window is null, a frame’s that was taken out as much as one a script made', async () => {
+  // WPT's selection/getSelection
+  const doc = await hosted(
+    '<p id="out"></p><iframe id="f"></iframe><script>' +
+      'var f = document.getElementById("f"), d = f.contentDocument, r = [];' +
+      'r.push(document.implementation.createHTMLDocument("").getSelection() === null);' +
+      'r.push(document.implementation.createDocument(null, "x", null).getSelection() === null);' +
+      'r.push(d.getSelection() === f.contentWindow.getSelection(), d.getSelection() === getSelection());' +
+      'f.remove(); r.push(d.getSelection() === null);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|true|true|false|true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a selection takes a range in a shadow tree of its document, and none of another document or of no Range', async () => {
   // the engines add a range an editing host in a shadow root is selected
   // by (WPT's editing/other/delete-in-inline-editing-host-under-shadow-root),
