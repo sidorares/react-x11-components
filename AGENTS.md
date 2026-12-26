@@ -5466,8 +5466,9 @@ trims, a box inside that clones its edges trims, and one that trims the
 side and does not clone keeps the line whole, as Blink and Gecko have it
 (WPT's text-box-trim-multicol-004 and -005). And **a line a box in it
 trimmed already is trimmed no more** (`columnLineTrim` asks
-`START_TRIMMED` and `END_TRIMMED`). A row about a spanner trims nothing
-yet.
+`START_TRIMMED` and `END_TRIMMED`). One a spanner breaks into rows trims its first
+line and its last alone, as a block does (`trimTextBox`), whether a spanner
+or a column has them.
 
 **A block's `justify-self` and a block container's `align-content` are
 read from their texts, and the content they move goes the way a button's
@@ -11623,6 +11624,12 @@ tells it the image's `<svg>` is `:root` (the cascade's own `:root` is
 the cascade, and the cascade must not import `svg.ts` back — which is why
 `svgSizeHint` lives in `cascade.ts`.
 
+**A rule by type alone reaches a drawing's element only where its type is in
+`SHAPE_TAGS`** (`css/shapes.ts`), which files a bare `feFlood { … }` or
+`foreignObject { … }` for drawings. The gradients, `pattern`, `marker`,
+`filter` and its primitives and `textPath` were not in it, so such a rule did
+nothing. **Anything new a drawing's copy reads a rule's property of joins it.**
+
 **A custom property a rule sets on a drawing's element is the element's**
 (`_ruleCustoms`, `_customQueue`). The drawing's cascade asks the rules of its
 shapes' properties alone, so `rect { --length: 100px }` set nothing any
@@ -11767,8 +11774,18 @@ for what a paint asked for), and the copy leaves its layer out
 engine draws the element whole there, and none at all under two such layers.
 **The boxes are of the geometry a rule gives** (`placedBox`): a rectangle
 `rect { width: 100px }` sizes has no size by its attributes, and its fill
-box was the viewport, so every tile was placed in the wrong area. And
-**layers are added whatever `mask-composite` says**.
+box was the viewport, so every tile was placed in the wrong area. And **what a
+`<mask>` holds is only ever added together**, so layers `mask-composite`
+combines any other way are one object of the copy's the document draws
+(`ShapeMaskStack`, `paintMaskStack`), each layer on a surface of its own; with
+a `<mask>` among them, which the document cannot draw so, they are added.
+
+**What a drawing draws on a surface of its own is no part of the window**
+(`ForeignPainter`'s `apart`): a masked `<foreignObject>` is painted on the
+surface its mask is laid over, from that surface's corner, and cut to the
+window's damage it was drawn only where the two happened to meet. **Anything
+new that a drawing hands over to be painted takes no `damage` where it is
+`apart`.**
 
 **A `<use>`'s copy is matched in a tree of its own.** A selector sees
 nothing above the element the `<use>` names and nothing beside it, and the
@@ -13086,6 +13103,13 @@ of syncbases are run through together, in time order** (`Ring` in `smil.ts`),
 from where the last pass stopped for as long as their attributes and the
 times events gave them stand: worked out one at a time, an element in the
 middle of its own list has no intervals, and each ran once.
+
+**A rounded box draws no colour under an image that hides it**
+(`hiddenByImage`): opaque, repeated both ways, at its own size or its area's.
+Each draw covers the edge's pixels in part, so the colour and the image
+together left a rim of the colour round the corners. **Anything new that
+draws a layer over another through the same rounded edge asks whether the
+lower one shows at all.**
 
 **On macOS a clip that is not a rectangle of whole pixels is a mask**, and
 CoreGraphics draws through one at some four times the cost of a
