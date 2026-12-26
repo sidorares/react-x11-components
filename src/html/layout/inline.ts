@@ -7495,8 +7495,8 @@ function collect(
           inner,
           seek,
         );
-        if (hasEdgeOn(child, 'start')) shapedApart(out, from, 'before');
-        if (hasEdgeOn(child, 'end')) shapedApart(out, from, 'after');
+        shapedApart(out, from, child, 'before');
+        shapedApart(out, from, child, 'after');
         if (controls) {
           pushControls(out, controls[1], child, child.subtreeTextEnd, inner);
         }
@@ -7517,17 +7517,23 @@ function collect(
 
 /**
  * The text an inline box starts with, or ends with, parted from what is
- * beside it there: its margin, border or padding is between them, which
- * breaks the shaping (CSS Text 3, 7.3), and the engine shapes a word that
- * runs across spans shaped alike as one. Only on that side: the letters
+ * beside it there where the box's margin, border or padding is between them,
+ * which breaks the shaping (CSS Text 3, 7.3), and the engine shapes a word
+ * that runs across spans shaped alike as one. Only on that side: the letters
  * inside the box, and across an end of it with nothing there, are shaped
- * together. `from` is the first of its items.
+ * together. Which of the box's sides its first letter stands at is the text's
+ * to say: the right one in Arabic, whichever way the line runs. `from` is the
+ * first of its items.
  */
 function shapedApart(
   items: readonly Item[],
   from: number,
+  box: Box,
   side: 'before' | 'after',
 ): void {
+  const start = hasEdgeOn(box, 'start');
+  const end = hasEdgeOn(box, 'end');
+  if (!start && !end) return;
   const step = side === 'before' ? 1 : -1;
   let i = side === 'before' ? from : items.length - 1;
   // past the ends of the boxes in it
@@ -7535,6 +7541,11 @@ function shapedApart(
   const item = i >= from ? items[i] : undefined;
   if (item?.kind !== 'text') return;
   const { run } = item;
+  const near =
+    side === 'before' ? run.text : [...run.text.slice(-32)].reverse().join('');
+  const direction = strongDirection(near) ?? box.style.direction;
+  const along = direction === box.style.direction;
+  if (!((side === 'before') === along ? start : end)) return;
   run.shapeApart = run.shapeApart && run.shapeApart !== side ? true : side;
 }
 

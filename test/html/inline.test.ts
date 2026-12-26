@@ -1479,7 +1479,9 @@ metric(
     const { node } = await render(
       '<p id="a">Wa<span style="padding-left:4px">ve</span> Wa<b>ve</b> ' +
         'Wa<i style="margin-right:2px">ve</i> ' +
-        '<u style="margin-left:-3px;padding:0 3px">no<b>w</b></u></p>',
+        '<u style="margin-left:-3px;padding:0 3px">no<b>w</b></u> ' +
+        // Arabic's first letter is at the box's right (boundary-shaping-009)
+        '\u0633\u0644<i style="padding-right:4px">\u0639\u0644</i></p>',
     );
     const el = view(node);
     const apart: string[] = [];
@@ -1501,6 +1503,7 @@ metric(
       've after',
       'no before',
       'w after',
+      '\u0639\u0644 before',
     ]);
   },
 );
