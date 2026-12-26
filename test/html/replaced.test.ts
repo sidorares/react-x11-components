@@ -50,6 +50,7 @@ import {
   imagesIn,
   metric,
   pixelsIn,
+  renderScrolled,
   pixelsPng,
   render,
   render2x,
@@ -1725,6 +1726,43 @@ test('a broken image is an icon’s box with no alt, its alt text where it has o
   assert.deepStrictEqual(size('late'), [16, 16]);
   assert.equal(text('lateSaid'), 'late fox');
 });
+
+metric(
+  'an image that scrolls its alt text shows it to its padding edge',
+  async () => {
+    // the user agent cuts a picture at its content box, and alternative text
+    // is none: a scroll container of it is cut where a `<div>`'s is (WPT's
+    // css-overflow/overflow-img-scroll-non-replaced)
+    const text = 'WWWWWWWWWWWWWWWWWWWW';
+    const page = (box: string) =>
+      '<!doctype html><style>body{margin:0}.b{display:block;width:60px;' +
+      'height:30px;padding:0 20px;overflow:hidden;font:20px/30px sans-serif}' +
+      `</style>${box}`;
+    const drawn: Uint8ClampedArray[] = [];
+    for (const box of [
+      `<img class="b" src="about:invalid" alt="${text}">`,
+      `<div class="b">${text}</div>`,
+    ]) {
+      const { result } = await renderScrolled(page(box), 60, 200);
+      const area = { x: 0, y: 0, width: 200, height: 40 };
+      drawn.push(new Uint8ClampedArray(await pixelsIn(result.ctx, area)));
+      result.unmount();
+    }
+    // some of it is in the padding, and nothing past it
+    const inked = (from: number, to: number): number => {
+      let n = 0;
+      for (let y = 0; y < 30; y += 1) {
+        for (let x = from; x < to; x += 1) {
+          if (drawn[0][4 * (y * 200 + x)] < 128) n += 1;
+        }
+      }
+      return n;
+    };
+    assert.ok(inked(82, 98) > 0, 'text in the end padding');
+    assert.strictEqual(inked(101, 200), 0);
+    assert.deepStrictEqual(drawn[0], drawn[1]);
+  },
+);
 
 test('an image that names none is its alt text, and nothing where it says nothing', async () => {
   // WPT's blocked-by-csp, whose reference is `<img alt="PASS">`: with no
