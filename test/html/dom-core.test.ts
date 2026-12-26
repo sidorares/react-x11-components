@@ -541,6 +541,36 @@ test('a focus told inside a script runs none of its microtasks, and a custom ele
   assert.deepEqual(out, ['focusin', 'after focus', 'bar in', 'app in true']);
 });
 
+test('a message’s listeners each run the microtasks they queued before the next one, and those of an event a script dispatches wait for the script', async () => {
+  // WPT's checkpoint-after-window-onerror; the stack is empty after a
+  // callback of a task's own event, and not of a `dispatchEvent()`'s
+  const out = await laterInPage(
+    `var r = [];
+     var on = function (at, type, name) {
+       at.addEventListener(type, function () {
+         r.push(name);
+         Promise.resolve().then(function () { r.push(name + ' promise'); });
+       });
+     };
+     on(window, 'message', 'a'); on(window, 'message', 'b');
+     postMessage('x', '*');
+     await task(); await task();
+     var c = new MessageChannel();
+     on(c.port1, 'message', 'c'); on(c.port1, 'message', 'd');
+     c.port1.start(); c.port2.postMessage('y');
+     await task(); await task();
+     on(box, 'z', 'e'); on(box, 'z', 'f');
+     box.dispatchEvent(new Event('z'));
+     r.push('dispatched');
+     await task();
+     return r.join(', ');`,
+  );
+  assert.equal(
+    out,
+    'a, a promise, b, b promise, c, c promise, d, d promise, e, f, dispatched, e promise, f promise',
+  );
+});
+
 test('a copy of a customized built-in is one, however it was made', async () => {
   const out = await inPage(
     `var K = class extends HTMLParagraphElement {};

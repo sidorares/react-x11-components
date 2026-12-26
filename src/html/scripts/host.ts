@@ -4273,6 +4273,9 @@ export interface Entries {
    *  of `script`'s id its `currentScript` (`ScriptEngine.exec`): whether
    *  it ran to its end. */
   exec?(code: string, url: string, script: number): boolean;
+  /** Run the realm's microtasks now, where the page's code has returned to
+   *  the one entry under way (`ScriptEngine.checkpoint`). */
+  checkpoint?(): void;
   /** Whether this realm's code is running (`ScriptEngine.running`): where
    *  it is not, what calls into it is another realm's. */
   readonly running?: boolean;
@@ -7928,7 +7931,7 @@ export class DomHost {
     const doc = this._nodes.get(id);
     if (!(doc instanceof Document) || !this._frameOf.has(doc)) return '0 0';
     const size = this._frameSize(doc);
-    return `${size.width} ${size.height} ${v.dpr} ${this._frameScheme(doc)}`;
+    return `${size.width} ${size.height} ${this._dprOf(doc)} ${this._frameScheme(doc)}`;
   }
 
   /** The view a point of a document's viewport is hit-tested in, and that
@@ -7957,13 +7960,12 @@ export class DomHost {
    *  worked out (`_frameComputed`), in the look a frame is styled in. */
   private _frameMedia(doc: Document, query: string): boolean {
     const size = this._frameSize(doc);
-    const page = this._seams.viewport();
     return mediaMatches(
       [parseMediaQuery(query)],
       size.width,
       this._frameScheme(doc),
       size.height,
-      page.dpr,
+      this._dprOf(doc),
       false,
       true,
       this._screen(),
@@ -8671,7 +8673,9 @@ export class DomHost {
       if (!canvas && tagOf(at) === 'canvas') canvas = at;
       if (!canvas) between.push(at);
     }
-    if (drawing) return visible(drawing, asks);
+    // a drawing's own element is asked for as itself, above: one in a
+    // `<defs>`, or in what a style hides, is no focusable area (SVG 2, 15.6)
+    if (drawing) return namespaceOf(el) !== SVG_NS && visible(drawing, asks);
     if (!canvas || !visible(canvas, asks)) return false;
     return between.every(
       (at) => this._handle.computedStyle(at)?.display !== 'none',
@@ -10530,14 +10534,11 @@ export class DomHost {
       },
     ],
     [
-      // the realm's microtasks run now, from inside an op of a host's entry
-      // whose page code has returned: `__drain` called from inside an op is
-      // run as a script, and every script run in the context ends in a
-      // checkpoint (`ScriptEngine.call`). Asked only where HTML's checkpoint
-      // falls between two dispatches of one host task (`takeCapture`)
+      // the microtask checkpoint after a callback of an event a host's task
+      // dispatches (`dispatchTask`)
       'microtaskCheckpoint',
       function (op, a, b, c, d) {
-        this.entries?.call('__drain', []);
+        this.entries?.checkpoint?.();
         return null;
       },
     ],
@@ -10821,6 +10822,16 @@ export class DomHost {
       'longhands',
       function (op, a, b, c, d) {
         return fieldsOfProperty(text(a)).join(',');
+      },
+    ],
+    // a keyframe's value as `getKeyframes()` serializes it: in the form a
+    // declaration block keeps it in, and null where that is none of the
+    // property's grammar's to say
+    [
+      'keyframeValue',
+      function (op, a, b, c, d) {
+        const value = closeBrackets(text(b));
+        return (value && specifiedValue(blockName(text(a)), value)) || null;
       },
     ],
     [
@@ -13700,6 +13711,16 @@ export class DomHost {
         return `${size.width} ${size.height}`;
       },
     ],
+    // its `devicePixelRatio`, laid out first, as a script's change to its
+    // frame's `zoom` is there at once
+    [
+      'frameDpr',
+      function (op, a, b, c, d) {
+        this.flush();
+        this._handle.layoutNow?.();
+        return this._dprOf(this._node(a) as Document);
+      },
+    ],
     // a media query, as a frame's document in this realm answers it: at
     // its own viewport, and not the page's
     [
@@ -14290,7 +14311,8 @@ export class DomHost {
       'atViewport',
       function (op, a, b, c, d) {
         this.flush();
-        const element = this._element(a);
+        // what is inside an `<svg>` moves with the drawing's box
+        const element = svgStandIn(this._element(a));
         const moves = this._handle.viewportMoves?.(element);
         if (moves !== undefined) return moves;
         return this._handle.drawnAtViewport?.(element) === true ? '' : 'xy';
@@ -14316,8 +14338,10 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.flush();
         return (
-          this._handle.scrollMoves?.(this._element(a), this._element(b)) !==
-          false
+          this._handle.scrollMoves?.(
+            this._element(a),
+            svgStandIn(this._element(b)),
+          ) !== false
         );
       },
     ],
@@ -19572,6 +19596,30 @@ export class DomHost {
   private _zoomOf(el: Element): number {
     const z = this._handle.effectiveZoom?.(el) ?? 1;
     return z > 0 && Number.isFinite(z) ? z : 1;
+  }
+
+  /** A frame's effective zoom, in the view that draws it: what its document
+   *  is laid out at beside the document around it. */
+  frameZoom(frame: Element): number {
+    const view = this._drawing(frame) as
+      (HtmlHandle & Partial<HandleInternals>) | null;
+    const z = view?.effectiveZoom?.(frame) ?? 1;
+    return z > 0 && Number.isFinite(z) ? z : 1;
+  }
+
+  /** The device pixels of a CSS pixel in a document this realm runs
+   *  (CSSOM View 4.1, `devicePixelRatio`): the window's, by the zoom of each
+   *  frame down to it (CSS Viewport 1, 5.4). */
+  private _dprOf(doc: Document): number {
+    let dpr = this._seams.viewport().dpr;
+    let at: AnyNode = doc;
+    for (let steps = 0; at !== this.document && steps < 64; steps += 1) {
+      const frame = this._frameOf.get(at as Document);
+      if (!frame) break;
+      dpr *= this.frameZoom(frame);
+      at = shadowIncludingRoot(frame);
+    }
+    return dpr;
   }
 
   /**

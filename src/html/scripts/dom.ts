@@ -541,6 +541,7 @@ export function installDom(
     'quirks',
     'typedNumber',
     'longhands',
+    'keyframeValue',
     'opaqueSrcdoc',
     'editingStyle',
     'colorText',
@@ -2427,7 +2428,7 @@ export function installDom(
       // (DOM 2.7, "flatten more")
       const opts = listenerOptions(options, true);
       if (!fn) return;
-      noteHeard(String(type));
+      noteHeard(String(type), this);
       const list = (this._listeners[type] ??= []);
       if (this === windowTarget && DEVICE_EVENTS.has(type)) {
         // told once the listener is in its list
@@ -2550,13 +2551,21 @@ export function installDom(
     'deviceorientationabsolute',
   ]);
   let deviceListen: ((type: string) => void) | null = null;
-  const noteHeard = (type: string): void => {
+  const noteHeard = (type: string, target?: Any): void => {
     if (type === 'pointerrawupdate') rawUpdateHeard = true;
     if (type === 'slotchange' && !slotsHeard) {
       slotsHeard = true;
       call('slotsHeard');
     }
-    if (!cssEventsHeard && CSS_EVENTS.has(type)) {
+    if (
+      !cssEventsHeard &&
+      (CSS_EVENTS.has(type) ||
+        // a CSS animation's own object hears of its cancelling, by a style
+        // or its element's removal, as the CSS event for it is told
+        // (`dispatchCssEvents`)
+        (type === 'cancel' &&
+          (target instanceof CSSAnimation || target instanceof CSSTransition)))
+    ) {
       cssEventsHeard = true;
       call('cssEventsHeard');
     }
@@ -2808,7 +2817,7 @@ export function installDom(
    *  listener — the front — unless `now` says the parser set it just now.
    *  Called before the value is set, so that it reads the one before. */
   const activateHandler = (target: Any, type: string, now = false): void => {
-    noteHeard(type);
+    noteHeard(type, target);
     if (target === windowTarget && DEVICE_EVENTS.has(type)) {
       Promise.resolve().then(() => deviceListen?.(type));
     }
@@ -2901,13 +2910,13 @@ export function installDom(
     (target === windowTarget || targetWindows.has(target));
 
   /** A target's `on<type>` handler run for an event, as it is now: one a
-   *  listener before it set runs in its place. */
-  const runHandler = (target: Any, self: Any, event: Any): void => {
+   *  listener before it set runs in its place. Whether there was one. */
+  const runHandler = (target: Any, self: Any, event: Any): boolean => {
     const handler = handlerOf(target, event._type);
-    if (typeof handler !== 'function') return;
+    if (typeof handler !== 'function') return false;
     // a function a removed frame's realm made runs no more (HTML 8.1.8.1,
     // the event handler processing algorithm, checks the callback's global)
-    if (!callbackRuns(handler)) return;
+    if (!callbackRuns(handler)) return false;
     // the incumbent while it runs is its window, which a message it posts
     // is from (HTML 9.4.3): a frame's, for one of its document's elements
     const was = incumbentWindow;
@@ -2950,7 +2959,29 @@ export function installDom(
     } finally {
       incumbentWindow = was;
     }
+    return true;
   };
+  /** Whether the event being dispatched is a host task's own work
+   *  (`asTask`), which `runPath` takes. */
+  let taskDispatch = false;
+  /** The event a host's task dispatches as its own work: each of its
+   *  callbacks ends in a microtask checkpoint (Web IDL 3.11 and HTML 8.1.4.4,
+   *  "clean up after running script": the stack is empty once the callback
+   *  returns), so what one listener's promise settled is heard before the
+   *  next listener, and before what the event does by default. Only for a
+   *  dispatch no code of the page's is under: an event of the same kind a
+   *  page's own call makes, a `focus()`'s or a `dispatchEvent()`'s, runs no
+   *  microtask until the page returns. */
+  const asTask = <T>(dispatched: () => T): T => {
+    taskDispatch = true;
+    try {
+      return dispatched();
+    } finally {
+      taskDispatch = false;
+    }
+  };
+  const dispatchTask = (target: Any, event: Any): boolean =>
+    asTask(() => dispatch(target, event));
 
   /** Whether a target's listeners may run: its relevant global is no
    *  window whose document is not fully active (DOM 2.10, "inner invoke";
@@ -2964,6 +2995,7 @@ export function installDom(
     event: Any,
     phase: number,
     capture: boolean,
+    top: boolean,
   ): void => {
     if (event._stop) return;
     const target = step.at;
@@ -2994,7 +3026,7 @@ export function installDom(
     // (`activateHandler`), but for an `on…` attribute the parser set, which
     // has had the first place since before anything could listen
     if (!capture && !listeners.some((l) => l.handler) && listenersRun(target)) {
-      runHandler(target, self, event);
+      if (runHandler(target, self, event) && top) call('microtaskCheckpoint');
       if (event._stopNow) {
         event._type = modern;
         currentEvent = was;
@@ -3007,8 +3039,9 @@ export function installDom(
       // asked at each listener, since one may remove the frame the target
       // or the next callback is of
       if (!listenersRun(target)) break;
-      if (l.handler) runHandler(target, self, event);
-      else if (!callbackRuns(l.fn)) continue;
+      if (l.handler) {
+        if (!runHandler(target, self, event)) continue;
+      } else if (!callbackRuns(l.fn)) continue;
       else {
         if (l.once) list!.splice(list!.indexOf(l), 1);
         event._passive = l.passive;
@@ -3030,8 +3063,10 @@ export function installDom(
           event._threw = true;
           reportFor(l.fn, error);
         }
-        event._passive = false;
       }
+      // the callback's own, so `window.event` is still the event in it
+      if (top) call('microtaskCheckpoint');
+      event._passive = false;
       if (event._stopNow) break;
     }
     event._type = modern;
@@ -3274,18 +3309,26 @@ export function installDom(
     }
   };
   const runPath = (path: PathStep[], event: Any, clear: boolean): boolean => {
+    const top = taskDispatch;
+    taskDispatch = false;
     event._path = path;
     const touches = event._touches !== undefined;
     for (let i = path.length - 1; i >= 0; i -= 1) {
       const step = path[i];
       if (touches) touchesSeenAt(event, step.at);
-      invoke(step, event, step.adjusted ? AT_TARGET : CAPTURING_PHASE, true);
+      invoke(
+        step,
+        event,
+        step.adjusted ? AT_TARGET : CAPTURING_PHASE,
+        true,
+        top,
+      );
     }
     for (let i = 0; i < path.length; i += 1) {
       const step = path[i];
       if (touches) touchesSeenAt(event, step.at);
-      if (step.adjusted) invoke(step, event, AT_TARGET, false);
-      else if (event._bubbles) invoke(step, event, BUBBLING_PHASE, false);
+      if (step.adjusted) invoke(step, event, AT_TARGET, false, top);
+      else if (event._bubbles) invoke(step, event, BUBBLING_PHASE, false, top);
     }
     // and once it is over, as from the document, which no shadow tree
     // holds, so a touch kept leaks nothing
@@ -6273,12 +6316,18 @@ export function installDom(
   /** An animation's `finish`, `cancel` and `remove`: times as its timeline
    *  gives them, a percentage for a scroll-driven one. */
   class AnimationPlaybackEvent extends Event {
-    readonly currentTime: Any;
-    readonly timelineTime: Any;
+    declare _currentTime: Any;
+    declare _timelineTime: Any;
     constructor(type: string, init: Any = {}) {
       super(type, init);
-      this.currentTime = init.currentTime ?? null;
-      this.timelineTime = init.timelineTime ?? null;
+      keptBy(this, '_currentTime', init?.currentTime ?? null);
+      keptBy(this, '_timelineTime', init?.timelineTime ?? null);
+    }
+    get currentTime(): Any {
+      return this._currentTime;
+    }
+    get timelineTime(): Any {
+      return this._timelineTime;
     }
   }
 
@@ -6733,6 +6782,13 @@ export function installDom(
   class AnimationEffect {
     _timing: Any = timingOf(undefined);
     _animation: Any = null;
+    constructor() {
+      if (new.target === AnimationEffect) {
+        throw new TypeError(
+          "Failed to construct 'AnimationEffect': Illegal constructor",
+        );
+      }
+    }
     getTiming(): Any {
       if ((this as Any)._css) refreshCssTiming(this);
       const t = this._timing;
@@ -7082,6 +7138,20 @@ export function installDom(
     return named;
   };
 
+  /** A frame with each of its values as CSS serializes it (Web Animations
+   *  1, 6.6.2, `getKeyframes()`): `rgb(1,2,3)` as `rgb(1, 2, 3)`, and one
+   *  no property takes as it was given. */
+  const serializedFrame = (frame: Any): Any => {
+    const out: Any = { ...frame };
+    for (const name of Object.keys(frame)) {
+      const prop = keyframeProperty(name);
+      if (prop === null || prop.startsWith('--')) continue;
+      const value = call('keyframeValue', prop, frame[name]);
+      if (typeof value === 'string') out[name] = value;
+    }
+    return out;
+  };
+
   class KeyframeEffect extends AnimationEffect {
     _target: Any;
     _pseudo: string | null;
@@ -7188,7 +7258,7 @@ export function installDom(
     getKeyframes(): Any[] {
       if (this._css) return cssKeyframes(this);
       if (this._transition) return transitionKeyframes(this);
-      return this._frames.map((f) =>
+      return this._frames.map(serializedFrame).map((f) =>
         f.offset !== null && typeof f.offset === 'object'
           ? {
               ...f,
@@ -8916,7 +8986,7 @@ export function installDom(
         list.forEach((a, i) => {
           const props: string[] = a._effect._fields();
           if (i > 0 && props.every((p) => covered.has(p))) {
-            a.replaceState = 'removed';
+            a._replaced = 'removed';
             liveAnimations.delete(a);
             a._report();
             a._tell('remove', a._out(a._cur()));
@@ -8965,8 +9035,8 @@ export function installDom(
    * scroll-driven one is told held at its time, at every frame it moves.
    */
   class Animation extends EventTarget {
-    id = '';
-    replaceState = 'active';
+    _idText = '';
+    _replaced = 'active';
     /** Which it is to the host, and where it is in the composite order. */
     _hostId = ++animationSeq;
     /** The element the host was last told it animates, and what it was
@@ -9114,6 +9184,15 @@ export function installDom(
 
     // -- attributes
 
+    get id(): string {
+      return this._idText;
+    }
+    set id(v: Any) {
+      this._idText = `${v}`;
+    }
+    get replaceState(): string {
+      return this._replaced;
+    }
     get effect(): Any {
       return this._effect;
     }
@@ -9537,7 +9616,7 @@ export function installDom(
       this._ready = Promise.resolve(this);
     }
     persist(): void {
-      this.replaceState = 'persisted';
+      this._replaced = 'persisted';
     }
     /**
      * Its effect's values as they come to now, written into its target's
@@ -9740,7 +9819,7 @@ export function installDom(
       const state = this.playState;
       if (
         state === 'idle' ||
-        this.replaceState === 'removed' ||
+        this._replaced === 'removed' ||
         (state === 'finished' && this._effect?._state().active === null)
       ) {
         liveAnimations.delete(this);
@@ -9832,7 +9911,7 @@ export function installDom(
       if (
         target instanceof Element &&
         time !== null &&
-        (committing || this.replaceState !== 'removed')
+        (committing || this._replaced !== 'removed')
       ) {
         const n = effect._norm();
         // what `commitStyles` writes is the effect as though it filled
@@ -9867,7 +9946,7 @@ export function installDom(
     _replaceable(): boolean {
       const fill = this._effect?.getTiming().fill;
       return (
-        this.replaceState === 'active' &&
+        this._replaced === 'active' &&
         this.playState === 'finished' &&
         (fill === 'forwards' || fill === 'both') &&
         this._effect?.target instanceof Element
@@ -10897,7 +10976,7 @@ export function installDom(
     ...[...liveAnimations]
       .filter((a) => {
         const on = a.effect?.target;
-        if (!on || a.replaceState === 'removed') return false;
+        if (!on || a._replaced === 'removed') return false;
         if (a.playState === 'finished' && a._effect._state().active === null) {
           return false;
         }
@@ -10919,7 +10998,7 @@ export function installDom(
     touch: (init) => UI_EVENTS.touch(init),
     touchList: (touches) => UI_EVENTS.touchList(touches),
     cancelableOnWay: (target, type) => cancelableOnWay(target, type),
-    dispatch,
+    dispatch: dispatchTask,
     call,
     wrap: (id) => wrap(id),
     view: G,
@@ -15031,7 +15110,10 @@ export function installDom(
           (this.localName === 'input' &&
             typeof (this as Any).selectionEnd === 'number'));
       const target = (): number[] | null => {
-        const r = docRect(this);
+        // what an `<svg>` holds has no box, and is where it is drawn
+        const r =
+          docRect(this) ??
+          ((this as Any).ownerSVGElement ? svgNumbers(this, 'drawn') : null);
         if (!r || !field) return r;
         const end = Number((this as Any).selectionEnd ?? 0);
         const lines =
@@ -15064,7 +15146,13 @@ export function installDom(
       // rests on the slide nearest the middle
       // and an alignment the page named goes as the id negated, which no
       // container that snaps passes over and every other one does
-      const lined = quiet ? undefined : named ? -this._id : this._id;
+      // and what an `<svg>` holds has no box of its own to be a snap area
+      const lined =
+        quiet || (this as Any).ownerSVGElement
+          ? undefined
+          : named
+            ? -this._id
+            : this._id;
       // up to its own document's root, whose scroll is its viewport's
       const root = this.ownerDocument.documentElement;
       for (let at = this.parentElement; at; at = at.parentElement) {
@@ -21638,7 +21726,7 @@ export function installDom(
       scrollY: () => frameViewport(current).scrollY,
       pageXOffset: () => frameViewport(current).scrollX,
       pageYOffset: () => frameViewport(current).scrollY,
-      devicePixelRatio: () => viewport().dpr,
+      devicePixelRatio: () => dprOf(view),
       visualViewport: () => visualOf(view),
       // a frame's document is told nothing of the display's segments
       viewport: () => frameViewportApi(win),
@@ -31725,6 +31813,11 @@ export function installDom(
    *  not take and a rule does. */
   const RULE_PSEUDO_ELEMENTS =
     /::(?:before|after|marker|placeholder|selection|first-line|first-letter|backdrop|file-selector-button|target-text|spelling-error|grammar-error|details-content|checkmark|picker-icon|column|scroll-marker|scroll-marker-group|cue|view-transition(?:-(?:group|image-pair|old|new|group-children))?(?:\([^()]*\))?|(?:part|slotted|highlight|picker|scroll-button|cue)\([^()]*\))|:(?:before|after|first-line|first-letter)\b/gi;
+  /** A string or an escape, which holds no prefix, or a namespace prefix and
+   *  its bar where a type or an attribute may start: what came before it,
+   *  and the prefix. */
+  const NAMESPACE_PREFIX =
+    /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\\.|(^|[\s>+~,([])([\w-]+|\*)?\|(?=[\w*\\-]|[^\x00-\x7f])/g;
   /** The namespaces a sheet's `@namespace` rules declare: the default
    *  one's URL, and each prefix's. */
   const sheetNamespaces = (
@@ -32025,10 +32118,26 @@ export function installDom(
       if (nestedInStyle(this)) {
         if (!nestedSelectorValid(given)) return;
       } else {
+        // a namespace prefix is the sheet's, which a query knows nothing of
+        // and refuses: one the sheet declares is taken off for it, and any
+        // other makes no selector (CSS Namespaces 3, 5)
+        const { prefixes } = sheetNamespaces(this.parentStyleSheet);
+        let declared = true;
+        const plain = given.replace(
+          NAMESPACE_PREFIX,
+          (all, before: string, prefix?: string) => {
+            if (before === undefined) return all;
+            if (prefix && prefix !== '*' && !prefixes.has(prefix)) {
+              declared = false;
+            }
+            return before;
+          },
+        );
+        if (!declared) return;
         try {
           document
             .createDocumentFragment()
-            .querySelector(given.replace(RULE_PSEUDO_ELEMENTS, ''));
+            .querySelector(plain.replace(RULE_PSEUDO_ELEMENTS, ''));
         } catch {
           return;
         }
@@ -32293,7 +32402,13 @@ export function installDom(
       return importPrelude(conditionOf(this._text)).supports;
     }
     override get cssText(): string {
-      return importText(importPrelude(conditionOf(this._text)));
+      const prelude = importPrelude(conditionOf(this._text));
+      // the media as the list serializes them: a query that is none, a
+      // `layer()` with no layer's name in it among them, is `not all`
+      return importText({
+        ...prelude,
+        media: prelude.media && String(this.media.mediaText),
+      });
     }
     override set cssText(_v: Any) {}
     _mediaList: Any = null;
@@ -36649,6 +36764,8 @@ export function installDom(
       return this._hidden;
     }
     get timeline(): Any {
+      if (!(this instanceof Document))
+        throw new TypeError('Illegal invocation');
       return timelineOf(this);
     }
     get fragmentDirective(): Any {
@@ -36681,9 +36798,11 @@ export function installDom(
     // the focus in its shadow tree (HTML 6.6.5, DocumentOrShadowRoot)
     get activeElement(): Any {
       const focused = focusedIn(this);
-      if (!focused) return this.body;
-      const seen = retargetTo(focused, this);
-      return seen && seen.getRootNode() === this ? seen : this.body;
+      const seen = focused && retargetTo(focused, this);
+      if (seen && seen.getRootNode() === this) return seen;
+      // the body, or the root of a document with none: an SVG document's
+      // `<svg>` (HTML 6.6.6)
+      return this.body ?? this.documentElement;
     }
     // the root, or in quirks mode the body where it scrolls nothing of
     // its own, and else nothing (CSSOM View 7)
@@ -37444,6 +37563,50 @@ export function installDom(
   /** A document made of XML's rules: `createDocument`'s. */
   class XMLDocument extends Document {}
   Object.defineProperty(Document.prototype, 'nodeType', nodeTypeOf(9));
+  // Web Animations' interfaces as Web IDL shapes them, which a page lists
+  // the members of (WPT's style-change-events)
+  for (const Interface of [
+    AnimationTimeline,
+    AnimationEffect,
+    KeyframeEffect,
+    Animation,
+    AnimationPlaybackEvent,
+  ]) {
+    idlAttributes(Interface);
+  }
+  idlOperations(AnimationEffect);
+  idlOperations(KeyframeEffect, { setKeyframes: 1 });
+  idlOperations(Animation, { updatePlaybackRate: 1 });
+  // `constructor(KeyframeEffect source)` is the shorter of the two
+  Object.defineProperty(KeyframeEffect, 'length', { value: 1 });
+  Object.defineProperty(AnimationPlaybackEvent, 'length', { value: 1 });
+  Object.defineProperty(Animation, 'length', { value: 0 });
+  // an attribute that is a promise rejects where another's would throw
+  // (Web IDL 3.7.6)
+  for (const name of ['ready', 'finished']) {
+    const d = Object.getOwnPropertyDescriptor(Animation.prototype, name)!;
+    const get = d.get!;
+    const settled = function (this: Any): Any {
+      try {
+        return get.call(this);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    };
+    Object.defineProperty(settled, 'name', { value: `get ${name}` });
+    Object.defineProperty(Animation.prototype, name, { ...d, get: settled });
+  }
+  // Web Animations' operations on others' interfaces, enumerable (Web IDL
+  // 3.7.7)
+  for (const [Interface, names] of [
+    [Document, ['getAnimations']],
+    [ShadowRoot, ['getAnimations']],
+    [Element, ['animate', 'getAnimations']],
+  ] as Array<[Any, string[]]>) {
+    for (const name of names) {
+      Object.defineProperty(Interface.prototype, name, { enumerable: true });
+    }
+  }
 
   // --- what each interface reflects (HTML 2.6.1) ---------------------------
   //
@@ -41943,6 +42106,9 @@ export function installDom(
     /** Its width and height as the resize steps last saw them, null
      *  before they first did. */
     size: number[] | null;
+    /** And its device pixels a CSS pixel, which a `zoom` on its frame
+     *  changes with its size as it was. */
+    dpr: number;
     /** What its media queries were last answered from (`rendering`). */
     media: string;
     /** Its media query lists a listener hears, oldest first. */
@@ -41965,6 +42131,9 @@ export function installDom(
     }
     return String(call('frameSize', v.doc()._id)).split(' ').map(Number);
   };
+  /** Its device pixels a CSS pixel now. */
+  const dprOf = (v: Viewport): number =>
+    v.frame ? Number(call('frameDpr', v.doc()._id)) || 1 : viewport().dpr;
   /** Whether a media query holds in it now. */
   const holdsIn = (v: Viewport, query: string): boolean =>
     v.frame
@@ -41977,6 +42146,7 @@ export function installDom(
       target,
       visual: null,
       size: null,
+      dpr: 0,
       media: '',
       lists: [],
       callbacks: frame ? new Map() : frameCallbacks,
@@ -42001,13 +42171,17 @@ export function installDom(
   const watchedFrames = new Set<Viewport>();
   const watchViewport = (v: Viewport): void => {
     if (!v.frame) {
-      if (v.size === null) v.size = sizeOf(v);
+      if (v.size === null) {
+        v.size = sizeOf(v);
+        v.dpr = dprOf(v);
+      }
       return;
     }
     if (watchedFrames.has(v)) return;
     // what the next resize steps compare with: the size it has now, what
     // came before being no listener's
     v.size = sizeOf(v);
+    v.dpr = dprOf(v);
     v.media = '';
     watchedFrames.add(v);
     // the host is told of it at the next frame's steps (`rendering`)
@@ -42131,13 +42305,17 @@ export function installDom(
       call('rendering', shown.map((v) => v.doc()._id).join(' ')),
     ).split('\n');
     shown.forEach((v, i) => {
-      let [width, height] = (lines[i] ?? '').split(' ', 2).map(Number);
+      let [width, height, dpr] = (lines[i] ?? '').split(' ', 3).map(Number);
       // the size a script set, which the host is yet to lay the window out
       // at (`resizeWindow`)
       if (v === ownViewport && windowSize) [width, height] = windowSize;
       const was = v.size;
       v.size = [width, height];
-      if (was && (was[0] !== width || was[1] !== height)) {
+      // a frame zoomed is as many CSS pixels as it was, each of more of the
+      // display's, and every browser tells a `resize` for it
+      const zoomed = was !== null && v.dpr !== 0 && dpr > 0 && v.dpr !== dpr;
+      if (dpr > 0) v.dpr = dpr;
+      if (was && (was[0] !== width || was[1] !== height || zoomed)) {
         fireTrusted(v.target, 'resize');
         if (v.visual) fireTrusted(v.visual, 'resize');
         // a transition under way in it is skipped at this frame, which is
@@ -50233,7 +50411,7 @@ export function installDom(
       const ports = moved.filter((item) => item instanceof MessagePort);
       const ev = deliveredMessage('message', { data, ports });
       ev.isTrusted = true;
-      dispatch(this, ev);
+      dispatchTask(this, ev);
     }
     /** The first of what waits, a task of its own each. */
     _tellNext(): void {
@@ -58977,7 +59155,10 @@ export function installDom(
         return;
       }
       const origin = str(location.origin);
-      dispatch(this, trusted(deliveredMessage('message', { data, origin })));
+      dispatchTask(
+        this,
+        trusted(deliveredMessage('message', { data, origin })),
+      );
     }
   }
   idlAttributes(BroadcastChannel);
@@ -71033,7 +71214,7 @@ export function installDom(
           ports,
         });
         ev.isTrusted = true;
-        dispatch(to, ev);
+        dispatchTask(to, ev);
       },
       0,
       [],
@@ -74049,7 +74230,7 @@ export function installDom(
         // what it activates is what was around it as it was dispatched
         // (`activated`)
         const path = elementPath(target);
-        const go = dispatch(
+        const go = dispatchTask(
           target,
           trusted(
             new Kind(e.type, {
@@ -74104,7 +74285,7 @@ export function installDom(
         return true;
       case 'wheel': {
         const v = viewport();
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(
             new WheelEvent('wheel', {
@@ -74124,7 +74305,7 @@ export function installDom(
       }
       case 'contextmenu': {
         const v = viewport();
-        const go = dispatch(
+        const go = dispatchTask(
           target,
           trusted(
             new PointerEvent('contextmenu', {
@@ -74166,7 +74347,7 @@ export function installDom(
         };
         const keyCode = keyCodeOf(key, code);
         const since = opEpoch;
-        let go = dispatch(
+        let go = dispatchTask(
           target,
           trusted(new KeyboardEvent(e.type, { ...at, keyCode })),
         );
@@ -74192,7 +74373,7 @@ export function installDom(
           const text = key === 'Enter' ? '\r' : key;
           if ([...text].length === 1 && key !== '\u007f') {
             const charCode = text.codePointAt(0)!;
-            go = dispatch(
+            go = dispatchTask(
               target,
               trusted(
                 new KeyboardEvent('keypress', {
@@ -74233,7 +74414,7 @@ export function installDom(
       case 'input': {
         const typed = fieldTyping;
         fieldTyping = null;
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(
             new InputEvent('input', {
@@ -74253,7 +74434,7 @@ export function installDom(
       case 'compositionend': {
         const data = String(e.data ?? '');
         if (e.type === 'compositionupdate') {
-          dispatch(
+          dispatchTask(
             target,
             trusted(
               new InputEvent('beforeinput', {
@@ -74271,7 +74452,7 @@ export function installDom(
         if (e.type === 'compositionend') {
           fieldTyping = { inputType: 'insertCompositionText', data };
         }
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(
             new CompositionEvent(e.type, {
@@ -74285,13 +74466,13 @@ export function installDom(
         );
       }
       case 'change':
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(new Event('change', { bubbles: true })),
         );
       // a selection a press is about to start (Selection API 4.2)
       case 'selectstart':
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(
             new Event('selectstart', { bubbles: true, cancelable: true }),
@@ -74300,7 +74481,7 @@ export function installDom(
       // a field's selection the user moved: at the field, bubbling, as a
       // script's `setSelectionRange()` tells it (Selection API 4.1)
       case 'selectionchange':
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(
             new Event('selectionchange', { bubbles: true, composed: true }),
@@ -74312,13 +74493,13 @@ export function installDom(
         if (showsSelectedText(target)) {
           selectionInField.set(target.ownerDocument, target);
         }
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(new Event('select', { bubbles: true })),
         );
       case 'submit': {
         const submitter = e.submitter ? wrap(e.submitter) : null;
-        const go = dispatch(
+        const go = dispatchTask(
           target,
           trusted(
             new SubmitEvent('submit', {
@@ -74334,7 +74515,7 @@ export function installDom(
         return false;
       }
       case 'reset': {
-        const go = dispatch(
+        const go = dispatchTask(
           target,
           trusted(new Event('reset', { bubbles: true, cancelable: true })),
         );
@@ -74355,11 +74536,11 @@ export function installDom(
         if (pageSession.session.ongoing) {
           pageSession.session.focusChanged = true;
         }
-        dispatch(
+        dispatchTask(
           target,
           trusted(focusEvent('focus', target, { relatedTarget: related })),
         );
-        const go = dispatch(
+        const go = dispatchTask(
           target,
           trusted(
             focusEvent('focusin', target, {
@@ -74379,11 +74560,11 @@ export function installDom(
         return go;
       }
       case 'focusout':
-        dispatch(
+        dispatchTask(
           target,
           trusted(focusEvent('blur', target, { relatedTarget: related })),
         );
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(
             focusEvent('focusout', target, {
@@ -74393,7 +74574,7 @@ export function installDom(
           ),
         );
       case 'toggle':
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(
             e.oldState
@@ -74405,7 +74586,7 @@ export function installDom(
           ),
         );
       case 'cancel':
-        return dispatch(
+        return dispatchTask(
           target,
           trusted(new Event('cancel', { bubbles: true })),
         );
@@ -74421,7 +74602,7 @@ export function installDom(
         if (e.type === 'load' && target instanceof HTMLLinkElement) {
           linkLoaded(target);
         }
-        return dispatch(target, trusted(new Event(e.type)));
+        return dispatchTask(target, trusted(new Event(e.type)));
       default:
         return true;
     }
@@ -74531,7 +74712,7 @@ export function installDom(
     } catch {
       const ev = new MessageEvent('messageerror', {});
       ev.isTrusted = true;
-      dispatch(target, ev);
+      dispatchTask(target, ev);
       return true;
     }
     const ev = deliveredMessage('message', {
@@ -74540,7 +74721,7 @@ export function installDom(
       ports: made.ports,
     });
     ev.isTrusted = true;
-    dispatch(target, ev);
+    dispatchTask(target, ev);
     if (id === 0) kickFrame?.();
     return true;
   });
@@ -75526,13 +75707,13 @@ export function installDom(
       );
       const change = new Event('readystatechange');
       change.isTrusted = true;
-      dispatch(document, change);
+      dispatchTask(document, change);
     }
     if (readiness) return true;
     if (state === 'interactive') {
       const ev = new Event('DOMContentLoaded', { bubbles: true });
       ev.isTrusted = true;
-      dispatch(document, ev);
+      dispatchTask(document, ev);
       // revealed at its first frame, now that the scripts the parser met
       // have run and are listening (`revealOwed`)
       revealOwed = true;
@@ -75580,7 +75761,7 @@ export function installDom(
       }
       const ev = new Event('load');
       ev.isTrusted = true;
-      dispatchOverridden(windowTarget, document, ev);
+      asTask(() => dispatchOverridden(windowTarget, document, ev));
       svgLoaded();
       loadEnded(
         navigationTimingOf(document, String(call('location')), pageArrival()),
@@ -75615,7 +75796,7 @@ export function installDom(
       }
       const loaded = new Event('load');
       loaded.isTrusted = true;
-      dispatch(svg, loaded);
+      dispatchTask(svg, loaded);
     }
   };
   // a frame's document shown, once the page heard its frame's `load`
@@ -75631,15 +75812,17 @@ export function installDom(
       !document._loadAborted
     ) {
       document._pageShowing = true;
-      dispatchOverridden(
-        windowTarget,
-        document,
-        asTrusted(
-          new PageTransitionEvent('pageshow', {
-            persisted: false,
-            bubbles: true,
-            cancelable: true,
-          }),
+      asTask(() =>
+        dispatchOverridden(
+          windowTarget,
+          document,
+          asTrusted(
+            new PageTransitionEvent('pageshow', {
+              persisted: false,
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
         ),
       );
     }
@@ -75840,7 +76023,7 @@ export function installDom(
       target = frameTargets.get(doc);
       if (!target) return false;
     }
-    dispatchOverridden(target, doc, asTrusted(new Event('load')));
+    asTask(() => dispatchOverridden(target, doc, asTrusted(new Event('load'))));
     return true;
   });
   // a frame's document in this realm is going: the host puts another in
@@ -76805,7 +76988,7 @@ export function installDom(
         const ev = deliveredMessage(type, { data, origin, source, ports });
         ev.isTrusted = true;
         noteMessageOrigin(ev, origin, key);
-        dispatch(windowTarget, ev);
+        dispatchTask(windowTarget, ev);
       },
       0,
       [],
@@ -77167,7 +77350,7 @@ export function installDom(
     refresh();
     const ev = new Event(String(type), { bubbles: bubbles === true });
     ev.isTrusted = true;
-    const told = dispatch(target, ev);
+    const told = dispatchTask(target, ev);
     refresh();
     return told;
   });
@@ -77226,6 +77409,11 @@ export function installDom(
     for (const e of list) {
       const target = wrap(e.element);
       if (!target) continue;
+      if (e.type === 'cancelled') {
+        const object = cssAnimationObjects.get(e.key);
+        if (object) followStyle(object);
+        continue;
+      }
       if (e.type === 'contentvisibilityautostatechange') {
         const change = new ContentVisibilityAutoStateChangeEvent(e.type, {
           skipped: e.name === 'skipped',
@@ -77269,6 +77457,9 @@ export function installDom(
         // what the cascade made of it is the object's before the page
         // hears: a pending play its first paint settled is settled by now
         if (object instanceof CSSAnimation) followStyle(object);
+        else if (object && e.type === 'transitioncancel') {
+          followTransition(object);
+        }
         return object;
       };
       if (cssEventsHeard) ev._animation = objectOf();

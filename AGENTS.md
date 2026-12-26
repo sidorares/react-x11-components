@@ -2524,6 +2524,16 @@ reported reaches React a layout and a render later, and a Tab straight after a
 page's script changed the document found none, and went nowhere. Anything new
 that steps through the stops from a key asks `stopsNow` and not the state.
 
+**A drawing's links and `tabindex` elements are stops with no box**
+(`drawnFocusables`, SVG 2, 15.6). `BoxTree.focusables` lists every inline
+drawing's box beside the elements that are focusable themselves, and a stop of
+an element in one has the drawing's box in `Candidates.boxes` and is in no
+`byElement`, which would hand `_boxOf` the drawing for it. Whether it is
+rendered is `unrendered`'s (svg-geometry.ts), asked at each report, since a
+style in a drawing changes with no build; `checkVisibility`, a client rect and
+a script's `focus()` ask the same. **An SVG element nothing draws joins
+`NEVER_DRAWN`**, or Tab stops in a `<defs>`.
+
 **Tab's order is not the document's: it is the scopes'** (`tabOrder`, HTML
 6.6.3). A document, each shadow host, each `<slot>` of a shadow tree and a
 popover shown with an invoker are focus navigation scopes. In each, what has a
@@ -5868,7 +5878,11 @@ and no slot, no retargeting and no closed tree. `invoke` takes a step and which
 of the two passes it is in, since a target runs its capturing listeners first.
 **Anything new that dispatches goes through `dispatch`, or `runPath` with steps
 of its own**, as IndexedDB's `fireAt` does: nothing else keeps `target`,
-`composedPath()` and `window.event` true. A step's `seen` is what its listeners
+`composedPath()` and `window.event` true. **What a host's task tells goes through
+`dispatchTask`**, whose every callback has the microtasks it queued run before
+the next (HTML 8.1.4.4), as a browser does where the script stack is empty; an
+event a page's script dispatches has the script under it, and runs none.
+A step's `seen` is what its listeners
 hear it as, the window for `windowTarget`. A touch event's touches are
 retargeted at each step as well (`touchesSeenAt`, a path's touch target list),
 and against the document once it is over, so a kept `Touch` names no node of a
