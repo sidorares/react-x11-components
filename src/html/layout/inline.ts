@@ -4760,6 +4760,12 @@ type Placed =
       from?: { para: number; runs: TextRun[]; spans: SpanMap };
       /** Its UAX #9 level, once `levelPieces` has found it one. */
       level?: number;
+      /** Where its first letter is in the paragraph, and where its last one
+       *  ends, with that level. */
+      letters?: [number, number];
+      /** The level of an isolate's mark between it and the piece before it,
+       *  the lowest of several (`isolateBetween`). */
+      apart?: number;
     }
   | {
       kind: 'atomic';
@@ -4768,6 +4774,8 @@ type Placed =
       /** Its object replacement character's place in the paragraph. */
       para?: number;
       level?: number;
+      /** As a text's is. */
+      apart?: number;
     }
   | { kind: 'edge'; at: number; item: EdgePlacement };
 
@@ -5603,22 +5611,36 @@ function reorderLine(open: OpenLine, rtl: boolean): void {
     ? (given as number[])
     : readingLevels(order, content, rtl);
   const isRtl = levels.map((level) => (level & 1) === 1);
-  const visual = content.map((_, k) => k);
+  // An isolate's marks are at the level of what is around it, and end a run
+  // of one above that though they take no room: a word and a `<bdi>` after
+  // it were reversed as one run, and changed places. Each stands among the
+  // pieces, past the last of them, until they are in order.
+  const visual: number[] = [];
+  const ranks = [...levels];
+  for (let k = 0; k < content.length; k += 1) {
+    const p = order[content[k]];
+    const apart = p.kind === 'edge' ? undefined : p.apart;
+    if (apart !== undefined && k > 0) {
+      visual.push(ranks.length);
+      ranks.push(apart);
+    }
+    visual.push(k);
+  }
   for (let level = Math.max(0, ...levels); level >= 1; level -= 1) {
     for (let a = 0; a < visual.length;) {
-      if (levels[visual[a]] < level) {
+      if (ranks[visual[a]] < level) {
         a += 1;
         continue;
       }
       let b = a;
-      while (b < visual.length && levels[visual[b]] >= level) b += 1;
+      while (b < visual.length && ranks[visual[b]] >= level) b += 1;
       for (let i = a, j = b - 1; i < j; i += 1, j -= 1) {
         [visual[i], visual[j]] = [visual[j], visual[i]];
       }
       a = b;
     }
   }
-  const seq = visual.map((k) => content[k]);
+  const seq = visual.filter((k) => k < content.length).map((k) => content[k]);
 
   const elements = new Map<Box, { start: number | null; end: number | null }>();
   for (let i = 0; i < n; i += 1) {
@@ -5820,6 +5842,12 @@ function isControl(c: number): boolean {
   );
 }
 
+/** Whether a character opens or closes an isolate, which has a level of its
+ *  own though it is a control (`isolateBetween`). */
+function isIsolate(c: number): boolean {
+  return c >= 0x2066 && c <= 0x2069;
+}
+
 /** The paired brackets UAX #9 resolves together (N0), which may pair
  *  across a piece's end. */
 const BRACKETS =
@@ -6019,7 +6047,8 @@ function orderedAlone(
     for (let at = 0; at < end; at += 1) {
       if (segment.spans.isGap(at)) continue;
       if (levels[at] === bidi.levels[para + at]) continue;
-      if (!isControl(text.charCodeAt(at))) return false;
+      const c = text.charCodeAt(at);
+      if (!isControl(c) || isIsolate(c)) return false;
     }
     return true;
   };
@@ -6076,6 +6105,16 @@ function levelPieces(open: OpenLine, line: LineLevels): boolean {
   let off = false;
   const order: Placed[] = [];
   const texts: LineText[] = [];
+  /** Where the last letter before ends in the paragraph, or -1. */
+  let past = -1;
+  const apart = (from: number, to: number): number | undefined => {
+    const between =
+      bidi.explicit && past >= 0
+        ? isolateBetween(bidi.text, past, from, levelAt)
+        : undefined;
+    past = to;
+    return between;
+  };
   for (const p of open.order) {
     if (p.kind === 'edge') {
       order.push(p);
@@ -6083,11 +6122,13 @@ function levelPieces(open: OpenLine, line: LineLevels): boolean {
     }
     if (p.kind === 'atomic') {
       p.level = p.para === undefined ? bidi.base : levelAt(p.para);
+      if (p.para !== undefined) p.apart = apart(p.para, p.para + 1);
       off ||= p.level > 0;
       order.push(p);
       continue;
     }
     for (const piece of levelled(p, levelAt, line)) {
+      if (piece.letters) piece.apart = apart(...piece.letters);
       off ||= piece.level! > 0;
       order.push(piece);
       texts.push(piece.item);
@@ -6096,6 +6137,25 @@ function levelPieces(open: OpenLine, line: LineLevels): boolean {
   open.order = order;
   open.texts = texts;
   return off;
+}
+
+/** The lowest level of the marks that open and close an isolate in a stretch
+ *  of a paragraph, or undefined where it has none. X9 leaves them in the
+ *  text, at the level of what is around the isolate, where it removes an
+ *  embedding's. */
+function isolateBetween(
+  text: string,
+  from: number,
+  to: number,
+  levelAt: (at: number) => number,
+): number | undefined {
+  let lowest: number | undefined;
+  for (let at = from; at < to; at += 1) {
+    if (!isIsolate(text.charCodeAt(at))) continue;
+    const level = levelAt(at);
+    if (lowest === undefined || level < lowest) lowest = level;
+  }
+  return lowest;
 }
 
 /** A fragment of a line as the pieces it is ordered in (`levelPieces`). */
@@ -6113,7 +6173,8 @@ function levelled(
   // A bidi control takes no room and has no level of its own, whether
   // `unicode-bidi` stands for it or the document holds it: X9 removes it,
   // and bidi-js gives it the level of what is before it, which may be
-  // another piece's. It is no end of a piece, nor of a run of one level.
+  // another piece's. It is no end of a piece, nor of a run of one level,
+  // but where it opens or closes an isolate below that (`isolateBetween`).
   const quiet = (at: number): boolean =>
     spans.isGap(at) || isControl(paragraph.charCodeAt(para + at));
   let lowest = Infinity;
@@ -6126,13 +6187,19 @@ function levelled(
     lowest = Math.min(lowest, levelAt(para + at));
   }
   if (first < 0) return [{ ...p, level: base }];
+  // an isolate's marks between its letters are at a level of their own
+  if (line.bidi.explicit) {
+    const marks = isolateBetween(paragraph, para + first, para + last, levelAt);
+    if (marks !== undefined) lowest = Math.min(lowest, marks);
+  }
   if (
     levelAt(para + first) === lowest &&
     levelAt(para + last) === lowest &&
     (plainlyLevelled(line.bidi, p.from, first, last, levelAt) ||
-      laidAsLevelled(p.from, natural, levelAt, base))
+      laidAsLevelled(p.from, natural, first, last, levelAt, base))
   ) {
-    return [{ ...p, level: lowest }];
+    const letters: [number, number] = [para + first, para + last + 1];
+    return [{ ...p, level: lowest, letters }];
   }
   const starts = runStarts(runs);
   const out: TextPlaced[] = [];
@@ -6205,7 +6272,14 @@ function levelled(
       spans: laidSpans,
     };
     laidSpans.giveGaps(item, 0, laidSpans.laidOut);
-    out.push({ kind: 'text', at, item, reads: null, level });
+    out.push({
+      kind: 'text',
+      at,
+      item,
+      reads: null,
+      level,
+      letters: [para + from, para + to],
+    });
     ranges.push([from, to]);
     // the room it takes, its white space at its end with it, which the
     // engine hangs past the layout's width: from caret to caret
@@ -6221,7 +6295,10 @@ function levelled(
   for (let o = first + 1; o <= last; o += 1) {
     if (quiet(o)) continue;
     const l = levelAt(para + o);
-    if (l !== level) {
+    const marks = line.bidi.explicit
+      ? isolateBetween(paragraph, para + prev + 1, para + o, levelAt)
+      : undefined;
+    if (l !== level || (marks !== undefined && marks < l)) {
       piece(from, prev + 1, level);
       from = o;
       level = l;
@@ -6292,12 +6369,18 @@ function plainlyLevelled(
   );
 }
 
-/** Whether the engine, laying a fragment out alone, gave its letters the
- *  levels the paragraph gives them: with its line's end white space back
- *  at the paragraph's level (L1), as the engine's own line ends there. */
+/** Whether the engine, laying a fragment out alone, gave its letters, and the
+ *  isolates' marks between them, the levels the paragraph gives them: with
+ *  its line's end white space back at the paragraph's level (L1), as the
+ *  engine's own line ends there. A mark is a neutral, whose level turns on
+ *  the letters either side of the isolate, and the one after it may be in
+ *  the piece after. */
 function laidAsLevelled(
   from: NonNullable<TextPlaced['from']>,
   natural: TextLayoutLike['lines'][number],
+  /** Where its first letter and its last are. */
+  first: number,
+  last: number,
   levelAt: (at: number) => number,
   base: number,
 ): boolean {
@@ -6313,7 +6396,10 @@ function laidAsLevelled(
     hung -= 1;
   }
   for (let at = natural.start; at < natural.end; at += 1) {
-    if (quiet(at)) continue;
+    if (quiet(at)) {
+      const mark = isIsolate(text.charCodeAt(at));
+      if (!mark || at < first || at > last) continue;
+    }
     const alone = at >= hung ? base : levels[at];
     if (alone !== levelAt(from.para + at)) return false;
   }
