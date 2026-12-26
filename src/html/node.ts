@@ -8359,6 +8359,7 @@ export class HtmlViewNode extends Node {
     }
     this._stale = Stale.Nothing;
     this._keepAnchors();
+    if (!this._partial && !this._questioned) this._settleClamped();
     if (askShapes.size) this._askShapes(askShapes);
     if (!this._owed.size && this._measureOwed) {
       this._measureOwed = false;
@@ -11056,7 +11057,10 @@ export class HtmlViewNode extends Node {
     // document is (an end-of-body `scrollIntoView` on a `vertical-lr`
     // page, WPT `massive-element-left-of-viewport-*`): keep it until that
     // width lands, then hold it for the reach marker as below
-    if (this._documentWidth <= this._laidOutWidth + 0.5) {
+    if (
+      this._laidOutWidth < 0 ||
+      this._documentWidth <= this._laidOutWidth + 0.5
+    ) {
       this._owedScrollX = x;
       return;
     }
@@ -12512,8 +12516,15 @@ export class HtmlViewNode extends Node {
     this._followViewport();
     const tree = this._tree;
     if (!tree?.textNodes?.length) return null;
-    const from = unitOfPoint(tree, start, startOffset);
-    const to = unitOfPoint(tree, end, endOffset);
+    let from = unitOfPoint(tree, start, startOffset);
+    let to = unitOfPoint(tree, end, endOffset);
+    // a point between the two halves of a character takes in all of it, as
+    // every engine measures it: half a character is drawn nowhere (WPT's
+    // cssom-view/range-client-rects-surrogate-indexing)
+    if (to > from) {
+      if (splitsPair(tree.text, from)) from -= 1;
+      if (splitsPair(tree.text, to)) to += 1;
+    }
     const shift = this._pageShift();
     const s = this._scale;
     const out: Rect[] = [];
@@ -26097,11 +26108,36 @@ export class HtmlViewNode extends Node {
   }
 
   /**
-   * Scroll a scroll container's content to an offset in CSS pixels: the
-   * boxes moved by the difference, the ink worked out again, the
-   * scrollport repainted, and what is mounted beside the document told
-   * where its element went. Answers where it came to.
+   * Each scroll container a layout left with less to scroll than it was
+   * scrolled by stays where that layout put it, and its element hears a
+   * `scroll`, as Chromium and Firefox tell one the layout clamped: a list
+   * whose rows went is at its start, and is not back down it once they
+   * return.
    */
+  private _settleClamped(): void {
+    if (!this._scrollOffsets.size) return;
+    const s = this._scale;
+    for (const [el, want] of [...this._scrollOffsets]) {
+      const box = this._scrollerOf(el);
+      if (!box) continue;
+      const state = scrollStateOf(box);
+      const is = {
+        x: (state.x - state.originX) / s,
+        y: (state.y - state.originY) / s,
+      };
+      // but for the fraction of a pixel its place was rounded by
+      if (
+        Math.abs(want.x) - Math.abs(is.x) < 1 / s &&
+        Math.abs(want.y) - Math.abs(is.y) < 1 / s
+      ) {
+        continue;
+      }
+      if (is.x || is.y) this._scrollOffsets.set(el, is);
+      else this._scrollOffsets.delete(el);
+      this._props().onElementScroll?.(el);
+    }
+  }
+
   /** Each scroll container scrolled past how far it can go now, scrolled
    *  back to as far as it can (`scrollContent` clamps). */
   private _clampScrolls(boxes: ReadonlySet<Box>): void {
@@ -26119,6 +26155,12 @@ export class HtmlViewNode extends Node {
     }
   }
 
+  /**
+   * Scroll a scroll container's content to an offset in CSS pixels: the
+   * boxes moved by the difference, the ink worked out again, the
+   * scrollport repainted, and what is mounted beside the document told
+   * where its element went. Answers where it came to.
+   */
   private _scrollBox(box: Box, x: number, y: number): ScrollOffset {
     this._geometry += 1;
     this._scrollBumps += 1;
@@ -28974,6 +29016,7 @@ function offsetParentOf(box: Box, element: Element): Box | null {
   const position = box.style.position;
   const fixed = position === 'fixed';
   if (fixed && !containingBlockOf(box)) return null;
+  const zoom = box.style.effectiveZoom;
   // up its containing blocks, as Blink goes: what is in a spanner has the
   // multicol container it spans next, past the boxes it is laid out through,
   // and a block an inline box was broken around has that box, which the
@@ -28991,6 +29034,10 @@ function offsetParentOf(box: Box, element: Element): Box | null {
     ) {
       return at;
     }
+    // and one drawn at another zoom, so that the offsets are all in one
+    // measure, as Blink and WebKit stop there (WPT's cssom-view/
+    // offsetTop-offsetLeft-with-zoom)
+    if (at.style.effectiveZoom !== zoom) return at;
   }
   return null;
 }
@@ -29238,6 +29285,14 @@ function relativeOffsetOf(box: Box): { x: number; y: number } {
     }
   }
   return { x, y };
+}
+
+/** Whether a place in a text is between the halves of a surrogate pair. */
+function splitsPair(text: string, at: number): boolean {
+  const low = text.charCodeAt(at);
+  if (!(low >= 0xdc00 && low <= 0xdfff) || at === 0) return false;
+  const high = text.charCodeAt(at - 1);
+  return high >= 0xd800 && high <= 0xdbff;
 }
 
 /** Whether a document offset is inside one of a list of runs: sorted,
@@ -33800,6 +33855,7 @@ const FACE_FIELDS = [
   'features',
   // which of a family's faces sets the text (`axes.ts`)
   'slant',
+  'synthesizesBold',
   // marks take room on the line (`finishLine`)
   'emphasis',
   // and so does the hyphen a line wraps with
