@@ -2696,6 +2696,20 @@ function hasScripts(doc: Document): boolean {
   return false;
 }
 
+/** Whether a document holds a frame, an `<object>` or an `<embed>`, in its
+ *  shadow trees as much as in its own. */
+function hasFrames(doc: Document): boolean {
+  const stack: AnyNode[] = [...doc.children];
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if (!isTag(node)) continue;
+    if (/^(?:iframe|frame|object|embed)$/.test(tagOf(node))) return true;
+    stack.push(...node.children);
+    const root = shadowRootOf(node);
+    if (root) stack.push(...root.children);
+  }
+  return false;
+}
+
 /** Whether a drawing's document says something of its root's CSS box, which
  *  a picture of the drawing has none of. */
 const ROOT_BOX =
@@ -22859,6 +22873,10 @@ export class DomHost {
     // — and where a service worker can have it for a client, which a secure
     // page's frame of its own origin is, whether or not a scope holds it yet:
     // its `navigator` has to answer for it, and it can be claimed
+    // — and where it is another origin's and holds frames, which this realm
+    // loads none of (`_holdsFrames`): a scriptless page of another origin
+    // showed each frame in it blank (WPT's
+    // svg-filter-render-cross-origin-frame-in-cross-origin-frame)
     this._s.sandboxes.set(doc, sandbox);
     const read = this._frameMarkup.get(doc);
     this._frameMarkup.delete(doc);
@@ -22872,7 +22890,11 @@ export class DomHost {
         (!!this._seams.serviceWorkers &&
           this._secureContext() &&
           !(sandbox & SB_ORIGIN) &&
-          this._sameOrigin(address)));
+          this._sameOrigin(address)) ||
+        (!(sandbox & SB_ORIGIN) &&
+          address !== 'about:srcdoc' &&
+          !this._sameOrigin(address) &&
+          hasFrames(doc)));
     if (realm) this._s.realms.add(doc);
     // its scripts run as its parser meets them, seeing what came before
     // them and no more (HTML 13.2.6.4.8), so its markup is read by the view
