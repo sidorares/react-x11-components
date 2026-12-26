@@ -14913,7 +14913,30 @@ function inlineContainingBlock(
     x = Math.min(first.x, last.x);
     width = Math.max(first.x + first.width, last.x + last.width) - x;
   }
-  return { x, y: first.y, width, height: last.y + last.height - first.y };
+  return { x, width, ...acrossLines(first, last) };
+}
+
+/**
+ * How far down its block's lines an inline containing block reaches: from
+ * the top of its first fragment to the bottom of its last — or the other
+ * way up in a `vertical-lr` frame, whose lines were put back across the page
+ * in the frame's other direction (`reflectFrame`), so that its first line is
+ * the lowest. Read as running down there too, a box across two lines was a
+ * line of nothing between them (WPT's css-position/
+ * position-absolute-in-inline-vertical-lr).
+ */
+function acrossLines(
+  first: CbRect,
+  last: CbRect,
+): { y: number; height: number } {
+  const [top, bottom] =
+    last.y < first.y && last.y + last.height < first.y + first.height
+      ? [last, first]
+      : [first, last];
+  return {
+    y: top.y,
+    height: Math.max(0, bottom.y + bottom.height - top.y),
+  };
 }
 
 /**
@@ -14970,12 +14993,7 @@ function brokenContainingBlock(
     x = Math.min(first.x, last.x);
     width = Math.max(first.x + first.width, last.x + last.width) - x;
   }
-  return {
-    x,
-    y: first.y,
-    width,
-    height: Math.max(0, last.y + last.height - first.y),
-  };
+  return { x, width, ...acrossLines(first, last) };
 }
 
 /** How far an inline box's padding box reaches across a line, left and
