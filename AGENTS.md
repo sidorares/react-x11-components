@@ -8651,7 +8651,13 @@ closes a way out a DOM binding opens by accident:
   response's `Cross-Origin-Embedder-Policy` over a secure context, and for an
   `about:blank`, an `about:srcdoc`, a `data:` or a `blob:` document the policy
   of the document around its frame or of its opener, set in the runner beside
-  the CSP it inherits the same way. It decides three things. A page's
+  the CSP it inherits the same way. A frame's `data:` or `about:blank` that
+  another document sent it to takes that one's, and a `blob:` those of what
+  made the blob (`_initiatorPolicies`, `DomShared.policyContainers`): the
+  realm whose code is running says who sends it, so **anything that sends a
+  frame somewhere from no realm's code hands over a `FrameSource` with its
+  `policies`**, as a link's does, or the page around the frame is taken for
+  what did. It decides three things. A page's
   `no-cors` response of another origin that names no
   `Cross-Origin-Resource-Policy` is `same-origin` under `require-corp`, and
   under `credentialless` where it was sent with credentials (`corpBlocked`'s
@@ -9242,6 +9248,18 @@ scroll at a document's load does not yet.
   it ahead of the timers due (`_runUrgent`, at most `URGENT_RUNS` a turn),
   as Chromium ranks its queues, and no idle period starts while the
   scheduler has a task waiting.
+- **A step of the page's history reaches a frame whose document has a realm of
+  its own, and that frame's steps are the page's** (`frameStep`, `stepAbove`,
+  `__frameTraverse`): the page's realm keeps the frame's entries by place
+  alone (`forgottenEntries`), and finds one in the frame's own session by how
+  far from the last it is (`fromLast`), so the two lists have to end alike:
+  **anything new that adds an entry to one adds it to the other**, a push of a
+  frame further down marked `nested`. One of the document it shows the frame's
+  realm goes to itself, `popstate` and all; it had been loaded again. A
+  traversal the frame's realm asks for goes up first, since it may move the
+  page, whose `navigate` cancels it for the frame; one to another document the
+  frame goes to itself and says so (`steppedTo`), and so does a sandbox's,
+  whose flags are asked by `stepAllowed`.
 - **A step back to a document made again puts its frames where they were
   left** (HTML 7.4.1's nested histories, `keepFrames`, `claimNested`,
   `_restoreFrame`): as the document is left, each of its entries keeps what
@@ -10490,8 +10508,11 @@ not before. Three things are load-bearing:
   where a picture has less than the document, as one with HTML in a
   `<foreignObject>` or a background on its root is (`drawnAsDocument`). Then
   it goes live (`_goLive`): told as `-rx-framed`, which builds its box as a
-  frame, of the size the image gave it, with the picture gone, since a mount
-  over a picture shows the picture through what a script took away. Three
+  frame, with the picture gone, since a mount
+  over a picture shows the picture through what a script took away. Its size is
+  its document's root's as it stands (`framed`'s `root`, `_objectSized`), and
+  not the fetched image's; and the root fills it whatever it says
+  (`BuildOptions.rootFills`), as Blink has an SVG document in either. Three
   things are load-bearing. **`live` is no `realms`**: a service worker's client
   has a realm and no script, and mounted it would lose `object-fit`. **Only a
   box that is a `'frame'` is in `tree.embedded`**, so a host is never handed an
@@ -10678,7 +10699,9 @@ files, weights and range, and rewrites the cascade's `font-family` lists to
 it. A page's `Inter` must not change what `Inter` means to the window around
 it, and two sites' `Icons` are two fonts. A face loads when a computed style
 wants it and the document has a character in its `unicode-range`, or a
-drawing's rule names it for its text, which holds no computed style
+drawing's rule names it for its text, which holds no computed style — or its
+`font-family` attribute or `style` does (`webFamily`), which `SvgView` would
+hand the engine as written —
 (`WebFonts.want`, from the shape cascade's `families`: **anything new that
 sets text in a family no computed style holds says it wants the family**),
 and its family is out of the list until then: the list changing is what tells every
@@ -11163,8 +11186,8 @@ load-bearing.
   nothing of it, and Firefox its text.
 - **SVG has a `<style>` and a `<script>` of its own, so those are not foreign**
   (`isStyleOrScript`). The parser marks them in MathML alone: one in a drawing
-  says nothing, is a sheet or runs, and is an `HTMLStyleElement` to a page. So
-  `document.scripts` lists a drawing's, which no engine does. Its source is its
+  says nothing, is a sheet or runs, and is an SVG element to a page, as the
+  tree it stands in says (`foreignNamespace`). Its source is its
   `href`, as all three read it, and never its `src`: **anything that asks where a
   script's source is asks `scriptUrlOf`**, never `attribs.src`, since it
   goes by where the element stands (`namespaceOf`). A `<style>` or a `<script>` is asked
@@ -11295,8 +11318,7 @@ tokenizer's state, on a parser of ours makes that parser with it**, or
 
 What is left, each against the engines or html5lib's tests: what htmlparser2's
 tokenizer reads otherwise than HTML's, a doctype's ids written with nothing
-between them, a `</b` at the end of the input; processing instructions, which Chrome alone keeps; SVG's and MathML's
-attribute names in their case (`viewBox`), which are lower-cased; what a
+between them, a `</b` at the end of the input; processing instructions, which Chrome alone keeps; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
 context, as `innerHTML` on a `<textarea>` reads.
 
@@ -11473,9 +11495,12 @@ at every op that is not a read, every attribute set among them, and at every
 task; and parse it again only where its text changed. A write through one
 sets the attribute, so the tree is the only copy. Five things are
 load-bearing. **An attribute is read by the name the tree keeps it under**
-(`getAttr`): HTML's parser leaves SVG's camel case in lower case, and an
-element it nests in a drawing is still SVG's, so `viewBox` is looked for as
-written and then as `viewbox`. **A list keeps its items across a change of
+(`getAttr`), which is SVG's own case: the parser adjusts a drawing's
+attributes as HTML has it (`adjustAttributes` in `dom.ts`, 13.2.6.1), so a
+page's `getAttribute('viewBox')` finds one and `setAttribute` writes over it.
+A selector names one as it is written there, `[viewBox]` and not `[viewbox]`
+(`mixedCaseAttribute`), and a copy says it is SVG's (`_clone`), since it
+stands in no drawing that says so. **A list keeps its items across a change of
 its attribute** (`syncList`, 4.5.4): a held item takes the value at its
 index and only one past the new end is detached, so an item's getter asks
 its list first, and anything new that holds a list's item goes through
@@ -13484,7 +13509,11 @@ what keeps the common case as cheap as it was. A run is halved where the
 steps either side of it say the mix bends, as far as each run's colours are
 within a level of the mix (`bent`, `offRun`), at most `MIX_STOPS_MOST` stops
 a gradient: a mix clipped to sRGB bends sharply, and a run straight across
-the bend was tens of levels off. Stop colours are sRGB strings
+the bend was tens of levels off. A transition that goes further round the hue
+than 120 degrees is twice as many runs, and past 240 four times (`HUE_STEP`),
+so that the whole is cut where its halves are, and is drawn as they are:
+**anything new that decides how many runs a transition is keeps to a power of
+two of the arc**. Stop colours are sRGB strings
 clipped as they are read, so a transition outside the gamut is drawn through
 the clipped colours; keeping them unclipped is the follow-up.
 
@@ -14161,8 +14190,7 @@ element `<svg/>`, left `<` and `>` in an attribute's value, wrote a
 `<noscript>`'s text as it is wherever it was and a processing instruction
 as `<data>`. A `<noscript>`'s text is raw only where scripting is on for its
 document (`_htmlWriter`: the realm's own or one a frame shows, and never in
-a template's content), and an SVG or MathML attribute the parser lower-cased
-is written in its case (`ADJUSTED_FOREIGN_ATTRIBUTES`). **Anything new that
+a template's content). **Anything new that
 writes a node as HTML for a page goes through `serializeHtml`** with the
 writer `_htmlWriter` makes of the node, never through `DomUtils`' HTML.
 
@@ -14584,6 +14612,17 @@ scrolls in, the pane is no height, and the viewport is the height the frame's
 box is written at (`_frameViewportAbove`), never the window's: the root of a
 quirks-mode frame fills its viewport, so its first layout was the window
 tall, and its pane drew a scroll bar for it.
+
+**A CSS animation or transition of a frame's document runs in the view that
+draws the frame**, and a page with no realm of its own there holds its object
+all the same. What the page lists of a document or an element is asked of the
+view that draws it (`_cssListed`), which notes whose each run is, and what it
+does to one by its key goes back there (`_cssView`): **anything new a page can
+do to a run by its key goes through `_cssView`**, or it is done to the page's
+own timeline, which has never heard of it. And a frame's computed style, which
+is a cascade's of the host's own with nothing running, takes from the view what
+an animation or a transition sets on the element or around it
+(`animatedAround`).
 
 **A frame's document is told the reader prefers its element's colour
 scheme** (`RootLook.preferredScheme`, `frameSchemeOf`, CSS Color Adjust 1,
@@ -15160,6 +15199,16 @@ capture. **Anything new that starts an animation, runs a frame's steps or
 hit-tests asks whether rendering is suppressed**, or the update's changes
 reach the page before the transition is ready.
 
+**A transition is over at the start of a rendering update, and an inbound one
+is activated in the middle of its first** (`finishTransitions`, `reveal`). The
+update that finds its animations over only marks it (`finishing`); the next
+takes its tree away and settles `finished`, before its callbacks, so a task
+between the two still finds it. And the first update of a document a
+cross-document transition brought stops once `pagereveal` is told: a task
+activates the transition, once what heard of it has run, and another goes on
+with the rest of the update. **Anything new `runFrame` does before its
+callbacks says which side of the two it is on.**
+
 **A transition's promises are the page's to leave unhandled.** `ready` and
 `updateCallbackDone` are never marked handled, and `finished` follows a
 private copy of the update's outcome (`_outcome`), never `updateCallbackDone`
@@ -15199,7 +15248,13 @@ an activation where the two are of one origin, and the host checks the
 origin again as the new document takes it, marking it `frame:` for the new
 document's reveal, whose activation has no entry it came from to say so.
 **Anything new a frame's document hands the next goes by `ownFrame`
-before `arrival`.**
+before `arrival`.** A frame's document of the page's realm hears its
+`pageswap` from that realm (`__unloadDocument`'s `swap`, `firePageSwap` with
+its document, target and session), so **what `firePageSwap` reads is that
+document's**: its sheets, its media queries, its frame callbacks.
+**A document that is left tells the view nothing, but while it goes by a
+transition** (`DomHost._outboundPending`): what its `pageswap` and its last
+frame callbacks change is in its old state.
 **A navigation that went by another origin on its way is told to the
 document it leaves as one to another origin** (`crossedOrigins`), with
 no activation and so no transition, wherever it lands: **anything new that
