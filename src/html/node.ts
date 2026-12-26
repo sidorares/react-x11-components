@@ -639,6 +639,7 @@ import {
   lineHeightOf,
   runFor,
   fontOf,
+  strutOf,
   uncutLine,
 } from './layout/inline.js';
 import type { DocumentRun, FontsLike } from './layout/inline.js';
@@ -16991,6 +16992,18 @@ export class HtmlViewNode extends Node {
         // any.
         if (box.style !== kept) return false;
         if (box.marker) return false;
+        // nor is one the item does not have yet, which a custom property
+        // its `::marker`'s `content` reads gives it
+        if (
+          isItemStyle(style) &&
+          kept.custom !== style.custom &&
+          !sameValue(
+            cascade.markerStyle(el, kept)?.content,
+            cascade.markerStyle(el, style)?.content,
+          )
+        ) {
+          return false;
+        }
         // a border of a table whose borders collapse is the grid's, chosen
         // once for the table from all that meets there (`collapseTable`):
         // another colour or style is another choice, which a build makes
@@ -18432,8 +18445,17 @@ export class HtmlViewNode extends Node {
     read.display = inside ? 'inline' : 'block';
     const marker = inside ? null : this._boxOf(tree, element)?.marker;
     let size: [number, number] | null = null;
-    if (marker?.image) size = [marker.image.width, marker.image.height];
-    else if (marker?.layout && marker.text) {
+    if (marker?.image) {
+      const { width, height } = marker.image;
+      size = [width, height];
+      // one that is its `content` stands on a line's baseline, whose
+      // descent is under it
+      const fonts = Array.isArray(marker.style?.content) ? this._fonts() : null;
+      if (fonts) {
+        const strut = strutOf(fonts, marker.style!);
+        size[1] = Math.max(height, strut.ascent) + strut.descent;
+      }
+    } else if (marker?.layout && marker.text) {
       // its x is off the item's edge by the gap after it, which is its box's
       const box = this._boxOf(tree, element)!;
       const width =
