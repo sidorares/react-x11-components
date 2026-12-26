@@ -1695,6 +1695,47 @@ test('a row of columns after a spanner in a multicol container in the columns ar
   );
 });
 
+test('what fits in the first column stands in the one at the right, right to left', async () => {
+  // Chrome's rectangles: it was left at the left, where it was laid out
+  const place = async (html: string): Promise<Record<string, string>> => {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="' +
+        'direction:rtl;columns:2;gap:0;column-fill:auto;width:100px;' +
+        `height:100px">${html}</div>`,
+    );
+    const n = view(node);
+    return Object.fromEntries(
+      ['a', 'b'].flatMap((id) => {
+        const el = findById(n.document, id);
+        if (!el) return [];
+        const rects = n.elementRects(el as never)!;
+        return [
+          [
+            id,
+            rects.map((r) => [r.x, r.y, r.width, r.height].join()).join(' '),
+          ],
+        ];
+      }),
+    );
+  };
+  assert.deepStrictEqual(
+    await place(
+      '<div id="a" style="height:50px;width:20px">' +
+        '<div id="b" style="width:5px;height:5px"></div></div>',
+    ),
+    { a: '80,0,20,50', b: '95,0,5,5' },
+  );
+  // and what is positioned in it past its foot goes on at the left
+  assert.deepStrictEqual(
+    await place(
+      '<div id="a" style="position:relative;height:100px"><div id="b" ' +
+        'style="position:absolute;width:50px;top:100px;height:100px">' +
+        '</div></div>',
+    ),
+    { a: '50,0,50,100', b: '0,0,50,100' },
+  );
+});
+
 test('what is positioned after a spanner in a block it breaks stands where that row of columns starts', async () => {
   // the block is in the strip as its first row has it, and the box out of
   // the flow in its second row stood from where that row had the block:

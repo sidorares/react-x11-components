@@ -2897,7 +2897,10 @@ export function layoutColumns(
   // — and nothing that overflows a box ending it sooner for the breaks
   // runs on past the first column, which is cut into the columns after
   // (`place`)
+  // — and only where the first column is where the content was laid out:
+  // right to left it is the one at the right
   if (
+    left(0) === 0 &&
     from === top &&
     topOf(0) === top &&
     !done.trims[0] &&
