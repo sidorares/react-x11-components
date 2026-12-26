@@ -5105,8 +5105,9 @@ metric(
       '0,0,255',
       '0,128,0',
     ];
-    // the first column's padding and its content, then down the second: the
-    // content's last ten pixels, the padding, the border and past the box
+    // the first column's padding and its content, which the offset moved up
+    // from its foot, then down the second: the content's last ten pixels,
+    // the padding, the border and past the box
     const points: [number, number][] = [
       [7, 7],
       [50, 20],
@@ -5121,7 +5122,7 @@ metric(
     assert.deepStrictEqual(content.out, [
       white,
       blue,
-      green,
+      white,
       grey,
       green,
       white,
@@ -5136,7 +5137,7 @@ metric(
     assert.deepStrictEqual(padding.out, [
       blue,
       blue,
-      green,
+      white,
       grey,
       green,
       green,

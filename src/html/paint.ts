@@ -11104,7 +11104,14 @@ function pushEdgeClip(ctx: PaintContext, edge: ClipEdge): boolean {
 function clipEdge(box: Box, options: ClipSpace): ClipEdge {
   const edge = rectClipEdge(box, options);
   const pieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
-  if (pieces && !edge.radii && !box.style.borderShape) {
+  if (
+    pieces &&
+    !edge.radii &&
+    !box.style.borderShape &&
+    // one that lets overflow show along an axis is `cutClipColumns`'
+    ((box.style.overflowX !== 'visible' && box.style.overflowY !== 'visible') ||
+      contained(box, CONTAIN_PAINT))
+  ) {
     return clipOfPieces(edge, box, pieces, options);
   }
   // and a border drawn as a shape cuts it to the inner shape, as its
@@ -11154,8 +11161,7 @@ function clipEdge(box: Box, options: ClipSpace): ClipEdge {
  * cut no sooner than the tallest, and an edge inside the padding was taken
  * off that rectangle's sides, which are no piece's (WPT's css-overflow/
  * overflow-clip-margin-mul-column-content-box). As it was for a box whose
- * pieces are each cloned whole, and for one that lets overflow show along an
- * axis (`cutClipColumns`).
+ * pieces are each cloned whole.
  */
 function clipOfPieces(
   edge: ClipEdge,
@@ -11172,7 +11178,6 @@ function clipOfPieces(
   const l = rect.x - box.x - originX;
   const r = box.x + box.width + originX - rect.x - rect.w;
   const b = box.y + box.height + originY - rect.y - rect.h;
-  if (Math.min(t, l, r, b) < -1e5) return edge;
   const polys: number[][] = [];
   let x1 = Infinity;
   let y1 = Infinity;
