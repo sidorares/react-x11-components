@@ -23369,7 +23369,7 @@ test('a range over the soft hyphen a line breaks at is as wide as its hyphen', a
       'var three = wide("c", 0, 3), one = Math.round(three / 3);' +
       'document.getElementById("out").textContent = [Math.abs(wide("a", 6, 7) - one) <= 1,' +
       '  wide("a", 3, 6) === three, Math.abs(wide("a", 3, 7) - three - one) <= 1,' +
-      '  Math.abs(wide("a", 3, 8) - three - one) <= 1, Math.abs(wide("b", 0, 1) - one) <= 1].join(" ");' +
+      '  wide("a", 0, 8) === wide("a", 0, 7), Math.abs(wide("b", 0, 1) - one) <= 1].join(" ");' +
       '</script>',
   );
   assert.equal(
