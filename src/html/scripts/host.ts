@@ -411,6 +411,7 @@ import {
 import type { SpeculationRuleSet } from './speculation-rules.js';
 import type { AgentCluster } from './agent-cluster.js';
 import {
+  ENTRY_TIMES,
   navigationFields,
   resourceEntry,
   serverTimingOf,
@@ -418,6 +419,7 @@ import {
 import type {
   ResourceClock,
   ResourceContext,
+  ResourceEntryRecord,
   ResourceHop,
 } from '../resource-timing.js';
 import { XAttr, compileXPath, evaluateXPath, prefixesIn } from './xpath.js';
@@ -1981,7 +1983,7 @@ export async function wholeBytes(response: FetchResponse): Promise<Uint8Array> {
 }
 
 /** Bytes as one piece. */
-function joinBytes(pieces: Uint8Array[]): Uint8Array {
+export function joinBytes(pieces: Uint8Array[]): Uint8Array {
   let size = 0;
   for (const piece of pieces) size += piece.length;
   const whole = new Uint8Array(size);
@@ -27578,10 +27580,28 @@ export class DomHost {
         ...context,
         origin: this._origin(),
       });
-      if (record) this.entries?.call('__resourceTiming', [record]);
+      if (record) this._entryMade(record);
     } catch (error) {
       this._seams.log('warn', `A resource timing entry was not made: ${error}`);
     }
+  }
+
+  /** Where the realm's `performance.now()` counts from on this thread's
+   *  clock: 0 for a document's, and where a worker was made for a worker's,
+   *  whose thread may have been waiting for one since long before. */
+  clockFrom = 0;
+
+  /** A resource timing entry told, its times moved from `later` before this
+   *  thread's clock to the realm's own. */
+  private _entryMade(record: ResourceEntryRecord, later = 0): void {
+    const moved = later - this.clockFrom;
+    if (moved) {
+      for (const key of ENTRY_TIMES) {
+        // never to 0 or before it, which says there was no such time
+        if (record[key]) record[key] = Math.max(record[key] + moved, 0.005);
+      }
+    }
+    this.entries?.call('__resourceTiming', [record]);
   }
 
   /** A resource the document's host fetched for it, timed as it went
@@ -28906,6 +28926,8 @@ export class DomHost {
     url: string,
     location: string | null,
     status: number,
+    /** Its body, which a navigation that is sent nowhere shows. */
+    bytes?: Uint8Array,
   ): FetchResponse {
     const told: FetchResponse = {
       url: url.split('#')[0],
@@ -28919,7 +28941,12 @@ export class DomHost {
     if (!this._secureContext()) return told;
     return {
       ...told,
-      held: this._hold({ ...told, location, redirectStatus: status }),
+      held: this._hold({
+        ...told,
+        ...(bytes ? { bytes } : {}),
+        location,
+        redirectStatus: status,
+      }),
     };
   }
 
@@ -28973,6 +29000,39 @@ export class DomHost {
     return (
       response.bytes ?? new Uint8Array(Buffer.from(response.body, 'latin1'))
     );
+  }
+
+  /**
+   * What a service worker's registry told it, with what is this host's to
+   * make of a navigation preload (`ServiceWorkerRegistry._preload`): the
+   * entry of its fetch, on this thread's clock, and a redirect, held here as
+   * one the worker's own `fetch` saw is, so that what it answers with is
+   * followed from where the redirect was.
+   */
+  serviceHeard(text: string): string {
+    if (!text.startsWith('{"preloaded":')) return text;
+    const { timing, now, redirect, ...m } = JSON.parse(text) as {
+      preloaded: number;
+      timing?: ResourceEntryRecord;
+      now?: number;
+      redirect?: { url: string; location: string | null; status: number };
+      base64?: string;
+      head?: unknown;
+    };
+    if (timing) {
+      this._entryMade(timing, performance.now() - (now ?? 0));
+    }
+    if (redirect) {
+      const bytes = new Uint8Array(Buffer.from(m.base64 ?? '', 'base64'));
+      delete m.base64;
+      m.head = this._opaqueRedirect(
+        redirect.url,
+        redirect.location,
+        redirect.status,
+        bytes,
+      );
+    }
+    return JSON.stringify(m);
   }
 
   /** What a service worker's realm said to its registry: a body held here
