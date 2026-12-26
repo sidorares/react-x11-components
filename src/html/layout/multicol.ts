@@ -3965,19 +3965,27 @@ export function noteStrips(box: Box, inside?: ColumnGeometry): () => void {
     dx: number;
     from: number;
   }[] = [];
-  const note = (at: Box): void => {
-    const strip = stripOf(at);
-    if (!strip) return;
-    const { geometry, width, height } = strip;
+  const noteLines = (
+    at: Box,
+    geometry: ColumnGeometry,
+    dx: number,
+    dy: number,
+  ): void => {
     for (const line of at.lines ?? []) {
       const moved = LINE_SHIFTS.get(line);
       lines.push({
         line,
         geometry,
-        dx: moved?.dx ?? at.x - strip.x,
-        from: line.y - (moved?.dy ?? at.y - strip.y) - geometry.tops[0],
+        dx: moved?.dx ?? dx,
+        from: line.y - (moved?.dy ?? dy) - geometry.tops[0],
       });
     }
+  };
+  const note = (at: Box): void => {
+    const strip = stripOf(at);
+    if (!strip) return;
+    const { geometry, width, height } = strip;
+    noteLines(at, geometry, at.x - strip.x, at.y - strip.y);
     noted.push({
       box: at,
       geometry,
@@ -3991,7 +3999,11 @@ export function noteStrips(box: Box, inside?: ColumnGeometry): () => void {
   const stack: [Box, boolean][] = [[box, !!inside]];
   while (stack.length) {
     const [at, held] = stack.pop()!;
-    const columns = held || GEOMETRY.has(at);
+    const geometry = GEOMETRY.get(at);
+    const columns = held || !!geometry;
+    // the lines of the multicol container itself are in its columns, where
+    // no block of its own holds them
+    if (geometry) noteLines(at, geometry, 0, 0);
     for (const child of at.children) {
       if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
         continue;

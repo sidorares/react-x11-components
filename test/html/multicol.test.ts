@@ -5304,3 +5304,52 @@ metric(
     ]);
   },
 );
+
+metric(
+  'what is positioned in an inline box the columns of a vertical-lr flow broke is where the box starts and ends',
+  async () => {
+    // such a flow is laid out from its other end and put back across a
+    // column at a time, and the lines an inline box is on were read where
+    // that left them: a box at its start was in the second column and one at
+    // its end in the first (WPT's css-position/multicol/
+    // vlr-ltr-ltr-in-multicols and vlr-rtl-rtl-in-multicols)
+    const x = (n: number) => '<i></i>'.repeat(n);
+    const rows = Array.from({ length: 4 }, () => x(4)).join('<br>');
+    const where = async (mode: string, wrap: string) => {
+      const { el, result } = await renderScrolled(
+        `<!doctype html><style>:root{writing-mode:${mode}}body{margin:0}` +
+          '#c{inline-size:160px;block-size:60px;columns:2;column-gap:0;' +
+          'column-fill:auto;font-size:10px;line-height:20px}' +
+          '#r{position:relative}i{display:inline-block;width:20px;' +
+          'height:20px;vertical-align:top}b{position:absolute;width:20px;' +
+          'height:20px}#s{inset-block-start:0;inset-inline-start:0}' +
+          '#e{inset-block-end:0;inset-inline-end:0}</style><div id="c">' +
+          `${wrap && '<p style="margin:0">'}${x(1)}<span id="r">${x(3)}<br>` +
+          `${rows}<br>${x(3)}<b id="s"></b><b id="e"></b></span>${x(1)}` +
+          `${wrap && '</p>'}</div>`,
+        400,
+        400,
+      );
+      const c = el.elementRect(findById(el.document, 'c')!)!;
+      const of = (id: string) => {
+        const r = el.elementRect(findById(el.document, id)!)!;
+        // the line, from the side the lines start, and how far down it
+        const across =
+          mode === 'vertical-rl' ? c.x + c.width - r.x - r.width : r.x - c.x;
+        return [Math.round(across / 20), Math.round(r.y - c.y)];
+      };
+      const out = { start: of('s'), end: of('e') };
+      result.unmount();
+      return out;
+    };
+    for (const mode of ['vertical-rl', 'vertical-lr']) {
+      for (const wrap of ['', 'p']) {
+        assert.deepStrictEqual(
+          await where(mode, wrap),
+          { start: [0, 20], end: [2, 120] },
+          `${mode} ${wrap}`,
+        );
+      }
+    }
+  },
+);
