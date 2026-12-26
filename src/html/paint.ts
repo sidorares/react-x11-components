@@ -252,6 +252,7 @@ import {
 } from './dom.js';
 import {
   CLIPPED_TEXT,
+  ascentOnLine,
   clipBoxOf,
   depthOf,
   fadeRun,
@@ -3715,6 +3716,17 @@ function paintThroughInside(
   ctx.restore();
 }
 
+/** How far below the middle of an upright cell its glyph's baseline is, as
+ *  a horizontal line as tall as the cell is long has it (`ascentOnLine`):
+ *  an em, half of which is there where a punctuation's was trimmed. */
+function baselineFromMiddle(
+  cell: UprightCell,
+  face: { ascent: number; descent: number },
+): number {
+  const em = Math.round(cell.width * (cell.shift ? 2 : 1) * 64) / 64;
+  return ascentOnLine(face.ascent, face.descent, em, false) - em / 2;
+}
+
 /**
  * The characters a vertical flow's frame sets upright (`setUpright`),
  * drawn over the frame once it is drawn, each glyph level with the page and
@@ -3749,8 +3761,8 @@ function paintUpright(
   const draw = (cells: UprightCell[] | undefined, x0: number, y0: number) => {
     for (const cell of cells ?? []) {
       const glyph = cell.glyph;
-      const x = x0 + cell.x + cell.width / 2 + cell.shift + options.originX;
-      const y = y0 + cell.middle + options.originY;
+      const x = x0 + cell.x + cell.width / 2 + cell.shift + ox;
+      const y = y0 + cell.middle + oy;
       const px = a * x + c * y + e - glyph.width / 2;
       const py = b * x + d * y + f - glyph.height / 2;
       if (
@@ -3766,7 +3778,15 @@ function paintUpright(
       // drawn after the frame, it would be over it, so what covers it is
       // cut out of where it is drawn
       const gx = Math.round(px);
-      const gy = Math.round(py);
+      // its baseline where a line an em tall has it, on a whole pixel, as a
+      // horizontal box of one character does: rounded by its top and then by
+      // its baseline, it came a pixel off that (WPT's
+      // text-combine-upright-compression-001)
+      const line = glyph.lines[0];
+      const gy = line
+        ? Math.round(b * x + d * y + f + baselineFromMiddle(cell, line)) -
+          line.baseline
+        : Math.round(py);
       const hit = over.filter(
         (r) =>
           r.x < gx + glyph.width &&

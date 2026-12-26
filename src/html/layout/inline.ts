@@ -95,6 +95,7 @@ import {
   FRAMES,
   framed,
   inFrame,
+  liftOf,
   setUpright,
   uprightInMixed,
 } from './writing.js';
@@ -6333,13 +6334,10 @@ function offCentre(fonts: FontsLike, box: Box): boolean {
   );
 }
 
-/** How far a font's central baseline is above its alphabetic one: half
- *  way between its ascent and its descent, each a whole number of pixels,
- *  as Blink takes them, and the odd one over the baseline
- *  (`ascentOnLine`). */
+/** How far a font's central baseline is above its alphabetic one
+ *  (`liftOf`). */
 function centralLift(fonts: FontsLike, style: ComputedStyle): number {
-  const face = wholePixels(faceExtent(fonts, style));
-  return face.ascent - Math.ceil((face.ascent + face.descent) / 2);
+  return liftOf(faceExtent(fonts, style));
 }
 
 /** A face's reach about its baseline as a line with a central one takes it
