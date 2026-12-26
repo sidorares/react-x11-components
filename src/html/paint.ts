@@ -11414,6 +11414,8 @@ function pushEdgeClip(ctx: PaintContext, edge: ClipEdge): boolean {
  */
 function clipEdge(box: Box, options: ClipSpace): ClipEdge {
   const edge = rectClipEdge(box, options);
+  const pieces = piecesClipped(box);
+  if (pieces && !edge.radii) return clipOfPieces(edge, box, pieces, options);
   // and a border drawn as a shape cuts it to the inner shape, as its
   // radii would have (CSS Borders 4, 7.5.3) — a single shape's own
   if (box.style.borderShape && edge.rect.w > 0 && edge.rect.h > 0) {
@@ -11451,6 +11453,85 @@ function clipEdge(box: Box, options: ClipSpace): ClipEdge {
     }
   }
   return edge;
+}
+
+/** The pieces of a box columns cut that each clip what is in them
+ *  (`clipOfPieces`), or null: for one whole, one whose pieces are each
+ *  cloned whole, one with a border drawn as a shape, and one that lets
+ *  overflow show along an axis, which `cutClipColumns` is for. */
+function piecesClipped(box: Box): readonly ColumnPiece[] | null {
+  const pieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
+  if (!pieces || pieces.length < 2 || box.style.borderShape) return null;
+  const { overflowX, overflowY } = box.style;
+  if (
+    (overflowX === 'visible' || overflowY === 'visible') &&
+    !contained(box, CONTAIN_PAINT)
+  ) {
+    return null;
+  }
+  return pieces.some((p) => p.cloned) ? null : pieces;
+}
+
+/** Whether a box columns cut clips in each piece at that piece of its clip
+ *  edge, which a point in the box is then asked against: a rounded one is
+ *  cut by the curve around all its pieces, which says nothing of one. */
+export function clipsByPiece(box: Box): boolean {
+  return piecesClipped(box) !== null && !innerRadii(box);
+}
+
+/**
+ * The clip edge of a box columns cut, a piece in each of them: as much of
+ * the whole box's edge as falls in the piece, whose own top and foot are at
+ * a break where the box goes on, and no edge of it (CSS Fragmentation 3, 3).
+ * Read off the box's rectangle, which is around all its pieces, the last was
+ * cut no sooner than the tallest, and an edge inside the padding was taken
+ * off that rectangle's sides, which are no piece's (WPT's css-overflow/
+ * overflow-clip-margin-mul-column-content-box).
+ */
+function clipOfPieces(
+  edge: ClipEdge,
+  box: Box,
+  pieces: readonly ColumnPiece[],
+  options: ClipSpace,
+): ClipEdge {
+  const last = pieces.length - 1;
+  const { originX, originY } = options;
+  const { rect } = edge;
+  // how far inside its border box the edge is, each side
+  const t = rect.y - box.y - originY;
+  const l = rect.x - box.x - originX;
+  const r = box.x + box.width + originX - rect.x - rect.w;
+  const b = box.y + box.height + originY - rect.y - rect.h;
+  const polys: number[][] = [];
+  let x1 = Infinity;
+  let y1 = Infinity;
+  let x2 = -Infinity;
+  let y2 = -Infinity;
+  pieces.forEach((p, i) => {
+    const left = Math.round(p.x + l + originX);
+    const right = Math.round(p.x + p.width - r + originX);
+    const from = Math.max(p.wholeY + t, i > 0 ? p.y : -Infinity);
+    const to = Math.min(
+      p.wholeY + p.wholeHeight - b,
+      i < last ? p.y + p.height : Infinity,
+    );
+    const top = Math.round(from + originY);
+    const bottom = Math.round(to + originY);
+    if (right <= left || bottom <= top) return;
+    polys.push([left, top, right, top, right, bottom, left, bottom]);
+    x1 = Math.min(x1, left);
+    y1 = Math.min(y1, top);
+    x2 = Math.max(x2, right);
+    y2 = Math.max(y2, bottom);
+  });
+  if (!polys.length) {
+    return { rect: { ...rect, w: 0, h: 0 }, radii: null, shape: null };
+  }
+  return {
+    rect: { x: x1, y: y1, w: x2 - x1, h: y2 - y1 },
+    radii: null,
+    shape: polys.length > 1 ? { polys, rule: 'nonzero' } : null,
+  };
 }
 
 /**
