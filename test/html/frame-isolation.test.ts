@@ -801,6 +801,37 @@ test('a document of an opaque origin loads again as it asks to, by its location 
   assert.ok(!s.logs.some((l) => l.includes('unexpected')), s.logs.join('\n'));
 });
 
+test('a srcdoc frame that reloads, or steps back to its srcdoc from where it went, shows its srcdoc again and not the page it is in', async () => {
+  // its document is at its parent's address, which its entry has, and which
+  // the frame was sent to (HTML 7.4.1.2: an entry's document state keeps the
+  // resource)
+  const s = await scene(
+    `${script(`
+      const said = [];
+      window.ran = (what) => {
+        said.push(what);
+        console.log('ran ' + said.length, said.join(' '));
+        return said.length;
+      };
+    `)}<iframe srcdoc="${escapeQuotes(
+      script(`
+        const n = parent.ran('srcdoc');
+        onload = () => setTimeout(() => {
+          if (n === 1) location.reload();
+          if (n === 2) location.href = '${APP}b';
+        }, 0);
+      `),
+    )}"></iframe>`,
+    {
+      [`${APP}b`]: script(`
+        parent.ran('b');
+        onload = () => setTimeout(() => history.back(), 0);
+      `),
+    },
+  );
+  assert.equal(await until(s, 'ran 4'), 'srcdoc srcdoc b srcdoc');
+});
+
 test("a sandbox's srcdoc reads the origin it has, which its blob URLs say", async () => {
   const s = await scene(
     `<iframe sandbox="allow-scripts" srcdoc="${escapeQuotes(
