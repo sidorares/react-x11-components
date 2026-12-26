@@ -130,6 +130,7 @@ import {
   notePreferredSet,
   frameInserted,
   frameOrderOf,
+  outermostHost,
 } from '../dom.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -25231,11 +25232,7 @@ export class DomHost {
     if (this.csp.policies.some((p) => p.source !== 'meta')) return true;
     // an element in a shadow tree is where its host is, since a `<meta>` is
     // before nothing in another tree: a style put in one was held by none
-    let stands: AnyNode = el;
-    for (let at: AnyNode | null = el; at;) {
-      if (at instanceof ShadowRoot) at = stands = at.host;
-      else at = at.parent;
-    }
+    const stands = outermostHost(el);
     // domutils answers where its first node is from its second: PRECEDING
     // is a `<meta>` before the element, which never holds it
     return this._cspMetas.some(

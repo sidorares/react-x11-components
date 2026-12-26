@@ -9,7 +9,7 @@
 // (`DomHost._policedBefore`).
 import * as DomUtils from 'domutils';
 import type { AnyNode, Document, Element } from 'domhandler';
-import { ShadowRoot, treeGeneration } from '../dom.js';
+import { outermostHost, treeGeneration } from '../dom.js';
 import type { StyleGate } from '../dom.js';
 import { PageCsp } from './csp-host.js';
 import type { CspSeams } from './csp-host.js';
@@ -115,11 +115,7 @@ export class FrameStylePolicies {
   private _policedBefore(el: Element): boolean {
     if (this._fromStart) return true;
     // in a shadow tree it is where its host is, as in a realm's own document
-    let stands: AnyNode = el;
-    for (let at: AnyNode | null = el; at;) {
-      if (at instanceof ShadowRoot) at = stands = at.host;
-      else at = at.parent;
-    }
+    const stands = outermostHost(el);
     return this._metas.some(
       (meta) => DomUtils.compareDocumentPosition(meta, stands) & 2,
     );

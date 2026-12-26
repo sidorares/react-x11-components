@@ -1644,6 +1644,18 @@ export class ShadowRoot extends DomDocument {
   }
 }
 
+/** An element, or where it is in a shadow tree the outermost host around it:
+ *  what stands for it in the document's own tree. */
+export function outermostHost(el: Element): Element {
+  let stands = el;
+  for (;;) {
+    let top: AnyNode = stands;
+    while (top.parent) top = top.parent;
+    if (!(top instanceof ShadowRoot)) return stands;
+    stands = top.host;
+  }
+}
+
 /** A slot's manually assigned nodes, and the slot each node was last
  *  assigned to (DOM 4.2.2.1): kept whatever tree either is in, and read
  *  only by a root whose `slotAssignment` is manual. */
