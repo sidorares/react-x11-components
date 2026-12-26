@@ -105,6 +105,7 @@ import {
   opaqueWithin,
   paintedAfter,
   paintOrderOf,
+  planesAround,
   unzoomRect,
   scaleAround,
   zoomBetween,
@@ -470,7 +471,8 @@ export interface EmbeddedRect {
    * shows nothing, and still takes the input that reaches the element, as
    * a browser's frames do under a transition's pseudo-elements. And on a
    * frame under a filter, which the document draws the picture of in its
-   * box, through the filter (`embeddedRectsOf`'s `filtered`).
+   * box, through the filter (`embeddedRectsOf`'s `filtered`), or one no
+   * mount can stand for (`unmountedOf`), `hidden` as well.
    */
   veiled?: true;
   /**
@@ -520,7 +522,9 @@ export function embeddedRectsOf(
    * frame's document in its box, through the filters (`framePicture`), and
    * `'mount'` mounts it as though they were not there: a filter naming an
    * SVG `<filter>` on a frame whose document is of another origin, which
-   * browsers leave off it. Each frame pictured is put in `pictured`.
+   * browsers leave off it. A frame no mount can stand for whatever its
+   * filters are, drawn through a turn or cut by a path, is pictured
+   * (`unmountedOf`). Each frame pictured is put in `pictured`.
    */
   filtered?: (box: Box) => 'picture' | 'mount' | null,
   pictured?: Set<Element>,
@@ -539,6 +543,11 @@ export function embeddedRectsOf(
         placed = placementOf(tree, box, scale, null, true, null, over, true);
         veiled = !!placed && how === 'picture';
       }
+    }
+    if (!placed && filtered) {
+      over.length = 0;
+      placed = unmountedOf(tree, box);
+      veiled = !!placed;
     }
     if (!placed) continue;
     if (veiled) pictured?.add(placed.element);
@@ -637,6 +646,41 @@ function holds(outer: Box, box: Box): boolean {
 const NO_BOXES: readonly Box[] = [];
 
 /**
+ * A frame's document where no mount can stand for it (`placementOf`): drawn
+ * through a turn, a skew or a perspective, cut by a path or a mask or to
+ * corners of several radii, or under more than can be painted over it
+ * again. The document draws its picture in its box, among what is around
+ * it, where the frame was blank (WPT's transform-iframe-scroll-position,
+ * 3d-scene-with-iframe-001). What draws the picture is the view mounted for
+ * it, so it is mounted all the same, at the size the element has and
+ * hidden: at the document's corner, cut to nothing, since a scroll pane
+ * reaches as far as a box under it does and the element's own place may be
+ * past what is drawn of it. It takes no input: a press on the picture is the
+ * element's. Null for a canvas, which is drawn as an image is, and for a
+ * frame nothing of shows.
+ */
+function unmountedOf(tree: BoxTree, box: Box): ReturnType<typeof placementOf> {
+  const el = box.el;
+  if (!el || box.replaced !== 'frame' || tagOf(el) === 'canvas') return null;
+  if (box.style.visibility !== 'visible' || heldBack(tree, box)) return null;
+  const width = Math.round(box.contentWidth);
+  const height = Math.round(box.contentHeight);
+  if (!(width > 0 && height > 0)) return null;
+  const zoom = box.style.effectiveZoom;
+  return {
+    element: el,
+    colorScheme: box.style.colorScheme,
+    x: 0,
+    y: 0,
+    width,
+    height,
+    clip: { x: 0, y: 0, width: 0, height: 0 },
+    ...(zoom !== 1 && { zoom }),
+    hidden: true,
+  };
+}
+
+/**
  * Where a sibling over the document stands for a replaced box, in device
  * pixels: its content box, its corners, what the boxes around it cut it to,
  * and how faded it is. Null for one a rectangle mounted over the document
@@ -696,6 +740,10 @@ function placementOf(
   const zoom = zoomBetween(box);
   if (!zoom) return null;
   const zoomed = zoom !== NO_ZOOM;
+  // the planes of a 3D rendering context it is in, which are over it by how
+  // near they are and not by where they stand
+  const planes = planesAround(box);
+  if (planes?.covered) return null;
   const picture = pixelsOf(box, zoom);
   if (!(picture.width > 0 && picture.height > 0)) return null;
   const corner = radiusOf(box);
@@ -724,7 +772,10 @@ function placementOf(
     // and below it. A player's covers paint one over it where it is held
     // (`coversOf`). And not for a box at the viewport, which `_viewportRect`
     // cuts by nothing
-    const held = drawnOver || atViewport ? null : heldSet(tree);
+    const sticky = drawnOver || atViewport ? null : heldSet(tree);
+    const held = planes?.under.size
+      ? new Set([...(sticky ?? []), ...planes.under])
+      : sticky;
     if (drawnOver && !zoomed) {
       // what the document paints after it, where a sibling after the
       // player can paint it again — from the box it is painted with, where
@@ -736,7 +787,9 @@ function placementOf(
       // the same terms, since no scroll moves one against the other: the
       // controls m.youtube.com lays over its player in the fixed box it
       // keeps it in, and a header fixed over that
-      const found = coverersOver(box, reach, atViewport ? reach : null);
+      const found = coverersOver(box, reach, atViewport ? reach : null)?.filter(
+        (later) => !held?.has(later),
+      );
       if (found) {
         // nothing of it shows, so nothing need be painted over it again:
         // at the end of Apple's scrubbed clip a WebGL canvas fills the
@@ -748,7 +801,7 @@ function placementOf(
           : coversOf(tree, found, shows, scale, atViewport, cut);
         if (!over) return null;
         drawnOver.push(...over);
-      } else if (crowded(tree, box, reach)) return null;
+      } else if (crowded(tree, box, reach, null, held)) return null;
     } else {
       // asked in the box's own coordinates where a scale is around it,
       // which the walk takes up through each context's
