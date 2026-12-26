@@ -19,6 +19,7 @@ import type { TextRun } from '../../src/richtext/index.js';
 import { parseColor } from '../../src/html/css/values.js';
 import { metricDeltaOf } from '../../src/html/font-tables.js';
 import { textOverflowMarkOf } from '../../src/html/css/style.js';
+import type { ComputedStyle } from '../../src/html/css/style.js';
 import {
   boxOf,
   extentOf,
@@ -1722,16 +1723,18 @@ test('-webkit-text-stroke is its width and its colour, inherited, and no width b
   assert.strictEqual(read('c'), '0px rgb(0, 128, 0)', 'a colour alone');
   assert.strictEqual(read('d'), '2px rgb(0, 255, 0)', 'a length alone');
   // the zoomed text's is drawn as many times as wide
-  const width = (id: string) => boxOf(el, id).style.textStrokeWidth;
+  const styleOf = (id: string) =>
+    (boxOf(el, id) as unknown as { style: ComputedStyle }).style;
+  const width = (id: string) => styleOf(id).textStrokeWidth;
   assert.deepStrictEqual([width('i'), width('z')], [1.5, 3]);
   // a line under a stroked text that says no colour is in the stroke's
-  const line = (id: string) => boxOf(el, id).style.underline;
+  const line = (id: string) => styleOf(id).underline;
   assert.deepStrictEqual(
     [line('u'), line('v'), line('x')],
     ['transparent', 'blue', 'transparent'].map((c) => parseColor(c)),
   );
   assert.deepStrictEqual(
-    [boxOf(el, 'd').style.strokeFirst, boxOf(el, 'b').style.strokeFirst],
+    [styleOf('d').strokeFirst, styleOf('b').strokeFirst],
     [true, false],
   );
 });
