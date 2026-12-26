@@ -275,6 +275,12 @@ async function scene(
       source: doc.body,
       partial: false,
       baseUrl: doc.url,
+      onResource: (request) => {
+        const answer = pages[request.url];
+        return request.kind === 'script' && typeof answer === 'string'
+          ? { kind: 'script', text: answer }
+          : null;
+      },
       scripts,
       style: { flexGrow: 1 },
     });
@@ -666,6 +672,34 @@ test('window.open answers at once with a document a page may write', async () =>
   assert.equal(await s.until('held'), 'moved 2');
   assert.equal(await s.until('same'), 'true');
   assert.equal(s.popups.length, 1, 'a name finds the window it named');
+});
+
+test("what a page writes into a window's about:blank is read as it is written: its scripts run in order, an external one holding the parse, at its opener's address, and its load is told", async () => {
+  // WPT's addWindow-urlType?urlType=blank: put in its place whole, the
+  // inline script ran before the ones above it, which it needed
+  const s = await scene(
+    pressed(`
+      const w = window.open();
+      w.document.write('<!doctype html><title>made</title><script>window.first = 1<\\/script>');
+      console.log('at once', w.first, w.document.title);
+      const kept = w.document.head;
+      w.document.write('<script src="${APP}part.js"><\\/script><p id=p>in</p>' +
+        '<script>opener.said(typeof part, document.getElementById("p").textContent, location.href, document.baseURI)<\\/script>');
+      window.said = (...all) => console.log('in order', all.join(' '), kept === w.document.head);
+      w.document.close();
+      w.onload = () => {
+        console.log('loaded', w.document.readyState);
+        w.location.hash = 'on';
+        console.log('fragment', w.location.href, w.document.title);
+      };
+    `),
+    { [`${APP}part.js`]: 'function part() {}' },
+  );
+  await s.press();
+  assert.equal(await s.until('at once'), '1 made');
+  assert.equal(await s.until('in order'), `function in ${APP} ${APP} true`);
+  assert.equal(await s.until('loaded'), 'complete');
+  assert.equal(await s.until('fragment'), `${APP}#on made`);
 });
 
 test("a window opened with an opener has a copy of its opener's sessionStorage as it opened, which neither shares again, and a name that finds it copies nothing", async () => {
@@ -3692,12 +3726,12 @@ test('a sandboxed frame in a page of same-origin keeps its flags on the window i
   assert.deepEqual(s.tabs, []);
 });
 
-/** A frame with these tokens that runs `code`. */
+/** A frame with these tokens that runs `code`, in its body. */
 const sandboxed = (tokens: string, code: string): string =>
   page(`
     const frame = document.createElement('iframe');
     frame.sandbox = '${tokens}';
-    frame.srcdoc = \`<script>${code}<\\/script>\`;
+    frame.srcdoc = \`<body><script>${code}<\\/script>\`;
     document.body.append(frame);
   `);
 
@@ -3953,7 +3987,7 @@ test('a sandboxed frame in a page of same-origin opens no document with a policy
     page(`
       const frame = document.createElement('iframe');
       frame.sandbox = 'allow-popups allow-scripts';
-      frame.srcdoc = \`<script>
+      frame.srcdoc = \`<body><script>
         window.open('${APP}strict');
         const a = document.createElement('a');
         a.href = '${APP}strict';
