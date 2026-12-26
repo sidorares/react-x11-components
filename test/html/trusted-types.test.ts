@@ -388,6 +388,10 @@ scripted(
       try { new Function('return 1'); } catch (e) { out.push('Function ' + e.name); }
       var Gen = Object.getPrototypeOf(function* () {}).constructor;
       try { new Gen('yield 1'); } catch (e) { out.push('Gen ' + e.name); }
+      var Async = Object.getPrototypeOf(async function () {}).constructor;
+      try { new Async('await 1'); } catch (e) { out.push('Async ' + e.name); }
+      var AsyncGen = Object.getPrototypeOf(async function* () {}).constructor;
+      try { new AsyncGen('yield 2'); } catch (e) { out.push('AsyncGen ' + e.name); }
       // a TrustedScript is read as what it holds, never as its toString
       var a = p.createScript('a'), body = p.createScript('return a * 2');
       body.toString = function () { return 'return 0'; };
@@ -406,11 +410,15 @@ scripted(
         'timer TypeError',
         'Function EvalError',
         'Gen EvalError',
+        'Async EvalError',
+        'AsyncGen EvalError',
         '8',
         JSON.stringify([
           'Window setTimeout|out.push("ran")',
           'Function|(\n) {\nreturn 1\n}',
-          'Function|function* anonymous(\n) {\nyield 1\n}',
+          'Function|(\n) {\nyield 1\n}',
+          'Function|(\n) {\nawait 1\n}',
+          'Function|(\n) {\nyield 2\n}',
           'Location href|go()',
         ]),
       ].join('|'),

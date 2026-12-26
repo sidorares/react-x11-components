@@ -66,10 +66,10 @@ const digest = digestOf;
 /** What a sink mismatch's sample holds of the string (Trusted Types,
  *  "Should sink type mismatch violation be blocked by Content Security
  *  Policy?"): a `Function`'s text less the `function anonymous` it starts
- *  with. */
+ *  with, or what its async and generator kin's starts with. */
 const sampleOfSink = (sink: string, value: string): string =>
-  sink === 'Function' && value.startsWith('function anonymous')
-    ? value.slice('function anonymous'.length)
+  sink === 'Function'
+    ? value.replace(/^(?:async )?function\*? anonymous/, '')
     : value;
 
 /** What a violation tells, as `SecurityPolicyViolationEvent` has it. */
