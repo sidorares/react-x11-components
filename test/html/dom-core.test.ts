@@ -364,6 +364,58 @@ test('a range counts a processing instruction’s data, and surrounds nothing in
   assert.deepEqual(out, [4, 'IndexSizeError', 'HierarchyRequestError']);
 });
 
+test('a range expands to the word, the sentence, the block or the document around it, and stays in its tree', async () => {
+  // Blink's and WebKit's, which no specification has; WPT's
+  // Range-expand-shadow
+  const out = await inPage(
+    `document.getElementById('box').innerHTML =
+       '<p id="p">One <b id="b">two</b>three. Four  five!<br>six</p>' +
+       '<p id="q">x<span id="host"></span>world</p>' +
+       '<div id="empty" style="display:flex"></div><p id="none" style="display:none">hid</p>';
+     var root = document.getElementById('host').attachShadow({ mode: 'open' });
+     root.innerHTML = '<span>in side</span>';
+     var by = function (id) { return document.getElementById(id); };
+     var at = function (node, offset, unit, end) {
+       var r = document.createRange();
+       r.setStart(node, offset);
+       if (end) r.setEnd(end[0], end[1]);
+       r.expand(unit);
+       return r;
+     };
+     var tail = by('b').nextSibling;
+     return [
+       ['word', 'Sentence', 'block'].map(function (unit) {
+         return at(by('b').firstChild, 1, unit).toString();
+       }),
+       at(by('p').firstChild, 1, 'word', [by('b').firstChild, 1]).toString(),
+       at(tail, 8, 'sentence').toString(),
+       // no unit of its own, nothing around it, and the end of a paragraph
+       [at(tail, 1, 'line'), at(tail, 1), at(by('empty'), 0, 'word'),
+        at(by('none').firstChild, 1, 'word'), at(by('p').lastChild, 3, 'word')]
+         .map(function (r) { return r.collapsed; }),
+       ['word', 'sentence'].map(function (unit) {
+         return at(by('q').lastChild, 0, unit).toString();
+       }),
+       ['word', 'sentence', 'block', 'document'].map(function (unit) {
+         var r = at(root.firstChild.firstChild, 4, unit);
+         return r.startContainer.getRootNode() === root &&
+           r.endContainer.getRootNode() === root && r.toString();
+       }),
+       /six.*world/.test(at(by('q').firstChild, 0, 'document').toString()),
+       at(document.createTextNode('two words'), 5, 'word').toString()];`,
+  );
+  assert.deepEqual(out, [
+    ['twothree', 'One twothree. ', 'One twothree. Four  five!six'],
+    'One twothree',
+    'Four  five!',
+    [true, true, true, true, true],
+    ['world', 'xworld'],
+    ['side', 'in side', 'in side', 'in side'],
+    true,
+    '',
+  ]);
+});
+
 test('a processing instruction’s target is an XML Name, and its data has no ?>', async () => {
   const out = await inPage(
     `var made = function (t, d) {

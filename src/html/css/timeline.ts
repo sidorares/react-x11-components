@@ -2495,6 +2495,10 @@ function keptCurrentColor(
   now: Record<string, unknown>,
   field: string,
 ): boolean {
+  // a gap's rule has its colour in it, and is the same with the keyword in it
+  if (field === 'columnRule' || field === 'rowRule') {
+    return !!was && same(was[field], now[field]);
+  }
   return (
     field !== 'color' &&
     was?.[field] === 'currentColor' &&
