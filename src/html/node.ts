@@ -8359,6 +8359,7 @@ export class HtmlViewNode extends Node {
     }
     this._stale = Stale.Nothing;
     this._keepAnchors();
+    if (!this._partial && !this._questioned) this._settleClamped();
     if (askShapes.size) this._askShapes(askShapes);
     if (!this._owed.size && this._measureOwed) {
       this._measureOwed = false;
@@ -26097,11 +26098,36 @@ export class HtmlViewNode extends Node {
   }
 
   /**
-   * Scroll a scroll container's content to an offset in CSS pixels: the
-   * boxes moved by the difference, the ink worked out again, the
-   * scrollport repainted, and what is mounted beside the document told
-   * where its element went. Answers where it came to.
+   * Each scroll container a layout left with less to scroll than it was
+   * scrolled by stays where that layout put it, and its element hears a
+   * `scroll`, as Chromium and Firefox tell one the layout clamped: a list
+   * whose rows went is at its start, and is not back down it once they
+   * return.
    */
+  private _settleClamped(): void {
+    if (!this._scrollOffsets.size) return;
+    const s = this._scale;
+    for (const [el, want] of [...this._scrollOffsets]) {
+      const box = this._scrollerOf(el);
+      if (!box) continue;
+      const state = scrollStateOf(box);
+      const is = {
+        x: (state.x - state.originX) / s,
+        y: (state.y - state.originY) / s,
+      };
+      // but for the fraction of a pixel its place was rounded by
+      if (
+        Math.abs(want.x) - Math.abs(is.x) < 1 / s &&
+        Math.abs(want.y) - Math.abs(is.y) < 1 / s
+      ) {
+        continue;
+      }
+      if (is.x || is.y) this._scrollOffsets.set(el, is);
+      else this._scrollOffsets.delete(el);
+      this._props().onElementScroll?.(el);
+    }
+  }
+
   /** Each scroll container scrolled past how far it can go now, scrolled
    *  back to as far as it can (`scrollContent` clamps). */
   private _clampScrolls(boxes: ReadonlySet<Box>): void {
@@ -26119,6 +26145,12 @@ export class HtmlViewNode extends Node {
     }
   }
 
+  /**
+   * Scroll a scroll container's content to an offset in CSS pixels: the
+   * boxes moved by the difference, the ink worked out again, the
+   * scrollport repainted, and what is mounted beside the document told
+   * where its element went. Answers where it came to.
+   */
   private _scrollBox(box: Box, x: number, y: number): ScrollOffset {
     this._geometry += 1;
     this._scrollBumps += 1;
