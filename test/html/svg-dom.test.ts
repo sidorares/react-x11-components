@@ -881,8 +881,9 @@ test("an SVG element's presentation attributes are the properties SVG 2 names, o
       'matrix(2, 0, 0, 2, 0, 0)',
       'none',
       'matrix(1, 0, 0, 1, 3, 4)',
+      // the used size, as the rectangle is drawn (WPT's height-computed)
       '7px',
-      '50%',
+      '50px',
       'auto',
       'auto',
       'rgb(0, 0, 0)',
