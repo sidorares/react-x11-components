@@ -3643,15 +3643,19 @@ function undeclaredPrefix(selector: string, rules: readonly string[]): boolean {
   return prefixes.some((p) => !declared.has(p));
 }
 
-/** A block as CSSOM serializes it (`serializeDeclarations`). */
-function declarationText(block: string | null | undefined): string {
+/** A block as CSSOM serializes it (`serializeDeclarations`), or, `kept`, as
+ *  an attribute holds it to be read again. */
+function declarationText(
+  block: string | null | undefined,
+  kept = false,
+): string {
   return serializeDeclarations(
     withAlignShorthands(
       // a legacy page break waiting for a substitution is written as its
       // longhand with no value, as Chrome writes one: it is in no `cssText`
       // (csswg-drafts#3332)
       declarationsIn(block).map((d) =>
-        PAGE_BREAKS[d.prop]
+        PAGE_BREAKS[d.prop] && !kept
           ? { ...d, prop: PAGE_BREAKS[d.prop].of, value: '' }
           : d,
       ),
@@ -10826,7 +10830,7 @@ export class DomHost {
           ? serializeDeclarations(
               (b === 'page' ? pageDeclarations : faceDeclarations)(text(a)),
             )
-          : declarationText(text(a));
+          : declarationText(text(a), b === 'style');
       },
     ],
     [

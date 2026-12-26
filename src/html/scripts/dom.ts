@@ -13445,7 +13445,7 @@ export function installDom(
         // CSSOM's, which no policy on inline style holds back
         // and the attribute is what the block came to, serialized
         // ("update style attribute"), not the text as it was handed in
-        const block = String(call('blockText', str(text)) ?? '');
+        const block = String(call('blockText', str(text), 'style') ?? '');
         call('styleByCssom', el._id, block);
         el.setAttribute('style', block);
       },
