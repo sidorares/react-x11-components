@@ -175,10 +175,7 @@ import {
   keywordSizes,
   visibleSpan,
 } from './interpolate.js';
-import type { AnimationTimeline, Sample   fieldOf,
-  passiveOf,
-  putField,
-} from './timeline.js';
+import type { AnimationTimeline, Sample } from './timeline.js';
 import {
   addMotion,
   isContainer,
@@ -205,6 +202,9 @@ import {
   transitionedCustom,
   transitionsDisplay,
   transitionsHold,
+  fieldOf,
+  passiveOf,
+  putField,
 } from './timeline.js';
 import { sampleScripts } from './scripted.js';
 import type { ScriptAnimations } from './scripted.js';
