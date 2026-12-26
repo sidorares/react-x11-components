@@ -3238,6 +3238,17 @@ hyphen where it breaks at one, so nothing is hyphenated there
 (`drawsHyphens`). And ntk justifies at a soft hyphen as at a space, so text
 with one in it is justified here on every engine (`engineJustifies`).
 
+**Punctuation that hangs is room given back, and no box's** (`hangPunctuation`
+in `inline.ts`, `hanging-punctuation`, CSS Text 3, 8.2.1). What `first` hangs
+is taken off the first line's indent, and what `last` hangs is an edge of minus
+its width after it, marked `hang`: it is in the line's order, as a negative
+margin is, and in no line's `edges`, since it is no inline box's. Two things
+are load-bearing. **The line with the paragraph's end is asked first with the
+room the mark gives back**, or a text that fits without its bracket is broken
+before its last word. And **a block with any says so in `HUNG_TEXT`**, which its
+ink goes by, or a repaint of the strip beside it leaves the mark out. A
+paragraph that sets nothing pays one lookup a text.
+
 **An ideographic space a line may end on is a space to the engine**
 (`hangIdeographic`, CSS Text 3, 4.1.3). Other space separators at a line's
 end hang as white space does, but for `pre` and `break-spaces`, and an
