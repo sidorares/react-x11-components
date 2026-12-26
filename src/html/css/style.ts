@@ -6286,9 +6286,11 @@ export function applyDeclaration(
           lines.push(v);
           continue;
         }
-        if (v === 'none') {
+        if (v === 'none' || ERROR_LINES.has(v)) {
+          // each the whole of the value
           if (none || lines.length) return;
           none = true;
+          if (v !== 'none') lines.push(v);
           continue;
         }
         if (name !== 'text-decoration') return;
@@ -7146,6 +7148,14 @@ const LINE_KEYWORDS = new Set([
   'overline',
   'line-through',
   'blink',
+]);
+
+/** The lines a user agent marks an error with (CSS Text Decoration 4, 2.1),
+ *  each in a colour of its own, which `text-decoration-color` does not
+ *  change: a wavy underline, as Chromium draws them. */
+const ERROR_LINES: ReadonlyMap<string, string> = new Map([
+  ['spelling-error', '#ff0000'],
+  ['grammar-error', '#008000'],
 ]);
 
 const DECORATION_STYLES = new Set([
@@ -12067,6 +12077,7 @@ function parseBoxShadow(
     let color: string | null = null;
     let source: string | null = null;
     const lengths: number[] = [];
+    let blurIsMath = false;
     // the lengths are written together, with nothing between them
     let closed = false;
     for (const token of splitValue(part.trim())) {
@@ -12080,6 +12091,7 @@ function parseBoxShadow(
       if (typeof len === 'number') {
         if (closed || lengths.length === (text ? 3 : 4)) return undefined;
         lengths.push(len);
+        if (lengths.length === 3) blurIsMath = isMathFunction(token);
         continue;
       }
       const c = parseColor(token);
@@ -12089,8 +12101,14 @@ function parseBoxShadow(
       closed = lengths.length > 0;
     }
     if (lengths.length < 2) return undefined;
-    const [x, y, blur = 0, spread = 0] = lengths;
-    if (blur < 0) return undefined;
+    const [x, y, , spread = 0] = lengths;
+    let blur = lengths[2] ?? 0;
+    // no blur is negative, and a calculation that comes to one is held to
+    // none (CSS Values 4, 10.12)
+    if (blur < 0) {
+      if (!blurIsMath) return undefined;
+      blur = 0;
+    }
     const ink = color ?? 'currentColor';
     if (alphaOf(ink) === 0 || isTransparent(ink)) continue;
     out.push(
@@ -14411,6 +14429,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'textDecorationStyle',
   ],
   'text-decoration-line': ['textDecorationLine'],
+  'text-decoration-color': ['textDecorationColor'],
   'text-decoration-style': ['textDecorationStyle'],
   'text-decoration-thickness': [
     'textDecorationThickness',
@@ -14818,6 +14837,13 @@ export function decorate(style: ComputedStyle, parent?: ComputedStyle): void {
     style.textDecorationThicknessPct !== THICKNESS_FROM_FONT
       ? null
       : usedThickness(style);
+  const error = ERROR_LINES.get(own);
+  if (error) {
+    style.underline = error;
+    style.underlineStyle = 'wavy';
+    style.underlineThickness = null;
+    style.underlineOffset = null;
+  }
   if (lines.includes('underline')) {
     style.underline = inkColor(
       style.textDecorationColor ?? 'currentColor',
