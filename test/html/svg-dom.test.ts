@@ -555,7 +555,7 @@ test("an element's strings, a marker's orient and a filter's numbers reflect the
       '2|3|57.2958|1rad',
       '2|4|9|10grad',
       '2|0|180|0.5turn',
-      '0|1|0|0',
+      '3|1|0|0',
       '2|1|0|0',
       '0',
       '30',
@@ -682,6 +682,21 @@ test("getComputedStyle answers SVG's properties for every element, from rules, s
       '5%',
       'rgb(0, 0, 0)',
     ],
+  );
+});
+
+test("a drawing's CSS animations are listed and sought as a box's are", async () => {
+  // no frame of the document's samples a shape, so `getAnimations()` listed
+  // one only where its style had been read (WPT's
+  // clip-path-animation-svg-zoom)
+  assert.deepEqual(
+    await run(
+      'const a = document.getAnimations(); const at = (ms) => { a[0].currentTime = ms; return getComputedStyle(a[0].effect.target).fill; };' +
+        'return [a.length, a[0].animationName, a[0].effect.target.id, a[1].effect.target.id, a[0].playState, at(500), at(250)];',
+      '<style>@keyframes k { from { fill: rgb(0, 0, 0) } to { fill: rgb(200, 100, 0) } } #a, #b { animation: k 1s linear paused }</style>' +
+        '<g id="b"><rect id="a" width="5" height="5"/></g>',
+    ),
+    [2, 'k', 'b', 'a', 'paused', 'rgb(100, 50, 0)', 'rgb(50, 25, 0)'],
   );
 });
 
@@ -1019,6 +1034,28 @@ test("an <svg> a foreignObject holds is an outermost one, placed through the obj
         '<rect id="r" x="3" y="2" width="5" height="5" transform="translate(1 1)"/></svg></foreignObject></g>',
     ),
     [1, 34, 5, 35, 6],
+  );
+});
+
+test("what a foreignObject holds is offset from the object's corner, in its user units", async () => {
+  // WPT's svg/extensibility/foreignObject/containing-block: each read 0
+  assert.deepEqual(
+    await run(
+      'const at = (id) => { const e = document.getElementById(id); return [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight, e.clientWidth]; };' +
+        'return [at("a"), at("b"), at("c"), at("d"), document.getElementById("c").offsetParent && document.getElementById("c").offsetParent.id];',
+      '<g transform="scale(2)"><foreignObject id="o" x="10" y="5" width="100" height="100">' +
+        '<div id="a" style="margin:5px;border:1px solid;width:50px;height:20px"></div>' +
+        '<div id="b" style="position:relative;left:6px;width:50px;height:20px"><i id="c" style="position:absolute;left:3px;top:4px;width:5px;height:6px"></i></div>' +
+        '<div id="d" style="position:fixed;left:6px;top:5px;width:50px;height:20px"></div>' +
+        '</foreignObject></g>',
+    ),
+    [
+      [5, 5, 52, 22, 50],
+      [6, 32, 50, 20, 50],
+      [3, 4, 5, 6, 5],
+      [6, 5, 50, 20, 50],
+      'b',
+    ],
   );
 });
 

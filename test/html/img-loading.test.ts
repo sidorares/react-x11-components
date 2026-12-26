@@ -414,6 +414,29 @@ test('an SVG <image> asks for what its href names and hears load or error, in a 
   );
 });
 
+test("an SVG <image>'s crossOrigin is its crossorigin attribute, and asks for it by CORS", async () => {
+  // WPT's svg/embedded/image-crossorigin: the property was none of the
+  // element's, so what it asked for tainted the canvas it was drawn on
+  const page = await show(
+    '<script>window.addEventListener("load", function () {' +
+      '  var i = document.createElementNS("http://www.w3.org/2000/svg", "image");' +
+      '  var was = i.crossOrigin; i.setAttribute("href", "a.png");' +
+      '  i.crossOrigin = "anonymous";' +
+      '  log([was, i.getAttribute("crossorigin"), i.crossOrigin].join());' +
+      '  i.crossOrigin = "Use-Credentials"; log(i.crossOrigin);' +
+      '  i.setAttribute("crossorigin", "x"); log(i.crossOrigin);' +
+      '  i.crossOrigin = null; log(String(i.hasAttribute("crossorigin")));' +
+      '});</script>',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 4), [
+    ',anonymous,anonymous',
+    'use-credentials',
+    'anonymous',
+    'false',
+  ]);
+});
+
 test('a <use> of another document hears load or error once it is settled, and one of its own document nothing', async () => {
   // SVG 2, 15.9; WPT's use-external-resource-with-revalidation waits on the
   // `load` of each `<use>` it puts in, and use-load-error-events on both
@@ -972,6 +995,40 @@ test("a lazy iframe waits to be near the viewport, holds the page's load only wh
   // 1,250 short of it once the page has loaded
   await page.scroll(4500);
   assert.deepEqual((await logged(page, 4)).slice(3), ['load far far']);
+});
+
+test("a refresh put in a lazy iframe's blank document takes the place of what it waits to load", async () => {
+  // WPT's iframe-loading-lazy-nav-meta-refresh
+  const asked: string[] = [];
+  const page = await show(
+    '<iframe id="f" loading="lazy" src="waits.html" hidden></iframe>' +
+      '<script>var m = f.contentDocument.createElement("meta");' +
+      'm.httpEquiv = "Refresh"; m.content = "0; url=/sent.html"; f.contentDocument.head.append(m);' +
+      'f.onload = function () {' +
+      '  log("f", f.contentWindow.location.pathname);' +
+      // in view from here on, where it would load what it waited to
+      '  f.hidden = false; setTimeout(function () { log("shown"); }, 100);' +
+      '};</script>',
+    {},
+    {
+      scripts: {
+        fetch: async (request) => {
+          asked.push(new URL(request.url).pathname);
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body: '<!doctype html><p>in</p>',
+          };
+        },
+      },
+    },
+  );
+  assert.deepEqual(await logged(page, 2), ['f /sent.html', 'shown']);
+  await turns();
+  assert.deepEqual(asked, ['/sent.html']);
 });
 
 test("a lazy iframe's location.reload() before it loads leaves what it waits to load", async () => {
