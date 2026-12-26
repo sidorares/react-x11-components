@@ -15909,7 +15909,7 @@ export function installDom(
       }
     }
     click(): void {
-      if (isDisabled(this)) return;
+      if (this._name !== 'fieldset' && isDisabled(this)) return;
       // not again from inside its own click: the click in progress flag
       // (HTML 6.4.1, `click()`, steps 2 to 5)
       if (clicking.has(this)) return;
@@ -16428,10 +16428,12 @@ export function installDom(
     FORM_TAGS.has(el._name) && !!call('disabled', el._id);
   /** Whether an element is a disabled form control a mouse's events do not
    *  reach: a form control, or a form-associated custom element, that is
-   *  disabled (HTML 4.10.18.5, whatwg/html#2368). */
+   *  disabled (HTML 4.10.18.5, whatwg/html#2368). A disabled `<fieldset>` is
+   *  no such control in any engine, for all that `:disabled` matches it: it
+   *  hears a click, and what holds it hears one on what it holds. */
   const mouseBarred = (el: Any): boolean =>
     el instanceof HTMLElement &&
-    (isDisabled(el) ||
+    ((el._name !== 'fieldset' && isDisabled(el)) ||
       (!!customOf.get(el)?.def?.formAssociated && el.matches(':disabled')));
   const FORM_TAGS = new Set([
     'button',
