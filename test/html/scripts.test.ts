@@ -29863,6 +29863,35 @@ test("a custom element registry is fixed where an element is made: none under cu
   );
 });
 
+test("a transition under way runs on as its element's transition is unset, to the end it had, and stops where the end moves or its property is named no longer", async () => {
+  // CSS Transitions 1, 3 (WPT's css-transitions/changing-while-transition-004):
+  // it went to its end at once
+  const doc = await hosted(
+    '<style>div { height: 0; }</style>' +
+      ['a', 'b', 'c']
+        .map(
+          (id) =>
+            `<div id="${id}" style="transition: height 100s -50s linear"></div>`,
+        )
+        .join('') +
+      '<p id="out"></p><script>' +
+      'function height(id) { return getComputedStyle(document.getElementById(id)).height; }' +
+      'var said = [];' +
+      '["a", "b", "c"].forEach(function (id) { var e = document.getElementById(id); height(id); e.style.height = "100px"; said.push(height(id)); });' +
+      'document.getElementById("a").style.transition = "";' +
+      'document.getElementById("b").style.transition = ""; document.getElementById("b").style.height = "80px";' +
+      'document.getElementById("c").style.transition = "none";' +
+      'said.push(parseInt(height("a")), height("b"), height("c"));' +
+      'document.getElementById("out").textContent = said.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '50px 50px 50px 50 80px 100px',
+    doc.logs.join('\n'),
+  );
+});
+
 test('getAnimations() lists a CSS transition under way as a CSSTransition, before the CSS animations', async () => {
   const doc = await hosted(
     '<style>#t { opacity: 1; transition: opacity 20s 1s, margin 30s; animation: spin 10s }' +

@@ -1482,8 +1482,15 @@ export class AnimationTimeline {
     }
     for (const [field, run] of running) {
       const index = fields.get(field);
-      // no longer named, or of no length: cancelled, at its new value
+      // no longer named: cancelled, at its new value. Named still, by the
+      // `all` a `transition` taken away leaves among them, and of no length
+      // now, it runs on as it began for as long as its end stands (CSS
+      // Transitions 1, 3, steps 3 and 4)
       if (index === undefined) {
+        const stands =
+          namesField(list, field, after) &&
+          (animated?.has(field) || same(run.to, fieldOf(a, field)));
+        if (stands) continue;
         this._cancelled(el, pseudo, run);
         running.delete(field);
         continue;
@@ -2650,19 +2657,7 @@ function transitionFields(
   list.properties.forEach((name, index) => {
     const length =
       Math.max(0, item(list.durations, index)) + item(list.delays, index);
-    const names =
-      name === 'all'
-        ? transitionableFields()
-        : isCustom(name)
-          ? [name]
-          : (
-              physicalNames(name, rtl, mode)?.flatMap(
-                (physical) => animatedFields(physical) ?? [],
-              ) ??
-              animatedFields(name) ??
-              []
-            ).filter((f) => !SPACING_PARTS.has(f) && !POSITION_MIRRORS.has(f));
-    for (const field of names) {
+    for (const field of fieldsNamed(name, rtl, mode)) {
       if (length > 0) out.set(field, index);
       else out.delete(field);
     }
@@ -2671,6 +2666,39 @@ function transitionFields(
   if (FIELDS_BY_KEY.size >= 256) FIELDS_BY_KEY.clear();
   FIELDS_BY_KEY.set(key, out);
   return out;
+}
+
+/** The fields a name in `transition-property` is of. */
+function fieldsNamed(
+  name: string,
+  rtl: boolean,
+  mode: ComputedStyle['writingMode'],
+): readonly string[] {
+  if (name === 'all') return transitionableFields();
+  if (isCustom(name)) return [name];
+  return (
+    physicalNames(name, rtl, mode)?.flatMap(
+      (physical) => animatedFields(physical) ?? [],
+    ) ??
+    animatedFields(name) ??
+    []
+  ).filter((f) => !SPACING_PARTS.has(f) && !POSITION_MIRRORS.has(f));
+}
+
+/** Whether a list names a field at all, of whatever length its transition
+ *  is: `transitionFields` leaves out those of none. */
+function namesField(
+  list: Transitions,
+  field: string,
+  writing: ComputedStyle,
+): boolean {
+  return list.properties.some((name) =>
+    fieldsNamed(
+      name,
+      writing.direction === 'rtl',
+      writing.writingMode,
+    ).includes(field),
+  );
 }
 
 /** Whether a style's transitions run `display` itself, which only
