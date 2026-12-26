@@ -1166,11 +1166,11 @@ export function useScriptedHtml(
         const ask = latest.current.props.onResource;
         const owner = element ?? rootElement(handle.document);
         if (!ask || !owner) return null;
-        // the encoding its element names as it is fetched, not as it lands,
-        // else its document's (HTML 4.12.1.1, "prepare the script element",
-        // step 21): a frame's own, where a frame's script is asked for here
+        // the encoding its element named as it was prepared, else its
+        // document's (HTML 4.12.1.1, "prepare the script element", step 21):
+        // a frame's own, where a frame's script is asked for here
         const charset =
-          owner.attribs.charset || encoding || latest.current.props.charset;
+          encoding || owner.attribs.charset || latest.current.props.charset;
         // a module, imported or not, is UTF-8, whatever the response names
         // (HTML's "fetch a single module script")
         const utf8 = !!type || !element || scriptTypeOf(element) === 'module';
