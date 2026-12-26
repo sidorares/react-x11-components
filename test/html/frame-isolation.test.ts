@@ -141,9 +141,14 @@ async function scene(
       onResource: (request: ResourceRequest) => {
         out.resources.push(request);
         const found = pages[request.url];
-        return request.kind === 'script' && typeof found === 'string'
+        if (request.kind !== 'script' || !found) return null;
+        return typeof found === 'string'
           ? { kind: 'script' as const, text: found }
-          : null;
+          : {
+              kind: 'script' as const,
+              text: found.body ?? '',
+              headers: found.headers,
+            };
       },
       style: { flexGrow: 1 },
     });
@@ -1285,8 +1290,13 @@ test("a sandboxed frame that compiles a text the page compiled is handed none of
     `)}`,
     {
       'https://app.test/mine.js': "console.log('page module', secret);",
-      'https://evil.test/theirs.js':
-        "console.log('frame module', typeof secret, self.origin);",
+      'https://evil.test/theirs.js': {
+        body: "console.log('frame module', typeof secret, self.origin);",
+        headers: [
+          ['content-type', 'text/javascript'],
+          ['access-control-allow-origin', '*'],
+        ],
+      },
       [FRAME]: script(`
         ${imports}
         imports('https://evil.test/theirs.js').catch((e) => console.log('frame module', String(e)));
