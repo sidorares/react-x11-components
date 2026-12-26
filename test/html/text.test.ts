@@ -5,7 +5,11 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { act, cleanup, fireEvent, pixelAt, waitFor } from 'react-x11/test';
 import { CLAMPED, COLUMN_ROWS } from '../../src/html/layout/boxes.js';
-import { lineRuns, type FontsLike } from '../../src/html/layout/inline.js';
+import {
+  EMPHASIS_MARKS,
+  lineRuns,
+  type FontsLike,
+} from '../../src/html/layout/inline.js';
 import { prettyBreaks } from '../../src/html/layout/pretty.js';
 import type {
   PrettyLine,
@@ -3140,6 +3144,45 @@ metric(
 );
 
 metric(
+  'an inline box is as wide as its text, however much of it an ellipsis hides',
+  async () => {
+    // an ellipsis is how the line is drawn (CSS Overflow 3, 5.1), and pages
+    // find a label cut short by its `offsetWidth` (WPT's css-overflow
+    // text-overflow-ellipsis-width-001). It was as wide as what was left
+    const { node } = await render(
+      '<style>.t{width:60px;overflow:hidden;white-space:nowrap}' +
+        '.e{text-overflow:ellipsis}.s{text-overflow:"--"}</style>' +
+        ['', 'e', 's']
+          .map(
+            (c, i) =>
+              `<div class="t ${c}"><span id="a${i}">a label that is</span>` +
+              ` <b id="b${i}">far too long</b></div>` +
+              `<div dir="rtl" class="t ${c}"><span id="r${i}">a label ` +
+              'that is far too long</span></div>',
+          )
+          .join(''),
+    );
+    const el = view(node);
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    for (const id of ['a', 'b', 'r']) {
+      const whole = rect(`${id}0`);
+      assert.ok(whole.width > 60, `${id}: longer than its box`);
+      for (const i of [1, 2]) {
+        const cut = rect(`${id}${i}`);
+        assert.ok(
+          Math.abs(cut.width - whole.width) < 0.5,
+          `${id}${i} is ${whole.width} wide: ${cut.width}`,
+        );
+        assert.ok(
+          Math.abs(cut.x - whole.x) < 0.5,
+          `${id}${i} starts at ${whole.x}: ${cut.x}`,
+        );
+      }
+    }
+  },
+);
+
+metric(
   "text-overflow's ellipsis is in the block's font and colour, not the text it ends",
   async () => {
     // CSS Overflow 3, 5.1: the ellipsis is rendered in the block
@@ -3409,6 +3452,108 @@ metric(
         : extentOf(text);
       assert.ok(from >= -0.01 && to <= 111.01, `in the box: ${from}, ${to}`);
     }
+  },
+);
+
+metric(
+  'a line bidi draws in another order is cut at the end it is drawn to, and what is cut has no emphasis mark and no selection',
+  async () => {
+    // CSS Overflow 3, 5.1: a line is cut as it is drawn. A word read right to
+    // left and digits after it, in a left-to-right line, has its digits at
+    // the left and the word at the right, whose first letters run out of the
+    // box: the digits went with them, being after the word in the text (WPT's
+    // text-overflow-string-005,
+    // -004 and text-overflow-with-selection)
+    const { node, result } = await render(
+      '<style>body{margin:0} div{font:20px monospace;overflow:hidden;' +
+        'white-space:pre;text-overflow:"-"}</style>' +
+        // narrower than the digits and the word in any font's Hebrew
+        '<div id="a" style="width:8.5ch">\u05e9\u05dc\u05d5\u05dd 123456</div>' +
+        '<div id="b" style="width:6.5ch;text-emphasis:dot">abcdefghij</div>' +
+        '<div id="c" dir="rtl" style="width:6.5ch"><bdo dir="rtl">ABC</bdo> 1234</div>',
+    );
+    const el = view(node);
+    const [a] = linesOf(el, 'a');
+    const texts = a.texts.map((text) => {
+      const line = text.layout.lines[text.layoutLine] as unknown as {
+        runs: { span: { text: string } }[];
+      };
+      return line.runs.map((run) => run.span.text).join('');
+    });
+    assert.ok(
+      texts.some((text) => text.includes('123456')),
+      `the digits are kept: ${texts}`,
+    );
+    assert.strictEqual(lastRunText(a), '-');
+    const drawn = (text: PlacedLine['texts'][number]) => {
+      const left = text.drawX + text.layout.lines[text.layoutLine].x;
+      return text.shown ? text.shown.map((x) => left + x) : extentOf(text);
+    };
+    const digits = Math.min(...a.texts.map((text) => drawn(text)[0]));
+    assert.ok(Math.abs(digits) < 0.5, `from the box's left: ${digits}`);
+    // each mark over a letter that is drawn, and none past the cut
+    const [b] = linesOf(el, 'b');
+    const marks = b.texts.map((t) => EMPHASIS_MARKS.get(t as never)?.length);
+    assert.deepStrictEqual(marks, [5, undefined]);
+    // the highlight ends where what is shown of the text does, short of the
+    // mark beside it
+    await act(async () => {
+      (node as unknown as { selectAll(): void }).selectAll();
+    });
+    await act();
+    const [c] = linesOf(el, 'c');
+    const [from, to] = drawn(c.texts.find((text) => text.shown)!);
+    const { abs } = el as unknown as { abs: { x: number; y: number } };
+    const lit = async (x: number) => {
+      const [r, g, b2] = await pixelsIn(result.ctx, {
+        x: Math.round(abs.x + x),
+        y: Math.round(abs.y + c.y + 1),
+        width: 1,
+        height: 1,
+      });
+      return Math.min(r, g, b2) < 250;
+    };
+    assert.ok(from > 5, `the mark is before it: ${from}`);
+    await waitFor(async () => {
+      const at = `${from}..${to}, line ${c.y}+${c.height}`;
+      assert.ok(await lit(to - 2), `the text is lit: ${at}`);
+    });
+    assert.ok(!(await lit(from - 4)), 'and not what is under the mark');
+  },
+);
+
+metric(
+  "a clamp's and a cut's lines are as tall as their line-height says, whatever face sets them",
+  async () => {
+    // a face the engine falls back to made such a line as tall as itself,
+    // which an uncut paragraph's is not (WPT's webkit-line-clamp-008). A
+    // line height under the face's own stands in for that face here: the
+    // engine sets each line taller than 10px
+    const { node } = await render(
+      '<style>body{margin:0} div{font:20px/10px monospace;white-space:pre}' +
+        '</style>' +
+        '<div id="plain">one\ntwo</div>' +
+        '<div id="clamp" style="display:-webkit-box;-webkit-line-clamp:2;' +
+        '-webkit-box-orient:vertical;overflow:hidden">one\ntwo\nthree</div>' +
+        '<div id="cut" style="overflow:hidden;text-overflow:ellipsis;' +
+        'width:4ch">one two</div>',
+    );
+    const el = view(node);
+    const height = (id: string) => boxOf(el, id).height;
+    assert.strictEqual(height('plain'), 20);
+    assert.strictEqual(height('clamp'), 20);
+    assert.strictEqual(height('cut'), 10);
+    // and each line's text on its own baseline
+    const bases = (id: string) => {
+      const top = boxOf(el, id).y;
+      return linesOf(el, id).map((line) => {
+        const [text] = line.texts;
+        const natural = text.layout.lines[text.layoutLine];
+        return Math.round(text.drawY + natural.baseline - top);
+      });
+    };
+    assert.strictEqual(bases('plain').length, 2);
+    assert.deepStrictEqual(bases('clamp'), bases('plain'));
   },
 );
 

@@ -8,7 +8,8 @@ import { act, cleanup, fireEvent } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 
 import type { HtmlViewNode } from '../../src/html/index.js';
-import { findById, paneOf, renderScrolled } from './harness.js';
+import type { Box } from '../../src/html/layout/boxes.js';
+import { boxOf, findById, paneOf, renderScrolled } from './harness.js';
 
 afterEach(cleanup);
 
@@ -356,6 +357,50 @@ test("a click on a carousel's ::scroll-marker scrolls its slide to the start of 
   );
   await clickPseudo(node, 'scroll-marker', 0);
   assert.equal(scrolledAcross(node), 0);
+});
+
+test("a scroller's buttons and marker group go when a change takes them away", async () => {
+  // both are boxes beside the scroller's, which a build of the scroller
+  // alone left where they were (WPT's css-overflow/scroll-markers
+  // scroll-buttons-dynamic-create-remove and
+  // scroll-marker-group-scroll-container-change-002)
+  const { el: node } = await renderScrolled(
+    '<style>#c{overflow:hidden;height:40px}' +
+      '.on::scroll-button(right){content:"r"}' +
+      '#c::scroll-marker-group{display:block}' +
+      '#i::scroll-marker{content:"";display:block;height:10px}</style>' +
+      '<section id="p"><p>before</p><div id="c"><div id="i">a</div></div>' +
+      '<p>after</p></section>',
+    300,
+  );
+  const c = findById(node.document, 'c')!;
+  const beside = () => {
+    const found: string[] = [];
+    const walk = (box: Box): void => {
+      if (box.pseudo) found.push(box.pseudo);
+      box.children.forEach(walk);
+    };
+    walk(boxOf(node, 'p') as unknown as Box);
+    return found.join(' ');
+  };
+  const set = async (attributeName: string, value: string) => {
+    const oldValue = c.attribs[attributeName] ?? null;
+    c.attribs[attributeName] = value;
+    await act(async () =>
+      node.touchDocument([
+        { type: 'attributes', target: c, attributeName, oldValue },
+      ]),
+    );
+  };
+  assert.equal(beside(), '');
+  await set('class', 'on');
+  assert.equal(beside(), 'scroll-button');
+  await set('class', '');
+  assert.equal(beside(), '', 'the button goes with its class');
+  await set('style', 'scroll-marker-group:after');
+  assert.equal(beside(), 'scroll-marker-group scroll-marker');
+  await set('style', 'scroll-marker-group:after;overflow:visible');
+  assert.equal(beside(), '', 'the group with the scroll container');
 });
 
 test('a click on an enabled ::scroll-button() scrolls its element a page its way, and on a disabled one does nothing', async () => {

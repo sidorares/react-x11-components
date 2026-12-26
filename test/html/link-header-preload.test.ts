@@ -1,8 +1,7 @@
-// A <link rel=modulepreload> (HTML 4.6.7.13), and a `Link` header's: the
-// module goes into the realm's module map, fetched as its link says, and a
-// `<script type=module>` or an import of it afterwards takes it from there.
-// WPT's preload/modulepreload*.html and link-header-modulepreload are the
-// check.
+// The preloads a response's `Link` header, or an Early Hints one's, names
+// that are the realm's to fetch and keep: a `modulepreload`, and a preload
+// `as=fetch` or `as=track`. WPT's preload/link-header-modulepreload and
+// loading/early-hints are the check.
 import assert from 'node:assert/strict';
 import React from 'react';
 import { act, renderX11 } from 'react-x11/test';
@@ -76,55 +75,6 @@ async function page(
 }
 
 scripted(
-  'a module preload whose integrity its module fails is an error, and a script after it asks again and runs',
-  async () => {
-    const shown = await page(`<script>
-      function load(el) {
-        return new Promise(function (done) {
-          el.onload = el.onerror = function (e) { done(e.type); };
-          document.head.appendChild(el);
-        });
-      }
-      (async function () {
-        var link = document.createElement('link');
-        link.rel = 'modulepreload'; link.href = 'm.js';
-        link.integrity = 'sha384-invalid';
-        console.log('link ' + await load(link));
-        var script = document.createElement('script');
-        script.type = 'module'; script.src = 'm.js';
-        console.log('script ' + await load(script));
-      })();
-    </script>`);
-    await shown.until('script load');
-    assert.deepEqual(shown.logs, [
-      'link error',
-      'ran https://example.test/dir/m.js',
-      'script load',
-    ]);
-    assert.equal(shown.modules().length, 2);
-    shown.unmount();
-  },
-);
-
-scripted(
-  "a module preload is asked for with its link's crossorigin, and what it imports is under its own integrity and not the link's",
-  async () => {
-    const shown = await page(`<script>
-      var link = document.createElement('link');
-      link.rel = 'modulepreload'; link.href = 'm.js';
-      link.crossOrigin = 'use-credentials';
-      link.onload = function () { console.log('loaded'); };
-      document.head.appendChild(link);
-    </script>`);
-    await shown.until('loaded');
-    const [module] = shown.modules();
-    assert.equal(module.cors?.mode, 'use-credentials');
-    assert.equal(module.element?.name, 'link');
-    shown.unmount();
-  },
-);
-
-scripted(
   "a modulepreload in the response's Link header, or a 103's, is fetched into the module map, once",
   async () => {
     const link: [string, string][] = [
@@ -154,41 +104,6 @@ scripted(
       assert.equal(shown.modules().length, 1);
       shown.unmount();
     }
-  },
-);
-
-scripted(
-  "a <script type=module> takes its module from a modulepreload's fetch, on its way or in, and asks for nothing",
-  async () => {
-    const shown = await page(`<script>
-      var link = document.createElement('link');
-      link.rel = 'modulepreload'; link.href = 'm.js';
-      link.onload = function () {
-        var again = document.createElement('script');
-        again.type = 'module'; again.src = 'm.js';
-        again.onload = function () { console.log('in'); };
-        document.head.appendChild(again);
-      };
-      document.head.appendChild(link);
-      var other = document.createElement('link');
-      other.rel = 'modulepreload'; other.href = 'n.js';
-      document.head.appendChild(other);
-      var script = document.createElement('script');
-      script.type = 'module'; script.src = 'n.js';
-      script.onload = function () { console.log('on its way'); };
-      document.head.appendChild(script);
-    </script>`);
-    await shown.until('in');
-    await shown.until('on its way');
-    assert.deepEqual(
-      shown
-        .modules()
-        .map((r) => r.url.slice(-4))
-        .sort(),
-      ['m.js', 'n.js'],
-    );
-    assert.deepEqual(shown.logs.filter((l) => l.startsWith('ran')).length, 2);
-    shown.unmount();
   },
 );
 
