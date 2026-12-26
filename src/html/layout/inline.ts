@@ -10080,17 +10080,11 @@ function combinedGlyph(
   let kept = COMBINED.get(fonts);
   if (!kept) COMBINED.set(fonts, (kept = new Map()));
   const { open, close, direction } = bidi;
-  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.color}|${direction}|${open}${text}${close}`;
+  const key = `${glyphKey(run)}|${direction}|${open}${text}${close}`;
   const cached = kept.get(key);
   if (cached) return cached;
   const em = run.size ?? 16;
-  const face = {
-    family: run.family,
-    size: run.size,
-    weight: run.weight,
-    style: run.style,
-    color: run.color,
-  };
+  const face = glyphFace(run);
   const set = (
     features: Record<string, number>,
     size = run.size,
@@ -10305,9 +10299,61 @@ function cellLengthOf(glyph: TextLayoutLike): number | null {
 
 const VERTICAL_ADVANCES = new WeakMap<TextLayoutLike, number | null>();
 
+/** What a glyph laid out apart from its line takes of the run it stands in:
+ *  all that says which face it is set in, how, and in what colour. Its
+ *  features are the caller's to say, over these. */
+function glyphFace(run: DocumentRun): Omit<DocumentRun, 'text' | 'features'> {
+  const face: Omit<DocumentRun, 'text' | 'features'> = {
+    family: run.family,
+    size: run.size,
+    weight: run.weight,
+    style: run.style,
+    color: run.color,
+  };
+  if (run.stretch !== undefined) face.stretch = run.stretch;
+  if (run.slant !== undefined) face.slant = run.slant;
+  if (run.angle !== undefined) face.angle = run.angle;
+  if (run.opticalSizing !== undefined) face.opticalSizing = run.opticalSizing;
+  if (run.synthesizesBold !== undefined) {
+    face.synthesizesBold = run.synthesizesBold;
+  }
+  if (run.variations !== undefined) face.variations = run.variations;
+  if (run.language !== undefined) face.language = run.language;
+  return face;
+}
+
+/** What two such glyphs of one text are alike by: `glyphFace`, and the
+ *  features. */
+function glyphKey(run: DocumentRun): string {
+  const listed = (values: Readonly<Record<string, number>> | undefined) =>
+    values
+      ? Object.keys(values)
+          .sort()
+          .map((tag) => `${tag}=${values[tag]}`)
+          .join()
+      : '';
+  return [
+    run.family,
+    run.size,
+    run.weight,
+    run.style,
+    run.color,
+    run.stretch,
+    run.slant,
+    run.angle,
+    run.opticalSizing,
+    run.synthesizesBold,
+    run.language,
+    listed(run.variations),
+    listed(run.features as Readonly<Record<string, number>> | undefined),
+  ].join('|');
+}
+
 /** A character laid out alone, in a run's face, to be drawn upright: with
  *  the face's vertical forms (`vert`), which put a full stop in the top
- *  right of its cell and turn a bracket. Kept per face and character. */
+ *  right of its cell and turn a bracket, but where the page's own
+ *  `font-feature-settings` says otherwise of them — off, or which of a
+ *  face's alternates. Kept per face and character. */
 function uprightGlyph(
   fonts: FontsLike,
   run: TextRun,
@@ -10315,18 +10361,12 @@ function uprightGlyph(
 ): TextLayoutLike {
   let kept = GLYPHS.get(fonts);
   if (!kept) GLYPHS.set(fonts, (kept = new Map()));
-  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.color}|${text}`;
+  const key = `${glyphKey(run)}|${text}`;
   let glyph = kept.get(key);
   if (!glyph) {
-    const face = {
-      family: run.family,
-      size: run.size,
-      weight: run.weight,
-      style: run.style,
-      color: run.color,
-    };
+    const face = glyphFace(run);
     glyph = fonts.layout(
-      [{ ...face, text, features: { ...run.features, vert: 1 } }],
+      [{ ...face, text, features: { vert: 1, ...run.features } }],
       face,
       {},
     );

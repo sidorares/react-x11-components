@@ -11505,6 +11505,8 @@ them all.
 An upright character takes an em down the line, whatever its width across, and
 is drawn in the face's vertical forms (`vert`), so a full stop sits in the top
 right of its cell.
+Its text's `font-feature-settings` go over that: `"vert" 0` draws the form it
+has across the page, and `"vert" 2` a face's second alternate.
 What a vertical flow holds is drawn turned with it: on X11 it is drawn on a
 surface of its own and the surface turned, as any box with text in it that
 turns is, and its upright characters drawn over it level with the page, so
