@@ -21151,6 +21151,9 @@ export function installDom(
       /** The frame's navigable it is of (`frameNavigable`). */
       navigable: number;
       setDoc: (doc: Any, fresh: boolean) => void;
+      /** Hands what a page listened for on it, and set on it, to the window
+       *  of the realm that takes over its frame (`__linkFrame`). */
+      into: (global: Any) => void;
     }
   >();
   /** Each frame's WindowProxy, and the frame each is of. */
@@ -21378,9 +21381,11 @@ export function installDom(
         frameSessions.set(doc, made);
       }
       // a new document on a kept window hears none of the last one's
-      // listeners (HTML 7.4.1): `onbeforeunload` and the rest go with it
+      // listeners (HTML 7.4.1): `onbeforeunload` and the rest go with it.
+      // The first after the initial `about:blank` has that one's window,
+      // which HTML keeps with all that was put on it (7.4.6.2)
       const target = frameTargets.get(previous);
-      if (target) {
+      if (target && !wasInitial) {
         target._handlers = Object.create(null);
         target._listeners = Object.create(null);
       }
@@ -21969,6 +21974,31 @@ export function installDom(
           }
         }
         current = d;
+      },
+      into: (global: Any) => {
+        for (const type in target._listeners) {
+          for (const l of target._listeners[type]) {
+            if (l.handler) {
+              global[`on${type.toLowerCase()}`] = target._handlers[type];
+              continue;
+            }
+            const { capture, once, passive, signal } = l;
+            global.addEventListener(type, l.fn, {
+              capture,
+              once,
+              passive,
+              ...(signal ? { signal } : {}),
+            });
+          }
+        }
+        for (const key of Reflect.ownKeys(win)) {
+          if (madeWith.has(key) || key in global) continue;
+          Object.defineProperty(
+            global,
+            key,
+            Object.getOwnPropertyDescriptor(win, key)!,
+          );
+        }
       },
     });
     return win;
@@ -75811,11 +75841,17 @@ export function installDom(
     let target = frameTargets.get(doc);
     if (!target) {
       const body = doc.body;
+      // what a page listened for on the window as its frame went in, whose
+      // initial `about:blank` this document takes the window of
+      const last = keptFrameWindows.get(frame);
+      const first = last?.initial ? frameTargets.get(last.doc) : null;
       if (
         !(
-          body instanceof HTMLBodyElement || body instanceof HTMLFrameSetElement
-        ) ||
-        !body.hasAttribute('onload')
+          (body instanceof HTMLBodyElement ||
+            body instanceof HTMLFrameSetElement) &&
+          body.hasAttribute('onload')
+        ) &&
+        !first?._listeners.load?.length
       ) {
         return false;
       }
@@ -76312,6 +76348,16 @@ export function installDom(
       }
       const global = handed();
       linkedFrames.set(Number(id), global);
+      // its first document after the initial `about:blank` has that one's
+      // window (HTML 7.4.6.2): what a page listened for there, and what it
+      // set on it, is the realm's from here
+      if (last && last.initial) {
+        try {
+          last.into(global);
+        } catch {
+          // a window that takes no more of it goes on with what it took
+        }
+      }
       // its functions' realm, which a listener's callback is asked about
       // (`callbackRuns`), known by its `Function` as it was handed over
       try {

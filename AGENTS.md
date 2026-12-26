@@ -6816,6 +6816,12 @@ the example browser's, which runs it behind the toolbar's JS switch, and
 which moved here so that a document's scripts are one prop. Each rule
 closes a way out a DOM binding opens by accident:
 
+- **A frame's first document has its initial `about:blank`'s window** (HTML
+  7.4.6.2), with every listener, handler and property a page put on it: a
+  page that appends a frame and listens for `load` on its `contentWindow`
+  hears it. `frameWindowOf` keeps them where the page's realm runs the
+  document, and `__linkFrame` hands them to the realm that does
+  (`keptFrameWindows`' `into`). A later document's window has none of them.
 - **An element is SVG's by what the parser's rule says of where it stands**
   (`inDrawing`, over `namespaceIn`), not by a list of names. The facade's
   list held some of SVG's names in lower case, where the parser keeps the

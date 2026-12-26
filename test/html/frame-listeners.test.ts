@@ -113,3 +113,35 @@ test("a traversal's filter a removed frame's realm made is not called, and the s
     'NotSupportedError false',
   );
 });
+
+test("a frame's first document has its about:blank's window: what the page listened for and set there is heard and read, in a realm of its own or not, and gone with the next document", async () => {
+  // HTML 7.4.6.2 keeps the initial about:blank's Window for a same-origin
+  // document, and WPT's clients-matchall-order waits for its `load` so
+  assert.equal(
+    await logged(
+      'var out = [];' +
+        'for (var body of ["<p>plain", "<script>var own = 1;<\\/script>"]) {' +
+        '  var f = document.createElement("iframe"); f.srcdoc = body;' +
+        '  document.body.append(f);' +
+        '  var w = f.contentWindow, heard = [];' +
+        '  w.mark = "kept";' +
+        '  w.addEventListener("load", function () { heard.push("once"); }, { once: true });' +
+        '  w.addEventListener("ping", function (e) { heard.push(e.detail); });' +
+        '  w.onpong = null; w.onhashchange = function () { heard.push("hash"); };' +
+        '  await new Promise(function (r) { f.onload = r; });' +
+        '  w.dispatchEvent(new CustomEvent("ping", { detail: "ping" }));' +
+        '  w.dispatchEvent(new Event("hashchange"));' +
+        '  heard.push(w === f.contentWindow, w.mark, typeof w.onhashchange);' +
+        '  out.push(heard.join(","));' +
+        '  heard = [];' +
+        '  var next = new Promise(function (r) { f.onload = r; });' +
+        '  f.srcdoc = "<p>next";' +
+        '  await next;' +
+        '  f.contentWindow.dispatchEvent(new CustomEvent("ping", { detail: "ping" }));' +
+        '  out.push(heard.length + "," + f.contentWindow.mark);' +
+        '}' +
+        'console.log(out.join(" | "));',
+    ),
+    'once,ping,hash,true,kept,function | 0,undefined | once,ping,hash,true,kept,function | 0,undefined',
+  );
+});
