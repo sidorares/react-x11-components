@@ -8,7 +8,6 @@ import { Comment, Element, ProcessingInstruction, Text } from 'domhandler';
 import type { AnyNode, ParentNode } from 'domhandler';
 
 import {
-  ADJUSTED_FOREIGN_ATTRIBUTES,
   HTML_NAMESPACE,
   MATHML_NS,
   SVG_NS,
@@ -89,13 +88,10 @@ function tagNameOf(el: Element, namespace: string): string {
 }
 
 /** An attribute's name as HTML writes it (13.3, "attribute's serialized
- *  name"), and an SVG or MathML element's as a browser's parser would have
- *  kept its case, which this one's does not (`viewBox`). */
-function attributeNameOf(el: Element, key: string, foreign: boolean): string {
+ *  name"). */
+function attributeNameOf(el: Element, key: string): string {
   const { local, namespace } = attributeName(el, key);
-  if (namespace === '') {
-    return foreign ? (ADJUSTED_FOREIGN_ATTRIBUTES.get(local) ?? local) : local;
-  }
+  if (namespace === '') return local;
   if (namespace === XML_NS) return `xml:${local}`;
   if (namespace === XMLNS_NS) {
     return local === 'xmlns' ? 'xmlns' : `xmlns:${local}`;
@@ -130,12 +126,12 @@ export function serializeHtml(
       // element has any (`EXTRA_ATTRIBUTES`)
       if (EXTRA_ATTRIBUTES.get(current)?.length) {
         for (const [key, , value, extra] of attributeEntries(current)) {
-          const name = extra ? key : attributeNameOf(current, key, !html);
+          const name = extra ? key : attributeNameOf(current, key);
           out += ` ${name}="${escapeAttribute(value)}"`;
         }
       } else {
         for (const [key, value] of Object.entries(current.attribs)) {
-          out += ` ${attributeNameOf(current, key, !html)}="${escapeAttribute(value)}"`;
+          out += ` ${attributeNameOf(current, key)}="${escapeAttribute(value)}"`;
         }
       }
       out += '>';
