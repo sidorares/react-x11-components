@@ -414,6 +414,29 @@ test('an SVG <image> asks for what its href names and hears load or error, in a 
   );
 });
 
+test("an SVG <image>'s crossOrigin is its crossorigin attribute, and asks for it by CORS", async () => {
+  // WPT's svg/embedded/image-crossorigin: the property was none of the
+  // element's, so what it asked for tainted the canvas it was drawn on
+  const page = await show(
+    '<script>window.addEventListener("load", function () {' +
+      '  var i = document.createElementNS("http://www.w3.org/2000/svg", "image");' +
+      '  var was = i.crossOrigin; i.setAttribute("href", "a.png");' +
+      '  i.crossOrigin = "anonymous";' +
+      '  log([was, i.getAttribute("crossorigin"), i.crossOrigin].join());' +
+      '  i.crossOrigin = "Use-Credentials"; log(i.crossOrigin);' +
+      '  i.setAttribute("crossorigin", "x"); log(i.crossOrigin);' +
+      '  i.crossOrigin = null; log(String(i.hasAttribute("crossorigin")));' +
+      '});</script>',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 4), [
+    ',anonymous,anonymous',
+    'use-credentials',
+    'anonymous',
+    'false',
+  ]);
+});
+
 test('a <use> of another document hears load or error once it is settled, and one of its own document nothing', async () => {
   // SVG 2, 15.9; WPT's use-external-resource-with-revalidation waits on the
   // `load` of each `<use>` it puts in, and use-load-error-events on both

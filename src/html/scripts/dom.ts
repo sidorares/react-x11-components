@@ -8413,6 +8413,11 @@ export function installDom(
     afterFrame.add(fn);
     wantFrame();
   };
+  /** The view transitions that are over taken away as a rendering update
+   *  starts, before its animation frame callbacks, and whether any wait for
+   *  it (made with the transitions, further down). */
+  let finishTransitions: () => void = () => {};
+  let transitionsFinishing: () => boolean = () => false;
   const runAfterFrame = (): void => {
     if (!afterFrame.size) return;
     const fns = [...afterFrame];
@@ -8553,9 +8558,11 @@ export function installDom(
    *  transition is pending skips it; WPT's `navigation/hide-before-reveal`
    *  minimizes and restores the window before the reveal). */
   let hiddenBeforeReveal = false;
-  const reveal = (): void => {
+  /** The document revealed: its inbound view transition, where it has one,
+   *  which is the caller's to activate. */
+  const reveal = (): Any => {
     revealOwed = false;
-    if (document._unloaded) return;
+    if (document._unloaded) return null;
     revealed = true;
     let viewTransition: Any = null;
     try {
@@ -8574,7 +8581,7 @@ export function installDom(
         typeof params === 'string' &&
         !hiddenBeforeReveal &&
         (framed || navigation.activation?.from)
-          ? navigationTypes()
+          ? navigationTypes(document)
           : null;
       if (types && !activeOf(document)) {
         viewTransition = beginCrossDocumentTransition(
@@ -8595,6 +8602,7 @@ export function installDom(
       windowTarget,
       asTrusted(new PageRevealEvent('pagereveal', { viewTransition })),
     );
+    return viewTransition;
   };
   /** Whether the page's document has its rendering suppressed for a view
    *  transition: its old state captured and its update not yet done. */
@@ -8784,7 +8792,26 @@ export function installDom(
     finishEventTimings();
     // the documents shown for the first time are revealed before the
     // rest of the rendering steps (HTML's "update the rendering")
-    if (revealOwed) reveal();
+    // — and an inbound view transition is activated once what heard of it
+    // has, before the rest of the update: its `ready` comes ahead of the
+    // animation frame callbacks (CSS View Transitions 2, "reveal"; WPT's
+    // pagereveal-microtask-sequence)
+    const inbound = revealOwed ? reveal() : null;
+    if (inbound) {
+      frameTimer = setTimer(
+        () => {
+          if (inbound._phase !== 'done') activateTransition(inbound);
+          frameTimer = setTimer(runFrame, 0, [], false, false, null, 'page');
+        },
+        0,
+        [],
+        false,
+        false,
+        null,
+        'page',
+      );
+      return;
+    }
     // then the elements put in with `autofocus`, one of which may take the
     // focus (HTML 6.6.5)
     flushAutofocus();
@@ -8872,6 +8899,10 @@ export function installDom(
     // then the fullscreen steps (HTML 8.1.7.3, "run the fullscreen steps"),
     // before the animation frame callbacks
     runFullscreenSteps();
+    // the view transitions whose animations the last update found over go
+    // now, so that `finished` is heard before this one's callbacks (WPT's
+    // finished-promise-defers-cleanup)
+    finishTransitions();
     // the callbacks in a task of their own, after this one's microtasks —
     // a finished promise, a ready one — and the events it queued: "update
     // animations and send events" checkpoints before them (Web Animations
@@ -9005,6 +9036,7 @@ export function installDom(
       fullscreenTasks.length > 0 ||
       fullscreenEvents.length > 0 ||
       framesWaiting() ||
+      transitionsFinishing() ||
       // a CSS animation the cascade holds play-pending, which a frame
       // brings to where the cascade started it (`applyCss`)
       cssWaiting()
@@ -10432,18 +10464,19 @@ export function installDom(
   /** The timeline objects a CSS animation runs on, by what they are, so a
    *  page reads one object for one timeline. */
   const cssTimelines = new Map<string, Any>();
-  const cssTimelineOf = (t: Any): Any => {
-    if (t.kind === 'document') return documentTimeline;
+  const cssTimelineOf = (t: Any, on: Any): Any => {
+    const doc = on?.ownerDocument ?? document;
+    if (t.kind === 'document') return timelineOf(doc);
     if (t.kind === 'none') return null;
     const key =
       t.kind === 'scroll'
-        ? `s${t.source}:${t.axis}:${t.from ?? ''}`
+        ? `s${t.source || (doc === document ? 0 : `d${doc._id}`)}:${t.axis}:${t.from ?? ''}`
         : `v${t.subject}:${t.axis}:${t.inset.join(' ')}`;
     let tl = cssTimelines.get(key);
     if (!tl) {
       if (t.kind === 'scroll') {
         tl = new ScrollTimeline({
-          source: t.source ? wrap(t.source) : document.scrollingElement,
+          source: t.source ? wrap(t.source) : doc.scrollingElement,
           axis: t.axis,
         });
         // the element it was found from, whose nearest scroll container
@@ -10708,7 +10741,7 @@ export function installDom(
         return;
       }
       if (!info.cancelled) {
-        a._timeline = cssTimelineOf(info.timeline);
+        a._timeline = cssTimelineOf(info.timeline, target);
         applyCss(a, info);
       }
     } finally {
@@ -10717,6 +10750,19 @@ export function installDom(
       a._followedIn = taskEpoch;
     }
   };
+  /** A listing of all of a document, the realm's or a frame's, leaves out
+   *  what its cascade no longer runs, whose objects go. */
+  const forgetGone = (objects: Any, target: Any, keys: Any): void => {
+    const doc = target || document;
+    if (!(doc instanceof Document)) return;
+    for (const [key, a] of [...objects]) {
+      const on = a._effect?._target;
+      if (!keys.has(key) && (on?.ownerDocument ?? document) === doc) {
+        objects.delete(key);
+      }
+    }
+  };
+
   /** The CSS animations under way on `target`, or on what it holds, or in
    *  the document for null, in tree order and then their order in
    *  `animation-name` (CSS Animations 2, 4.1, "the composite order"). */
@@ -10742,23 +10788,19 @@ export function installDom(
           name: info.name,
           pseudo: String(info.pseudo || '').replace(/^:+/, ''),
         };
-        a = new CSSAnimation(effect, cssTimelineOf(info.timeline));
+        a = new CSSAnimation(effect, cssTimelineOf(info.timeline, el));
         a._name = info.name;
         a._key = info.key;
         cssAnimationObjects.set(info.key, a);
       } else {
-        a._timeline = cssTimelineOf(info.timeline);
+        a._timeline = cssTimelineOf(info.timeline, el);
       }
       applyCss(a, info);
       out.push(a);
     }
     // what the cascade no longer runs is no one's
     const keys = new Set(list.map((info: Any) => info.key));
-    if (!target || target === document) {
-      for (const key of [...cssAnimationObjects.keys()]) {
-        if (!keys.has(key)) cssAnimationObjects.delete(key);
-      }
-    }
+    forgetGone(cssAnimationObjects, target, keys);
     return out;
   };
 
@@ -11013,7 +11055,10 @@ export function installDom(
           pseudoElement: info.pseudo || null,
         });
         effect._transition = info.key;
-        t = new CSSTransition(effect, documentTimeline);
+        t = new CSSTransition(
+          effect,
+          timelineOf(effect._target?.ownerDocument),
+        );
         t._property = info.property;
         t._key = info.key;
         cssTransitionObjects.set(info.key, t);
@@ -11028,12 +11073,11 @@ export function installDom(
       out.push(t);
     }
     // what the cascade no longer runs is no one's
-    if (!target || target === document) {
-      const keys = new Set(list.map((info: Any) => info.key));
-      for (const key of [...cssTransitionObjects.keys()]) {
-        if (!keys.has(key)) cssTransitionObjects.delete(key);
-      }
-    }
+    forgetGone(
+      cssTransitionObjects,
+      target,
+      new Set(list.map((info: Any) => info.key)),
+    );
     return out;
   };
 
@@ -11063,7 +11107,7 @@ export function installDom(
           return false;
         }
         return (
-          target === document ||
+          target instanceof Document ||
           on === target ||
           (subtree && target.contains?.(on))
         );
@@ -12896,7 +12940,7 @@ export function installDom(
     }
     /** The animations of what is in the tree (DocumentOrShadowRoot). */
     getAnimations(): Any[] {
-      return animationsOf(document, true).filter((a) => {
+      return animationsOf(this.ownerDocument, true).filter((a) => {
         const on = a.effect?.target;
         return !!on?.isConnected && on.getRootNode() === this;
       });
@@ -14536,6 +14580,14 @@ export function installDom(
       }
       const held = this._attrNS(ns, local);
       const key = held ?? (ns ? qualified : local);
+      // one of a namespace has the name with no prefix, and both stay (DOM
+      // 4.9: an attribute is its namespace and its local name): XLink's
+      // `href` beside one in none
+      if (uri === null && held === null && this._unprefixedSpaces?.has(key)) {
+        extrasSeen = true;
+        this._unprefixedSpaces.delete(key);
+        call('attrAside', this._id, key);
+      }
       if (ns && colon >= 0) (this._attrSpaces ??= new Map()).set(key, str(ns));
       if (ns) {
         call('attrSpace', this._id, key, str(ns));
@@ -37331,7 +37383,7 @@ export function installDom(
     /** The animations of what is in it, and not of what is in a frame, in a
      *  shadow tree or in no document (Web Animations 1, 6.8). */
     getAnimations(): Any[] {
-      return animationsOf(document, true).filter((a) => {
+      return animationsOf(this, true).filter((a) => {
         const on = a.effect?.target;
         return !!on?.isConnected && on.getRootNode() === this;
       });
@@ -38413,6 +38465,8 @@ export function installDom(
         border: NULL_TEXT,
       },
     ],
+    // and an SVG `<image>`'s, its `crossorigin` (SVG 2, 12.3)
+    [SVGImageElement, { crossOrigin: CORS }],
     [
       HTMLIFrameElement,
       {
@@ -38775,6 +38829,11 @@ export function installDom(
         event: TEXT,
         htmlFor: named('for', TEXT),
       },
+    ],
+    // and a drawing's (SVG 2, 5.12): its `href` is animated (`svg-dom.ts`)
+    [
+      SVGScriptElement,
+      { type: TEXT, defer: FLAG, fetchPriority: PRIORITY, crossOrigin: CORS },
     ],
     [
       HTMLTemplateElement,
@@ -40460,10 +40519,10 @@ export function installDom(
         return;
       }
       if (left === 0) {
-        vt._phase = 'done';
-        vt._settle = null;
-        leaveActive(vt);
-        vt._resolveFinished();
+        // over, and gone at the start of the next rendering update: until
+        // then its pseudo-elements are there and it is the active one
+        finishing.add(vt);
+        wantFrame();
         return;
       }
       setTimer(
@@ -40475,6 +40534,22 @@ export function installDom(
     };
     vt._settle = settle;
     afterNextFrame(settle);
+  };
+
+  /** The transitions whose animations are over, which the next rendering
+   *  update takes away (`finishTransitions`). */
+  const finishing = new Set<Any>();
+  transitionsFinishing = () => finishing.size > 0;
+  finishTransitions = () => {
+    for (const vt of [...finishing]) {
+      finishing.delete(vt);
+      // skipped since, or held by a promise it was handed meanwhile
+      if (vt._phase !== 'animating' || vt._waiting > 0) continue;
+      vt._phase = 'done';
+      vt._settle = null;
+      leaveActive(vt);
+      vt._resolveFinished();
+    }
   };
 
   /** The snapshot containing block's size as a transition would capture
@@ -40602,8 +40677,12 @@ export function installDom(
    * imported `@view-transition` under that name, and a rule in a
    * condition that does not hold is none.
    */
-  const navigationTypes = (): string[] | null => {
-    if (document.visibilityState === 'hidden') return null;
+  const navigationTypes = (doc: Any): string[] | null => {
+    if (doc.visibilityState === 'hidden') return null;
+    // a frame's document's media queries are of its own window
+    const holds = (query: string): boolean =>
+      (doc === document ? matchMedia(query) : doc.defaultView.matchMedia(query))
+        .matches;
     type Cand = {
       navigation: string;
       types: readonly string[];
@@ -40663,7 +40742,7 @@ export function installDom(
         // document's (CSS Conditional 3)
         if (
           (rule instanceof CSSMediaRule &&
-            !matchMedia(str(rule.media?.mediaText ?? '')).matches) ||
+            !holds(str(rule.media?.mediaText ?? ''))) ||
           (rule instanceof CSSSupportsRule &&
             call('supports', str(rule.conditionText ?? '')) !== true)
         ) {
@@ -40727,7 +40806,7 @@ export function installDom(
       }
     };
     try {
-      const sheets = document.styleSheets;
+      const sheets = doc.styleSheets;
       const n = Number(sheets?.length) || 0;
       for (let i = 0; i < n; i++) {
         try {
@@ -40781,16 +40860,6 @@ export function installDom(
     if (doc === document) activeTransition = vt;
     else frameTransitions.set(doc, vt);
     tellActive(doc, vt);
-    if (side === 'inbound') {
-      setTimer(
-        () => {
-          if (vt._phase !== 'done') activateTransition(vt);
-        },
-        0,
-        [],
-        false,
-      );
-    }
     return vt;
   };
 
@@ -40799,9 +40868,9 @@ export function installDom(
   const OUTBOUND_TIMEOUT = 4000;
   /** Capture the old document after `pageswap` has run (CSS View
    *  Transitions 2, 3.1): names a listener just set are included. */
-  const captureOutboundOld = (vt: Any): void => {
+  const captureOutboundOld = (vt: Any, doc: Any): void => {
     if (!vt || vt._phase === 'done') {
-      call('vtOutbound', '');
+      call('vtOutbound', '', doc._id);
       return;
     }
     const shared = str(transitionOp(vt, 'vtOld'));
@@ -40813,12 +40882,12 @@ export function installDom(
           'InvalidStateError',
         ),
       );
-      call('vtOutbound', '');
+      call('vtOutbound', '', doc._id);
       return;
     }
     // what the document shown in its place is handed ("outbound
     // post-capture steps"): only that this one captured, and at what size
-    call('vtOutbound', snapshotSize(vt) ?? '0x0');
+    call('vtOutbound', snapshotSize(vt) ?? '0x0', doc._id);
   };
 
   /**
@@ -60216,6 +60285,9 @@ export function installDom(
     /** What each of those frames showed, serialized (`keepFrames`), its
      *  document's own entries alone. */
     frames?: string;
+    /** Of a frame's kept apart (`forgottenEntries`): a push of a frame in
+     *  its document, and no entry of its own session's. */
+    nested?: boolean;
     /** An entry of another document's, which the host's session holds
      *  beside this document's (`HtmlSessionHistory`): going to it is
      *  going to that document. */
@@ -60465,7 +60537,13 @@ export function installDom(
    *  document shown takes the plan (`HtmlSessionHistory`). */
   const planAway = (
     s: Session,
-    plan: { type: string; key?: string; navState?: string; step?: number },
+    plan: {
+      type: string;
+      key?: string;
+      url?: string;
+      navState?: string;
+      step?: number;
+    },
   ): void => {
     if (!s.host) return;
     currentOf(s).scroll = s.ctx.scroll();
@@ -62394,7 +62472,9 @@ export function installDom(
     }
     // the document it goes to is the next of the host's session, where the
     // session is the host's, with the state the page gave it
-    if (went === 'other') planAway(s, { type, navState: options.navState });
+    if (went === 'other') {
+      planAway(s, { type, url, navState: options.navState });
+    }
     // and in a frame's realm, of the history above it: a step, or the place
     // of the frame's last entry (`__frameStepped`)
     if (went === 'other' && !jointOn && s === pageSession.session) {
@@ -62565,6 +62645,20 @@ export function installDom(
             sourceElement: anchor,
           }),
         );
+        return false;
+      }
+      // one a document around this one's holds, a sibling of the frame this
+      // is in among them
+      if (
+        !framed &&
+        call(
+          'navigateNamedAbove',
+          target,
+          address(),
+          linkReferrerPolicy({ sourceElement: anchor }),
+          anchor.ownerDocument._id,
+        ) === true
+      ) {
         return false;
       }
       if (!framed) {
@@ -63021,10 +63115,26 @@ export function installDom(
         return;
       }
       const asked = { s, info, tracker, userInitiated };
-      if (jointOn) applyStep(stepFor(s, target), asked);
-      else stepNavigable(s, target, asked);
+      if (jointOn) {
+        applyStep(stepFor(s, target), asked);
+        return;
+      }
+      // a step of the history above it, which the page's realm keeps and may
+      // move other windows by, the page's own among them, whose `navigate`
+      // can cancel it: that realm takes it, and tells this one
+      // (`__traverseKey`). One to another document this one goes to itself,
+      // asked and told before it leaves, and says where it went
+      if (!ofAnotherDocument(s, target) && call('stepAbove', target.key)) {
+        askedAbove.set(target.key, asked);
+        return;
+      }
+      const went = stepNavigable(s, target, asked);
+      if (went !== 'canceled') call('steppedTo', target.key);
     });
   };
+  /** The traversals this frame's realm asked the history above for, by the
+   *  key each goes to: what each hands its step as it is told. */
+  const askedAbove = new Map<string, TraversalAsk>();
   /** What a traversal's navigable that asked for it hands each step: the
    *  `info` its `navigate` is told, the method's promises, whether a user
    *  asked. */
@@ -63100,7 +63210,13 @@ export function installDom(
    * another document going with it. Only the navigable that asked is told
    * its `info` and settles its method's promises.
    */
-  const applyStep = (step: number, asked: TraversalAsk | null): void => {
+  const applyStep = (
+    step: number,
+    asked: TraversalAsk | null,
+    /** The frame whose realm asked for the step (`__frameTraverse`), which
+     *  waits to be told of it. */
+    askedBy: Any = null,
+  ): boolean => {
     const changing: { s: Session; to: SessionEntry }[] = [];
     // what a navigable going to another document holds goes with it
     let skipBelow = Number.POSITIVE_INFINITY;
@@ -63121,7 +63237,9 @@ export function installDom(
             if ((e.step ?? 0) <= step) to = e;
             if ((e.step ?? 0) <= jointStep) now = e;
           }
-          if (to && to !== now && to.url) apartSteps.push([frame, to]);
+          if (to && (to !== now || frame === askedBy) && to.url) {
+            apartSteps.push([frame, to]);
+          }
         }
         continue;
       }
@@ -63145,7 +63263,7 @@ export function installDom(
           new DOMException('The navigation was aborted.', 'AbortError'),
         );
       }
-      return;
+      return false;
     }
     jointStep = step;
     // each navigable the step moves has its ongoing navigation aborted (HTML
@@ -63155,9 +63273,30 @@ export function installDom(
     for (const [frame, doc] of frames) abortFrameNavigation(frame, doc);
     for (const { s, to } of changing) stepNavigable(s, to, its(s));
     for (const [frame, to] of apartSteps) {
+      // its realm goes there itself where the entry is of the document it
+      // shows, and its session is at the entry as its document comes where it
+      // is of another
+      const went = call('frameStep', frame._id, fromLast(frame, to));
+      if (went === 'same') continue;
       apartTraversals.set(frame, to);
-      call('frameNavigate', frame._id, to.url, '', 'traverse');
+      if (went !== 'other') {
+        call('frameNavigate', frame._id, to.url, '', 'traverse');
+      }
     }
+    return true;
+  };
+  /** How far from the last an entry of a frame's kept apart is, of those its
+   *  own session has: what finds it there, since that session has only the
+   *  entries since the frame's documents left this realm (`frameStep`). */
+  const fromLast = (frame: Any, to: SessionEntry): number => {
+    const own = (forgottenEntries.get(frame) ?? []).filter((e) => !e.nested);
+    const at = own.indexOf(to);
+    return at < 0 ? -1 : own.length - 1 - at;
+  };
+  /** The entry of a frame's kept apart that is so far from its last. */
+  const keptFromLast = (frame: Any, far: number): SessionEntry | undefined => {
+    const own = (forgottenEntries.get(frame) ?? []).filter((e) => !e.nested);
+    return own[own.length - 1 - far];
   };
   /**
    * Go to an entry of another document's, where the session is the host's
@@ -63275,6 +63414,9 @@ export function installDom(
       });
       return;
     }
+    // a frame's in a realm of its own: that many steps of the history above
+    // it, which the page's realm keeps
+    if (call('stepAboveBy', delta) === true) return;
     const index = s.index + delta;
     if (index >= 0 && index < s.entries.length) traverseTo(s, index);
     else if (s.host) return;
@@ -63983,7 +64125,9 @@ export function installDom(
       get target() {
         return windowTarget;
       },
-      away: (url, replace) => void call('navigate', url, replace),
+      // under the link's own referrer policy, where one is followed
+      away: (url, replace, referrerPolicy) =>
+        void call('navigate', url, replace, referrerPolicy ?? ''),
       tellsFragments: true,
       // a `javascript:` URL's script, in the global scope as a classic
       // script is
@@ -64489,10 +64633,15 @@ export function installDom(
    * reload, the one among the entries for a traversal, and for a push or a
    * replace one of no list yet — and the navigation's type. A
    * cross-document view transition is started where the document opts in
-   * with `@view-transition { navigation: auto }`.
+   * with `@view-transition { navigation: auto }`. `doc` is the realm's own,
+   * or a frame's this realm runs, with its window's target and its session.
    */
-  const firePageSwap = (swap: Any): void => {
-    const s = pageSession.session;
+  const firePageSwap = (
+    swap: Any,
+    doc: Any = document,
+    target: Any = windowTarget,
+    s: Any = pageSession.session,
+  ): void => {
     let activation: Any = null;
     if (s.host && swap.key && !s.ctx.disabled?.()) {
       const to = seedEntry(swap, false);
@@ -64532,27 +64681,25 @@ export function installDom(
     // a reload is never one (CSS View Transitions 2, "can navigation
     // trigger a cross-document view-transition?")
     const types =
-      revealed && activation && activation.navigationType !== 'reload'
-        ? navigationTypes()
+      (doc === document ? revealed : doc._ready === 'complete') &&
+      activation &&
+      activation.navigationType !== 'reload'
+        ? navigationTypes(doc)
         : null;
     if (types) {
       // one already running in it is skipped for this one
-      const active = activeOf(document);
+      const active = activeOf(doc);
       if (active) {
         skipTransition(
           active,
           new DOMException('Skipped by a navigation', 'AbortError'),
         );
       }
-      viewTransition = beginCrossDocumentTransition(
-        document,
-        'outbound',
-        types,
-      );
+      viewTransition = beginCrossDocumentTransition(doc, 'outbound', types);
     }
     const began = Date.now();
     dispatch(
-      windowTarget,
+      target,
       asTrusted(new PageSwapEvent('pageswap', { activation, viewTransition })),
     );
     // a listener that held the document past the time a transition may
@@ -64563,8 +64710,28 @@ export function installDom(
         new DOMException('The page took too long to swap', 'TimeoutError'),
       );
     }
+    // the old state is captured in the document's last rendering update,
+    // after its animation frame callbacks, which a listener may just have
+    // asked for (CSS View Transitions 2, "perform pending transition
+    // operations"; WPT's raf-before-outbound-capture)
+    if (viewTransition && viewTransition._phase !== 'done') {
+      const callbacks =
+        doc === document
+          ? frameCallbacks
+          : [...watchedFrames].find((v) => v.target === target)?.callbacks;
+      const time = taskNow();
+      for (const [id, fn] of [...(callbacks ?? [])]) {
+        if (callbacks!.get(id) !== fn) continue;
+        callbacks!.delete(id);
+        try {
+          fn(time);
+        } catch (error) {
+          reportFor(fn, error);
+        }
+      }
+    }
     // after pageswap: capture includes names the listener set
-    captureOutboundOld(viewTransition);
+    captureOutboundOld(viewTransition, doc);
   };
 
   // An accessor of a base interface answers for any node, as a browser's
@@ -69094,6 +69261,10 @@ export function installDom(
     let v = call('attr', el._id, kept);
     if (typeof v !== 'string' && kept !== kept.toLowerCase()) {
       v = call('attr', el._id, kept.toLowerCase());
+    }
+    // XLink's `href` a page set with no prefix beside another
+    if (typeof v !== 'string' && name === 'xlink:href' && extrasSeen) {
+      v = extraEntry(el, XLINK_NS, 'href')?.[2];
     }
     return typeof v === 'string' ? v : null;
   };
@@ -76931,7 +77102,75 @@ export function installDom(
     const s = pageSession.session;
     const at = s.entries.findIndex((e) => e.key === str(key) && !e.other);
     if (at < 0 || at === s.index) return false;
+    // a frame's: the step of the history above it, taken there already
+    if (!jointOn) {
+      const target = s.entries[at];
+      queueTraversal(() => {
+        const asked = askedAbove.get(target.key) ?? null;
+        askedAbove.delete(target.key);
+        if (!s.ctx.active() || asked?.tracker?.aborted) return;
+        if (target === currentOf(s) || !s.entries.includes(target)) return;
+        stepNavigable(s, target, asked);
+      });
+      return true;
+    }
     traverseTo(s, at, undefined, null, true);
+    return true;
+  });
+  // the step this frame's realm asked the history above for was canceled
+  // there, by the page's `navigate`
+  entry('__stepCanceled', () => {
+    const [key] = input();
+    const asked = askedAbove.get(str(key));
+    askedAbove.delete(str(key));
+    asked?.tracker?.fail(
+      new DOMException('The navigation was aborted.', 'AbortError'),
+    );
+  });
+  // A frame whose document runs in a realm of its own asks for a step of
+  // this history: to one of its entries, by how far from its last the entry
+  // is, or by a number of steps, where that takes the frame itself to no
+  // other document, which it goes to itself (`traverseAway`). Whether this
+  // realm takes it, as a task of its queue.
+  entry('__frameTraverse', () => {
+    const [id, far, delta] = input();
+    const frame = wrap(id);
+    if (!frame || !jointOn) return false;
+    if (delta) {
+      const steps = jointSteps();
+      const step = steps[steps.indexOf(usedStep(steps)) + Number(delta)];
+      if (step === undefined) return true;
+      let to: SessionEntry | undefined;
+      for (const e of forgottenEntries.get(frame) ?? []) {
+        if (!e.nested && (e.step ?? 0) <= step) to = e;
+      }
+      if (to && call('frameStepsAway', frame._id, fromLast(frame, to))) {
+        return false;
+      }
+      traverseBy(pageSession.session, Number(delta));
+      return true;
+    }
+    const target = keptFromLast(frame, Number(far));
+    if (!target) return false;
+    queueTraversal(() => {
+      const kept = forgottenEntries.get(frame);
+      if (
+        pageSession.session.leaving ||
+        !kept?.includes(target) ||
+        !applyStep(stepIn(kept, target), null, frame)
+      ) {
+        call('frameStepCanceled', frame._id, Number(far));
+      }
+    });
+    return true;
+  });
+  // and it went to one itself, which is the step the history is at
+  entry('__frameWent', () => {
+    const [id, far] = input();
+    const frame = wrap(id);
+    const target = frame && keptFromLast(frame, Number(far));
+    if (!jointOn || !target) return false;
+    jointStep = stepIn(forgottenEntries.get(frame)!, target);
     return true;
   });
   // the focus came to a document's frame or left it (`DomHost.focusCameTo`):
@@ -77007,14 +77246,35 @@ export function installDom(
   // a frame's document in this realm is going: the host puts another in
   // its place, or its frame left the document
   entry('__unloadDocument', () => {
-    const [id, gone] = input();
+    const [id, swap, gone] = input();
     const doc = wrap(id);
     if (!doc) return false;
     // its frame taken out, nothing navigated it, and it is asked nothing
     if (gone) doc._leaveChecked = true;
     const target = frameTargets.get(doc);
-    if (target) unloadTree(doc, target);
-    else doc._unloaded = true;
+    if (!target) {
+      doc._unloaded = true;
+      return true;
+    }
+    // the document shown in its place, where there is one, is told of in
+    // its window's `pageswap`, as a document with a realm of its own is
+    const frame = swap ? wrap(Number(call('frameElement', doc._id))) : null;
+    const s = frame ? frameSessionOf(frame, doc, target).session : null;
+    unloadTree(
+      doc,
+      target,
+      s ? () => firePageSwap(swap, doc, target, s) : undefined,
+    );
+    // a view transition in it, the outbound one among them, is skipped as
+    // it goes, and its rejection reported to no one
+    const active = frameTransitions.get(doc);
+    if (active) {
+      active._ready.catch(() => {});
+      skipTransition(
+        active,
+        new DOMException('The document was unloaded', 'AbortError'),
+      );
+    }
     return true;
   });
   // a frame's document the host put in with no realm of its own: make its
@@ -77197,12 +77457,12 @@ export function installDom(
     enumerable: false,
   });
   entry('__frameStepped', () => {
-    const [id, kind, url, from] = input();
+    const [id, kind, url, from, nested] = input();
     const frame = wrap(id);
     if (!frame) return false;
     // this realm is a frame's too: a step of the history above
     if (!jointOn) {
-      call('frameStepped', str(kind), str(url));
+      call('frameStepped', str(kind), str(url), true);
       return true;
     }
     // a replace takes the place of the frame's last entry here, and is no
@@ -77239,6 +77499,7 @@ export function installDom(
         other: true,
         api: null,
         step: jointStep,
+        ...(nested && { nested: true }),
       },
     ]);
     if (kind === 'away') selfArrivals.set(frame, 'push');
