@@ -6309,6 +6309,57 @@ test('timers run, and a cleared one does not', async () => {
   );
 });
 
+test('a string handed to a timer is run as the script that set it, whose base URL and nonce its import() has', async () => {
+  // HTML 8.6, the timer initialization steps, step 9: the initiating
+  // script's. WPT's dynamic-import/string-compilation-*
+  const value = (name: string) => `export const name = '${name}';`;
+  const timed =
+    'setTimeout("import(\'./v.js\').then((m) => told(m.name), (e) => told(e.name))");';
+  const doc = await hosted(
+    '<!doctype html><html><head>' +
+      '<meta http-equiv="content-security-policy" content="script-src \'nonce-n\' \'unsafe-eval\'">' +
+      '<base href="lib/"></head><body><p id="out"></p>' +
+      '<script nonce="n">' +
+      'window.all = [];' +
+      'window.told = (name) => { all.push(name); if (all.length === 6) ' +
+      "document.getElementById('out').textContent = all.sort().join(' '); };" +
+      "document.querySelector('base').href = 'https://example.test/other/';" +
+      // a global of its own, and an error the page's
+      'setTimeout("let mine = 1; var ours = 2;");' +
+      // one a string sets has that string's script too
+      'setTimeout(\'setTimeout("import(`./v.js`).then((m) => told(m.name + 2), (e) => told(e.name))")\');' +
+      // and a function's is the script it is in, whichever calls it: the two
+      // are on one line of the page
+      'window.later = () => ' +
+      "setTimeout('import(`./v.js`).then((m) => told(m.name + 3), (e) => told(e.name))');" +
+      'setTimeout("told(mine + ours + \' \' + window.ours)");' +
+      timed +
+      '</script>' +
+      '<script nonce="n">later();</script>' +
+      '<script nonce="n" src="https://example.test/dir/far/loader.js"></script>' +
+      '<script nonce="n" type="module" src="https://example.test/dir/mod/m.js"></script>',
+    {
+      scripts: {
+        'https://example.test/dir/lib/v.js': value('lib'),
+        'https://example.test/dir/far/loader.js': {
+          text: timed,
+          url: 'https://example.test/dir/landed/loader.js',
+        },
+        'https://example.test/dir/landed/v.js': value('landed'),
+        'https://example.test/dir/mod/m.js': timed,
+        'https://example.test/dir/mod/v.js': value('module'),
+        'https://example.test/other/v.js': value('other'),
+      },
+    },
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  assert.equal(
+    doc.text('out'),
+    '3 2 landed lib lib2 lib3 module',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a timer's callback has the window for its this, strict or not, and nothing it writes through this changes the timer", async () => {
   // HTML 8.6: the timer initialization steps invoke the callback with the
   // global's WindowProxy as its this, which a strict callback is handed

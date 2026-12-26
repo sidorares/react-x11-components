@@ -4459,7 +4459,11 @@ export interface Entries {
     code: string,
     url: string,
     muted?: boolean,
+    initiator?: number,
   ): 'ran' | 'threw' | 'muted' | null;
+  /** The script whose code is at a place in a file, as `runNested` takes it
+   *  (`ScriptEngine.initiatorAt`). */
+  initiatorAt?(file: string, line: number, column: number): number;
   /** A page's classic script, run as a script of its own with the element
    *  of `script`'s id its `currentScript` (`ScriptEngine.exec`): whether
    *  it ran to its end. */
@@ -18077,6 +18081,34 @@ export class DomHost {
       'cacheUsage',
       function (op, a, b, c, d) {
         return this._cacheUsage();
+      },
+    ],
+    // the script a page's code is in now, which a string it hands a timer is
+    // run as (HTML 8.6, the timer initialization steps' "initiating script")
+    [
+      'initiator',
+      function (op, a, b, c, d) {
+        const at = this.entries?.running ? runningScriptAt() : null;
+        return at?.sourceFile
+          ? (this.entries?.initiatorAt?.(
+              at.sourceFile,
+              at.lineNumber ?? 1,
+              at.columnNumber ?? 1,
+            ) ?? 0)
+          : 0;
+      },
+    ],
+    [
+      'runString',
+      function (op, a, b, c, d) {
+        return (
+          this.entries?.runNested?.(
+            text(a) ?? '',
+            this.url,
+            false,
+            Number(b),
+          ) ?? null
+        );
       },
     ],
     [
