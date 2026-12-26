@@ -4455,6 +4455,90 @@ test('an inline box that starts with a box out of the flow after a forced break 
   assert.ok(a.y >= 32, `on the second line, at ${a.y}`);
 });
 
+test('the rows of a grid its items leave empty are room of its height, which the columns cut', async () => {
+  // Chrome's rectangles. A row with nothing in it was no part of where the
+  // columns broke, so what is after it stood in the column before, at the
+  // top of it
+  const item = (id: string, row: number, style: string) =>
+    `<div id="${id}" style="grid-row:${row};${style}"></div>`;
+  for (const [grid, items, ids, rects] of [
+    [
+      'grid-template-rows:100px 100px 100px',
+      item('a', 1, 'height:50px') + item('b', 3, 'height:50px'),
+      'gabz',
+      [
+        '0,0,100,100 100,0,100,100 200,0,100,100',
+        '0,0,100,50',
+        '200,0,100,50',
+        '300,0,100,10',
+      ],
+    ],
+    [
+      'grid-template-rows:60px 60px 60px;row-gap:10px',
+      item('a', 1, '') + item('b', 3, 'contain:size'),
+      'gabz',
+      [
+        '0,0,100,100 100,0,100,100',
+        '0,0,100,60',
+        '100,40,100,60',
+        '200,0,100,10',
+      ],
+    ],
+    // under the last item, and over the first
+    [
+      'grid-template-rows:60px 70px 30px;row-gap:5px',
+      item('a', 1, 'height:20px'),
+      'gaz',
+      ['0,0,100,100 100,0,100,70', '0,0,100,20', '100,70,100,10'],
+    ],
+    [
+      'grid-template-rows:60px 60px 60px',
+      item('b', 3, 'contain:size'),
+      'gbz',
+      ['0,0,100,100 100,0,100,80', '100,20,100,60', '100,80,100,10'],
+    ],
+    // and under an item's margin, with the grid's padding after it
+    [
+      '',
+      item('a', 1, 'height:90px;margin-bottom:30px'),
+      'gaz',
+      ['0,0,100,100 100,0,100,20', '0,0,100,90', '100,20,100,10'],
+    ],
+    [
+      'grid-template-rows:90px 20px;padding-bottom:20px',
+      item('a', 1, 'height:90px'),
+      'gaz',
+      ['0,0,100,100 100,0,100,30', '0,0,100,90', '100,30,100,10'],
+    ],
+    // but not a margin inside an item, which a break drops
+    [
+      '',
+      '<div id="a"><div style="height:80px"></div><div id="b" ' +
+        'style="margin-top:33px;contain:size;height:90px"></div></div>',
+      'b',
+      ['100,0,100,90'],
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div style="columns:5;gap:0;' +
+        'column-fill:auto;width:500px;height:100px">' +
+        `<div id="g" style="display:grid;${grid}">${items}</div>` +
+        '<div id="z" style="height:10px"></div></div>',
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      [...ids].map((id) =>
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join())
+          .join(' '),
+      ),
+      rects,
+      `${grid} ${ids}`,
+    );
+  }
+});
+
 test('a grid in columns goes where Chromium has it: under cloned edges, in rows of columns, in nested columns, in a table that repeats its header, and with an item that goes whole', async () => {
   // every rectangle Chromium's, from
   // `scripts/conformance/grid-row-contexts.ts`; the cases it knows differ
