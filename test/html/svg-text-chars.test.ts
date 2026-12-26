@@ -228,6 +228,29 @@ test("a rounded rectangle's outline goes round its corners, from the end of its 
   );
 });
 
+test('letters spaced by a glyph of their font are as far apart on a line as on a path', async () => {
+  // `1ch` was half the size on a line (WPT's textpath-letter-spacing-01)
+  const { ctx } = await renderX11(
+    h(Html, {
+      source:
+        '<body style="margin:0"><svg width="200" height="120">' +
+        '<path id="p" d="M 10 40 H 190"/>' +
+        '<g style="font: 20px sans-serif; letter-spacing: 1ch">' +
+        '<text><textPath href="#p">Wide</textPath></text>' +
+        '<text x="10" y="100">Wide</text></g></svg>',
+    }),
+    { width: 200, height: 120, fonts: FONTS },
+  );
+  const at = async (y: number): Promise<Buffer> =>
+    Buffer.from((await ctx.getImageData(0, y, 200, 60)).data);
+  const path = await at(0);
+  assert.ok(
+    path.some((v, i) => i % 4 === 0 && v < 64),
+    'nothing drawn',
+  );
+  assert.ok(Buffer.compare(path, await at(60)) === 0, 'drawn otherwise');
+});
+
 test('a letter and its mark are the glyph the face has of the two, on a path or a line', async () => {
   // WPT's svg/text/reftests/textpath-combining-marks: the mark was drawn
   // where its own glyph puts it, over the letter's. On a line it still was,

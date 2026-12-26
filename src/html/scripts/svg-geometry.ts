@@ -2376,6 +2376,11 @@ export function placedText(
     : null;
 }
 
+/** A length of a glyph of the font it is in, which `SvgView` takes for a
+ *  share of its size. */
+const GLYPH_UNITS = /\d(?:ch|ic|cap)\b/i;
+const GLYPH_SPACING = /(?:letter|word)-spacing\s*:[^;]*\d(?:ch|ic|cap)\b/i;
+
 /** Whether `SvgView`, which has a list of places and no more, sets a
  *  `<text>` otherwise than `placedChars`. */
 function needsPlacing(text: Element, measure: SvgMeasure): boolean {
@@ -2384,6 +2389,9 @@ function needsPlacing(text: Element, measure: SvgMeasure): boolean {
     tag(el) === 'textpath' ||
     attr(el, 'rotate') !== undefined ||
     attr(el, 'textLength') !== undefined ||
+    GLYPH_SPACING.test(attr(el, 'style') ?? '') ||
+    GLYPH_UNITS.test(attr(el, 'letter-spacing') ?? '') ||
+    GLYPH_UNITS.test(attr(el, 'word-spacing') ?? '') ||
     kids(el).some(said);
   if (said(text)) return true;
   // and a list would part a mark from what it combines with, which is drawn
