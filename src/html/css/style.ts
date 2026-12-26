@@ -122,6 +122,7 @@ import {
   rgbaOf,
   systemColors,
   usedColorScheme,
+  hueArc,
 } from './color.js';
 import { svgPaint } from './shapes.js';
 import { parseBasicShape } from './basic-shape.js';
@@ -182,6 +183,7 @@ import {
   parseTriggerScope,
 } from './triggers.js';
 import type { RangeEdge, TimelineTriggers, TriggerScope } from './triggers.js';
+import { systemFontKeyword, systemFontOf } from './font-specified.js';
 import { absoluteImageText } from './image-text.js';
 import {
   serializeIdent,
@@ -793,6 +795,12 @@ export function drawingClipOf(
     } else return null;
   }
   return shape ? { shape, box } : null;
+}
+
+/** A `clip-path`'s value as `parseClipPath` reads it, null for none and for
+ *  what is no value. */
+export function clipPathOf(value: string, ctx: UnitContext): ClipPath | null {
+  return parseClipPath(value, ctx) ?? null;
 }
 
 /**
@@ -2433,7 +2441,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
   // `medium`, in device pixels
   const medium = BORDER_WIDTH_KEYWORDS.medium * scale;
   // a copy of the literal, not the literal: see `copyStyle`
-  return copyStyle({
+  const initial = copyStyle({
     color: look.color,
     colorSource: null,
     // what the root has where no rule sets one: `normal`'s
@@ -2857,6 +2865,13 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     counterIncrement: null,
     counterSet: null,
   });
+  // what `font: menu` and its kin come to, where controls are set in it
+  PALETTE_FONT.set(initial, {
+    family: look.controlFontFamily ?? look.fontFamily,
+    // in CSS pixels, where the palette's lengths are device ones
+    size: (look.controlFontSize ?? look.fontSize) / scale,
+  });
+  return initial;
 }
 
 type StyleCopy = new (from: ComputedStyle) => ComputedStyle;
@@ -3623,6 +3638,11 @@ export function applyDeclaration(
   const name = PREFIXED_ALIASES[written] ?? written;
   let value = trimValue(rawValue);
   if (!value) return;
+  // a longhand a system font set, as a block keeps it (`fontLonghands`)
+  if (value.charCodeAt(0) === 45) {
+    const keyword = systemFontOf(value);
+    if (keyword !== null) value = systemLonghand(name, keyword, ctx);
+  }
   // a logical property is the physical one it stands for, the CSS-wide
   // keywords and a stray `!important` included, so it is read first
   const logical = LOGICAL[name];
@@ -4342,7 +4362,7 @@ export function applyDeclaration(
         style.shapeImage = null;
       } else if (isShapeImage(v)) {
         style.shapeOutside = absoluteImageText(v, ctx);
-        style.shapeImage = askedByCors(backgroundImageOf(v, ctx) ?? null);
+        style.shapeImage = imageByCors(backgroundImageOf(v, ctx) ?? null);
       } else if (shapeOutsideSpecified(v)) {
         style.shapeImage = null;
         const shape = parseClipPath(v, ctx);
@@ -8175,13 +8195,31 @@ export function masked(style: ComputedStyle): boolean {
  * SVG `<mask>` element in the document rather than an image to fetch (CSS
  * Masking 1, 7.1), and is never asked for — a gradient, or none, for an
  * image function this does not draw. Undefined where it is no image at all.
+ * One to fetch is asked for by CORS whatever its url says (6.1), so another
+ * origin's that does not let the page have it masks as an image that failed
+ * does: its layer is transparent (7.2).
  */
 function maskImageOf(
   text: string,
   ctx: UnitContext,
 ): BackgroundImage | undefined {
   const image = backgroundImageOf(text, ctx);
-  return image && askedByCors(image);
+  return image && imageByCors(image);
+}
+
+/** An image asked for by CORS: a mask layer's, and a `shape-outside`'s, which
+ *  a page reads by where the lines beside its float go (CSS Shapes 1, 3.2). */
+function imageByCors(image: BackgroundImage): BackgroundImage {
+  if (typeof image === 'string') return byCors(image);
+  return image && 'url' in image ? { ...image, url: byCors(image.url) } : image;
+}
+
+/** A store's key for an image asked for by CORS, in the mode its url says
+ *  where it says one (`requestKeyed`). */
+function byCors(key: string): string {
+  if (!/^https?:/i.test(key)) return key;
+  const { url, mode, ...request } = corsOfKey(key);
+  return mode ? key : requestKeyed(url, { ...request, mode: 'anonymous' });
 }
 
 /**
@@ -8835,27 +8873,6 @@ function imageUrlOf(text: string): string | null | undefined {
     integrity: modifiers.integrity,
     referrerPolicy: modifiers.referrerPolicy,
   });
-}
-
-/**
- * An image of a mask layer or of a `shape-outside`, asked for by CORS with no
- * credentials unless its `url()` says a mode of its own (CSS Masking 1, 7.1,
- * CSS Shapes 1, 3.2): what another origin's image holds is told by what it
- * lets through and by where the lines beside it go, which a page can read, so
- * only one its origin lets this page have is either's. A key apart from the
- * URL's as it is (`requestKeyed`), as a background of the same URL is another
- * request in a browser. A `url(#id)` names an element, and a `data:` URL
- * nothing of another origin's.
- */
-function askedByCors(image: BackgroundImage): BackgroundImage {
-  const key = urlOf(image);
-  if (key === null || key === '' || /^(?:#|data:)/i.test(key)) return image;
-  const { url, ...request } = corsOfKey(key);
-  if (request.mode) return image;
-  const asked = requestKeyed(url, { ...request, mode: 'anonymous' });
-  return typeof image === 'string'
-    ? asked
-    : { ...(image as ImageSource), url: asked };
 }
 
 /** Whether a background's part is an image's start: a `url()`, or a
@@ -9649,6 +9666,16 @@ function mathInUnits(text: string, ctx: UnitContext): string {
  *  as: enough that what lies between them is within a level of the curve. */
 const MIX_STEPS = 64;
 
+/**
+ * How many degrees of hue one of those runs goes round at most: past 120
+ * degrees a transition is twice as many runs, and past 240 four times. So
+ * half of one, stopped at the colour it has there, is cut where the whole is,
+ * and the two are drawn the same; cut as many times each, they came to
+ * either side of a half here and there, a level apart (WPT's
+ * gradient-longer-hue-hsl-001).
+ */
+const HUE_STEP = 120 / MIX_STEPS;
+
 /** How many times a run between two of those is halved where the mix bends
  *  away from it (`expandStops`): to a 1,024th of the transition. */
 const MIX_DEPTH = 4;
@@ -9824,9 +9851,12 @@ function expandStops(
       // the steps first; a run is looked into only where the steps either
       // side of it say the mix bends there, so one that bends nowhere
       // costs what it did
+      const arc = hueArc(m0, m1, space, hue);
+      let steps = MIX_STEPS;
+      while (arc > steps * HUE_STEP + 1e-6) steps *= 2;
       const grid: string[] = [];
-      for (let k = 0; k <= MIX_STEPS; k += 1) {
-        const color = mixAt(k / MIX_STEPS);
+      for (let k = 0; k <= steps; k += 1) {
+        const color = mixAt(k / steps);
         if (color === null) break;
         grid.push(color);
       }
@@ -9837,15 +9867,15 @@ function expandStops(
           : false,
       );
       for (let k = 1; k < grid.length; k += 1) {
-        const t0 = (k - 1) / MIX_STEPS;
-        const t = k / MIX_STEPS;
+        const t0 = (k - 1) / steps;
+        const t = k / steps;
         if (
           (bends[k - 1] || bends[k]) &&
           !refine(t0, grid[k - 1], t, grid[k], MIX_DEPTH)
         ) {
           break;
         }
-        if (k < MIX_STEPS) push(t, grid[k]);
+        if (k < steps) push(t, grid[k]);
       }
     }
     out.push({ color: c1, at: lenOf(b) });
@@ -10901,6 +10931,49 @@ interface FontShorthand {
   names: FamilyName[];
 }
 
+/** The font the palette's widgets are set in, by the initial style made of
+ *  it: what a system font is here. */
+const PALETTE_FONT = new WeakMap<
+  ComputedStyle,
+  { family: string; size: number }
+>();
+
+/** A system font's size against a control's, for those set smaller: what
+ *  macOS has them at, 11 and 9 points to 13. */
+const SYSTEM_FONT_SCALE: Readonly<Record<string, number>> = {
+  'small-caption': 11 / 13,
+  '-webkit-small-control': 11 / 13,
+  '-webkit-mini-control': 9 / 13,
+};
+
+/**
+ * The family and the size, in CSS pixels, of a system font (CSS Fonts 4,
+ * 2.8): the one controls and menus are set in, which for a document in an
+ * application is its palette's, as the UA sheet sets a control. A browser's
+ * are its platform's: `system-ui` at 13px where no palette is known.
+ */
+function systemFont(
+  keyword: string,
+  ctx: UnitContext,
+): { family: string; size: number } {
+  const own = ctx.initial && PALETTE_FONT.get(ctx.initial);
+  const { family, size } = own ?? { family: 'system-ui', size: 13 };
+  const scale = SYSTEM_FONT_SCALE[keyword] ?? 1;
+  return { family, size: scale === 1 ? size : Math.round(size * scale) };
+}
+
+/** What a system font gives one of `font`'s longhands: its family and its
+ *  size, and every other at its initial value. */
+function systemLonghand(
+  name: string,
+  keyword: string,
+  ctx: UnitContext,
+): string {
+  if (name === 'font-family') return systemFont(keyword, ctx).family;
+  if (name === 'font-size') return `${systemFont(keyword, ctx).size}px`;
+  return 'initial';
+}
+
 /**
  * Read a `font` shorthand: its slant, weight, small capitals and width in
  * any order, then a size, a line height after a slash, and the families.
@@ -10913,8 +10986,11 @@ function readFontShorthand(
   parentSize: number,
   ctx: UnitContext,
 ): FontShorthand | null {
-  // The `font: caption | menu | …` system forms name a font this renderer
-  // has no table for; leaving the style alone is closer than guessing.
+  const system = systemFontKeyword(value);
+  if (system !== null) {
+    const { size, family } = systemFont(system, ctx);
+    value = `${size}px ${family}`;
+  }
   const parts = splitValue(value);
   if (parts.length < 2) return null;
   let fontStyle: ComputedStyle['fontStyle'] = 'normal';
@@ -14676,8 +14752,6 @@ function unreadValue(prop: string, value: string): boolean {
       );
     }
   }
-  // a system font, which no face here is yet
-  if (prop === 'font' && SYSTEM_FONTS.test(v)) return true;
   return prop === 'opacity' && v === 'auto';
 }
 
@@ -14685,9 +14759,6 @@ function unreadValue(prop: string, value: string): boolean {
  *  colour by. */
 const EMPHASIS_WORD =
   /^(?:none|filled|open|dot|circle|double-circle|triangle|sesame)$/i;
-
-const SYSTEM_FONTS =
-  /^(?:caption|icon|menu|message-box|small-caption|status-bar)$/;
 
 const UNREAD_DISPLAYS = new Set(['run-in', 'math']);
 
@@ -15441,7 +15512,10 @@ const TRY_ORDERS =
 const DASHED = /^--(?:[\w\u0080-\uffff-]|\\.)+$/;
 
 /** A list of `animation-timeline` values, or null for none. */
-function timelinesOf(value: string, ctx: UnitContext): TimelineRef[] | null {
+export function timelinesOf(
+  value: string,
+  ctx: UnitContext,
+): TimelineRef[] | null {
   const out: TimelineRef[] = [];
   for (const part of splitCommas(value)) {
     const v = part.trim();

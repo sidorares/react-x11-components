@@ -74,6 +74,7 @@ import type { Element } from '../dom.js';
 import {
   containmentApplies,
   BOX_RAISES,
+  BREAKS_AT_END,
   CLAMPED,
   COLUMN_ROWS,
   columned,
@@ -84,6 +85,7 @@ import {
   PADDED_FACES,
   FIT_FACTORS,
   RUBY_COLUMNS,
+  annotated,
   laidApart,
   letteredAfter,
   SHADOWED_TEXT,
@@ -126,6 +128,7 @@ import {
 } from './word-break.js';
 import LineBreaker from 'linebreak';
 import { languageOf } from '../css/cascade.js';
+import { emBoxOf } from './annotations.js';
 import { sizedFor } from './cache.js';
 import { openTypeLanguage } from './opentype-language.js';
 import {
@@ -233,6 +236,8 @@ type IdeographicRun = DocumentRun & { ideographic?: number };
  *  colour and the string each is. */
 export interface EmphasisMark {
   under: boolean;
+  /** Whether its line has a central baseline (`centralBaseline`). */
+  central: boolean;
   color: string;
   mark: string;
 }
@@ -278,14 +283,23 @@ export function emphasisOf(
       'currentColor',
     style.color,
   );
-  return `${under ? 'u' : 'o'}\u0000${color}\u0000${mark}`;
+  // and on a line of a central baseline about that one (`emBoxOf`)
+  const side = under ? 'u' : 'o';
+  const central =
+    style.writingMode !== 'horizontal-tb' && centralBaseline(style);
+  return `${central ? side.toUpperCase() : side}\u0000${color}\u0000${mark}`;
 }
 
 /** A run's emphasis, read back from the string `emphasisOf` made it. */
 export function emphasisMark(run: DocumentRun): EmphasisMark | null {
   if (!run.emphasis) return null;
   const [side, color, mark] = run.emphasis.split('\u0000');
-  return { under: side === 'u', color, mark };
+  return {
+    under: side === 'u' || side === 'U',
+    central: side === 'U' || side === 'O',
+    color,
+    mark,
+  };
 }
 
 const FILLED_MARKS: Readonly<Record<string, string>> = {
@@ -316,85 +330,48 @@ export function takesEmphasis(char: string): boolean {
 const NO_EMPHASIS = /^[\p{Z}\p{P}\p{Cc}\p{Cf}\s]$/u;
 
 /**
- * Where emphasis marks in a style's face go about the text they are on, as
- * a ruby annotation of the mark at half the size, on a line of its face's
- * normal height, goes against the edge of the text's face (`placeRuby`):
- * how far the line's box reaches past the face's edge, and where the
- * mark's baseline is in it.
+ * Where emphasis marks go about the text they are on, as a ruby annotation
+ * of the mark at half the size goes about its base (`placeRuby`): its em box
+ * against the text's.
  */
 export interface EmphasisRoom {
-  /** The height of the mark's line. */
-  height: number;
-  /** From the top of the mark's line to its baseline. */
+  /** The size the marks are set at, and so the height of their em box. */
+  size: number;
+  /** From the top of the marks' em box to their baseline. */
   baseline: number;
-  /** The text's face, from its baseline. */
+  /** The text's em box, from its baseline. */
   ascent: number;
   descent: number;
-  /** The size the marks are set at. */
-  size: number;
+  /** Whether they go under the text. */
+  under: boolean;
 }
 
 export function emphasisRoom(fonts: FontsLike, run: DocumentRun): EmphasisRoom {
   const size = (run.size ?? 16) / 2;
-  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.emphasis}|${centralLines}`;
-  let cache = EMPHASIS_ROOMS.get(fonts);
-  if (!cache) {
-    cache = new Map();
-    EMPHASIS_ROOMS.set(fonts, cache);
-  }
-  let room = cache.get(key);
-  if (room) return room;
-  const options = {
-    size: run.size ?? 16,
-    weight:
-      run.weight === 'bold' ? 700 : run.weight === 'normal' ? 400 : run.weight,
-    style: run.style,
+  const { under, central } = emphasisMark(run)!;
+  const { ascent, descent } = emBoxOf(fonts, run, central);
+  return {
+    size,
+    // of the font the text is set in, whichever face has the mark
+    baseline: emBoxOf(fonts, { ...run, size }, central).ascent,
+    ascent,
+    descent,
+    under,
   };
-  let face = { ascent: options.size * 0.8, descent: options.size * 0.2 };
-  let height = size * 1.2;
-  let baseline = size;
-  try {
-    const own = fonts
-      .match(run.family ?? '', options as never)
-      .metrics(options.size);
-    face = { ascent: own.ascent, descent: own.descent };
-    if (centralLines) face = wholePixels(face);
-    // the line the mark is set on, an annotation's strut (`strutOf`)
-    const small = fonts
-      .match(run.family ?? '', { ...options, size } as never)
-      .metrics(size) as FaceMetrics;
-    height = faceLineHeight(small);
-    baseline = ascentOnLine(small.ascent, small.descent, height);
-    // and the face that sets the mark, where it is another: an annotation's
-    // line of `line-height: normal` is as tall as the glyphs on it, and a
-    // face with no ● falls back to one that has it (WPT's
-    // text-emphasis-position-*, whose references are rubies in Ahem)
-    const mark = emphasisMark(run);
-    const first = mark ? markLayout(fonts, run, mark, size).lines[0] : null;
-    // (only where it is taller: the same face's line shares its leading
-    // otherwise than the strut does, and moves nothing)
-    if (first && first.height > height + 0.01) {
-      const above = Math.max(baseline, first.baseline);
-      const below = Math.max(height - baseline, first.height - first.baseline);
-      height = above + below;
-      baseline = above;
-    }
-  } catch {
-    // a face nothing answers for keeps the guesses
-  }
-  room = { height, baseline, size, ...face };
-  if (cache.size > 64) cache.clear();
-  cache.set(key, room);
-  return room;
 }
-
-const EMPHASIS_ROOMS = new WeakMap<FontsLike, Map<string, EmphasisRoom>>();
 
 /** A mark a line's text is drawn with, from the text's draw origin. */
 export interface PlacedMark {
   x: number;
   y: number;
   layout: TextLayoutLike;
+  /** Whether it is under its text, the edge of the text's em box it stands
+   *  against, down from the draw origin, and how tall its own is. */
+  under: boolean;
+  edge: number;
+  size: number;
+  /** How far down from there a ruby's annotations put it (`marksPast`). */
+  out?: number;
 }
 
 /** The emphasis marks of each piece of text that has them, which paint
@@ -404,12 +381,13 @@ export const EMPHASIS_MARKS = new WeakMap<LineText, PlacedMark[]>();
 /**
  * The marks over or under each character of a piece of a line that takes
  * one: centred on it, and set as the annotation of a ruby is over its base
- * (`placeRuby`), the mark at half the text's size on a line of its face's
- * normal height, against the edge of the text's face.
+ * (`emphasisRoom`).
  */
 function placeMarks(fonts: FontsLike, text: LineText): void {
   const marks = marksOf(fonts, text.layout, text.layoutLine);
-  if (marks) EMPHASIS_MARKS.set(text, marks);
+  if (!marks) return;
+  EMPHASIS_MARKS.set(text, marks);
+  annotated.any = true;
 }
 
 /** The emphasis marks of a line of a layout, from its draw origin
@@ -433,9 +411,9 @@ export function marksOf(
     const drawn = markLayout(fonts, span, mark, room.size);
     const width = drawn.width;
     const baseline = line.y + line.baseline;
-    const top = mark.under
+    const top = room.under
       ? baseline + room.descent
-      : baseline - room.ascent - room.height;
+      : baseline - room.ascent - room.size;
     const first = drawn.lines[0];
     const y = top + room.baseline - (first ? first.y + first.baseline : 0);
     // centred on the character and not on the room `letter-spacing` adds
@@ -458,6 +436,9 @@ export function marksOf(
         x: (x0 + x1) / 2 - (x1 === x0 ? 0 : spacing / 2) - width / 2,
         y,
         layout: drawn,
+        under: room.under,
+        edge: baseline + (room.under ? room.descent : -room.ascent),
+        size: room.size,
       });
     }
   }
@@ -568,6 +549,9 @@ export interface FontsLike {
    *  or for a mode the engine does not take, a justified line is spaced
    *  through letter spacing here (`justifiedRuns`). */
   readonly justifies?: boolean | 'rest';
+  /** Whether it shares a justified line's room out between Chinese and
+   *  Japanese letters as well as at spaces: ntk's, from 8.32.0. */
+  readonly justifiesIdeographs?: boolean;
   match(
     family: string,
     style: Record<string, unknown>,
@@ -2379,7 +2363,7 @@ function layLinesOf(
       !clamp &&
       !cut &&
       !pretty &&
-      style.textJustify !== 'inter-character' &&
+      engineShares(fonts, runs, justification(style).between) &&
       engineJustifies(
         fonts,
         runs,
@@ -2542,11 +2526,7 @@ function layLinesOf(
         layoutOptions,
         layout,
         options.width,
-        {
-          rest: justifyRest,
-          last: justifyLast,
-          chars: style.textJustify === 'inter-character',
-        },
+        justification(style),
       ).layout;
     }
     const lines: LineBox[] = [];
@@ -2689,6 +2669,7 @@ function layLinesOf(
             overflowWrap: wrapWords,
             fit: PARAGRAPH_FIT,
           },
+          between: justify.between,
         }
       : null;
   // The first line in its `::first-line` fonts, until a line is closed
@@ -2841,7 +2822,11 @@ function layLinesOf(
       // An inline-block makes its line as tall as itself, and the line box
       // must not run into a float over that height either (CSS 2.1 9.5):
       // the room is what the floats leave beside all of it.
-      const tall = box.marginTop + box.height + box.marginBottom;
+      // and a ruby's annotations with it, which no float comes beside
+      const reach = annotated.any ? RUBY_COLUMNS.get(box)?.reach : undefined;
+      const tall = reach
+        ? Math.max(box.height, reach.under) - Math.min(0, reach.over)
+        : box.marginTop + box.height + box.marginBottom;
       const lineTall = Math.max(guess, tall);
       const room = tall > guess ? narrowed(bandAt(options, y, tall)) : band;
       const roomWidth = room.right - room.left;
@@ -5169,6 +5154,22 @@ function quirkStrut(
   return copy;
 }
 
+/** How far the annotations of the rubies on a line reach past it, which is
+ *  beside the floats as the line is, `baseline` being how far down the line
+ *  its own is. */
+function pastOpen(open: OpenLine, baseline: number, height: number): number {
+  let over = 0;
+  let under = 0;
+  for (const placed of open.atomics) {
+    const reach = RUBY_COLUMNS.get(placed.box)?.reach;
+    if (!reach) continue;
+    const top = baseline - atomicBaseline(placed.box) - (placed.raise ?? 0);
+    over = Math.max(over, -top - reach.over);
+    under = Math.max(under, top + reach.under - height);
+  }
+  return over + under;
+}
+
 function finishLine(
   open: OpenLine,
   y: number,
@@ -5180,8 +5181,8 @@ function finishLine(
   justify: LineJustify | null = null,
   /** The paragraph's bidi levels, where it has them (`ParagraphBidi`). */
   levels: LineLevels | null = null,
-  /** The fonts, where the line's text has emphasis marks to make room
-   *  for (`emphasisRoom`). */
+  /** The fonts, where the line's text has emphasis marks to place, which
+   *  the line makes no room for itself (`spaceAnnotated`). */
   emphasized: FontsLike | null = null,
   /** What says how tall the boxes of the line's text are (`boxRoom`). */
   boxed: BoxRooms | null = null,
@@ -5330,18 +5331,6 @@ function finishLine(
     }
     ascent = Math.max(ascent, own);
     descent = Math.max(descent, under);
-    // and the marks over or under it, as an annotation over a ruby base
-    // grows a line where its leading has no room for it (`placeRuby`)
-    if (emphasized) {
-      for (const run of natural.runs) {
-        const span = run.span as DocumentRun | undefined;
-        if (!span?.emphasis) continue;
-        const room = emphasisRoom(emphasized, span);
-        if (emphasisMark(span)!.under) {
-          descent = Math.max(descent, room.descent + room.height);
-        } else ascent = Math.max(ascent, room.ascent + room.height);
-      }
-    }
   }
   // an inline box with no text on the line is on it all the same, as tall
   // as its own face and line height make it (CSS 2.1 10.8): an empty one,
@@ -5403,7 +5392,9 @@ function finishLine(
   // The indent is at the line's start, which is its right in a
   // right-to-left paragraph: the content moves back over it there, and
   // the room it takes is at the other end (CSS 2.1 16.1).
-  const band = bandFor(height);
+  const band = bandFor(
+    annotated.any ? height + pastOpen(open, baseline, height) : height,
+  );
   const indent = rtl ? open.indent : 0;
   let used = open.x - open.hang - indent;
   let free = band.right - indent - band.left - used;
@@ -6430,7 +6421,7 @@ export function withCentralLines<T>(style: ComputedStyle, lay: () => T): T {
 
 /** Whether a line in `style` has the central baseline for its dominant one:
  *  a vertical one whose text is not set sideways. */
-function hasCentralLines(style: ComputedStyle): boolean {
+export function hasCentralLines(style: ComputedStyle): boolean {
   return style.writingMode !== 'horizontal-tb' && centralBaseline(style);
 }
 
@@ -7101,11 +7092,39 @@ function heldIn(box: Box, found: number | null): number | null {
 }
 
 /** Where the text a control shows has its baseline, down from its border
- *  edge: its line in its face centred in its content box (`CONTROL_BASELINES`). */
-function controlTextBaseline(box: Box, control: InlineDecoration): number {
+ *  edge: its line in its face centred in its content box, or a text area's
+ *  first line (`CONTROL_BASELINES`). */
+function controlTextBaseline(
+  box: Box,
+  control: InlineDecoration & { line?: number },
+): number {
+  if (control.line !== undefined) {
+    return firstLineOf(box, { ...control, line: control.line });
+  }
   const content = box.height - box.verticalExtra;
   const text = control.ascent + control.descent;
   return box.borderTop + box.padTop + (content - text) / 2 + control.ascent;
+}
+
+/** Where a text area's first line has its baseline, down from its border
+ *  edge, held to its border box as a scroll container's is (`heldIn`): in a
+ *  vertical line the central one, which is what is lined up there. A
+ *  `vertical-lr` one's first line is at its frame's other end, which is the
+ *  page's left. */
+function firstLineOf(
+  box: Box,
+  { ascent, descent, line }: InlineDecoration & { line: number },
+): number {
+  const vertical =
+    framed.any && box.style.writingMode !== 'horizontal-tb' && inFrame(box);
+  const top =
+    vertical && box.style.writingMode === 'vertical-lr'
+      ? box.height - box.borderBottom - box.padBottom - line
+      : box.borderTop + box.padTop;
+  const lift =
+    vertical && centralBaseline(box.style) ? (ascent - descent) / 2 : 0;
+  const at = top + ascentOnLine(ascent, descent, line) - lift;
+  return Math.min(Math.max(at, 0), box.height) + lift;
 }
 
 /**
@@ -7120,6 +7139,8 @@ export function replacedBaseline(box: Box): number | null {
   if (box.style.contain & CONTAIN_LAYOUT) return null;
   const control = CONTROL_BASELINES.get(box);
   if (!control || control === 'border') return null;
+  // `baseline-source` is an inline-level box's
+  if (control.line !== undefined) return null;
   return box.y + controlTextBaseline(box, control);
 }
 
@@ -7481,6 +7502,9 @@ function collect(
           // its text is shaped on its own. At both of its sides, the one
           // with no edge among them, as the engine takes it
           if (apart) run.shapeApart = true;
+          if (child.style.textJustify === 'none') {
+            (run as UnjustifiedRun).unjustified = true;
+          }
           if (run.overline && fonts) overlineOn(run, child, fonts);
           if (run.underline && fonts) underlineFromFont(run, child, fonts);
           if (
@@ -7842,7 +7866,8 @@ function breaksWords(style: ComputedStyle): boolean {
  * the call of the nearest element holding both (CSS Text 3, 5.1), so the
  * space such an element ends on stays one to break at where the text after
  * it is not the same element's: text that wraps, or another `nowrap`
- * element's — two tags side by side, a collapsed space between them.
+ * element's — two tags side by side, a collapsed space between them. One
+ * that a space after it collapsed into is no element's to hold.
  */
 function holdNoWrap(items: Item[], block: Box): void {
   let last = true;
@@ -7850,6 +7875,25 @@ function holdNoWrap(items: Item[], block: Box): void {
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i];
     if (item.kind !== 'text') continue;
+    // the space one that wraps collapsed into, which a line may break after
+    // whatever is next, on its own
+    if (endsBreakable(item)) {
+      const { box, start } = item;
+      const at = item.length - 1;
+      const text = item.run.text;
+      const space = { ...item, start: start + at, length: 1 };
+      space.run = { ...item.run, text: text.slice(at) };
+      last = false;
+      nextGroup = null;
+      if (!at) {
+        items[i] = space;
+        continue;
+      }
+      const run = { ...item.run, text: text.slice(0, at) };
+      items.splice(i, 1, { kind: 'text', run, box, length: at, start }, space);
+      i += 1;
+      continue;
+    }
     const group = wraps(item.box.style) ? null : noWrapGroup(item.box, block);
     if (group) {
       const text = item.run.text;
@@ -7868,6 +7912,19 @@ function holdNoWrap(items: Item[], block: Box): void {
   }
 }
 
+/** Whether a text ends in a space of `nowrap` text that a line may break
+ *  after all the same (`BREAKS_AT_END`). */
+function endsBreakable(item: Extract<Item, { kind: 'text' }>): boolean {
+  return (
+    BREAKS_AT_END.has(item.box) &&
+    !item.control &&
+    item.length > 0 &&
+    item.start + item.length === item.box.textEnd &&
+    // ideographic spaces hang together, in a run of their own already
+    (item.run as IdeographicRun).ideographic === undefined
+  );
+}
+
 /** The element a text that does not wrap is held together by: the outermost
  *  one inside the block that does not wrap either. */
 function noWrapGroup(box: Box, block: Box): Box {
@@ -7883,11 +7940,15 @@ function noWrapGroup(box: Box, block: Box): Box {
 }
 
 /** Whether a block that does not wrap holds text that does: a span of
- *  `white-space: normal` in a `<pre>`. */
+ *  `white-space: normal` in a `<pre>`, or one whose space collapsed. */
 function wrapsWithin(style: ComputedStyle, items: readonly Item[]): boolean {
   if (wraps(style)) return false;
   for (const item of items) {
-    if (item.kind === 'text' && !item.control && wraps(item.box.style)) {
+    if (
+      item.kind === 'text' &&
+      !item.control &&
+      (wraps(item.box.style) || endsBreakable(item))
+    ) {
       return true;
     }
   }
@@ -8732,7 +8793,9 @@ export function inlineDecoration(
     s.clipPath !== null ||
     masked(s) ||
     // and a backdrop is drawn under its fragments (`paintBackdrop`)
-    (s.backdropFilter?.length ?? 0) > 0;
+    (s.backdropFilter?.length ?? 0) > 0 ||
+    // and a `<filter>`'s region is of them (`compileFor`)
+    !!s.filter?.some((f) => f.fn === 'url');
   if (!decorated) return null;
   if (!fonts) return NO_EXTENT;
   const face = faceExtent(fonts, s);
@@ -10271,8 +10334,10 @@ function combinedItem(
   // a composition is one cell, which no line ends in or breaks inside, so
   // a space in it neither hangs nor is a place to break: held as a no-break
   // space, an em along the line as the rest is (CSS Writing Modes 4, 9.1.1;
-  // WPT's tcy-white-space-processing-003)
-  const text = item.run.text.replace(/ /g, '\u00a0');
+  // WPT's tcy-white-space-processing-003). And so is a line feed that white
+  // space keeps, which breaks no line in it (WPT's
+  // text-combine-upright-break-inside-001a)
+  const text = item.run.text.replace(/[ \n]/g, '\u00a0');
   const em = item.run.size ?? 16;
   let units = 0;
   for (const ch of text) if (!clings(ch.codePointAt(0)!)) units += 1;
@@ -10344,17 +10409,11 @@ function combinedGlyph(
   let kept = COMBINED.get(fonts);
   if (!kept) COMBINED.set(fonts, (kept = new Map()));
   const { open, close, direction } = bidi;
-  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.color}|${direction}|${open}${text}${close}`;
+  const key = `${glyphKey(run)}|${direction}|${open}${text}${close}`;
   const cached = kept.get(key);
   if (cached) return cached;
   const em = run.size ?? 16;
-  const face = {
-    family: run.family,
-    size: run.size,
-    weight: run.weight,
-    style: run.style,
-    color: run.color,
-  };
+  const face = glyphFace(run);
   const set = (
     features: Record<string, number>,
     size = run.size,
@@ -10604,9 +10663,61 @@ function cellLengthOf(glyph: TextLayoutLike): number | null {
 
 const VERTICAL_ADVANCES = new WeakMap<TextLayoutLike, number | null>();
 
+/** What a glyph laid out apart from its line takes of the run it stands in:
+ *  all that says which face it is set in, how, and in what colour. Its
+ *  features are the caller's to say, over these. */
+function glyphFace(run: DocumentRun): Omit<DocumentRun, 'text' | 'features'> {
+  const face: Omit<DocumentRun, 'text' | 'features'> = {
+    family: run.family,
+    size: run.size,
+    weight: run.weight,
+    style: run.style,
+    color: run.color,
+  };
+  if (run.stretch !== undefined) face.stretch = run.stretch;
+  if (run.slant !== undefined) face.slant = run.slant;
+  if (run.angle !== undefined) face.angle = run.angle;
+  if (run.opticalSizing !== undefined) face.opticalSizing = run.opticalSizing;
+  if (run.synthesizesBold !== undefined) {
+    face.synthesizesBold = run.synthesizesBold;
+  }
+  if (run.variations !== undefined) face.variations = run.variations;
+  if (run.language !== undefined) face.language = run.language;
+  return face;
+}
+
+/** What two such glyphs of one text are alike by: `glyphFace`, and the
+ *  features. */
+function glyphKey(run: DocumentRun): string {
+  const listed = (values: Readonly<Record<string, number>> | undefined) =>
+    values
+      ? Object.keys(values)
+          .sort()
+          .map((tag) => `${tag}=${values[tag]}`)
+          .join()
+      : '';
+  return [
+    run.family,
+    run.size,
+    run.weight,
+    run.style,
+    run.color,
+    run.stretch,
+    run.slant,
+    run.angle,
+    run.opticalSizing,
+    run.synthesizesBold,
+    run.language,
+    listed(run.variations),
+    listed(run.features as Readonly<Record<string, number>> | undefined),
+  ].join('|');
+}
+
 /** A character laid out alone, in a run's face, to be drawn upright: with
  *  the face's vertical forms (`vert`), which put a full stop in the top
- *  right of its cell and turn a bracket. Kept per face and character. */
+ *  right of its cell and turn a bracket, but where the page's own
+ *  `font-feature-settings` says otherwise of them — off, or which of a
+ *  face's alternates. Kept per face and character. */
 function uprightGlyph(
   fonts: FontsLike,
   run: TextRun,
@@ -10614,18 +10725,12 @@ function uprightGlyph(
 ): TextLayoutLike {
   let kept = GLYPHS.get(fonts);
   if (!kept) GLYPHS.set(fonts, (kept = new Map()));
-  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.color}|${text}`;
+  const key = `${glyphKey(run)}|${text}`;
   let glyph = kept.get(key);
   if (!glyph) {
-    const face = {
-      family: run.family,
-      size: run.size,
-      weight: run.weight,
-      style: run.style,
-      color: run.color,
-    };
+    const face = glyphFace(run);
     glyph = fonts.layout(
-      [{ ...face, text, features: { ...run.features, vert: 1 } }],
+      [{ ...face, text, features: { vert: 1, ...run.features } }],
       face,
       {},
     );
@@ -11017,15 +11122,45 @@ function sideRules(run: TextRun, text: Box, fonts: FontsLike): void {
  * names one, as `decorate` takes it. A smaller font inside that element
  * does not move it, any more than `vertical-align` does, which `ruleDrop`
  * takes back in paint; a run left without it is overlined on its own
- * face's ascent.
+ * face's ascent. An element further out that overlines the text too draws
+ * its own (`paintTextRules`), from the ascent noted for it here.
  */
 function overlineOn(run: TextRun, text: Box, fonts: FontsLike): void {
-  for (let at = text.parent; at; at = at.parent) {
-    if (at.style.textDecorationLine.split(' ').includes('overline')) {
-      run.overlineAscent = faceExtent(fonts, at.style).ascent;
-      return;
+  for (const at of decoratingBoxes(text)) {
+    if (!at.style.textDecorationLine.includes('overline')) continue;
+    const { ascent } = faceExtent(fonts, at.style);
+    OVERLINE_ASCENTS.set(at.style, ascent);
+    run.overlineAscent = ascent;
+  }
+}
+
+/** The ascent each overline is drawn on, by the style of the element that
+ *  set it: paint has no font engine to ask. */
+export const OVERLINE_ASCENTS = new WeakMap<ComputedStyle, number>();
+
+/**
+ * The elements whose decorations a box's text is drawn with, the outermost
+ * first: each around it that sets a line, up to a box that takes none from
+ * above (`decorate`), through blocks, which do. A text box shares its
+ * element's style, so the walk starts above it.
+ */
+export function decoratingBoxes(box: Box): Box[] {
+  const out: Box[] = [];
+  for (let at = box.kind === 'text' ? box.parent : box; at; at = at.parent) {
+    const style = at.style;
+    if (style.textDecorationLine !== 'none') out.push(at);
+    if (
+      style.float !== 'none' ||
+      style.position === 'absolute' ||
+      style.position === 'fixed' ||
+      style.display === 'inline-block' ||
+      style.display === 'inline-table' ||
+      style.display === 'inline-flex'
+    ) {
+      break;
     }
   }
+  return out.reverse();
 }
 
 /** A run's underline in the band `band` thick, its top `top` under the
@@ -12619,6 +12754,7 @@ function recording(fonts: FontsLike): FontsLike {
       },
       match: (family, style) => fonts.match(family, style),
       justifies: justifiesOf(fonts),
+      justifiesIdeographs: fonts.justifiesIdeographs === true,
     };
     RECORDERS.set(fonts, recorder);
   }
@@ -13146,15 +13282,15 @@ function justifiedRuns(
   rest = true,
   last = false,
   skip?: ReadonlySet<number>,
-  /** `text-justify: inter-character`: the room is shared out between
-   *  every two typographic character units of a line, not its spaces. */
-  chars = false,
+  /** Which letters it is shared out between, besides the words
+   *  (`sharesIn`). */
+  between: JustifyBetween = 'words',
 ): TextRun[] | null {
   const text = runs.map((run) => run.text).join('');
   // each space's extra, by its offset in the paragraph — or each
   // cluster's, with how long it is
   const extra = new Map<number, number>();
-  const lengths = chars ? new Map<number, number>() : undefined;
+  const lengths = new Map<number, number>();
   const lines = layout.lines;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
@@ -13164,6 +13300,8 @@ function justifiedRuns(
     const ends =
       i === lines.length - 1 || text[end - 1] === '\n' || text[end] === '\n';
     if (!(ends ? last : rest)) continue;
+    // the break itself is no letter to share room with
+    if (text[end - 1] === '\n') end -= 1;
     while (
       end > line.start &&
       (text[end - 1] === ' ' ||
@@ -13172,28 +13310,118 @@ function justifiedRuns(
     )
       end -= 1;
     const spaces: number[] = [];
-    if (lengths) {
-      // after every cluster but the line's last
-      graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-      const clusters = [...graphemes.segment(text.slice(line.start, end))];
-      for (let k = 0; k < clusters.length - 1; k += 1) {
-        const at = line.start + clusters[k].index;
-        spaces.push(at);
-        lengths.set(at, clusters[k].segment.length);
-      }
-    } else {
-      for (let at = line.start; at < end; at += 1) {
-        if ((text[at] === ' ' || text[at] === '\u00a0') && !skip?.has(at)) {
-          spaces.push(at);
-        }
-      }
+    const at = sharesIn(
+      text,
+      line.start,
+      end,
+      { shared: true, owed: false },
+      between,
+      (k) => !skip?.has(k),
+    );
+    // one glyph takes both of the shares after it
+    for (const [from, length] of at.shares) {
+      spaces.push(from);
+      if (length > 1) lengths.set(from, length);
     }
     // a hair short, so that the engine breaks where it did
     const slack = width - line.width - 0.01;
     if (!spaces.length || !(slack > 0)) continue;
-    for (const at of spaces) extra.set(at, slack / spaces.length);
+    for (const at of spaces) {
+      extra.set(at, (extra.get(at) ?? 0) + slack / spaces.length);
+    }
   }
   return extra.size ? widenedAt(runs, extra, lengths) : null;
+}
+
+/** The letters of a script written without spaces, Chinese or Japanese,
+ *  and the punctuation and symbols set in their square: not Hangul, whose
+ *  words have spaces. ntk's own (`isIdeographic`). */
+const IDEOGRAPHIC =
+  /[\u2e80-\u2fdf\u2ff0-\u312f\u3190-\u4dbf\u4e00-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff01-\uff9f\uffe0-\uffe6\u{1b000}-\u{1b16f}\u{20000}-\u{3ffff}]/u;
+
+/** What a justified line's room is shared out between besides its words
+ *  (`text-justify`, CSS Text 4, 7.5): nothing (`inter-word`), the letters of
+ *  a script written without spaces (`auto`), or every two letters
+ *  (`inter-character`). */
+type JustifyBetween = 'words' | 'ideographs' | 'letters';
+
+/** A cluster that is nothing to justification: a bidi control, a joiner. */
+const FORMAT_ALONE = /^\p{Cf}+$/u;
+
+/** Where the text before a piece of a line leaves the sharing (`sharesIn`):
+ *  whether the last letter has a share after it or needs none, and whether
+ *  one is owed after it once something follows. */
+interface Sharing {
+  shared: boolean;
+  owed: boolean;
+}
+
+/**
+ * Where the room a justified line leaves is shared out in its text from
+ * `start` to `end` (CSS Text 3, 7.4, `text-justify: auto` as browsers have
+ * it): after each word separator, and either side of each letter `between`
+ * takes, once between two, and neither before a line's first nor after its
+ * last (Blink's expansion opportunities). An atomic is no such letter, and a
+ * run of them is one unit between the two around it. Each is
+ * the cluster it goes after, by its offset and its length, twice where two
+ * do. `before` is how many go ahead of the piece, after what is on the line
+ * before it. `spaces` says whether a separator is one: an inline box's edge
+ * laid out as a spacer is none, nor a letter.
+ */
+function sharesIn(
+  text: string,
+  start: number,
+  end: number,
+  state: Sharing,
+  between: JustifyBetween,
+  spaces: (at: number) => boolean,
+): { before: number; shares: [number, number][] } {
+  const shares: [number, number][] = [];
+  let before = 0;
+  let last: [number, number] | null = null;
+  const share = (): void => {
+    if (last) shares.push(last);
+    else before += 1;
+  };
+  const every = between === 'letters';
+  const take = (at: number, length: number, ideograph: boolean): void => {
+    const separator = length === 1 && isSeparator(text.charCodeAt(at));
+    if (every && separator && !spaces(at)) return;
+    if (state.owed) share();
+    state.owed = false;
+    const cluster: [number, number] = [at, length];
+    if (!every && separator && spaces(at)) {
+      shares.push(cluster);
+      state.shared = true;
+    } else if (ideograph) {
+      if (!state.shared) share();
+      state.owed = true;
+      state.shared = true;
+    } else state.shared = false;
+    last = cluster;
+  };
+  const piece = text.slice(start, end);
+  if (
+    between === 'words' ||
+    (between === 'ideographs' && !IDEOGRAPHIC.test(piece))
+  ) {
+    if (!piece) return { before, shares };
+    if (state.owed) share();
+    state.owed = false;
+    state.shared = false;
+    for (let at = start; at < end; at += 1) {
+      state.shared = isSeparator(text.charCodeAt(at)) && spaces(at);
+      if (state.shared) shares.push([at, 1]);
+    }
+    return { before, shares };
+  }
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  for (const { segment, index } of graphemes.segment(piece)) {
+    if (FORMAT_ALONE.test(segment)) continue;
+    const first = String.fromCodePoint(segment.codePointAt(0)!);
+    take(start + index, segment.length, every || IDEOGRAPHIC.test(first));
+  }
+  return { before, shares };
 }
 
 /** The runs' text before offset `end`, cut where it falls in one. */
@@ -13256,19 +13484,21 @@ interface LineJustify {
   fonts: FontsLike;
   base: Record<string, unknown>;
   options: Parameters<FontsLike['layout']>[2];
+  /** What its room is shared out between (`sharesIn`). */
+  between: JustifyBetween;
 }
 
 /**
  * A line made a piece at a time — beside a float, around an inline-block,
  * between an inline box's edges — justified where it is (CSS Text 3, 7.4):
- * the room it leaves, `free`, shared out equally among its word
- * separators, as `justifiedRuns` shares out a paragraph's. A space inside a
- * piece of text takes its share as letter spacing, the piece laid out again
- * with it; a space a piece ends on, with something after it on the line,
- * takes it as room before what follows. The spaces the line ends on hang
- * (7.3), whatever inline box closes after them, and take none. Whatever
- * follows a share on the line moves over by it. How much wider the line
- * is.
+ * the room it leaves, `free`, shared out equally among the places
+ * `sharesIn` says, as `justifiedRuns` shares out a paragraph's. A share
+ * inside a piece of text is letter spacing, the piece laid out again with
+ * it; one after a space a piece ends on, with something after it on the
+ * line, or between two pieces, is room before what follows. The spaces the
+ * line ends on hang (7.3), whatever inline box closes after them, and take
+ * none. Whatever follows a share on the line moves over by it. How much
+ * wider the line is.
  */
 function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
   const order = open.order;
@@ -13281,11 +13511,27 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
   }
   const plans = new Map<
     LineText,
-    { runs: TextRun[]; inside: number[]; after: number }
+    {
+      runs: TextRun[];
+      before: number;
+      inside: [number, number][];
+      after: number;
+    }
   >();
+  // the shares that go before an atomic, by its place in the order
+  const ahead = new Map<number, number>();
+  const state: Sharing = { shared: true, owed: false };
   let count = 0;
   for (let i = 0; i < order.length; i += 1) {
     const placed = order[i];
+    if (placed.kind === 'atomic') {
+      if (state.owed) {
+        ahead.set(i, 1);
+        count += 1;
+      }
+      state.owed = false;
+      state.shared = false;
+    }
     if (placed.kind !== 'text') continue;
     const text = placed.item;
     // the runs it was laid out from, where they are still what is kept
@@ -13297,33 +13543,41 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
     if (!runs || !line) continue;
     const all = runs.map((run) => run.text).join('');
     let end = line.end;
+    if (all[end - 1] === '\n') end -= 1;
     while (end > line.start && isSeparator(all.charCodeAt(end - 1))) end -= 1;
-    const inside: number[] = [];
-    for (let at = line.start; at < end; at += 1) {
-      if (isSeparator(all.charCodeAt(at))) inside.push(at);
-    }
-    // the spaces it ends on, before what follows it on the line
-    let after = 0;
+    // and the spaces it ends on, before what follows it on the line
+    let to = end;
     if (i < lastContent) {
-      for (let at = end; at < all.length; at += 1) {
-        if (!isSeparator(all.charCodeAt(at))) break;
-        after += 1;
-      }
+      while (to < all.length && isSeparator(all.charCodeAt(to))) to += 1;
     }
-    count += inside.length + after;
-    plans.set(text, { runs, inside, after });
+    const none = unjustifiedIn(runs);
+    const { before, shares } = sharesIn(
+      all,
+      line.start,
+      to,
+      state,
+      how.between,
+      (at) => !none?.has(at),
+    );
+    const inside = shares.filter(([at]) => at < end);
+    const after = shares.length - inside.length;
+    count += before + shares.length;
+    plans.set(text, { runs, before, inside, after });
   }
   if (!count) return 0;
   const share = free / count;
   let moved = 0;
-  for (const placed of order) {
+  for (let i = 0; i < order.length; i += 1) {
+    const placed = order[i];
     if (placed.kind !== 'text') {
+      moved += (ahead.get(i) ?? 0) * share;
       placed.item.x += moved;
       continue;
     }
     const text = placed.item;
-    text.drawX += moved;
     const plan = plans.get(text);
+    if (plan) moved += plan.before * share;
+    text.drawX += moved;
     if (!plan) continue;
     if (plan.inside.length) {
       const line = text.layout.lines[text.layoutLine];
@@ -13334,7 +13588,8 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
       // is shaped, as many times its text at every width of a resize
       const widened = widenedAt(
         runsBefore(plan.runs, line.end),
-        new Map(plan.inside.map((at) => [at, share])),
+        new Map(plan.inside.map(([at]) => [at, share])),
+        new Map(plan.inside),
       );
       // as wide as the piece is to be, and the piece alone: the text after
       // it did not fit beside it before it was any wider
@@ -13356,6 +13611,27 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
   return moved;
 }
 
+/** A run of text under `text-justify: none` in a block that is justified,
+ *  whose spaces take no share. No engine reads it. */
+type UnjustifiedRun = DocumentRun & { unjustified?: true };
+
+/** The offsets of the spaces in those of a paragraph's runs; null where it
+ *  has none. */
+function unjustifiedIn(runs: readonly TextRun[]): Set<number> | null {
+  let out: Set<number> | null = null;
+  let from = 0;
+  for (const run of runs) {
+    if ((run as UnjustifiedRun).unjustified) {
+      out ??= new Set();
+      for (let at = 0; at < run.text.length; at += 1) {
+        if (isSeparator(run.text.charCodeAt(at))) out.add(from + at);
+      }
+    }
+    from += run.text.length;
+  }
+  return out;
+}
+
 /** Which of a paragraph's lines are justified (CSS Text 3, 7.4): those
  *  its end or a forced break does not end, where `text-align` is
  *  `justify`, and those it does, where `text-align-last` is — neither
@@ -13363,14 +13639,38 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
 function justification(style: ComputedStyle): {
   rest: boolean;
   last: boolean;
-  chars: boolean;
+  between: JustifyBetween;
 } {
   const on = wraps(style) && style.textJustify !== 'none';
   return {
     rest: on && style.textAlign === 'justify',
     last: on && lastAlignOf(style) === 'justify',
-    chars: style.textJustify === 'inter-character',
+    between:
+      style.textJustify === 'inter-character'
+        ? 'letters'
+        : style.textJustify === 'inter-word'
+          ? 'words'
+          : 'ideographs',
   };
+}
+
+/** Whether the engine shares a paragraph's room out where it is to be
+ *  (`sharesIn`), and not only at every space: none of it is under
+ *  `text-justify: none`, none goes between every two letters, and what of it
+ *  is Chinese or Japanese is spaced between its letters, or not, as the
+ *  engine spaces it. */
+function engineShares(
+  fonts: FontsLike,
+  runs: readonly TextRun[],
+  between: JustifyBetween,
+): boolean {
+  if (between === 'letters') return false;
+  const its = fonts.justifiesIdeographs === true ? 'ideographs' : 'words';
+  return runs.every(
+    (run) =>
+      !(run as UnjustifiedRun).unjustified &&
+      (between === its || !IDEOGRAPHIC.test(run.text)),
+  );
 }
 
 /**
@@ -13389,11 +13689,7 @@ function justifiedLayout(
   options: Parameters<FontsLike['layout']>[2],
   layout: TextLayoutLike,
   width: number,
-  {
-    rest,
-    last,
-    chars = false,
-  }: { rest: boolean; last: boolean; chars?: boolean },
+  { rest, last, between }: ReturnType<typeof justification>,
   skip?: ReadonlySet<number>,
 ): { layout: TextLayoutLike; runs: TextRun[] } {
   if (
@@ -13407,9 +13703,9 @@ function justifiedLayout(
   // space through letter spacing shaped the text again at every width
   const mode = justifyOption(rest, last);
   if (
-    !chars &&
     engineJustifies(fonts, runs, options, width, mode) &&
-    !skip?.size
+    !skip?.size &&
+    engineShares(fonts, runs, between)
   ) {
     const out = fonts.layout(runs, base, { ...options, justify: mode });
     LAYOUT_RUNS.set(out, runs);
@@ -13417,14 +13713,17 @@ function justifiedLayout(
   }
   const spaced = spacedApart(runs);
   const measured = fonts.layout(spaced, base, options);
+  // the spaces of an element that is not justified, with the edges
+  const none = unjustifiedIn(spaced);
+  if (none && skip) for (const at of skip) none.add(at);
   const justified = justifiedRuns(
     spaced,
     measured,
     width,
     rest,
     last,
-    skip,
-    chars,
+    none ?? skip,
+    between,
   );
   const out = justified ? fonts.layout(justified, base, options) : measured;
   const outRuns = justified ?? spaced;
@@ -13574,7 +13873,10 @@ const NATURAL_LINE_HEIGHT = new WeakMap<
   { byStyle: WeakMap<ComputedStyle, number>; byFace: Map<string, number> }
 >();
 
-function naturalLineHeight(fonts: FontsLike, style: ComputedStyle): number {
+export function naturalLineHeight(
+  fonts: FontsLike,
+  style: ComputedStyle,
+): number {
   let cache = NATURAL_LINE_HEIGHT.get(fonts);
   if (!cache) {
     cache = { byStyle: new WeakMap(), byFace: new Map() };
