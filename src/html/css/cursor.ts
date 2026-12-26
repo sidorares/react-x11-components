@@ -97,7 +97,9 @@ export function parseCursor(
 /** Whether a hot spot's word is a number, or a calculation that may be one:
  *  a length in it is the element's to know. */
 function isNumber(word: string): boolean {
-  return parseNumber(word) !== null || mathNumber(word) !== null;
+  if (parseNumber(word) !== null) return true;
+  // `mathNumber` says nothing of what is no function at all: `1px`
+  return /^[-a-z]+\(/i.test(word) && mathNumber(word) !== null;
 }
 
 /** A `cursor` as `el.style` keeps it, its images as `background-image`'s
