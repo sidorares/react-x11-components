@@ -1176,6 +1176,9 @@ export type MaskTyper = ((mask: Element) => 'alpha' | 'luminance' | null) & {
    *  drawing it is in, which its drawing for a mask layer is drawn with
    *  (`maskDrawing`). */
   shapes?: (mask: Element) => ShapeStyles | null;
+  /** Lets go of what was answered for a drawing whose text is set in a
+   *  family the document names, as a face arrives; whether there was any. */
+  forgetFamilies?: () => boolean;
 };
 
 /** What `BoxTree.shapeStyler` answered for each drawing's box it has been
@@ -1791,6 +1794,10 @@ export interface BuildOptions {
    *  in a view of its own over its box, where it is a drawing that an image
    *  could otherwise show (`DomHost.framed`). */
   framed?(el: Element): boolean;
+  /** Whether a drawing that is the document's root fills the viewport
+   *  whatever size it says it is: one shown in an `<object>` or an
+   *  `<embed>`, which takes that size for its own box. */
+  rootFills?: boolean;
   /** Whether the size an element's box takes is still to come, whatever
    *  it shows meanwhile — the one it chose before, where that is in: the
    *  box it is built with waits for it (`BoxTree.awaiting`). Not whether
@@ -5244,7 +5251,7 @@ class Builder {
   private _maskTyper(copies: ShapeCopies): MaskTyper {
     const cascade = this._options.cascade;
     const styles = this._styles;
-    const kept = new WeakMap<Element, ShapeStyles | null>();
+    const kept = new Map<Element, ShapeStyles | null>();
     const shapesOf = (mask: Element): ShapeStyles | null => {
       let root: Element | null = null;
       for (
@@ -5268,6 +5275,16 @@ class Builder {
       return type === 'alpha' || type === 'luminance' ? type : null;
     };
     typer.shapes = shapesOf;
+    typer.forgetFamilies = () => {
+      let any = false;
+      for (const [root, shapes] of kept) {
+        if (shapes?.key.includes('font-family')) {
+          kept.delete(root);
+          any = true;
+        }
+      }
+      return any;
+    };
     return typer;
   }
 
@@ -6111,6 +6128,17 @@ class Builder {
       | { gradient: GradientImage }
       | null = null,
   ): void {
+    if (
+      replaced === 'svg' &&
+      this._options.rootFills &&
+      into.parent === null &&
+      isRootElement(el)
+    ) {
+      style = copyStyle(style);
+      style.width = style.height = { pct: 100 };
+      style.minWidth = style.minHeight = 0;
+      style.maxWidth = style.maxHeight = 'none';
+    }
     const box = new Box('replaced', el, style);
     box.replaced = replaced;
     into.append(box);

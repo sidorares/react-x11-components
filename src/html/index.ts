@@ -2281,7 +2281,7 @@ export function makeHtmlHandle(
       root: Element | null,
       margin: readonly MarginLength[] | null,
     ) => nodeRef.current?.intersectionsOf(elements, root, margin) ?? null,
-    viewless: (document, size, baseUrl, charset, canvasFallback) => {
+    viewless: (document, size, baseUrl, charset, frame, canvasFallback) => {
       const page = nodeRef.current;
       if (!page) return null;
       const node = page.viewlessOf(
@@ -2289,6 +2289,7 @@ export function makeHtmlHandle(
         size,
         baseUrl,
         charset,
+        frame,
         canvasFallback,
       );
       return makeHtmlHandle({ current: node }, () => {});
@@ -2344,6 +2345,8 @@ export function makeHtmlHandle(
       nodeRef.current?.viewportBarRoom() ?? { width: 0, height: 0 },
     requestResize: () => nodeRef.current?.requestResize() ?? false,
     interrupted: () => nodeRef.current?.interrupted(),
+    animatedAround: (element) =>
+      nodeRef.current?.animatedAround(element) ?? null,
     cssAnimations: (element, subtree) =>
       nodeRef.current?.cssAnimationsOf(element, subtree) ?? [],
     cssTransitions: (element, subtree) =>
