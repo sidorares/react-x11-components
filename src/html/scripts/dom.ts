@@ -2901,17 +2901,19 @@ export function installDom(
 
   /** A target's `on<type>` handler run for an event, as it is now: one a
    *  listener before it set runs in its place. */
-  const runHandler = (target: Any, self: Any, event: Any): void => {
+  const runHandler = (target: Any, self: Any, event: Any): boolean => {
     const handler = handlerOf(target, event._type);
-    if (typeof handler !== 'function') return;
+    if (typeof handler !== 'function') return false;
     // a function a removed frame's realm made runs no more (HTML 8.1.8.1,
     // the event handler processing algorithm, checks the callback's global)
-    if (!callbackRuns(handler)) return;
+    if (!callbackRuns(handler)) return false;
     // the incumbent while it runs is its window, which a message it posts
     // is from (HTML 9.4.3): a frame's, for one of its document's elements
     const was = incumbentWindow;
     const own = HANDLER_WINDOWS.get(handler);
     if (own) incumbentWindow = own;
+    const under = stackBare;
+    stackBare = false;
     try {
       // a global's `onerror` is handed an `error` event's five fields
       // rather than the event, and `true` cancels it (HTML 8.1.8.1,
@@ -2947,8 +2949,37 @@ export function installDom(
       event._threw = true;
       reportFor(handler, error);
     } finally {
+      stackBare = under;
       incumbentWindow = was;
     }
+    return true;
+  };
+
+  /** Whether nothing of the page's is on the stack: the host entered the
+   *  realm, and what runs is the user agent's own. True from an entry's
+   *  start (`entry`) but for a page's timer's, and false while a callback
+   *  of the page's runs. */
+  let stackBare = false;
+  /** HTML 8.1.4.4, "clean up after running script": a callback the user
+   *  agent called has returned with nothing of the page's under it, and the
+   *  microtasks it queued run before anything else does — the next listener
+   *  of the same event, the next animation frame callback. The runtime runs
+   *  them only as an entry ends, so the host is asked to (`_checkpoint`). */
+  const checkpoint = (): void => {
+    stackBare = false;
+    bridge('checkpoint');
+    stackBare = true;
+  };
+  /** Runs a callback of the page's from the user agent's own code. */
+  const calledBare = (run: () => void): void => {
+    const bare = stackBare;
+    stackBare = false;
+    try {
+      run();
+    } finally {
+      stackBare = bare;
+    }
+    if (bare) checkpoint();
   };
 
   /** Whether a target's listeners may run: its relevant global is no
@@ -2989,11 +3020,15 @@ export function installDom(
     const listeners = list?.length ? list.slice() : NO_LISTENERS;
     const was = currentEvent;
     if (!(step.flags & IN_SHADOW_TREE)) currentEvent = event;
+    // an event of the user agent's, with nothing of the page's under it: a
+    // microtask checkpoint follows each callback, while the event is still
+    // the window's and its target the listener's
+    const bare = stackBare && event.isTrusted;
     // a handler is a listener in the place it was first set in
     // (`activateHandler`), but for an `on…` attribute the parser set, which
     // has had the first place since before anything could listen
     if (!capture && !listeners.some((l) => l.handler) && listenersRun(target)) {
-      runHandler(target, self, event);
+      if (runHandler(target, self, event) && bare) checkpoint();
       if (event._stopNow) {
         event._type = modern;
         currentEvent = was;
@@ -3006,11 +3041,14 @@ export function installDom(
       // asked at each listener, since one may remove the frame the target
       // or the next callback is of
       if (!listenersRun(target)) break;
-      if (l.handler) runHandler(target, self, event);
-      else if (!callbackRuns(l.fn)) continue;
+      if (l.handler) {
+        if (runHandler(target, self, event) && bare) checkpoint();
+      } else if (!callbackRuns(l.fn)) continue;
       else {
         if (l.once) list!.splice(list!.indexOf(l), 1);
         event._passive = l.passive;
+        const under = stackBare;
+        stackBare = false;
         try {
           if (typeof l.fn === 'function') l.fn.call(self, event);
           else {
@@ -3029,6 +3067,8 @@ export function installDom(
           event._threw = true;
           reportFor(l.fn, error);
         }
+        stackBare = under;
+        if (bare) checkpoint();
         event._passive = false;
       }
       if (event._stopNow) break;
@@ -8765,11 +8805,13 @@ export function installDom(
             taskTime = time;
             taskTimeEpoch = taskEpoch;
             for (const run of videoDue) {
-              try {
-                run();
-              } catch (error) {
-                report(error);
-              }
+              calledBare(() => {
+                try {
+                  run();
+                } catch (error) {
+                  report(error);
+                }
+              });
             }
             // what they asked of the animation frame runs in this update,
             // since its callbacks are taken after theirs run
@@ -8778,11 +8820,13 @@ export function installDom(
               const fn = taken.get(id);
               if (!fn) continue;
               taken.delete(id);
-              try {
-                fn(time);
-              } catch (error) {
-                reportFor(fn, error);
-              }
+              calledBare(() => {
+                try {
+                  fn(time);
+                } catch (error) {
+                  reportFor(fn, error);
+                }
+              });
             }
             updateResizeObservers();
             focusFixup();
@@ -47757,11 +47801,13 @@ export function installDom(
     _deliver(): void {
       const list = this.takeRecords();
       if (!list.length) return;
-      try {
-        this._fn.call(this, entryList(list), this);
-      } catch (e) {
-        report(e);
-      }
+      calledBare(() => {
+        try {
+          this._fn.call(this, entryList(list), this);
+        } catch (e) {
+          report(e);
+        }
+      });
     }
   }
 
@@ -56993,11 +57039,13 @@ export function installDom(
         for (const observer of owed) {
           const entries = observer.takeRecords();
           if (!entries.length) continue;
-          try {
-            observer._fn.call(observer, entries, observer);
-          } catch (e) {
-            reportFor(observer._fn, e);
-          }
+          calledBare(() => {
+            try {
+              observer._fn.call(observer, entries, observer);
+            } catch (e) {
+              reportFor(observer._fn, e);
+            }
+          });
         }
       },
       0,
@@ -57388,13 +57436,15 @@ export function installDom(
         entries.push(new ResizeObserverEntry(RESIZE_MADE, el, sizes));
         shallowest = Math.min(shallowest, flatDepthOf(el));
       }
-      try {
-        this._fn.call(this, entries, this);
-      } catch (e) {
-        // in the callback's realm, which a frame's function may make
-        // another window's (`reportFor`)
-        reportFor(this._fn, e);
-      }
+      calledBare(() => {
+        try {
+          this._fn.call(this, entries, this);
+        } catch (e) {
+          // in the callback's realm, which a frame's function may make
+          // another window's (`reportFor`)
+          reportFor(this._fn, e);
+        }
+      });
       return shallowest;
     }
   }
@@ -73212,6 +73262,8 @@ export function installDom(
         // active (IndexedDB 3, 2.7)
         if (!entered && idbActivated.size) idbTaskEnded();
         entered += 1;
+        const under = stackBare;
+        stackBare = true;
         try {
           // what the host changed on its own since the page last did
           if (takesNotes && own && opReactions > 0) {
@@ -73229,6 +73281,7 @@ export function installDom(
           return false;
         } finally {
           entered -= 1;
+          stackBare = under;
         }
       },
       writable: false,
@@ -74317,6 +74370,8 @@ export function installDom(
     // an interval's goes one deeper at each repeat
     const outer = timerLevel;
     timerLevel = timer.level;
+    // the page's own timer's callback is the page's, at the task's bottom
+    if (timer.page) stackBare = false;
     if (timer.repeat && timer.page) timer.level += 1;
     try {
       runTimer(timer);

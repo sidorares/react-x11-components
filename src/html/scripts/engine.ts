@@ -829,6 +829,12 @@ const CONTEXT_OPTIONS: VmCreateContextOptions = {
  */
 const UNDECORATED = { displayErrors: false } as const;
 
+/** What a microtask checkpoint runs (`ScriptEngine._checkpoint`): nothing,
+ *  for what the runtime does as it ends. */
+const CHECKPOINT: VmScript = new vm.Script('0', {
+  filename: 'engine:__checkpoint',
+});
+
 /** How many watchdogs entries have started, for a test to count them. */
 let watchdogs = 0;
 export function watchdogsStarted(): number {
@@ -2461,6 +2467,10 @@ export class ScriptEngine {
           ? Number(state!.slice(at + 1)) || 0
           : 0;
       }
+      if (op === 'checkpoint') {
+        this._checkpoint();
+        return null;
+      }
       if (op === 'enterScheduling') {
         const id = Number(a) || 0;
         if (id) this._scheduling = true;
@@ -2481,6 +2491,21 @@ export class ScriptEngine {
         this._stretch(was);
       }
     };
+  }
+
+  /**
+   * A microtask checkpoint in the middle of an entry, where the facade says
+   * a callback of the page's has returned to it with nothing of the page's
+   * under it (HTML 8.1.4.4, "clean up after running script"). The context's
+   * queue runs as a script run in it ends, and not where microtasks are
+   * running already, which HTML has no checkpoint in either. Nor where the
+   * entry is one made inside an op or another realm's entry, which has the
+   * page's code under it. On a runtime whose contexts share the host's queue
+   * (Bun) it runs nothing, and they wait for the task's end as they did.
+   */
+  private _checkpoint(): void {
+    if (ScriptEngine._entered.length !== 1 || this._ops) return;
+    CHECKPOINT.runInContext(this._context);
   }
 
   /** How long the task under way may still wait on an op: the watchdog
