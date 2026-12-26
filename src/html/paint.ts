@@ -7709,19 +7709,11 @@ function maskElementImage(
     kept = { generation, drawings: new Map() };
     MASK_DRAWINGS.set(mask, kept);
   }
-  const key = `${width} ${height} ${ox} ${oy} ${type}`;
+  const shapes = typer?.shapes?.(mask) ?? null;
+  const key = `${width} ${height} ${ox} ${oy} ${type} ${shapes?.key ?? ''}`;
   let image = kept.drawings.get(key);
   if (!image) {
-    image = maskDrawing(
-      mask,
-      ids,
-      width,
-      height,
-      type,
-      typer?.shapes?.(mask) ?? null,
-      ox,
-      oy,
-    );
+    image = maskDrawing(mask, ids, width, height, type, shapes, ox, oy);
     kept.drawings.set(key, image);
   }
   return { image, width, height, ratio: width / height };
@@ -23793,8 +23785,11 @@ function drawSideways(
     const stop = start + Math.max(line.width, line.advance ?? 0);
     let from = start - reach;
     for (const cell of cells[i]) {
-      let left = x + cell.x;
-      let right = left + cell.width;
+      // from whole pixel to whole pixel, as the glyphs either side of it
+      // are placed: cut at the fraction it starts at, the last row of the
+      // letter before it was drawn faint, and the first of the one after
+      let left = Math.round(x + cell.x);
+      let right = Math.round(x + cell.x + cell.width);
       if (left <= start + CELL_AT_END) left = start - reach;
       if (right >= stop - CELL_AT_END) right = stop + reach;
       if (left > from) ctx.rect(from, top, left - from, height);

@@ -338,6 +338,7 @@ import type {
 } from './css/style.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
 import {
+  masked,
   INLINE_BEFORE_ABSOLUTE,
   COLOR_SOURCE_FIELDS,
   CONTAIN_INLINE_SIZE,
@@ -814,6 +815,7 @@ import {
   namedBy,
   namersOf,
   SvgDrawing,
+  svgIntrinsics,
 } from './svg.js';
 import {
   around,
@@ -1042,9 +1044,12 @@ export interface HtmlViewProps {
   canvasImage?: (element: Element) => unknown | null;
   canvasOpaque?: (element: Element) => boolean;
   canvasLayer?: (element: Element) => { readonly surface: unknown } | null;
-  /** Whether an `<object>` or an `<embed>` shows its document as it stands,
-   *  over its box, where an image of it could otherwise be drawn. */
-  framed?: (element: Element) => boolean;
+  /** The document an `<object>` or an `<embed>` holds: whether it is shown
+   *  as it stands, over its box, where an image of it could otherwise be
+   *  drawn, and its root where that is a drawing, whose size the box is. */
+  framed?: (
+    element: Element,
+  ) => { readonly live: boolean; readonly root: Element | null } | null;
   /** Whether a `<canvas>` is its fallback content (`BuildOptions`). */
   canvasFallback?: boolean;
   /** The parsed document, once per parse — the DOM handle. */
@@ -2737,11 +2742,20 @@ export class HtmlViewNode extends Node {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
+    /** The element the document is shown in. */
+    frameElement: Element | undefined,
     canvasFallback: boolean,
   ): HtmlViewNode {
     HtmlViewNode.viewlessMade += 1;
     return this._detached(
-      { source: '', document, baseUrl, charset, canvasFallback },
+      {
+        source: '',
+        document,
+        baseUrl,
+        charset,
+        frameElement,
+        canvasFallback,
+      },
       this._props().onResource,
       size,
     );
@@ -2825,6 +2839,7 @@ export class HtmlViewNode extends Node {
       | 'contentType'
       | 'baseUrl'
       | 'charset'
+      | 'frameElement'
       | 'canvasFallback'
     >,
     onResource: HtmlViewProps['onResource'],
@@ -2854,8 +2869,13 @@ export class HtmlViewNode extends Node {
       width: size.width * s,
       height: size.height * s,
     };
+    node._viewless = true;
     return node;
   }
+
+  /** Whether no window draws this view (`viewlessOf`): its viewport is the
+   *  size it was made at, where another with no pane has the window's. */
+  private _viewless = false;
 
   // --- units ----------------------------------------------------------------
   //
@@ -3201,6 +3221,9 @@ export class HtmlViewNode extends Node {
     const owners = new Map<Box, Box>();
     const aside = asideOf(tree);
     let shapesAsked: Set<Element> | null = null;
+    // and a box cut or masked by text, which is in no box of its own
+    const cut: Box[] | null =
+      affects && tree.maskType?.forgetFamilies?.() ? [] : null;
     const stack: Box[] = [tree.root];
     while (stack.length) {
       const box = stack.pop()!;
@@ -3231,6 +3254,9 @@ export class HtmlViewNode extends Node {
             (shapesAsked ??= new Set()).add(box.el);
           }
         }
+        if (cut && (box.style.clipPath?.url || masked(box.style))) {
+          cut.push(box);
+        }
       }
       const children = aside?.get(box) ?? box.children;
       for (let i = children.length - 1; i >= 0; i -= 1) stack.push(children[i]);
@@ -3249,6 +3275,11 @@ export class HtmlViewNode extends Node {
       }
     }
     if (shapesAsked) this._askShapes(shapesAsked);
+    if (cut?.length) {
+      const inks: Rect[] = [];
+      for (const box of cut) this._drawnOtherwise(box, inks);
+      this._repaintInk(inks);
+    }
     this._warmFaces(tree);
     this._owedTop = this._seenTop();
     this._owedAsk ||= this._owedChunk;
@@ -7160,6 +7191,7 @@ export class HtmlViewNode extends Node {
       if (frame > 0) return frame;
       break;
     }
+    if (this._viewless && this.abs.height > 0) return this.abs.height;
     const root = this.root;
     const height = root?.abs?.height;
     return height && height > 0 ? height : 600;
@@ -8213,7 +8245,10 @@ export class HtmlViewNode extends Node {
           imageBroken: (el) => this._imageBroken(el),
           holdsDocument: (el) =>
             this._resources.holdsDocument(imageUrlOf(el) ?? ''),
-          framed: (el) => this._props().framed?.(el) ?? false,
+          framed: (el) => this._props().framed?.(el)?.live ?? false,
+          rootFills: /^(?:object|embed)$/.test(
+            this._props().frameElement?.name ?? '',
+          ),
           canvasFallback: this._props().canvasFallback,
           sizePending: (el) => this._sizePending(el),
           urlSize: (url, style) =>
@@ -9997,6 +10032,12 @@ export class HtmlViewNode extends Node {
     const own = style ?? this._tree?.styles.get(el)?.style;
     const stored = !!own && storedAsWritten(own);
     if (!choosesSource(el)) {
+      // the drawing a script may have changed since its image was read
+      const root =
+        el.name === 'object' || el.name === 'embed'
+          ? this._props().framed?.(el)?.root
+          : null;
+      if (root) return svgIntrinsics(root);
       return this._resources.imageSize(imageUrlOf(el) ?? '', stored);
     }
     const shown = this._images.shown(el);
@@ -25151,6 +25192,27 @@ export class HtmlViewNode extends Node {
     return style && style.display === 'none' ? style : undefined;
   }
 
+  /** Whether a transition or an animation sets anything of an element, or of
+   *  one around it, whose value it may inherit: `'running'` where only this
+   *  view can say what, and `'held'` for a CSS animation that changes no
+   *  more with time, paused or filling. */
+  animatedAround(element: Element): 'running' | 'held' | null {
+    let found: 'held' | null = null;
+    for (let at: Element | null = element; at;) {
+      if (
+        this._timeline.transiting(at) ||
+        this._timeline.hasScripts(at, '') ||
+        this._timeline.isLive(at, '')
+      ) {
+        return 'running';
+      }
+      if (this._timeline.animates(at)) found = 'held';
+      const parent = flatParentOf(at);
+      at = parent && isElement(parent) ? parent : null;
+    }
+    return found;
+  }
+
   /** The drawings a paint has not asked of yet are asked, so that what
    *  their elements animate by CSS is under way for a page that lists its
    *  animations, as an unpainted box's are. */
@@ -27682,6 +27744,18 @@ export class HtmlViewNode extends Node {
   }
 
   override opaqueRect(): Rect | null {
+    // a box around it that fades fades all of it, which covers nothing:
+    // core asks only the element, and drew each repaint of a frame in a
+    // half-transparent box over the one before it (WPT's
+    // paint-holding-in-iframe-ancestor-opacity)
+    for (
+      let at = this as unknown as FadedNode | null;
+      at;
+      at = at.parent ?? null
+    ) {
+      const opacity = at.style?.opacity;
+      if (typeof opacity === 'number' && opacity < 1) return null;
+    }
     this._prepare(this._width);
     const tree = this._tree;
     if (!tree || !opaqueCanvas(tree, this._props().embedderScheme)) return null;
@@ -27862,6 +27936,9 @@ export class HtmlViewNode extends Node {
     const run = new ViewTransitionRun(scope);
     const parents = containingGroups(named, flatParentOf);
     const boxes = new Set(named.map((n) => n.box));
+    const foreign = this._holdingForeign(
+      named.filter((n) => !n.pseudo).map((n) => n.el),
+    );
     for (const { name, el, pseudo, box, classes } of named) {
       const others = new Set(boxes);
       others.delete(box);
@@ -27890,6 +27967,7 @@ export class HtmlViewNode extends Node {
         inkY: shot?.inkY ?? 0,
         inkWidth: shot?.inkWidth ?? 0,
         inkHeight: shot?.inkHeight ?? 0,
+        foreign: !pseudo && !!foreign?.has(el),
       };
       run.entries.set(name, {
         name,
@@ -28684,6 +28762,21 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /** The captured elements whose image holds a frame of another origin
+   *  (`_frameForeign`), each frame in that of the nearest around it; null
+   *  for none. */
+  private _holdingForeign(captured: readonly Element[]): Set<Element> | null {
+    let found: Set<Element> | null = null;
+    for (const { el } of this._tree?.embedded ?? []) {
+      let at: Element | null = el;
+      while (at && !captured.includes(at)) at = flatParentOf(at);
+      if (at && !found?.has(at) && this._frameForeign(el!)) {
+        (found ??= new Set()).add(at);
+      }
+    }
+    return found;
+  }
+
   /**
    * A view transition's tree, as the builder makes it (`TransitionTree`):
    * `::view-transition` over the root element, and for each name its group
@@ -28872,7 +28965,36 @@ export class HtmlViewNode extends Node {
       });
     }
     run.endsAt = run.started + end;
-    return { style, groups };
+    // a filter naming an SVG `<filter>` is left off the images of a frame of
+    // another origin, and off what holds them, as it is off the frame itself
+    // (`_frameForeign`): its pixels would be read through it (WPT's
+    // iframe-cross-origin-svg-filter)
+    const now = this._holdingForeign(
+      [...run.entries.values()].flatMap((e) => (e.el && !e.pseudo ? e.el : [])),
+    );
+    const tainted = new Set<string>();
+    for (const entry of run.entries.values()) {
+      if (!entry.old?.foreign && !(entry.el && now?.has(entry.el))) continue;
+      let at: string | null = entry.name;
+      while (at !== null && !tainted.has(at)) {
+        tainted.add(at);
+        at = hosts.get(at) ?? null;
+      }
+    }
+    if (!tainted.size) return { style, groups };
+    const unread = (of: ComputedStyle): ComputedStyle =>
+      of.filter?.some((f) => f.fn === 'url')
+        ? Object.assign(copyStyle(of), { filter: null })
+        : of;
+    for (const g of groups) {
+      if (!tainted.has(g.name)) continue;
+      g.group = unread(g.group);
+      g.pair = unread(g.pair);
+      if (g.children) g.children = unread(g.children);
+      if (g.old) g.old = { ...g.old, style: unread(g.old.style) };
+      if (g.new) g.new = { ...g.new, style: unread(g.new.style) };
+    }
+    return { style: unread(style), groups };
   };
 
   /**
@@ -29341,6 +29463,12 @@ function elementParent(el: Element): Element | null {
 /** Device pixels as a CSS length, for a style the transition writes. */
 function cssPx(device: number, scale: number): string {
   return `${Math.round((device / scale) * 1e4) / 1e4}px`;
+}
+
+/** What `opaqueRect` reads of the nodes around the element. */
+interface FadedNode {
+  parent?: FadedNode | null;
+  style?: { opacity?: unknown };
 }
 
 /** The most pixels a view transition's capture of one element takes: a
