@@ -2360,17 +2360,11 @@ function isSelector(s: string, supports = false): boolean {
           ) {
             return false;
           }
-          // `::picker()` and `::scroll-button()` name what they are of, and
-          // a picker is a select's alone (CSS Forms 1)
-          if (
-            element &&
-            ELEMENT_ARGUMENT.has(lower) &&
-            (!/\S/.test(s.slice(i + 1, end - 1)) ||
-              (lower === 'picker' &&
-                asciiLower(s.slice(i + 1, end - 1).trim()) !== 'select'))
-          ) {
-            return false;
-          }
+          // `::picker()` and `::scroll-button()` name what they are of: a
+          // picker is a select's alone (CSS Forms 1), and a button one
+          // direction's, or `*`, each of them (CSS Overflow 5, 3.2)
+          const of = element ? ELEMENT_ARGUMENT.get(lower) : undefined;
+          if (of && !of.test(s.slice(i + 1, end - 1).trim())) return false;
           i = end;
         } else if (!element && NEEDS_ARGUMENT.has(lower)) return false;
         // and a functional pseudo-element written bare is none (CSS Shadow
@@ -2757,7 +2751,13 @@ const SUPPORTED_ELEMENTS = new Set([
 
 /** The pseudo-elements that name what they are of, and are nothing
  *  without it. */
-const ELEMENT_ARGUMENT = new Set(['picker', 'scroll-button']);
+const ELEMENT_ARGUMENT: ReadonlyMap<string, RegExp> = new Map([
+  ['picker', /^select$/i],
+  [
+    'scroll-button',
+    /^(?:\*|up|down|left|right|(?:block|inline)-(?:start|end)|prev|next)$/i,
+  ],
+]);
 /** The pseudo-elements that are functions alone. */
 const BARE_REFUSED = new Set(['part', 'slotted', 'highlight']);
 
