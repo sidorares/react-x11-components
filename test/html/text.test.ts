@@ -3428,8 +3428,8 @@ metric(
     const { node, result } = await render(
       '<style>body{margin:0} div{font:20px monospace;overflow:hidden;' +
         'white-space:pre;text-overflow:"-"}</style>' +
-        '<div id="a" style="width:10.5ch"><span dir="rtl" style="' +
-        'unicode-bidi:embed"><bdo dir="rtl">ABCD</bdo> 123456</span></div>' +
+        // narrower than the digits and the word in any font's Hebrew
+        '<div id="a" style="width:8.5ch">\u05e9\u05dc\u05d5\u05dd 123456</div>' +
         '<div id="b" style="width:6.5ch;text-emphasis:dot">abcdefghij</div>' +
         '<div id="c" dir="rtl" style="width:6.5ch"><bdo dir="rtl">ABC</bdo> 1234</div>',
     );
