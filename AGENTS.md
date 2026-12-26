@@ -7716,6 +7716,14 @@ closes a way out a DOM binding opens by accident:
   draws as it is, decides no phase, and leaves the target to be sampled
   again after the layout (`STALE_AT`). Anything new that decides a
   scroll-driven animation's phase asks `framing` too.
+  **A page's frame makes that frame itself, before its callbacks**
+  (`updateScrollAnimations`, HTML 8.1.7.3), where a scroll or a layout
+  moved a timeline since: the document's own is on a clock of its own
+  (`animationClock`) and waits up to `PAINT_WAIT_MS` for a paint that is
+  late, while the page's callbacks go on, so on a slow machine two of them
+  ran and read the style before the scroll reached it. Anything new a
+  callback reads that only a document's frame brings up to date is brought
+  there, not waited for.
 - **A page's geometry is in two places, and a read takes the one its
   attribute names.** `getBoundingClientRect` is `elementRect`, drawn
   through every transform and moved by every scroll, a box fixed to the

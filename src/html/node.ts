@@ -19587,6 +19587,42 @@ export class HtmlViewNode extends Node {
     return { reach, own, generated, markers };
   }
 
+  /** Where the document and its pane were as a page's frame last asked
+   *  after its scroll-driven animations (`updateScrollAnimations`). */
+  private _timelinesAt = '';
+
+  /**
+   * The scroll-driven animations brought to where their timelines are, for
+   * a page's frame that has callbacks to run: HTML's rendering update runs
+   * the scroll steps, then updates animations, then runs the animation frame
+   * callbacks (8.1.7.3), so what a callback reads is styled where the scroll
+   * is. The document's own frame does this on a clock of its own, and waits
+   * for a paint that is late (`_makeFrame`), while a page's callbacks go on:
+   * on a slow machine two of them ran, and read the style, before it. So it
+   * is made here and now, whatever paint is owed, and only where a timeline
+   * moved. With a change still to be built there is nothing to do: what
+   * reads a style builds it, at its timelines as they are.
+   */
+  updateScrollAnimations(): void {
+    if (
+      this.destroyed ||
+      !this._animating() ||
+      this._cheap ||
+      this._stale !== Stale.Nothing
+    ) {
+      return;
+    }
+    const pane = this._pane();
+    const at = `${this._geometry} ${pane?.scrollX} ${pane?.scrollY} ${this.abs.width} ${this._viewportHeight()}`;
+    if (at !== this._timelinesAt) {
+      this._timelinesAt = at;
+      this._restyleScrolled();
+    }
+    if (!this._timeline.scrolledOwed()) return;
+    this._disarmFrame();
+    this._counted(() => this._makeFrame(true));
+  }
+
   /** The elements a build that keeps styles styles again, and every one an
    *  animation is under way on: a kept style is one at a time gone by. */
   private _withAnimated(
@@ -21006,11 +21042,12 @@ export class HtmlViewNode extends Node {
     this._frameTimer = null;
     this._frameAt = Infinity;
     if (this.destroyed || !this._animating() || this._cheap) return;
-    this._counted(this._makeFrame);
+    this._counted(() => this._makeFrame());
   };
 
-  /** What a frame of the animations does, timed (`_counted`). */
-  private readonly _makeFrame = (): void => {
+  /** What a frame of the animations does, timed (`_counted`); `atOnce` for
+   *  a page's frame, which waits for no paint (`updateScrollAnimations`). */
+  private readonly _makeFrame = (atOnce = false): void => {
     // an animation no paint has shown for long — nothing draws the
     // document, or not where it is — starts anyway, and runs to its end
     const now = animationClock.now();
@@ -21035,7 +21072,7 @@ export class HtmlViewNode extends Node {
     // window nothing draws, paints nothing, and runs on at that pace.
     const owed = this._owedSince;
     const late = owed >= 0 ? animationClock.now() - owed : 0;
-    if (late >= PAINT_LATE_MS && late < PAINT_WAIT_MS) {
+    if (!atOnce && late >= PAINT_LATE_MS && late < PAINT_WAIT_MS) {
       this._waitingForPaint = true;
       this._frameAt = owed + PAINT_WAIT_MS;
       this._frameTimer = animationClock.arm(
