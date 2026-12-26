@@ -282,6 +282,7 @@ async function scene(
           : null;
       },
       scripts,
+      onLink: (href: string) => void logs.push(`link: ${href}`),
       style: { flexGrow: 1 },
     });
   }
@@ -899,8 +900,8 @@ test('a link whose target holds a newline and a < opens a tab with no name, as _
 });
 
 test('a link whose address is no URL sends its window nowhere, and its document stays', async () => {
-  // WPT's navigate-to-unparseable-url: the window's document was unloaded
-  // for it, and the host handed what no network can load
+  // WPT's navigate-to-unparseable-url: the host was handed an address
+  // no network can load, and the runner's window showed an error page
   const s = await scene(
     pressed(`
       const w = window.open('${APP}one');
@@ -919,8 +920,10 @@ test('a link whose address is no URL sends its window nowhere, and its document 
   );
   await s.press();
   assert.equal(await s.until('stayed'), `${APP}one`);
-  assert.ok(!s.logs.some((l) => l.includes('left')), s.logs.join('\n'));
-  assert.ok(!s.requests.some((r) => r.includes('two')), s.requests.join(' '));
+  assert.ok(
+    !s.logs.some((l) => l.startsWith('link: ') || l.includes('left')),
+    s.logs.join('\n'),
+  );
 });
 
 test('the host hears focus, and closing it by hand tells the opener', async () => {
