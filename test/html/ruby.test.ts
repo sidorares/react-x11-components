@@ -478,6 +478,35 @@ metric(
 );
 
 metric(
+  'a block ruby inside a ruby is a ruby, on the line with what is around it',
+  async () => {
+    // inlinified (CSS Ruby 1, 2.1), a `block ruby`'s outer display is inline
+    // and its inner display is still ruby, as Blink and Gecko compute it.
+    // Left a block, it broke the inline boxes it is in, and the space after
+    // the ruby around it went (WPT's block-ruby-002)
+    const page = (display: string) =>
+      '<div style="font: 20px/1 sans-serif">' +
+      `<ruby>a<rt><span id=t style="display:${display}">b</span></rt></ruby> ` +
+      `<ruby>c<span id=c style="display:${display}">d</span></ruby> ` +
+      '<ruby id=e>e</ruby> <span id=f style="display:inline-block">f</span></div>';
+    const of = async (display: string) => {
+      const { node } = await render(page(display));
+      const el = view(node);
+      const read = (id: string) => {
+        const style = el.computedStyle(findById(el.document, id)!)!;
+        return `${style.display} ${style.rubyKind}`;
+      };
+      const at = { t: read('t'), c: read('c'), x: boxIn(el, 'f').x };
+      cleanup();
+      return at;
+    };
+    const ruby = await of('ruby');
+    assert.deepEqual(ruby, { t: 'inline ruby', c: 'inline ruby', x: ruby.x });
+    assert.deepEqual(await of('block ruby'), ruby);
+  },
+);
+
+metric(
   'a base with nothing in its flow is a line of its strut, the annotation over it',
   async () => {
     // as a base of a no-break space is: Blink and Gecko make an empty base
