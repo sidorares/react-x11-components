@@ -110,8 +110,11 @@ export function interpolateField(
   }
   // a repeatable list is repeated to the length both divide at its ends
   // too, where an animation between two of other lengths is at either
-  if (key === 'backgroundPositions' || key === 'backgroundSizes') {
+  if (key === 'backgroundPositions') {
     return repeatedLists(a, b, (x, y) => mix(x, y, q));
+  }
+  if (key === 'backgroundSizes') {
+    return repeatedLists(a, b, (x, y) => sizeInRange(mix(x, y, q)));
   }
   // a colour that is no legacy sRGB colour, which `colorEnd` hands over
   // as an `oklab()`, runs in Oklab, and is one at either end as well (CSS
@@ -179,6 +182,18 @@ export function interpolateField(
       return typeof a === 'number' && typeof b === 'number'
         ? clamp(a + (b - a) * q, 0, 1)
         : undefined;
+    case 'zoom': {
+      // one of nothing or less is `normal`, as every engine has `zoom: 0`
+      // (CSS Viewport 1, 3; WPT's zoom-interpolation)
+      const zoom = mix(a, b, q);
+      return typeof zoom === 'number' && !(zoom > 0) ? 1 : zoom;
+    }
+    case 'fontSizeAdjust': {
+      const adjust = mix(a, b, q) as { value?: unknown } | null | undefined;
+      return adjust && typeof adjust.value === 'number' && adjust.value < 0
+        ? { ...adjust, value: 0 }
+        : adjust;
+    }
     case 'widthSize':
     case 'heightSize':
     case 'minWidthSize':
@@ -203,6 +218,8 @@ export function interpolateField(
       return maskPositions(a, b, (x, y) => mix(x, y, q));
     case 'borderImage':
       return interpolateBorderImage(a, b, q);
+    case 'backgroundSize':
+      return sizeInRange(mix(a, b, q));
     case 'columnRule':
     case 'rowRule':
       return interpolateGapRule(
@@ -305,6 +322,18 @@ export function interpolateField(
     return Math.max(AT_LEAST_ONE.has(key) ? 1 : -Infinity, Math.round(value));
   }
   return NOT_NEGATIVE.has(key) ? Math.max(0, value) : value;
+}
+
+/** A background's size no smaller than nothing, as an easing that overshoots
+ *  takes one (CSS Backgrounds 3, 2.9: negative values are invalid; WPT's
+ *  background-size-interpolation). */
+function sizeInRange(size: unknown): unknown {
+  if (!Array.isArray(size)) return size;
+  return size.map((side) =>
+    typeof side === 'number'
+      ? Math.max(0, side)
+      : notBelowNothing('width', side),
+  );
 }
 
 /**
@@ -1049,6 +1078,17 @@ const NOT_NEGATIVE = new Set([
   // interpolation saw once #2451 had the property compute
   'containIntrinsicWidth',
   'containIntrinsicHeight',
+  // and the rest whose grammars take nothing below it: `border-spacing`
+  // ran from 0px to 20px at -0.3 to -6px, which drew a table's cells over
+  // one another (WPT's border-spacing-interpolation)
+  'borderSpacing',
+  'borderSpacingY',
+  'tabSize',
+  'scrollPaddingTop',
+  'scrollPaddingRight',
+  'scrollPaddingBottom',
+  'scrollPaddingLeft',
+  'shapeMargin',
 ]);
 
 /**
