@@ -213,6 +213,16 @@ function parentOf(
   return { url: host.url, policy: host.documentReferrerPolicy() };
 }
 
+/** The pane a frame's document scrolls in, read through the members every
+ *  node of core's has. */
+interface FramePane {
+  scale: number;
+  scrollX: number;
+  scrollY: number;
+  root: { scale: number; needsLayout?: boolean } | null;
+  getClientRects(): { x: number; y: number; width: number; height: number }[];
+}
+
 function FrameDocument({
   frame,
   document,
@@ -241,6 +251,12 @@ function FrameDocument({
 }): ReactElement {
   const handle = useHtmlHandle();
   const scroller = useRef<ScrollableNode | null>(null);
+  /** The pane's size as its last layout at a scale left it. */
+  const sized = useRef<{
+    scale: number;
+    width: number;
+    height: number;
+  } | null>(null);
   const host = context.parent.host;
   const outer = context.seams;
   // the frame's own history across the documents it shows, shared by every
@@ -270,28 +286,46 @@ function FrameDocument({
     // its navigation entry would tell of as the frame's
     navigationTiming: host.frameClockOf(document),
     prefetched: false,
-    // the frame's own pane: its size and its scroll, in the page's zoom —
-    // its offsets device pixels, `dpr` of them a CSS pixel, as the page's
-    // are (`viewportOf`)
+    // the frame's own pane, which is drawn at the page's zoom, the frame's
+    // own and any transform's around it: a CSS pixel of its document is a
+    // logical one of the pane's, `scale` device pixels, where a point of the
+    // window is in the window's own (`viewportOf`). `devicePixelRatio` is
+    // the frame's `zoom` alone, by the page's
     viewport: () => {
-      const pane = scroller.current;
+      const { dpr } = outer.viewport();
+      const pane = scroller.current as FramePane | null;
       const box = pane?.getClientRects()[0];
-      const { zoom, dpr } = outer.viewport();
+      if (!pane || !box) {
+        return {
+          width: 0,
+          height: 0,
+          scrollX: 0,
+          scrollY: 0,
+          zoom: 1,
+          dpr: dpr * host.frameZoom(frame),
+          left: 0,
+          top: 0,
+        };
+      }
+      const drawn = pane.scale || dpr;
+      // a new scale is the pane's a layout before its size is
+      const was = sized.current;
+      if (!was || was.scale === drawn || !pane.root?.needsLayout) {
+        sized.current = { scale: drawn, width: box.width, height: box.height };
+      }
+      const zoom = drawn / (pane.root?.scale || drawn);
       return {
-        width: (box?.width ?? 0) / zoom,
-        height: (box?.height ?? 0) / zoom,
-        scrollX: (pane?.scrollX ?? 0) / dpr,
-        scrollY: (pane?.scrollY ?? 0) / dpr,
+        width: sized.current!.width,
+        height: sized.current!.height,
+        scrollX: pane.scrollX / drawn,
+        scrollY: pane.scrollY / drawn,
         zoom,
-        dpr,
-        left: box?.x ?? 0,
-        top: box?.y ?? 0,
+        dpr: dpr * host.frameZoom(frame),
+        left: box.x * zoom,
+        top: box.y * zoom,
       };
     },
-    scrollTo: (x, y) => {
-      const { zoom } = outer.viewport();
-      scroller.current?.scrollTo({ x: x * zoom, y: y * zoom });
-    },
+    scrollTo: (x, y) => scroller.current?.scrollTo({ x, y }),
     // where its `location` goes, its history, its log: the frame's
     // (`frameSeams`)
     ...frameSeams(

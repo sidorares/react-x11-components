@@ -1007,6 +1007,9 @@ test("an @import's layer is ranked where the @import stands, and the sheet it br
     // ahead of the importing sheet's
     '@import "layered-red.css"; @import "green.css" layer;',
     '@import "a-red.css"; @layer b { p { color: #00ff00 } } @layer a {}',
+    // and a `layer()` whose name is none is a media query that never holds,
+    // which leaves the sheet out
+    '@import "green.css"; @import "red.css" layer() screen;',
   ]) {
     const { node } = await render(`<style>${css}</style><p id="p">p</p>`, 400, {
       onResource: (r: { kind: string; url: string }) =>

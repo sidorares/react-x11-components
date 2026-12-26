@@ -1932,7 +1932,23 @@ export class AnimationTimeline {
   private _animationCancelled(el: object, pseudo: string, run: Running): void {
     this._endsHeld.delete(run);
     const was = this._runPhases.get(run);
-    if (!was || was.phase === 'after') return;
+    if (!was) {
+      // no frame has had it in a phase: its element hears nothing of it,
+      // and its object, which a page may hold, that it is cancelled
+      if (!this.eventsHeard?.()) return;
+      this._cssEvents.push({
+        el,
+        pseudo,
+        type: 'cancelled',
+        name: run.name,
+        key: runKey(run),
+        at: this.now,
+        elapsed: 0,
+      });
+      this.onCssEvent?.();
+      return;
+    }
+    if (was.phase === 'after') return;
     this._runPhases.delete(run);
     // where the clock has it now, or where the scroll last had it
     const time =
@@ -2438,7 +2454,10 @@ let transitSeq = 0;
  * is a length and whether it is `normal` (CSS Box Alignment 3, 8.1), and
  * from `normal` to `20px` its length ran from nothing while `normal` went
  * over at once, `6px` at 0.3 where it is `20px` (WPT's css-align
- * row-gap-interpolation and column-gap-interpolation).
+ * row-gap-interpolation and column-gap-interpolation). A line height and a
+ * tab size are each a number and whether it is of pixels, and from `4` to
+ * `14px` a line ran through 7px (WPT's line-height-interpolation,
+ * tab-size-interpolation).
  */
 const HALVES: Readonly<Record<string, readonly string[]>> = {
   containIntrinsicWidth: ['containIntrinsicAutoWidth'],
@@ -2454,11 +2473,18 @@ const HALVES: Readonly<Record<string, readonly string[]>> = {
   textIndent: ['textIndentHanging', 'textIndentEachLine'],
   textIndentHanging: ['textIndent', 'textIndentEachLine'],
   textIndentEachLine: ['textIndent', 'textIndentHanging'],
+  // a number, and whether it is of pixels
+  lineHeight: ['lineHeightIsLength'],
+  lineHeightIsLength: ['lineHeight'],
+  tabSize: ['tabSizeIsLength'],
+  tabSizeIsLength: ['tabSize'],
 };
 
-/** Those of them that are a keyword's: whether the property's value has it,
+/** Those of them that are a keyword's or a unit's: whether the value has it,
  *  which two values have to agree on to add (`addsOnto`). */
 const KEYWORD_HALVES: ReadonlySet<string> = new Set([
+  'lineHeightIsLength',
+  'tabSizeIsLength',
   'containIntrinsicAutoWidth',
   'containIntrinsicAutoHeight',
   'rowGapNormal',
@@ -2611,7 +2637,9 @@ export interface CssEventRecord {
     | 'animationstart'
     | 'animationiteration'
     | 'animationend'
-    | 'animationcancel';
+    | 'animationcancel'
+    // no CSS event: what the animation's object alone hears, as `cancel`
+    | 'cancelled';
   /** The longhand a transition is of, or an animation's name. */
   name: string;
   elapsed: number;

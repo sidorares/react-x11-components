@@ -13,6 +13,7 @@
 // the rest of the window, and nothing of core's focus model is rebuilt here.
 import {
   NON_RENDERED,
+  SVG_NS,
   ShadowRoot,
   attr,
   baseSelectOf,
@@ -24,10 +25,13 @@ import {
   isPickerOpen,
   isPopoverOpen,
   modalBlockerOf,
+  mutationGeneration,
+  namespaceOf,
   shadowRootAround,
   shadowRootOf,
   tagOf,
   topLayerOf,
+  treeGeneration,
 } from './dom.js';
 import type { AnyNode, ChildNode, Element, ParentNode } from './dom.js';
 import {
@@ -91,6 +95,13 @@ export function focusableElement(
     case 'a':
     case 'area':
       if (attr(el, 'href') !== undefined) return true;
+      // a drawing's link may be in SVG 1.1's words (SVG 2, 16.1.5)
+      if (
+        el.attribs['xlink:href'] !== undefined &&
+        namespaceOf(el) === SVG_NS
+      ) {
+        return true;
+      }
       break;
     case 'input':
       if ((attr(el, 'type') ?? '').trim().toLowerCase() === 'hidden') {
@@ -124,6 +135,42 @@ export function focusableElement(
   // is looked for before it is parsed
   return attr(el, 'tabindex') !== undefined && tabIndexOf(el) !== null;
 }
+
+/**
+ * The focusable areas an inline drawing holds, in its order: a link, and
+ * anything with a `tabindex` (SVG 2, 15.6). None of them has a box of the
+ * document's, and whether each is rendered is the caller's to ask. What a
+ * `<foreignObject>` holds is HTML, and none of these.
+ */
+export function drawnFocusables(svg: Element): readonly Element[] {
+  const at = `${mutationGeneration()}|${treeGeneration()}`;
+  const kept = DRAWN_FOCUSABLES.get(svg);
+  if (kept?.at === at) return kept.found;
+  const found: Element[] = [];
+  const walk = (el: Element): void => {
+    for (const child of el.children) {
+      if (!isElement(child)) continue;
+      const attribs = child.attribs;
+      if (
+        (attribs.tabindex !== undefined ||
+          attribs.href !== undefined ||
+          attribs['xlink:href'] !== undefined) &&
+        focusableElement(child)
+      ) {
+        found.push(child);
+      }
+      if (tagOf(child).toLowerCase() !== 'foreignobject') walk(child);
+    }
+  };
+  walk(svg);
+  DRAWN_FOCUSABLES.set(svg, { at, found });
+  return found;
+}
+
+const DRAWN_FOCUSABLES = new WeakMap<
+  Element,
+  { at: string; found: readonly Element[] }
+>();
 
 /**
  * A shadow host's focus delegate (HTML 6.6.3, "focus delegate"), as a press
