@@ -597,7 +597,7 @@ export const HTML_USER_AGENT =
   'Mozilla/5.0 (X11; Linux x86_64) react-x11-components ' +
   '(+https://github.com/sidorares/react-x11-components)';
 
-const ACCEPT = {
+export const ACCEPT = {
   document: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
   // no AVIF: under Node nothing here decodes it, and a server that
   // negotiates sends WebP, PNG or JPEG to a client that does not ask
@@ -1360,6 +1360,7 @@ export class HtmlNetwork {
         ...(sent.body !== undefined && { body: sent.body }),
         signal: sent.signal,
         redirect: sent.redirect,
+        ...(onInterim && { onInterim }),
       });
     if (lenient && unsendable(Object.entries(sent.headers))) {
       return leniently();
@@ -2141,6 +2142,7 @@ export class HtmlNetwork {
     charset: string | null;
     bytes: Uint8Array;
     chunks?: AsyncIterable<Uint8Array>;
+    cached: 'memory' | 'disk' | 'revalidated';
   } {
     this._whole(
       id,
@@ -2156,6 +2158,7 @@ export class HtmlNetwork {
       redirected: false,
       headers: kept.headers,
       charset,
+      cached: via,
     };
     return request.stream
       ? { ...answer, bytes: new Uint8Array(0), chunks: once(kept.bytes) }
@@ -3152,6 +3155,12 @@ export class HtmlNetwork {
     /** The body as it arrives, where the request asked for it so; `bytes`
      *  is then empty. */
     chunks?: AsyncIterable<Uint8Array>;
+    /** Where it was answered from, where that is a cache
+     *  (`FetchResponse.cached`). */
+    cached?: 'memory' | 'disk' | 'revalidated';
+    /** When its first informational response came
+     *  (`FetchResponse.interimAt`). */
+    interimAt?: number;
   }> {
     const scheme = schemeOf(request.url);
     if (scheme !== 'http' && scheme !== 'https') {
@@ -3326,6 +3335,9 @@ export class HtmlNetwork {
     const validators = kept && conditionalHeaders(kept);
     const sent = validators ? { ...headers, ...validators } : headers;
     const requestTime = Date.now();
+    /** Its hops here, of which the page is told when the last one's first
+     *  informational response came. */
+    const clock: ResourceClock = { start: timingNow(), hops: [] };
     let response: ResponseLike;
     try {
       response = await this._paced(request.url, signal, () => {
@@ -3355,6 +3367,7 @@ export class HtmlNetwork {
               ? { streamedBody: true }
               : {}),
             signal: AbortSignal.any([signal, timer.signal]),
+            clock,
           },
           {
             credentials: request.credentials ?? 'same-origin',
@@ -3401,6 +3414,7 @@ export class HtmlNetwork {
       if (timeout !== null) stallClock.disarm(timeout);
     }
     const responseTime = Date.now();
+    const interimAt = clock.hops.at(-1)?.interimAt;
     const entries = [...response.headers.entries()];
     // an unsafe method that worked leaves what was kept of its URL, and of
     // the URLs its answer names on its origin, stale (RFC 9111, 4.4)
@@ -3435,6 +3449,7 @@ export class HtmlNetwork {
       redirected: response.redirected,
       headers: entries,
       charset,
+      ...(interimAt !== undefined && { interimAt }),
     };
     // whether what comes may be kept: a GET's own answer, where neither the
     // page nor its cache mode said not to
@@ -3634,6 +3649,10 @@ export class HtmlNetwork {
        *  activation is behind it (`HtmlNavigationSource`): absent, the
        *  browser's own navigation. */
       source?: HtmlNavigationSource | null;
+      /** Asked of the response as its head arrives: true gives it up, the
+       *  rest of it never read, and throws a `NetworkError`. A window that may
+       *  save nothing (`HtmlPopup.downloads`) refuses what is to be saved. */
+      refuse?: (response: DocumentResponse) => boolean;
     } = {},
   ): Promise<{
     url: string;
@@ -3650,7 +3669,11 @@ export class HtmlNetwork {
     /** Its navigation's Early Hints (`HtmlScripts.earlyHints`). */
     earlyHints?: [string, string][];
   }> {
-    const signal = options.signal ?? new AbortController().signal;
+    const refused = options.refuse ? new AbortController() : null;
+    const signal =
+      options.signal && refused
+        ? AbortSignal.any([options.signal, refused.signal])
+        : (options.signal ?? refused?.signal ?? new AbortController().signal);
     const from = options.source;
     const response = await this.document(
       url,
@@ -3667,6 +3690,10 @@ export class HtmlNetwork {
           }
         : {},
     );
+    if (refused && options.refuse!(response)) {
+      refused.abort();
+      throw new NetworkError(`${response.url} was refused.`, 'ERR_ABORTED');
+    }
     const chunks: Uint8Array[] = [];
     for await (const chunk of response.body) chunks.push(chunk);
     const bytes = concat(chunks);
@@ -4576,11 +4603,25 @@ const PLAYABLE = new Set([
  */
 export type PlatformPlays = (type: string) => boolean | null;
 
-/** Whether a MIME type names its codecs, which a player's yes to makes
- *  `'probably'` rather than `'maybe'`. */
-function namesCodecs(type: string): boolean {
-  return /;\s*codecs\s*=/i.test(type);
+/** The codecs a MIME type names in its `codecs` parameter (RFC 6381), which
+ *  a player's yes to makes `'probably'` rather than `'maybe'`. */
+function codecsNamed(type: string): string[] {
+  const m = /;\s*codecs\s*=\s*(?:"([^"]*)"|([^;\s]*))/i.exec(type);
+  return (m?.[1] ?? m?.[2] ?? '')
+    .split(',')
+    .map((codec) => codec.trim())
+    .filter(Boolean);
 }
+
+/** The codecs macOS's player decodes on every Mac, by how each starts: H.264,
+ *  HEVC, MPEG-4 Part 2, AAC and MP3, AC-3 and its like, ALAC, FLAC, AMR and a
+ *  WAV's PCM. */
+const DECODED =
+  /^(?:avc[13]\.|hvc1|hev1|mp4v\.20|mp4a\.(?:40|67|69|6b)|mp3$|ac-3|ec-3|alac|flac|samr|sawb|1$)/i;
+/** And those that depend on the Mac, AV1, VP9 and Dolby Vision, or that
+ *  name no profile. */
+const DECODED_BY_SOME =
+  /^(?:av01\.|vp09\.|vp9|dvh[1e]|dva[1v]|avc[13]$|mp4[av]$)/i;
 
 /**
  * What a media element's `canPlayType` answers where the platform's player
@@ -4588,8 +4629,10 @@ function namesCodecs(type: string): boolean {
  * hands in what the player says (`platform`, core's `canPlayMediaType`),
  * that decides: `''` where it cannot play the type, `'probably'` where it
  * can and the type names its codecs, `'maybe'` where it names none.
- * Otherwise `'maybe'` for a type it has a reader for — no codec checked —
- * and `''` for the rest. A page asks before it loads a stream (an HLS
+ * Otherwise by its container and its codecs, as every Mac has them: `''`
+ * for a container it has no reader for, or a codec none decodes,
+ * `'probably'` where every one decodes all it names, and `'maybe'` where it
+ * names none or one only some do. A page asks before it loads a stream (an HLS
  * player `MediaSource` supports no type for sets the playlist as the `src`
  * only where this is not `''`), and before it picks one of its sources.
  */
@@ -4601,8 +4644,14 @@ export function canPlayMedia(
   if (!media) return '';
   const plays = platform?.(type) ?? null;
   if (plays === false) return '';
-  if (plays === true) return namesCodecs(type) ? 'probably' : 'maybe';
-  return PLAYABLE.has(media) ? 'maybe' : '';
+  const codecs = codecsNamed(type);
+  if (plays === true) return codecs.length ? 'probably' : 'maybe';
+  if (!PLAYABLE.has(media)) return '';
+  if (!codecs.length) return 'maybe';
+  if (codecs.every((codec) => DECODED.test(codec))) return 'probably';
+  return codecs.every((c) => DECODED.test(c) || DECODED_BY_SOME.test(c))
+    ? 'maybe'
+    : '';
 }
 
 /**
