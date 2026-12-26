@@ -11418,8 +11418,10 @@ export class DomHost {
         if (!c) return '';
         const found: number[] = [];
         this._customWalk(this._node(c), (el) => {
+          // by its local name: a prefix an XML document wrote is no part of it
+          const own = el.namespace === undefined ? el.name : localNameOf(el);
           if (
-            el.name !== local ||
+            own !== local ||
             (el.namespace && el.namespace !== HTML_NAMESPACE)
           ) {
             return;

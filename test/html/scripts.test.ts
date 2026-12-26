@@ -13323,6 +13323,37 @@ test('setHTMLUnsafe and setHTML parse HTML in an XML document, where innerHTML p
   );
 });
 
+test('an element an XML document wrote with a prefix is upgraded by its local name, and :defined from then on', async () => {
+  // WPT's shadow-dom/innerHTML-setter.xhtml, whose `html:custom-el-2` stood
+  // as it was
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'f.onload = function () { var w = f.contentWindow, el = f.contentDocument.getElementById("h"), r = [];' +
+      '  r.push(el.localName, el.matches(":defined"));' +
+      '  w.customElements.define("g-h", class extends w.HTMLElement { constructor() { super(); this.made = "made"; } });' +
+      '  r.push(el.made, el.matches(":defined"));' +
+      '  document.getElementById("out").textContent = r.join("|"); };' +
+      'f.src = "x.xhtml"; document.body.append(f);' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'application/xhtml+xml']],
+        body: '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:x="http://www.w3.org/1999/xhtml"><body><x:g-h id="h"/></body></html>',
+      }),
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'g-h|false|made|true',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a shadow root's innerHTML in an XML document is parsed in its host's namespaces", async () => {
   // DOM's fragment parsing algorithm: a shadow root's context element is its
   // host, so its default namespace and the prefixes in scope there are the
