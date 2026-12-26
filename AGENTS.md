@@ -11970,8 +11970,14 @@ the box whose plane it is on. `placedMatrix` answers such a
 box relative to its parent through where both are drawn (`placedIn3d`), so
 bounds, hit tests and `elementRect` that walk up through the boxes find it
 where it is drawn; where the parent is edge on that has no inverse, and they
-fall back to the box's own flattened transform. Two planes that cross are
-drawn one over the other, where a browser splits them.
+fall back to the box's own flattened transform.
+**Where the depth of two boxes' centres puts them the wrong way round, or
+their planes cross, the planes are sorted for themselves** (`paintOrder` in
+`layout/planes.ts`), and one that crosses another is painted a piece at a
+time, a pixel of the first under the second or the cut shows as a line. A
+piece drawn in perspective is cut on its own surface (`PlaneCut`): through a
+clip that is no rectangle, each of its hundreds of tiles was a mask as large
+as the window, and a hit test of ten presses took 18 seconds.
 A box that preserves 3D and shows the back it hides draws what it holds and
 nothing of its own (`ownBackShown`): what it holds is in its context, each
 with a back of its own, as Chrome has it, where a box that flattens is

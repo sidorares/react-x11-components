@@ -9395,8 +9395,8 @@ what is in it through each box's transform accumulated through the context,
 the furthest first, and `backface-visibility` is asked of that accumulated
 turn, so a card that flips by turning the box its two faces are in shows its
 back.
-Two planes that cross are drawn one over the other, where a browser splits
-them.
+Two planes that cross are split where they do, and three that each overlap
+the next are drawn so, for a context of up to 64 boxes.
 `transform-box` does nothing.
 A form control in a turned or scaled box is mounted where the box was laid
 out, as it is: a widget is a node of its own, which no matrix of the
