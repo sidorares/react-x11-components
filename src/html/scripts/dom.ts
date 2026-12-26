@@ -60429,6 +60429,7 @@ export function installDom(
           // after-transition-skips-restore-when-scrolled)
           const scrolledAt = String(s.ctx.scroll());
           event._scroller = () => {
+            call('targetHeld', s.ctx.doc()._id, '');
             if (
               params.type === 'traverse' &&
               String(s.ctx.scroll()) !== scrolledAt
@@ -60443,6 +60444,14 @@ export function installDom(
         ongoing.transition?.commit(entryNow);
       };
       s.committing = commitNow;
+      // the target element moves as the document is scrolled to its
+      // fragment (HTML 7.4.6.4), which an intercepted navigation is once
+      // it scrolls and not as it commits (WPT's manual-scroll-clears-target)
+      if (event._intercepted) {
+        call('targetHeld', s.ctx.doc()._id, currentOf(s).url);
+      } else if (!params.historyApi) {
+        call('targetHeld', s.ctx.doc()._id, '');
+      }
       let after: (() => void) | void;
       try {
         after = apply(event._intercepted);
