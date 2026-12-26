@@ -1056,7 +1056,7 @@ test("an element's offsetParent is the nearest box around it at another zoom, wh
   // as Blink and WebKit have it (WPT's cssom-view/
   // offsetTop-offsetLeft-with-zoom): what is read is in one zoom's pixels
   const out = await inPage(
-    '<div id="o" style="position:relative;padding:7px 3px">' +
+    '<div id="o" style="position:relative;padding:8px 4px">' +
       '<div id="m"><div id="a" style="zoom:2;margin:0 5px;height:4px"></div></div>' +
       '<div id="z" style="zoom:2;padding:6px"><p id="b" style="margin:0"></p></div></div>',
     `return ['a', 'b'].map(function (id) {
@@ -1067,7 +1067,7 @@ test("an element's offsetParent is the nearest box around it at another zoom, wh
   // `b` is at its parent's zoom, and goes on up to what is positioned
   assert.deepEqual(out, [
     ['m', 5, 0],
-    ['o', 7.5, 11.5].map((n) => (typeof n === 'number' ? Math.round(n) : n)),
+    ['o', 8, 14],
   ]);
 });
 
