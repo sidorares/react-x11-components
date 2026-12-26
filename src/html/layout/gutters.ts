@@ -62,6 +62,10 @@ export interface Gutter {
    *  left. */
   atTop: boolean;
   atLeft: boolean;
+  /** Whether the bar along it, and the one down it, come and go: an `auto`
+   *  one's, with no gutter kept for it. */
+  comesX: boolean;
+  comesY: boolean;
 }
 
 export const NO_GUTTER: Gutter = {
@@ -73,6 +77,8 @@ export const NO_GUTTER: Gutter = {
   y: false,
   atTop: false,
   atLeft: false,
+  comesX: false,
+  comesY: false,
 };
 
 /** A classic bar's thickness in CSS pixels, and a thin one's: Chrome's on
