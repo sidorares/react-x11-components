@@ -83,8 +83,10 @@ async function framed(
   };
 }
 
-/** The page logs what each document said. */
+/** The page logs what each document said. Its frames are one under the other:
+ *  with no fonts, frames on one line are painted one over the other. */
 const HEARS =
+  '<style>iframe { display: block }</style>' +
   '<script>onmessage = function (e) { console.log(e.data); };</script>';
 
 test("a blob a frame made and goes to has the frame's policies, and one the page made and shows there has the page's", async () => {
