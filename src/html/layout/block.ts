@@ -8422,7 +8422,16 @@ export function finishHeight(box: Box, contentHeight: number): void {
   // the root element fills the viewport and the body the root element in a
   // quirks-mode document (`quirkFill`)
   if (specified === null && quirkHeights.any) {
-    const fill = quirkFill(box);
+    let fill = quirkFill(box);
+    // the body from where its margin put it, which one of what it holds may
+    // have collapsed with, as Blink fills it (`CalculateQuirkyBodyMargin
+    // BlockSum`): from its own margin alone, a first paragraph's larger one
+    // made the document that much taller than its window
+    if (fill !== null && !isRootElement(box.el!)) {
+      const down = box.y - box.parent!.contentY;
+      if (Number.isFinite(down))
+        fill = Math.max(0, fill + box.marginTop - down);
+    }
     if (fill !== null) box.height = Math.max(box.height, fill);
   }
   // in a row of columns a spanner ends, its part of that height

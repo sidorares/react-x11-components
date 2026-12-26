@@ -417,6 +417,48 @@ test('a box of no height has no room for a classic bar along its bottom', async 
   assert.deepEqual(sizes(el, 'least'), [100, 20, 100 - BAR, 20 - BAR]);
 });
 
+test('a page that fits its window has no classic bar for a margin that collapsed with its body, nor for what overflows across a box that clips', async () => {
+  // WPT's css-sizing intrinsic-percent-replaced-*, in quirks mode, where
+  // the body fills the window less the margin it came to
+  const bars = async (source: string) => {
+    const { el } = await renderScrolled(source, 200, 400, CLASSIC);
+    const { width, height } = el.viewportBarRoom();
+    cleanup();
+    return [width, height];
+  };
+  const text = '<p style="margin-top:1em">Text</p>';
+  assert.deepEqual(await bars(text), [0, 0]);
+  assert.deepEqual(await bars(`${text}<div style="height:300px"></div>`), [
+    BAR,
+    0,
+  ]);
+  // WPT's contain-size-multicol-002: as tall as nothing, whatever it holds
+  assert.deepEqual(
+    await bars(
+      '<!doctype html><div style="contain:size;column-count:3">' +
+        '<div style="width:50px;height:50px"></div></div>',
+    ),
+    [0, 0],
+  );
+});
+
+test('what a box that clips across alone holds overflows its scroll container down', async () => {
+  // WPT's clip-003
+  const { node } = await render(
+    '<style>body{margin:0}.s{width:50px;height:50px;overflow:auto}' +
+      '.s div{height:50px}.s div div{width:100px;height:100px}</style>' +
+      '<div class="s" id="x"><div style="overflow-x:clip"><div></div></div></div>' +
+      '<div class="s" id="y"><div style="overflow-y:clip"><div></div></div></div>' +
+      '<div class="s" id="both"><div style="overflow:clip"><div></div></div></div>',
+    400,
+    CLASSIC,
+  );
+  const el = view(node);
+  assert.deepEqual(sizes(el, 'x').slice(2), [50 - BAR, 50]);
+  assert.deepEqual(sizes(el, 'y').slice(2), [50, 50 - BAR]);
+  assert.deepEqual(sizes(el, 'both').slice(2), [50, 50]);
+});
+
 test("the viewport's classic bars cover nothing it shows: a sticky box, what is scrolled to and an observer's root stop beside them", async () => {
   // WPT's scrollIntoView-smooth, which came to rest a bar's width short
   const { el } = await renderScrolled(

@@ -42107,6 +42107,9 @@ export function installDom(
     /** Its width and height as the resize steps last saw them, null
      *  before they first did. */
     size: number[] | null;
+    /** And what of it its visual viewport is, less its classic scrollbars,
+     *  where something hears that resized. */
+    shown: number[] | null;
     /** And its device pixels a CSS pixel, which a `zoom` on its frame
      *  changes with its size as it was. */
     dpr: number;
@@ -42132,6 +42135,11 @@ export function installDom(
     }
     return String(call('frameSize', v.doc()._id)).split(' ').map(Number);
   };
+  /** Its visual viewport's: what its classic scrollbars leave of it. */
+  const visualSizeOf = (v: Viewport, size = sizeOf(v)): number[] => {
+    const [width, height] = barRoom(v.doc());
+    return [size[0] - width, size[1] - height];
+  };
   /** Its device pixels a CSS pixel now. */
   const dprOf = (v: Viewport): number =>
     v.frame ? Number(call('frameDpr', v.doc()._id)) || 1 : viewport().dpr;
@@ -42147,6 +42155,7 @@ export function installDom(
       target,
       visual: null,
       size: null,
+      shown: null,
       dpr: 0,
       media: '',
       lists: [],
@@ -42171,6 +42180,7 @@ export function installDom(
    *  is not measured at every frame after. */
   const watchedFrames = new Set<Viewport>();
   const watchViewport = (v: Viewport): void => {
+    if (heard(v.visual, 'resize')) v.shown ??= visualSizeOf(v);
     if (!v.frame) {
       if (v.size === null) {
         v.size = sizeOf(v);
@@ -42316,6 +42326,14 @@ export function installDom(
       // display's, and every browser tells a `resize` for it
       const zoomed = was !== null && v.dpr !== 0 && dpr > 0 && v.dpr !== dpr;
       if (dpr > 0) v.dpr = dpr;
+      // a scrollbar that comes or goes resizes the visual viewport alone
+      const saw = v.shown;
+      const shows = heard(v.visual, 'resize')
+        ? visualSizeOf(v, [width, height])
+        : null;
+      v.shown = shows;
+      const barred =
+        !!saw && !!shows && (saw[0] !== shows[0] || saw[1] !== shows[1]);
       if (was && (was[0] !== width || was[1] !== height || zoomed)) {
         fireTrusted(v.target, 'resize');
         if (v.visual) fireTrusted(v.visual, 'resize');
@@ -42324,7 +42342,7 @@ export function installDom(
         // another size (CSS View Transitions 1, 7.9)
         const active = activeOf(v.doc());
         if (active?._phase === 'animating') sizeMoved(active);
-      }
+      } else if (barred) fireTrusted(v.visual, 'resize');
     });
     if (scrollOwed) tellScroll();
     tellScrolls();
@@ -48523,12 +48541,12 @@ export function installDom(
     _of: Viewport | null = null;
     get width(): number {
       return this._of?.frame
-        ? sizeOf(this._of)[0]
+        ? visualSizeOf(this._of)[0]
         : viewport().width - barRoom(document)[0];
     }
     get height(): number {
       return this._of?.frame
-        ? sizeOf(this._of)[1]
+        ? visualSizeOf(this._of)[1]
         : viewport().height - barRoom(document)[1];
     }
     get offsetLeft(): number {

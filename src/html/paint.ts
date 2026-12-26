@@ -7897,6 +7897,7 @@ function paintContent(
   box: Box,
   options: PaintOptions,
 ): void {
+  if (bars) bars.ran.add(box);
   // a box past a clamp point that is the group of what escapes it paints
   // those and nothing of its own (`escapeGroup`)
   if (CLAMPED.has(box)) {
@@ -8074,6 +8075,11 @@ interface BarsOrder {
   own: Set<Box>;
   /** The containers whose bars have been painted in this paint. */
   painted: Set<Box>;
+  /** The stacking context each container's bars are in the group of. */
+  contexts: Map<Box, Box>;
+  /** The boxes whose content this paint painted, and did not draw from a
+   *  surface kept of them. */
+  ran: Set<Box>;
 }
 
 /** The bars' places in the paint under way (`arrangeBars`), or null. */
@@ -8130,7 +8136,10 @@ function arrangeBars(tree: BoxTree, options: PaintOptions): BarsOrder | null {
           flow: new Map(),
           own: new Set(),
           painted: new Set(),
+          contexts: new Map(),
+          ran: new Set(),
         };
+        order.contexts.set(box, place.context);
         if (place.own) order.own.add(box);
         else {
           const map = place.after ? order.after : order.flow;
@@ -8157,12 +8166,14 @@ function arrangeBars(tree: BoxTree, options: PaintOptions): BarsOrder | null {
 function barsPlace(
   scroller: Box,
   root: Box,
-): { after?: Box; flow?: Box; own?: true } | null {
+): { after?: Box; flow?: Box; own?: true; context: Box } | null {
   // one that is a stacking context of its own paints them in it, over all
   // it holds and under its opacity, its filter, its mask and the like, which
   // are its group's, as Chrome draws them: two scrollers at `opacity: 0`
   // showed their thumbs (WPT's `deferred-timeline-composited`)
-  if (scroller !== root && stacksLayers(scroller)) return { own: true };
+  if (scroller !== root && stacksLayers(scroller)) {
+    return { own: true, context: scroller };
+  }
   // the stacking context it is painted in
   let context: Box | null = null;
   for (let at = scroller.parent; at; at = at.parent) {
@@ -8186,15 +8197,15 @@ function barsPlace(
       }
     }
   }
-  if (last) return { after: last };
+  if (last) return { after: last, context };
   // a container in a layer that is no stacking context — a positioned box
   // of `z-index: auto` — is painted in that layer's flow, after the
   // context's, so its bars go after that flow: after the context's, the
   // layer painted what it scrolls over them
   for (let at = scroller.parent; at && at !== context; at = at.parent) {
-    if (layers.includes(at)) return { flow: at };
+    if (layers.includes(at)) return { flow: at, context };
   }
-  return { flow: context };
+  return { flow: context, context };
 }
 
 /** Paint the bars of containers whose place in the paint order this is. */
@@ -8250,6 +8261,17 @@ function paintScrollBars(
   const stack: [Box, number, number, boolean, boolean][] = [
     [top ?? tree.root, options.originX, options.originY, false, false],
   ];
+  /** Whether the group a container's bars are in was drawn and what is in it
+   *  was not painted: from a surface kept of it, whose picture has them. */
+  const keptWithBars = (box: Box): boolean => {
+    const context = bars?.contexts.get(box);
+    return (
+      !!context &&
+      context !== tree.root &&
+      !bars!.ran.has(context) &&
+      !options.lifted?.has(context)
+    );
+  };
   while (stack.length) {
     const entry = stack.pop()!;
     const box = entry[0];
@@ -8277,10 +8299,12 @@ function paintScrollBars(
       continue;
     }
     // a box's ink is all it holds, clipped or not, and its bars are inside it
+    // and one in a group drawn from a surface kept of it has its bars there
     if (
       isScroller(box) &&
       box.style.visibility === 'visible' &&
       !bars?.painted.has(box) &&
+      !keptWithBars(box) &&
       (turned || inDamage(box.x + ox, box.y + oy, box.width, box.height))
     ) {
       paintBarsOf(ctx, box, ox, oy, scale, options);
