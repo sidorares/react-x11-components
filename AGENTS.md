@@ -15539,9 +15539,9 @@ each annotation level, the base first. So the box tree, the line breaker
 and the intrinsic widths know nothing of ruby; only three things do. A
 column is laid out as any inline-block and then `placeRuby` moves its
 annotations against the edge of what the base holds, its text's own fonts
-and not the ruby's (`baseReach`), and makes it as tall as they reach, after every `layoutAtomic`, the one `layoutOwn` keeps among
-them, which is why it moves each block by how far it is from where it
-goes. `ownBaseline` asks the base for a column's, since its last line is
+and not the ruby's (`baseReach`), and makes it as tall as they reach, after
+every `layoutAtomic`, the one `layoutOwn` keeps among them, which is why it
+moves each block by how far it is from where it goes. `ownBaseline` asks the base for a column's, since its last line is
 an annotation's. And an annotation that is in no ruby is wrapped in one
 (`wrapAnnotations`), but in a column's own blocks (`ANNOTATION_HOLDERS`)
 and in a `ruby-text-container`, or the fix-up wraps its own work for good.

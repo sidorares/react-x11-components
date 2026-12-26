@@ -116,7 +116,10 @@ metric(
         '<ruby><rb style="font-size:0"><i style="display:inline-block;' +
         'width:20px;height:0"></i></rb><rt>a</rt></ruby>' +
         '<ruby><rb><i style="display:inline-block;width:20px;height:50px">' +
-        '</i></rb><rt>a</rt></ruby></p>',
+        '</i></rb><rt>a</rt></ruby>' +
+        // a block of text is as far from it as the text alone (ruby-bidi-003)
+        '<ruby><rb><i style="display:inline-block">漢</i></rb><rt>a</rt></ruby>' +
+        '</p>',
     );
     const columns = columnsIn(boxIn(view(node), 'p')).map(parts);
     const gap = columns.map(({ base, annotations }) => {
@@ -124,11 +127,12 @@ metric(
       const foot = annotations[0].y + annotations[0].height;
       return line.y + line.baseline - foot;
     });
-    const [plain, large, none, tall] = gap;
+    const [plain, large, none, tall, block] = gap;
     assert.ok(plain > 10, `an ascent over the baseline: ${plain}`);
     assert.ok(Math.abs(large - 2 * plain) < 1.5, `${large}, twice ${plain}`);
     assert.ok(Math.abs(none) < 0.5, `on the baseline: ${none}`);
     assert.ok(Math.abs(tall - 50) < 0.5, `over the box: ${tall}`);
+    assert.ok(Math.abs(block - plain) < 1e-6, `${block}, as ${plain}`);
   },
 );
 

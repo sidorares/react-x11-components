@@ -4562,7 +4562,10 @@ function layoutAtomic(
 
 /** How far a ruby base's content reaches above and below the baseline of
  *  its line: each text's font, and each box on the line that is no text. The
- *  base's own font where there is neither. */
+ *  base's own font where there is neither. A block with lines and nothing of
+ *  its own around them, which a `<div>` in a base is inline, reaches as far as
+ *  the text on them, whose leading is no more of the base than bare text's
+ *  is (WPT's ruby-bidi-003). */
 function baseReach(
   base: Box,
   fonts: FontsLike,
@@ -4570,23 +4573,38 @@ function baseReach(
 ): { ascent: number; descent: number } {
   let ascent = -Infinity;
   let descent = -Infinity;
-  const walk = (box: Box) => {
+  // `up` and `down` are how far the first line of the text is above the
+  // base's own, and its last below
+  const walk = (box: Box, up: number, down: number) => {
     for (const child of box.children) {
       if (child.outOfFlow || child.isFloat) continue;
       if (child.kind === 'text') {
         if (!DRAWS.test(child.text)) continue;
         const face = faceExtentOf(fonts, child.style);
-        ascent = Math.max(ascent, face.ascent);
-        descent = Math.max(descent, face.descent);
-      } else if (child.kind === 'inline') walk(child);
-      else if (child.kind !== 'break') {
+        ascent = Math.max(ascent, up + face.ascent);
+        descent = Math.max(descent, down + face.descent);
+      } else if (child.kind === 'inline') walk(child, up, down);
+      else if (
+        child.lines?.length &&
+        !child.replaced &&
+        child.verticalExtra === 0 &&
+        child.style.height === AUTO
+      ) {
+        const [first] = child.lines;
+        const last = child.lines[child.lines.length - 1];
+        walk(
+          child,
+          baseline - first.y - first.baseline,
+          last.y + last.baseline - baseline,
+        );
+      } else if (child.kind !== 'break') {
         const foot = child.y + child.height + child.marginBottom;
         ascent = Math.max(ascent, baseline - child.y + child.marginTop);
         descent = Math.max(descent, foot - baseline);
       }
     }
   };
-  walk(base);
+  walk(base, 0, 0);
   return ascent === -Infinity
     ? faceExtentOf(fonts, base.style)
     : { ascent, descent };
