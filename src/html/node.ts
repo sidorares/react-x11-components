@@ -11020,7 +11020,10 @@ export class HtmlViewNode extends Node {
     // document is (an end-of-body `scrollIntoView` on a `vertical-lr`
     // page, WPT `massive-element-left-of-viewport-*`): keep it until that
     // width lands, then hold it for the reach marker as below
-    if (this._documentWidth <= this._laidOutWidth + 0.5) {
+    if (
+      this._laidOutWidth < 0 ||
+      this._documentWidth <= this._laidOutWidth + 0.5
+    ) {
       this._owedScrollX = x;
       return;
     }
