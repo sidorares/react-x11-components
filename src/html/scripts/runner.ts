@@ -14,7 +14,7 @@
 // deferred ones and modules — once the parse has ended, in document order,
 // then `DOMContentLoaded`, then `load` once `<Html>` says everything the
 // document asked for is in. A document parsed whole before its scripts
-// ran, a frame's, runs all of them in that pass, as if every one were
+// ran, a frame's XML one, runs all of them in that pass, as if every one were
 // `defer` (phase 1's order, docs/prd-html-scripts.md), `async` ones after
 // one that blocks the parser among them. Each waits first for the style
 // sheets a browser would have held it for (`scriptsUnblocked`): those
@@ -401,8 +401,11 @@ export function frameSeams(
         frame,
         to,
         post ?? null,
+        // a followed link's own policy, over its document's
+        source?.referrerPolicy ?? '',
         '',
-        '',
+        // whose policies a local document takes is the running code's to
+        // say, which may be another window's that set this one's `location`
         own
           ? {
               url: own.referrerSourceUrl(),
@@ -708,15 +711,28 @@ export class ScriptRunner {
     // no response of its own, those of the one that made it (CSP 3, 4.2.1;
     // HTML's policy container)
     const local = /^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address);
-    if (initiated) {
+    // a frame's, sent there by another document or showing its blob, those of
+    // that one (HTML 7.4.2.3, "determine navigation params policy container"),
+    // as they stood when it was
+    const container =
+      local && _link
+        ? (this.host.shared.policyContainers.get(document) ?? null)
+        : null;
+    if (container) {
+      this.host.csp.inherit(container);
+    } else if (initiated) {
       this.host.csp.inherit(initiated.csp as PageCsp<unknown>);
     } else if (local && _link) {
       this.host.csp.inherit(_link.parent.host.csp);
+    } else if (/^blob:/i.test(url) && arrival?.initiator) {
+      this.host.csp.inherit(arrival.initiator.csp as PageCsp<unknown>);
     } else if (local && popup?.creatorCsp && slot?.auxiliary) {
       this.host.csp.inherit(popup.creatorCsp);
     } else this.host.csp.addHeaders(headers);
     // and its embedder policy, the same way (HTML 7.1.4)
-    if (initiated && _link) {
+    if (container) {
+      this.host.embedderPolicy = container.embedder;
+    } else if (initiated && _link) {
       this.host.embedderPolicy = initiated.embedderPolicy as EmbedderPolicy;
     } else if (local && _link) {
       this.host.embedderPolicy = _link.parent.host.embedderPolicy;
@@ -1734,8 +1750,8 @@ export class ScriptRunner {
     }
     // inline, it runs only where the document's policies let it (step 19:
     // "Should element's inline behavior be blocked?"): asked as it is
-    // prepared, which in a document parsed whole before its scripts run — a
-    // frame's — is once the scripts before it have run (`_preparedLater`),
+    // prepared, which in a document parsed whole before its scripts run — an
+    // XML frame's — is once the scripts before it have run (`_preparedLater`),
     // or a violation it causes is told before a script before it listens
     const inline =
       request.src === null && scriptUrlOf(request.element) === null;
@@ -1938,7 +1954,10 @@ export class ScriptRunner {
    * otherwise wait for it for good.
    */
   async blocked(element: Element): Promise<void> {
-    if (this._disposed) return;
+    // the view of a frame shown again tells of the script the one before it
+    // was told of
+    if (this._disposed || this._blocking === element) return;
+    this._blocking = element;
     this._parserInserted();
     const at = this._queue.findIndex((q) => q.request.element === element);
     if (at >= 0) {
@@ -1950,9 +1969,12 @@ export class ScriptRunner {
       await this._run(queued, code, true);
       if (this._disposed) return;
     }
+    this._blocking = null;
     this._options.handle.parserResume?.(element);
     this._parserInserted();
   }
+  /** The script the parse waits at while it is fetched and run (`blocked`). */
+  private _blocking: Element | null = null;
 
   /**
    * What constructs the page's custom elements as the parser meets their
@@ -2116,6 +2138,7 @@ export class ScriptRunner {
       };
       return;
     }
+    this.host.completed = true;
     this._advance('complete');
   }
 
