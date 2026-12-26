@@ -186,7 +186,7 @@ function mount(
         ...(rect.clipRadius && { borderRadius: rect.clipRadius }),
         ...(opacity !== undefined && { opacity }),
         // a mount nothing of shows takes no input either
-        pointerEvents: rect.hidden ? 'none' : 'box-none',
+        pointerEvents: rect.hidden || rect.passedOver ? 'none' : 'box-none',
       },
     },
     hx(

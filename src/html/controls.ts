@@ -23,6 +23,7 @@
 import type { Element } from 'domhandler';
 
 import { attr, blockedByModal, tagOf } from './dom.js';
+import { inertTest } from './focus.js';
 import { codeUnitOffsets } from '../internal/text.js';
 import {
   controlValue,
@@ -132,6 +133,8 @@ export interface FieldHighlightLook {
 export interface ControlRect {
   element: Element;
   kind: ReplacedKind;
+  /** Set where the pointer passes over the element (`passedOver`). */
+  passedOver?: true;
   /** The custom highlights a page's `OpaqueRange`s over the field draw in
    *  its widget, the lowest priority first (`HtmlViewNode.fieldHighlights`).
    *  Absent where none does. */
@@ -387,6 +390,17 @@ export interface RangePart {
   opacity?: number;
 }
 
+/**
+ * Whether the pointer passes over an element to what is under it: one of
+ * `pointer-events: none`, or an inert one (HTML 6.3). What is mounted for it,
+ * a widget, a player or a frame's document, is a node of its own over the
+ * document, so it has to be told, where the document's own hit test asks the
+ * element.
+ */
+export function passedOver(box: Box, inert: (el: Element) => boolean): boolean {
+  return box.style.pointerEvents === 'none' || (!!box.el && inert(box.el));
+}
+
 /** The rectangles every control in a laid-out document landed on. `scale`
  *  is the document's device pixels to a CSS one, `placeholderOf` a text
  *  field's `::placeholder` style (`Cascade.placeholderStyle`), and
@@ -408,6 +422,7 @@ export function controlRectsOf(
   partOf?: PartStyles,
 ): ControlRect[] {
   const out: ControlRect[] = [];
+  const inert = inertTest();
   for (const box of tree.controls) {
     if (!box.el) continue;
     if (box.width <= 0 || box.height <= 0) continue;
@@ -435,6 +450,7 @@ export function controlRectsOf(
       colorScheme: box.style.colorScheme,
       ...(accentOf(box.style) && { accent: accentOf(box.style)! }),
       cursor: shownCursor(box.style.cursor, box.replaced),
+      ...(passedOver(box, inert) && { passedOver: true as const }),
       ...((box.replaced === 'input' || box.replaced === 'textarea') &&
         fieldAlign(box.style.textAlign) && {
           textAlign: fieldAlign(box.style.textAlign)!,

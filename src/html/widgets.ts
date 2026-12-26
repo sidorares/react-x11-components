@@ -2364,6 +2364,7 @@ function renderControl(
           // cut to it, and nothing itself: a press beside the widget is the
           // document's
           ...(rect.clip && { overflow: 'hidden', pointerEvents: 'box-none' }),
+          ...(rect.passedOver && { pointerEvents: 'none' }),
         },
       },
       hx(

@@ -91,6 +91,37 @@ const BOXES =
 const LOGS = (types: string[], at = 'document') =>
   `<script>for (const n of ${JSON.stringify(types)}) ${at}.addEventListener(n, (e) => console.log(n + '@' + (e.target.id || e.target.localName)), true);</script>`;
 
+test('the pointer passes over a field, a menu, a frame and a player of pointer-events: none, and over inert ones, to what is under them', async () => {
+  // each is mounted over the document, and took the press whatever the
+  // element said; WPT's pointer-events-none-skip-scroll-in-iframe
+  const p = await page(
+    '<style>body{margin:0}div{height:40px}input,select,iframe{display:block;box-sizing:border-box;margin:0;width:100px;height:40px;border:0}' +
+      '.off{pointer-events:none}</style>' +
+      '<div id="a"><input id="i" class="off"></div><div id="b"><select id="s" class="off"><option>x</select></div>' +
+      '<div id="c"><iframe id="f" class="off" srcdoc="<p>x"></iframe></div><div id="d" inert><input id="n"></div>' +
+      LOGS(['mousedown']) +
+      '<script>onmouseup = (e) => { if (e.clientX > 200) for (const e of [i, s, f, d]) e.className = "", e.inert = false; };</script>',
+  );
+  const pressed = async () => {
+    p.log.length = 0;
+    for (const y of [20, 60, 100, 140]) {
+      await p.move(50, y);
+      await p.press();
+      await p.release();
+    }
+    return p.log.join(' ');
+  };
+  assert.equal(
+    await pressed(),
+    'mousedown@a mousedown@b mousedown@c mousedown@body',
+  );
+  // and the class taken off, which moves and paints nothing
+  await p.move(300, 20);
+  await p.press();
+  await p.release();
+  assert.equal(await pressed(), 'mousedown@i mousedown@s mousedown@n');
+});
+
 test('the boundary events go to what is under the pointer, the pointer’s before the mouse’s, and then the move', async () => {
   const p = await page(
     BOXES +

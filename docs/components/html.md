@@ -13780,6 +13780,9 @@ passes through it to what is, and a box inside it that sets either back
 is still found. A closed menu laid over a page, hidden until it opens,
 takes nothing from the page under it. A box fixed to the viewport is found
 where the scroll draws it, wherever its parent was laid out.
+A form control, a video with controls and a frame are the same, though each is
+mounted over the document: of `pointer-events: none`, or inert, a press and the
+wheel go to what is under them.
 
 **A selection starts in what the press is on.** Selecting asks the same
 hit test, as every browser does (no spec says how a press picks the

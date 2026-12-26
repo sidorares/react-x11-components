@@ -322,7 +322,7 @@ function renderVideo(
         ...(rect.clip && { overflow: 'hidden' }),
         ...(rect.clipRadius && { borderRadius: rect.clipRadius }),
         ...(opacity !== undefined && { opacity }),
-        pointerEvents: rect.controls ? 'box-none' : 'none',
+        pointerEvents: rect.controls && !rect.passedOver ? 'box-none' : 'none',
       },
     },
     hx(
