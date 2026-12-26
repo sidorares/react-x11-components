@@ -2010,7 +2010,7 @@ test('paintOrder leaves an order that is right alone, and sorts and cuts what is
   assert.deepEqual(names(crossed), ['1/', '0', '1/']);
   const across = (i: number) =>
     crossed[i].parts!.flat().map(([x]) => Math.round(x));
-  assert.deepEqual([Math.min(...across(0)), Math.max(...across(0))], [0, 50]);
+  assert.deepEqual([Math.min(...across(0)), Math.max(...across(0))], [0, 51]);
   assert.deepEqual([Math.min(...across(2)), Math.max(...across(2))], [50, 100]);
   // cut by the plane of a box that it is nowhere over: put back together
   const beside = paintOrder(

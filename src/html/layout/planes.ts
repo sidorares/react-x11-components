@@ -156,10 +156,14 @@ function partition(faces: Face[], out: Face[]): void {
     else {
       const far = (at: Point): number => away(by, at);
       const near = (at: Point): number => -away(by, at);
+      // the piece painted first goes a pixel on under the other, or each
+      // covers half of the pixels along the cut and what is behind shows
+      // through as a line
+      const under = Math.hypot(by.p - face.p, by.q - face.q) / by.n;
       back.push({
         ...face,
         points: cutTo(face.points, far),
-        reach: cutTo(face.reach, far),
+        reach: cutTo(face.reach, (at) => far(at) + under),
         cut: true,
       });
       front.push({
