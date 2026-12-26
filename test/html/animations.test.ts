@@ -7262,7 +7262,7 @@ test('a scroll-driven animation that moves its box is sampled again when its scr
   );
   assert.ok(styled > 0, 'a frame samples it where its scroller is now');
   const at = doc.style('a').transform;
-  assert.strictEqual(JSON.stringify(at), JSON.stringify([{ by: [0, 200] }]));
+  assert.deepStrictEqual(at, [{ by: [0, 200], along: 'y' }]);
 });
 
 test("a CSS animation's frames are added onto what is under them as its animation-composition says", async () => {
@@ -7279,7 +7279,11 @@ test("a CSS animation's frames are added onto what is under them as its animatio
   );
   await act();
   const transform = (id: string) => styleOf(node, id).transform;
-  assert.deepStrictEqual(transform('a')?.[0], { by: [100, 0] }, 'added onto');
+  assert.deepStrictEqual(
+    transform('a')?.[0],
+    { by: [100, 0], along: 'x' },
+    'added onto',
+  );
   assert.strictEqual(transform('a')?.length, 2);
   assert.strictEqual(transform('r')?.length, 1, 'and replaced where not');
 });
