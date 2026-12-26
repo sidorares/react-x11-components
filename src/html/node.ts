@@ -325,6 +325,7 @@ import type {
 } from './css/triggers.js';
 import { AUTO, resolve as resolveLen } from './css/values.js';
 import { ScriptAnimations } from './css/scripted.js';
+import { usedColorScheme } from './css/color.js';
 import type {
   ComputedStyle,
   ContentSize,
@@ -2772,8 +2773,26 @@ export class HtmlViewNode extends Node {
     if (this._stale < Stale.Style) this._stale = Stale.Style;
   }
 
+  /**
+   * The scheme the reader prefers as this document is told it: where the page
+   * says which it supports in a `<meta name="color-scheme">`, the one of
+   * those it is shown in (CSS Color Adjust 1, 2.2, w3c/csswg-drafts#13377),
+   * so a page that is dark alone has its `prefers-color-scheme: dark` rules
+   * and its dark images whatever the reader prefers. Firefox answers so.
+   */
+  private _preferredScheme(): 'light' | 'dark' {
+    const preferred = preferredSchemeOf(this._props().look);
+    for (const content of this._source.facts().schemes) {
+      if (usedColorScheme(content)) {
+        return usedColorScheme(content, preferred) ?? preferred;
+      }
+    }
+    return preferred;
+  }
+
   private _deviceLookFor: RootLook | null = null;
   private _deviceLookAt = 0;
+  private _deviceLookScheme: 'light' | 'dark' | null = null;
   private _deviceLookValue: RootLook | null = null;
 
   /** The look with its lengths on the device grid: the theme's font size and
@@ -2783,18 +2802,24 @@ export class HtmlViewNode extends Node {
   private _deviceLook(): RootLook {
     const look = this._props().look;
     const s = this._scale;
+    const scheme = this._preferredScheme();
     if (
       this._deviceLookValue &&
       this._deviceLookFor === look &&
-      this._deviceLookAt === s
+      this._deviceLookAt === s &&
+      this._deviceLookScheme === scheme
     ) {
       return this._deviceLookValue;
     }
+    const told =
+      scheme === preferredSchemeOf(look)
+        ? look
+        : { ...look, preferredScheme: scheme };
     const scaled =
       s === 1
-        ? look
+        ? told
         : {
-            ...look,
+            ...told,
             fontSize: look.fontSize * s,
             controlPadY: look.controlPadY * s,
             controlBorder: look.controlBorder * s,
@@ -2809,6 +2834,7 @@ export class HtmlViewNode extends Node {
           };
     this._deviceLookFor = look;
     this._deviceLookAt = s;
+    this._deviceLookScheme = scheme;
     this._deviceLookValue = scaled;
     return scaled;
   }
@@ -9517,7 +9543,7 @@ export class HtmlViewNode extends Node {
     if (!facts.pictures.length) return null;
     const s = this._scale;
     const props = this._props();
-    const scheme = preferredSchemeOf(props.look);
+    const scheme = this._preferredScheme();
     const reducedMotion = props.reducedMotion ?? false;
     const scripting = props.scripting ?? false;
     const key = `${target}|${viewport}|${s}|${scheme}|${reducedMotion}|${scripting}|${this._source.revision}`;
@@ -9538,7 +9564,7 @@ export class HtmlViewNode extends Node {
       width: target / s,
       height: viewport / s,
       scale: s,
-      scheme: preferredSchemeOf(props.look),
+      scheme: this._preferredScheme(),
       reducedMotion: props.reducedMotion ?? false,
       scripting: props.scripting ?? false,
       decodes: decodesImageType,
@@ -13476,7 +13502,7 @@ export class HtmlViewNode extends Node {
       Math.max(1, Math.floor(width)),
       this._viewportHeight(),
       this._scale,
-      preferredSchemeOf(props.look),
+      this._preferredScheme(),
       props.reducedMotion ?? false,
       props.scripting ?? false,
       displayKey(this.displayShape()),
@@ -13513,7 +13539,7 @@ export class HtmlViewNode extends Node {
     return mediaMatches(
       conditions,
       Math.max(1, Math.floor(width)) / s,
-      preferredSchemeOf(props.look),
+      this._preferredScheme(),
       this._viewportHeight() / s,
       s,
       props.reducedMotion ?? false,
@@ -17633,7 +17659,7 @@ export class HtmlViewNode extends Node {
     return NAMES_SCHEME.test(style.colorSchemeKeywords) ||
       this._cascade?.pageScheme() !== undefined
       ? style.colorScheme
-      : preferredSchemeOf(this._props().look);
+      : this._preferredScheme();
   }
 
   /** A size container's content box as the last layout left it, in CSS

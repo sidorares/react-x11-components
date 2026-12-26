@@ -887,6 +887,28 @@ test("color-scheme: normal is the scheme the page's meta gives, on any element, 
   assert.strictEqual(await scheme(''), 'light', "with no meta, the palette's");
 });
 
+test("a page's meta color-scheme is what prefers-color-scheme answers, where it leaves the reader's out", async () => {
+  // CSS Color Adjust 1, 2.2, w3c/csswg-drafts#13377, and WPT's
+  // prefers-color-scheme-meta-dark
+  const colour = async (content: string, palette: 'light' | 'dark') => {
+    const { node } = await render(
+      `<meta name="color-scheme" content="${content}">` +
+        '<style>p{color:#000001}@media (prefers-color-scheme:dark)' +
+        '{p{color:#000002}}</style><p id="p">x</p>',
+      400,
+      { preferredColorScheme: palette },
+    );
+    return (boxOf(view(node), 'p') as unknown as { style: ComputedStyle }).style
+      .color;
+  };
+  assert.strictEqual(await colour('dark', 'light'), '#000002');
+  assert.strictEqual(await colour('only light', 'dark'), '#000001');
+  assert.strictEqual(await colour('light dark', 'dark'), '#000002');
+  assert.strictEqual(await colour('dark light', 'light'), '#000001');
+  assert.strictEqual(await colour('normal', 'dark'), '#000002');
+  assert.strictEqual(await colour('sepia', 'dark'), '#000002');
+});
+
 test('a document whose canvas is opaque says so to core, and only then', async () => {
   // A page with a background of its own was drawn over the window's
   // ground and the background of every box around the element, each
