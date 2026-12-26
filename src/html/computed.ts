@@ -2336,7 +2336,7 @@ function contentItemsText(content: ContentItem[]): string {
         case 'url':
           return urlText(item.url);
         case 'gradient':
-          return item.image.text;
+          return backgroundImageText(item.image.text);
         case 'attr':
           return `attr(${item.name})`;
         case 'counter':
