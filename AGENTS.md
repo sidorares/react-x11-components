@@ -15768,6 +15768,11 @@ makes the room and keeps the marks by their `LineText`
 (`EMPHASIS_MARKS`) for paint. `ruby-position`, `ruby-align` and
 `text-emphasis-style` are read from the passive records, though they are
 laid out by.
+**A part is centred until its line says otherwise** (`spreadApart`,
+`ruby-align: space-around`, the initial value): how many places share the room
+is known once the line is made (`sharesOnLine`), so it is made again, in the
+`RUBY_SPREAD` style's alignment and short of the column by a share. The block
+has that style for that call alone, so nothing may keep it.
 
 **What a ruby holds is inlinified as its style is computed** (`inlinify`,
 after `blockify`; CSS Ruby 1, 2.1): a block an inline-block, a table and a
