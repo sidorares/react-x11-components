@@ -868,6 +868,17 @@ export class AnimationTimeline {
     return any;
   }
 
+  /** Whether a scroll or a layout moved the timeline of a scroll-driven
+   *  animation since a frame last sampled it (`restyleScrolled`). */
+  scrolledOwed(): boolean {
+    for (const targets of this._targets.values()) {
+      for (const target of targets.values()) {
+        if (target.scrolled && target.next === 0) return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * The CSS animations under way, each its element, its pseudo-element (''
    * for the element's own), its place in its `animation-name` list, its
@@ -2495,6 +2506,10 @@ function keptCurrentColor(
   now: Record<string, unknown>,
   field: string,
 ): boolean {
+  // a gap's rule has its colour in it, and is the same with the keyword in it
+  if (field === 'columnRule' || field === 'rowRule') {
+    return !!was && same(was[field], now[field]);
+  }
   return (
     field !== 'color' &&
     was?.[field] === 'currentColor' &&

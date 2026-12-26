@@ -258,6 +258,7 @@ import {
   combinedMarkerRun,
   advanceOf,
   fontOf,
+  TAB_ORIGINS,
 } from './inline.js';
 import type {
   DocumentRun,
@@ -281,7 +282,7 @@ import {
   svgShapeSubpaths,
 } from '../css/motion.js';
 import type { TextRun } from '../../richtext/index.js';
-import { forgetGridItem } from './css-grid.js';
+import { forgetGridItem, subgridsColumns } from './css-grid.js';
 import {
   columnLines,
   forgetMaxContent,
@@ -4181,10 +4182,18 @@ function layoutInlineContent(
     firstLine && ctx.firstLineStyler && setsFonts(firstLine, box.style)
       ? { style: firstLine, styler: ctx.firstLineStyler }
       : undefined;
-  let result = layoutInline(
-    box,
-    restyled ? { ...options, firstLineStyle: restyled } : options,
-  );
+  const lay = () =>
+    layoutInline(
+      box,
+      restyled ? { ...options, firstLineStyle: restyled } : options,
+    );
+  let result = lay();
+  // a tab in a ruby on these lines, laid out again from where its line has
+  // it; where a float was placed with them they are left as they came
+  for (let round = 0; round < 4 && !floated; round += 1) {
+    if (!placeRubyTabs(box, ctx, result, contentWidth)) break;
+    result = lay();
+  }
   if (
     firstLine &&
     !restyled &&
@@ -4627,6 +4636,73 @@ function sizeAtomics(box: Box, ctx: LayoutContext, contentWidth: number): void {
     resolveEdges(child, contentWidth);
     layoutAtomic(child, ctx, contentWidth);
   }
+}
+
+/** Whether a ruby column's base holds a tab its white space keeps, in it or
+ *  in a ruby in it. Kept by the box, whose text is one for its life. */
+const RUBY_TABS = new WeakMap<Box, boolean>();
+function rubyTabbed(base: Box): boolean {
+  let tabbed = RUBY_TABS.get(base);
+  if (tabbed === undefined) {
+    tabbed = false;
+    const stack = [...base.children];
+    while (!tabbed && stack.length) {
+      const at = stack.pop()!;
+      if (at.kind === 'text') {
+        const { whiteSpace } = at.style;
+        tabbed =
+          (whiteSpace === 'pre' || whiteSpace === 'pre-wrap') &&
+          at.text.includes('\t');
+        continue;
+      }
+      const ruby = RUBY_COLUMNS.get(at);
+      if (ruby) stack.push(...ruby.base.children);
+      else if (at.kind === 'inline') stack.push(...at.children);
+    }
+    RUBY_TABS.set(base, tabbed);
+  }
+  return tabbed;
+}
+
+/**
+ * The ruby columns of a block's lines whose bases hold a tab, laid out
+ * again with the stops of the line they are on (CSS Text 3, 4.2, whose tab
+ * stops are the block container's): a column is an atomic inline here, laid
+ * out before the line places it, from whose own start its tabs were set
+ * (WPT's ruby-tab-in-base-001 to -003). Whether any moved, and the lines are
+ * to be made again.
+ */
+function placeRubyTabs(
+  block: Box,
+  ctx: LayoutContext,
+  result: InlineResult,
+  contentWidth: number,
+): boolean {
+  let moved = false;
+  const rtl = block.style.direction === 'rtl';
+  for (const line of result.lines) {
+    for (const placed of line.atomics) {
+      const column = placed.box;
+      const base = RUBY_COLUMNS.get(column)?.base;
+      if (!base || !rubyTabbed(base)) continue;
+      // from the edge the block's own stops are counted from to the base's
+      const within = rtl
+        ? contentWidth -
+          placed.x -
+          (base.contentX + base.contentWidth - column.x)
+        : placed.x + base.contentX - column.x;
+      const origin = (TAB_ORIGINS.get(block) ?? 0) + within;
+      if (!Number.isFinite(origin)) continue;
+      if (Math.abs((TAB_ORIGINS.get(base) ?? 0) - origin) < 1e-6) continue;
+      TAB_ORIGINS.set(base, origin);
+      LAID_OWN.delete(column);
+      forgetSizes(base);
+      resolveEdges(column, contentWidth);
+      layoutAtomic(column, ctx, contentWidth);
+      moved = true;
+    }
+  }
+  return moved;
 }
 
 /** An inline-level box that lays out as a block inside: `inline-block`, a
@@ -5177,7 +5253,10 @@ export function layoutSubtree(
     // and a grid measured is its tracks at their narrowest, which a least
     // width of its own would stretch: they are no contribution of its own,
     // and what they come to is asked of what is around it
-    if (measuring && box.style.grid) {
+    // and a subgrid of its grid's columns is as wide as its area, whatever
+    // limits it has of its own there (CSS Grid 2, 9; WPT's
+    // subgrid-stretch)
+    if ((measuring && box.style.grid) || subgridsColumns(box)) {
       borderBox = Math.max(width, box.horizontalExtra);
     } else if (box.kind !== 'table-cell') {
       borderBox = clampWidth(box, width, base, measuring ? undefined : ctx);
@@ -13637,7 +13716,8 @@ function positionedIn(
   const table =
     box.kind === 'table' || (framed.any && FRAMES.get(box)?.kind === 'table');
   const fits = table;
-  const fitsDown = fits && style.alignSelf !== 'stretch';
+  const fitsDown =
+    fits && (style.alignSelf !== 'stretch' || style.alignSelfText === 'normal');
   const fitsAcross = fits && style.justifySelf !== 'stretch';
   const between =
     top !== null && bottom !== null && (alignY ? alignY.stretch : !fitsDown)
@@ -14179,8 +14259,11 @@ function selfAligned(
   container: ComputedStyle | null = null,
 ): SelfAligned | null {
   const style = box.style;
-  const value = down ? style.alignSelf : style.justifySelf;
   const text = down ? style.alignSelfText : style.justifySelfText;
+  // `normal` said outright is laid out as `stretch` outside a grid
+  // (`settleAlign`), and in a `position-area` is none
+  const value =
+    text === 'normal' ? 'normal' : down ? style.alignSelf : style.justifySelf;
   const anchorCentre = anchoring?.centre
     ? down
       ? anchoring.centre.y
@@ -15156,7 +15239,30 @@ function inlineContainingBlock(
     x = Math.min(first.x, last.x);
     width = Math.max(first.x + first.width, last.x + last.width) - x;
   }
-  return { x, y: first.y, width, height: last.y + last.height - first.y };
+  return { x, width, ...acrossLines(first, last) };
+}
+
+/**
+ * How far down its block's lines an inline containing block reaches: from
+ * the top of its first fragment to the bottom of its last — or the other
+ * way up in a `vertical-lr` frame, whose lines were put back across the page
+ * in the frame's other direction (`reflectFrame`), so that its first line is
+ * the lowest. Read as running down there too, a box across two lines was a
+ * line of nothing between them (WPT's css-position/
+ * position-absolute-in-inline-vertical-lr).
+ */
+function acrossLines(
+  first: CbRect,
+  last: CbRect,
+): { y: number; height: number } {
+  const [top, bottom] =
+    last.y < first.y && last.y + last.height < first.y + first.height
+      ? [last, first]
+      : [first, last];
+  return {
+    y: top.y,
+    height: Math.max(0, bottom.y + bottom.height - top.y),
+  };
 }
 
 /**
@@ -15213,12 +15319,7 @@ function brokenContainingBlock(
     x = Math.min(first.x, last.x);
     width = Math.max(first.x + first.width, last.x + last.width) - x;
   }
-  return {
-    x,
-    y: first.y,
-    width,
-    height: Math.max(0, last.y + last.height - first.y),
-  };
+  return { x, width, ...acrossLines(first, last) };
 }
 
 /** How far an inline box's padding box reaches across a line, left and
