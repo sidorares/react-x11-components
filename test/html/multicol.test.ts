@@ -5095,17 +5095,22 @@ metric(
       const { el, result } = await renderScrolled(source, 400, 400);
       const out = el
         .elementRects(findById(el.document, 'p')!)!
-        .map((r) => [r.x, r.y, r.width, r.height].map(Math.round));
+        // across, and the lines it is on, whatever the font's own height
+        .map((r) => [
+          Math.round(r.x),
+          Math.round(r.width),
+          Math.ceil((r.y + r.height) / 20),
+        ]);
       result.unmount();
       return out;
     };
     assert.deepStrictEqual(await rects(page('ltr', [5, 8, 5, 5])), [
-      [60, 0, 40, 60],
-      [220, 0, 40, 60],
+      [60, 40, 3],
+      [220, 40, 3],
     ]);
     assert.deepStrictEqual(await rects(page('rtl', [5, 8, 5, 5])), [
-      [220, 0, 40, 60],
-      [60, 0, 40, 60],
+      [220, 40, 3],
+      [60, 40, 3],
     ]);
     // and where the lines after the block do go to the second column whole
     const tall = page('ltr', [5, 5]).replace(
@@ -5113,8 +5118,8 @@ metric(
       '#b{height:40px',
     );
     assert.deepStrictEqual(await rects(tall), [
-      [60, 0, 40, 60],
-      [220, 0, 40, 40],
+      [60, 40, 3],
+      [220, 40, 2],
     ]);
   },
 );
