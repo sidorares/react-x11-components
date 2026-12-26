@@ -814,6 +814,23 @@ test('an arc from 0 to a whole turn anticlockwise is a circle, a stop of no lega
   assert.deepEqual(missing, ['TypeError', 'TypeError', 2]);
 });
 
+test('a filled ring is as round as the circle a wide pen strokes', async () => {
+  // WPT's 2d.strokeStyle.gradient.arc: a filled curve was cut into chords a
+  // quarter of a pixel off it, a polygon up to 61 levels from the stroke
+  const worst = (await inPage(
+    `c.width = 200; c.height = 200;
+     x.lineWidth = 20; x.beginPath(); x.arc(100, 100, 60, 0, 2 * Math.PI); x.stroke();
+     var stroked = x.getImageData(0, 0, 200, 200).data;
+     x.clearRect(0, 0, 200, 200);
+     x.beginPath(); x.arc(100, 100, 70, 0, 2 * Math.PI); x.arc(100, 100, 50, 0, 2 * Math.PI, true); x.fill();
+     var filled = x.getImageData(0, 0, 200, 200).data;
+     var worst = 0;
+     for (var i = 3; i < filled.length; i += 4) worst = Math.max(worst, Math.abs(filled[i] - stroked[i]));
+     return worst;`,
+  )) as number;
+  assert.ok(worst > 0 && worst <= 16, `${worst} levels apart`);
+});
+
 test('a sprite drawn at a device scale, clipped, is the copy the general path makes', async () => {
   // a page at 2x draws a bitmap its own size through scale(2), under a
   // rounded clip: a row copy, which is every pixel the resampling path

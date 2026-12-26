@@ -401,8 +401,11 @@ export function frameSeams(
         frame,
         to,
         post ?? null,
+        // a followed link's own policy, over its document's
+        source?.referrerPolicy ?? '',
         '',
-        '',
+        // whose policies a local document takes is the running code's to
+        // say, which may be another window's that set this one's `location`
         own
           ? {
               url: own.referrerSourceUrl(),
@@ -701,22 +704,38 @@ export class ScriptRunner {
         : /^about:(blank|srcdoc)\b/.test(address) && _link
           ? _link.parent.host.documentReferrerPolicy()
           : referrerPolicyOfHeaders(headers);
-    if (_link?.frame) this.host.frameParent = _link.parent.host;
+    if (_link?.frame) {
+      this.host.frameParent = _link.parent.host;
+      this.host.holdViolations(true);
+    }
     // the rule sets a top-level document's response names
     if (!_link) this.host.speculationRulesHeader(headers);
     // its Content Security Policies: its response's, or, for a document of
     // no response of its own, those of the one that made it (CSP 3, 4.2.1;
     // HTML's policy container)
     const local = /^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address);
-    if (initiated) {
+    // a frame's, sent there by another document or showing its blob, those of
+    // that one (HTML 7.4.2.3, "determine navigation params policy container"),
+    // as they stood when it was
+    const container =
+      local && _link
+        ? (this.host.shared.policyContainers.get(document) ?? null)
+        : null;
+    if (container) {
+      this.host.csp.inherit(container);
+    } else if (initiated) {
       this.host.csp.inherit(initiated.csp as PageCsp<unknown>);
     } else if (local && _link) {
       this.host.csp.inherit(_link.parent.host.csp);
+    } else if (/^blob:/i.test(url) && arrival?.initiator) {
+      this.host.csp.inherit(arrival.initiator.csp as PageCsp<unknown>);
     } else if (local && popup?.creatorCsp && slot?.auxiliary) {
       this.host.csp.inherit(popup.creatorCsp);
     } else this.host.csp.addHeaders(headers);
     // and its embedder policy, the same way (HTML 7.1.4)
-    if (initiated && _link) {
+    if (container) {
+      this.host.embedderPolicy = container.embedder;
+    } else if (initiated && _link) {
       this.host.embedderPolicy = initiated.embedderPolicy as EmbedderPolicy;
     } else if (local && _link) {
       this.host.embedderPolicy = _link.parent.host.embedderPolicy;
@@ -1426,6 +1445,8 @@ export class ScriptRunner {
           : Reflect.get(page, key),
     });
     made = this._seatFor(document, url, frame, standIn).runner;
+    // its scripts run as they are written, before what comes after them
+    made.host.holdViolations(false);
     return made;
   }
 
@@ -2030,6 +2051,7 @@ export class ScriptRunner {
         if (this._disposed) return;
         await this._run(queued, code, true);
       }
+      this.host.holdViolations(false);
     }
     this._queue = [];
     // the frames the markup has load once the scripts the parser met have

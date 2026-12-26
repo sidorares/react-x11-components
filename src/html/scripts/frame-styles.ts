@@ -9,7 +9,7 @@
 // (`DomHost._policedBefore`).
 import * as DomUtils from 'domutils';
 import type { AnyNode, Document, Element } from 'domhandler';
-import { treeGeneration } from '../dom.js';
+import { outermostHost, treeGeneration } from '../dom.js';
 import type { StyleGate } from '../dom.js';
 import { PageCsp } from './csp-host.js';
 import type { CspSeams } from './csp-host.js';
@@ -28,7 +28,7 @@ export interface FrameStyleSeams extends CspSeams<Element> {
   /** The response the document came in, whose policies it holds. */
   headers: readonly (readonly [string, string])[];
   /** The policies of the document that made it, where it is local. */
-  inherited: PageCsp<unknown> | null;
+  inherited: Pick<PageCsp, 'policies' | 'upgradeInherited'> | null;
   /** An element's nonce, as the host keeps it. */
   nonceOf(el: Element): string;
   /** The `style` attribute the page's CSSOM last wrote there, which the
@@ -114,8 +114,10 @@ export class FrameStylePolicies {
    *  document inherited or its response brought, or a `<meta>` before it. */
   private _policedBefore(el: Element): boolean {
     if (this._fromStart) return true;
+    // in a shadow tree it is where its host is, as in a realm's own document
+    const stands = outermostHost(el);
     return this._metas.some(
-      (meta) => DomUtils.compareDocumentPosition(meta, el) & 2,
+      (meta) => DomUtils.compareDocumentPosition(meta, stands) & 2,
     );
   }
 

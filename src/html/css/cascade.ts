@@ -54,7 +54,6 @@ import {
   attr,
   classAnimated,
   classOf,
-  ADJUSTED_FOREIGN_ATTRIBUTES,
   attributeName,
   flatParentOf,
   isDefinedElement,
@@ -2966,10 +2965,10 @@ const MIXED_ATTRIBUTE = /\[[ \t\n\r\f]*[^\]=~|^$*"' \t\n\r\f]*[A-Z]/;
 /**
  * The test of an attribute selector with a capital in its name, as the inside
  * of its brackets, in an HTML document (Selectors 4, 6.6): the name is in
- * lower case to an HTML element, and as it is written to any other, on which
- * a script's `setAttribute('viewBox')` keeps its case. What HTML's parser
- * made of a drawing keeps its names in lower case here, and has the name it
- * adjusts to (13.2.6.5). css-select has one name for both, in lower case.
+ * lower case to an HTML element, and as it is written to any other, whose
+ * attributes keep their case: a script's `setAttribute('viewBox')`, and what
+ * HTML's parser adjusts on a drawing (`adjustAttributes`). css-select has
+ * one name for both, in lower case.
  */
 function mixedCaseAttribute(inside: string): (el: Element) => boolean {
   const start = inside.search(/[^ \t\n\r\f]/);
@@ -2997,10 +2996,7 @@ function mixedCaseAttribute(inside: string): (el: Element) => boolean {
     const { attribs } = el;
     if (!(lower in attribs) && !(name in attribs)) return false;
     const html = namespaceOf(el) === HTML_NAMESPACE;
-    const adjusted =
-      el.namespace === undefined &&
-      ADJUSTED_FOREIGN_ATTRIBUTES.get(lower) === name;
-    held = attribs[html || (adjusted && !(name in attribs)) ? lower : name];
+    held = attribs[html ? lower : name];
     return held !== undefined && (html ? ofHtml : ofOthers)(el);
   };
 }
@@ -14475,7 +14471,9 @@ export class Cascade {
     const scripts = this.scripts?.empty === false ? this.scripts : null;
     const vars =
       !index.size && !geometry
-        ? !!scripts?.within(root) || drawingVars(root, byId)
+        ? !!scripts?.within(root) ||
+          drawingVars(root, byId) ||
+          this._drawsWebFamily(root, byId)
         : true;
     if (!vars) return null;
     // and the custom properties a rule sets on an element in it, where the
@@ -14578,7 +14576,17 @@ export class Cascade {
                 INLINE_FONT.test(inline))) ||
             clipsToShape(el) ||
             !!scripts?.has(el));
-        if (!ruled && !placed && !presented && !inlineVars && !moves) {
+        // a family of the document's, which `SvgView` would hand the text
+        // engine by a name nobody has (`FontFamilies.map`)
+        const family = el === root ? null : webFamily(el, this._families);
+        if (
+          !ruled &&
+          !placed &&
+          !presented &&
+          !inlineVars &&
+          !moves &&
+          !family
+        ) {
           each(el, null);
           continue;
         }
@@ -14619,7 +14627,19 @@ export class Cascade {
             only: -1,
           });
         }
-        if (candidates.length || inlineVars || moves) {
+        if (family && family !== 'style') {
+          candidates.push({
+            origin: Origin.Presentation,
+            context: tree.depth,
+            tree: tree.root,
+            layer: null,
+            specificity: 0,
+            order: 0,
+            declarations: family,
+            only: -1,
+          });
+        }
+        if (candidates.length || inlineVars || moves || family) {
           if (inline) {
             pushInlineShapes(candidates, inline, tree.depth, tree.root);
           }
@@ -15126,6 +15146,32 @@ export class Cascade {
       if (done.into) (used ??= new Map()).set(use, done.into);
     }
     return of || used ? { of: of ?? NO_SHAPES, used, key } : null;
+  }
+
+  /** Whether a drawing, or what a `<use>` in it draws, sets text in a family
+   *  of the document's by an attribute or a `style` (`webFamily`). */
+  private _drawsWebFamily(
+    root: Element,
+    byId: (id: string) => Element | null,
+  ): boolean {
+    if (!this._families?.mayName) return false;
+    const stack: Element[] = [root];
+    const seen = new Set<Element>();
+    for (let el = stack.pop(); el; el = stack.pop()) {
+      if (el !== root && webFamily(el, this._families)) return true;
+      if (isUse(el)) {
+        const id = useHref(el);
+        const target = id === null ? null : byId(id);
+        if (target && !seen.has(target)) {
+          seen.add(target);
+          stack.push(target);
+        }
+      }
+      for (const child of el.children) {
+        if (child.type === 'tag') stack.push(child as Element);
+      }
+    }
+    return false;
   }
 
   /** `ShapeNeeds`, and each such rule's own (`IndexedRule.needs`). */
@@ -16957,6 +17003,27 @@ function compositionsOf(
   const written = style.passive['animation-composition'];
   if (!written || written === 'replace') return [];
   return written.split(', ') as ('replace' | 'add' | 'accumulate')[];
+}
+
+/** A `font` or a `font-family` in a `style` attribute. */
+const INLINE_FAMILY = /(?:^|[;\s])font(?:-family)?\s*:/i;
+
+/** The family of the document's an element of a drawing may name: its
+ *  `font-family` attribute as a declaration, or `'style'` for one its
+ *  `style` does; null for neither. */
+function webFamily(
+  el: Element,
+  families: FontFamilies | null,
+): Declaration[] | 'style' | null {
+  if (!families?.mayName) return null;
+  const said = el.attribs['font-family'];
+  if (said && !hasVar(said) && families.mayName(said)) {
+    return parseDeclarations(`font-family:${said}`);
+  }
+  const style = el.attribs.style;
+  return style && INLINE_FAMILY.test(style) && families.mayName(style)
+    ? 'style'
+    : null;
 }
 
 /** The geometry properties whose attributes every bare number of is a
