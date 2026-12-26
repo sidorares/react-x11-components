@@ -67,6 +67,44 @@ test("a positioned element's group is drawn over those of the elements after it"
   page.result.unmount();
 });
 
+test('a transition whose animations are over goes at the next rendering update', async () => {
+  // it went at the end of the update that found them over, so a task after
+  // that found no transition, and `finished` was heard before it (WPT's
+  // finished-promise-defers-cleanup)
+  const page = await scriptedPage(
+    `<style>#t { width: 20px; height: 20px; view-transition-name: t }
+       ::view-transition-group(*), ::view-transition-old(*),
+       ::view-transition-new(*) { animation-duration: 0s }</style>
+     <div id="t"></div>
+     <script>
+       function there() {
+         return getComputedStyle(document.documentElement,
+           '::view-transition').width !== 'auto';
+       }
+       onload = function () {
+         var t = document.startViewTransition(function () {});
+         t.ready.then(function () {
+           requestAnimationFrame(function () {
+             setTimeout(function () {
+               console.log('task ' + (document.activeViewTransition === t) + ' ' + there());
+               requestAnimationFrame(function () { console.log('frame'); });
+               t.finished.then(function () {
+                 console.log('finished ' + document.activeViewTransition + ' ' + there());
+               });
+             }, 0);
+           });
+         });
+       };
+     </script>`,
+  );
+  await page.until('frame');
+  assert.deepEqual(
+    page.logs.map((line) => line.replace(/^log: /, '')),
+    ['task true true', 'finished null false', 'frame'],
+  );
+  page.result.unmount();
+});
+
 test("a scope's ::view-transition is drawn over what in the scope has a z-index", async () => {
   const page = await scriptedPage(
     `<style>
@@ -360,6 +398,44 @@ test("a frame's view transition lets what is under the frame show where its docu
   await page.until('ready');
   assert.equal(await colourAt(page, 50, 50), '#0000ff');
   page.result.unmount();
+});
+
+test("a filter naming an SVG filter is left off a transition's images of a frame of no origin of the page's", async () => {
+  // WPT's iframe-cross-origin-svg-filter: its pixels would be read through it
+  const shown = async (sandbox: string) => {
+    const page = await scriptedPage(
+      `<style>
+         html { view-transition-name: none }
+         body { margin: 0 }
+         iframe { position: absolute; left: 20px; top: 20px; width: 60px;
+                  height: 60px; border: 0; view-transition-name: frame }
+         ::view-transition { background: #ffffff }
+         ::view-transition-group(frame) { animation-duration: 300s }
+         ::view-transition-old(frame), ::view-transition-new(frame) {
+           animation: unset; filter: url(#dyed) }
+       </style>
+       <svg width="0" height="0"><filter id="dyed" x="0" y="0" width="1"
+         height="1"><feFlood flood-color="#ff0000"/></filter></svg>
+       <iframe ${sandbox} srcdoc="&lt;body style='margin:0;background:#0000ff'>"></iframe>
+       <script>
+         onload = function () {
+           document.startViewTransition().ready.then(function () {
+             requestAnimationFrame(function () { console.log('ready'); });
+           });
+         };
+       </script>`,
+    );
+    await page.until('ready');
+    let seen = '';
+    for (let i = 0; i < 60 && !/^#(?:0000ff|ff0000)$/.test(seen); i += 1) {
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+      seen = await colourAt(page, 50, 50);
+    }
+    page.result.unmount();
+    return seen;
+  };
+  assert.equal(await shown('sandbox'), '#0000ff');
+  assert.equal(await shown(''), '#ff0000');
 });
 
 test("what the root's images leave of the viewport is the canvas, as an opaque window shows it", async () => {

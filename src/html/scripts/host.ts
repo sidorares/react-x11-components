@@ -130,6 +130,7 @@ import {
   notePreferredSet,
   frameInserted,
   frameOrderOf,
+  isElement,
 } from '../dom.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -1305,6 +1306,9 @@ export interface HandleInternals {
    *  well, or in the whole document for null, as a page's
    *  `getAnimations()` lists them (`HtmlViewNode.cssAnimationsOf`). */
   cssAnimations(element: Element | null, subtree: boolean): CssAnimationInfo[];
+  /** What sets an element's style, or one's around it, that moves
+   *  (`HtmlViewNode.animatedAround`). */
+  animatedAround?(element: Element): 'running' | 'held' | null;
   /** The CSS transitions under way, the same way
    *  (`HtmlViewNode.cssTransitionsOf`). */
   cssTransitions(
@@ -5074,6 +5078,10 @@ export class DomHost {
   /** The document is being left: nothing its scripts change now is drawn
    *  (`leaving`). */
   private _leaving = false;
+  /** Whether the document that is left goes by a view transition whose old
+   *  state is yet to be captured (CSS View Transitions 2), which is of the
+   *  document as its `pageswap` and its last frame callbacks leave it. */
+  private _outboundPending = false;
   /** An element the page focused that could not take the focus yet, which
    *  is asked again a frame on (`focus`). */
   private _focusing: Element | null = null;
@@ -5369,8 +5377,9 @@ export class DomHost {
     // was in the middle of: `<Html>` makes the document's styles, boxes and
     // layout again rather than go on from what was left
     if (this.entries?.interruptedSince?.()) this._seams.handle.interrupted?.();
-    // a document being left changes nothing anyone sees
-    if (this._leaving) {
+    // a document being left changes nothing anyone sees, but in the old
+    // state of the view transition it goes by
+    if (this._leaving && !this._outboundPending) {
       this._changes = [];
       return;
     }
@@ -14077,7 +14086,7 @@ export class DomHost {
           const shown = this._frames.get(frame);
           if (!shown) continue;
           if (this._s.realms.has(shown)) this.unloadRealm?.(shown);
-          else this._unloadFrameDocument(frame, true);
+          else this._unloadFrameDocument(frame, { gone: true });
         }
         return null;
       },
@@ -14318,6 +14327,7 @@ export class DomHost {
           : DomUtils.findOne(() => true, doc.children, false);
         const types =
           typeof b === 'string' ? (b ? b.split('\u0000') : []) : null;
+        if (this._leaving && !c) this._outboundPending = types !== null;
         if (setActiveTransition(c ? root! : doc, types) && root) {
           this._tell(root, {
             type: 'attributes',
@@ -15475,8 +15485,9 @@ export class DomHost {
         this.cssEventsHeard = true;
         // what a script changed is styled before it is asked of
         this.flush();
-        const el = a ? this._element(a) : null;
-        const list = this._handle.cssAnimations?.(el, b === true) ?? [];
+        const list = this._cssListed(a, (view, el) =>
+          view.cssAnimations?.(el, b === true),
+        );
         const id = (e: Element | null) => (e ? this.idOf(e) : 0);
         return JSON.stringify(
           list.map((x) => ({
@@ -15499,14 +15510,14 @@ export class DomHost {
     [
       'seekTransition',
       function (op, a, b, c, d) {
-        this._handle.seekTransition?.(Number(a), Number(b), c === true);
+        this._cssView(a)?.seekTransition?.(Number(a), Number(b), c === true);
         return null;
       },
     ],
     [
       'cancelCss',
       function (op, a, b, c, d) {
-        this._handle.cancelCss?.(
+        this._cssView(b)?.cancelCss?.(
           a === 'animation' ? 'animation' : 'transition',
           Number(b),
         );
@@ -15517,7 +15528,7 @@ export class DomHost {
     [
       'timeAnimation',
       function (op, a, b, c, d) {
-        this._handle.timeAnimation?.(Number(a), String(b));
+        this._cssView(a)?.timeAnimation?.(Number(a), String(b));
         return null;
       },
     ],
@@ -15525,14 +15536,14 @@ export class DomHost {
     [
       'rangeAnimation',
       function (op, a, b, c, d) {
-        this._handle.rangeAnimation?.(Number(a), b === true, String(c));
+        this._cssView(a)?.rangeAnimation?.(Number(a), b === true, String(c));
         return null;
       },
     ],
     [
       'timelineAnimation',
       function (op, a, b, c, d) {
-        this._handle.timelineAnimation?.(
+        this._cssView(a)?.timelineAnimation?.(
           Number(a),
           String(b),
           c ? this._element(c) : null,
@@ -15544,7 +15555,7 @@ export class DomHost {
     [
       'seekAnimation',
       function (op, a, b, c, d) {
-        this._handle.seekAnimation?.(
+        this._cssView(a)?.seekAnimation?.(
           Number(a),
           Number(b),
           c === true,
@@ -15600,7 +15611,7 @@ export class DomHost {
       'seekScrolled',
       function (op, a, b, c, d) {
         const mode = text(b).replace(/-$/, '');
-        this._handle.seekScrolled?.(
+        this._cssView(a)?.seekScrolled?.(
           Number(a),
           mode === 'start' || mode === 'hold' ? mode : 'align',
           typeof c === 'number' && Number.isFinite(c) ? c : null,
@@ -15614,8 +15625,9 @@ export class DomHost {
       'cssTransitions',
       function (op, a, b, c, d) {
         this.flush();
-        const el = a ? this._element(a) : null;
-        const list = this._handle.cssTransitions?.(el, b === true) ?? [];
+        const list = this._cssListed(a, (view, el) =>
+          view.cssTransitions?.(el, b === true),
+        );
         return JSON.stringify(
           list.map((x) => ({ ...x, element: this.idOf(x.element) })),
         );
@@ -15626,7 +15638,8 @@ export class DomHost {
       'cssTransitionFrames',
       function (op, a, b, c, d) {
         this.flush();
-        const frames = this._handle.cssTransitionFrames?.(Number(a)) ?? null;
+        const frames =
+          this._cssView(a)?.cssTransitionFrames?.(Number(a)) ?? null;
         return frames ? JSON.stringify(frames) : '';
       },
     ],
@@ -17314,21 +17327,31 @@ export class DomHost {
       'vtOutbound',
       function (op, a, b, c, d) {
         const size = typeof a === 'string' && a ? a : null;
-        const handle = this._handle as Partial<HandleInternals> | null;
+        this._outboundPending = false;
+        // the realm's own document's, or a frame's it runs
+        const doc = b ? (this._node(b) as Document) : this.document;
+        const own = doc === this.document;
+        const handle = (
+          own ? this._handle : this._drawing(doc)
+        ) as Partial<HandleInternals> | null;
         const token = size ? (handle?.transitionOutbound?.() ?? null) : null;
         // a frame's by its element, which the document shown in the frame
         // in its place is in: each document a frame shows has a session
         // of its own, which the next does not share
-        if (this.ownFrame) {
-          if (size && !this.originless) {
-            this.shared.frameTransitions.set(this.ownFrame, {
-              origin: this.origin,
+        const frame = own ? this.ownFrame : (this._frameOf.get(doc) ?? null);
+        if (frame) {
+          const origin = own ? this.origin : this._originOfDocument(doc);
+          if (size && !this.originless && origin !== 'null') {
+            this.shared.frameTransitions.set(frame, {
+              origin,
               size,
               token,
               at: Date.now(),
             });
-          } else this.shared.frameTransitions.delete(this.ownFrame);
-        } else if (this.arrival) outboundParams(this.arrival, size, token);
+          } else this.shared.frameTransitions.delete(frame);
+        } else if (own && this.arrival) {
+          outboundParams(this.arrival, size, token);
+        }
         return null;
       },
     ],
@@ -19869,6 +19892,41 @@ export class DomHost {
     return null;
   }
 
+  /** The document in a frame each CSS animation and transition the page was
+   *  listed is of, by its run's key: what the page does to one is its own
+   *  view's to do. None for the realm's own document's. */
+  private readonly _cssDocuments = new Map<number, Document>();
+
+  /** The view that runs the animation or the transition of a key. */
+  private _cssView(key: Primitive): Partial<HandleInternals> | null {
+    const at = this._cssDocuments.get(Number(key));
+    return at
+      ? (this._drawing(at) as Partial<HandleInternals> | null)
+      : this._handle;
+  }
+
+  /** What the view that draws an element, or a document, lists of either:
+   *  the realm's own document's for none. */
+  private _cssListed<T extends { key: number }>(
+    id: Primitive,
+    ask: (
+      view: Partial<HandleInternals>,
+      el: Element | null,
+    ) => T[] | undefined,
+  ): T[] {
+    const node = id ? this._node(id) : null;
+    const el = node && isElement(node) ? node : null;
+    const at = node && treeRootOf(node);
+    const view = node
+      ? (this._drawing(node) as Partial<HandleInternals> | null)
+      : this._handle;
+    const list = (view && ask(view, el)) ?? [];
+    if (at instanceof Document && at !== this.document) {
+      for (const { key } of list) this._cssDocuments.set(key, at);
+    }
+    return list;
+  }
+
   private _drawing(node: AnyNode): HtmlHandle | null {
     const at = treeRootOf(node);
     if (at === this.document) return this._seams.handle;
@@ -22400,16 +22458,26 @@ export class DomHost {
    * left the document — and unloads in this realm (HTML 7.4.2.4) while the
    * frame still shows it, where it is one of this realm's that the page has
    * reached: one with a realm of its own unloads as its runner goes, and a
-   * frame's initial `about:blank` is never shown.
+   * frame's initial `about:blank` is never shown. `next` is where the
+   * document shown in its place came from, where there is one, which its
+   * window's `pageswap` is told of.
    */
-  private _unloadFrameDocument(frame: Element, gone = false): void {
+  private _unloadFrameDocument(
+    frame: Element,
+    { gone = false, next }: { gone?: boolean; next?: string } = {},
+  ): void {
     const old = this._frames.get(frame);
+    for (const [key, at] of this._cssDocuments) {
+      if (at === old) this._cssDocuments.delete(key);
+    }
     if (!old || !this.entries || this._disposed || !this._ids.has(old)) return;
     if (this._initialBlank.has(old) || this._s.realms.has(old)) return;
     this._framesShown.delete(frame);
     // what it kept the screen on for goes with it, whatever it says
     this._wakeLetGo(old);
-    this.entries.call('__unloadDocument', [this.idOf(old), gone]);
+    const swap =
+      next === undefined ? null : { url: next, type: 'push', frame: true };
+    this.entries.call('__unloadDocument', [this.idOf(old), swap, gone]);
   }
 
   /** The frames in the document showing one of this realm's documents,
@@ -22423,7 +22491,8 @@ export class DomHost {
   private _framesLeft(): void {
     this._framesGone = false;
     for (const frame of [...this._framesShown]) {
-      if (!this._loadsFrame(frame)) this._unloadFrameDocument(frame, true);
+      if (!this._loadsFrame(frame))
+        this._unloadFrameDocument(frame, { gone: true });
     }
     // and its navigable is destroyed (HTML 4.8.5, the iframe's removing
     // steps): `frameList` is strong, and through `frames` and `runs` held
@@ -22490,7 +22559,7 @@ export class DomHost {
           this._sameOrigin(address)));
     if (realm) this._s.realms.add(doc);
     // the one it shows unloads first, while it is still the frame's
-    this._unloadFrameDocument(frame);
+    this._unloadFrameDocument(frame, { next: address });
     if (this._disposed) return;
     // HTML has a frame's `load` wait for its document to be completely
     // loaded (13.2.7, "the end"), images and all, which only the view the
@@ -24531,13 +24600,21 @@ export class DomHost {
     // cssom/computed-style-002)
     const view = this._drawing(el);
     const used = view?.computedStyle(el, pseudo);
+    // and what an animation or a transition runs is the view's, which runs
+    // them: the cascade here has either at rest
+    const moves =
+      (view as Partial<HandleInternals> | null)?.animatedAround?.(el) ?? null;
     if (used) {
       for (const key of Object.keys(read)) {
         // only where the cascade could not say: a length it resolved is
         // current, where the view's box may be from before a page's seek or
         // resize it has not laid out yet (WPT's css-animations/responsive/
         // fill-forwards-viewport-units, a frame's filled `vw`)
-        if (comesFromBox(key) && key in used && !resolvedLength(read[key])) {
+        if (
+          key in used &&
+          (moves || comesFromBox(key)) &&
+          (moves === 'running' || !resolvedLength(read[key]))
+        ) {
           read[key] = used[key];
         }
       }

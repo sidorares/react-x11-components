@@ -2325,6 +2325,8 @@ export function makeHtmlHandle(
       nodeRef.current?.viewportBarRoom() ?? { width: 0, height: 0 },
     requestResize: () => nodeRef.current?.requestResize() ?? false,
     interrupted: () => nodeRef.current?.interrupted(),
+    animatedAround: (element) =>
+      nodeRef.current?.animatedAround(element) ?? null,
     cssAnimations: (element, subtree) =>
       nodeRef.current?.cssAnimationsOf(element, subtree) ?? [],
     cssTransitions: (element, subtree) =>
