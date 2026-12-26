@@ -1744,6 +1744,43 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     }
   }
 
+  /**
+   * An origin's own registrations cleared without waiting for the documents
+   * they control (Service Workers 1, "Clear Registration", as Clear Site Data
+   * 4.2.3 runs it): each worker redundant, whatever it is doing, each client
+   * with no controller and told so. One unregistered already, which waits for
+   * its clients or its worker to be done, goes with the rest.
+   */
+  clear(origin: string): void {
+    const going = new Set<Registration>();
+    for (const { registration } of this._versions.values()) {
+      if (registration.key === origin) going.add(registration);
+    }
+    for (const registration of this._registrations.values()) {
+      if (registration.key === origin) going.add(registration);
+    }
+    for (const registration of going) {
+      const at = slot(registration.key, registration.scope);
+      if (this._registrations.get(at) === registration) {
+        this._registrations.delete(at);
+      }
+      registration.uninstalling = true;
+      if (registration.softUpdate !== null) {
+        clearTimeout(registration.softUpdate);
+        registration.softUpdate = null;
+      }
+      for (const client of this._clients.values()) {
+        if (client.controller?.registration !== registration) continue;
+        client.controller = null;
+        client.seams.tell(JSON.stringify({ controller: null }));
+      }
+      for (const which of ['installing', 'waiting', 'active'] as const) {
+        const version = registration[which];
+        if (version) this._redundant(version);
+      }
+    }
+  }
+
   /** Service Workers 1, "Soft Update": a navigation asks about its worker's
    *  script, a moment after the page has what it asked for. */
   private _softUpdate(registration: Registration): void {

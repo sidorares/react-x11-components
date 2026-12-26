@@ -1310,6 +1310,58 @@ test('what a worker hands back whole or as it comes reaches an image and a sheet
   assert.ok(!site.asked.includes('/sheet.css'), 'the network never heard');
 });
 
+test('a response that clears its site’s storage unregisters its service workers at once, controlled pages and all', async (t) => {
+  // WPT's unregister-immediately: Clear-Site-Data left the registrations
+  // as they were
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+        var sw = navigator.serviceWorker, said = [];
+        var worker = sw.controller;
+        var changed = new Promise(function (go) { sw.oncontrollerchange = go; });
+        var gone = new Promise(function (go) {
+          worker.onstatechange = function () { if (worker.state === 'redundant') go(); };
+        });
+        function made() {
+          return fetch('/made').then(function (r) { return r.text(); });
+        }
+        made().then(function (text) {
+          said.push(text);
+          return Promise.all([fetch('/clear'), changed, gone]);
+        }).then(function () {
+          said.push(String(sw.controller), worker.state);
+          return sw.getRegistrations();
+        }).then(function (left) {
+          said.push(left.length);
+          return made();
+        }).then(function (text) {
+          said.push(text);
+          document.getElementById('out').textContent = said.join(', ');
+        });
+        </script>`,
+      '/made': ['text/plain', 'the network'],
+      '/clear': ['text/plain', '', { 'clear-site-data': '"storage"' }],
+      '/sw.js': `self.onfetch = function (e) {
+        if (new URL(e.request.url).pathname === '/made') {
+          e.respondWith(new Response('the worker'));
+        }
+      };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'the worker, null, redundant, 0, the network',
+    page.logs.join('\n'),
+  );
+  assert.deepEqual(keeper.store.scopes(new URL(site.url('/')).origin), []);
+});
+
 test('a hard reload asks past the worker, and what it brings is uncontrolled', async (t) => {
   const site = await serve(
     {

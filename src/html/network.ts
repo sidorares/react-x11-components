@@ -875,6 +875,19 @@ export class HtmlNetwork {
     this._cacheCleared.set(`${site} ${originOf(url)}`, Date.now() + 1);
   }
 
+  /** A secure response that clears its origin's storage (Clear Site Data
+   *  4.2.3, `"storage"` or `"*"`): the service workers registered there go at
+   *  once. Asked for by a page of its own site alone, since another site's
+   *  frame has a partition of its own, which is no first-party page's. The
+   *  storage of the pages themselves is not this network's to reach. */
+  private _clearsStorage(got: ResponseLike, url: string, page: string): void {
+    const field = got.headers.get('clear-site-data');
+    if (!field || !/"(?:storage|\*)"/.test(field) || !trustworthy(url)) return;
+    const site = (at: string): string =>
+      this._cookies?.site(at) ?? originOf(at);
+    if (site(page) === site(url)) this._serviceWorkers?.clear(originOf(url));
+  }
+
   /** When what is kept under `key` was last cleared: by a hard reload, or
    *  by its origin's `Clear-Site-Data` in its site. */
   private _clearedBefore(key: string): number {
@@ -1602,6 +1615,7 @@ export class HtmlNetwork {
         });
       const keep = (got: ResponseLike) => {
         this._clearsCache(got, at, cookies?.site ?? at);
+        this._clearsStorage(got, at, cookies?.site ?? at);
         if (!sending) return;
         // a secure response that clears its site's cookies keeps none it
         // set either (Clear Site Data, 3.1 and 4.2.2)
