@@ -1267,6 +1267,30 @@ export function installDom(
   /** The event a window's global is handling (DOM 2.10, `window.event`):
    *  none of a listener in a shadow tree's. */
   let currentEvent: Any = undefined;
+  /** And of each frame's window of no realm of its own: it is the window of
+   *  the callback that handles it, whichever window dispatched it. */
+  const FRAME_EVENTS = new WeakMap<object, Any>();
+  /** The frames' documents, of no realm of their own, whose scripts ran in
+   *  this one: a function of theirs is told from none of the page's, so
+   *  their windows' `event` is the page's. */
+  const FRAME_SCRIPTED = new WeakSet<object>();
+  /** The globals of this page's other realms, which this one reaches. */
+  const foreignRealms = new WeakSet<object>();
+  /** Set the event a callback's window handles, and answer what it was: this
+   *  realm's (null), a frame's of no realm of its own, or another realm's. */
+  const handles = (where: Any, event: Any): Any => {
+    if (where === null) {
+      const was = currentEvent;
+      currentEvent = event;
+      return was;
+    }
+    if (foreignRealms.has(where)) return where.__eventHere(event);
+    const was = FRAME_EVENTS.get(where);
+    FRAME_EVENTS.set(where, event);
+    return was;
+  };
+  /** The window a callback is of, as `handles` takes it. */
+  let callbackWindow: (fn: Any) => Any = () => null;
 
   /** An event's attributes are accessors on `Event.prototype`, as WebIDL
    *  makes every attribute, over state of the event's own that only the
@@ -3062,16 +3086,19 @@ export function installDom(
     }
     // what runs is the list as it was: one a listener adds is not heard
     const listeners = list?.length ? list.slice() : NO_LISTENERS;
-    const was = currentEvent;
-    if (!(step.flags & IN_SHADOW_TREE)) currentEvent = event;
+    const inShadow = (step.flags & IN_SHADOW_TREE) !== 0;
     // a handler is a listener in the place it was first set in
     // (`activateHandler`), but for an `on…` attribute the parser set, which
     // has had the first place since before anything could listen
     if (!capture && !listeners.some((l) => l.handler) && listenersRun(target)) {
+      const where = inShadow
+        ? undefined
+        : callbackWindow(handlerOf(target, event._type));
+      const was = where === undefined ? undefined : handles(where, event);
       if (runHandler(target, self, event) && top) call('microtaskCheckpoint');
+      if (where !== undefined) handles(where, was);
       if (event._stopNow) {
         event._type = modern;
-        currentEvent = was;
         return;
       }
     }
@@ -3081,10 +3108,19 @@ export function installDom(
       // asked at each listener, since one may remove the frame the target
       // or the next callback is of
       if (!listenersRun(target)) break;
+      if (!l.handler && !callbackRuns(l.fn)) continue;
+      // the event of the window the callback is of, while it runs and what
+      // it throws is reported
+      const where = inShadow
+        ? undefined
+        : callbackWindow(l.handler ? handlerOf(target, event._type) : l.fn);
+      const was = where === undefined ? undefined : handles(where, event);
       if (l.handler) {
-        if (!runHandler(target, self, event)) continue;
-      } else if (!callbackRuns(l.fn)) continue;
-      else {
+        if (!runHandler(target, self, event)) {
+          if (where !== undefined) handles(where, was);
+          continue;
+        }
+      } else {
         if (l.once) list!.splice(list!.indexOf(l), 1);
         event._passive = l.passive;
         try {
@@ -3108,11 +3144,11 @@ export function installDom(
       }
       // the callback's own, so `window.event` is still the event in it
       if (top) call('microtaskCheckpoint');
+      if (where !== undefined) handles(where, was);
       event._passive = false;
       if (event._stopNow) break;
     }
     event._type = modern;
-    currentEvent = was;
   };
   /** The legacy names a trusted event is heard by where its own is not
    *  listened for (`invoke`). */
@@ -16231,6 +16267,13 @@ export function installDom(
     /** The `<svg>` around an element, past which what it says is drawn
      *  (SVG 2, 4.6.2): d3 reads a point through this one's matrix. */
     get ownerSVGElement(): Any {
+      // the outermost one a `<foreignObject>` holds has none
+      if (
+        this instanceof SVGSVGElement &&
+        this.parentElement instanceof SVGForeignObjectElement
+      ) {
+        return null;
+      }
       for (let at = this.parentElement; at; at = at.parentElement) {
         if (at instanceof SVGSVGElement) return at;
         if (!(at instanceof SVGElement)) return null;
@@ -16517,7 +16560,8 @@ export function installDom(
           "Failed to set the 'currentScale' property on 'SVGSVGElement': The provided float value is non-finite.",
         );
       }
-      if (this.parentElement?.closest('svg')) return;
+      // only the outermost of a drawing, which one a `<foreignObject>` holds is
+      if (this.ownerSVGElement) return;
       this._scale = scale;
       zoomSvg(this);
     }
@@ -21489,6 +21533,7 @@ export function installDom(
     if (!win) return undefined;
     const was = entryFrameDocument;
     entryFrameDocument = doc;
+    FRAME_SCRIPTED.add(doc);
     try {
       return new NativeFunction(
         'window',
@@ -22027,6 +22072,11 @@ export function installDom(
       origin: () => str(call('originOfDocument', current._id)),
       crossOriginIsolated: () =>
         call('crossOriginIsolated', current._id) === true,
+      // the event its own callbacks handle (`handles`)
+      event: () =>
+        FRAME_EVENTS.get(target) ??
+        FRAME_EVENTS.get(proxy) ??
+        (FRAME_SCRIPTED.has(current) ? currentEvent : undefined),
       // its document's navigation entry, the page's for the rest
       performance: () => framePerformanceOf(frame, current),
       // its own session history (`makeSession`), made as it is asked for
@@ -41049,6 +41099,25 @@ export function installDom(
       return false;
     }
   };
+  callbackWindow = (fn: Any): Any => {
+    if (fn === null || (typeof fn !== 'object' && typeof fn !== 'function')) {
+      return null;
+    }
+    const made = FUNCTION_WINDOWS.get(fn) ?? HANDLER_WINDOWS.get(fn);
+    if (made) return made;
+    try {
+      const proto = Object.getPrototypeOf(fn);
+      const F =
+        typeof fn === 'function'
+          ? proto?.constructor
+          : proto?.constructor?.constructor;
+      if (typeof F !== 'function' || F === Function) return null;
+      const global = FOREIGN_GLOBALS.get(F);
+      return global && foreignRealms.has(global) ? global : null;
+    } catch {
+      return null;
+    }
+  };
   /** A document's child navigables' containers, in tree order, which its
    *  window's `length` and indices count (HTML 7.2.3.3): none where it is
    *  not fully active, a removed frame's. */
@@ -48486,8 +48555,12 @@ export function installDom(
     entry.duration = at;
     queueEntry(entry);
   };
+  /** The resource timing entries of what each frame's document with no
+   *  realm of its own fetched (`__resourceTiming`). */
+  const frameResources = new WeakMap<object, Any[]>();
   /** A frame's `performance` where its document has no realm of its own:
-   *  the page's, but for the navigation entry, which is its document's. */
+   *  the page's, but for the entries of its navigation and of what it
+   *  fetched, which are its document's. */
   const framePerformances = new WeakMap<object, Any>();
   const framePerformanceOf = (frame: Any, doc: Any): Any => {
     let made = framePerformances.get(doc);
@@ -48500,8 +48573,12 @@ export function installDom(
         session?.arrived?.type ?? null,
       );
     };
-    const own = (): Any[] => [nav()];
+    const own = (): Any[] => [nav(), ...(frameResources.get(doc) ?? [])];
     made = Object.create(G.performance, {
+      clearResourceTimings: {
+        value: () => void frameResources.delete(doc),
+        configurable: true,
+      },
       getEntries: { value: own, configurable: true },
       getEntriesByType: {
         value: (type: Any) => entryList(own()).getEntriesByType(type),
@@ -69065,6 +69142,77 @@ export function installDom(
     dispatch(field, trusted(new Event('change', { bubbles: true })));
     return true;
   };
+  /**
+   * A key that moves the caret of an editing host, or with Shift the
+   * selection's focus: an arrow by a letter or a line, or with Ctrl, Option
+   * on a Mac, by a word, and Home and End to the line's ends, or with Ctrl
+   * the host's; on a Mac Command and an arrow go there too. Whether it was
+   * one. A selection an arrow is pressed on without Shift collapses to the
+   * end the arrow points at.
+   */
+  const caretKey = (host: Any, key: string, e: Any): boolean => {
+    const mac = platform === 'MacIntel';
+    const across = key === 'ArrowLeft' || key === 'ArrowRight';
+    const down = key === 'ArrowUp' || key === 'ArrowDown';
+    const edge = key === 'Home' || key === 'End';
+    if (!across && !down && !edge) return false;
+    // chords the window or the application may have
+    if (mac ? e.ctrlKey : e.altKey || e.metaKey) return false;
+    const word = across && (mac ? e.altKey : e.ctrlKey);
+    if (!editRange(host)) return false;
+    const back = key === 'ArrowLeft' || key === 'ArrowUp' || key === 'Home';
+    const all = edge ? e.ctrlKey : down && mac && e.metaKey;
+    if (all) {
+      const [node, offset] = hostEdge(host, back);
+      if (e.shiftKey) selection.extend(node, offset);
+      else selection.collapse(node, offset);
+      return true;
+    }
+    const line = edge || (across && mac && e.metaKey);
+    if (across && !line && !e.shiftKey && !selection.isCollapsed) {
+      const range = selection._range;
+      // the end the arrow points at: in a block that runs right to left the
+      // left is its end
+      const rtl =
+        getComputedStyle(elementAt(range.startContainer)).direction === 'rtl';
+      if (back !== rtl) {
+        selection.collapse(range.startContainer, range.startOffset);
+      } else selection.collapse(range.endContainer, range.endOffset);
+      return true;
+    }
+    selection.modify(
+      e.shiftKey ? 'extend' : 'move',
+      across ? (back ? 'left' : 'right') : back ? 'backward' : 'forward',
+      line ? 'lineboundary' : word ? 'word' : down ? 'line' : 'character',
+    );
+    return true;
+  };
+  /** The element a node is, or is in. */
+  const elementAt = (node: Any): Any =>
+    node.nodeType === 1 ? node : node.parentElement;
+  /** The first or the last point of what an editing host holds: in its
+   *  first or last text, or beside what is there. */
+  const hostEdge = (host: Any, start: boolean): [Any, number] => {
+    let at = host;
+    for (;;) {
+      const child = start ? at.firstChild : at.lastChild;
+      if (!child || child.nodeType === 8) break;
+      if (
+        child.nodeType === 1 &&
+        (!child.firstChild || !child.isContentEditable)
+      ) {
+        const n = at.childNodes.length;
+        // before a last `<br>`, which holds its line
+        return [at, start ? 0 : child.localName === 'br' ? n - 1 : n];
+      }
+      at = child;
+      if (at.nodeType === 3) break;
+    }
+    return [
+      at,
+      start ? 0 : at.nodeType === 3 ? at.length : at.childNodes.length,
+    ];
+  };
   const editForKey = (target: Any, e: Any): boolean => {
     const key = String(e.key ?? '');
     const chord = e.ctrlKey || e.metaKey;
@@ -69079,6 +69227,7 @@ export function installDom(
     }
     const host = editingHostOf(target);
     if (!host) return false;
+    if (caretKey(host, key, e)) return true;
     const undoing = historyChord(e);
     if (undoing) return undoOrRedo(undoing, true) || true;
     // a chord deletes a word from a caret, and what is selected as a key
@@ -69299,12 +69448,14 @@ export function installDom(
     computed: (el: Any, property: string) => {
       const id = el?._id;
       if (!id) return '';
-      const r = call('computed', id, '');
-      const all =
-        typeof r === 'string' && r
-          ? JSON.parse(r[0] === '~' ? r.slice(1) : r)
-          : {};
-      if (property in all) return String(all[property]);
+      if (!computedSvgNames().has(property)) {
+        const r = call('computed', id, '');
+        const all =
+          typeof r === 'string' && r
+            ? JSON.parse(r[0] === '~' ? r.slice(1) : r)
+            : {};
+        if (property in all) return String(all[property]);
+      }
       const s = call('computed', id, '', undefined, 'svg');
       const svg = typeof s === 'string' && s ? JSON.parse(s) : {};
       return property in svg ? String(svg[property]) : '';
@@ -75374,7 +75525,16 @@ export function installDom(
         }
         return go;
       }
-      case 'mousedown':
+      case 'mousedown': {
+        const go = POINTERS.press(e, target, mods);
+        // a press on a scroll marker is on none of the document's text, and
+        // takes the selection away, as Chrome's does (WPT's
+        // scroll-buttons-selection)
+        if (go && e.pseudo === 'scroll-marker' && !e.button) {
+          selectionOf(target.ownerDocument).removeAllRanges();
+        }
+        return go;
+      }
       case 'mouseup':
         return POINTERS.press(e, target, mods);
       case 'mousemove':
@@ -76630,8 +76790,16 @@ export function installDom(
   });
   // an entry the host made of a fetch the document made (`resource-timing.ts`)
   entry('__resourceTiming', () => {
-    const [record] = input();
-    resourceTiming.internals.add(record);
+    const [record, id] = input();
+    // what a frame's document with no realm of its own fetched is read in
+    // its window (`framePerformanceOf`)
+    const doc = id && wrap(id);
+    if (doc) {
+      const held = frameResources.get(doc);
+      const entry = resourceTiming.internals.made(record);
+      if (held) held.push(entry);
+      else frameResources.set(doc, [entry]);
+    } else resourceTiming.internals.add(record);
     return true;
   });
   // what came of a `fetch`
@@ -77582,6 +77750,7 @@ export function installDom(
     const own = FRAME_OWN;
     const was = entryFrameDocument;
     entryFrameDocument = doc;
+    FRAME_SCRIPTED.add(doc);
     try {
       new NativeFunction(
         'window',
@@ -77672,6 +77841,13 @@ export function installDom(
   });
   // whether this realm's document is fully active, which another realm asks
   // of a listener's callback of this one's (`callbackRuns`)
+  // the event a callback of this realm's another one runs handles
+  Object.defineProperty(G, '__eventHere', {
+    value: (event: Any): Any => handles(null, event),
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
   Object.defineProperty(G, '__fullyActiveHere', {
     value: () => realmActive(),
     configurable: false,
@@ -77754,7 +77930,12 @@ export function installDom(
       // (`callbackRuns`), known by its `Function` as it was handed over
       try {
         const F = global?.Function;
-        if (typeof F === 'function') FOREIGN_GLOBALS.set(F, global);
+        if (typeof F === 'function') {
+          FOREIGN_GLOBALS.set(F, global);
+          if (typeof global.__eventHere === 'function') {
+            foreignRealms.add(global);
+          }
+        }
       } catch {}
       crossLinked.delete(Number(id));
     }

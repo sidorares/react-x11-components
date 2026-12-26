@@ -1051,6 +1051,7 @@ const NOT_NEGATIVE = new Set([
   'fontSize',
   'fontStretch',
   'lineHeight',
+  'tabSize',
   'width',
   'height',
   'minWidth',
@@ -1084,7 +1085,6 @@ const NOT_NEGATIVE = new Set([
   // one another (WPT's border-spacing-interpolation)
   'borderSpacing',
   'borderSpacingY',
-  'tabSize',
   'scrollPaddingTop',
   'scrollPaddingRight',
   'scrollPaddingBottom',

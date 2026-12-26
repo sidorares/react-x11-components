@@ -362,51 +362,34 @@ test('contain-intrinsic-size runs as one longhand a side: from auto and a length
   assert.deepStrictEqual(size('b'), [false, 20, false, 15], 'over');
 });
 
-test('a line height, a tab size and a text indent run as one longhand: from a number to a length nothing runs, and under allow-discrete it goes over whole half way', async (t) => {
-  // a line height is a number and whether it is a length, and the number ran
-  // from 4 to 14 lines (WPT's CSS2 line-height-interpolation)
+test('a line height and a tab size run as one longhand each: from a number to a length nothing runs, and neither goes below nothing', async (t) => {
+  // each is a number and whether it is of pixels, and the number ran while
+  // the pixels went over at once: `line-height: 4` to `14px` went through 7px
+  // (WPT's line-height-interpolation and tab-size-interpolation)
   const doc = await holding(
     t,
     '<style>#w{padding:10px}' +
-      '#w div{font-size:20px;line-height:4;tab-size:4;text-indent:0 hanging;' +
-      'transition:line-height 160ms linear,tab-size 160ms linear,' +
-      'text-indent 160ms linear}' +
-      '#w:hover div{line-height:14px;tab-size:14px;' +
-      'text-indent:50px each-line}' +
+      '#w div{height:10px;line-height:4;tab-size:4;' +
+      'transition:line-height 160ms linear,tab-size 160ms linear}' +
+      '#w:hover div{line-height:14px;tab-size:14px}' +
       '#b{transition-behavior:allow-discrete !important}' +
-      '#w #c{line-height:20px}#w:hover #c{line-height:40px}</style>' +
+      '#w #c{line-height:30px;tab-size:10px;' +
+      'transition-timing-function:cubic-bezier(0,-9,0,-9)}' +
+      '#w:hover #c{line-height:40px;tab-size:20px}</style>' +
       '<div id="w"><div id="a"></div><div id="b"></div><div id="c"></div></div>',
   );
   const after = async (ms: number) => doc.at(animationClock.now() + ms);
-  const line = (id: string) => {
-    const style = doc.style(id);
-    if (id !== 'c') {
-      assert.deepStrictEqual(
-        [style.tabSize, style.tabSizeIsLength],
-        [style.lineHeight, style.lineHeightIsLength],
-        `${id}'s tab size as its line height`,
-      );
-    }
-    return [style.lineHeight, style.lineHeightIsLength];
-  };
-  const indent = (id: string) => {
-    const style = doc.style(id);
-    return [
-      style.textIndent,
-      style.textIndentHanging,
-      style.textIndentEachLine,
-    ];
+  const read = (id: string) => {
+    const s = doc.style(id);
+    return [s.lineHeight, s.lineHeightIsLength, s.tabSize, s.tabSizeIsLength];
   };
   doc.hover('w');
   await after(48);
-  assert.deepStrictEqual(indent('a'), [50, false, true], 'at once');
-  assert.deepStrictEqual(indent('b'), [0, true, false], 'not yet');
-  assert.deepStrictEqual(line('a'), [14, true], 'at once');
-  assert.deepStrictEqual(line('b'), [4, false], 'not yet');
-  const [length, isLength] = line('c');
-  assert.ok(isLength && (length as number) > 20 && (length as number) < 40);
+  assert.deepStrictEqual(read('a'), [14, true, 14, true], 'at once');
+  assert.deepStrictEqual(read('b'), [4, false, 4, false], 'not yet');
+  assert.deepStrictEqual(read('c'), [0, true, 0, true], 'and no less');
   await after(64);
-  assert.deepStrictEqual(line('b'), [14, true], 'over');
+  assert.deepStrictEqual(read('b'), [14, true, 14, true], 'over');
 });
 
 test('a gap runs as one longhand: from normal to a length nothing runs, and under allow-discrete it goes over whole half way', async (t) => {
@@ -449,6 +432,66 @@ test('a gap runs as one longhand: from normal to a length nothing runs, and unde
   }
   await after(64);
   assert.deepStrictEqual(gap('b'), [false, 20, false, 20], 'over');
+});
+
+test('text-indent runs as one longhand: with other keywords nothing runs, and under allow-discrete it goes over whole half way', async (t) => {
+  // its length ran while `hanging` and `each-line` went over at once (WPT's
+  // css-text text-indent-interpolation)
+  const doc = await holding(
+    t,
+    '<style>#w{padding:10px}' +
+      '#w p{text-indent:0px each-line;transition:text-indent 160ms linear}' +
+      '#w:hover p{text-indent:50px hanging}' +
+      '#w #b{transition-behavior:allow-discrete}' +
+      '#w #c{text-indent:10px hanging}#w:hover #c{text-indent:50px hanging}' +
+      '</style>' +
+      '<div id="w"><p id="a">a</p><p id="b">b</p><p id="c">c</p></div>',
+  );
+  const after = async (ms: number) => doc.at(animationClock.now() + ms);
+  const indent = (id: string) => {
+    const style = doc.style(id);
+    return [
+      style.textIndent,
+      style.textIndentHanging,
+      style.textIndentEachLine,
+    ];
+  };
+  doc.hover('w');
+  await after(48);
+  assert.deepStrictEqual(indent('a'), [50, true, false], 'at once');
+  assert.deepStrictEqual(indent('b'), [0, false, true], 'not yet');
+  // with the same keywords, the length runs
+  const [length, hanging] = indent('c');
+  assert.ok(hanging && (length as number) > 10 && (length as number) < 50);
+  await after(64);
+  assert.deepStrictEqual(indent('b'), [50, true, false], 'over');
+});
+
+test('a property nothing here lays out runs under allow-discrete by its own name, told as it, and not for a change of another', async (t) => {
+  // it is an entry of a record, which only `all` ran on (WPT's
+  // baseline-source-no-interpolation, initial-letter-no-interpolation and
+  // css-text-decor's discrete-no-interpolation)
+  const doc = await holding(
+    t,
+    '<style>#w{padding:10px}' +
+      '#w p{transition:text-underline-position 160ms linear allow-discrete,' +
+      'baseline-source 160ms linear allow-discrete}' +
+      '#w:hover #a{baseline-source:last}' +
+      '#w:hover #b{text-underline-position:under}' +
+      '#w:hover #c{initial-letter:3}</style>' +
+      '<div id="w"><p id="a">a</p><p id="b">b</p><p id="c">c</p></div>',
+  );
+  const after = async (ms: number) => doc.at(animationClock.now() + ms);
+  const read = () => [
+    doc.style('a').passive['baseline-source'],
+    doc.style('b').passiveInherited['text-underline-position'],
+    doc.style('c').passive['initial-letter'],
+  ];
+  doc.hover('w');
+  await after(48);
+  assert.deepStrictEqual(read(), [undefined, undefined, '3']);
+  await after(64);
+  assert.deepStrictEqual(read(), ['last', 'under', '3']);
 });
 
 metric(
