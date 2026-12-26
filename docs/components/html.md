@@ -11143,6 +11143,7 @@ A mark is drawn over or under each character but a space, a separator, a
 punctuation mark and a control or format character, centred on it and not on
 the `letter-spacing` after it, and where a ruby annotation of the mark would
 be: at half the text's size, its em box against the text's (`placeMarks`).
+In a vertical line it stands upright, a letter too.
 Marks take the room annotations take between lines, so a paragraph with marks
 is laid out a line at a time.
 The five shapes filled and open, and a string's first character; a shape left
