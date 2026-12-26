@@ -4909,11 +4909,13 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       // one that starts past the column's foot starts in the next as far
       // down as that: what it is gathered with starts higher (WPT's
       // css-break/grid/grid-lanes/row-multi-lane-fragmentation-014 and
-      // css-break/table/section-with-overflow-002)
+      // css-break/table/section-with-overflow-002) — but not at the column's
+      // head, where it is in a column of no height too
       const down = was.height > EPS;
       if (
         down &&
         c < last &&
+        was.y > to.tops[c] + EPS &&
         was.y >= to.room(c) - EPS &&
         to.tops[c + 1] < end - EPS
       ) {
