@@ -11516,8 +11516,13 @@ export class DomHost {
               .map((id) => this._node(Number(id)) as ChildNode)
           : [];
         const before = nodes.map((n) => assignedSlot(n));
-        assignToSlot(slot, nodes);
+        const other = assignToSlot(slot, nodes);
         this._slotsMoved(slot);
+        // one named other nodes is signalled though it can show none of
+        // them, being no children of its host, as every engine has it
+        if (other && this._slotsWatched && shadowRootAround(slot)) {
+          this._signalSlot(slot);
+        }
         for (const was of before) if (was) this._slotsMoved(was);
         // and drawn: the flat tree of each host whose slot it moved is
         // another, which no node's place says, so its boxes are built again
