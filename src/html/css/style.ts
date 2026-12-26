@@ -45,6 +45,7 @@ import {
   parseStretch,
   parseWeight,
   resolve,
+  snapBorderWidth,
   splitCommas,
   splitValue,
   trimValue,
@@ -56,7 +57,12 @@ import type { RuleInset, RuleList } from './gap-rule.js';
 import { cornerShapeOf } from './corner-shape.js';
 import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
-import { parseMath, parseMathAngleWith, parseMathNumberWith } from './calc.js';
+import {
+  parseMath,
+  parseMathAngleWith,
+  parseMathChannel,
+  parseMathNumberWith,
+} from './calc.js';
 import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
 import { unprefixedGradient } from './webkit-gradient.js';
 import {
@@ -67,7 +73,7 @@ import {
   readFamilies,
   resolutionOf,
 } from './parse.js';
-import { requestKeyed } from '../url.js';
+import { corsOfKey, requestKeyed } from '../url.js';
 import { readString } from './grammars.js';
 import type { FamilyName } from './parse.js';
 import { decodesImageType } from '../image-types.js';
@@ -116,6 +122,7 @@ import {
   rgbaOf,
   systemColors,
   usedColorScheme,
+  hueArc,
 } from './color.js';
 import { svgPaint } from './shapes.js';
 import { parseBasicShape } from './basic-shape.js';
@@ -176,6 +183,7 @@ import {
   parseTriggerScope,
 } from './triggers.js';
 import type { RangeEdge, TimelineTriggers, TriggerScope } from './triggers.js';
+import { systemFontKeyword, systemFontOf } from './font-specified.js';
 import { absoluteImageText } from './image-text.js';
 import {
   serializeIdent,
@@ -787,6 +795,12 @@ export function drawingClipOf(
     } else return null;
   }
   return shape ? { shape, box } : null;
+}
+
+/** A `clip-path`'s value as `parseClipPath` reads it, null for none and for
+ *  what is no value. */
+export function clipPathOf(value: string, ctx: UnitContext): ClipPath | null {
+  return parseClipPath(value, ctx) ?? null;
 }
 
 /**
@@ -2427,7 +2441,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
   // `medium`, in device pixels
   const medium = BORDER_WIDTH_KEYWORDS.medium * scale;
   // a copy of the literal, not the literal: see `copyStyle`
-  return copyStyle({
+  const initial = copyStyle({
     color: look.color,
     colorSource: null,
     // what the root has where no rule sets one: `normal`'s
@@ -2851,6 +2865,13 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     counterIncrement: null,
     counterSet: null,
   });
+  // what `font: menu` and its kin come to, where controls are set in it
+  PALETTE_FONT.set(initial, {
+    family: look.controlFontFamily ?? look.fontFamily,
+    // in CSS pixels, where the palette's lengths are device ones
+    size: (look.controlFontSize ?? look.fontSize) / scale,
+  });
+  return initial;
 }
 
 type StyleCopy = new (from: ComputedStyle) => ComputedStyle;
@@ -3617,6 +3638,11 @@ export function applyDeclaration(
   const name = PREFIXED_ALIASES[written] ?? written;
   let value = trimValue(rawValue);
   if (!value) return;
+  // a longhand a system font set, as a block keeps it (`fontLonghands`)
+  if (value.charCodeAt(0) === 45) {
+    const keyword = systemFontOf(value);
+    if (keyword !== null) value = systemLonghand(name, keyword, ctx);
+  }
   // a logical property is the physical one it stands for, the CSS-wide
   // keywords and a stray `!important` included, so it is read first
   const logical = LOGICAL[name];
@@ -3875,6 +3901,10 @@ export function applyDeclaration(
     if (picked === null) return;
     value = picked;
   }
+
+  // and what a length of the element's comes to in a colour's component,
+  // for a computed colour has none
+  if (TAKES_COLOR.test(name)) value = colorsInUnits(value, ctx);
 
   const color = COLOR_PROPS[name];
   if (color) {
@@ -7894,19 +7924,6 @@ function borderWidth(value: string, ctx: UnitContext): number | null {
   return snapBorderWidth(len);
 }
 
-/**
- * A border's or an outline's width in whole device pixels, as it computes
- * (CSS Values 4, "snap as a border width"): down to the pixel, and a
- * hairline narrower than one pixel up to it — so two borders of 49.75px
- * leave the box between them its two pixels, and a 0.5px rule is drawn.
- * The fraction a length in `em` comes to beside a whole number is not
- * taken for less than it.
- */
-function snapBorderWidth(width: number): number {
-  if (width > 0 && width < 1) return 1;
-  return Math.floor(width + 1e-6);
-}
-
 const HORIZONTAL: Record<string, number> = { left: 0, center: 50, right: 100 };
 const VERTICAL: Record<string, number> = { top: 0, center: 50, bottom: 100 };
 
@@ -8178,12 +8195,25 @@ export function masked(style: ComputedStyle): boolean {
  * SVG `<mask>` element in the document rather than an image to fetch (CSS
  * Masking 1, 7.1), and is never asked for — a gradient, or none, for an
  * image function this does not draw. Undefined where it is no image at all.
+ * One to fetch is asked for by CORS whatever its url says (6.1), so another
+ * origin's that does not let the page have it masks as an image that failed
+ * does: its layer is transparent (7.2).
  */
 function maskImageOf(
   text: string,
   ctx: UnitContext,
 ): BackgroundImage | undefined {
-  return backgroundImageOf(text, ctx);
+  const image = backgroundImageOf(text, ctx);
+  if (typeof image === 'string') return byCors(image);
+  return image && 'url' in image ? { ...image, url: byCors(image.url) } : image;
+}
+
+/** A store's key for an image asked for by CORS, in the mode its url says
+ *  where it says one (`requestKeyed`). */
+function byCors(key: string): string {
+  if (!/^https?:/i.test(key)) return key;
+  const { url, mode, ...request } = corsOfKey(key);
+  return mode ? key : requestKeyed(url, { ...request, mode: 'anonymous' });
 }
 
 /**
@@ -9458,7 +9488,7 @@ function parseStops(
   let pendingHint: Len | null = null;
   for (const arg of args) {
     const parts = splitValue(arg);
-    const color = colorInUnits(parts[0] ?? '', ctx);
+    const color = parseColor(colorsInUnits(parts[0] ?? '', ctx));
     if (color === null) {
       // a hint, the midpoint of the transition between two stops
       if (parts.length === 1) {
@@ -9556,41 +9586,89 @@ export function gradientInInk(gradient: Gradient, ink: string): Gradient {
 const CHANNEL_MATH =
   /\b(?:calc|sign|abs|min|max|clamp|round|mod|rem|sqrt|pow|exp|log|hypot|sin|cos|tan|asin|acos|atan|atan2)\(/gi;
 
+/** A length only an element's style can resolve: one relative to a font,
+ *  a line, the viewport or a container. */
+const RELATIVE_LENGTH =
+  /\d(?:r?(?:em|ex|cap|ch|ic|lh)|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))\b/i;
+
+const COLOR_FUNCTION =
+  /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|contrast-color|alpha)\(/gi;
+
 /**
- * A colour whose channels may be calculations of the element's lengths,
- * `rgb(calc(255 * sign(1em)) 0 0)`, which only its style can resolve
- * (CSS Values 4, 10.13): each outermost calculation a colour function holds
- * that `parseColor` cannot read is worked out against `ctx` and written as
- * the number it comes to. A colour `parseColor` reads is as it was, with no
- * more cost than its own read.
+ * A value whose colours' components may be calculations of the element's
+ * lengths, `rgb(calc(50% + sign(1em - 10px) * 10%) 0 0)`, which only its
+ * style can resolve (CSS Values 4, 10.13), as it reads once they are: each
+ * calculation a colour function holds is written as the number, the
+ * percentage or the angle it comes to. A value with no relative length in a
+ * colour is as it was, for the price of a test.
  */
-function colorInUnits(value: string, ctx: UnitContext): string | null {
-  const color = parseColor(value);
-  const open = value.indexOf('(');
-  if (color !== null || open < 0 || !/\d[a-z]/i.test(value)) return color;
-  let out = value.slice(0, open + 1);
-  let i = open + 1;
-  CHANNEL_MATH.lastIndex = i;
-  for (let m = CHANNEL_MATH.exec(value); m; m = CHANNEL_MATH.exec(value)) {
-    let depth = 0;
-    let end = m.index;
-    for (; end < value.length; end += 1) {
-      if (value[end] === '(') depth += 1;
-      else if (value[end] === ')' && --depth === 0) break;
-    }
-    if (end >= value.length) return null;
-    const math = value.slice(m.index, end + 1);
-    const n = parseMathNumberWith(math.toLowerCase(), lengthIn(ctx));
-    out += value.slice(i, m.index) + (n === null ? math : String(n));
-    i = end + 1;
-    CHANNEL_MATH.lastIndex = i;
+function colorsInUnits(value: string, ctx: UnitContext): string {
+  if (!RELATIVE_LENGTH.test(value)) return value;
+  let out = '';
+  let from = 0;
+  COLOR_FUNCTION.lastIndex = 0;
+  for (let m = COLOR_FUNCTION.exec(value); m; m = COLOR_FUNCTION.exec(value)) {
+    const end = closingAt(value, m.index);
+    if (end < 0) break;
+    out +=
+      value.slice(from, m.index) + mathInUnits(value.slice(m.index, end), ctx);
+    from = COLOR_FUNCTION.lastIndex = end;
   }
-  return parseColor(out + value.slice(i));
+  return from === 0 ? value : out + value.slice(from);
+}
+
+/** Where the function that starts at `start` ends, past its bracket, or -1
+ *  where nothing closes it. */
+function closingAt(value: string, start: number): number {
+  let depth = 0;
+  for (let i = start; i < value.length; i += 1) {
+    if (value[i] === '(') depth += 1;
+    else if (value[i] === ')' && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+/** `text` with each calculation in it that a relative length is in as what
+ *  it comes to, and one that comes to nothing by itself — a relative
+ *  colour's, `calc(l * sign(1em - 1px))` — with those inside it so. */
+function mathInUnits(text: string, ctx: UnitContext): string {
+  const math = new RegExp(CHANNEL_MATH);
+  const lengths = (token: string): number | null => {
+    const len = parseLength(token, ctx);
+    return typeof len === 'number' ? len : null;
+  };
+  let out = '';
+  let from = 0;
+  for (let m = math.exec(text); m; m = math.exec(text)) {
+    const end = closingAt(text, m.index);
+    if (end < 0) break;
+    const own = text.slice(m.index, end);
+    out += text.slice(from, m.index);
+    if (!RELATIVE_LENGTH.test(own)) out += own;
+    else {
+      const read = parseMathChannel(own.toLowerCase(), lengths);
+      out += read
+        ? `${read.value}${read.unit}`
+        : m[0] + mathInUnits(own.slice(m[0].length), ctx);
+    }
+    from = math.lastIndex = end;
+  }
+  return out + text.slice(from);
 }
 
 /** How many straight runs a transition mixed in another space is drawn
  *  as: enough that what lies between them is within a level of the curve. */
 const MIX_STEPS = 64;
+
+/**
+ * How many degrees of hue one of those runs goes round at most: past 120
+ * degrees a transition is twice as many runs, and past 240 four times. So
+ * half of one, stopped at the colour it has there, is cut where the whole is,
+ * and the two are drawn the same; cut as many times each, they came to
+ * either side of a half here and there, a level apart (WPT's
+ * gradient-longer-hue-hsl-001).
+ */
+const HUE_STEP = 120 / MIX_STEPS;
 
 /** How many times a run between two of those is halved where the mix bends
  *  away from it (`expandStops`): to a 1,024th of the transition. */
@@ -9767,9 +9845,12 @@ function expandStops(
       // the steps first; a run is looked into only where the steps either
       // side of it say the mix bends there, so one that bends nowhere
       // costs what it did
+      const arc = hueArc(m0, m1, space, hue);
+      let steps = MIX_STEPS;
+      while (arc > steps * HUE_STEP + 1e-6) steps *= 2;
       const grid: string[] = [];
-      for (let k = 0; k <= MIX_STEPS; k += 1) {
-        const color = mixAt(k / MIX_STEPS);
+      for (let k = 0; k <= steps; k += 1) {
+        const color = mixAt(k / steps);
         if (color === null) break;
         grid.push(color);
       }
@@ -9780,15 +9861,15 @@ function expandStops(
           : false,
       );
       for (let k = 1; k < grid.length; k += 1) {
-        const t0 = (k - 1) / MIX_STEPS;
-        const t = k / MIX_STEPS;
+        const t0 = (k - 1) / steps;
+        const t = k / steps;
         if (
           (bends[k - 1] || bends[k]) &&
           !refine(t0, grid[k - 1], t, grid[k], MIX_DEPTH)
         ) {
           break;
         }
-        if (k < MIX_STEPS) push(t, grid[k]);
+        if (k < steps) push(t, grid[k]);
       }
     }
     out.push({ color: c1, at: lenOf(b) });
@@ -10844,6 +10925,49 @@ interface FontShorthand {
   names: FamilyName[];
 }
 
+/** The font the palette's widgets are set in, by the initial style made of
+ *  it: what a system font is here. */
+const PALETTE_FONT = new WeakMap<
+  ComputedStyle,
+  { family: string; size: number }
+>();
+
+/** A system font's size against a control's, for those set smaller: what
+ *  macOS has them at, 11 and 9 points to 13. */
+const SYSTEM_FONT_SCALE: Readonly<Record<string, number>> = {
+  'small-caption': 11 / 13,
+  '-webkit-small-control': 11 / 13,
+  '-webkit-mini-control': 9 / 13,
+};
+
+/**
+ * The family and the size, in CSS pixels, of a system font (CSS Fonts 4,
+ * 2.8): the one controls and menus are set in, which for a document in an
+ * application is its palette's, as the UA sheet sets a control. A browser's
+ * are its platform's: `system-ui` at 13px where no palette is known.
+ */
+function systemFont(
+  keyword: string,
+  ctx: UnitContext,
+): { family: string; size: number } {
+  const own = ctx.initial && PALETTE_FONT.get(ctx.initial);
+  const { family, size } = own ?? { family: 'system-ui', size: 13 };
+  const scale = SYSTEM_FONT_SCALE[keyword] ?? 1;
+  return { family, size: scale === 1 ? size : Math.round(size * scale) };
+}
+
+/** What a system font gives one of `font`'s longhands: its family and its
+ *  size, and every other at its initial value. */
+function systemLonghand(
+  name: string,
+  keyword: string,
+  ctx: UnitContext,
+): string {
+  if (name === 'font-family') return systemFont(keyword, ctx).family;
+  if (name === 'font-size') return `${systemFont(keyword, ctx).size}px`;
+  return 'initial';
+}
+
 /**
  * Read a `font` shorthand: its slant, weight, small capitals and width in
  * any order, then a size, a line height after a slash, and the families.
@@ -10856,8 +10980,11 @@ function readFontShorthand(
   parentSize: number,
   ctx: UnitContext,
 ): FontShorthand | null {
-  // The `font: caption | menu | …` system forms name a font this renderer
-  // has no table for; leaving the style alone is closer than guessing.
+  const system = systemFontKeyword(value);
+  if (system !== null) {
+    const { size, family } = systemFont(system, ctx);
+    value = `${size}px ${family}`;
+  }
   const parts = splitValue(value);
   if (parts.length < 2) return null;
   let fontStyle: ComputedStyle['fontStyle'] = 'normal';
@@ -12123,6 +12250,11 @@ function noRule(medium: number): GapRule {
     width: medium,
     style: 'none',
     color: 'currentColor',
+    // with no list of any, said so as a declaration says it (`listed`), or
+    // the same rule is another where a transition compares the two
+    widths: undefined,
+    styles: undefined,
+    colors: undefined,
     break: 'normal',
     inset: NO_INSET,
     visibility: 'normal',
@@ -14614,8 +14746,6 @@ function unreadValue(prop: string, value: string): boolean {
       );
     }
   }
-  // a system font, which no face here is yet
-  if (prop === 'font' && SYSTEM_FONTS.test(v)) return true;
   return prop === 'opacity' && v === 'auto';
 }
 
@@ -14623,9 +14753,6 @@ function unreadValue(prop: string, value: string): boolean {
  *  colour by. */
 const EMPHASIS_WORD =
   /^(?:none|filled|open|dot|circle|double-circle|triangle|sesame)$/i;
-
-const SYSTEM_FONTS =
-  /^(?:caption|icon|menu|message-box|small-caption|status-bar)$/;
 
 const UNREAD_DISPLAYS = new Set(['run-in', 'math']);
 
@@ -15379,7 +15506,10 @@ const TRY_ORDERS =
 const DASHED = /^--(?:[\w\u0080-\uffff-]|\\.)+$/;
 
 /** A list of `animation-timeline` values, or null for none. */
-function timelinesOf(value: string, ctx: UnitContext): TimelineRef[] | null {
+export function timelinesOf(
+  value: string,
+  ctx: UnitContext,
+): TimelineRef[] | null {
   const out: TimelineRef[] = [];
   for (const part of splitCommas(value)) {
     const v = part.trim();
