@@ -200,6 +200,7 @@ import {
   CLIPPED_CELLS,
   COLLAPSED_CELLS,
   COLUMN_LINES,
+  COLUMN_BOXES,
   COLUMN_PIECES,
   COLUMN_ROWS,
   columned,
@@ -9194,9 +9195,44 @@ function paintColumnPieces(
     if (!box.bordersCollapsed) paintBorders(ctx, frame, options);
     // the rules in its gaps, as the whole box has them: the piece's part
     // of them, which leaves none at a break (CSS Gap Decorations 1, 3.6)
-    if (rules) pieceGapRules(ctx, box, piece, rules, options);
+    const foot = rules ? columnsFoot(box, piece, rules) : 0;
+    if (rules && foot > piece.y + piece.height + 0.5) {
+      ctx.restore();
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(
+        left,
+        top,
+        right - left,
+        Math.round(foot + options.originY) - top,
+      );
+      ctx.clip();
+    }
+    if (rules) pieceGapRules(ctx, box, piece, rules, options, foot);
     ctx.restore();
   }
+}
+
+/** How far down a piece of a multicol container its row of columns goes,
+ *  which is past the piece where what is positioned in it fills columns its
+ *  flow does not: the rules between those are as tall as they are (WPT's
+ *  css-multicol/multicol-nested-column-rule-002). The piece's own foot for
+ *  any other box. */
+function columnsFoot(
+  box: Box,
+  piece: ColumnPiece,
+  rules: { x: number; y: number },
+): number {
+  let foot = piece.y + piece.height;
+  if (!box.style.columns) return foot;
+  const dy = piece.wholeY + (piece.unclone ?? 0) - rules.y;
+  for (const row of COLUMN_BOXES.get(box) ?? []) {
+    const top = box.contentY + row.top + dy;
+    if (top >= piece.y - 0.5 && top < piece.y + piece.height - 0.5) {
+      foot = Math.max(foot, top + row.height);
+    }
+  }
+  return foot;
 }
 
 /** A piece's part of the rules of a box columns broke, drawn where the
@@ -9207,6 +9243,7 @@ function pieceGapRules(
   piece: ColumnPiece,
   rules: { x: number; y: number; frame?: FlexFrame },
   options: PaintOptions,
+  foot = piece.y + piece.height,
 ): void {
   const dx = piece.x - rules.x;
   const dy = piece.wholeY + (piece.unclone ?? 0) - rules.y;
@@ -9218,7 +9255,7 @@ function pieceGapRules(
       originX: options.originX + dx,
       originY: options.originY + dy,
     },
-    [piece.y - dy, piece.y + piece.height - dy],
+    [piece.y - dy, foot - dy],
     rules.frame,
   );
 }
