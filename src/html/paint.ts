@@ -6188,8 +6188,13 @@ function makeBackdrop(
 ): Backdrop | null {
   const root = bp.root;
   const k = Math.max(1, Math.floor(filter.blur / BACKDROP_PX));
-  const across = Math.max(1, Math.ceil(w / k));
-  const down = Math.max(1, Math.ceil(h / k));
+  // the box from edge to edge, a hair more or less than `k` a pixel: rounded
+  // up at `k`, the last pixel was partly of the page past the box, which a
+  // wide blur spread over all of it (WPT's backdrop-filter-boundary)
+  const across = Math.max(1, Math.round(w / k));
+  const down = Math.max(1, Math.round(h / k));
+  const kx = w / across;
+  const ky = h / down;
   const pad = Math.ceil((3 * filter.blur) / k);
   const outW = across + 2 * pad;
   const outH = down + 2 * pad;
@@ -6266,11 +6271,12 @@ function makeBackdrop(
           box,
           x,
           y,
-          k,
+          kx,
+          ky,
           pad,
           outW,
           outH,
-          filter.blur,
+          filter.blur / k,
           filter.url,
         ),
         kept,
@@ -6278,7 +6284,7 @@ function makeBackdrop(
       );
     }
   }
-  const matrix: Matrix = [1 / k, 0, 0, 1 / k, -x / k, -y / k];
+  const matrix: Matrix = [1 / kx, 0, 0, 1 / ky, -x / kx, -y / ky];
   const until = { box, reached: false };
   on.save();
   on.transform(...matrix);
@@ -6344,11 +6350,12 @@ function makeBackdrop(
       box,
       x,
       y,
-      k,
+      kx,
+      ky,
       pad,
       outW,
       outH,
-      filter.blur,
+      filter.blur / k,
       filter.url,
     );
     if (!read && !kept.raw) {
@@ -6364,8 +6371,8 @@ function makeBackdrop(
     down,
     x,
     y,
-    width: across * k,
-    height: down * k,
+    width: w,
+    height: h,
   };
 }
 
@@ -6396,12 +6403,14 @@ function readBackdrop(
   box: Box,
   x: number,
   y: number,
-  k: number,
+  /** The window's pixels one of the surface's covers, across and down. */
+  kx: number,
+  ky: number,
   pad: number,
   outW: number,
   outH: number,
-  /** The blur's deviation in the window's pixels (`makeBackdrop`'s). */
-  deviation: number,
+  /** The blur's deviation in the surface's pixels. */
+  blur: number,
   /** The `<filter>` a list of one `url()` is, compiled for the box
    *  (`backdropUrl`). */
   url?: BackdropFilter['url'],
@@ -6415,17 +6424,16 @@ function readBackdrop(
       kept: true,
       across: outW,
       down: outH,
-      x: x - pad * k,
-      y: y - pad * k,
-      width: outW * k,
-      height: outH * k,
+      x: x - pad * kx,
+      y: y - pad * ky,
+      width: outW * kx,
+      height: outH * ky,
     };
   }
   const list = box.style.backdropFilter!.filter(
     (f) => f.fn !== 'blur' && f.fn !== 'drop-shadow' && f.fn !== 'opacity',
   );
   const colour = colourOf(list);
-  const blur = deviation / k;
   const matrices = colour?.matrices ?? [];
   const surface = store.filtered(
     kept,
@@ -6439,10 +6447,10 @@ function readBackdrop(
     kept: true,
     across: outW,
     down: outH,
-    x: x - pad * k,
-    y: y - pad * k,
-    width: outW * k,
-    height: outH * k,
+    x: x - pad * kx,
+    y: y - pad * ky,
+    width: outW * kx,
+    height: outH * ky,
   };
 }
 
@@ -6460,28 +6468,38 @@ function mirrorEdges(
   pad: number,
 ): void {
   if (!on.drawImage || !on.transform) return;
-  const mx = Math.min(pad, across);
-  const my = Math.min(pad, down);
-  for (const ix of [-1, 0, 1]) {
-    for (const iy of [-1, 0, 1]) {
-      // the part of the surface a cell is, drawn where it is and flipped
-      // about the edge the cell meets
-      const sx = ix > 0 ? across - mx : 0;
-      const sy = iy > 0 ? down - my : 0;
-      const sw = ix === 0 ? across : mx;
-      const sh = iy === 0 ? down : my;
-      const ex = ix < 0 ? pad : pad + across;
-      const ey = iy < 0 ? pad : pad + down;
+  const cells = (length: number): [number, number, number, boolean][] => {
+    const whole = length + 2 * pad;
+    // one pixel is the same whichever way it is turned
+    if (length === 1) return [[0, 1, 0, false]];
+    const out: [number, number, number, boolean][] = [];
+    const n = Math.ceil(pad / length);
+    for (let i = -n; i <= n; i += 1) {
+      const at = pad + i * length;
+      const from = Math.max(0, at);
+      const to = Math.min(whole, at + length);
+      if (!(to > from)) continue;
+      const odd = i % 2 !== 0;
+      // the part of the surface the cell shows, and where that is
+      out.push([odd ? at + length - to : from - at, to - from, from, odd]);
+    }
+    return out;
+  };
+  const rows = cells(down);
+  for (const [sx, sw, dx, flipX] of cells(across)) {
+    for (const [sy, sh, dy, flipY] of rows) {
+      const dw = across === 1 ? across + 2 * pad : sw;
+      const dh = down === 1 ? down + 2 * pad : sh;
       on.save();
       on.transform(
-        ix ? -1 : 1,
+        flipX ? -1 : 1,
         0,
         0,
-        iy ? -1 : 1,
-        ix ? 2 * ex : 0,
-        iy ? 2 * ey : 0,
+        flipY ? -1 : 1,
+        flipX ? 2 * dx + dw : 0,
+        flipY ? 2 * dy + dh : 0,
       );
-      on.drawImage(inner, sx, sy, sw, sh, pad + sx, pad + sy, sw, sh);
+      on.drawImage(inner, sx, sy, sw, sh, dx, dy, dw, dh);
       on.restore();
     }
   }

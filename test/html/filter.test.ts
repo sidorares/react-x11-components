@@ -1465,7 +1465,7 @@ test('what is painted behind a box with a backdrop filter is painted small, its 
     9,
     'the inside and its edges and corners, mirrored',
   );
-  assert.ok(padded.ops.includes('transform -1 0 0 1 12 0'), 'the left edge');
+  assert.ok(padded.ops.includes('transform -1 0 0 1 6 0'), 'the left edge');
   assert.deepStrictEqual(
     out.ops,
     ['filter blur(2px) saturate(2)', `drawImage ${padded.name} -6 -6`],
@@ -1530,6 +1530,37 @@ test("where the context runs no filter, what is behind a box with a backdrop fil
   await waitForPixel(ctx, 100, 20, '#ffffff', {
     message: 'and none past the box',
   });
+});
+
+test('a backdrop blurred wider than its box holds what is behind the box and nothing past it', async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // the box is painted a few pixels across for such a blur, and was
+  // rounded up to whole ones, the last of them partly of the page past the
+  // box, which the blur spread over all of it; and its edges were mirrored
+  // out once, where the blur reads several times the box's size past them,
+  // so the backdrop was translucent (WPT's backdrop-filter-boundary)
+  const result = await drawn(
+    '<style>body { margin: 0 } div { position: absolute }' +
+      ' #page { left: 0; top: 0; width: 200px; height: 90px; background: #00ff00 }' +
+      ' #under { left: 10px; top: 10px; width: 70px; height: 50px; background: #ff0000 }' +
+      ' #glass { left: 10px; top: 10px; width: 70px; height: 50px;' +
+      ' backdrop-filter: blur(48px) }' +
+      ' #mark { left: 100px; top: 10px; width: 20px; height: 20px;' +
+      ' backdrop-filter: invert(1) }</style>' +
+      '<div id="page"></div><div id="under"></div><div id="glass"></div>' +
+      '<div id="mark"></div>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 110, 20, '#ff00ff', { message: 'the filters ran' });
+  for (const [x, y] of [
+    [12, 12],
+    [45, 35],
+    [77, 57],
+  ]) {
+    await waitForPixel(ctx, x, y, '#ff0000', {
+      message: `red alone at ${x},${y}`,
+    });
+  }
 });
 
 test('what is behind a box with a backdrop filter is read again where an image behind it arrives', async (t: TestContext) => {
