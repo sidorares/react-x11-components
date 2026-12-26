@@ -252,6 +252,7 @@ import {
 } from './dom.js';
 import {
   CLIPPED_TEXT,
+  ascentOnLine,
   clipBoxOf,
   depthOf,
   fadeRun,
@@ -3722,6 +3723,17 @@ function paintThroughInside(
   ctx.restore();
 }
 
+/** How far below the middle of an upright cell its glyph's baseline is, as
+ *  a horizontal line as tall as the cell is long has it (`ascentOnLine`):
+ *  an em, half of which is there where a punctuation's was trimmed. */
+function baselineFromMiddle(
+  cell: UprightCell,
+  face: { ascent: number; descent: number },
+): number {
+  const em = Math.round(cell.width * (cell.shift ? 2 : 1) * 64) / 64;
+  return ascentOnLine(face.ascent, face.descent, em, false) - em / 2;
+}
+
 /**
  * The characters a vertical flow's frame sets upright (`setUpright`),
  * drawn over the frame once it is drawn, each glyph level with the page and
@@ -3756,8 +3768,8 @@ function paintUpright(
   const draw = (cells: UprightCell[] | undefined, x0: number, y0: number) => {
     for (const cell of cells ?? []) {
       const glyph = cell.glyph;
-      const x = x0 + cell.x + cell.width / 2 + cell.shift + options.originX;
-      const y = y0 + cell.middle + options.originY;
+      const x = x0 + cell.x + cell.width / 2 + cell.shift + ox;
+      const y = y0 + cell.middle + oy;
       const px = a * x + c * y + e - glyph.width / 2;
       const py = b * x + d * y + f - glyph.height / 2;
       if (
@@ -3773,7 +3785,15 @@ function paintUpright(
       // drawn after the frame, it would be over it, so what covers it is
       // cut out of where it is drawn
       const gx = Math.round(px);
-      const gy = Math.round(py);
+      // its baseline where a line an em tall has it, on a whole pixel, as a
+      // horizontal box of one character does: rounded by its top and then by
+      // its baseline, it came a pixel off that (WPT's
+      // text-combine-upright-compression-001)
+      const line = glyph.lines[0];
+      const gy = line
+        ? Math.round(b * x + d * y + f + baselineFromMiddle(cell, line)) -
+          line.baseline
+        : Math.round(py);
       const hit = over.filter(
         (r) =>
           r.x < gx + glyph.width &&
@@ -26027,12 +26047,15 @@ function selectedIn(
       // a highlight's edges each snapped, as its height is, and as an
       // inline box's background's are: a width rounded up from a rounded
       // left ran a column past the background the same text has in a span
-      const left = band.x + text.drawX + options.originX;
+      // — and none over what a `text-overflow` hides of it
+      const shown = shownBand(text, natural, band);
+      if (!shown) continue;
+      const left = shown.x + text.drawX + options.originX;
       const x = Math.round(left);
       out.push({
         x,
         y,
-        width: Math.round(left + band.width) - x,
+        width: Math.round(left + shown.width) - x,
         height,
         style: piece.style,
         fade: piece.fade,
@@ -26042,6 +26065,21 @@ function selectedIn(
       });
     }
   }
+}
+
+/** What of a band of a line's text shows, where a `text-overflow` cut the
+ *  text where it is drawn (`LineText.shown`): the band under the ellipsis
+ *  lit it with the text it hides (WPT's text-overflow-with-selection). Null
+ *  for none of it. */
+function shownBand(
+  text: LineText,
+  natural: LineText['layout']['lines'][number],
+  band: { x: number; width: number },
+): { x: number; width: number } | null {
+  if (!text.shown) return band;
+  const x = Math.max(band.x, natural.x + text.shown[0]);
+  const end = Math.min(band.x + band.width, natural.x + text.shown[1]);
+  return end > x ? { x, width: end - x } : null;
 }
 
 /** A stretch of a line's selected text, in the layout's offsets, that one
