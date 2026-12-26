@@ -562,6 +562,110 @@ new Worker('/w.js').onmessage = function (e) {
   assert.ok(!site.asked.includes('/w.js'), 'the network never heard');
 });
 
+test("a worker's own script is its page's request and the worker's to be, runs from no other origin's answer, and a claim reaches a worker made of a blob", async (t) => {
+  // WPT's worker-interception and claim-worker-fetch: the request was the
+  // new worker's own, a script fetched by CORS from another origin ran, and
+  // a blob URL is under no scope, so no claim reached such a worker
+  const other = await serve(
+    {
+      '/far.js': [
+        'text/javascript',
+        "self.onconnect = function (e) { e.ports[0].postMessage('ran'); }; if (self.postMessage) postMessage('ran');",
+        { 'access-control-allow-origin': '*' },
+      ],
+    },
+    t,
+  );
+  const site = await serve(
+    {
+      '/sw.js': `var ids = [];
+        onmessage = function (e) {
+          if (e.data === 'who') e.source.postMessage({ you: e.source.id, ids: ids });
+          else e.waitUntil(clients.claim().then(function () { e.source.postMessage({ claimed: true }); }));
+        };
+        onfetch = function (e) {
+          var path = new URL(e.request.url).pathname;
+          if (path === '/in/w.js') {
+            ids.push(e.clientId, e.resultingClientId.length > 0 && e.resultingClientId !== e.clientId);
+            e.respondWith(new Response("postMessage('made')",
+              { headers: { 'content-type': 'text/javascript' } }));
+          }
+          if (path === '/in/cors.js') e.respondWith(fetch('${other.url('/far.js')}'));
+          if (path === '/in/opaque.js') {
+            e.respondWith(fetch('${other.url('/far.js')}', { mode: 'no-cors' }));
+          }
+          if (path === '/in/said') e.respondWith(new Response('intercepted'));
+        };`,
+      '/in/said': ['text/plain', 'network'],
+      '/in/page': `<!doctype html><p id="out"></p><script>
+        var sw = navigator.serviceWorker;
+        var told = [];
+        var heard = function (post) {
+          return new Promise(function (go) {
+            sw.addEventListener('message', function (e) { go(e.data); }, { once: true });
+            post();
+          });
+        };
+        var first = function (w) {
+          return new Promise(function (go) {
+            (w.port || w).onmessage = function (e) { go(e.data); };
+            w.onerror = function () { go('error'); };
+          });
+        };
+        var blob = new Worker(URL.createObjectURL(new Blob([
+          'onmessage = function (e) { fetch(e.data).then(function (r) { return r.text(); }).then(postMessage); };',
+        ])));
+        var ask = function () {
+          var answer = first(blob);
+          blob.postMessage(location.origin + '/in/said');
+          return answer;
+        };
+        var active;
+        ask().then(function (said) {
+          told.push(said);
+          return sw.register('/sw.js', { scope: '/in/' });
+        }).then(function (r) {
+          var w = active = r.installing;
+          return new Promise(function (go) {
+            w.onstatechange = function () { if (w.state === 'activated') go(); };
+          });
+        }).then(function () {
+          sw.startMessages();
+          return heard(function () { active.postMessage('claim'); });
+        }).then(ask).then(function (said) {
+          told.push(said);
+          return first(new Worker('/in/w.js'));
+        }).then(function (said) {
+          told.push(said);
+          return heard(function () { active.postMessage('who'); });
+        }).then(function (m) {
+          told.push(m.ids[0] === m.you, m.ids[1]);
+          return first(new Worker('/in/cors.js'));
+        }).then(function (said) {
+          told.push(said);
+          return first(new SharedWorker('/in/cors.js?shared'));
+        }).then(function (said) {
+          told.push(said);
+          return first(new Worker('/in/opaque.js'));
+        }).then(function (said) {
+          told.push(said);
+          document.getElementById('out').textContent = told.join(' ');
+        });
+      </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/in/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'network intercepted made true true error error error',
+    page.logs.join('\n'),
+  );
+});
+
 test("a page's JSON, CSS and text modules reach its worker as their types' destinations, and a script's as a script's", async (t) => {
   // WPT's fetch/api/request/destination/fetch-destination: every module
   // went to the controller as a script, so a worker that answers by

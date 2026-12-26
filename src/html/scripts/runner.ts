@@ -1216,6 +1216,7 @@ export class ScriptRunner {
     // script graph": its outside settings), so its policies hold them to
     // `worker-src`, and tell what they refuse here
     const destination = request.destination ?? '';
+    const asked = request.url;
     if (destination === 'worker' || destination === 'sharedworker') {
       this.host.cspScan();
       // sent securely where the document's policies upgrade its insecure
@@ -1225,13 +1226,15 @@ export class ScriptRunner {
         throw new TypeError('Failed to fetch');
       }
     }
-    const client =
-      (id === undefined ? null : this._workerClients.get(id)) ??
-      this.host.serviceClient;
+    const its = id === undefined ? undefined : this._workerClients.get(id);
+    const client = its ?? this.host.serviceClient;
     if (client?.controlled && /^https?:/i.test(request.url)) {
       // what the request is to Fetch goes with it: a worker's own script
       // is a `worker`'s or a `sharedworker`'s, and same-origin, and an
       // `importScripts` a `script`'s (HTML 10.2.5.1)
+      const own =
+        (destination === 'worker' || destination === 'sharedworker') &&
+        (request.mode === 'same-origin' || asked === its?.url);
       const answered = await client.fetch(
         {
           ...request,
@@ -1243,7 +1246,20 @@ export class ScriptRunner {
           referrer: request.referrer ?? '',
         },
         signal,
+        own,
       );
+      // another origin's response is no script a worker may run as its own:
+      // the request is same-origin (Fetch 4.3, "HTTP fetch", step 5.5)
+      if (
+        answered &&
+        own &&
+        (answered.type === 'cors' ||
+          answered.type === 'opaque' ||
+          answered.type === 'opaqueredirect')
+      ) {
+        void answered.chunks?.[Symbol.asyncIterator]().return?.();
+        throw new TypeError('Failed to fetch');
+      }
       if (answered) {
         // whole, with its text: what a worker's script is read from
         const bytes = await wholeBytes(answered);
