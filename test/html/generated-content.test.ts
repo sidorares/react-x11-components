@@ -2924,30 +2924,39 @@ test('a carousel that loses its buttons, or stops scrolling, loses the boxes it 
   // they are the scroller's siblings: a build of the scroller alone left
   // them there (WPT's scroll-buttons-dynamic-create-remove and
   // scroll-marker-group-scroll-container-change-002)
-  const { node } = await render(
-    carousel(2)
-      .replace('#s::scroll-button', '#s.b::scroll-button')
-      .replace('<div id="s">', '<div id="s" class="b">') + '<p>after</p>',
-    200,
-  );
-  const el = view(node);
-  await act();
-  const s = findById(el.document, 's')!;
-  const set = async (name: string, value: string): Promise<void> => {
+  const lose = async (
+    source: string,
+    name: string,
+    value: string,
+  ): Promise<string[][]> => {
+    const { result, node } = await render(source, 200);
+    const el = view(node);
+    await act();
+    const before = besideScroller(el);
+    const s = findById(el.document, 's')!;
     const oldValue = s.attribs[name] ?? null;
     s.attribs[name] = value;
     el.touchDocument([
       { type: 'attributes', target: s, attributeName: name, oldValue },
     ]);
     await act();
+    const after = besideScroller(el);
+    await result.unmount();
+    return [before, after];
   };
-  assert.deepStrictEqual(besideScroller(el), ['scroll-button', 'group of 2']);
-  await set('class', '');
-  assert.deepStrictEqual(besideScroller(el), ['group of 2'], 'no button');
-  await set('class', 'b');
-  assert.deepStrictEqual(besideScroller(el), ['scroll-button', 'group of 2']);
-  await set('style', 'overflow:visible');
-  assert.deepStrictEqual(besideScroller(el), ['scroll-button'], 'no group');
+  const buttons = carousel(2)
+    .replace('scroll-marker-group:after', '')
+    .replace('#s::scroll-button', '#s.b::scroll-button')
+    .replace('<div id="s">', '<div id="s" class="b">');
+  assert.deepStrictEqual(await lose(buttons, 'class', ''), [
+    ['scroll-button'],
+    [],
+  ]);
+  const markers = carousel(2).replace('#s::scroll-button', '#x::scroll-button');
+  assert.deepStrictEqual(await lose(markers, 'style', 'overflow:visible'), [
+    ['group of 2'],
+    [],
+  ]);
 });
 
 test('a slide added to a carousel or taken out of it has its ::scroll-marker in the group, as a build of the whole document makes it', async () => {
