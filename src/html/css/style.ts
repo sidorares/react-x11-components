@@ -1315,7 +1315,9 @@ export interface ComputedStyle {
    *  inherited. */
   mathLengths: Readonly<Record<string, Len>> | null;
   /** `display: flow-root`: a block that makes a formatting context of its
-   *  own, which is what `display` is then (CSS Display 3, 2.3). */
+   *  own, which is what `display` is then (CSS Display 3, 2.3); and beside
+   *  `list-item` or `inline-block`, a `flow-root list-item`, block or inline
+   *  (`isItemStyle`). */
   flowRoot: boolean;
   /** The `display` a `<fieldset>` was given where it is laid out as
    *  another (`settleFieldset`), which `getComputedStyle` reads: the used
@@ -7056,11 +7058,21 @@ const INNER_DISPLAYS = new Set([
 const FLOW_ROOT_ITEM = 'flow-root list-item';
 
 /** An inline list item that makes a formatting context of its own: an
- *  inline block to the box tree, whose marker is not drawn yet, and a
- *  `flowRoot` style that reads back as written. Refused, it stayed inline,
- *  and took no `::first-letter` (WPT's css-pseudo/first-letter-exclude-
- *  inline-marker). */
+ *  inline block to the box tree whose style says `flowRoot`, as no other
+ *  inline block's does (`isItemStyle`). Refused, it stayed inline, and took
+ *  no `::first-letter` (WPT's css-pseudo/first-letter-exclude-inline-
+ *  marker). */
 const INLINE_FLOW_ROOT_ITEM = 'inline flow-root list-item';
+
+/** Whether a style's `display` is a list item's, which counts and has a
+ *  marker: `list-item`, a formatting context of its own or none, or the
+ *  inline block an `inline flow-root list-item` is laid out as. */
+export function isItemStyle(style: ComputedStyle): boolean {
+  return (
+    style.display === 'list-item' ||
+    (style.flowRoot && style.display === 'inline-block')
+  );
+}
 
 /** A `math-depth` in the range Blink keeps it in, past which no script
  *  could be told from the one before it anyway. */
@@ -14947,6 +14959,11 @@ export function blockify(style: ComputedStyle, inFlexContainer: boolean): void {
   ) {
     INLINE_BEFORE_ABSOLUTE.add(style);
   }
+  // a list item stays one: an `inline flow-root list-item` is the block one
+  if (out === 'inline-block' && style.flowRoot) {
+    style.display = 'list-item';
+    return;
+  }
   switch (out) {
     case 'inline':
     case 'inline-block':
@@ -15006,7 +15023,12 @@ export function inlinify(style: ComputedStyle): void {
   }
   switch (style.display) {
     case 'block':
-      if (style.rubyKind === null) style.display = 'inline-block';
+      if (style.rubyKind === null) {
+        // which is a formatting context whatever the block was, and no list
+        // item for having been a `flow-root` one (`isItemStyle`)
+        style.display = 'inline-block';
+        style.flowRoot = false;
+      }
       return;
     case 'inline':
       INLINIFYING.add(style);
