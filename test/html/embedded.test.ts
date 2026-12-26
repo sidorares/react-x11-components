@@ -2518,6 +2518,24 @@ scripted(
 );
 
 scripted(
+  'an object in a sandboxed srcdoc frame runs the document its data: URL holds',
+  async () => {
+    // as WPT's iframe_sandbox_navigation_download_allow_downloads has it
+    const { until } = await framing(
+      `<script>
+         onmessage = (e) => console.log('heard ' + e.data);
+         const f = document.createElement('iframe');
+         f.srcdoc = "<object data='data:text/html,<script>top.postMessage(1, \\"*\\")<\\/script>'></object>";
+         f.sandbox = 'allow-same-origin allow-scripts';
+         document.documentElement.append(f);
+       </script>`,
+      {},
+    );
+    await until('heard 1');
+  },
+);
+
+scripted(
   'an embed the parser reaches after a script has the style it was given by then',
   async () => {
     const { fetched, until } = await framing(
