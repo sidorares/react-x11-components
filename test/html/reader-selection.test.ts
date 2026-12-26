@@ -133,10 +133,10 @@ test('a double click on a box that holds no text takes no word of another', asyn
   // WPT's pointerevent_pointermove_after_pointerup_target_removed, whose
   // second press on an overlay took the last word of the page under it
   const p = await page(
-    '<p>one word</p><div style="position:fixed;left:0;top:60px;width:400px;height:200px"></div>',
+    '<p>one word</p><p>under it</p><div style="position:absolute;left:0;top:40px;width:200px;height:100px"></div>',
     false,
   );
-  await p.press([200, 200], 2);
+  await p.press([100, 60], 2);
   assert.equal(p.text(), '');
   await p.press([350, 20], 2);
   assert.equal(p.text(), 'word', 'past a line’s end, the last of the line');
