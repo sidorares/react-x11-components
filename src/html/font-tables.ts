@@ -28,6 +28,11 @@ export function tableBytesOf(face: unknown, tag: string): Uint8Array | null {
   return stream.buffer.subarray(stream.pos, stream.pos + entry.length);
 }
 
+/** Whether a face's file lists a table; false where it carries no file. */
+export function hasTable(face: unknown, tag: string): boolean {
+  return fileOf(face)?.directory?.tables?.[tag] !== undefined;
+}
+
 /** A face's units to the em, or 0 where it carries no file. */
 export function unitsPerEmOf(face: unknown): number {
   return fileOf(face)?.unitsPerEm ?? 0;

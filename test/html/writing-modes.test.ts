@@ -34,6 +34,7 @@ import {
   view,
 } from './harness.js';
 import type { PaintOp, Region } from './harness.js';
+import type { DocumentRun } from '../../src/html/layout/inline.js';
 import {
   FRAMES,
   uprightCells,
@@ -1242,6 +1243,61 @@ test('a mixed vertical line turns the fullwidth hyphen and comparison signs, and
   }
   assert.strictEqual(turned.join(''), '－＜＝＞');
 });
+
+metric(
+  "an upright character's glyph takes the features its text asks for over vert, and is one a face, a width and a feature set",
+  async () => {
+    // WPT's font-default-04: `"vert" 2` is a face's second alternate, and was
+    // drawn as the first, or as whatever was asked of the letter before
+    const { node } = await render(
+      PAGE +
+        '<p id="p" style="writing-mode:vertical-rl;text-orientation:upright">' +
+        'A<span style="font-feature-settings:\'vert\' 2">A</span>' +
+        '<span style="font-feature-settings:\'vert\' 0">A</span>' +
+        '<span style="font-feature-settings:\'ss01\'">A</span>' +
+        '<span style="font-stretch:75%">A</span>' +
+        '<span style="font-variation-settings:\'wght\' 300">A</span>' +
+        '<span style="font-synthesis-weight:none">A</span></p>',
+      400,
+    );
+    const seen: Record<string, unknown>[] = [];
+    const lines = linesOf(view(node), 'p') as unknown as {
+      texts: { layout: never; layoutLine: number }[];
+    }[];
+    for (const line of lines) {
+      for (const text of line.texts) {
+        for (const cell of uprightCells(text.layout)?.[text.layoutLine] ?? []) {
+          const drawn = cell.glyph as {
+            lines: { runs: { span?: unknown }[] }[];
+          };
+          for (const run of drawn.lines[0].runs) {
+            const span = run.span as DocumentRun;
+            seen.push({
+              features: { ...span.features },
+              stretch: span.stretch,
+              variations: span.variations && { ...span.variations },
+              synthesizesBold: span.synthesizesBold,
+            });
+          }
+        }
+      }
+    }
+    const plain = {
+      stretch: 100,
+      variations: undefined,
+      synthesizesBold: undefined,
+    };
+    assert.deepStrictEqual(seen, [
+      { ...plain, features: { vert: 1 } },
+      { ...plain, features: { vert: 2 } },
+      { ...plain, features: { vert: 0 } },
+      { ...plain, features: { vert: 1, ss01: 1 } },
+      { ...plain, features: { vert: 1 }, stretch: 75 },
+      { ...plain, features: { vert: 1 }, variations: { wght: 300 } },
+      { ...plain, features: { vert: 1 }, synthesizesBold: false },
+    ]);
+  },
+);
 
 metric(
   "a ch set upright, and an ic in a vertical line, is its glyph's vertical advance, an em where the face has none",
@@ -3492,6 +3548,38 @@ test("a modal dialog in a vertical root element's frame keeps the page's axes, c
     );
     assert.strictEqual(await p.until('R'), '0 20 10', mode);
   }
+});
+
+test("a vertical box's ratio makes its height no less than its content's narrowest, unless it clips it", async () => {
+  // CSS Sizing 4, 5.2 (WPT's css-sizing/aspect-ratio/block-aspect-ratio-017):
+  // the automatic minimum of a box with a ratio, which held only where its
+  // lines ran across the page. Every height is Chrome's.
+  const cases: [string, number][] = [
+    ['writing-mode:vertical-lr', 100],
+    ['writing-mode:vertical-rl', 100],
+    ['writing-mode:horizontal-tb', 100],
+    ['writing-mode:vertical-lr;overflow:hidden', 50],
+    ['writing-mode:vertical-lr;min-height:0', 50],
+    ['writing-mode:vertical-lr;max-height:70px', 70],
+    ['writing-mode:vertical-lr;padding:5px', 110],
+    ['writing-mode:vertical-lr;padding:5px;box-sizing:border-box', 110],
+    ['writing-mode:vertical-lr;display:grid', 100],
+  ];
+  const { node } = await render(
+    '<style>body{margin:0}.r{width:100px;aspect-ratio:2/1}' +
+      '.r>i{display:block;width:20px;height:100px}</style>' +
+      cases
+        .map(
+          ([css], i) =>
+            `<div class="r" id="r${i}" style="${css}"><i></i></div>`,
+        )
+        .join(''),
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    cases.map(([css], i) => [css, boxOf(el, `r${i}`).height]),
+    cases,
+  );
 });
 
 test("a vertical box's min-height: min-content is what its frame holds at its narrowest, a fieldset's UA min-inline-size among it", async () => {
