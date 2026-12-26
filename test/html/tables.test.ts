@@ -1995,6 +1995,40 @@ test('a cell of no width is as wide as the images side by side in it where the d
   assert.deepStrictEqual(await widths('<!doctype html>'), [50, 50, 55, 50]);
 });
 
+metric(
+  'an inline table whose first row has no cells stands on the line by the top of that row',
+  async () => {
+    // its row gives a baseline whether or not a cell is in it (CSS 2.1
+    // 17.5.3): the table stood by its bottom edge, or by a later row's cell
+    // (WPT's css-tables/tentative/baseline-table)
+    const cases: [string, number][] = [
+      ['<tr></tr>', 15],
+      ['<tr></tr><tr><td>x</td></tr>', 15],
+      ['<tr style="height:20px"></tr><tr></tr>', 15],
+      ['<tr style="height:20px"></tr><tr><td>x</td></tr>', 15],
+      // with no row it is the table's bottom edge
+      ['<tbody></tbody>', 30],
+    ];
+    const { node } = await render(
+      '<style>body{margin:0;font:10px/1 sans-serif}table{display:inline-table;' +
+        'border:15px solid;border-spacing:0}td{padding:0}' +
+        // an empty inline block sits on the line by its bottom edge
+        'i{display:inline-block;width:10px;height:100px}</style>' +
+        cases
+          .map(
+            ([rows], n) =>
+              `<div><i id="i${n}"></i><table id="t${n}">${rows}</table></div>`,
+          )
+          .join(''),
+    );
+    const el = view(node);
+    cases.forEach(([rows, above], n) => {
+      const line = boxOf(el, `i${n}`).y + 100;
+      assert.strictEqual(line - boxOf(el, `t${n}`).y, above, rows);
+    });
+  },
+);
+
 test('a height a cell on the baseline sets is a least one, not room under its lift', async () => {
   // CSS 2.1 17.5.3: a cell's height "does not increase the height of the
   // cell box", and the row is the greatest of the heights its cells set and
