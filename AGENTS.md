@@ -11397,10 +11397,9 @@ load-bearing. **An attribute is read by the name the tree keeps it under**
 (`getAttr`), which is SVG's own case: the parser adjusts a drawing's
 attributes as HTML has it (`adjustAttributes` in `dom.ts`, 13.2.6.1), so a
 page's `getAttribute('viewBox')` finds one and `setAttribute` writes over it.
-A selector's name in an HTML document has lost its case, so **an adapter
-handed to css-select there reads an attribute through `foldedAttribute`**, or
-`[viewBox]` matches no drawing, and a copy says it is SVG's (`_clone`), since
-it stands in no drawing that says so. **A list keeps its items across a change of
+A selector names one as it is written there, `[viewBox]` and not `[viewbox]`
+(`mixedCaseAttribute`), and a copy says it is SVG's (`_clone`), since it
+stands in no drawing that says so. **A list keeps its items across a change of
 its attribute** (`syncList`, 4.5.4): a held item takes the value at its
 index and only one past the new end is detached, so an item's getter asks
 its list first, and anything new that holds a list's item goes through

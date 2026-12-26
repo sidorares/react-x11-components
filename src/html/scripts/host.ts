@@ -221,7 +221,6 @@ import {
   markXmlDocument,
   parserError,
   tagOf,
-  foldedAttribute,
   typeNameOf,
   enableLink,
   setEditedLinkSheet,
@@ -2546,21 +2545,13 @@ const QUERY_ADAPTER = {
   ...DomUtils,
   isTag,
   getName: typeNameOf,
-  getAttributeValue: foldedAttribute,
-  hasAttrib: (el: Element, name: string) =>
-    foldedAttribute(el, name) !== undefined,
 };
 
 /** What a query in an XML document differs by: names have their case, and
  *  a type selector is of a local name, under any prefix. */
 const XML_QUERY = {
   xmlMode: true,
-  adapter: {
-    ...QUERY_ADAPTER,
-    getName: localNameOf,
-    getAttributeValue: DomUtils.getAttributeValue,
-    hasAttrib: DomUtils.hasAttrib,
-  },
+  adapter: { ...QUERY_ADAPTER, getName: localNameOf },
 };
 
 const SVG_NS = 'http://www.w3.org/2000/svg';

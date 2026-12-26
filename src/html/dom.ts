@@ -551,16 +551,6 @@ function adjustAttributes(
   return out;
 }
 
-/** An attribute of an element as a selector in an HTML document names it,
- *  which has lost its case: `[viewBox]` is asked for as `viewbox`, and a
- *  drawing's keeps its own. */
-export function foldedAttribute(el: Element, name: string): string | undefined {
-  const own = el.attribs?.[name];
-  if (own !== undefined) return own;
-  const adjusted = ADJUSTED_FOREIGN_ATTRIBUTES.get(name);
-  return adjusted === undefined ? undefined : el.attribs?.[adjusted];
-}
-
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 export const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
