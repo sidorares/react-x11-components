@@ -26779,7 +26779,14 @@ export class DomHost {
         this._s.containers.get(doc) ?? parentRealm._containerAttributes(frame);
       const list = containerPolicy(container, parentOrigin).get(feature);
       value = list
-        ? allowlistMatches(list, origin)
+        ? allowlistMatches(list, origin) ||
+          // `'src'` of a `data:` URL is the document it brought, which no
+          // origin says, and none the frame went to after (WPT's
+          // iframe-allow)
+          (origin === 'null' &&
+            list.src === 'null' &&
+            container.data !== undefined &&
+            parentRealm._frameAt.get(frame) === container.data)
         : defaultAllowlist(feature) === '*' ||
           (origin !== 'null' && origin === parentOrigin);
     }
@@ -26839,11 +26846,14 @@ export class DomHost {
     const iframe = frame.name === 'iframe';
     const ownerOrigin = this._docOrigin(this._ownerOf(frame));
     let declared = ownerOrigin;
+    let data: string | undefined;
     if (this._frameSandbox(frame) & SB_ORIGIN) declared = 'null';
     else if (iframe && frame.attribs.srcdoc === undefined) {
       const raw = frame.attribs.src;
       if (raw !== undefined) {
-        declared = originOf(this._resolve(raw.trim(), frame, true)) || declared;
+        const url = this._resolve(raw.trim(), frame, true);
+        declared = originOf(url) || declared;
+        if (/^data:/i.test(url)) data = url;
       }
     }
     return {
@@ -26851,6 +26861,7 @@ export class DomHost {
       allow: frame.attribs.allow ?? '',
       allowfullscreen: frame.attribs.allowfullscreen !== undefined,
       declared,
+      data,
     };
   }
 
