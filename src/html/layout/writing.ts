@@ -850,6 +850,20 @@ function uprightShiftOf(run: TextRun | undefined): number {
   return (run && (run as unknown as Record<symbol, number>)[SHIFT]) || 0;
 }
 
+const HYPHEN = Symbol('hyphen');
+
+/** The glyphs a line that breaks at an upright soft hyphen's run ends in,
+ *  a cell each, one under the other (`setUpright`, for the run they are the
+ *  hyphen of): nothing of the run is drawn where no line breaks there. */
+export function setHyphenGlyphs(
+  run: TextRun,
+  glyphs: readonly TextLayoutLike[],
+): void {
+  setUpright(run, glyphs[0]);
+  (run as unknown as Record<symbol, readonly TextLayoutLike[]>)[HYPHEN] =
+    glyphs;
+}
+
 /** The glyph a run set upright is drawn from, or undefined for any other
  *  run. */
 export function uprightGlyphOf(
@@ -894,16 +908,25 @@ export function uprightCells(layout: TextLayoutLike): UprightCell[][] | null {
     const line = layout.lines[i];
     for (const run of line.runs) {
       const glyph = uprightGlyphOf(run.span);
-      if (!glyph || run.end <= run.start) continue;
+      if (!glyph) continue;
+      const hyphen = (
+        run.span as unknown as Record<symbol, readonly TextLayoutLike[]>
+      )[HYPHEN];
+      const shown = (run as { hyphen?: boolean }).hyphen;
+      if (hyphen ? !shown : run.end <= run.start) continue;
       cells ??= layout.lines.map(() => []);
-      const own = glyph.lines[0];
-      cells[i].push({
-        x: line.x + run.x,
-        shift: uprightShiftOf(run.span),
-        width: run.width,
-        middle: own ? line.baseline - liftOf(own) : line.y + line.height / 2,
-        glyph,
-      });
+      const glyphs = hyphen ?? [glyph];
+      const width = run.width / glyphs.length;
+      for (let k = 0; k < glyphs.length; k += 1) {
+        const own = glyphs[k].lines[0];
+        cells[i].push({
+          x: line.x + run.x + k * width,
+          shift: uprightShiftOf(run.span),
+          width,
+          middle: own ? line.baseline - liftOf(own) : line.y + line.height / 2,
+          glyph: glyphs[k],
+        });
+      }
     }
   }
   CELLS.set(layout, cells);
