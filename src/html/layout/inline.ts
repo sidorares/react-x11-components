@@ -95,6 +95,7 @@ import {
   FRAMES,
   framed,
   inFrame,
+  liftOf,
   setUpright,
   uprightInMixed,
 } from './writing.js';
@@ -317,7 +318,7 @@ export interface EmphasisRoom {
 
 export function emphasisRoom(fonts: FontsLike, run: DocumentRun): EmphasisRoom {
   const size = (run.size ?? 16) / 2;
-  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.emphasis}`;
+  const key = `${run.family}|${run.size}|${run.weight}|${run.style}|${run.emphasis}|${centralLines}`;
   let cache = EMPHASIS_ROOMS.get(fonts);
   if (!cache) {
     cache = new Map();
@@ -339,6 +340,7 @@ export function emphasisRoom(fonts: FontsLike, run: DocumentRun): EmphasisRoom {
       .match(run.family ?? '', options as never)
       .metrics(options.size);
     face = { ascent: own.ascent, descent: own.descent };
+    if (centralLines) face = wholePixels(face);
     // the line the mark is set on, an annotation's strut (`strutOf`)
     const small = fonts
       .match(run.family ?? '', { ...options, size } as never)
@@ -1868,8 +1870,21 @@ function sameStarts(a: readonly LineBox[], b: readonly LineBox[]): boolean {
   );
 }
 
-/** The lines of a block's inline content, gathered into `items`. */
+/** The lines of a block's inline content, gathered into `items`, their
+ *  leading shared as the block's dominant baseline has it
+ *  (`centralLines`). */
 function linesOf(
+  block: Box,
+  options: InlineOptions,
+  items: Item[],
+  floatCount: number,
+): InlineResult {
+  return withCentralLines(block.style, () =>
+    layLinesOf(block, options, items, floatCount),
+  );
+}
+
+function layLinesOf(
   block: Box,
   options: InlineOptions,
   items: Item[],
@@ -6318,6 +6333,29 @@ export function centralBaseline(style: ComputedStyle): boolean {
   );
 }
 
+/** Whether the lines being laid out have the central baseline for their
+ *  dominant one, which their leading is shared about (`ascentOnLine`). */
+let centralLines = false;
+
+/** What `lay` comes to with `centralLines` as `style` has it. What an
+ *  atomic on a line holds is laid out in the middle of that line, in a
+ *  writing mode of its own. */
+export function withCentralLines<T>(style: ComputedStyle, lay: () => T): T {
+  const was = centralLines;
+  centralLines = hasCentralLines(style);
+  try {
+    return lay();
+  } finally {
+    centralLines = was;
+  }
+}
+
+/** Whether a line in `style` has the central baseline for its dominant one:
+ *  a vertical one whose text is not set sideways. */
+function hasCentralLines(style: ComputedStyle): boolean {
+  return style.writingMode !== 'horizontal-tb' && centralBaseline(style);
+}
+
 /** How far a vertical box's dominant baseline is above the alphabetic one
  *  its frame lays its lines out on: the central one's lift where its text
  *  is not set sideways (`centralBaseline`), and none for a horizontal box,
@@ -6340,19 +6378,26 @@ function offCentre(fonts: FontsLike, box: Box): boolean {
   );
 }
 
-/** How far a font's central baseline is above its alphabetic one: half
- *  way between its ascent and its descent. */
+/** How far a font's central baseline is above its alphabetic one
+ *  (`liftOf`). */
 function centralLift(fonts: FontsLike, style: ComputedStyle): number {
-  const face = faceExtent(fonts, style);
-  return (face.ascent - face.descent) / 2;
+  return liftOf(faceExtent(fonts, style));
+}
+
+/** A face's reach about its baseline as a line with a central one takes it
+ *  (`ascentOnLine`). */
+function wholePixels(face: InlineDecoration): InlineDecoration {
+  return {
+    ascent: Math.round(face.ascent),
+    descent: Math.round(face.descent),
+  };
 }
 
 /** How far an atomic set by its middle on its parent's central baseline is
  *  raised above the parent's alphabetic one (`atomicRaise`). */
 function centred(fonts: FontsLike, box: Box, parent: ComputedStyle): number {
   const h = box.height + box.marginTop + box.marginBottom;
-  const face = faceExtent(fonts, parent);
-  return (face.ascent - face.descent) / 2 + h / 2 - atomicBaseline(box);
+  return centralLift(fonts, parent) + h / 2 - atomicBaseline(box);
 }
 
 /**
@@ -8545,17 +8590,34 @@ export function faceExtentOf(
 }
 
 function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
+  const { byStyle } = faceExtentsOf(fonts);
+  let extent = byStyle.get(style);
+  if (extent) return extent;
+  extent = exactExtent(fonts, style);
+  // about a central baseline, in whole pixels (`ascentOnLine`)
+  if (hasCentralLines(style)) extent = wholePixels(extent);
+  byStyle.set(style, extent);
+  return extent;
+}
+
+/** What `FACE_EXTENTS` keeps for a font manager. */
+function faceExtentsOf(fonts: FontsLike) {
   let cache = FACE_EXTENTS.get(fonts);
   if (!cache) {
     cache = { byStyle: new WeakMap(), byFace: new Map() };
     FACE_EXTENTS.set(fonts, cache);
   }
-  let extent = cache.byStyle.get(style);
-  if (extent) return extent;
+  return cache;
+}
+
+/** A style's face's ascent and descent as the face has them, whatever its
+ *  lines' dominant baseline is. */
+function exactExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
+  const { byFace } = faceExtentsOf(fonts);
   // the font the text is set in, at the size `font-size-adjust` sets it
   const size = style.textSize;
   const key = `${style.fontFamily}|${size}|${style.fontWeight}|${style.fontStyle}`;
-  extent = cache.byFace.get(key);
+  let extent = byFace.get(key);
   if (!extent) {
     try {
       const m = fonts
@@ -8569,10 +8631,9 @@ function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
     } catch {
       extent = { ascent: size * 0.8, descent: size * 0.2 };
     }
-    if (cache.byFace.size > 64) cache.byFace.clear();
-    cache.byFace.set(key, extent);
+    if (byFace.size > 64) byFace.clear();
+    byFace.set(key, extent);
   }
-  cache.byStyle.set(style, extent);
   return extent;
 }
 
@@ -12995,17 +13056,23 @@ export function strutOf(
       return NO_EXTENT;
     }
     const target = style.lineHeight as number;
-    const ascent = ascentOnLine(0, 0, target);
+    const ascent = ascentOnLine(0, 0, target, hasCentralLines(style));
     return { ascent, descent: target - ascent };
   }
-  const face = faceExtent(fonts, style);
+  // the exact one, which `ascentOnLine` rounds where it has to
+  const face = exactExtent(fonts, style);
   const target =
     style.lineHeight === 'normal'
       ? naturalLineHeight(fonts, style)
       : style.lineHeightIsLength
         ? (style.lineHeight as number)
         : (style.lineHeight as number) * style.fontSize;
-  const ascent = ascentOnLine(face.ascent, face.descent, target);
+  const ascent = ascentOnLine(
+    face.ascent,
+    face.descent,
+    target,
+    hasCentralLines(style),
+  );
   return { ascent, descent: target - ascent };
 }
 
@@ -13021,12 +13088,32 @@ export function strutOf(
  * 15 and 2px under. Split evenly, that box reached half a pixel above the
  * 12px strut beside it, whose 4px of leading divides, and every such line
  * came out 18.5px tall.
+ *
+ * On a line with a central baseline Blink takes the face's ascent and
+ * descent in whole pixels, and so the baseline (`centralLift`): half a line
+ * of a whole number of pixels, whatever the font. Rounded about the exact
+ * alphabetic one, the central one was up to a pixel off the line's middle,
+ * by another amount in each size of font, and so were the items a flex box
+ * or a grid lines up by it (WPT's flex-align-baseline-001 to -003).
+ *
+ * A line as tall as its face is, which `line-height: normal` makes one, has
+ * no leading to take back, though the face in whole pixels may be taller:
+ * DejaVu Sans is 18.625px tall at 16px, and 15 and 4 in whole ones. Blink's
+ * is 19 there, its normal line whole as well, where ours keeps the engine's
+ * height; taken for a line shorter than its face, it had its text a pixel
+ * out of it.
  */
 export function ascentOnLine(
   ascent: number,
   descent: number,
   height: number,
+  central = centralLines,
 ): number {
+  if (central) {
+    const face = wholePixels({ ascent, descent });
+    const own = ascentOnLine(face.ascent, face.descent, height, false);
+    return height - ascent - descent < -1e-6 ? own : Math.max(own, face.ascent);
+  }
   return ascent + Math.floor((height - ascent - descent) / 2 + 1e-6);
 }
 
