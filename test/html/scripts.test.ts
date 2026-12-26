@@ -33158,6 +33158,35 @@ test('a refresh pragma a script puts in once its document has loaded runs from t
   );
 });
 
+test("the page's history is one with the documents its <object> and its <embed> show: a link followed there is a step, and a step back takes it back", async () => {
+  // HTML 7.3.3: each holds a child navigable (WPT's javascript-url-object-
+  // embed-history); neither was in the joint history, whose length stood
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'function gone(el, go) { return new Promise(function (ok) { el.onload = function () { setTimeout(ok, 0); }; go(); }); }' +
+      'onload = async function () { for (var tag of ["object", "embed"]) {' +
+      '  var el = document.createElement(tag); el[tag === "object" ? "data" : "src"] = "one.html";' +
+      '  await gone(el, function () { document.body.append(el); });' +
+      '  var w = window[window.length - 1], before = history.length;' +
+      '  await gone(el, function () { w.location.href = "two.html"; });' +
+      '  r.push(w.location.pathname.split("/").pop(), history.length - before);' +
+      '  await gone(el, function () { history.back(); });' +
+      '  r.push(w.location.pathname.split("/").pop(), history.length - before); el.remove();' +
+      '} document.getElementById("out").textContent = r.join(" "); };' +
+      '</script>',
+    { 'one.html': '<p>one</p>', 'two.html': '<p>two</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'two.html 1 one.html 1 two.html 1 one.html 1',
+    logs.join('\n'),
+  );
+});
+
 test("a push on a frame's initial about:blank replaces its entry, which history.length does not count", async () => {
   // HTML 7.4.4, "URL and history update steps" (WPT's
   // iframe-src-204-pushState-replaceState)

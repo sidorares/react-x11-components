@@ -59569,9 +59569,8 @@ export function installDom(
     ];
     if (!jointFrames) return out;
     const walk = (doc: Any, depth: number): void => {
-      for (const frame of Array.from(
-        doc.querySelectorAll('iframe, frame'),
-      ) as Any[]) {
+      // an `<object>` and an `<embed>` that hold a document among them
+      for (const frame of childFrameList(doc)) {
         // one in a realm of its own keeps its history there, but for the
         // steps this realm sent it to (`unseenSteps`)
         const apart = crossLinked.has(frame._id) || linkedFrames.has(frame._id);
@@ -63048,9 +63047,7 @@ export function installDom(
     initials = false,
   ): [Any, Any][] => {
     out.push([doc, target]);
-    for (const frame of Array.from(
-      doc.querySelectorAll('iframe, frame'),
-    ) as Any[]) {
+    for (const frame of childFrameList(doc)) {
       if (crossLinked.has(frame._id) || linkedFrames.has(frame._id)) continue;
       const kept = keptFrameWindows.get(frame);
       if (!kept || (kept.initial && !initials) || kept.doc._unloaded) continue;
