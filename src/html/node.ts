@@ -1709,14 +1709,44 @@ function containerSizer(
     if (!box) return null;
     if (heldBack(tree, box)) return undefined;
     if (!containmentApplies(box, CONTAIN_INLINE_SIZE)) return null;
+    const bars = comingBars(box);
     // a box in a vertical flow's frame is laid out in the frame's axes,
     // which a quarter turn makes the page's other way round: a query's
     // `height` is the page's, its inline size in `vertical-rl`
     if (tree.vertical && quarterTurnsOf(box) % 2) {
-      return { width: box.contentHeight, height: box.contentWidth };
+      return {
+        width: box.contentHeight,
+        height: box.contentWidth,
+        ...(bars && { barX: bars.y, barY: bars.x }),
+      };
     }
-    return { width: box.contentWidth, height: box.contentHeight };
+    return {
+      width: box.contentWidth,
+      height: box.contentHeight,
+      ...(bars && { barX: bars.x, barY: bars.y }),
+    };
   };
+}
+
+/** The room a box's classic bars take of it across and down, of those that
+ *  come and go: an `auto` box's, but for the bar whose room a
+ *  `scrollbar-gutter` keeps whatever it holds. Null where they take none. */
+function comingBars(box: Box): { x: number; y: number } | null {
+  const gutter = gutters.any ? GUTTERS.get(box) : undefined;
+  if (!gutter) return null;
+  const { style } = box;
+  const kept = passiveValue(style.passive, 'scrollbar-gutter');
+  const stable = !!kept && kept.startsWith('stable');
+  const down = verticalMode(style.writingMode) !== quarterTurnsOf(box) % 2 > 0;
+  const x =
+    style.overflowY === 'auto' && !(stable && !down)
+      ? gutter.left + gutter.right
+      : 0;
+  const y =
+    style.overflowX === 'auto' && !(stable && down)
+      ? gutter.top + gutter.bottom
+      : 0;
+  return x || y ? { x, y } : null;
 }
 
 /** The user's scroll of a scroll container, the wheel's or a finger's,
@@ -2029,14 +2059,21 @@ export class HtmlViewNode extends Node {
    * under an element that was `display: none` — which a starting style
    * stands for.
    */
+  private _beganWith: BoxTree['styles'] | 'nothing' | null = null;
   private readonly _previousStyle = (
     el: Element,
     pseudo: string,
   ): ComputedStyle | typeof UNRENDERED | null => {
     const tree = this._tree;
     if (!tree) return UNRENDERED;
+    // a container query answered from a layout styles an element again in
+    // the one update, which is one style change event: what it changes from
+    // is what the document drew before the update, and nothing where it
+    // drew none of it (WPT's container-queries/transition-scrollbars)
+    const began = this._beganWith;
+    if (began && (began === 'nothing' || !began.has(el))) return UNRENDERED;
     // one new to the tree had no style before whatever the sheets did
-    const kept = tree.styles.get(el)?.style;
+    const kept = (began && pseudo === '' ? began : tree.styles).get(el)?.style;
     if (!kept) return UNRENDERED;
     // taken out of the document since it was styled (`_takenOut`)
     if (this._movedOut.get(el) === kept) return UNRENDERED;
@@ -8209,6 +8246,11 @@ export class HtmlViewNode extends Node {
     /** The elements the last pass's container queries answered otherwise
      *  for (`DESCENDING_PASSES`). */
     let lastQueried: Set<Element> | null = null;
+    /** How many times they have, and what the document was styled as before
+     *  the first of the builds (`_previousStyle`). */
+    let requeried = 0;
+    this._beganWith = null;
+    let began: BoxTree['styles'] | 'nothing' | null = null;
     for (let pass = 0; ; pass += 1) {
       builtApart = pass === 0 && !!carried?.builtApart;
       if (pass === 0 && carried) wasLaidAt = carried.wasLaidAt;
@@ -8337,6 +8379,9 @@ export class HtmlViewNode extends Node {
           if (kept) timeline?.endOutside(tree.styles, skipped);
           return tree;
         };
+        // a build of subtrees changes the styles it is handed where they are
+        if (!this._tree) began ??= 'nothing';
+        else if (cascade.readsContainers) began ??= new Map(this._tree.styles);
         this._lastMade = null;
         this._stylesMoved();
         this._tree = build(true);
@@ -8472,7 +8517,10 @@ export class HtmlViewNode extends Node {
         // and its scrollbars, where they take room: what the viewport's
         // always take is out of its units, so a document that uses one is
         // styled again where that moves, which its own styles decide
-        this._tree.classicBars = this._classicBars(lastQueried !== null);
+        // (a bar the first layout showed may have come of a container that
+        // had no size yet, and is not one to keep: what is sized by it was
+        // the viewport's size)
+        this._tree.classicBars = this._classicBars(requeried > 1);
         const room = viewportReserve(this._tree);
         if (
           room.width !== this._reserved.width ||
@@ -8637,6 +8685,10 @@ export class HtmlViewNode extends Node {
         queried = null;
       }
       lastQueried = queried && new Set(queried);
+      if (queried) {
+        requeried += 1;
+        this._beganWith = began;
+      }
       // and the `content-visibility: auto` elements laid out for the first
       // time, whose relevance to the user is decided from where they came
       // to and laid out again: in the same layout, before anything reads it
@@ -8672,6 +8724,7 @@ export class HtmlViewNode extends Node {
       tails = null;
       parsed = false;
     }
+    this._beganWith = null;
     this._stale = Stale.Nothing;
     this._keepAnchors();
     if (!this._partial && !this._questioned) this._settleClamped();
@@ -12073,6 +12126,12 @@ export class HtmlViewNode extends Node {
     ) {
       this._caretMoved();
     }
+    if (
+      next.scrollbars !== prev.scrollbars ||
+      (next.viewportBars ?? true) !== (prev.viewportBars ?? true)
+    ) {
+      this._invalidate(Stale.Layout);
+    }
     if (next.watchStops !== prev.watchStops) {
       // the rectangles watched from now on are the ones as they stand
       this._watchedRects = new Map(
@@ -14667,6 +14726,9 @@ export class HtmlViewNode extends Node {
   }
 
   private _usedBox(box: Box, style: ComputedStyle): UsedBox {
+    // a fixed box is placed in what the viewport's classic bars leave of it
+    // (WPT's position-fixed-at-bottom-right-on-viewport)
+    const bars = this._viewportGutter();
     // a box the columns cut is its size in the strip, not the union of its
     // pieces across them (WPT's column-spanner-in-container)
     const strip = columned.any ? stripSize(box) : undefined;
@@ -14686,7 +14748,11 @@ export class HtmlViewNode extends Node {
         box.borderLeft - gutter.left,
       ],
       padding: [box.padTop, box.padRight, box.padBottom, box.padLeft],
-      insets: resolvedInsets(box, this._laidOutWidth, this._viewportHeight()),
+      insets: resolvedInsets(
+        box,
+        this._laidOutWidth - bars.right,
+        this._viewportHeight() - bars.bottom,
+      ),
       inline: box.kind === 'inline',
       replaced: box.replaced !== 'none',
       // a grid's tracks as its layout left them, which its templates read
@@ -18182,7 +18248,13 @@ export class HtmlViewNode extends Node {
     const size = this._laidOutSize(element);
     if (!size) return size;
     const s = this._scale;
-    return { ...size, width: size.width / s, height: size.height / s };
+    return {
+      ...size,
+      width: size.width / s,
+      height: size.height / s,
+      ...(size.barX && { barX: size.barX / s }),
+      ...(size.barY && { barY: size.barY / s }),
+    };
   }
 
   /** …and a scroll-state container's scroll states, for the same reason
@@ -18494,10 +18566,18 @@ export class HtmlViewNode extends Node {
     if (!dx && !dy) return false;
     this._scrolledLast.set(
       root,
-      scrolledTowards(dx, dy, this._scrolledLast.get(root)),
+      this._rootDragged
+        ? 0
+        : scrolledTowards(dx, dy, this._scrolledLast.get(root)),
     );
+    this._rootDragged = false;
     return true;
   }
+
+  /** Whether the pane's last scroll was a drag of the viewport's thumb,
+   *  which scrolls to a place rather than towards an edge (CSS Conditional
+   *  5, 3.2.6: `scrolled` is the last relative scroll's). */
+  private _rootDragged = false;
 
   /**
    * An element's first box, as a walk of the tree from its root finds it
@@ -24103,6 +24183,25 @@ export class HtmlViewNode extends Node {
     return this._styleOf(element)?.effectiveZoom ?? 1;
   }
 
+  /** The room an element's classic scrollbars take inside its border, top
+   *  first, in CSS pixels, which its content box is without (Resize
+   *  Observer 1, 3.1), or null where they take none. */
+  barRoomOf(element: Element): [number, number, number, number] | null {
+    if (!gutters.any || !this._tree) return null;
+    const box = this._boxOf(this._tree, element);
+    const gutter = box && GUTTERS.get(box);
+    if (!gutter) return null;
+    const s = this._scale * box.style.effectiveZoom;
+    const room: [number, number, number, number] = [
+      gutter.top / s,
+      gutter.right / s,
+      gutter.bottom / s,
+      gutter.left / s,
+    ];
+    const mode = this._tree.vertical ? frameModeOf(box) : null;
+    return mode ? pageSides(room, mode) : room;
+  }
+
   /** Whether a change waits to be laid out, which `geometryKey` answers
    *  with a new key each time it is asked. */
   geometryOwed(): boolean {
@@ -27019,7 +27118,14 @@ export class HtmlViewNode extends Node {
     }
     this._scrolledLast.set(
       el,
-      scrolledTowards(to.x - was.x, to.y - was.y, this._scrolledLast.get(el)),
+      // a drag of its thumb goes to a place, and towards nothing
+      this._barDrag?.box?.el === el
+        ? 0
+        : scrolledTowards(
+            to.x - was.x,
+            to.y - was.y,
+            this._scrolledLast.get(el),
+          ),
     );
     const tree = this._tree!;
     computePaintBounds(tree.root, tree.movedInline);
@@ -27338,7 +27444,14 @@ export class HtmlViewNode extends Node {
         grab: along - hit.bar.thumbStart,
       };
       // the user's scroll of it, which comes to rest at its release
+      const pane = hit.box ? null : this._pane();
       if (hit.box?.el) this._holdGesture(hit.box.el, scrollStateOf(hit.box));
+      else if (pane) {
+        this._holdGesture(this._source.document, {
+          x: pane.scrollX,
+          y: pane.scrollY,
+        });
+      }
       ev.capturePointer();
       return;
     }
@@ -27407,6 +27520,7 @@ export class HtmlViewNode extends Node {
       (Math.min(bar.travel, Math.max(0, at)) / bar.travel) * bar.range,
     );
     if (!drag.box) {
+      this._rootDragged = true;
       this._scrollBarTo(bar, whole);
       return;
     }
@@ -27424,7 +27538,7 @@ export class HtmlViewNode extends Node {
     if (drag) {
       this._barDrag = null;
       // a thumb let go of snaps, as a finger that stopped does
-      if (drag.box?.el) this._comeToRest(drag.box.el, 0, 0);
+      this._comeToRest(drag.box?.el ?? this._source.document, 0, 0);
       return;
     }
     super.defaultMouseUp?.(ev);

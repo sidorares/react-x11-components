@@ -5782,7 +5782,9 @@ class Builder {
     // and `height` attributes give it no ratio (HTML 15.4.3; WPT's
     // img-aspect-ratio-alt-text): its box is its text's
     let own = style;
-    if (brokenAlt !== null && style.aspectRatio) {
+    // — a ratio its page's own rules give it is its box's as any is (WPT's
+    // css-sizing replaced-element-036)
+    if (brokenAlt !== null && style.aspectRatio?.auto) {
       own = copyStyle(style);
       own.aspectRatio = null;
     }

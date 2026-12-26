@@ -111,6 +111,22 @@ export interface ContainerSize {
   /** Whether its writing mode is vertical, where `inline-size` is its
    *  height and `block-size` its width. */
   vertical?: boolean;
+  /** The room its classic bars that come and go take of its width and of its
+   *  height, which its units are worked out as though they had not: what
+   *  the units size would decide whether the bars show (w3c/csswg-drafts
+   *  #10043). */
+  barX?: number;
+  barY?: number;
+}
+
+/** What a container's units are a hundredth of on an axis (`barX`). */
+export function unitSize(
+  size: ContainerSize,
+  axis: 'width' | 'height',
+): number {
+  return axis === 'width'
+    ? size.width + (size.barX ?? 0)
+    : size.height + (size.barY ?? 0);
 }
 
 /**
