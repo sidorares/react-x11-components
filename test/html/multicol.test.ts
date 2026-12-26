@@ -4034,6 +4034,39 @@ test('a forced break at the start of a cell’s content goes out to its row', as
   assert.deepStrictEqual([t.x, t.y], [50, 0]);
 });
 
+test('a break forced inside an item of a row breaks the row, though all of it fits the column', async () => {
+  // WPT's css-break/grid/grid-item-fragmentation-040, and Chrome's rectangles
+  for (const [box, item] of [
+    ['display:grid;grid-template-columns:25px 25px', ''],
+    ['display:flex', 'width:25px;flex:none;'],
+  ]) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:2;' +
+        'gap:0;column-fill:auto;width:100px;height:100px">' +
+        `<div style="${box}"><div id="a" style="${item}"></div>` +
+        `<div id="b" style="${item}"><div style="height:30px"></div>` +
+        '<div id="c" style="height:50px;break-before:column"></div></div>' +
+        '</div><div id="z" style="height:20px"></div></div>',
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      ['a', 'b', 'c', 'z'].map((id) =>
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join())
+          .join(' '),
+      ),
+      [
+        '0,0,25,100 50,0,25,50',
+        '25,0,25,100 75,0,25,50',
+        '75,0,25,50',
+        '50,50,50,20',
+      ],
+      box,
+    );
+  }
+});
+
 test('blocks that overlap in their flow break apart, and what overflows one goes on beside what comes after it', async () => {
   // CSS Fragmentation 3, 3 and 4.1: a parallel flow, and WPT's css-break/
   // block-in-inline-000, overflowed-block-with-no-room-after-000 and -001 and

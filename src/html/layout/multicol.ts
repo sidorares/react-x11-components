@@ -1295,7 +1295,18 @@ function laneSets(
           stretched.push(tall);
         }
       }
-      (into.sets ??= []).push({ top, bottom: end, lanes, stretched });
+      // a break forced inside one breaks the row, though all of it fits
+      // (WPT's css-break/grid/grid-item-fragmentation-040)
+      const breaks = lanes.some((lane) =>
+        lane.some((unit, k) => k > 0 && unit.forced !== undefined),
+      );
+      (into.sets ??= []).push({
+        top,
+        bottom: end,
+        lanes,
+        stretched,
+        forces: breaks,
+      });
     }
     row = [];
   };
