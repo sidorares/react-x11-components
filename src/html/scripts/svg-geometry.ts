@@ -1387,7 +1387,9 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     if (y !== undefined) pen.y = y;
     pen.x += valueFor(i, c.chain, 'dx') ?? 0;
     pen.y += valueFor(i, c.chain, 'dy') ?? 0;
-    const run = measure.text(owner, c.ch);
+    // a space alone is a line's end to a text engine, and of no width there:
+    // it is as wide as a space that ends no line
+    const run = measure.text(owner, c.ch === ' ' ? '\u00a0' : c.ch);
     // down a line every character takes an em, as a sideways glyph does
     const advance = vertical ? measure.fontSize(owner) : run.width;
     out.push({

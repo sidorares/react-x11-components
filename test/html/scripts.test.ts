@@ -23365,7 +23365,7 @@ test("a range over an element alone reads that element's box, and one over an SV
   const doc = await hosted(
     '<style>#b { width: 300px; height: 40px } #i { display: inline-block; width: 30px; height: 20px }</style>' +
       '<div id="b"><span id="i"></span></div>' +
-      '<svg width="400" height="100"><text id="t" y="50" font-size="20" transform="scale(2 1)">abc<tspan>de</tspan></text>' +
+      '<svg width="400" height="100"><text id="t" y="50" font-size="20" transform="scale(2 1)">a c<tspan>de</tspan></text>' +
       '<rect id="r" x="7" y="9" width="11" height="13"/></svg>' +
       '<p id="out"></p><script>' +
       'var r = document.createRange(), t = document.getElementById("t"), out = [];' +
@@ -23377,6 +23377,9 @@ test("a range over an element alone reads that element's box, and one over an SV
       'var x0 = t.getBoundingClientRect().x;' +
       'r.setStart(t.firstChild, 1); r.setEnd(t.firstChild, 2);' +
       'out.push(same(box().x - x0, 2 * t.getStartPositionOfChar(1).x), same(box().right - x0, 2 * t.getEndPositionOfChar(1).x));' +
+      // the space of it among them
+      'out.push(box().width > 1); r.selectNodeContents(t);' +
+      'out.push(Math.abs(box().width - t.getBoundingClientRect().width) < 1);' +
       'r.setStart(t.firstChild, 2); r.setEnd(t.lastChild.firstChild, 1);' +
       'out.push(r.getClientRects().length, same(box().right - x0, 2 * t.getEndPositionOfChar(3).x));' +
       'document.getElementById("out").textContent = out.join("|");' +
@@ -23384,7 +23387,7 @@ test("a range over an element alone reads that element's box, and one over an SV
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    '30x20|11x13|true|true|2|true',
+    '30x20|11x13|true|true|true|true|2|true',
   );
 });
 
