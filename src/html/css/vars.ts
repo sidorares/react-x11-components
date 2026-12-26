@@ -1195,7 +1195,7 @@ export function namespacedAttrs(
 
 /** `text` as a CSS string, quoted and escaped (CSSOM, "serialize a
  *  string"). */
-function cssString(text: string): string {
+export function cssString(text: string): string {
   return `"${text.replace(/[\\"]/g, '\\$&').replace(/[\n\r\f]/g, '\\a ')}"`;
 }
 

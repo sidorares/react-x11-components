@@ -63,6 +63,15 @@ const SYNTAX_IDENT =
 const CSS_WIDE =
   /^(?:inherit|initial|unset|revert|revert-layer|revert-rule|default)$/i;
 
+/** A length in a unit that reads an element — its font, its line, its
+ *  container — which no initial value under a syntax other than `*` may
+ *  hold, since it is every element's alike (CSS Properties and Values 1,
+ *  2.5), for `@property` and `registerProperty` alike. Not the viewport's,
+ *  which is the same for every element: `10vw` and `sign(100vh - 10px)` are
+ *  computationally independent, as WPT holds them. */
+export const RELATIVE_LENGTH =
+  /\d(?:em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cq(?:w|h|i|b|min|max))\b/i;
+
 /** Whether `syntax` is one. */
 export function validSyntax(syntax: string): boolean {
   return syntax.trim() === '*' || components(syntax) !== null;

@@ -11571,8 +11571,10 @@ it to nothing of its own; and one a `var()` makes invalid where it is computed
 is as though `unset`.
 One under an `@media` block registers only where the block holds, and a
 resize that turns the block over registers again.
-A rule with no `syntax` or no `inherits`, or with no `initial-value` and a
-syntax other than `*`, registers nothing.
+Each descriptor may be left out: `syntax` is then `*`, as it is where it is
+none, `inherits` is `true`, and the initial value the guaranteed-invalid one.
+A rule whose `initial-value` is not of its syntax, or is a length in a font's
+or a container's unit under any but `*`, registers nothing.
 An `initial-value` written with nothing, `initial-value: ;`, is the empty
 value, which `*` takes (csswg-drafts#9078) and no other syntax does.
 A page reads one as a `CSSPropertyRule` (4.2): its `name`, its `syntax` as
