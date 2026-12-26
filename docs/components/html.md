@@ -7443,6 +7443,8 @@ built again at each frame of it, since a marker is drawn in its item's box.
 A list item counts with the `list-item` counter, which `<ol>`, `<ul>` and
 `<menu>` reset, and which `start`, `value`, `reversed` and `type` set as HTML
 has them: an `<ol reversed>` counts down to 1.
+An `inline list-item` counts too, and has its marker inside it, at the start
+of its text, whatever `list-style-position` says.
 A `list-style-type` is any counter style of CSS Counter Styles 3 — the numeric
 ones of twenty-odd scripts, the kana, the Chinese, Japanese and Korean
 longhands, `ethiopic-numeric` — one an `@counter-style` rule defines, over

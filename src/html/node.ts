@@ -346,6 +346,7 @@ import {
   copyStyle,
   inherit,
   isItemStyle,
+  marksInside,
   physicalDeclarations,
   preferredSchemeOf,
   sameComputedOverflow,
@@ -18357,7 +18358,7 @@ export class HtmlViewNode extends Node {
       cascade.markerComputedStyle(element, style),
     );
     const read = cssomStyle(own, this._scale, null);
-    const inside = style.listStylePosition === 'inside';
+    const inside = marksInside(style);
     read.display = inside ? 'inline' : 'block';
     const marker = inside ? null : this._boxOf(tree, element)?.marker;
     let size: [number, number] | null = null;

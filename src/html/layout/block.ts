@@ -16165,7 +16165,8 @@ export function isInlineLevel(box: Box): boolean {
 export function establishesBFC(box: Box): boolean {
   const style = box.style;
   if (scrolls(style)) return true;
-  if (style.flowRoot) return true;
+  // but for an `inline list-item`, an inline box (`isItemStyle`)
+  if (style.flowRoot && style.display !== 'inline') return true;
   // the root of a flow in another writing mode (CSS Writing Modes 4, 3.1),
   // and its frame, which is what is inside it: a margin of the flow's that
   // reached the frame's edge hung out of it, past the root's padding, and

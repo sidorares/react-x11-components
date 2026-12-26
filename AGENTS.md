@@ -2993,7 +2993,10 @@ which no other inline block's is, so a `flow-root` block made inline in a ruby
 lets the flag go (`inlinify`), and one made a block for being a float or an
 item is a `list-item` (`blockify`). So **anything that asks whether a style is
 a list item's asks `isItemStyle`**, never `display === 'list-item'`, or an
-inline one counts nothing or draws no marker.
+inline one counts nothing or draws no marker. An `inline list-item`
+(`INLINE_ITEM`) is the same flag on an `inline` style, an inline box to
+everything else, whose marker is inside it whatever `list-style-position`
+says: **anything that asks where a marker goes asks `marksInside`**.
 
 **A `display: contents` element's `::before` and `::after` are items of the
 flex or grid box around it**, as its children are. A pseudo-element is styled

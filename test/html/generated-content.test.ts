@@ -391,6 +391,44 @@ metric(
   },
 );
 
+metric(
+  'an inline list-item is an inline box that counts, its marker at the start of its text',
+  async () => {
+    // CSS Lists 3, 3.4: an inline box has no outside for a marker, so it is
+    // inside whatever `list-style-position` says (WPT's css-lists/inline-
+    // list and inline-list-marker). Dropped, the value left an <li> the
+    // block its user agent rule makes it
+    const { node } = await render(
+      '<style>.i { display: inline list-item } .b::before { content: "g"; display: inline list-item }</style>' +
+        '<ol style="width: 600px"><li id="a" class="i">one</li> <li id="b" class="i" style="list-style-position: inside">two</li>' +
+        '<li id="c">three</li></ol>' +
+        '<ul><li id="d" class="i">four<div>five</div>six</li></ul>' +
+        '<p id="p" class="b">x</p>' +
+        '<div style="display: flex"><span id="flex" class="i">x</span></div>' +
+        '<span id="float" class="i" style="float: left">x</span>' +
+        '<ruby id="ruby"><li id="r" class="i"><span id="s" style="display: block">x</span></li></ruby>',
+    );
+    const el = view(node);
+    const display = (id: string) =>
+      el.computedStyle(findById(el.document, id)!)!.display;
+    const text = drawnText(el);
+    assert.ok(text.includes('1. one 2. two'), text);
+    // once, however many pieces a block breaks it into: `d`'s, the
+    // ::before's and the ruby's
+    assert.strictEqual(text.split('\u2022').length - 1, 3, text);
+    assert.ok(/\u2022 four\s*five\s*six/.test(text), text);
+    assert.ok(text.includes('\u2022 gx'), text);
+    const c = boxOf(el, 'c') as unknown as { marker: { text: string } | null };
+    assert.strictEqual(c.marker?.text, '3.');
+    assert.strictEqual(display('a'), 'inline list-item');
+    // a block for being an item or a float, its marker outside it
+    assert.strictEqual(display('flex'), 'list-item');
+    assert.strictEqual(display('float'), 'list-item');
+    // and what one in a ruby holds is inlinified
+    assert.strictEqual(display('s'), 'inline-block');
+  },
+);
+
 metric("an outside marker takes its item's emphasis marks", async () => {
   // it is no part of a line, so the marks a line's text takes were not
   // drawn over it (WPT's css-pseudo/marker-content-024); an inside one is
