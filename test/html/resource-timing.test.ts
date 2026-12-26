@@ -527,6 +527,44 @@ test('a page’s fetch is an entry of what its network says of it: its first inf
   );
 });
 
+test('a frame sent to what is saved and not shown, an attachment or a type of no document, is a download, and makes no entry and hears no load', async () => {
+  // WPT's iframe-with-download
+  const saved: string[] = [];
+  const doc = await hosted(
+    '<script>' +
+      "['page.html', 'file.bin', 'notes.txt'].forEach(function (name) {" +
+      "  var f = document.createElement('iframe'); f.src = name;" +
+      "  f.onload = function () { console.log('loaded:' + name) };" +
+      '  document.body.appendChild(f); });' +
+      "setTimeout(function () { console.log('entries:' + performance.getEntriesByType('resource').map(function (e) { return e.name.split('/').pop() }).join()) }, 300);" +
+      '</script>',
+    (url) => ({
+      ...ok(
+        url,
+        url.endsWith('.bin')
+          ? [['content-type', 'application/octet-stream']]
+          : url.endsWith('.txt')
+            ? [
+                ['content-type', 'text/plain'],
+                ['content-disposition', 'attachment; filename="notes.txt"'],
+              ]
+            : [['content-type', 'text/html']],
+      ),
+      body: '12312313',
+    }),
+    undefined,
+    {
+      onDownload: (request: { url: string }) =>
+        void saved.push(request.url.split('/').pop()!),
+    },
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('entries:')),
+    'loaded:page.html entries:page.html',
+  );
+  assert.deepEqual(saved.sort(), ['file.bin', 'notes.txt']);
+});
+
 test('a frame taken out while its document is on its way holds its container’s load no more', async () => {
   const doc = await hosted(
     '<iframe id=f src="never.html"></iframe>' +

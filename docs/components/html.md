@@ -5864,7 +5864,8 @@ the response's `disposition`, `dispositionOf` reads it, and `size` and `whole`
 are there to save it with; `downloadSource(response, '')` makes the source. What
 to do about it is the host's: the example browser saves what says `attachment`
 and what is of a type it cannot show, and the tab stays on what it was showing.
-A frame's navigation answered with `attachment` is a download in the same way:
+A frame's navigation answered with `attachment` is a download in the same way,
+and so is an `<iframe>`'s answered with `application/octet-stream`:
 the frame goes on showing what it showed, hears no `load`, and the URL is handed
 to `onDownload` with the name the response gave, unless the frame's sandbox
 saves no file. A traversal to one, or to a 204 or a 205, moves no entry.
