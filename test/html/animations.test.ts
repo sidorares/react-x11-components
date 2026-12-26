@@ -6688,7 +6688,7 @@ metric(
       ],
       [0, 0, 'forwards', 0, 1, 1000, 'normal', 'linear'],
     ]);
-    const el = findById(doc.node, 's') as unknown as Element;
+    const el = findById(doc.el.document, 's')!;
     doc.el.setScriptAnimation(el, 1, effect, '0,500,1');
     await act();
     assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 255, 255]);
