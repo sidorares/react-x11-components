@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, test as nodeTest } from 'node:test';
 import type { TestContext } from 'node:test';
+import v8 from 'node:v8';
 import vm from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import assert from 'node:assert/strict';
@@ -1666,6 +1667,55 @@ test("a window held across its frame's removal is still the window of the docume
     'true|true||true',
     logs.join('\n'),
   );
+});
+
+test('a frame taken out and held by nothing keeps nothing of its realm', async () => {
+  // its window proxy, which the frame element and the frame's first document
+  // reach for as long as the page lives, kept the realm of every frame a
+  // page ever took out, and Speedometer's tab ran out of its heap
+  const { text, logs, runner } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="b.html"></iframe><script>' +
+      'var f = document.getElementById("f");' +
+      'var out = document.getElementById("out");' +
+      // read at once, the frame's first \`about:blank\`'s window
+      'f.contentWindow.status;' +
+      'f.onload = function () {' +
+      '  if (f.contentWindow.kept) out.textContent = "loaded";' +
+      '  setTimeout(function () { f.remove(); out.textContent = "removed"; }, 1000);' +
+      '};' +
+      '</script>',
+    { 'b.html': '<script>var kept = {};</script>' },
+  );
+  const out = () => text('page', 'out');
+  assert.equal(await until(out, (t) => t === 'loaded'), 'loaded');
+  const kept = (() => {
+    const seats = (
+      runner() as unknown as {
+        _seats: Map<
+          unknown,
+          { runner: { engine: { _global: { kept: object } } } }
+        >;
+      }
+    )._seats;
+    assert.equal(seats.size, 1);
+    return new WeakRef([...seats.values()][0].runner.engine._global.kept);
+  })();
+  assert.equal(await until(out, (t) => t === 'removed'), 'removed');
+  // a heap snapshot collects all V8 can, where `gc()` leaves a `vm`
+  // context's realm standing on Node 20
+  const collect = () =>
+    new Promise<void>((resolve) => {
+      v8.getHeapSnapshot()
+        .on('data', () => {})
+        .on('end', () => resolve());
+    });
+  for (let i = 0; i < 3 && kept.deref(); i++) {
+    // a turn apart, since a `deref()` keeps its target till the turn ends
+    await settle(20);
+    await collect();
+    await settle(20);
+  }
+  assert.equal(kept.deref() ? 'held' : 'gone', 'gone', logs.join('\n'));
 });
 
 test("a frame's initial about:blank keeps its URL once the frame goes on to another document", async () => {

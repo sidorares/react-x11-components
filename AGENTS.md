@@ -10525,7 +10525,12 @@ not before. Three things are load-bearing:
   host is disposed** (`DomHost.dispose` clears `runs` and the style gate, a
   runner's dispose its session arrival's closure), and **no closure a
   runner hands something longer-lived is made in a scope that holds a seat
-  or a frame** (`_watchSeats`, `incumbentEngine`). **A window's child navigables are in the order their frames were put
+  or a frame** (`_watchSeats`, `incumbentEngine`).
+  A window proxy is one of those longer-lived things: the frame element and
+  the frame's first document reach it for as long as the page lives, so
+  **`frameProxyOf` holds another realm's window weakly**. Held strongly, it
+  kept the realm of every frame ever taken out, and Speedometer's tab ran out
+  of heap again. **A window's child navigables are in the order their frames were put
   in** (`frameInserted`, stamped by the parser's `addNode` and by a
   script's insertion in `_connected`), as every browser has them, and not
   in tree order: anything new that puts a frame in a tree stamps it.
