@@ -2218,6 +2218,7 @@ export function makeHtmlHandle(
     scrollGestureOwed: (element: Element | null) =>
       nodeRef.current?.scrollGestureOwed(element) ?? false,
     takeCssEvents: () => nodeRef.current?.takeCssEvents() ?? [],
+    updateScrollAnimations: () => nodeRef.current?.updateScrollAnimations(),
     scrollInsets: (element: Element, scroller: Element | null) =>
       nodeRef.current?.scrollInsets(element, scroller) ?? [
         0, 0, 0, 0, 0, 0, 0, 0,
