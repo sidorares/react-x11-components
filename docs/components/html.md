@@ -4168,7 +4168,7 @@ specification has it.
 Of the halves it leaves, a line break rebalances the line it starts, an image
 or markup put in rebalances the text before it, ending it with a no-break
 space, and a paragraph rebalances neither, as Chromium does and Gecko follows.
-A paragraph split at the start or the end of the inline elements the caret is in goes on in them in its empty half, but for a link, which ends with its text: Enter at the end of a bold line starts a bold one.
+A paragraph split at the start or the end of the inline elements the caret is in goes on in them in its empty half, but for a link, which ends with its text and what is in it: Enter at the end of a bold line starts a bold one.
 A selection that holds a line or a line break and
 ends in a block inside the one it starts in is deleted with that block left
 whole, the caret at its start, where the specification joins its first line

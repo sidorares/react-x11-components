@@ -75,6 +75,7 @@ test('the empty half of a paragraph split at the edge of its inline elements goe
        at('<p><b data-at>foo</b></p>', 0, 'a'),
        at('<p><b data-at>foo</b></p>', 1, 'a'),
        at('<p><a href="x" data-at>foo</a></p>', 3),
+       at('<p><a href="x"><b data-at>foo</b></a></p>', 3),
      ];`,
   );
   assert.deepEqual(out, [
@@ -83,7 +84,8 @@ test('the empty half of a paragraph split at the edge of its inline elements goe
     '<p><b data-at=""><br></b></p><p><b data-at="">foo</b></p>',
     '<p><b data-at=""><br></b></p><p><b data-at="">afoo</b></p>',
     '<p><b data-at="">f</b></p><p><b data-at="">aoo</b></p>',
-    // a link ends with its text
+    // a link ends with its text, and what is in it with it
     '<p><a href="x" data-at="">foo</a></p><p><br></p>',
+    '<p><a href="x"><b data-at="">foo</b></a></p><p><br></p>',
   ]);
 });

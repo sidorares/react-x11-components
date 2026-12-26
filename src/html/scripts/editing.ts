@@ -9814,14 +9814,21 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // the inline elements the caret is in, innermost first, which the
       // half of the split that holds nothing goes on in, as Chromium and
       // Gecko have it and `editing/data` expects: Enter at the end of a bold
-      // line starts a bold one. Not a link, which ends with its text.
+      // line starts a bold one. Not a link, which ends with its text and
+      // with it what is in it; nor what gives a line no style, a `<span>` of
+      // no attributes or what is not drawn.
       var carried: Any[] = [];
       for (
         var inlineAt: Any = getActiveRange().startContainer;
         inlineAt && inlineAt != container && !isBlockNode(inlineAt);
         inlineAt = inlineAt.parentNode
       ) {
-        if (inlineAt.nodeType == 1 && !isHtmlElement(inlineAt, 'a')) {
+        if (inlineAt.nodeType != 1) continue;
+        if (isHtmlElement(inlineAt, 'a')) carried = [];
+        else if (
+          !isHtmlElement(inlineAt, ['script', 'style']) &&
+          !(isHtmlElement(inlineAt, 'span') && !inlineAt.attributes.length)
+        ) {
           carried.push(inlineAt);
         }
       }
