@@ -97,7 +97,6 @@ import {
   masked,
   ROUND_CORNERS,
   scrolls,
-  SVG_INHERITED,
   urlImageOf,
   urlOf,
   WILL_CONTAIN,
@@ -279,6 +278,7 @@ import {
   shapeDocuments,
   shapeMaskImages,
   quotedFamilies,
+  svgInherited,
   shapesMaskImage,
   svgImagePlace,
   blendsUnder,
@@ -685,6 +685,9 @@ export interface PaintOptions {
    *  read back and run through its colour functions (`paintFiltered`).
    *  Absent, a filter's colour functions are not drawn. */
   filters?: FilterStore | null;
+  /** On a context that draws nothing, to ask what a drawing fills
+   *  (`svgDraws`): nothing the document keeps is asked for or changed. */
+  recording?: boolean;
   /** An element of an inline drawing's bounding box, in its user units
    *  (`svg-geometry.ts`'s `bboxOf`): what a `<filter>`'s units are of. */
   svgBox?:
@@ -8073,21 +8076,7 @@ function paintContent(
     for (const child of level.deferred) paintPositioned(ctx, child, options);
   }
   // its own bars, where it is a stacking context (`barsPlace`)
-  if (bars?.own.has(box) && !bars.painted.has(box)) {
-    // classic ones have room of their own that nothing else draws in, under
-    // whatever transform the box is painted through, which the context is
-    // under here with the clips around the box
-    if (options.classicBars) {
-      bars.painted.add(box);
-      drawBars(
-        ctx,
-        scrollBarsOf(box, options.scale ?? 1, options.scrollbarHidden, true),
-        box.style,
-        options.originX,
-        options.originY,
-      );
-    } else paintBarsAt(ctx, [box], options);
-  }
+  if (bars?.own.has(box)) paintBarsAt(ctx, [box], options);
   // over all of it, outside the box's own clip; an inline box's is drawn a
   // fragment at a time, on its lines
   if (box.style.outlineStyle !== 'none' && box.kind !== 'inline') {
@@ -8111,8 +8100,7 @@ interface BarsOrder {
   /** By stacking context, the containers whose bars go after its flow. */
   flow: Map<Box, Box[]>;
   /** The containers that are stacking contexts, whose bars go at the end of
-   *  their own group, outside the clip of what they scroll: a classic bar
-   *  is beside it. */
+   *  their own group, outside the clip of what they scroll. */
   own: Set<Box>;
   /** The containers whose bars have been painted in this paint. */
   painted: Set<Box>;
@@ -8127,6 +8115,8 @@ interface BarsOrder {
 let bars: BarsOrder | null = null;
 
 function arrangeBars(tree: BoxTree, options: PaintOptions): BarsOrder | null {
+  // classic ones go with their box's background (`paintClassicBars`)
+  if (options.classicBars) return null;
   let order: BarsOrder | null = null;
   const damage = options.damage;
   const inDamage = (x: number, y: number, width: number, height: number) =>
@@ -8286,6 +8276,7 @@ function paintScrollBars(
   options: PaintOptions,
   top: Box | null = null,
 ): void {
+  if (options.classicBars) return;
   if (!ctx.save || !ctx.restore || !ctx.beginPath || !ctx.rect || !ctx.clip) {
     return;
   }
@@ -8392,12 +8383,7 @@ function paintBarsOf(
   /** Whether the context is turned through the frames around it already. */
   turned = false,
 ): void {
-  const bars = scrollBarsOf(
-    box,
-    scale,
-    options.scrollbarHidden,
-    options.classicBars,
-  );
+  const bars = scrollBarsOf(box, scale, options.scrollbarHidden);
   if (!bars.length) return;
   // a frame of a writing mode turns them with what they scroll, and any
   // other transform keeps them off
@@ -8521,8 +8507,27 @@ function paintOwnBackground(
   painting = box;
   try {
     paintBackgroundOf(ctx, box, options);
+    if (options.classicBars) paintClassicBars(ctx, box, options);
   } finally {
     painting = was;
+  }
+}
+
+/** A scroll container's classic bars, which are beside what it scrolls: they
+ *  are painted with its background and under everything after it, as Blink
+ *  and Gecko paint them, where an overlay bar goes over what it scrolls
+ *  (`arrangeBars`). */
+function paintClassicBars(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+): void {
+  if (!(wheelScrolls(box, 'x') || wheelScrolls(box, 'y'))) return;
+  if (!isScroller(box) || hidden(box)) return;
+  const scale = options.scale ?? 1;
+  const own = scrollBarsOf(box, scale, options.scrollbarHidden, true);
+  if (own.length) {
+    drawBars(ctx, own, box.style, options.originX, options.originY);
   }
 }
 
@@ -18117,9 +18122,10 @@ function paintBackgroundImage(
   // far edge is snapped from: snapped from the rounded corner, a cover
   // image at 80% zoom, 403.2px from x 6.4, ended a column short of the
   // box it covers, whose edges are snapped from 6.4 and 409.6 (WPT's
-  // background-image-cover-zoomed-1)
-  const fracX = exactX - x0;
-  const fracY = exactY - y0;
+  // background-image-cover-zoomed-1). None where `space` sets them, from
+  // the area's own edge
+  let fracX = exactX - x0;
+  let fracY = exactY - y0;
   // the tiles that reach the area: from the first at or before its edge
   const across = tileRun(
     repeat[0],
@@ -18141,6 +18147,8 @@ function paintBackgroundImage(
   );
   const { from: fromX, to: toX, step: stepX } = across;
   const { from: fromY, to: toY, step: stepY } = down;
+  if (across.exact) fracX = 0;
+  if (down.exact) fracY = 0;
 
   ctx.save();
   if (ctx.beginPath && ctx.rect && ctx.clip) {
@@ -18258,6 +18266,8 @@ function paintBackgroundImage(
  * holds, the first and last against its edges and the rest spread evenly
  * between — or one, where two do not fit, placed as `background-position`
  * says — and `round`'s tile is already the size that fits (`roundedTile`).
+ * `exact` where the run is `space`'s, which starts at the positioning area's
+ * own edge and not at `start`, which may have been put on a pixel.
  */
 function tileRun(
   mode: RepeatMode,
@@ -18267,7 +18277,7 @@ function tileRun(
   areaEnd: number,
   originStart: number,
   originSize: number,
-): { from: number; step: number; to: number } {
+): { from: number; step: number; to: number; exact?: true } {
   let step = size;
   if (mode === 'space') {
     const fits = Math.floor(originSize / size + 1e-6);
@@ -18281,6 +18291,7 @@ function tileRun(
     from: start - Math.ceil((start - areaStart) / step) * step,
     step,
     to: areaEnd,
+    ...(mode === 'space' && { exact: true as const }),
   };
 }
 
@@ -20843,6 +20854,11 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
         at.h,
         box.style.colorScheme,
         options,
+        at.w === w &&
+          at.h === h &&
+          (w !== box.contentWidth || h !== box.contentHeight)
+          ? [box.contentWidth, box.contentHeight]
+          : null,
       );
     } else {
       // what of a large one is drawn: its box within the damage
@@ -21100,7 +21116,12 @@ function fittedTo(
  * of `display: none` is not.
  */
 export function svgDraws(box: Box, options: PaintOptions): boolean {
-  const drawn = { ...options, drawingKept: undefined, matrix: undefined };
+  const drawn = {
+    ...options,
+    drawingKept: undefined,
+    matrix: undefined,
+    recording: true,
+  };
   return (
     recordFills((ctx) => paintSvg(ctx as PaintContext, box, drawn), -1).length >
     0
@@ -21263,11 +21284,16 @@ function externalSprites(
   /** Those what the rules give its elements name (`shapeDocuments`). */
   ruled: readonly string[] = [],
 ): boolean {
-  const own = drawing.externalDocuments();
-  const urls = ruled.length ? [...new Set([...own, ...ruled])] : own;
-  if (!urls.length || !box.el) return false;
+  if (!box.el || !(drawing.externalDocuments().length || ruled.length)) {
+    return false;
+  }
   let news = false;
-  for (const url of urls) {
+  const asked = new Set<string>();
+  const next = (): string | undefined =>
+    [...drawing.externalDocuments(), ...ruled].find((url) => !asked.has(url));
+  // one that is in may name others (`externalDocuments`)
+  for (let url = next(); url !== undefined; url = next()) {
+    asked.add(url);
     const loaded = options.backgroundImageFor?.(url, box);
     if (loaded?.image instanceof SvgDrawing) {
       const readable = options.imageReadable?.(url) ?? false;
@@ -21598,6 +21624,13 @@ function drawingFilterPainter(
       ): void;
     };
     const store = options.filters;
+    // what an element fills is all a recorder is asked for: a read asked
+    // for here is of an element without the HTML it holds, which this paint
+    // has none of, and was kept for the next paint to draw
+    if (options.recording) {
+      source(on);
+      return;
+    }
     const t = ctx.getTransform?.();
     if (!job.list.length) {
       if (t && ctx.setTransform) drawnAlone(ctx, job, t, options, source);
@@ -22281,6 +22314,36 @@ function foreignPainter(
   };
 }
 
+/** Whether something in a `<foreignObject>`'s tree blends: a box, or an
+ *  element of a drawing in it. Asked once a tree, which is made anew where
+ *  anything in it changes. */
+const BLENDS_INSIDE = new WeakMap<BoxTree, boolean>();
+function blendsInside(tree: BoxTree): boolean {
+  let known = BLENDS_INSIDE.get(tree);
+  if (known === undefined) {
+    const walk = (box: Box): boolean =>
+      box.style.mixBlendMode !== 'normal' ||
+      (box.replaced === 'svg' &&
+        !!box.el &&
+        blendsUnder(box.el, tree.shapeStyler?.(box)?.of ?? null)) ||
+      box.children.some(walk);
+    known = walk(tree.root);
+    BLENDS_INSIDE.set(tree, known);
+  }
+  return known;
+}
+
+/** What paints the HTML an SVG image's `<foreignObject>`s hold, laid out by
+ *  the view of the image's own document (`HtmlViewNode._imageDocument`),
+ *  whose `options` those are: all of it, whatever the paint around the image
+ *  repaints. */
+export function imageObjectPainter(
+  objects: ReadonlyMap<Element, ForeignObject>,
+  options: PaintOptions,
+): ForeignPainter {
+  return foreignPainter(objects, { ...options, damage: null });
+}
+
 /** How near a matrix's terms are to a translation's for the paint through
  *  it to be one: well under what a pixel's worth of the largest surface
  *  comes to. */
@@ -22340,7 +22403,9 @@ function paintForeign(
       Math.abs(m.b) < LEVEL &&
       Math.abs(m.c) < LEVEL;
     const through = level || ctx.scalesText === true || drawnAsPaths(tree.root);
-    if (alpha >= 1 && through) {
+    // an object is a stacking context, so what blends in it meets what it
+    // holds and not the drawing behind it (CSS Compositing 1, 3.2)
+    if (alpha >= 1 && through && !blendsInside(tree)) {
       if (level && ctx.setTransform) {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         paintDocument(
@@ -22432,18 +22497,6 @@ function foreignOptions(
   };
 }
 
-/** What an inline `<svg>`'s drawing inherits from its box besides its
- *  paint — `stroke-width` set on a `<div>` around it, say — as the
- *  declarations its root starts from (SVG 2, 13.5). */
-function svgInherited(style: ComputedStyle): string {
-  let out = '';
-  for (const name in SVG_INHERITED) {
-    const value = style[SVG_INHERITED[name]];
-    if (value !== null) out += `${name}:${value};`;
-  }
-  return out;
-}
-
 /** A number for an SVG image, the same while it lives: its part in the key
  *  of a raster kept of it (`drawSvg`). */
 const DRAWINGS = new WeakMap<SvgDrawing, number>();
@@ -22468,6 +22521,9 @@ function drawSvg(
   h: number,
   scheme: 'light' | 'dark',
   options: PaintOptions,
+  /** The size it is laid out at, where `w` by `h` is that on the pixel grid
+   *  (`SvgDrawing.drawImage`). */
+  laid: readonly [number, number] | null = null,
 ): void {
   // a CSS pixel of the image's is the box's, which a `zoom` makes larger: a
   // stroke in it that does not scale is as wide as the zoomed box has it
@@ -22500,11 +22556,23 @@ function drawSvg(
     let n = DRAWINGS.get(svg);
     if (n === undefined) DRAWINGS.set(svg, (n = ++drawings));
     const kept = options.drawingKept(
-      `${n}|${w}x${h}|${scale}|${scheme}`,
+      `${n}|${w}x${h}|${scale}|${scheme}${laid ? `|${laid.join('x')}` : ''}`,
       Math.ceil(w),
       Math.ceil(h),
       (sctx) =>
-        svg.drawImage(sctx, 0, 0, w, h, scale, scheme, surfaceMaker(options)),
+        svg.drawImage(
+          sctx,
+          0,
+          0,
+          w,
+          h,
+          scale,
+          scheme,
+          surfaceMaker(options),
+          null,
+          null,
+          laid,
+        ),
     );
     if (kept) {
       drawImageAt(ctx, kept, x, y);
@@ -22563,6 +22631,7 @@ function drawSvg(
     surfaceMaker(options),
     null,
     filtered,
+    laid,
   );
 }
 
@@ -24303,11 +24372,15 @@ function paintTextShadows(
       const natural = layout.lines[text.layoutLine];
       if (!natural || !text.spans.boxAt) continue;
       const own = rules?.get(text);
-      for (const [stretch, from, to] of stretchesOf(text, natural)) {
+      for (const [stretch, from, to, runs] of stretchesOf(text, natural)) {
         castShadows(
           ctx,
           options,
-          text,
+          // ntk's layout is drawn with the stretch's runs alone, which cut
+          // no glyph that hangs past them; any other is clipped to them
+          ownLayout(layout)
+            ? { ...text, layout: ofRuns(layout, natural, runs) }
+            : text,
           left,
           top,
           stretch,
@@ -24384,13 +24457,13 @@ function sameCast(a: Cast | null, b: Cast | null): boolean {
   );
 }
 
-/** The stretches of one line of a layout that cast shadows: each cast, and
- *  where along the line its runs start and end. */
+/** The stretches of one line of a layout that cast shadows: each cast,
+ *  where along the line its runs start and end, and those runs. */
 function stretchesOf(
   text: LineText,
   natural: LineText['layout']['lines'][number],
-): [Cast, number, number][] {
-  const out: [Cast, number, number][] = [];
+): [Cast, number, number, LaidOutRun[]][] {
+  const out: [Cast, number, number, LaidOutRun[]][] = [];
   for (const run of natural.runs) {
     const box = text.spans.boxAt!.call(text.spans, run.start);
     if (!box?.style.textShadow) continue;
@@ -24402,7 +24475,8 @@ function stretchesOf(
     const last = out[out.length - 1];
     if (last && sameCast(last[0], cast) && Math.abs(last[2] - run.x) < 0.5) {
       last[2] = Math.max(last[2], run.x + run.width);
-    } else out.push([cast, run.x, run.x + run.width]);
+      last[3].push(run);
+    } else out.push([cast, run.x, run.x + run.width, [run]]);
   }
   return out;
 }
@@ -24422,7 +24496,9 @@ function castsFromInk(ctx: PaintContext): boolean {
 }
 
 /** A layout's shadows, drawn where `left` and `top` put it, each clipped to
- *  `stretch` where the layout's runs do not all cast them. */
+ *  `stretch` where the layout's runs do not all cast them: the glyphs of a
+ *  layout that is ntk's are the stretch's alone, and only the rules, which
+ *  are the line's, are clipped. */
 function castShadows(
   ctx: PaintContext,
   options: PaintOptions,
@@ -24450,40 +24526,60 @@ function castShadows(
   for (let i = cast.shadows.length - 1; i >= 0; i -= 1) {
     const s = cast.shadows[i];
     ctx.save!();
-    if (stretch && ctx.beginPath && ctx.rect && ctx.clip) {
-      // where the stretch's shadow falls, and no more: the stretch moved by
-      // the offset, and its blur. Taken with the stretch itself, the next
-      // stretch's clip took in the shadow the last glyph before it casts
-      // across it, drawn in the next stretch's colour (WPT's
-      // decorations-multiple-zorder)
+    const own = ownLayout(layout);
+    // where the stretch's shadow falls, and no more: the stretch moved by
+    // the offset, and its blur. Taken with the stretch itself, the next
+    // stretch's clip took in the shadow the last glyph before it casts
+    // across it, drawn in the next stretch's colour (WPT's
+    // decorations-multiple-zorder)
+    const clip = (): void => {
+      if (!stretch || !ctx.beginPath || !ctx.rect || !ctx.clip) return;
       const reach = shadowReach(s.blur);
+      const x = stretch.x + s.x - reach;
+      const right = stretch.x + s.x + stretch.width + reach;
       ctx.beginPath();
-      ctx.rect(
-        stretch.x + s.x - reach,
-        stretch.y + s.y - reach,
-        stretch.width + 2 * reach,
-        stretch.height + 2 * reach,
-      );
+      if (own) {
+        // the line's rules, on whole pixels, as they are drawn, to the one
+        // past where they end: cut at a fraction of one, an overline over
+        // its line's top was cast faint
+        const from = Math.round(x);
+        const far = COORD_LIMIT;
+        ctx.rect(from, -far, Math.ceil(right) - from, 2 * far);
+      } else {
+        const y = stretch.y + s.y - reach;
+        ctx.rect(x, y, right - x, stretch.height + 2 * reach);
+      }
       ctx.clip();
+    };
+    const color = fadeColor(inkColor(s.color, cast.color), fade);
+    // A hard shadow is the glyphs again in its colour, moved: cast, their
+    // coverage was one mask, which two glyphs' edges on a pixel came to a
+    // level from the glyphs drawn there, and each run was set on a whole
+    // pixel from the first, where the glyphs keep its fraction of one
+    const hard = own && s.blur <= 0;
+    if (hard) inColour(layout, color).draw(ctx, left + s.x, top + s.y);
+    if (!hard || rules) {
+      if (!own) clip();
+      ctx.shadowColor = color;
+      // CoreGraphics casts no shadow with no blur at all: a hard one is one
+      // blurred too little to see
+      const move = aside(
+        options.matrix,
+        left,
+        top,
+        left + right,
+        top + layout.height,
+        s.x,
+        s.y,
+        s.blur > 0 ? s.blur : 0.01,
+      );
+      ctx.shadowBlur = move.blur;
+      ctx.shadowOffsetX = move.offsetX;
+      ctx.shadowOffsetY = move.offsetY;
+      if (!hard) layout.draw(ctx, left + move.x, top + move.y);
+      if (rules && own) clip();
+      rules?.(move.x, move.y);
     }
-    ctx.shadowColor = fadeColor(inkColor(s.color, cast.color), fade);
-    // CoreGraphics casts no shadow with no blur at all: a hard one is one
-    // blurred too little to see
-    const move = aside(
-      options.matrix,
-      left,
-      top,
-      left + right,
-      top + layout.height,
-      s.x,
-      s.y,
-      s.blur > 0 ? s.blur : 0.01,
-    );
-    ctx.shadowBlur = move.blur;
-    ctx.shadowOffsetX = move.offsetX;
-    ctx.shadowOffsetY = move.offsetY;
-    layout.draw(ctx, left + move.x, top + move.y);
-    rules?.(move.x, move.y);
     ctx.restore!();
   }
 }
@@ -26957,6 +27053,24 @@ function inColours(
     }
     return { ...line, runs };
   });
+  return Object.create(layout, { lines: { value: lines } });
+}
+
+/** ntk's layout with only some runs of one line of it. */
+function ofRuns(
+  layout: LineText['layout'],
+  line: LineText['layout']['lines'][number],
+  runs: LaidOutRun[],
+): LineText['layout'] {
+  return Object.create(layout, { lines: { value: [{ ...line, runs }] } });
+}
+
+/** ntk's layout with every run in one colour: a shadow's. */
+function inColour(layout: LineText['layout'], color: string): typeof layout {
+  const lines = layout.lines.map((line) => ({
+    ...line,
+    runs: line.runs.map((run) => ({ ...run, span: { ...run.span!, color } })),
+  }));
   return Object.create(layout, { lines: { value: lines } });
 }
 
