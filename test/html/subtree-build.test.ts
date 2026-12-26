@@ -92,7 +92,7 @@ const SHEET = `body { margin: 0; font-size: 14px }
 .cx { display: contents; counter-increment: fig 2 }
 .cy { contain: style }
 .cy::after { content: counter(fig) " "; display: contents; counter-increment: fig 3 }
-.cz::marker { content: counter(list-item) ") " }`;
+.cz::marker { counter-increment: fig; content: counter(list-item) ") " }`;
 /** And flows in another writing mode, which a build of subtrees stops at:
  *  a change in one builds the whole document, so a sheet that means to see
  *  subtrees built at every step leaves them out. */

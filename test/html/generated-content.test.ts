@@ -224,6 +224,30 @@ test('@counter-style defines a style, extends one, and falls back', () => {
   assert.strictEqual(s.text(2, 'decimal'), '2', 'decimal is not redefined');
 });
 
+test('a ::marker counts, the first thing its item holds, and what it resets is within its item', async () => {
+  // WPT's css-lists/marker-counter, which Firefox passes
+  assert.strictEqual(
+    await documentText(
+      '<style>ol{counter-reset:n;list-style-position:inside}' +
+        'li::marker{counter-increment:n;content:"[" counters(n,":") "] "}' +
+        '.set::marker{counter-set:n 10}.reset::marker{counter-reset:n}' +
+        '.reset::after{counter-increment:n;content:" (" counters(n,":") ")"}' +
+        '</style><ol><li>a</li><li class="set">b</li><li>c</li>' +
+        '<li class="reset">d</li><li>e</li></ol>',
+    ),
+    '[1] a[10] b[11] c[11:1] d (11:2)[12] e',
+  );
+  // and its own list-item is the number it shows
+  assert.strictEqual(
+    await documentText(
+      '<style>ol{list-style-position:inside}' +
+        '.two::marker{counter-increment:list-item 2}</style>' +
+        '<ol><li>a</li><li class="two">b</li><li>c</li></ol>',
+    ),
+    '1. a4. b5. c',
+  );
+});
+
 metric("a list's marker is written in its counter style", async () => {
   // A `@counter-style` was skipped whole and every style past a dozen was
   // decimal. A marker is its style's prefix, its number and its suffix:

@@ -3499,10 +3499,14 @@ function countedNames(run: readonly Box[], names: Set<string>): void {
     const box = stack.pop()!;
     const style = box.style;
     if (isListItem(box)) names.add('list-item');
+    const marker = MARKER_COUNTS.get(box);
     for (const list of [
       style.counterReset,
       style.counterIncrement,
       style.counterSet,
+      marker?.counterReset,
+      marker?.counterIncrement,
+      marker?.counterSet,
     ]) {
       for (const change of list ?? []) names.add(change.name);
     }
@@ -4026,6 +4030,7 @@ function countedBy(run: readonly Box[]): string {
     const item = isListItem(box);
     around = Math.min(around, depth - 1);
     const reads = COUNTER_READS.get(box);
+    const marker = MARKER_COUNTS.get(box);
     if (item || counts(box)) {
       counted.push([
         depth,
@@ -4039,6 +4044,11 @@ function countedBy(run: readonly Box[]): string {
         box.pseudo ? style.content : null,
         reads ?? null,
         (style.contain & CONTAIN_STYLE) !== 0,
+        marker && [
+          marker.counterReset,
+          marker.counterIncrement,
+          marker.counterSet,
+        ],
       ]);
       around = depth;
     }
@@ -4049,6 +4059,16 @@ function countedBy(run: readonly Box[]): string {
   return JSON.stringify(counted);
 }
 
+/** Whether a style changes a counter. */
+function countsAny(style: ComputedStyle): boolean {
+  return !!(style.counterReset || style.counterIncrement || style.counterSet);
+}
+
+/** The style of a list item's `::marker` where it changes a counter, by the
+ *  item's box: the marker is no box in the tree, and its item counts for it
+ *  (`countedBy`, `countedNames`, `counts`). */
+const MARKER_COUNTS = new WeakMap<Box, ComputedStyle>();
+
 /** Whether a box changes or reads a counter, or a quote, keeps what it holds
  *  from changing one, or is in the top layer: what a subtree holding it
  *  cannot be built apart for. */
@@ -4056,7 +4076,7 @@ function counts(box: Box): boolean {
   // a text carries its element's style, and its element counts for it
   if (box.kind === 'text') return false;
   const style = box.style;
-  if (box.topLayer) return true;
+  if (box.topLayer || MARKER_COUNTS.has(box)) return true;
   if (
     style.counterReset ||
     style.counterIncrement ||
@@ -5870,6 +5890,15 @@ class Builder {
       };
     }
     if (style.display === 'list-item') {
+      markerStyle = this._options.cascade.markerStyle(el, style);
+      // a marker counts as a `::before` does, the first thing its item holds
+      // (CSS Lists 3, 4.6)
+      const counting = markerStyle && countsAny(markerStyle);
+      if (counting) {
+        MARKER_COUNTS.set(box, markerStyle!);
+        this._scopes.open();
+        this._counterChanges(markerStyle!, null);
+      }
       // the item's number, the `list-item` counter it has just counted
       const written = markerFor(
         style,
@@ -5878,7 +5907,6 @@ class Builder {
       );
       let text = written.text;
       let flush = written.flush;
-      markerStyle = this._options.cascade.markerStyle(el, style);
       // a `::marker` with a `content` is set as that, as it is written
       // — its strings and its counters, where one of `none` is no marker,
       // an image's no more than a string's. One that is an image and
@@ -5967,6 +5995,7 @@ class Builder {
         if (flush) box.marker.flush = true;
       }
       this._noteReads(box);
+      if (counting) this._scopes.close();
     }
     const childInFlex =
       style.display === 'flex' || style.display === 'inline-flex';
