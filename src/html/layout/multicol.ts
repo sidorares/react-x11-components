@@ -3496,10 +3496,37 @@ export function holdsMulticol(box: Box): boolean {
   );
 }
 
+/**
+ * The columns a box out of the flow, laid out down their strip, is in, as
+ * the multicol containers it holds have those they are in the flow of
+ * (`columnsAround`): each ends its rows where a column does, once it is
+ * known where down the strip the box stands (WPT's css-break/
+ * out-of-flow-in-multicolumn-027 and -028). Null where it holds none, or
+ * where the columns from its own on are not one after another down the
+ * strip, each as tall as the last.
+ */
+export function columnsAbout(
+  box: Box,
+  geometry: ColumnGeometry,
+): { box: Box; base: number; height: number } | null {
+  const { tops, height, ends } = geometry;
+  if (!(height >= 1) || !tops.length || !holdsMulticol(box)) return null;
+  let c = 0;
+  while (c + 1 < tops.length && tops[c + 1] <= box.y + EPS) c += 1;
+  for (let k = c + 1; k < tops.length; k += 1) {
+    if (Math.abs(tops[k] - tops[k - 1] - height) > EPS) return null;
+  }
+  for (let k = c; ends && k < ends.length; k += 1) {
+    if (Math.abs(ends[k] - tops[k] - height) > EPS) return null;
+  }
+  // it is laid out at the origin, and moved to its place after (`layoutOwn`)
+  return { box, base: tops[c] - box.y, height };
+}
+
 /** Whether the columns about a multicol container can cut its rows: it is a
  *  block in their flow, where a float, an item and what is out of the flow
  *  are placed some other way, which moves none of what it holds. */
-function cutAbout(box: Box, outer: Box): boolean {
+export function cutAbout(box: Box, outer: Box): boolean {
   return (
     box.parent?.kind === 'block' &&
     !box.isFloat &&
@@ -4579,6 +4606,19 @@ export function cutIntoColumns(
   if (box.outOfFlow && !clippedWithin(box, geometry.container)) {
     holdColumns(geometry.container, c + pieces.length - 1);
   }
+  // a multicol container in it whose rows end where these columns do, which
+  // moves what it holds by where each is down the strip (`columnsAbout`)
+  const nested = NESTED_ROWS.has(box);
+  if (nested) {
+    const tops: number[] = [];
+    const reach = flowReach(box);
+    do tops.push(topOf(tops.length));
+    while (
+      tops.length < MOST_COLUMNS &&
+      topOf(tops.length) < Math.min(reach, clip) - EPS
+    );
+    moveNested(box, { tops, dx: geometry.dx, dy: geometry.dy });
+  }
   // what it holds cut as it is, each piece in the column it reaches down
   // the strip: its in-flow boxes, and its lines a line at a time (what is
   // out of the flow in it is laid out after it, and cut by itself)
@@ -4586,7 +4626,7 @@ export function cutIntoColumns(
   // each layout at a time, as the columns' own flow has them (`rowsOf`):
   // a layout is drawn whole from its first line otherwise, and its lines
   // in a later column with it (WPT's anchor-position-inline-004)
-  const lines = box.lines ?? [];
+  const lines = nested ? [] : (box.lines ?? []);
   const columnOf = new Map<LineBox, number>();
   for (const line of lines) {
     let k = 0;
@@ -4609,12 +4649,15 @@ export function cutIntoColumns(
   // tall-content-inside-constrained-block-003 to -007)
   const ownEnd = Math.min(was.y + was.height, overflow);
   let lift = 0;
-  for (const child of box.children) {
+  for (const child of nested ? [] : box.children) {
     if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
       continue;
     }
     if (lift > EPS) move(child, 0, -lift);
+    // one whose rows these columns cut breaks at each column's foot
+    const cut = NESTED_ROWS.has(child);
     if (
+      !cut &&
       whole(child) &&
       child.height > 0 &&
       child.y + child.height > ownEnd + EPS
@@ -4640,6 +4683,7 @@ export function cutIntoColumns(
         continue;
       }
     } else if (
+      !cut &&
       (whole(child) || child.style.breakInside === 'avoid') &&
       child.height > 0
     ) {
