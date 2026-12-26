@@ -22907,10 +22907,19 @@ export class DomHost {
       return false;
     }
     // a handle that cannot say has no document to hold it back
-    const rendered = this._seams.handle.embedRendered?.(embed);
+    const rendered = this._renders(embed);
     if (rendered === undefined || rendered) return true;
     this._embedsWaiting.add(embed);
     return false;
+  }
+
+  /** Whether an element is rendered, as the view that draws its document
+   *  says, a frame's of this realm's among them: undefined where none can
+   *  say, and null where it has no styles yet. */
+  private _renders(el: Element): boolean | null | undefined {
+    const view = this._drawing(el) as
+      (HtmlHandle & Partial<HandleInternals>) | null;
+    return view?.embedRendered?.(el);
   }
 
   /**
@@ -22920,7 +22929,7 @@ export class DomHost {
    */
   private _objectLoads(object: Element): boolean {
     this._embedsWaiting.delete(object);
-    if (this._seams.handle.embedRendered?.(object) !== false) return true;
+    if (this._renders(object) !== false) return true;
     this._embedsWaiting.add(object);
     return false;
   }

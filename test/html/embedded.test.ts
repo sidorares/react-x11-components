@@ -2351,6 +2351,39 @@ scripted(
 );
 
 scripted(
+  "an object and an embed in a frame's document with no script of its own load as the frame's view renders them",
+  async () => {
+    // the page's own view was asked, which draws neither (WPT's
+    // iframe_sandbox_navigation_download_allow_downloads)
+    const { fetched, until } = await framing(
+      `<iframe id="f" src="frame.html"></iframe>
+       <script>
+         document.getElementById('f').onload = () =>
+           setTimeout(() => console.log('waited'), 200);
+       </script>`,
+      {
+        'frame.html': {
+          type: 'text/html',
+          body: `<object data="page.html"></object><embed src="pic.svg">
+            <object data="hidden.html" style="display: none"></object>`,
+        },
+        'page.html': { type: 'text/html', body: '<p>page</p>' },
+        'hidden.html': { type: 'text/html', body: '<p>hidden</p>' },
+        'pic.svg': { type: SVG_TYPE, body: `<svg ${SVG}/>` },
+      },
+    );
+    await until('waited');
+    assert.deepStrictEqual(
+      ['page.html', 'pic.svg', 'hidden.html'].map((name) =>
+        fetched.some((url) => url.endsWith(name)),
+      ),
+      [true, true, false],
+      fetched.join(' '),
+    );
+  },
+);
+
+scripted(
   'an embed the parser reaches after a script has the style it was given by then',
   async () => {
     const { fetched, until } = await framing(
