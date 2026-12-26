@@ -4319,6 +4319,14 @@ makes keeps the namespace it was made in. How MathML is laid out is under
 A page reads and writes `viewBox`, `preserveAspectRatio` and `gradientTransform` by those names on an inline `<svg>` and what it holds, as in a browser, and `[viewBox]` finds them in a stylesheet and in `querySelector`.
 A copy of an element of a drawing, by `cloneNode()` or `importNode()`, is SVG's as well, wherever it is put.
 
+**A `<script>` in a drawing is an `SVGScriptElement`**, one the markup wrote as
+much as one a script made, with an animated `href` and no place in
+`document.scripts`.
+A link a script follows, a drawing's `<a>` among them, goes under its own
+`referrerpolicy` or `rel=noreferrer`.
+An `href` in XLink's namespace with no prefix stays beside one in none, and is
+what a drawing's `href` reads once the other is gone.
+
 **A drawing's geometry is worked out from its attributes.** No box stands for
 what an inline `<svg>` holds, so `getBBox`, `getCTM`, `getScreenCTM`,
 `getBoundingClientRect` and a shape's `getTotalLength` and `getPointAtLength`
@@ -6697,6 +6705,12 @@ A field, a text area, a drop-down, a radio button, what can be edited, and a scr
 An owner with no role of its own takes its behavior's, and an item with a generic one, or a button, the one that goes in it — `tab`, `radio`, `option`, `menuitem`, a feed's `article` — where the owner's role is the behavior's.
 `focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements.
 `grid`, whose navigation is in two dimensions, owns no focusgroup yet.
+
+An inline `<svg>`'s links and its elements with a `tabindex` are stops too, in
+the markup's order and where they are drawn.
+One in a `<defs>`, a `<mask>` or another element that draws nothing of its own,
+or in what a style hides, is none: it takes no focus from a script either, and
+`getClientRects()` answers no rectangle for it.
 
 **The focus is the document's to draw.** The element Tab reaches is
 `:focus` and `:focus-visible`, and every element around it `:focus-within`,

@@ -81,3 +81,21 @@ test('a frame’s first document is in quirks mode, and one opened in no-quirks 
     'quirks,standards,loading,quirks,standards,quirks,standards',
   ]);
 });
+
+test('a script a written document’s parser ends runs only where it is still in that document', async () => {
+  // HTML 4.12.1.1, "prepare the script element": WPT's
+  // svg/scripted/script-ancestor-disconnected-before-end-tag and
+  // script-moved-to-another-document-before-end-tag. Each ran.
+  const logs = await logged(
+    'var end = "</" + "script>", frame = function () { return document.body.appendChild(document.createElement("iframe")); };' +
+      'window.ran = [];' +
+      'var d = frame().contentDocument, other = frame().contentDocument;' +
+      'd.open(); d.write("<svg><script>parent.ran.push(1);" + end + "</svg><div id=d><script>document.getElementById(\'d\').remove();" + end +' +
+      '  "<svg><script>parent.ran.push(2);" + end + "</svg><script>parent.ran.push(3);" + end + "</div><script>parent.ran.push(4);" + end);' +
+      'd.write("<svg><script id=moved>"); other.body.append(d.getElementById("moved"));' +
+      'd.write("parent.ran.push(5);" + end + "</svg><script>parent.ran.push(6);" + end); d.close();' +
+      'console.log(window.ran.join());',
+    1,
+  );
+  assert.deepEqual(logs, ['1,4,6']);
+});

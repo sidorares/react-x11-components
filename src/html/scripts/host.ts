@@ -2526,23 +2526,18 @@ const XML_QUERY = {
   },
 };
 
-/** Whether an element the parser made stands in a drawing: the parser keeps
- *  a namespace only for what an HTML document reads otherwise, so what is
- *  around it says whose it is. A `<script>` is HTML's here, which is where
- *  a page's scripts are run from. */
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const XHTML_NS = 'http://www.w3.org/1999/xhtml';
 /** The namespace an element the parser made has where it stands, where
- *  that is SVG's or MathML's (HTML 13.2.6.5), by one walk up: a `<math>`
- *  and what is in one that is no HTML integration point's are MathML's,
- *  and in a drawing all but a `<script>` (`inDrawing`) are SVG's. */
+ *  that is SVG's or MathML's (HTML 13.2.6.5), by one walk up: the parser
+ *  keeps a namespace only for what an HTML document reads otherwise. A
+ *  drawing's `<script>` is SVG's as the rest are, with an animated `href`
+ *  and no part in `document.scripts`. */
 const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
 const foreignNamespace = (el: Element): string | undefined => {
   if (MADE_AS_HTML.has(el)) return undefined;
   const found = namespaceOf(el);
-  if (found === MATHML_NS) return found;
-  if (found === SVG_NS && el.name !== 'script') return found;
-  return undefined;
+  return found === MATHML_NS || found === SVG_NS ? found : undefined;
 };
 
 /** What a copy keeps of what was made of what it copies, which is a tree
@@ -8677,7 +8672,9 @@ export class DomHost {
       if (!canvas && tagOf(at) === 'canvas') canvas = at;
       if (!canvas) between.push(at);
     }
-    if (drawing) return visible(drawing, asks);
+    // a drawing's own element is asked for as itself, above: one in a
+    // `<defs>`, or in what a style hides, is no focusable area (SVG 2, 15.6)
+    if (drawing) return namespaceOf(el) !== SVG_NS && visible(drawing, asks);
     if (!canvas || !visible(canvas, asks)) return false;
     return between.every(
       (at) => this._handle.computedStyle(at)?.display !== 'none',
@@ -10677,6 +10674,32 @@ export class DomHost {
         return null;
       },
     ],
+    // an attribute with no prefix `attribs` holds in a namespace, XLink's
+    // `href`, kept beside the others (`EXTRA_ATTRIBUTES`) from here on, for
+    // one of its name in none to have its place: no change to either
+    [
+      'attrAside',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const name = text(b);
+        const ns = attributeNamespaceOf(el, name);
+        if (ns === null || !(name in el.attribs)) return null;
+        const keys = Object.keys(el.attribs);
+        const at = keys.indexOf(name);
+        let extras = EXTRA_ATTRIBUTES.get(el);
+        if (!extras) EXTRA_ATTRIBUTES.set(el, (extras = []));
+        EXTRAS_MADE.any = true;
+        extras.push({
+          name,
+          ns,
+          value: el.attribs[name],
+          after: at > 0 ? keys[at - 1] : null,
+        });
+        delete el.attribs[name];
+        ATTRIBUTE_SPACES.get(el)?.delete(name);
+        return null;
+      },
+    ],
     [
       'delAttr',
       function (op, a, b, c, d) {
@@ -10839,6 +10862,16 @@ export class DomHost {
       'longhands',
       function (op, a, b, c, d) {
         return fieldsOfProperty(text(a)).join(',');
+      },
+    ],
+    // a keyframe's value as `getKeyframes()` serializes it: in the form a
+    // declaration block keeps it in, and null where that is none of the
+    // property's grammar's to say
+    [
+      'keyframeValue',
+      function (op, a, b, c, d) {
+        const value = closeBrackets(text(b));
+        return (value && specifiedValue(blockName(text(a)), value)) || null;
       },
     ],
     [
@@ -16425,13 +16458,12 @@ export class DomHost {
     [
       'navigate',
       function (op, a, b, c, d) {
-        this._seams.navigate(
-          text(a),
-          b ? 'replace' : 'here',
-          null,
-          undefined,
-          this.navigationSource(text(a)),
-        );
+        this._seams.navigate(text(a), b ? 'replace' : 'here', null, undefined, {
+          ...this.navigationSource(text(a)),
+          // a followed link's, over the document's (HTML 7.4.2.2, "follow
+          // the hyperlink"): `no-referrer` for a `rel=noreferrer`
+          ...(text(c) && { referrerPolicy: referrerPolicyOf(text(c)) }),
+        });
         return null;
       },
     ],
@@ -22492,6 +22524,10 @@ export class DomHost {
         this._frameParsed(doc, parser);
         const held = parser.source.held;
         if (!held) break;
+        if (!this._preparable(doc, held)) {
+          parser.source.resume(held);
+          continue;
+        }
         if (scriptUrlOf(held) !== null) {
           this._frameFetch(doc, parser, held, () => {
             parser.source.resume(held);
@@ -22647,6 +22683,19 @@ export class DomHost {
     next();
   }
 
+  /** Whether a script the parser of `doc` ended is one to prepare (HTML
+   *  4.12.1.1, "prepare the script element"): it is in the document. One an
+   *  earlier script took out with what it was in is not started, and runs
+   *  where a script puts it back; one moved to another document before its
+   *  end tag is started, and runs nowhere. */
+  private _preparable(doc: Document, el: Element): boolean {
+    const root = shadowIncludingRoot(el);
+    if (root === doc) return true;
+    if (this._isDocument(root)) this.inert.add(el);
+    else this._frameParserMade.delete(el);
+    return false;
+  }
+
   /** One of a frame's scripts run, in the page's realm with the frame's
    *  window and document for its globals (`__frameScript`), as a script
    *  of the frame's parser: what it writes goes in after it. */
@@ -22657,6 +22706,8 @@ export class DomHost {
     code: string | null,
     url = this.url,
   ): void {
+    // one with no source is prepared as it is run
+    if (code === null && !this._preparable(doc, el)) return;
     if (this.inert.has(el)) return;
     this.inert.add(el);
     if (!isClassicScriptType(scriptTypeOf(el))) return;
