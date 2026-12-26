@@ -10930,6 +10930,7 @@ export function installDom(
     disabled: (el) => mouseBarred(el),
     lightDismiss: (type, to, x, y) => lightDismiss(type, to, x, y),
     editForPress: (to, x, y) => editForPress(to, x, y),
+    hit: (doc, x, y) => hitAt(x, y, doc),
   });
   /** Whether a page listens for `pointerrawupdate`, which is only made
    *  for one that does (Pointer Events 3, 5.2.2). */

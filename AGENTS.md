@@ -5851,9 +5851,11 @@ may cancel them**, as its `wheel` is: a page's passive listener reads
 it. **Anything new that lands the user's touch somewhere goes through
 `touchEvent`**, which keeps that. **The move that would pan is the page's
 first**: the host tells it as a `touchmove` (`touchMoved`) before
-`touchPan`, which answers true where nothing can scroll, and a page that
-cancels it keeps the finger a press; the `pointermove` of that move tells no
-second `touchmove` (`touchMoveTold`). And **a pan
+`touchPan`, which answers false where nothing can scroll the way the finger
+set off, and a page that cancels it keeps the finger a press; the
+`pointermove` of that move tells no second `touchmove` (`touchMoveTold`).
+A finger so kept is no tap either: its release says `swiped`, and tells no
+mouse's events and no click. And **a pan
 ends the touch with a `touchcancel`**: the host tells the page no more of a
 finger that panned, not even its release, so without it a page is left with
 a touch that never ends. Chromium goes on telling such a touch's moves,

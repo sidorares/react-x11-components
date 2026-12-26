@@ -246,6 +246,64 @@ test('a promise a lostpointercapture listener settles runs before the capture go
   assert.deepEqual(p.log, ['gotpointercapture@c', 'lostpointercapture@c']);
 });
 
+test('an element taken out as it hears it has the capture loses it at once, which the document hears before anything else of the pointer’s', async () => {
+  // Pointer Events 3, 10.5; WPT's
+  // pointerevent_lostpointercapture_for_disconnected_node
+  const p = await page(
+    BOXES +
+      LOGS([
+        'pointerover',
+        'pointermove',
+        'gotpointercapture',
+        'lostpointercapture',
+      ]) +
+      `<script>
+        const c = document.getElementById('c');
+        document.getElementById('b').addEventListener('pointerdown', (e) => c.setPointerCapture(e.pointerId));
+        c.addEventListener('gotpointercapture', () => c.remove());
+      </script>`,
+  );
+  await p.move(50, 150);
+  await p.press();
+  p.log.length = 0;
+  await p.move(55, 155);
+  await p.release();
+  assert.deepEqual(p.log, [
+    'pointerover@c',
+    'gotpointercapture@c',
+    'lostpointercapture@undefined',
+    'pointerover@b',
+    'pointermove@b',
+  ]);
+});
+
+test('what a page awaited a pointerup for runs before the boundary events of the same release', async () => {
+  // HTML 8.1.4.4: the checkpoint after each listener, the stack empty (WPT's
+  // pointerevent_boundary_events_in_capturing)
+  const p = await page(
+    BOXES +
+      LOGS(['pointerdown', 'mousedown', 'pointerup', 'pointerout', 'mouseup']) +
+      `<script>
+        const b = document.getElementById('b'), c = document.getElementById('c');
+        b.addEventListener('pointerdown', (e) => { c.setPointerCapture(e.pointerId); Promise.resolve().then(() => console.log('down')); });
+        c.addEventListener('pointerup', () => Promise.resolve().then(() => console.log('up')));
+      </script>`,
+  );
+  await p.move(50, 150);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, [
+    'pointerdown@b',
+    'down',
+    'mousedown@b',
+    'pointerout@b',
+    'pointerup@c',
+    'up',
+    'mouseup@c',
+    'pointerout@c',
+  ]);
+});
+
 test('a stroke dragged off the window goes on being told, and its release ends it', async () => {
   const p = await page(
     BOXES +
