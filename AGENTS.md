@@ -12787,7 +12787,10 @@ it is in again and those that name it (`inlineDrawing`, `Named`), and
 read back through `animVal`, `getComputedStyle` and `getCTM`, and drawn at
 rest. **Anything new that hands an SVG image to paint passes it through
 `_svgFrameOf`**, or it is drawn as written; and a drawing that animates
-keeps no raster, an inline one as much as an image (`keptAs`).
+keeps no raster, an inline one as much as an image (`keptAs`). **`keptAs` asks
+that of the tree, never of the last draw**: a drawing told of a change is made
+again and asked before it is drawn, and answered from what a draw had read, it
+found the raster of another moment and stood still on it.
 **An element's classes are `classOf`'s to the cascade**, since SMIL may have
 it in others than its `class` says (`animateClass`): anything new that reads
 an element's classes for its rules asks it, and what a page reads of the
