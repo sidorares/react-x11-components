@@ -6721,6 +6721,13 @@ function columnLimit(box: Box): number {
   if (specifiedHeight(box) === null) {
     const given = heightGiven(box);
     if (given !== null) return Math.max(0, given - box.verticalExtra);
+    // nor does size containment, which makes the box as tall as nothing,
+    // make its columns so: they are balanced and overflow it, as Blink sets
+    // them, where columns of no height ran on across the page (WPT's
+    // contain-size-multicol-002)
+    if (heightContained(box)) {
+      return Math.max(0, clampHeight(box, Infinity) - box.verticalExtra);
+    }
   }
   const height = box.height;
   finishHeight(box, specifiedHeight(box) === null ? Infinity : 0);
