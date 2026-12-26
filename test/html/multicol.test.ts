@@ -298,6 +298,66 @@ test('a box that clips its overflow in more than one column clips at the edges o
   assert.ok(!round.out.includes(red), 'its own background shows nowhere');
 });
 
+test('a fieldset the columns broke is drawn with its own border in each, and round its legend in the first', async () => {
+  // its legend is 40px tall over a border of 4px, drawn from 18px down; the
+  // piece in the first column is 100px of it and the one in the second 64px,
+  // or, where the break clones the edges, 100px and 72px
+  for (const [style, points] of [
+    [
+      '',
+      [
+        [60, 10, 'white'],
+        [60, 20, 'red'],
+        [60, 30, 'blue'],
+        [20, 20, 'lime'],
+        [60, 98, 'blue'],
+        [160, 2, 'blue'],
+        [160, 62, 'red'],
+        [160, 66, 'white'],
+      ],
+    ],
+    [
+      'box-decoration-break:clone;',
+      [
+        [60, 10, 'white'],
+        [60, 20, 'red'],
+        [20, 20, 'lime'],
+        [60, 98, 'red'],
+        [160, 2, 'red'],
+        [160, 6, 'blue'],
+        [160, 70, 'red'],
+        [160, 74, 'white'],
+      ],
+    ],
+  ] as const) {
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}</style>' +
+        '<div style="columns:2;gap:0;column-fill:auto;width:200px;' +
+        'height:100px"><fieldset style="margin:0;padding:0;background:' +
+        `#0000ff;border:4px solid #ff0000;${style}"><legend style="` +
+        'padding:0;width:30px;height:40px;background:#00ff00"></legend>' +
+        '<div style="height:120px"></div></fieldset></div>',
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    for (const [x, y, want] of points) {
+      const [r, g, b] = await pixelsIn(result.ctx, {
+        x: abs.x + x,
+        y: abs.y + y,
+        width: 1,
+        height: 1,
+      });
+      const names: Record<string, string> = {
+        '255,255,255': 'white',
+        '255,0,0': 'red',
+        '0,0,255': 'blue',
+        '0,255,0': 'lime',
+      };
+      const got = names[[r, g, b].join()] ?? [r, g, b].join();
+      assert.strictEqual(got, want, `${style} at ${x},${y}`);
+    }
+  }
+});
+
 test('what is positioned in a box that clips down the columns holds no columns past it, and draws no rule in them', async () => {
   // WPT's css-break/overflow-clip-024: an \`overflow: clip\` multicol box
   // two columns of 100px tall around a box positioned 4600px tall. What
