@@ -1737,6 +1737,9 @@ interface UserScroll {
   /** Where a scroll key's glide is going, in device pixels: what the next
    *  key on the way steps from, as a held key's repeats add up. */
   keyTo?: { x: number; y: number };
+  /** Whether it goes to a place, as a dragged thumb and the End key do, and
+   *  not a way: `scrolled` is not told of it (`_toPlace`). */
+  placed?: boolean;
 }
 
 /** How long the wheel rests on a snap container before it snaps: past the
@@ -12573,6 +12576,7 @@ export class HtmlViewNode extends Node {
     if (!points || !tree) {
       if (this.selectionRange) surface.clearSelection();
       this._pageRangeKey = '';
+      this._svgSelectionMoved();
       return;
     }
     const index = (node: AnyNode, offset: number): number =>
@@ -12584,6 +12588,40 @@ export class HtmlViewNode extends Node {
     );
     const range = this.selectionRange;
     this._pageRangeKey = range ? `${range.start}:${range.end}` : '';
+    this._svgSelectionMoved();
+  }
+
+  /** The drawings with text the page's selection paints. */
+  private _svgLit: ReadonlySet<Element> = new Set();
+
+  /**
+   * Repaint the drawings whose text the page's selection paints now or
+   * painted before: core claims what the selection covers of the document's
+   * text, which a drawing's is no part of, so one drawn before the page
+   * selected in it kept its colours until something else repainted it.
+   */
+  private _svgSelectionMoved(): void {
+    const range = this._pageRange;
+    const lit = new Set<Element>();
+    if (range && (range.sc !== range.ec || range.so !== range.eo)) {
+      for (const el of this._source.facts().drawings) {
+        if (this._svgSelected(el)) lit.add(el);
+      }
+    }
+    const before = this._svgLit;
+    this._svgLit = lit;
+    if (!lit.size && !before.size) return;
+    // where they are is the layout's, which a selection leaves owed
+    this._prepare(this._width);
+    const tree = this._tree;
+    if (!tree) return;
+    const boxes = this._firstBoxesOf(tree);
+    const inks: Rect[] = [];
+    for (const el of new Set([...before, ...lit])) {
+      const box = boxes.get(el);
+      if (box) this._drawnOtherwise(box, inks);
+    }
+    this._repaintInk(inks);
   }
 
   /** The page's selection as the DOM points it set (`selectPoints`), and
@@ -18719,6 +18757,37 @@ export class HtmlViewNode extends Node {
       }
     }
     this._invalidate(Stale.Boxes, moved, true);
+  }
+
+  /** Whether the scroll under way is to a place (`_toPlace`). */
+  private _placing = false;
+
+  /**
+   * A scroll to a place, and not a way: `scrollTo()` and `scrollTop`, an
+   * element brought into view, the Home and End keys and a dragged thumb.
+   * `scroll-state(scrolled)` answers for the last scroll that went a way
+   * alone (CSS Conditional 5, 3.2.6; WPT's scroll-state-scrolled-
+   * programmatic-absolute-scrolls), so one of these leaves it as it was.
+   */
+  private _toPlace<T>(placed: boolean, scroll: () => T): T {
+    if (!placed) return scroll();
+    const was = this._placing;
+    this._placing = true;
+    try {
+      return scroll();
+    } finally {
+      this._placing = was;
+    }
+  }
+
+  /** The viewport is about to be scrolled to a place: the way it went
+   *  before is noted, and where it is next is where it is noted from. */
+  private _viewportToPlace(): void {
+    if (!this._cascade?.readsScrollState) return;
+    if (this._noteRootScroll()) {
+      void Promise.resolve().then(() => this._askScrollStates());
+    }
+    this._viewportWas = null;
   }
 
   /** The way the pane scrolled the root since it was last asked, noted as
@@ -24911,7 +24980,9 @@ export class HtmlViewNode extends Node {
       };
       return vertical ? scrollOnPage(box, kept) : kept;
     }
-    const moved = this._scrollBox(box, at.x / s, at.y / s);
+    const moved = this._toPlace(!relative, () =>
+      this._scrollBox(box, at.x / s, at.y / s),
+    );
     return vertical ? scrollOnPage(box, moved) : moved;
   }
 
@@ -25890,6 +25961,7 @@ export class HtmlViewNode extends Node {
   ): { x: number; y: number } {
     this._prepare(this._width);
     this._scrolledBy.add(this._source.document);
+    if (!relative) this._viewportToPlace();
     const s = this._scale;
     const pane = relative && !from ? this._pane() : null;
     const began = from
@@ -26513,17 +26585,21 @@ export class HtmlViewNode extends Node {
   private _holdGesture(
     key: Element | Document,
     from: { x: number; y: number },
+    /** Whether what has hold of it is a bar's thumb (`UserScroll.placed`). */
+    placed = false,
   ): void {
     const gesture = this._userScrolls.get(key);
     if (gesture) {
       this._stopGesture(gesture);
       gesture.flinging = false;
       gesture.held = true;
+      gesture.placed = placed;
     } else {
       this._userScrolls.set(key, {
         from: { x: from.x, y: from.y },
         timer: null,
         held: true,
+        placed,
       });
     }
   }
@@ -26887,8 +26963,14 @@ export class HtmlViewNode extends Node {
       const at = done
         ? to
         : { x: to.x + (x - to.x) * l, y: to.y + (y - to.y) * l };
-      if (now) this._scrollBox(now, at.x / s, at.y / s);
-      else this._pane()?.scrollTo({ x: at.x / s, y: at.y / s });
+      if (now) {
+        this._toPlace(!!gesture.placed, () =>
+          this._scrollBox(now, at.x / s, at.y / s),
+        );
+      } else {
+        if (gesture.placed) this._viewportToPlace();
+        this._pane()?.scrollTo({ x: at.x / s, y: at.y / s });
+      }
       if (done) {
         this._userScrolls.delete(key);
         return;
@@ -26920,6 +27002,8 @@ export class HtmlViewNode extends Node {
     key: Element | Document,
     box: Box | null,
     to: { x: number; y: number },
+    /** Whether the key goes to an end, and not a way (`UserScroll.placed`). */
+    placed: boolean,
   ): void {
     const s = this._scale;
     const pane = box ? null : this._pane();
@@ -26927,8 +27011,12 @@ export class HtmlViewNode extends Node {
     if (was) this._stopGesture(was);
     if (!this._animating() || (!box && !pane)) {
       this._userScrolls.delete(key);
-      if (box) this._scrollBox(box, to.x / s, to.y / s);
-      else pane?.scrollTo({ x: to.x / s, y: to.y / s });
+      if (box) {
+        this._toPlace(placed, () => this._scrollBox(box, to.x / s, to.y / s));
+      } else {
+        if (placed) this._viewportToPlace();
+        pane?.scrollTo({ x: to.x / s, y: to.y / s });
+      }
       return;
     }
     const at = box
@@ -26939,6 +27027,7 @@ export class HtmlViewNode extends Node {
       timer: null,
       held: false,
       keyTo: { x: to.x, y: to.y },
+      placed,
     };
     this._userScrolls.set(key, gesture);
     // a cubic ease out, over a fixed time
@@ -27010,13 +27099,15 @@ export class HtmlViewNode extends Node {
           (axis === 'y' ? to : y) * s,
           scroll(state.x, state.y),
         );
-        this._keyScrollTo(el, box, snapped);
+        this._keyScrollTo(el, box, snapped, how === 'end');
         return true;
       }
-      this._keyScrollTo(el, box, {
-        x: (axis === 'x' ? to : x) * s,
-        y: (axis === 'y' ? to : y) * s,
-      });
+      this._keyScrollTo(
+        el,
+        box,
+        { x: (axis === 'x' ? to : x) * s, y: (axis === 'y' ? to : y) * s },
+        how === 'end',
+      );
       return true;
     }
     // the pane around the document, where the document lets it scroll
@@ -27056,16 +27147,26 @@ export class HtmlViewNode extends Node {
           y * ps,
           scroll(paneX, paneY),
         );
-        this._keyScrollTo(this._source.document, null, {
-          x: (snapped.x / ps) * this._scale,
-          y: (snapped.y / ps) * this._scale,
-        });
+        this._keyScrollTo(
+          this._source.document,
+          null,
+          {
+            x: (snapped.x / ps) * this._scale,
+            y: (snapped.y / ps) * this._scale,
+          },
+          how === 'end',
+        );
         return true;
       }
-      this._keyScrollTo(this._source.document, null, {
-        x: (axis === 'x' ? to : paneX / ps) * this._scale,
-        y: (axis === 'y' ? to : paneY / ps) * this._scale,
-      });
+      this._keyScrollTo(
+        this._source.document,
+        null,
+        {
+          x: (axis === 'x' ? to : paneX / ps) * this._scale,
+          y: (axis === 'y' ? to : paneY / ps) * this._scale,
+        },
+        how === 'end',
+      );
       return true;
     }
     return false;
@@ -27263,10 +27364,12 @@ export class HtmlViewNode extends Node {
       this._inputAt = owedClock.now();
       this._runNear(0);
     }
-    this._scrolledLast.set(
-      el,
-      scrolledTowards(to.x - was.x, to.y - was.y, this._scrolledLast.get(el)),
-    );
+    if (!this._placing) {
+      this._scrolledLast.set(
+        el,
+        scrolledTowards(to.x - was.x, to.y - was.y, this._scrolledLast.get(el)),
+      );
+    }
     const tree = this._tree!;
     computePaintBounds(tree.root, tree.movedInline);
     // what a read of the pixels or a layer holds of what moved
@@ -27573,11 +27676,19 @@ export class HtmlViewNode extends Node {
       const refused = this._noSelection || this._pan !== null;
       this._noSelection = false;
       if (
-        ev.button !== 1 ||
-        (!refused && this.startsSelectionAt(ev.x, ev.y, this._countOf(ev) > 1))
+        ev.button === 1 &&
+        this.pseudoAtPoint(ev.x, ev.y)?.which === 'scroll-marker'
       ) {
-        if (ev.button === 1) this._pressSelects(ev);
-        else super.defaultMouseDown?.(ev);
+        // a scroll marker's press takes the selection away and leaves no
+        // caret: it is on none of the text, and scrolls to what it marks
+        this.clearSelection();
+        this._pressCaret = null;
+      } else if (ev.button !== 1) super.defaultMouseDown?.(ev);
+      else if (
+        !refused &&
+        this.startsSelectionAt(ev.x, ev.y, this._countOf(ev) > 1)
+      ) {
+        this._pressSelects(ev);
       }
       return;
     }
@@ -27594,7 +27705,16 @@ export class HtmlViewNode extends Node {
         grab: along - hit.bar.thumbStart,
       };
       // the user's scroll of it, which comes to rest at its release
-      if (hit.box?.el) this._holdGesture(hit.box.el, scrollStateOf(hit.box));
+      const pane = hit.box ? null : this._pane();
+      if (hit.box?.el) {
+        this._holdGesture(hit.box.el, scrollStateOf(hit.box), true);
+      } else if (pane) {
+        this._holdGesture(
+          this._source.document,
+          { x: pane.scrollX, y: pane.scrollY },
+          true,
+        );
+      }
       ev.capturePointer();
       return;
     }
@@ -27662,16 +27782,21 @@ export class HtmlViewNode extends Node {
     const whole = Math.round(
       (Math.min(bar.travel, Math.max(0, at)) / bar.travel) * bar.range,
     );
-    if (!drag.box) {
+    const box = drag.box;
+    if (!box) {
+      this._scrolledBy.add(this._source.document);
+      this._viewportToPlace();
       this._scrollBarTo(bar, whole);
       return;
     }
     const to = whole / s;
-    const state = scrollStateOf(drag.box);
-    this._scrollBox(
-      drag.box,
-      drag.axis === 'x' ? to : state.x / s,
-      drag.axis === 'y' ? to : state.y / s,
+    const state = scrollStateOf(box);
+    this._toPlace(true, () =>
+      this._scrollBox(
+        box,
+        drag.axis === 'x' ? to : state.x / s,
+        drag.axis === 'y' ? to : state.y / s,
+      ),
     );
   }
 
@@ -27680,7 +27805,8 @@ export class HtmlViewNode extends Node {
     if (drag) {
       this._barDrag = null;
       // a thumb let go of snaps, as a finger that stopped does
-      if (drag.box?.el) this._comeToRest(drag.box.el, 0, 0);
+      const key = drag.box ? drag.box.el : this._source.document;
+      if (key) this._comeToRest(key, 0, 0);
       return;
     }
     super.defaultMouseUp?.(ev);

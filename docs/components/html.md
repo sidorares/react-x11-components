@@ -4180,7 +4180,7 @@ tree's own `<style>`s: a sheet may be shared by any number of roots, an edit
 reaches each, and a change builds the host and what it holds and leaves the
 rest of the document as it was.
 
-Three decisions that look like gaps and are not:
+Four decisions that look like gaps and are not:
 
 - **It needs a runtime that keeps a page in.** A page's `import()` reaches
   the host's realm unless the runtime calls the context's own callback,
@@ -4190,6 +4190,17 @@ Three decisions that look like gaps and are not:
   JavaScript off draws it, and a warning says why. `await
 preloadHtmlScripts()` answers which, and loads the engine before the
   first document asks for it.
+- **Loading the engine turns V8's compilation cache off, for the whole
+  process.**
+  V8 keeps what `eval` and `Function` compile by the text alone and hands it
+  to whichever document compiles that text next, which let a sandboxed
+  frame's modules run in the page around it. No setting holds for one
+  document, so under Node the flag, `--no-compilation-cache`, reaches your
+  application's own code too: evaluating one text over and over compiles it
+  each time, some 3µs for a short one.
+  Importing the package or `<Html>` sets nothing: the engine does, as the
+  first document that runs scripts loads it, or `preloadHtmlScripts()`.
+  Bun's engine keeps no such cache, and nothing is set there.
 - **The engine is a chunk of its own.** It is twelve thousand lines of DOM,
   a rasterizer and the rest, reached by a dynamic `import()` the first
   time a document turns it on, so an application whose documents run no
@@ -4399,6 +4410,13 @@ element has them, and MathML's `<a>` is a `MathMLAnchorElement` with an
 HTML `<a>`'s hyperlink members, followed when it is clicked. What a script
 makes keeps the namespace it was made in. How MathML is laid out is under
 "What renders".
+
+**What a reader's language passes over in a drawing has no box**, an element
+whose `systemLanguage` names none the reader reads and each child of a
+`<switch>` but the one it draws, as it is drawn (SVG 2, 5.8).
+A `<use>` finds its element by a percent-encoded id, and one whose URL has no
+fragment draws the document whole.
+A drawing's `<a>` is a link by XLink's `href` as well as by its own.
 
 **A drawing's attributes keep SVG's case** (HTML 13.2.6.1).
 A page reads and writes `viewBox`, `preserveAspectRatio` and `gradientTransform` by those names on an inline `<svg>` and what it holds, as in a browser, and `[viewBox]` finds them in a stylesheet and in `querySelector`.
@@ -8969,6 +8987,7 @@ shorthand where the block declares all its longhands, as CSSOM serializes a
 declaration block, those of more longhands first: `border: 1px solid` with
 `border-top-width` changed after it is
 `border-width: 2px 1px 1px; border-style: solid; border-color: currentcolor; border-image: none`.
+So have `overflow`, `overscroll-behavior`, `text-decoration`, `list-style`, `transition`, `scroll-margin` and `scroll-padding`: `el.style.overflow = 'hidden'` writes `overflow: hidden`, and one the attribute declares is its longhands to a page.
 A property a block declares twice is the block's once, by its last
 declaration, but that a normal one after an important one is dropped, as
 Blink and Gecko parse a block: `color: green; color: var(--x)` is
@@ -11330,6 +11349,8 @@ numbers come out as they do in a browser: a counter reaches its element's
 descendants and later siblings, nested in one of its name around it, but for a
 list's own, which reaches what the list holds.
 An element of `display: contents` changes no counter, as it has no box.
+A counter is set to no number past 2⁵³ − 1, the last a double counts to by one,
+and is clamped there.
 The generated text is drawn and laid out as the document's, and is no part of
 a selection, as in every browser: see "A selection starts in what the press is
 on".
@@ -12486,6 +12507,9 @@ not sticky.
 towards — or `x` and `y` for either side — and for the root element, the pane
 the document is in; `scrolled` for the way it was scrolled last, so a header
 can hide as a page scrolls down and come back as it scrolls up.
+A scroll to a place goes no way, and leaves it as it was: `scrollTo()` and
+`scrollTop`, an element brought into view, the Home and End keys, and a scroll
+bar's thumb dragged.
 Each in a boolean context holds for any, and `none` for none.
 `snapped` is only ever `none`: nothing here snaps.
 A scroll moves no layout, so after one the answers are asked again, and the
@@ -14140,7 +14164,8 @@ word cut to fit it, and a block does where it has a `::first-line` style or
 an inline box with `box-decoration-break: clone` — the inline `<code>` many
 a blog clones its padding onto, which Blink's line breaker turns the scoring
 off for. The places a line may break are UAX #14's, from the `linebreak`
-package ntk breaks every line with, less those Blink's own table for two
+package ntk breaks every line with, and after any space, whatever comes
+next, as ntk breaks there too, less those Blink's own table for two
 ASCII characters leaves out: `and/or` breaks at no slash. A break is asked
 of the text engine by making the space a line ends on a line separator, as
 long as the space, so every offset in the text holds. A place to break with

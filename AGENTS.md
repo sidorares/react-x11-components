@@ -3215,7 +3215,11 @@ line is laid out from is `laidRuns`, and what follows it is `segment`'s**:
 anything new that asks what is past the line reads the segment, or it finds
 the start's end for the paragraph's. And **order is the paragraph's levels'
 to say** (`levelPieces`), whatever a start's resolve to, so a start wrongly
-taken costs a fragment split and never an order. **A paragraph nothing in
+taken costs a fragment split and never an order. An isolate's marks have a
+level too, that of what is around it, though they take no room: **anything
+new that orders a line's pieces, or splits one, keeps that level between the
+two it parts** (`isolateBetween`), or a word and the `<bdi>` after it are one
+run to reverse, and change places. **A paragraph nothing in
 which reads right to left has its lines from a start too** (`lineOfStart`),
 for the engines that do not shorten such text themselves, as ntk does: one
 layout of a start of some two lines, kept where a place a line is certain
@@ -7137,6 +7141,18 @@ closes a way out a DOM binding opens by accident:
   `Reflect.setPrototypeOf` and the `__proto__` setter refuse to move any
   object of the global's chain, walked as it is: **the facade moves it with
   `setPrototypeOwn`**, as `__becomeWorker` does.
+- **A text two documents compile is two functions**, which V8 has to be told
+  (`keepCompiledApart`). It keeps what an indirect `eval` and `Function`
+  compile by the text alone, whichever context asks, and hands over with it
+  whose `import()` it is: a sandboxed frame's module ran in the page around
+  it. The callback cannot say which context asked, and a page's `eval` cannot
+  be wrapped and stay a direct one, so `--no-compilation-cache` is set before
+  any page's context is made. **That is a flag of the whole process's**, the
+  application's code included, so only `engine.ts` sets it, as the engine
+  loads, and nothing an app imports to show a document with scripts off may
+  reach it. Bun keeps no such cache, and nothing is set there. **Anything new
+  that is told of a script by what V8 hands back for it (`_classic`,
+  `_optionsOf`) stands on that flag.**
 - **A page's stacks are its own frames** (`stacks.ts`). Every task is
   entered from the host, and the runtime wrote every frame into an error's
   `stack`: any page read the user's home directory and the install's
@@ -10798,6 +10814,15 @@ font sets every longhand to a marker that reads back as ''. The cascade's
 **anything new `font` takes is read in both**, or a page reads back a value
 the text is not set in. A family is written unquoted where its words read
 back as it (`familyNameText`), which `getComputedStyle` reads too.
+
+**A shorthand kept as its longhands is written back whole, in the attribute
+as in `cssText`** (`STORED_SHORTHANDS` in `scripts/host.ts`). A `style`
+attribute is what a page serializes, compares and copies, and `overflow-x:
+hidden; overflow-y: hidden` is in no browser's. So **anything new
+`expandShorthand` splits joins `STORED_SHORTHANDS`** where the cascade reads
+the two the same, which also has a block that declares the shorthand read as
+its longhands; one it would refuse half of stays out, as the alignment
+shorthands do.
 
 **What `el.style` keeps of `background` is its longhands, where the layers'
 grammar reads it** (`background-shorthand.ts`: `backgroundLonghands`,
@@ -15526,6 +15551,10 @@ re-snap runs after the layout has said how far the document reaches
 (`_scrollPaneTo`): inside the pass the pane still has the extent from
 before, and clamped an area that the layout moved down past it to where
 the document used to end.
+And `scroll-state(scrolled)` hears a relative one alone: **anything new that
+scrolls to a place, and not a way, goes through `_toPlace`, or
+`_viewportToPlace` for the window**, or a page that hides its header as it is
+scrolled down hides it for a `scrollTo()`.
 
 **A scroll marker group's active link is worked out where a scroll button's
 state is** (`scroll-target-group.ts`, `_noteScrollMarkers`): after each

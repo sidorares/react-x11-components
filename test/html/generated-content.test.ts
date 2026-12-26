@@ -503,6 +503,20 @@ test('a list counts with the list-item counter, down where it is reversed', asyn
   );
 });
 
+test('a counter is given no value a double cannot count from by one', () => {
+  // WPT's css-counter-styles/simp-chinese-formal: 10^16 - 1 is no double,
+  // and read as 10^16 it was past the last number a Chinese style writes
+  const limit = Number.MAX_SAFE_INTEGER;
+  assert.deepStrictEqual(
+    parseCounterList('a 9999999999999999 b -9999999999999999 c 5000000000', 0),
+    [
+      { name: 'a', value: limit },
+      { name: 'b', value: -limit },
+      { name: 'c', value: 5000000000 },
+    ],
+  );
+});
+
 test('a dir counts nothing of its own, so its items go on with the list around it', async () => {
   // HTML 15.3.7's sheet resets `list-item` on an `ol`, a `ul` and a `menu`,
   // and not on a `dir` (WPT's grouping-li-reftest-list-owner-not-dir)
