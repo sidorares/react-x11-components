@@ -6188,14 +6188,21 @@ function makeBackdrop(
 ): Backdrop | null {
   const root = bp.root;
   const k = Math.max(1, Math.floor(filter.blur / BACKDROP_PX));
-  // the box from edge to edge, a hair more or less than `k` a pixel: rounded
-  // up at `k`, the last pixel was partly of the page past the box, which a
-  // wide blur spread over all of it (WPT's backdrop-filter-boundary)
-  const across = Math.max(1, Math.round(w / k));
-  const down = Math.max(1, Math.round(h / k));
-  const kx = w / across;
-  const ky = h / down;
   const pad = Math.ceil((3 * filter.blur) / k);
+  // the box from edge to edge, a hair more or less than `k` a pixel, where
+  // the blur reaches a fair part of the way across it: rounded up at `k`,
+  // the last pixel is partly of the page past the box, which a wide blur
+  // spread over all of it (WPT's backdrop-filter-boundary). A box far
+  // longer than its blur reaches keeps to `k`, so that one like it but for
+  // its length is blurred on the same grid (backdrop-filters-blur-large).
+  const cells = (length: number): [number, number] => {
+    const near = Math.max(1, Math.round(length / k));
+    return near < 8 * pad
+      ? [near, length / near]
+      : [Math.max(1, Math.ceil(length / k)), k];
+  };
+  const [across, kx] = cells(w);
+  const [down, ky] = cells(h);
   const outW = across + 2 * pad;
   const outH = down + 2 * pad;
   if (outW > RASTER_SIDE || outH > RASTER_SIDE) return null;
@@ -6371,8 +6378,8 @@ function makeBackdrop(
     down,
     x,
     y,
-    width: w,
-    height: h,
+    width: across * kx,
+    height: down * ky,
   };
 }
 
