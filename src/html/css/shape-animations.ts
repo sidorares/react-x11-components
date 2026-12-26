@@ -371,8 +371,10 @@ export class ShapeAnimations {
     const timeline = running ? (this.timeline?.() ?? null) : null;
     if (timeline) {
       if (animations.names.some((n) => n !== null) || timeline.runsOf(run)) {
-        const was = { now: timeline.now, framing: timeline.framing };
-        timeline.now = now;
+        const { framing } = timeline;
+        // and left there: a style read after this at the time before would
+        // take the run back, and tell its events again
+        timeline.now = Math.max(timeline.now, now);
         // asked by a paint or by a frame of its own, the document laid out
         timeline.framing = true;
         samples.push(
@@ -386,8 +388,7 @@ export class ShapeAnimations {
             motion.rangeEnds ?? [],
           ) ?? []),
         );
-        timeline.now = was.now;
-        timeline.framing = was.framing;
+        timeline.framing = framing;
         // it starts as it is first asked for, which a paint does
         timeline.startPendingOf(run, now);
         next = timeline.dueAt(run);
@@ -491,7 +492,7 @@ export class ShapeAnimations {
         if (prop === 'translate' || prop === 'rotate' || prop === 'scale') {
           const listOf = (text: string | null | undefined) =>
             this._transformOf(individualTransform(prop, text ?? null), ctx);
-          const own =
+          const own: TransformFunction[] | null | undefined =
             prop in individual ? individual[prop] : listOf(motion[prop]);
           const from = span.from ? listOf(valueOf(span.from.declaration)) : own;
           const to = span.to ? listOf(valueOf(span.to.declaration)) : own;
@@ -502,14 +503,14 @@ export class ShapeAnimations {
           continue;
         }
         if (prop === 'transform') {
-          const own =
+          const own: TransformFunction[] | null | undefined =
             transform !== undefined
               ? transform
               : this._transformOf(motion.transform, ctx);
-          const from = span.from
+          const from: TransformFunction[] | null | undefined = span.from
             ? this._transformOf(valueOf(span.from.declaration), ctx)
             : own;
-          const to = span.to
+          const to: TransformFunction[] | null | undefined = span.to
             ? this._transformOf(valueOf(span.to.declaration), ctx)
             : own;
           if (from === undefined || to === undefined) continue;
