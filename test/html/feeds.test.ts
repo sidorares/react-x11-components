@@ -102,6 +102,9 @@ test("an init segment says each track's codec, size, timescale and where its edi
     [v.id, v.kind, v.format, v.codec, v.width, v.height, v.timescale, v.shift],
     [1, 'video', 'avc1', 'avc1.4d401f', 640, 360, 15360, FRAME],
   );
+  // an empty edit ahead of it starts it that much later
+  const late = readInit(fmp4Init({ ...VIDEO, delay: 7680 }).subarray(24))!;
+  assert.equal(late.tracks[0].shift, FRAME - 7680);
   // `mehd`, in the movie's ticks
   assert.equal(video.duration, 634_567 / 15360);
   const [a] = readInit(fmp4Init(AUDIO).subarray(24))!.tracks;
