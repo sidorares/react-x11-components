@@ -14,7 +14,7 @@ import {
 import type { DrawnNode } from 'react-x11';
 import * as ntk from 'react-x11/ntk';
 import type { ChildNode, Document, Element, ParentNode } from 'domhandler';
-import { appendChild, removeElement } from 'domutils';
+import { appendChild, getOuterHTML, removeElement } from 'domutils';
 import { parseDocument } from 'htmlparser2';
 import { Html, useHtmlHandle } from '../../src/index.js';
 import type { HtmlChange, HtmlViewNode } from '../../src/html/index.js';
@@ -27,6 +27,8 @@ import {
 } from '../../src/html/svg.js';
 import { HtmlSource, shadowRootOf } from '../../src/html/dom.js';
 import { pathLines, totalLength } from '../../src/html/scripts/svg-geometry.js';
+import { nonScalingStroke } from '../../src/html/svg-strokes.js';
+import type { Matrix } from '../../src/html/css/transform.js';
 import {
   allowsAutoSizes,
   normalize,
@@ -45,6 +47,7 @@ import {
   drawnText,
   findById,
   h,
+  imagesIn,
   metric,
   pixelsIn,
   pixelsPng,
@@ -2107,6 +2110,105 @@ metric(
 );
 
 metric(
+  "a rule's transform that is no value leaves a shape its attribute's, and a stroke-box under a stroke that does not scale is the fill's",
+  async () => {
+    // CSS Transforms 1, 6 and 8. The invalid rule was kept, and left
+    // `SvgView` to read the 90 out of `rotate(90,)`, which is no list of
+    // SVG's (WPT's css-transforms svg-external-styles-014); and a stroke of
+    // one width at any scale has no box in the shape's own user space
+    // (csswg-drafts#9640, svgbox-stroke-box-003 and -004)
+    const box = (which: string) =>
+      '<svg width="60" height="60"><rect x="20" y="40" width="20" height="20"' +
+      ' fill="#0000ff" stroke="#000000" stroke-width="8"' +
+      ' vector-effect="non-scaling-stroke"' +
+      ` style="transform-box:${which};transform:scale(.5) translateY(-100%)"` +
+      '/></svg>';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        '.no{transform:scale(nothing)}</style>' +
+        '<svg width="60" height="20">' +
+        '<rect class="no" width="10" height="10" fill="#00ff00" transform="rotate(90,)"/>' +
+        '<rect class="no" width="10" height="10" fill="#ff0000" transform="translate(40)"/>' +
+        '</svg>' +
+        box('stroke-box') +
+        box('border-box'),
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 5, 5, '#00ff00', { message: 'not turned away' });
+    await expectPixel(ctx, 45, 5, '#ff0000', { message: "its attribute's" });
+    // half its size from its fill's corner, and up by all of it: from
+    // (20, 40) to (20, 30), 10 by 10
+    for (const [top, which] of [
+      [20, 'stroke-box'],
+      [80, 'border-box'],
+    ] as const) {
+      await expectPixel(ctx, 25, top + 35, '#0000ff', { message: which });
+      await expectPixel(ctx, 30, top + 35, '#000000', { message: 'stroked' });
+      await expectPixel(ctx, 25, top + 47, '#ffffff', { message: 'moved up' });
+    }
+  },
+);
+
+metric(
+  'a shape placed by the viewport its drawing makes is placed again as the drawing is laid out at another size, and an image by its own box as that changes',
+  async () => {
+    // What the rules make of a drawing's elements is kept by its box, and a
+    // percentage in a transform was of the size the box had when it was
+    // first painted (WPT's css-transforms/transform-percent-010 and
+    // transform-box/fill-box-mutation-002)
+    let handle: ReturnType<typeof useHtmlHandle> | null = null;
+    const source =
+      '<style>body{margin:0}svg{display:block}' +
+      '#i{transform-box:fill-box;transform:translate(-50%,0)}</style>' +
+      '<div id="c" style="width:200px;height:40px">' +
+      '<svg width="100%" height="100%"><g style="transform:translate(50%,50%)">' +
+      '<rect x="-10" y="-10" width="20" height="20" fill="#0000ff"/></g></svg>' +
+      '</div>' +
+      '<svg width="200" height="40"><image id="i" x="40" width="20" height="40"' +
+      ' preserveAspectRatio="none" href="a.png"/></svg>';
+    function Doc() {
+      handle = useHtmlHandle();
+      return h(Html, {
+        source,
+        partial: false,
+        ref: handle.ref,
+        'data-testname': 'doc',
+        onResource: (r: { kind: string }) =>
+          r.kind === 'image'
+            ? { kind: 'image' as const, bytes: RED_PNG }
+            : null,
+      });
+    }
+    const result = await renderX11(
+      h('box', { style: { width: 400, flexDirection: 'column' } }, h(Doc)),
+      { width: 440, height: 200, fonts: FONTS! },
+    );
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    await imagesIn(el);
+    await expectPixel(result.ctx, 100, 20, '#0000ff', {
+      message: 'its middle',
+    });
+    await expectPixel(result.ctx, 35, 60, '#ff0000', { message: 'half back' });
+    const change = async (id: string, name: string, value: string) => {
+      const target = findById(el.document, id)!;
+      target.attribs[name] = value;
+      await act(() =>
+        handle!.refresh([{ type: 'attributes', target, attributeName: name }]),
+      );
+      await act();
+    };
+    await change('c', 'style', 'width:100px;height:40px');
+    await waitForPixel(result.ctx, 50, 20, '#0000ff', { message: 'moved' });
+    await expectPixel(result.ctx, 100, 20, '#ffffff', { message: 'and gone' });
+    await change('i', 'width', '40');
+    await waitForPixel(result.ctx, 55, 60, '#ff0000', { message: 'wider' });
+    await expectPixel(result.ctx, 25, 60, '#ff0000', { message: 'half back' });
+    await expectPixel(result.ctx, 65, 60, '#ffffff', { message: 'its end' });
+  },
+);
+
+metric(
   'a shape on a motion path is placed by its anchor on the path in its user space, and turned the way the path goes',
   async () => {
     // CSS Motion Path 1, 4: a drawing's element read no offset-path, and
@@ -2184,6 +2286,35 @@ metric(
     await inked(20, 120 + 15, false, 'which is half as wide');
   },
 );
+
+test('a stroke worked out not to scale says so no more, for a view that reads vector-effect itself', () => {
+  // sidorares/ntk#608: `SvgView` divided the stroke again, and one of 2 at
+  // four times its size came out half a pixel wide
+  const drawn = (matrix: Matrix, attribs: Record<string, string>): string => {
+    const made = nonScalingStroke(
+      'path',
+      'path',
+      { d: 'M0 0H8', stroke: 'red', 'stroke-width': '2', ...attribs },
+      [],
+      matrix,
+      [],
+      (own) => [own, {}],
+    );
+    assert.ok(made, 'not worked out');
+    return getOuterHTML(made);
+  };
+  const plain = { 'vector-effect': 'non-scaling-stroke' };
+  const styled = { style: 'vector-effect: non-scaling-stroke' };
+  for (const [what, matrix] of [
+    ['evenly', [4, 0, 0, 4, 0, 0]],
+    ['not at all', [1, 0, 0, 1, 3, 3]],
+    ['one way more', [4, 0, 0, 1, 0, 0]],
+  ] as [string, Matrix][]) {
+    assert.doesNotMatch(drawn(matrix, plain), /non-scaling/, what);
+    assert.match(drawn(matrix, styled), /;vector-effect:none/, what);
+  }
+  assert.match(drawn([4, 0, 0, 4, 0, 0], plain), /stroke-width:0\.5/);
+});
 
 metric(
   "a drawing's view-box is its <svg> as its style sizes it, a nested one's is of the viewport around it, and an image's CSS pixel is its box's under a zoom",
@@ -2498,6 +2629,35 @@ metric(
     await expectPixel(ctx, 115, 10, '#ffffff', {
       message: 'and cut to its rectangle',
     });
+  },
+);
+
+metric(
+  "a drawing's <image> drawn larger than its picture is its colour to its edges, moved and scaled as much as not",
+  async () => {
+    // ntk blends an image it draws through a transform with nothing at its
+    // edge, half of one of its pixels in: a picture a pixel wide was faded
+    // nearly to its middle (WPT's transform-box/fill-box-mutation-002)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="100" height="40"><g transform="translate(10,0) scale(2)">' +
+        '<image width="40" height="20" preserveAspectRatio="none" ' +
+        'href="dot.png"/></g></svg>',
+      { 'dot.png': solidPng(1, 1, [0, 0, 255]) },
+      130,
+    );
+    await act();
+    await act();
+    const ctx = result.ctx;
+    for (const [x, y] of [
+      [11, 1],
+      [50, 20],
+      [88, 38],
+    ]) {
+      await expectPixel(ctx, x, y, '#0000ff', { message: `at ${x},${y}` });
+    }
+    await expectPixel(ctx, 91, 20, '#ffffff', { message: 'and no further' });
+    await expectPixel(ctx, 8, 20, '#ffffff', { message: 'nor before' });
   },
 );
 
@@ -3360,6 +3520,67 @@ metric(
     await expectPixel(ctx, 5, 30, '#ff0000', { message: 'currentColor' });
     await expectPixel(ctx, 15, 30, '#ffffff', { message: 'clipped away' });
     await expectPixel(ctx, 10, 50, '#ffffff', { message: 'no such symbol' });
+  },
+);
+
+metric(
+  'an SVG image of a fraction of a pixel is fitted at the size it is laid out at, and one a hair under a pixel is that pixel',
+  async () => {
+    // WPT's svg/as-image/sprite-sheet-fractional-size and svg/embedded/
+    // image-embedding-svg-with-near-integral-width
+    const svg = 'xmlns="http://www.w3.org/2000/svg"';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}img{display:block}</style>' +
+        '<img src="sheet.svg" style="width:412px;height:10.3px">' +
+        '<img src="near.svg" style="position:absolute;left:7.5px;top:20px">',
+      {
+        'sheet.svg': svgBytes(
+          `<svg ${svg} width="400" height="10" viewBox="0 0 400 10"><rect width="400" height="10" fill="#00ff00"/></svg>`,
+        ),
+        'near.svg': svgBytes(
+          `<svg ${svg} width="19.99999" height="10"><rect width="100%" height="10" fill="#0000ff"/></svg>`,
+        ),
+      },
+    );
+    await expectPixel(result.ctx, 1, 5, '#00ff00', { message: 'to its edge' });
+    // 7.5 to 27.5, each edge to the pixel after it
+    await expectPixel(result.ctx, 27, 25, '#0000ff', { message: 'a whole 20' });
+  },
+);
+
+metric(
+  "a sprite's <use> of another document is of that one's address, and a document with no <svg> of its own holds a symbol",
+  async () => {
+    // SVG 2, 5.6; WPT's use-external-resource-nested-symbol, and
+    // -no-svg-root: a sprite that names another drew nothing of it, and a
+    // file whose root is no `<svg>` was no document at all
+    const svg = 'xmlns="http://www.w3.org/2000/svg"';
+    const outer = svgBytes(
+      `<svg ${svg}><symbol id="s"><use href="more.svg#r"/></symbol></svg>`,
+    );
+    const inner = svgBytes(
+      `<svg ${svg}><rect id="r" width="20" height="20" fill="#00ff00"/></svg>`,
+    );
+    const bare = svgBytes(
+      `<pack><symbol id="s" ${svg}><rect width="20" height="20" fill="#0000ff"/></symbol></pack>`,
+    );
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg,img{display:block}</style>' +
+        '<svg width="20" height="20"><use href="kit/icons.svg#s"/></svg>' +
+        '<svg width="20" height="20"><use href="bare.xml#s"/></svg>',
+      {
+        'kit/icons.svg': outer,
+        'kit/more.svg': inner,
+        'bare.xml': bare,
+      },
+    );
+    // each is asked for by a paint, and lands after it
+    for (let i = 0; i < 3; i += 1) {
+      await act(() => new Promise((ok) => setTimeout(ok, 20)));
+      await act();
+    }
+    await expectPixel(result.ctx, 10, 10, '#00ff00', { message: 'nested' });
+    await expectPixel(result.ctx, 10, 30, '#0000ff', { message: 'no <svg>' });
   },
 );
 
