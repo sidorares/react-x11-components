@@ -4222,6 +4222,11 @@ function withoutHostArguments(selector: string): string {
   return out;
 }
 
+/** A pseudo-class of a child's place that every child has: `:nth-child(n)`,
+ *  `:nth-last-of-type(n+1)`. */
+const EVERY_NTH =
+  /:nth-(?:last-)?(?:child|of-type)\(\s*\+?1?n(?:\s*\+\s*0*1?|\s*-\s*\d+)?\s*\)/gi;
+
 /** What css-select takes and a sheet's parser refuses: a pseudo-class that
  *  takes an identifier, or a list of them, or a list of integers
  *  (`:heading()`), which css-select reads as any text; a `:has()` or a
@@ -19334,15 +19339,26 @@ export class DomHost {
         host: (el: Element) => el === host,
       };
     }
+    // a document's `:scope` is its root element (Selectors 4, 6.1), and a
+    // fragment's or a shadow root's no element
+    const context =
+      keeps ||
+      (scope instanceof Document &&
+        !(scope instanceof ShadowRoot) &&
+        !this._isFragment(scope))
+        ? undefined
+        : (scope as Element);
     const compiled = (text: string): ((el: Element) => boolean) =>
       compileHoisted(
-        text,
-        options.pseudos,
+        // every child is an `n`th, one with no parent too, of which
+        // css-select says none is
+        text.replace(EVERY_NTH, ':-rx-any'),
+        { ...options.pseudos, '-rx-any': () => true },
         (one, pseudos) =>
           compile(
             one,
             { ...options, pseudos } as Parameters<typeof compile>[1],
-            keeps ? undefined : (scope as Element),
+            context,
           ) as unknown as (el: Element) => boolean,
       );
     // what `:is()` and `:where()` forgive is taken out of them where the

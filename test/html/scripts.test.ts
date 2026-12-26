@@ -14750,6 +14750,26 @@ test('a page’s selector matches what a :has() holds as the document’s, as it
   );
 });
 
+test(':scope asked of a document is its root element, and an element with no parent is an nth-child(n)', async () => {
+  // WPT's selectors/scope-selector and child-indexed-pseudo-class
+  const doc = await hosted(
+    '<div id="a"><b></b></div><p id="out"></p><script>' +
+      'var said = [], f = document.createDocumentFragment(), d = document.createElement("div");' +
+      'said.push(document.querySelector(":scope") === document.documentElement, document.querySelectorAll(":scope > body, :scope #a").length);' +
+      'f.append(d);' +
+      'said.push(f.querySelector(":scope"), f.querySelectorAll(":scope > div").length);' +
+      '[":nth-child(n)", ":nth-last-child( n + 1 )", ":nth-of-type(+n)", ":nth-last-of-type(n-3)", ":nth-child(2n)", ":not(:nth-child(n))"].forEach(function (s) {' +
+      '  said.push([document.documentElement, document.createElement("i"), d].map(function (e) { return e.matches(s) ? 1 : 0; }).join("")); });' +
+      'document.getElementById("out").textContent = said.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true 2 null 0 111 111 111 111 000 000',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a selector compiled apart from a :has() has the scope of the query it is in', async () => {
   const doc = await hosted(
     '<section id="w"><div class="p" id="t"></div><div class="a"></div></section>' +
