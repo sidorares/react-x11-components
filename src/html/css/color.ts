@@ -467,7 +467,8 @@ function relative(name: string, body: string): Rgba | null {
     channels.push(c);
   }
   let a = origin.a;
-  let none = 0;
+  // an alpha left out is the origin's, one of `none` too
+  let none = slash.length < 2 && missing.has('alpha') ? ALPHA : 0;
   if (slash.length === 2) {
     const token = words(slash[1]);
     if (token.length !== 1) return null;
@@ -1359,8 +1360,9 @@ function mix(body: string): Rgba | null {
   else if (p1 === null) p1 = 100 - (p2 as number);
   else if (p2 === null) p2 = 100 - p1;
   const sum = (p1 as number) + (p2 as number);
-  if (!(sum > 0)) return null;
-  const t = (p2 as number) / sum;
+  // two weights of nothing are the two mixed evenly and seen through whole
+  // (CSS Color 5, 3.2)
+  const t = sum > 0 ? (p2 as number) / sum : 0.5;
   const x = inSpace(space, first.colour);
   const y = inSpace(space, second.colour);
   if (!x || !y) return null;

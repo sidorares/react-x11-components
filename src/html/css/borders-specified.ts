@@ -44,11 +44,17 @@ export function legacyText(rgba: readonly number[]): string {
   const [r, g, b] = rgba.slice(0, 3).map((c) => Math.round(c * 255 + 1e-9));
   const a = rgba[3];
   if (a >= 1) return `rgb(${r}, ${g}, ${b})`;
+  return `rgba(${r}, ${g}, ${b}, ${legacyAlpha(a)})`;
+}
+
+/** The alpha of a colour in that form, below 1: to
+ *  the hundredth where that says which byte it is, and to the thousandth
+ *  where it does not (CSSOM 1, 6.7.2). `#00800080` is at `0.5`. */
+export function legacyAlpha(a: number): string {
   const byte = Math.round(a * 255);
-  let text = String(Math.round((byte / 255) * 100) / 100);
-  if (Math.round(Number(text) * 255) !== byte)
-    text = String(Math.round((byte / 255) * 1000) / 1000);
-  return `rgba(${r}, ${g}, ${b}, ${text})`;
+  const text = Math.round((byte / 255) * 100) / 100;
+  if (Math.round(text * 255) === byte) return String(text);
+  return String(Math.round((byte / 255) * 1000) / 1000);
 }
 const COLOR_FUNCTIONS = new Set([
   'color',

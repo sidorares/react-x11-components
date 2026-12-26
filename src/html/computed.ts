@@ -99,7 +99,7 @@ import {
 } from './css/parse.js';
 import { closingParen } from './css/vars.js';
 import { gradientText } from './css/image-text.js';
-import { webkitRadiusText } from './css/borders-specified.js';
+import { legacyAlpha, webkitRadiusText } from './css/borders-specified.js';
 
 /** What a layout made of an element's principal box, in device pixels:
  *  its border box's size, and its margins, borders and padding. */
@@ -703,7 +703,9 @@ export function cssomColor(
   if (!read) return value;
   const [r, g, b] = read.slice(0, 3).map((c) => Math.round(c * 255));
   const a = read[3];
-  return a >= 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${num(a)})`;
+  return a >= 1
+    ? `rgb(${r}, ${g}, ${b})`
+    : `rgba(${r}, ${g}, ${b}, ${legacyAlpha(a)})`;
 }
 
 /**
