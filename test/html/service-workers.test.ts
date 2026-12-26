@@ -2053,6 +2053,72 @@ test('a second process finds what the first registered, in the same profile, and
   assert.equal(await page.text('out'), 'kept by the first');
 });
 
+test("a redirect a worker answers a page's request with is followed, the worker asked of where it goes too, or is what the request asked to see or be refused", async (t) => {
+  // WPT's redirected-response: the page was handed the redirect itself
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/target': 'the target',
+      '/sw.js': `var heard = [];
+        onfetch = function (e) {
+          var url = new URL(e.request.url);
+          if (url.pathname === '/heard') {
+            e.respondWith(new Response(heard.splice(0).join(' ')));
+            return;
+          }
+          if (url.pathname === '/page') return;
+          heard.push(url.pathname);
+          if (url.pathname === '/go') {
+            e.respondWith(Response.redirect(url.searchParams.get('to')));
+          } else if (url.pathname === '/relative') {
+            e.respondWith(new Response('', { status: 302, headers: { location: '/target' } }));
+          } else if (url.pathname === '/none') {
+            e.respondWith(new Response('no way', { status: 302 }));
+          } else if (url.pathname === '/made') {
+            e.respondWith(new Response('made'));
+          }
+        };`,
+      '/page': `<!doctype html><p id="out"></p><script>
+        var lines = [];
+        function heard() { return fetch('/heard').then(function (r) { return r.text(); }); }
+        async function one(url, init) {
+          var said;
+          try {
+            var r = await fetch(url, init);
+            said = [r.type, r.status, r.redirected, new URL(r.url, location).pathname, await r.text()].join(',');
+          } catch (e) { said = e.name; }
+          lines.push(said + ' <- ' + await heard());
+        }
+        (async function () {
+          await one('/go?to=/target');
+          await one('/go?to=/made');
+          await one('/go?to=' + encodeURIComponent('/go?to=/target'));
+          await one('/go?to=/target', { redirect: 'error' });
+          await one('/go?to=/target', { redirect: 'manual' });
+          await one('/relative');
+          await one('/none');
+          document.getElementById('out').textContent = lines.join('\\n');
+        })();
+        </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.deepEqual((await page.text('out')).split('\n'), [
+    'basic,200,true,/target,the target <- /go /target',
+    'basic,200,true,/made,made <- /go /made',
+    'basic,200,true,/target,the target <- /go /go /target',
+    'TypeError <- /go',
+    'opaqueredirect,0,false,/go, <- /go',
+    'TypeError <- /relative',
+    'basic,302,false,/none,no way <- /none',
+  ]);
+});
+
 test("a media element's request is its worker's, its Range kept as the request is copied and dropped as its headers change", async (t) => {
   const site = await serve(
     {

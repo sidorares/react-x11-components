@@ -4371,6 +4371,14 @@ function registrableSuffix(value: string, host: string): string | null {
   return parsed;
 }
 
+/** A page's request where its service worker left it to the network: as the
+ *  redirects the worker answered it with made it, through `urls`. */
+interface HopsFrom {
+  hop: Hop;
+  urls: readonly string[];
+  policy: string | undefined;
+}
+
 /** What a frame's navigation is referred from, where the frame's own
  *  document sent it there (`navigateFrame`): that document's address — null
  *  for one of an opaque origin — and its referrer policy. */
@@ -28115,7 +28123,7 @@ export class DomHost {
     }
     // a controlled client's request goes to its worker before CORS asks
     // anything of it (Fetch 4.3, "HTTP fetch")
-    let admitted = false;
+    let from: HopsFrom | null = null;
     if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
       // and after the document's policies are, of what it asks for and of
       // where what the worker answers came from (Fetch 4.1, "main fetch",
@@ -28125,25 +28133,34 @@ export class DomHost {
         request = { ...request, url: this.csp.upgrade(request.url) };
       }
       this._admit(request, request.url);
-      admitted = true;
-      const answered = await this.serviceClient.fetch(
-        this._forWorker(request),
-        signal,
-      );
-      if (answered) {
-        const from = answered.landed ?? answered.url;
-        if (from && from.split('#')[0] !== request.url.split('#')[0]) {
-          try {
-            this._admit(request, from);
-          } catch (error) {
-            release(answered);
-            throw error;
-          }
-        }
-        return this._fromWorker(answered, request);
+      const urls: string[] = [];
+      // a redirect the worker made is followed as any is, the worker asked
+      // of where it goes too, which it is not of the network's (Fetch 4.3,
+      // "HTTP fetch", steps 5 and 8)
+      let now = request;
+      for (;;) {
+        const answered = await this.serviceClient.fetch(
+          this._forWorker(now),
+          signal,
+        );
+        if (!answered) break;
+        const next = this._workerRedirect(answered, now, urls);
+        if (!next) return this._workerAnswered(answered, request, now, urls);
+        urls.push(now.url);
+        now = {
+          ...now,
+          ...next,
+          url: this.csp.upgrades ? this.csp.upgrade(next.url) : next.url,
+          bytes: next.bytes,
+          streamedBody: next.streamedBody,
+          referrerPolicy:
+            referrerPolicyOfHeaders(answered.headers) || now.referrerPolicy,
+        };
+        this._admit(request, now.url);
       }
+      from = { hop: now, urls, policy: now.referrerPolicy };
     }
-    const hops = this._hops(request, admitted);
+    const hops = this._hops(request, from);
     let step = hops.next();
     while (!step.done) {
       const sent = performance.now();
@@ -28151,6 +28168,99 @@ export class DomHost {
       step = hops.next(this._stamped(clock, step.value, sent, answered));
     }
     return step.value;
+  }
+
+  /** Where a redirect a worker answered a page's request with sends it, a
+   *  response of the worker's own with a redirect's status (Fetch 4.3, "HTTP
+   *  fetch", step 8), or null where it is the answer: one with no `Location`,
+   *  and one the request asked to see or to be refused, which
+   *  `_workerAnswered` has. A response the worker made has no URL, so a
+   *  relative `Location` goes nowhere (4.4, "HTTP-redirect fetch"). */
+  private _workerRedirect(
+    answered: FetchResponse,
+    request: PageRequest,
+    urls: readonly string[],
+  ): Hop | null {
+    if (request.redirect !== 'follow' && request.redirect !== undefined) {
+      return null;
+    }
+    const type = answered.type ?? 'default';
+    if (type === 'opaque' || type === 'opaqueredirect') return null;
+    const location = redirectOf(answered.status, answered.headers);
+    if (location === null) return null;
+    release(answered);
+    const page = this._origin();
+    let to: string;
+    try {
+      to = (answered.url ? new URL(location, answered.url) : new URL(location))
+        .href;
+    } catch {
+      throw new TypeError('Failed to fetch');
+    }
+    const { url, method, headers, body, bytes, streamedBody } = request;
+    return nextHop(
+      {
+        url,
+        method,
+        headers,
+        body,
+        ...(bytes ? { bytes } : {}),
+        ...(streamedBody ? { streamedBody } : {}),
+      },
+      to,
+      answered.status,
+      urls.length,
+      request.mode === 'cors'
+        ? {
+            origin: page,
+            tainting: [...urls, url].some((u) => originOf(u) !== page),
+          }
+        : null,
+    );
+  }
+
+  /** A page's request a worker answered: held to the document's policies by
+   *  where what it answered came from, and to what the request may take.
+   *  `now` is the request as the redirects the worker made left it, through
+   *  `urls`. */
+  private _workerAnswered(
+    answered: FetchResponse,
+    request: PageRequest,
+    now: PageRequest,
+    urls: readonly string[],
+  ): FetchResponse {
+    const from = answered.landed ?? answered.url;
+    if (from && from.split('#')[0] !== now.url.split('#')[0]) {
+      try {
+        this._admit(request, from);
+      } catch (error) {
+        release(answered);
+        throw error;
+      }
+    }
+    // a redirect's status of the worker's own, for a request that asked to
+    // see one or to be refused one
+    const type = answered.type ?? 'default';
+    if (
+      type !== 'opaque' &&
+      type !== 'opaqueredirect' &&
+      (now.redirect === 'manual' || now.redirect === 'error') &&
+      isRedirectStatus(answered.status)
+    ) {
+      release(answered);
+      if (now.redirect === 'error') throw new TypeError('Failed to fetch');
+      return this._opaqueRedirect(
+        answered.url || now.url,
+        headerOf(answered.headers, 'location'),
+        answered.status,
+      );
+    }
+    const response = this._fromWorker(answered, now);
+    // what the worker made has the request's URLs for its own (Fetch 4.1,
+    // "main fetch", step 14), more than one where it was redirected
+    return urls.length && !answered.url && response.type !== 'opaque'
+      ? { ...response, redirected: true }
+      : response;
   }
 
   /**
@@ -28217,33 +28327,43 @@ export class DomHost {
    */
   private *_hops(
     request: PageRequest,
-    /** Whether the first hop was held to the document's policies already,
-     *  before its worker heard of it. */
-    admitted = false,
+    /** Where its worker left it to the network, held to the document's
+     *  policies already as far as there. */
+    from: HopsFrom | null = null,
   ): Generator<FetchRequest, FetchResponse, FetchResponse> {
     const page = this._origin();
-    const urls: string[] = [];
+    const urls: string[] = [...(from?.urls ?? [])];
+    const start = from?.hop ?? request;
     let hop: Hop = {
-      url: request.url,
-      method: request.method,
-      headers: request.headers,
-      body: request.body,
-      ...(request.bytes ? { bytes: request.bytes } : {}),
-      ...(request.streamedBody ? { streamedBody: true } : {}),
+      url: start.url,
+      method: start.method,
+      headers: start.headers,
+      body: start.body,
+      ...(start.bytes ? { bytes: start.bytes } : {}),
+      ...(start.streamedBody ? { streamedBody: true } : {}),
     };
-    let tainting: 'basic' | 'cors' | 'opaque' | null = null;
+    let tainting: 'basic' | 'cors' | 'opaque' | null = !urls.length
+      ? null
+      : page !== 'null' && urls.every((url) => originOf(url) === page)
+        ? 'basic'
+        : request.mode === 'no-cors'
+          ? 'opaque'
+          : 'cors';
     // the request's referrer, which each hop works out again from what the
     // one before came to, and its policy, which a redirect may change
     // (Fetch 4.1, "main fetch", step 8; 4.4, "HTTP-redirect fetch")
     let referrer = this._referrerSource(request.referrerSource);
     let policy =
-      referrerPolicyOf(request.referrerPolicy) || this.documentReferrerPolicy();
+      referrerPolicyOf(from ? from.policy : request.referrerPolicy) ||
+      this.documentReferrerPolicy();
     this.cspScan();
     for (;;) {
       // sent securely where the document's policies upgrade its insecure
       // requests, at each hop (Fetch 4.1, "main fetch", step 4)
       if (this.csp.upgrades) hop = { ...hop, url: this.csp.upgrade(hop.url) };
-      if (!admitted || urls.length) this._admit(request, hop.url);
+      if (!from || urls.length > from.urls.length) {
+        this._admit(request, hop.url);
+      }
       const own = page !== 'null' && originOf(hop.url) === page;
       if (own && (tainting === null || tainting === 'basic')) {
         tainting = 'basic';
