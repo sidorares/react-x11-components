@@ -2236,6 +2236,65 @@ metric(
   },
 );
 
+test('what is positioned in a block that ends before a spanner goes on in columns beside the last of its row, and is not taken for the row after', async () => {
+  // WPT's css-multicol/column-balancing-with-span-and-oof-001 and -002, and
+  // Chrome's rectangles for the rest
+  const at = (style: string) =>
+    `<div id="a" style="position:absolute;width:10px;${style}"></div>`;
+  const tall = '<div style="height:100px"></div>';
+  const spanner = '<div style="column-span:all;height:10px"></div>';
+  const block = (held: string) =>
+    `<div id="r" style="position:relative">${held}</div>`;
+  const after = '<div id="z" style="height:100px"></div>';
+  for (const [html, r, a, z] of [
+    [
+      block(tall + at('top:0;height:200px')) + spanner + after,
+      '0,0,50,100',
+      '0,0,10,100 50,0,10,100',
+      '0,110,50,100',
+    ],
+    [
+      block(tall + at('height:100px')) + spanner + after,
+      '0,0,50,100',
+      '50,0,10,100',
+      '0,110,50,100',
+    ],
+    [
+      block(tall + at('top:0;height:300px')) + spanner + after,
+      '0,0,50,100',
+      '0,0,10,150 50,0,10,150',
+      '0,160,50,100',
+    ],
+    [
+      block(tall + at('top:0;height:120px')) + spanner + after,
+      '0,0,50,60 50,0,50,40',
+      '0,0,10,60 50,0,10,60',
+      '0,70,50,100',
+    ],
+    // one the spanner breaks holds what is positioned in it in both rows
+    [
+      block(tall + at('top:0;height:200px') + spanner + tall),
+      '0,0,50,100 0,110,50,100',
+      '0,0,10,100 0,110,10,100',
+      '',
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:2;' +
+        `gap:0;column-fill:auto;width:100px">${html}</div>`,
+    );
+    const n = view(node);
+    const rects = (id: string) =>
+      (findById(n.document, id)
+        ? n.elementRects(findById(n.document, id) as never)!
+        : []
+      )
+        .map((q) => [q.x, q.y, q.width, q.height].join())
+        .join(' ');
+    assert.deepStrictEqual([rects('r'), rects('a'), rects('z')], [r, a, z]);
+  }
+});
+
 test('what cannot break inside a positioned box in the columns goes on whole to the next column, which the box grows to hold', async () => {
   // WPT's css-break/out-of-flow-in-multicolumn-012: a box positioned by
   // its bottom, its height its content's 190px, in two columns of 100px.

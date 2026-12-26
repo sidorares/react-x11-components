@@ -3073,12 +3073,19 @@ export const stripReach = {
     container: Box,
     /** What a box out of the flow is positioned against. */
     against: (box: Box) => Box | null,
+    /** Where down the strip the last row it may be in starts: the last of
+     *  what it is positioned against (`lastRowTop`). */
+    latest: number,
   ): void {
     if (!this.decided.length) return;
     let entry: (typeof this.decided)[number] | null = null;
     for (const d of this.decided) {
       if (d.box !== container) continue;
-      if (!entry || container.contentY + d.from <= box.y + EPS) entry = d;
+      // at the foot of the last row what it is positioned against is in, it
+      // is of that row, and not of the one after (WPT's css-multicol/
+      // column-balancing-with-span-and-oof-002)
+      const top = container.contentY + d.from;
+      if (!entry || top <= Math.min(box.y, latest) + EPS) entry = d;
     }
     if (!entry) return;
     // only where what it is positioned against is in the container's
@@ -3724,6 +3731,9 @@ export interface ColumnGeometry {
   height: number;
   dx(column: number): number;
   dy(column: number): number;
+  /** The columns of all the rows, where these are those down to one row
+   *  (`throughRow`). */
+  all?: ColumnGeometry;
 }
 
 /** Move where a multicol container's columns are with it, down by `dy`:
@@ -3786,6 +3796,103 @@ const JOINED = new WeakMap<
   ColumnGeometry,
   { from: number; geometry: ColumnGeometry }[]
 >();
+
+/** The row of columns before a spanner that a positioned box goes on in
+ *  (`throughRow`). */
+const HELD_ROW = new WeakMap<Box, number>();
+
+/** The last row of columns a box a spanner breaks has a piece in, though
+ *  there be nothing in it there, and the columns those rows are of. */
+const LAST_ROW = new WeakMap<Box, { geometry: ColumnGeometry; row: number }>();
+
+/** Note that the last row laid out so far holds a piece of a box a spanner
+ *  breaks (`throughRow`). */
+export function noteLastRow(box: Box, geometry: ColumnGeometry): void {
+  const row = (JOINED.get(geometry)?.length ?? 0) - 1;
+  if (row >= 0) LAST_ROW.set(box, { geometry, row });
+}
+
+/** The row of columns a point down the strip is in, where spanners part a
+ *  container's columns into rows: at a row's foot, the one it ends. */
+function rowAtFoot(geometry: ColumnGeometry, y: number): number {
+  const rows = JOINED.get(geometry) ?? [];
+  let r = 0;
+  while (r + 1 < rows.length && rows[r + 1].geometry.tops[0] < y - EPS) r += 1;
+  return r;
+}
+
+/**
+ * The columns a positioned box is cut into: down to the row its containing
+ * block ends in, and past that row's last column in more beside it. A
+ * spanner ends the row, and what is below it is of blocks the box is not in,
+ * so the row after is no place for the box to go on in, as Blink has it
+ * (WPT's css-multicol/column-balancing-with-span-and-oof-001). One whose
+ * containing block the spanner breaks goes on in both its rows. `strip` is
+ * the containing block's place down the strip.
+ */
+export function throughRow(
+  box: Box,
+  containing: Box,
+  strip: { geometry: ColumnGeometry; y: number; height: number },
+): ColumnGeometry {
+  const { geometry } = strip;
+  const rows = JOINED.get(geometry);
+  if (!rows || rows.length < 2) {
+    HELD_ROW.delete(box);
+    return geometry;
+  }
+  // the row of the box it is in, where that is a positioned box itself,
+  // whose end down the strip is no place in the flow
+  let row = -1;
+  for (let at: Box | null = containing; at && row < 0; at = at.parent) {
+    if (at === geometry.container) break;
+    row = HELD_ROW.get(at) ?? (at.outOfFlow ? rows.length - 1 : -1);
+  }
+  if (row < 0) {
+    const last = LAST_ROW.get(containing);
+    row =
+      last?.geometry === geometry
+        ? last.row
+        : Math.max(
+            rowAtFoot(geometry, strip.y + strip.height),
+            startRow(rows, strip.y),
+          );
+  }
+  HELD_ROW.set(box, row);
+  if (row >= rows.length - 1) return geometry;
+  const { from, geometry: own } = rows[row];
+  const made = rows[row + 1].from;
+  return {
+    container: geometry.container,
+    tops: geometry.tops.slice(0, made),
+    ends: geometry.ends?.slice(0, made),
+    height: own.height,
+    dx: (c) => (c < made ? geometry.dx(c) : own.dx(c - from)),
+    dy: (c) => (c < made ? geometry.dy(c) : own.dy(c - from)),
+    all: geometry,
+  };
+}
+
+/** Where down the strip the last row a positioned box goes on into starts,
+ *  once `throughRow` has said which that is. */
+export function lastRowTop(box: Box, geometry: ColumnGeometry): number {
+  const row = HELD_ROW.get(box);
+  const rows = JOINED.get(geometry);
+  return row !== undefined && rows?.[row]
+    ? rows[row].geometry.tops[0]
+    : Infinity;
+}
+
+/** The row a block that starts at a point down the strip starts in: at a
+ *  row's top, that row. */
+function startRow(
+  rows: { from: number; geometry: ColumnGeometry }[],
+  y: number,
+): number {
+  let r = 0;
+  while (r + 1 < rows.length && rows[r + 1].geometry.tops[0] <= y + EPS) r += 1;
+  return r;
+}
 
 /** Add a row's columns to the geometry of all the rows (`joinedGeometry`),
  *  and answer that. */
@@ -4008,6 +4115,8 @@ export function cutIntoColumns(
   overflow = Infinity,
 ): void {
   const { tops, height, ends } = geometry;
+  // its place is kept in the columns of every row
+  const all = geometry.all ?? geometry;
   if (!(height >= 1)) return;
   // a point past the clip is taken for one just above it
   const held = (y: number): number => Math.min(y, clip - 2 * EPS);
@@ -4039,7 +4148,13 @@ export function cutIntoColumns(
     if (columned.any) forgetPieces(box);
     const dx = geometry.dx(c);
     const dy = geometry.dy(c);
-    STRIP.set(box, { geometry, dx, dy, width: was.width, height: was.height });
+    STRIP.set(box, {
+      geometry: all,
+      dx,
+      dy,
+      width: was.width,
+      height: was.height,
+    });
     if (dx || dy) move(box, dx, dy);
     if (box.outOfFlow && !clippedWithin(box, geometry.container)) {
       holdColumns(geometry.container, c);
@@ -4137,7 +4252,7 @@ export function cutIntoColumns(
         const dx = geometry.dx(k);
         const dy = geometry.dy(k);
         STRIP.set(child, {
-          geometry,
+          geometry: all,
           dx,
           dy,
           width: child.width,
@@ -4190,7 +4305,7 @@ export function cutIntoColumns(
   box.width = x2 - x1;
   box.height = y2 - y1;
   STRIP.set(box, {
-    geometry,
+    geometry: all,
     dx: x1 - was.x,
     dy: y1 - was.y,
     width: was.width,
