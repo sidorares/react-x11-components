@@ -925,10 +925,12 @@ metric(
     const page = await scriptedPage(
       '<style>::selection{background-color:transparent}text::selection{color:#00ff00}</style>' +
         '<svg width="100" height="40"><text id="t" x="0" y="30" fill="#ff0000" font-size="40">WW</text></svg>' +
-        '<script>getSelection().selectAllChildren(document.getElementById("t"));' +
-        'console.log("selected");</script>',
+        '<script>onmousemove=function(){var s=getSelection();' +
+        'if(s.rangeCount){s.removeAllRanges();console.log("dropped");}' +
+        'else{s.selectAllChildren(document.getElementById("t"));console.log("selected");}};' +
+        'console.log("ready");</script>',
     );
-    await page.until('selected');
+    await page.until('ready');
     const colours = async () => {
       const data = await pixelsIn(page.result.ctx, {
         x: 0,
@@ -944,13 +946,28 @@ metric(
       }
       return { red, green };
     };
-    let seen = await colours();
-    for (let tries = 0; tries < 50 && !(seen.green && !seen.red); tries += 1) {
-      await new Promise((go) => setTimeout(go, 20));
-      seen = await colours();
-    }
-    assert.ok(seen.green > 0, `green glyphs: ${JSON.stringify(seen)}`);
-    assert.strictEqual(seen.red, 0, 'no red');
+    const settled = async (which: 'red' | 'green') => {
+      const other = which === 'red' ? 'green' : 'red';
+      let seen = await colours();
+      for (let n = 0; n < 250 && !(seen[which] && !seen[other]); n += 1) {
+        await act(() => new Promise((go) => setTimeout(go, 20)));
+        seen = await colours();
+      }
+      assert.ok(seen[which] > 0, `${which} glyphs: ${JSON.stringify(seen)}`);
+      assert.strictEqual(seen[other], 0, `no ${other}`);
+    };
+    // painted before the page selects, and again as it does and as it lets
+    // go: core repaints what its range covers of the document's text, and a
+    // drawing painted first stayed as it was. A script that selected as it
+    // ran beat the first paint, but on a slow machine
+    await settled('red');
+    const over = page.result.windowNode as unknown as DrawnNode;
+    await act(async () => void fireEvent.mouseMove(over, { dx: 0, dy: 0 }));
+    await page.until('selected');
+    await settled('green');
+    await act(async () => void fireEvent.mouseMove(over, { dx: 5, dy: 0 }));
+    await page.until('dropped');
+    await settled('red');
   },
 );
 

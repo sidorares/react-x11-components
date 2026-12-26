@@ -7332,6 +7332,7 @@ export class HtmlViewNode extends Node {
     if (this._failedAt === target && this._stale === Stale.Nothing) {
       if (compared) this._claimCompared(compared);
       this._caretOwed = false;
+      if (this._selectedDrawingsOwed) this._repaintSelectedDrawings();
       return;
     }
     try {
@@ -7345,6 +7346,7 @@ export class HtmlViewNode extends Node {
       this._caretOwed = false;
       this._repaintCaret();
     }
+    if (this._selectedDrawingsOwed) this._repaintSelectedDrawings();
     this._lifecycle();
     this._seekTargetText();
   }
@@ -12414,6 +12416,7 @@ export class HtmlViewNode extends Node {
     if (!points || !tree) {
       if (this.selectionRange) surface.clearSelection();
       this._pageRangeKey = '';
+      this._repaintSelectedDrawings();
       return;
     }
     const index = (node: AnyNode, offset: number): number =>
@@ -12425,6 +12428,47 @@ export class HtmlViewNode extends Node {
     );
     const range = this.selectionRange;
     this._pageRangeKey = range ? `${range.start}:${range.end}` : '';
+    this._repaintSelectedDrawings();
+  }
+
+  /** The drawings the page's selection was last seen to paint the text of,
+   *  and whether they wait for a layout to be repainted. */
+  private _selectedDrawings: ReadonlySet<Element> = new Set();
+  private _selectedDrawingsOwed = false;
+
+  /**
+   * Repaint the drawings the page's selection paints the text of now, and
+   * those it did: core repaints what its range covers, places in the
+   * document's text, which holds nothing of a drawing's. A drawing painted
+   * before the page selected in it went on as it was drawn. Where a layout
+   * is owed they wait for it, as the caret does (`_repaintCaret`).
+   */
+  private _repaintSelectedDrawings(): void {
+    const styled = !!this._pageRange && !!this._cascade?.stylesSelection;
+    if (!styled && !this._selectedDrawings.size) return;
+    if (this._compared || this._unlaid) {
+      this._selectedDrawingsOwed = true;
+      return;
+    }
+    this._selectedDrawingsOwed = false;
+    const range = this._pageRange;
+    const now = new Set<Element>();
+    if (styled && range && !(range.sc === range.ec && range.so === range.eo)) {
+      for (const el of this._source.facts().drawings) {
+        if (this._svgSelected(el)) now.add(el);
+      }
+    }
+    const was = this._selectedDrawings;
+    this._selectedDrawings = now;
+    const tree = this._tree;
+    if (!tree || !(was.size || now.size)) return;
+    const boxes = this._firstBoxesOf(tree);
+    const inks: Rect[] = [];
+    for (const el of new Set([...was, ...now])) {
+      const box = boxes.get(el);
+      if (box) this._drawnOtherwise(box, inks);
+    }
+    if (this._stale === Stale.Nothing) this._repaintInk(inks);
   }
 
   /** The page's selection as the DOM points it set (`selectPoints`), and

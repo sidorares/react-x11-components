@@ -11782,6 +11782,12 @@ export class Cascade {
     return Object.keys(out).length ? out : null;
   }
 
+  /** Whether any rule styles a `::selection`: with none, what is selected of
+   *  a drawing's text is drawn as it was (`svgSelectionPaint`). */
+  get stylesSelection(): boolean {
+    return this._pseudo.selection.size > 0;
+  }
+
   /** Whether any rule styles a custom highlight or `::target-text`
    *  (`highlightStyle`), which the UA sheet's does. */
   get hasHighlights(): boolean {
