@@ -1935,7 +1935,23 @@ export class AnimationTimeline {
   private _animationCancelled(el: object, pseudo: string, run: Running): void {
     this._endsHeld.delete(run);
     const was = this._runPhases.get(run);
-    if (!was || was.phase === 'after') return;
+    if (!was) {
+      // no frame has had it in a phase: its element hears nothing of it,
+      // and its object, which a page may hold, that it is cancelled
+      if (!this.eventsHeard?.()) return;
+      this._cssEvents.push({
+        el,
+        pseudo,
+        type: 'cancelled',
+        name: run.name,
+        key: runKey(run),
+        at: this.now,
+        elapsed: 0,
+      });
+      this.onCssEvent?.();
+      return;
+    }
+    if (was.phase === 'after') return;
     this._runPhases.delete(run);
     // where the clock has it now, or where the scroll last had it
     const time =
@@ -2581,7 +2597,9 @@ export interface CssEventRecord {
     | 'animationstart'
     | 'animationiteration'
     | 'animationend'
-    | 'animationcancel';
+    | 'animationcancel'
+    // no CSS event: what the animation's object alone hears, as `cancel`
+    | 'cancelled';
   /** The longhand a transition is of, or an animation's name. */
   name: string;
   elapsed: number;
