@@ -147,7 +147,9 @@ const CHANNELS: Record<string, { names: string[]; hue: number }> = {
 function channel(token: string, hue: boolean, keywords: string[]): Verdict {
   const lower = token.toLowerCase();
   if (lower === 'none' || keywords.includes(lower)) return true;
-  if (NUMBER.test(token) || PERCENT.test(token)) return true;
+  if (NUMBER.test(token)) return true;
+  // a hue has nothing to be a share of
+  if (PERCENT.test(token)) return !hue;
   if (ANGLE.test(token)) return hue;
   if (!MATH.test(token)) return token.includes('(') ? undefined : false;
   // a `clamp()`'s bound of `none` is none of a channel's
@@ -163,7 +165,7 @@ function channel(token: string, hue: boolean, keywords: string[]): Verdict {
   }
   const kind = mathKind(read);
   if (kind === undefined) return undefined;
-  return kind === 'number' || kind === 'percent' || (hue && kind === 'angle');
+  return kind === 'number' || kind === (hue ? 'angle' : 'percent');
 }
 
 /** A calculation in an absolute colour's channel: one whose types go
