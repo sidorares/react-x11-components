@@ -53,7 +53,6 @@ import {
   onPage,
   pageRectOf,
   quarterTurnsOf,
-  reflects,
   turnsUp,
 } from './writing.js';
 import type { Box, BoxTree, LineBox } from './boxes.js';
@@ -168,21 +167,17 @@ interface Extent {
 export function endOrigins(box: Box): [boolean, boolean] {
   const style = box.style;
   const rtl = style.direction === 'rtl';
-  // in a frame, whose axes are those of the horizontal flow it is laid out
-  // as (`layout/writing.ts`), the inline axis runs across it from its left,
-  // and the block axis down it from its top — but `vertical-lr`'s, laid
-  // out from the bottom and put back (`reflectFrame`)
-  const frame = frameOf(box);
-  const vertical = !frame && style.writingMode !== 'horizontal-tb';
-  // the block axis starts at the right in `vertical-rl` and
+  const vertical = style.writingMode !== 'horizontal-tb';
+  // On the page: the block axis starts at the right in `vertical-rl` and
   // `sideways-rl`, and the inline axis at its end under `rtl`, and at the
-  // bottom in `sideways-lr`, which runs it up the page
-  let x = vertical ? style.writingMode.endsWith('-rl') : rtl;
-  let y = frame
-    ? reflects(frameTurn(frame))
-    : vertical
-      ? rtl !== (style.writingMode === 'sideways-lr')
-      : false;
+  // bottom in `sideways-lr`, which runs it up the page.
+  // A vertical flow in another that is turned the other way has no frame of
+  // its own: it is laid out along the other's lines, from the left.
+  const up = style.writingMode === 'sideways-lr';
+  const frame = vertical ? frameOf(box) : null;
+  const along = frame ? turnsUp(frameTurn(frame)) : up;
+  let x = vertical ? along === up && style.writingMode.endsWith('-rl') : rtl;
+  let y = vertical && rtl !== along;
   // a vertical flex box in a horizontal flow is a block, the scroll
   // container, around a frame that is the flex box (`makeFrame`): its
   // directions are still the root's to read, in the page's axes
@@ -203,7 +198,25 @@ export function endOrigins(box: Box): [boolean, boolean] {
       else x = !x;
     }
   }
+  // and in the axes of the frames around it (`layout/writing.ts`), by its
+  // own writing mode and not the frame's: a horizontal scroller in a
+  // `vertical-rl` flow starts at the page's left, the frame's bottom. A
+  // frame turned clockwise has the page's bottom at its right and the page's
+  // left at its bottom, and one turned the other way the page's right at its
+  // bottom and the page's top at its right.
+  for (const up of turnsAround(box)) [x, y] = up ? [!y, x] : [y, !x];
   return [x, y];
+}
+
+/** Whether each frame around a box is turned anticlockwise, the outermost
+ *  first. */
+function turnsAround(box: Box): boolean[] {
+  const ups: boolean[] = [];
+  if (!framed.any) return ups;
+  for (let frame = frameOf(box); frame; frame = frameOf(frame)) {
+    ups.push(turnsUp(frameTurn(frame)));
+  }
+  return ups.reverse();
 }
 
 /**
@@ -227,15 +240,8 @@ export function scrollOnPage(box: Box, at: ScrollOffset): ScrollOffset {
 /** An offset from a scroll container's scroll origin as the page has it,
  *  in the axes of the frames it is laid out in (`scrollOnPage` undone). */
 export function scrollInFrame(box: Box, at: ScrollOffset): ScrollOffset {
-  const frames: Box[] = [];
-  for (let frame = frameOf(box); frame; frame = frameOf(frame)) {
-    frames.push(frame);
-  }
   let { x, y } = at;
-  for (let i = frames.length - 1; i >= 0; i -= 1) {
-    const up = turnsUp(frameTurn(frames[i]));
-    [x, y] = up ? [-y, x] : [y, -x];
-  }
+  for (const up of turnsAround(box)) [x, y] = up ? [-y, x] : [y, -x];
   return { x, y };
 }
 
@@ -1952,7 +1958,6 @@ export function scrollBarsOf(
     const gutter = gutters.any ? GUTTERS.get(box) : undefined;
     if (!gutter || (!gutter.x && !gutter.y)) return [];
     const state = scrollStateOf(box);
-    const turns = framed.any ? quarterTurnsOf(box) : 0;
     return classicBarsIn(
       {
         x: box.x + box.borderLeft - gutter.left,
@@ -1963,7 +1968,6 @@ export function scrollBarsOf(
       gutter,
       state,
       scale,
-      { x: turns === 2 || turns === 3, y: turns === 1 || turns === 2 },
     );
   }
   const wheelX = wheelScrolls(box, 'x');
@@ -2021,23 +2025,24 @@ export function scrollBarsOf(
     if (b) bars.push(b);
   }
   // in a frame of a writing mode, whose turn draws them on the page: each
-  // on the side of the box the page has at its right or its bottom, and its
-  // thumb from the end of the track the page has at its start
+  // on the side of the box the page has at its right or its bottom. Its
+  // thumb stays: how far the box is scrolled is in the frame's axes too, so
+  // the turn puts the thumb where it puts what the box shows
   const turns = framed.any ? quarterTurnsOf(box) : 0;
   if (turns) {
+    const flips = (axis: 'x' | 'y'): boolean =>
+      turns !== (axis === 'x' ? 3 : 1);
     for (const b of bars) {
-      // across the frame is down the page under a turn clockwise, and the
-      // other way under one anticlockwise; down it is across the page
-      const flips = b.axis === 'x' ? turns !== 3 : turns !== 1;
-      const runsBack = b.axis === 'x' ? turns !== 1 : turns !== 3;
-      if (flips) {
+      if (flips(b.axis)) {
         const from = b.axis === 'x' ? top : left;
         const size = b.axis === 'x' ? state.clientHeight : state.clientWidth;
         b.crossStart = 2 * from + size - b.crossStart - b.thickness;
       }
-      if (runsBack) {
-        b.thumbStart =
-          2 * b.trackStart + b.trackLength - b.thumbStart - b.thumbLength;
+      // and it stops short of the other's corner, which is where its track
+      // starts once the other is on that side
+      if (bars.length === 2 && flips(b.axis === 'x' ? 'y' : 'x')) {
+        b.trackStart += thickness + inset;
+        b.thumbStart += thickness + inset;
       }
     }
   }
@@ -2051,16 +2056,13 @@ const CLASSIC_INSET = 3;
  * The classic bars around a scrollport: `port` its corner with the room at
  * its left and top taken off, and the size of what shows its content, and
  * `gutter` that room. Each is a track beside the content, there whether or
- * not there is anything to scroll, and a thumb in it where there is. `back`
- * says which run from their far end, in a frame of a writing mode whose turn
- * draws them so.
+ * not there is anything to scroll, and a thumb in it where there is.
  */
 export function classicBarsIn(
   port: { x: number; y: number; width: number; height: number },
   gutter: Gutter,
   state: { x: number; y: number; width: number; height: number },
   scale: number,
-  back: { x: boolean; y: boolean } = { x: false, y: false },
 ): ScrollBar[] {
   const left = port.x + gutter.left;
   const top = port.y + gutter.top;
@@ -2089,7 +2091,7 @@ export function classicBarsIn(
       axis,
       trackStart,
       trackLength: length,
-      thumbStart: trackStart + ((along ? back.x : back.y) ? travel - at : at),
+      thumbStart: trackStart + at,
       thumbLength,
       crossStart: (along ? track.y : track.x) + inset,
       thickness: across - 2 * inset,

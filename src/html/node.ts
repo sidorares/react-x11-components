@@ -497,6 +497,7 @@ import {
   frameModeOf,
   frameOf as frameOfBox,
   frameRectOf,
+  offPage,
   onPage,
   pageMargins,
   pageRectOf,
@@ -26672,16 +26673,24 @@ export class HtmlViewNode extends Node {
       const part = scrollBarHit(bar, x * s, y * s, s);
       if (part) return { box: null, bar, part };
     }
-    const local = this._toDocument(x, y);
     for (let el = this._drawnAt(x, y); el; el = flatParentOf(el)) {
       const box = this._scrollerOf(el);
       if (!box) continue;
+      const local = this._barPoint(box, x, y);
       for (const bar of this._barsOf(box)) {
         const part = scrollBarHit(bar, local.x, local.y, this._scale);
         if (part) return { box, bar, part };
       }
     }
     return null;
+  }
+
+  /** A logical window point where a box's bars are laid out: in the axes of
+   *  the frames of a writing mode around it, whose turn draws them. */
+  private _barPoint(box: Box, x: number, y: number): { x: number; y: number } {
+    const local = this._toDocument(x, y);
+    if (!this._tree?.vertical) return local;
+    return offPage(box, { ...local, width: 0, height: 0 });
   }
 
   private _barsOf(box: Box): ScrollBar[] {
@@ -26766,7 +26775,7 @@ export class HtmlViewNode extends Node {
     }
     const s = this._scale;
     const local = hit.box
-      ? this._toDocument(ev.x, ev.y)
+      ? this._barPoint(hit.box, ev.x, ev.y)
       : { x: ev.x * s, y: ev.y * s };
     const along = hit.bar.axis === 'x' ? local.x : local.y;
     if (hit.part === 'thumb') {
@@ -26834,7 +26843,7 @@ export class HtmlViewNode extends Node {
     const bar = bars.find((b) => b.axis === drag.axis);
     if (!bar || bar.travel <= 0) return;
     const local = drag.box
-      ? this._toDocument(ev.x, ev.y)
+      ? this._barPoint(drag.box, ev.x, ev.y)
       : { x: ev.x * this._scale, y: ev.y * this._scale };
     const at =
       (drag.axis === 'x' ? local.x : local.y) - drag.grab - bar.trackStart;

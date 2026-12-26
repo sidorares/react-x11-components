@@ -36,6 +36,7 @@ import {
   findById,
   h,
   metric,
+  render,
   renderScrolled,
   view,
 } from './harness.js';
@@ -2121,6 +2122,51 @@ test('a scroll container in a `vertical-rl` flow scrolls across from its right a
   );
   const rect = node.elementRect(el(node, 'c'))!;
   assert.deepStrictEqual([rect.x, rect.y], [100, -450], 'moved right and up');
+});
+
+test('a scroller in a vertical flow starts where its own flow does, and reaches both ends of what it holds', async () => {
+  // Chrome's answers, for a 120 by 90 box in a 60 by 46 scroller:
+  // `scrollWidth` and `scrollHeight`, where the box stands from the
+  // scroller's corner, and how far the scroller goes left, up, right and
+  // down. A horizontal one in `vertical-rl` had nothing to scroll across
+  const cases: [string, string, string, number[]][] = [
+    ['ltr', 'vertical-rl', 'horizontal-tb', [120, 90, 0, 0, 0, 0, 60, 44]],
+    ['ltr', 'vertical-rl', 'vertical-lr', [120, 90, 0, 0, 0, 0, 60, 44]],
+    ['ltr', 'vertical-lr', 'horizontal-tb', [120, 90, 0, 0, 0, 0, 60, 44]],
+    ['ltr', 'vertical-lr', 'vertical-rl', [120, 90, -60, 0, -60, 0, 0, 44]],
+    ['ltr', 'sideways-lr', 'horizontal-tb', [120, 90, 0, 0, 0, 0, 60, 44]],
+    ['rtl', 'vertical-rl', 'horizontal-tb', [120, 90, -60, 0, -60, 0, 0, 44]],
+    ['rtl', 'vertical-rl', 'vertical-lr', [120, 90, 0, -44, 0, -44, 60, 0]],
+    ['rtl', 'vertical-lr', 'horizontal-tb', [120, 90, -60, 0, -60, 0, 0, 44]],
+    ['rtl', 'vertical-lr', 'vertical-rl', [120, 90, -60, -44, -60, -44, 0, 0]],
+    ['rtl', 'sideways-lr', 'horizontal-tb', [120, 90, -60, 0, -60, 0, 0, 44]],
+  ];
+  for (const [direction, outer, inner, want] of cases) {
+    const { node } = await render(
+      '<!doctype html><body style="margin:0">' +
+        `<div style="position:absolute;left:0;top:0;writing-mode:${outer}">` +
+        `<div id="s" style="direction:${direction};writing-mode:${inner};` +
+        'width:60px;height:46px;overflow:scroll">' +
+        '<div id="c" style="width:120px;height:90px"></div></div></div>',
+      220,
+    );
+    const doc = view(node);
+    const s = el(doc, 's');
+    const corner = doc.elementRect(s)!;
+    const held = doc.elementRect(el(doc, 'c'))!;
+    const state = () => doc.scrollStateOf(s)!;
+    const got = [state().width, state().height];
+    got.push(held.x - corner.x, held.y - corner.y);
+    doc.scrollElementTo(s, { x: -1000, y: -1000 });
+    got.push(state().x, state().y);
+    doc.scrollElementTo(s, { x: 1000, y: 1000 });
+    got.push(state().x, state().y);
+    assert.deepEqual(
+      got.map((n) => n + 0),
+      want,
+      `${direction}, ${inner} in ${outer}`,
+    );
+  }
 });
 
 test('a box fixed to the viewport reads where it is drawn under a scroll down the pane holds for its next pass', async () => {

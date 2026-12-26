@@ -12502,6 +12502,8 @@ scrolled across is no scroll a box follows.
 A scroll container in a vertical writing mode is scrolled, and read, in the
 page's axes, from its right in `vertical-rl` (`scrollLeft` negative), whatever
 axes its frame lays it out in.
+One of another writing mode than the flow it stands in, a horizontal one in a
+`vertical-rl` page, starts where its own flow does.
 Not done: each anchor reference's own remembered scroll offset — a layout
 takes every anchor where it is scrolled to then — and a root in a vertical
 writing mode whose viewport a box is placed in (WPT's
