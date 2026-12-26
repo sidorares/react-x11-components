@@ -178,6 +178,8 @@ test('the wheel turned on both axes moves a scroll container that locks to neith
         dy: y - node.abs.height / 2,
         deltaX: 0.25,
         deltaY: 3,
+        // a turn of a touchpad's, on both axes in one event
+        smooth: true,
       }),
     );
   const at = (id: string) => {
