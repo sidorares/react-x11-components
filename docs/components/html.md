@@ -9045,6 +9045,11 @@ them, a shape's subpaths filled together by its rule; and a `url()` naming an
 SVG `<clipPath>` cuts to its paths, rectangles, circles, ellipses and
 polygons, in CSS pixels from the box's corner or in fractions of the box under
 `clipPathUnits="objectBoundingBox"`.
+Where that is not all it holds — text, a `<use>`, a clip path of its own or on
+one of its shapes, a shape the rules size or hide — it is drawn, and cuts the
+box as a mask does, and so is one of another document, `url(clips.svg#id)`,
+once that is in and where the page may read it.
+A press, a move and `elementFromPoint` go by what it shows either way.
 A `url()` naming nothing that is a `<clipPath>` cuts nothing, and an inline
 box that is not atomic is not cut.
 A `shape()` is written back as CSS Shapes 2 has it — through `el.style`, which

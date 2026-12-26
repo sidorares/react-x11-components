@@ -270,6 +270,7 @@ import {
   dataDrawing,
   dataElement,
   elementDrawing,
+  clipDrawing,
   maskDrawing,
   atDensity,
   concreteSize,
@@ -3261,7 +3262,7 @@ function paintFaded(
     ctx.save();
     ctx.globalAlpha = ctx.globalAlpha! * opacity;
   }
-  if (masked(box.style) && paintMasked(ctx, box, options)) {
+  if (cutAsMask(box, options) && paintMasked(ctx, box, options)) {
     if (fade) ctx.restore();
     return;
   }
@@ -4556,7 +4557,7 @@ function paintUnfaded(
   box: Box,
   options: PaintOptions,
 ): void {
-  if (!masked(box.style) || !paintMasked(ctx, box, options)) {
+  if (!cutAsMask(box, options) || !paintMasked(ctx, box, options)) {
     paintClipped(ctx, box, options);
   }
 }
@@ -4586,7 +4587,8 @@ function drawnAsPaths(box: Box): boolean {
       style.backgroundImages !== null ||
       style.boxShadow !== null ||
       style.borderImage.source !== null ||
-      masked(style)
+      masked(style) ||
+      (style.clipPath?.url && (style.clipPath.url.doc || drawnClipOf(at)))
     ) {
       return false;
     }
@@ -4915,7 +4917,7 @@ function drawFiltered(
   blend: string | null,
 ): void {
   const clips = (box.outOfFlow && box.style.clip !== null) || pathClips(box);
-  const mask = masked(box.style);
+  const mask = cutAsMask(box, options);
   if (!clips && !mask) {
     drawThrough(ctx, kept.surface, through, kept.x, kept.y, opacity, blend);
     return;
@@ -7420,7 +7422,8 @@ function pushOwnClips(
   const style = box.style;
   const clip = box.outOfFlow && style.clip ? clipOf(box, options) : null;
   if (clip && !(clip.w > 0 && clip.h > 0)) return -1;
-  const path = pathClips(box) ? clipPathOf(box, options) : null;
+  const path =
+    pathClips(box) && !drawnClipOf(box) ? clipPathOf(box, options) : null;
   if (path && !(path.rect.w > 0 && path.rect.h > 0)) return -1;
   let pushed = 0;
   if (clip && pushClip(ctx, clip, null)) pushed += 1;
@@ -8023,18 +8026,21 @@ function paintMaskedAs(
   bounds: Rect,
   paint: (on: PaintContext, options: PaintOptions) => void,
 ): boolean {
-  const layers = maskLayersOf(box.style);
+  const layers = masked(box.style) ? maskLayersOf(box.style) : [];
+  // a `<clipPath>` no outline here says is a layer over all of them
+  const clip = clipImage(box, options);
+  if (!layers.length && !clip) return false;
   const drawable = layers.some((layer) => {
     if (layer.backgroundGradient) return true;
     const url = urlOf(layer.backgroundImage);
     const images = maskLayerOptions(box, layer, options).backgroundImageFor;
     return url !== null && !!images?.(url, painting);
   });
-  if (!drawable) return true;
+  if (!drawable && layers.length) return true;
   if (!options.surface || !ctx.drawImage) return false;
   // a layer that clips nothing reaches as far as the box and what it
   // holds draw, so the group does too
-  if (layers.some((layer) => UNCLIPPED_LAYERS.has(layer))) {
+  if (!layers.length || layers.some((layer) => UNCLIPPED_LAYERS.has(layer))) {
     bounds = union(bounds, inkRect(box));
   }
   let x0 = Math.floor(bounds.x + options.originX);
@@ -8103,6 +8109,32 @@ function paintMaskedAs(
         compositeMask(mctx, one, op);
       } finally {
         one.destroy?.();
+      }
+    }
+    if (clip) {
+      const draw = (to: PaintContext): void =>
+        drawSvg(
+          to,
+          clip.image,
+          Math.round(box.x + on.originX) + clip.x,
+          Math.round(frameY(box) + on.originY) + clip.y,
+          clip.width,
+          clip.height,
+          'light',
+          // text is set in the faces there are now, which no raster's key
+          // says
+          clip.image.hasText() ? { ...on, drawingKept: undefined } : on,
+        );
+      if (!layers.length) draw(mctx);
+      else {
+        const one = options.surface(w, h);
+        if (!one) return false;
+        try {
+          draw(one.getContext('2d') as PaintContext);
+          compositeMask(mctx, one, 'intersect');
+        } finally {
+          one.destroy?.();
+        }
       }
     }
     paint(cctx, on);
@@ -13054,13 +13086,14 @@ function clipTransformOf(source: Element): Matrix | null {
 
 function clipSourceOf(
   box: Box,
-  url: { id: string; scale: number },
+  url: { id: string; scale: number; doc?: string },
   w: number,
   h: number,
 ): { polys: number[][]; rule: FillRule } | null {
-  const ids = documentIds(box);
-  if (!ids) return null;
-  const source = ids.get(url.id);
+  // one of another document, or that no outline here says, clips as the
+  // mask its drawing is (`cutAsMask`), and nothing here
+  if (url.doc || drawnClipOf(box)) return null;
+  const source = documentIds(box)?.get(url.id);
   if (!source || source.name.toLowerCase() !== 'clippath') return null;
   const units = source.attribs.clippathunits ?? source.attribs.clipPathUnits;
   const bounding = units === 'objectBoundingBox';
@@ -13142,6 +13175,188 @@ function clipShapeData(el: Element): string | null {
     default:
       return null;
   }
+}
+
+/** A `<clipPath>` a box is cut by, in the document `ids` are of. */
+interface ClipSource {
+  clip: Element;
+  ids: ReadonlyMap<string, Element>;
+}
+
+/** Whether each `<clipPath>` asked of is drawn, as of a tree generation. */
+const DRAWN_CLIPS = new WeakMap<
+  Element,
+  { generation: number; drawn: boolean }
+>();
+
+/** What of a clip path's shape a rule or a `style` may give, or its own
+ *  attributes do, that `clipSourceOf` does not read. */
+const CLIP_STYLED =
+  /(?:^|[;\s])(?:clip-path|display|visibility|d|x|y|width|height|cx|cy|r|rx|ry|translate|rotate|scale|transform)\s*:/i;
+
+/** What each shape has to say to be one, whose absence is a rule's to
+ *  fill. */
+const CLIP_NEEDS: Record<string, readonly string[]> = {
+  rect: ['width', 'height'],
+  circle: ['r'],
+  ellipse: ['rx', 'ry'],
+  path: ['d'],
+  polygon: ['points'],
+  polyline: ['points'],
+};
+
+/**
+ * Whether a `<clipPath>` clips to more than its shapes' outlines laid side
+ * by side (`clipSourceOf`): one that is cut by a clip path itself, holds
+ * text, a `<use>` or a shape cut in its turn or not shown, or is sized by
+ * the rules (CSS Masking 1, 6). A context clips to one outline, so such a
+ * one is drawn, and cuts the box as a mask does.
+ */
+function clipIsDrawn(clip: Element): boolean {
+  const generation = treeGeneration();
+  const kept = DRAWN_CLIPS.get(clip);
+  if (kept?.generation === generation) return kept.drawn;
+  const own = clip.attribs;
+  let drawn =
+    (own['clip-path'] ?? 'none') !== 'none' ||
+    /(?:^|[;\s])clip-path\s*:/i.test(own.style ?? '');
+  for (const child of clip.children) {
+    if (drawn) break;
+    const at = child as Element;
+    if (!at.attribs) continue;
+    const name = at.name.toLowerCase();
+    const a = at.attribs;
+    drawn =
+      name === 'text' ||
+      name === 'use' ||
+      (a['clip-path'] ?? 'none') !== 'none' ||
+      a.display === 'none' ||
+      (a.visibility !== undefined && a.visibility !== 'visible') ||
+      CLIP_STYLED.test(a.style ?? '') ||
+      !!CLIP_NEEDS[name]?.some((need) => a[need] === undefined);
+  }
+  DRAWN_CLIPS.set(clip, { generation, drawn });
+  return drawn;
+}
+
+/** The `<clipPath>` of the document's a box's `clip-path` names, where it
+ *  is drawn (`clipIsDrawn`), or null. */
+export function drawnClipOf(box: Box): ClipSource | null {
+  const url = box.style.clipPath?.url;
+  if (!url || url.doc) return null;
+  const ids = documentIds(box);
+  const clip = ids?.get(url.id);
+  if (!clip || clip.name.toLowerCase() !== 'clippath') return null;
+  return clipIsDrawn(clip) ? { clip, ids: ids! } : null;
+}
+
+/** And the one its `clip-path` names in another document, where that is in
+ *  and the document's to read, asked for where it is not in. */
+function externalClipOf(box: Box, options: PaintOptions): ClipSource | null {
+  const url = box.style.clipPath?.url;
+  if (!url?.doc) return null;
+  const loaded = options.backgroundImageFor?.(url.doc, box);
+  if (!(loaded?.image instanceof SvgDrawing)) {
+    if (!loaded && !options.imageFailed?.(url.doc)) {
+      options.askImage?.(url.doc, box, true);
+    }
+    return null;
+  }
+  if (!options.imageReadable?.(url.doc)) return null;
+  const ids = loaded.image.ids();
+  const clip = ids.get(url.id);
+  return clip?.name.toLowerCase() === 'clippath' ? { clip, ids } : null;
+}
+
+/** Whether a box is masked, or cut by a `<clipPath>` drawn as a mask is. */
+function cutAsMask(box: Box, options: PaintOptions): boolean {
+  if (masked(box.style)) return true;
+  if (!box.style.clipPath?.url || !pathClips(box)) return false;
+  return !!(drawnClipOf(box) ?? externalClipOf(box, options));
+}
+
+/** The drawings made of a `<clipPath>` for the boxes it cuts, by size and
+ *  what the rules give it, as of a tree generation. */
+const CLIP_DRAWINGS = new WeakMap<
+  Element,
+  { generation: number; drawings: Map<string, SvgDrawing> }
+>();
+
+/**
+ * The drawing a box's `<clipPath>` cuts it by (`clipDrawing`), and where it
+ * goes, in whole device pixels from the pixel the box's corner is on: over
+ * the box's ink, or over its border box alone where the clip path, or one
+ * that cuts it, is in units of that. Null where it is cut by none that is
+ * drawn.
+ */
+function clipImage(
+  box: Box,
+  options: PaintOptions,
+): {
+  image: SvgDrawing;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} | null {
+  if (!box.style.clipPath?.url || !pathClips(box)) return null;
+  const local = drawnClipOf(box);
+  const source = local ?? externalClipOf(box, options);
+  if (!source) return null;
+  const { clip, ids } = source;
+  const unit = (options.scale ?? 1) * box.style.effectiveZoom;
+  let x = 0;
+  let y = 0;
+  let width = Math.round(box.width);
+  let height = Math.round(frameHeight(box));
+  if (!byBoundingBox(clip, ids)) {
+    x = Math.floor(box.boundsX - box.x);
+    y = Math.floor(box.boundsY - frameY(box));
+    width = Math.ceil(box.boundsX + box.boundsWidth - box.x) - x;
+    height = Math.ceil(box.boundsY + box.boundsHeight - frameY(box)) - y;
+  }
+  if (!(width > 0 && height > 0)) return null;
+  // what the rules give it is its own document's to say
+  const shapes = (local && options.maskType?.shapes?.(clip)) ?? null;
+  const generation = treeGeneration();
+  let kept = CLIP_DRAWINGS.get(clip);
+  if (!kept || kept.generation !== generation) {
+    kept = { generation, drawings: new Map() };
+    CLIP_DRAWINGS.set(clip, kept);
+  }
+  const key = `${width} ${height} ${x} ${y} ${unit} ${shapes?.key ?? ''}`;
+  let image = kept.drawings.get(key);
+  if (!image) {
+    image = clipDrawing(
+      clip,
+      ids,
+      width / unit,
+      height / unit,
+      shapes,
+      x / unit,
+      y / unit,
+    );
+    kept.drawings.set(key, image);
+  }
+  return { image, x, y, width, height };
+}
+
+/** Whether a `<clipPath>`, or one its own `clip-path` names, is in units of
+ *  the box it cuts. */
+function byBoundingBox(
+  clip: Element,
+  ids: ReadonlyMap<string, Element>,
+): boolean {
+  const seen = new Set<Element>();
+  for (let at: Element | undefined = clip; at && !seen.has(at);) {
+    seen.add(at);
+    const units = at.attribs.clipPathUnits ?? at.attribs.clippathunits;
+    if (units === 'objectBoundingBox') return true;
+    const by = `${at.attribs['clip-path'] ?? ''};${at.attribs.style ?? ''}`;
+    const id = /url\(\s*['"]?#([^'")\s]+)/i.exec(by);
+    at = id ? ids.get(id[1]) : undefined;
+  }
+  return false;
 }
 
 /** Whether a polygon encloses anything: not where every vertex is on one

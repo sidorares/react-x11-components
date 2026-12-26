@@ -1650,6 +1650,10 @@ export interface BoxTree {
    *  `<use>` finds the icon a sprite has for it; and what the rules matched
    *  in each copy a `<use>` makes. Null where `shapeStyler` is. */
   shapeCopies: ShapeCopies | null;
+  /** Whether a point of the document is in what a `<clipPath>` shows of a
+   *  box, for one the box is cut by as a drawing (`drawnClipOf`): the
+   *  element's to say, whose drawings' geometry it is. */
+  inClip?: (clip: Element, box: Box, x: number, y: number) => boolean;
   /** A `<mask>`'s `mask-type` from the rules (`MaskTyper`), worked out
    *  from its drawing's `Cascade.shapeStyles` as a mask layer is drawn. */
   maskType: MaskTyper | null;

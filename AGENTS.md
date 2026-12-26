@@ -3980,6 +3980,14 @@ itself from an element elsewhere in the document joins
 `REFERENCED_RESOURCES`**, or a script's change to that element shows only
 at the next paint something else asks for.
 
+**A `<clipPath>` cuts a box by one outline or as a mask** (`clipIsDrawn`,
+`clipDrawing`, CSS Masking 1, 6). A context clips to one outline, which the
+clip path's own shapes laid side by side are (`clipSourceOf`); one that holds
+more than its attributes say is a drawing, black where it shows, composited as
+a mask is (`cutAsMask`). A hit test asks `inClip` of either. **Anything new
+`clipSourceOf` cannot say of a clip path makes `clipIsDrawn` answer true**, or
+the box is cut by less than it holds.
+
 **What a selector reads that is in no tree moves `treeGeneration` as
 well**, or a `:has()` keeps what it answered of it. The states a page's
 script or a widget sets — `:modal`, `:popover-open`, `:fullscreen`,

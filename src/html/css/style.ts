@@ -575,8 +575,9 @@ export interface ClipPath {
    *  value says only then: `shape-outside`'s alone. */
   atGiven?: boolean;
   /** A `<clipPath>` element by its id, `url(#id)`, and the device pixels
-   *  to its user unit; null for any other shape. */
-  url?: { id: string; scale: number } | null;
+   *  to its user unit; the URL of the document it is in, where it is
+   *  another; null for any other shape. */
+  url?: { id: string; scale: number; doc?: string } | null;
 }
 
 /** The box a `border-shape`'s shape is laid down in: a `<geometry-box>`,
@@ -710,16 +711,16 @@ function parseClipPath(
       if (!basic) return undefined;
       shape = { ...NO_SHAPE, shape: 'basic', basic };
     } else if (/^url\(/i.test(part)) {
-      // a reference is the whole value, with no box beside it; one into
-      // another document is a value, and clips nothing here
+      // a reference is the whole value, with no box beside it, and one into
+      // another document names a `<clipPath>` there
       if (box || splitValue(v).length > 1) return undefined;
-      const id = /^url\(\s*(["']?)#([^"')\s]+)\1\s*\)$/i.exec(part)?.[2];
-      if (!id) return null;
+      const m = /^url\(\s*(["']?)([^"')\s#]*)#([^"')\s]+)\1\s*\)$/i.exec(part);
+      if (!m) return null;
       return {
         box: 'border-box',
         ...NO_SHAPE,
         shape: 'url',
-        url: { id, scale: ctx.scale },
+        url: { id: m[3], scale: ctx.scale, ...(m[2] ? { doc: m[2] } : {}) },
       };
     } else if (/^polygon\(/i.test(part)) shape = polygonShape(part, ctx);
     else shape = rectShape(part, ctx);
