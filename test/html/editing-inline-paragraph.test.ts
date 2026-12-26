@@ -31,30 +31,6 @@ async function inPage(code: string): Promise<unknown> {
   page.result.unmount();
   return out;
 }
-test('a paragraph in a host laid out inline is a line break, and one in an inline <div> splits it', async () => {
-  const out = await inPage(
-    `var at = function (html, where) {
-       host.innerHTML = html;
-       var text = host.querySelector('[data-at]') || host;
-       while (text.firstChild) text = text.firstChild;
-       getSelection().collapse(text, where);
-       document.execCommand('insertParagraph');
-       return host.innerHTML;
-     };
-     host.style.cssText = 'display:inline; white-space:pre';
-     var inline = at('abc', 1);
-     host.style.cssText = '';
-     return [inline,
-       at('<div data-at style="display:inline">abc</div>', 1),
-       at('<p data-at style="display:inline-block">abc</p>', 1)];`,
-  );
-  assert.deepEqual(out, [
-    'a\nbc',
-    '<div><div data-at="" style="display:inline">a</div></div><div><div data-at="" style="display:inline">bc</div></div>',
-    '<div><p data-at="" style="display:inline-block">a</p></div><div><p data-at="" style="display:inline-block">bc</p></div>',
-  ]);
-});
-
 test('text typed on an empty line takes the place of the break that held it, and one after what it replaces stays', async () => {
   // WPT's inserttext-before-unnecessary-linebreak, and a `plaintext-only`
   // host's typing, which is the command's
@@ -86,5 +62,29 @@ test('text typed on an empty line takes the place of the break that held it, and
     '<p>x y<br><i>b</i></p>',
     '<p>abc<br>x y</p>',
     '<p>abc\nx y</p>',
+  ]);
+});
+
+test('a paragraph in a host laid out inline is a line break, and one in an inline <div> splits it', async () => {
+  const out = await inPage(
+    `var at = function (html, where) {
+       host.innerHTML = html;
+       var text = host.querySelector('[data-at]') || host;
+       while (text.firstChild) text = text.firstChild;
+       getSelection().collapse(text, where);
+       document.execCommand('insertParagraph');
+       return host.innerHTML;
+     };
+     host.style.cssText = 'display:inline; white-space:pre';
+     var inline = at('abc', 1);
+     host.style.cssText = '';
+     return [inline,
+       at('<div data-at style="display:inline">abc</div>', 1),
+       at('<p data-at style="display:inline-block">abc</p>', 1)];`,
+  );
+  assert.deepEqual(out, [
+    'a\nbc',
+    '<div><div data-at="" style="display:inline">a</div></div><div><div data-at="" style="display:inline">bc</div></div>',
+    '<div><p data-at="" style="display:inline-block">a</p></div><div><p data-at="" style="display:inline-block">bc</p></div>',
   ]);
 });
