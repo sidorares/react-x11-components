@@ -726,9 +726,11 @@ function widestCluster(
  * a line holds one at least: in less room than its widest letter, it is
  * laid out at that, a letter or so to a line, as a browser lays it out in
  * none. The engines keep a word whole where no letter of it fits, which is
- * right for `overflow-wrap: break-word`, whose cuts are no part of the
- * min-content width, and wrong for these: a float of `overflow-wrap:
- * anywhere` in no room was as wide as its longest word.
+ * right for `overflow-wrap: break-word` while a width is asked, whose cuts
+ * are no part of the min-content width, and wrong for these: a float of
+ * `overflow-wrap: anywhere` in no room was as wide as its longest word. Where
+ * the box is laid out in that room, `break-word` cuts as they do
+ * (`InlineOptions.cutsInNoRoom`).
  */
 function roomForCluster(
   block: Box,
@@ -736,7 +738,13 @@ function roomForCluster(
   items: readonly Item[],
 ): InlineOptions {
   const fonts = options.fonts;
-  const how = breaksBetweenLetters(block.style);
+  const how =
+    breaksBetweenLetters(block.style) ??
+    (options.cutsInNoRoom &&
+    block.style.overflowWrap === 'break-word' &&
+    wraps(block.style)
+      ? 'anywhere'
+      : null);
   if (!fonts || !how) return options;
   // no letter is wider than its font's size twice over, nearly
   const size = block.style.fontSize;
@@ -1092,6 +1100,10 @@ export interface InlineOptions {
    *  `text-wrap: pretty` scales its scores by, as Blink scales them by its
    *  zoom, so that the same breaks win at any display scale. 1 if absent. */
   scale?: number;
+  /** Whether the lines are the box's and no width is being asked of them: a
+   *  word `overflow-wrap: break-word` cuts is cut in less room than a letter
+   *  of it takes, a letter to a line (`roomForCluster`). */
+  cutsInNoRoom?: boolean;
   /** Whether a `::first-line` style applies to the block, which keeps
    *  `text-wrap: pretty` off its lines as Blink keeps it off (a block with
    *  one is no block its score line breaker takes). */
