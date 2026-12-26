@@ -10866,6 +10866,9 @@ that under the baseline, a pixel each at the least — the font size of the
 element that set it, so one line runs through whatever is inside (CSS Text
 Decoration 4, 2.4 and 2.9; neither text engine reports a face's own underline,
 so `from-font` is `auto`).
+Each element that decorates a text draws its own lines through it, the
+outermost's under the rest: an underlined word in an underlined paragraph is
+underlined twice, the paragraph's line on the paragraph's own baseline.
 A line through is as thick, by the same element's font size, and in the same
 five styles; its middle is a third of the ascent above the baseline — the
 ascent of the text it crosses, a font size at a time, so text of another size
