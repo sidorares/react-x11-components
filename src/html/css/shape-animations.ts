@@ -11,13 +11,15 @@
 //
 // So the drawing's cascade (`Cascade.shapeStyles`) reads each element's
 // animation lists and `transform` with its shape properties, and this
-// samples them: on a clock of the drawing's elements kept here, across
-// builds and cascades, as `AnimationTimeline` keeps a box's. What an
-// animation sets of a shape's properties is written over what the rules
-// gave, and its transform is a matrix in the element's `transform`, where
-// `SvgView` reads one. Each drawing an animation is under way in is noted
-// with when it next changes, and the element asks it again then
-// (`HtmlViewNode._shapeFrame`).
+// samples them, on the document's timeline as a box's are — so a page finds
+// each by `getAnimations()`, pauses it and seeks it, and hears its events —
+// and with them what a page's scripts made for the element
+// (`Element.animate()`). What an animation sets of a shape's properties is
+// written over what the rules gave, and its transform is a matrix in the
+// element's `transform`, where `SvgView` reads one. Each drawing an
+// animation is under way in is noted with when it next changes, and the
+// element asks it again then (`HtmlViewNode._shapeFrame`): no frame of the
+// document's reaches it, which restyles boxes.
 import type { Element } from 'domhandler';
 import {
   NO_ANIMATIONS,
@@ -31,11 +33,16 @@ import {
 } from './animation.js';
 import type { Animations } from './animation.js';
 import { blend } from './color.js';
-import { interpolateTransforms } from './interpolate.js';
-import type { KeyframesRule } from './parse.js';
+import { interpolateField, interpolateTransforms } from './interpolate.js';
+import type { Declaration, KeyframesRule } from './parse.js';
+import { sampleScripts } from './scripted.js';
+import type { ScriptAnimation } from './scripted.js';
+import { animateSvgValue } from './svg-properties.js';
+import type { AnimationTimeline, Sample } from './timeline.js';
 import {
   attributeGeometry,
   isShapeProp,
+  shapeInherits,
   shapeInitial,
   shapeValue,
 } from './shapes.js';
@@ -47,8 +54,12 @@ import type { ShapeStylesOf } from '../scripts/svg-geometry.js';
 import { parseLength, splitValue } from './values.js';
 import { offsetMatrix } from './motion.js';
 import type { Motion } from './motion.js';
-import { motionFrom } from './style.js';
-import type { Len } from './values.js';
+import { clipPathOf, motionFrom, timelinesOf } from './style.js';
+import type { ClipPath, TimelineRef } from './style.js';
+import { parseAnimationRanges, parseEdges } from './triggers.js';
+import type { RangeEdge } from './triggers.js';
+import { clipPathText } from '../computed.js';
+import type { Len, UnitContext } from './values.js';
 
 /** A rectangle in an element's user units. */
 export interface ShapeBox {
@@ -72,6 +83,11 @@ const OFFSETS = [
  *  what animates them, and what moves them. */
 const MOTION = new Set([
   'animation',
+  // and the scroll one runs on (Scroll-driven Animations 1)
+  'animation-timeline',
+  'animation-range',
+  'animation-range-start',
+  'animation-range-end',
   ...Object.keys(ANIMATION_LONGHANDS),
   'transform',
   'transform-origin',
@@ -96,6 +112,11 @@ export function isShapeMotion(prop: string): boolean {
  *  written. */
 export interface ShapeMotion {
   animations: Animations;
+  /** `animation-timeline`, and the ends of `animation-range`, where a rule
+   *  set them. */
+  timelines?: readonly TimelineRef[] | null;
+  rangeStarts?: readonly RangeEdge[] | null;
+  rangeEnds?: readonly RangeEdge[] | null;
   transform: string | null;
   origin: string | null;
   box: string | null;
@@ -113,6 +134,7 @@ export function addMotion(
   motion: ShapeMotion | null,
   prop: string,
   value: string,
+  units: UnitContext,
 ): ShapeMotion | null {
   const was: ShapeMotion = motion ?? {
     animations: NO_ANIMATIONS,
@@ -123,7 +145,36 @@ export function addMotion(
   const v = value.trim();
   if (prop === 'animation') {
     const parsed = parseAnimation(v);
-    return parsed ? { ...was, animations: parsed } : motion;
+    // the shorthand sets the timeline and its range back
+    return parsed
+      ? {
+          ...was,
+          animations: parsed,
+          timelines: null,
+          rangeStarts: null,
+          rangeEnds: null,
+        }
+      : motion;
+  }
+  if (prop === 'animation-timeline') {
+    const timelines = timelinesOf(v, units);
+    return timelines ? { ...was, timelines } : motion;
+  }
+  if (prop === 'animation-range') {
+    const ranges = parseAnimationRanges(v, units);
+    return ranges
+      ? {
+          ...was,
+          rangeStarts: ranges.map((r) => r[0]),
+          rangeEnds: ranges.map((r) => r[1]),
+        }
+      : motion;
+  }
+  if (prop === 'animation-range-start' || prop === 'animation-range-end') {
+    const end = prop === 'animation-range-end';
+    const edges = parseEdges(v, end, units);
+    if (!edges) return motion;
+    return end ? { ...was, rangeEnds: edges } : { ...was, rangeStarts: edges };
   }
   const key = ANIMATION_LONGHANDS[prop];
   if (key) {
@@ -155,9 +206,9 @@ export type MotionResult = Record<string, string> | null;
 
 /**
  * The clock of the drawings' elements, kept by the element that draws them
- * across builds and cascades, as the document's timeline is: when each
- * element's animations started, by their place in its list and their
- * name, and which drawings have one under way, with when each next changes.
+ * across builds and cascades, as the document's timeline is, on which their
+ * CSS animations run: which drawings have an animation under way, with when
+ * each next changes, and which of their elements run one.
  */
 export class ShapeAnimations {
   /** The time now, in milliseconds. */
@@ -186,8 +237,20 @@ export class ShapeAnimations {
   } | null = null;
   /** Told when a drawing is noted with a time it next changes at. */
   onDue: (() => void) | null = null;
-  private _starts = new WeakMap<Element, Map<string, number>>();
+  /** The document's timeline, which an element's CSS animations run on;
+   *  null where there is none, and each is drawn at its start. */
+  timeline: (() => AnimationTimeline | null) | null = null;
+  /** The animations a page's scripts made for an element. */
+  scripted: ((el: Element) => readonly ScriptAnimation[] | null) | null = null;
   private _due = new Map<Element, number>();
+  /** The elements of each drawing with a CSS animation as it was last
+   *  asked, and all of them. */
+  private _animated = new WeakMap<Element, Set<Element>>();
+  private _runs = new WeakSet<Element>();
+  /** The drawings `_animated` has an element for. */
+  private _roots = new Set<Element>();
+  private _instances = new WeakMap<Element, WeakMap<Element, Element>>();
+  private _copies = new WeakSet<object>();
 
   constructor(now: () => number) {
     this.now = now;
@@ -213,9 +276,155 @@ export class ShapeAnimations {
     return next;
   }
 
-  /** A drawing is asked again: what it noted is of the ask before. */
-  begin(root: Element): void {
+  /** A drawing is asked again: what it noted is of the ask before. What
+   *  `end` is handed once it was. */
+  begin(root: Element): ReadonlySet<Element> | null {
     this._due.delete(root);
+    const was = this._animated.get(root) ?? null;
+    this._animated.delete(root);
+    this._roots.delete(root);
+    return was;
+  }
+
+  /** A drawing was asked: an element whose rules name no animation any more
+   *  has cancelled the ones it ran. */
+  end(root: Element, was: ReadonlySet<Element> | null): void {
+    if (!was) return;
+    const now = this._animated.get(root);
+    for (const el of was) {
+      if (now?.has(el)) continue;
+      this._runs.delete(el);
+      this.timeline?.()?.drop(el, '');
+    }
+  }
+
+  /** A drawing taken out of the document runs nothing any more. */
+  forget(root: Element): void {
+    this._due.delete(root);
+    this.end(root, this.begin(root));
+  }
+
+  /** The drawings with an element that runs a CSS animation, each with
+   *  those elements in document order. */
+  *drawings(): Iterable<[Element, ReadonlySet<Element>]> {
+    for (const root of this._roots) {
+      const all = this._animated.get(root);
+      if (all) yield [root, all];
+    }
+  }
+
+  /** The drawings one of whose animations a page did something to since
+   *  they were asked — paused it, sought it — are due at once. */
+  oweChanged(): void {
+    const timeline = this._roots.size ? this.timeline?.() : null;
+    if (!timeline) return;
+    for (const [root, all] of this.drawings()) {
+      for (const el of all) {
+        if (timeline.dueAt(el) !== 0) continue;
+        this._note(root, this.now());
+        break;
+      }
+    }
+  }
+
+  /** Whether an element is one whose CSS animations are run here, and by no
+   *  frame of the document's. */
+  runs(el: Element): boolean {
+    return this._runs.has(el);
+  }
+
+  /** What stands for `el` in the copy `use` makes of it: a copy's
+   *  animations are its own (SVG 2, 5.5), and no page finds them. */
+  private _instance(use: Element, el: Element): Element {
+    let all = this._instances.get(use);
+    if (!all) this._instances.set(use, (all = new WeakMap()));
+    let found = all.get(el);
+    if (!found) {
+      all.set(el, (found = Object.create(null) as Element));
+      this._copies.add(found);
+    }
+    return found;
+  }
+
+  /** Whether what runs an animation stands for an element in a `<use>`'s
+   *  copy, which is no element of the page's. */
+  isCopy(el: object): boolean {
+    return this._copies.has(el);
+  }
+
+  /** What an element's animations come to now, in their composite order —
+   *  its style sheets' and then its page's scripts' (Web Animations 1,
+   *  5.4.2) — and when the next of them changes. */
+  private _samples(
+    el: Element,
+    /** What its CSS animations are run by: itself, or one of its copies. */
+    run: Element,
+    root: Element,
+    motion: ShapeMotion,
+    keyframesOf: (name: string) => KeyframesRule | null,
+  ): { samples: Sample[]; next: number } {
+    const { animations } = motion;
+    const samples: Sample[] = [];
+    let next = Infinity;
+    const running = this.running();
+    const now = this.now();
+    const timeline = running ? (this.timeline?.() ?? null) : null;
+    if (timeline) {
+      if (animations.names.some((n) => n !== null) || timeline.runsOf(run)) {
+        const was = { now: timeline.now, framing: timeline.framing };
+        timeline.now = now;
+        // asked by a paint or by a frame of its own, the document laid out
+        timeline.framing = true;
+        samples.push(
+          ...(timeline.sample(
+            run,
+            '',
+            animations,
+            keyframesOf,
+            motion.timelines ?? [],
+            motion.rangeStarts ?? [],
+            motion.rangeEnds ?? [],
+          ) ?? []),
+        );
+        timeline.now = was.now;
+        timeline.framing = was.framing;
+        // it starts as it is first asked for, which a paint does
+        timeline.startPendingOf(run, now);
+        next = timeline.dueAt(run);
+        if (timeline.runsOf(run)) {
+          let all = this._animated.get(root);
+          if (!all) {
+            this._animated.set(root, (all = new Set()));
+            this._roots.add(root);
+          }
+          all.add(run);
+          this._runs.add(run);
+        }
+      }
+    } else {
+      // at rest, or before the first frame: each as it starts
+      animations.names.forEach((name, i) => {
+        const rule = name === null ? null : keyframesOf(name);
+        if (!rule) return;
+        const at = progressAt(timingAt(animations, i), 0);
+        if (at.progress === null) return;
+        samples.push({
+          rule,
+          progress: at.progress,
+          easing: animations.easings[i % animations.easings.length],
+          duration: 0,
+          forwards: true,
+          left: 0,
+        });
+      });
+    }
+    const scripts = this.scripted?.(el);
+    if (scripts) {
+      const made = sampleScripts(scripts, running ? now : null);
+      if (made.samples) samples.push(...made.samples);
+      next = Math.min(next, made.timed, made.active ? now + 16 : Infinity);
+    }
+    return { samples, next };
   }
 
   /** A drawing changes again at `at`, or no sooner than it said. */
@@ -241,12 +450,20 @@ export class ShapeAnimations {
     /** What the rules give the drawing's other elements, which a
      *  container's stroke box reads its children's strokes from. */
     styles?: ShapeStylesOf,
+    /** A frame's value with its `var()`s substituted. */
+    valueOf: (d: Declaration) => string | null = (d) => d.value,
+    /** What it would inherit of a property. */
+    above: (prop: string) => string | null = () => null,
+    /** The `<use>` it is in a copy of, whose animations are its own. */
+    use?: Element,
   ): MotionResult {
-    const { animations } = motion;
-    const running = this.running();
-    const now = this.now();
-    const starts = this._starts.get(el);
-    const kept = new Map<string, number>();
+    const { samples, next } = this._samples(
+      el,
+      use ? this._instance(use, el) : el,
+      root,
+      motion,
+      keyframesOf,
+    );
     let out: Record<string, string> | null = null;
     // the transform at its keyframes, which are interpolated as lists
     let transform: TransformFunction[] | null | undefined = undefined;
@@ -254,47 +471,30 @@ export class ShapeAnimations {
     // each as the list of functions it comes to, interpolated as one
     const individual: Partial<Record<Individual, TransformFunction[] | null>> =
       {};
-    let next = Infinity;
     const underlying = (prop: string): string => {
-      const mine = own?.[prop];
+      // what the animations under this one make of it, or its rules
+      const mine = out?.[prop] ?? own?.[prop];
       if (mine !== undefined && mine !== 'inherit') return mine;
       const attr = el.attribs[prop];
       const read =
         attr === undefined
           ? null
           : (attributeGeometry(prop, attr) ?? shapeValue(prop, attr, ctx));
-      return read ?? shapeInitial(prop) ?? '';
+      if (read && read !== 'inherit') return read;
+      return (
+        (shapeInherits(prop) ? above(prop) : null) ?? shapeInitial(prop) ?? ''
+      );
     };
-    for (let i = 0; i < animations.names.length; i += 1) {
-      const name = animations.names[i];
-      if (name === null) continue;
-      const rule = keyframesOf(name);
-      if (!rule) continue;
-      const id = `${i}:${name}`;
-      const start = starts?.get(id) ?? now;
-      kept.set(id, start);
-      const timing = timingAt(animations, i);
-      const paused =
-        animations.playStates[i % animations.playStates.length] === 'paused';
-      const time = running && !paused ? now - start : 0;
-      const at = progressAt(timing, time);
-      if (running && !paused) {
-        // a frame from now while it runs, and the end of its delay before
-        if (at.phase === 'active') next = Math.min(next, now + 16);
-        else if (at.phase === 'before') {
-          next = Math.min(next, start + Math.max(timing.delay, 0));
-        }
-      }
-      if (at.progress === null) continue;
-      const easing = animations.easings[i % animations.easings.length];
+    for (const { rule, progress, easing } of samples) {
       for (const [prop, frames] of tracksOf(rule)) {
-        const span = spanAt(frames, at.progress, easing);
+        const span = spanAt(frames, progress, easing);
         if (prop === 'translate' || prop === 'rotate' || prop === 'scale') {
           const listOf = (text: string | null | undefined) =>
             this._transformOf(individualTransform(prop, text ?? null), ctx);
-          const own = listOf(motion[prop]);
-          const from = span.from ? listOf(span.from.declaration.value) : own;
-          const to = span.to ? listOf(span.to.declaration.value) : own;
+          const own =
+            prop in individual ? individual[prop] : listOf(motion[prop]);
+          const from = span.from ? listOf(valueOf(span.from.declaration)) : own;
+          const to = span.to ? listOf(valueOf(span.to.declaration)) : own;
           if (from === undefined || to === undefined) continue;
           const mixed = interpolateTransforms(from, to, span.q);
           individual[prop] =
@@ -302,12 +502,15 @@ export class ShapeAnimations {
           continue;
         }
         if (prop === 'transform') {
-          const own = this._transformOf(motion.transform, ctx);
+          const own =
+            transform !== undefined
+              ? transform
+              : this._transformOf(motion.transform, ctx);
           const from = span.from
-            ? this._transformOf(span.from.declaration.value, ctx)
+            ? this._transformOf(valueOf(span.from.declaration), ctx)
             : own;
           const to = span.to
-            ? this._transformOf(span.to.declaration.value, ctx)
+            ? this._transformOf(valueOf(span.to.declaration), ctx)
             : own;
           if (from === undefined || to === undefined) continue;
           const mixed = interpolateTransforms(from, to, span.q);
@@ -315,18 +518,16 @@ export class ShapeAnimations {
           continue;
         }
         if (!isShapeProp(prop) || prop === 'font') continue;
-        const read = (value: string): string | null =>
-          shapeValue(prop, value, ctx);
-        const a = span.from
-          ? read(span.from.declaration.value)
-          : underlying(prop);
-        const b = span.to ? read(span.to.declaration.value) : underlying(prop);
+        const read = (d: Declaration): string | null => {
+          const value = valueOf(d);
+          return value === null ? null : shapeValue(prop, value, ctx);
+        };
+        const a = span.from ? read(span.from.declaration) : underlying(prop);
+        const b = span.to ? read(span.to.declaration) : underlying(prop);
         if (a === null || b === null) continue;
-        (out ??= {})[prop] = mix(prop, a === 'inherit' ? b : a, b, span.q);
+        (out ??= {})[prop] = mix(prop, a === 'inherit' ? b : a, b, span.q, ctx);
       }
     }
-    if (kept.size) this._starts.set(el, kept);
-    else if (starts) this._starts.delete(el);
     if (next < Infinity) this._note(root, next);
     // an individual transform an animation sets goes before the others and
     // the transform list, as the ones the rules give do (CSS Transforms 2,
@@ -653,8 +854,29 @@ const NUMERIC = new Set([
 /** A shape's property `q` of the way from `a` to `b`, as CSS interpolates
  *  it (CSS Values 4, 3; CSS Color 4, 12): numbers and colours between
  *  their two, and everything else from one to the other half way. */
-function mix(prop: string, a: string, b: string, q: number): string {
+function mix(
+  prop: string,
+  a: string,
+  b: string,
+  q: number,
+  ctx: ShapeContext,
+): string {
   if (a === b) return a;
+  if (prop === 'clip-path') return mixClips(a, b, q, ctx);
+  if (prop === 'd') {
+    const as = (d: string): string => (d === 'none' ? d : `path("${d}")`);
+    const d = animateSvgValue(
+      'd',
+      'none',
+      as(a),
+      'replace',
+      as(b),
+      'replace',
+      q,
+      (c) => c,
+    );
+    return /^path\("(.*)"\)$/s.exec(d)?.[1] ?? d;
+  }
   if (NUMERIC.has(prop)) {
     const x = Number(a);
     const y = Number(b);
@@ -685,8 +907,30 @@ function mix(prop: string, a: string, b: string, q: number): string {
   if (prop === 'stroke-dasharray' && a !== 'none' && b !== 'none') {
     const xs = a.split(' ').map(Number);
     const ys = b.split(' ').map(Number);
-    if (xs.length === ys.length) {
-      return xs.map((x, i) => Math.max(0, x + (ys[i] - x) * q)).join(' ');
+    if (![...xs, ...ys].every(Number.isFinite)) return q < 0.5 ? a : b;
+    // each list repeated to as many as both have (SVG 2, 13.5.6)
+    let n = Math.max(xs.length, ys.length);
+    while (n % xs.length || n % ys.length) n += 1;
+    const out: number[] = [];
+    for (let i = 0; i < n; i += 1) {
+      const x = xs[i % xs.length];
+      out.push(Math.max(0, x + (ys[i % ys.length] - x) * q));
+    }
+    return out.join(' ');
+  }
+  return q < 0.5 ? a : b;
+}
+
+/** Two basic shapes a drawing's element is clipped to, between, as a box's
+ *  run (`interpolateField`), written out again for the cascade to lay down;
+ *  a pair that does not run goes over half way. */
+function mixClips(a: string, b: string, q: number, ctx: ShapeContext): string {
+  const x = clipPathOf(a, ctx.units);
+  const y = clipPathOf(b, ctx.units);
+  if (x && y) {
+    const mixed = interpolateField('clipPath', x, y, q);
+    if (mixed && typeof mixed === 'object') {
+      return clipPathText(mixed as ClipPath, ctx.units.scale || 1);
     }
   }
   return q < 0.5 ? a : b;

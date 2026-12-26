@@ -685,6 +685,34 @@ test("getComputedStyle answers SVG's properties for every element, from rules, s
   );
 });
 
+test("a drawing's CSS animations are listed, sought and heard as a box's are", async () => {
+  // no frame of the document's samples a shape, so `getAnimations()` listed
+  // one only where its style had been read, and no `animationstart` came
+  // (WPT's clip-path-animation-svg-zoom, -neutral-keyframe-svg-smil)
+  assert.deepEqual(
+    await run(
+      'const a = document.getAnimations(); const at = (ms) => { a[0].currentTime = ms; return getComputedStyle(a[0].effect.target).fill; };' +
+        'return [a.length, a[0].animationName, a[0].effect.target.id, a[1].effect.target.id, a[0].playState, at(500), at(250)];',
+      '<style>@keyframes k { from { fill: rgb(0, 0, 0) } to { fill: rgb(200, 100, 0) } } #a, #b { animation: k 1s linear paused }</style>' +
+        '<g id="b"><rect id="a" width="5" height="5"/></g>',
+    ),
+    [2, 'k', 'b', 'a', 'paused', 'rgb(100, 50, 0)', 'rgb(50, 25, 0)'],
+  );
+  const logs = await page(
+    '<!DOCTYPE html><style>@keyframes k { to { opacity: 0 } } rect { animation: k 40ms }</style>' +
+      '<svg width="50" height="50"><rect id="r" width="5" height="5"/></svg><script>' +
+      'const heard = []; for (const type of ["animationstart", "animationend"]) document.addEventListener(type, (e) => {' +
+      ' heard.push(e.type + " " + e.target.id + " " + e.animationName);' +
+      ' if (type === "animationend") { console.log(JSON.stringify(heard)); console.log("done"); } });' +
+      '</script>',
+  );
+  assert.ok(logs.includes('done'), logs.join('\n'));
+  assert.deepEqual(JSON.parse(logs[0]), [
+    'animationstart r k',
+    'animationend r k',
+  ]);
+});
+
 test("getComputedStyle reads SVG's properties as the element's animations run them, each frame worked out against the parent and the units as they are now", async () => {
   // Web Animations 1, 5.3.3: an animation of fill-opacity, flood-color, d
   // or stroke-dasharray read as nothing ran, since no computed style keeps

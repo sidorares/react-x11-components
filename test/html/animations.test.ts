@@ -6658,6 +6658,50 @@ metric(
 );
 
 metric(
+  "a drawing's element is animated by a page's script, and in a `<use>`'s copy by the rules, its clip path with it",
+  async (t) => {
+    // a chart that moves its bars by `animate()` stood still, an icon in a
+    // sprite whose rules turn it did where it was used, and a basic shape
+    // went from one keyframe to the other half way (WPT's
+    // clip-path-animation-svg, use-keyframes, animated-dashoffset-…)
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        '@keyframes m { from, to { transform: translate(50px, 20px) } }' +
+        '@keyframes c { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0) } }' +
+        '#c { animation: c 10s linear -5s paused }</style>' +
+        '<svg width="100" height="60" viewBox="0 0 100 60">' +
+        '<symbol id="i"><rect style="animation: m 2s infinite" width="10" height="10" fill="#00ff00"/></symbol>' +
+        '<use href="#i"/><rect id="s" width="10" height="10" fill="#ff0000"/>' +
+        '<rect id="c" y="40" width="100" height="20" fill="#0000ff"/></svg>',
+      100,
+    );
+    assert.deepStrictEqual(await pixelAt(doc, 55, 25), [0, 255, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 45, 50), [0, 0, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 55, 50), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 0, 0]);
+    const effect = JSON.stringify([
+      '',
+      [
+        [0, 'linear', []],
+        [1, 'linear', [['transform', 'translateX(80px)']]],
+      ],
+      [0, 0, 'forwards', 0, 1, 1000, 'normal', 'linear'],
+    ]);
+    const el = findById(doc.node, 's') as unknown as Element;
+    doc.el.setScriptAnimation(el, 1, effect, '0,500,1');
+    await act();
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 45, 5), [255, 0, 0]);
+    // let go, it is where its attributes put it again
+    doc.el.setScriptAnimation(el, 1, null, null);
+    await act();
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 45, 5), [255, 255, 255]);
+  },
+);
+
+metric(
   'an element of a drawing runs its rotate, scale and translate, before its transform',
   async (t) => {
     // WPT's rotate-animation-on-svg and scale-animation-on-svg: only a

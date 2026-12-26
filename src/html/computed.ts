@@ -1114,7 +1114,7 @@ function pair(start: string, end: string): string {
  * shape's positions are its lengths and percentages from the box's corner,
  * as CSS Shapes 2 computes them.
  */
-function clipPathText(path: ClipPath | null, scale: number): string {
+export function clipPathText(path: ClipPath | null, scale: number): string {
   if (!path) return 'none';
   if (path.shape === 'url' && path.url) return `url("#${path.url.id}")`;
   const L = (v: Len) => len(v, scale);
