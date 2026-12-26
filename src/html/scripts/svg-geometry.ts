@@ -70,10 +70,11 @@ export interface SvgPlace {
 const MEASURING_USES = new Set<Element>();
 
 /** What a drawing holds and does not draw: it is drawn by what names it. */
-const NEVER_DRAWN = /^(defs|symbol|clippath|mask|marker|pattern)$/;
+const NEVER_DRAWN =
+  /^(defs|symbol|clippath|mask|marker|pattern|lineargradient|radialgradient|filter|desc|title|metadata|style|script|view)$/;
 /** Whether an element is one nothing renders (SVG 2, w3c/svgwg#1018), which
- *  has a box of nothing. */
-function unrendered(el: Element, measure: SvgMeasure): boolean {
+ *  has a box of nothing, and is no focusable area. */
+export function unrendered(el: Element, measure: SvgMeasure): boolean {
   for (let at: Element | null = el; at; at = at.parent as Element | null) {
     if (!(at instanceof Element) || isSvg(at)) return measure.hidden(el);
     // what a `<use>` draws is drawn wherever it is kept
@@ -1797,8 +1798,10 @@ export function svgAnswer(
         !(b.width > 0 && b.height > 0);
       return box(none ? null : b);
     }
+    // an element nothing renders has no layout box, so no client rect (CSSOM
+    // View, `getClientRects`)
     case 'drawn':
-      return box(drawnBox(el, measure));
+      return unrendered(el, measure) ? null : box(drawnBox(el, measure));
     case 'hit':
       return box(hitBox(el, measure));
     case 'ctm':
