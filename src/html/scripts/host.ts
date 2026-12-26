@@ -22,6 +22,7 @@ import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
 import type { ModuleType } from './script-origin.js';
+import { corsSetting } from './script-origin.js';
 import type { SharedThread } from './workers.js';
 import {
   FONT_LEGACY_NAMES,
@@ -1034,6 +1035,9 @@ interface PageRequest extends FetchRequest {
   /** What made it, which its resource timing entry says: `fetch`,
    *  `xmlhttprequest`, `beacon`, `other`. */
   initiator?: string;
+  /** The element that made it, which a policy's violation is told at: a
+   *  media element's CORS request. Never the page's to say. */
+  element?: Element;
   /** The user name and password of the URL an `XMLHttpRequest` was opened
    *  with, which its URL no longer has (Fetch 2.2.5, a request's
    *  use-URL-credentials flag): sent where a 401 asks for them. */
@@ -4789,6 +4793,9 @@ export class DomHost {
     Element,
     InstanceType<AbortControllerClass>
   >();
+  /** Whether what a worker answered each media element's source with is the
+   *  page's to read, by its type: absent, its address says. */
+  private _mediaClean = new WeakMap<Element, boolean>();
   /** The bodies being handed to the page a chunk at a time (`_pump`). */
   private _bodies = new Map<number, AsyncIterator<Uint8Array>>();
   /** The document's map of preloaded resources (HTML 4.6.7.12), of the
@@ -27173,6 +27180,8 @@ export class DomHost {
         this._ownImage(url),
       );
     }
+    const answered = this._mediaClean.get(el);
+    if (answered !== undefined) return answered;
     if (el.attribs.crossorigin !== undefined) return true;
     return this._ownImage(this._resolve(el.attribs.src ?? ''));
   }
@@ -27748,30 +27757,23 @@ export class DomHost {
    *  null where none controls the document, or the worker lets it go to
    *  the network. */
   private async _mediaFromWorker(
-    url: string,
-    destination: string,
+    request: PageRequest,
     signal: AbortSignalLike,
   ): Promise<FetchResponse | null> {
-    if (!this.serviceClient?.controlled || !/^https?:/i.test(url)) return null;
-    const request: PageRequest = {
-      url,
-      method: 'GET',
-      headers: [
-        ['accept', '*/*'],
-        ['range', 'bytes=0-'],
-      ],
-      body: null,
-      mode: 'no-cors',
-      credentials: 'include',
-      destination,
-      uaHeaders: ['range'],
-    };
+    if (!this.serviceClient?.controlled || !/^https?:/i.test(request.url)) {
+      return null;
+    }
     const answered = await this.serviceClient.fetch(
       this._forWorker(request),
       signal,
     );
     if (!answered) return null;
-    if (answered.type === 'opaqueredirect') {
+    // an opaque answer is no answer to a CORS request (Fetch 4.3, "HTTP
+    // fetch", step 5.5): a video with a `crossorigin` fails to load by one
+    if (
+      answered.type === 'opaqueredirect' ||
+      (answered.type === 'opaque' && request.mode !== 'no-cors')
+    ) {
       release(answered);
       throw new TypeError('Failed to fetch');
     }
@@ -27780,6 +27782,7 @@ export class DomHost {
 
   private _mediaFetch(el: Element, load: number, url: string): void {
     this._mediaFetches.get(el)?.abort();
+    this._mediaClean.delete(el);
     const controller = new AbortController();
     this._mediaFetches.set(el, controller);
     const id = this.idOf(el);
@@ -27792,6 +27795,7 @@ export class DomHost {
     const run = async (): Promise<void> => {
       // held to `media-src` before it is asked for (CSP 3, 4.1.2)
       const destination = tagOf(el) === 'audio' ? 'audio' : 'video';
+      const cors = corsSetting(el.attribs.crossorigin);
       this.cspScan(el);
       // sent securely where the document's policies upgrade insecure
       // requests (Fetch 4.1, main fetch, step 4), and where it is mixed
@@ -27838,8 +27842,28 @@ export class DomHost {
         this._markTiming(clock, {
           name: first,
           initiatorType: tagOf(el),
-          mode: 'no-cors',
+          mode: cors ? 'cors' : 'no-cors',
         });
+      };
+      // a potential-CORS request by its `crossorigin` (HTML 2.5.4 and
+      // 4.8.11.5, the resource fetch algorithm), from its start, as a browser
+      // asks for a media resource, so the server answers a range it can go on
+      // with
+      const request: PageRequest = {
+        url,
+        method: 'GET',
+        headers: [
+          ['accept', '*/*'],
+          ['range', 'bytes=0-'],
+        ],
+        body: null,
+        stream: true,
+        mode: cors ? 'cors' : 'no-cors',
+        credentials: cors === 'anonymous' ? 'same-origin' : 'include',
+        redirect: 'follow',
+        destination,
+        uaHeaders: ['range'],
+        element: el,
       };
       let response: FetchResponse;
       // a `data:` or a `blob:` URL is read here, as a frame's document is:
@@ -27870,44 +27894,58 @@ export class DomHost {
           // page's `fetch` does (Fetch 4.3, "HTTP fetch"): its answer is
           // the media's, opaque or not, since only this host reads it
           const worker = await this._mediaFromWorker(
-            url,
-            destination,
+            request,
             controller.signal,
           );
-          // from its start, as a browser asks for a media resource, so the
-          // server answers a range it can go on with (HTML 4.8.11.5)
-          response =
-            worker ??
-            (await this._fetchSeam(
-              {
-                url,
-                method: 'GET',
-                headers: [
-                  ['accept', '*/*'],
-                  ['range', 'bytes=0-'],
-                ],
-                body: null,
-                stream: true,
-                // a media element's request is `no-cors`, with its cookies
-                credentials: 'include',
-                mode: 'no-cors',
-                destination,
-                nextHop,
-              },
-              controller.signal,
-            ));
+          if (cors && !worker) {
+            // each hop held to CORS, as a page's `fetch` is
+            const hops = this._hops(request);
+            let step = hops.next();
+            while (!step.done) {
+              const sent = performance.now();
+              const answered = await this._fetchSeam(
+                step.value,
+                controller.signal,
+              );
+              step = hops.next(
+                this._stamped(clock, step.value, sent, answered),
+              );
+            }
+            response = step.value;
+          } else {
+            response =
+              worker ??
+              (await this._fetchSeam(
+                {
+                  url,
+                  method: request.method,
+                  headers: request.headers,
+                  body: null,
+                  stream: true,
+                  // a media element's request is `no-cors`, with its cookies
+                  credentials: 'include',
+                  mode: 'no-cors',
+                  destination,
+                  nextHop,
+                },
+                controller.signal,
+              ));
+            clock.hops.push({
+              url: response.url || url,
+              sent: clock.start,
+              answered: performance.now(),
+              status: response.status,
+              headers: response.headers,
+            });
+          }
+          // what a canvas it is drawn in is told of it: a worker's answer by
+          // its type, whatever address it was asked for at
+          if (worker) this._mediaClean.set(el, worker.type !== 'opaque');
         } catch {
           timeIt(true);
           tell('failed');
           return;
         }
-        clock.hops.push({
-          url: response.url || url,
-          sent: clock.start,
-          answered: performance.now(),
-          status: response.status,
-          headers: response.headers,
-        });
         timeEnd = timeIt;
       }
       if (controller.signal.aborted) {
@@ -28195,7 +28233,7 @@ export class DomHost {
       if (
         !this.csp.request(
           { url: request.url, destination: request.destination ?? '' },
-          null,
+          request.element ?? null,
           hop.url === request.url ? [] : [hop.url],
         )
       ) {
@@ -28668,7 +28706,7 @@ export class DomHost {
   private _forWorker(request: PageRequest): HtmlServiceWorkerRequest {
     // the URL's credentials are the network's to send, and no worker's to
     // read
-    const { userinfo: _userinfo, ...rest } = request;
+    const { userinfo: _userinfo, element: _element, ...rest } = request;
     // its referrer as main fetch determined it before the worker heard it,
     // under its own policy or its client's, which its `referrerPolicy` then
     // says (Fetch 4.1, steps 8 and 9): handed the client's address as it

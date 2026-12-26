@@ -19813,6 +19813,77 @@ function mp4(seconds: number, width: number, height: number, data: number) {
   return bytes;
 }
 
+test('a media element with a crossorigin asks for its source by CORS, and fails to load what no CORS lets it have', async () => {
+  // WPT's fetch/metadata element-video and fetch-canvas-tainting-video:
+  // every media request was `no-cors`, whatever the element said
+  const clip = mp4(4, 320, 240, 1000);
+  const asked: string[] = [];
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'function load(url, cors) { return new Promise(function (go) {' +
+      '  var v = document.createElement("video");' +
+      '  if (cors !== null) v.setAttribute("crossorigin", cors);' +
+      '  v.onloadedmetadata = function () { go("loaded"); };' +
+      '  v.onerror = function () { go("error " + v.error.code); };' +
+      '  v.src = url; }); }' +
+      'var r = [];' +
+      '[["https://other.test/plain.mp4", null], ["https://other.test/plain.mp4", ""],' +
+      ' ["https://other.test/open.mp4", ""], ["https://other.test/named.mp4", "use-credentials"],' +
+      ' ["own.mp4", ""], ["moved.mp4", ""]].reduce(function (before, one) {' +
+      '  return before.then(function () { return load(one[0], one[1]); })' +
+      '    .then(function (said) { r.push(said); });' +
+      '}, Promise.resolve()).then(function () {' +
+      '  document.getElementById("out").textContent = r.join(", "); });' +
+      '</script>',
+    {
+      network: true,
+      answer: (request) => {
+        if (!request.url.endsWith('.mp4')) return null;
+        const name = request.url.split('/').pop()!;
+        asked.push(`${name} ${request.mode} ${request.credentials}`);
+        const origin = new URL(PAGE).origin;
+        const moved = name === 'moved.mp4';
+        return {
+          url: request.url,
+          status: moved ? 302 : 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [
+            ['content-type', 'video/mp4'],
+            ['content-length', String(clip.length)],
+            ...(moved ? [['location', 'https://other.test/plain.mp4']] : []),
+            ...(name === 'open.mp4'
+              ? [['access-control-allow-origin', '*']]
+              : []),
+            ...(name === 'named.mp4'
+              ? [
+                  ['access-control-allow-origin', origin],
+                  ['access-control-allow-credentials', 'true'],
+                ]
+              : []),
+          ] as [string, string][],
+          body: '',
+          bytes: clip,
+        };
+      },
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'loaded, error 4, loaded, loaded, loaded, error 4',
+    doc.logs.join('\n'),
+  );
+  assert.deepStrictEqual(asked, [
+    'plain.mp4 no-cors include',
+    'plain.mp4 cors omit',
+    'open.mp4 cors omit',
+    'named.mp4 cors include',
+    'own.mp4 cors include',
+    'moved.mp4 cors include',
+    'plain.mp4 cors omit',
+  ]);
+});
+
 test('a media element loads its source where there is a network: its events, its duration and size, and :playing, :seeking and :buffering as it plays, seeks and waits', async () => {
   const clip = mp4(4, 320, 240, 100_000);
   const respond = (
