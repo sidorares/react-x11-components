@@ -16716,6 +16716,15 @@ export function placed3d(box: Box, backface = true): Placed | null {
   return placedThrough(box, seen ? multiply4(seen, acc) : acc, backface);
 }
 
+/** A box's accumulated transform seen in the perspective its context's root
+ *  is seen in, before anything is flattened: where each point of it is
+ *  drawn, and how near the viewer. */
+export function drawn4(box: Box): Mat4 {
+  const seen = perspectiveAround(threeDRootOf(box));
+  const acc = accumulated4(box);
+  return seen ? multiply4(seen, acc) : acc;
+}
+
 /** The boxes that preserve 3D and were last placed showing the back they
  *  hide (`placedThrough`): what they hold is drawn, and nothing of their
  *  own (`ownBackShown`). */

@@ -146,6 +146,8 @@ import {
   placedMatrix,
   placed3d,
   depth3d,
+  backHidden,
+  drawn4,
   threeDParent,
   preserves3d,
   threeDRoot,
@@ -164,6 +166,8 @@ import {
   REPEATED,
 } from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
+import { paintOrder } from './layout/planes.js';
+import type { Corner, Plane } from './layout/planes.js';
 import { gapSegments, ruled } from './gap-rules.js';
 import type { FlexFrame, RuleEnd, RuleSegment } from './gap-rules.js';
 import { ruleValue } from './css/gap-rule.js';
@@ -11321,9 +11325,10 @@ function paintPositioned(
  * of the box it is in, and the furthest from the viewer first
  * (`depth3d`), the paint order where two are as far. Each paints what it
  * holds but the boxes the context sorts, which it leaves out where they
- * stand (`PaintOptions.hoisted`). The depth is of each box's centre, where
- * a browser splits planes that cross each other: two that cross are drawn
- * one over the other.
+ * stand (`PaintOptions.hoisted`). The depth is of each box's centre, and
+ * where that puts two the wrong way round, or they cross, the planes are
+ * sorted for themselves and one that crosses another is painted a piece at a
+ * time (`paintOrder`).
  */
 function paint3d(ctx: PaintContext, root: Box, options: PaintOptions): void {
   const items: Box[] = [root];
@@ -11355,32 +11360,128 @@ function paint3d(ctx: PaintContext, root: Box, options: PaintOptions): void {
     .map((box, i) => ({ box, i }))
     .sort((a, b) => depth.get(a.box)! - depth.get(b.box)! || a.i - b.i);
   const within: PaintOptions = { ...options, hoisted };
-  for (const { box } of order) {
-    if (box === root) {
-      if (turns(root)) paintTransformed(ctx, root, within);
-      else paintBox(ctx, root, within);
+  const pieces =
+    canClip(ctx) && ctx.moveTo && ctx.lineTo && ctx.closePath
+      ? paintOrder(
+          items.map((box) => planeOf(box, hoisted)),
+          order.map(({ i }) => i),
+        )
+      : null;
+  if (!pieces) {
+    for (const { box } of order) paintIn3d(ctx, box, root, within);
+    return;
+  }
+  for (const { index, parts } of pieces) {
+    if (!parts) {
+      paintIn3d(ctx, items[index], root, within);
       continue;
     }
-    if (
-      within.lifted?.has(box) ||
-      within.captured?.has(box) ||
-      COLLAPSED_CELLS.has(box) ||
-      CLAMPED.has(box)
-    ) {
-      continue;
+    ctx.save();
+    ctx.beginPath!();
+    for (const part of parts) {
+      part.forEach(([x, y], i) => {
+        if (i) ctx.lineTo!(x + options.originX, y + options.originY);
+        else ctx.moveTo!(x + options.originX, y + options.originY);
+      });
+      if (part.length) ctx.closePath!();
     }
-    const matrix = placed3d(box);
-    if (matrix && typeof ctx.transform !== 'function') continue;
-    // painted by the root, past the boxes it is in, so cut by what of
-    // theirs would have cut it there
-    const pushed = pushContextClips(ctx, box, root, within);
+    ctx.clip!();
     try {
-      if (!matrix) paintBox(ctx, box, within);
-      else paintThrough(ctx, box, within, matrix, null);
+      paintIn3d(ctx, items[index], root, within);
     } finally {
-      for (let i = 0; i < pushed; i += 1) ctx.restore();
+      ctx.restore();
     }
   }
+}
+
+/** One of the boxes a 3D rendering context sorts, or its root, painted
+ *  where it is in the order (`paint3d`). */
+function paintIn3d(
+  ctx: PaintContext,
+  box: Box,
+  root: Box,
+  within: PaintOptions,
+): void {
+  if (box === root) {
+    if (turns(root)) paintTransformed(ctx, root, within);
+    else paintBox(ctx, root, within);
+    return;
+  }
+  if (
+    within.lifted?.has(box) ||
+    within.captured?.has(box) ||
+    COLLAPSED_CELLS.has(box) ||
+    CLAMPED.has(box)
+  ) {
+    return;
+  }
+  const matrix = placed3d(box);
+  if (matrix && typeof ctx.transform !== 'function') return;
+  // painted by the root, past the boxes it is in, so cut by what of
+  // theirs would have cut it there
+  const pushed = pushContextClips(ctx, box, root, within);
+  try {
+    if (!matrix) paintBox(ctx, box, within);
+    else paintThrough(ctx, box, within, matrix, null);
+  } finally {
+    for (let i = 0; i < pushed; i += 1) ctx.restore();
+  }
+}
+
+/** Where a box of a 3D rendering context draws, for the order it is painted
+ *  in (`paintOrder`): the corners of its border box where it draws one, and
+ *  of what it holds in its own plane, through all it is drawn through. Null
+ *  where it draws nothing there, as the box around a cube's faces does. */
+function planeOf(box: Box, hoisted: ReadonlySet<Box>): Plane | null {
+  const ink = backHidden(box) ? null : planeInk(box, hoisted);
+  if (!ink) return null;
+  const m = drawn4(box);
+  const corners = (r: Rect): Corner[] =>
+    [
+      [r.x, r.y],
+      [r.x + r.width, r.y],
+      [r.x + r.width, r.y + r.height],
+      [r.x, r.y + r.height],
+    ].map(([x, y]) => [
+      m[0] * x + m[4] * y + m[12],
+      m[1] * x + m[5] * y + m[13],
+      m[2] * x + m[6] * y + m[14],
+      m[3] * x + m[7] * y + m[15],
+    ]);
+  return { corners: corners(ink), reach: corners(union(ink, ownBounds(box))) };
+}
+
+function planeInk(box: Box, hoisted: ReadonlySet<Box>): Rect | null {
+  if (box.style.opacity <= 0) return null;
+  const style = box.style;
+  let ink: Rect | null =
+    !hidden(box) &&
+    (drawsOwn(box) ||
+      box.kind === 'replaced' ||
+      !!box.marker ||
+      style.boxShadow !== null ||
+      (style.outlineStyle !== 'none' && style.outlineWidth > 0) ||
+      (box.lines?.length ?? 0) > 0)
+      ? { x: box.x, y: box.y, width: box.width, height: box.height }
+      : null;
+  for (const child of box.children) {
+    if (hoisted.has(child) || child.topLayer || drawsNothing(child)) continue;
+    // one that hands the context on holds boxes that are sorted for
+    // themselves, which its bounds take in
+    const own =
+      preserves3d(child) && !placedMatrix(child)
+        ? planeInk(child, hoisted)
+        : child.boundsWidth > 0 && child.boundsHeight > 0
+          ? {
+              x: child.boundsX,
+              y: child.boundsY,
+              width: child.boundsWidth,
+              height: child.boundsHeight,
+            }
+          : null;
+    if (own) ink = ink ? union(ink, own) : own;
+  }
+  return ink;
 }
 
 /**
