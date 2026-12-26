@@ -8035,7 +8035,7 @@ function paintContent(
     // classic ones have room of their own that nothing else draws in, under
     // whatever transform the box is painted through, which the context is
     // under here with the clips around the box
-    if (options.classicBars && ctx.save && ctx.restore) {
+    if (options.classicBars) {
       bars.painted.add(box);
       drawBars(
         ctx,

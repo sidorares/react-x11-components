@@ -221,23 +221,20 @@ test('vw and vh leave out the bars the viewport always has, and count the ones t
     const { el } = await renderScrolled(
       `<!doctype html><style>html{${style}}body{margin:0}` +
         '#u{position:absolute;width:100vw;height:100vh}' +
-        '@media(min-width:400px){#u{border-left:1px solid}}</style>' +
-        `<div id="u"></div><div style="height:${height}px"></div>`,
+        '#m{position:absolute;width:0;height:0}' +
+        '@media(min-width:400px){#m{width:1px}}</style>' +
+        '<div id="u"></div><div id="m"></div>' +
+        `<div style="height:${height}px"></div>`,
       200,
       400,
       CLASSIC,
     );
-    const {
-      width,
-      height: tall,
-      borderLeft,
-    } = boxOf(el, 'u') as unknown as {
-      width: number;
-      height: number;
-      borderLeft: number;
-    };
+    const rect = (id: string) =>
+      el.elementRect(findById(el.document, id) as never)!;
+    const { width, height: tall } = rect('u');
+    const matched = rect('m').width;
     cleanup();
-    return [width - borderLeft, tall, borderLeft];
+    return [width, tall, matched];
   };
   assert.deepEqual(await unit(''), [400, 200, 1], 'one that comes and goes');
   assert.deepEqual(
