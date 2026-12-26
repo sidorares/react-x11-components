@@ -35225,7 +35225,7 @@ function normalLineOf(fonts: FontsLike, face: MetricFace): number | null {
   const { family, size, weight, style } = face;
   try {
     const line = faceLineHeight(
-      fonts.match(family, { size, weight, style }).metrics(size),
+      fonts.match(family, { size, weight, style }).metrics(size, true),
     );
     return line > 0 ? line : null;
   } catch {
@@ -35271,7 +35271,7 @@ function xHeightOf(
   try {
     const metrics = fonts
       .match(family, { size, weight, style })
-      .metrics(size) as {
+      .metrics(size, true) as {
       xHeight?: number | null;
       capHeight?: number | null;
       ascent?: number;

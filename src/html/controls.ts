@@ -55,7 +55,7 @@ import { invert, mapRect, matrixOf } from './css/transform.js';
 import { heldBack, heldShift, placedMatrix } from './layout/block.js';
 import type { Box, BoxTree, ReplacedKind } from './layout/boxes.js';
 import { transformText } from './layout/boxes.js';
-import { lineHeightMultiplier, lineHeightOf } from './layout/inline.js';
+import { lineHeightOf, widgetLineHeight } from './layout/inline.js';
 import { frameOf } from './layout/writing.js';
 import type { FontsLike } from './layout/inline.js';
 import {
@@ -319,11 +319,12 @@ export interface BareField {
   /**
    * A `<textarea>`'s: the multiple of its font's natural line its
    * `line-height` comes to, as the document's own text is set at it
-   * (`lineHeightMultiplier`), handed to the widget as its `lineHeight`.
+   * (`widgetLineHeight`), handed to the widget as its `lineHeight`.
    * A code editor lays its field over the `<pre>` it highlights, the two
    * in one `line-height`, and the field's caret and selection are on the
-   * `<pre>`'s lines only where its lines are as far apart. Missing at
-   * `normal`, the font's own.
+   * `<pre>`'s lines only where its lines are as far apart. Missing where
+   * that is the font's own, as `normal` is where the document's lines are
+   * not measured in whole pixels.
    */
   lineHeight?: number;
   /** @deprecated The rect's own `fontFamily`, which every rect carries. */
@@ -574,10 +575,7 @@ export function controlRectsOf(
           fill: inkColor(box.style.textFillColor, box.style.color),
         }),
         ...(box.replaced === 'textarea' &&
-          fonts &&
-          box.style.lineHeight !== 'normal' && {
-            lineHeight: lineHeightMultiplier(fonts, box.style),
-          }),
+          fonts && { lineHeight: widgetLineHeight(fonts, box.style) }),
         fontFamily: box.style.fontFamily,
         fontSize: box.style.fontSize,
         ...(box.replaced === 'select' && {

@@ -10749,6 +10749,19 @@ Letters spaced apart take no optional ligature, which comes between the two (CSS
 ntk turns `liga`, `clig`, `dlig` and `hlig` off under whatever features it is handed, so what it is handed says so: `featuresOf` writes 0 for each `font-variant-ligatures` turned on, and `unligated` for each a face's rule did, and only the style's `font-feature-settings` puts one back.
 **Anything new that hands a letter-spaced run features asks `OPTIONAL_LIGATURES` first.**
 
+**A face's line metrics are whole pixels, and a face is asked for them so**
+(`metrics(size, true)`, and `wholePixelMetrics` on every layout, which
+`fontAxes` adds; sidorares/ntk#601, in 8.31.0). Blink rounds a font's
+ascent, descent and line gap each to a device pixel and takes their sum for
+`line-height: normal`, a rule's overrides rounded with them (`ruledLine`).
+An engine that takes neither answers its own metrics and lays out by them,
+so nothing here asks which engine it is. **Anything new that reads an
+ascent, a descent or a line height for a line asks with `true`**, or it
+stands a fraction of a pixel off the text the engine set; what reads a
+width, an aspect or a height of a letter need not. And **a multiple handed
+to a widget of core's is `widgetLineHeight`'s**, since core sets its own
+text by the metrics as they are.
+
 **A font-relative length in what picks a face is the parent's font's**
 (`FONT_PARENT_UNITS`, `ctxFont`; w3c/csswg-drafts#8169): `font-weight`,
 `font-style`, `font-stretch`, `font-size-adjust` and the two settings read

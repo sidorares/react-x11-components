@@ -10874,6 +10874,11 @@ A paragraph holding either is laid out a line at a time.
 A box whose own line height is less keeps the paragraph's multiple of its
 font's natural one, which in a font with taller lines than the paragraph's — a
 `<code>` in Menlo beside Helvetica — is a little more than CSS gives it.
+A face's ascent, descent and line gap are each a whole pixel of the display,
+and a line of `line-height: normal` is their sum, as Blink rounds a font's: a
+line of 16px Times is 18px tall, where the face's own metrics come to 18.4.
+That is ntk's text engine, on X11 and Wayland, from the release that rounds
+them; CoreText's and DirectWrite's lines are the faces' own.
 A line's half-leading is floored above its text, as Blink floors it, on every
 line of a paragraph: one whose lines in other fonts would move by different
 amounts is laid out a line at a time rather than keep the text engine's

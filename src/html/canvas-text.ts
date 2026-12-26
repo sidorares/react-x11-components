@@ -359,7 +359,7 @@ export class CanvasText {
   ): FontLengths {
     const face = { ...fontOf(style), size };
     const matched = fonts.match(face.family ?? '', face);
-    let { ascent, descent } = matched.metrics(size);
+    let { ascent, descent } = matched.metrics(size, true);
     const file = fileLengths(matched as FileFace);
     if (file?.ascent !== undefined && file.descent !== undefined) {
       ascent = file.ascent * size;

@@ -49,7 +49,7 @@ import {
   selectedOptions,
 } from '../../src/html/form.js';
 import { isTransparent, parseColor } from '../../src/html/css/values.js';
-import { lineHeightMultiplier } from '../../src/html/layout/inline.js';
+import { widgetLineHeight } from '../../src/html/layout/inline.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
 import {
   FONTS,
@@ -1163,13 +1163,20 @@ metric(
     const rectOf = (id: string) =>
       rects.find((r) => r.element.attribs.id === id)!;
     const box = boxOf(el, 'lined') as unknown as {
-      style: Parameters<typeof lineHeightMultiplier>[1];
+      style: Parameters<typeof widgetLineHeight>[1];
     };
     const fonts = (node as unknown as { app: { fonts: FontsLike } }).app.fonts;
-    const multiple = lineHeightMultiplier(fonts, box.style);
+    const multiple = widgetLineHeight(fonts, box.style)!;
+    // its own lines are a whole number of pixels in the document, which the
+    // widget's own are not
+    const normal = widgetLineHeight(fonts, {
+      ...box.style,
+      lineHeight: 'normal',
+      lineHeightIsLength: false,
+    });
     assert.ok(multiple > 1, `23px is more than 16px monospace's own line`);
     assert.strictEqual(rectOf('lined').bare?.lineHeight, multiple);
-    assert.strictEqual(rectOf('plain').bare?.lineHeight, undefined, 'normal');
+    assert.strictEqual(rectOf('plain').bare?.lineHeight, normal, 'normal');
     assert.strictEqual(
       rectOf('field').bare?.lineHeight,
       undefined,
@@ -1182,7 +1189,7 @@ metric(
     );
     assert.strictEqual(
       (plain as unknown as { style: { lineHeight?: number } }).style.lineHeight,
-      undefined,
+      normal,
     );
     // and the widget's lines are the page's 23px apart (react-x11 2.56.1)
     const lines = (

@@ -334,9 +334,12 @@ function adjustedByFace(
 
 /** `engine`, laying each run out in the family list, at the axis values
  *  and at the size `faces` gives its family list, weight, slant and width,
- *  and answering a face's metrics as its rule has them. */
+ *  and answering a face's metrics as its rule has them. Its lines are
+ *  measured in whole pixels, as every line metric this document asks a face
+ *  for is (`FontsLike.match`'s `metrics`). */
 export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
-  const laid = withLayout(engine, (given, style, options) => {
+  const laid = withLayout(engine, (given, style, asOptions) => {
+    const options = { ...asOptions, wholePixelMetrics: true };
     if (!Array.isArray(given)) return engine.layout(given, style, options);
     const ranged = faces.ranged;
     let content = given;
@@ -548,16 +551,11 @@ function linedLayout(
         weight: first.weight ?? style.weight,
         style: first.style ?? style.style,
       })
-      .metrics(size);
+      .metrics(size, true);
   } catch {
     return engine.layout(runs, style, options);
   }
-  const ascent = rule.ascent === null ? own.ascent : rule.ascent * size;
-  const descent = rule.descent === null ? own.descent : rule.descent * size;
-  const gap =
-    rule.lineGap === null
-      ? (own.lineGap ?? own.leading ?? 0)
-      : rule.lineGap * size;
+  const { ascent, descent, gap } = ruledLine(own, rule, size, true);
   const natural = naturalOf(own);
   const wanted = ascent + descent + (Number.isFinite(gap) ? gap : 0);
   if (!(natural > 0)) return engine.layout(runs, style, options);
@@ -595,6 +593,29 @@ function numeric(weight: unknown): number {
 
 type Face = ReturnType<FontsLike['match']>;
 
+/** A face's line metrics at `size` with those a rule overrides in place of
+ *  its own, each a fraction of that size (CSS Fonts 4, 11.1): a whole pixel
+ *  where whole ones are asked for and the engine's own are, as Blink rounds
+ *  a font's metrics after it overrides them. */
+function ruledLine(
+  own: FaceMetrics,
+  rule: FaceRuleMetrics,
+  size: number,
+  whole: boolean | undefined,
+): { ascent: number; descent: number; gap: number } {
+  const rounds =
+    whole && Number.isInteger(own.ascent) && Number.isInteger(own.descent);
+  const of = (part: number | null, its: number): number => {
+    if (part === null) return its;
+    return rounds ? Math.round(part * size) : part * size;
+  };
+  return {
+    ascent: of(rule.ascent, own.ascent),
+    descent: of(rule.descent, own.descent),
+    gap: of(rule.lineGap, own.lineGap ?? own.leading ?? 0),
+  };
+}
+
 /** A face that answers its metrics as a rule has them: its own at the size
  *  scaled, each the rule overrides a fraction of that size, and the line
  *  height theirs together. */
@@ -605,20 +626,14 @@ function withMetrics(face: Face, rule: FaceRuleMetrics): Face {
         const value: unknown = Reflect.get(target, key, target);
         return typeof value === 'function' ? value.bind(target) : value;
       }
-      return (size: number): FaceMetrics => {
+      return (size: number, whole?: boolean): FaceMetrics => {
         const scaled = size * rule.scale;
-        const own = target.metrics(scaled);
+        const own = target.metrics(scaled, whole);
         // a face its rule only scales has the lines it has at that size
         if (rule.ascent === null && rule.descent === null) {
           if (rule.lineGap === null) return own;
         }
-        const ascent = rule.ascent === null ? own.ascent : rule.ascent * scaled;
-        const descent =
-          rule.descent === null ? own.descent : rule.descent * scaled;
-        const gap =
-          rule.lineGap === null
-            ? (own.lineGap ?? own.leading ?? 0)
-            : rule.lineGap * scaled;
+        const { ascent, descent, gap } = ruledLine(own, rule, scaled, whole);
         return {
           ...own,
           ascent,

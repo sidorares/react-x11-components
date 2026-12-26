@@ -1960,6 +1960,57 @@ metric(
 );
 
 metric(
+  "a line is measured by its face's metrics as whole pixels, whatever measures it",
+  async () => {
+    // Blink rounds a font's ascent, descent and line gap each to a pixel and
+    // sums them for `line-height: normal`, so a page of 16px Times has lines
+    // 18px apart where the face's own come to 18.4 (react-x11's ntk, 8.31)
+    const { result, node } = await render(
+      '<style>body{margin:0}div{margin:0;width:200px}' +
+        '#a,#lh{font:13px sans-serif}#b{font:17px sans-serif}' +
+        '#fixed{font:13px/30px sans-serif}#lh{height:1lh}</style>' +
+        '<div id="a">one<br>two<br>three</div><div id="b">one</div>' +
+        '<div id="fixed">one <i id="in">two</i></div><div id="lh"></div>',
+    );
+    const el = view(node);
+    await act();
+    const fonts = (result.app as unknown as { fonts: FontsLike }).fonts;
+    const rounded = (size: number) => {
+      const own = fonts
+        .match('sans-serif', { size, weight: 400, style: 'normal' })
+        .metrics(size);
+      const ascent = Math.round(own.ascent);
+      const descent = Math.round(own.descent);
+      const line = ascent + descent + Math.round(own.lineGap ?? 0);
+      return { own: faceLineHeight(own), ascent, descent, line };
+    };
+    const small = rounded(13);
+    const large = rounded(17);
+    assert.ok(
+      Math.abs(small.own - small.line) > 0.01,
+      `the face's own lines are not whole: ${small.own}`,
+    );
+    const height = (id: string) =>
+      el.elementRect(findById(el.document, id)!)!.height;
+    assert.strictEqual(height('a'), small.line * 3, 'three lines');
+    assert.strictEqual(height('b'), large.line, 'at another size');
+    assert.strictEqual(height('lh'), small.line, 'and an lh');
+    assert.strictEqual(
+      height('in'),
+      small.ascent + small.descent,
+      "an inline box's content area",
+    );
+    const [line] = linesOf(el, 'fixed');
+    assert.strictEqual(line.height, 30);
+    assert.strictEqual(
+      line.baseline,
+      small.ascent + Math.floor((30 - small.ascent - small.descent) / 2),
+      'and its half-leading',
+    );
+  },
+);
+
+metric(
   "a face that states no lineHeight sets `line-height: normal` from its ascent, descent and gap, as react-x11's Windows engine states them",
   async () => {
     // DirectWrite's face metrics are an ascent, a descent and a line gap,

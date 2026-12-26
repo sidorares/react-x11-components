@@ -332,12 +332,12 @@ export function emphasisRoom(fonts: FontsLike, run: DocumentRun): EmphasisRoom {
   try {
     const own = fonts
       .match(run.family ?? '', options as never)
-      .metrics(options.size);
+      .metrics(options.size, true);
     face = { ascent: own.ascent, descent: own.descent };
     // the line the mark is set on, an annotation's strut (`strutOf`)
     const small = fonts
       .match(run.family ?? '', { ...options, size } as never)
-      .metrics(size) as FaceMetrics;
+      .metrics(size, true) as FaceMetrics;
     height = faceLineHeight(small);
     baseline = ascentOnLine(small.ascent, small.descent, height);
     // and the face that sets the mark, where it is another: an annotation's
@@ -529,6 +529,10 @@ export interface FontsLike {
        *  holds it. What a paragraph's lines are laid out with; ntk's, from
        *  8.16.1, which an engine without it leaves at the advances' sum. */
       fit?: 'items';
+      /** Its lines measured by their faces' metrics as whole pixels, as
+       *  `metrics(size, true)` answers them: ntk's, from 8.31.0. Every
+       *  layout of a document asks for it (`fontAxes`). */
+      wholePixelMetrics?: boolean;
       /** The lines set to fill `maxWidth` at their word separators, after
        *  they are broken: `true`, every line but the paragraph's last and
        *  each a forced break ends; `'last'`, only those; `'all'`, every
@@ -547,7 +551,13 @@ export interface FontsLike {
     family: string,
     style: Record<string, unknown>,
   ): {
-    metrics(size: number): FaceMetrics;
+    /** A face's metrics at a size. With `whole`, which is how this
+     *  document's lines ask for them, the ascent, the descent and the line
+     *  gap are each a whole pixel and the line height their sum, as Blink
+     *  rounds a font's (`SimpleFontData::PlatformInit`): ntk's, from
+     *  8.31.0. An engine without it answers them as they are, and lays its
+     *  lines out by the same (`wholePixelMetrics`). */
+    metrics(size: number, whole?: boolean): FaceMetrics;
   };
 }
 
@@ -8522,7 +8532,7 @@ function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
           weight: style.fontWeight,
           style: style.fontStyle,
         })
-        .metrics(size);
+        .metrics(size, true);
       extent = { ascent: m.ascent, descent: m.descent };
     } catch {
       extent = { ascent: size * 0.8, descent: size * 0.2 };
@@ -12847,6 +12857,38 @@ export function lineHeightMultiplier(
 }
 
 /**
+ * The multiple of its face's line a widget of core's sets a style's lines
+ * at, or undefined for that line itself. Core's own text is measured by the
+ * face's metrics as they are, where the document's are whole pixels, so
+ * this is not `lineHeightMultiplier`: a code editor's `<textarea>` over the
+ * `<pre>` it highlights would fall behind it by a fraction a line, at
+ * `line-height: normal` as much as at any other.
+ */
+export function widgetLineHeight(
+  fonts: FontsLike,
+  style: ComputedStyle,
+): number | undefined {
+  const size = style.fontSize;
+  let own: number;
+  try {
+    own = faceLineHeight(
+      fonts
+        .match(style.fontFamily, {
+          size,
+          weight: style.fontWeight,
+          style: style.fontStyle,
+        })
+        .metrics(size),
+    );
+  } catch {
+    return undefined;
+  }
+  if (!(own > 0)) return undefined;
+  const times = lineHeightOf(fonts, style) / own;
+  return Math.abs(times - 1) < 1e-6 ? undefined : Math.max(1e-4, times);
+}
+
+/**
  * The font's natural line height in a style, which CSS's number form is
  * converted against. Kept per font manager per style, like a space's
  * advance: a pass asks once a paragraph — 8,800 times at 600 KB — and on
@@ -12877,7 +12919,7 @@ function naturalLineHeight(fonts: FontsLike, style: ComputedStyle): number {
         weight: style.fontWeight,
         style: style.fontStyle,
       });
-      height = faceLineHeight(font.metrics(style.fontSize));
+      height = faceLineHeight(font.metrics(style.fontSize, true));
     } catch {
       height = style.fontSize * 1.2;
     }
