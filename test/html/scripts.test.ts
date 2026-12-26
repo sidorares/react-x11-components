@@ -34083,6 +34083,36 @@ test("a frame put in with a javascript: src runs it before the page's load, and 
   );
 });
 
+test("what a frame of the page's origin posts it is the page's own: a rectangle, a file, a blob, image data, in what holds them", async () => {
+  // HTML 2.7.9 (WPT's intersection-observer/same-origin-grand-child-iframe,
+  // which posts an entry's rectangles): each was no class of the page's,
+  // and a DataCloneError
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe src="in.html"></iframe><script>' +
+      'onmessage = async function (e) { var d = e.data, r = d.rects;' +
+      '  document.getElementById("out").textContent = [r[0] instanceof DOMRectReadOnly, r[0] === r[1], r[0].width, r[0].bottom,' +
+      '    d.file instanceof File, d.file.name, d.file.type, await d.file.text(), d.blob instanceof Blob, d.blob.size,' +
+      '    d.image instanceof ImageData, d.image.width, d.image.data[1], d.point instanceof DOMPoint, d.failed].join("|"); };' +
+      '</script>',
+    {
+      'in.html':
+        '<script>var rect = DOMRectReadOnly.fromRect({ x: 1, y: 2, width: 3, height: 4 }), failed = "";' +
+        'try { parent.postMessage({ node: document.body || document.documentElement }, "*"); } catch (x) { failed = x.name; }' +
+        'var image = new ImageData(2, 1); image.data[1] = 9;' +
+        'parent.postMessage({ rects: [rect, rect], file: new File(["hi"], "a.txt", { type: "text/plain" }),' +
+        '  blob: new Blob(["four"]), image: image, point: new DOMPoint(1, 2), failed: failed }, "*");</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'true|true|3|6|true|a.txt|text/plain|hi|true|4|true|2|9|true|DataCloneError',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's window's postMessage throws what it throws as that window's own errors", async () => {
   // WPT's postMessage_invalid_targetOrigin and _dup_transfer_objects: the
   // method is the frame's window's, so its exceptions are of its realm

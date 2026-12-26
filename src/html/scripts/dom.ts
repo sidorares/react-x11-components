@@ -22114,6 +22114,7 @@ export function installDom(
           streams,
           streamOuts.map((out) => out.kind),
           streamWires,
+          clonedAcross,
         );
       } catch (error) {
         for (const out of outs) out.abort();
@@ -48413,6 +48414,9 @@ export function installDom(
    *  that realm says a frame, an audio data or a chunk of its own is, as
    *  `partsOf` has it, or null for what is none. */
   let foreignCodecs: ((value: Any) => Any) | null = null;
+  /** The same of a platform object that a clone keeps, as `clonedAcross`
+   *  writes it. */
+  let foreignClone: ((value: Any) => Any) | null = null;
   /** The most of a page's own buffer a module keeps a copy of (`compiled`):
    *  one larger is posted nowhere, rather than held twice. */
   const WASM_KEPT = 16 * 1024 * 1024;
@@ -48685,10 +48689,16 @@ export function installDom(
     } else if (tag === 'Object') {
       out = {};
     } else {
-      throw new DOMException(
-        `${tag} object could not be cloned.`,
-        'DataCloneError',
-      );
+      // an object of another realm of this page's, whose slots are that
+      // realm's to read: a frame's `parent.postMessage({ file })`
+      const own = foreignClone?.(value);
+      if (typeof own !== 'string') {
+        throw new DOMException(
+          `${tag} object could not be cloned.`,
+          'DataCloneError',
+        );
+      }
+      out = deserializeClone(own);
     }
     seen.set(value, out);
     if (Array.isArray(value) || tag === 'Object') {
@@ -49757,6 +49767,19 @@ export function installDom(
     }
     return { data: remake(parsed, byWire, across), ports: [] };
   };
+  /** A platform object of this realm's that a clone keeps, written out for
+   *  another realm of the page to make its own of (`foreignClone`): its
+   *  classes are not that one's. Null for any other. */
+  const clonedAcross = (value: Any): string | null =>
+    value instanceof Blob ||
+    value instanceof FileList ||
+    value instanceof ImageData ||
+    value instanceof ImageBitmap ||
+    CRYPTO.isKey(value) ||
+    storageHandles?.is(value) ||
+    GEOMETRY.serialize(value)
+      ? serializeClone(value)
+      : null;
   /** What a `BroadcastChannel`'s message is read across: no wire, and an
    *  agent cluster to compare a module's with, as a realm's (`r`) or, in a
    *  worker, a thread's, whose cluster is its owner's. */
@@ -76740,6 +76763,7 @@ export function installDom(
       streams?: Any,
       streamKinds?: Any,
       streamWires?: Any,
+      cloneOf?: Any,
     ) => {
       const across = realmAcross(Number(from));
       const seen = new Map<Any, Any>();
@@ -76789,14 +76813,17 @@ export function installDom(
       // of this one's agent cluster
       const before = foreignWasm;
       const beforeCodecs = foreignCodecs;
+      const beforeClone = foreignClone;
       foreignWasm = typeof wasmOf === 'function' ? wasmOf : null;
       foreignCodecs = typeof codecsOf === 'function' ? codecsOf : null;
+      foreignClone = typeof cloneOf === 'function' ? cloneOf : null;
       let data: Any;
       try {
         data = structuredCopy(message, seen);
       } finally {
         foreignWasm = before;
         foreignCodecs = beforeCodecs;
+        foreignClone = beforeClone;
       }
       tellMessage(data, str(origin), from, ports);
     },
