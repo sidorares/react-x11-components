@@ -62,7 +62,7 @@ import {
 } from '../css/filter.js';
 import type { FilterStep } from '../css/filter.js';
 import { compileFilter } from '../css/svg-filter.js';
-import { trustworthy } from '../fetch-metadata.js';
+import { DOCUMENT_ACCEPT, trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
 import { inEncoding } from '../url.js';
@@ -1111,6 +1111,16 @@ const NOT_MODULE_DESTINATIONS = new Set([
   'video',
   'webidentity',
   'xslt',
+]);
+
+/** The attributes of a `<link>` that say what it preloads or prefetches. */
+const LINK_FETCH_ATTRIBUTES = new Set([
+  'rel',
+  'href',
+  'as',
+  'type',
+  'media',
+  'crossorigin',
 ]);
 
 /** A request's preload key (HTML 4.6.7.12): what a preload and the request
@@ -7269,7 +7279,7 @@ export class DomHost {
       if (node.name === 'link') {
         if (this._linksAsked.has(node)) continue;
         this._linksAsked.add(node);
-        this._preloadLink(node);
+        this._preloadLink(node, true);
       } else this._parsedLinks(node.children);
     }
   }
@@ -19154,8 +19164,19 @@ export class DomHost {
         attributeName: name!,
         oldValue,
       });
-      if (target instanceof Element)
+      if (target instanceof Element) {
         this._renderBlocking.changed(target, name!);
+        // a link that comes to name something else fetches that (HTML
+        // 4.6.7.12 to 4.6.7.15, "the appropriate times to fetch and process
+        // this type of link")
+        if (
+          target.name === 'link' &&
+          LINK_FETCH_ATTRIBUTES.has(name!) &&
+          this._inDocument(target)
+        ) {
+          this._preloadLink(target, true);
+        }
+      }
       // a frame's `name` set is its navigable's name (HTML 4.8.5)
       if (
         name === 'name' &&
@@ -24686,6 +24707,9 @@ export class DomHost {
     }
   }
 
+  /** What each `<link>` last fetched here (`_preloadLink`). */
+  private readonly _linkFetches = new WeakMap<Element, string>();
+
   /**
    * A `<link rel=preload>` or `modulepreload` a page's script put in, of
    * anything but what `<Html>` asks for itself and tells of (`preloadKind`:
@@ -24695,9 +24719,20 @@ export class DomHost {
    * here. A page's loader can wait on it before it puts the script in, as
    * Squoosh's does: with neither told, its editor never loaded.
    */
-  private _preloadLink(el: Element): void {
+  private _preloadLink(
+    el: Element,
+    /** One asked for before, where what it asks for may have changed: the
+     *  same thing is asked for once. */
+    again = false,
+  ): void {
     const { rel, href } = el.attribs;
     if (!rel || !href || isForeign(el) || preloadKind(el)) return;
+    const asks = (kind: string, url: string): boolean => {
+      const key = `${kind} ${el.attribs.crossorigin ?? '-'} ${url}`;
+      const same = again && this._linkFetches.get(el) === key;
+      this._linkFetches.set(el, key);
+      return !same;
+    };
     const prefetch = /(?:^|\s)prefetch(?:\s|$)/i.test(rel);
     const dictionary = /(?:^|\s)compression-dictionary(?:\s|$)/i.test(rel);
     if (
@@ -24720,7 +24755,7 @@ export class DomHost {
       // `load` or `error`. One whose URL does not parse asks for nothing
       // and is told nothing, against its own document's base
       const url = this._resolve(href, el, true);
-      if (!url) return;
+      if (!url || !asks('dictionary', url)) return;
       void this._fetchDictionary(
         url,
         el.attribs.crossorigin,
@@ -24731,18 +24766,22 @@ export class DomHost {
     if (prefetch) {
       // a prefetch is the document's own request, held to its policies and
       // to Mixed Content at each hop as a `fetch` is (HTML 4.6.7.15; Fetch's
-      // destination "", no-cors): it is heard of by its `load` or `error`
-      let url: string;
-      try {
-        url = this._resolve(href);
-      } catch {
-        return;
-      }
+      // destination "", no-cors): it is heard of by its `load` or `error`.
+      // One whose URL does not parse asks for nothing and is told nothing
+      const url = this._resolve(href, null, true);
+      if (!url || !asks('prefetch', url)) return;
       const cors = el.attribs.crossorigin;
       this._timedFetch({
         url,
         method: 'GET',
-        headers: [],
+        // for a navigation as much as for the document, so it asks for what
+        // one does, and says what it is (Fetch 4.5, "HTTP-network-or-cache
+        // fetch": a request of the `prefetch` initiator)
+        headers: [
+          ['accept', DOCUMENT_ACCEPT],
+          ['sec-purpose', 'prefetch'],
+        ],
+        uaHeaders: ['accept', 'sec-purpose'],
         body: null,
         // a potential-CORS request, by its `crossorigin` (HTML 4.6.7.15)
         mode: cors !== undefined ? 'cors' : 'no-cors',
@@ -24756,12 +24795,10 @@ export class DomHost {
         destination: '',
         initiator: 'link',
       }).then(
+        // anything but a network error, a 404 as much as a 200
         (response) => {
           release(response);
-          const { status } = response;
-          tell(
-            status === 0 || (status >= 200 && status < 300) ? 'load' : 'error',
-          );
+          tell('load');
         },
         () => tell('error'),
       );
@@ -24775,12 +24812,11 @@ export class DomHost {
     if (!/(?:^|\s)modulepreload(?:\s|$)/i.test(rel)) {
       const as = hostPreload(el);
       if (!as) return;
-      let url: string;
-      try {
-        url = this._resolve(href);
-      } catch {
-        return;
-      }
+      // nor of a `media` the document's environment does not match
+      const media = el.attribs.media?.trim();
+      if (media && !this._handle.matchMedia(media)) return;
+      const url = this._resolve(href, null, true);
+      if (!url || !asks(as, url)) return;
       const cors = el.attribs.crossorigin;
       const withCredentials =
         cors !== undefined && cors.toLowerCase() === 'use-credentials';
@@ -24810,7 +24846,8 @@ export class DomHost {
       // where one of the same key is on its way already, this is the one
       // a request takes, and that one's response goes
       this._preloads.get(key)?.then(release, () => {});
-      this._preloads.set(key, made);
+      // a blob URL is read again by what asks for it, with no network
+      if (!/^blob:/i.test(url)) this._preloads.set(key, made);
       made.then(
         (response) => {
           const { status } = response;
@@ -24831,12 +24868,8 @@ export class DomHost {
     }
     // one whose `media` holds nowhere is no preload (`hostPreload`)
     if (sheetConditions(el.attribs.media ?? '') === false) return;
-    let url: string;
-    try {
-      url = this._resolve(href);
-    } catch {
-      return;
-    }
+    const url = this._resolve(href, null, true);
+    if (!url || !asks('module', url)) return;
     // into the realm's module map, where an `import()` of it finds it, and
     // the two are one fetch
     const preload = this.entries?.preloadModule;
@@ -24886,6 +24919,14 @@ export class DomHost {
   /** A request the document makes for a link, timed as a page's `fetch`
    *  is, so the page reads its resource timing entry (`_markTiming`). */
   private _timedFetch(request: PageRequest): Promise<FetchResponse> {
+    // no network has a blob URL: it is what it names as the request is made,
+    // which a page may revoke straight after (Fetch 4.2, "blob")
+    if (/^blob:/i.test(request.url)) {
+      const held = this._blobResponse(request.url);
+      return held
+        ? Promise.resolve(held)
+        : Promise.reject(new TypeError('Failed to fetch'));
+    }
     const clock: ResourceClock = { start: performance.now(), hops: [] };
     return this._fetchFor(request, new AbortController().signal, clock).then(
       (response) => {
