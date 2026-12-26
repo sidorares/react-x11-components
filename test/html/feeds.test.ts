@@ -815,6 +815,7 @@ const events = (doc: { text(id: string): string }) =>
 
 for (const [late, ready] of [
   [0.1, 4],
+  [0.8, 4],
   [3, 1],
 ]) {
   scriptedTest(
