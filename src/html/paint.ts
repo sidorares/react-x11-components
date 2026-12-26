@@ -17882,9 +17882,10 @@ function paintBackgroundImage(
   // far edge is snapped from: snapped from the rounded corner, a cover
   // image at 80% zoom, 403.2px from x 6.4, ended a column short of the
   // box it covers, whose edges are snapped from 6.4 and 409.6 (WPT's
-  // background-image-cover-zoomed-1)
-  const fracX = exactX - x0;
-  const fracY = exactY - y0;
+  // background-image-cover-zoomed-1). None where `space` sets them, from
+  // the area's own edge
+  let fracX = exactX - x0;
+  let fracY = exactY - y0;
   // the tiles that reach the area: from the first at or before its edge
   const across = tileRun(
     repeat[0],
@@ -17906,6 +17907,8 @@ function paintBackgroundImage(
   );
   const { from: fromX, to: toX, step: stepX } = across;
   const { from: fromY, to: toY, step: stepY } = down;
+  if (across.exact) fracX = 0;
+  if (down.exact) fracY = 0;
 
   ctx.save();
   if (ctx.beginPath && ctx.rect && ctx.clip) {
@@ -18023,6 +18026,8 @@ function paintBackgroundImage(
  * holds, the first and last against its edges and the rest spread evenly
  * between — or one, where two do not fit, placed as `background-position`
  * says — and `round`'s tile is already the size that fits (`roundedTile`).
+ * `exact` where the run is `space`'s, which starts at the positioning area's
+ * own edge and not at `start`, which may have been put on a pixel.
  */
 function tileRun(
   mode: RepeatMode,
@@ -18032,7 +18037,7 @@ function tileRun(
   areaEnd: number,
   originStart: number,
   originSize: number,
-): { from: number; step: number; to: number } {
+): { from: number; step: number; to: number; exact?: true } {
   let step = size;
   if (mode === 'space') {
     const fits = Math.floor(originSize / size + 1e-6);
@@ -18046,6 +18051,7 @@ function tileRun(
     from: start - Math.ceil((start - areaStart) / step) * step,
     step,
     to: areaEnd,
+    ...(mode === 'space' && { exact: true as const }),
   };
 }
 
