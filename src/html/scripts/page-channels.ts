@@ -13,6 +13,10 @@ import { nodeModule } from './platform.js';
 export interface ChannelEnd {
   id: number;
   tell(id: number, message: string): void;
+  /** Whether it is a document's in the back-forward cache, or a worker's of
+   *  one, and that document let go of where it is (`evict`). */
+  frozen?(): boolean;
+  evict?(): void;
 }
 const CHANNELS = new Map<string, Set<ChannelEnd>>();
 
@@ -26,7 +30,10 @@ export function closeChannel(key: string, end: ChannelEnd): void {
   if (!ends?.delete(end)) return;
   if (!ends.size) CHANNELS.delete(key);
 }
-/** Each other end of a channel, as a task of its own (HTML 9.5). */
+/** Each other end of a channel, as a task of its own (HTML 9.5). One a
+ *  document in the back-forward cache holds could not hear it, and that
+ *  document is let go of (Chromium and Firefox evict such a page, WPT's
+ *  `back-forward-cache/broadcastchannel/evict-on-message`). */
 export function postChannel(
   key: string,
   from: ChannelEnd,
@@ -34,7 +41,11 @@ export function postChannel(
   later: (fn: () => void) => void,
 ): void {
   for (const end of CHANNELS.get(key) ?? []) {
-    if (end !== from) later(() => end.tell(end.id, message));
+    if (end === from) continue;
+    later(() => {
+      if (end.frozen?.()) end.evict?.();
+      else end.tell(end.id, message);
+    });
   }
 }
 

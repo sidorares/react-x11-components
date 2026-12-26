@@ -339,6 +339,11 @@ export function useFocusStops(options: StopsOptions): Stops {
     }
     const enter = ev.keysym === XK_RETURN || ev.keysym === XK_KP_ENTER;
     const space = ev.keysym === XK_SPACE || ev.codepoint === 32;
+    // a list box's arrows, Page Up and Down, Home and End
+    if (el && forms.listKey(el, ev)) {
+      ev.preventDefault();
+      return;
+    }
     // an option of an open customizable drop-down: the arrows, Home and
     // End walk the picker, Enter and Space choose it, Escape shuts it
     if (el && forms.pickerKey(el, ev.keysym ?? 0, enter || space)) {
