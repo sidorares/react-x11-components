@@ -22685,7 +22685,14 @@ export class DomHost {
    *  of its input, read once what the parse waits for has run. */
   private _frameClose(doc: Document): boolean {
     const into = this._writtenRealms.get(doc);
-    if (into) return into.closeOwn();
+    if (into) {
+      // a script it was written with, still on its way, holds its `load` and
+      // so the page's (HTML 4.8.5, what delays the container document's load
+      // event), until its realm has told the frame's (`frameLoaded`)
+      const frame = this._frameOf.get(doc);
+      if (frame && this._loadsFrame(frame)) this._framesLoading.add(frame);
+      return into.closeOwn();
+    }
     const parser = this._openParsers.get(doc);
     if (!parser) return false;
     const { source, text } = parser;
@@ -23054,6 +23061,8 @@ export class DomHost {
     }
     this._s.realms.add(doc);
     this._framesShown.delete(frame);
+    // its realm tells the frame's `load`, which holds the page's
+    if (this._loadsFrame(frame)) this._framesLoading.add(frame);
     this._s.framesChanged();
     return true;
   }

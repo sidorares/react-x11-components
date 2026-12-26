@@ -57,6 +57,8 @@ const APP = 'https://app.test/';
 const OTHER = 'https://other.test/';
 
 interface Answer {
+  /** How long a script's answer takes. */
+  after?: number;
   body?: string;
   headers?: [string, string][];
 }
@@ -141,9 +143,17 @@ async function scene(
       onResource: (request: ResourceRequest) => {
         out.resources.push(request);
         const found = pages[request.url];
-        return request.kind === 'script' && typeof found === 'string'
-          ? { kind: 'script' as const, text: found }
-          : null;
+        if (request.kind !== 'script' || !found) return null;
+        if (typeof found === 'string') {
+          return { kind: 'script' as const, text: found };
+        }
+        const text = found.body ?? '';
+        // no `settle`, whose `act` begun inside a render stays open for every
+        // test after this one
+        return new Promise((r) => setTimeout(r, found.after ?? 0)).then(() => ({
+          kind: 'script' as const,
+          text,
+        }));
       },
       style: { flexGrow: 1 },
     });
@@ -364,6 +374,30 @@ test("a frame's document a script writes a script into runs it in its own realm 
     'one object, written, two 1, closed 1 true',
   );
   assert.equal(await until(s, 'frame load'), '');
+});
+
+test("the page's load waits for a script it wrote into a frame, and what that writes runs where it is written", async () => {
+  // WPT's document-write/iframe_005
+  const s = await scene(
+    `<iframe id=f></iframe>${script(`
+      const order = ['page'];
+      window.mark = (what) => order.push(what);
+      const d = document.getElementById('f').contentDocument;
+      d.write("<script src='${APP}slow.js'><\\/script>");
+      d.close();
+      order.push('closed');
+      onload = () => console.log('order', order.join(', '));
+    `)}`,
+    {
+      [`${APP}slow.js`]: {
+        after: 150,
+        body:
+          'parent.mark(\'slow\'); document.write("<script>parent.mark(\'written\')</" + "script>");' +
+          "parent.mark('after');",
+      },
+    },
+  );
+  assert.equal(await until(s, 'order'), 'page, closed, slow, written, after');
 });
 
 test("a frame's about:blank a script wrote a script into keeps the page's policies, its address moved or not", async () => {
