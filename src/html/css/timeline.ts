@@ -58,6 +58,7 @@ import {
   willChangeOf,
 } from './style.js';
 import type { ComputedStyle, TimelineRef, WritingMode } from './style.js';
+import { PASSIVE } from './passive-properties.js';
 import { mixRegistered, mixesRegistered } from './registered-mix.js';
 import { colorEnd, colorFieldsOf } from './values.js';
 import { CustomProps } from './vars.js';
@@ -1456,14 +1457,17 @@ export class AnimationTimeline {
     // whether the other half of a field's longhand (`HALVES`) does not
     // interpolate between where it is and where it goes, which makes the
     // longhand one that does not
-    const halfSteps = (field: string, from: unknown): boolean => {
-      const half = HALVES[field];
-      if (half === undefined) return false;
-      const to = fieldOf(a, half);
-      return (
-        !same(from, to) && interpolateField(half, from, to, 0.5) === undefined
-      );
-    };
+    const halfSteps = (
+      field: string,
+      fromOf: (half: string) => unknown,
+    ): boolean =>
+      HALVES[field]?.some((half) => {
+        const from = fromOf(half);
+        const to = fieldOf(a, half);
+        return (
+          !same(from, to) && interpolateField(half, from, to, 0.5) === undefined
+        );
+      }) ?? false;
     // the longhands told by a transition made now, each once: two fields may
     // be one longhand's, a corner's radii across and down
     let told: Set<string> | null = null;
@@ -1472,7 +1476,10 @@ export class AnimationTimeline {
       index: number,
       from: unknown,
       to: unknown,
+      /** The passive property a record's change is of (`changedEntry`). */
+      entry?: string,
     ): readonly string[] | null => {
+      if (entry !== undefined) return [entry];
       const names = longhandsOfChange(
         field,
         item(list.properties, index),
@@ -1501,18 +1508,22 @@ export class AnimationTimeline {
       const from = fieldOf(was, field);
       const to = fieldOf(a, field);
       if (same(from, to)) continue;
+      // an entry of a passive record, where it is one the list names
+      const entry =
+        field === 'passive' || field === 'passiveInherited'
+          ? changedEntry(list, from, to)
+          : undefined;
+      if (entry === null) continue;
       // a value that does not interpolate goes over at once, but where the
       // transition says `allow-discrete` (CSS Transitions 2, 3.1)
-      const steps =
-        HALVES[field] !== undefined &&
-        halfSteps(field, fieldOf(was, HALVES[field]));
+      const steps = halfSteps(field, (half) => fieldOf(was, half));
       if (
         (steps || mix(field, from, to) === undefined) &&
         item(list.behaviors, index) !== 'allow-discrete'
       ) {
         continue;
       }
-      const names = namesOf(field, index, from, to);
+      const names = namesOf(field, index, from, to, entry);
       if (!names) continue;
       running.set(field, {
         ...this._made(),
@@ -1565,14 +1576,10 @@ export class AnimationTimeline {
       const easing = item(list.easings, index);
       // whatever comes of it, this one is cancelled (CSS Transitions 1, 3)
       this._cancelled(el, pseudo, run);
-      const half = HALVES[field];
-      const halfRun = half === undefined ? undefined : running.get(half);
-      const steps =
-        half !== undefined &&
-        halfSteps(
-          field,
-          halfRun ? transitValue(half, halfRun, now) : fieldOf(wasNow(), half),
-        );
+      const steps = halfSteps(field, (half) => {
+        const run = running.get(half);
+        return run ? transitValue(half, run, now) : fieldOf(wasNow(), half);
+      });
       if (
         same(current, to) ||
         ((steps || mix(field, current, to) === undefined) &&
@@ -1581,7 +1588,10 @@ export class AnimationTimeline {
         running.delete(field);
         continue;
       }
-      const names = namesOf(field, index, current, to) ?? run.names;
+      const names =
+        field === 'passive' || field === 'passiveInherited'
+          ? run.names
+          : (namesOf(field, index, current, to) ?? run.names);
       if (same(run.back, to)) {
         // back where it came from: as much of a whole one as it had come
         const done = ease(
@@ -2545,18 +2555,61 @@ let transitGenerations = 0;
  * is a length and whether it is `normal` (CSS Box Alignment 3, 8.1), and
  * from `normal` to `20px` its length ran from nothing while `normal` went
  * over at once, `6px` at 0.3 where it is `20px` (WPT's css-align
- * row-gap-interpolation and column-gap-interpolation).
+ * row-gap-interpolation and column-gap-interpolation). A line height and a
+ * tab size are each a number and whether it is of pixels, and from `4` to
+ * `14px` a line ran through 7px (WPT's line-height-interpolation,
+ * tab-size-interpolation).
  */
-const HALVES: Readonly<Record<string, string>> = {
-  containIntrinsicWidth: 'containIntrinsicAutoWidth',
-  containIntrinsicAutoWidth: 'containIntrinsicWidth',
-  containIntrinsicHeight: 'containIntrinsicAutoHeight',
-  containIntrinsicAutoHeight: 'containIntrinsicHeight',
-  rowGap: 'rowGapNormal',
-  rowGapNormal: 'rowGap',
-  columnGap: 'columnGapNormal',
-  columnGapNormal: 'columnGap',
+const HALVES: Readonly<Record<string, readonly string[]>> = {
+  containIntrinsicWidth: ['containIntrinsicAutoWidth'],
+  containIntrinsicAutoWidth: ['containIntrinsicWidth'],
+  containIntrinsicHeight: ['containIntrinsicAutoHeight'],
+  containIntrinsicAutoHeight: ['containIntrinsicHeight'],
+  rowGap: ['rowGapNormal'],
+  rowGapNormal: ['rowGap'],
+  columnGap: ['columnGapNormal'],
+  columnGapNormal: ['columnGap'],
+  // a length, and whether it is `hanging` and of `each-line` (CSS Text 3,
+  // 7.1)
+  textIndent: ['textIndentHanging', 'textIndentEachLine'],
+  textIndentHanging: ['textIndent', 'textIndentEachLine'],
+  textIndentEachLine: ['textIndent', 'textIndentHanging'],
+  // a number, and whether it is of pixels
+  lineHeight: ['lineHeightIsLength'],
+  lineHeightIsLength: ['lineHeight'],
+  tabSize: ['tabSizeIsLength'],
+  tabSizeIsLength: ['tabSize'],
 };
+
+/** Those of them that are a keyword's or a unit's: whether the value has it,
+ *  which two values have to agree on to add (`addsOnto`). */
+const KEYWORD_HALVES: ReadonlySet<string> = new Set([
+  'lineHeightIsLength',
+  'tabSizeIsLength',
+  'containIntrinsicAutoWidth',
+  'containIntrinsicAutoHeight',
+  'rowGapNormal',
+  'columnGapNormal',
+  'textIndentHanging',
+  'textIndentEachLine',
+]);
+
+/**
+ * Whether a frame of a property adds onto what is under it, each `fields`'
+ * value of it at a time: not where a keyword of the property is in one of
+ * them alone, whose values do not add, and the frame replaces (Web
+ * Animations 1, 5.3.4). `50px hanging` added onto `250px` was `300px
+ * hanging` (WPT's text-indent-composition).
+ */
+export function addsOnto(
+  fields: readonly string[],
+  under: (field: string) => unknown,
+  frame: Record<string, unknown>,
+): boolean {
+  return fields.every(
+    (field) => !KEYWORD_HALVES.has(field) || under(field) === frame[field],
+  );
+}
 
 /** The transitions made with `run` that no page sees (`Transit.names`):
  *  what a page does to the one it sees is done to them. */
@@ -2813,7 +2866,7 @@ function fieldsNamed(
       (physical) => animatedFields(physical) ?? [],
     ) ??
     animatedFields(name) ??
-    []
+    passiveFields(name)
   ).filter((f) => !SPACING_PARTS.has(f) && !POSITION_MIRRORS.has(f));
 }
 
@@ -2831,6 +2884,32 @@ function namesField(
     }
     return false;
   });
+}
+
+/** The record a property nothing lays out is an entry of
+ *  (`passive-properties.ts`), which runs as any discrete property does. */
+function passiveFields(name: string): readonly string[] {
+  const passive = PASSIVE[name];
+  if (!passive) return [];
+  return [passive.inherited ? 'passiveInherited' : 'passive'];
+}
+
+/** The property a change between two passive records is of, where it is one
+ *  `transition-property` names: the record is one field, and a change of
+ *  another entry of it is no transition of this one. Null where it is not. */
+function changedEntry(
+  list: Transitions,
+  from: unknown,
+  to: unknown,
+): string | null {
+  const a = from as Readonly<Record<string, string>>;
+  const b = to as Readonly<Record<string, string>>;
+  const all = list.properties.includes('all');
+  for (const name of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (a[name] === b[name]) continue;
+    if (all || list.properties.includes(name)) return name;
+  }
+  return null;
 }
 
 /** Whether a style's transitions run `display` itself, which only
