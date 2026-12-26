@@ -5323,7 +5323,7 @@ function graphStepsFor(
           ...picture,
           y: at,
           draw: (on) => {
-            on.translate(0, at - made.region.y);
+            on.translate?.(0, at - made.region.y);
             picture.draw(on);
           },
         });
@@ -5430,14 +5430,15 @@ function drawnImages(
           width / s,
           height / s,
           options.maskType?.shapes?.(el) ?? null,
-        ).draw(
-          on as unknown as Parameters<SvgDrawing['draw']>[0],
+        ).drawImage(
+          on as unknown as Parameters<SvgDrawing['drawImage']>[0],
           sub.x,
           sub.y,
           width,
           height,
           s,
-          box.style.color,
+          box.style.colorScheme,
+          surfaceMaker(options),
         ),
       );
       continue;
@@ -8077,6 +8078,16 @@ function paintContent(
     }
     const lit = options.litReplaced?.get(box);
     if (lit) paintReplacedHighlights(ctx, box, options, lit);
+  } else if (
+    // a hidden drawing draws what in it is `visible` again, and what a
+    // filter makes of what is not (SVG 2, 11.4; Filter Effects 1, 5)
+    box.replaced === 'svg' &&
+    box.el &&
+    box.style.visibility !== 'visible' &&
+    !ownBackShown(box) &&
+    inlineDrawing(box.el).drawsHidden(options.shapeStyler?.(box) ?? null)
+  ) {
+    paintSvg(ctx, box, options);
   }
 
   // A box that does not let its content overflow clips it to its padding
@@ -20998,7 +21009,9 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
   const fill = paint(style.fill);
   const stroke = paint(style.stroke);
   const size = style.fontSize / scale;
-  const inherited = svgInherited(style);
+  const inherited =
+    svgInherited(style) +
+    (style.visibility === 'visible' ? '' : 'visibility:hidden;');
   const units = options.drawingUnits?.() ?? null;
   // cut past its box by `overflow-clip-margin`, which the drawing cannot
   // do: drawn uncut, under a clip of that edge (`drawingClip`)

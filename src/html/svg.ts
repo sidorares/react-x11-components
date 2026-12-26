@@ -26,6 +26,7 @@ import * as ntk from 'react-x11/ntk';
 import {
   isSvgRoot,
   mutationGeneration,
+  treeGeneration,
   rawTextOf,
   shadowRootOf,
   untoldGeneration,
@@ -2117,6 +2118,28 @@ export class SvgDrawing {
     return this.hasFilters || (shapesFilter(shapes) && drawsForeignObjects());
   }
 
+  /**
+   * Whether it draws something where its root is hidden: an element that is
+   * `visible` again, which `visibility` lets be, or one with a filter,
+   * whose result is drawn whether its source is or not.
+   */
+  drawsHidden(shapes: ShapeStyles | null): boolean {
+    if (this.filteredWith(shapes)) return true;
+    if (shapes) {
+      for (const own of shapes.of.values()) {
+        if (own.visibility === 'visible') return true;
+      }
+    }
+    const generation = treeGeneration();
+    if (this._shownAt !== generation) {
+      this._shownAt = generation;
+      this._shown = holdsVisible(this._root);
+    }
+    return this._shown;
+  }
+  private _shownAt = -1;
+  private _shown = false;
+
   /** A filtered element drawn alone, unfiltered, on `ctx` in the user space
    *  its object is drawn in, which the caller has set on it. */
   private _drawSolo(
@@ -2879,6 +2902,11 @@ function withPaint(root: Element, paint: string, inherited = ''): Element {
     const colon = declaration.indexOf(':');
     if (colon < 0) continue;
     const name = declaration.slice(0, colon);
+    // a box's own, which its rules have settled
+    if (name === 'visibility') {
+      attribs.style = `${attribs.style ? `${attribs.style};` : ''}${declaration}`;
+      continue;
+    }
     if (attribs[name] === undefined)
       attribs[name] = declaration.slice(colon + 1);
   }
@@ -3799,6 +3827,17 @@ function hiddenObjects(root: Element): boolean {
     return false;
   };
   return walk(root, false);
+}
+
+/** Whether an element in the drawing says it is `visible`. */
+function holdsVisible(root: Element): boolean {
+  for (const child of root.children) {
+    if (child.type !== 'tag') continue;
+    const el = child as Element;
+    const v = declared(el.attribs, 'visibility') ?? el.attribs.visibility;
+    if (v?.trim().toLowerCase() === 'visible' || holdsVisible(el)) return true;
+  }
+  return false;
 }
 
 /** Whether a `<use>` in a drawing names an element of the document that

@@ -8616,6 +8616,8 @@ An element of an inline `<svg>` is filtered the same way, its `filter`
 attribute or its `style`, a `url()` or the functions: it is drawn alone,
 read back, run through the list and drawn where it was, its transform, clip,
 mask and opacity after the filter.
+A drawing hidden by its `visibility` draws what is `visible` again in it, and
+what a filter makes of what is not.
 An `feImage` fits its image into the subregion it is given, though the filter
 region cuts it, and in a box's filter draws an element of the document from
 that subregion's corner, as Chromium and WebKit place one.

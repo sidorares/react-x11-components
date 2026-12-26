@@ -2724,13 +2724,11 @@ test("an feImage's subregion places its image whole, where the filter region cut
   // a subregion three times the region each way, and the image's middle
   // third is what the region shows (WPT's
   // feimage-subregion-beyond-filter-region)
-  const image = {
-    width: 3,
-    height: 1,
-    data: new Uint8ClampedArray([
-      255, 0, 0, 255, 0, 128, 0, 255, 255, 0, 0, 255,
-    ]),
-  };
+  const image = { width: 9, height: 1, data: new Uint8ClampedArray(36) };
+  for (let x = 0; x < 9; x += 1) {
+    const green = x >= 3 && x < 6;
+    image.data.set(green ? [0, 128, 0, 255] : [255, 0, 0, 255], x * 4);
+  }
   const { el, lookup } = filterIn(
     `<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="90" height="90">` +
       `<feImage x="-90" y="-90" width="270" height="270" href="a.png" preserveAspectRatio="none"/></filter>`,
@@ -2740,7 +2738,7 @@ test("an feImage's subregion places its image whole, where the filter region cut
   const moved = shiftedFilter(compiled, 7, 0);
   for (const filter of [compiled, moved]) {
     const out = feImagePixels(filter.primitives[0], filter.region, image);
-    for (const x of [2, 45, 87]) {
+    for (const x of [20, 45, 70]) {
       const i = (45 * out.width + x) * 4;
       assert.deepStrictEqual(
         [...out.data.slice(i, i + 4)],
@@ -2783,6 +2781,28 @@ test("a box's filter shows an feImage of an element and an feImage of a drawing,
   await waitForPixel(ctx, 35, 30, '#008000', { message: 'and its tile' });
   await waitForPixel(ctx, 25, 50, '#0000ff', { message: 'not darkened' });
   await waitForPixel(ctx, 5, 50, '#000000', { message: 'as the box is' });
+});
+
+test('a hidden drawing draws what is visible in it again, and what a filter makes of what is not', async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  const { result } = await render(
+    '<style>body { margin: 0 } svg { display: block; visibility: hidden }' +
+      ' .shown { visibility: visible }</style>' +
+      '<svg width="60" height="20"><rect width="20" height="20" fill="red"/>' +
+      '<rect class="shown" x="20" width="20" height="20" fill="blue"/>' +
+      '<g visibility="visible"><rect x="40" width="20" height="20" fill="blue"/></g></svg>' +
+      '<svg width="60" height="20"><filter id="f" filterUnits="userSpaceOnUse"' +
+      ' x="0" y="0" width="20" height="20"><feFlood flood-color="green"/></filter>' +
+      '<rect width="60" height="20" fill="red" filter="url(#f)"/></svg>' +
+      '<svg width="60" height="20"><rect width="60" height="20" fill="red"/></svg>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 30, 10, '#0000ff', { message: 'by a rule' });
+  await waitForPixel(ctx, 50, 10, '#0000ff', { message: 'by an attribute' });
+  await waitForPixel(ctx, 10, 30, '#008000', { message: 'the flood' });
+  await expectPixel(ctx, 10, 10, '#ffffff', { message: 'hidden as it was' });
+  await expectPixel(ctx, 40, 30, '#ffffff', { message: 'past the region' });
+  await expectPixel(ctx, 30, 50, '#ffffff', { message: 'and one all hidden' });
 });
 
 test("a box's filter shows the image an feImage names, once it is in", async (t: TestContext) => {
