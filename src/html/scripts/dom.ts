@@ -30312,7 +30312,9 @@ export function installDom(
     if (
       el.getAttribute('preload')?.toLowerCase() === 'none' &&
       !el.hasAttribute('autoplay') &&
-      ask.paused !== false
+      ask.paused !== false &&
+      // which no fetch is saved by, and one that names nothing fails at once
+      !/^blob:/i.test(url)
     ) {
       ask.suspended = url;
       ask.network = 1;
