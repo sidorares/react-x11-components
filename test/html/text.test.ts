@@ -23,7 +23,6 @@ import {
   findById,
   lineTextsOf,
   linesOf,
-  rectOf,
   metric,
   pixelsIn,
   render,
@@ -198,7 +197,7 @@ metric(
         `<p id="p">X${image}${image}XX</p><b id="x">X</b>`,
     );
     const el = view(node);
-    const x = rectOf(el, 'x').width;
+    const x = el.elementRect(findById(el.document, 'x')!)!.width;
     const [line] = linesOf(el, 'p');
     const [first, last] = line.texts.map((text) => extentOf(text));
     const gap = (200 - 3 * x - 40) / 3;
