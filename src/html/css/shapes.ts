@@ -217,6 +217,9 @@ const PROPS: Record<string, boolean> = {
   // drawing's copy draws through the document (`DrawingFilter`)
   'mix-blend-mode': false,
   isolation: false,
+  // a stroke as wide on the screen as it says (SVG 2, 13.6), which the copy
+  // works out for the matrix it is drawn through (`nonScalingStroke`)
+  'vector-effect': false,
 };
 
 /** `mix-blend-mode`'s keywords (CSS Compositing 1, 3.2; 2, 3.1). */
@@ -345,6 +348,7 @@ const INITIAL: Record<string, string> = {
   ry: 'auto',
   d: 'none',
   'mask-type': 'luminance',
+  'vector-effect': 'none',
   'font-size': 'medium',
   'font-style': 'normal',
   'font-weight': '400',
@@ -609,6 +613,10 @@ export function shapeValue(
     case 'isolation': {
       const v = value.toLowerCase();
       return v === 'auto' || v === 'isolate' ? v : null;
+    }
+    case 'vector-effect': {
+      const v = value.toLowerCase();
+      return v === 'none' || v === 'non-scaling-stroke' ? v : null;
     }
     case 'fill-rule':
     case 'clip-rule': {
