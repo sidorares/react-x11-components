@@ -940,8 +940,9 @@ test("an SVG element's presentation attributes are the properties SVG 2 names, o
       'matrix(2, 0, 0, 2, 0, 0)',
       'none',
       'matrix(1, 0, 0, 1, 3, 4)',
+      // the used size, as the rectangle is drawn (WPT's height-computed)
       '7px',
-      '50%',
+      '50px',
       'auto',
       'auto',
       'rgb(0, 0, 0)',
@@ -1121,4 +1122,31 @@ test("a chart library's page sets its geometry through baseVal and reads it back
       20,
     ],
   );
+});
+
+test("a shape's box and its used size are the ones its rules, its style and its attributes come to", async () => {
+  const out = await run(
+    'const at = (id) => document.getElementById(id);' +
+      'const box = (id) => { const b = at(id).getBBox(); return [b.x, b.y, b.width, b.height]; };' +
+      'const size = (id) => { const c = getComputedStyle(at(id)); return [c.width, c.height, c.pointerEvents]; };' +
+      'at("g").style.pointerEvents = "visibleFill";' +
+      'return [box("r"), box("g"), at("r").getCTM().a, size("r"), size("f"), size("none"),' +
+      ' getComputedStyle(at("g")).pointerEvents, at("g").style.pointerEvents];',
+    '<style>#r { width: 50%; height: 2em; font-size: 10px; x: 5px; transform: scale(3) }' +
+      ' #f { width: 40px; height: 25% }</style>' +
+      '<rect id="r" width="1" height="1" transform="scale(2)"/>' +
+      '<g id="g"><rect style="width:30px;height:calc(10px + 5px)"/></g>' +
+      '<foreignObject id="f"></foreignObject>' +
+      '<rect id="none" width="-5" height="7"/>',
+  );
+  assert.deepEqual(out, [
+    [5, 0, 100, 20],
+    [0, 0, 30, 15],
+    3,
+    ['100px', '20px', 'auto'],
+    ['40px', '25px', 'auto'],
+    ['0px', '7px', 'auto'],
+    'visiblefill',
+    'visiblefill',
+  ]);
 });

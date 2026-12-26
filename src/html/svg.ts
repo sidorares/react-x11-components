@@ -31,10 +31,12 @@ import {
   untoldGeneration,
 } from './dom.js';
 import type { HtmlChange } from './dom.js';
-import { CLIP_PATH, Cascade, drawingVars } from './css/cascade.js';
+import { Cascade, drawingVars } from './css/cascade.js';
 import { parseMediaQuery, parseStylesheet } from './css/parse.js';
 import type { Stylesheet } from './css/parse.js';
 import {
+  CLIP_PATH,
+  FONT_SIZES,
   GEOMETRY_OF,
   isUse,
   quotedFamilies,
@@ -3445,18 +3447,6 @@ function geometryLength(
 function unitsOf(em: number, lengths: Lengths): UnitContext {
   return { em, rem: lengths.rem, vw: lengths.vw, vh: lengths.vh, scale: 1 };
 }
-
-/** The `font-size` keywords in CSS pixels, as `SvgView` has them. */
-const FONT_SIZES: Record<string, number> = {
-  'xx-small': 9,
-  'x-small': 10,
-  small: 13,
-  medium: 16,
-  large: 18,
-  'x-large': 24,
-  'xx-large': 32,
-  'xxx-large': 48,
-};
 
 /**
  * An element's font size in user units, given the one it inherits, as
