@@ -2749,7 +2749,7 @@ export class HtmlViewNode extends Node {
   ): HtmlViewNode {
     HtmlViewNode.viewlessMade += 1;
     return this._detached(
-      { source: '', document, baseUrl, charset },
+      { source: '', document, baseUrl, charset, canvasFallback },
       this._props().onResource,
       size,
     );
@@ -2828,7 +2828,12 @@ export class HtmlViewNode extends Node {
   private _detached(
     of: Pick<
       HtmlViewProps,
-      'source' | 'document' | 'contentType' | 'baseUrl' | 'charset'
+      | 'source'
+      | 'document'
+      | 'contentType'
+      | 'baseUrl'
+      | 'charset'
+      | 'canvasFallback'
     >,
     onResource: HtmlViewProps['onResource'],
     size: { width: number; height: number },
@@ -2843,7 +2848,6 @@ export class HtmlViewNode extends Node {
       onResource,
       animate: false,
       scripting: false,
-      canvasFallback,
     };
     const node = new HtmlViewNode(
       props as unknown as Record<string, unknown>,
