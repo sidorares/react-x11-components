@@ -2459,7 +2459,8 @@ let transitSeq = 0;
  * over at once, `6px` at 0.3 where it is `20px` (WPT's css-align
  * row-gap-interpolation and column-gap-interpolation). A line height is a
  * number and whether it is a length, and under `allow-discrete` from `4` to
- * `14px` the number ran to 14 lines (WPT's line-height-interpolation).
+ * `14px` the number ran to 14 lines (WPT's line-height-interpolation); and
+ * so is a tab size (tab-size-interpolation).
  */
 const HALVES: Readonly<Record<string, string>> = {
   containIntrinsicWidth: 'containIntrinsicAutoWidth',
@@ -2472,6 +2473,8 @@ const HALVES: Readonly<Record<string, string>> = {
   columnGapNormal: 'columnGap',
   lineHeight: 'lineHeightIsLength',
   lineHeightIsLength: 'lineHeight',
+  tabSize: 'tabSizeIsLength',
+  tabSizeIsLength: 'tabSize',
 };
 
 /** Whether a field a transition runs on is a custom property's, which is
