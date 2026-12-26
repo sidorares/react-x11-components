@@ -158,6 +158,7 @@ import {
   isSpanner,
   containingParent,
   joinedGeometry,
+  noteItemRows,
   forgetStripStatic,
   restateStripStatic,
   setStripPlace,
@@ -5517,7 +5518,10 @@ function layoutBoxAt(
   const columns = columnsOf(box, contentWidth);
   // the rows of columns the last layout set its content in, which this
   // one sets again (`layoutColumns`)
-  if (box.style.columns) COLUMN_BOXES.delete(box);
+  if (box.style.columns) {
+    COLUMN_BOXES.delete(box);
+    noteItemRows(box, null);
+  }
   const flowWidth = columns ? columns.width : contentWidth;
   const ownFloats = establishesBFC(box) || !outerFloats;
   const floats = ownFloats
@@ -6358,6 +6362,8 @@ function layoutRows(
    *  of all the rows (`joinedGeometry`). */
   let from = top;
   const joined = joinedGeometry(box);
+  /** Where each row and each spanner starts and ends, from the box's top. */
+  const parts: [number, number][] = [];
   // the rows the columns wrap into, which a spanner keeps to as well
   const grid = rowGridOf(box, limit);
   try {
@@ -6429,6 +6435,7 @@ function layoutRows(
           flow.height,
           floats.bottom === -Infinity ? 0 : floats.bottom - from,
         );
+        const rowTop = y;
         y += layoutColumns(
           box,
           columns,
@@ -6441,6 +6448,7 @@ function layoutRows(
           r < spanners.length,
           { from, into: joined, grid },
         );
+        if (y > rowTop) parts.push([rowTop - box.y, y - box.y]);
         from += strip;
       }
       for (const [b, piece] of broken) {
@@ -6505,6 +6513,7 @@ function layoutRows(
         );
       }
       y = child.y + child.height;
+      if (child.height > 0) parts.push([child.y - box.y, y - box.y]);
       margin = child.marginBottom;
     }
   } finally {
@@ -6580,6 +6589,8 @@ function layoutRows(
   }
   // in another's columns, cut where they end (`cutRowsNested`)
   cutRowsNested(box, spanners, limit, y);
+  // or, an item, broken between them (`ITEM_ROWS`)
+  noteItemRows(box, grid ? null : parts, limit);
   return y + (margin ?? 0) - top;
 }
 
