@@ -946,7 +946,8 @@ test("a refresh put in a lazy iframe's blank document takes the place of what it
     '<iframe id="f" loading="lazy" src="waits.html" hidden></iframe>' +
       '<script>var m = f.contentDocument.createElement("meta");' +
       'm.httpEquiv = "Refresh"; m.content = "0; url=/sent.html"; f.contentDocument.head.append(m);' +
-      'f.hidden = false;' +
+      // shown once the refresh has had its turn, which takes its place
+      'setTimeout(function () { f.hidden = false; }, 100);' +
       'f.onload = function () { log("f", f.contentWindow.location.pathname); };' +
       'history.pushState(1, "", "then/");</script>' +
       FAR +
