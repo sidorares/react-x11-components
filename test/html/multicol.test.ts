@@ -195,6 +195,76 @@ test('what is positioned in the columns is clipped in each by the box around it 
   }
 });
 
+test('the columns only a positioned box fills are ruled in the row they are in, under a spanner and in a nested container', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-097: the second column under
+  // the spanner holds a positioned box alone. And css-multicol/
+  // multicol-nested-column-rule-002: the last row of a nested container
+  // holds one column of the flow, and three of what is positioned in it
+  const solid = (height: number) =>
+    `<div style="contain:size;height:${height}px"></div>`;
+  const held = (height: number, style: string) =>
+    `<div style="position:relative;${style}">` +
+    `<div style="position:absolute;width:9px;height:${height}px"></div></div>`;
+  for (const [html, green, white] of [
+    [
+      '<div style="width:200px;columns:2;gap:20px;' +
+        `column-rule:20px solid #00ff00">${solid(80)}` +
+        '<div style="column-span:all;height:20px"></div>' +
+        `${solid(100)}${solid(100)}${held(100, '')}</div>`,
+      [
+        [100, 110],
+        [100, 290],
+      ],
+      [
+        [100, 40],
+        [100, 90],
+        [220, 150],
+      ],
+    ],
+    [
+      '<div style="width:100px;height:100px;columns:2;gap:4px;' +
+        'column-fill:auto"><div style="columns:4;gap:4px;column-fill:auto;' +
+        `column-rule:4px solid #00ff00">${held(800, 'height:450px')}</div></div>`,
+      [
+        [11, 50],
+        [37, 50],
+        [63, 50],
+        [76, 50],
+        [89, 90],
+      ],
+      [
+        [50, 50],
+        [102, 50],
+      ],
+    ],
+  ] as [string, number[][], number[][]][]) {
+    const { node, result } = await render(
+      `<!DOCTYPE html><style>body{margin:0;background:#fff}</style>${html}`,
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = async ([x, y]: number[]) => [
+      x,
+      y,
+      ...(
+        await pixelsIn(result.ctx, {
+          x: abs.x + x,
+          y: abs.y + y,
+          width: 1,
+          height: 1,
+        })
+      ).slice(0, 3),
+    ];
+    assert.deepStrictEqual(
+      [await Promise.all(green.map(at)), await Promise.all(white.map(at))],
+      [
+        green.map((p) => [...p, 0, 255, 0]),
+        white.map((p) => [...p, 255, 255, 255]),
+      ],
+      html,
+    );
+  }
+});
+
 test('what a box the columns cut holds past its last piece is clipped in each column it runs on into, as its pieces clip it', async () => {
   // WPT's css-break/overflow-clip-008: an `overflow-x: clip` box 200px
   // tall, cut into two of four columns of 25px, around a box 100px wide
