@@ -594,6 +594,44 @@ test('what a walk lays out at no width is not left so by the layout after it', a
   assert.strictEqual(boxOf(el, 'line').height, tall, 'its line in one piece');
 });
 
+test('a box at its widest is no narrower than at its narrowest, where a negative margin takes back what its line is wide by', async () => {
+  // CSS Sizing 3, 5.1 (csswg-drafts#12076; WPT's css-sizing/
+  // min-content-le-max-content.tentative): a line of a 100px box and one
+  // with a margin of -50px is 50 wide, and wrapped at its narrowest 100.
+  // Every width is Chrome's.
+  const box = (style: string) =>
+    `<b style="display:inline-block;height:5px;${style}"></b>`;
+  const back = box('margin-right:-50px');
+  const cases: [string, string, number][] = [
+    ['width:max-content', box('width:100px') + back, 100],
+    ['float:left', box('width:100px') + back, 100],
+    ['width:fit-content', box('width:100px;margin-left:10px') + back, 110],
+    // a box sized by its content counts at that content's narrowest
+    [
+      'width:max-content',
+      `<b style="display:inline-block">${box('width:40px')}` +
+        `${box('width:40px')}</b>${back}`,
+      40,
+    ],
+    // and a line that does not wrap is as wide at its narrowest
+    ['width:max-content;white-space:nowrap', box('width:100px') + back, 50],
+  ];
+  const { node } = await render(
+    '<style>body{margin:0;font:0/0 serif}</style>' +
+      cases
+        .map(
+          ([style, inner], i) =>
+            `<div style="clear:both"><div id="w${i}" style="${style}">` +
+            `${inner}</div></div>`,
+        )
+        .join(''),
+  );
+  assert.deepStrictEqual(
+    cases.map((_, i) => boxOf(view(node), `w${i}`).width),
+    cases.map(([, , width]) => width),
+  );
+});
+
 test('a line cut short by text-overflow gives its box what its text comes to', async () => {
   // ink alone (CSS Overflow 3, 5.1): an item given less than its text is
   // laid out with the line cut, which no longer says how wide the text is,
