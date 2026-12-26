@@ -337,8 +337,10 @@ test("a step back to a document made again puts its frames where they were left,
   const doc = await tab(
     {
       'a.html':
-        '<iframe src="other.html"></iframe><iframe name="f" src="one.html"></iframe>' +
-        '<script>onload = function () { setTimeout(function () {' +
+        '<p>a</p><script>["other", "one"].forEach(function (file, i) {' +
+        '  var el = document.createElement("iframe"); el.src = file + ".html";' +
+        '  if (i) el.name = "f"; document.body.append(el); });' +
+        'onload = function () { setTimeout(function () {' +
         '  console.log("a " + frames.f.location.pathname + " " + history.length); }, 0); };' +
         '</script>',
       'b.html': '<script>console.log("b " + history.length)</script>',
