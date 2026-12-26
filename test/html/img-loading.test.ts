@@ -1233,6 +1233,26 @@ test('a lazy image is asked for against the base the document had as it began to
   ]);
 });
 
+test('what a script puts in after a pushState is asked for against the address it moved to, though the host has not followed', async () => {
+  const urls: string[] = [];
+  const page = await show(
+    '<div id="to"></div><script>history.pushState(null, "", "then/");' +
+      'to.innerHTML = "<img src=a.png>"; log(document.baseURI, to.firstChild.src);' +
+      'to.firstChild.onload = function () { log("load"); };</script>',
+    {},
+    {
+      onResource: (request) => {
+        if (request.kind !== 'image') return null;
+        urls.push(request.url);
+        return { kind: 'image', bytes: RED_PNG };
+      },
+    },
+  );
+  const at = new URL('then/', PAGE).href;
+  assert.deepEqual(await logged(page, 2), [`${at} ${at}a.png`, 'load']);
+  assert.deepEqual(urls, [`${at}a.png`]);
+});
+
 test('what the document already has shows in a lazy image however far it is, and is heard', async () => {
   const page = await show(
     '<img id="e" src="a.png" width="5" height="5">' +
