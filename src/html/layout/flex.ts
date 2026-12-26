@@ -664,7 +664,7 @@ export function layoutFlex(
         const set = child.style.height;
         if (!isPct(set)) continue;
         const down =
-          child.style.boxSizing === 'border-box' ? 0 : child.verticalExtra;
+          child.style.boxSizing === 'border-box' ? 0 : child.setExtraY;
         node.setHeight(resolve(set, definite) + down);
       }
     }
@@ -1159,8 +1159,8 @@ function ratioBasis(box: Box): number | null {
   if (height !== null) {
     outer =
       style.boxSizing === 'border-box'
-        ? Math.max(height, box.verticalExtra)
-        : height + box.verticalExtra;
+        ? Math.max(height, box.setExtraY)
+        : height + box.setExtraY;
   } else {
     outer = stretchedHeight(box);
     if (outer === null) return null;
@@ -1201,8 +1201,8 @@ function ratioHeightBasis(box: Box, containingWidth: number): number | null {
   if (set === null) return null;
   const outer =
     style.boxSizing === 'border-box'
-      ? Math.max(set, box.horizontalExtra)
-      : set + box.horizontalExtra;
+      ? Math.max(set, box.setExtraX)
+      : set + box.setExtraX;
   return heightFromWidth(box, clampWidth(box, outer, containingWidth));
 }
 
@@ -1683,8 +1683,8 @@ function applyItem(
   // Yoga's sizes are border boxes, as `box-sizing: border-box` has them;
   // a `content-box` length is the content's, and the item's padding and
   // border go on top of it
-  const across = style.boxSizing === 'border-box' ? 0 : box.horizontalExtra;
-  let down = style.boxSizing === 'border-box' ? 0 : box.verticalExtra;
+  const across = style.boxSizing === 'border-box' ? 0 : box.setExtraX;
+  let down = style.boxSizing === 'border-box' ? 0 : box.setExtraY;
   if (style.width !== AUTO) {
     laid.set = setLength(node, true, style.width, containingWidth, across);
   }
@@ -1757,7 +1757,7 @@ function applyItem(
     const size = (keyword: ContentSize, sized: SizeOf | null): number => {
       const width = contentSizedWidth(box, ctx, keyword, room, containingWidth);
       if (!sized) return width;
-      const extra = box.horizontalExtra;
+      const extra = box.setExtraX;
       return sizedBy(sized, width, extra, style.boxSizing, containingWidth);
     };
     if (style.widthKeyword || sizedAuto) {
@@ -1954,7 +1954,7 @@ function applyItem(
       : style.flexBasis === 'content' || auto
         ? contentBasis(box, ctx, containingWidth)
         : laid.set;
-    const extra = box.horizontalExtra;
+    const extra = box.setExtraX;
     laid.basis = sizedBy(
       sizedBasis,
       from,
@@ -2318,7 +2318,7 @@ function applyItem(
         const down = sizedBy(
           sizedBasis,
           answer.height + extra,
-          extra,
+          box.setExtraY,
           style.boxSizing,
           definite,
         );
@@ -3157,8 +3157,7 @@ function autoMinimums(
           leastAcross(box, ctx, laid, containingWidth),
         );
         const own = resolveOrNull(style.width, containingWidth);
-        const extra =
-          style.boxSizing === 'border-box' ? 0 : box.horizontalExtra;
+        const extra = style.boxSizing === 'border-box' ? 0 : box.setExtraX;
         if (own !== null) least = Math.min(least, own + extra);
         if (style.maxWidth !== 'none') {
           const most = resolveOrNull(style.maxWidth, containingWidth);
@@ -3181,7 +3180,7 @@ function autoMinimums(
     const ofAuto = sized && (sized.calc || sized.size !== 0) ? sized : null;
     const worked = (least: number): number => {
       if (!ofAuto) return least;
-      const extra = row ? box.horizontalExtra : box.verticalExtra;
+      const extra = row ? box.setExtraX : box.setExtraY;
       return sizedBy(ofAuto, least, extra, style.boxSizing, containingWidth);
     };
     if (
@@ -3202,7 +3201,7 @@ function autoMinimums(
     if (row && style.width !== AUTO) {
       const own = resolveOrNull(style.width, containingWidth);
       if (own === null) continue;
-      const extra = style.boxSizing === 'border-box' ? 0 : box.horizontalExtra;
+      const extra = style.boxSizing === 'border-box' ? 0 : box.setExtraX;
       let least = own + extra;
       if (style.maxWidth !== 'none') {
         const most = resolveOrNull(style.maxWidth, containingWidth);
@@ -3228,7 +3227,7 @@ function autoMinimums(
       let least = worked(
         transferredWidth(box, leastAcross(box, ctx, laid, containingWidth)),
       );
-      const extra = style.boxSizing === 'border-box' ? 0 : box.horizontalExtra;
+      const extra = style.boxSizing === 'border-box' ? 0 : box.setExtraX;
       if (style.maxWidth !== 'none') {
         const most = resolveOrNull(style.maxWidth, containingWidth);
         if (most !== null) least = Math.min(least, most + extra);
@@ -3299,7 +3298,7 @@ function autoMinimums(
           ),
         ),
       );
-      const extra = style.boxSizing === 'border-box' ? 0 : box.horizontalExtra;
+      const extra = style.boxSizing === 'border-box' ? 0 : box.setExtraX;
       if (style.maxWidth !== 'none') {
         const most = resolveOrNull(style.maxWidth, containingWidth);
         if (most !== null) least = Math.min(least, most + extra);
@@ -3319,7 +3318,7 @@ function autoMinimums(
       // shrinks with the box and a button holds to its label (WPT's
       // flex-item-compressible-002)
       if (isPct(style.height) && !style.height.of) {
-        const extra = style.boxSizing === 'border-box' ? 0 : box.verticalExtra;
+        const extra = style.boxSizing === 'border-box' ? 0 : box.setExtraY;
         if (compressible(box)) tall = (style.height.px ?? 0) + extra;
         else {
           const own = resolveOrNull(style.height, box.percentHeightBase);
@@ -3342,7 +3341,7 @@ function autoMinimums(
         content = transferredHeight(box, content, containingWidth);
       }
       least = worked(Math.min(tall, content));
-      const extra = style.boxSizing === 'border-box' ? 0 : box.verticalExtra;
+      const extra = style.boxSizing === 'border-box' ? 0 : box.setExtraY;
       if (style.maxHeight !== 'none') {
         const most = resolveOrNull(style.maxHeight, NaN);
         if (most !== null) least = Math.min(least, most + extra);
@@ -3522,7 +3521,7 @@ function ratioContent(box: Box, content: number): number {
     content,
     box.style.boxSizing === 'border-box'
       ? box.width / aspect.ratio
-      : box.contentWidth / aspect.ratio + box.verticalExtra,
+      : Math.max(0, box.width - box.setExtraX) / aspect.ratio + box.setExtraY,
   );
 }
 
