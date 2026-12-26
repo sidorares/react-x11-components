@@ -6706,8 +6706,11 @@ only in the blocks `STROKED_TEXT` names. Two things are load-bearing.
 (`strokeText`, first the ones `paint-order` puts under the glyphs), or
 `color: transparent` with a stroke, an outlined heading, is no text at all.
 And **the stroke is snapped to pixels as ntk snaps the glyph**
-(`PLACED_ON_PIXELS`, `gridShift`), or it is up to half a pixel off the fill. An
-engine whose runs carry no glyphs draws none, as its underlines are unbroken.
+(`PLACED_ON_PIXELS`, `gridShift`), or it is up to half a pixel off the fill.
+An engine whose runs carry no glyphs has the stroke made of the layout's
+`coverage` as a picture (`strokePicture`), kept by the layout, and
+`strokeOutlinesOn(false)` sends ntk's that way for a test to hold the two
+together.
 
 **An underline leaves out the glyphs it crosses, glyph by glyph**
 (`text-decoration-skip-ink`, `inkGapsOf` in `paint.ts`, the `InkGaps`

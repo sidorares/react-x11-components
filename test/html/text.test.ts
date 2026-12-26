@@ -11,6 +11,7 @@ import {
   type FontsLike,
 } from '../../src/html/layout/inline.js';
 import { prettyBreaks } from '../../src/html/layout/pretty.js';
+import { strokeOutlinesOn } from '../../src/html/paint.js';
 import type {
   PrettyLine,
   PrettySetting,
@@ -1696,6 +1697,49 @@ metric(
     assert.strictEqual(under.left, over.left, 'reaching as far');
     // with no colour of its own it is the text's, each element's
     assert.ok(own.blue > 0 && own.green > 0, JSON.stringify(own));
+  },
+);
+
+metric(
+  'a stroke made of what the glyphs cover is the one their outlines draw',
+  async (t) => {
+    // what an engine that outlines no glyph is drawn with, CoreText and
+    // DirectWrite; a mixed line, two widths and two colours
+    t.after(() => strokeOutlinesOn(true));
+    const source =
+      '<style>body{margin:0;background:#fff}p{margin:0;height:80px;' +
+      'font:60px/80px sans-serif;color:transparent;' +
+      '-webkit-text-stroke:4px #000}b{-webkit-text-stroke:2px #f00;' +
+      'font-weight:400}</style><p>Cob<b>so</b>lo</p><p>ooh<br></p>';
+    const shot = async (outlines: boolean) => {
+      strokeOutlinesOn(outlines);
+      const { result } = await render(source, 400);
+      const data = await pixelsIn(result.ctx, {
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 160,
+      });
+      await result.unmount();
+      // how much ink, how much of it red, and each row's
+      const rows = Array.from({ length: 160 }, () => 0);
+      let red = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const ink = 255 - data[i + 1];
+        rows[Math.floor(i / 1600)] += ink / 255;
+        if (data[i] - data[i + 1] > 60) red += ink / 255;
+      }
+      return { rows, red, ink: rows.reduce((a, b) => a + b, 0) };
+    };
+    const outlined = await shot(true);
+    const covered = await shot(false);
+    assert.ok(outlined.ink > 2000 && outlined.red > 200, `${outlined.ink}`);
+    const near = (a: number, b: number, by: number, what: string) =>
+      assert.ok(Math.abs(a - b) <= by, `${what}: ${a} and ${b}`);
+    near(covered.ink, outlined.ink, outlined.ink * 0.04, 'ink');
+    near(covered.red, outlined.red, outlined.red * 0.08, 'red');
+    const top = (rows: number[]) => rows.findIndex((ink) => ink > 3);
+    near(top(covered.rows), top(outlined.rows), 1, 'the first row');
   },
 );
 

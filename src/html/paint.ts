@@ -310,6 +310,7 @@ import type { ColourFilter, FilterFunction, FilterStep } from './css/filter.js';
 import { MATH_GLYPH_DRAWN, MATH_MARKS, mathml } from './layout/math-boxes.js';
 import type { FilterStore, Filtered } from './filters.js';
 import { runsGraph } from './filters.js';
+import { distanceField, SDF_CUTOFF, SDF_EDGE } from '../internal/sdf.js';
 import {
   compileFilter,
   feImagePixels,
@@ -23395,7 +23396,8 @@ const PLACED_ON_PIXELS = 256;
  * line along the glyph's outline, half of it either side. Under the glyphs
  * where `first` asks for the ones `paint-order` puts there, and over them
  * for the rest. A run that carries no glyphs to outline, as CoreText's and
- * DirectWrite's carry none, has none drawn.
+ * DirectWrite's carry none, has its stroke made of what its glyphs cover
+ * (`strokePicture`).
  */
 function strokeGlyphs(
   ctx: PaintContext,
@@ -23426,9 +23428,9 @@ function strokeGlyphs(
       const style = box?.style;
       if (!style || !(style.textStrokeWidth > 0)) continue;
       if (style.strokeFirst !== first) continue;
-      const run = glyphRunOf(laid.run);
-      if (!run) continue;
-      const slack = run.size + style.textStrokeWidth * STROKE_REACH;
+      const run = strokesByOutline ? glyphRunOf(laid.run) : null;
+      const size = run?.size ?? line.height;
+      const slack = size + style.textStrokeWidth * STROKE_REACH;
       let pen = left + line.x + laid.x;
       const baseline = top + line.baseline;
       if (
@@ -23445,6 +23447,13 @@ function strokeGlyphs(
         textFade(box),
       );
       if (isTransparent(color)) continue;
+      if (!run) {
+        const drawn = strokePicture(layout, line, laid, style, color);
+        if (drawn) {
+          ctx.drawImage?.(drawn.image, left + drawn.x, top + drawn.y);
+        }
+        continue;
+      }
       // on the pixel ntk draws the glyph from, and as far off it as it
       // draws one to put its line's ascent on one (`gridShift`)
       const snaps = run.size <= PLACED_ON_PIXELS;
@@ -23473,6 +23482,146 @@ function strokeGlyphs(
       ctx.restore();
     }
   }
+}
+
+let strokesByOutline = true;
+
+/** Whether a stroke follows its glyphs' outlines where the engine hands them
+ *  over, or is made of what they cover as it is elsewhere: for a test that
+ *  holds the one to the other. */
+export function strokeOutlinesOn(on: boolean): void {
+  strokesByOutline = on;
+}
+
+/** How far each pixel of a layout is from its glyphs' edge
+ *  (`distanceField`), as far as a stroke `radius` was worked out for
+ *  reaches, with `pad` pixels round the layout. */
+interface StrokeField {
+  data: Uint8Array;
+  width: number;
+  height: number;
+  pad: number;
+  radius: number;
+}
+
+/** Each layout's fields, by the stroke's width, and the pictures made of
+ *  them: a repaint draws the picture again. */
+const STROKE_FIELDS = new WeakMap<object, Map<number, StrokeField | null>>();
+const STROKE_PICTURES = new WeakMap<
+  object,
+  Map<string, { image: unknown; x: number; y: number }>
+>();
+
+/** The most pixels a layout may have for its stroke to be made of what it
+ *  covers, a page of text at 2x: past it none is drawn. */
+const STROKE_MOST = 1 << 21;
+
+function strokeField(
+  layout: LineText['layout'],
+  stroke: number,
+): StrokeField | null {
+  let fields = STROKE_FIELDS.get(layout);
+  if (!fields) STROKE_FIELDS.set(layout, (fields = new Map()));
+  let field = fields.get(stroke);
+  if (field === undefined) {
+    field = null;
+    const pad = Math.ceil(stroke / 2) + 1;
+    const engine = layout as unknown as {
+      coverage?(options: {
+        pad: number;
+      }): { width: number; height: number; data: Uint8Array } | null;
+    };
+    const covered =
+      layout.width * layout.height <= STROKE_MOST
+        ? engine.coverage?.({ pad })
+        : null;
+    if (covered) {
+      const { width, height, data } = covered;
+      // far enough into a glyph for the half of the stroke that is there
+      const radius = (stroke / 2 + 1) / SDF_CUTOFF;
+      field = {
+        data: distanceField(data, width, height, radius, 1, 0),
+        width,
+        height,
+        pad,
+        radius,
+      };
+    }
+    fields.set(stroke, field);
+  }
+  return field;
+}
+
+/**
+ * The stroke of one run of a layout as a picture, and where it goes from the
+ * layout's origin, for an engine that outlines no glyph: the pixels within
+ * half its width of an edge of what the layout covers, each as much as the
+ * stroke covers of it. A corner comes out round where an outline's is sharp.
+ * The run's part is cut off the next run's where they meet, and its line's
+ * off the next line's.
+ */
+function strokePicture(
+  layout: LineText['layout'],
+  line: LineText['layout']['lines'][number],
+  run: LineText['layout']['lines'][number]['runs'][number],
+  style: ComputedStyle,
+  color: string,
+): { image: unknown; x: number; y: number } | null {
+  const stroke = style.textStrokeWidth;
+  let pictures = STROKE_PICTURES.get(layout);
+  if (!pictures) STROKE_PICTURES.set(layout, (pictures = new Map()));
+  const key = `${line.y} ${run.start} ${stroke} ${color}`;
+  const kept = pictures.get(key);
+  if (kept) return kept;
+  const field = strokeField(layout, stroke);
+  if (!field) return null;
+  const { data, width, height, pad, radius } = field;
+  const x0 = line.x + run.x;
+  const x1 = x0 + run.width;
+  const meets = (x: number): boolean =>
+    line.runs.some(
+      (r) =>
+        r !== run &&
+        (Math.abs(line.x + r.x - x) < 0.5 ||
+          Math.abs(line.x + r.x + r.width - x) < 0.5),
+    );
+  const edge = (at: number, most: number): number =>
+    Math.max(0, Math.min(most, Math.round(at) + pad));
+  const from = meets(x0) ? edge(x0, width) : edge(x0 - pad, width);
+  const to = meets(x1) ? edge(x1, width) : edge(x1 + pad, width);
+  const first = line === layout.lines[0];
+  const last = line === layout.lines[layout.lines.length - 1];
+  const above = first ? 0 : edge(line.y, height);
+  const below = last ? height : edge(line.y + line.height, height);
+  const w = to - from;
+  const h = below - above;
+  if (w <= 0 || h <= 0) return null;
+  const [r, g, b, a] = rgbaOf(color) ?? [0, 0, 0, 1];
+  // how much a stroke covers of a pixel at each distance a byte says
+  const alphas = new Uint8ClampedArray(256);
+  for (let byte = 0; byte < 256; byte += 1) {
+    const d = (SDF_EDGE - byte / 255) * radius;
+    const over = Math.min(d + 0.5, stroke / 2) - Math.max(d - 0.5, -stroke / 2);
+    alphas[byte] = Math.max(0, over) * a * 255;
+  }
+  const pixels = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0, o = 0; y < h; y += 1) {
+    let i = (above + y) * width + from;
+    for (let x = 0; x < w; x += 1, i += 1, o += 4) {
+      pixels[o] = r * 255;
+      pixels[o + 1] = g * 255;
+      pixels[o + 2] = b * 255;
+      pixels[o + 3] = alphas[data[i]];
+    }
+  }
+  const drawn = {
+    image: new ntk.Image({ width: w, height: h, data: pixels }),
+    x: from - pad,
+    y: above - pad,
+  };
+  if (pictures.size > 64) pictures.clear();
+  pictures.set(key, drawn);
+  return drawn;
 }
 
 /** The strokes of a text of a line, each run's the element's it is in

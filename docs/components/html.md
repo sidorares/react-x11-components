@@ -10690,9 +10690,10 @@ has its header row at the left with the rows under it.
   setting may be a math function, rounded to an integer and held at nought)
 - `text-shadow` (any number, blurred or hard)
 - `-webkit-text-stroke` and its two longhands, over the glyphs' fill or, with
-  `paint-order: stroke`, under it, on X11 and Wayland.
-  The stroke follows the glyphs' outlines, which macOS's and Windows' text
-  engines do not hand over, so no stroke is drawn there yet
+  `paint-order: stroke`, under it.
+  On X11 and Wayland the stroke follows the glyphs' outlines.
+  macOS's and Windows' text engines hand over none, so there it is made of
+  what the glyphs cover, and a sharp corner comes out round
 - `line-height` (`normal` is the first available font's own line at the size
   `font-size-adjust` sets it)
 - `font-variation-settings`, read back as an animation or a transition runs it
