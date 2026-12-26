@@ -22511,7 +22511,7 @@ export function installDom(
         ownKeys() {
           const win = current();
           if (win) return Reflect.ownKeys(win);
-          const keys: PropertyKey[] = [];
+          const keys: (string | symbol)[] = [];
           const count = spec.frames?.count() ?? 0;
           for (let i = 0; i < count; i++) keys.push(`${i}`);
           return keys.concat(Reflect.ownKeys(across()), SILENT_ACROSS);
@@ -76330,7 +76330,7 @@ export function installDom(
     return made;
   };
   /** The window the host calls `name` here (`DomHost._calls`). */
-  const windowCalled = (name: number): Any =>
+  const windowByName = (name: number): Any =>
     name < 0
       ? WINDOWS!.proxyOf(-name)
       : name === 0
@@ -76349,7 +76349,7 @@ export function installDom(
     name === 's'
       ? G
       : typeof name === 'number'
-        ? (windowCalled(name) ?? undefined)
+        ? (windowByName(name) ?? undefined)
         : undefined;
   /** The child navigables of a window of another origin (HTML 7.2.3.3), by
    *  what the host calls the window here: how many, and the window this
@@ -76601,7 +76601,7 @@ export function installDom(
     type = 'message',
     key?: string,
   ): void => {
-    const source = windowCalled(from);
+    const source = windowByName(from);
     setTimer(
       () => {
         const ev = deliveredMessage(type, { data, origin, source, ports });
