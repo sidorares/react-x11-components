@@ -3120,11 +3120,11 @@ const NESTED_ROWS = new WeakSet<Box>();
 /**
  * A multicol container in another's columns whose own are in rows a
  * spanner makes (`layoutRows`): broken by those columns as one whose rows
- * they cut is (`NESTED_ROWS`), where it has no height of its own to fill
- * and what is around it lets it, and each spanner a column's foot falls
- * inside cut there, a piece in each column it reaches, as a block a
- * column break falls inside is (CSS Multi-column 1, 8.1). What the rows
- * hold is moved by the column each starts in (`moveNested`). A row of
+ * they cut is (`NESTED_ROWS`), where what is around it lets it, and each
+ * spanner a column's foot falls inside cut there, a piece in each column it
+ * reaches, as a block a column break falls inside is (CSS Multi-column 1,
+ * 8.1). What the rows hold is moved by the column each starts in
+ * (`moveNested`). A row of
  * columns that a column's foot falls inside is not cut, and goes on in the
  * column it starts in (WPT's css-multicol/spanner-fragmentation-000 to
  * -003 have none).
@@ -3143,7 +3143,6 @@ export function cutRowsNested(
     for (const spanner of spanners) COLUMN_PIECES.delete(spanner);
   if (
     outer === null ||
-    Number.isFinite(limit) ||
     box.parent?.kind !== 'block' ||
     box.isFloat ||
     box.outOfFlow ||
@@ -3159,7 +3158,11 @@ export function cutRowsNested(
   // past the container's end too, where a spanner's content runs on out of
   // the spanner, which goes on in the columns after (WPT's css-multicol/
   // spanner-fragmentation-004)
-  let reach = bottom;
+  // — and as far as a height of its own goes, which its content may not
+  // fill (WPT's css-multicol/multicol-span-all-children-height-007)
+  let reach = Number.isFinite(limit)
+    ? Math.max(bottom, box.contentY + limit)
+    : bottom;
   for (const spanner of spanners) reach = Math.max(reach, flowReach(spanner));
   if (foot(box.contentY) >= reach - EPS) return;
   NESTED_ROWS.add(box);
