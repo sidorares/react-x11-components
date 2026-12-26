@@ -2,7 +2,7 @@
 // pieces of what a break falls inside.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { act, cleanup, renderX11, screen } from 'react-x11/test';
+import { act, cleanup, pixelAt, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
 import { parseColor } from '../../src/html/css/values.js';
@@ -5072,3 +5072,76 @@ test('a spanner in a container of one column comes under the floats before it', 
   assert.deepStrictEqual([s.x, s.y, s.width], [0, 20, 300], 'the spanner');
   assert.strictEqual(boxOf(el, 'c').y, 40, 'the float after it');
 });
+
+metric(
+  'a box the columns cut clips what it holds in each piece at that piece of its clip edge',
+  async () => {
+    // the edge was read off the rectangle around both pieces: an
+    // `overflow-clip-margin` of the content box showed what is in the
+    // padding of the first, and the second was cut where the first ends, so
+    // what it held ran on past its own foot (WPT's css-overflow/
+    // overflow-clip-margin-mul-column-content-box)
+    const page = (margin: string) =>
+      '<!doctype html><style>body{margin:0;background:#ffffff;width:200px;' +
+      'height:50px;columns:2;column-gap:0;column-fill:auto}#k{height:50px;' +
+      `border:5px solid #808080;padding:5px;overflow:clip;${margin}}` +
+      '#k div{position:relative;top:-20px;left:-20px;width:140px}' +
+      '#a{height:50px;background:#0000ff}#b{height:80px;background:#008000}' +
+      '</style><div id="k"><div id="a"></div><div id="b"></div></div>';
+    const seen = async (margin: string, points: [number, number][]) => {
+      const { el, result } = await renderScrolled(page(margin), 300, 300);
+      const out: string[] = [];
+      for (const [x, y] of points) {
+        const [r, g, b] = await pixelAt(result.ctx, x, y);
+        out.push([r, g, b].join(','));
+      }
+      const hit = points.map(([x, y]) => el.elementAtPoint(x, y)?.attribs.id);
+      result.unmount();
+      return { out, hit };
+    };
+    const [white, grey, blue, green] = [
+      '255,255,255',
+      '128,128,128',
+      '0,0,255',
+      '0,128,0',
+    ];
+    // the first column's padding and its content, then down the second: the
+    // content's last ten pixels, the padding, the border and past the box
+    const points: [number, number][] = [
+      [7, 7],
+      [50, 20],
+      [50, 45],
+      [97, 45],
+      [150, 5],
+      [150, 12],
+      [150, 17],
+      [150, 30],
+    ];
+    const content = await seen('overflow-clip-margin:content-box', points);
+    assert.deepStrictEqual(content.out, [
+      white,
+      blue,
+      green,
+      grey,
+      green,
+      white,
+      grey,
+      white,
+    ]);
+    assert.strictEqual(content.hit[0], 'k', 'the padding is the box');
+    assert.strictEqual(content.hit[1], 'a');
+    assert.notStrictEqual(content.hit[7], 'b', 'and nothing is past its foot');
+    // and at the padding box, as it is without
+    const padding = await seen('', points);
+    assert.deepStrictEqual(padding.out, [
+      blue,
+      blue,
+      green,
+      grey,
+      green,
+      green,
+      grey,
+      white,
+    ]);
+  },
+);
