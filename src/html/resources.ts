@@ -1122,6 +1122,13 @@ export class ResourceStore {
       : size;
   }
 
+  /** Whether only a `<link rel=preload>` has asked for a URL, and what it
+   *  brought is taken by nothing yet: what takes it asks (`request`), and is
+   *  held to the document's policies as it does. */
+  preloaded(url: string): boolean {
+    return !!this._entries.get(this._key(url))?.preload;
+  }
+
   /** Where a resource is: asked for and on its way, arrived, failed — a
    *  host's decline among them — or never asked for, null. An image is
    *  `'pending'` until its pixels are in, whether or not its size is

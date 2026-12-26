@@ -4746,6 +4746,14 @@ export class HtmlViewNode extends Node {
       const url = imageUrlOf(el);
       const state = url ? this._resources.state(url) : 'failed';
       if (state === 'ready' || state === 'failed') {
+        // but what a preload brought, which it takes by asking for it
+        if (url && this._resources.preloaded(url)) {
+          this._resources.request(
+            { url, kind: 'image', element: el },
+            false,
+            true,
+          );
+        }
         this._watchImage(el, true);
         return;
       }
