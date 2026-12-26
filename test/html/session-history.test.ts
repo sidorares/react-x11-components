@@ -790,6 +790,46 @@ test('an entry keeps the document that sent the window to it, for a step back to
   assert.equal(doc.session.current?.source?.origin, other);
 });
 
+test('a document a reload or a step makes again is referred by what first sent the window to it, and not by what stepped', async () => {
+  // HTML 7.4.1.2: an entry's document state keeps the request's referrer
+  // (WPT's history-traversal/document-state)
+  const other = 'https://other.test/page';
+  const says = '<script>console.log("referred " + document.referrer)</script>';
+  const sentBy: Record<string, ScriptsOptions['sentBy']> = {
+    [`${SITE}a.html`]: {
+      origin: 'https://other.test',
+      user: false,
+      referrer: other,
+      referrerPolicy: 'unsafe-url',
+    },
+    [`${SITE}b.html`]: {
+      origin: new URL(SITE).origin,
+      user: false,
+      referrer: `${SITE}a.html`,
+    },
+  };
+  const doc = await tab(
+    { 'a.html': `<p>a</p>${says}`, 'b.html': `<p>b</p>${says}` },
+    `${SITE}a.html`,
+    { sentBy },
+  );
+  assert.deepEqual(await logged(doc, 'referred ', 1), [other]);
+  // as a host has them that says who asked: the document itself, for a
+  // reload, and the one that stepped
+  sentBy[`${SITE}a.html`] = {
+    origin: new URL(SITE).origin,
+    user: false,
+    referrer: `${SITE}b.html`,
+  };
+  doc.run('location.reload()');
+  assert.equal((await logged(doc, 'referred ', 2))[1], other);
+  await doc.show(`${SITE}b.html`);
+  assert.equal((await logged(doc, 'referred ', 3))[2], `${SITE}a.html`);
+  const to = doc.session.go(-1);
+  await doc.show(to!.url);
+  assert.equal((await logged(doc, 'referred ', 4))[3], other);
+});
+
 test('the host hears each change of the history a microtask after it, once for the changes in between', async () => {
   const doc = await tab(
     { 'a.html': `<p>a</p>${VIEW}`, 'b.html': `<p>b</p>${VIEW}` },
