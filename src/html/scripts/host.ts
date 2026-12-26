@@ -5342,6 +5342,7 @@ export class DomHost {
     if (this._sheetsChanged.size) this._writeSheets();
     this._syncHighlights();
     this._tellChanges();
+    this._lookAtEmbeds();
     // and where the page's caret is, in the tree as it was just told
     this._syncCaret();
     this._syncSelection();
@@ -8487,6 +8488,7 @@ export class DomHost {
     this._s.observing.delete(this);
     this._s.screenReaders.delete(this);
     this._s.scopedHosts.delete(this);
+    if (this._embedsLook) clearTimeout(this._embedsLook);
     // a preload nothing took goes with its document
     for (const made of this._preloads.values()) {
       made.then(release, () => {});
@@ -23083,6 +23085,16 @@ export class DomHost {
       return;
     }
     if (frame.name === 'embed' && !this._embedLoads(frame)) return;
+    // an `<object>` that is not rendered shows its fallback, and loads what
+    // it names once it is (HTML 4.8.7, step 2)
+    if (
+      frame.name === 'object' &&
+      this._seams.drawsFrames &&
+      !this._plugInRendered(frame)
+    ) {
+      this._objectShown(frame, 'fallback');
+      return;
+    }
     if (!this._loadsFrame(frame)) return;
     // one put back in that had a document took it out with it: taking a frame
     // out of the document destroys its navigable, and putting it in makes a
@@ -23125,8 +23137,8 @@ export class DomHost {
     this._frameAt.delete(frame);
   }
 
-  /** The `<embed>`s with an address that are not rendered yet, each looked
-   *  at again after a paint (`embedsPainted`). */
+  /** The `<embed>`s and the `<object>`s with an address that are not
+   *  rendered yet, each looked at again after a paint (`embedsPainted`). */
   private _embedsWaiting = new Set<Element>();
 
   /**
@@ -23142,16 +23154,36 @@ export class DomHost {
     if (!src || !this._seams.drawsFrames || /^javascript:/i.test(src)) {
       return false;
     }
+    return this._plugInRendered(embed);
+  }
+
+  /** Whether an `<embed>` or an `<object>` is rendered now; one that is not
+   *  is looked at again after each paint. */
+  private _plugInRendered(el: Element): boolean {
+    this._embedsWaiting.delete(el);
     // a handle that cannot say has no document to hold it back
-    const rendered = this._seams.handle.embedRendered?.(embed);
+    const rendered = this._seams.handle.embedRendered?.(el);
     if (rendered === undefined || rendered) return true;
-    this._embedsWaiting.add(embed);
+    this._embedsWaiting.add(el);
     return false;
   }
 
-  /** A paint: an `<embed>` that was not rendered may be now, its sheets in
-   *  or a script having shown it; and a frame's view may be mounted, or
-   *  known never to be (`_awaitView`). */
+  /** What a script changed may render an `<embed>` or an `<object>` that
+   *  waits with no paint to say so: an `<object>` with no fallback shown is
+   *  an empty box. Looked at once a frame's time after, and not at all where
+   *  none waits. */
+  private _lookAtEmbeds(): void {
+    if (!this._embedsWaiting.size || this._embedsLook || this._disposed) return;
+    this._embedsLook = setTimeout(() => {
+      this._embedsLook = null;
+      if (!this._disposed) this.embedsPainted();
+    }, 16);
+  }
+  private _embedsLook: ReturnType<typeof setTimeout> | null = null;
+
+  /** A paint: an `<embed>` or an `<object>` that was not rendered may be
+   *  now, its sheets in or a script having shown it; and a frame's view may
+   *  be mounted, or known never to be (`_awaitView`). */
   embedsPainted(): void {
     for (const embed of [...this._embedsWaiting]) {
       this._embedsWaiting.delete(embed);
