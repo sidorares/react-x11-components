@@ -1860,6 +1860,71 @@ for (const mode of ['vertical-rl', 'vertical-lr']) {
   });
 }
 
+test('a positioned table across the flow it is in is as large as its content but where its alignment stretches it, and its auto margins share the rest', async () => {
+  // Its root is a block, which its insets stretched both ways (WPT's
+  // css-align/abspos/table-align-self-stretch and table-justify-self-stretch,
+  // and css-position/position-absolute-fit-content-auto-margin)
+  const item = (style: string, inner = 'width:10px;height:20px') =>
+    `<div class="t" style="${style}"><div style="${inner}"></div></div>`;
+  const big = 'width:50px;height:60px';
+  const { node } = await render(
+    '<style>body{margin:0}.c{position:relative;width:40px;height:40px}' +
+      '.t{position:absolute;inset:5px;display:table}</style>' +
+      ['horizontal-tb', 'vertical-rl', 'vertical-lr']
+        .map((mode) => {
+          const across =
+            mode === 'horizontal-tb'
+              ? 'writing-mode:vertical-rl'
+              : 'writing-mode:horizontal-tb';
+          return ['align-self', 'justify-self']
+            .flatMap((self) => [
+              item(`${across};${self}:stretch`),
+              item(`${across};${self}:stretch`, big),
+            ])
+            .concat(item(`${across};margin:auto`))
+            .map(
+              (t) => `<div class="c" style="writing-mode:${mode}">${t}</div>`,
+            )
+            .join('');
+        })
+        .join(''),
+  );
+  const el = view(node);
+  const sizes: number[][] = [];
+  const walk = (n: unknown): void => {
+    const at = n as { attribs?: { class?: string }; children?: unknown[] };
+    if (at.attribs?.class === 't') {
+      const box = el.elementRect(at as never)!;
+      const around = el.elementRect(
+        (at as unknown as { parent: never }).parent,
+      )!;
+      sizes.push([box.x - around.x, box.y - around.y, box.width, box.height]);
+    }
+    for (const child of at.children ?? []) walk(child);
+  };
+  walk(el.document);
+  const size = ([, , w, h]: number[]) => [w, h];
+  // in a horizontal block, `align-self` is down the page
+  assert.deepStrictEqual(sizes.slice(0, 4).map(size), [
+    [10, 30],
+    [50, 60],
+    [30, 20],
+    [50, 60],
+  ]);
+  // and across it in a vertical one
+  for (const from of [5, 10]) {
+    assert.deepStrictEqual(sizes.slice(from, from + 4).map(size), [
+      [30, 20],
+      [50, 60],
+      [10, 30],
+      [50, 60],
+    ]);
+  }
+  for (const at of [4, 9, 14]) {
+    assert.deepStrictEqual(sizes[at], [15, 10, 10, 20], `centred, ${at}`);
+  }
+});
+
 test('vertical grid lanes run their lanes down the page and stack across it', async () => {
   const { node } = await render(
     '<style>body{margin:0}.l{display:grid-lanes;writing-mode:vertical-rl;' +
