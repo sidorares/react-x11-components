@@ -2501,9 +2501,19 @@ function layLinesOf(
       const width = layoutOptions.maxWidth;
       const whole = clamped;
       const count = whole?.shown ?? layout.lines.length;
+      // no word is broken to even the lines out that the lines as they are
+      // keep whole (WPT's text-wrap-balance-overflow-001)
+      let balancing = layoutOptions;
+      if (!whole && layoutOptions.overflowWrap !== 'normal') {
+        const kept: typeof layoutOptions = {
+          ...layoutOptions,
+          overflowWrap: 'normal',
+        };
+        if (within(fonts.layout(runs, base, kept), width)) balancing = kept;
+      }
       const laidAt = (at: number) =>
         fonts.layout(whole ? wholeRuns : runs, base, {
-          ...layoutOptions,
+          ...balancing,
           maxWidth: at,
         });
       const fits = whole
@@ -2511,7 +2521,13 @@ function layLinesOf(
             const at = clampAt(mid, laidAt(mid));
             return at.kept >= whole.kept && at.layout.lines.length <= count;
           }
-        : (mid: number) => laidAt(mid).lines.length <= count;
+        : (mid: number) => {
+            const at = laidAt(mid);
+            return (
+              at.lines.length <= count &&
+              (balancing === layoutOptions || within(at, mid))
+            );
+          };
       const at = balancedWidth(fits, width, layout, count);
       if (at < width) {
         if (whole) ({ layout, runs, spans } = clampAt(at, laidAt(at)));
@@ -12607,6 +12623,12 @@ function balancedLines(
     });
   }
   return balanced;
+}
+
+/** Whether every line of a layout is within `width`: one with a word wider
+ *  than that, which nothing may break, is not. */
+function within(layout: TextLayoutLike, width: number): boolean {
+  return layout.lines.every((line) => line.width <= width + FIT_SLACK);
 }
 
 /** The most lines `text-wrap: balance` evens out, as in Chrome: a heading,

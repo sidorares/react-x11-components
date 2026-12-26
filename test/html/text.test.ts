@@ -2106,6 +2106,27 @@ metric(
   },
 );
 
+metric(
+  'balancing breaks no word the lines as they are keep whole',
+  async () => {
+    // `overflow-wrap` lets a word be broken that no line holds, and at the
+    // width balancing tried the first word was one (WPT's
+    // text-wrap-balance-overflow-001)
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;width:15ch;font:20px monospace;' +
+        'overflow-wrap:break-word;text-wrap:balance}</style>' +
+        '<p id="a">CONTROLLING YOUR BU</p>' +
+        '<p id="b">AAAAAAAAAAAAAAAAAAAA BB CC DD EE FF</p>',
+    );
+    const el = view(node);
+    const text = el.textContent();
+    const words = (id: string) =>
+      linesOf(el, id).map((l) => text.slice(l.textStart, l.textEnd).trim());
+    assert.deepStrictEqual(words('a'), ['CONTROLLING', 'YOUR BU']);
+    assert.ok(words('b').length > 2, 'a word no line holds is still cut');
+  },
+);
+
 metric('a paragraph of more than six lines is not balanced', async () => {
   const text = 'Some words of a paragraph that runs on. '.repeat(8);
   const { node } = await render(
