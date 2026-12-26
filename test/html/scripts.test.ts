@@ -31003,6 +31003,30 @@ test("a trigger's play resumes what a page paused, plays no finished animation a
   );
 });
 
+test('an animation named again ahead of others of its name is the new one, and those there keep their runs', async () => {
+  // WPT's css-animations/Element-getAnimations-dynamic-changes: the names
+  // were matched from the first
+  const doc = await hosted(
+    '<style>@keyframes a { to { left: 10px } }</style>' +
+      '<div id="t"></div><p id="out"></p><script>' +
+      'var t = document.getElementById("t"), said = [];' +
+      't.style.animation = "a 200s, a 100s";' +
+      'var was = t.getAnimations();' +
+      't.style.animation = "a 100s, a 100s, a 200s";' +
+      'var now = t.getAnimations();' +
+      'said.push(now.length, was.indexOf(now[0]), was.indexOf(now[1]), was.indexOf(now[2]));' +
+      't.style.animation = "a 200s";' +
+      'said.push(was.indexOf(t.getAnimations()[0]));' +
+      'document.getElementById("out").textContent = said.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '3 -1 0 1 1',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS animation is a CSSAnimation in getAnimations(), on the timeline its style names, one object for its run', async () => {
   const doc = await hosted(
     '<style>@keyframes fade { from { opacity: 0 } }' +

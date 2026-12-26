@@ -491,6 +491,19 @@ export class AnimationTimeline {
     let scrolled: Target['scrolled'] = undefined;
     let clocked = false;
     const { names, easings, playStates, triggers } = animations;
+    // each name takes the run that had it, matched from the lists' ends,
+    // so that one named again ahead of others is the new one (CSS
+    // Animations 1, 4.2)
+    const kept: (Running | undefined)[] = [];
+    for (let i = names.length - 1; i >= 0 && was.length > 0; i -= 1) {
+      for (let j = was.length - 1; j >= 0; j -= 1) {
+        const r = was[j];
+        if (!r || r.name !== names[i] || taken.has(r)) continue;
+        kept[i] = r;
+        taken.add(r);
+        break;
+      }
+    }
     for (let i = 0; i < names.length; i += 1) {
       const name = names[i];
       // a name no `@keyframes` answers makes no animation (CSS Animations
@@ -499,7 +512,7 @@ export class AnimationTimeline {
         running.push(null);
         continue;
       }
-      let run = was.find((r) => r !== null && r.name === name && !taken.has(r));
+      let run = kept[i];
       let fresh = false;
       if (!run) {
         run = { name, start: now, hold: null };
