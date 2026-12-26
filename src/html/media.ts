@@ -93,6 +93,7 @@ import {
 } from './layout/block.js';
 import type { Box, BoxTree } from './layout/boxes.js';
 import { containmentApplies } from './layout/boxes.js';
+import { quarterTurnsOf } from './layout/writing.js';
 import {
   clipFor,
   contentCorners,
@@ -515,12 +516,15 @@ export function embeddedRectsOf(
    *  reader prefers (`EmbeddedRect.preferredScheme`). */
   preferred: (style: ComputedStyle) => 'light' | 'dark',
   /**
-   * Where given, a frame its filters alone keep from being mounted is asked
-   * about: `'picture'` mounts it veiled and has the document draw the
-   * frame's document in its box, through the filters (`framePicture`), and
-   * `'mount'` mounts it as though they were not there: a filter naming an
-   * SVG `<filter>` on a frame whose document is of another origin, which
-   * browsers leave off it. Each frame pictured is put in `pictured`.
+   * Where given, a frame nothing can stand over is asked about: `'picture'`
+   * mounts it veiled and has the document draw the frame's document in its
+   * box (`framePicture`), through what kept it from being mounted — a
+   * filter, a blend, a clip path, a mask, a clip or corners of another
+   * shape, a turn, more painted over it than can be painted again — and
+   * `'mount'`, for one whose document is of another origin, mounts it as
+   * though its filter naming an SVG `<filter>` were not there, which
+   * browsers leave off it, and draws it as a picture for anything else.
+   * Each frame pictured is put in `pictured`.
    */
   filtered?: (box: Box) => 'picture' | 'mount' | null,
   pictured?: Set<Element>,
@@ -531,13 +535,22 @@ export function embeddedRectsOf(
     const over: Cover[] = [];
     let placed = placementOf(tree, box, scale, null, true, null, over);
     let veiled = false;
-    if (!placed && filtered && box.replaced === 'frame' && filteredOnly(box)) {
-      let how = filtered(box);
-      if (how === 'mount' && !ownReferenceFilters(box)) how = 'picture';
-      if (how) {
-        over.length = 0;
+    if (!placed && filtered && box.el && holdsDocument(box)) {
+      const how = filtered(box);
+      over.length = 0;
+      if (how === 'mount' && filteredOnly(box) && ownReferenceFilters(box)) {
         placed = placementOf(tree, box, scale, null, true, null, over, true);
-        veiled = !!placed && how === 'picture';
+      } else if (how) {
+        // taking the input that reaches it where a rectangle can, at the
+        // size it is drawn at, and drawn alone where none can
+        if (zoomBetween(box) === NO_ZOOM) {
+          placed = placementOf(tree, box, scale, null, true, null, over, true);
+        }
+        if (!placed) {
+          over.length = 0;
+          placed = pictureOf(tree, box);
+        }
+        veiled = !!placed;
       }
     }
     if (!placed) continue;
@@ -557,6 +570,48 @@ export function embeddedRectsOf(
     out.push(rect);
   }
   return out;
+}
+
+/** Whether a box is one a host may have a document in, and not a canvas,
+ *  whose picture is the document's to draw. */
+function holdsDocument(box: Box): boolean {
+  return box.replaced === 'frame' && tagOf(box.el!) !== 'canvas';
+}
+
+/**
+ * Where a frame's document is laid out for the document around it to draw
+ * the picture of, where no mount can stand for it at all: at its content
+ * box's size as it was laid out, which a frame of a writing mode has on its
+ * side, clipped to nothing inside the document, and taking no input. Null
+ * for one that shows nothing.
+ */
+function pictureOf(tree: BoxTree, box: Box): ReturnType<typeof placementOf> {
+  if (!box.el || heldBack(tree, box) || box.style.visibility !== 'visible') {
+    return null;
+  }
+  const laid = pixelsOf(box, NO_ZOOM);
+  if (!(laid.width > 0 && laid.height > 0)) return null;
+  const side = quarterTurnsOf(box) % 2 === 1;
+  const width = side ? laid.height : laid.width;
+  const height = side ? laid.width : laid.height;
+  // where a turn draws it is no place for a box: kept in the document, whose
+  // pane reaches as far as anything mounted in it does
+  const within = (at: number, size: number, room: number): number =>
+    Math.max(0, Math.min(at, room - size));
+  const x = within(laid.x, width, tree.root.width);
+  const y = within(laid.y, height, tree.root.height);
+  return {
+    element: box.el,
+    colorScheme: box.style.colorScheme,
+    x,
+    y,
+    width,
+    height,
+    clip: { x, y, width: 0, height: 0 },
+    ...(box.style.effectiveZoom !== 1 && { zoom: box.style.effectiveZoom }),
+    ...(drawnAtViewport(box) && { atViewport: true as const }),
+    hidden: true,
+  };
 }
 
 /** Whether `content-visibility: hidden` skips what a replaced element
@@ -664,9 +719,11 @@ function placementOf(
    *  shows there, where a video has a poster to fall back on: JSFiddle's ad
    *  in the corner of its result pane left the pane blank. */
   covering: Cover[] | null = null,
-  /** Whether the filters around it are left out of what keeps it from
-   *  being mounted (`embeddedRectsOf`'s `filtered`). */
-  filtersAside = false,
+  /** Whether what the document can draw a frame's picture through is left
+   *  out of what keeps it from being mounted — the filters, clip paths and
+   *  masks around it, and clips and corners no rectangle has
+   *  (`embeddedRectsOf`'s `filtered`). */
+  pictured = false,
 ): {
   element: Element;
   colorScheme: 'light' | 'dark';
@@ -691,14 +748,14 @@ function placementOf(
   if (box.style.visibility !== 'visible') return null;
   const atViewport = drawnAtViewport(box);
   if (atViewport && !fixed) return null;
-  if (!mountable(box, !filtersAside)) return null;
+  if (!mountable(box, pictured)) return null;
   // what it is drawn through: a scale and a move, or nothing
   const zoom = zoomBetween(box);
   if (!zoom) return null;
   const zoomed = zoom !== NO_ZOOM;
   const picture = pixelsOf(box, zoom);
   if (!(picture.width > 0 && picture.height > 0)) return null;
-  const corner = radiusOf(box);
+  const corner = radiusOf(box) ?? (pictured ? 0 : null);
   if (corner === null) return null;
   const radius = corner * zoom.k;
   // the boxes around it that clip it: to a rectangle, or to one with
@@ -709,6 +766,7 @@ function placementOf(
     scale,
     null,
     zoomed ? (at) => zoomBetween(at) ?? NO_ZOOM : null,
+    pictured,
   );
   if (cut === null) return null;
   const clip = cut?.rect;
@@ -1273,20 +1331,19 @@ function inset(rect: Rect, by: number): Rect {
  * document draws. (Fixed to the viewport, it is mounted where the viewport
  * is, `placementOf`'s `fixed`.)
  */
-function mountable(box: Box, filters = true): boolean {
+function mountable(box: Box, pictured = false): boolean {
   for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
     // but a scale the same both ways, which a rectangle still follows
     const matrix = placedMatrix(at);
     if (matrix && evenScaleOf(matrix) === null) return false;
+    // what the document can draw a frame's picture through
+    if (pictured) continue;
     if (at.style.clipPath || masked(at.style)) return false;
     // a filter is run over the pixels the document draws, which a player
     // over them is not, and so is a blend with what is under it (WPT's
     // compositing/mix-blend-mode-iframe-parent): a frame that blends is
     // drawn as a picture by the document, as one under a filter is
-    if (
-      filters &&
-      (at.style.filter !== null || at.style.mixBlendMode !== 'normal')
-    ) {
+    if (at.style.filter !== null || at.style.mixBlendMode !== 'normal') {
       return false;
     }
   }
@@ -1294,10 +1351,13 @@ function mountable(box: Box, filters = true): boolean {
 }
 
 /** Whether the boxes around a frame keep it from being mounted by their
- *  filters alone, which the document can run over its picture instead
- *  (`EmbeddedRect.veiled`, `embeddedRectsOf`'s `filtered`). */
+ *  filters and blends alone (`embeddedRectsOf`'s `filtered`). */
 function filteredOnly(box: Box): boolean {
-  return !mountable(box) && mountable(box, false);
+  if (mountable(box) || !mountable(box, true)) return false;
+  for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
+    if (at.style.clipPath || masked(at.style)) return false;
+  }
+  return true;
 }
 
 /** Of the filters a frame is under, whether all are its own and each names

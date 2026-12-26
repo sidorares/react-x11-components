@@ -6432,6 +6432,18 @@ turns, skews, flips or scales one way more than the other, or a
 `clip-path` or a mask cuts. Answering null leaves the box the empty one the
 document laid out.
 
+**An `<iframe>` no rectangle can stand for is drawn by the document**, where
+what the host mounted is another `<Html>`.
+A transform that turns it, a `clip-path`, a mask, a `border-shape`, corners of
+more than one radius, a filter, a blend, and more painted over it than can be
+painted again: for each the document draws the frame's document in the frame's
+box, in its place in the paint order.
+Its rect is `veiled`, and the mount shows nothing.
+Where the frame is where its rect says, clipped or filtered, the mount still
+takes the presses on it; where it is not, turned or under a page's modal, the
+rect is `hidden` as well and takes none.
+A video in such a frame shows its poster.
+
 **A scale the same both ways is a rectangle still, and the mount is drawn
 at it.** Where every transform on the element and around it is a scale the
 same across as down and a move — a slide deck's stage, `translate(-50%,

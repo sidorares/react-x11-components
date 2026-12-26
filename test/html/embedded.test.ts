@@ -500,7 +500,7 @@ test("a frame's document is laid out again at a zoom that changes, drawn at the 
   }
 });
 
-test('a frame in a box that turns, skews, flips, scales one way more than the other or turns out of the plane is still refused', async () => {
+test('a frame in a box that turns, skews, flips, scales one way more than the other or turns out of the plane is mounted for its picture alone', async () => {
   const transforms = [
     'rotate(10deg)',
     'skewX(10deg)',
@@ -518,12 +518,25 @@ test('a frame in a box that turns, skews, flips, scales one way more than the ot
         .join('') +
       '<div style="transform:scale(2)"><iframe id="ok" width="40" height="20"></iframe></div>',
   );
+  // no rectangle over the document is where any but the even scale is
+  // drawn: the document draws the frame's, whose mount shows nothing, takes
+  // no input and is the size the frame was laid out at
   assert.deepStrictEqual(
     [...new Set(asked.map((r) => r.element.attribs.id))],
-    ['ok'],
-    'only the even scale',
+    [...transforms.map((_, i) => `t${i}`), 'ok'],
   );
-  assert.strictEqual(asked.at(-1)!.zoom, 2);
+  for (const rect of asked) {
+    if (rect.element.attribs.id === 'ok') {
+      assert.strictEqual(rect.zoom, 2);
+      assert.strictEqual(rect.hidden, undefined);
+      continue;
+    }
+    assert.deepStrictEqual(
+      [rect.width, rect.height, rect.hidden, rect.veiled],
+      [40, 20, true, true],
+      rect.element.attribs.id,
+    );
+  }
 });
 
 test('a mount and a focus stop a scroll container holds out of sight make the document no taller', async () => {
@@ -773,6 +786,37 @@ test('a frame that blends is drawn by the document, blended, its mount veiled', 
     isNear(await at(5, 5), [255, 255, 0], 8),
     'black, the difference from yellow, is yellow',
   );
+});
+
+test('a frame no rectangle can stand for is drawn by the document: clipped, masked, turned, or with one round corner', async () => {
+  // a mount is a rectangle over the document, so each of these refused the
+  // frame its mount and drew nothing in its box
+  const black = [0, 0, 0];
+  const white = [255, 255, 255];
+  const cases: [
+    style: string,
+    shown: [number, number],
+    cut: [number, number],
+    input: boolean,
+  ][] = [
+    ['clip-path:polygon(0 0,10px 0,10px 100px,0 100px)', [5, 5], [15, 5], true],
+    ['mask:linear-gradient(90deg,#000 10px,#0000 10px)', [5, 5], [15, 5], true],
+    ['border-radius:50px 0 0 0', [18, 18], [3, 3], true],
+    // and where a rectangle over it is not where it is drawn, no input
+    ['transform:rotate(180deg)', [95, 95], [5, 5], false],
+  ];
+  for (const [style, shown, cut, input] of cases) {
+    const { asked, at } = await framedUnder(style);
+    const rect = asked.at(-1);
+    assert.ok(rect, `${style}: the frame was asked about`);
+    assert.strictEqual(rect.veiled, true, style);
+    assert.strictEqual(!rect.hidden, input, style);
+    for (let i = 0; i < 40 && !isNear(await at(...shown), black, 8); i++) {
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+    }
+    assert.ok(isNear(await at(...shown), black, 8), `${style}: the square`);
+    assert.ok(isNear(await at(...cut), white, 8), `${style}: the page`);
+  }
 });
 
 test('a filter naming an SVG filter is left off a frame sandboxed into an origin of its own', async () => {

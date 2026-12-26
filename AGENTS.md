@@ -14458,8 +14458,8 @@ frame takes presses**, so a press on the canvas is handed to the document
 (`coverOf`), which finds what is under the point: through to the frame, the
 ad's close button was never pressed. And a box that leaves no rectangle and
 cannot be a cover still refuses the frame, a page laid over it past
-`MAX_COVERS` among them: a frame under a page's modal is blank, where drawn
-over it, it would take the modal's presses.
+`MAX_COVERS` among them: over a page's modal it would take the modal's
+presses, so the document draws the frame under it as a picture (`pictureOf`).
 
 **A scale the same both ways is a rectangle a mount can stand for, and
 the mount is drawn at it** (`zoomBetween`, `evenScaleOf` in `paint.ts`). A
@@ -14489,7 +14489,8 @@ the old scale. And **a cover is never painted over a scaled player**
 (`coversOf` is not asked): it is painted where it is laid out, through
 its own matrix and through no matrix around it, so such a video keeps
 its poster. A turn, a
-skew, a flip, two factors and a projection still refuse; a widget is not
+skew, a flip, two factors and a projection still refuse, and a frame is then
+drawn as a picture (below); a widget is not
 held to any of this, since `controls.ts` mounts it where the box was laid
 out.
 
@@ -14817,6 +14818,12 @@ So is a frame that blends, or is in a box that blends (`mountable`): a
 `mix-blend-mode` is of the pixels the document draws too, and a mount over
 them was drawn unblended. A video that blends keeps its poster for the same
 reason.
+And so is a frame anything else keeps from being mounted (`embeddedRectsOf`):
+a clip path, a mask, a clip or corners no rectangle has (`placementOf`'s
+`pictured`), and, with a mount that takes no input either (`pictureOf`), a
+turn or more over it than can be painted again. **Anything new that refuses a
+frame its mount leaves it to that**, and never to an empty box, and anything
+new a mount would have been cut by is cut in `paintFramePicture`.
 A filter naming an SVG `<filter>` on a frame of another origin, sandboxed
 or holding a frame of another origin anywhere in it (`_frameForeign`), is
 left off it, as browsers leave it, and the frame is mounted as though it

@@ -4543,6 +4543,10 @@ function drawnAsPaths(box: Box): boolean {
   while (stack.length) {
     const at = stack.pop()!;
     if (at.marker || at.replaced === 'image') return false;
+    // and a frame's document, drawn as a picture, may be either
+    if (at.replaced === 'frame' && at.el && tagOf(at.el) !== 'canvas') {
+      return false;
+    }
     // a drawing's text is glyphs too: bun.sh's badge turned and its
     // words stayed level
     if (at.replaced === 'svg' && at.el && inlineDrawing(at.el).hasText()) {
@@ -20654,7 +20658,7 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
 }
 
 /** A frame's document drawn in its box (`PaintOptions.framePicture`), cut
- *  to its content box, which is its viewport. */
+ *  to its content box, which is its viewport, round corners and all. */
 function paintFramePicture(
   ctx: PaintContext,
   box: Box,
@@ -20665,14 +20669,20 @@ function paintFramePicture(
   const y = Math.round(box.contentY + options.originY);
   const w = Math.round(box.contentX + options.originX + box.contentWidth) - x;
   const h = Math.round(box.contentY + options.originY + box.contentHeight) - y;
-  if (w <= 0 || h <= 0 || !ctx.save || !ctx.rect || !ctx.clip) return;
-  ctx.save();
+  if (w <= 0 || h <= 0) return;
+  // a document is upright on the page, whatever frame of a writing mode
+  // its box is laid out in
+  const level = levelOf(box);
+  if (!pushClip(ctx, { x, y, w, h }, contentCorners(box))) return;
+  let shaped = false;
   try {
-    ctx.beginPath?.();
-    ctx.rect(x, y, w, h);
-    ctx.clip();
-    draw(ctx, x, y);
+    shaped =
+      !!box.style.borderShape && pushEdgeClip(ctx, clipEdge(box, options));
+    if (level && ctx.transform) ctx.transform(...level.matrix, 0, 0);
+    const at = level ? level.span({ x, y, w, h }) : { x, y };
+    draw(ctx, at.x, at.y);
   } finally {
+    if (shaped) ctx.restore!();
     ctx.restore!();
   }
 }
