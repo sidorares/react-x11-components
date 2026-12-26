@@ -414,6 +414,29 @@ test('an SVG <image> asks for what its href names and hears load or error, in a 
   );
 });
 
+test("an SVG <image>'s crossOrigin is its crossorigin attribute, and asks for it by CORS", async () => {
+  // WPT's svg/embedded/image-crossorigin: the property was none of the
+  // element's, so what it asked for tainted the canvas it was drawn on
+  const page = await show(
+    '<script>window.addEventListener("load", function () {' +
+      '  var i = document.createElementNS("http://www.w3.org/2000/svg", "image");' +
+      '  var was = i.crossOrigin; i.setAttribute("href", "a.png");' +
+      '  i.crossOrigin = "anonymous";' +
+      '  log([was, i.getAttribute("crossorigin"), i.crossOrigin].join());' +
+      '  i.crossOrigin = "Use-Credentials"; log(i.crossOrigin);' +
+      '  i.setAttribute("crossorigin", "x"); log(i.crossOrigin);' +
+      '  i.crossOrigin = null; log(String(i.hasAttribute("crossorigin")));' +
+      '});</script>',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 4), [
+    ',anonymous,anonymous',
+    'use-credentials',
+    'anonymous',
+    'false',
+  ]);
+});
+
 /** An SVG image of two boxes, the one its URL's fragment names shown, as
  *  WPT's `/images/colors.svg` is. */
 const COLORS_SVG = new TextEncoder().encode(

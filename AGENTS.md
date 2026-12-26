@@ -8609,6 +8609,12 @@ closes a way out a DOM binding opens by accident:
   reach that check as the facade said them** (`agentHeaders`): what the facade
   says is a page's to change, and taken as it came, any page could send any
   header with no preflight.
+- **A mask's image is kept under a CORS key from the parse on** (`maskImageOf`,
+  `byCors`): every engine asks for one by CORS (CSS Masking 1, 6.1), so what
+  asks for it and what paints it find it by the key the style holds, and a
+  background of the same URL is another entry. **Anything new CSS fetches by
+  CORS keys its URL where it is parsed**, or a paint looks for an answer that
+  was asked for under another name.
 - **An image taints a canvas by the response it came in, never by its
   address** (`responseOf` in `resources.ts`, `_imageClean`). The store keeps
   what each image's response was as it lands: the type a service worker's

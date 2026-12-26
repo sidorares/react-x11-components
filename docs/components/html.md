@@ -1375,7 +1375,8 @@ that says one, its old words (`never`, `always`, `default`,
 in `Referrer-Policy` (`headers`); a frame's `about:blank` or `srcdoc`
 document has its parent's, and is referred from its parent's address, a worker its script's response's, a blob URL's
 worker its owner's, and a service worker its main script's. An `<img>`, a
-`<script>`, a `<link>` and an `<iframe>` with `referrerpolicy` say their
+`<script>`, a `<link>`, a drawing's `<image>` and an `<iframe>` with
+`referrerpolicy` say their
 own. A page's `fetch` takes the `referrer` and `referrerPolicy` it is
 given, and its `Referer` is worked out again at each hop of a redirect,
 from what the hop before came to, so one that went to another origin under
@@ -10570,6 +10571,8 @@ A drawing's element's layers are combined so too, but where one of them is a
 `<mask>`, which is only ever added to the others.
 That is how Wikipedia and every design system that draws its icons with CSS
 writes an icon: a `background-color` masked by an SVG.
+An image is asked for by CORS, as every browser asks for a mask's, so another
+origin's that does not let the page have it masks the element away.
 A layer whose image has not arrived is transparent, so an icon is not drawn at
 all until its image is, rather than as a solid square.
 A mask is an image's alpha: `mask-mode: luminance` is read and not honoured,
