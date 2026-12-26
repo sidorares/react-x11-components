@@ -89,7 +89,9 @@ scripted(
         `<script>
           setTimeout(function () {
             console.log('before');
-            import('./m.js').then(function () { console.log('imported'); });
+            setTimeout(function () {
+              import('./m.js').then(function () { console.log('imported'); });
+            }, 400);
           }, 100);
         </script>`,
         how,
