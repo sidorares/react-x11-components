@@ -1168,7 +1168,7 @@ test("a blob URL one realm made loads in a frame another realm of the page puts 
   assert.equal(await s.until('framed'), 'from the opener');
 });
 
-test('a window sent to about:blank before what it opened at came keeps its window, which hears the load, and one sent on from there does not', async () => {
+test('a window sent to about:blank before what it opened at came keeps its window, which hears the load, and one sent on from there hears the one it goes to', async () => {
   // WPT's navigate-to-about-blank-while-initial-load-pending: the host reads
   // where the window goes as it mounts it, found `about:blank` and loaded
   // nothing, so the `load` never came
@@ -1183,7 +1183,7 @@ test('a window sent to about:blank before what it opened at came keeps its windo
       };
       const on = window.open('${APP}first', 'on');
       on.location = 'about:blank';
-      on.onload = () => console.log('blank of the second loaded');
+      on.onload = () => console.log('second loaded', on.document.URL);
       on.location = '${APP}second';
     `),
     {
@@ -1196,11 +1196,9 @@ test('a window sent to about:blank before what it opened at came keeps its windo
   await s.press();
   assert.equal(await s.until('blank loaded'), 'about:blank complete');
   assert.equal(await s.until('still'), 'written');
-  await s.until('second ran');
+  assert.equal(await s.until('second loaded'), `${APP}second`);
   assert.deepEqual(
-    s.logs.filter(
-      (l) => / ran$|of the second/.test(l) && !/second ran/.test(l),
-    ),
+    s.logs.filter((l) => /(popup|first) ran$/.test(l)),
     [],
     s.logs.join('\n'),
   );
