@@ -4158,6 +4158,7 @@ last where a line ends or the count is odd, so three spaces between letters
 are `&nbsp; &nbsp;` where the specification makes a space, `&nbsp;` and a
 space.
 Under `white-space: nowrap` it is the specification's, as Chromium has it.
+A line feed or a tab that collapses is a space to an edit, and white space after a block starts a line, so a Backspace or a Delete between two blocks in indented markup joins them, as every browser has it, where the specification's reference deletes the white space between and nothing more.
 WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
 `editing/run` takes either.
 An insertion at a caret, by a key or by `execCommand`, leaves a run of no-break
