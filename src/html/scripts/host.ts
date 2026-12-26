@@ -4387,6 +4387,9 @@ function registrableSuffix(value: string, host: string): string | null {
 export interface FrameSource {
   url: string | null;
   policy: ReferrerPolicy;
+  /** Its origin, which the request is of: what its `Origin` says, and what
+   *  `Sec-Fetch-Site` is reckoned from. */
+  origin: string;
 }
 
 /** How long the document shown in a frame in place of one that went may
@@ -20379,6 +20382,7 @@ export class DomHost {
             ? null
             : this._documentUrl(source) || null,
         policy: this.referrerPolicyOfDocument(source),
+        origin: this._originOfDocument(source),
       });
     } else if (source) this._frameSources.set(frame, source);
     else this._frameSources.delete(frame);
@@ -21439,10 +21443,11 @@ export class DomHost {
     }
     // where it was made from, under the frame's referrer policy or its
     // document's (HTML 2.5.5), which its document says it was
-    const { referrer, policy: referrerPolicy } = this._frameReferral(
-      frame,
-      src,
-    );
+    const {
+      referrer,
+      policy: referrerPolicy,
+      origin: sentFrom,
+    } = this._frameReferral(frame, src);
     // what its container sent it to is timed for the container's document,
     // which reads it as a resource the frame's element fetched (HTML 7.4.2.2,
     // a child navigable's navigation; Resource Timing 2, its initiator type
@@ -21487,6 +21492,14 @@ export class DomHost {
               ...(this._s.storageAccessCarried.get(frame) === originOf(src)
                 ? { storageAccess: true }
                 : {}),
+              // of the origin of the document that sent it (HTML 7.4.2.2,
+              // "navigate": the initiator origin snapshot), which a frame's
+              // own is
+              ...(sentFrom === 'null'
+                ? { opaqueOrigin: true }
+                : sentFrom !== undefined
+                  ? { origin: sentFrom }
+                  : {}),
               referrer,
               // which each redirect works it out again under
               referrerPolicy:
@@ -25469,7 +25482,12 @@ export class DomHost {
   private _frameReferral(
     frame: Element,
     url: string,
-  ): { referrer: string | null; policy: ReferrerPolicy } {
+  ): {
+    referrer: string | null;
+    policy: ReferrerPolicy;
+    /** The origin of the document that sent it, where that is not this. */
+    origin?: string;
+  } {
     const sent = this._frameNavigated.get(frame);
     this._frameNavigated.delete(frame);
     // made from the frame's own document where that is what sent it there
@@ -25489,8 +25507,10 @@ export class DomHost {
             ? null
             : this._documentUrl(holder) || null,
         policy: this.referrerPolicyOfDocument(holder),
+        origin: this._originOfDocument(holder),
       };
     }
+    const origin = from?.origin;
     const source = from ? from.url : this._referrerSource(undefined);
     const own =
       sent ??
@@ -25498,8 +25518,11 @@ export class DomHost {
         ? referrerPolicyOf(frame.attribs.referrerpolicy)
         : '');
     const policy = own || (from ? from.policy : this.documentReferrerPolicy());
-    if (source === null) return { referrer: null, policy };
-    return { referrer: determineReferrer(source, url, policy), policy };
+    return {
+      referrer: source === null ? null : determineReferrer(source, url, policy),
+      policy,
+      ...(origin !== undefined && origin !== this._origin() ? { origin } : {}),
+    };
   }
   /** The address a request this document makes is referred from (Referrer
    *  Policy, 8.3): none for an opaque origin's. */
@@ -28624,7 +28647,12 @@ export class DomHost {
             next.url += request.url.slice(hash);
           }
           return this._navigationFetch(
-            { ...request, ...next, ...rereferred(request, next.url) },
+            {
+              ...request,
+              ...next,
+              ...rereferred(request, next.url),
+              ...this._onwards(request, next.url),
+            },
             signal,
             sandbox,
             hops + 1,
@@ -28711,6 +28739,7 @@ export class DomHost {
           ...rest,
           url,
           ...rereferred(request, url),
+          ...this._onwards(request, url),
           ...(then ? { nextHop: then } : {}),
         },
         signal,
@@ -28747,6 +28776,22 @@ export class DomHost {
     return hash >= 0 && fetched.url && !fetched.url.includes('#')
       ? { ...fetched, url: fetched.url + request.url.slice(hash) }
       : fetched;
+  }
+
+  /** What a navigation's request at the hop a redirect makes to `url` keeps
+   *  of its way: the URLs before it, which `Sec-Fetch-Site` is reckoned
+   *  over, and an `Origin` of `null` once they have gone through an origin
+   *  not its own (Fetch 3.1, "serializing a request origin"). */
+  private _onwards(
+    request: FetchRequest,
+    url: string,
+  ): Pick<FetchRequest, 'through' | 'origin' | 'opaqueOrigin'> {
+    const through = [...(request.through ?? []), request.url];
+    const origin =
+      request.origin ?? (request.opaqueOrigin ? 'null' : this._origin());
+    return origin !== 'null' && redirectTainted([...through, url], origin)
+      ? { through, origin, opaqueOrigin: true }
+      : { through };
   }
 
   /** A request as a worker's `fetch` event reads it. */

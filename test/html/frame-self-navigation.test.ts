@@ -339,3 +339,64 @@ test("a form a page's script submits in a frame's about:blank before the page la
   );
   result.unmount();
 });
+
+test("a frame's own navigation is of its document's origin, whatever page it is in, and the page's and a sandbox's of theirs", async () => {
+  // WPT's service-workers/service-worker/navigation-headers: a form another
+  // origin's frame posted said the page's origin was asking
+  const asked: string[] = [];
+  const say = (request: FetchRequest): string =>
+    [
+      request.method,
+      request.url.replace('https://', ''),
+      request.opaqueOrigin ? 'opaque' : (request.origin ?? 'client'),
+      request.referrer ?? 'none',
+    ].join(' ');
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body>' +
+        '<iframe src="https://other.test/post"></iframe>' +
+        '<iframe sandbox="allow-scripts allow-forms" src="/boxed"></iframe>' +
+        '</body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: () => {},
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => {
+          asked.push(say(request));
+          const path = new URL(request.url).pathname;
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body:
+              path === '/post'
+                ? '<form method="post" action="https://example.test/posted"><input name="a"></form>' +
+                  '<script>onload = function () { document.forms[0].submit(); };</script>'
+                : path === '/boxed'
+                  ? '<form method="post" action="/unboxed"></form>' +
+                    '<script>onload = function () { document.forms[0].submit(); };</script>'
+                  : path === '/posted'
+                    ? '<script>onload = function () { location = "https://other.test/end"; };</script>'
+                    : '<p>there',
+          };
+        },
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (asked.length < 5 && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(asked.sort(), [
+    // a document of this page's origin says so as the page does
+    'GET example.test/boxed client https://example.test/page.html',
+    'GET other.test/end client https://example.test/',
+    'GET other.test/post client https://example.test/',
+    'POST example.test/posted https://other.test https://other.test/',
+    'POST example.test/unboxed opaque none',
+  ]);
+});

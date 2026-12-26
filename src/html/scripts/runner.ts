@@ -390,6 +390,7 @@ export function frameSeams(
           ? {
               url: own.referrerSourceUrl(),
               policy: own.documentReferrerPolicy(),
+              origin: own.origin,
             }
           : null,
       );
