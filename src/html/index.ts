@@ -132,6 +132,7 @@ import {
   SB_ORIGIN,
   SB_POPUPS,
   SB_PROPAGATES,
+  SB_SCRIPTS,
   sandboxOfPolicy,
 } from './scripts/sandbox.js';
 import { linkTarget, navigableFor } from './scripts/target.js';
@@ -1906,6 +1907,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     canvasOpaque: props.canvasOpaque,
     canvasLayer: props.canvasLayer,
     framed: props._framed,
+    canvasFallback: !!(sandbox & SB_SCRIPTS),
     domRevision,
     animate,
     reducedMotion,
@@ -2179,8 +2181,10 @@ export function makeHtmlHandle(
       nodeRef.current?.accessibility(element) ?? null,
     askImage: (element) => nodeRef.current?.askImage(element),
     imageSelected: (element) => nodeRef.current?.imageSelected(element) ?? '',
-    imagePixels: (element, wide) =>
-      nodeRef.current?.imagePixels(element, wide) ?? null,
+    imagePixels: (element, wide, unstyled) =>
+      nodeRef.current?.imagePixels(element, wide, unstyled) ?? null,
+    imagePixelsAt: (element, width, height) =>
+      nodeRef.current?.imagePixelsAt(element, width, height) ?? null,
     sheetResponse: (element) => nodeRef.current?.sheetResponse(element) ?? null,
     imageState: (element) =>
       nodeRef.current?.imageState(element) ?? {
@@ -2276,10 +2280,16 @@ export function makeHtmlHandle(
       root: Element | null,
       margin: readonly MarginLength[] | null,
     ) => nodeRef.current?.intersectionsOf(elements, root, margin) ?? null,
-    viewless: (document, size, baseUrl, charset) => {
+    viewless: (document, size, baseUrl, charset, canvasFallback) => {
       const page = nodeRef.current;
       if (!page) return null;
-      const node = page.viewlessOf(document, size, baseUrl, charset);
+      const node = page.viewlessOf(
+        document,
+        size,
+        baseUrl,
+        charset,
+        canvasFallback,
+      );
       return makeHtmlHandle({ current: node }, () => {});
     },
     textPointAt: (x: number, y: number) =>
@@ -2446,6 +2456,7 @@ export function makeHtmlHandle(
     svgMeasure: () => nodeRef.current?.svgMeasure() ?? null,
     svgComputed: (el: Element) => nodeRef.current?.svgComputed(el) ?? null,
     canvasText: () => nodeRef.current?.canvasText() ?? null,
+    systemColors: () => nodeRef.current?.systemColors(),
     foreignRect: (element) => nodeRef.current?.foreignRect(element) ?? null,
     mediaEnvironment: () => nodeRef.current?.mediaEnvironment() ?? '',
     pictureOf: (element: Element) =>

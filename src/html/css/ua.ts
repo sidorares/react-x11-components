@@ -478,7 +478,7 @@ select {
 select[multiple], select[size]:not([size="0"], [size="1"], [size=""]) {
   vertical-align: text-bottom;
 }
-option { display: block; padding: 0 2px 1px; min-height: 1.2em; white-space: nowrap; }
+option { display: block; padding-block: 0 1px; padding-inline: 2px; min-block-size: 1.2em; white-space: nowrap; }
 optgroup { display: block; font-weight: bolder; }
 optgroup > option { padding-inline-start: 20px; }
 /* a list box's selection colours are the user agent's over a page's own
