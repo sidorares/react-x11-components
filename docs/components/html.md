@@ -11089,10 +11089,14 @@ over its neighbours and a ruby reference widens its column for.
 - `attr()`
 - `counter()` and `counters()` in any counter style
 - `open-quote`/`close-quote` over `quotes`, whose initial `auto` is the marks
-  of the element's language, from its `lang` or the page's `content-language`,
-  as CLDR has them and Chrome sets them: a `<q>` in a French page is «un
-  ‹deux› trois» in Switzerland and «un «deux» trois» in France, and English's
-  marks are for any language with none of its own.
+  of the language around the element, its parent's `lang` or the page's
+  `content-language`, as CLDR has them and Chrome sets them: a `<q>` in a
+  French page is «un ‹deux› trois» in Switzerland and «un «deux» trois» in
+  France, and English's marks are for any language with none of its own. So a
+  `<q lang="ja">` in an English sentence has English marks, as in Firefox,
+  where Chrome and Safari take its own language's
+- `quotes: match-parent`, which has a quotation in a quotation keep the marks of
+  the one around it, whatever language it is in
 
 An image is asked for through `onResource`, as a background image is, and is
 an inline image in the pseudo-element's line, of its own size once it arrives

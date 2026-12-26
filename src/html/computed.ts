@@ -54,7 +54,7 @@ import {
   variationSettingsText,
 } from './css/style.js';
 import type { ContentItem, CounterChange } from './css/content.js';
-import { CONTENT_ALT } from './css/content.js';
+import { CONTENT_ALT, matchesParent } from './css/content.js';
 import type { FilterFunction } from './css/filter.js';
 import type {
   BackgroundRepeat,
@@ -3227,7 +3227,9 @@ const SHORTHANDS: Record<string, Composer> = {
   quotes: (_, style) =>
     typeof style.quotes === 'string'
       ? style.quotes
-      : style.quotes.map(stringText).join(' '),
+      : matchesParent(style.quotes)
+        ? 'match-parent'
+        : style.quotes.map(stringText).join(' '),
   'overflow-wrap': (_, style) => style.overflowWrap,
   'word-wrap': (_, style) => style.overflowWrap,
   'white-space-collapse': (_, style) =>

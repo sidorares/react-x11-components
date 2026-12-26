@@ -275,6 +275,54 @@ test("a <q>'s marks are its language's", async () => {
   );
 });
 
+test('quotes: auto is for the language around the element, and match-parent keeps the marks of what it is in', async () => {
+  // CSS Content 3, 2.4.1, WPT's quotes-030, quotes-match-parent-001 and
+  // quotes-computed
+  const marks = async (markup: string) => (await documentText(markup)).trim();
+  const nested =
+    '<p lang="en"><q>two <q lang="ja">three <q lang="fr">four</q></q></q></p>';
+  assert.strictEqual(await marks(nested), '“two ‘three 『four』’”');
+  const french =
+    '<div lang="fr"><q lang="de">a <q lang="sv">b <q lang="en">c</q></q></q></div>';
+  assert.strictEqual(
+    await marks(`<style>q q{quotes:match-parent}</style>${french}`),
+    '«a «b «c»»»',
+  );
+  // on a pseudo-element, down through what only inherits it, and over a
+  // pair of strings
+  assert.strictEqual(
+    await marks(
+      `<style>q q::before,q q::after{quotes:match-parent}</style>` + nested,
+    ),
+    '“two ‘three 『four』’”',
+  );
+  assert.strictEqual(
+    await marks(
+      '<style>.m{quotes:match-parent}.m q{quotes:inherit}</style>' +
+        '<div lang="fr"><div lang="de"><div class="m" lang="sv"><i><q>a</q></i></div></div></div>',
+    ),
+    '«a»',
+  );
+  assert.strictEqual(
+    await marks(
+      '<style>div{quotes:"<" ">" "[" "]"}q{quotes:match-parent}</style>' +
+        '<div><q>a <q>b</q></q></div>',
+    ),
+    '<a [b]>',
+  );
+  const { node } = await render(
+    '<div id="p" style="quotes:Match-Parent"><p id="c">x</p></div>',
+  );
+  const el = view(node);
+  for (const id of ['p', 'c']) {
+    assert.strictEqual(
+      el.computedStyle(findById(el.document, id)!)!.quotes,
+      'match-parent',
+      id,
+    );
+  }
+});
+
 test('::before and ::after hold their content, around the element', async () => {
   assert.strictEqual(
     await documentText(
