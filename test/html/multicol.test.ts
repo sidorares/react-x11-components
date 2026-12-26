@@ -398,7 +398,8 @@ test('a transform put on a box or taken off it changes whether what it holds spa
   );
   const el = view(node);
   const target = findById(el.document, 'a')!;
-  const width = () => el.elementRect(findById(el.document, 's')!)!.width;
+  // of its first fragment, which is a column wide where a column holds it
+  const width = () => el.elementRects(findById(el.document, 's')!)![0].width;
   assert.strictEqual(width(), 200);
   for (const [transform, wide] of [
     ['translate(0,5px)', 100],
