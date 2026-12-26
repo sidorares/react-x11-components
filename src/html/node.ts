@@ -15403,11 +15403,20 @@ export class HtmlViewNode extends Node {
       kept.add(el);
       if (out[out.length - 1] !== el) out.push(el);
     };
-    add(top);
-    // a shape in a drawing has no box, and nor has what holds it there
+    // the topmost is its element's `::before` or `::after` where that is
+    // what was hit, and the element is listed again under what is between
+    // them (WPT's css/cssom-view/elementsFromPoint-simple)
+    add(top, order[0]?.el === top && order[0].pseudo);
+    // a shape in a drawing has no box: every shape there, topmost first, and
+    // what holds them only where its `pointer-events` say so
     let from: Element = top;
     while (!tree.styles.has(from) && from.parent && isElement(from.parent)) {
       from = from.parent;
+    }
+    if (from !== top) {
+      const shapes: Element[] = [];
+      this._drawnShapeAt(tree, from, local, shapes);
+      for (const shape of shapes.reverse()) add(shape);
       add(from);
     }
     // what holds the topmost on its line: its inline boxes
@@ -15519,6 +15528,35 @@ export class HtmlViewNode extends Node {
     ];
   }
 
+  /** The shape of an inline drawing drawn topmost at a document point, and
+   *  `every` one there in the order they are painted, where it is asked for;
+   *  null for another element, and where the point is over none. */
+  private _drawnShapeAt(
+    tree: BoxTree,
+    svg: Element,
+    local: { x: number; y: number },
+    every?: Element[],
+  ): Element | null {
+    if (tagOf(svg) !== 'svg' || !svg.children.length) return null;
+    const box = this._ownBoxOf(tree, svg);
+    if (!box) return null;
+    // in its user units, which a `zoom` makes larger
+    const s = this._scale * box.style.effectiveZoom;
+    const left = box.borderLeft + box.padLeft;
+    const top = box.borderTop + box.padTop;
+    return svgElementAt(
+      svg,
+      (local.x - box.x - left) / s,
+      (local.y - box.y - top) / s,
+      this._svgMeasureNow(),
+      {
+        width: (box.width - left - box.borderRight - box.padRight) / s,
+        height: (box.height - top - box.borderBottom - box.padBottom) / s,
+      },
+      every,
+    );
+  }
+
   /**
    * The deepest element under a logical window point as the document was
    * last laid out — what the hover asks (`setHover`). Laid out first, each
@@ -15556,26 +15594,8 @@ export class HtmlViewNode extends Node {
     if (hit) {
       // an inline drawing is the shape drawn topmost at the point, by its
       // geometry and `pointer-events` (SVG 2, 15.6), and otherwise itself
-      if (tagOf(hit) === 'svg' && hit.children.length) {
-        const box = this._ownBoxOf(tree, hit);
-        if (box) {
-          // in its user units, which a `zoom` makes larger
-          const s = this._scale * box.style.effectiveZoom;
-          const left = box.borderLeft + box.padLeft;
-          const top = box.borderTop + box.padTop;
-          const shape = svgElementAt(
-            hit,
-            (local.x - box.x - left) / s,
-            (local.y - box.y - top) / s,
-            this._svgMeasureNow(),
-            {
-              width: (box.width - left - box.borderRight - box.padRight) / s,
-              height: (box.height - top - box.borderBottom - box.padBottom) / s,
-            },
-          );
-          if (shape) return shape;
-        }
-      }
+      const shape = this._drawnShapeAt(tree, hit, local);
+      if (shape) return shape;
       // an image with a map is its areas (HTML 4.8.14), where a point of it
       // is in one, and otherwise the image
       if (tagOf(hit) === 'img' && attr(hit, 'usemap')) {
