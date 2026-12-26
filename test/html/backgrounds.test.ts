@@ -4192,3 +4192,38 @@ test('a mask on an inline box masks a block that breaks it', async () => {
   // no mask is one layer of no image
   assert.ok(style.mask.images[0], 'the block has the mask');
 });
+
+test('a rounded box draws no colour under an opaque image that hides it, whose edge it would show through', async () => {
+  // WPT's css-borders/border-radius-clip-002: the colour covered each of the
+  // edge's pixels in part, and the image the same part of what was left, so
+  // the corners had a rim twice as strong as one edge has
+  const drawn = async (background: string, png: Uint8Array) => {
+    const { result, el } = await renderWithBytes(
+      '<style>body{margin:0}div{width:40px;height:40px;border-radius:20px}</style>' +
+        `<div style="background:${background}"></div>`,
+      { 'i.png': png },
+      40,
+    );
+    const data = await snapshot(result, el);
+    await cleanup();
+    return data;
+  };
+  const green = solidPng(8, 8, [0, 128, 0]);
+  const bare = await drawn('url(i.png)', green);
+  assert.strictEqual(bytesApart(await drawn('red url(i.png)', green), bare), 0);
+  assert.strictEqual(
+    bytesApart(await drawn('red url(i.png) 0 0 / cover', green), bare),
+    0,
+    'and one that covers it',
+  );
+  // one that leaves some of the box bare leaves its colour there
+  const some = await drawn('red url(i.png) no-repeat 16px 16px', green);
+  assert.deepStrictEqual(
+    [...some.slice((20 * 40 + 4) * 4).slice(0, 3)],
+    [255, 0, 0],
+  );
+  assert.deepStrictEqual(
+    [...some.slice((20 * 40 + 20) * 4).slice(0, 3)],
+    [0, 128, 0],
+  );
+});
