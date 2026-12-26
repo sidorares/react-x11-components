@@ -1063,3 +1063,38 @@ test("a chart library's page sets its geometry through baseVal and reads it back
     ],
   );
 });
+
+test("a drawing's <script> is SVG's, and XLink's href stays beside one in no namespace", async () => {
+  // WPT's svg/linking/scripted href-script-element-markup and
+  // xlink-href-compat: a parsed one was an HTMLScriptElement, with no
+  // animated `href`; and an `href` set in no namespace took the place of one
+  // XLink's has with no prefix
+  assert.deepEqual(
+    await run(
+      'const s = document.getElementById("s"); const X = "http://www.w3.org/1999/xlink";' +
+        'const out = [s instanceof SVGElement, s.constructor.name, s.href.baseVal, [...document.scripts].includes(s), document.querySelector("script#s") === s];' +
+        'const a = make("a"); a.setAttributeNS(X, "href", "x"); out.push(a.href.baseVal);' +
+        'a.setAttributeNS(null, "href", "n"); out.push(a.href.baseVal, a.getAttributeNS(X, "href"), a.getAttributeNS(null, "href"), a.attributes.length);' +
+        'a.removeAttributeNS(null, "href"); out.push(a.href.baseVal, a.hasAttributeNS(X, "href"), a.hasAttributeNS(null, "href"));' +
+        'a.removeAttributeNS(X, "href"); out.push(a.href.baseVal, a.attributes.length); return out;',
+      '<script id="s" type="text/none" href="a.js"></script></svg><svg>',
+    ),
+    [
+      true,
+      'SVGScriptElement',
+      'a.js',
+      false,
+      true,
+      'x',
+      'n',
+      'x',
+      'n',
+      2,
+      'x',
+      true,
+      false,
+      '',
+      0,
+    ],
+  );
+});

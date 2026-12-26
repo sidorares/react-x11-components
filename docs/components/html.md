@@ -4315,6 +4315,14 @@ HTML `<a>`'s hyperlink members, followed when it is clicked. What a script
 makes keeps the namespace it was made in. How MathML is laid out is under
 "What renders".
 
+**A `<script>` in a drawing is an `SVGScriptElement`**, one the markup wrote as
+much as one a script made, with an animated `href` and no place in
+`document.scripts`.
+A link a script follows, a drawing's `<a>` among them, goes under its own
+`referrerpolicy` or `rel=noreferrer`.
+An `href` in XLink's namespace with no prefix stays beside one in none, and is
+what a drawing's `href` reads once the other is gone.
+
 **A drawing's geometry is worked out from its attributes.** No box stands for
 what an inline `<svg>` holds, so `getBBox`, `getCTM`, `getScreenCTM`,
 `getBoundingClientRect` and a shape's `getTotalLength` and `getPointAtLength`

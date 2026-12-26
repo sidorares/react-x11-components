@@ -10975,8 +10975,8 @@ load-bearing.
   nothing of it, and Firefox its text.
 - **SVG has a `<style>` and a `<script>` of its own, so those are not foreign**
   (`isStyleOrScript`). The parser marks them in MathML alone: one in a drawing
-  says nothing, is a sheet or runs, and is an `HTMLStyleElement` to a page. So
-  `document.scripts` lists a drawing's, which no engine does. Its source is its
+  says nothing, is a sheet or runs, and is an SVG element to a page, as the
+  tree it stands in says (`foreignNamespace`). Its source is its
   `href`, as all three read it, and never its `src`: **anything that asks where a
   script's source is asks `scriptUrlOf`**, never `attribs.src`, since it
   goes by where the element stands (`namespaceOf`). A `<style>` or a `<script>` is asked
