@@ -65,7 +65,7 @@ import { DomShared, blankDocument, trustworthy } from './host.js';
 import type { FramePost } from './host.js';
 import type { RunnerSeams, ScriptRunner } from './runner.js';
 import { ScriptEngine } from './engine.js';
-import { SB_ORIGIN, sandboxOfPolicy } from './sandbox.js';
+import { SB_DOWNLOADS, SB_ORIGIN, sandboxOfPolicy } from './sandbox.js';
 import type { SetTimeout, UrlClass } from './platform.js';
 import type { HtmlStorageArea } from '../storage.js';
 
@@ -944,6 +944,10 @@ export class Popup implements HtmlPopup {
     return this.slot?.sandbox ?? 0;
   }
 
+  get downloads(): boolean {
+    return !(this.sandbox & SB_DOWNLOADS);
+  }
+
   /** Whether its flags turn a document down (`refusedAt`): a network error,
    *  so nothing of it is run or drawn. */
   refuses(
@@ -1286,6 +1290,11 @@ export function windowOps(
     popup.creatorEmbedder = runner.host.embedderPolicy;
     popup.creatorReferrerPolicy = runner.host.documentReferrerPolicy();
     if (!popups.open(popup)) return 0;
+    // a document its session keeps from before is of another tree, whose
+    // windows this one's are not: it is loaded again where it is gone back
+    // to, and finds them (WPT's rel-opener-prevents-browsing-context-group-
+    // change)
+    runner.forgetKept();
     const slot = new WindowSlot(from.group, from, popup, popup.id);
     slot.session = runner.host.copySessionShed();
     startWindow(

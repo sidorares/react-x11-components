@@ -690,6 +690,10 @@ test('a sandbox opens no window, unless it may, and what it opens is sandboxed t
     (opened.get(url) as unknown as { sandbox: number }).sandbox;
   assert.ok(sandboxOf(`${APP}b1`) & SB_ORIGIN);
   assert.equal(sandboxOf(`${APP}c1`), 0);
+  // nor may it save a file, which the host that loads its documents reads
+  // (WPT's iframe_sandbox_anchor_download_block_downloads)
+  assert.equal(opened.get(`${APP}b1`)!.downloads, false);
+  assert.equal(opened.get(`${APP}c1`)!.downloads, true);
 });
 
 test('a window a sandbox lets out is of the opaque origin that opened it, and no real one', async () => {
@@ -1011,6 +1015,29 @@ test('a sandbox that saves no file goes nowhere where it is sent to a download, 
     true,
     'not asked for a piece at a time, so not to be cut off',
   );
+});
+
+test('a download link in a sandbox saves nothing without allow-downloads, though the page around it clicks it', async () => {
+  // HTML 4.6.5, "allowed to download"; WPT's iframe_sandbox_anchor_download_*
+  const frame = (name: string, tokens: string) =>
+    `<iframe id="${name}" sandbox="allow-same-origin ${tokens}"
+       srcdoc="<a download href='${APP}${name}'>save</a>"></iframe>`;
+  const s = await scene(
+    frame('kept', '') +
+      frame('saved', 'allow-downloads') +
+      script(`
+        addEventListener('load', () => {
+          for (const id of ['kept', 'saved']) {
+            document.getElementById(id).contentDocument.querySelector('a').click();
+          }
+          console.log('clicked');
+        });
+      `),
+    {},
+  );
+  await until(s, 'clicked');
+  await settle();
+  assert.deepEqual(s.downloads, [`${APP}saved`]);
 });
 
 test('a page of a sandbox is told by its origin what it may answer to', async () => {
