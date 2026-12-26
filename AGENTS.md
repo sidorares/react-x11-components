@@ -10090,6 +10090,16 @@ connection meets that first.
   kept apart from the blobs' (`mediaSourceUrls`), since a `fetch` finds
   nothing behind one, and an element goes through the load algorithm for one
   with no network, or a page waits for a `sourceopen` that never comes.
+- **A worker's `MediaSource` stays the worker's, and its element is another
+  realm's** (`serve`, `attachAcross` in `mse.ts`). A handle is transferred
+  with a port of its own, never the source: the worker's thread keeps the
+  buffers and serves the player its stream, an element there standing for
+  the page's (`mseStand`), and each side says down the port what the other
+  has to know, the source all of itself each time. So **anything new an
+  element asks of its source answers for a handle too**, from what the
+  source last said (`across`), and anything new that is the player's crosses
+  as `said` or `show`, or a worker's stream plays with a page that knows
+  nothing of it.
 - **Encrypted media is Clear Key's, and nothing in it decrypts yet**
   (`eme.ts`). `requestMediaKeySystemAccess` takes `org.w3.clearkey` alone,
   every other key system a `NotSupportedError`: a DRM system's module is a
