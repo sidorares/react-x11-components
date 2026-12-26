@@ -71,6 +71,32 @@ metric(
 );
 
 metric(
+  'a rule starts and ends on the pixels nearest its ends, as a box as wide does',
+  async () => {
+    // it was drawn out to the next one, a pixel past the box it is measured
+    // against (WPT's text-decoration-inset-003)
+    for (const at of [0, 0.2, 0.4, 0.6, 0.8]) {
+      const { node } = await render(
+        '<style>body{margin:0;font:20px monospace}</style>' +
+          `<p style="padding-left:${at}px">x <u id="a" style="text-decoration:` +
+          'underline 2px #ff0000;text-decoration-inset:1.3px">brown</u></p>',
+      );
+      const el = view(node);
+      await act();
+      const box = el.elementRect(findById(el.document, 'a')!)!;
+      const [[left, right]] = await rulesIn(el, '#ff0000');
+      assert.equal(left, Math.round(box.x + 1.3), `the start, ${at} along`);
+      assert.equal(
+        right,
+        Math.round(box.x + box.width - 1.3),
+        `the end, ${at} along`,
+      );
+      cleanup();
+    }
+  },
+);
+
+metric(
   'two elements side by side are two rules, each in from its own ends',
   async () => {
     const { node } = await render(
