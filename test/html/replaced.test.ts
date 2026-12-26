@@ -7992,10 +7992,18 @@ metric(
 
 metric("a video shows its content's image in its poster's place", async () => {
   // as Chrome does (WPT's css-content/element-replacement-on-replaced-element)
-  const { result, node } = await renderWithImages(
+  const images: Record<string, Uint8Array> = {
+    'red.png': RED_PNG,
+    'green.png': solidPng(8, 8, [0, 255, 0]),
+  };
+  const { result, node } = await render(
     '<style>body{margin:0}</style><video poster="red.png" width="40" height="40"' +
       ' style="display:block;object-fit:cover;content:url(green.png)"></video>',
-    { 'red.png': RED_PNG, 'green.png': solidPng(8, 8, [0, 255, 0]) },
+    400,
+    {
+      onResource: (r: { url: string; kind: string }) =>
+        r.kind === 'image' ? { kind: 'image', bytes: images[r.url] } : null,
+    },
   );
   const { abs } = node as unknown as DrawnNode;
   await waitForPixel(result.ctx, abs.x + 20, abs.y + 20, '#00ff00');
