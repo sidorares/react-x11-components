@@ -80,10 +80,11 @@ export interface SvgPlace {
 const MEASURING_USES = new Set<Element>();
 
 /** What a drawing holds and does not draw: it is drawn by what names it. */
-const NEVER_DRAWN = /^(defs|symbol|clippath|mask|marker|pattern)$/;
+const NEVER_DRAWN =
+  /^(defs|symbol|clippath|mask|marker|pattern|lineargradient|radialgradient|filter|desc|title|metadata|style|script|view)$/;
 /** Whether an element is one nothing renders (SVG 2, w3c/svgwg#1018), which
- *  has a box of nothing. */
-function unrendered(el: Element, measure: SvgMeasure): boolean {
+ *  has a box of nothing, and is no focusable area. */
+export function unrendered(el: Element, measure: SvgMeasure): boolean {
   for (let at: Element | null = el; at; at = at.parent as Element | null) {
     if (!(at instanceof Element) || isSvg(at)) return measure.hidden(el);
     // what a `<use>` draws is drawn wherever it is kept
@@ -666,7 +667,8 @@ export function shapeLines(el: Element, measure: SvgMeasure): number[][] {
       };
       const rx = given('rx') ? across('rx') : given('ry') ? down('ry') : 0;
       const ry = given('ry') ? down('ry') : given('rx') ? across('rx') : 0;
-      return [ring(across('cx'), down('cy'), rx, ry)];
+      const [a, b] = [Math.max(0, rx), Math.max(0, ry)];
+      return [ring(across('cx'), down('cy'), a, b)];
     }
     case 'line':
       return [[across('x1'), down('y1'), across('x2'), down('y2')]];
@@ -1403,6 +1405,8 @@ const POINTER: Record<
   all: { fill: 1, stroke: 1, visible: false },
 };
 const SHAPES = /^(rect|circle|ellipse|line|polyline|polygon|path)$/;
+/** The shapes of a size, which one of no size has none of (SVG 2, 10.2). */
+const FLAT = /^(rect|circle|ellipse)$/;
 
 /**
  * The element of an inline `<svg>` drawn topmost at a point, CSS pixels
@@ -1480,6 +1484,9 @@ export function svgElementAt(
       const [px, py] = at;
       if (SHAPES.test(name)) {
         if (rule.visible && !visible) continue;
+        // one with no area is not drawn, its stroke included, so nothing is
+        // over it (SVG 2, 10.2; WPT's disabled-shapes-not-hit)
+        if (FLAT.test(name) && !bboxOf(kid, measure)) continue;
         const fills =
           rule.fill === 1 ||
           (rule.fill === 2 && paintOf(kid, 'fill', 'black') !== 'none');
@@ -1716,8 +1723,9 @@ export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
         }
       }
       // a shape with no area is a shape not drawn, and not one at its corner
-      const flat = /^(rect|circle|ellipse)$/.test(name);
-      return flat && box && !(box.width > 0 && box.height > 0) ? null : box;
+      return FLAT.test(name) && box && !(box.width > 0 && box.height > 0)
+        ? null
+        : box;
     }
     case 'use': {
       // what it draws, in its own user units, moved by its `x` and `y`
@@ -2074,8 +2082,10 @@ export function svgAnswer(
         !(b.width > 0 && b.height > 0);
       return box(none ? null : b);
     }
+    // an element nothing renders has no layout box, so no client rect (CSSOM
+    // View, `getClientRects`)
     case 'drawn':
-      return box(drawnBox(el, measure));
+      return unrendered(el, measure) ? null : box(drawnBox(el, measure));
     case 'hit':
       return box(hitBox(el, measure));
     case 'ctm':

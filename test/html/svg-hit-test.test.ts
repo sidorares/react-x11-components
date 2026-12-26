@@ -158,3 +158,21 @@ test('pointer-events: bounding-box hits all of a box, and a text by the paint of
     ['group', 'svg', 'inner'],
   );
 });
+
+test('a shape with no area is under no point, however wide its stroke', async () => {
+  // WPT's svg/shapes/scripted/disabled-shapes-not-hit
+  const body = `<svg width="200" height="100" style="display:block" stroke="red" stroke-width="60">
+      <rect id="a" x="40" y="50" width="0" height="10"/>
+      <rect id="b" x="40" y="50" style="width: calc(-10px); height: 10px"/>
+      <circle id="c" cx="40" cy="50" style="r: calc(-10px)"/>
+      <ellipse id="d" cx="40" cy="50" style="rx: calc(-10px); ry: calc(-10px)"/>
+      <rect id="e" x="140" y="50" width="1" height="1"/>
+    </svg>`;
+  assert.deepEqual(
+    await hits(body, [
+      [40, 50],
+      [150, 50],
+    ]),
+    ['svg', 'e'],
+  );
+});

@@ -627,7 +627,9 @@ import {
   shapeSize,
   strokeBoxOf,
   inClipElement,
+  svgAnswer,
   svgElementAt,
+  unrendered,
 } from './scripts/svg-geometry.js';
 import { ShapeAnimations } from './css/shape-animations.js';
 import type { TextRun } from '../richtext/index.js';
@@ -728,7 +730,9 @@ import {
   textAreaIndexAt,
 } from './controls.js';
 import {
+  drawnFocusables,
   focusDelegateOf,
+  focusableElement,
   inertTest,
   isEditable,
   isEditingHost,
@@ -4351,7 +4355,7 @@ export class HtmlViewNode extends Node {
             element: el,
           },
           !!preload,
-          this._waited.has(el) && 'lazily',
+          preload ? 'preload' : this._waited.has(el) && 'lazily',
         );
       }
       // the markup's own, the first time it is seen: what a page's script
@@ -4535,7 +4539,11 @@ export class HtmlViewNode extends Node {
       if (!preloadsFromSet(el) || this._preloadChoices.has(el)) continue;
       const url = this._preloadImageUrl(el, { width, height });
       if (!url) continue;
-      this._resources.request({ url, kind: 'image', element: el }, true);
+      this._resources.request(
+        { url, kind: 'image', element: el },
+        true,
+        'preload',
+      );
     }
   }
 
@@ -4986,6 +4994,14 @@ export class HtmlViewNode extends Node {
         return;
       }
     }
+    this._tellAfterScript(el, outcome);
+  }
+
+  /** Tell what an image or a preload came to a microtask later, and where
+   *  the parse waits at a script, once that script has run: the handler it
+   *  sets on what the parser made just before it hears, as in a browser,
+   *  whose parser reaches the script before any task of the fetch's. */
+  private _tellAfterScript(el: Element, outcome: 'load' | 'error'): void {
     const owed = this._imageTells.size > 0;
     this._imageTells.set(el, outcome);
     if (owed) return;
@@ -7345,7 +7361,11 @@ export class HtmlViewNode extends Node {
           : this._resources.state(href);
       if (state !== 'ready' && state !== 'failed') continue;
       toldOf.set(el, href);
-      (told ??= []).push([el, state === 'ready' ? 'load' : 'error']);
+      const outcome = state === 'ready' ? 'load' : 'error';
+      // a sheet's before the script it held runs, and a preload's, which
+      // holds none, after the one the parse waits at
+      if (held) (told ??= []).push([el, outcome]);
+      else this._tellAfterScript(el, outcome);
     }
     if (!told) return;
     const events: [Element, 'load' | 'error'][] = told;
@@ -11306,6 +11326,8 @@ export class HtmlViewNode extends Node {
       const stop = all[i];
       // a hidden element is no focusable area, as it takes no press
       if (boxes[i].style.visibility !== 'visible') continue;
+      // nor is one a drawing holds and does not render (SVG 2, 15.6)
+      if (boxes[i].el !== stop.element && this._undrawn(stop.element)) continue;
       // a control whose widget is not mounted — no room, scaled to nothing
       // — has nothing to take the focus
       if (stop.widget && !widgets.has(stop.element)) continue;
@@ -11335,6 +11357,15 @@ export class HtmlViewNode extends Node {
       this._watchedRects.set(el, rect);
     }
     if (changed) report([...this._stops]);
+  }
+
+  /** Whether an element is one of a drawing's that nothing shows: in a
+   *  `<defs>` or a `<mask>`, or in what a style hides. */
+  private _undrawn(el: Element): boolean {
+    if (namespaceOf(el) !== SVG_NS) return false;
+    if (unrendered(el, this._svgMeasureNow())) return true;
+    const visibility = this._styleOf(el)?.visibility;
+    return visibility !== undefined && visibility !== 'visible';
   }
 
   /** Each `::scroll-marker` stand-in's box, as its stops were last made. */
@@ -14591,6 +14622,9 @@ export class HtmlViewNode extends Node {
   private _stopRectOf(element: Element): Rect | null {
     const tree = this._tree;
     const at = tree ? this._boxOf(tree, element) : null;
+    if (tree && !at && namespaceOf(element) === SVG_NS) {
+      return this._drawnStopRect(element);
+    }
     const drawn = tree && at ? this._drawnRect(tree, at, false) : null;
     if (!tree || !at || !drawn) return null;
     const shift = this._fixedShift(this._scrolledOrigin());
@@ -14624,6 +14658,17 @@ export class HtmlViewNode extends Node {
       );
     }
     return rect;
+  }
+
+  /** Where the stop of an element a drawing holds goes: where it is drawn,
+   *  inside its drawing's own. */
+  private _drawnStopRect(element: Element): Rect | null {
+    const svg = outermostSvg(element);
+    const around = svg && this._stopRectOf(svg);
+    const drawn = svgAnswer('drawn', element, this._svgMeasureNow(), 0);
+    if (!around || !drawn) return null;
+    const [x, y, width, height] = drawn;
+    return shownBy(around, { x, y, width, height });
   }
 
   /** The link an element is — its `href`, resolved as a click on it is
@@ -21439,6 +21484,7 @@ export class HtmlViewNode extends Node {
     if (changes) this._takenOut(changes);
     this._startMoved(changes);
     this._focusTakenOut(changes);
+    this._pressTakenOut(changes);
     this._updateBase(changes ?? undefined);
     this._sweep();
     // a preload of what is here already settles as it is asked for, which
@@ -21525,6 +21571,26 @@ export class HtmlViewNode extends Node {
       within: new Set([...was.within].filter((el) => elementConnected(el))),
     };
     this.setFocus(null);
+  }
+
+  /**
+   * What was last pressed taken out of the document: the scroll keys start
+   * from what it was in instead, so a list whose pressed row a page removes
+   * goes on taking them, as in every browser.
+   */
+  private _pressTakenOut(changes: readonly HtmlChange[] | null): void {
+    if (!this._pressed || !changes) return;
+    for (const change of changes) {
+      if (change.type !== 'childList' || isMove(change)) continue;
+      if (!change.removedNodes.length || !this._pressed) continue;
+      if (this._removedFrom(this._pressed, [change])) {
+        const held: unknown =
+          change.target instanceof ShadowRoot
+            ? change.target.host
+            : change.target;
+        this._pressed = isElement(held as AnyNode) ? (held as Element) : null;
+      }
+    }
   }
 
   /** Whether a change that is no move took out `el` or what holds it. */
@@ -22747,7 +22813,15 @@ export class HtmlViewNode extends Node {
     }
     if (scope.drawings.size) this._drawAgain(scope.drawings);
     if (scope.shapes?.size) this._askShapes(scope.shapes);
-    if (scope.stops && this._tree) {
+    if (
+      this._tree &&
+      (scope.stops ||
+        // a drawing's own are found again with it: one changed may hold a
+        // link now, or show one it hid
+        [...scope.drawings].some(
+          (el) => HELD_FOCUSABLES.has(el) || drawnFocusables(el).length > 0,
+        ))
+    ) {
       CANDIDATES.delete(this._tree);
       this._reportStops();
     }
@@ -23597,7 +23671,15 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     const style = this._styledNow(element);
     if (!tree || !style) return false;
-    if (!this._ownBoxOf(tree, element)) {
+    const drawing = outermostSvg(element);
+    if (drawing && drawing !== element) {
+      // a drawing's element has no box of the document's: it is rendered
+      // where its drawing is and draws it
+      if (unrendered(element, this._svgMeasureNow())) return false;
+      if (!this.checkVisibility(drawing, { ...asks, visibility: false })) {
+        return false;
+      }
+    } else if (!this._ownBoxOf(tree, element)) {
       if (asks.contentVisibilityAuto) return false;
       const holder = this._skipperOf(tree, element);
       if (!holder || this._styleOf(holder)?.contentVisibility !== 'auto') {
@@ -29325,20 +29407,6 @@ function rootPaint(style: ComputedStyle): Record<string, string> {
 /** The elements of a drawing whose `width` and `height` size them. */
 const SIZED_SHAPES = new Set(['rect', 'image', 'foreignobject']);
 
-/** The outermost `<svg>` an SVG element is in the drawing of, itself where
- *  it is that; null for an element of another namespace, or in none. */
-function outermostSvg(element: Element): Element | null {
-  if (namespaceOf(element) !== SVG_NS) return null;
-  let svg: Element | null = null;
-  for (let at: AnyNode | null = element; isElement(at); at = at.parent) {
-    if (namespaceOf(at) !== SVG_NS) break;
-    if (tagOf(at).toLowerCase() === 'foreignobject') {
-      if (at !== element) break;
-    } else if (tagOf(at) === 'svg') svg = at;
-  }
-  return svg;
-}
-
 function sameChain(a: Element[], b: Element[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
@@ -29364,6 +29432,24 @@ interface Candidates {
 }
 
 const CANDIDATES = new WeakMap<BoxTree, Candidates>();
+
+/** The outermost `<svg>` an SVG element is in the drawing of, itself where
+ *  it is that; null for an element of another namespace, or in none. */
+function outermostSvg(element: Element): Element | null {
+  if (namespaceOf(element) !== SVG_NS) return null;
+  let svg: Element | null = null;
+  for (let at: AnyNode | null = element; isElement(at); at = at.parent) {
+    if (namespaceOf(at) !== SVG_NS) break;
+    if (tagOf(at) === 'foreignobject' || tagOf(at) === 'foreignObject') {
+      if (at !== element) break;
+    } else if (tagOf(at) === 'svg') svg = at;
+  }
+  return svg;
+}
+
+/** The inline drawings that held a focusable area of their own when their
+ *  tree's were last found (`drawnFocusables`). */
+const HELD_FOCUSABLES = new WeakSet<Element>();
 
 /** An element whose `::scroll-marker` is in a group in `tabs` mode is a
  *  `tabpanel` where nothing gives it another role (CSS Overflow 5,
@@ -29451,6 +29537,22 @@ function focusCandidates(
   for (const box of tree.focusables) {
     const el = box.el;
     if (!el || found.byElement.has(el)) continue;
+    if (box.kind === 'replaced' && box.replaced === 'svg') {
+      const held = drawnFocusables(el);
+      if (held.length) HELD_FOCUSABLES.add(el);
+      else HELD_FOCUSABLES.delete(el);
+      for (const inner of focusableElement(el) ? [el, ...held] : held) {
+        if ((inert ??= inertTest())(inner)) continue;
+        found.boxes.push(box);
+        found.stops.push({
+          element: inner,
+          tabbable: isTabbable(inner),
+          widget: false,
+        });
+        if (inner === el) found.byElement.set(el, box);
+      }
+      continue;
+    }
     let stop = kept?.get(box);
     if (stop) {
       const tabbable = isTabbable(el);
