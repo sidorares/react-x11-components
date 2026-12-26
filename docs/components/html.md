@@ -10529,6 +10529,8 @@ place, cut to the mask painting area.
 its border box leaves the padding between.
 That is how Wikipedia and every design system that draws its icons with CSS
 writes an icon: a `background-color` masked by an SVG.
+An image is asked for by CORS, as every browser asks for a mask's, so another
+origin's that does not let the page have it masks the element away.
 A layer whose image has not arrived is transparent, so an icon is not drawn at
 all until its image is, rather than as a solid square.
 A mask is an image's alpha: `mask-mode: luminance` is read and not honoured,

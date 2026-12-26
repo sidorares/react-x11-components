@@ -22,6 +22,7 @@ import { Html } from '../../src/index.js';
 import { HtmlViewNode, restoreAfter, restoreTo } from '../../src/html/node.js';
 import { parseColor } from '../../src/html/css/values.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
+import type { ResourceRequest } from '../../src/html/resources.js';
 import { SpriteStore } from '../../src/html/surfaces.js';
 import {
   FONTS,
@@ -43,6 +44,7 @@ import {
   svgBytes,
   treeOf,
   view,
+  imagesIn,
 } from './harness.js';
 import type { LaidBox, PaintOp } from './harness.js';
 
@@ -1842,6 +1844,57 @@ metric(
     await expectPixel(ctx, 35, 110, '#ffffff', {
       message: 'a url(#id) that names no <mask> is a transparent layer',
     });
+  },
+);
+
+metric(
+  "a mask image is asked for by CORS, and another origin's that does not let the page have it shows nothing",
+  async () => {
+    // CSS Masking 1, 6.1 (WPT's css-masking/mask-image-cors-001): it was
+    // asked for as a background is, and masked whatever its origin said
+    const page = 'https://page.test';
+    const bytes = svgBytes(
+      `<svg ${SVG_NS} width="20" height="20"><rect width="20" height="20"/></svg>`,
+    );
+    const asked: string[] = [];
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 200, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0;background:#ffffff}div{width:20px;' +
+            'height:20px;background:#ff0000}' +
+            '#own{mask:url(own.svg)}' +
+            '#yes{mask:url(https://other.test/yes.svg)}' +
+            '#no{mask:url(https://other.test/no.svg)}</style>' +
+            '<div id="own"></div><div id="yes"></div><div id="no"></div>',
+          partial: false,
+          baseUrl: `${page}/a.html`,
+          'data-testname': 'doc',
+          onResource: (r: ResourceRequest) => {
+            asked.push(`${r.url} ${r.cors?.mode}`);
+            return {
+              kind: 'image' as const,
+              bytes,
+              headers: r.url.includes('yes')
+                ? [['access-control-allow-origin', page] as [string, string]]
+                : [],
+            };
+          },
+        }),
+      ),
+      { width: 240, height: 100, fonts: FONTS! },
+    );
+    await imagesIn(view(screen.getByTestName('doc') as DrawnNode));
+    assert.deepStrictEqual(asked.sort(), [
+      'https://other.test/no.svg anonymous',
+      'https://other.test/yes.svg anonymous',
+      'https://page.test/own.svg anonymous',
+    ]);
+    await expectPixel(result.ctx, 10, 10, '#ff0000', { message: 'its own' });
+    await expectPixel(result.ctx, 10, 30, '#ff0000', { message: 'let' });
+    await expectPixel(result.ctx, 10, 50, '#ffffff', { message: 'not let' });
   },
 );
 
