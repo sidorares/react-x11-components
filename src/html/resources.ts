@@ -144,8 +144,9 @@ export interface ResourceRequest {
    *  be followed. What the document's Content Security Policy refuses is
    *  never asked for, at any hop (Fetch 4.1, "main fetch", step 7).
    *  `HtmlNetwork` asks it; a host that cannot is held to where the
-   *  resource landed, by its `url` and `redirects`. */
-  nextHop?: (url: string) => string | null;
+   *  resource landed, by its `url` and `redirects`. Its second argument is
+   *  the redirect's own headers (`FetchRequest.nextHop`). */
+  nextHop?: (url: string, headers?: [string, string][]) => string | null;
   /**
    * Where a host that times its fetches says how this one went, on the
    * clock a page reads (`performance.now()`): when each request on its
