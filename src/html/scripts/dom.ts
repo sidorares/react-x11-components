@@ -6269,12 +6269,18 @@ export function installDom(
   /** An animation's `finish`, `cancel` and `remove`: times as its timeline
    *  gives them, a percentage for a scroll-driven one. */
   class AnimationPlaybackEvent extends Event {
-    readonly currentTime: Any;
-    readonly timelineTime: Any;
+    declare _currentTime: Any;
+    declare _timelineTime: Any;
     constructor(type: string, init: Any = {}) {
       super(type, init);
-      this.currentTime = init.currentTime ?? null;
-      this.timelineTime = init.timelineTime ?? null;
+      keptBy(this, '_currentTime', init?.currentTime ?? null);
+      keptBy(this, '_timelineTime', init?.timelineTime ?? null);
+    }
+    get currentTime(): Any {
+      return this._currentTime;
+    }
+    get timelineTime(): Any {
+      return this._timelineTime;
     }
   }
 
@@ -6729,6 +6735,13 @@ export function installDom(
   class AnimationEffect {
     _timing: Any = timingOf(undefined);
     _animation: Any = null;
+    constructor() {
+      if (new.target === AnimationEffect) {
+        throw new TypeError(
+          "Failed to construct 'AnimationEffect': Illegal constructor",
+        );
+      }
+    }
     getTiming(): Any {
       if ((this as Any)._css) refreshCssTiming(this);
       const t = this._timing;
@@ -8912,7 +8925,7 @@ export function installDom(
         list.forEach((a, i) => {
           const props: string[] = a._effect._fields();
           if (i > 0 && props.every((p) => covered.has(p))) {
-            a.replaceState = 'removed';
+            a._replaced = 'removed';
             liveAnimations.delete(a);
             a._report();
             a._tell('remove', a._out(a._cur()));
@@ -8961,8 +8974,8 @@ export function installDom(
    * scroll-driven one is told held at its time, at every frame it moves.
    */
   class Animation extends EventTarget {
-    id = '';
-    replaceState = 'active';
+    _idText = '';
+    _replaced = 'active';
     /** Which it is to the host, and where it is in the composite order. */
     _hostId = ++animationSeq;
     /** The element the host was last told it animates, and what it was
@@ -9110,6 +9123,15 @@ export function installDom(
 
     // -- attributes
 
+    get id(): string {
+      return this._idText;
+    }
+    set id(v: Any) {
+      this._idText = `${v}`;
+    }
+    get replaceState(): string {
+      return this._replaced;
+    }
     get effect(): Any {
       return this._effect;
     }
@@ -9533,7 +9555,7 @@ export function installDom(
       this._ready = Promise.resolve(this);
     }
     persist(): void {
-      this.replaceState = 'persisted';
+      this._replaced = 'persisted';
     }
     /**
      * Its effect's values as they come to now, written into its target's
@@ -9736,7 +9758,7 @@ export function installDom(
       const state = this.playState;
       if (
         state === 'idle' ||
-        this.replaceState === 'removed' ||
+        this._replaced === 'removed' ||
         (state === 'finished' && this._effect?._state().active === null)
       ) {
         liveAnimations.delete(this);
@@ -9828,7 +9850,7 @@ export function installDom(
       if (
         target instanceof Element &&
         time !== null &&
-        (committing || this.replaceState !== 'removed')
+        (committing || this._replaced !== 'removed')
       ) {
         const n = effect._norm();
         // what `commitStyles` writes is the effect as though it filled
@@ -9863,7 +9885,7 @@ export function installDom(
     _replaceable(): boolean {
       const fill = this._effect?.getTiming().fill;
       return (
-        this.replaceState === 'active' &&
+        this._replaced === 'active' &&
         this.playState === 'finished' &&
         (fill === 'forwards' || fill === 'both') &&
         this._effect?.target instanceof Element
@@ -9898,6 +9920,39 @@ export function installDom(
       },
       configurable: true,
     });
+  }
+  // Web Animations' interfaces as Web IDL shapes them, which a page lists
+  // the members of (WPT's style-change-events)
+  for (const Interface of [
+    AnimationTimeline,
+    AnimationEffect,
+    KeyframeEffect,
+    Animation,
+    AnimationPlaybackEvent,
+  ]) {
+    idlAttributes(Interface);
+  }
+  idlOperations(AnimationEffect);
+  idlOperations(KeyframeEffect, { setKeyframes: 1 });
+  idlOperations(Animation, { updatePlaybackRate: 1 });
+  // `constructor(KeyframeEffect source)` is the shorter of the two
+  Object.defineProperty(KeyframeEffect, 'length', { value: 1 });
+  Object.defineProperty(AnimationPlaybackEvent, 'length', { value: 1 });
+  Object.defineProperty(Animation, 'length', { value: 0 });
+  // an attribute that is a promise rejects where another's would throw
+  // (Web IDL 3.7.6)
+  for (const name of ['ready', 'finished']) {
+    const d = Object.getOwnPropertyDescriptor(Animation.prototype, name)!;
+    const get = d.get!;
+    const settled = function (this: Any): Any {
+      try {
+        return get.call(this);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    };
+    Object.defineProperty(settled, 'name', { value: `get ${name}` });
+    Object.defineProperty(Animation.prototype, name, { ...d, get: settled });
   }
   /** An attachment range's end as `rangeStart` and `rangeEnd` read it:
    *  `normal`, or a `TimelineRangeOffset`, its name left out where it has
@@ -10893,7 +10948,7 @@ export function installDom(
     ...[...liveAnimations]
       .filter((a) => {
         const on = a.effect?.target;
-        if (!on || a.replaceState === 'removed') return false;
+        if (!on || a._replaced === 'removed') return false;
         if (a.playState === 'finished' && a._effect._state().active === null) {
           return false;
         }
@@ -36632,6 +36687,8 @@ export function installDom(
       return this._hidden;
     }
     get timeline(): Any {
+      if (!(this instanceof Document))
+        throw new TypeError('Illegal invocation');
       return timelineOf(this);
     }
     get fragmentDirective(): Any {
@@ -37427,6 +37484,17 @@ export function installDom(
   /** A document made of XML's rules: `createDocument`'s. */
   class XMLDocument extends Document {}
   Object.defineProperty(Document.prototype, 'nodeType', nodeTypeOf(9));
+  // Web Animations' operations on others' interfaces, enumerable (Web IDL
+  // 3.7.7)
+  for (const [Interface, names] of [
+    [Document, ['getAnimations']],
+    [ShadowRoot, ['getAnimations']],
+    [Element, ['animate', 'getAnimations']],
+  ] as Array<[Any, string[]]>) {
+    for (const name of names) {
+      Object.defineProperty(Interface.prototype, name, { enumerable: true });
+    }
+  }
 
   // --- what each interface reflects (HTML 2.6.1) ---------------------------
   //
