@@ -289,6 +289,9 @@ export function spaceAnnotated(
               : roomAbove(box, fonts, bounds);
       by += Math.max(0, start - room);
     } else if (past > 0) by -= Math.min(past, Math.max(0, -start));
+    // to the 64th of a pixel, or the sums of ems leave a line a hair off
+    // where the same line is without one
+    by = Math.round(by * 64) / 64;
     shift(line, by);
     if (by > 0) LINE_GAPS.set(line, by);
     moved += by;
