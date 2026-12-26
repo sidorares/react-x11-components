@@ -425,8 +425,17 @@ function operatorOf(core: Box): OperatorProps {
   const space = (name: string, eighteenths: number): number => {
     const dictionary = (eighteenths / 18) * em;
     const len = core.style.mathLengths?.[name];
-    if (len === undefined) return dictionary;
-    return resolve(len, dictionary, dictionary);
+    // In 64ths of a pixel, as Blink and WebKit keep a length: `lspace=
+    // "0.22222em"` is the dictionary's 4/18em there, and a formula that
+    // writes out what the dictionary says is drawn as one that does not
+    return (
+      Math.trunc(
+        64 *
+          (len === undefined
+            ? dictionary
+            : resolve(len, dictionary, dictionary)),
+      ) / 64
+    );
   };
   const props: OperatorProps = {
     form,
