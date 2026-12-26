@@ -389,6 +389,22 @@ export function screenCtmOf(el: Element, measure: SvgMeasure): Matrix | null {
   return box ? multiply([1, 0, 0, 1, box.x, box.y], out) : null;
 }
 
+/** A number of path data's, which `23.` is not (`../path-data.ts`). */
+const PATH_NUMBER = /[-+]?(?:\d*\.\d+|\d+(?![\d.]))(?:[eE][-+]?\d+)?/y;
+/** Where a path of moves alone is, whose outline has no line of points. */
+function firstMove(d: string): [number, number] | null {
+  const at = /^[ \t\n\r\f]*[Mm][ \t\n\r\f]*/.exec(d);
+  if (!at) return null;
+  PATH_NUMBER.lastIndex = at[0].length;
+  const x = PATH_NUMBER.exec(d);
+  if (!x) return null;
+  const comma = /[ \t\n\r\f]*,?[ \t\n\r\f]*/y;
+  comma.lastIndex = x.index + x[0].length;
+  comma.exec(d);
+  PATH_NUMBER.lastIndex = comma.lastIndex;
+  const y = PATH_NUMBER.exec(d);
+  return y && [Number(x[0]), Number(y[0])];
+}
 /** A path's lines, each a flat list of points: curves cut fine enough for
  *  a box, and arcs each 15° (SVG 2, 9.3.8 and B.2.4); arcs `fine` times
  *  finer, and curves up to four. A length a dash pattern is laid along
@@ -403,9 +419,9 @@ export function pathLines(d: string, fine = 1): number[][] {
   };
   const number = (): number | null => {
     space();
-    NUMBER.lastIndex = i;
-    const m = NUMBER.exec(d);
-    if (!m || m.index !== i) return null;
+    PATH_NUMBER.lastIndex = i;
+    const m = PATH_NUMBER.exec(d);
+    if (!m) return null;
     i += m[0].length;
     return Number(m[0]);
   };
@@ -2587,10 +2603,18 @@ export function svgAnswer(
       // has a rectangle, a circle or an ellipse of no size, whose path is
       // none as every engine makes it
       const lines = shapeLines(el, measure);
-      return lines.some((line) => line.length >= 2) &&
+      if (
+        lines.some((line) => line.length >= 2) &&
         !(EMPTY_UNSIZED.test(tag(el)) && totalLength(lines) === 0)
-        ? pointAt(lines, distance)
-        : [NaN];
+      ) {
+        return pointAt(lines, distance);
+      }
+      // a move alone is a point, as every engine answers it
+      const move =
+        tag(el) === 'path'
+          ? firstMove(measure.pathData?.(el) ?? attr(el, 'd') ?? '')
+          : null;
+      return move ?? [NaN];
     }
     case 'inFill':
     case 'inStroke': {
