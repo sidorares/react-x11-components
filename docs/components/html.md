@@ -11061,6 +11061,8 @@ that under the baseline, a pixel each at the least — the font size of the
 element that set it, so one line runs through whatever is inside (CSS Text
 Decoration 4, 2.4 and 2.9; neither text engine reports a face's own underline,
 so `from-font` is `auto`).
+`spelling-error` and `grammar-error` are a wavy underline in red and in green,
+whatever `text-decoration-color` says (CSS Text Decoration 4, 2.1).
 `text-underline-position: under` puts it a pixel under the element's content
 area, or as far under as `text-underline-offset` says, and `auto` does so on a
 vertical line.
