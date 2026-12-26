@@ -13961,6 +13961,12 @@ end, for a document it did not write. It is caught, the document is left
 blank, and the error is reported once through `console.error` outside
 production; a change to the source, or the width, tries again.
 
+**A private-use character no family of its list has is a missing glyph.**
+What such a character stands for is up to the font that has it, so an icon
+whose font did not load is the first family's missing glyph (CSS Fonts 4) and
+not whatever an installed font keeps at that code point. It takes an ntk with
+`privateUseFallback`; an engine without it draws the installed font's.
+
 **A character the text engine cannot shape is drawn as U+FFFD.** The engine
 picks the face a character is drawn in, and it can pick one its shaper has
 no glyphs in: a bitmap-only colour emoji font (`CBDT`) — what fontconfig on

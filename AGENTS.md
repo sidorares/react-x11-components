@@ -10534,6 +10534,12 @@ UA sheet names it for. And one is not Chrome's: on a Mac Chrome answers
 WebKit. **Anything new that sets `fontFamily` sets `fontFamilyText` too**, or
 a page reads the list before it.
 
+**A private-use character is drawn from its list's families or not at all**
+(CSS Fonts 4, 5.3): `fontAxes` says `privateUseFallback: false` on the style of
+every layout a document asks for, so anything new that lays text out through
+the document's fonts has it. It does nothing until the floor's ntk has the
+option (sidorares/ntk#620, for #616), which is a floor bump and nothing here.
+
 **A family's name is read in one place** (`readFamilyName`, `css/parse.ts`),
 whoever asks: a `font-family`, a `font`, a drawing's, a `@font-face`'s and
 `getComputedStyle`. What it takes and refuses is Chrome's, read back from that

@@ -315,6 +315,30 @@ test('font-size-adjust holds each face a list sets text in to its own metric', (
   assert.ok(Math.abs((a.size as number) - 200) < 1e-9, `${a.size}`);
 });
 
+test("a private-use character is kept to its list's families in every layout a document asks for", async () => {
+  // CSS Fonts 4, 5.3 (WPT's matching/font-unicode-PUA-primary-font)
+  const seen: unknown[] = [];
+  const engine = {
+    layout(_: unknown, style: Record<string, unknown>) {
+      seen.push(style);
+      return { lines: [], width: 0, height: 0 };
+    },
+  } as unknown as FontsLike;
+  const laid = fontAxes(engine, {
+    active: false,
+    ranged: false,
+    setting: () => null,
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+  });
+  const style = { family: 'serif', size: 16 };
+  laid.layout([{ text: '\ue0ad' }], style, {});
+  laid.layout('\ue0ad' as never, style, {});
+  const kept = { ...style, privateUseFallback: false };
+  assert.deepStrictEqual(seen, [kept, kept]);
+  assert.deepStrictEqual(style, { family: 'serif', size: 16 }, 'its own');
+});
+
 test('font-stretch is a percentage, inherited, and the font shorthand sets its keywords', async () => {
   // CSS Fonts 4, 2.3 and 2.7: a keyword or a percentage not below 0%,
   // computed as the percentage; `font` takes the keywords alone, and sets
