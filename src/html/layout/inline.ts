@@ -43,6 +43,7 @@ import {
   masked,
   scrolls,
   THICKNESS_FROM_FONT,
+  undecorated,
 } from '../css/style.js';
 import {
   inkColor,
@@ -11174,16 +11175,7 @@ export function decoratingBoxes(box: Box): Box[] {
   for (let at = box.kind === 'text' ? box.parent : box; at; at = at.parent) {
     const style = at.style;
     if (style.textDecorationLine !== 'none') out.push(at);
-    if (
-      style.float !== 'none' ||
-      style.position === 'absolute' ||
-      style.position === 'fixed' ||
-      style.display === 'inline-block' ||
-      style.display === 'inline-table' ||
-      style.display === 'inline-flex'
-    ) {
-      break;
-    }
+    if (undecorated(style)) break;
   }
   return out.reverse();
 }
@@ -11225,6 +11217,11 @@ export function underlineUnder(
   );
 }
 
+/** How far under its baseline the content area of an element ends, by its
+ *  style, where its underline goes under that and another element inside it
+ *  underlines the text too: paint draws the outer one (`rulesOf`). */
+export const UNDERLINE_DESCENTS = new WeakMap<ComputedStyle, number>();
+
 /** How far under its baseline the content area of a text box ends, where an
  *  underline of it goes under that: what a highlight's is placed by
  *  (`highlightRuled`). */
@@ -11258,6 +11255,19 @@ function underlineFromFont(
   }
   if (!at) return;
   const style = at.style;
+  // the elements around it that underline this text as well
+  if (at.parent?.style.underline) {
+    for (const outer of decoratingBoxes(at.parent)) {
+      if (!outer.style.textDecorationLine.includes('underline')) continue;
+      const theirs = outer.style.passiveInherited;
+      if (
+        underneath(passiveValue(theirs, 'text-underline-position'), upright)
+      ) {
+        const { descent } = faceExtent(fonts, outer.style);
+        UNDERLINE_DESCENTS.set(outer.style, descent);
+      }
+    }
+  }
   const said = passiveValue(style.passiveInherited, 'text-underline-position');
   const position = said.includes('from-font');
   if (underneath(said, upright)) {

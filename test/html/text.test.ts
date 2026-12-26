@@ -712,6 +712,37 @@ metric(
 );
 
 metric(
+  'an underline under the text stays there through a word underlined inside it, and off an annotation',
+  async () => {
+    const line = 'text-decoration:underline';
+    const p = (id: string, style: string, word: string) =>
+      `<p id="${id}" style="${line} #0000ff;${style}">over ${word} word</p>`;
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;font:20px sans-serif;' +
+        'text-decoration-skip-ink:none}</style>' +
+        p(
+          'u',
+          'text-underline-position:under',
+          `<b style="${line} #008000;text-underline-position:auto">b</b>`,
+        ) +
+        `<div style="writing-mode:vertical-rl;height:300px">${p('v', '', `<b style="${line} #800000">b</b>`)}</div>` +
+        `<p id="r"><u style="text-decoration-color:#ff00ff">漢<ruby>字<rt><u style="text-decoration-color:#00ffff">note</u></rt></ruby></u></p>`,
+    );
+    const fills = await fillsOf(view(node));
+    const of = (color: string) => fills.filter((f) => f.style === color);
+    // the outer lines, each at one height from end to end
+    const heights = new Set(of('#0000ff').map((f) => `${f.y}`));
+    assert.equal(heights.size, 2, `one for each: ${[...heights]}`);
+    // the word's own, on the baseline
+    assert.ok(of('#008000')[0].y < of('#0000ff')[0].y);
+    // the base has the line around it, and the annotation its own alone
+    const note = of('#00ffff');
+    assert.equal(note.length, 1);
+    for (const f of of('#ff00ff')) assert.ok(f.y > note[0].y + 5, `${f.y}`);
+  },
+);
+
+metric(
   "a link's underline goes on under the space it ends on, and not where its line ends there",
   async () => {
     // the space white space collapses to is the first, in the element it

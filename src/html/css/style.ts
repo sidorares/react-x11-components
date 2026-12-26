@@ -14822,6 +14822,22 @@ function decorationLength(
   return { px: len.px ?? 0, pct: len.pct };
 }
 
+/** Whether a box takes no decoration from the elements around it: a float,
+ *  one out of the flow, an atomic inline and a ruby's annotation
+ *  (`decorate`). */
+export function undecorated(style: ComputedStyle): boolean {
+  return (
+    style.float !== 'none' ||
+    style.position === 'absolute' ||
+    style.position === 'fixed' ||
+    style.display === 'inline-block' ||
+    style.display === 'inline-table' ||
+    style.display === 'inline-flex' ||
+    style.rubyKind === 'ruby-text' ||
+    style.rubyKind === 'ruby-text-container'
+  );
+}
+
 /**
  * The decorations a box's text is drawn with (CSS 2.1 16.3.1): those its
  * ancestors propagate to it, and its own, each in the colour of the box that
@@ -14854,16 +14870,7 @@ export function decorate(style: ComputedStyle, parent?: ComputedStyle): void {
       style.overlineThickness = auto;
     }
   }
-  if (
-    style.float !== 'none' ||
-    style.position === 'absolute' ||
-    style.position === 'fixed' ||
-    display === 'inline-block' ||
-    display === 'inline-table' ||
-    display === 'inline-flex' ||
-    style.rubyKind === 'ruby-text' ||
-    style.rubyKind === 'ruby-text-container'
-  ) {
+  if (undecorated(style)) {
     style.underline = null;
     style.lineThrough = null;
     style.overline = null;

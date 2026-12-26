@@ -268,6 +268,7 @@ import {
   ruleRun,
   underlineUnder,
   UNDER_DESCENTS,
+  UNDERLINE_DESCENTS,
   EMPHASIS_MARKS,
 } from './layout/inline.js';
 import { columnArea, tableGrid } from './layout/grid.js';
@@ -25074,6 +25075,9 @@ function rulesOf(
     const at = text.spans.boxAt?.(run.start);
     const rule: TextRun = { text: '' };
     ruleRun(rule, again as ComputedStyle);
+    const under = again.underline ? UNDERLINE_DESCENTS.get(style) : undefined;
+    if (under !== undefined)
+      underlineUnder(rule, again as ComputedStyle, under);
     Object.assign(out, fadeRun(rule, at ? textFade(at) : 1), {
       text: '',
     });
