@@ -2896,6 +2896,35 @@ test("a subgrid's items are broken in their parent's rows, each on its own accou
   assert.deepStrictEqual(at(el, 'i7', 'm'), [200, 18, 20, 20], 'below');
 });
 
+test('balanced columns are no shorter than what no break may fall inside in a box positioned in them', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-099, and Chrome's heights:
+  // the flow alone is 50px a column, or 150px in the last
+  for (const [held, style, height] of [
+    ['<div style="height:80px;break-inside:avoid"></div>', '', 80],
+    ['', 'contain:size;height:80px', 80],
+    // but what a break may fall inside is shared out
+    ['<div style="height:80px"></div>', '', 50],
+    // and one shorter than the columns changes nothing
+    ['<div style="height:30px;break-inside:avoid"></div>', '', 50],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div id="m" ' +
+        'style="columns:2;gap:0;width:200px"><div style="position:relative;' +
+        `height:100px"><div style="position:absolute;width:10px;${style}">` +
+        `${held}</div></div></div>`,
+    );
+    assert.strictEqual(boxOf(view(node), 'm').height, height, held + style);
+  }
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0}</style><div id="m" ' +
+      'style="columns:2;gap:0;width:200px"><div style="contain:size;' +
+      'height:100px"></div><div style="position:relative;height:200px">' +
+      '<div style="position:absolute;width:100%"><div style="height:200px;' +
+      'break-inside:avoid"></div></div></div></div>',
+  );
+  assert.strictEqual(boxOf(view(node), 'm').height, 200);
+});
+
 test('balanced columns a forced break parts are as short as lets each run fill whole columns of its own', async () => {
   // WPT's css-multicol/multicol-fill-balance-025: 20px before the break
   // takes one column, the 200px after it two, so the columns are 100 tall

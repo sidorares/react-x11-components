@@ -2735,12 +2735,15 @@ export function layoutColumns(
   // how far down the strip what is positioned in the row reached the last
   // time, where it is balanced over that
   let reached = 0;
+  // and how tall the tallest part of it no break may fall inside was
+  let uncut = 0;
   if (!filled && (!row || row.grid === null) && (balanced || row)) {
     const flow = strip;
     const index = stripReach.note(box, from, flow, balanced);
     if (balanced) {
       reached = stripReach.hintOf(box, index);
       strip = Math.max(strip, reached);
+      uncut = stripReach.wholeOf(box, index);
     }
   }
   if (filled) {
@@ -2761,6 +2764,7 @@ export function layoutColumns(
       height = Math.min(height, strip - filled.trims[0] - end);
     }
   } else {
+    const noted = stripReach.decided[stripReach.decided.length - 1];
     // balanced: the strip shared out, and no shorter than the tallest
     // thing that cannot break; then as much taller as lets the next thing
     // in, until the columns there are hold it all
@@ -2769,6 +2773,7 @@ export function layoutColumns(
       Math.max(
         strip / columns.count,
         tallestOf(groups),
+        uncut,
         forcedLeast(groups, from, strip, columns.count),
       ),
     );
@@ -2798,6 +2803,7 @@ export function layoutColumns(
       filled = fill(groups, from, height, height >= limit, clones?.edges);
     }
     columnHeight = height;
+    if (noted?.box === box) noted.height = height;
   }
   const done = filled;
   // the row of columns this is, for the rules between them: each column
@@ -3011,6 +3017,9 @@ export const stripReach = {
   /** The hints, by container, a row of its columns at a time: one where
    *  no spanner breaks them into rows. */
   hints: new WeakMap<Box, number[]>(),
+  /** And how tall the tallest part of it no break may fall inside was, which
+   *  a column is no shorter than, as it is than one of the flow's. */
+  wholes: new WeakMap<Box, number[]>(),
   /** The rows of columns this layout balanced, in order: the container,
    *  which of its rows, where the row's strip starts and how far its flow
    *  reached down it; and how far what is positioned in each reached. The
@@ -3025,10 +3034,16 @@ export const stripReach = {
     flow: number;
     /** Whether the row is balanced, and so takes a hint at all. */
     balanced: boolean;
+    /** How tall its columns came to. */
+    height: number;
   }[],
   reached: new Map<object, number>(),
+  tallest: new Map<object, number>(),
   hintOf(box: Box, index: number): number {
     return this.hints.get(box)?.[index] ?? 0;
+  },
+  wholeOf(box: Box, index: number): number {
+    return this.wholes.get(box)?.[index] ?? 0;
   },
   /** A row of a container's columns, balanced or not: which of its rows. */
   note(box: Box, from: number, flow: number, balanced: boolean): number {
@@ -3040,6 +3055,7 @@ export const stripReach = {
       from: from - box.contentY,
       flow,
       balanced,
+      height: Infinity,
     });
     return index;
   },
@@ -3076,8 +3092,17 @@ export const stripReach = {
       } else at = at.parent;
     }
     // a box no break may fall inside goes to a column whole, and is not
-    // shared out (WPT's css-contain/contain-size-monolithic-002)
-    if (whole(box)) return;
+    // shared out (WPT's css-contain/contain-size-monolithic-002); but its
+    // column is as tall as it is (css-break/out-of-flow-in-multicolumn-099)
+    const goesWhole = whole(box);
+    this.tallest.set(
+      entry,
+      Math.max(
+        this.tallest.get(entry) ?? 0,
+        goesWhole ? box.height : tallestWhole(box),
+      ),
+    );
+    if (goesWhole) return;
     const need = Math.max(
       0,
       flowReach(box) - (container.contentY + entry.from),
@@ -3090,6 +3115,7 @@ export const stripReach = {
   settle(): Box[] {
     const moved = new Set<Box>();
     const hints = new Map<Box, number[]>();
+    const wholes = new Map<Box, number[]>();
     for (const entry of this.decided) {
       const { box, index, flow } = entry;
       const need = entry.balanced ? (this.reached.get(entry) ?? 0) : 0;
@@ -3097,6 +3123,19 @@ export const stripReach = {
       let list = hints.get(box);
       if (!list) hints.set(box, (list = []));
       list[index] = need;
+      const tall = entry.balanced ? (this.tallest.get(entry) ?? 0) : 0;
+      let talls = wholes.get(box);
+      if (!talls) wholes.set(box, (talls = []));
+      talls[index] = tall;
+      // only where it is taller than the columns came to, or was the last
+      // time: any other is what they were balanced over with it or without
+      const before = this.wholeOf(box, index);
+      if (
+        Math.abs(tall - before) > EPS &&
+        Math.max(tall, before) > entry.height + EPS
+      ) {
+        moved.add(box);
+      }
       if (Math.abs(Math.max(flow, need) - Math.max(flow, had)) > EPS) {
         moved.add(box);
       }
@@ -3105,8 +3144,13 @@ export const stripReach = {
       if (list.some((need) => need > EPS)) this.hints.set(box, list);
       else this.hints.delete(box);
     }
+    for (const [box, talls] of wholes) {
+      if (talls.some((tall) => tall > EPS)) this.wholes.set(box, talls);
+      else this.wholes.delete(box);
+    }
     this.decided = [];
     this.reached = new Map();
+    this.tallest = new Map();
     return [...moved];
   },
 };
@@ -5393,6 +5437,25 @@ function overflowsInFlow(box: Box): boolean {
     if (child.y + child.height > bottom) return true;
   }
   return false;
+}
+
+/** How tall the tallest thing in a box's flow no break may fall inside is:
+ *  a line, a box that goes whole, or one that says to avoid it. */
+function tallestWhole(box: Box): number {
+  let tallest = 0;
+  for (const line of box.lines ?? []) tallest = Math.max(tallest, line.height);
+  for (const child of box.children) {
+    if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
+      continue;
+    }
+    tallest = Math.max(
+      tallest,
+      whole(child) || child.style.breakInside === 'avoid'
+        ? child.height
+        : tallestWhole(child),
+    );
+  }
+  return tallest;
 }
 
 function flowReach(box: Box): number {

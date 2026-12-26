@@ -2039,9 +2039,14 @@ export function layoutDocument(
   // what is absolutely positioned in it too, which is laid out after it:
   // where that moved, the document is laid out once more with what it
   // reached, and only once (`stripReach`)
-  const outer = { decided: stripReach.decided, reached: stripReach.reached };
+  const outer = {
+    decided: stripReach.decided,
+    reached: stripReach.reached,
+    tallest: stripReach.tallest,
+  };
   stripReach.decided = [];
   stripReach.reached = new Map();
+  stripReach.tallest = new Map();
   try {
     const args = [
       tree,
@@ -2081,6 +2086,7 @@ export function layoutDocument(
   } finally {
     stripReach.decided = outer.decided;
     stripReach.reached = outer.reached;
+    stripReach.tallest = outer.tallest;
   }
 }
 
