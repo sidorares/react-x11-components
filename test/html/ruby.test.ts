@@ -523,6 +523,55 @@ metric(
 );
 
 metric(
+  'marks on a ruby are outside its annotation, where a ruby around it would put them',
+  async () => {
+    // WPT's text-emphasis-ruby-001 and -002 against nested rubies
+    for (const side of ['over', 'under']) {
+      const font = `overflow:hidden;font:20px/1 sans-serif;ruby-position:${side}`;
+      const { node } = await render(
+        `<div id=a style="${font}"><ruby><ruby>試<rt>x</rt></ruby>` +
+          '<rt>&#x25CF;</rt></ruby></div>' +
+          `<div id=b style="${font};text-emphasis:circle;` +
+          `text-emphasis-position:${side}"><ruby>試<rt>x</rt></ruby></div>` +
+          // and on the other side it is where it is with no annotation
+          `<div id=c style="${font};text-emphasis:circle;` +
+          `text-emphasis-position:${side === 'over' ? 'under' : 'over'}">` +
+          '<ruby>試<rt>x</rt></ruby></div>',
+      );
+      const el = view(node);
+      const top = (box: LaidBox) => box.y;
+      const [a, b, c] = ['a', 'b', 'c'].map((id) => boxIn(el, id));
+      const near = (one: number, other: number, what: string) =>
+        assert.ok(
+          Math.abs(one - other) < 0.01,
+          `${side}, ${what}: ${one}, not ${other}`,
+        );
+      const [outer, inner] = columnsIn(a);
+      const [column] = columnsIn(b);
+      const at = (box: LaidBox, of: LaidBox) => baselineOf(box) - top(of);
+      near(
+        at(parts(column).annotations[0], b),
+        at(parts(inner).annotations[0], a),
+        'the annotation',
+      );
+      const [mark, ...more] = marksOf(parts(column).base);
+      assert.equal(more.length, 0);
+      near(
+        mark.baseline - top(b),
+        at(parts(outer).annotations[0], a),
+        'the mark',
+      );
+      near(b.height, a.height, 'the line');
+      const base = parts(columnsIn(c)[0]).base;
+      const [alone] = marksOf(base);
+      const away = alone.baseline - baselineOf(base);
+      assert.ok(side === 'over' ? away > 0 : away < -10, `${side}: ${away}`);
+      assert.ok(Math.abs(away) < 30, `against its text: ${away}`);
+    }
+  },
+);
+
+metric(
   'marks under the text go past its line, and are ink of its block',
   async () => {
     const { node } = await render(

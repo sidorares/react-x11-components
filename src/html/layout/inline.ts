@@ -357,6 +357,13 @@ export interface PlacedMark {
   x: number;
   y: number;
   layout: TextLayoutLike;
+  /** Whether it is under its text, the edge of the text's em box it stands
+   *  against, down from the draw origin, and how tall its own is. */
+  under: boolean;
+  edge: number;
+  size: number;
+  /** How far down from there a ruby's annotations put it (`marksPast`). */
+  out?: number;
 }
 
 /** The emphasis marks of each piece of text that has them, which paint
@@ -421,6 +428,9 @@ export function marksOf(
         x: (x0 + x1) / 2 - (x1 === x0 ? 0 : spacing / 2) - width / 2,
         y,
         layout: drawn,
+        under: room.under,
+        edge: baseline + (room.under ? room.descent : -room.ascent),
+        size: room.size,
       });
     }
   }
