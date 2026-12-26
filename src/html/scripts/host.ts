@@ -368,6 +368,7 @@ import type { ChannelEnd } from './page-channels.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
 import {
   ANIMATED,
+  VIEW_ZOOMS,
   animatedMoved,
   drawnWithin,
   svgAnswer,
@@ -14523,7 +14524,7 @@ export class DomHost {
     [
       'computedSvg',
       function (op, a, b, c, d) {
-        return JSON.stringify(Object.keys(SVG_PROPERTIES));
+        return JSON.stringify([...Object.keys(SVG_PROPERTIES), 'marker']);
       },
     ],
     // the document's `medium` in CSS pixels, which its keyword sizes are
@@ -15218,6 +15219,25 @@ export class DomHost {
           }
         }
         animatedMoved();
+        return null;
+      },
+    ],
+    // an outermost `<svg>`'s `currentScale` and `currentTranslate`
+    [
+      'svgZoom',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const [scale, x, y] = JSON.parse(text(b)) as [number, number, number];
+        if (scale === 1 && !x && !y) VIEW_ZOOMS.delete(el);
+        else VIEW_ZOOMS.set(el, [scale, x, y]);
+        // drawn again as a change of an attribute nothing has
+        if (this._isDocument(shadowIncludingRoot(el))) {
+          this._tell(el, {
+            type: 'attributes',
+            target: el,
+            attributeName: '-rx-zoom',
+          });
+        }
         return null;
       },
     ],

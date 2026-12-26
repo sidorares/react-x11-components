@@ -13730,6 +13730,10 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     if (!cascade) return null;
     const memo = new Map<Element, Record<string, string>>();
+    // the colours an element's own `currentcolor` finished: the keyword is
+    // what a child inherits, for its own colour to finish (CSS Color 4,
+    // 9.2; WPT's stop-color-inheritance-currentcolor)
+    const waits = new Map<Record<string, string>, Map<string, string>>();
     const initial: Record<string, string> = {};
     for (const name in SVG_PROPERTIES)
       initial[name] = SVG_PROPERTIES[name].initial;
@@ -13773,8 +13777,8 @@ export class HtmlViewNode extends Node {
           v = done.trim();
         }
         const word = v.toLowerCase();
+        // an attribute takes them as a declaration does (SVG 2, 6.6)
         if (
-          !attribute &&
           /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/.test(word)
         ) {
           return `\u0000${word}`;
@@ -13784,18 +13788,29 @@ export class HtmlViewNode extends Node {
           : property.specified;
         return read(v) ?? undefined;
       };
+      const above = waits.get(parent);
+      const own = new Map<string, string>();
       // and what it computes to
       const resolve = (name: string, w: string | undefined): string => {
         const property = SVG_PROPERTIES[name];
-        const inherit = property.inherited ? parent[name] : property.initial;
-        if (w === undefined) return inherit;
-        if (w[0] !== '\u0000') return property.computed(w, units);
-        const word = w.slice(1);
-        return word === 'inherit'
-          ? parent[name]
-          : word === 'initial'
-            ? property.initial
-            : inherit;
+        const word =
+          w === undefined ? 'unset' : w[0] === '\u0000' && w.slice(1);
+        own.delete(name);
+        let said = w;
+        if (word) {
+          if (
+            word === 'initial' ||
+            (word !== 'inherit' && !property.inherited)
+          ) {
+            return property.initial;
+          }
+          said = above?.get(name);
+          if (said === undefined) return parent[name];
+        }
+        if (/^(?:color|paint)$/.test(property.kind ?? '')) {
+          if (/\bcurrentcolor\b/i.test(said!)) own.set(name, said!);
+        }
+        return property.computed(said!, units);
       };
       const won: Record<string, string> = {};
       const take = (
@@ -13851,6 +13866,7 @@ export class HtmlViewNode extends Node {
           step.q,
           units.colorText,
         );
+        own.delete(step.prop);
       }
       if (important.length) {
         const over: Record<string, string> = {};
@@ -13858,8 +13874,16 @@ export class HtmlViewNode extends Node {
         for (const name in over) out[name] = resolve(name, over[name]);
       }
       // and its transitions, over everything else (CSS Cascade 5, 6.1)
-      if (style) this._svgTransitions(el, style, out, units.colorText);
+      if (style) {
+        const ran = [...own.keys()].map((name) => [name, out[name]] as const);
+        this._svgTransitions(el, style, out, units.colorText);
+        for (const [name, was] of ran) if (out[name] !== was) own.delete(name);
+      }
+      // the shorthand reads as its three where they are one (SVG 2, 11.6.4)
+      const [start, ...others] = MARKER_LONGHANDS.map((side) => out[side]);
+      out.marker = others.every((side) => side === start) ? start : '';
       memo.set(el, out);
+      if (own.size) waits.set(out, own);
       return out;
     };
     return of(element);

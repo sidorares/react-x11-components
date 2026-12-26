@@ -92,6 +92,13 @@ export const ANIMATED = new WeakMap<Element, Map<string, string>>();
 /** A number that moves whenever a page's SMIL sets something new in
  *  `ANIMATED`: what an inline drawing's copy is made again for. */
 export let animatedGeneration = 0;
+/** How far a page zoomed and panned an outermost `<svg>` (SVG 2, 5.15.1,
+ *  `currentScale` and `currentTranslate`): the scale, and the move in CSS
+ *  pixels, over what its `viewBox` comes to. */
+export const VIEW_ZOOMS = new WeakMap<
+  Element,
+  readonly [scale: number, x: number, y: number]
+>();
 /** `ANIMATED` was written to by a page's SMIL (`smil` op). */
 export function animatedMoved(): void {
   animatedGeneration += 1;
@@ -267,7 +274,11 @@ function viewportMatrix(svg: Element, measure: SvgMeasure): Matrix {
   const em = measure.fontSize(svg);
   if (!outer) {
     const box = placeOf(svg, measure) ?? measure.box(svg);
-    return viewBoxFit(svg, box?.width ?? 0, box?.height ?? 0);
+    const fit = viewBoxFit(svg, box?.width ?? 0, box?.height ?? 0);
+    const zoom = VIEW_ZOOMS.get(svg);
+    return zoom
+      ? multiply([zoom[0], 0, 0, zoom[0], zoom[1], zoom[2]], fit)
+      : fit;
   }
   const [pw, ph] = viewportSize(outer, measure);
   const rel = relativeTo(svg, measure);

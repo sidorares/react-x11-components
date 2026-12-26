@@ -3364,6 +3364,42 @@ metric(
 );
 
 metric(
+  "a sprite's <use> of another document is of that one's address, and a document with no <svg> of its own holds a symbol",
+  async () => {
+    // SVG 2, 5.6; WPT's use-external-resource-nested-symbol, and
+    // -no-svg-root: a sprite that names another drew nothing of it, and a
+    // file whose root is no `<svg>` was no document at all
+    const svg = 'xmlns="http://www.w3.org/2000/svg"';
+    const outer = svgBytes(
+      `<svg ${svg}><symbol id="s"><use href="more.svg#r"/></symbol></svg>`,
+    );
+    const inner = svgBytes(
+      `<svg ${svg}><rect id="r" width="20" height="20" fill="#00ff00"/></svg>`,
+    );
+    const bare = svgBytes(
+      `<pack><symbol id="s" ${svg}><rect width="20" height="20" fill="#0000ff"/></symbol></pack>`,
+    );
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg,img{display:block}</style>' +
+        '<svg width="20" height="20"><use href="kit/icons.svg#s"/></svg>' +
+        '<svg width="20" height="20"><use href="bare.xml#s"/></svg>',
+      {
+        'kit/icons.svg': outer,
+        'kit/more.svg': inner,
+        'bare.xml': bare,
+      },
+    );
+    // each is asked for by a paint, and lands after it
+    for (let i = 0; i < 3; i += 1) {
+      await act(() => new Promise((ok) => setTimeout(ok, 20)));
+      await act();
+    }
+    await expectPixel(result.ctx, 10, 10, '#00ff00', { message: 'nested' });
+    await expectPixel(result.ctx, 10, 30, '#0000ff', { message: 'no <svg>' });
+  },
+);
+
+metric(
   "a <use> draws nothing of another origin's sprite, nor of one its own origin redirected to another, beside its own",
   async () => {
     // browsers draw a `<use>` of another document only from the page's

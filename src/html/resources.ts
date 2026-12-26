@@ -333,6 +333,9 @@ interface Entry {
   bytes?: Uint8Array;
   charset?: string;
   decoded?: { fallbacks: string; sheet: DecodedStylesheet };
+  /** Whether it is the document a `<use>` names an element of
+   *  (`ResourceRequest.markup`). */
+  markup?: true;
   /** An ntk `Image`, or an `SvgDrawing`. */
   image?: unknown;
   /** A GIF of more than one frame: `image` is its first. */
@@ -568,6 +571,7 @@ export class ResourceStore {
       preload,
       quiet: !!request.speculative,
       paints: paintOnly && request.kind === 'image',
+      ...(request.markup && { markup: true as const }),
       ...(request.speculative && { taken: { by: false } }),
     };
     if (!request.speculative) notePainter(entry, request.element);
@@ -735,6 +739,7 @@ export class ResourceStore {
     const svg = svgFromBytes(
       result.bytes,
       fragmentOf(landed || corsOfKey(url).url),
+      entry.markup,
     );
     if (svg) {
       const take = (): void => {

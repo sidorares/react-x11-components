@@ -16,14 +16,17 @@ import { parseDocument } from 'htmlparser2';
 import { Element, Text, cloneNode } from 'domhandler';
 import {
   ANIMATED,
+  VIEW_ZOOMS,
   animatedGeneration,
   pathLines,
   totalLength,
 } from './scripts/svg-geometry.js';
 import { SmilImage, holdsAnimations } from './svg-smil.js';
+import { resolveUrl } from './url.js';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import * as ntk from 'react-x11/ntk';
 import {
+  SVG_NS,
   isSvgRoot,
   mutationGeneration,
   rawTextOf,
@@ -590,6 +593,18 @@ export function externalHref(use: Element): { url: string; id: string } | null {
   // what a `data:` URL holds is read where it stands (`dataElement`)
   if (/^data:/i.test(url)) return null;
   return { url, id: decodedId(href.slice(hash + 1)) };
+}
+
+/** A URL written in another document, as the document that has that one at
+ *  `base` would write it. */
+function urlFrom(base: string, url: string): string {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
+  if (/^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(base)) {
+    const scheme = base.startsWith('//') ? 'https:' : '';
+    return resolveUrl(url, scheme + base).slice(scheme.length);
+  }
+  if (url.startsWith('/')) return url;
+  return base.replace(/[?].*$/s, '').replace(/[^/]*$/, '') + url;
 }
 
 /**
@@ -1701,16 +1716,42 @@ export class SvgDrawing {
 
   private _external: string[] | null = null;
   private _externalEnd: End | null = null;
+  private _externalAt = 0;
 
   /** The URLs of the documents its `<use>`s name an element of
    *  (`externalHref`), and its elements by a `url()` (`urlDocuments`), as
    *  they write them: what its paint asks for. */
   externalDocuments(): readonly string[] {
-    if (this._external && this._externalEnd && !moved(this._externalEnd)) {
+    if (
+      this._external &&
+      this._externalAt === externalGeneration &&
+      this._externalEnd &&
+      !moved(this._externalEnd)
+    ) {
       return this._external;
     }
     const found = new Set<string>();
     const add = (url: string): void => void found.add(url);
+    // and those an element one of its `<use>`s draws names from there, once
+    // that document is in
+    const seen = new Set<Element>();
+    const within = (url: string, id: string): void => {
+      const target = readableDocument(this._root, url)?.ids().get(id);
+      if (!target || seen.has(target)) return;
+      seen.add(target);
+      const stack: Element[] = [target];
+      for (let el = stack.pop(); el; el = stack.pop()) {
+        const ext = isUse(el) ? externalHref(el) : null;
+        if (ext) {
+          const from = urlFrom(url, ext.url);
+          found.add(from);
+          within(from, ext.id);
+        }
+        for (const child of el.children) {
+          if (child.type === 'tag') stack.push(child as Element);
+        }
+      }
+    };
     urlDocuments(this._root.attribs, add);
     const stack: Element[] = [this._root];
     for (let el = stack.pop(); el; el = stack.pop()) {
@@ -1719,13 +1760,17 @@ export class SvgDrawing {
         const tag = child as Element;
         if (isUse(tag)) {
           const ext = externalHref(tag);
-          if (ext) found.add(ext.url);
+          if (ext) {
+            found.add(ext.url);
+            within(ext.url, ext.id);
+          }
         }
         urlDocuments(tag.attribs, add);
         stack.push(tag);
       }
     }
     this._externalEnd = endOf(this._root);
+    this._externalAt = externalGeneration;
     return (this._external = [...found]);
   }
 
@@ -1969,6 +2014,10 @@ export class SvgDrawing {
         ctx.rect(x1, y1, x2 - x1, y2 - y1);
         ctx.clip();
       }
+      // what a page zoomed it by and moved it (`currentScale`)
+      const [zoom, tx, ty] = VIEW_ZOOMS.get(root) ?? [1, 0, 0];
+      const zx = tx * scale;
+      const zy = ty * scale;
       const opts: ViewOptions = {};
       if (color) opts.color = color;
       if (surface) opts.surface = surface;
@@ -2019,14 +2068,21 @@ export class SvgDrawing {
         // everything so cut stop 150 down
         view.naturalWidth = vw;
         view.naturalHeight = vh;
-        view.draw(lent.ctx, x, y, vw * scale * kx, vh * scale * ky, opts);
+        view.draw(
+          lent.ctx,
+          x + zx,
+          y + zy,
+          vw * scale * kx * zoom,
+          vh * scale * ky * zoom,
+          opts,
+        );
       } else {
         const fit = (this._fit ?? svgAttr(root, 'preserveAspectRatio') ?? '')
           .trim()
           .split(/\s+/);
         if (fit[0] === 'defer') fit.shift();
         if (fit[0] === 'none') {
-          view.draw(lent.ctx, x, y, w, h, opts);
+          view.draw(lent.ctx, x + zx, y + zy, w * zoom, h * zoom, opts);
         } else {
           const align = ALIGN.exec(fit[0] ?? '') ?? ['xMidYMid', 'Mid', 'Mid'];
           const sx = w / box[2];
@@ -2036,10 +2092,10 @@ export class SvgDrawing {
           const dh = box[3] * s;
           view.draw(
             lent.ctx,
-            x + (w - dw) * AT[align[1]],
-            y + (h - dh) * AT[align[2]],
-            dw,
-            dh,
+            x + zx + (w - dw) * AT[align[1]] * zoom,
+            y + zy + (h - dh) * AT[align[2]] * zoom,
+            dw * zoom,
+            dh * zoom,
             opts,
           );
         }
@@ -2249,8 +2305,9 @@ export class SvgDrawing {
     const from = this._from;
     // a rule may name what is outside the drawing, which no key here holds
     if (!from.source || shapes?.key.includes('url(')) return null;
-    // and what the page's SMIL set is in none of what it says
-    if (this._pageSmil) return null;
+    // and what the page's SMIL set is in none of what it says, nor how far
+    // a page zoomed it
+    if (this._pageSmil || VIEW_ZOOMS.has(this._root)) return null;
     let key =
       `inline|${from.source}|${w}x${h}|${scale}|${color}|${fill}|${stroke}` +
       `|${em}|${inherited}|${scheme}|${shapes?.key ?? ''}`;
@@ -2760,7 +2817,12 @@ function drawnFrom(root: Element): DrawnFrom {
     }
   };
   /** An element of another document, what it names found among `ids`. */
-  const readIn = (el: Element, ids: Map<string, Element>): void => {
+  const readIn = (
+    el: Element,
+    ids: Map<string, Element>,
+    /** The URL of its document. */
+    from: string,
+  ): void => {
     const local = localName(el.name);
     if (local === 'text' || local === 'foreignobject' || local === 'image') {
       refused = true;
@@ -2772,19 +2834,38 @@ function drawnFrom(root: Element): DrawnFrom {
       const target = ids.get(id);
       if (target && !seen.has(target)) {
         seen.add(target);
-        readIn(target, ids);
+        readIn(target, ids, from);
       }
     });
     const used = isUse(el) ? useHref(el) : null;
     const target = used !== null ? ids.get(used) : undefined;
     if (target && !seen.has(target)) {
       seen.add(target);
-      readIn(target, ids);
+      readIn(target, ids, from);
     }
+    const ext = used === null && isUse(el) ? externalHref(el) : null;
+    if (ext) outside(urlFrom(from, ext.url), ext.id);
     for (const child of el.children) {
-      if (child.type === 'tag') readIn(child as Element, ids);
+      if (child.type === 'tag') readIn(child as Element, ids, from);
     }
     text += '>';
+  };
+  /** What a `<use>` into another document draws: what that document has,
+   *  which is never changed once read, and nothing until it is in, so no
+   *  raster stands for one not in, and what lands reads every drawing
+   *  again. */
+  const outside = (url: string, id: string): void => {
+    // one the document may not read draws nothing, and never will
+    const doc = readableDocument(root, url);
+    const target = doc?.ids().get(id);
+    if (doc === undefined) refused = true;
+    else if (!doc) text += `\0${url}`;
+    else if (target && !seen.has(target)) {
+      seen.add(target);
+      text += `\0${url}`;
+      // what it names by a `url(#…)` is of its own document
+      readIn(target, doc.ids(), url);
+    }
   };
   const read = (el: Element): void => {
     const local = localName(el.name);
@@ -2811,29 +2892,14 @@ function drawnFrom(root: Element): DrawnFrom {
       const target = doc.ids().get(decodedId(id));
       if (target && !seen.has(target)) {
         seen.add(target);
-        readIn(target, doc.ids());
+        readIn(target, doc.ids(), url);
       }
     });
     const used = isUse(el) ? useHref(el) : null;
     if (used !== null) name(used);
     else if (isUse(el)) {
-      // one into another document draws what that document has, which is
-      // never changed once read, and nothing until it is in: no raster
-      // stands for one not in, and what lands reads every drawing again
       const ext = externalHref(el);
-      if (ext) {
-        // one the document may not read draws nothing, and never will
-        const doc = readableDocument(root, ext.url);
-        const target = doc?.ids().get(ext.id);
-        if (doc === undefined) refused = true;
-        else if (!doc) text += `\0${ext.url}`;
-        else if (target && !seen.has(target)) {
-          seen.add(target);
-          text += `\0${ext.url}`;
-          // what it names by a `url(#…)` is of its own document
-          readIn(target, doc.ids());
-        }
-      }
+      if (ext) outside(ext.url, ext.id);
     }
     for (const child of el.children) {
       if (child.type === 'tag') read(child as Element);
@@ -4564,6 +4630,8 @@ function copyTree(
    *  is copied with it. */
   let foreign: Map<string, Element> | null = null;
   let foreignTop: Element | null = null;
+  /** And its URL, which a `<use>` in it is relative to. */
+  let foreignUrl = '';
   /** Whether `el` is `foreignTop` or in it: copied with it already. */
   const inForeignTop = (el: Element): boolean => {
     for (let at: Element | null = el; at; at = at.parent as Element | null) {
@@ -4634,6 +4702,7 @@ function copyTree(
     const id = useHref(use);
     const ext = id === null ? externalHref(use) : null;
     if (id === null && !ext) return null;
+    if (ext && foreign) ext.url = urlFrom(foreignUrl, ext.url);
     ids ??= idsUnder(root);
     let inside: Element | undefined;
     let target: Element | null;
@@ -4656,15 +4725,18 @@ function copyTree(
     if (!target) return null;
     const wasForeign = foreign;
     const wasTop = foreignTop;
+    const wasUrl = foreignUrl;
     if (from) {
       foreign = from;
       foreignTop = target;
+      if (ext) foreignUrl = ext.url;
     }
     try {
       return expandTo(use, target, inside, resolve, depth, hidden, own, size);
     } finally {
       foreign = wasForeign;
       foreignTop = wasTop;
+      foreignUrl = wasUrl;
     }
   };
   const expandTo = (
@@ -5737,6 +5809,10 @@ function adopt(parent: Element, children: ChildNode[]): void {
 export function svgFromBytes(
   bytes: Uint8Array,
   fragment = '',
+  /** Whether it is asked for as the document a `<use>` names an element of
+   *  (`ResourceRequest.markup`), whose root may be of no drawing at all: a
+   *  `<symbol>` in it is found all the same (SVG 2, 5.6). */
+  markup = false,
 ): SvgDrawing | null {
   let i = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
   while (
@@ -5749,10 +5825,15 @@ export function svgFromBytes(
   }
   if (bytes[i] !== 0x3c) return null;
   const text = textOf(bytes);
-  if (!/<(?:[a-z0-9_-]+:)?svg[\s>/]/i.test(text)) return null;
+  const holdsSvg = /<(?:[a-z0-9_-]+:)?svg[\s>/]/i.test(text);
+  if (!holdsSvg && !(markup && text.includes(SVG_NS))) return null;
   try {
     const doc = parseDocument(text, { xmlMode: true });
-    const root = findRoot(doc.children);
+    const root =
+      findRoot(doc.children) ??
+      (markup
+        ? doc.children.find((at): at is Element => at.type === 'tag')
+        : undefined);
     if (!root) return null;
     const view = svgViewSpec(fragment);
     const target = fragment && !view ? elementById(doc, fragment) : null;
