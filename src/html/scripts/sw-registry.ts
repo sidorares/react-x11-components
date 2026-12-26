@@ -1739,7 +1739,16 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       // a navigation follows its redirects itself, so its request's mode is
       // `manual` (HTML 7.4.5, "create navigation params by fetching"), and a
       // worker's `fetch(event.request)` answers one with an opaque redirect
-      { ...request, redirect: 'manual' },
+      {
+        ...request,
+        redirect: 'manual',
+        headers: request.headers.some(([k]) => k.toLowerCase() === 'accept')
+          ? request.headers
+          : [['accept', ACCEPT.document], ...request.headers],
+        // no client's: a navigation's is the one it makes, which is its
+        // `resultingClientId` (WPT's fetch-event)
+        clientId: '',
+      },
       signal,
       resulting,
       registration.preload.enabled,
@@ -1950,13 +1959,15 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           : null,
       mode: request.mode,
       credentials: request.credentials ?? 'same-origin',
-      cache: request.cache ?? 'default',
+      // a reload's is asked of the server again (HTML 7.4.5)
+      cache: request.cache ?? (request.reload ? 'no-cache' : 'default'),
       redirect: request.redirect ?? 'follow',
       referrer: request.referrer ?? '',
       referrerPolicy: request.referrerPolicy ?? '',
       integrity: request.integrity ?? '',
       destination: request.destination,
       reload: !!request.reload,
+      keepalive: !!request.keepalive,
     };
     return new Promise<FetchResponse | null>((resolve, reject) => {
       this._fetches.set(f, {
