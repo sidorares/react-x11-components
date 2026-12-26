@@ -14361,8 +14361,10 @@ scheme** (`RootLook.preferredScheme`, `frameSchemeOf`, CSS Color Adjust 1,
 the way down. `look.colorScheme` is the palette's, which the UA sheet's
 colours are made from, and stays so in the frame. So **anything new that
 answers `prefers-color-scheme`, or picks between `light` and `dark` by the
-reader, reads `preferredSchemeOf` or the cascade's `preferredScheme`**,
-never `look.colorScheme`, or a dark widget in a light page takes its light
+reader, reads the node's `_preferredScheme()` or the cascade's
+`preferredScheme`**, which the page's `<meta name="color-scheme">` has a say
+in, never `preferredSchemeOf(look)`, which is the reader's alone, nor
+`look.colorScheme`, or a dark widget in a light page takes its light
 branch. The page's own reads of a frame's document with no realm
 (`_frameComputed`, `_frameMedia`) ask the view that draws the element, at
 once, since a page sets the element's scheme and reads the frame straight
