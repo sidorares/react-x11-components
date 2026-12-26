@@ -6371,8 +6371,9 @@ export function applyDeclaration(
       // `none`, or one of the values SVG gives it, which are `auto` on
       // anything that is not SVG's to draw
       const v = value.trim().toLowerCase();
-      if (v === 'none') style.pointerEvents = 'none';
-      else if (POINTER_EVENTS.has(v)) style.pointerEvents = 'auto';
+      if (v !== 'none' && !POINTER_EVENTS.has(v)) return;
+      style.pointerEvents = v === 'none' ? v : 'auto';
+      svgPointerEvents(style, v === 'none' || v === 'auto' ? undefined : v);
       return;
     }
     case 'fill':
@@ -11795,6 +11796,16 @@ function splitTopLevelSlash(value: string): string[] {
 
 // --- logical properties ----------------------------------------------------
 
+/** Keep which of SVG's values an element's `pointer-events` is, in its
+ *  inherited passive record, or that it is none of them. */
+function svgPointerEvents(style: ComputedStyle, v: string | undefined): void {
+  if (style.passiveInherited['pointer-events'] === v) return;
+  const next = { ...style.passiveInherited };
+  if (v === undefined) delete next['pointer-events'];
+  else next['pointer-events'] = v;
+  style.passiveInherited = next;
+}
+
 /** `pointer-events`' values besides `none` (CSS UI 4, SVG 2 15.6). */
 const USER_SELECT = new Set(['auto', 'text', 'none', 'contain', 'all']);
 
@@ -11845,7 +11856,7 @@ const CURSORS = new Set([
 const CURSOR_IMAGE =
   /^(?:url\(.*\)|(?:-webkit-)?image-set\(.*\))(?:\s+[-+]?[\d.]+\s+[-+]?[\d.]+)?$/is;
 
-const POINTER_EVENTS = new Set([
+export const POINTER_EVENTS: ReadonlySet<string> = new Set([
   'auto',
   'bounding-box',
   'visiblepainted',
@@ -12548,6 +12559,62 @@ export function isShorthandProperty(name: string): boolean {
 
 let SHORTHAND_NAMES: ReadonlySet<string> | null = null;
 
+/**
+ * The longhands a shorthand's keyframes run as, each a track of its own
+ * (Web Animations 1, 5.3.4), or null for a property that runs as itself:
+ * a longhand, and a shorthand no longhands of which set all it sets. `all`
+ * keeps a track of its own ahead of them, for what no longhand here runs.
+ */
+export function longhandNames(name: string): readonly string[] | null {
+  const prop = PREFIXED_ALIASES[name] ?? name;
+  let names = LONGHAND_NAMES.get(prop);
+  if (names === undefined) {
+    LONGHAND_NAMES.set(prop, (names = longhandsRun(prop)));
+  }
+  return names;
+}
+
+const LONGHAND_NAMES = new Map<string, readonly string[] | null>();
+
+function longhandsRun(name: string): readonly string[] | null {
+  // the two sides of one list, which no field of theirs tells apart
+  const POSITION = ['background-position-x', 'background-position-y'];
+  if (name === 'background-position') return POSITION;
+  const all = name === 'all';
+  // a gap rule's parts are parts of one record, which no field tells apart
+  if (
+    !all &&
+    (/^(?:column-|row-)?rule/.test(name) || !isShorthandProperty(name))
+  )
+    return null;
+  const wanted = all ? null : new Set<string>(animatedFields(name) ?? []);
+  const found: [string, readonly string[]][] = [];
+  for (const other of [
+    ...Object.keys(INHERIT_TARGETS),
+    ...Object.keys(COLOR_PROPS),
+  ]) {
+    if (other.startsWith('-') || other === name) continue;
+    if (other === 'direction' || other === 'unicode-bidi') continue;
+    if (isShorthandProperty(other)) continue;
+    const fields = animatedFields(other);
+    if (!fields?.length) continue;
+    if (wanted && !fields.every((f) => wanted.has(f))) continue;
+    found.push([other, fields]);
+  }
+  // the least of them first, so none is one that another two make up
+  found.sort((a, b) => a[1].length - b[1].length);
+  const covered = new Set<string>();
+  const out = all ? ['all'] : [];
+  for (const [other, fields] of found) {
+    if (fields.every((f) => covered.has(f))) continue;
+    for (const f of fields) covered.add(f);
+    if (POSITION.includes(other) || other === 'background-position') {
+      out.push(...POSITION);
+    } else out.push(other);
+  }
+  return wanted && covered.size < wanted.size ? null : out;
+}
+
 function shorthandNames(): ReadonlySet<string> {
   const sets: [string, ReadonlySet<string>][] = [];
   for (const name of [
@@ -13038,6 +13105,9 @@ function inheritOne(
 ): void {
   // a passive property is its record's entry, the parent's taken over
   const passive = PASSIVE[name];
+  if (name === 'pointer-events') {
+    svgPointerEvents(style, parent.passiveInherited['pointer-events']);
+  }
   if (passive) {
     const key = passive.inherited ? 'passiveInherited' : 'passive';
     const next = { ...style[key] };

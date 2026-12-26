@@ -33,6 +33,7 @@ import {
 } from '../../src/html/index.js';
 import type {
   HtmlDocumentHop,
+  HtmlNavigationSource,
   HtmlPopup,
   HtmlPopups,
   HtmlScripts,
@@ -189,6 +190,7 @@ async function scene(
       body: string;
       headers?: Headers;
       redirects?: HtmlDocumentHop[];
+      sentBy?: HtmlNavigationSource;
     }>({
       n: 0,
       url: props.first ? APP : 'about:blank',
@@ -200,7 +202,11 @@ async function scene(
       showing.set(id, doc.url);
       return () => void showing.delete(id);
     }, [doc.url]);
-    const load = (to: string, post: FramePost | null = null): void => {
+    const load = (
+      to: string,
+      post: FramePost | null = null,
+      sentBy?: HtmlNavigationSource,
+    ): void => {
       if (post) session.push();
       void fetch({
         url: to,
@@ -214,6 +220,7 @@ async function scene(
           body: response.body as string,
           headers: response.headers,
           redirects: response.redirects,
+          sentBy,
         }));
       });
     };
@@ -243,12 +250,13 @@ async function scene(
       close: options.close,
       ...(options.frames === false && { frames: false }),
       ...(options.cookies && { cookies: options.cookies }),
-      navigate: (to, how, post) => {
+      sentBy: doc.sentBy,
+      navigate: (to, how, post, _name, source) => {
         if (how === 'tab') {
           tabs.push(to);
           return;
         }
-        load(to, post ?? null);
+        load(to, post ?? null, source);
       },
     };
     return h(Html, {
@@ -1202,6 +1210,42 @@ test("a blob URL one realm made loads in a frame another realm of the page puts 
   assert.equal(await s.until('framed'), 'from the opener');
 });
 
+test('a window sent to about:blank before what it opened at came keeps its window, which hears the load, and one sent on from there hears the one it goes to', async () => {
+  // WPT's navigate-to-about-blank-while-initial-load-pending: the host reads
+  // where the window goes as it mounts it, found `about:blank` and loaded
+  // nothing, so the `load` never came
+  const s = await scene(
+    pressed(`
+      const w = window.open('${APP}popup');
+      w.location = 'about:blank';
+      w.onload = () => {
+        console.log('blank loaded', w.document.URL, w.document.readyState);
+        w.document.body.textContent = 'written';
+        setTimeout(() => console.log('still', w.document.body.textContent), 50);
+      };
+      const on = window.open('${APP}first', 'on');
+      on.location = 'about:blank';
+      on.onload = () => console.log('second loaded', on.document.URL);
+      on.location = '${APP}second';
+    `),
+    {
+      [`${APP}popup`]: page(`console.log('popup ran')`),
+      [`${APP}first`]: page(`console.log('first ran')`),
+      [`${APP}second`]: page(`console.log('second ran')`),
+    },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('blank loaded'), 'about:blank complete');
+  assert.equal(await s.until('still'), 'written');
+  assert.equal(await s.until('second loaded'), `${APP}second`);
+  assert.deepEqual(
+    s.logs.filter((l) => /(popup|first) ran$/.test(l)),
+    [],
+    s.logs.join('\n'),
+  );
+});
+
 test("a frame of another origin in a popup reaches the popup's opener through its top, and posts to it", async () => {
   // HTML 7.2.3.1: `opener` is one of a cross-origin window's properties, so
   // a frame of another origin than its top reads the window that opened the
@@ -1643,6 +1687,7 @@ async function controlled(
       body: string;
       headers?: Headers;
       redirects?: HtmlDocumentHop[];
+      sentBy?: HtmlNavigationSource;
     }>({
       n: 0,
       url: props.first ? url('/opener') : 'about:blank',
@@ -2528,6 +2573,20 @@ test("a window's and a frame's initial about:blank are referred by their creator
   await s.press();
   const at = `${APP}deep/page.html?q=1`;
   assert.equal(await s.until('referred'), `${at} ${at}`);
+});
+
+test('a document a window goes to after its first is referred by the one that sent it there', async () => {
+  // its opener referred the first alone, and every one after read ''
+  const s = await scene(pressed(`window.open('${APP}first');`), {
+    [`${APP}first`]: page(`
+      console.log('first by', document.referrer);
+      onload = () => setTimeout(() => (location.href = '${APP}second'), 0);
+    `),
+    [`${APP}second`]: page(`console.log('second by', document.referrer);`),
+  });
+  await s.press();
+  assert.equal(await s.until('first by'), APP);
+  assert.equal(await s.until('second by'), `${APP}first`);
 });
 
 test('document.domain set by an opener and its popup of the site hands each the other', async () => {
@@ -3546,6 +3605,31 @@ const sandboxed = (tokens: string, code: string): string =>
     frame.srcdoc = \`<script>${code}<\\/script>\`;
     document.body.append(frame);
   `);
+
+test('a frame of a window a page opened closes it with top.close() only where its sandbox lets it send the top elsewhere', async () => {
+  // HTML 7.2.2.3; WPT's sandbox-top-close
+  const s = await scene(
+    page(`
+      const closes = (sandbox) => new Promise((go) => {
+        const popup = window.open('about:blank');
+        addEventListener('message', () => go(popup.closed), { once: true });
+        const frame = popup.document.createElement('iframe');
+        frame.sandbox = sandbox;
+        frame.srcdoc = \`<script>
+          window.top.close(); parent.opener.postMessage('done', '*');
+        <\\/script>\`;
+        popup.document.body.append(frame);
+      });
+      (async () => console.log('closed', [
+        await closes('allow-scripts'),
+        await closes('allow-scripts allow-top-navigation'),
+      ].join()))();
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('closed'), 'false,true');
+});
 
 /** A plain `<a>` and how a script follows it, which has no opener. */
 const clickBlank = (to: string, rel = ''): string => `{
