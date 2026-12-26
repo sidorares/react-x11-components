@@ -4397,7 +4397,16 @@ interface BlankInitiator {
   origin: string;
   base: string;
   root: Document;
+  /** And all of that document a realm of the blank's own is made with
+   *  (`ScriptRunner`). */
+  by: SessionInitiator;
 }
+
+/** The host of the realm whose code is running, or null where none is. */
+const runningHost = (): DomHost | null => {
+  const running = incumbentEntries();
+  return (running && ENTRY_HOSTS.get(running)) || null;
+};
 
 /** What a realm adds to a frame's id in its parent's document to name that
  *  frame as its sibling, what it calls the document at the top of its frames
@@ -4456,6 +4465,8 @@ function registrableSuffix(value: string, host: string): string | null {
 export interface FrameSource {
   url: string | null;
   policy: ReferrerPolicy;
+  /** The realm that runs that document. */
+  host?: DomHost;
 }
 
 /** How long the document shown in a frame in place of one that went may
@@ -5730,9 +5741,14 @@ export class DomHost {
   }
   /** What each worklet's scope was last told the page it has registered. */
   private readonly _workletNames = new Map<number, string>();
-  /** What made this document, where it is `about:blank`: its origin and its
-   *  base are that document's (HTML 7.1.1). */
+  /** What made this document, where it is `about:blank`: its origin is
+   *  that document's (HTML 7.1.1), and its base, but where `creatorBase`
+   *  says it. */
   creator: string | null = null;
+  /** The base URL of the document that navigated here, where one did: apart
+   *  from its address, which its origin is read from, since a `<base>` can
+   *  name another origin. */
+  creatorBase: string | null = null;
   /** The opaque origin that made it, where one did: an address says nothing
    *  of that, and a sandbox's address is a real origin's. */
   creatorOrigin: object | null = null;
@@ -6622,12 +6638,13 @@ export class DomHost {
    *  2.4.1, "fallback base URL"): its address, or for an `about:blank` or
    *  an `about:srcdoc` one, its creator's base. */
   private _fallbackBase(doc: Document): string {
-    if (doc === this.document) return this.creator ?? this.url;
+    const made = this.creatorBase ?? this.creator;
+    if (doc === this.document) return made ?? this.url;
     const at = this._documentUrl(doc);
     return !at || /^about:(?:blank|srcdoc)(?:[?#]|$)/i.test(at)
       ? (this._s.blankInitiators.get(doc)?.base ??
           this._handle.base ??
-          this.creator ??
+          made ??
           this.url)
       : at;
   }
@@ -6641,7 +6658,7 @@ export class DomHost {
     if (handed && !(this.creator && /^about:blank(?:[?#]|$)/i.test(handed))) {
       return handed;
     }
-    return this.creator ?? handed ?? this.url;
+    return this.creatorBase ?? this.creator ?? handed ?? this.url;
   }
 
   private _documentBase(doc: Document): string {
@@ -20574,6 +20591,9 @@ export class DomHost {
      *  that runs in a realm of its own says of itself, its address as it
      *  stands — after a `pushState` — and its policy. */
     source: Document | FrameSource | null = null,
+    /** The realm whose code asked, where it no longer runs: what an
+     *  `about:blank` takes its origin from (`navigateFrameFrom`). */
+    asked: DomHost | null = null,
   ): void {
     if (!this._loadsFrame(frame)) return;
     // a `javascript:` URL loads nothing: its script runs in the document the
@@ -20645,15 +20665,10 @@ export class DomHost {
         source instanceof Document
           ? { host: this as DomHost, doc: source }
           : (() => {
-              const running = incumbentEntries();
-              const host = (running && ENTRY_HOSTS.get(running)) || this;
+              const host = asked ?? runningHost() ?? source?.host ?? this;
               return { host, doc: host.document };
             })();
-      const initiator = {
-        origin: by.host._originOfDocument(by.doc),
-        base: by.host._documentBase(by.doc),
-        root: by.host._originRoot(by.doc),
-      };
+      const initiator = by.host._blankInitiator(by.doc);
       this._blankInitiators.set(frame, initiator);
       this._blankInitiated.set(frame, initiator);
     } else this._blankInitiators.delete(frame);
@@ -20683,6 +20698,8 @@ export class DomHost {
       this.navigateFrame(frame, url, post, referrerPolicy, '', source);
       return;
     }
+    // whose code asked, which no longer runs in the task that goes on
+    const asked = runningHost();
     setTimeout(() => {
       if (this._disposed) return;
       // a frame that has gone on to another document since is sent there
@@ -20691,7 +20708,9 @@ export class DomHost {
         this._frames.get(frame) === doc && this._loadsFrame(frame)
           ? this.windows?.navigateFrame(this.idOf(frame), url, !!post)
           : undefined;
-      if (said !== 'done') this.navigateFrame(frame, url, post, referrerPolicy);
+      if (said !== 'done') {
+        this.navigateFrame(frame, url, post, referrerPolicy, '', null, asked);
+      }
     }, 0);
   }
 
@@ -21647,6 +21666,21 @@ export class DomHost {
           this._blankInitiators.delete(frame);
           if (initiator) this._s.blankInitiators.set(blank, initiator);
           if (blankAt) this._frameAt.set(frame, blankAt);
+          // of another document's origin than the one around it, it runs in
+          // a realm of its own, which tells its `load` and arrives in the
+          // frame's session as any document with one does
+          if (this._blankApart(frame, blank)) {
+            this._frameLoaded(
+              frame,
+              blank,
+              blankAt ?? 'about:blank',
+              'text/html',
+              false,
+              loaded,
+              this._s.sandboxes.get(blank) ?? 0,
+            );
+            return;
+          }
           // the next entry of the frame's session as it is put in, before
           // anything the page does next can send the frame on from it: left
           // to its view, which mounts a render later, a page that sent the
@@ -22437,6 +22471,7 @@ export class DomHost {
       !!this._seams.drawsFrames &&
       !(sandbox & SB_SCRIPTS) &&
       (scripted ||
+        this._blankApart(frame, doc) ||
         (!!this._seams.serviceWorkers &&
           this._secureContext() &&
           !(sandbox & SB_ORIGIN) &&
@@ -25130,21 +25165,71 @@ export class DomHost {
    *  `document.domain` and its policies (`SessionInitiator`). Another window
    *  of this one's origin-domain may be what asks, through its `location`. */
   private _navigationInitiator(): SessionInitiator {
-    const running = incumbentEntries();
-    const found = running && ENTRY_HOSTS.get(running);
+    const found = runningHost();
     const by = found && !found._disposed ? found : this;
-    let creator: string;
+    return by._blankInitiator(by.document).by;
+  }
+
+  /** What a document of this realm's is as it navigates a window or a frame
+   *  to `about:blank` (`SessionInitiator`). */
+  private _blankInitiator(doc: Document): BlankInitiator {
+    const own = doc === this.document;
+    const origin = this._originOfDocument(doc);
+    let base: string;
     try {
-      creator = by._documentBase(by.document);
+      base = this._documentBase(doc);
     } catch {
-      creator = by.url;
+      base = this.url;
     }
+    const root = this._originRoot(doc);
     return {
-      creator,
-      creatorOrigin: by.opaqueOrigin,
-      creatorDocument: by._originRoot(by.document),
-      csp: by.csp,
+      origin,
+      base,
+      root,
+      by: {
+        // an address of its origin's: its own, or for a frame's document of
+        // this realm's one that says no more than that origin
+        creator:
+          own || origin === this._origin()
+            ? (this.creator ?? this.url)
+            : `${origin}/`,
+        creatorBase: base,
+        creatorOrigin: own ? this.opaqueOrigin : origin === 'null' ? doc : null,
+        creatorDocument: root,
+        csp: this.csp,
+        embedderPolicy: this.embedderPolicy,
+        referrerPolicy: own
+          ? this.documentReferrerPolicy()
+          : this.referrerPolicyOfDocument(doc),
+      },
     };
+  }
+
+  /** The document that navigated a frame to the `about:blank` it shows,
+   *  as it was (`SessionInitiator`), where one did. */
+  blankInitiatorOf(doc: Document): SessionInitiator | null {
+    return this._s.blankInitiators.get(doc)?.by ?? null;
+  }
+
+  /**
+   * Whether an `about:blank` a frame of this realm's was navigated to is a
+   * document of a realm of its own, though it has no script: one whose
+   * origin another document gave it than the one around it (HTML 7.4.2.2).
+   * This realm's window for it would be another origin's to reach, with
+   * this one's globals under it, or none it could; and its policies and its
+   * `document.domain` are that document's, where a frame of this realm's
+   * has this one's.
+   */
+  private _blankApart(frame: Element, blank: Document): boolean {
+    if (!this._seams.drawsFrames) return false;
+    if ((this._s.sandboxes.get(blank) ?? 0) & (SB_SCRIPTS | SB_ORIGIN)) {
+      return false;
+    }
+    const initiated = this._s.blankInitiators.get(blank);
+    const around = documentHolding(frame);
+    return (
+      !!initiated && !!around && initiated.root !== this._originRoot(around)
+    );
   }
 
   /** The document's base URL (HTML 2.4.1), which an inline module script
@@ -27109,6 +27194,8 @@ export class DomHost {
    *  brought: its first `about:blank`. */
   private _takeContainer(frame: Element, doc: Document): void {
     const started = this._s.startedContainers.get(frame);
+    // a navigated blank that runs in a realm of its own is put in twice
+    if (!started && this._s.containers.has(doc)) return;
     this._s.startedContainers.delete(frame);
     this._s.containers.set(doc, started ?? this._containerAttributes(frame));
     const policy = this._s.startedFramePolicies.get(frame);

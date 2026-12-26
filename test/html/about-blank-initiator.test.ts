@@ -142,3 +142,73 @@ test('a blank the page navigated a frame to keeps the page’s origin when anoth
     'back https://example.test',
   ]);
 });
+
+test("a blank a frame of another origin navigated itself to is that origin's, which a frame of it beside it reaches and the page does not", async () => {
+  // HTML 7.4.2.2: the frame's own document is the navigation's initiator, so
+  // the blank has its origin, its base and its policies, in a realm of its
+  // own: run in the page's, no document of its origin could reach it (WPT's
+  // about-blank-iframe-navigated-by-itself). And its base is no address to
+  // read its origin from: a `<base>` names whatever origin it likes
+  const pages: Record<string, string> = {
+    'self.html':
+      '<!doctype html><base href="https://cdn.test/initiator/">' +
+      '<script>onmessage = function (e) { location.href = e.data }</script>',
+    'beside.html':
+      '<!doctype html><script>onmessage = function () {' +
+      '  var said;' +
+      '  try {' +
+      '    var w = parent[0];' +
+      '    said = [w.document.URL, w.origin, w.document.baseURI,' +
+      '      w.document.referrer, w === parent[0]].join(" ");' +
+      '    w.document.body.append("written");' +
+      '    said += " " + parent[0].document.body.textContent;' +
+      '  } catch (x) { said = x.name }' +
+      '  parent.postMessage(said, "*");' +
+      '}</script>',
+  };
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body>' +
+        '<iframe src="https://other.test/self.html"></iframe>' +
+        '<iframe src="https://other.test/beside.html"></iframe><script>' +
+        'function reach() {' +
+        '  try { return frames[0].document.URL } catch (x) { return x.name }' +
+        '}' +
+        'onmessage = function (e) { console.log("beside: " + e.data) };' +
+        'onload = function () {' +
+        '  document.querySelector("iframe").onload = function () {' +
+        '    console.log("page: " + reach());' +
+        '    frames[1].postMessage("look", "*");' +
+        '  };' +
+        '  frames[0].postMessage("about:blank", "*");' +
+        '};' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => ({
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/html']],
+          body: pages[request.url.split('/').pop()!] ?? '',
+        }),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 10000;
+  while (logs.length < 2 && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, [
+    'page: SecurityError',
+    'beside: about:blank https://other.test https://cdn.test/initiator/ ' +
+      'https://other.test/ true written',
+  ]);
+});
