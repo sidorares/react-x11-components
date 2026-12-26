@@ -144,6 +144,22 @@ test('a step has not been made outside the active phase on the side an animation
   assert.deepEqual(out, ['0', '1', '0', '1', '0']);
 });
 
+test('a position left out at one end, or added to what is there, is mixed once and not once a side', async () => {
+  // WPT's web-animations/responsive/background-position-responsive
+  const out = await inPage(
+    `var s = getComputedStyle(e);
+     e.style.backgroundPosition = '20px 60px';
+     var a = e.animate({ backgroundPosition: '100px 100px' }, 1000);
+     a.currentTime = 250;
+     var got = [s.backgroundPosition];
+     a.cancel();
+     a = e.animate({ backgroundPosition: ['0px 0px', '40px 80px'] }, { duration: 1000, composite: 'add' });
+     a.currentTime = 500;
+     return got.concat(s.backgroundPosition);`,
+  );
+  assert.deepEqual(out, ['40px 70px', '40px 100px']);
+});
+
 test('a shorthand’s keyframes run as its longhands’, each beside the longhand’s own', async () => {
   const out = await inPage(
     `var s = getComputedStyle(e);

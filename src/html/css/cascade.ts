@@ -12854,6 +12854,10 @@ export class Cascade {
       const { rule, progress, easing } = sample;
       const declarations: Declaration[] = [];
       const lastFrame = rule.frames[rule.frames.length - 1] ?? null;
+      // what this one makes is under the next, and never under another
+      // property of its own: the two sides of a `background-position` are
+      // one field, which the second mixed again from what the first had
+      const made = new Map<string, unknown>();
       for (const [prop, frames] of tracksFor(
         rule,
         base.direction === 'rtl',
@@ -13050,8 +13054,9 @@ export class Cascade {
           important: false,
           computed: settled,
         });
-        for (const key of fields) under.set(key, computed[key]);
+        for (const key of fields) made.set(key, computed[key]);
       }
+      for (const [key, value] of made) under.set(key, value);
       if (declarations.length) out.push(declarations);
     }
     this._unchangedFor = unchanged;
