@@ -40,6 +40,11 @@ export interface ServiceWorkerDeps {
   later(fn: () => void): void;
   handlerProperty(proto: unknown, type: string): void;
   idlAttributes(target: unknown): void;
+  idlOperations(
+    target: unknown,
+    required?: Record<string, number>,
+    promised?: readonly string[],
+  ): void;
   setHandler(target: unknown, type: string, fn: unknown): void;
   /** Whether something hears a type of event at a target. */
   heard(target: unknown, type: string): boolean;
@@ -75,8 +80,15 @@ export interface ServiceWorkerDeps {
   cookieList(list: unknown, what: string): unknown[];
   /** A `Request` as a `fetch` event hands it to a worker. */
   requestFrom(wire: unknown, signal: unknown): unknown;
-  /** A response made of what the registry preloaded. */
-  responseFrom(head: unknown, bytes: Uint8Array | null): unknown;
+  /** A response made of what the registry preloaded: its body's bytes, or
+   *  the stream of one still arriving. */
+  responseFrom(head: unknown, body: unknown): unknown;
+  /** A body the registry sends in pieces, read as it is asked for. */
+  fedBody(over: () => void): {
+    stream: unknown;
+    arrived(bytes: Uint8Array): void;
+    end(error: unknown): void;
+  };
   NOTE: () => {
     showFor(registration: unknown, title: unknown, options: unknown): unknown;
     listFor(registration: unknown, filter: unknown): unknown;
@@ -122,16 +134,6 @@ export function installServiceWorkers(
   const dispatch: Any = D.dispatch;
   const report: Any = D.report;
   const handlerProperty: Any = D.handlerProperty;
-  const operationsEnumerable = (Kind: Any): void => {
-    const proto = Kind.prototype;
-    for (const key of Object.getOwnPropertyNames(proto)) {
-      if (key === 'constructor' || key.startsWith('_')) continue;
-      const d = Object.getOwnPropertyDescriptor(proto, key);
-      if (d && typeof d.value === 'function' && !d.enumerable) {
-        Object.defineProperty(proto, key, { ...d, enumerable: true });
-      }
-    }
-  };
   const idlAttributes: Any = D.idlAttributes;
   const bytesOfBase64: Any = D.bytesOfBase64;
   const base64OfBytes: Any = D.base64OfBytes;
@@ -1739,6 +1741,9 @@ export function installServiceWorkers(
   idlAttributes(Clients);
 
   const preloads = new Map<number, Any>();
+  /** The bodies of the preloads whose responses a script has, still
+   *  arriving, by their events. */
+  const preloadBodies = new Map<number, Any>();
   const fetchEvents = new Map<number, Any>();
 
   /** What a worker hears from its registry. */
@@ -1894,11 +1899,24 @@ export function installServiceWorkers(
     }
     if (m.preloaded !== undefined) {
       const waiting = preloads.get(m.preloaded);
-      if (!waiting) return;
-      preloads.delete(m.preloaded);
-      if (m.failed) waiting.reject(new TypeError('Failed to fetch'));
-      else {
-        waiting.resolve(D.responseFrom(m.head, bytesOfBase64(m.base64)));
+      if (waiting && m.head) {
+        preloads.delete(m.preloaded);
+        // a redirect's is opaque, and has no body a script reads; any other's
+        // body comes after its head
+        if (m.head.held) waiting.resolve(D.responseFrom(m.head, null));
+        else {
+          const body = D.fedBody(() => preloadBodies.delete(m.preloaded));
+          preloadBodies.set(m.preloaded, body);
+          waiting.resolve(D.responseFrom(m.head, body.stream));
+        }
+      } else if (waiting && m.failed) {
+        preloads.delete(m.preloaded);
+        waiting.reject(new TypeError('Failed to fetch'));
+      } else {
+        const body = preloadBodies.get(m.preloaded);
+        if (!body) return;
+        if (m.chunk !== undefined) body.arrived(bytesOfBase64(m.chunk));
+        if (m.end) body.end(m.failed ? new TypeError('network error') : null);
       }
       return;
     }
@@ -1926,29 +1944,87 @@ export function installServiceWorkers(
     return true;
   });
 
-  // an interface's operations are enumerable, as Web IDL has them (3.7.7)
+  // Each interface's operations as Web IDL has them (3.7.6): enumerable,
+  // held to their interface and their arguments, and those that return a
+  // promise a rejection where they would have thrown
+  const operations: Any = D.idlOperations;
+  operations(ServiceWorker, { postMessage: 1 });
+  operations(
+    NavigationPreloadManager,
+    { enable: 0, disable: 0, setHeaderValue: 1, getState: 0 },
+    ['enable', 'disable', 'setHeaderValue', 'getState'],
+  );
+  operations(CookieStoreManager, { subscribe: 1, unsubscribe: 1 }, [
+    'subscribe',
+    'getSubscriptions',
+    'unsubscribe',
+  ]);
+  operations(ServiceWorkerRegistration, { showNotification: 1 }, [
+    'update',
+    'unregister',
+    'showNotification',
+    'getNotifications',
+  ]);
+  operations(ServiceWorkerContainer, { register: 1, getRegistration: 0 }, [
+    'register',
+    'getRegistration',
+    'getRegistrations',
+  ]);
+  operations(ExtendableEvent, { waitUntil: 1 });
+  operations(InstallEvent, { addRoutes: 1 }, ['addRoutes']);
+  operations(ExtendableMessageEvent);
+  operations(ExtendableCookieChangeEvent);
+  operations(NotificationEvent);
+  operations(PushManager, {}, [
+    'subscribe',
+    'getSubscription',
+    'permissionState',
+  ]);
+  operations(PushSubscription, { getKey: 1 }, ['unsubscribe']);
+  operations(PushMessageData);
+  operations(PushEvent);
+  operations(PushSubscriptionChangeEvent);
+  operations(FetchEvent, { respondWith: 1 });
+  operations(Client, { postMessage: 1 });
+  operations(WindowClient, { navigate: 1 }, ['focus', 'navigate']);
+  operations(Clients, { get: 1, matchAll: 0, openWindow: 1 }, [
+    'get',
+    'matchAll',
+    'openWindow',
+    'claim',
+  ]);
+  // an attribute that is a promise is a rejection too, read off anything else
+  for (const [Kind, key] of [
+    [ServiceWorkerContainer, 'ready'],
+    [FetchEvent, 'handled'],
+    [FetchEvent, 'preloadResponse'],
+  ] as const) {
+    const was: Any = Object.getOwnPropertyDescriptor(Kind.prototype, key);
+    const get = {
+      get [key](): Any {
+        try {
+          return was.get.call(this);
+        } catch (error) {
+          return rejected(error);
+        }
+      },
+    };
+    Object.defineProperty(Kind.prototype, key, {
+      ...was,
+      get: Object.getOwnPropertyDescriptor(get, key)!.get,
+    });
+  }
+  // and an interface no script constructs is a function of no arguments
   for (const Kind of [
     ServiceWorker,
     NavigationPreloadManager,
-    CookieStoreManager,
     ServiceWorkerRegistration,
     ServiceWorkerContainer,
-    ExtendableEvent,
-    InstallEvent,
-    ExtendableMessageEvent,
-    ExtendableCookieChangeEvent,
-    NotificationEvent,
-    PushManager,
-    PushSubscription,
-    PushMessageData,
-    PushEvent,
-    PushSubscriptionChangeEvent,
-    FetchEvent,
     Client,
     WindowClient,
     Clients,
   ]) {
-    operationsEnumerable(Kind);
+    Object.defineProperty(Kind, 'length', { value: 0 });
   }
 
   return {
@@ -1982,7 +2058,6 @@ export function installServiceWorkers(
       define('Client', Client);
       define('WindowClient', WindowClient);
       define('Clients', Clients);
-      define('clients', new Clients(KEY));
       define('NotificationEvent', NotificationEvent);
       define('PushEvent', PushEvent);
       define('PushMessageData', PushMessageData);
@@ -1990,6 +2065,7 @@ export function installServiceWorkers(
       // `[SameObject] readonly attribute`s of the global (Service Workers 1,
       // 4.1): read, and not written (WPT's `global-serviceworker`)
       for (const [name, value] of [
+        ['clients', new Clients(KEY)],
         ['registration', self.registration],
         ['serviceWorker', self.worker],
       ] as const) {
