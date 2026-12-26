@@ -1032,6 +1032,11 @@ test('a gradient list-style-image is the marker, a square an image of no size of
   const { node } = await render(
     '<ul><li id="a" style="list-style-image:linear-gradient(blue, blue)">x</li>' +
       '<li id="b" style="list-style:inside radial-gradient(10px at 20px 30px, red, blue) square">x</li>' +
+      // a radius a calculation takes below nought is nought (CSS Values 4,
+      // 10.12), where the gradient was none; one written so is still none
+      '<li id="c" style="font-size:40px;list-style-image:radial-gradient(' +
+      'ellipse calc(0.5em + 10px) calc(10px - 0.5em) at 20px 30px, red, blue)">x</li>' +
+      '<li id="d" style="list-style-image:radial-gradient(10px -10px, red, blue)">x</li>' +
       '</ul>',
   );
   const el = view(node);
@@ -1054,6 +1059,11 @@ test('a gradient list-style-image is the marker, a square an image of no size of
     read('b')['list-style'],
     'inside radial-gradient(10px at 20px 30px, rgb(255, 0, 0), rgb(0, 0, 255)) square',
   );
+  assert.strictEqual(
+    read('c')['list-style-image'],
+    'radial-gradient(30px 0px at 20px 30px, rgb(255, 0, 0), rgb(0, 0, 255))',
+  );
+  assert.strictEqual(read('d')['list-style-image'], 'none');
 });
 
 metric(
