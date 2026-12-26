@@ -1395,6 +1395,8 @@ export interface HandleInternals {
   /** What a page's script changed of an `<img>`, or the one it made, is
    *  asked for and watched (`HtmlViewNode.askImage`). */
   askImage(element: Element): void;
+  /** An `<img>`'s `loading` changed (`HtmlViewNode.imageLoadingChanged`). */
+  imageLoadingChanged(element: Element): void;
   /** The URL "update the image data" selects for an `<img>` now
    *  (`HtmlViewNode.imageSelected`). */
   imageSelected(element: Element): string;
@@ -2264,6 +2266,18 @@ function pictureImageAfter(source: Element): Element | null {
     if (next instanceof Element && tagOf(next) === 'img') return next;
   }
   return null;
+}
+
+/** Whether an `<img>` is in a `<picture>` with a source before it to choose
+ *  from. */
+function pictureOffers(img: Element): boolean {
+  if (!(img.parent instanceof Element) || tagOf(img.parent) !== 'picture') {
+    return false;
+  }
+  for (let at = img.prev; at; at = at.prev) {
+    if (at instanceof Element && tagOf(at) === 'source') return true;
+  }
+  return false;
 }
 
 /** Whether an `<img>`'s attribute changing from `was` to `now` is one of
@@ -19450,7 +19464,12 @@ export class DomHost {
    * URL, where there is no `src` to select, as the three engines clear it,
    * which HTML has a task do.
    */
-  private _imageUpdateOwed(el: Element): void {
+  private _imageUpdateOwed(
+    el: Element,
+    /** How it changed where a `<picture>` did: whether that has a source
+     *  before it to choose from. */
+    pictured: 'sourced' | 'bare' | '' = '',
+  ): void {
     if (!this.entries) return;
     const drawn = this._imageDrawn(el);
     const now =
@@ -19459,7 +19478,14 @@ export class DomHost {
         ? (drawn?.imageSelected?.(el) ?? '')
         : null;
     // every one, since each takes the place of the one before it
-    this.entries.call('__imageUpdate', [this.idOf(el), now]);
+    this.entries.call('__imageUpdate', [this.idOf(el), now, pictured]);
+  }
+
+  /** An `<img>` chose no image at all, which no event tells: what waits to
+   *  decode it is over (`HtmlViewNode.onImage`). */
+  imageNone(el: Element): void {
+    const id = this._ids.get(el);
+    if (id !== undefined) this.entries?.call('__imageNone', id);
   }
 
   /**
@@ -19497,7 +19523,7 @@ export class DomHost {
     }
     for (const img of touched) {
       this._imageDrawn(img)?.askImage?.(img);
-      this._imageUpdateOwed(img);
+      this._imageUpdateOwed(img, pictureOffers(img) ? 'sourced' : 'bare');
     }
   }
 
@@ -21052,6 +21078,10 @@ export class DomHost {
    *  eager goes where it was waiting to (HTML 2.5.7, its attribute change
    *  steps). */
   private _lazyLoadingChanged(frame: Element): void {
+    if (frame.name === 'img') {
+      this._imageDrawn(frame)?.imageLoadingChanged?.(frame);
+      return;
+    }
     if (!lazyFrame(frame)) this._lazyFrames.get(frame)?.();
   }
 

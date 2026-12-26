@@ -80,6 +80,7 @@ import type { HtmlPermissions } from '../permissions.js';
 import type { HtmlDocumentCookies } from '../cookies.js';
 import type { HtmlStorage } from '../storage.js';
 import type { MediaEventHandler } from '../media.js';
+import type { ImageOutcome } from '../parsed.js';
 import { expectsNoLinkedResources } from '../speculate.js';
 import { speculationRefused, throughWorker, useScripts } from './hook.js';
 import type { DocumentHop } from './coop.js';
@@ -795,7 +796,7 @@ export interface InternalHtmlProps extends HtmlProps {
    *  (`HtmlViewProps.onSnapsOwed`). */
   _onSnapsOwed?: () => void;
   /** What an `<img>` came to (`HtmlViewProps`). */
-  _onImage?: (element: Element, outcome: 'load' | 'error') => void;
+  _onImage?: (element: Element, outcome: ImageOutcome) => void;
   /** What a player with no picture said, for the page that played it
    *  (`HtmlViewProps.onMediaEvent`). */
   _onMediaEvent?: MediaEventHandler;
@@ -1521,8 +1522,9 @@ export function useScriptedHtml(
     [scripts.onElementScroll],
   );
   const onImage = useCallback(
-    (element: Element, outcome: 'load' | 'error') => {
+    (element: Element, outcome: ImageOutcome) => {
       scripts.imageSettled?.(element, outcome);
+      if (outcome === 'none') return;
       void fireDomEvent(latest.current.props.onDomEvent, outcome, element);
     },
     [scripts.imageSettled],

@@ -16643,13 +16643,29 @@ export function installDom(
         this._setAttr(attr, v === null ? '' : str(v));
       },
     );
+  /** A URL attribute's value encoding-parsed relative to its element's node
+   *  document, or as it is written where that is no URL. The host knows the
+   *  base of the page's document and of its frames', and not that of one an
+   *  API made, which is the facade's (`baseURI`): a relative URL in
+   *  `createHTMLDocument()`'s, at `about:blank`, is none. */
+  const addressOf = (el: Any, raw: string): string => {
+    const doc = el.ownerDocument;
+    if (doc._blank || doc._ownUrl !== undefined) {
+      try {
+        return encodingParse(raw, doc.baseURI, doc);
+      } catch {
+        return raw;
+      }
+    }
+    return String(call('resolve', raw, el._id));
+  };
   /** A URL: the attribute resolved against the document's base, or as it
    *  is written where it is none, and "" where there is no attribute. */
   const ADDRESS: Reflection = (attr) =>
     accessor(
       function () {
         const raw = attrValue(this, attr);
-        return raw === null ? '' : String(call('resolve', raw, this._id));
+        return raw === null ? '' : addressOf(this, raw);
       },
       function (v) {
         this._setAttr(attr, orTrusted(v, usv));
@@ -17073,6 +17089,7 @@ export function installDom(
     // what the request is as it is called: one a later `src` takes over
     // runs its update a microtask after this one would have looked
     const asked = imageRequests.get(img) ?? 0;
+    const sourced = imagesSourced.get(img) ?? 0;
     const came = complete() && available();
     return new Promise((resolve, reject) => {
       const fail = (): void =>
@@ -17090,8 +17107,9 @@ export function installDom(
         }
         // a request that had come as it was called is decoded, whatever
         // takes its place after (WPT's image-decode-with-quick-attach: the
-        // cached image in an empty picture)
-        if (came) {
+        // cached image in an empty picture), but a `<picture>` with a
+        // source of its own, which is another request's image
+        if (came && (imagesSourced.get(img) ?? 0) === sourced) {
           resolve();
           return;
         }
@@ -17134,6 +17152,9 @@ export function installDom(
   const imageDecodesWaiting = new WeakMap<Any, Set<() => void>>();
   /** How many times each image's request has been taken over. */
   const imageRequests = new WeakMap<Any, number>();
+  /** How many times a `<picture>` with a source to choose from took each
+   *  image over (`decode()`). */
+  const imagesSourced = new WeakMap<Any, number>();
   /** The attributes whose change is a relevant mutation of an image (HTML
    *  4.8.4.3.6), which runs "update the image data" and takes a new current
    *  request. */
@@ -17154,6 +17175,9 @@ export function installDom(
     ) {
       return;
     }
+    imageTakenOver(img);
+  };
+  const imageTakenOver = (img: Any): void => {
     imageRequests.set(img, (imageRequests.get(img) ?? 0) + 1);
     const pending = imageDecodesWaiting.get(img);
     if (!pending?.size) return;
@@ -73252,9 +73276,16 @@ export function installDom(
   // A `src` the list of available images has is the current request's at
   // once (`now`), and takes the place of an update a microtask on
   entry('__imageUpdate', () => {
-    const [id, now] = input();
+    const [id, now, pictured] = input();
     const img = wrap(id);
     if (!img) return;
+    // an attribute's change has said so already (`imageRequestChanged`)
+    if (pictured) {
+      if (pictured === 'sourced') {
+        imagesSourced.set(img, (imagesSourced.get(img) ?? 0) + 1);
+      }
+      imageTakenOver(img);
+    }
     const run = (imageUpdateRuns.get(img) ?? 0) + 1;
     imageUpdateRuns.set(img, run);
     if (typeof now === 'string') {
@@ -73268,6 +73299,12 @@ export function installDom(
       imageUpdatesOwed.delete(img);
       imageCurrent.set(img, str(call('image', img._id, 'selected')));
     });
+  });
+  // an `<img>` chose no image at all: no event says so, and a `decode()`
+  // that waits for one is rejected
+  entry('__imageNone', () => {
+    const pending = imageDecodesWaiting.get(wrap(input()));
+    if (pending) for (const abort of [...pending]) abort();
   });
   // a permission moved: each that listens is told, if it did for this page
   entry('__permission', () => {

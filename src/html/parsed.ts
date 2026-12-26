@@ -46,6 +46,11 @@ interface Told<S> {
   _onParserBlocked?: (script: S) => void;
 }
 
+/** What an `<img>` came to, as a page hears it: its `load`, its `error`, or
+ *  `'none'` for one that chose no image at all, which is told no event and
+ *  ends a `decode()`. */
+export type ImageOutcome = 'load' | 'error' | 'none';
+
 /**
  * `onParsed`, held until the element has been laid out, and the `onLayout`
  * that lets it go — core's, which reports a node's first layout from after
@@ -69,9 +74,9 @@ export function useParsedOnceLaidOut<S>(
   onParserBlocked?: (script: S) => void;
   onLayout?: () => void;
   imageHeld: <E>(
-    told: (element: E, outcome: 'load' | 'error') => void,
+    told: (element: E, outcome: ImageOutcome) => void,
     element: E,
-    outcome: 'load' | 'error',
+    outcome: ImageOutcome,
   ) => void;
 } {
   const latest = React.useRef(props);
@@ -159,9 +164,9 @@ export function useParsedOnceLaidOut<S>(
   }, []);
   const imageHeld = React.useCallback(
     <E>(
-      told: (element: E, outcome: 'load' | 'error') => void,
+      told: (element: E, outcome: ImageOutcome) => void,
       element: E,
-      outcome: 'load' | 'error',
+      outcome: ImageOutcome,
     ) => {
       if (state.current.blocked !== null || state.current.handing) {
         images.current.push(() => told(element, outcome));
