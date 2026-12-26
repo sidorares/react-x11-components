@@ -1009,6 +1009,75 @@ metric(
 );
 
 metric(
+  "an underline goes under the text where text-underline-position says so, and on a vertical line, and none under a ruby's annotation",
+  async () => {
+    // CSS Text Decoration 4, 2.7: `under` is under the element's content
+    // area, `text-underline-offset` from there, and `auto` is on a vertical
+    // line. It was on the alphabetic baseline whatever it said, so a thick
+    // one was drawn over the edge of vertical text, and an underline on the
+    // right took no offset (WPT's text-decoration-thickness-vertical-001,
+    // text-underline-offset-vertical-003, ruby-text-decoration-01)
+    const { node } = await render(
+      '<style>body{margin:0;font:20px sans-serif}p{margin:0}' +
+        'u,ruby{text-decoration:underline #ff0000 3px}</style>' +
+        '<p id="a"><u>aaa</u></p>' +
+        '<p id="b"><u style="text-underline-position:under">aaa</u></p>' +
+        '<p id="c"><u style="text-underline-position:under;' +
+        'text-underline-offset:5px">aaa</u></p>' +
+        '<p id="v" style="writing-mode:vertical-rl"><u>aaa</u></p>' +
+        '<p id="r" style="writing-mode:vertical-rl">' +
+        '<u style="text-underline-position:right;' +
+        'text-underline-offset:7px">aaa</u></p>' +
+        '<p id="y"><ruby><rb id="rb">aaa</rb><rt id="rt">bb</rt></ruby></p>',
+      600,
+    );
+    const el = view(node);
+    // the run each element sets, wherever its lines are
+    const runOf = (id: string): TextRun => {
+      type B = {
+        lines?: { texts: { layout: object; layoutLine: number }[] }[];
+        children: B[];
+      };
+      const found: TextRun[] = [];
+      const walk = (box: B): void => {
+        for (const line of box.lines ?? []) {
+          for (const text of line.texts) {
+            found.push(
+              ...(lineRuns(text.layout as never, text.layoutLine) ?? []),
+            );
+          }
+        }
+        box.children.forEach(walk);
+      };
+      walk(boxOf(el, id) as never);
+      return found[0];
+    };
+    const [line] = linesOf(el, 'a');
+    const natural = line.texts[0].layout.lines[0] as unknown as {
+      ascent: number;
+      descent: number;
+    };
+    const under = Math.round(natural.descent + 1);
+    assert.strictEqual(runOf('a').underlineOffset, 2, 'on the baseline');
+    assert.strictEqual(runOf('b').underlineOffset, under);
+    assert.strictEqual(
+      runOf('c').underlineOffset,
+      Math.round(natural.descent + 5),
+    );
+    assert.strictEqual(runOf('v').underlineOffset, under, 'vertical');
+    assert.ok(
+      Math.abs(runOf('r').overlineAscent! - natural.ascent - 7) < 1e-6,
+      'as far on the right',
+    );
+    const underline = (id: string) =>
+      (boxOf(el, id) as unknown as { style: { underline: string | null } })
+        .style.underline;
+    assert.ok(underline('rb'), 'the base');
+    assert.strictEqual(underline('rt'), null, 'not the annotation');
+  },
+);
+
+metric(
   "a line through is as thick as its box's font size makes it, in its style, across the middle of each size",
   async () => {
     // A line through was a pixel thick and solid through a caption and a
