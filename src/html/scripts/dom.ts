@@ -16267,6 +16267,13 @@ export function installDom(
     /** The `<svg>` around an element, past which what it says is drawn
      *  (SVG 2, 4.6.2): d3 reads a point through this one's matrix. */
     get ownerSVGElement(): Any {
+      // the outermost one a `<foreignObject>` holds has none
+      if (
+        this instanceof SVGSVGElement &&
+        this.parentElement instanceof SVGForeignObjectElement
+      ) {
+        return null;
+      }
       for (let at = this.parentElement; at; at = at.parentElement) {
         if (at instanceof SVGSVGElement) return at;
         if (!(at instanceof SVGElement)) return null;
@@ -16553,7 +16560,8 @@ export function installDom(
           "Failed to set the 'currentScale' property on 'SVGSVGElement': The provided float value is non-finite.",
         );
       }
-      if (this.parentElement?.closest('svg')) return;
+      // only the outermost of a drawing, which one a `<foreignObject>` holds is
+      if (this.ownerSVGElement) return;
       this._scale = scale;
       zoomSvg(this);
     }

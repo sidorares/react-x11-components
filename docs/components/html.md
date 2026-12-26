@@ -4397,6 +4397,13 @@ HTML `<a>`'s hyperlink members, followed when it is clicked. What a script
 makes keeps the namespace it was made in. How MathML is laid out is under
 "What renders".
 
+**What a reader's language passes over in a drawing has no box**, an element
+whose `systemLanguage` names none the reader reads and each child of a
+`<switch>` but the one it draws, as it is drawn (SVG 2, 5.8).
+A `<use>` finds its element by a percent-encoded id, and one whose URL has no
+fragment draws the document whole.
+A drawing's `<a>` is a link by XLink's `href` as well as by its own.
+
 **A drawing's attributes keep SVG's case** (HTML 13.2.6.1).
 A page reads and writes `viewBox`, `preserveAspectRatio` and `gradientTransform` by those names on an inline `<svg>` and what it holds, as in a browser, and `[viewBox]` finds them in a stylesheet and in `querySelector`.
 A copy of an element of a drawing, by `cloneNode()` or `importNode()`, is SVG's as well, wherever it is put.
