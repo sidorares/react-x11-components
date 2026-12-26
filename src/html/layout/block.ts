@@ -4530,6 +4530,19 @@ function firstLineOf(box: Box): ComputedStyle | null {
   return FIRST_LINE.get(box) ?? HANDED.get(box) ?? null;
 }
 
+/** The colour an inline box in `block` has on its first line where that is
+ *  the `::first-line`'s, as its text's is (`firstLineColour`), or null for
+ *  one that has its own there: what its background, its border and its
+ *  shadows draw for `currentColor`. */
+export function firstLineInk(block: Box, box: Box): string | null {
+  const line = firstLineOf(block);
+  return line &&
+    line.color !== block.style.color &&
+    box.style.color === block.style.color
+    ? line.color
+    : null;
+}
+
 /** Size every atomic in an inline context. */
 function sizeAtomics(box: Box, ctx: LayoutContext, contentWidth: number): void {
   for (const child of box.children) {

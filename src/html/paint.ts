@@ -107,7 +107,7 @@ import {
   WILL_STACK_Z,
 } from './css/style.js';
 import { LARGEST } from './css/calc.js';
-import { lineAngle, stopOffsets } from './css/style.js';
+import { gradientInInk, lineAngle, stopOffsets } from './css/style.js';
 export { lineAngle, stopOffsets };
 import { svgTransformMatrix } from './css/shape-animations.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
@@ -147,6 +147,7 @@ import {
   placed3d,
   depth3d,
   threeDParent,
+  threeDRootOf,
   preserves3d,
   threeDRoot,
   fragmentMatrix,
@@ -156,6 +157,7 @@ import {
   relativeOffset,
   translationOf,
   ownBackShown,
+  firstLineInk,
 } from './layout/block.js';
 import {
   clipShifts,
@@ -4562,7 +4564,10 @@ function drawnAsPaths(box: Box): boolean {
   const stack: Box[] = [box];
   while (stack.length) {
     const at = stack.pop()!;
-    if (at.marker || at.replaced === 'image') return false;
+    // nor of what a frame's document or a canvas's picture is
+    if (at.marker || at.replaced === 'image' || at.replaced === 'frame') {
+      return false;
+    }
     // a drawing's text is glyphs too: bun.sh's badge turned and its
     // words stayed level
     if (at.replaced === 'svg' && at.el && inlineDrawing(at.el).hasText()) {
@@ -7268,6 +7273,7 @@ function luminance(r: number, g: number, b: number): number {
  *  the luminance the colours between them have, since it is linear in
  *  them. */
 function luminanceGradient(gradient: Gradient, current: string): Gradient {
+  gradient = gradientInInk(gradient, current);
   const stops = gradient.stops.map((stop) => {
     const rgba = rgbaOf(inkColor(stop.color, current));
     const a = rgba ? luminance(rgba[0], rgba[1], rgba[2]) * rgba[3] : 0;
@@ -11326,36 +11332,14 @@ function paintPositioned(
  * one over the other.
  */
 function paint3d(ctx: PaintContext, root: Box, options: PaintOptions): void {
-  const items: Box[] = [root];
-  const hoisted = new Set<Box>();
-  const gather = (context: Box) => {
-    for (const list of [NEGATIVE.get(context), STACKED.get(context)]) {
-      if (!list) continue;
-      for (const child of list) {
-        if (hoisted.has(child) || !threeDParent(child)) continue;
-        // one in the plane of the box it is in is painted where it stands,
-        // in that box's paint order, and what it holds is still sorted
-        if (sortsApart(child)) {
-          hoisted.add(child);
-          items.push(child);
-        }
-        gather(child);
-      }
-    }
-  };
-  gather(root);
+  const { hoisted, order } = planesOf(root);
   if (!hoisted.size) {
     if (turns(root)) paintTransformed(ctx, root, options);
     else paintBox(ctx, root, options);
     return;
   }
-  const depth = new Map<Box, number>();
-  for (const box of items) depth.set(box, depth3d(box));
-  const order = items
-    .map((box, i) => ({ box, i }))
-    .sort((a, b) => depth.get(a.box)! - depth.get(b.box)! || a.i - b.i);
   const within: PaintOptions = { ...options, hoisted };
-  for (const { box } of order) {
+  for (const box of order) {
     if (box === root) {
       if (turns(root)) paintTransformed(ctx, root, within);
       else paintBox(ctx, root, within);
@@ -11381,6 +11365,80 @@ function paint3d(ctx: PaintContext, root: Box, options: PaintOptions): void {
       for (let i = 0; i < pushed; i += 1) ctx.restore();
     }
   }
+}
+
+/** The boxes the root of a 3D rendering context paints apart from where
+ *  they stand, and those with the root itself in the order it paints them,
+ *  the furthest first. */
+function planesOf(root: Box): { hoisted: Set<Box>; order: Box[] } {
+  const items: Box[] = [root];
+  const hoisted = new Set<Box>();
+  const gather = (context: Box) => {
+    for (const list of [NEGATIVE.get(context), STACKED.get(context)]) {
+      if (!list) continue;
+      for (const child of list) {
+        if (hoisted.has(child) || !threeDParent(child)) continue;
+        // one in the plane of the box it is in is painted where it stands,
+        // in that box's paint order, and what it holds is still sorted
+        if (sortsApart(child)) {
+          hoisted.add(child);
+          items.push(child);
+        }
+        gather(child);
+      }
+    }
+  };
+  gather(root);
+  if (!hoisted.size) return { hoisted, order: items };
+  const depth = new Map<Box, number>();
+  for (const box of items) depth.set(box, depth3d(box));
+  const order = items
+    .map((box, i) => ({ box, i }))
+    .sort((a, b) => depth.get(a.box)! - depth.get(b.box)! || a.i - b.i)
+    .map(({ box }) => box);
+  return { hoisted, order };
+}
+
+/**
+ * The planes of the 3D rendering context a box is in: whether a nearer one
+ * reaches over it (`covered`), which the context's root paints after the
+ * plane the box is in, where no walk of the layers finds it
+ * (`paintedAfter`), and a mount over the document would be drawn over it
+ * (WPT's 3d-scene-with-iframe-001); and the others (`under`), which are not
+ * over it, wherever they are in the document. Null for a box in none.
+ */
+export function planesAround(
+  box: Box,
+): { covered: boolean; under: ReadonlySet<Box> } | null {
+  let plane: Box | null = null;
+  let root: Box | null = null;
+  for (let at: Box | null = box; at && !at.topLayer; at = at.parent) {
+    if (!threeDParent(at)) continue;
+    root = threeDRootOf(at);
+    plane = sortsApart(at) ? at : null;
+    if (plane) break;
+  }
+  if (!root) return null;
+  const { order, hoisted: under } = planesOf(root);
+  const from = order.indexOf(plane ?? root);
+  if (plane) under.delete(plane);
+  if (from < 0) return null;
+  const drawn = (of: Box, r: Rect): Rect => {
+    const matrix = placed3d(of);
+    return matrix ? mapRect(matrix, r.x, r.y, r.width, r.height) : r;
+  };
+  const shown = drawn(plane ?? root, box);
+  const covered = order.slice(from + 1).some((nearer) => {
+    if (drawsNothing(nearer)) return false;
+    const over = drawn(nearer, ownBounds(nearer));
+    return (
+      over.x + 1 < shown.x + shown.width &&
+      shown.x + 1 < over.x + over.width &&
+      over.y + 1 < shown.y + shown.height &&
+      shown.y + 1 < over.y + over.height
+    );
+  });
+  return { covered, under };
 }
 
 /**
@@ -16981,6 +17039,7 @@ function unrolled(
   h: number,
   currentColor: string,
 ): Gradient {
+  gradient = gradientInInk(gradient, currentColor);
   if (!gradient.repeating || gradient.kind === 'conic') return gradient;
   let length: number;
   let reach: number;
@@ -18779,6 +18838,7 @@ function fadedGradient(
   currentColor: string,
 ): Gradient {
   if (!(fade < 1)) return gradient;
+  gradient = gradientInInk(gradient, currentColor);
   return {
     ...gradient,
     stops: gradient.stops.map((stop) => ({
@@ -25524,7 +25584,11 @@ function paintInlineFragment(
     const leftEnds = rtl ? f.end : f.start;
     const rightEnds = rtl ? f.start : f.end;
     const moved = shifted ? offsetOf(box) : null;
-    const style = fragmentStyle(box.style, leftEnds, rightEnds);
+    const style = fragmentStyle(
+      line === lines[0] ? styleOnFirst(box) : box.style,
+      leftEnds,
+      rightEnds,
+    );
     const fragment: Frame = {
       x: f.left + (moved?.x ?? 0),
       y: top + (moved?.y ?? 0),
@@ -25784,6 +25848,27 @@ function stripFor(
     padLeft: box.padLeft,
     padRight: box.padRight,
   };
+}
+
+/** Each inline box's style in its `::first-line` colour (`styleOnFirst`). */
+const FIRST_LINE_STYLES = new WeakMap<ComputedStyle, ComputedStyle>();
+
+/** An inline box's style on the first line of its block: its own, in the
+ *  `::first-line`'s colour where its text takes that, since what is on the
+ *  line inherits from it (CSS Pseudo 4, 2.1.2). A `linear-gradient()` of
+ *  `currentcolor` was in the block's colour under text in the line's. */
+function styleOnFirst(box: Box): ComputedStyle {
+  let block = box.parent;
+  while (block?.kind === 'inline') block = block.parent;
+  const ink = block && firstLineInk(block, box);
+  if (!ink) return box.style;
+  let out = FIRST_LINE_STYLES.get(box.style);
+  if (out?.color !== ink) {
+    out = copyStyle(box.style);
+    out.color = ink;
+    FIRST_LINE_STYLES.set(box.style, out);
+  }
+  return out;
 }
 
 /** An inline box's style on a line it does not both start and end on: no
@@ -26659,6 +26744,7 @@ export function conicTable(
   gradient: ConicGradient,
   currentColor: string,
 ): Float32Array {
+  gradient = gradientInInk(gradient, currentColor) as ConicGradient;
   const at = stopOffsets(gradient.stops, 360);
   const rgba = gradient.stops.map(
     (stop) => rgbaOf(inkColor(stop.color, currentColor)) ?? [0, 0, 0, 0],

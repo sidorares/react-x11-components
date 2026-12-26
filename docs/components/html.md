@@ -6458,6 +6458,12 @@ something after, over its box, is given nothing, and so is one a transform
 turns, skews, flips or scales one way more than the other, or a
 `clip-path` or a mask cuts. Answering null leaves the box the empty one the
 document laid out.
+An `<iframe>`, or an `<embed>` or an `<object>` of a document, is drawn there
+all the same where `renderEmbedded` returned an `<Html>`: the document draws
+that document's picture in the box, through the turn and under what is over it.
+`renderEmbedded` is asked for one with `hidden` and `veiled` set, and what it
+returns is mounted out of sight at the element's size.
+It takes no input: a press on the picture is the `<iframe>` element's.
 
 **A scale the same both ways is a rectangle still, and the mount is drawn
 at it.** Where every transform on the element and around it is a scale the
@@ -8141,6 +8147,25 @@ engine's pick where nothing names one, U+2010 where the font has it, and the
 string `hyphenate-character` names where a sheet does, an empty one showing
 nothing.
 That needs ntk 8.30.0's engine; the native engines draw none yet.
+`hyphens: auto` hyphenates a word where its language's patterns say, for an
+element with a `lang`, or one its document says it is in, where the optional
+peer `hyphen` is installed (`npm install hyphen`) and the engine draws the
+hyphen.
+Without the package, for a language it has no patterns for and on a native
+engine, a line breaks at the soft hyphens a page wrote and nowhere else in a
+word, as `manual` has it.
+A word that has a soft hyphen in it is broken there alone (CSS Text 3, 5.4),
+and `hyphenate-limit-chars` says how long a word has to be and how many
+letters it keeps on each line, five and two by themselves, and three after the
+hyphen in English and a few more.
+What a copy reads of the text has no hyphen in it.
+The patterns are TeX's, and `hyphen` ships them with no word of their
+licences, which their files name one by one: MIT, the LPPL and other free
+terms for most.
+Those with a copyleft licence alone (Czech, Hungarian, Armenian, Indonesian,
+Latvian, Macedonian), and Romanian, which names none, are not used.
+`hyphenate-limit-lines` is read back and does nothing, and vertical text,
+Chinese, Japanese and Thai are not hyphenated.
 `dynamic-range-limit` (CSS Color HDR 1) is held the same way, since nothing here draws past SDR white: a `dynamic-range-limit-mix()` computes to each keyword's share of the whole, nested mixes and math functions worked out, a keyword alone where it has all of it.
 A computed style answers them by name as it answers its shorthands, so they
 are no items of its list, which a computed style made a dictionary would
@@ -10635,7 +10660,8 @@ has its header row at the left with the rows under it.
   features: small capitals where the font has them, none synthesized; a
   setting may be a math function, rounded to an integer and held at nought)
 - `text-shadow` (any number, blurred or hard)
-- `line-height`
+- `line-height` (`normal` is the first available font's own line at the size
+  `font-size-adjust` sets it)
 - `font-variation-settings`, read back as an animation or a transition runs it
 - `text-align` (with `justify`: a line but a paragraph's last, or one a forced
   break ends, is widened at its spaces to fill its box — by the text engine

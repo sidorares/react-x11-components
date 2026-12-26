@@ -454,6 +454,7 @@ import {
   selectOf,
   selectedDefault,
   selectednessSettles,
+  selectedTakenOut,
   setSelectedAttribute,
   setSelectedness,
   inputType,
@@ -476,6 +477,8 @@ import { linkOpener, linkTarget, navigableFor } from './target.js';
 import { parseWindowFeatures } from '../popups.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
+import { expandRange } from './range-expand.js';
+import type { ExpandUnit } from './range-expand.js';
 import {
   CorsError,
   PolicyRefusal,
@@ -4396,6 +4399,25 @@ interface BlankInitiator {
   root: Document;
 }
 
+/** What a realm adds to a frame's id in its parent's document to name that
+ *  frame as its sibling, what it calls the document at the top of its frames
+ *  past a parent of another origin's, and what it adds to a frame's number
+ *  (`frameNumberOf`) to name any other frame of the page's (`DomHost._calls`,
+ *  `realmAt` in `./popups.ts`). The facade's numbers too. */
+export const SIBLING = 2 ** 30;
+export const TOP_REALM = 2 ** 29;
+export const DEEP_REALM = 2 ** 28;
+
+/** Each frame's number, the same for every realm and every document it
+ *  shows. */
+const FRAME_NUMBERS = new WeakMap<Element, number>();
+let framesNumbered = 0;
+export function frameNumberOf(frame: Element): number {
+  let number = FRAME_NUMBERS.get(frame);
+  if (!number) FRAME_NUMBERS.set(frame, (number = ++framesNumbered));
+  return number;
+}
+
 /** The keys `DomHost.opaqueKey` hands a realm, by the opaque origin. */
 const OPAQUE_KEYS = new WeakMap<object, string>();
 let opaqueKeyCount = 0;
@@ -5960,10 +5982,6 @@ export class DomHost {
 
   /** The document around this one's frame, where that is a realm's. */
   frameParent: DomHost | null = null;
-  /** Hands this realm the global of a frame beside its own, by its id in the
-   *  parent's document, where the two are of one origin-domain
-   *  (`ScriptRunner`, the `siblingGlobal` op). */
-  handSibling: ((id: number) => boolean) | null = null;
 
   /** The storage key a worker's thread was handed by its owner
    *  (`WorkerInit.storage`), which a worker has no frames to work out. */
@@ -8220,6 +8238,13 @@ export class DomHost {
   elementsScrolledEnd(targets: Iterable<Element | Document>): void {
     if (this._disposed || !this.entries) return;
     for (const target of targets) {
+      // one taken out of its document as it scrolled ends no scroll
+      if (
+        target instanceof Element &&
+        !(shadowIncludingRoot(target) instanceof Document)
+      ) {
+        continue;
+      }
       if (target instanceof Element) this.snapEvent(target, 'change');
       this.entries.call('__fire', [
         this.idOf(target),
@@ -13123,6 +13148,25 @@ export class DomHost {
     ],
     // a boundary point moved through the drawn text, as `modify` moves
     // the selection's focus
+    // `Range.expand()`, whose blocks are what the styles make of them
+    [
+      'expandRange',
+      function (op, a, b, c, d) {
+        this.flush();
+        const start = this._node(a);
+        const [end, offset] = JSON.parse(text(d)) as [number, number];
+        const found = expandRange(
+          [start, Number(b) || 0],
+          [this._node(end), offset],
+          text(c) as ExpandUnit,
+          (el) => this._drawing(el)?.computedStyle(el, null)?.display ?? null,
+        );
+        return (
+          found &&
+          JSON.stringify(found.flatMap(([node, at]) => [this.idOf(node), at]))
+        );
+      },
+    ],
     [
       'movePoint',
       function (op, a, b, c, d) {
@@ -13467,15 +13511,7 @@ export class DomHost {
     [
       'holdsDocument',
       function (op, a, b, c, d) {
-        const doc = this._frames.get(this._element(a));
-        // and a document it was answered with: its initial `about:blank`
-        // is no child navigable of an `<object>` or an `<embed>`, which
-        // has none until a document comes, and none where its load failed
-        return (
-          !!doc &&
-          !this._initialBlank.has(doc) &&
-          !this._s.mediaTypes.get(doc)?.startsWith('image/')
-        );
+        return this._holdsDocument(this._element(a));
       },
     ],
     // a document's loading stopped (`window.stop()`): the navigations of its
@@ -14499,7 +14535,7 @@ export class DomHost {
           const style = this._handle.computedStyle(element, null);
           const n = (name: string) => parseFloat(style?.[name] ?? '0') || 0;
           out.push([
-            `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height}`,
+            `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY}`,
             style?.display ?? '',
             style?.['writing-mode'] ?? '',
             style
@@ -16806,12 +16842,6 @@ export class DomHost {
         return this.windows?.topOpener() ?? 0;
       },
     ],
-    [
-      'windowLength',
-      function (op, a, b, c, d) {
-        return this.windows?.lengthOf(Number(a)) ?? 0;
-      },
-    ],
     // what a script reached of a window in another virtual browsing context
     // group (`WindowSlot.virtualGroup`), reported (HTML 7.1.3.3)
     [
@@ -16865,90 +16895,93 @@ export class DomHost {
         return doc instanceof Document ? this._originOfDocument(doc) : 'null';
       },
     ],
-    // the frames of the document this one's frame is in, which a parent of
-    // another origin's still answers by index (HTML 7.2.3.3): how many,
-    // and the one at an index — -1 for this document's own frame, else its
-    // number there, which a message to it is addressed by (`realmAt`)
+    // the child navigables of a window of another origin (HTML 7.2.3.3), by
+    // what this realm calls that window: how many, the one at an index, the
+    // first one a name is the target name of, each by what this realm calls
+    // it (`_calls`), and the window it is in
     [
-      'parentFrames',
+      'windowFrames',
       function (op, a, b, c, d) {
-        return this._parentFrames().length;
+        const doc = this._calledDocument(Number(a));
+        return doc ? this._childNavigables(doc).length : 0;
       },
     ],
-    // and of the document at the top of them, which a frame reaches past a
-    // parent of another origin's (`__linkTop`)
     [
-      'topFrames',
+      'windowFrame',
       function (op, a, b, c, d) {
-        let top: DomHost = this;
-        while (top.frameParent) top = top.frameParent;
-        return top === this ? 0 : top.frames().length;
+        const doc = this._calledDocument(Number(a));
+        const frame = doc && this._childNavigables(doc)[Number(b)];
+        return frame ? this._calls(frame) : null;
       },
     ],
-    // a frame beside this one's sent elsewhere, as the parent sends it,
-    // but by no sandbox, which navigates no navigable but its own and
-    // those in it (HTML 7.6.5, the sandboxed navigation flag)
     [
-      'siblingNavigate',
+      'windowFrameNamed',
       function (op, a, b, c, d) {
-        const parent = this.frameParent;
-        const frame = parent?._nodes.get(Number(a));
-        if (
-          parent &&
-          frame instanceof Element &&
-          !(this.sandbox & SB_NAVIGATION) &&
-          !/^javascript:/i.test(text(b))
-        ) {
-          if (c === true) parent.replacesFrame(frame);
-          parent.navigateFrameFrom(frame, this._resolve(text(b)), null);
-        }
+        const doc = this._calledDocument(Number(a));
+        const name = text(b);
+        if (!doc || !name) return null;
+        // the first frame of each name decides, and one of another origin
+        // its container does not name so is none of the window's names
+        // (HTML 7.2.3.3, "document-tree child navigable target name
+        // property set")
+        const frame = this._childNavigables(doc).find(
+          (f) => this.frameName(f) === name,
+        );
+        return frame ? this._calls(frame) : null;
+      },
+    ],
+    [
+      'windowParent',
+      function (op, a, b, c, d) {
+        const frame = this._calledFrame(Number(a));
+        const around = frame && documentHolding(frame);
+        if (!around) return null;
+        if (around === this.document) return 's';
+        const holder = this._frameOf.get(around);
+        if (holder) return this._calls(holder);
+        if (around === this.frameParent?.document) return 0;
+        if (around === this._calledDocument(TOP_REALM)) return TOP_REALM;
+        // the document of another window of the group
+        const id = this.windows?.numberOf(around);
+        return id ? -id : null;
+      },
+    ],
+    // that window's document's global handed to this realm, where the two
+    // are of one origin-domain (`WindowOps.hand`)
+    [
+      'windowGlobal',
+      function (op, a, b, c, d) {
+        return this.windows?.hand(Number(a)) ?? false;
+      },
+    ],
+    // a frame this realm reaches through another origin's window sent
+    // elsewhere, as the document it is in sends it, but by no sandbox,
+    // which navigates no navigable but its own and those in it (HTML 7.6.5,
+    // the sandboxed navigation flag)
+    [
+      'windowGo',
+      function (op, a, b, c, d) {
+        const frame = this._calledFrame(Number(a));
+        const owner = frame && this._runs(documentHolding(frame));
+        if (!frame || !owner || /^javascript:/i.test(text(b))) return null;
+        if (this.sandbox & SB_NAVIGATION && !this._holds(frame)) return null;
+        if (c === true) owner.replacesFrame(frame);
+        owner.navigateFrameFrom(frame, this._resolve(text(b)), null);
         return null;
       },
     ],
-    // where a frame of the parent's document is among the parent's frames,
-    // by its id there, for a realm linked to its parent to name it as the
-    // parent's own window does (`siblingOf`), else -1
+    // a frame this realm calls by such a name, as the realm that runs the
+    // document it is in knows it: that realm's global handed to this one,
+    // where the two are of one origin-domain, and the frame's number there,
+    // else 0 (`farWindowOf`)
     [
-      'siblingIndex',
+      'windowHeld',
       function (op, a, b, c, d) {
-        const parent = this.frameParent;
-        const frame = parent?._nodes.get(Number(a));
-        return frame instanceof Element
-          ? this._parentFrames().indexOf(frame)
-          : -1;
-      },
-    ],
-    // a frame beside this document's, by its id in the parent's document,
-    // whose realm is of this one's origin-domain: its global handed to this
-    // realm (`handSibling`), and false where it is none
-    [
-      'siblingGlobal',
-      function (op, a) {
-        return this.handSibling?.(Number(a)) ?? false;
-      },
-    ],
-    // the first frame of the parent's document its navigable's name says,
-    // by its index among them, else -1 (`named` of a parent of another
-    // origin's)
-    [
-      'parentFrameNamed',
-      function (op, a) {
-        const name = text(a);
-        const parent = this.frameParent;
-        if (!name || !parent) return -1;
-        return this._parentFrames().findIndex(
-          (frame) => parent.frameName(frame) === name,
-        );
-      },
-    ],
-    [
-      'parentFrame',
-      function (op, a, b, c, d) {
-        const at = this._parentFrames()[Number(a)];
-        if (!at || !this.frameParent) return 0;
-        return at === this._frameOf.get(this.document)
-          ? -1
-          : this.frameParent.idOf(at);
+        const frame = this._calledFrame(Number(a));
+        const owner = frame && this._runs(documentHolding(frame));
+        return frame && owner && this.windows?.handHost(owner)
+          ? owner.idOf(frame)
+          : 0;
       },
     ],
     // a navigation planned as a task, before which the document's `load`
@@ -19040,6 +19073,9 @@ export class DomHost {
     if (added.length || removed.length) this._styleBlockChanged(parent);
     if (added.length || removed.length) {
       this._pictureMutated(parent, added, removed, next);
+    }
+    if (removed.length) {
+      this._toldSelectedness(selectedTakenOut(parent, removed, previous));
     }
     if (added.length) this._optionsInserted(added);
     if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);
@@ -25758,22 +25794,117 @@ export class DomHost {
     return this.url;
   }
 
-  /** The frames of the document this one's frame is in, in tree order: the
-   *  children its window's indices count. */
-  private _parentFrames(): Element[] {
-    const parent = this.frameParent?.document;
-    if (!parent) return [];
+  /** A document's child navigables (HTML 7.2.3.3), whichever realm runs it:
+   *  the frames its window's indices count, in the order they were put in
+   *  (`frameInserted`), as the facade lists its own (`childFramesOf`). */
+  private _childNavigables(doc: Document): Element[] {
+    const owner = this._runs(doc);
     const out: Element[] = [];
     const walk = (node: AnyNode): void => {
       for (const child of (node as ParentNode).children ?? []) {
         if (child.type !== 'tag') continue;
         const el = child as Element;
-        if (el.name === 'iframe' || el.name === 'frame') out.push(el);
+        if (
+          el.name === 'iframe' || el.name === 'frame'
+            ? !owner?._framesPending.has(el)
+            : (el.name === 'object' || el.name === 'embed') &&
+              this._holdsDocument(el)
+        ) {
+          out.push(el);
+        }
         walk(el);
       }
     };
-    walk(parent);
-    return out;
+    walk(doc);
+    return out.sort((a, b) => frameOrderOf(a) - frameOrderOf(b));
+  }
+
+  /** Whether an `<object>` or an `<embed>` holds a document it was answered
+   *  with: its initial `about:blank` is no child navigable of either, which
+   *  has none until a document comes, and none where its load failed. */
+  private _holdsDocument(el: Element): boolean {
+    const doc = this._frames.get(el);
+    return (
+      !!doc &&
+      !this._initialBlank.has(doc) &&
+      !this._s.mediaTypes.get(doc)?.startsWith('image/')
+    );
+  }
+
+  /** The host of the realm that runs a document of the page's: its own, or
+   *  the nearest around it with one. */
+  private _runs(doc: Document | null | undefined): DomHost | null {
+    for (let at = doc, depth = 0; at && depth < 64; depth++) {
+      const host = this._s.runs.get(at);
+      if (host && host.document === at && !host._disposed) return host;
+      const frame = this._frameOf.get(at);
+      at = frame && documentHolding(frame);
+    }
+    return null;
+  }
+
+  /** Whether a frame is somewhere in this document, however deep. */
+  private _holds(frame: Element): boolean {
+    let at: Element | undefined = frame;
+    for (let depth = 0; at && depth < 64; depth++) {
+      const around = documentHolding(at);
+      if (around === this.document) return true;
+      at = around ? this._frameOf.get(around) : undefined;
+    }
+    return false;
+  }
+
+  /**
+   * What this realm calls the window of a frame of the page's, wherever it
+   * is, which the facade makes its window of (`windowCalled`) and the host
+   * finds it by (`_calledFrame`, `realmAt` in `popups.ts`): `'s'` for this
+   * document's own, 0 for the realm's around it, a frame's id for one in a
+   * document of this realm's, `SIBLING` and its id there for one in a
+   * document of the parent realm's, and else `DEEP_REALM` and its number.
+   * One name a window, so that a page has one window for it however it came
+   * by it, a message's `source` among the ways.
+   */
+  private _calls(frame: Element): Primitive {
+    const doc = this._frames.get(frame);
+    const parent = this.frameParent;
+    if (doc && doc === this.document) return 's';
+    if (doc && doc === parent?.document) return 0;
+    const owner = this._runs(documentHolding(frame));
+    if (owner === this) return this.idOf(frame);
+    if (owner && owner === parent) return SIBLING + owner.idOf(frame);
+    return DEEP_REALM + frameNumberOf(frame);
+  }
+
+  /** The frame a name of `_calls`' is of. */
+  private _calledFrame(name: number): Element | null {
+    let found: unknown = null;
+    if (name >= SIBLING) found = this.frameParent?._nodes.get(name - SIBLING);
+    else if (name >= DEEP_REALM && name < TOP_REALM) {
+      return this.frameNumbered(name - DEEP_REALM);
+    } else if (name > 0 && name < DEEP_REALM) found = this._nodes.get(name);
+    return found instanceof Element ? found : null;
+  }
+
+  /** The frame of a number of `frameNumberOf`'s, in any window of the
+   *  group. */
+  frameNumbered(number: number): Element | null {
+    for (const frame of this._s.frameList) {
+      if (FRAME_NUMBERS.get(frame) === number) return frame;
+    }
+    return null;
+  }
+
+  /** The document a window this realm has a name for shows. */
+  private _calledDocument(name: number): Document | null {
+    if (name < 0) return this.windows?.documentOf(-name) ?? null;
+    if (name === 0) return this.frameParent?.document ?? null;
+    if (name === TOP_REALM) {
+      let top: DomHost = this;
+      while (top.frameParent) top = top.frameParent;
+      return top.document;
+    }
+    const frame = this._calledFrame(name);
+    return (frame && this._frames.get(frame)) ?? null;
   }
 
   /** This host's token, which its storage changes carry. */

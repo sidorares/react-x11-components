@@ -10323,11 +10323,24 @@ export class HtmlViewNode extends Node {
    *  boxes around them, a filter's read among it, goes first. */
   private _picturesStale(): void {
     const tree = this._tree;
+    // what draws each: the ink of its box, but for what a filter or a
+    // blend around it makes of that, which reaches past it
+    const inks: Rect[] = [];
+    let whole = !tree;
     for (const el of this._picturedFrames) {
       const box = tree ? this._boxOf(tree, el) : null;
-      if (box) this._dropSprites(box, true);
+      if (!box) continue;
+      this._dropSprites(box, true);
+      for (let at: Box | null = box; at; at = at.parent) {
+        if (at.style.filter !== null || at.style.mixBlendMode !== 'normal') {
+          whole = true;
+        }
+      }
+      const ink = this._inkOf(box);
+      if (ink) inks.push(ink);
     }
-    this.invalidate(false, this);
+    if (whole) this.invalidate(false, this);
+    else this._repaintInk(mergeMeeting(inks));
   }
 
   /** The embedded elements' rects as they are now, cut by the boxes fixed
@@ -10893,7 +10906,7 @@ export class HtmlViewNode extends Node {
       const value = prop.startsWith('--')
         ? style.custom?.get(prop)
         : prop === 'transform'
-          ? cssomTransform(style.transform, this._scale)
+          ? cssomTransform(style.transform, this._scale, true)
           : record[prop];
       if (value !== undefined) out.push(`${prop}\u0000${value}`);
     }
