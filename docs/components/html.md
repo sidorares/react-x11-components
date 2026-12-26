@@ -284,6 +284,9 @@ when:
   `HtmlNetwork`'s `document` and `html` answer as `timing`), read as a
   resource timing entry's are; its redirects are counted and timed only
   where every one was of the document's origin.
+  A frame a service worker answered is timed as the network's is, its
+  `workerStart` when the worker was asked, and its sizes those of the body
+  the worker handed over.
   A host that says nothing leaves them 0, and so does a frame's document,
   which no host fetch of the page's is.
   `performance.timing` is the one legacy `PerformanceTiming`, each time the

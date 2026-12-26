@@ -1013,6 +1013,12 @@ export interface FetchResponse {
    *  4.4, a navigation's manual redirect). */
   location?: string | null;
   redirectStatus?: number;
+  /** The `Referrer-Policy` that redirect said, which the rest of the way is
+   *  made under. */
+  redirectPolicy?: string;
+  /** What a navigation's last request was referred as, where a redirect a
+   *  service worker answered with worked it out again. */
+  referred?: string | null;
   /** That it answered a request with a `Range` header (Fetch 2.2.6, a
    *  response's range-requested flag): an opaque one is no answer
    *  to a request with none, which a worker can hand it to. */
@@ -21692,13 +21698,15 @@ export class DomHost {
         // what its last request was referred as: worked out again for where
         // a redirect took it, under the same policy (Fetch 4.4, step 14)
         const landedReferrer =
-          referrer && response.url && response.url !== asked
-            ? determineReferrer(
-                referrer,
-                response.url,
-                referrerPolicy || 'strict-origin-when-cross-origin',
-              )
-            : referrer;
+          response.referred !== undefined
+            ? response.referred
+            : referrer && response.url && response.url !== asked
+              ? determineReferrer(
+                  referrer,
+                  response.url,
+                  referrerPolicy || 'strict-origin-when-cross-origin',
+                )
+              : referrer;
         this._s.referrers.set(doc, landedReferrer ?? '');
         // its own policy, which a frame's document with no realm of its own
         // has only from here
@@ -28191,6 +28199,7 @@ export class DomHost {
     // a controlled client's request goes to its worker before CORS asks
     // anything of it (Fetch 4.3, "HTTP fetch")
     if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
+      if (clock) clock.worker = performance.now();
       const answered = await this.serviceClient.fetch(
         this._forWorker(request),
         signal,
@@ -28529,6 +28538,7 @@ export class DomHost {
           hop.url,
           headerOf(response.headers, 'location'),
           response.status,
+          referrerPolicyOfHeaders(response.headers),
         );
       }
       const next = nextHop(
@@ -28568,11 +28578,16 @@ export class DomHost {
     // the registrations of the key the frame's document will have, a third
     // party's apart from its first party's
     const storageKey = this.storageKeyOfFrame(request.url);
+    // the worker of the last hop alone, of a way with several
+    if (clock) delete clock.worker;
     // no origin of its own to be a client of any scope in
     if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url, storageKey)) {
       // what crosses to the worker's thread is data: the hop a redirect
       // makes is asked of again as its answer comes back
       const { nextHop: _hop, ...data } = request;
+      // timed from here as the worker's, and to the end of its answer
+      const asked = performance.now();
+      if (clock) clock.worker = asked;
       const answered = await keeper.navigation(
         {
           ...data,
@@ -28602,8 +28617,24 @@ export class DomHost {
         const location = opaque
           ? (answered.location ?? null)
           : redirectOf(answered.status, answered.headers);
+        clock?.hops.push({
+          url: answered.url || request.url,
+          sent: asked,
+          answered: performance.now(),
+          status,
+          headers: opaque ? [] : answered.headers,
+          worker: true,
+        });
         if (location !== null && isRedirectStatus(status)) {
           release(answered);
+          // which says what the rest of the way is referred under (Fetch
+          // 4.4, "HTTP-redirect fetch", step 15)
+          const policy = opaque
+            ? answered.redirectPolicy
+            : referrerPolicyOfHeaders(answered.headers);
+          const under: FetchRequest = policy
+            ? { ...request, referrerPolicy: policy as ReferrerPolicy }
+            : request;
           const next = nextHop(
             {
               url: answered.url || request.url,
@@ -28623,13 +28654,17 @@ export class DomHost {
           if (hash >= 0 && !next.url.includes('#')) {
             next.url += request.url.slice(hash);
           }
-          return this._navigationFetch(
-            { ...request, ...next, ...rereferred(request, next.url) },
+          const sent = { ...under, ...next, ...rereferred(under, next.url) };
+          const landed = await this._navigationFetch(
+            sent,
             signal,
             sandbox,
             hops + 1,
             clock,
           );
+          return landed.referred === undefined
+            ? { ...landed, referred: sent.referrer }
+            : landed;
         }
         const bytes = await wholeBytes(answered);
         return {
@@ -28808,6 +28843,7 @@ export class DomHost {
         response.url || request.url,
         response.location ?? null,
         response.redirectStatus ?? 0,
+        response.redirectPolicy,
       );
     }
     return {
@@ -28858,6 +28894,7 @@ export class DomHost {
     url: string,
     location: string | null,
     status: number,
+    policy = '',
   ): FetchResponse {
     const told: FetchResponse = {
       url: url.split('#')[0],
@@ -28871,7 +28908,12 @@ export class DomHost {
     if (!this._secureContext()) return told;
     return {
       ...told,
-      held: this._hold({ ...told, location, redirectStatus: status }),
+      held: this._hold({
+        ...told,
+        location,
+        redirectStatus: status,
+        ...(policy && { redirectPolicy: policy }),
+      }),
     };
   }
 
@@ -28893,6 +28935,7 @@ export class DomHost {
   private _heldHead(held: number): typeof OPAQUE_HEAD & {
     location?: string | null;
     redirectStatus?: number;
+    redirectPolicy?: string;
     rangeRequested?: boolean;
   } {
     const kept = this._opaques.get(held);
@@ -28908,6 +28951,7 @@ export class DomHost {
       url: kept.url,
       location: kept.location ?? null,
       redirectStatus: kept.redirectStatus ?? 0,
+      ...(kept.redirectPolicy && { redirectPolicy: kept.redirectPolicy }),
     };
   }
 
@@ -28936,13 +28980,23 @@ export class DomHost {
       op: string;
       held?: number;
       f?: number;
-      head?: { location?: unknown; redirectStatus?: unknown };
+      head?: {
+        location?: unknown;
+        redirectStatus?: unknown;
+        redirectPolicy?: unknown;
+      };
     };
     if (m.op !== 'respond' || m.held === undefined) {
       // where a redirect goes is the host's to say, never a realm's
-      if (m.head && ('location' in m.head || 'redirectStatus' in m.head)) {
+      if (
+        m.head &&
+        ('location' in m.head ||
+          'redirectStatus' in m.head ||
+          'redirectPolicy' in m.head)
+      ) {
         delete m.head.location;
         delete m.head.redirectStatus;
+        delete m.head.redirectPolicy;
         scope.service(JSON.stringify(m));
       } else scope.service(said);
       return;

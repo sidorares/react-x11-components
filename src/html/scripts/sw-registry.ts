@@ -2534,7 +2534,13 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           // where an opaque redirect goes, which only the host says
           // (`DomHost._heldHead`)
           ...(head.location !== undefined
-            ? { location: head.location, redirectStatus: head.redirectStatus }
+            ? {
+                location: head.location,
+                redirectStatus: head.redirectStatus,
+                ...(head.redirectPolicy && {
+                  redirectPolicy: head.redirectPolicy,
+                }),
+              }
             : {}),
           // an opaque answer a ranged request had (`DomHost._heldHead`)
           ...(head.type === 'opaque' && head.rangeRequested
@@ -2653,6 +2659,7 @@ type FetchSaid =
         type: string;
         location?: string | null;
         redirectStatus?: number;
+        redirectPolicy?: string;
         rangeRequested?: boolean;
       };
       base64?: string;

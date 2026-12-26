@@ -22,6 +22,9 @@ export interface ResourceHop {
   answered?: number;
   status?: number;
   headers?: [string, string][];
+  /** A service worker's answer, whose body has no coding left on it: its
+   *  encoded and decoded sizes are one (Fetch, "response body info"). */
+  worker?: boolean;
   /** A CORS preflight, which is in the fetch's time and no hop of it. */
   preflight?: boolean;
   /** When its first informational (1xx) response came, if any. */
@@ -42,6 +45,9 @@ export interface ResourceClock {
   end?: number;
   /** How many bytes of body came, decoded. */
   bytes?: number;
+  /** When a service worker that controls it was asked (Resource Timing 2,
+   *  `workerStart`), whether or not it answered. */
+  worker?: number;
   /** Where it was answered from without a request: a cache's. */
   cache?: 'memory' | 'disk';
   /** Asked about and answered `304`, a cached body used again. */
@@ -377,7 +383,7 @@ export function resourceEntry(
   const length = Number(field(headers, 'content-length'));
   const encoded = opaque
     ? 0
-    : encoding && Number.isFinite(length) && length >= 0
+    : encoding && !last?.worker && Number.isFinite(length) && length >= 0
       ? length
       : decoded;
   const base: ResourceEntryRecord = {
@@ -414,7 +420,12 @@ export function resourceEntry(
   // a redirect's time is the page's only where every hop let it see it;
   // the fetch proper starts with the request that was answered
   const redirected = hops.length > 1;
-  const fetchStart = redirected ? last!.sent : clock.start;
+  // and after the worker that controls it was asked, where one does
+  const workerStart = clock.worker ? Math.max(clock.worker, clock.start) : 0;
+  const fetchStart = Math.max(
+    redirected ? last!.sent : clock.start,
+    workerStart,
+  );
   const requestStart = Math.max(last?.sent ?? fetchStart, fetchStart);
   const responseStart = Math.min(
     Math.max(last?.answered ?? end, requestStart),
@@ -428,6 +439,7 @@ export function resourceEntry(
   return {
     ...base,
     nextHopProtocol: cached ? '' : 'http/1.1',
+    workerStart,
     redirectStart: redirected ? clock.start : 0,
     redirectEnd: redirected
       ? Math.max(hops.at(-2)!.answered ?? fetchStart, clock.start)
@@ -461,6 +473,7 @@ export function resourceEntry(
 export type NavigationFields = Pick<
   ResourceEntryRecord,
   | 'nextHopProtocol'
+  | 'workerStart'
   | 'redirectStart'
   | 'redirectEnd'
   | 'fetchStart'
@@ -514,6 +527,7 @@ export function navigationFields(
   if (!final) return null;
   return {
     nextHopProtocol: final.nextHopProtocol,
+    workerStart: final.workerStart,
     redirectStart: own ? clock.start : 0,
     redirectEnd: own
       ? Math.max(hops.at(-2)!.answered ?? last.sent, clock.start)

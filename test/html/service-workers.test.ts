@@ -98,7 +98,7 @@ async function serve(
           : page;
       // a redirect, to where its body says
       if (type === 'redirect') {
-        response.writeHead(302, { location: String(body) });
+        response.writeHead(302, { location: String(body), ...more });
         response.end();
         return;
       }
@@ -604,6 +604,67 @@ Promise.all([['/m?j', 'json'], ['/m?c', 'css'], ['/m?x', 'text'], ['/s.js']].map
   assert.equal(
     await page.text('out'),
     'json | p { color: red; } | text | script',
+  );
+});
+
+test("a frame a worker answers is timed from when the worker was asked, and a redirect's Referrer-Policy says what the rest of its way is referred as", async (t) => {
+  // WPT's navigation-timing, navigation-timing-sizes and
+  // referrer-policy-header: such a frame's entry said nothing at all, and its
+  // document was referred by the page's whole address
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+        var frame = function (url) {
+          return new Promise(function (resolve) {
+            var f = document.createElement('iframe');
+            f.src = url;
+            f.onload = function () {
+              var e = f.contentWindow.performance.getEntriesByType('navigation')[0];
+              var mine = performance.getEntriesByType('resource').filter(function (r) {
+                return r.name.indexOf(url) >= 0; })[0];
+              resolve([
+                e.workerStart > 0 && e.workerStart <= e.fetchStart &&
+                  e.fetchStart <= e.requestStart && e.requestStart <= e.responseStart &&
+                  e.responseStart <= e.responseEnd,
+                e.encodedBodySize, e.decodedBodySize, mine && mine.encodedBodySize,
+                f.contentDocument.referrer.replace(location.origin, '')].join(' '));
+            };
+            document.body.append(f);
+          });
+        };
+        navigator.serviceWorker.register('/sw.js', { scope: '/in/' }).then(function (r) {
+          var w = r.installing;
+          return new Promise(function (go) {
+            w.onstatechange = function () { if (w.state === 'activated') go(); };
+          });
+        }).then(function () {
+          return frame('/in/plain');
+        }).then(function (plain) {
+          return frame('/in/moved').then(function (moved) {
+            return frame('/in/skipped').then(function (skipped) {
+              document.getElementById('out').textContent =
+                [plain, moved, skipped].join('|');
+            });
+          });
+        });
+      </script>`,
+      '/sw.js': `onfetch = function (e) {
+        if (e.request.url.indexOf('skipped') < 0) e.respondWith(fetch(e.request));
+      };`,
+      '/in/plain': '<p>12345',
+      '/in/moved': ['redirect', '/in/plain', { 'referrer-policy': 'origin' }],
+      '/in/skipped': '<p>1234',
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    ['true 8 8 8 /page', 'true 8 8 8 /', 'true 7 7 7 /page'].join('|'),
+    page.logs.join('\n'),
   );
 });
 
