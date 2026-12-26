@@ -38628,6 +38628,26 @@ export function installDom(
       while (at && !(at instanceof Element)) at = at.parentNode;
       return at && at.isConnected ? at : null;
     }
+    /** Blink's and WebKit's, which grows the range to the `word`, the
+     *  `sentence`, the `block` or the `document` around each of its ends
+     *  (`range-expand.ts`). Any other unit, and a range with no text around
+     *  it, leaves it as it is. */
+    expand(unit: Any = ''): void {
+      const by = asciiLower(str(unit));
+      if (this._attr || !['word', 'sentence', 'block', 'document'].includes(by))
+        return;
+      const found = call(
+        'expandRange',
+        idOf(this.startContainer),
+        this.startOffset,
+        by,
+        JSON.stringify([idOf(this.endContainer), this.endOffset]),
+      );
+      if (!found) return;
+      const [a, from, b, to] = JSON.parse(str(found));
+      this.setStart(wrap(a), from);
+      this.setEnd(wrap(b), to);
+    }
     createContextualFragment(html: Any): Any {
       // its one argument is required (Web IDL 3.6.8)
       if (arguments.length === 0) {
@@ -40206,14 +40226,17 @@ export function installDom(
     return !realmFramed || call('fullyActive') !== false;
   };
   /** A node's relevant global is its node document's (an adopted node goes
-   *  with its document): a frame's document's, of this realm's, is fully
-   *  active all the way up; any other is this realm's own, as a document
-   *  `createHTMLDocument` made is. */
+   *  with its document), whichever realm runs that and made the node: a
+   *  frame's is fully active all the way up, and the host says so of a
+   *  document another realm runs. One of no browsing context is this
+   *  realm's own, as a document `createHTMLDocument` made is. */
   const documentRuns = (doc: Any): boolean => {
     if (!doc || doc === document) return realmActive();
     if (doc._unloadCounter > 0) return true;
-    const frame = Number(call('frameElement', doc._id));
-    return frame > 0 ? activeToTheTop(doc) : realmActive();
+    const active = call('documentActive', doc._id);
+    return active === null || active === undefined
+      ? realmActive()
+      : active === true;
   };
   listenersRun = (target: Any): boolean => {
     if (target instanceof Node) {

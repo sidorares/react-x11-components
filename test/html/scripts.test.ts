@@ -11973,6 +11973,25 @@ test("a page's scroll of the viewport there and back in one task is told, scroll
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'scroll|end');
 });
 
+test('a scroll container taken out of the document as it scrolled is told no scrollend', async () => {
+  // WPT's scrollend-event-not-fired-after-removing-scroller
+  const doc = await hosted(
+    '<div id="a"><div id="s" style="height:50px;overflow:auto"><div style="height:400px"></div></div></div>' +
+      '<div id="k" style="height:50px;overflow:auto"><div style="height:400px"></div></div>' +
+      '<p id="out"></p><script>var r = [];' +
+      'function by(id) { return document.getElementById(id); }' +
+      '["s", "k"].forEach(function (id) {' +
+      '  by(id).addEventListener("scroll", function () { r.push(id + "+"); if (id === "s") by("a").remove(); });' +
+      '  by(id).addEventListener("scrollend", function () { r.push(id + "."); });' +
+      '});' +
+      'onload = function () { setTimeout(function () {' +
+      '  by("s").scrollTop = 100; by("k").scrollTop = 100;' +
+      '  setTimeout(function () { by("out").textContent = r.join(" "); }, 400);' +
+      '}, 50); };</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 's+ k+ k.');
+});
+
 test('a scroll container scrolls as a script sets it, reads back where it is, and is told its scroll', async () => {
   const doc = await hosted(
     '<style>body{margin:0}#s{height:100px;overflow:auto;border:2px solid;padding:3px}' +

@@ -469,6 +469,8 @@ import { linkOpener, linkTarget, navigableFor } from './target.js';
 import { parseWindowFeatures } from '../popups.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
+import { expandRange } from './range-expand.js';
+import type { ExpandUnit } from './range-expand.js';
 import {
   CorsError,
   PolicyRefusal,
@@ -8168,6 +8170,13 @@ export class DomHost {
   elementsScrolledEnd(targets: Iterable<Element | Document>): void {
     if (this._disposed || !this.entries) return;
     for (const target of targets) {
+      // one taken out of its document as it scrolled ends no scroll
+      if (
+        target instanceof Element &&
+        !(shadowIncludingRoot(target) instanceof Document)
+      ) {
+        continue;
+      }
       if (target instanceof Element) this.snapEvent(target, 'change');
       this.entries.call('__fire', [
         this.idOf(target),
@@ -8568,7 +8577,16 @@ export class DomHost {
   }
   /** A document: the drawn one, or one a page made. */
   private _isDocument(node: AnyNode): boolean {
-    return node === this.document || this._documents.has(node as Document);
+    if (node === this.document || this._documents.has(node as Document)) {
+      return true;
+    }
+    // another realm's of the page, whose nodes this one can hold: a node a
+    // frame's script made and the page took is the page's document's. A
+    // fragment is a `Document` of the tree's as well, and never one of these
+    return (
+      node instanceof Document &&
+      (this._frameOf.has(node) || this._s.runs.has(node))
+    );
   }
 
   /** The element a script focused that no widget or stop has taken yet
@@ -12999,6 +13017,25 @@ export class DomHost {
     ],
     // a boundary point moved through the drawn text, as `modify` moves
     // the selection's focus
+    // `Range.expand()`, whose blocks are what the styles make of them
+    [
+      'expandRange',
+      function (op, a, b, c, d) {
+        this.flush();
+        const start = this._node(a);
+        const [end, offset] = JSON.parse(text(d)) as [number, number];
+        const found = expandRange(
+          [start, Number(b) || 0],
+          [this._node(end), offset],
+          text(c) as ExpandUnit,
+          (el) => this._drawing(el)?.computedStyle(el, null)?.display ?? null,
+        );
+        return (
+          found &&
+          JSON.stringify(found.flatMap(([node, at]) => [this.idOf(node), at]))
+        );
+      },
+    ],
     [
       'movePoint',
       function (op, a, b, c, d) {
@@ -17722,6 +17759,12 @@ export class DomHost {
       'fullyActive',
       function (op, a, b, c, d) {
         return this._fullyActive();
+      },
+    ],
+    [
+      'documentActive',
+      function (op, a, b, c, d) {
+        return this._documentActive(this._node(a) as Document);
       },
     ],
     // a close request cancelled spent the user's activation it stood on,
@@ -26770,6 +26813,22 @@ export class DomHost {
   private _fullyActive(): boolean {
     const frame = this._frameOf.get(this.document);
     return !frame || shadowIncludingRoot(frame) instanceof Document;
+  }
+
+  /** Whether a document of a browsing context is fully active (HTML 7.3.3),
+   *  whichever realm runs it: the one its frame shows, that frame in a
+   *  document that is, up to a window's own. Null for one that has none. */
+  private _documentActive(doc: Document): boolean | null {
+    let at = doc;
+    for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
+      const frame = this._frameOf.get(at);
+      if (!frame) return this._realmOf(at)?.document === at ? true : null;
+      if (this._frames.get(frame) !== at) return false;
+      const around = shadowIncludingRoot(frame);
+      if (!(around instanceof Document)) return false;
+      at = around;
+    }
+    return true;
   }
 
   private _recordersHeld: PageRecorders | null = null;
