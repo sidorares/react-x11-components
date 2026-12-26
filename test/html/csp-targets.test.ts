@@ -66,6 +66,39 @@ scripted(
 );
 
 scripted(
+  "a handler in a template's content is no violation until it is put in the document",
+  async () => {
+    // WPT's no-violation-for-inline-handler-in-document-without-browsing-context
+    const page = await policed(
+      POLICY,
+      `<script nonce="n">
+        const said = [];
+        document.addEventListener('securitypolicyviolation', (e) =>
+          said.push(e.effectiveDirective + ' ' + e.target.nodeName));
+        const wait = () => new Promise((go) => setTimeout(go, 60));
+        const written = document.createElement('template');
+        written.innerHTML = '<div onclick="void 0"></div>';
+        const set = document.createElement('template');
+        set.content.append(document.createElement('p'));
+        set.content.firstChild.setAttribute('onclick', 'void 0');
+        wait().then(() => {
+          said.push('then');
+          document.body.append(written.content.firstChild, set.content.firstChild);
+          document.querySelector('div').click();
+          document.querySelector('p').click();
+          return wait();
+        }).then(() => console.log('out ' + said.join('|')));
+      </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      'then|script-src-attr DIV|script-src-attr P',
+    );
+    page.unmount();
+  },
+);
+
+scripted(
   "a violation of a frame's own element is told in the frame, a handler's and a frame's put in there",
   async () => {
     // WPT's targeting-for-inline-handler-on-subframe-element and

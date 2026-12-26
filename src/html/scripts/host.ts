@@ -25065,6 +25065,10 @@ export class DomHost {
    *  (`script-src-attr`), told once a name and a value. */
   private _handlerAllowed(el: Element, name: string, value: string): boolean {
     if (!this._policed(el)) return true;
+    // what a template's content holds is of a document with no browsing
+    // context, which has no policy (WPT's no-violation-for-inline-handler-in-
+    // document-without-browsing-context): judged once it is in another
+    if (INERT_TEMPLATE_DOCUMENTS.has(this._ownerOf(el))) return true;
     let judged = this._handlersJudged.get(el);
     if (!judged) this._handlersJudged.set(el, (judged = new Map()));
     const key = `${name}\u0000${value}`;
@@ -25083,6 +25087,8 @@ export class DomHost {
    *  came to run it. */
   private _judgeSet(parent: AnyNode, kids: readonly AnyNode[]): void {
     if (!this.csp.policies.length) return;
+    // a template's are its content's, which no policy holds
+    if (parent instanceof Element && tagOf(parent) === 'template') return;
     if (this._ownerOf(parent) === this.document) this._judgeMade(kids);
   }
   /** The `on…` attributes of what the parser made, judged as they were set
