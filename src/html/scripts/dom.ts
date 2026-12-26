@@ -13546,6 +13546,17 @@ export function installDom(
     const r = call('rect', el._id);
     return typeof r === 'string' && r ? r.split(',').map(Number) : null;
   };
+  /** Where the viewport of a node's document is scrolled to: the page's, or
+   *  its frame's for a document of this realm's that one shows, which the
+   *  frame's own view scrolls and the page's scroll moves nothing of. */
+  const scrollAround = (
+    node: Any,
+  ): { readonly scrollX: number; readonly scrollY: number } => {
+    const own = node?.ownerDocument ?? node;
+    if (!own || own === document) return viewport();
+    const [x, y] = String(call('viewScroll', own._id)).split(',').map(Number);
+    return { scrollX: x || 0, scrollY: y || 0 };
+  };
   /** Where an element is as the offset attributes measure it, from one
    *  walk up its boxes: its `offsetParent`'s id, then x, y, width and
    *  height in CSS pixels, from that one's padding edge, as layout put it
@@ -14548,7 +14559,7 @@ export function installDom(
     getBoundingClientRect(): Any {
       const r = docRect(this);
       if (!r) return new DOMRect();
-      const v = viewport();
+      const v = scrollAround(this);
       return new DOMRect(r[0] - v.scrollX, r[1] - v.scrollY, r[2], r[3]);
     }
     getClientRects(): Any {
@@ -14557,7 +14568,7 @@ export function installDom(
       const flat = String(call('rects', this._id) ?? '');
       if (flat) {
         const n = flat.split(',').map(Number);
-        const v = viewport();
+        const v = scrollAround(this);
         const out: Any[] = [];
         for (let i = 0; i + 3 < n.length; i += 4) {
           out.push(
@@ -16123,7 +16134,7 @@ export function installDom(
       // the document's, and none for an element in no document, whose
       // screen CTM is its CTM
       if (this.isConnected) {
-        const v = viewport();
+        const v = scrollAround(this);
         n[4] -= v.scrollX;
         n[5] -= v.scrollY;
       }
@@ -16135,7 +16146,7 @@ export function installDom(
       if (docRect(this)) return super.getBoundingClientRect();
       const n = svgNumbers(this, 'drawn');
       if (!n) return new DOMRect();
-      const v = viewport();
+      const v = scrollAround(this);
       return new DOMRect(n[0] - v.scrollX, n[1] - v.scrollY, n[2], n[3]);
     }
     override getClientRects(): Any {
@@ -38565,7 +38576,7 @@ export function installDom(
         );
       }
       const n = flat.split(',').map(Number);
-      const v = viewport();
+      const v = scrollAround(this.startContainer);
       const out: Any[] = [];
       for (let i = 0; i + 3 < n.length; i += 4) {
         out.push(
@@ -38801,7 +38812,7 @@ export function installDom(
       const out: Any[] = [];
       if (flat) {
         const n = flat.split(',').map(Number);
-        const v = viewport();
+        const v = scrollAround(el);
         for (let i = 0; i + 3 < n.length; i += 4) {
           out.push(
             new DOMRect(

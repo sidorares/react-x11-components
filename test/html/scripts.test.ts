@@ -23358,6 +23358,31 @@ test('normalize moves a live range in a text it merges, or just before one, into
   );
 });
 
+test("an element in a frame's document measures from the frame's viewport as the frame is scrolled, whatever the page is", async () => {
+  // CSSOM View 6.1 (WPT's intersection-observer/iframe-root-with-overflow-
+  // propagation): it was moved by the page's scroll, and not the frame's
+  const doc = await hosted(
+    '<body style="margin: 0"><iframe id="f" style="display: block; width: 100px; height: 80px"></iframe>' +
+      '<div style="height: 2000px"></div><p id="out"></p><script>' +
+      'onload = function () { var f = document.getElementById("f"), w = f.contentWindow, d = f.contentDocument;' +
+      '  d.body.innerHTML = "<div style=height:200px></div><p id=p style=margin:0>text</p><svg width=20 height=20><rect id=r width=20 height=20 /></svg><div style=height:400px></div>";' +
+      '  d.body.style.margin = 0;' +
+      '  var p = d.getElementById("p"), r = d.getElementById("r"), said = [], base = null;' +
+      '  function read() { var range = d.createRange(); range.selectNodeContents(p);' +
+      '    var now = [p.getBoundingClientRect().top, p.getClientRects()[0].top, range.getBoundingClientRect().top,' +
+      '      r.getBoundingClientRect().top, r.getScreenCTM().f].map(Math.round);' +
+      '    base = base || now; said.push(now.map(function (n, i) { return n - base[i]; }).join(" ")); }' +
+      '  read(); w.scrollTo(0, 150); read(); scrollTo(0, 300); read(); w.scrollTo(0, 0); read();' +
+      '  document.getElementById("out").textContent = said.join("|") + "|" + base[0]; };' +
+      '</script></body>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0 0 0 0 0|-150 -150 -150 -150 -150|-150 -150 -150 -150 -150|0 0 0 0 0|200',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a range out of the document, or collapsed where no text is, has no client rects', async () => {
   // CSSOM View 6.2: a range in a detached tree, and one a boundary point
   // set across trees collapsed at a shadow root, measure as nothing; one
