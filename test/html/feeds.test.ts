@@ -460,7 +460,7 @@ function feedFor(time = 0) {
     assert.ok(request, 'served');
     return await request!(path, new Map(Object.entries(query)), gone);
   };
-  const text = (r: FeedReply) => Buffer.join(r.body ?? []).toString('latin1');
+  const text = (r: FeedReply) => Buffer.concat(r.body ?? []).toString('latin1');
   return {
     feeds,
     element,

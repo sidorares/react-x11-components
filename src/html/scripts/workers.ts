@@ -1165,6 +1165,8 @@ export class PageWorkers implements PageWorkersLike {
             memory: besideText(message),
           } satisfies ToWorker);
         },
+        frozen: () => this._kept,
+        evict: () => this._seams.letGo(),
       };
       running.channels.set(m.id, { key, end });
       openChannel(key, end);
