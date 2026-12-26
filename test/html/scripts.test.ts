@@ -23466,6 +23466,97 @@ test('an async script waits for no sheet, and a deferred one or a module for eve
   );
 });
 
+test('a range of a whole document, and one that starts at a shadow root, reads what it holds', async () => {
+  // WPT's cssom-view/getBoundingClientRect-content-visibility-hidden and
+  // range-bounding-client-rect-with-shadow-dom
+  const doc = await hosted(
+    '<div id="a" style="width: 50px; height: 20px"></div><div id="h"><template shadowrootmode="open"><div style="width: 40px; height: 10px"></div></template></div><p id="out"></p><script>' +
+      'var r = document.createRange(), root = document.getElementById("h").shadowRoot, q;' +
+      'r.selectNode(document.documentElement);' +
+      'q = r.getBoundingClientRect();' +
+      'var said = [q.width > 0, q.height > 0];' +
+      'r.setStart(root, 0); r.setEnd(root, 1);' +
+      'q = r.getBoundingClientRect();' +
+      'said.push(q.width, q.height, r.getClientRects().length);' +
+      'document.getElementById("out").textContent = said.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true true 40 10 1',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a range reads the border box of each element it holds whole whose parent it does not, beside its text', async () => {
+  // CSSOM View 6.2: the two empty boxes between four lines are two rects
+  // of no size beside the four lines' (WPT's range-bounding-client-rect-
+  // with-nested-text)
+  const doc = await hosted(
+    '<style>.n { width: 0; height: 0 } .n > div { position: absolute; left: 10px }</style>' +
+      '<div><div class="n"><div id="a" style="top: 10px">Hello</div></div>' +
+      '<div class="n"><div style="top: 40px">Firefox</div></div>' +
+      '<div class="n"><div style="top: 70px">Firefox again</div></div>' +
+      '<div class="n"><div id="b" style="top: 100px">World</div></div></div>' +
+      '<p id="out"></p><script>' +
+      'var r = document.createRange(); r.setStart(document.getElementById("a").firstChild, 0);' +
+      'r.setEnd(document.getElementById("b").firstChild, 5);' +
+      'var rects = Array.from(r.getClientRects());' +
+      'document.getElementById("out").textContent = [rects.length,' +
+      '  rects.filter(function (q) { return q.width > 0 && q.height > 0 }).length].join("|");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '6|4');
+});
+
+test('a range reads the boxes in a display: contents element it holds whole, which has none', async () => {
+  // as browsers do (WPT's range-bounding-client-rect-with-display-
+  // contents): the text alone is shorter than the two boxes it is in
+  const doc = await hosted(
+    '<style>#c div div { height: 30px } .n { display: contents }</style>' +
+      '<div id="c"><p id="a">before</p><div class="n"><div>one</div>' +
+      '<div class="n"><div class="n"><div>two</div></div></div></div><p id="b">after</p></div>' +
+      '<p id="out"></p><script>' +
+      'var r = document.createRange(); r.setStartAfter(document.getElementById("a"));' +
+      'r.setEndBefore(document.getElementById("b"));' +
+      'document.getElementById("out").textContent = r.getBoundingClientRect().height;' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '60');
+});
+
+test("a range over an element alone reads that element's box, and one over an SVG text its characters'", async () => {
+  // CSSOM View 6.2 (WPT's svg/text/scripted/range-getboundingclientrect-
+  // scaled): each read the box of the element around it
+  const doc = await hosted(
+    '<style>#b { width: 300px; height: 40px } #i { display: inline-block; width: 30px; height: 20px }</style>' +
+      '<div id="b"><span id="i"></span></div>' +
+      '<svg width="400" height="100"><text id="t" y="50" font-size="20" transform="scale(2 1)">a c<tspan>de</tspan></text>' +
+      '<rect id="r" x="7" y="9" width="11" height="13"/></svg>' +
+      '<p id="out"></p><script>' +
+      'var r = document.createRange(), t = document.getElementById("t"), out = [];' +
+      'function box() { return r.getBoundingClientRect(); }' +
+      'function same(a, b) { return Math.abs(a - b) < 0.01; }' +
+      'r.selectNode(document.getElementById("i")); out.push(box().width + "x" + box().height);' +
+      'r.selectNode(document.getElementById("r")); out.push(box().width + "x" + box().height);' +
+      // a character at a time, through the text\'s matrix
+      'var x0 = t.getBoundingClientRect().x;' +
+      'r.setStart(t.firstChild, 1); r.setEnd(t.firstChild, 2);' +
+      'out.push(same(box().x - x0, 2 * t.getStartPositionOfChar(1).x), same(box().right - x0, 2 * t.getEndPositionOfChar(1).x));' +
+      // the space of it among them
+      'out.push(box().width > 1); r.selectNodeContents(t);' +
+      'out.push(Math.abs(box().width - t.getBoundingClientRect().width) < 1);' +
+      'r.setStart(t.firstChild, 2); r.setEnd(t.lastChild.firstChild, 1);' +
+      'out.push(r.getClientRects().length, same(box().right - x0, 2 * t.getEndPositionOfChar(3).x));' +
+      'document.getElementById("out").textContent = out.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '30x20|11x13|true|true|true|true|2|true',
+  );
+});
+
 test("a tspan's box is where its text is written, after the text before it", async () => {
   // SVG 2, 8.10 (WPT's css/cssom-view/cssom-getBoundingClientRect-003): it
   // was laid out alone, from the text's corner
@@ -24271,6 +24362,22 @@ test("an <object> showing its fallback has no window, and one's window keeps the
     { 'shown.html': '<p>shown</p>' },
   );
   await waitFor(() => assert.equal(doc.text('page', 'out'), 'true|true|o|o'));
+});
+
+test('an <object> that is not rendered loads nothing and holds no load, and loads once a script shows it', async () => {
+  // HTML 4.8.7, step 2 (WPT's object-in-display-none-load-event)
+  const doc = await hostedFrames(
+    '<p id="out"></p><div id="d" style="display:none">' +
+      '<object data="shown.html" onload="say(\'object\')"></object></div>' +
+      '<script>var r = []; function say(what) {' +
+      '  r.push(what); document.getElementById("out").textContent = r.join("|"); }' +
+      'onload = function () { say("window"); setTimeout(function () {' +
+      '  say("shown"); document.getElementById("d").style.display = "block"; }, 30); };</script>',
+    { 'shown.html': '<p>shown</p>' },
+  );
+  await waitFor(() =>
+    assert.equal(doc.text('page', 'out'), 'window|shown|object'),
+  );
 });
 
 test('an <object> whose data is no URL hears error and no load', async () => {

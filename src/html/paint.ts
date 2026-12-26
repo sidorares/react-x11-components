@@ -26026,12 +26026,15 @@ function selectedIn(
       // a highlight's edges each snapped, as its height is, and as an
       // inline box's background's are: a width rounded up from a rounded
       // left ran a column past the background the same text has in a span
-      const left = band.x + text.drawX + options.originX;
+      // — and none over what a `text-overflow` hides of it
+      const shown = shownBand(text, natural, band);
+      if (!shown) continue;
+      const left = shown.x + text.drawX + options.originX;
       const x = Math.round(left);
       out.push({
         x,
         y,
-        width: Math.round(left + band.width) - x,
+        width: Math.round(left + shown.width) - x,
         height,
         style: piece.style,
         fade: piece.fade,
@@ -26041,6 +26044,21 @@ function selectedIn(
       });
     }
   }
+}
+
+/** What of a band of a line's text shows, where a `text-overflow` cut the
+ *  text where it is drawn (`LineText.shown`): the band under the ellipsis
+ *  lit it with the text it hides (WPT's text-overflow-with-selection). Null
+ *  for none of it. */
+function shownBand(
+  text: LineText,
+  natural: LineText['layout']['lines'][number],
+  band: { x: number; width: number },
+): { x: number; width: number } | null {
+  if (!text.shown) return band;
+  const x = Math.max(band.x, natural.x + text.shown[0]);
+  const end = Math.min(band.x + band.width, natural.x + text.shown[1]);
+  return end > x ? { x, width: end - x } : null;
 }
 
 /** A stretch of a line's selected text, in the layout's offsets, that one
