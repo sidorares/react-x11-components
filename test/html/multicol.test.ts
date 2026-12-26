@@ -6378,3 +6378,55 @@ test('a spanner in a container of one column comes under the floats before it', 
   assert.deepStrictEqual([s.x, s.y, s.width], [0, 20, 300], 'the spanner');
   assert.strictEqual(boxOf(el, 'c').y, 40, 'the float after it');
 });
+
+test('a multicol container in a positioned box in columns has its rows cut where those columns end', async () => {
+  // CSS Multi-column 1, 8.1; WPT's css-break/out-of-flow-in-multicolumn-027,
+  // -028 and -081, which every engine draws as one square, away from the
+  // window's corner as they are
+  const pieces = async (markup: string, id: string) => {
+    const { node } = await render(
+      '<style>body{margin:0;padding:50px 0 0 8px}.m{columns:2;column-gap:0;column-fill:auto}' +
+        '.r{position:relative}.a{position:absolute}</style>' +
+        markup,
+    );
+    return COLUMN_PIECES.get(boxOf(view(node), id) as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.width,
+      p.height,
+    ]);
+  };
+  const inside = (width: number, height: number): string =>
+    `<div class="r"><div class="a"><div id="i" class="m" style="width:${width}px">` +
+    `<div class="r" style="height:${height}px"><div id="g" class="a" ` +
+    `style="width:${width / 2}px;height:${height}px"></div></div>` +
+    '</div></div></div>';
+  const outer = (markup: string): string =>
+    `<div class="m" style="width:100px;height:100px">${markup}</div>`;
+  /** Columns side by side across the 100px, each 100px tall. */
+  const across = (n: number) =>
+    Array.from({ length: n }, (_, k) => [8 + (k * 100) / n, 50, 100 / n, 100]);
+
+  const one = outer(inside(50, 400));
+  assert.deepStrictEqual(await pieces(one, 'i'), across(2), 'the container');
+  assert.deepStrictEqual(await pieces(one, 'g'), across(4), 'what it holds');
+  const two = outer(
+    `<div class="m" style="width:50px">${inside(25, 800)}</div>`,
+  );
+  assert.deepStrictEqual(await pieces(two, 'i'), across(4), 'a level down');
+  assert.deepStrictEqual(await pieces(two, 'g'), across(8), 'and in it');
+
+  // and columns with no height of their own are as tall as those they start
+  // at the top of, however many are between
+  assert.deepStrictEqual(
+    await pieces(
+      '<div class="m" style="columns:5;width:100px;height:100px">' +
+        '<div class="m"><div class="m"><div class="r">' +
+        '<div id="g" class="a" style="width:100%;height:2000px"></div>' +
+        '</div></div></div></div>',
+      'g',
+    ),
+    across(20),
+    'three containers, one in another',
+  );
+});

@@ -156,7 +156,9 @@ import {
   spannedRows,
   rowGridOf,
   stripShiftOf,
+  columnsAbout,
   columnsAround,
+  cutAbout,
   columnsTried,
   cutRowsNested,
   spannerRow,
@@ -2358,6 +2360,19 @@ function layoutDocumentPass(
       containing.height = spanned.height;
     }
     layoutPositioned(box, containing, ctx);
+    // laid out again where it holds a multicol container, now that it is
+    // known where in the columns it stands: they cut that one's rows
+    const about = strip && columnsAbout(box, strip.geometry);
+    if (about) {
+      ctx.positioned.length = found;
+      forgetOwnLayout(box);
+      columnsAround.current = about;
+      try {
+        layoutPositioned(box, containing, ctx);
+      } finally {
+        columnsAround.current = null;
+      }
+    }
     if (spanned && cut) {
       [containing.x, containing.y, containing.width, containing.height] = cut;
     }
@@ -7110,6 +7125,22 @@ function columnsHeightOf(
   if (!grid) {
     if (box.style.columnHeight !== null) height = box.style.columnHeight;
     else if (box.style.columnFill === 'auto') height = limit;
+  }
+  // with none of its own, one the columns about it cut at their tops has
+  // columns as tall as those, which what it holds is cut by in turn (WPT's
+  // css-break/out-of-flow-in-multicolumn-081)
+  const about = columnsAround.current;
+  if (
+    !grid &&
+    !Number.isFinite(height) &&
+    box.style.columnFill === 'auto' &&
+    about &&
+    cutAbout(box, about.box)
+  ) {
+    const past = (box.contentY - about.base) / about.height;
+    if (Math.abs(past - Math.round(past)) * about.height <= 0.01) {
+      height = about.height;
+    }
   }
   if (!(Number.isFinite(height) && height >= 1)) return null;
   return { box, base: box.contentY, height };
