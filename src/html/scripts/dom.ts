@@ -34020,6 +34020,9 @@ export function installDom(
       (blockStart(text) < 0 ||
         JSON.parse(String(call('scopeRule', conditionOf(text), true))) ===
           null)) ||
+    // an at-rule of no name CSS has is no rule (CSS Syntax 3, 9.2), though
+    // what it spans is
+    unknownAtRule(text) ||
     // a style rule's `:nth-child()` and its kin hold an `An+B` CSS reads
     // (CSS Syntax 3, 6.2), which css-select reads more of
     (text[0] !== '@' &&
@@ -34159,6 +34162,19 @@ export function installDom(
     page: 6,
     namespace: 10,
   };
+  /** What an at-rule is, its vendor's prefix off; '' for no at-rule. */
+  const atRuleKind = (text: string): string =>
+    /^@(?:-[a-z]+-)?([a-z-]+)/i.exec(text)?.[1].toLowerCase() ?? '';
+  /** An at-rule of a name no class here and no rule of the cascade's has. A
+   *  `@function` is the cascade's, with no class of its own yet. */
+  const unknownAtRule = (text: string): boolean => {
+    const kind = atRuleKind(text);
+    return (
+      kind !== '' &&
+      kind !== 'function' &&
+      !Object.prototype.hasOwnProperty.call(RULE_CLASSES, kind)
+    );
+  };
   const ruleOf = (text: string, sheet: Any, parent: Any = null): Any => {
     // what a `@keyframes` holds is keyframes
     if (parent instanceof CSSKeyframesRule) {
@@ -34172,13 +34188,12 @@ export function installDom(
       rule._parent = parent;
       return rule;
     }
-    const at = /^@(?:-[a-z]+-)?([a-z-]+)/i.exec(text);
-    const kind = at ? at[1].toLowerCase() : '';
+    const kind = atRuleKind(text);
     // `@layer` with no block is a statement of the layers it names
     const Rule =
       kind === 'layer' && blockStart(text) < 0
         ? CSSLayerStatementRule
-        : (RULE_CLASSES[kind] ?? (at ? CSSRule : CSSStyleRule));
+        : (RULE_CLASSES[kind] ?? (kind ? CSSRule : CSSStyleRule));
     const rule = new Rule(text, sheet);
     if (Rule === CSSRule) rule._type = AT_RULE_TYPES[kind] ?? 0;
     rule._parent = parent;
@@ -34592,6 +34607,7 @@ export function installDom(
           text,
         ) ||
         PAGE_MARGIN_RULE.test(text.trim()) ||
+        unknownAtRule(text.trim()) ||
         (!/^\s*@/.test(text) && strayClose(preludeOf(text.trim())))
       ) {
         oneRule(text);
