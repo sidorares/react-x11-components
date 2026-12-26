@@ -204,7 +204,10 @@ metric(
     const el = view(node);
     const ends = (id: string) => {
       const text = linesOf(el, id)[0].texts.at(-1)!;
-      const { runs } = text.layout.lines[text.layoutLine];
+      const { lines } = text.layout as unknown as {
+        lines: { runs: { x: number; width: number }[] }[];
+      };
+      const { runs } = lines[text.layoutLine];
       const last = runs.at(-1)!;
       return {
         left: text.drawX + runs[0].x,
