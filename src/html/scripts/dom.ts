@@ -25453,6 +25453,7 @@ export function installDom(
             : `${where}: Valid arities are: [3, 5, 9], but ${arguments.length} arguments provided.`,
         );
       }
+      source = sourceHere(source);
       if (!isImageSource(source)) {
         throw new TypeError(
           `${where}: The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.`,
@@ -26394,6 +26395,7 @@ export function installDom(
           'SyntaxError',
         );
       }
+      source = sourceHere(source);
       refuseLayeredSource(source, "Failed to execute 'createPattern'");
       if (!patternSource(source, this)) return null;
       const from = drawnPixels(source, this, 'createPattern');
@@ -26883,6 +26885,26 @@ export function installDom(
     source instanceof ImageBitmap ||
     source instanceof OffscreenCanvas ||
     !!webCodecsOf?.isFrame(source);
+
+  /** An `<img>` or an SVG `<image>` of another realm of the page's, a
+   *  same-origin frame's or popup's, as this realm's own object for the same
+   *  element: an image source to every realm there is, as an interface is to
+   *  Web IDL. Any other source keeps its pixels in its realm, and is handed
+   *  back as it came. */
+  const sourceHere = (source: Any): Any => {
+    if (
+      !source ||
+      typeof source !== 'object' ||
+      source instanceof Node ||
+      typeof source.__handOver !== 'function'
+    ) {
+      return source;
+    }
+    const here = wrap(idOf(source));
+    return here instanceof HTMLImageElement || here instanceof SVGImageElement
+      ? here
+      : source;
+  };
 
   /** Each `<img>`'s pixels as last drawn, by the address they were of and
    *  whether they were asked for wide: a page that draws one image at every
@@ -27775,6 +27797,7 @@ export function installDom(
           `${where}: Valid arities are: [1, 2, 5, 6], but ${count} arguments provided.`,
         );
       }
+      image = sourceHere(image);
       refuseLayeredSource(image, where);
       // a `long` each: NaN and the infinities are 0 (Web IDL 3.2.4.8)
       const crop =
@@ -27955,12 +27978,14 @@ export function installDom(
       ) {
         const video = image instanceof HTMLVideoElement;
         // an SVG `<image>`'s natural size is the host's, as an `<img>`'s
-        const width = video
-          ? image.videoWidth
-          : Number(call('image', image._id, 'width')) || 0;
-        const height = video
-          ? image.videoHeight
-          : Number(call('image', image._id, 'height')) || 0;
+        const width =
+          image instanceof HTMLVideoElement
+            ? image.videoWidth
+            : Number(call('image', image._id, 'width')) || 0;
+        const height =
+          image instanceof HTMLVideoElement
+            ? image.videoHeight
+            : Number(call('image', image._id, 'height')) || 0;
         if (!width || !height) {
           throw unusable(
             video

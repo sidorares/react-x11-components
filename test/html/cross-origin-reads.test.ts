@@ -1452,6 +1452,55 @@ test("a canvas with another origin's image on it is no longer the page's to read
   assert.equal(await seen(logs, 'again'), 'read');
 });
 
+test("a canvas draws an image of a same-origin frame's own realm, and is tainted by it as by one of the page's", async () => {
+  // WPT's fetch-canvas-tainting-double-write: an image a frame's document
+  // made was no image source to the page's canvas
+  const draws = async (src: string): Promise<string[]> => {
+    const logs: string[] = [];
+    await renderX11(
+      h(Html, {
+        source: `<!doctype html><body><iframe id=f></iframe><script>
+          ${READS}
+          const f = document.getElementById('f');
+          f.onload = () => {
+            const image = f.contentDocument.getElementById('i');
+            console.log('foreign', !(image instanceof HTMLImageElement));
+            const c = document.createElement('canvas');
+            const x = c.getContext('2d');
+            x.drawImage(image, 0, 0);
+            read('pixels', () => console.log('pixel', x.getImageData(0, 0, 1, 1).data.join()));
+            read('pattern', () => console.log('made', String(x.createPattern(image, 'repeat'))));
+            createImageBitmap(image).then((b) => console.log('bitmap', b.width, b.height));
+          };
+          f.srcdoc = '<img id=i src="${src}" width=1 height=1><script>window.own = 1<\\/script>';
+        </script></body>`,
+        partial: false,
+        baseUrl: APP,
+        scripts: {
+          log: (level, text) => void logs.push(`${level}: ${text}`),
+        },
+        onResource: async () => ({
+          kind: 'image' as const,
+          bytes: Buffer.from(IMAGE, 'base64'),
+        }),
+        style: { flexGrow: 1 },
+      }),
+      FONTS
+        ? { width: 320, height: 200, fonts: FONTS }
+        : { backend: 'mock' as const },
+    );
+    return logs;
+  };
+  const own = await draws(`${APP}p.png`);
+  assert.equal(await seen(own, 'foreign'), 'true');
+  assert.equal(await seen(own, 'pixel '), '255,0,0,127');
+  assert.equal(await seen(own, 'made'), '[object CanvasPattern]');
+  assert.equal(await seen(own, 'bitmap'), '1 1');
+  await cleanup();
+  const theirs = await draws(`${OTHER}p.png`);
+  assert.equal(await seen(theirs, 'pixels'), 'SecurityError');
+});
+
 test("a VideoFrame of another origin's image is refused by every way to one, and one of the page's own is read", async () => {
   // WebCodecs 9.4.2: a frame made of an image reads its pixels, so one that
   // is not origin-clean is a SecurityError, whether it is the image, a
