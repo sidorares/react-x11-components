@@ -1104,6 +1104,80 @@ scriptedTest(
   },
 );
 
+scriptedTest(
+  'a ManagedMediaSource says when it wants more and when it has enough, and its buffers what came and went',
+  async () => {
+    // attached as hls.js attaches one: a `<source>` of its URL, and `load()`
+    const page =
+      '<video id="v" style="display:block;width:320px;height:180px"></video><p id="out"></p><script>' +
+      'var v = document.getElementById("v"), r = [], f = {};' +
+      'function log(x) { r.push(x); document.getElementById("out").textContent = JSON.stringify(r); }' +
+      'function name(fn) { try { fn(); return "none"; } catch (e) { return e.name; } }' +
+      'function pairs(t) { var o = []; for (var i = 0; i < t.length; i++) o.push([Math.round(t.start(i) * 100) / 100, Math.round(t.end(i) * 100) / 100]); return o; }' +
+      'function done(b, fn) { return new Promise(function (go) { b.addEventListener("updateend", go, { once: true }); fn(); }); }' +
+      'var ms = new ManagedMediaSource(), vb;' +
+      'log(["made", ms instanceof MediaSource, ms.streaming, ms.onstartstreaming, name(function () { new ManagedSourceBuffer(); }),' +
+      '  name(function () { new BufferedChangeEvent("x", { addedRanges: {}, removedRanges: v.buffered }); }),' +
+      '  name(function () { Object.getOwnPropertyDescriptor(ManagedMediaSource.prototype, "streaming").get.call(new MediaSource()); })]);' +
+      '["startstreaming", "endstreaming", "sourceclose"].forEach(function (e) {' +
+      '  ms.addEventListener(e, function (ev) { log([e, ms.streaming, ev.constructor === Event]); }); });' +
+      'ms.onsourceopen = async function () {' +
+      '  log(["open"]);' +
+      '  vb = ms.addSourceBuffer(\'video/mp4; codecs="avc1.4D401F"\');' +
+      '  log(["buffer", vb instanceof ManagedSourceBuffer, ms.sourceBuffers[0] === vb]);' +
+      '  vb.onbufferedchange = function (e) { log(["changed", pairs(e.addedRanges), pairs(e.removedRanges), e.addedRanges === e.addedRanges, e.isTrusted]); };' +
+      '  for (const n of ["v-init", "v-0", "v-1"]) f[n] = await (await fetch("https://example.test/" + n)).arrayBuffer();' +
+      '  await done(vb, function () { vb.appendBuffer(f["v-init"]); });' +
+      '  await done(vb, function () { vb.appendBuffer(f["v-0"]); });' +
+      '  await done(vb, function () { vb.appendBuffer(f["v-1"]); });' +
+      '  await done(vb, function () { vb.appendBuffer(f["v-1"]); });' +
+      '  log(["appended", ms.streaming]);' +
+      '};' +
+      'var s = document.createElement("source"); s.type = "video/mp4"; s.src = URL.createObjectURL(ms);' +
+      'v.disableRemotePlayback = true; v.appendChild(s); v.load();' +
+      '</script>';
+    const doc = await mount(page, FILES);
+    const said = (name: string) => events(doc).filter((e) => e[0] === name);
+    await until(() => said('appended').length > 0);
+    await settle();
+    const gop = Math.round(((GOP * FRAME) / 15360) * 100) / 100;
+    const two = Math.round(((2 * GOP * FRAME) / 15360) * 100) / 100;
+    assert.deepEqual(events(doc), [
+      ['made', true, false, null, 'TypeError', 'TypeError', 'TypeError'],
+      ['open'],
+      ['buffer', true, true],
+      ['startstreaming', true, true],
+      // one a change: none for the init segment, nor for the same again
+      ['changed', [[0, gop]], [], true, true],
+      ['changed', [[gop, two]], [], true, true],
+      ['appended', true],
+    ]);
+    // it has all there is, and then nothing at all
+    await doc.exec('ms.endOfStream()');
+    await until(() => said('endstreaming').length > 0);
+    await doc.exec(`done(vb, function () { vb.remove(${gop}, Infinity); })`);
+    await until(() => said('startstreaming').length > 1);
+    await until(() => said('changed').length > 2);
+    assert.deepEqual(said('changed')[2], [
+      'changed',
+      [],
+      [[gop, two]],
+      true,
+      true,
+    ]);
+    // detached while it wanted more, it wants none, and says so first
+    await doc.exec(
+      'v.removeChild(v.firstChild); v.load(); log(["gone", ms.streaming])',
+    );
+    await until(() => said('sourceclose').length > 0);
+    assert.deepEqual(events(doc).slice(-3), [
+      ['gone', false],
+      ['endstreaming', false, true],
+      ['sourceclose', false, true],
+    ]);
+  },
+);
+
 /** A page whose worker has the `MediaSource`: the worker appends `names`
  *  once it is open, and the page's `<video>` takes its handle. */
 const WORKER_PAGE =

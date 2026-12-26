@@ -50868,9 +50868,11 @@ export function installDom(
   const WINDOW_ONLY = new Set([
     // HTML's legacy `find()`, a window's alone
     'find',
-    // nothing in a worker holds any: it has no media element, and no
-    // `MediaSource`
+    // a dedicated worker has these again (`MSE.worker`), and no other
     'TimeRanges',
+    'ManagedMediaSource',
+    'ManagedSourceBuffer',
+    'BufferedChangeEvent',
     // a video's window of its own (Picture-in-Picture, `[Exposed=Window]`)
     'PictureInPictureWindow',
     'PictureInPictureEvent',
@@ -71506,6 +71508,7 @@ export function installDom(
     cross: crossPort,
     Table: Map,
     timeRanges,
+    isTimeRanges: (value: Any) => rangesHeld.has(value),
   });
   for (const name of Object.getOwnPropertyNames(MSE.interfaces)) {
     define(name, MSE.interfaces[name]);
@@ -75038,6 +75041,7 @@ export function installDom(
     }
     const sources = MSE.worker(!shared && !service);
     for (const n of Object.getOwnPropertyNames(sources)) define(n, sources[n]);
+    if (!shared && !service) define('TimeRanges', TimeRanges);
     define('WorkerGlobalScope', WorkerGlobalScope);
     define(GlobalScope.name, GlobalScope);
     // and its class string is its own, where the window's was left: a

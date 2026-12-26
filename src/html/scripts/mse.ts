@@ -64,6 +64,7 @@ export interface MseDeps {
   cross(port: unknown): MsePort;
   /** A `TimeRanges` of `[start, end]` pairs, which it holds from then on. */
   timeRanges(ranges: readonly (readonly [number, number])[]): unknown;
+  isTimeRanges(value: unknown): boolean;
 }
 
 /** A port as this talks through it: each message a type and its value. */
@@ -296,6 +297,68 @@ export function installMse(deps: MseDeps): MseInstalled {
 
   const timeRanges: Any = D.timeRanges;
 
+  /** What of `a` is in none of `b`, each `[start, end]` in order. */
+  const less = (a: Any, b: Any): [number, number][] => {
+    const out: [number, number][] = [];
+    for (const [start, end] of a) {
+      let from = start;
+      for (const [s, e] of b) {
+        if (e <= from || s >= end) continue;
+        if (s > from) out.push([from, s]);
+        from = Math.max(from, e);
+      }
+      if (from < end) out.push([from, end]);
+    }
+    return out;
+  };
+  /** A buffer's `buffered` moved, which one of a `ManagedMediaSource` tells
+   *  the page, with what came and what went (MSE 3, `bufferedchange`). */
+  const setRanges = (buffer: Any, s: Any, ranges: Any): void => {
+    const before = s.ranges;
+    s.ranges = ranges;
+    if (!s.managed) return;
+    const added = less(ranges, before);
+    const removed = less(before, ranges);
+    if (!added.length && !removed.length) return;
+    task(() =>
+      fire(
+        buffer,
+        new BufferedChangeEvent('bufferedchange', {
+          addedRanges: timeRanges(added),
+          removedRanges: timeRanges(removed),
+        }),
+      ),
+    );
+  };
+
+  /** How much is buffered ahead of the clock, in seconds, below which a
+   *  managed source asks for more, and at which it has enough. */
+  const MORE_BELOW = 10;
+  const ENOUGH_AT = 30;
+  /** MSE 3's managed source buffer monitoring: whether a
+   *  `ManagedMediaSource` wants more of the page, told as it turns. One that
+   *  has ended, or is detached, wants none. */
+  const monitor = (source: Any, ahead?: number): void => {
+    const s = slotOf(source, 'source');
+    if (!s.managed) return;
+    const wants =
+      s.state === 'open' &&
+      !!s.element &&
+      (ahead ?? aheadOf(source, s.element.time())) <
+        (s.streaming ? ENOUGH_AT : MORE_BELOW);
+    if (wants === s.streaming) return;
+    s.streaming = wants;
+    task(() =>
+      fire(source, new Event(wants ? 'startstreaming' : 'endstreaming')),
+    );
+  };
+  const aheadOf = (source: Any, time: number): number => {
+    for (const [start, end] of holds(source)) {
+      if (time >= start - 0.0005 && time < end) return end - time;
+    }
+    return -1;
+  };
+
   const sbFailed = (method: string, message: string): string =>
     `Failed to execute '${method}' on 'SourceBuffer': ${message}`;
   const sbInvalid = (method: string, message: string): Any =>
@@ -357,7 +420,7 @@ export function installMse(deps: MseDeps): MseInstalled {
       const told = s.stream ? parse(host('mseMeasure', s.id, ended)) : null;
       // the same `buffered` object while it says the same
       if (told && stringify(told.ranges) !== stringify(s.ranges)) {
-        s.ranges = told.ranges;
+        setRanges(b, s, told.ranges);
       }
       if (told?.last !== undefined) last = Math.max(last, told.last);
       const until = told
@@ -588,7 +651,7 @@ export function installMse(deps: MseDeps): MseInstalled {
         if (s.removed) return;
         const aborted = s.aborted === run;
         if (!aborted) s.updating = false;
-        s.ranges = told.ranges;
+        setRanges(this, s, told.ranges);
         if (told.offset !== undefined) s.offset = told.offset;
         if (told.failed) {
           if (aborted) return;
@@ -621,6 +684,7 @@ export function installMse(deps: MseDeps): MseInstalled {
         }
         longer(media, told.end);
         media.element?.buffered();
+        monitor(s.source);
         if (aborted) return;
         fire(this, new Event('update'));
         fire(this, new Event('updateend'));
@@ -725,8 +789,9 @@ export function installMse(deps: MseDeps): MseInstalled {
         fire(this, new Event('updatestart'));
         if (s.removed) return;
         s.updating = false;
-        s.ranges = told.ranges;
+        setRanges(this, s, told.ranges);
         media.element?.buffered();
+        monitor(s.source);
         fire(this, new Event('update'));
         fire(this, new Event('updateend'));
       });
@@ -797,6 +862,7 @@ export function installMse(deps: MseDeps): MseInstalled {
     s.state = 'ended';
     const { element } = s;
     task(() => fire(source, new Event('sourceended')));
+    monitor(source);
     if (error !== undefined) {
       task(() => element.failed(error));
       return;
@@ -818,6 +884,48 @@ export function installMse(deps: MseDeps): MseInstalled {
     }
     task(() => element.ended());
   };
+
+  class ManagedSourceBuffer extends SourceBuffer {
+    constructor(
+      token: Any = undefined,
+      source: Any = null,
+      id = 0,
+      on = false,
+    ) {
+      if (token !== TOKEN) throw illegalConstructor('ManagedSourceBuffer');
+      super(token, source, id, on);
+      slotOf(this, 'sourceBuffer').managed = true;
+    }
+  }
+  handler(ManagedSourceBuffer.prototype, 'bufferedchange');
+
+  class BufferedChangeEvent extends Event {
+    constructor(type: Any, init: Any = {}) {
+      if (arguments.length < 1) {
+        throw typeError(
+          "Failed to construct 'BufferedChangeEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      super(type, init);
+      const member = (name: string): Any => {
+        const value = init?.[name];
+        if (value === undefined) return timeRanges([]);
+        if (D.isTimeRanges(value)) return value;
+        throw typeError(
+          `Failed to construct 'BufferedChangeEvent': Failed to read the '${name}' property from 'BufferedChangeEventInit': Failed to convert value to 'TimeRanges'.`,
+        );
+      };
+      const added = member('addedRanges');
+      const removed = member('removedRanges');
+      apply(wmSet, slots, [this, { change: true, added, removed }]);
+    }
+    get addedRanges(): Any {
+      return slotOf(this, 'change').added;
+    }
+    get removedRanges(): Any {
+      return slotOf(this, 'change').removed;
+    }
+  }
 
   class MediaSource extends EventTarget {
     constructor() {
@@ -934,7 +1042,8 @@ export function installMse(deps: MseDeps): MseInstalled {
         host('mseClose', id);
         throw notOpen("Failed to execute 'addSourceBuffer' on 'MediaSource'");
       }
-      const buffer = new SourceBuffer(TOKEN, this, id, opened.stream === true);
+      const Buffer = s.managed ? ManagedSourceBuffer : SourceBuffer;
+      const buffer = new Buffer(TOKEN, this, id, opened.stream === true);
       // in `activeSourceBuffers` only once an initialization segment has
       // selected a track of it (MSE 3.5.7)
       addTo(s.buffers, buffer);
@@ -1099,8 +1208,31 @@ export function installMse(deps: MseDeps): MseInstalled {
       ]);
     }
   }
+  /** MSE 3's managed source: one that tells the page when to append more and
+   *  when it has enough (`monitor`), and whose buffers tell each change of
+   *  what they hold (`setRanges`). */
+  class ManagedMediaSource extends MediaSource {
+    constructor() {
+      super();
+      const s = slotOf(this, 'source');
+      s.managed = true;
+      s.streaming = false;
+    }
+    get streaming(): boolean {
+      const s = slotOf(this, 'source');
+      if (!s.managed) throw illegal();
+      return s.streaming;
+    }
+  }
+  for (const name of ['startstreaming', 'endstreaming']) {
+    handler(ManagedMediaSource.prototype, name);
+  }
+
   const interfaces = {
     MediaSource,
+    ManagedMediaSource,
+    ManagedSourceBuffer,
+    BufferedChangeEvent,
     MediaSourceHandle,
     SourceBuffer,
     SourceBufferList,
@@ -1115,6 +1247,7 @@ export function installMse(deps: MseDeps): MseInstalled {
     s.state = 'open';
     s.element = element;
     task(() => fire(source, new Event('sourceopen')));
+    if (s.managed) task(() => monitor(source));
     return true;
   };
   const detach = (source: Any): void => {
@@ -1122,6 +1255,7 @@ export function installMse(deps: MseDeps): MseInstalled {
     s.state = 'closed';
     s.duration = NaN;
     s.element = null;
+    monitor(source);
     s.metadata = false;
     for (const b of [...slotOf(s.buffers, 'list').items]) {
       const buffer = apply(wmGet, slots, [b]);
@@ -1158,6 +1292,7 @@ export function installMse(deps: MseDeps): MseInstalled {
         ranges: holds(source),
         live: s.live,
         ended: s.state === 'ended',
+        managed: !!s.managed,
         ...more,
       });
     };
@@ -1197,6 +1332,9 @@ export function installMse(deps: MseDeps): MseInstalled {
           detach(source);
           host('mseUnstand', id);
           port.close();
+        } else if (type === 'time') {
+          at = +x.time;
+          monitor(source);
         } else if (type === 'sought') {
           at = +x.time;
           const time = host('mseSeek', element.id, at);
@@ -1224,6 +1362,9 @@ export function installMse(deps: MseDeps): MseInstalled {
       duration: NaN,
       ranges: [] as [number, number][],
       live: null as [number, number] | null,
+      /** A `ManagedMediaSource`, and the time it was last told. */
+      managed: false,
+      told: 0,
     };
     s.across = across;
     s.element = element;
@@ -1236,6 +1377,7 @@ export function installMse(deps: MseDeps): MseInstalled {
         across.duration = x.duration;
         across.ranges = x.ranges;
         across.live = x.live;
+        across.managed = x.managed === true;
         across.state = x.ended ? 'ended' : 'open';
         if (type === 'duration') element.durationChanged(x.duration);
         else if (type === 'metadata') {
@@ -1380,10 +1522,17 @@ export function installMse(deps: MseDeps): MseInstalled {
       return timeRanges(held.length ? [[0, held[held.length - 1][1]]] : []);
     },
     ahead(source: Any, time: number): number {
-      for (const [start, end] of holds(source)) {
-        if (time >= start - 0.0005 && time < end) return end - time;
+      const ahead = aheadOf(source, time);
+      // asked at each quarter second of play, which is when a managed
+      // source's clock takes it past what it has enough of
+      const { across, talk } = slotsOf(source);
+      if (!across) {
+        monitor(source, ahead);
+      } else if (across.managed && Math.abs(time - across.told) >= 1) {
+        across.told = time;
+        talk.post('time', { time });
       }
-      return -1;
+      return ahead;
     },
     ended(source: Any): boolean {
       const s = slotsOf(source)?.across ?? slotOf(source, 'source');

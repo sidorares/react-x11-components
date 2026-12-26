@@ -2493,6 +2493,16 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   nothing shows until then. Every other type throws `NotSupportedError`, the
   path such a page has for a type it cannot decode, and on X11 and Wayland,
   with no player, every type does.
+- **`ManagedMediaSource`** is a `MediaSource` that says when it wants more:
+  `streaming` is true and `startstreaming` is told while less than 10 seconds
+  is buffered past the clock, and `endstreaming` once there are 30, or the
+  stream has ended.
+  Its buffers are `ManagedSourceBuffer`s, which tell each change of what they
+  hold with a `bufferedchange`, a `BufferedChangeEvent` of the ranges that
+  came and the ranges that went.
+  It opens whether or not `disableRemotePlayback` is set, since nothing here
+  plays anywhere else.
+  hls.js uses one where it finds it.
 - **A dedicated worker has `MediaSource` as well**, and hands the page its
   `handle`, a `MediaSourceHandle`, which a media element takes as its
   `srcObject` (`canConstructInDedicatedWorker` is true).
