@@ -2367,7 +2367,8 @@ function layoutDocumentPass(
       // placed as its frame reads, whose columns were put back across one by
       // one, and cut into them as the strip runs
       if (mirrored) {
-        translate(box, 0, 2 * (strip.y - box.y) + strip.height - box.height);
+        const about = mirroredAbout(box, containing, strip, ctx);
+        translate(box, 0, 2 * (about.y - box.y) + about.height - box.height);
       }
       stripReach.reach(
         box,
@@ -13707,10 +13708,24 @@ function stripMirrored(
 ): boolean {
   return (
     framed.any &&
-    containing.kind !== 'inline' &&
     ROWS_MIRRORED.has(strip.geometry.container) &&
     placedAfterReflection(box, containing)
   );
+}
+
+/** What such a box is the other way round about: the block it is positioned
+ *  against where the strip has it, or an inline box's lines there, from its
+ *  first to its last (WPT's css-position/multicol/vlr-ltr-ltr-in-
+ *  multicols). */
+function mirroredAbout(
+  box: Box,
+  containing: Box,
+  strip: NonNullable<ReturnType<typeof stripOf>>,
+  ctx: LayoutContext,
+): { y: number; height: number } {
+  return containing.kind === 'inline'
+    ? inlineContainingBlock(containing, box, ctx)
+    : strip;
 }
 
 /** Put a positioned box cut into the columns of a flow that was put back
@@ -13952,6 +13967,7 @@ function positionedIn(
   // and the other way round in one that reads left to right, which the
   // offsets are not (`stripMirrored`)
   const mirrored = !!stripAt && stripMirrored(box, containing, strip!);
+  const about = mirrored ? mirroredAbout(box, containing, strip!, ctx) : null;
   const at =
     flowAt && stripAt
       ? {
@@ -13959,8 +13975,8 @@ function positionedIn(
           x: stripAt.x + (folded?.[0] ?? 0),
           y: stripAt.y + (folded?.[1] ?? 0) * (mirrored ? -1 : 1),
           right: stripAt.right + (folded?.[0] ?? 0),
-          mirror: mirrored
-            ? 2 * (strip!.y - stripAt.fromY) + strip!.height
+          mirror: about
+            ? 2 * (about.y - stripAt.fromY) + about.height
             : flowAt.mirror,
           // the box it is from, where the strip had it
           from: Object.assign(Object.create(flowAt.from) as Box, {
@@ -17675,9 +17691,10 @@ function placedIn(
   const own = strip ? stripOf(box) : null;
   if (strip && own) {
     const cb = stripPadding(containing, strip);
-    const y = stripMirrored(box, containing, strip)
-      ? 2 * strip.y + strip.height - own.y - own.height
-      : own.y;
+    const y =
+      containing.kind !== 'inline' && stripMirrored(box, containing, strip)
+        ? 2 * strip.y + strip.height - own.y - own.height
+        : own.y;
     return {
       top: y - box.marginTop - cb.y,
       left: own.x - box.marginLeft - cb.x,

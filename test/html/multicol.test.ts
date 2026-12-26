@@ -5785,6 +5785,33 @@ test("what is positioned in a multicol container's rows the columns about it cut
   }
 });
 
+test('what is positioned in an inline box the columns of a vertical-lr flow broke is on its first line or its last', async () => {
+  // WPT's css-position/multicol/vlr-ltr-ltr-in-multicols: the two corners
+  // were on each other's lines
+  const at = (id: string, side: string): string =>
+    `<i id="${id}" style="position:absolute;width:4px;height:4px;` +
+    `inset-block-${side}:0;inset-inline-${side}:0"></i>`;
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0;writing-mode:vertical-lr;' +
+      'font-size:16px;line-height:20px}</style><div style="column-count:2;' +
+      'column-fill:auto;gap:0;block-size:60px;inline-size:160px">' +
+      '<div>x <span id="s" style="position:relative">' +
+      `aaaa bbbb cccc dddd eeee ffff gggg hhhh ${at('a', 'start')}` +
+      `${at('z', 'end')}</span></div></div>`,
+  );
+  const n = view(node);
+  const rects = n.elementRects(findById(n.document, 's') as never)!;
+  const [first, last] = [rects[0], rects[rects.length - 1]];
+  const [a, z] = [boxOf(n, 'a'), boxOf(n, 'z')];
+  const near = (got: number, want: number, what: string): void =>
+    assert.ok(Math.abs(got - want) < 1, `${what}: ${got}, not ${want}`);
+  assert.ok(last.y > first.y + 40, 'its last line is in the second column');
+  near(a.x, first.x, "the first line's start");
+  near(a.y, first.y, "the first line's top");
+  near(z.x + 4, last.x + last.width, "the last line's end");
+  near(z.y + 4, last.y + last.height, "the last line's foot");
+});
+
 test('what is positioned in a block the columns of a vertical-lr flow broke is in the column its place down the block is in', async () => {
   // the references of WPT's css-break/table/table-row-paint-vlr-rtl and its
   // kin: the flow is laid out as vertical-rl's and put back across a column
