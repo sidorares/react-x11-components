@@ -326,6 +326,9 @@ function whole(box: Box, avoiding = true): boolean {
   // broken as any block is, and only what scrolls or clips its overflow,
   // a multicol container, a clamp, and an orthogonal flow, whose block
   // axis is across the columns', go whole
+  // — and a table's rows and row groups, which `overflow` does not apply to
+  // (CSS Overflow 3, 3.1; WPT's css-break/table/overflow-scroll-row)
+  if (box.kind === 'table-row' || box.kind === 'table-row-group') return false;
   if (!establishesBFC(box)) return false;
   return (
     monolithic(box) ||
@@ -743,13 +746,12 @@ function gather(
   // with layout containment does not take on (CSS Containment 2, 3.2), so
   // there it is no break at all (WPT's css-contain/contain-layout-breaks-002)
   let heading = contained(box, CONTAIN_LAYOUT);
-  // a table that repeats a group, its groups in the order it lays them
-  // out, its header first and its footer last, wherever they are in the
-  // tree, which the room for them is reckoned in
+  // a table's captions and groups in the order it lays them out, its header
+  // first and its footer last, wherever they are in the tree: down the
+  // strip, which its breaks go by (WPT's css-break/table/
+  // sections-and-captions-mixed-order)
   const children =
-    box.kind === 'table' && into.repeats?.has(box)
-      ? laidOrder(box.children)
-      : box.children;
+    box.kind === 'table' ? laidOrder(box.children) : box.children;
   // a table with no rows has its grid as tall as its height makes it, and
   // nothing in it: room a break may fall anywhere in, between its captions
   // (WPT's css-break/table/specified-block-size-004)
@@ -3601,7 +3603,9 @@ export const REPEATED = new WeakMap<
 function laidOrder(children: Box[]): Box[] {
   const header = children.find((c) => c.style.display === 'table-header-group');
   const footer = children.find((c) => c.style.display === 'table-footer-group');
-  if (!header && !footer) return children;
+  if (!header && !footer && !children.some((c) => c.kind === 'table-caption')) {
+    return children;
+  }
   const bottom = (c: Box) =>
     c.kind === 'table-caption' && c.style.captionSide === 'bottom';
   const middle = children.filter(
