@@ -7089,7 +7089,10 @@ closes a way out a DOM binding opens by accident:
   in its place with no load of its own (`writeWindow`), so `close()` runs
   the declarative refresh there, which otherwise runs at a document's
   `load`: **anything new a document does as it loads is done for a written
-  `about:blank` at its `close()` too**. **What reads as a window through a proxy goes through `seen`**:
+  `about:blank` at its `close()` too**. And one the page sends to
+  `about:blank` before its host mounted anything is loaded by no host, so its
+  runner tells the `load` in the window it keeps (`blankLoaded`).
+  **What reads as a window through a proxy goes through `seen`**:
   `popup.opener === window` needs this realm's name for it, since a proxy is a
   realm's own. **A slot is found by what a window's
   documents share** (`windowKey`): a host's `session`, a frame's element, so an
@@ -7182,6 +7185,11 @@ closes a way out a DOM binding opens by accident:
   the page, and a listener that checks `e.source` never heard it.
   **Anything new that answers who is calling reads `incumbentWindow`**
   before `G`.
+  What a frame's realm of its own posts to a window of another realm is copied
+  there, in that realm's classes, which know none of the poster's: a platform
+  object the copy finds no class for, a blob or an image's data, is serialized
+  by the realm that posted it (`foreignCloned`). A frame's
+  `parent.postMessage(new Blob([…]))` was a `DataCloneError`.
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,
@@ -8884,6 +8892,9 @@ scroll at a document's load does not yet.
   only the attribute, a traversal and a reload make a srcdoc document, and
   a `location` or a `window.open()` of `about:srcdoc` is a network error
   (WPT's about-srcdoc-navigation-blocked).
+  An entry of a frame's own session is at that address of the parent's, so
+  what loads one again goes by `entryAddress`, or a srcdoc frame that reloads
+  shows the page it is in.
   A srcdoc document's realm is at its parent's address, which is its base
   and its origin (`frames()`), and shows `about:srcdoc`: **what a page reads
   as its location or `URL` asks `shownLocation`, and what resolves or
@@ -9007,7 +9018,10 @@ scroll at a document's load does not yet.
   Navigation API disabled (`ctx.disabled`), where `navigation.reload()`
   does nothing, so **a `location` reloads through the API only where it is
   not disabled**, and through the host's `frameNavigate` otherwise: the
-  frame heard no `load` of its reload. **A host follows the session, and a
+  frame heard no `load` of its reload. A document of an opaque origin has it
+  disabled as well, and its `reload()` loads it again all the same, told to
+  nobody: **what the API does where it is disabled asks `ctx.initial`**, or a
+  sandbox's `location.reload()` does nothing. **A host follows the session, and a
   document with no scripts is the host's to show it**: `onChange` tells a
   host each change a microtask after it (`changed`, in `session.ts`), which
   is how the example browser's address bar follows a single-page app's
@@ -9152,6 +9166,8 @@ scroll at a document's load does not yet.
   reaches, is taken out at once and the page evicted (`evictFrozen`, the
   `frozen` and `evict` every `LockRequest` carries), as Chromium does and
   WPT's `web-locks/bfcache/` holds it to — a frozen client never lets go.
+  A `BroadcastChannel` it, or a worker of it, has open does the same as
+  another posts to it (`postChannel`), since it could not hear the message.
   That stands on a worker's locks being in the page process's table
   (`HostSeams.locks`): a worker's thread had a table of its own, and a page
   and its worker each held one exclusive lock. So **anything new that a
@@ -10723,6 +10739,7 @@ cannot say carries it as `slant`, in `RUN_FIELDS` as `stretch` is. **Anything
 that matches a face of the document's asks `bestFace` with a `Slant`**, or an
 italic under `oblique-only` is set in the oblique face, and an oblique in the
 italic one.
+And a style that has no bold made of a lighter face (`font-synthesis-weight: none`) says so on its run (`synthesizesBold`), since the setting otherwise leaves such a bold to the engine, which moves the weight axis past the rule (`emboldened`).
 Among oblique faces the angle decides, an upright face being one of 0deg, so an oblique falls back through the smaller angles to the upright before an italic, and an upright to the obliques before an italic (csswg-drafts#9389).
 So **anything that matches a face hands `bestFace` the angle too**, as `setting`, `note` and `arrivals` do, or the face a style is set in is not the one that was loaded for it; and an upright that fell to an oblique face sets its `slnt` at the angle of its rule nearest 0deg (`slantAxes`).
 A page's `font-variation-settings` is the run's own `variations` from the start (`runFor`), in any family, since it is what the page asked of whatever font sets the text, and one object a value (`variationSettingsOf`).
@@ -11278,10 +11295,19 @@ reads the prolog's instructions reads an HTML document's as well**, and
 Nothing here lays out what an `<svg>` holds, so `getBBox`, `getCTM`,
 `getScreenCTM`, `getBoundingClientRect` and a shape's lengths are worked out by
 `src/html/scripts/svg-geometry.ts` over the DOM, with `SvgMeasure` the only
-thing asked of `<Html>`: a run of text, an `<svg>`'s box and whether a style
-hides an element. It reads `transform` and never a CSS transform, and each
-curve is cut a fixed number of times, so a box is a fraction of a pixel from
-the drawing's. mermaid measures every label with `getBBox`. **Anything new a
+thing asked of `<Html>`: a run of text, an `<svg>`'s box, whether a style
+hides an element, and what the drawing's own cascade gives one
+(`SvgMeasure.shape`, the `ShapeStyles` the copy is drawn from). Each curve is
+cut a fixed number of times, so a box is a fraction of a pixel from the
+drawing's. mermaid measures every label with `getBBox`. **Anything new that
+reads a geometry property, a paint or a `transform` there reads it through
+`geometry`, `styledProperty` or `ownTransform` with the measure**, never the
+attribute, or a page is told of the shape as it would be with no rules. And
+those styles may be asked for while they are worked out, by a box a clip, a
+mask or a transform is of: what is styled so far answers
+(`ShapeAnimations.styling`), so **a container's box is asked for once what it
+holds is styled** (`isContainer`, the `boxed` list in `shapeStyles`), or a
+`<g>` clipped to its fill box is cut to the attributes' size. **Anything new a
 drawing is asked goes through `svgAnswer`**, whose answer is numbers, as a
 bridge's has to be. `SvgView`'s private `_bbox` is not reached for, as nothing
 of it is here.
