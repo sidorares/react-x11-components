@@ -15085,6 +15085,12 @@ where they, collapsed with its own, end (`COLLAPSED_END`, which the flow
 loop notes as it collapses them). **Anything new that places such a child
 in a scroll container's flow notes it there**, or its own margin is
 counted again past the margin it collapsed with.
+And **a child's end margin is the one away from the scroll origin** (`endX`,
+`endY`), at the left of a right-to-left scroller: it counts as it is, a
+negative one drawing the reach in, where the start margin counts only where it is
+positive. In a vertical flow the margins are the frame's, put back across with
+the box (`marginsPutBack`), so anything new `reachOf` reads of a margin reads it
+through that.
 And **each child of a scroll container overflows as one rectangle, cut to
 its scroll origin's side** (`reachable`, Blink's
 `AdjustOverflowForScrollOrigin`): `reachOf` holds what it takes for a child
