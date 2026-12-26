@@ -12,10 +12,18 @@ import type { RenderX11Result } from 'react-x11/test';
 import { XK_ESCAPE } from 'react-x11/keysyms';
 import { Html } from '../../src/index.js';
 import type { HtmlDomEvent } from '../../src/index.js';
-import { isModal, isPopoverOpen } from '../../src/html/dom.js';
+import { isModal, isPopoverOpen, setPopoverOpen } from '../../src/html/dom.js';
 import { animationClock } from '../../src/html/node.js';
 import { holdClock } from '../held-clock.js';
-import { FONTS, findById, h, metric, pixelsIn, view } from './harness.js';
+import {
+  FONTS,
+  findById,
+  h,
+  metric,
+  pixelsIn,
+  renderScrolled,
+  view,
+} from './harness.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
 
 // each test's page goes with it: one left mounted runs its transitions on
@@ -596,5 +604,42 @@ metric(
       seen.every((x) => x === seen[0]),
       `the widget with the dialog's field at every paint: ${seen.join(' ')}`,
     );
+  },
+);
+
+metric(
+  'a popover shown in a page whose lines run up moves nothing of the page, and is where its element would be',
+  async () => {
+    // WPT's css-position/static-position/top-layer-box-uses-icb-*: the page
+    // was moved down and across by where the popover was in the root's frame
+    for (const [mode, direction, x, y] of [
+      ['vertical-rl', 'rtl', 300, 250],
+      ['sideways-rl', 'rtl', 300, 250],
+      ['vertical-lr', 'rtl', 0, 250],
+      ['sideways-lr', 'ltr', 0, 250],
+      ['vertical-rl', 'ltr', 300, 0],
+    ] as const) {
+      const { el } = await renderScrolled(
+        `<!DOCTYPE html><style>:root { writing-mode: ${mode}; direction: ${direction} }` +
+          ' body { margin: 0 } div { width: 100px; height: 100px }' +
+          ' #top { border: 0; padding: 0; inset: auto }</style>' +
+          '<div id="at"></div><div id="top" popover></div>',
+        350,
+      );
+      const placeOf = (id: string) => {
+        const { x, y } = el.elementRect(findById(el.document!, id)!)!;
+        return [x, y];
+      };
+      const say = `${mode} ${direction}`;
+      assert.deepStrictEqual(placeOf('at'), [x, y], say);
+      await act(() => {
+        setPopoverOpen(findById(el.document!, 'top')!, true);
+        el.touchDocument();
+      });
+      await act();
+      assert.deepStrictEqual(placeOf('top'), [x, y], `${say}, the popover`);
+      assert.deepStrictEqual(placeOf('at'), [x, y], `${say}, the page`);
+      cleanup();
+    }
   },
 );

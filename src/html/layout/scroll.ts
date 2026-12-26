@@ -742,6 +742,12 @@ function subtreeBounds(
   while (stack.length) {
     const box = stack.pop()!;
     if (box.kind === 'text' || box.kind === 'break') continue;
+    // a box in the top layer is laid out against the viewport, in the
+    // page's axes, wherever in the frame its element is (`makeFrame`):
+    // turned with the frame, a popover shown in a page whose lines run up
+    // was found past the page's top, and the page moved down by it (WPT's
+    // css-position/static-position/top-layer-box-uses-icb-vrl-rtl)
+    if (box.topLayer) continue;
     // a frame in the frame, which what it holds is turned back in: in this
     // frame's axes as its turn draws it
     if (FRAME_ROOTS.has(box)) {
