@@ -3421,16 +3421,18 @@ metric(
     const { node } = await render(
       '<style>body{margin:0}p{margin:0;font:10px monospace;' +
         'unicode-bidi:bidi-override}</style>' +
-        '<p id="p" dir="rtl" style="width:60px;text-indent:40px hanging">' +
-        'a<br>bcdefgh</p>',
+        '<p id="p" dir="rtl" style="width:6ch;text-indent:3ch hanging">' +
+        'fo<u>o a b c bar&nbsp;&nbsp;</u></p>',
     );
     const el = view(node);
-    const lines = linesOf(el, 'p');
-    assert.strictEqual(lines.length, 2);
-    const [from, to] = extentOf(lines[1].texts[0]);
-    assert.ok(to - from > 20, 'wider than the 20px beside its indent');
-    const right = to - boxOf(el, 'p').x;
-    assert.ok(Math.abs(right - 20) < 0.5, `it ends at ${right}`);
+    const box = boxOf(el, 'p');
+    const ch = box.width / 6;
+    const last = linesOf(el, 'p').at(-1)!;
+    const ends = last.texts.map((text) => extentOf(text));
+    const from = Math.min(...ends.map(([a]) => a)) - box.x;
+    const to = Math.max(...ends.map(([, b]) => b)) - box.x;
+    assert.ok(to - from > 4.9 * ch, `five letters in three: ${to - from}`);
+    assert.ok(Math.abs(to - 3 * ch) < 0.5, `it ends at ${to}, not ${3 * ch}`);
   },
 );
 
