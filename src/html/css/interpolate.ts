@@ -53,6 +53,7 @@ import {
   turnAbout,
 } from './transform.js';
 import type {
+  Axis,
   Matrix,
   Primitive,
   TransformFunction,
@@ -1472,18 +1473,21 @@ function solidFunction(m: Mat4): TransformFunction {
 
 /** A function at nothing, of the kind `fn` is. */
 function identityOf(fn: TransformFunction): TransformFunction {
-  if ('by' in fn) return { by: [0, 0] };
+  if ('by' in fn) {
+    return fn.z === undefined
+      ? { ...fn, by: [0, 0] }
+      : { ...fn, by: [0, 0], z: 0 };
+  }
   if (!fn.fn)
     return 'solid' in fn ? { solid: IDENTITY4 } : { matrix: IDENTITY };
   switch (fn.fn.kind) {
     case 'scale':
       return primitive(
         fn.fn.z === undefined
-          ? { kind: 'scale', x: 1, y: 1 }
-          : { kind: 'scale', x: 1, y: 1, z: 1 },
+          ? { ...fn.fn, x: 1, y: 1 }
+          : { ...fn.fn, x: 1, y: 1, z: 1 },
       );
     case 'rotate':
-      return primitive({ kind: 'rotate', angle: 0 });
     case 'rotate3d':
       return primitive({ ...fn.fn, angle: 0 });
     case 'skew':
@@ -1503,10 +1507,15 @@ function interpolateFunction(
 ): TransformFunction | null | undefined {
   if ('by' in f || 'by' in g) {
     if (!('by' in f) || !('by' in g)) return null;
-    const by = mix(f.by, g.by, q);
+    const by = mix(f.by, g.by, q) as [Len, Len] | undefined;
     if (by === undefined) return null;
+    // two lengths of nothing are the second, a percentage or not, as Blink
+    // blends them
+    for (const i of [0, 1] as const) {
+      if (nothing(f.by[i]) && nothing(g.by[i])) by[i] = g.by[i];
+    }
     const z = (f.z ?? 0) + ((g.z ?? 0) - (f.z ?? 0)) * q;
-    return z ? { by: by as [Len, Len], z } : { by: by as [Len, Len] };
+    return translation(f, g, by, z);
   }
   if (!f.fn || !g.fn) {
     if (f.fn || g.fn) return null;
@@ -1523,7 +1532,8 @@ function interpolateFunction(
   const at = (u: number, v: number) => u + (v - u) * q;
   let fn: Primitive;
   if (s.kind === 'rotate' && t.kind === 'rotate') {
-    fn = { kind: 'rotate', angle: at(s.angle, t.angle) };
+    fn = writtenAlong(s, t, { kind: 'rotate', angle: at(s.angle, t.angle) });
+    if (s.solid || t.solid) fn = { ...fn, solid: true };
   } else if (turns(s) && turns(t)) {
     // two turns about axes of their own are matrices, taken apart
     const turn = turnBetween(s, t, q);
@@ -1531,9 +1541,11 @@ function interpolateFunction(
       const between = betweenMatrices4(solidOf(f, 0, 0), solidOf(g, 0, 0), q);
       return between ? solidFunction(between) : undefined;
     }
-    fn = turn;
+    fn = writtenAlong(s, t, turn);
   } else if (s.kind === 'scale' && t.kind === 'scale') {
-    fn =
+    fn = writtenAlong(
+      s,
+      t,
       s.z === undefined && t.z === undefined
         ? { kind: 'scale', x: at(s.x, t.x), y: at(s.y, t.y) }
         : {
@@ -1541,7 +1553,8 @@ function interpolateFunction(
             x: at(s.x, t.x),
             y: at(s.y, t.y),
             z: at(s.z ?? 1, t.z ?? 1),
-          };
+          },
+    );
   } else if (s.kind === 'skew' && t.kind === 'skew' && s.along === t.along) {
     fn = { kind: 'skew', x: at(s.x, t.x), y: at(s.y, t.y), along: s.along };
   } else if (s.kind === 'perspective' && t.kind === 'perspective') {
@@ -1557,6 +1570,37 @@ function interpolateFunction(
     return null;
   }
   return primitive(fn);
+}
+
+/** Whether a length is nothing, a percentage of it or not. */
+function nothing(v: Len): boolean {
+  if (typeof v === 'number') return v === 0;
+  return v !== 'auto' && !v.of && v.pct === 0 && !v.px;
+}
+
+/** What two functions of a kind come to, as the function they both were:
+ *  `translateX()` between two of them, and the general one of the kind
+ *  between any other two (CSS Transforms 2, 14). */
+function writtenAlong<T extends Primitive>(
+  s: { along?: Axis },
+  t: { along?: Axis },
+  fn: T,
+): T {
+  return s.along && s.along === t.along ? { ...fn, along: s.along } : fn;
+}
+
+/** A translation two of them come to: in space where either was written
+ *  so, though it moves nothing toward the viewer. */
+function translation(
+  f: { z?: number; along?: Axis },
+  g: { z?: number; along?: Axis },
+  by: [Len, Len],
+  z: number,
+): TransformFunction {
+  const out: TransformFunction =
+    f.z === undefined && g.z === undefined ? { by } : { by, z };
+  if (f.along && f.along === g.along) out.along = f.along;
+  return out;
 }
 
 /** Whether a primitive is a turn, in the plane or in space. */
@@ -2194,8 +2238,7 @@ function accumulateFunction(
     const y = sum(f.by[1], g.by[1]);
     if (x === undefined || y === undefined) return null;
     const z = (f.z ?? 0) + (g.z ?? 0);
-    const by = [x, y] as [Len, Len];
-    return z ? { by, z } : { by };
+    return translation(f, g, [x, y] as [Len, Len], z);
   }
   if (!f.fn || !g.fn) {
     if (f.fn || g.fn) return null;
@@ -2209,7 +2252,8 @@ function accumulateFunction(
   const t = g.fn;
   let fn: Primitive;
   if (s.kind === 'rotate' && t.kind === 'rotate') {
-    fn = { kind: 'rotate', angle: s.angle + t.angle };
+    fn = writtenAlong(s, t, { kind: 'rotate', angle: s.angle + t.angle });
+    if (s.solid || t.solid) fn = { ...fn, solid: true };
   } else if (
     s.kind === 'rotate3d' &&
     t.kind === 'rotate3d' &&
@@ -2218,8 +2262,11 @@ function accumulateFunction(
     s.z === t.z
   ) {
     fn = { ...s, angle: s.angle + t.angle };
+    if (s.along !== t.along) delete fn.along;
   } else if (s.kind === 'scale' && t.kind === 'scale') {
-    fn =
+    fn = writtenAlong(
+      s,
+      t,
       s.z === undefined && t.z === undefined
         ? { kind: 'scale', x: s.x + t.x - 1, y: s.y + t.y - 1 }
         : {
@@ -2227,7 +2274,8 @@ function accumulateFunction(
             x: s.x + t.x - 1,
             y: s.y + t.y - 1,
             z: (s.z ?? 1) + (t.z ?? 1) - 1,
-          };
+          },
+    );
   } else if (s.kind === 'skew' && t.kind === 'skew' && s.along === t.along) {
     fn = { kind: 'skew', x: s.x + t.x, y: s.y + t.y, along: s.along };
   } else {

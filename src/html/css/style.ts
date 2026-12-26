@@ -3138,7 +3138,7 @@ function zoomFn(f: TransformFunction, r: number): TransformFunction {
         : undefined;
   if ('by' in f) {
     const by: [Len, Len] = [zoomLen(f.by[0], r), zoomLen(f.by[1], r)];
-    return f.z === undefined ? { by } : { by, z: f.z * r };
+    return f.z === undefined ? { ...f, by } : { ...f, by, z: f.z * r };
   }
   if ('matrix' in f) {
     const [a, b, c, d, e, g] = f.matrix;
