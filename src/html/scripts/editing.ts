@@ -5629,13 +5629,39 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         getDescendants(top).some(isEditableBreak) &&
         !hasBlockDescendant(top)
       ) {
+        // the elements the break is in, outermost first
+        var around: string[] = [];
+        for (
+          var up = getDescendants(top).filter(isEditableBreak)[0].parentNode;
+          up != block;
+          up = up.parentNode
+        ) {
+          around.unshift(up.localName);
+        }
         var line = takeFirstLine(block, block.firstChild);
+        dropEmptyCopies(line, around);
         line.appendChild(document.createElement('br'));
         block.insertBefore(line, block.firstChild);
         return;
       }
       top = top.nextSibling;
     }
+  }
+
+  /** The copies a split made at the end of `line` of the elements named
+   *  `around`, outermost first, that hold nothing of the line, taken out: a
+   *  break that begins an element leaves an empty one before it. */
+  function dropEmptyCopies(line: Any, around: string[]): void {
+    var copies: Any[] = [];
+    var at: Any = line.lastChild;
+    for (var i = 0; i < around.length; i++) {
+      if (!at || at.localName != around[i]) break;
+      copies.unshift(at);
+      at = at.lastChild;
+    }
+    copies.forEach(function (copy: Any) {
+      if (!copy.hasChildNodes()) copy.parentNode.removeChild(copy);
+    });
   }
 
   function isEditableBreak(node: Any): boolean {

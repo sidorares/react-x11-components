@@ -87,7 +87,15 @@ test("a line that joins a block's ends at a <br> inside an inline element, which
        join('abc<div data-at><b>def</b><br>ghi</div>'),
        join('abc<div data-at><b>def<br></b></div>'),
        join('abc<div data-at><b>d<span contenteditable="false">e<br>f</span>g</b>h</div>'),
-     ];`,
+       emptyLine('abc<div><b><br></b></div>'),
+       emptyLine('abc<div><i><b><br>ghi</b></i></div>'),
+     ];
+     function emptyLine(html) {
+       host.innerHTML = html;
+       getSelection().collapse(host, 1);
+       document.execCommand('forwarddelete');
+       return host.innerHTML;
+     }`,
   );
   assert.deepEqual(out, [
     'abc<b>def</b><div data-at=""><b>ghi</b></div>',
@@ -96,6 +104,9 @@ test("a line that joins a block's ends at a <br> inside an inline element, which
     'abc<b>def</b>',
     // what is not editable is on its line whole, whatever breaks it holds
     'abc<b>d<span contenteditable="false">e<br>f</span>g</b>h',
+    // a break that begins an element leaves no empty copy of it
+    'abc',
+    'abc<br><div><i><b>ghi</b></i></div>',
   ]);
 });
 
