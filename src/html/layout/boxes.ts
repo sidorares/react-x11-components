@@ -1174,6 +1174,10 @@ export const SCROLL_BUTTON_OF = new WeakMap<Box, string>();
  * (`insideMarkerScroller`), whose build makes the group again.
  */
 const MARKER_GROUPS = new WeakMap<Box, Box>();
+/** The boxes that have a box of their element's beside them: its
+ *  `::scroll-button()`s or its `::scroll-marker-group`, which a build of the
+ *  element alone would leave where they are (`canRebuild`). */
+const HAS_BESIDE = new WeakSet<Box>();
 /** Whether any build has made a `::scroll-marker-group`, which nearly no
  *  document has: what keeps `insideMarkerScroller` from walking up. */
 let markerGroupsMade = false;
@@ -3917,6 +3921,9 @@ export function canRebuild(
   if (box.style.overlay === 'auto') return false;
   if (parent.kind !== 'block' && parent.kind !== 'flex') return false;
   if (insideMarkerScroller(el, firstBoxes)) return false;
+  // what it made beside itself goes with what is around it: a carousel whose
+  // class gave it its buttons kept them once the class was gone
+  if (HAS_BESIDE.has(box)) return false;
   const tag = tagOf(el);
   return tag !== 'html' && tag !== 'body';
 }
@@ -6006,7 +6013,7 @@ class Builder {
         this._children(el, box, style, childInFlex, el, key);
       }
       this._pseudo(el, 'after', style, box);
-      this._scrollButtons(el, style, into);
+      this._scrollButtons(el, style, box, into);
       this._scrollMarkers(el, style, box, into);
       if (
         this._options.transition &&
@@ -6556,7 +6563,12 @@ class Builder {
    * elements). Made whether or not the element scrolls, as Blink makes
    * them: what one does when pressed is to come.
    */
-  private _scrollButtons(el: Element, style: ComputedStyle, into: Box): void {
+  private _scrollButtons(
+    el: Element,
+    style: ComputedStyle,
+    box: Box,
+    into: Box,
+  ): void {
     const cascade = this._options.cascade;
     for (const which of SCROLL_BUTTONS) {
       const buttonStyle = cascade.scrollButtonStyleFor(el, which, style);
@@ -6574,6 +6586,7 @@ class Builder {
       button.pseudo = 'scroll-button';
       SCROLL_BUTTON_OF.set(button, which.slice('scroll-button-'.length));
       this._scrollButtonsMade = true;
+      HAS_BESIDE.add(box);
       GENERATED_FROM.set(button, el);
       into.append(button);
       placeInFlow(button, buttonStyle, into);
@@ -6631,6 +6644,7 @@ class Builder {
     group.pseudo = 'scroll-marker-group';
     GENERATED_FROM.set(group, el);
     MARKER_GROUPS.set(box, group);
+    HAS_BESIDE.add(box);
     markerGroupsMade = true;
     if (namesImages(groupStyle)) this._backgrounds.push(group);
     const visit = (at: Element): void => {
