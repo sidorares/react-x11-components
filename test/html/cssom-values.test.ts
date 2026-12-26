@@ -663,6 +663,21 @@ test('an An+B is read as CSS reads one: selectorText takes +1 and 0n + 0, and a 
   ]);
 });
 
+test('getComputedStyle answers ::picker(select) of any element by its rules, and no picker of anything but a select', async () => {
+  // WPT's css/cssom/getComputedStyle-pseudo-picker
+  const out = await inPage(
+    '<style>#d::picker(select) { background-color: rgb(0, 0, 255) }</style>' +
+      '<div id="d" style="background-color: rgb(9, 9, 9)"></div><div id="n"></div>',
+    `var d = document.getElementById('d'), n = document.getElementById('n');
+     return [getComputedStyle(d, '::picker(select)').backgroundColor,
+       getComputedStyle(n, '::PICKER( select )').backgroundColor]
+       .concat(['::picker()', '::picker(div)', '::picker( )', '::picker(select)a'].map(function (p) {
+         return getComputedStyle(d, p).length;
+       }));`,
+  );
+  assert.deepEqual(out, ['rgb(0, 0, 255)', 'rgba(0, 0, 0, 0)', 0, 0, 0, 0]);
+});
+
 test('an at-rule of a name CSS has not is no rule of a sheet, and insertRule takes none', async () => {
   // CSS Syntax 3, 9.2 (WPT's css/cssom/CSSStyleSheet-replace-parse-errors)
   const out = await inPage(
@@ -1110,6 +1125,19 @@ test("a table's client box is its wrapper's, its captions and its grid's border 
     [true, true, 0, 0, true, 40],
     [true, true, 0, 0, true, 28],
   ]);
+});
+
+test("a table's client box in a vertical flow is read in the page's axes", async () => {
+  // its size, on the page already, was turned a second time, and its width
+  // read as its height (WPT's css-tables/absolute-tables-001)
+  const out = await inPage(
+    '<div style="writing-mode:vertical-rl">' +
+      '<table id="t" style="border-spacing:0"><tr><td style="padding:0">' +
+      '<div style="width:40px;height:30px"></div></td></tr></table></div>',
+    `var t = document.getElementById('t');
+     return [t.clientWidth, t.clientHeight, t.offsetWidth, t.offsetHeight];`,
+  );
+  assert.deepEqual(out, [40, 30, 40, 30]);
 });
 
 test("an element's offsets are read in its own CSS pixels, its effective zoom taken off", async () => {
