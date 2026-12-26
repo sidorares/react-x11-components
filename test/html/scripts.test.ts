@@ -34110,6 +34110,45 @@ test("a frame's push clears the page's forward entries, each disposed, and the p
   );
 });
 
+test("a frame's location.replace() to a document with a script keeps its forward entries", async () => {
+  // WPT's entries-after-cross-document-replace-with-forward-entries
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="a.html"></iframe><p id="out"></p><script>' +
+      'var r = [], f = document.getElementById("f");' +
+      'function n() { return f.contentWindow.navigation; }' +
+      'function went(go) { return new Promise(function (done) {' +
+      '  f.onload = function () { setTimeout(done, 0); }; go(); }); }' +
+      'function said() { r.push(n().entries().map(function (e) { return e.url.split("/").pop(); }).join(",") + " " + n().currentEntry.index + " " + history.length); }' +
+      'window.onload = function () { setTimeout(async function () {' +
+      '  await went(function () { f.contentWindow.location = "b.html"; });' +
+      '  await went(function () { f.contentWindow.location = "c.html"; });' +
+      '  await went(function () { n().back(); });' +
+      '  said();' +
+      '  await went(function () { f.contentWindow.location.replace("d.html"); });' +
+      '  said();' +
+      '  await went(function () { n().forward(); });' +
+      '  said();' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}, 0); };' +
+      '</script>',
+    {
+      'a.html': '<!doctype html><p>a</p>',
+      'b.html': '<!doctype html><p>b</p>',
+      'c.html': '<!doctype html><p>c</p>',
+      'd.html': '<!doctype html><p>d</p><script>var d = 1;</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'a.html,b.html,c.html 1 3|a.html,d.html,c.html 1 3|a.html,d.html,c.html 2 3',
+    logs.join('\n'),
+  );
+});
+
 test("what a script run at a frame's window declares is that window's, and not the page's", async () => {
   // WPT's opening-the-input-stream/tasks and multiple-globals: run in a
   // function, a `var` and a function were gone, and a name only assigned the

@@ -1499,9 +1499,10 @@ export class ScriptRunner {
         if (typeof kept === 'string' && kept) {
           const given = JSON.parse(kept) as {
             entries: Omit<SessionRecord, 'scroll'>[];
+            index: number;
             replace: boolean;
           };
-          seedSession(session, given.entries, given.replace);
+          seedSession(session, given.entries, given.index, given.replace);
         }
       }
       // where a `location.replace()` sent the frame here, this document
