@@ -14544,7 +14544,18 @@ export class Cascade {
           // a `var()` with nothing to stand for it, or that stands for
           // something the property does not take, is invalid at
           // computed-value time, and the property as though `unset`
-          const raw = d.vars ? substituted(d) : d.value;
+          let raw = d.vars ? substituted(d) : d.value;
+          // a bare number one comes to in an attribute is a length in quirks
+          // mode, which reads it as a declaration's (WPT's
+          // css-var-on-length-attributes-quirk)
+          if (
+            raw !== null &&
+            this.quirks &&
+            c.origin === Origin.Presentation &&
+            SIZING_ATTRIBUTES.has(d.prop)
+          ) {
+            raw = svgAttributeLengths(raw);
+          }
           if (d.prop === 'font') {
             // a shorthand, which sets its longhands, or is `unset` where
             // a `var()` in it made it nothing
@@ -16556,6 +16567,20 @@ function compositionsOf(
   if (!written || written === 'replace') return [];
   return written.split(', ') as ('replace' | 'add' | 'accumulate')[];
 }
+
+/** The geometry properties whose attributes every bare number of is a
+ *  length. */
+const SIZING_ATTRIBUTES = new Set([
+  'x',
+  'y',
+  'width',
+  'height',
+  'cx',
+  'cy',
+  'r',
+  'rx',
+  'ry',
+]);
 
 /** An element's presentation attributes of a shape's properties that have
  *  a `var()` in them, as declarations to substitute, or null for none. One

@@ -3364,6 +3364,31 @@ metric(
 );
 
 metric(
+  'an SVG image of a fraction of a pixel is fitted at the size it is laid out at, and one a hair under a pixel is that pixel',
+  async () => {
+    // WPT's svg/as-image/sprite-sheet-fractional-size and svg/embedded/
+    // image-embedding-svg-with-near-integral-width
+    const svg = 'xmlns="http://www.w3.org/2000/svg"';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}img{display:block}</style>' +
+        '<img src="sheet.svg" style="width:412px;height:10.3px">' +
+        '<img src="near.svg" style="position:absolute;left:7.5px;top:20px">',
+      {
+        'sheet.svg': svgBytes(
+          `<svg ${svg} width="400" height="10" viewBox="0 0 400 10"><rect width="400" height="10" fill="#00ff00"/></svg>`,
+        ),
+        'near.svg': svgBytes(
+          `<svg ${svg} width="19.99999" height="10"><rect width="100%" height="10" fill="#0000ff"/></svg>`,
+        ),
+      },
+    );
+    await expectPixel(result.ctx, 1, 5, '#00ff00', { message: 'to its edge' });
+    // 7.5 to 27.5, each edge to the pixel after it
+    await expectPixel(result.ctx, 27, 25, '#0000ff', { message: 'a whole 20' });
+  },
+);
+
+metric(
   "a sprite's <use> of another document is of that one's address, and a document with no <svg> of its own holds a symbol",
   async () => {
     // SVG 2, 5.6; WPT's use-external-resource-nested-symbol, and
@@ -3844,6 +3869,20 @@ metric(
     await expectPixel(result.ctx, 30, 15, '#00aa00', {
       message: "its group's colour",
     });
+    // a bare number is a length of the attribute's in quirks mode alone
+    // (WPT's css-var-on-length-attributes-quirk)
+    for (const [doctype, ink] of [
+      ['<html>', '#00aa00'],
+      ['<!doctype html><html>', '#ffffff'],
+    ]) {
+      const { result: one } = await renderWithBytes(
+        doctype +
+          '<style>body{margin:0} svg{display:block} rect{--w:20}</style>' +
+          '<svg width="40" height="10"><rect width="var(--w)" height="10" fill="#00aa00"/></svg>',
+        {},
+      );
+      await expectPixel(one.ctx, 10, 5, ink, { message: doctype });
+    }
   },
 );
 

@@ -175,8 +175,14 @@ export function svgIntrinsics(el: Element, fontSize = 16): IntrinsicSize {
   // svg-intrinsic-size-007 and -zero-img-and-object). A width of 0 stays
   // one, and so does a height of 0 with no `viewBox`, in all three.
   if (height === 0 && width !== null && width > 0 && ratio > 0) height = null;
-  return { width, height, ratio };
+  return { width: laidOut(width), height: laidOut(height), ratio };
 }
+
+/** A size as an engine lays one out, to a sixty-fourth of a pixel: an image
+ *  99.99999 wide is 100 of them (WPT's
+ *  image-embedding-svg-with-near-integral-width). */
+const laidOut = (size: number | null): number | null =>
+  size === null ? null : Math.round(size * 64) / 64;
 
 /**
  * An image's natural size at a pixel density: its pixels over the density,
@@ -1627,6 +1633,7 @@ export class SvgDrawing {
    *  `<image>`'s, which an SVG image it shows is fitted by (SVG 2, 12.3.2);
    *  null for its root's own. */
   private _fit: string | null = null;
+  private _laid: readonly [number, number] | null = null;
   private _scheme: 'light' | 'dark' = 'light';
   /** The document's last node when a `<use>` was last looked up and its
    *  element not found: a streamed document may bring it yet, and has
@@ -2077,6 +2084,7 @@ export class SvgDrawing {
           opts,
         );
       } else {
+        const [lw, lh] = this._laid ?? [w, h];
         const fit = (this._fit ?? svgAttr(root, 'preserveAspectRatio') ?? '')
           .trim()
           .split(/\s+/);
@@ -2085,11 +2093,11 @@ export class SvgDrawing {
           view.draw(lent.ctx, x + zx, y + zy, w * zoom, h * zoom, opts);
         } else {
           const align = ALIGN.exec(fit[0] ?? '') ?? ['xMidYMid', 'Mid', 'Mid'];
-          const sx = w / box[2];
-          const sy = h / box[3];
+          const sx = lw / box[2];
+          const sy = lh / box[3];
           const s = fit[1] === 'slice' ? Math.max(sx, sy) : Math.min(sx, sy);
-          const dw = box[2] * s;
-          const dh = box[3] * s;
+          const dw = (box[2] * s * w) / lw;
+          const dh = (box[3] * s * h) / lh;
           view.draw(
             lent.ctx,
             x + zx + (w - dw) * AT[align[1]] * zoom,
@@ -2384,14 +2392,22 @@ export class SvgDrawing {
     /** What draws its filtered elements (`FilterPainter`), as an inline
      *  drawing's are drawn; none draws nothing of them. */
     filtered: FilterPainter | null = null,
+    /** The size it is laid out at, where `w` by `h` is that on the pixel
+     *  grid: its `viewBox` is fitted into the first and stretched to the
+     *  second. Fitted into the second, a sheet of 800 by 20 shown 804 by
+     *  20.1 was 804 by 20 and stood 2 pixels in from its edge (WPT's
+     *  sprite-sheet-fractional-size). */
+    laid: readonly [number, number] | null = null,
   ): void {
     if (this._failed || !(w > 0 && h > 0)) return;
     const own = this._ownPaint(w, h, scale, scheme);
     this._fit = fit;
+    this._laid = laid && laid[0] > 0 && laid[1] > 0 ? laid : null;
     try {
       this._drawOwn(ctx, x, y, w, h, scale, scheme, surface, own, filtered);
     } finally {
       this._fit = null;
+      this._laid = null;
     }
   }
 
