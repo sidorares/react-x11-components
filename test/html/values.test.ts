@@ -551,8 +551,7 @@ test('display: flow-root list-item is a list item that makes a formatting contex
       // in either order of its words, and with its outer one written
       '<span id="swapped" style="display:list-item flow-root"></span>' +
       '<span id="outer" style="display:block flow-root list-item"></span>' +
-      // and an inline one, an inline block whose marker is not drawn yet,
-      // which takes its ::first-letter: dropped, it stayed an inline box,
+      // and an inline one, an inline block with a marker, which takes its ::first-letter: dropped, it stayed an inline box,
       // which takes none (first-letter-exclude-inline-marker.html)
       '<style>#inline::first-letter{color:#008000}</style>' +
       '<span id="inline" style="display:inline flow-root list-item">ab</span>',
