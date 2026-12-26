@@ -23417,10 +23417,11 @@ export class HtmlViewNode extends Node {
     // CSS Tables 3's table wrapper box): what `offsetWidth` and
     // `offsetHeight` read, and as far as what it holds reaches past it
     if (box.kind === 'table' && tree) {
+      // on the page already (`_laidOutAt`)
       const all = this._laidOutAt(tree, box)?.all;
       if (all) {
-        const width = (turned ? all.height : all.width) / s;
-        const height = (turned ? all.width : all.height) / s;
+        const width = all.width / s;
+        const height = all.height / s;
         return {
           width,
           height,

@@ -1819,6 +1819,47 @@ test('a horizontal grid in a vertical flow is a frame of its own, which turns ba
   assert.deepStrictEqual([b.x - a.x, b.y - a.y], [30, 0]);
 });
 
+for (const mode of ['vertical-rl', 'vertical-lr']) {
+  test(`a horizontal table in a ${mode} flow is laid out in the page's axes, its rows down the page`, async () => {
+    // It was laid out in the axes of the flow around it, as a vertical one:
+    // its cells ran down the page, and its width, a vertical table's block
+    // size, grew to its cells' where a horizontal one's is what the table is
+    // (WPT's css-tables/absolute-tables-003 and -005, their numbers)
+    const { node } = await render(
+      '<style>body{margin:0}.cb{position:relative;height:200px;width:200px;' +
+        `writing-mode:${mode}}table{writing-mode:horizontal-tb;` +
+        'border-spacing:2px}td{padding:0}.abs{position:absolute;right:0}' +
+        '.abs td{border:1px solid}</style>' +
+        '<div class="cb"><table><tr><td id="a"><div style="width:30px;' +
+        'height:10px"></div></td><td id="b"><div style="width:40px"></div>' +
+        '</td></tr><tr><td id="c"></td></tr></table></div>' +
+        '<div class="cb"><table class="abs" id="w" style="width:50px"><tr>' +
+        '<td id="wc" style="width:100px"><div style="width:20px"></div></td>' +
+        '</tr></table></div>' +
+        '<div class="cb"><table class="abs" id="h" style="height:50px"><tr>' +
+        '<td style="height:100px"><div style="height:20px"></div></td></tr>' +
+        '</table></div>',
+    );
+    const el = view(node);
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    const [a, b, c] = ['a', 'b', 'c'].map(rect);
+    assert.deepStrictEqual(
+      [a.width, a.height, b.width, b.x - a.x, b.y - a.y],
+      [30, 10, 40, 32, 0],
+      'the cells of a row side by side',
+    );
+    assert.deepStrictEqual(
+      [c.x - a.x, c.y - a.y],
+      [0, 12],
+      'and the rows down',
+    );
+    const w = rect('w');
+    assert.deepStrictEqual([w.x, w.width, rect('wc').width], [150, 50, 46]);
+    const tall = rect('h');
+    assert.deepStrictEqual([tall.x, tall.width, tall.height], [192, 8, 108]);
+  });
+}
+
 test('vertical grid lanes run their lanes down the page and stack across it', async () => {
   const { node } = await render(
     '<style>body{margin:0}.l{display:grid-lanes;writing-mode:vertical-rl;' +

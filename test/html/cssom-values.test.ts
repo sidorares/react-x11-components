@@ -1038,6 +1038,19 @@ test("a table's client box is its wrapper's, its captions and its grid's border 
   ]);
 });
 
+test("a table's client box in a vertical flow is read in the page's axes", async () => {
+  // its size, on the page already, was turned a second time, and its width
+  // read as its height (WPT's css-tables/absolute-tables-001)
+  const out = await inPage(
+    '<div style="writing-mode:vertical-rl">' +
+      '<table id="t" style="border-spacing:0"><tr><td style="padding:0">' +
+      '<div style="width:40px;height:30px"></div></td></tr></table></div>',
+    `var t = document.getElementById('t');
+     return [t.clientWidth, t.clientHeight, t.offsetWidth, t.offsetHeight];`,
+  );
+  assert.deepEqual(out, [40, 30, 40, 30]);
+});
+
 test("an element's offsets are read in its own CSS pixels, its effective zoom taken off", async () => {
   // CSS Viewport 1, 5: a button `min-width: 200px` under `zoom: 2` is
   // 200 wide to a page (WPT's `css-sizing/button-min-width`), where it
