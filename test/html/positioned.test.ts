@@ -1591,7 +1591,12 @@ metric(
       'one a rule sizes',
     );
     // some of the box shows through the letters, and not all of it
-    const { data } = await result.ctx.getImageData(0, 240, 40, 40);
+    const data = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 240,
+      width: 40,
+      height: 40,
+    });
     let shown = 0;
     for (let i = 0; i < data.length; i += 4) if (data[i] < 128) shown += 1;
     assert.ok(shown > 100 && shown < 1500, `${shown} pixels of the letters`);
