@@ -8184,7 +8184,7 @@ export class HtmlViewNode extends Node {
         // and its scrollbars, where they take room: what the viewport's
         // always take is out of its units, so a document that uses one is
         // styled again where that moves, which its own styles decide
-        this._tree.classicBars = this._classicBars();
+        this._tree.classicBars = this._classicBars(lastQueried !== null);
         const room = viewportReserve(this._tree);
         if (
           room.width !== this._reserved.width ||
@@ -11288,7 +11288,7 @@ export class HtmlViewNode extends Node {
    *  room (`layout/gutters.ts`), or null where they are overlay ones: how
    *  thick they are, and what the root element says of the viewport's, which
    *  the pane that scrolls the document has. */
-  private _classicBars(): ClassicBars | null {
+  private _classicBars(keeps: boolean): ClassicBars | null {
     const props = this._props();
     if (props.scrollbars !== 'classic') return (this._classic = null);
     const was = this._classic?.viewport;
@@ -11299,6 +11299,7 @@ export class HtmlViewNode extends Node {
       thickness: Math.round(CLASSIC_BAR * s),
       thin: Math.round(CLASSIC_THIN_BAR * s),
       hidden: this._barsHidden,
+      keeps,
       viewport:
         props.viewportBars !== false &&
         // what scrolls it, or a view no window draws, which answers for one

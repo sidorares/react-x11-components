@@ -26,6 +26,10 @@ export interface ClassicBars {
   hidden(box: Box): OwnScrollbars;
   /** The viewport's, where something scrolls the document. */
   viewport: ViewportBars | null;
+  /** Whether a bar that shows stays: a layout after a container query was
+   *  answered from the one before, where a bar that went would answer it
+   *  the other way again (WPT's container-queries/auto-scrollbars). */
+  keeps: boolean;
 }
 
 /** The viewport's bars: what its root element says of them, and, kept from

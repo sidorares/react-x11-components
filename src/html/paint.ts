@@ -8416,7 +8416,15 @@ export function drawBars(
       });
     }
     for (const track of tracks) {
-      ctx.fillRect(track.x + ox, track.y + oy, track.width, track.height);
+      // on whole pixels, as a background beside it is
+      const x = Math.round(track.x + ox);
+      const y = Math.round(track.y + oy);
+      ctx.fillRect(
+        x,
+        y,
+        Math.round(track.x + ox + track.width) - x,
+        Math.round(track.y + oy + track.height) - y,
+      );
     }
   }
   ctx.fillStyle = inked(

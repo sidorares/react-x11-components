@@ -126,6 +126,29 @@ test("a box its content sizes has room for its bars as well, and a box's limits 
   assert.deepEqual(sizes(el, 'td'), [100, 60, 100 - BAR, 60 - BAR]);
 });
 
+test('a bar a container query is answered by stays, where without it the content overflows', async () => {
+  // WPT's container-queries/auto-scrollbars: with no bar the container is
+  // 100px and what is in it overflows, and with one it is 85px and does not
+  const { node } = await render(
+    '<style>body{margin:0}#s{height:100px;width:100px;overflow-y:auto}' +
+      '#c{container-type:inline-size}#in{height:110px}' +
+      '@container (max-width:99px){#in{height:50px}}</style>' +
+      '<div id="s"><div id="c"><div id="in"></div></div></div>',
+    400,
+    CLASSIC,
+  );
+  const el = view(node);
+  const now = () => [boxOf(el, 's').contentWidth, boxOf(el, 'in').height];
+  assert.deepEqual(now(), [100 - BAR, 50]);
+  const target = findById(el.document, 'in')!;
+  target.attribs.style = 'width:10px';
+  el.touchDocument([
+    { type: 'attributes', target, attributeName: 'style', oldValue: null },
+  ]);
+  await act();
+  assert.deepEqual(now(), [100 - BAR, 50], 'and after a change');
+});
+
 test('a ::-webkit-scrollbar says how thick a classic bar is', async () => {
   const { node } = await render(
     '<style>body{margin:0}#s{width:100px;height:100px;overflow:scroll}' +

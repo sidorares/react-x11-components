@@ -2063,7 +2063,8 @@ export function layoutDocument(
     // changed, and one goes only the first time, so that none goes on
     // coming and going (`settleBars`).
     for (let i = 0; tree.classicBars && i < BAR_PASSES; i += 1) {
-      const barred = settleBars(tree, result, viewportHeight, i === 0);
+      const drops = i === 0 && !tree.classicBars.keeps;
+      const barred = settleBars(tree, result, viewportHeight, drops);
       if (barred === null) break;
       const up = new Set<Box>();
       for (const box of barred) forgetSizesIn(box, up);
