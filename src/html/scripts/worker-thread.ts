@@ -908,6 +908,9 @@ const engine = new ScriptEngine(host.bridge, {
           mode: 'cors',
           credentials: init.credentials ?? 'same-origin',
           destination,
+          // an `import()` of a worker of an opaque origin is nobody's, where
+          // its own graph is its owner's
+          ...(dynamic && host.originless && { opaqueOrigin: true }),
           // a script, which Mixed Content blocks at each hop a redirect
           // makes from a worker of a secure context (Mixed Content 2, 4.3)
           ...(mixed && { blockInsecureHops: true }),
@@ -916,6 +919,13 @@ const engine = new ScriptEngine(host.bridge, {
         new AbortController().signal,
       );
       if (response.status < 200 || response.status >= 300) return null;
+      // a `data:` module is read whoever imports it (Fetch 4.1, main fetch:
+      // a data: URL goes to its scheme fetch before its mode is asked), by
+      // its own type
+      if (/^data:/i.test(asked)) {
+        const said = response.headers.find(([k]) => k === 'content-type');
+        return blobModuleAllowed(said?.[1] ?? '', type) ? response.body : null;
+      }
       // a module's exports are its importer's to read, so another origin's
       // has to say so, wherever its address came to
       const judged = judgeScript(
@@ -929,7 +939,10 @@ const engine = new ScriptEngine(host.bridge, {
           headers: response.headers,
         },
         asked,
-        host.origin,
+        // its own graph is fetched with its owner's settings for its client
+        // (HTML 8.1.4.2, "outside settings"), whatever origin the worker
+        // is of itself: a `data:` URL's worker's is none
+        dynamic ? host.origin : init.origin,
         'anonymous',
         true,
         type,

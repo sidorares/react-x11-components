@@ -394,6 +394,9 @@ interface Running {
   gpu: boolean;
   gpuInflight: SharedArrayBuffer;
   url: string;
+  /** What its channels are keyed by where its owner's origin is opaque and
+   *  is its own (`WorkerInit.opaque`). */
+  opaque?: string;
   sync: MessagePort;
   fetches: Map<number, AbortController>;
   /** Its WebTransport sessions, made the first time it opens one. */
@@ -797,6 +800,7 @@ export class PageWorkers implements PageWorkersLike {
       thread,
       up: started.up,
       url: init.url,
+      ...(init.opaque !== undefined && { opaque: init.opaque }),
       sync: port1,
       gpu: false,
       gpuInflight,
@@ -893,14 +897,16 @@ export class PageWorkers implements PageWorkersLike {
       }
       if ('blob' in m) {
         // a blob URL of the worker's own origin alone, whatever the thread
-        // names (File API 8.3, "resolve a blob URL"): an opaque origin's, a
-        // data: URL worker's among them, is no other's, and has its own
-        // realm's store and none of its page's
+        // names (File API 8.3, "resolve a blob URL"): a data: URL worker's
+        // is no other's, and has its own realm's store and none of its
+        // page's. An opaque owner's is a worker's that was made of one of
+        // its blobs, whose origin is that owner's (HTML 10.2.4), and what
+        // the page answers with is the owner's own
         let value: { type: string; base64: string } | null = null;
         if (
-          init.origin !== 'null' &&
-          !/^data:/i.test(init.url) &&
-          blobOrigin(m.blob) === init.origin
+          init.origin !== 'null'
+            ? !/^data:/i.test(init.url) && blobOrigin(m.blob) === init.origin
+            : /^blob:null\//i.test(init.url) && /^blob:null\//i.test(m.blob)
         ) {
           try {
             value = this._seams.blob?.(id, m.blob) ?? null;
@@ -1129,10 +1135,10 @@ export class PageWorkers implements PageWorkersLike {
     if (m.op === 'open') {
       // an opaque origin talks to itself alone, and what it is is decided
       // here, by the worker: a token its thread made is every thread's
-      // first host's
+      // first host's. One made of its owner's blob is of its owner's origin
       const key = m.origin
         ? `${m.origin} ${m.name}`
-        : `worker:${this._uid}:${id} ${m.name}`;
+        : `${running.opaque ?? `worker:${this._uid}:${id}`} ${m.name}`;
       const end: ChannelEnd = {
         id: m.id,
         tell: (channel, message) => {

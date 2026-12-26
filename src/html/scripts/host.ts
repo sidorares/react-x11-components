@@ -839,6 +839,9 @@ export interface WorkerInit {
   name: string;
   source: string | null;
   origin: string;
+  /** What an owner of an opaque origin keys its channels by, for a worker
+   *  made of one of its blobs, which is of the same origin. */
+  opaque?: string;
   /** Its owner's storage key (`DomHost.storageKey`), which its caches and,
    *  for a shared worker, which thread it connects to go by: its origin
    *  alone where its owner is first-party. */
@@ -12290,6 +12293,8 @@ export class DomHost {
           ...init,
           source: typeof b === 'string' ? b : null,
           origin: this._origin(),
+          ...(this.originless &&
+            typeof b === 'string' && { opaque: String(this._token) }),
           storage: this.storageKey(),
           secure: this._secureContext(),
           ...(!init.shared &&

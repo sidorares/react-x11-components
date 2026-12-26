@@ -77,6 +77,7 @@ import {
 import { serverTimingOf } from '../resource-timing.js';
 import type { ResourceClock } from '../resource-timing.js';
 import { integrityMatches } from './integrity.js';
+import { readDataUrl } from '../network.js';
 import { PageWorkers } from './workers.js';
 import { registryOf } from './sw-registry.js';
 import type { ServiceClient } from './sw-registry.js';
@@ -1222,6 +1223,19 @@ export class ScriptRunner {
       if (!this.host.csp.request({ url: request.url, destination })) {
         throw new TypeError('Failed to fetch');
       }
+    }
+    // no network has a `data:` URL, which a worker's module may import
+    if (/^data:/i.test(request.url)) {
+      const read = readDataUrl(request.url);
+      if (!read) throw new TypeError('Failed to fetch');
+      return {
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', read.type]],
+        body: new TextDecoder().decode(read.bytes),
+      };
     }
     const client =
       (id === undefined ? null : this._workerClients.get(id)) ??
