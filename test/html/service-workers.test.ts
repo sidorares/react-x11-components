@@ -142,6 +142,8 @@ async function show(
   network: HtmlNetwork,
   keeper: HtmlServiceWorkers,
   extra: HtmlScripts = {},
+  /** Whether more of it may come, so that its parse never ends. */
+  partial = true,
 ): Promise<Shown> {
   const doc = await network.html(url);
   const logs: string[] = [];
@@ -152,6 +154,7 @@ async function show(
     const net = useHtmlNetwork(doc.url, network);
     return h(Html, {
       source: doc.source,
+      partial,
       baseUrl: doc.url,
       ref: handle.ref,
       onResource: net.onResource,
@@ -479,13 +482,13 @@ test("a page hears its service worker's messages from after its DOMContentLoaded
   t.after(() => keeper.dispose());
   const network = new HtmlNetwork({ serviceWorkers: keeper });
   await installed(site, keeper, network);
-  const waits = await show(site.url('/waits'), network, keeper);
+  const waits = await show(site.url('/waits'), network, keeper, {}, false);
   assert.equal(
     await waits.text('out'),
     'init early:loaded second:loaded',
     waits.logs.join('\n'),
   );
-  const asks = await show(site.url('/asks'), network, keeper);
+  const asks = await show(site.url('/asks'), network, keeper, {}, false);
   assert.equal(
     await asks.text('out'),
     'init microtask early:asked after early second:asked after second',
