@@ -6994,10 +6994,12 @@ function alignmentLast(box: Box): number | null {
  * Chromium takes it: a row of empty cells of other borders, stretched to
  * the row, stood on the cell with the thinnest (WPT's
  * flex-align-baseline-table-001). Not the table's bottom: a table of
- * empty rows stands on its first one, and the rest hang below the line.
+ * empty rows stands on its first one, and the rest hang below the line. A
+ * first row of no cells at all gives its top, as in Chromium, however
+ * tall it is (WPT's css-tables baseline-table).
  */
 function tableBaseline(table: Box, last = false): number | null {
-  const { cells } = tableGrid(table);
+  const { rows, cells } = tableGrid(table);
   // its last baseline is its last row's, taken the same way
   let row = 0;
   if (last) for (const cell of cells) row = Math.max(row, cell.row);
@@ -7010,7 +7012,7 @@ function tableBaseline(table: Box, last = false): number | null {
     const b = cell.box;
     first ??= b.y + b.height - b.borderBottom;
   }
-  return first;
+  return first ?? (rows.length && !last ? rows[0].y : null);
 }
 
 /**
