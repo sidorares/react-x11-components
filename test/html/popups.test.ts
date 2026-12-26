@@ -898,6 +898,31 @@ test('a link whose target holds a newline and a < opens a tab with no name, as _
   assert.equal(s.popups.length, 0);
 });
 
+test('a link whose address is no URL sends its window nowhere, and its document stays', async () => {
+  // WPT's navigate-to-unparseable-url: the window's document was unloaded
+  // for it, and the host handed what no network can load
+  const s = await scene(
+    pressed(`
+      const w = window.open('${APP}one');
+      w.onload = () => {
+        w.onpagehide = () => console.log('left');
+        const a = w.document.createElement('a');
+        a.href = '${APP.slice(0, -1)}:notaport/two';
+        w.document.body.append(a);
+        a.click();
+        console.log('clicked', a.href);
+        setTimeout(() => console.log('stayed', w.location.href), 100);
+      };
+    `),
+    { [`${APP}one`]: page('') },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('stayed'), `${APP}one`);
+  assert.ok(!s.logs.some((l) => l.includes('left')), s.logs.join('\n'));
+  assert.ok(!s.requests.some((r) => r.includes('two')), s.requests.join(' '));
+});
+
 test('the host hears focus, and closing it by hand tells the opener', async () => {
   const s = await scene(
     pressed(`

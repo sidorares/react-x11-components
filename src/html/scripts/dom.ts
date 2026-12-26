@@ -62662,6 +62662,25 @@ export function installDom(
     return !!win && str(win.name) === target;
   };
 
+  /** Whether a link's address has a scheme and is no URL, which sends no
+   *  window anywhere (HTML 4.6.4, "follow the hyperlink", "if urlString is
+   *  failure, then return"). A relative one with nothing to resolve it
+   *  against is the host's to read, as it is written. */
+  const goesNowhere = (anchor: Any): boolean => {
+    const written =
+      anchor instanceof SVGAElement
+        ? str((anchor as Any).href.baseVal)
+        : str(anchor.getAttribute('href') ?? '');
+    if (!/^[\0- ]*[a-z][a-z0-9+.-]*:/i.test(written)) return false;
+    const doc = anchor.ownerDocument ?? document;
+    try {
+      encodingParse(written, str(doc.baseURI), doc);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
   const followLink = (anchor: Any, userInitiated: boolean): boolean => {
     if (!linkHasHref(anchor)) return true;
     // a link in a document no longer fully active, one its frame has
@@ -62758,6 +62777,7 @@ export function installDom(
           userInitiated,
         );
       }
+      if (goesNowhere(anchor)) return false;
       const href = address();
       if (keepsPlannedSubmission(anchor, framed.session, href)) return false;
       navigateTo(
@@ -62773,6 +62793,7 @@ export function installDom(
       );
       return false;
     }
+    if (goesNowhere(anchor)) return false;
     const s = sessionOfElement(anchor);
     const href = address();
     const went = navigateTo(s, href, pushOrReplace(s, href, false), {
