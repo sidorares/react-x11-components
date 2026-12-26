@@ -221,6 +221,83 @@ test('what a box the columns cut holds past its last piece is clipped in each co
   }
 });
 
+test('a box that clips its overflow in more than one column clips at the edges of its piece in each, with its corners where it has them', async () => {
+  const colours = async (markup: string, points: [number, number][]) => {
+    const { node, result } = await render(
+      `<style>body{margin:0;background:#ffffff}</style>${markup}`,
+    );
+    const n = view(node);
+    const { abs } = n as unknown as { abs: { x: number; y: number } };
+    const out: string[] = [];
+    for (const [x, y] of points) {
+      const at = { x: abs.x + x, y: abs.y + y, width: 1, height: 1 };
+      const [r, g, b] = await pixelsIn(result.ctx, at);
+      out.push([r, g, b].join());
+    }
+    return { n, out };
+  };
+  const [white, red, lime] = ['255,255,255', '255,0,0', '0,255,0'];
+  // WPT's css-break/clipping-001: 75px of the box at the foot of the first
+  // column and 75px at the top of the second, and one positioned in it
+  // that starts 25px above it and ends 25px below
+  const { n, out } = await colours(
+    '<div style="columns:2;gap:0;column-fill:auto;width:100px;height:100px">' +
+      '<div style="height:25px"></div><div style="position:relative;' +
+      'overflow:clip;height:150px"><div id="a" style="position:absolute;' +
+      'top:-25px;width:100%;height:200px;background:#00ff00"></div></div>' +
+      '</div>',
+    [
+      [25, 12],
+      [25, 30],
+      [25, 95],
+      [75, 5],
+      [75, 70],
+      [75, 87],
+    ],
+  );
+  assert.deepStrictEqual(out, [white, lime, lime, lime, lime, white]);
+  // and the pointer finds it where it shows
+  const over = (x: number, y: number) =>
+    n.elementAtPoint(x, y) === findById(n.document, 'a');
+  assert.deepStrictEqual(
+    [over(25, 12), over(25, 30), over(75, 70), over(75, 87)],
+    [false, true, true, false],
+  );
+  // WPT's css-break/rounded-clipped-border: the corners of the box are its
+  // first piece's at the top and its last's at the bottom
+  const round = await colours(
+    '<div style="columns:2;gap:0;column-fill:auto;width:200px;height:100px">' +
+      '<div style="overflow:clip;height:200px;border-radius:40px;' +
+      'background:#ff0000"><div style="height:200px;background:#00ff00">' +
+      '</div></div></div>',
+    [
+      [3, 3],
+      [97, 3],
+      [50, 3],
+      [2, 97],
+      [98, 97],
+      [102, 3],
+      [198, 3],
+      [103, 97],
+      [197, 97],
+      [150, 97],
+    ],
+  );
+  assert.deepStrictEqual(round.out, [
+    white,
+    white,
+    lime,
+    lime,
+    lime,
+    lime,
+    lime,
+    white,
+    white,
+    lime,
+  ]);
+  assert.ok(!round.out.includes(red), 'its own background shows nowhere');
+});
+
 test('what is positioned in a box that clips down the columns holds no columns past it, and draws no rule in them', async () => {
   // WPT's css-break/overflow-clip-024: an \`overflow: clip\` multicol box
   // two columns of 100px tall around a box positioned 4600px tall. What
