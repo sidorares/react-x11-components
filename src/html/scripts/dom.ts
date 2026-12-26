@@ -37456,9 +37456,14 @@ export function installDom(
       const focused = focusedIn(this);
       const seen = focused && retargetTo(focused, this);
       if (seen && seen.getRootNode() === this) return seen;
-      // the body, or the root of a document with none: an SVG document's
-      // `<svg>` (HTML 6.6.6)
-      return this.body ?? this.documentElement;
+      // the body, or the root of an XML document with none: an SVG one's
+      // `<svg>` (HTML 6.6.6). An HTML document with no body yet has null, as
+      // in every engine: a script in its head finds `activeElement` is
+      // `document.body` (WPT's focusing-disconnected-noop)
+      return (
+        this.body ??
+        (this.contentType === 'text/html' ? null : this.documentElement)
+      );
     }
     // the root, or in quirks mode the body where it scrolls nothing of
     // its own, and else nothing (CSSOM View 7)
