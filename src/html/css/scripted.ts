@@ -117,6 +117,16 @@ export class ScriptAnimations {
     return this._of.size > 0 && this._of.has(el);
   }
 
+  /** Whether anything in the tree under `root` has one. */
+  within(root: object): boolean {
+    for (const el of this._of.keys()) {
+      let at = (el as { parent?: object | null }).parent;
+      while (at && at !== root) at = (at as { parent?: object | null }).parent;
+      if (at) return true;
+    }
+    return false;
+  }
+
   /** An element's animations, or a pseudo-element's, in their composite
    *  order; null where it has none. */
   of(el: object, pseudo: string): readonly ScriptAnimation[] | null {
@@ -272,7 +282,14 @@ export function readEffect(
   }
   return {
     pseudo,
-    rule: { name: '', prefixed: false, frames, media: null, layer: null },
+    rule: {
+      name: '',
+      prefixed: false,
+      frames,
+      media: null,
+      layer: null,
+      script: true,
+    },
     timing,
   };
 }
@@ -287,6 +304,7 @@ export function readEffect(
  * names' code-point order.
  */
 function precedence(prop: string): number {
+  if (prop === 'all') return -1;
   return (
     (isShorthandProperty(prop) ? 0 : 2) + (isLogicalProperty(prop) ? 0 : 1)
   );
@@ -380,6 +398,8 @@ export function scriptProgress(
   directed: boolean;
   /** The current iteration, from 0; 0 where it has no effect. */
   iteration?: number;
+  /** The "before flag" an easing takes (`ease`), where it is set. */
+  before?: boolean;
   /** The active phase's bounds, in the animation's own time. */
   beforeActive: number;
   activeAfter: number;
@@ -442,8 +462,17 @@ export function scriptProgress(
       timing.direction === 'alternate-reverse' ? iteration + 1 : iteration;
     directed = turn === Infinity || turn % 2 === 0;
   }
-  const progress = ease(timing.easing, directed ? simple : 1 - simple);
-  return { progress, phase, directed, beforeActive, activeAfter, iteration };
+  const before = phase === (directed ? 'before' : 'after');
+  const progress = ease(timing.easing, directed ? simple : 1 - simple, before);
+  return {
+    progress,
+    phase,
+    directed,
+    beforeActive,
+    activeAfter,
+    iteration,
+    before,
+  };
 }
 
 /** Whether an easing's output only ever grows with its input, so that a
@@ -505,7 +534,7 @@ export function sampleScripts(
     if (now === null) {
       if (timing.fill !== 'forwards' && timing.fill !== 'both') continue;
       const rest = { ...timing, duration: 0, delay: 0, endDelay: 0 };
-      const { progress, iteration } = scriptProgress(rest, 0, false);
+      const { progress, iteration, before } = scriptProgress(rest, 0, false);
       if (progress === null) continue;
       willChange |= animatedWillChange(rule);
       (samples ??= []).push({
@@ -515,6 +544,7 @@ export function sampleScripts(
         duration: 0,
         forwards: true,
         left: 0,
+        ...(before ? { before } : {}),
         ...compositing(timing, iteration),
       });
       continue;
@@ -522,9 +552,16 @@ export function sampleScripts(
     const { rate } = animation;
     const moves = animation.running && rate !== 0;
     const local = animation.base + (moves ? (now - animation.at) * rate : 0);
+    const at = scriptProgress(timing, local, rate < 0);
     const { progress, phase, directed, beforeActive, activeAfter, iteration } =
-      scriptProgress(timing, local, rate < 0);
-    if (phase !== 'after' || progress !== null) {
+      at;
+    // current, with its active phase under way or ahead of it the way it
+    // plays, or in effect (Web Animations 1, 4.5.2 and 4.5.3)
+    if (
+      progress !== null ||
+      phase === 'active' ||
+      (phase === 'before' ? rate > 0 : rate < 0)
+    ) {
       willChange |= animatedWillChange(rule);
     }
     let left = 0;
@@ -559,6 +596,7 @@ export function sampleScripts(
       duration,
       forwards: directed === rate > 0,
       left,
+      ...(at.before ? { before: true } : {}),
       ...compositing(timing, iteration),
     });
   }

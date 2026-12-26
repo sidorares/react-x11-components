@@ -13,6 +13,9 @@ import {
   HtmlViewNode,
   preloadHtmlScripts,
 } from '../../src/html/index.js';
+import { HtmlSource } from '../../src/html/dom.js';
+import type { Element } from '../../src/html/dom.js';
+import { areaAt } from '../../src/html/image-map.js';
 import { FONTS } from './harness.js';
 
 afterEach(cleanup);
@@ -90,6 +93,63 @@ const BOXES =
   '<div id="a"><div id="c"></div></div><div id="b"></div>';
 const LOGS = (types: string[], at = 'document') =>
   `<script>for (const n of ${JSON.stringify(types)}) ${at}.addEventListener(n, (e) => console.log(n + '@' + (e.target.id || e.target.localName)), true);</script>`;
+
+test('the pointer passes over a field, a menu, a frame and a player of pointer-events: none, and over inert ones, to what is under them', async () => {
+  // each is mounted over the document, and took the press whatever the
+  // element said; WPT's pointer-events-none-skip-scroll-in-iframe
+  const p = await page(
+    '<style>body{margin:0}div{height:40px}input,select,iframe{display:block;box-sizing:border-box;margin:0;width:100px;height:40px;border:0}' +
+      '.off{pointer-events:none}</style>' +
+      '<div id="a"><input id="i" class="off"></div><div id="b"><select id="s" class="off"><option>x</select></div>' +
+      '<div id="c"><iframe id="f" class="off" srcdoc="<p>x"></iframe></div><div id="d" inert><input id="n"></div>' +
+      LOGS(['mousedown']) +
+      '<script>onmouseup = (e) => { if (e.clientX > 200) for (const e of [i, s, f, d]) e.className = "", e.inert = false; };</script>',
+  );
+  const pressed = async () => {
+    p.log.length = 0;
+    for (const y of [20, 60, 100, 140]) {
+      await p.move(50, y);
+      await p.press();
+      await p.release();
+    }
+    return p.log.join(' ');
+  };
+  assert.equal(
+    await pressed(),
+    'mousedown@a mousedown@b mousedown@c mousedown@body',
+  );
+  // and the class taken off, which moves and paints nothing
+  await p.move(300, 20);
+  await p.press();
+  await p.release();
+  assert.equal(await pressed(), 'mousedown@i mousedown@s mousedown@n');
+});
+
+test('a user’s click runs the microtasks one listener queued before the next listener, and before its default action', async () => {
+  // HTML 8.1.4.4, "clean up after running script": the stack is empty once
+  // each callback of the user's event returns. A click a script makes has
+  // the script under it, and its microtasks wait for the script
+  const p = await page(
+    '<style>body{margin:0}form{height:100px;margin:0}button{width:100px;height:100px}</style>' +
+      '<form id="f"><button id="b"></button></form><script>' +
+      'var r = [], b = document.getElementById("b"), f = document.getElementById("f");' +
+      'function on(at, name) { at.addEventListener("click", function () {' +
+      '  r.push(name);' +
+      '  Promise.resolve().then(function () { r.push(name + " promise " + (window.event && window.event.type)); });' +
+      '}); }' +
+      'on(b, "button"); on(f, "form");' +
+      'f.addEventListener("submit", function (e) { e.preventDefault(); r.push("submit"); console.log(r.join(", ")); r = []; });' +
+      'b.click();' +
+      '</script>',
+  );
+  await p.move(20, 20);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, [
+    'button, form, submit',
+    'button promise undefined, form promise undefined, button, button promise click, form, form promise click, submit',
+  ]);
+});
 
 test('the boundary events go to what is under the pointer, the pointer’s before the mouse’s, and then the move', async () => {
   const p = await page(
@@ -244,6 +304,93 @@ test('a promise a lostpointercapture listener settles runs before the capture go
   await p.move(60, 160);
   await p.release();
   assert.deepEqual(p.log, ['gotpointercapture@c', 'lostpointercapture@c']);
+});
+
+test('a capture is kept through a moveBefore, and lost by a removal that puts its element straight back', async () => {
+  // Pointer Events 3, 10.5; WPT's dom/nodes/moveBefore/pointer-events
+  const p = await page(
+    BOXES +
+      `<div id="to"></div><script>
+        const has = () => c.hasPointerCapture(at), said = [];
+        let at = 0;
+        c.addEventListener('pointerdown', (e) => {
+          at = e.pointerId;
+          c.setPointerCapture(at);
+          to.moveBefore(c, null);
+          said.push(has());
+          a.append(c);
+          said.push(has());
+          c.setPointerCapture(at);
+          document.body.append(a);
+          said.push(has(), c.isConnected);
+          c.setPointerCapture(at);
+          said.push(has());
+          console.log(said.join(' '));
+        });
+      </script>`,
+  );
+  await p.move(20, 20);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, ['true false false true true']);
+});
+
+test('an element taken out as it hears it has the capture loses it at once, which the document hears before anything else of the pointer’s', async () => {
+  // Pointer Events 3, 10.5; WPT's
+  // pointerevent_lostpointercapture_for_disconnected_node
+  const p = await page(
+    BOXES +
+      LOGS([
+        'pointerover',
+        'pointermove',
+        'gotpointercapture',
+        'lostpointercapture',
+      ]) +
+      `<script>
+        const c = document.getElementById('c');
+        document.getElementById('b').addEventListener('pointerdown', (e) => c.setPointerCapture(e.pointerId));
+        c.addEventListener('gotpointercapture', () => c.remove());
+      </script>`,
+  );
+  await p.move(50, 150);
+  await p.press();
+  p.log.length = 0;
+  await p.move(55, 155);
+  await p.release();
+  assert.deepEqual(p.log, [
+    'pointerover@c',
+    'gotpointercapture@c',
+    'lostpointercapture@undefined',
+    'pointerover@b',
+    'pointermove@b',
+  ]);
+});
+
+test('what a page awaited a pointerup for runs before the boundary events of the same release', async () => {
+  // HTML 8.1.4.4: the checkpoint after each listener, the stack empty (WPT's
+  // pointerevent_boundary_events_in_capturing)
+  const p = await page(
+    BOXES +
+      LOGS(['pointerdown', 'mousedown', 'pointerup', 'pointerout', 'mouseup']) +
+      `<script>
+        const b = document.getElementById('b'), c = document.getElementById('c');
+        b.addEventListener('pointerdown', (e) => { c.setPointerCapture(e.pointerId); Promise.resolve().then(() => console.log('down')); });
+        c.addEventListener('pointerup', () => Promise.resolve().then(() => console.log('up')));
+      </script>`,
+  );
+  await p.move(50, 150);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, [
+    'pointerdown@b',
+    'down',
+    'mousedown@b',
+    'pointerout@b',
+    'pointerup@c',
+    'up',
+    'mouseup@c',
+    'pointerout@c',
+  ]);
 });
 
 test('a stroke dragged off the window goes on being told, and its release ends it', async () => {
@@ -439,6 +586,44 @@ test('an image’s map is what a pointer over the image is over', async () => {
   assert.equal(p.log[0], 'pointerover@i');
 });
 
+test('an area’s coordinates are HTML’s list of numbers: apart by white space, commas and semicolons alone, and a polygon holds its edges', () => {
+  // HTML 2.3.4.5 and 4.8.15.1; WPT's area-coords
+  const hits = (shape: string, coords: string, x: number, y: number) => {
+    const source = new HtmlSource();
+    source.setSource('<img usemap="#x"><map name="x"><area></map>', true);
+    const [img, map] = source.document.children as Element[];
+    Object.assign((map.children[0] as Element).attribs, { shape, coords });
+    return areaAt(img, source.document, x, y) === map.children[0];
+  };
+  for (const [coords, holds] of [
+    ['2,2,10,10', true],
+    ['2;2 10\t10', true],
+    [',,2;,;2,;,10 \r\n10;;', true],
+    ["='2,2,10,10' ", true],
+    ['2in,2in,10cm,10cm', true],
+    // a letter ends its number, and what is after it is no other
+    ['2a2b20c20,2,10,10', true],
+    ['2\v2\v10\v10', false],
+    ['2\u20002\u200010\u200010', false],
+    ['2,2,10ls/holidays/10/Canary+Islands', false],
+    ['2,,10,10', false],
+  ] as const) {
+    assert.equal(hits('rect', coords, 3, 3), holds, coords);
+    assert.equal(hits('rect', coords, 11, 9), false, coords);
+  }
+  const triangle = '100,100,120,100,100,120,300,';
+  assert.deepEqual(
+    [
+      [101, 101],
+      [119, 101],
+      [100, 100],
+      [118, 118],
+      [121, 99],
+    ].map(([x, y]) => hits('poly', triangle, x, y)),
+    [true, true, true, false, false],
+  );
+});
+
 test('offsets are from the target’s padding edge, through what turns it, and held as they were told', async () => {
   const p = await page(
     `<style>body{margin:0}#a{position:absolute;left:40px;top:20px;width:100px;height:100px;border:5px solid red;padding:3px;transform:scale(2);transform-origin:0 0}</style>
@@ -493,6 +678,9 @@ test('a key in a field is a keydown, a keypress, a beforeinput, a textInput and 
   );
   await p.step();
   await p.step();
+  // the script's own, which moved the caret from the start of the text
+  assert.deepEqual(p.log, ['select,,,,,,,,true']);
+  p.log.length = 0;
   await p.key(0x63);
   assert.deepEqual(p.log, [
     'keydown,,,c,KeyC,67,0,0,true',
@@ -986,6 +1174,39 @@ test("a mouse's events at what a disabled control holds stop there, and a pointe
       `${control}, its middle button`,
     );
   }
+});
+
+test('a disabled fieldset hears a click, a script’s and a mouse’s, and so does what holds it', async () => {
+  // no engine takes a fieldset for the disabled control HTML 4.10.18.5 keeps
+  // a click from (WPT's fieldset-event-propagation.tentative)
+  const p = await page(
+    '<style>body{margin:0}fieldset{width:200px;height:100px;margin:0;padding:0;border:0}' +
+      'fieldset>*{display:block;width:100px;height:40px}</style>' +
+      '<div id="around"><fieldset id="f" disabled><div id="in">x</div><button id="b">x</button></fieldset></div>' +
+      '<script>for (const id of ["around", "f", "in", "b"])' +
+      '  document.getElementById(id).addEventListener("click", () => console.log(id));</script>',
+  );
+  await p.move(20, 20);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, ['in', 'f', 'around'], 'what it holds, clicked');
+  p.log.length = 0;
+  await p.move(150, 20);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, ['f', 'around'], 'the fieldset itself');
+  p.log.length = 0;
+  await p.move(20, 60);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, [], 'a button it disables');
+  const q = await page(
+    '<div id="around"><fieldset id="f" disabled><div id="in">x</div><button id="b">x</button></fieldset></div>' +
+      '<script>for (const id of ["around", "f", "in", "b"])' +
+      '  document.getElementById(id).addEventListener("click", () => console.log(id));' +
+      'for (const id of ["in", "f", "b"]) document.getElementById(id).click();</script>',
+  );
+  assert.deepEqual(q.log, ['in', 'f', 'around', 'f', 'around']);
 });
 
 test("click() on an input with a picker spends the user's activation", async () => {

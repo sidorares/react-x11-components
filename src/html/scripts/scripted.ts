@@ -82,6 +82,7 @@ import type { HtmlStorage } from '../storage.js';
 import type { MediaEventHandler } from '../media.js';
 import { expectsNoLinkedResources } from '../speculate.js';
 import { speculationRefused, throughWorker, useScripts } from './hook.js';
+import type { ScriptProps } from './hook.js';
 import type { DocumentHop } from './coop.js';
 import { embedderPolicyOf } from './coop.js';
 import { trustworthy } from '../fetch-metadata.js';
@@ -95,7 +96,7 @@ import type { AbortSignalLike } from './platform.js';
 import type { ScriptsOptions, ViewLink } from './runner.js';
 import type { FrameContext } from './frames.js';
 import type { HtmlSessionHistory } from './session.js';
-import { linkOpener, linkTarget, navigableFor } from './target.js';
+import { linkClicked, linkOpener, linkTarget, navigableFor } from './target.js';
 
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 declare const performance: { now(): number };
@@ -533,6 +534,24 @@ export interface HtmlScripts {
    *  own. Default true. */
   workers?: boolean;
   /**
+   * `'concrete'` says this process may give a page the cross-origin isolated
+   * capability: `crossOriginIsolated` true, and a `SharedArrayBuffer` or a
+   * shared `WebAssembly.Memory` that crosses to a worker or a frame, for a
+   * page whose response asks for it (`Cross-Origin-Opener-Policy:
+   * same-origin` with a `Cross-Origin-Embedder-Policy`, over a secure
+   * context). Default: none, and such a page has the `SharedArrayBuffer`
+   * constructor and `crossOriginIsolated` false.
+   *
+   * Two threads that share memory are a clock fine enough to read what is in
+   * the process's memory by (Spectre), so this is a statement about the
+   * process and not about the page: that it holds nothing — no cookie, no
+   * key, no other site's document, none of the application's own secrets —
+   * of anyone who has not agreed to be read. An application that shows a
+   * page in its own process should not say it, and nor does the example
+   * browser (docs/prd-cross-origin-isolation.md). On Bun it does nothing.
+   */
+  crossOriginIsolation?: 'concrete';
+  /**
    * What a page's `WebTransport` sessions are carried over: a session's
    * QUIC connection and HTTP/3 CONNECT, its datagrams and its streams'
    * bytes (`HtmlWebTransport`). Default: none, and every session fails,
@@ -781,6 +800,9 @@ export interface InternalHtmlProps extends HtmlProps {
   /** The scheme a frame's document is told the reader prefers, its
    *  `<iframe>`'s (`RootLook.preferredScheme`). */
   _preferredScheme?: 'light' | 'dark';
+  /** False where the viewport shows no classic scrollbars whatever its
+   *  document says: an `<iframe scrolling="no">`'s. */
+  _viewportBars?: false;
   /** The `<iframe>` a frame's document is drawn in (`Cascade.frameElement`). */
   _frameElement?: Element;
   /** The origin of the document the `<iframe>` is in, which a document's
@@ -834,7 +856,7 @@ export interface InternalHtmlProps extends HtmlProps {
   _linksAlone?: boolean;
   /** Whether an `<object>` or an `<embed>` shows its document as it stands,
    *  over its box (`HtmlViewProps.framed`). */
-  _framed?: (element: Element) => boolean;
+  _framed?: ScriptProps['framed'];
 }
 
 /** What the element `<Html>` draws with is, for the defaults: a node of
@@ -1086,6 +1108,7 @@ export function useScriptedHtml(
     userAgent: config.userAgent ?? HTML_USER_AGENT,
     language: config.language ?? runtimeLanguage(),
     globalPrivacyControl: config.globalPrivacyControl === true,
+    crossOriginIsolation: config.crossOriginIsolation,
     get charset() {
       return latest.current.props.charset;
     },
@@ -1147,11 +1170,11 @@ export function useScriptedHtml(
         const ask = latest.current.props.onResource;
         const owner = element ?? rootElement(handle.document);
         if (!ask || !owner) return null;
-        // the encoding its element names as it is fetched, not as it lands,
-        // else its document's (HTML 4.12.1.1, "prepare the script element",
-        // step 21): a frame's own, where a frame's script is asked for here
+        // the encoding its element named as it was prepared, else its
+        // document's (HTML 4.12.1.1, "prepare the script element", step 21):
+        // a frame's own, where a frame's script is asked for here
         const charset =
-          owner.attribs.charset || encoding || latest.current.props.charset;
+          encoding || owner.attribs.charset || latest.current.props.charset;
         // a module, imported or not, is UTF-8, whatever the response names
         // (HTML's "fetch a single module script")
         const utf8 = !!type || !element || scriptTypeOf(element) === 'module';
@@ -1262,6 +1285,7 @@ export function useScriptedHtml(
         animate: p.animate,
         reducedMotion: p.reducedMotion,
         selectionColor: p.selectionColor,
+        scrollbars: p.scrollbars,
         onPickFiles: p.onPickFiles,
       },
     };
@@ -1354,10 +1378,7 @@ export function useScriptedHtml(
   const onLink = useCallback(
     (href: string, ev: X11MouseEvent<DrawnNode>) => {
       const document = handle.document;
-      let link = handle.elementAt(ev.x, ev.y);
-      while (link && link.name !== 'a' && link.name !== 'area') {
-        link = link.parent?.type === 'tag' ? (link.parent as Element) : null;
-      }
+      const link = linkClicked(ev, (x, y) => handle.elementAt(x, y));
       const target = linkTarget(link, document);
       const to = navigableFor(document, target);
       if (typeof to !== 'string' && scripts.navigateFrame) {

@@ -123,6 +123,7 @@ import type { FontFaceInit, FontFaceRule } from './css/parse.js';
 import type { ComputedStyle } from './css/style.js';
 import type { ResourceRequest, ResourceResult } from './resources.js';
 import { isWoff2, readWoff2 } from './woff2.js';
+import { hasTable } from './font-tables.js';
 
 /** What the cascade asks of the document's families (`Cascade`). */
 export interface FontFamilies {
@@ -133,6 +134,9 @@ export interface FontFamilies {
   /** A list `map` came to is wanted upright at the regular weight: what a
    *  drawing's rule names for its text, which no computed style holds. */
   want?(mapped: string): void;
+  /** Whether a `font-family` or a `font`, as it is written, may name a
+   *  family of the document's: cheaply, and yes for more than do. */
+  mayName?(written: string): boolean;
 }
 
 /** A `@font-face` rule, and the element whose sheet declared it — the one a
@@ -334,6 +338,8 @@ export class WebFonts implements FontFamilies {
   private _primaries = new Map<string, string>();
   /** A list's families, each as the list from it on (`fallbacks`). */
   private _fallbacks = new Map<string, readonly string[]>();
+  /** What `unscaled` came to, by list. */
+  private _unscaled = new Map<string, string | null>();
   /** Whether any loaded group has a `unicode-range` (`forText`); null for
    *  not yet asked since the faces changed. */
   private _ranged: boolean | null = null;
@@ -515,6 +521,16 @@ export class WebFonts implements FontFamilies {
     // the ranges are new, and so is what they cover
     if (this._text !== null) this._measure(this._text, true);
     this._forget();
+  }
+
+  mayName(written: string): boolean {
+    if (!this._families.size) return false;
+    const text = written.toLowerCase();
+    for (const name of this._families.keys()) {
+      // an escape in it is not read here, and may spell any
+      if (text.includes(name) || text.includes('\\')) return true;
+    }
+    return false;
   }
 
   map(list: string): string {
@@ -777,6 +793,33 @@ export class WebFonts implements FontFamilies {
     return known;
   }
 
+  /**
+   * A family list — one `map` made — without the families a `size-adjust`
+   * sets at another size than the text, or null where it has none: what a
+   * character none of the list's faces has is looked for a font by, since
+   * the descriptor is the face's own (CSS Fonts 5, 4.11) and scales no font
+   * the engine falls back to.
+   */
+  unscaled(list: string): string | null {
+    let known = this._unscaled.get(list);
+    if (known === undefined) {
+      const scales = (face: Face): boolean =>
+        face.state === 'ready' && (face.rule.sizeAdjust ?? 1) !== 1;
+      const names = list.split(',').map((n) => n.trim());
+      const kept = names.filter((name, i) => {
+        const at = this._groups.get(name);
+        if (at?.faces.some((f) => f.name === name && scales(f))) return false;
+        // a `local()`'s system family, which the name after it marks
+        const next = this._groups.get(names[i + 1]);
+        return !next?.faces.some((f) => f.local === name && scales(f));
+      });
+      known =
+        kept.length === names.length ? null : kept.join(', ') || this._fallback;
+      this._unscaled.set(list, known);
+    }
+    return known;
+  }
+
   /** Whether any loaded family's faces are for a `unicode-range`: whether
    *  `forText` has anything to leave out. */
   get ranged(): boolean {
@@ -951,7 +994,9 @@ export class WebFonts implements FontFamilies {
    * 700: Gmail declares its family at 400, 500 and 700, each the same
    * variable file, and on macOS every one of them was its file's regular.
    * Only where a browser would embolden the face instead (`emboldened`) is
-   * a single weight left as the engine sets it.
+   * a single weight left as the engine sets it, and under
+   * `font-synthesis-weight: none` a browser would not (WPT's
+   * matching/style-ranges-over-weight-direction).
    * The width is said wherever the file has the axis and the value is not
    * its default, since no engine moves it: a rule's `auto` clamps it to
    * nothing narrower than the file's own range, as `auto` has it (4.4).
@@ -964,14 +1009,19 @@ export class WebFonts implements FontFamilies {
     /** An oblique's angle, in degrees, where the slant is one: what a face
      *  with a `slnt` axis is set at (`variationsOf`). */
     angle: number | null = null,
+    /** False under `font-synthesis-weight: none`, which makes no bold of a
+     *  face declared at a lighter weight (`emboldened`). */
+    emboldens = true,
   ): FaceSetting | null {
     if (!this.active) return null;
     let byFace = this._settings.get(list);
     if (!byFace) this._settings.set(list, (byFace = new Map()));
     // the upright and the italic by the weight's sign, as most runs ask;
-    // an oblique, or an italic that takes no oblique face, by its name
-    const slanted =
-      italic === true || italic === 'italic'
+    // an oblique, or an italic that takes no oblique face, by its name, and
+    // so is a run no bold is made for
+    const slanted = !emboldens
+      ? `${italic}|${weight}|${angle}|none`
+      : italic === true || italic === 'italic'
         ? -weight
         : italic === false || italic === 'normal'
           ? weight
@@ -995,7 +1045,14 @@ export class WebFonts implements FontFamilies {
       );
       if (face) {
         const family = face.name === first ? list : leading(face.name, list);
-        const variations = variationsOf(face, weight, stretch, italic, angle);
+        const variations = variationsOf(
+          face,
+          weight,
+          stretch,
+          italic,
+          angle,
+          emboldens,
+        );
         const metrics = metricsOf(face.rule);
         const features = face.rule.features ?? null;
         if (family !== list || variations || metrics || features) {
@@ -1371,6 +1428,7 @@ export class WebFonts implements FontFamilies {
     this._spaceless = null;
     this._primaries.clear();
     this._fallbacks.clear();
+    this._unscaled.clear();
     this._ranged = null;
     this._rangedIn.clear();
     this._fileHas.clear();
@@ -1420,6 +1478,10 @@ export class WebFonts implements FontFamilies {
         : 0;
     if (from === 0) this._seen.clear();
     const seen = this._seen;
+    // a family's first available font is the one whose range has the space
+    // (CSS Fonts 4, 5.1), and holds its lines open whether or not a space
+    // is drawn: one at a line's start is collapsed out of the text
+    if (text) seen.add(0x20);
     const size = seen.size;
     for (let i = from; i < text.length; i += 1) {
       const code = text.charCodeAt(i);
@@ -1692,6 +1754,11 @@ export class WebFonts implements FontFamilies {
   /** A face arrived, or will not. Either way the boxes are built again: an
    *  arrival changes the lists, and a failure has the next face asked for,
    *  by a family that has to be asked again to ask it. */
+  /** Whether the document declares a family of its own. */
+  get any(): boolean {
+    return this._families.size > 0;
+  }
+
   /** Whether a face is on its way: asked for, and not yet registered or
    *  given up on (`HtmlViewNode`'s `onLoaded`). */
   get loading(): boolean {
@@ -1859,10 +1926,11 @@ export function variationsOf(
   stretch: number,
   italic: boolean | Slant = false,
   angle: number | null = null,
+  emboldens = true,
 ): Variations | null {
   const range = ranged(face);
   const wght =
-    range && !emboldened(face, weight)
+    range && !(emboldens && emboldened(face, weight))
       ? Math.max(range[0], Math.min(weight, range[1]))
       : undefined;
   let wdth: number | undefined;
@@ -2045,6 +2113,8 @@ function emboldened(face: Face, weight: number): boolean {
 interface OpenedFace {
   variationAxes?: Record<string, { min: number; default: number; max: number }>;
   variation?(settings: Record<string, number>): unknown;
+  /** A glyph's outline, which an engine that draws through it fills. */
+  outline?(glyph: number, size: number): unknown;
 }
 
 /** The axes a style moves without naming one: ntk sets `wght` from the
@@ -2064,6 +2134,10 @@ const DRIVEN_AXES = ['wght', 'wdth', 'opsz', 'slnt', 'ital'];
  * so the throw came out of the first layout in the family, at whatever
  * weight was not the file's default.
  *
+ * And a face of CFF outlines is asked for one glyph's, since they are all in
+ * one table: where fontkit cannot decode it, as a small CJK subset fontTools
+ * wrote is, every glyph throws as it is drawn, out of the document's paint.
+ *
  * Only an engine that draws through the face is asked. CoreText and
  * DirectWrite move an axis themselves, and the face react-x11 opens there
  * is fontkit's, for an application to read: what it cannot do says nothing
@@ -2074,6 +2148,8 @@ export function refusal(
   font: OpenedFace,
   family: string,
 ): string | null {
+  const unread = outlinesUnread(font);
+  if (unread !== null && instantiates(app, family)) return unread;
   const axes = font.variationAxes;
   if (!axes || typeof font.variation !== 'function') return null;
   const settings: Record<string, number> = {};
@@ -2091,6 +2167,19 @@ export function refusal(
     return instantiates(app, family)
       ? String((error as Error)?.message ?? error)
       : null;
+  }
+}
+
+/** Why no glyph of a face of CFF outlines can be drawn, or null where its
+ *  first can, or its outlines are of another kind. */
+function outlinesUnread(font: OpenedFace): string | null {
+  if (typeof font.outline !== 'function') return null;
+  if (!hasTable(font, 'CFF ') && !hasTable(font, 'CFF2')) return null;
+  try {
+    font.outline(0, 16);
+    return null;
+  } catch (error) {
+    return String((error as Error)?.message ?? error);
   }
 }
 

@@ -119,11 +119,11 @@ parts.
 - [Popups](prd-popups.md) — implemented: why a window with an opener runs in
   its opener's process, what a window reference answers across origins,
   `noopener` and names, blocking, and what is left out.
-- [Cross-origin isolation](prd-cross-origin-isolation.md) — design: when
-  `crossOriginIsolated` and shared memory across threads can be true, what
-  a tab's process holds that rules it out today, the conformance runner as
-  the one host that may grant it now, the WPT tests it would unlock, and the
-  order of work.
+- [Cross-origin isolation](prd-cross-origin-isolation.md) — partly
+  implemented: when `crossOriginIsolated` and shared memory across threads
+  can be true, a host's grant that turns them on (the conformance runner's
+  alone), what a tab's process holds that rules it out in the example
+  browser, and the order of the work left.
 - [Scripts in the browser example](prd-html-scripts.md) — investigation:
   a page's JavaScript in a hardened `node:vm` context in the tab's pane,
   with a DOM facade bridged by id to `<Html>`'s own tree. It covers what

@@ -100,6 +100,40 @@ test('a resizable ArrayBuffer stays resizable, as far as it may grow, cloned her
   assert.deepEqual(logs, ['here 4,64,true,7', 'back 4,64,true,7', 'done']);
 });
 
+test('a view that tracks a resizable buffer still tracks its copy, and a view out of bounds, or a detached buffer, is a DataCloneError, here and sent to a worker', async () => {
+  // WPT's structured-clone battery: a transferred length-tracking view came
+  // back fixed at its length, and the other two threw a TypeError
+  const VIEWS =
+    'function tracking() { var b = new ArrayBuffer(16, { maxByteLength: 64 }); return [new Uint8Array(b), new DataView(b), new Uint8Array(b, 0, 8)]; }' +
+    'function grown(vs) { vs[0].buffer.resize(32); return vs.map(function (v) { return v.byteLength; }).join(","); }' +
+    'function refused(f) { try { f(); return "taken"; } catch (e) { return e.name; } }';
+  const logs = await page(
+    '<script>' +
+      VIEWS +
+      'var oob = new ArrayBuffer(16, { maxByteLength: 64 }); var ta = new Uint8Array(oob, 8); var dv = new DataView(oob, 8); oob.resize(0);' +
+      'var gone = new ArrayBuffer(4); structuredClone(gone, { transfer: [gone] });' +
+      'console.log("here " + grown(structuredClone(tracking())) + " " + [function () { structuredClone(ta); }, function () { structuredClone(dv); }, function () { structuredClone(gone, { transfer: [gone] }); }].map(refused).join(","));' +
+      'var w = new Worker("worker.js");' +
+      'w.onmessage = function (e) { console.log("back " + grown(e.data)); console.log("done"); };' +
+      'var sent = tracking(); w.postMessage(sent, [sent[0].buffer]);' +
+      'console.log("sent " + sent[0].buffer.byteLength + " " + refused(function () { w.postMessage(ta); }));' +
+      '</script>',
+    {
+      'worker.js': 'self.onmessage = function (e) { postMessage(e.data); };',
+    },
+  );
+  const want = '32,32,8';
+  // `ArrayBuffer.prototype.transfer` is Node 21's: on Node 20 nothing
+  // detaches a page's buffer, so a transferred one is a copy
+  const detaches = 'transfer' in ArrayBuffer.prototype;
+  assert.deepEqual(logs, [
+    `here ${want} DataCloneError,DataCloneError,${detaches ? 'DataCloneError' : 'taken'}`,
+    `sent ${detaches ? 0 : 16} DataCloneError`,
+    `back ${want}`,
+    'done',
+  ]);
+});
+
 test('an Error and a DOMException keep their kind, name and message, cloned here and sent to a worker', async () => {
   // a DOMException's message is its prototype's getter's, never its own
   const SAID =
