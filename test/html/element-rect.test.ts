@@ -10,8 +10,28 @@ import {
   render2x,
   view,
 } from './harness.js';
+import { rectText } from '../../src/html/scripts/host.js';
 
 afterEach(cleanup);
+
+test("a rect a page reads is the 64th of a pixel it comes to but for a double's last bits", () => {
+  // WPT's mathml lengths-2: 576mm of units, in pixels
+  const mm = 152.4 * (96 / 25.4);
+  assert.strictEqual(
+    rectText({ x: 1.4210854715202004e-14, y: -1e-15, width: mm, height: mm }),
+    '0,0,576,576',
+  );
+  assert.strictEqual(
+    rectText({
+      x: 100000000.00000001,
+      y: 0.1 + 0.2,
+      width: 1 / 3,
+      height: 2.5,
+    }),
+    `100000000,${0.1 + 0.2},${1 / 3},2.5`,
+    'and any other fraction as the layout has it',
+  );
+});
 
 metric(
   "an inline element's rect leaves out a positioned box inside it",
