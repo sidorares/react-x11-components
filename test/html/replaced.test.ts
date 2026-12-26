@@ -5410,6 +5410,34 @@ metric(
   },
 );
 
+test('what blends in a foreignObject meets what it holds, and an object that blends or is filtered is drawn with its HTML', async (t) => {
+  // CSS Compositing 1, 3.2, and WPT's svg/extensibility/foreignObject/
+  // isolation-with-svg and svg/render/reftests/blending-svg-foreign-object:
+  // the first was blended with the drawing behind the object, and the
+  // second drew none of its HTML
+  withForeignObjects(t);
+  const { result } = await render(
+    ALONE +
+      '<div style="background:#008000;width:160px;height:40px"><svg width="160" height="40" style="display:block">' +
+      '<rect width="40" height="40" fill="#ffff00"/>' +
+      '<foreignObject width="40" height="40"><svg width="40" height="40">' +
+      '<rect width="40" height="40" style="fill:#00ff00;mix-blend-mode:difference"/></svg></foreignObject>' +
+      '<foreignObject x="80" width="40" height="40" style="mix-blend-mode:multiply">' +
+      '<div style="width:40px;height:40px;background:#ff0000"></div></foreignObject>' +
+      '</svg></div>',
+    200,
+  );
+  await expectPixel(result.ctx, 20, 20, '#00ff00', {
+    message: 'a difference with nothing',
+  });
+  await expectPixel(result.ctx, 100, 20, '#000000', {
+    message: 'red multiplied by the green under the object',
+  });
+  await expectPixel(result.ctx, 60, 20, '#008000', {
+    message: 'between them',
+  });
+});
+
 test("a percentage height in a foreignObject is of the object's height", async (t) => {
   withForeignObjects(t);
   // what an object holds is laid out in its rectangle, as Chromium has it

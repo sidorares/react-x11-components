@@ -941,6 +941,28 @@ test("an <svg> a foreignObject holds is an outermost one, placed through the obj
   );
 });
 
+test("what a foreignObject holds is offset from the object's corner, in its user units", async () => {
+  // WPT's svg/extensibility/foreignObject/containing-block: each read 0
+  assert.deepEqual(
+    await run(
+      'const at = (id) => { const e = document.getElementById(id); return [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight, e.clientWidth]; };' +
+        'return [at("a"), at("b"), at("c"), at("d"), document.getElementById("c").offsetParent && document.getElementById("c").offsetParent.id];',
+      '<g transform="scale(2)"><foreignObject id="o" x="10" y="5" width="100" height="100">' +
+        '<div id="a" style="margin:5px;border:1px solid;width:50px;height:20px"></div>' +
+        '<div id="b" style="position:relative;left:6px;width:50px;height:20px"><i id="c" style="position:absolute;left:3px;top:4px;width:5px;height:6px"></i></div>' +
+        '<div id="d" style="position:fixed;left:6px;top:5px;width:50px;height:20px"></div>' +
+        '</foreignObject></g>',
+    ),
+    [
+      [5, 5, 52, 22, 50],
+      [6, 32, 50, 20, 50],
+      [3, 4, 5, 6, 5],
+      [6, 5, 50, 20, 50],
+      'b',
+    ],
+  );
+});
+
 test('a shape in no document has a CTM and a screen CTM of its own transform, each an SVGMatrix', async () => {
   // SVG 2, 8.10: a graphics element's CTM is of the transforms down to
   // it, and one in no document has no viewport above it, so both are its

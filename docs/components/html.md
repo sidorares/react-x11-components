@@ -9125,7 +9125,9 @@ its `poster`, contained in its box as HTML's style sheet has it, and core's
 in them, because nothing is loaded, and what a host mounts over them where it
 gives one — see [Embedded content](#embedded-content).
 Where `scripts` runs, that is the document a frame holds, and a drawing in an
-`<object>` or an `<embed>` comes to be one where something can change it.
+`<object>` or an `<embed>` comes to be one where something can change it, or
+where it holds HTML in a `<foreignObject>` or gives its root a background or a
+border, which a picture of it has none of.
 
 **`calc-size()`** (CSS Values 5): `width`, `height`, their `min-` and `max-`
 limits, their logical names and `flex-basis` take a size worked out from the
@@ -10289,6 +10291,10 @@ On X11, whose glyphs are set as they were shaped, an object the drawing
 scales, turns or skews is drawn on a surface as it was laid out and the
 surface through the matrix, as a box with a `transform` is: a `viewBox` that
 enlarges a drawing enlarges a picture of its labels.
+It is a stacking context, so a `mix-blend-mode` inside it blends with what it
+holds and nothing behind it, and one on it blends all of it.
+A page reads `offsetLeft`, `offsetTop`, `offsetWidth`, `clientWidth` and their
+kin of an element in one in the object's user units, from the object's corner.
 Under a `<switch>`, an object, or a group around it, that asks for SVG 1.1's
 `Extensibility` in `requiredFeatures` is drawn, and the fallback after it is
 not, as a browser draws draw.io's exports.

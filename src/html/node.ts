@@ -12830,24 +12830,44 @@ export class HtmlViewNode extends Node {
    */
   foreignRect(element: Element): { object: Element; rect: Rect } | null {
     this._settle();
+    const found = this._foreignBoxOf(element);
+    const rect = found && this._drawnRect(found.tree, found.box, false);
+    if (!found || !rect) return null;
+    const unit = found.scale;
+    return {
+      object: found.object,
+      rect: {
+        x: rect.x / unit,
+        y: rect.y / unit,
+        width: rect.width / unit,
+        height: rect.height / unit,
+      },
+    };
+  }
+
+  /**
+   * The box an element in a `<foreignObject>` has, in the object's tree of
+   * boxes, which starts at the object's corner, and the device pixels a user
+   * unit of it was laid out at. Null for one in no object, or with no box
+   * there.
+   */
+  private _foreignBoxOf(
+    element: Element,
+  ): { tree: BoxTree; box: Box; scale: number; object: Element } | null {
     const objects = this._tree?.foreign;
     if (!objects) return null;
     for (let at = elementParent(element); at; at = elementParent(at)) {
       const object = objects.get(at);
       if (!object) continue;
       const box = boxFor(object.tree.root, element);
-      const rect = box && this._drawnRect(object.tree, box, false);
-      if (!rect) return null;
-      const unit = object.scale || 1;
-      return {
-        object: at,
-        rect: {
-          x: rect.x / unit,
-          y: rect.y / unit,
-          width: rect.width / unit,
-          height: rect.height / unit,
-        },
-      };
+      return (
+        box && {
+          tree: object.tree,
+          box,
+          scale: object.scale || 1,
+          object: at,
+        }
+      );
     }
     return null;
   }
@@ -14935,12 +14955,14 @@ export class HtmlViewNode extends Node {
    */
   offsetRect(element: Element): OffsetRect | null {
     this._settleRead();
-    const found = this._tree && this._measuredBoxOf(this._tree, element);
+    const found =
+      (this._tree && this._measuredBoxOf(this._tree, element)) ??
+      this._foreignBoxOf(element);
     const tree = found?.tree;
     const box = found?.box;
     const own = tree && box ? this._laidOutAt(tree, box) : null;
     if (!tree || !box || !own) return null;
-    const s = this._scale;
+    const s = found.scale ?? this._scale;
     const width = own.all.width / s;
     const height = own.all.height / s;
     const pageX = own.first.x / s;
@@ -17920,7 +17942,7 @@ export class HtmlViewNode extends Node {
   private _measuredBoxOf(
     tree: BoxTree,
     element: Element,
-  ): { tree: BoxTree; box: Box } | null {
+  ): { tree: BoxTree; box: Box; scale?: undefined } | null {
     const own = this._ownBoxOf(tree, element);
     if (own) return { tree, box: own };
     if (this._boxedAsContents(element)) return null;
@@ -23490,9 +23512,12 @@ export class HtmlViewNode extends Node {
   } | null {
     this._settle();
     const tree = this._tree;
-    const box = tree ? this._measuredBoxOf(tree, element)?.box : null;
+    const inside = tree
+      ? (this._measuredBoxOf(tree, element) ?? this._foreignBoxOf(element))
+      : null;
+    const box = inside?.box;
     if (!box || box.kind === 'inline') return null;
-    const s = this._scale;
+    const s = inside.scale ?? this._scale;
     // what it holds reaches as far as it reaches, scroll container or not
     // (CSSOM View 6: `scrollWidth` and `scrollHeight` are of the scrolling
     // area, which an `overflow: visible` box has too): a box of no height

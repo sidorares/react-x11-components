@@ -21799,6 +21799,25 @@ function foreignPainter(
   };
 }
 
+/** Whether something in a `<foreignObject>`'s tree blends: a box, or an
+ *  element of a drawing in it. Asked once a tree, which is made anew where
+ *  anything in it changes. */
+const BLENDS_INSIDE = new WeakMap<BoxTree, boolean>();
+function blendsInside(tree: BoxTree): boolean {
+  let known = BLENDS_INSIDE.get(tree);
+  if (known === undefined) {
+    const walk = (box: Box): boolean =>
+      box.style.mixBlendMode !== 'normal' ||
+      (box.replaced === 'svg' &&
+        !!box.el &&
+        blendsUnder(box.el, tree.shapeStyler?.(box)?.of ?? null)) ||
+      box.children.some(walk);
+    known = walk(tree.root);
+    BLENDS_INSIDE.set(tree, known);
+  }
+  return known;
+}
+
 /** How near a matrix's terms are to a translation's for the paint through
  *  it to be one: well under what a pixel's worth of the largest surface
  *  comes to. */
@@ -21858,7 +21877,9 @@ function paintForeign(
       Math.abs(m.b) < LEVEL &&
       Math.abs(m.c) < LEVEL;
     const through = level || ctx.scalesText === true || drawnAsPaths(tree.root);
-    if (alpha >= 1 && through) {
+    // an object is a stacking context, so what blends in it meets what it
+    // holds and not the drawing behind it (CSS Compositing 1, 3.2)
+    if (alpha >= 1 && through && !blendsInside(tree)) {
       if (level && ctx.setTransform) {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         paintDocument(

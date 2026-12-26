@@ -5406,6 +5406,7 @@ function copyTree(
     if (list || blend || isolate) {
       const [own, after] = splitAfterFilter(attribs);
       const made = (picture && imageStand(el, own)) ?? shape(own);
+      if (object) FOREIGN_COPIES.set(made, el);
       const imageIds: string[] = [];
       const dataImages = new Map<string, SvgDrawing | null>();
       for (const prim of [...filters.values()].flatMap((f) => f.children)) {

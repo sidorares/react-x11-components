@@ -10318,7 +10318,9 @@ not before. Three things are load-bearing:
   A drawing is also an image, which the store decodes from what `onResource`
   answers, so its box has the size an image has and `object-fit` reaches it.
   It stays that picture until something can change it: a script in it from the
-  start (`_frameLoaded`), a page's write into it from then on (`_tell`). Then
+  start (`_frameLoaded`), a page's write into it from then on (`_tell`); and
+  where a picture has less than the document, as one with HTML in a
+  `<foreignObject>` or a background on its root is (`drawnAsDocument`). Then
   it goes live (`_goLive`): told as `-rx-framed`, which builds its box as a
   frame, of the size the image gave it, with the picture gone, since a mount
   over a picture shows the picture through what a script took away. Three
@@ -11661,7 +11663,9 @@ load-bearing:
   from what it holds, which read as nothing, so every label came to 0 by 0
   and hid its text. It goes by a walk of the object's tree, since
   `_firstBoxesOf` keeps one tree's index and would be made again at each
-  read. `offsetWidth` and its kin are not there yet.
+  read. `offsetWidth` and its kin read the same box (`_foreignBoxOf`), at
+  the object's scale: **anything new a page reads from a box asks it where
+  `_measuredBoxOf` has none**, and divides by the scale it answers.
 - **`tree.foreign` is absent where the document has none, and every path
   asks it first** — the layout, the paint, the restyle, the scope of a
   change. A document with none takes the paths it took: keep any new
