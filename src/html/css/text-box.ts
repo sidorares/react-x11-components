@@ -21,8 +21,9 @@ export function parseTextBoxTrim(value: string): TextBoxTrim | undefined {
 /**
  * A `text-box-edge` value as it computes: `auto`, or its over edge and its
  * under edge, written as one keyword where one says both — `cap` is `cap
- * text`, as a single `cap` or `ex` takes `text` for its under edge, and
- * `text text` is `text`. Undefined for anything else.
+ * text`, as a single `cap` or `ex` takes `text` for its under edge,
+ * `alphabetic` is `text alphabetic`, and `text text` is `text`. Undefined
+ * for anything else.
  */
 export function parseTextBoxEdge(value: string): string | undefined {
   const words = value.trim().toLowerCase().split(/\s+/);
@@ -32,12 +33,14 @@ export function parseTextBoxEdge(value: string): string | undefined {
 
 function edgeOf(words: string[]): string | undefined {
   if (words.length === 1) {
-    return OVER.has(words[0]) ? words[0] : undefined;
+    return OVER.has(words[0]) || UNDER.has(words[0]) ? words[0] : undefined;
   }
   if (words.length !== 2) return undefined;
   const [over, under] = words;
   if (!OVER.has(over) || !UNDER.has(under)) return undefined;
-  return under === impliedUnder(over) ? over : `${over} ${under}`;
+  if (under === impliedUnder(over)) return over;
+  // an under edge no over edge is stands for `text` over it
+  return over === 'text' && !OVER.has(under) ? under : `${over} ${under}`;
 }
 
 /** The under edge a single over keyword stands for. */
@@ -91,8 +94,8 @@ export function textBoxText(trim: TextBoxTrim, edge: string): string {
 export function overEdge(
   edge: string,
 ): 'text' | 'cap' | 'ex' | 'ideographic' | 'ideographic-ink' {
-  if (edge === 'auto') return 'text';
-  return edge.split(' ')[0] as ReturnType<typeof overEdge>;
+  const [over] = edge.split(' ');
+  return OVER.has(over) ? (over as ReturnType<typeof overEdge>) : 'text';
 }
 
 /** The metric an edge's under side is trimmed to. */

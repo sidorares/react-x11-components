@@ -345,12 +345,27 @@ const LENGTH_UNIT =
 
 /** A length, a percentage where `percent`, or a unitless zero as `0px`;
  *  a math function as written. */
+/** Whether a text that starts as a function ends where that one does:
+ *  `calc(2em), 0` is a function and more. */
+const isOneFunction = (text: string): boolean => {
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '(') depth += 1;
+    else if (text[i] === ')' && (depth -= 1) === 0) {
+      return i === text.length - 1;
+    }
+  }
+  return false;
+};
+
 const lengthOf = (
   token: string,
   percent: boolean,
   nonNegative = false,
 ): string | null => {
-  if (/^(?:calc|min|max|clamp)\(/i.test(token)) return token;
+  if (/^(?:calc|min|max|clamp)\(/i.test(token)) {
+    return isOneFunction(token) ? token : null;
+  }
   const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i.exec(
     token,
   );
@@ -948,7 +963,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
           .join(' ') || 'filled'
       );
     }),
-    'text-emphasis-position': inherited('over right', (v) => {
+    // CSS Text Decoration 4, 3.5, whose initial value is `auto`: over the
+    // text, and under it where it is Chinese set across (`emphasisOf`)
+    'text-emphasis-position': inherited('auto', (v) => {
       const words = wordsOf(v);
       if (words.length === 1 && words[0] === 'auto') return 'auto';
       const side = words.find((w) => w === 'over' || w === 'under');

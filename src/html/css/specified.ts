@@ -1057,9 +1057,12 @@ export function specifiedValue(
     }
     return backgroundImageSpecified(word);
   }
-  // the background layers' properties and `box-shadow`
+  // the background layers' properties, `box-shadow` and `text-shadow`
   // (`backgrounds-specified.ts`), a shadow held to what the cascade takes
-  if (name === 'box-shadow' && cascadeTakes(name, value) === false) {
+  if (
+    (name === 'box-shadow' || name === 'text-shadow') &&
+    cascadeTakes(name, value) === false
+  ) {
     return null;
   }
   const layer = backgroundSpecified(name, value);
