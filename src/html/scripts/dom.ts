@@ -77025,6 +77025,11 @@ export function installDom(
     for (const e of list) {
       const target = wrap(e.element);
       if (!target) continue;
+      if (e.type === 'cancelled') {
+        const object = cssAnimationObjects.get(e.key);
+        if (object) followStyle(object);
+        continue;
+      }
       if (e.type === 'contentvisibilityautostatechange') {
         const change = new ContentVisibilityAutoStateChangeEvent(e.type, {
           skipped: e.name === 'skipped',
