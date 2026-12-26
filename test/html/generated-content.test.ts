@@ -401,6 +401,44 @@ metric(
   },
 );
 
+metric(
+  'an inline list-item is an inline box that counts, its marker at the start of its text',
+  async () => {
+    // CSS Lists 3, 3.4: an inline box has no outside for a marker, so it is
+    // inside whatever `list-style-position` says (WPT's css-lists/inline-
+    // list and inline-list-marker). Dropped, the value left an <li> the
+    // block its user agent rule makes it
+    const { node } = await render(
+      '<style>.i { display: inline list-item } .b::before { content: "g"; display: inline list-item }</style>' +
+        '<ol style="width: 600px"><li id="a" class="i">one</li> <li id="b" class="i" style="list-style-position: inside">two</li>' +
+        '<li id="c">three</li></ol>' +
+        '<ul><li id="d" class="i">four<div>five</div>six</li></ul>' +
+        '<p id="p" class="b">x</p>' +
+        '<div style="display: flex"><span id="flex" class="i">x</span></div>' +
+        '<span id="float" class="i" style="float: left">x</span>' +
+        '<ruby id="ruby"><li id="r" class="i"><span id="s" style="display: block">x</span></li></ruby>',
+    );
+    const el = view(node);
+    const display = (id: string) =>
+      el.computedStyle(findById(el.document, id)!)!.display;
+    const text = drawnText(el);
+    assert.ok(text.includes('1. one 2. two'), text);
+    // once, however many pieces a block breaks it into: `d`'s, the
+    // ::before's and the ruby's
+    assert.strictEqual(text.split('\u2022').length - 1, 3, text);
+    assert.ok(/\u2022 four\s*five\s*six/.test(text), text);
+    assert.ok(text.includes('\u2022 gx'), text);
+    const c = boxOf(el, 'c') as unknown as { marker: { text: string } | null };
+    assert.strictEqual(c.marker?.text, '3.');
+    assert.strictEqual(display('a'), 'inline list-item');
+    // a block for being an item or a float, its marker outside it
+    assert.strictEqual(display('flex'), 'list-item');
+    assert.strictEqual(display('float'), 'list-item');
+    // and what one in a ruby holds is inlinified
+    assert.strictEqual(display('s'), 'inline-block');
+  },
+);
+
 metric("an outside marker takes its item's emphasis marks", async () => {
   // it is no part of a line, so the marks a line's text takes were not
   // drawn over it (WPT's css-pseudo/marker-content-024); an inside one is
@@ -1661,6 +1699,44 @@ metric(
     const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
     const ratio = rect('a').width / rect('c').width;
     assert.ok(Math.abs(ratio - 2) < 0.1, `aaaa is ${ratio} times cccc`);
+  },
+);
+
+metric(
+  "::first-line word spacing is the first line's alone, moves where it breaks, and is balanced with",
+  async () => {
+    // It was no property that sets the line's fonts, so the line was set and
+    // broken at the block's (WPT's text-wrap-balance-word-spacing-001)
+    const { el } = await renderWithBytes(
+      '<style>body{margin:0}p{margin:0;width:200px;font:20px/20px monospace}' +
+        '.w::first-line{word-spacing:30px}#u{word-spacing:30px}' +
+        '#n::first-line{word-spacing:0}#b{width:240px;text-wrap:balance}' +
+        '</style>' +
+        '<p id="p" class="w">aa bb cc dd ee ff gg</p>' +
+        '<p id="i" class="w">aa <b style="font-weight:400">bb cc</b> dd ee</p>' +
+        '<p id="u">aa bb cc dd</p><p id="n" style="word-spacing:30px">' +
+        'aa bb cc dd ee ff gg hh</p>' +
+        '<p id="b" class="w">aa bb cc dd eeee</p>',
+      {},
+    );
+    const text = drawnText(el);
+    const linesIn = (id: string) =>
+      linesOf(el, id).map((line) =>
+        line.texts.map((t) => text.slice(t.textStart, t.textEnd)).join(''),
+      );
+    // a letter is 12px: three words are 156px spaced so, and four 222
+    assert.deepStrictEqual(linesIn('p'), ['aa bb cc ', 'dd ee ff gg']);
+    assert.deepStrictEqual(linesIn('i'), ['aa bb cc ', 'dd ee']);
+    assert.deepStrictEqual(linesIn('u'), ['aa bb cc ', 'dd']);
+    // and as wide as the block's own spacing sets them
+    const width = (id: string) => linesOf(el, id)[0].width;
+    assert.ok(Math.abs(width('p') - width('u')) < 0.1, `${width('p')}`);
+    assert.ok(Math.abs(width('i') - width('u')) < 0.1, `${width('i')}`);
+    // none on the line, where the block has some
+    assert.deepStrictEqual(linesIn('n'), ['aa bb cc dd ee ', 'ff gg hh']);
+    // `aa bb cc dd` fits the 240px, and `aa bb`, 90px, over the 120px of the
+    // rest is evener
+    assert.deepStrictEqual(linesIn('b'), ['aa bb ', 'cc dd eeee']);
   },
 );
 
