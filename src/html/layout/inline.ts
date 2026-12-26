@@ -9995,8 +9995,9 @@ function uprightPieces(
   // hyphen, a cell a character: `hyphenate-character`'s, or the engine's own
   // choice, which it makes for the run the word ends in
   const softHyphen = (to: number): void => {
-    const shown = item.run.hyphen ?? hyphenOf(fonts, item.run);
-    const run: TextRun = { ...item.run, text: '\u00ad' };
+    const styled: DocumentRun = item.run;
+    const shown = styled.hyphen ?? hyphenOf(fonts, styled);
+    const run: DocumentRun = { ...styled, text: '\u00ad' };
     const glyphs = Array.from(shown, (ch) => uprightGlyph(fonts, item.run, ch));
     if (glyphs.length) {
       const length = glyphs.reduce((n, g) => n + (cellLengthOf(g) ?? em), 0);
