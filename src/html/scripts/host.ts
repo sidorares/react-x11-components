@@ -21219,6 +21219,12 @@ export class DomHost {
   /** Each frame's first `about:blank` document, its initial one (HTML
    *  7.3.1), whose navigations a page's `navigation` tells nothing of. */
   private _initialBlank = new WeakSet<Document>();
+  /** Whether a frame's document is that one still, which no page opened to
+   *  write in: one a view draws on what is behind the frame, whatever
+   *  scheme that is in (csswg-drafts#9624). */
+  isFirstBlank(doc: Document): boolean {
+    return this._initialBlank.has(doc) && !this._openedBlank.has(doc);
+  }
   /** The document whose focused element is hearing its `focusout` and
    *  `blur` as the focus moves on (`dispatch`), which `active` answers the
    *  body for. */

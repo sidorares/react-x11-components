@@ -708,7 +708,7 @@ export interface PaintOptions {
   groundCanvas?: boolean;
   /** The colour scheme of the element it is embedded in, where it is a
    *  frame's document (`groundScheme`). */
-  embedderScheme?: 'light' | 'dark';
+  embedderScheme?: EmbedderScheme;
   /** The boxes of the elements a view transition captured (CSS View
    *  Transitions 1, 3.5): each is drawn in its image in the transition's
    *  tree, it and all it holds, and is a hole where it is laid out — a
@@ -2166,6 +2166,10 @@ function coloursCanvas(canvas: CanvasBackground | null): boolean {
   return alphaOf(inkColor(color as string, canvas.style.color)) === 1;
 }
 
+/** The colour scheme of what a document is embedded in: `any` for a frame's
+ *  first `about:blank`, whose own is no other whatever it is in. */
+export type EmbedderScheme = 'light' | 'dark' | 'any';
+
 /**
  * Whether a document paints its canvas — every pixel of the element, before
  * anything else — opaque: in the `Canvas` colour of a scheme of its own, or
@@ -2174,7 +2178,7 @@ function coloursCanvas(canvas: CanvasBackground | null): boolean {
  */
 export function opaqueCanvas(
   tree: BoxTree,
-  embedder?: 'light' | 'dark',
+  embedder?: EmbedderScheme,
 ): boolean {
   return (
     rootScheme(tree) !== groundScheme(tree, embedder) ||
@@ -2187,12 +2191,15 @@ export function opaqueCanvas(
  * opaque canvas over: the window's palette, or the `<iframe>` it is in, whose
  * scheme is the page's and not the palette's. JSFiddle's page is dark and a
  * fiddle's document says it is light, which a browser shows on white, and
- * which was drawn dark on dark.
+ * which was drawn dark on dark. A frame's first `about:blank` is of whatever
+ * scheme the page is in (csswg-drafts#9624): an empty frame in a dark page is
+ * no white box.
  */
 function groundScheme(
   tree: BoxTree,
-  embedder?: 'light' | 'dark',
+  embedder?: EmbedderScheme,
 ): 'light' | 'dark' {
+  if (embedder === 'any') return rootScheme(tree);
   return embedder ?? tree.paletteScheme;
 }
 
