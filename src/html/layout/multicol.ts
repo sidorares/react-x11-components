@@ -864,6 +864,15 @@ function gather(
     if (clear !== undefined && child.y - clear > EPS) {
       const room = space(clear, child.y, null, into);
       if (!parallel) first ??= room;
+    } else if (!first && !parallel && establishesBFC(child)) {
+      // and the room a formatting context first in the box was set down by,
+      // under a float it does not fit beside: a break falls there, with the
+      // float before it (CSS Fragmentation 3, 4.1's class C; WPT's css-break/
+      // class-c-breakpoint-after-float-003)
+      const at = child.y - Math.max(0, child.marginTop);
+      if (at - box.contentY > EPS) {
+        first = space(box.contentY, at, null, into);
+      }
     }
     const tall = into.tall?.has(child) ?? false;
     if (!tall && whole(child)) {
