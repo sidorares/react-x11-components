@@ -118,14 +118,18 @@ export interface SessionRecord {
  *  "navigate": the initiator origin snapshot and the about base URL), which
  *  an `about:blank` it makes takes, and which its entry keeps for a step
  *  back to it or a reload of it (HTML 7.4.1.2, its document state): the
- *  initiator's base URL, which its origin is read from where it is a tuple
- *  one, its opaque origin where it is one, the document that origin is had
- *  from, `document.domain` and all, and its policies. Opaque here. */
+ *  initiator's address, which its origin is read from where it is a tuple
+ *  one, its opaque origin where it is one, its base URL, which a `<base>`
+ *  can take to another origin, the document its origin is had from,
+ *  `document.domain` and all, and its policies. Opaque here. */
 export interface SessionInitiator {
   readonly creator: string;
+  readonly creatorBase: string;
   readonly creatorOrigin: object | null;
   readonly creatorDocument: object | null;
   readonly csp: unknown;
+  readonly embedderPolicy: unknown;
+  readonly referrerPolicy: string;
 }
 
 /** A navigation the page started to another document, which the next

@@ -541,6 +541,7 @@ function FrameDocument({
           ? {
               url: own.referrerSourceUrl(),
               policy: own.documentReferrerPolicy(),
+              host: own,
             }
           : document,
       );
