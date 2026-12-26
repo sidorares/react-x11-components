@@ -152,6 +152,8 @@ interface Unit {
   /** Whether it is room nothing stands in (`space`): what clearance left,
    *  or what a box is taller than its content. */
   room?: true;
+  /** Whether it is a float, which stands beside the flow. */
+  float?: true;
   /** The box of a block size of its own it is the first content of, where
    *  it is: where that box fits in the column it starts in, this stays in
    *  it however far it hangs out (`fill`). */
@@ -174,6 +176,13 @@ interface Parallel {
   /** Whether each lane is items one under another, a line of a column
    *  flex box or a lane of grid lanes down the page (`laneSets`). */
   lines?: true;
+  /** Which lane is the flow itself, its units in the document's order, where
+   *  the boxes are not side by side but one over another (`flowSets`): what
+   *  comes after goes on from where that lane ends. */
+  flow?: number;
+  /** Whether a break is forced inside a lane, which breaks the set though
+   *  all of it fits in the column. */
+  forces?: boolean;
   /** Whether each lane's box has no height of its own, which the row
    *  stretches it to: what it holds under its content is no room it takes
    *  in a column, where the row is taller by being broken. */
@@ -454,6 +463,10 @@ function overrunBySibling(box: Box): boolean {
     // root with a bottom margin, after the leaf)
     if (!(child.height > 0) && !child.children.length) continue;
     if (
+      // nor one a forced break takes to a column of its own, which the
+      // flow after the block does not wait for (`flowSets`; WPT's css-break/
+      // block-in-inline-000)
+      forces(child.style.passive['break-before']) ||
       // one at the block's top started inside it, where the block is of
       // no height (a `max-height: 0` around a leaf taller than a column)
       (child.y >= bottom - EPS && child.y > box.y + EPS) ||
@@ -537,6 +550,7 @@ function floatUnit(float: Box, from: Box, into: Gathered): void {
     end: 0,
     group: NO_GROUP,
   };
+  unit.float = true;
   into.units.push(made(unit));
   into.boxes.set(float, unit);
 }
@@ -689,6 +703,13 @@ function gather(
     (beside || lined) &&
     (!into.beside || into.subgrid === box) &&
     !box.style.columns;
+  // and those each block in a flow makes, for those that overlap
+  // (`flowSets`)
+  const flowing =
+    box.kind === 'block' &&
+    box.children.length > 1 &&
+    !into.beside &&
+    !box.lines?.length;
   const itemsAt: [Box, number][] = [];
   const reach = (span: [Unit, Unit]): void => {
     if (!first || (parallel && span[0].top < first.top - EPS)) first = span[0];
@@ -772,7 +793,7 @@ function gather(
     ? children.slice().sort((a, b) => a.y - b.y)
     : children) {
     if (child === legend) continue;
-    if (laning) itemsAt.push([child, into.units.length]);
+    if (laning || flowing) itemsAt.push([child, into.units.length]);
     if (emptyGrid && flows(child)) {
       gridRoom(child.y - Math.max(0, child.marginTop));
       under = Math.max(under, child.y + child.height);
@@ -1083,6 +1104,7 @@ function gather(
     !lanesAreRows(box.style) &&
     itemsAt.every(([b]) => Math.abs(b.width - itemsAt[0][0].width) < EPS);
   if (laning) laneSets(itemsAt, into, lined || stacked, areas);
+  else if (flowing) flowSets(itemsAt, into);
   into.after = pending;
   into.avoidAfter = shunning;
   return first && last ? [first, last] : null;
@@ -1284,6 +1306,146 @@ function laneSets(
     bottom = Math.max(bottom, Math.min(end, areas?.get(item.box) ?? end));
   }
   close();
+}
+
+/**
+ * The blocks of a flow that overlap down the strip: one a negative margin
+ * draws up over the block before it, or one that comes after a block of a
+ * height of its own, over what that block holds past it. Nothing about a
+ * break holds two such together. The flow goes on in the column the block
+ * before ends in, however far up it the margin takes the next (CSS
+ * Fragmentation 3, 4.1: a break goes between siblings in the document's
+ * order), and what overflows a block is broken on its own account beside it
+ * (3, "parallel fragmentation flows"; WPT's css-break/block-in-inline-000 and
+ * overflowed-block-with-no-room-after-000). So they are a set of lanes as the
+ * items of a row are (`Parallel`): the flow, and what overflows its first
+ * block. What only the strip says is one group without this, which goes to a
+ * column whole.
+ */
+function flowSets(children: [Box, number][], into: Gathered): void {
+  const all = into.units;
+  const items: { box: Box; units: Unit[]; top: number; reach: number }[] = [];
+  for (let i = 0; i < children.length; i += 1) {
+    const [box, from] = children[i];
+    const to = i + 1 < children.length ? children[i + 1][1] : all.length;
+    if (!flows(box) || to <= from) {
+      // a float's own units belong to no block of the flow
+      if (to > from) items.push({ box, units: [], top: NaN, reach: NaN });
+      continue;
+    }
+    const units = all.slice(from, to);
+    let top = box.y;
+    let reach = box.y + box.height;
+    for (const unit of units) {
+      if (unit.float) continue;
+      top = Math.min(top, unit.top);
+      reach = Math.max(reach, unit.bottom);
+    }
+    items.push({ box, units, top, reach });
+  }
+  for (let i = 0; i + 1 < items.length; i += 1) {
+    const lead = items[i];
+    let reach = lead.reach;
+    let end = i;
+    while (end + 1 < items.length && items[end + 1].top < reach - EPS) {
+      end += 1;
+      reach = Math.max(reach, items[end].reach);
+    }
+    if (end === i) continue;
+    const run = items.slice(i, end + 1);
+    i = end;
+    const set = flowSet(run, into);
+    if (!set) continue;
+    for (const item of run) LANE_BOXES.add(item.box);
+    (into.sets ??= []).push(set);
+  }
+}
+
+/** The lanes of blocks that overlap in their flow, or null where they hold
+ *  what a lane does not place: a float beside the flow, or a row of boxes
+ *  side by side, which is lanes already, or a height of its own under a
+ *  block's content, whose breaks the flow after it owes (`Room`). */
+function flowSet(
+  run: { box: Box; units: Unit[]; reach: number }[],
+  into: Gathered,
+): Parallel | null {
+  const [lead, ...rest] = run;
+  const taken = new Set<Unit>();
+  for (const item of run) for (const unit of item.units) taken.add(unit);
+  if (
+    into.sets?.some((set) => set.lanes.some((l) => l.some((u) => taken.has(u))))
+  ) {
+    return null;
+  }
+  const flow: Unit[] = [];
+  for (const item of rest) {
+    for (const unit of item.units) {
+      if (unit.float || into.rooms?.has(unit)) return null;
+      flow.push(unit);
+    }
+    // a block after the first that holds more than it is tall
+    if (item !== rest[rest.length - 1] && overrun(item)) return null;
+  }
+  const { box } = lead;
+  const lanes: Unit[][] = [];
+  if (overrun(lead)) {
+    if (!holdsOne(box)) return null;
+    // the block itself, which the flow goes past however what it holds is
+    // broken: as a box with nothing in it is, by its height
+    flow.unshift(
+      made({
+        top: box.y,
+        bottom: box.y + box.height,
+        block: null,
+        sliced: true,
+        size: 0,
+        end: 0,
+        group: NO_GROUP,
+      }),
+    );
+    lanes.push(lead.units);
+  } else {
+    if (lead.units.some((u) => u.float || into.rooms?.has(u))) return null;
+    flow.unshift(...lead.units);
+  }
+  lanes.push(flow);
+  let top = Infinity;
+  let bottom = -Infinity;
+  let forced = false;
+  for (const lane of lanes) {
+    for (const [i, unit] of lane.entries()) {
+      top = Math.min(top, unit.top);
+      bottom = Math.max(bottom, unit.bottom);
+      if (i > 0 && unit.forced !== undefined) forced = true;
+    }
+  }
+  return {
+    top,
+    bottom,
+    lanes,
+    stretched: lanes.map(() => false),
+    flow: lanes.length - 1,
+    forces: forced,
+  };
+}
+
+/** Whether what a block holds runs on past its bottom. */
+function overrun(item: { box: Box; reach: number }): boolean {
+  return item.reach > item.box.y + item.box.height + EPS;
+}
+
+/** Whether a block is one its content overflows for a height of its own, or
+ *  blocks around such a one and nothing else: its height is all it takes of
+ *  the flow. */
+function holdsOne(box: Box): boolean {
+  let at = box;
+  for (let depth = 0; depth < 64; depth += 1) {
+    if (constrained(at)) return true;
+    const held = at.children.filter(flows);
+    if (held.length !== 1) return false;
+    at = held[0];
+  }
+  return false;
 }
 
 /** Whether a box's content ends with a forced break: a `break-after`
@@ -1761,6 +1923,9 @@ function fill(
   const taken: Taken[] = [];
   const lanes = new Map<Unit, LanePlace>();
   const hang: number[] = [];
+  /** The last column what overflows a block beside the flow goes on in,
+   *  which the flow may end before. */
+  let beside = 0;
   const roomed = new Set<number>();
   /** Where to break, for a break before a group: before it, or, where a
    *  break there is avoided (`break-before` or `break-after: avoid`), at
@@ -1802,11 +1967,11 @@ function fill(
    * on from there. False where no lane breaks, which leaves the row to go
    * as a whole.
    */
-  const laneFill = (at: number, set: Parallel): boolean => {
+  const laneFill = (row: number, set: Parallel): boolean => {
     const k = starts.length - 1;
     // what of the column comes before the row, which a lane's first unit
     // that does not fit goes on to the next column after
-    const before = !bare(at, true);
+    const before = !bare(row, true);
     const placed: Map<Unit, LanePlace>[] = [];
     let end = k;
     let reach = 0;
@@ -1836,7 +2001,11 @@ function fill(
       let bottom = -Infinity;
       // what a box the row stretches holds under its content, which comes
       // last in its lane: no room the lane takes
-      const sorted = lane.slice().sort((a, b) => a.top - b.top);
+      // — the flow's own lane in the document's order: a block a margin draws
+      // up over the one before it comes after it, in the column that one
+      // ends in
+      const sorted =
+        set.flow === index ? lane : lane.slice().sort((a, b) => a.top - b.top);
       let content = sorted.length;
       if (set.stretched[index]) {
         while (content > 0 && sorted[content - 1].room) content -= 1;
@@ -1896,7 +2065,14 @@ function fill(
         }
         const by = unit.bottom - top - tall(column);
         if (by > EPS && by < short) short = by;
-        if (!has && (column > k || !before)) {
+        const pin = set.flow !== undefined ? unit.pinned : undefined;
+        if (
+          (!has && (column > k || !before)) ||
+          // or the first of a box of a height of its own that fits (`fill`)
+          (pin &&
+            pin.y >= top - EPS &&
+            pin.y + pin.height <= top + tall(column) + EPS)
+        ) {
           // first in its column: it stays, however tall
           hung = true;
           put(unit, column);
@@ -1967,6 +2143,27 @@ function fill(
     if (end === k) return false;
     if (short < shortage) shortage = short;
     if (hung) over = true;
+    if (set.flow !== undefined) {
+      // blocks one over another in their flow: what comes after goes on from
+      // where the flow's own lane ends, whatever columns what overflows its
+      // first block goes on into
+      for (const own of placed) {
+        for (const [unit, place] of own) {
+          place.end = end;
+          lanes.set(unit, place);
+        }
+      }
+      const { column: last } = ends[set.flow];
+      const { tops: at } = placed[set.flow].values().next().value!;
+      for (let c = k + 1; c <= last; c += 1) {
+        const from = at.get(c)!;
+        next(row, from, true, from);
+      }
+      beside = Math.max(beside, end);
+      i = row + 1;
+      goesOn = false;
+      return true;
+    }
     for (const e of ends) {
       if (e.column === end) reach = Math.max(reach, e.bottom - e.top);
     }
@@ -1989,9 +2186,9 @@ function fill(
         }
         if (!Number.isFinite(from)) from = columnTop + tall(c - 1);
       }
-      next(at, from, true, from);
+      next(row, from, true, from);
     }
-    i = at + 1;
+    i = row + 1;
     goesOn = false;
     return true;
   };
@@ -2032,7 +2229,7 @@ function fill(
     }
     if (
       group.parallel &&
-      group.bottom - columnTop > height + EPS &&
+      (group.bottom - columnTop > height + EPS || group.parallel.forces) &&
       starts.length < MOST_COLUMNS &&
       laneFill(i, group.parallel)
     ) {
@@ -2186,6 +2383,16 @@ function fill(
   // the rooms of boxes nothing in the flow follows, which what is out of
   // it and placed after them goes from
   for (const room of TRAILING_ROOMS.get(groups) ?? []) takeRoom(room);
+  // the columns past the flow's last that something beside it goes on in
+  while (starts.length <= beside && starts.length < MOST_COLUMNS) {
+    const foot = tops[tops.length - 1] + tall(starts.length - 1);
+    starts.push(groups.length);
+    tops.push(foot);
+    ats.push(foot);
+    cut.push(false);
+    lifts.push(0);
+    trims.push(0);
+  }
   return {
     starts,
     tops,
@@ -4584,6 +4791,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
   const laned = lane;
   const stretched =
     laned !== undefined &&
+    laned.set.flow === undefined &&
     gathered.boxes.get(box)?.sliced !== false &&
     // an item of grid lanes down the page, one under another in its lane,
     // with a height of its own is as tall as it is, which nothing
@@ -4659,7 +4867,9 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
   // a third column, and it ends where the second ends (WPT's
   // css-break/grid/grid-item-fragmentation-017)
   const own =
-    span !== null && !laned && (overflowsInFlow(box) || heightOwn(box));
+    span !== null &&
+    (!laned || laned.set.flow !== undefined) &&
+    (overflowsInFlow(box) || heightOwn(box));
   // what it holds, by its own column tops where its room took some (`Room`)
   const inner = to.holds?.get(box) ?? to;
   const lines = box.lines;

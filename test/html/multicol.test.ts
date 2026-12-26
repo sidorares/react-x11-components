@@ -4034,6 +4034,117 @@ test('a forced break at the start of a cell’s content goes out to its row', as
   assert.deepStrictEqual([t.x, t.y], [50, 0]);
 });
 
+test('blocks that overlap in their flow break apart, and what overflows one goes on beside what comes after it', async () => {
+  // CSS Fragmentation 3, 3 and 4.1: a parallel flow, and WPT's css-break/
+  // block-in-inline-000, overflowed-block-with-no-room-after-000 and -001 and
+  // overflow-clip-000. Every place is Chrome's
+  const block = (id: string, height: number, style = '', inside = '') =>
+    `<div id="${id}" style="height:${height}px;${style}">${inside}</div>`;
+  const places = async (inside: string) => {
+    const { node } = await render(
+      '<style>body{margin:0;font:16px/20px monospace}</style>' +
+        '<div id="m" style="columns:3;column-gap:0;column-fill:auto;' +
+        `width:300px;height:200px">${inside}</div>`,
+    );
+    const el = view(node);
+    const at: Record<string, string> = {};
+    for (const id of ['a', 'b', 'c', 'd', 'e', 'w']) {
+      if (!findById(el.document, id)) continue;
+      const box = boxOf(el, id);
+      at[id] = (COLUMN_PIECES.get(box as unknown as Box) ?? [box])
+        .filter((piece) => piece.height > 0)
+        .map((piece) => `${piece.x},${piece.y},${piece.height}`)
+        .join(' ');
+    }
+    return at;
+  };
+  assert.deepStrictEqual(
+    await places(
+      block(
+        'a',
+        50,
+        '',
+        block('b', 20) + block('c', 200, 'break-before:column'),
+      ) +
+        block('d', 50) +
+        block('e', 200),
+    ),
+    {
+      a: '0,0,50',
+      b: '0,0,20',
+      c: '100,0,200',
+      d: '0,50,50',
+      e: '0,100,100 100,0,100',
+    },
+    'a break forced in what overflows takes nothing after it on',
+  );
+  assert.deepStrictEqual(
+    await places(
+      block('a', 80, '', block('b', 120) + block('c', 120)) +
+        block('d', 100) +
+        block('e', 100),
+    ),
+    {
+      a: '0,0,80',
+      b: '0,0,120',
+      c: '0,120,80 100,0,40',
+      d: '0,80,100',
+      e: '0,180,20 100,0,80',
+    },
+    'each is broken where the columns end',
+  );
+  assert.deepStrictEqual(
+    await places(
+      block('a', 100) +
+        block('b', 150) +
+        block('c', 50, 'margin-top:-100px') +
+        block('d', 100) +
+        block('e', 30),
+    ),
+    {
+      a: '0,0,100',
+      b: '0,100,100 100,0,50',
+      c: '100,-50,50',
+      d: '100,0,100',
+      e: '100,100,30',
+    },
+    'a margin draws a block up in the column the one before it ends in',
+  );
+  assert.deepStrictEqual(
+    await places(
+      `<div id="w">${block('a', 250, '', block('b', 380))}</div>` +
+        block('c', 30, 'margin-top:-80px') +
+        block('d', 50),
+    ),
+    {
+      w: '0,0,200 100,0,50',
+      a: '0,0,200 100,0,50',
+      b: '0,0,200 100,0,180',
+      c: '100,-30,30',
+      d: '100,0,50',
+    },
+    'and past a block around the one that is overflowed',
+  );
+  assert.deepStrictEqual(
+    await places(
+      block('a', 40, '', 'one<br>'.repeat(14)) +
+        `<div id="b">${'two<br>'.repeat(12)}</div>` +
+        block('c', 30),
+    ),
+    { a: '0,0,40', b: '0,40,160 100,0,80', c: '100,80,30' },
+    'lines beside lines',
+  );
+  assert.deepStrictEqual(
+    await places(
+      `<div id="a">${'one<br>'.repeat(9)}</div>` +
+        `<div id="b" style="margin-top:-10px">${'two<br>'.repeat(4)}</div>` +
+        block('c', 30),
+    ),
+    { a: '0,0,180', b: '100,0,80', c: '100,80,30' },
+    'and orphans kept together go on without the block before',
+  );
+});
+
 test('a table in columns breaks between its rows and inside its cells', async () => {
   // a table taller than a column is broken as a grid is, its rows' cells
   // side by side down the strip and cut where the column ends (CSS
