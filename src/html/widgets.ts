@@ -317,7 +317,7 @@ export interface Forms {
   /** Shut the picker that is down, if one is: an auto popover or a dialog
    *  the page shows hides it, as HTML's "hide all popovers until" hides a
    *  customizable select's picker, which is an auto popover. */
-  hidePickers(): void;
+  hidePickers(but?: Element): void;
   /** HTML's interactive validation: true where the form may go, and else
    *  false, with the reason shown at the first control that is wrong. */
   validate(
@@ -1620,9 +1620,13 @@ export function useForms(options: FormsOptions): Forms {
       pickerChanged(el, true);
       return true;
     },
-    hidePickers: () => {
+    hidePickers: (but) => {
       const open = picker.current;
-      if (open) pickerChanged(open, false);
+      // a popover or a dialog in an option is shown over the picker it is
+      // in, which is an ancestor of it (HTML 6.12, "hide all popovers until")
+      if (open && !(but && holds(open, but))) {
+        pickerChanged(open, false);
+      }
     },
     validate: (form, submitter, attempt) => {
       if (attempt) attempted(form);
