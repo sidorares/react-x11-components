@@ -14325,6 +14325,17 @@ box is written at (`_frameViewportAbove`), never the window's: the root of a
 quirks-mode frame fills its viewport, so its first layout was the window
 tall, and its pane drew a scroll bar for it.
 
+**A CSS animation or transition of a frame's document runs in the view that
+draws the frame**, and a page with no realm of its own there holds its object
+all the same. What the page lists of a document or an element is asked of the
+view that draws it (`_cssListed`), which notes whose each run is, and what it
+does to one by its key goes back there (`_cssView`): **anything new a page can
+do to a run by its key goes through `_cssView`**, or it is done to the page's
+own timeline, which has never heard of it. And a frame's computed style, which
+is a cascade's of the host's own with nothing running, takes from the view what
+an animation or a transition sets on the element or around it
+(`animatedAround`).
+
 **A frame's document is told the reader prefers its element's colour
 scheme** (`RootLook.preferredScheme`, `frameSchemeOf`, CSS Color Adjust 1,
 2.3): the `<iframe>`'s used scheme where its `color-scheme` or the page's
@@ -14874,6 +14885,16 @@ capture. **Anything new that starts an animation, runs a frame's steps or
 hit-tests asks whether rendering is suppressed**, or the update's changes
 reach the page before the transition is ready.
 
+**A transition is over at the start of a rendering update, and an inbound one
+is activated in the middle of its first** (`finishTransitions`, `reveal`). The
+update that finds its animations over only marks it (`finishing`); the next
+takes its tree away and settles `finished`, before its callbacks, so a task
+between the two still finds it. And the first update of a document a
+cross-document transition brought stops once `pagereveal` is told: a task
+activates the transition, once what heard of it has run, and another goes on
+with the rest of the update. **Anything new `runFrame` does before its
+callbacks says which side of the two it is on.**
+
 **A transition's promises are the page's to leave unhandled.** `ready` and
 `updateCallbackDone` are never marked handled, and `finished` follows a
 private copy of the update's outcome (`_outcome`), never `updateCallbackDone`
@@ -14913,7 +14934,13 @@ an activation where the two are of one origin, and the host checks the
 origin again as the new document takes it, marking it `frame:` for the new
 document's reveal, whose activation has no entry it came from to say so.
 **Anything new a frame's document hands the next goes by `ownFrame`
-before `arrival`.**
+before `arrival`.** A frame's document of the page's realm hears its
+`pageswap` from that realm (`__unloadDocument`'s `swap`, `firePageSwap` with
+its document, target and session), so **what `firePageSwap` reads is that
+document's**: its sheets, its media queries, its frame callbacks.
+**A document that is left tells the view nothing, but while it goes by a
+transition** (`DomHost._outboundPending`): what its `pageswap` and its last
+frame callbacks change is in its old state.
 **A navigation that went by another origin on its way is told to the
 document it leaves as one to another origin** (`crossedOrigins`), with
 no activation and so no transition, wherever it lands: **anything new that

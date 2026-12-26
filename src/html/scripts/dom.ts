@@ -8394,6 +8394,11 @@ export function installDom(
     afterFrame.add(fn);
     wantFrame();
   };
+  /** The view transitions that are over taken away as a rendering update
+   *  starts, before its animation frame callbacks, and whether any wait for
+   *  it (made with the transitions, further down). */
+  let finishTransitions: () => void = () => {};
+  let transitionsFinishing: () => boolean = () => false;
   const runAfterFrame = (): void => {
     if (!afterFrame.size) return;
     const fns = [...afterFrame];
@@ -8534,9 +8539,11 @@ export function installDom(
    *  transition is pending skips it; WPT's `navigation/hide-before-reveal`
    *  minimizes and restores the window before the reveal). */
   let hiddenBeforeReveal = false;
-  const reveal = (): void => {
+  /** The document revealed: its inbound view transition, where it has one,
+   *  which is the caller's to activate. */
+  const reveal = (): Any => {
     revealOwed = false;
-    if (document._unloaded) return;
+    if (document._unloaded) return null;
     revealed = true;
     let viewTransition: Any = null;
     try {
@@ -8555,7 +8562,7 @@ export function installDom(
         typeof params === 'string' &&
         !hiddenBeforeReveal &&
         (framed || navigation.activation?.from)
-          ? navigationTypes()
+          ? navigationTypes(document)
           : null;
       if (types && !activeOf(document)) {
         viewTransition = beginCrossDocumentTransition(
@@ -8576,6 +8583,7 @@ export function installDom(
       windowTarget,
       asTrusted(new PageRevealEvent('pagereveal', { viewTransition })),
     );
+    return viewTransition;
   };
   /** Whether the page's document has its rendering suppressed for a view
    *  transition: its old state captured and its update not yet done. */
@@ -8765,7 +8773,26 @@ export function installDom(
     finishEventTimings();
     // the documents shown for the first time are revealed before the
     // rest of the rendering steps (HTML's "update the rendering")
-    if (revealOwed) reveal();
+    // — and an inbound view transition is activated once what heard of it
+    // has, before the rest of the update: its `ready` comes ahead of the
+    // animation frame callbacks (CSS View Transitions 2, "reveal"; WPT's
+    // pagereveal-microtask-sequence)
+    const inbound = revealOwed ? reveal() : null;
+    if (inbound) {
+      frameTimer = setTimer(
+        () => {
+          if (inbound._phase !== 'done') activateTransition(inbound);
+          frameTimer = setTimer(runFrame, 0, [], false, false, null, 'page');
+        },
+        0,
+        [],
+        false,
+        false,
+        null,
+        'page',
+      );
+      return;
+    }
     // then the elements put in with `autofocus`, one of which may take the
     // focus (HTML 6.6.5)
     flushAutofocus();
@@ -8847,6 +8874,10 @@ export function installDom(
     // then the fullscreen steps (HTML 8.1.7.3, "run the fullscreen steps"),
     // before the animation frame callbacks
     runFullscreenSteps();
+    // the view transitions whose animations the last update found over go
+    // now, so that `finished` is heard before this one's callbacks (WPT's
+    // finished-promise-defers-cleanup)
+    finishTransitions();
     // the callbacks in a task of their own, after this one's microtasks —
     // a finished promise, a ready one — and the events it queued: "update
     // animations and send events" checkpoints before them (Web Animations
@@ -8980,6 +9011,7 @@ export function installDom(
       fullscreenTasks.length > 0 ||
       fullscreenEvents.length > 0 ||
       framesWaiting() ||
+      transitionsFinishing() ||
       // a CSS animation the cascade holds play-pending, which a frame
       // brings to where the cascade started it (`applyCss`)
       cssWaiting()
@@ -10407,18 +10439,19 @@ export function installDom(
   /** The timeline objects a CSS animation runs on, by what they are, so a
    *  page reads one object for one timeline. */
   const cssTimelines = new Map<string, Any>();
-  const cssTimelineOf = (t: Any): Any => {
-    if (t.kind === 'document') return documentTimeline;
+  const cssTimelineOf = (t: Any, on: Any): Any => {
+    const doc = on?.ownerDocument ?? document;
+    if (t.kind === 'document') return timelineOf(doc);
     if (t.kind === 'none') return null;
     const key =
       t.kind === 'scroll'
-        ? `s${t.source}:${t.axis}:${t.from ?? ''}`
+        ? `s${t.source || (doc === document ? 0 : `d${doc._id}`)}:${t.axis}:${t.from ?? ''}`
         : `v${t.subject}:${t.axis}:${t.inset.join(' ')}`;
     let tl = cssTimelines.get(key);
     if (!tl) {
       if (t.kind === 'scroll') {
         tl = new ScrollTimeline({
-          source: t.source ? wrap(t.source) : document.scrollingElement,
+          source: t.source ? wrap(t.source) : doc.scrollingElement,
           axis: t.axis,
         });
         // the element it was found from, whose nearest scroll container
@@ -10683,7 +10716,7 @@ export function installDom(
         return;
       }
       if (!info.cancelled) {
-        a._timeline = cssTimelineOf(info.timeline);
+        a._timeline = cssTimelineOf(info.timeline, target);
         applyCss(a, info);
       }
     } finally {
@@ -10692,6 +10725,19 @@ export function installDom(
       a._followedIn = taskEpoch;
     }
   };
+  /** A listing of all of a document, the realm's or a frame's, leaves out
+   *  what its cascade no longer runs, whose objects go. */
+  const forgetGone = (objects: Any, target: Any, keys: Any): void => {
+    const doc = target || document;
+    if (!(doc instanceof Document)) return;
+    for (const [key, a] of [...objects]) {
+      const on = a._effect?._target;
+      if (!keys.has(key) && (on?.ownerDocument ?? document) === doc) {
+        objects.delete(key);
+      }
+    }
+  };
+
   /** The CSS animations under way on `target`, or on what it holds, or in
    *  the document for null, in tree order and then their order in
    *  `animation-name` (CSS Animations 2, 4.1, "the composite order"). */
@@ -10717,23 +10763,19 @@ export function installDom(
           name: info.name,
           pseudo: String(info.pseudo || '').replace(/^:+/, ''),
         };
-        a = new CSSAnimation(effect, cssTimelineOf(info.timeline));
+        a = new CSSAnimation(effect, cssTimelineOf(info.timeline, el));
         a._name = info.name;
         a._key = info.key;
         cssAnimationObjects.set(info.key, a);
       } else {
-        a._timeline = cssTimelineOf(info.timeline);
+        a._timeline = cssTimelineOf(info.timeline, el);
       }
       applyCss(a, info);
       out.push(a);
     }
     // what the cascade no longer runs is no one's
     const keys = new Set(list.map((info: Any) => info.key));
-    if (!target || target === document) {
-      for (const key of [...cssAnimationObjects.keys()]) {
-        if (!keys.has(key)) cssAnimationObjects.delete(key);
-      }
-    }
+    forgetGone(cssAnimationObjects, target, keys);
     return out;
   };
 
@@ -10988,7 +11030,10 @@ export function installDom(
           pseudoElement: info.pseudo || null,
         });
         effect._transition = info.key;
-        t = new CSSTransition(effect, documentTimeline);
+        t = new CSSTransition(
+          effect,
+          timelineOf(effect._target?.ownerDocument),
+        );
         t._property = info.property;
         t._key = info.key;
         cssTransitionObjects.set(info.key, t);
@@ -11003,12 +11048,11 @@ export function installDom(
       out.push(t);
     }
     // what the cascade no longer runs is no one's
-    if (!target || target === document) {
-      const keys = new Set(list.map((info: Any) => info.key));
-      for (const key of [...cssTransitionObjects.keys()]) {
-        if (!keys.has(key)) cssTransitionObjects.delete(key);
-      }
-    }
+    forgetGone(
+      cssTransitionObjects,
+      target,
+      new Set(list.map((info: Any) => info.key)),
+    );
     return out;
   };
 
@@ -11038,7 +11082,7 @@ export function installDom(
           return false;
         }
         return (
-          target === document ||
+          target instanceof Document ||
           on === target ||
           (subtree && target.contains?.(on))
         );
@@ -12867,7 +12911,7 @@ export function installDom(
     }
     /** The animations of what is in the tree (DocumentOrShadowRoot). */
     getAnimations(): Any[] {
-      return animationsOf(document, true).filter((a) => {
+      return animationsOf(this.ownerDocument, true).filter((a) => {
         const on = a.effect?.target;
         return !!on?.isConnected && on.getRootNode() === this;
       });
@@ -36936,7 +36980,7 @@ export function installDom(
     /** The animations of what is in it, and not of what is in a frame, in a
      *  shadow tree or in no document (Web Animations 1, 6.8). */
     getAnimations(): Any[] {
-      return animationsOf(document, true).filter((a) => {
+      return animationsOf(this, true).filter((a) => {
         const on = a.effect?.target;
         return !!on?.isConnected && on.getRootNode() === this;
       });
@@ -40050,10 +40094,10 @@ export function installDom(
         return;
       }
       if (left === 0) {
-        vt._phase = 'done';
-        vt._settle = null;
-        leaveActive(vt);
-        vt._resolveFinished();
+        // over, and gone at the start of the next rendering update: until
+        // then its pseudo-elements are there and it is the active one
+        finishing.add(vt);
+        wantFrame();
         return;
       }
       setTimer(
@@ -40065,6 +40109,22 @@ export function installDom(
     };
     vt._settle = settle;
     afterNextFrame(settle);
+  };
+
+  /** The transitions whose animations are over, which the next rendering
+   *  update takes away (`finishTransitions`). */
+  const finishing = new Set<Any>();
+  transitionsFinishing = () => finishing.size > 0;
+  finishTransitions = () => {
+    for (const vt of [...finishing]) {
+      finishing.delete(vt);
+      // skipped since, or held by a promise it was handed meanwhile
+      if (vt._phase !== 'animating' || vt._waiting > 0) continue;
+      vt._phase = 'done';
+      vt._settle = null;
+      leaveActive(vt);
+      vt._resolveFinished();
+    }
   };
 
   /** The snapshot containing block's size as a transition would capture
@@ -40192,8 +40252,12 @@ export function installDom(
    * imported `@view-transition` under that name, and a rule in a
    * condition that does not hold is none.
    */
-  const navigationTypes = (): string[] | null => {
-    if (document.visibilityState === 'hidden') return null;
+  const navigationTypes = (doc: Any): string[] | null => {
+    if (doc.visibilityState === 'hidden') return null;
+    // a frame's document's media queries are of its own window
+    const holds = (query: string): boolean =>
+      (doc === document ? matchMedia(query) : doc.defaultView.matchMedia(query))
+        .matches;
     type Cand = {
       navigation: string;
       types: readonly string[];
@@ -40253,7 +40317,7 @@ export function installDom(
         // document's (CSS Conditional 3)
         if (
           (rule instanceof CSSMediaRule &&
-            !matchMedia(str(rule.media?.mediaText ?? '')).matches) ||
+            !holds(str(rule.media?.mediaText ?? ''))) ||
           (rule instanceof CSSSupportsRule &&
             call('supports', str(rule.conditionText ?? '')) !== true)
         ) {
@@ -40317,7 +40381,7 @@ export function installDom(
       }
     };
     try {
-      const sheets = document.styleSheets;
+      const sheets = doc.styleSheets;
       const n = Number(sheets?.length) || 0;
       for (let i = 0; i < n; i++) {
         try {
@@ -40371,16 +40435,6 @@ export function installDom(
     if (doc === document) activeTransition = vt;
     else frameTransitions.set(doc, vt);
     tellActive(doc, vt);
-    if (side === 'inbound') {
-      setTimer(
-        () => {
-          if (vt._phase !== 'done') activateTransition(vt);
-        },
-        0,
-        [],
-        false,
-      );
-    }
     return vt;
   };
 
@@ -40389,9 +40443,9 @@ export function installDom(
   const OUTBOUND_TIMEOUT = 4000;
   /** Capture the old document after `pageswap` has run (CSS View
    *  Transitions 2, 3.1): names a listener just set are included. */
-  const captureOutboundOld = (vt: Any): void => {
+  const captureOutboundOld = (vt: Any, doc: Any): void => {
     if (!vt || vt._phase === 'done') {
-      call('vtOutbound', '');
+      call('vtOutbound', '', doc._id);
       return;
     }
     const shared = str(transitionOp(vt, 'vtOld'));
@@ -40403,12 +40457,12 @@ export function installDom(
           'InvalidStateError',
         ),
       );
-      call('vtOutbound', '');
+      call('vtOutbound', '', doc._id);
       return;
     }
     // what the document shown in its place is handed ("outbound
     // post-capture steps"): only that this one captured, and at what size
-    call('vtOutbound', snapshotSize(vt) ?? '0x0');
+    call('vtOutbound', snapshotSize(vt) ?? '0x0', doc._id);
   };
 
   /**
@@ -63840,10 +63894,15 @@ export function installDom(
    * reload, the one among the entries for a traversal, and for a push or a
    * replace one of no list yet — and the navigation's type. A
    * cross-document view transition is started where the document opts in
-   * with `@view-transition { navigation: auto }`.
+   * with `@view-transition { navigation: auto }`. `doc` is the realm's own,
+   * or a frame's this realm runs, with its window's target and its session.
    */
-  const firePageSwap = (swap: Any): void => {
-    const s = pageSession.session;
+  const firePageSwap = (
+    swap: Any,
+    doc: Any = document,
+    target: Any = windowTarget,
+    s: Any = pageSession.session,
+  ): void => {
     let activation: Any = null;
     if (s.host && swap.key && !s.ctx.disabled?.()) {
       const to = seedEntry(swap, false);
@@ -63883,27 +63942,25 @@ export function installDom(
     // a reload is never one (CSS View Transitions 2, "can navigation
     // trigger a cross-document view-transition?")
     const types =
-      revealed && activation && activation.navigationType !== 'reload'
-        ? navigationTypes()
+      (doc === document ? revealed : doc._ready === 'complete') &&
+      activation &&
+      activation.navigationType !== 'reload'
+        ? navigationTypes(doc)
         : null;
     if (types) {
       // one already running in it is skipped for this one
-      const active = activeOf(document);
+      const active = activeOf(doc);
       if (active) {
         skipTransition(
           active,
           new DOMException('Skipped by a navigation', 'AbortError'),
         );
       }
-      viewTransition = beginCrossDocumentTransition(
-        document,
-        'outbound',
-        types,
-      );
+      viewTransition = beginCrossDocumentTransition(doc, 'outbound', types);
     }
     const began = Date.now();
     dispatch(
-      windowTarget,
+      target,
       asTrusted(new PageSwapEvent('pageswap', { activation, viewTransition })),
     );
     // a listener that held the document past the time a transition may
@@ -63914,8 +63971,28 @@ export function installDom(
         new DOMException('The page took too long to swap', 'TimeoutError'),
       );
     }
+    // the old state is captured in the document's last rendering update,
+    // after its animation frame callbacks, which a listener may just have
+    // asked for (CSS View Transitions 2, "perform pending transition
+    // operations"; WPT's raf-before-outbound-capture)
+    if (viewTransition && viewTransition._phase !== 'done') {
+      const callbacks =
+        doc === document
+          ? frameCallbacks
+          : [...watchedFrames].find((v) => v.target === target)?.callbacks;
+      const time = taskNow();
+      for (const [id, fn] of [...(callbacks ?? [])]) {
+        if (callbacks!.get(id) !== fn) continue;
+        callbacks!.delete(id);
+        try {
+          fn(time);
+        } catch (error) {
+          reportFor(fn, error);
+        }
+      }
+    }
     // after pageswap: capture includes names the listener set
-    captureOutboundOld(viewTransition);
+    captureOutboundOld(viewTransition, doc);
   };
 
   // An accessor of a base interface answers for any node, as a browser's
@@ -76335,12 +76412,33 @@ export function installDom(
   // a frame's document in this realm is going: the host puts another in
   // its place, or its frame left the document
   entry('__unloadDocument', () => {
-    const [id] = input();
+    const [id, swap] = input();
     const doc = wrap(id);
     if (!doc) return false;
     const target = frameTargets.get(doc);
-    if (target) unloadTree(doc, target);
-    else doc._unloaded = true;
+    if (!target) {
+      doc._unloaded = true;
+      return true;
+    }
+    // the document shown in its place, where there is one, is told of in
+    // its window's `pageswap`, as a document with a realm of its own is
+    const frame = swap ? wrap(Number(call('frameElement', doc._id))) : null;
+    const s = frame ? frameSessionOf(frame, doc, target).session : null;
+    unloadTree(
+      doc,
+      target,
+      s ? () => firePageSwap(swap, doc, target, s) : undefined,
+    );
+    // a view transition in it, the outbound one among them, is skipped as
+    // it goes, and its rejection reported to no one
+    const active = frameTransitions.get(doc);
+    if (active) {
+      active._ready.catch(() => {});
+      skipTransition(
+        active,
+        new DOMException('The document was unloaded', 'AbortError'),
+      );
+    }
     return true;
   });
   // a frame's document the host put in with no realm of its own: make its

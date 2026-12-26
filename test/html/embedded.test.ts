@@ -2559,6 +2559,53 @@ scripted(
   },
 );
 
+scripted(
+  "a page has the CSS animations and transitions of a frame's document, and drives them",
+  async () => {
+    // WPT's css-view-transitions/iframe-transition-with-compositor-animation:
+    // the frame's own view runs them, and the page's was asked
+    const { logs, until } = await framing(
+      `<iframe id="f" srcdoc="<style>@keyframes s{to{transform:translateX(100px)}}
+         #t{animation:s 100s linear}#u{transition:opacity 100s linear}</style>
+         <div id=t>a</div><div id=u>b</div>"></iframe>
+       <script>onload = () => {
+         const d = document.getElementById('f').contentDocument;
+         const t = d.getElementById('t'), u = d.getElementById('u');
+         const [a] = d.getAnimations();
+         const said = [a && a.animationName, a && a.effect.target === t,
+           t.getAnimations()[0] === a, document.getAnimations().length,
+           a && a.timeline === d.timeline];
+         a.pause();
+         a.currentTime = 50000;
+         said.push(getComputedStyle(t).transform);
+         getComputedStyle(u).opacity;
+         u.style.opacity = 0;
+         const [b] = u.getAnimations();
+         said.push(b.transitionProperty, d.getAnimations().length);
+         b.currentTime = 25000;
+         said.push(getComputedStyle(u).opacity, d.getAnimations().includes(a));
+         a.cancel();
+         said.push(d.getAnimations().length, getComputedStyle(t).transform);
+         // and a script's, whose lengths only the view has
+         const c = t.animate({ width: ['0px', '80px'] }, 1000);
+         c.pause();
+         c.currentTime = 250;
+         said.push(getComputedStyle(t).width);
+         console.log('runs ' + said.join(' | '));
+       }</script>`,
+      {},
+    );
+    await until('runs ').catch(() => {});
+    assert.ok(
+      logs.includes(
+        'runs s | true | true | 0 | true | matrix(1, 0, 0, 1, 50, 0) | ' +
+          'opacity | 2 | 0.75 | true | 1 | none | 20px',
+      ),
+      logs.join('; '),
+    );
+  },
+);
+
 scripted('an XML frame in an XML frame is drawn in it', async () => {
   const { paints, until } = await framing(
     `<iframe id="f" src="outer.xhtml"></iframe>${HEARS}`,
