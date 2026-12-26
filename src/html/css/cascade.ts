@@ -15517,7 +15517,8 @@ function isListBox(el: Element): boolean {
  * page leaves its height alone. A row is Blink's option: a line of its font
  * and a pixel under it, and no less than `1.2em`. It has no widget, and the
  * palette has no look for it (`dropPaletteChrome`): an unstyled one is the
- * web's, as in a browser.
+ * web's, as in a browser. In a vertical writing mode its rows go across, and
+ * it is as many wide and scrolls that way (WPT's css-writing-modes/forms).
  */
 function settleListBox(
   el: Element,
@@ -15527,10 +15528,15 @@ function settleListBox(
 ): void {
   // a base-select list box's are its base look's (`_baseSelect`)
   if (BASE_SELECTS.has(el)) return;
-  style.overflowX = 'hidden';
-  style.overflowY = 'auto';
+  const vertical = style.writingMode !== 'horizontal-tb';
+  style.overflowX = vertical ? 'auto' : 'hidden';
+  style.overflowY = vertical ? 'hidden' : 'auto';
   style.userSelect = 'none';
-  if (style.height !== 'auto' || style.heightKeyword || style.heightSize) {
+  if (
+    vertical
+      ? style.width !== 'auto' || style.widthKeyword || style.widthSize
+      : style.height !== 'auto' || style.heightKeyword || style.heightSize
+  ) {
     return;
   }
   // as tall as its rows, all of them, where it is sized by its content
@@ -15543,7 +15549,8 @@ function settleListBox(
   // takes no size containment, and keeps its rows.
   if (
     style.contain & CONTAIN_SIZE &&
-    style.containIntrinsicHeight !== null &&
+    (vertical ? style.containIntrinsicWidth : style.containIntrinsicHeight) !==
+      null &&
     !TABLE_DISPLAYS.has(style.display)
   ) {
     return;
@@ -15551,14 +15558,20 @@ function settleListBox(
   const size = parseInt(attr(el, 'size') ?? '', 10);
   const rows = size > 1 ? size : 4;
   const row = Math.max(line, style.fontSize * 1.2) + scale;
-  const edges =
-    style.boxSizing === 'border-box'
-      ? style.borderTopWidth +
+  let edges = 0;
+  if (style.boxSizing === 'border-box') {
+    const padding = (side: unknown) => (typeof side === 'number' ? side : 0);
+    edges = vertical
+      ? style.borderLeftWidth +
+        style.borderRightWidth +
+        padding(style.paddingLeft) +
+        padding(style.paddingRight)
+      : style.borderTopWidth +
         style.borderBottomWidth +
-        (typeof style.paddingTop === 'number' ? style.paddingTop : 0) +
-        (typeof style.paddingBottom === 'number' ? style.paddingBottom : 0)
-      : 0;
-  style.height = rows * row + edges;
+        padding(style.paddingTop) +
+        padding(style.paddingBottom);
+  }
+  style[vertical ? 'width' : 'height'] = rows * row + edges;
 }
 
 /** The displays whose box takes no size containment (`containmentApplies`):

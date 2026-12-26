@@ -2333,6 +2333,39 @@ metric(
 );
 
 metric(
+  "a vertical list box's rows go across: as many wide as its size, and scrolled that way",
+  async () => {
+    // It was as many rows tall and scrolled down, whichever way its rows
+    // went (WPT's select-size-scrolling-and-sizing, select-multiple-scrolling)
+    const options = Array.from(
+      { length: 9 },
+      (_, i) => `<option>Option ${i + 1}`,
+    ).join('');
+    const { node } = await render(
+      '<style>body{margin:0}select{font:16px/18px sans-serif;display:block;' +
+        'border:1px solid;margin:0}</style>' +
+        `<select id="down" size="3">${options}</select>` +
+        '<select id="lr" size="3" style="writing-mode:vertical-lr">' +
+        `${options}</select>` +
+        '<select id="rl" size="5" style="writing-mode:vertical-rl">' +
+        `${options}</select>`,
+    );
+    const el = view(node);
+    const row = 16 * 1.2 + 1;
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) < 0.6, `${what}: ${a} and ${b}`);
+    const [down, lr, rl] = ['down', 'lr', 'rl'].map((id) => boxOf(el, id));
+    near(down.height, 3 * row + 2, 'three rows tall');
+    near(lr.width, 3 * row + 2, 'three rows wide');
+    near(rl.width, 5 * row + 2, 'five rows wide');
+    near(lr.height, rl.height, 'and as long as its longest option');
+    const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+    assert.strictEqual(style('lr')['overflow-x'], 'auto');
+    assert.strictEqual(style('lr')['overflow-y'], 'hidden');
+  },
+);
+
+metric(
   'a meter and a progress bar take their size, and draw their bar where the page styled them',
   async () => {
     // HTML's 5em and 10em by 1em, which they had none of. Left alone, each

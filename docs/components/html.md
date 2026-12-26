@@ -13590,7 +13590,10 @@ over 1, is a list box (HTML 15.5.17), drawn as Blink draws one: a box with a
 1px border, its options the document's boxes, a row each, and as many rows
 tall as its `size` says, four where it says none, unless the page sets its
 height. It scrolls down what does not fit. A row is an option's line and a
-pixel under it, and no less than `1.2em`. What is selected is grey, and the
+pixel under it, and no less than `1.2em`.
+In a vertical writing mode its rows go across the page, so it is as many
+wide as its `size` says and scrolls that way.
+What is selected is grey, and the
 selection's colour while the list box has the focus, as `option:checked`
 rules in the UA sheet say, so a page restyles them as it restyles anything.
 A press selects an option as the button goes down, and only it. In one that
