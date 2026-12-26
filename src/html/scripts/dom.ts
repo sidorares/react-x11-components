@@ -76089,6 +76089,18 @@ export function installDom(
       dispatchTask(svg, loaded);
     }
   };
+  // the `about:blank` the window opened with, sent to `about:blank` before
+  // anything else was loaded (`ScriptRunner.blankLoaded`): loaded and shown
+  // again, and on its way nowhere
+  entry('__blankLoaded', () => {
+    const s = pageSession.session;
+    s.leaving = false;
+    s.ongoing = null;
+    dispatchOverridden(windowTarget, document, asTrusted(new Event('load')));
+    document._pageShowing = false;
+    pageShown();
+    return true;
+  });
   // a frame's document shown, once the page heard its frame's `load`
   entry('__shown', () => {
     pageShown();

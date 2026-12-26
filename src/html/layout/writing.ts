@@ -196,11 +196,18 @@ export function makeFrame(
   // in the frame's axes with all of its own style turned into them — its
   // edges, its sizes, its spacing — so that its rows run down the frame,
   // across the page; and the root is a bare block around it, which keeps
-  // only what places it in the page's flow.
-  const table = !back && box.kind === 'table';
+  // only what places it in the page's flow. A horizontal one in a vertical
+  // flow's frame, which has turned its style already, is its own frame in
+  // the style it had on the page.
+  const table = box.kind === 'table';
   let frameOwn = style;
   if (table) {
-    frameOwn = tableFrameStyle(box.style, mode, style);
+    frameOwn = tableFrameStyle(
+      back
+        ? copyStyle(UNFRAMED.get(box.style) ?? box.style)
+        : framedStyle(box.style, mode),
+      style,
+    );
     box.style = tableRootStyle(box.style, frameStyle);
     box.kind = 'block';
   }
@@ -287,15 +294,13 @@ export function makeFrame(
   return frame;
 }
 
-/** A vertical table's frame's style: the table's own turned into the
- *  frame's axes, with the turn of `frame`, and none of what places it in
- *  the page's flow, which its root keeps (`tableRootStyle`). */
+/** A table's frame's style: the table's own in the frame's axes, `out`,
+ *  given the turn of `frame` and none of what places it in the page's flow,
+ *  which its root keeps (`tableRootStyle`). */
 function tableFrameStyle(
-  own: ComputedStyle,
-  mode: WritingMode,
+  out: ComputedStyle,
   frame: ComputedStyle,
 ): ComputedStyle {
-  const out = framedStyle(own, mode);
   out.display = 'table';
   out.transform = frame.transform;
   out.transformOrigin = frame.transformOrigin;
@@ -795,7 +800,12 @@ export function uprightInMixed(cp: number): boolean {
   if (cp >= 0xe000 && cp <= 0xfaff) return true; // private use, compatibility
   if (cp >= 0xfe10 && cp <= 0xfe1f) return true; // vertical forms
   if (cp >= 0xfe30 && cp <= 0xfe6f) return true; // compatibility, small forms
-  if (cp >= 0xff00 && cp <= 0xff60) return true; // fullwidth forms
+  // fullwidth forms, but the hyphen-minus and the three signs between the
+  // semicolon and the question mark, which are turned as their halfwidth
+  // ones are
+  if (cp >= 0xff00 && cp <= 0xff60) {
+    return cp !== 0xff0d && (cp < 0xff1c || cp > 0xff1e);
+  }
   if (cp >= 0xffe0 && cp <= 0xffe7) return true;
   if (cp >= 0x1f000 && cp <= 0x1faff) return true; // pictographs, emoji
   return cp >= 0x20000 && cp <= 0x3fffd; // the CJK supplementary planes
