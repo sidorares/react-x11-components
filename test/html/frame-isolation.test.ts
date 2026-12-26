@@ -2756,10 +2756,10 @@ test("a frame's document written with a script whose source is slow runs it, tho
 
 test("an inline script a frame's policies refuse is refused once the scripts before it ran, so one of them hears the violation", async () => {
   // WPT's content-security-policy/script-src/srcdoc-doesnt-bypass-script-src:
-  // a frame's document is parsed whole before its scripts run, and every
-  // inline script was asked of its policies as the page swept it, so the
-  // second was refused, and its violation told, before the first had added
-  // the listener that reports it
+  // every inline script of a frame parsed whole before its scripts ran was
+  // asked of its policies as the page swept it, so the second was refused,
+  // and its violation told, before the first had added the listener that
+  // reports it
   const s = await scene(
     `${`<script nonce="abc">
       const f = document.createElement('iframe');

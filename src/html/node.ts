@@ -159,6 +159,7 @@ import {
   scriptUrlOf,
   styleGateOf,
   isMove,
+  parseOf,
   isQuirksDocument,
   userActionParentOf,
 } from './dom.js';
@@ -3567,6 +3568,19 @@ export class HtmlViewNode extends Node {
    *  an append when the new source extends the old — see `HtmlSource`. */
   private _read(): void {
     const props = this._props();
+    // a frame's document handed over unread goes on being parsed whichever
+    // view draws it (`parseInto`), and any other is this view's own
+    const parse = props.document ? parseOf(props.document) : null;
+    const taken = parse !== null && parse !== this._source;
+    if (taken) {
+      this._source = parse;
+      // what changed while nothing drew it was told to nobody
+      parse.touch();
+    } else if (!parse && parseOf(this._source.document) === this._source) {
+      this._source = new HtmlSource();
+      this._source.setScripting(props.scripting ?? false);
+      this._source.setDocument(props.scripting ?? false);
+    }
     // a parse that waits for its scripts, where a host runs them: turned
     // off while it waits, it reads on to the end of what it has
     const released = this._source.setYields(!!props.onParserBlocked);
@@ -3576,16 +3590,22 @@ export class HtmlViewNode extends Node {
     // it (HTML 7.5.5, 7.5.6), whatever its bytes read as text
     const media =
       !props.document && !!props.contentType && showsMedia(props.contentType);
-    const changed = props.document
-      ? this._source.adopt(props.document)
-      : media
-        ? this._source.setSource(
-            mediaDocumentHtml(props.baseUrl ?? '', props.contentType!),
-            true,
-          )
-        : props.contentType && isXmlType(props.contentType)
-          ? this._source.setXml(props.source ?? '', props.contentType, complete)
-          : this._source.setSource(props.source ?? '', complete);
+    const changed = parse
+      ? parse.begin() || taken
+      : props.document
+        ? this._source.adopt(props.document)
+        : media
+          ? this._source.setSource(
+              mediaDocumentHtml(props.baseUrl ?? '', props.contentType!),
+              true,
+            )
+          : props.contentType && isXmlType(props.contentType)
+            ? this._source.setXml(
+                props.source ?? '',
+                props.contentType,
+                complete,
+              )
+            : this._source.setSource(props.source ?? '', complete);
     if (media && changed) {
       MEDIA_DOCUMENTS.set(
         this._source.document,

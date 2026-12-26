@@ -329,6 +329,32 @@ export function scriptForOther(el: Element): boolean {
  *  made, a fragment among them, is in no-quirks mode. */
 const QUIRKS_DOCUMENTS = new WeakSet<Document>();
 
+/** The parse of each document handed to its view before it was read
+ *  (`parseInto`), which every view that comes to draw it goes on with. */
+const PARSES = new WeakMap<Document, HtmlSource>();
+
+/**
+ * Have a document that holds nothing parsed from `markup` as the view that
+ * first draws it takes it, the parse waiting at each script that blocks the
+ * parser as a page's does: a frame's whose scripts run in a realm of its
+ * own. Kept by the document, since the view of a frame shown again after a
+ * `display: none` is another.
+ */
+export function parseInto(
+  document: Document,
+  markup: string,
+  srcdoc: boolean,
+): void {
+  const source = new HtmlSource();
+  source.readInto(document, markup, srcdoc);
+  PARSES.set(document, source);
+}
+
+/** A document's own parse (`parseInto`), or null for one parsed elsewhere. */
+export function parseOf(document: Document): HtmlSource | null {
+  return PARSES.get(document) ?? null;
+}
+
 /** Whether a parser put a document in quirks mode. */
 export function isQuirksDocument(doc: Document): boolean {
   return QUIRKS_DOCUMENTS.has(doc);
@@ -3186,6 +3212,57 @@ export class HtmlSource {
     return true;
   }
 
+  /**
+   * Parse a document handed over before any of it is read, into the tree it
+   * is (`parseInto`): a frame's, whose document is its page's to reach from
+   * the moment the frame shows it, and whose scripts run as its parser meets
+   * them. Nothing is read until a view that draws it asks (`begin`).
+   */
+  readInto(document: Document, markup: string, srcdoc: boolean): void {
+    this.scripting = true;
+    this.yields = true;
+    this._asDocument = true;
+    const { parser, handler } = createParser(this._declarative, true, document);
+    parser.setScripting(true);
+    parser.noQuirks = srcdoc;
+    handler.marksSheets = true;
+    this._parser = parser;
+    this._handler = handler;
+    this.document = document;
+    this._written = markup;
+    this._unhold();
+    this._input = markup;
+    this._ending = true;
+    this.complete = false;
+    this._begun = false;
+    this._facts = freshFacts();
+    treesChanged();
+  }
+
+  /** Whether what `readInto` was handed has begun to be read. */
+  private _begun = true;
+
+  /** Read what `readInto` was handed as far as the first script it waits
+   *  at. True where it had yet to begin. */
+  begin(): boolean {
+    if (this._begun) return false;
+    this._begun = true;
+    if (!this.complete) this._readOn();
+    this._changed();
+    return true;
+  }
+
+  /** The parse ends where it is: a script opened the document again (HTML
+   *  8.4.2, step 9, "abort a parser"), and what is left of it is read by
+   *  nobody. */
+  stop(): void {
+    if (this.complete) return;
+    this._unhold();
+    this._begun = true;
+    this.complete = true;
+    this._changed();
+  }
+
   /** Start over — a source that is not an extension of what was written,
    *  read as `xml` says. */
   reset(xml = false): void {
@@ -3948,6 +4025,13 @@ class TreeHandler extends DomHandler {
   /** Whether an element is open: its end tag not met yet. */
   isOpen(el: Element): boolean {
     return this.tagStack.includes(el);
+  }
+
+  /** Build in a document there already is, which holds nothing. */
+  buildIn(document: Document): void {
+    this.dom = document.children;
+    this.root = document;
+    this.tagStack = [document];
   }
 
   /**
@@ -5005,6 +5089,8 @@ function startsBody(node: ChildNode): boolean {
 function createParser(
   declarative = true,
   document = false,
+  /** An empty document to build in, rather than one of its own. */
+  into: Document | null = null,
 ): {
   parser: DocumentParser;
   handler: Handler;
@@ -5014,6 +5100,7 @@ function createParser(
     withStartIndices: false,
     withEndIndices: false,
   });
+  if (into) handler.buildIn(into);
   handler.declarative = declarative;
   const parser = new DocumentParser(handler, {
     lowerCaseTags: true,
@@ -7197,8 +7284,14 @@ class DocumentParser extends Parser {
     return true;
   }
 
+  /** Whether the document is never in quirks mode, whatever its doctype: an
+   *  `iframe srcdoc` document's parser "cannot change the mode" (HTML
+   *  13.2.6.4.1). */
+  noQuirks = false;
+
   /** The document's mode, kept where a page's `compatMode` reads it. */
   private _setQuirks(quirks: boolean, limited = false): void {
+    if (this.noQuirks) quirks = limited = false;
     this._quirks = quirks;
     const root = (this as unknown as ParserInternals).cbs?.root;
     if (!root) return;
