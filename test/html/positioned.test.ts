@@ -3981,6 +3981,32 @@ test('position-area aligns a box in its cells less its insets, towards the ancho
   });
 });
 
+test('normal said outright aligns a box in a position-area as auto does, and is no stretch', async () => {
+  // CSS Anchor Positioning 1, 4.1; WPT's popover-alignment-002
+  const { node } = await render(
+    '<style>body{margin:0}#c{position:relative;width:300px;height:300px}' +
+      '#a{position:absolute;left:100px;top:100px;width:100px;height:100px;anchor-name:--a}' +
+      '.t{position:absolute;position-anchor:--a;inset:0;position-area:left span-all}' +
+      '.t div{width:20px;height:30px}</style><div id="c"><div id="a"></div>' +
+      ['', 'align-self:normal', 'place-self:normal', 'place-self:stretch']
+        .map(
+          (css, i) =>
+            `<div class="t" id="t${i}" style="${css}"><div></div></div>`,
+        )
+        .join('') +
+      '</div>',
+    400,
+  );
+  const el = view(node);
+  const rect = (id: string) => {
+    const b = boxOf(el, id);
+    return [b.x, b.y, b.width, b.height];
+  };
+  for (const id of ['t0', 't1', 't2'])
+    assert.deepStrictEqual(rect(id), [80, 135, 20, 30], id);
+  assert.deepStrictEqual(rect('t3'), [0, 0, 100, 300]);
+});
+
 test("the position-area grid reaches an anchor past its containing block's edge", async () => {
   // WPT position-area-anchor-partially-outside: the grid's outer lines are
   // the containing block's, or the anchor's where it is further out

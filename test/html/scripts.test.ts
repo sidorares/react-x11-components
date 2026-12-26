@@ -14266,6 +14266,25 @@ test("a field's selection a script changes tells selectionchange at the field, o
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '1|1');
 });
 
+test('elementsFromPoint lists an element again where a box is between it and its ::after', async () => {
+  // Blink's list, and WPT's css/cssom-view/elementsFromPoint-simple
+  const doc = await hosted(
+    '<style>#a, #b { position: relative; width: 50px; height: 50px }' +
+      '#b { margin-top: -50px } #a::after { content: ""; position: absolute; z-index: 1;' +
+      ' left: 0; top: 0; width: 20px; height: 20px }</style>' +
+      '<div id="a"></div><div id="b"></div><p id="out"></p><script>' +
+      'var r = document.getElementById("b").getBoundingClientRect();' +
+      'function ids(x, y) { return document.elementsFromPoint(r.x + x, r.y + y)' +
+      '.map(function (e) { return e.id || e.localName; }).join(","); }' +
+      'document.getElementById("out").textContent = ids(5, 5) + "|" + ids(40, 40);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'a,b,a,body,html|b,a,body,html',
+  );
+});
+
 test('elementsFromPoint lists every box under the point, the topmost first, and no table row', async () => {
   const doc = await hosted(
     '<style>body{margin:0;height:300px} div{position:absolute;left:0;top:0;width:50px;height:50px}' +
