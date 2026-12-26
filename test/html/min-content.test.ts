@@ -613,6 +613,37 @@ test('a box at its widest is no narrower than at its narrowest, where a negative
         `${box('width:40px')}</b>${back}`,
       40,
     ],
+    // what starts a line has its indent at its narrowest too, and what wraps
+    // to one of its own none, or the one `hanging` gives it
+    ['width:max-content;text-indent:-3px', box('width:10px'), 7],
+    ['width:max-content;text-indent:-30px', box('width:100px') + back, 70],
+    [
+      'width:max-content;text-indent:-30px',
+      box('width:10px') + box('width:100px') + back,
+      100,
+    ],
+    [
+      'width:max-content;text-indent:-30px hanging',
+      box('width:10px') + box('width:100px') + back,
+      70,
+    ],
+    [
+      'width:max-content;text-indent:-30px',
+      `${box('width:10px')}<br>${box('width:100px')}${back}`,
+      100,
+    ],
+    [
+      'width:max-content;text-indent:-30px each-line',
+      `${box('width:10px')}<br>${box('width:100px')}${back}`,
+      70,
+    ],
+    ['width:max-content;text-indent:30px', box('width:100px') + back, 130],
+    [
+      'width:max-content;text-indent:-30px',
+      `<b style="display:inline-block">${box('width:40px')}` +
+        `${box('width:40px')}</b>${back}`,
+      10,
+    ],
     // and a line that does not wrap is as wide at its narrowest
     ['width:max-content;white-space:nowrap', box('width:100px') + back, 50],
   ];

@@ -13797,7 +13797,7 @@ export function blockIndent(block: Box, width: number): number {
 
 /** What `text-indent` gives a block's first line, a line after a forced
  *  break, and a line after a soft wrap. */
-function blockIndents(
+export function blockIndents(
   block: Box,
   width: number,
 ): { first: number; forced: number; soft: number } {
