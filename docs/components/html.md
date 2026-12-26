@@ -10762,8 +10762,9 @@ has its header row at the left with the rows under it.
   says no capital or x height has one of 0.7em or 0.5em; the ideographic edges
   are an em box centred on the text, as no face here says where its
   ideographic baselines are; an inline box's trims its content area, which is
-  what it draws and measures; the first and last lines of a multicol
-  container's spanners are not trimmed)
+  what it draws and measures; a multicol container trims the lines each
+  column starts and ends with, and one a spanner breaks into rows its first
+  line and its last)
 - `text-decoration` in all five rule styles, with `text-decoration-thickness`
   and `text-underline-offset`.
 
