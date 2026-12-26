@@ -498,6 +498,56 @@ const REASONS: Record<number, string> = {
 /** The methods that change nothing a cache keeps (RFC 9110, 9.2.1). */
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
 
+/** A body that says it is no longer than this, and may be kept, is read as
+ *  it comes whether or not the page reads it (`readAhead`): it fits what a
+ *  browser holds of a response ahead of its reader. */
+const READ_AHEAD = 512 * 1024;
+/** How long a request waits for one of the same URL whose body is on its
+ *  way to be kept, as long as Chrome waits on its cache. */
+const ARRIVING_MS = 20_000;
+
+/** The chunks of `body`, read as they come and handed over as they are asked
+ *  for, and a promise that `body` is over, whole or not. */
+function readAhead(body: AsyncIterable<Uint8Array>): {
+  chunks: AsyncIterable<Uint8Array>;
+  over: Promise<void>;
+} {
+  const source = body[Symbol.asyncIterator]();
+  const read: Uint8Array[] = [];
+  let ended = false;
+  let failed: { error: unknown } | null = null;
+  const waiting: { go: (() => void) | null } = { go: null };
+  const over = (async () => {
+    try {
+      for (;;) {
+        const { done, value } = await source.next();
+        if (done) break;
+        read.push(value);
+        waiting.go?.();
+      }
+    } catch (error) {
+      failed = { error };
+    }
+    ended = true;
+    waiting.go?.();
+  })();
+  const chunks = async function* (): AsyncGenerator<Uint8Array> {
+    try {
+      for (;;) {
+        for (let next = read.shift(); next; next = read.shift()) yield next;
+        if (failed) throw (failed as { error: unknown }).error;
+        if (ended) return;
+        await new Promise<void>((go) => (waiting.go = go));
+        waiting.go = null;
+      }
+    } finally {
+      // a reader that lets go of it lets the rest go too
+      if (!ended) void source.return?.()?.catch?.(() => {});
+    }
+  };
+  return { chunks: chunks(), over };
+}
+
 /** A body handed on as it arrives, kept whole as it goes and handed to
  *  `done` once all of it has, unless it ran past `limit` or stopped. */
 async function* keptAsItGoes(
@@ -899,6 +949,26 @@ export class HtmlNetwork {
       ? this._clearedAt
       : Math.max(cleared, this._clearedAt);
   }
+  /** The bodies on their way to be kept, by the key each will be under: a
+   *  request for the same waits for it, as a browser's waits on its cache. */
+  private readonly _arriving = new Map<string, Promise<void>>();
+
+  /** Until what is on its way to `key` has been kept, or `signal` says the
+   *  request that waits is over. */
+  private async _arrived(key: string, signal: AbortSignalLike): Promise<void> {
+    const arriving = this._arriving.get(key);
+    if (!arriving || signal.aborted) return;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, ARRIVING_MS);
+      const go = (): void => {
+        clearTimeout(timer);
+        resolve();
+      };
+      signal.addEventListener('abort', go, { once: true });
+      void arriving.then(go);
+    });
+  }
+
   /** The keys a `stale-while-revalidate` revalidation is under way for. */
   private readonly _revalidating = new Set<string>();
   /** The page's requests kept with a `No-Vary-Search`, by the key their URL
@@ -3201,11 +3271,12 @@ export class HtmlNetwork {
       this._cacheKey(request.url.replace(/\?[^#]*/, ''), page) +
       (request.opaqueOrigin ? ' opaque' : '') +
       (request.credentials === 'omit' ? ' anonymous' : '');
-    let kept =
-      caching && cache !== 'no-store' && cache !== 'reload'
-        ? ((await this._pageStored(key, headers)) ??
-          (await this._pageVariant(searchless, key, request.url, headers)))
-        : null;
+    const mayAnswer = caching && cache !== 'no-store' && cache !== 'reload';
+    if (mayAnswer) await this._arrived(key, signal);
+    let kept = mayAnswer
+      ? ((await this._pageStored(key, headers)) ??
+        (await this._pageVariant(searchless, key, request.url, headers)))
+      : null;
     const now = Date.now();
     const servable =
       kept &&
@@ -3449,14 +3520,23 @@ export class HtmlNetwork {
     // is read whole here first, as small as it is
     if (request.stream && !(keep && !empty && REDIRECTS.has(response.status))) {
       const body = this._observed(id, bodyChunks(response));
-      return {
-        ...answer,
-        bytes: new Uint8Array(0),
-        chunks:
-          keep && !empty
-            ? keptAsItGoes(body, this._resourceLimit, store)
-            : body,
-      };
+      if (!keep || empty) {
+        return { ...answer, bytes: new Uint8Array(0), chunks: body };
+      }
+      const going = keptAsItGoes(body, this._resourceLimit, store);
+      const length = Number(headerOf(entries, 'content-length') ?? NaN);
+      if (!(length <= READ_AHEAD)) {
+        return { ...answer, bytes: new Uint8Array(0), chunks: going };
+      }
+      // a small one is kept though the page reads none of it: a page that
+      // asks twice and looks at the headers alone is answered from the
+      // cache the second time (WPT's accept-ch/cache-revalidation)
+      const { chunks, over } = readAhead(going);
+      this._arriving.set(key, over);
+      void over.then(() => {
+        if (this._arriving.get(key) === over) this._arriving.delete(key);
+      });
+      return { ...answer, bytes: new Uint8Array(0), chunks };
     }
     const chunks: Uint8Array[] = [];
     for await (const chunk of this._observed(
