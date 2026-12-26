@@ -2321,15 +2321,37 @@ export function installDom(
   });
   /** The functions `branded` made. */
   const brandedFns = new WeakSet<Any>();
+  /** A promise rejected with what an operation that returns one would have
+   *  thrown (Web IDL 3.7.6), by the runtime's own `Promise`. */
+  const rejectedOwn: Any = Promise.reject.bind(Promise);
+  /** The global's operations that return a promise, called on what is no
+   *  global a rejection of it. */
+  const PROMISED_GLOBALS = new Set([
+    'fetch',
+    'createImageBitmap',
+    'skipWaiting',
+  ]);
   /** `fn`, a getter, a setter or an operation of the global's, under the
    *  name `name`, checking what it is called on first (`globalThisOf`). */
   const branded = (fn: Any, name: string): Any => {
     if (typeof fn !== 'function' || brandedFns.has(fn)) return fn;
-    const made = {
-      [name](this: Any, ...args: Any[]): Any {
-        return reflectApply(fn, globalThisOf(this), args);
-      },
-    }[name];
+    const made = PROMISED_GLOBALS.has(name)
+      ? {
+          [name](this: Any, ...args: Any[]): Any {
+            let self: Any;
+            try {
+              self = globalThisOf(this);
+            } catch (error) {
+              return rejectedOwn(error);
+            }
+            return reflectApply(fn, self, args);
+          },
+        }[name]
+      : {
+          [name](this: Any, ...args: Any[]): Any {
+            return reflectApply(fn, globalThisOf(this), args);
+          },
+        }[name];
     Object.defineProperty(made, 'length', { value: fn.length });
     brandedFns.add(made);
     return made;
@@ -8141,10 +8163,13 @@ export function installDom(
   };
   /** An interface's operations as Web IDL has them: enumerable, and those
    *  `required` names throwing a `TypeError` where they are called with
-   *  fewer arguments than that, their `length` that many. */
+   *  fewer arguments than that, their `length` that many. Those `promised`
+   *  names return a promise, which is rejected with whatever they would have
+   *  thrown (3.7.6, step 2.1.5). */
   const idlOperations = (
     Interface: Any,
     required: Record<string, number> = {},
+    promised: readonly string[] = [],
   ): void => {
     const proto = Interface.prototype;
     for (const key of Object.getOwnPropertyNames(proto)) {
@@ -8157,21 +8182,34 @@ export function installDom(
       const named = Interface.name;
       // what it is called on is held to the interface first, then what it
       // is called with to its arguments (Web IDL 3.7.6)
-      const value = {
-        [key](this: Any, ...args: Any[]): Any {
-          if (!(this instanceof Interface)) {
-            throw new TypeError(
-              `Failed to execute '${key}' on '${named}': Illegal invocation`,
-            );
-          }
-          if (args.length < n) {
-            throw new TypeError(
-              `Failed to execute '${key}' on '${named}': ${n} argument${n > 1 ? 's' : ''} required, but only ${args.length} present.`,
-            );
-          }
-          return reflectApply(own, this, args);
-        },
-      }[key];
+      const held = function (self: Any, args: Any[]): Any {
+        if (!(self instanceof Interface)) {
+          throw new TypeError(
+            `Failed to execute '${key}' on '${named}': Illegal invocation`,
+          );
+        }
+        if (args.length < n) {
+          throw new TypeError(
+            `Failed to execute '${key}' on '${named}': ${n} argument${n > 1 ? 's' : ''} required, but only ${args.length} present.`,
+          );
+        }
+        return reflectApply(own, self, args);
+      };
+      const value = promised.includes(key)
+        ? {
+            [key](this: Any, ...args: Any[]): Any {
+              try {
+                return held(this, args);
+              } catch (error) {
+                return rejectedOwn(error);
+              }
+            },
+          }[key]
+        : {
+            [key](this: Any, ...args: Any[]): Any {
+              return held(this, args);
+            },
+          }[key];
       Object.defineProperty(value, 'length', {
         value: hasOwn.call(required, key) ? required[key] : own.length,
       });
@@ -50717,6 +50755,41 @@ export function installDom(
    *  redirects (`__workerUrl`). */
   let relocate: (url: string) => void = () => {};
 
+  /** The members of `WorkerGlobalScope` and of the mixin it includes,
+   *  `WindowOrWorkerGlobalScope`, which a worker's global inherits. */
+  const WORKER_SCOPE_MEMBERS = [
+    'self',
+    'location',
+    'navigator',
+    'importScripts',
+    'fonts',
+    'onerror',
+    'onlanguagechange',
+    'onoffline',
+    'ononline',
+    'onrejectionhandled',
+    'onunhandledrejection',
+    'origin',
+    'isSecureContext',
+    'crossOriginIsolated',
+    'reportError',
+    'btoa',
+    'atob',
+    'setTimeout',
+    'clearTimeout',
+    'setInterval',
+    'clearInterval',
+    'queueMicrotask',
+    'createImageBitmap',
+    'structuredClone',
+    'fetch',
+    'indexedDB',
+    'performance',
+    'scheduler',
+    'caches',
+    'crypto',
+    'trustedTypes',
+  ];
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
@@ -51450,6 +51523,7 @@ export function installDom(
     report: (error: Any) => report(error),
     handlerProperty,
     idlAttributes,
+    idlOperations,
     setHandler: (target: Any, type: string, fn: Any) =>
       setHandler(target, type, fn),
     heard: (target: Any, type: string) => heard(target, type),
@@ -51511,6 +51585,7 @@ export function installDom(
     responseFrom,
     requestFrom,
     idlAttributes,
+    idlOperations,
     get AbortController() {
       return AbortController;
     },
@@ -75072,6 +75147,16 @@ export function installDom(
     workerRealm = !shared;
     // and what it defined checks what it is called on, as the window's did
     brandGlobal();
+    // what `WorkerGlobalScope` has, its own and `WindowOrWorkerGlobalScope`'s,
+    // is its prototype's: only the members of an interface that is `[Global]`,
+    // as a worker's own is and this one is not, are the global object's own
+    // (Web IDL 3.7.6 and 3.7.7; WPT's fetch-on-the-right-interface)
+    for (const key of WORKER_SCOPE_MEMBERS) {
+      const d = Object.getOwnPropertyDescriptor(G, key);
+      if (!d || !d.configurable) continue;
+      Object.defineProperty(WorkerGlobalScope.prototype, key, d);
+      delete (G as Any)[key];
+    }
     return true;
   });
 

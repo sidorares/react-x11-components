@@ -377,6 +377,59 @@ test("a service worker's global is its own interface's, with no XMLHttpRequest o
   );
 });
 
+test("a worker's global inherits WorkerGlobalScope's members, and what returns a promise rejects where it would throw", async (t) => {
+  // WPT's fetch-on-the-right-interface and service-workers/idlharness
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': ANSWERED,
+      '/sw.js': `
+        var scope = Object.getPrototypeOf(Object.getPrototypeOf(self));
+        function place(name) {
+          return name + ' ' + (self.hasOwnProperty(name) ? 'own' : scope.hasOwnProperty(name) ? 'inherited' : 'none');
+        }
+        function refusal(made) {
+          return made.then(function () { return 'kept'; }, function (err) { return err.name; });
+        }
+        var places = ['fetch', 'setTimeout', 'caches', 'performance', 'self', 'importScripts',
+          'clients', 'skipWaiting', 'registration', 'onfetch'].map(place);
+        var clientsGetter = typeof Object.getOwnPropertyDescriptor(self, 'clients').get;
+        self.origin = 'replaced';
+        self.onfetch = function (e) {
+          if (new URL(e.request.url).pathname !== '/made') return;
+          e.respondWith(caches.open('one').then(function (cache) {
+            return Promise.all([
+              refusal(fetch.call({}, '/')),
+              refusal(skipWaiting.call({})),
+              refusal(Clients.prototype.matchAll.call(null)),
+              refusal(cache.match()),
+              refusal(ServiceWorkerRegistration.prototype.update.call({})),
+              String(cache),
+              [Cache, CacheStorage, ServiceWorker, Clients, cache.keys, cache.match, serviceWorker.postMessage]
+                .map(function (f) { return f.length; }).join(''),
+              self.origin,
+            ]);
+          }).then(function (said) {
+            return new Response(places.concat(clientsGetter, said).join(', '));
+          }));
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'fetch inherited, setTimeout inherited, caches inherited, performance inherited, ' +
+      'self inherited, importScripts inherited, clients own, skipWaiting own, ' +
+      'registration own, onfetch own, function, TypeError, TypeError, TypeError, ' +
+      'TypeError, TypeError, [object Cache], 0000011, replaced',
+    page.logs.join('\n'),
+  );
+});
+
 test('an undefined posted either way between a page and its worker is undefined heard, a post to a redundant worker is dropped, and setHeaderValue needs its argument', async (t) => {
   // WPT's navigation-preload/get-state and postmessage: an undefined was
   // null by the time it was heard, and a redundant worker's postMessage threw
