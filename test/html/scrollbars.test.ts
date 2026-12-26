@@ -402,7 +402,49 @@ test("a press on a classic bar's track pages what it scrolls and a drag of its t
   assert.equal(pane(), 400, 'its thumb dragged to the end');
 });
 
-test("a text area's cols and rows leave room for its classic bars, along its lines and down them", async () => {
+test('a press on the bar of a box that is scaled, turned, fixed or in a vertical flow is found where the bar is drawn', async () => {
+  const source =
+    '<!doctype html><style>body{margin:0;height:900px}' +
+    '.s{position:absolute;width:100px;height:100px;overflow-y:scroll}' +
+    '.s div{height:400px;width:20px}</style>' +
+    '<div class="s" id="scaled" style="left:0;top:0;transform:scale(2);' +
+    'transform-origin:0 0"><div></div></div>' +
+    '<div class="s" id="turned" style="left:250px;top:0;' +
+    'transform:rotate(90deg)"><div></div></div>' +
+    '<div class="s" id="fixed" style="position:fixed;left:250px;top:150px">' +
+    '<div></div></div>' +
+    '<div style="position:absolute;left:0;top:250px;width:100px;' +
+    'height:100px;writing-mode:vertical-rl"><div class="s" id="flow" ' +
+    'style="position:static"><div></div></div></div>';
+  for (const props of [CLASSIC, {}]) {
+    const { el } = await renderScrolled(source, 400, 400, props);
+    const target = el as unknown as DrawnNode;
+    const press = async (id: string, x: number, y: number) => {
+      const at = {
+        dx: x - (el.abs.x + el.abs.width / 2),
+        dy: y - (el.abs.y + el.abs.height / 2),
+      };
+      await act(async () => fireEvent.mouseDown(target, at));
+      await act(async () => fireEvent.mouseUp(target, at));
+      await act();
+      const state = el.scrollStateOf(findById(el.document, id) as never)!;
+      return state.y;
+    };
+    const classic = props === CLASSIC;
+    // nine tenths of the way down each bar, past its thumb, as it is drawn
+    const across = classic ? BAR / 2 : 4;
+    const drawn = classic ? 100 : 0;
+    assert.equal(await press('scaled', 200 - 2 * across, 180), drawn);
+    assert.equal(await press('turned', 260, 100 - across), drawn);
+    // an overlay bar is drawn in no box under a matrix, and pressed in none
+    assert.equal(await press('scaled', 100 - across, 90), drawn);
+    assert.equal(await press('fixed', 350 - across, 240), 100);
+    assert.equal(await press('flow', 100 - across, 340), 100);
+    cleanup();
+  }
+});
+
+ leave room for its classic bars, along its lines and down them", async () => {
   // WPT's textarea-scrollbar-sizing-001 and -002
   const areas = (css: string) =>
     [
