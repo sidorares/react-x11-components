@@ -21725,9 +21725,10 @@ function drawingClip(
 /** The axes an inline drawing is cut to its content box on: those its
  *  `overflow` is not `visible` on, `auto` among them, as every engine cuts
  *  one, and both where paint containment cuts it, whatever its `overflow`
- *  (CSS Containment 2, 3.4; WPT's paint-containment-svg). A drawing that is its document is cut on both, whatever went to the
- *  viewport (Chrome's `LayoutSVGRoot::ShouldApplyViewportClip`): a `<svg
- *  width="100">` at the top shows a hundred pixels of what it draws. */
+ *  (CSS Containment 2, 3.4; WPT's paint-containment-svg). A drawing that is
+ *  its document is cut on both, whatever went to the viewport (Chrome's
+ *  `LayoutSVGRoot::ShouldApplyViewportClip`): a `<svg width="100">` at the
+ *  top shows a hundred pixels of what it draws. */
 function drawingCut(box: Box): DrawingCut {
   const { style, el } = box;
   if ((el && isRootElement(el)) || contained(box, CONTAIN_PAINT)) {
