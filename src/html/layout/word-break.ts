@@ -213,6 +213,49 @@ function after(text: string, at: number): string {
   return String.fromCodePoint(text.codePointAt(at) ?? 0);
 }
 
+/** A forced break, which stays on the line it ends. */
+const FORCED = /[\n\v\f\r\u0085\u2028\u2029]/;
+
+const isSpace = (code: number): boolean => code === 0x20 || code === 0x09;
+
+/**
+ * The places a line of `text` may break, in order, as the text engines have
+ * them: UAX #14's, and after any space or tab, whatever comes next, as in
+ * Chrome and Safari. UAX #14 keeps a `!`, a `/` or a closing bracket with the
+ * space before it (LB13 to LB17). A run of spaces and tabs is one: it hangs
+ * whole at a line's end. `breaker` reads the text, where its classes are not
+ * its own.
+ */
+export function engineBreaks(
+  text: string,
+  breaker: LineBreaker = new LineBreaker(text),
+): BreakAt[] {
+  const out: BreakAt[] = [];
+  let next = 1;
+  for (let bk = breaker.nextBreak(); bk; bk = breaker.nextBreak()) {
+    const { position, required } = bk;
+    for (; next < position; next += 1) {
+      if (
+        isSpace(text.charCodeAt(next - 1)) &&
+        !isSpace(text.charCodeAt(next)) &&
+        !FORCED.test(text[next])
+      ) {
+        out.push({ at: next, required: false });
+      }
+    }
+    next = position + 1;
+    if (
+      !required &&
+      isSpace(text.charCodeAt(position)) &&
+      isSpace(text.charCodeAt(position - 1))
+    ) {
+      continue;
+    }
+    out.push({ at: position, required });
+  }
+  return out;
+}
+
 /**
  * The places a line may break in `text`, in order. A break between two
  * characters is the call of what holds both (CSS Text 3, 5.1), which for
@@ -268,8 +311,8 @@ export function breakOpportunities(
     if (r.wordBreak === 'keep-all' && c.ideographs.has(cls)) return c.AL;
     return cls;
   }
-  for (let bk = breaker.nextBreak(); bk; bk = breaker.nextBreak()) {
-    out.set(bk.position, bk.required);
+  for (const { at, required } of engineBreaks(text, breaker)) {
+    out.set(at, required);
   }
   // `break-all` breaks between typographic letter units, which are
   // grapheme clusters (CSS Text 3, 5.2): read as ideographs, a consonant,
