@@ -13906,6 +13906,23 @@ export class Cascade {
     if (OFFSET_PATH_SET.has(d.prop)) computeOffsetShape(style, ctx);
   }
 
+  /** A value of a property that is in no computed style, one of SVG's
+   *  (`HtmlViewNode.svgComputed`), with what is to be substituted in it: an
+   *  `attr()` is the element's attribute, by its name as written. Null for no
+   *  value. */
+  substitutedFor(
+    el: Element,
+    prop: string,
+    value: string,
+    custom: CustomProps | null,
+  ): string | null {
+    return substituteIn(value, custom, {
+      ...this._ifEnv,
+      attribute: (name, namespace) => attributeIn(el, name, namespace),
+      property: prop,
+    });
+  }
+
   /** What a declaration's `var()`s, `attr()`s and the rest are
    *  substituted in: the parent's for an `inherit()`, the element's
    *  attributes for an `attr()`, and a count of its randoms. */

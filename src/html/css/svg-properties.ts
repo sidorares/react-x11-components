@@ -870,8 +870,8 @@ export function animateSvgValue(
       return out.join(', ');
     }
     case 'path': {
-      // the same commands, each number run and each arc's flags going
-      // over at the half-way point (SVG 2, 9.3.2)
+      // the same commands, each number run and an arc's flags as numbers,
+      // any but 0 being set (SVG 2, 9.3.2)
       const xs = pathTokens(a);
       const ys = pathTokens(b);
       if (!xs || !ys || xs.length !== ys.length) return over();
@@ -890,7 +890,8 @@ export function animateSvgValue(
         }
         const flag = cmd === 'A' && (arg % 7 === 3 || arg % 7 === 4);
         arg += 1;
-        out.push(numberText(flag ? (q < 0.5 ? x : y) : x + (y - x) * q));
+        const at = x + (y - x) * q;
+        out.push(numberText(flag ? (at === 0 ? 0 : 1) : at));
       }
       return `path("${out.join(' ')}")`;
     }
