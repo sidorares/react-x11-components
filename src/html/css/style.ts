@@ -5863,18 +5863,20 @@ export function applyDeclaration(
         return;
       }
       // none of it below nought, which drops the declaration (CSS 2.1
-      // 10.8.1)
+      // 10.8.1), but a calculation, which comes to nought (CSS Values 4,
+      // 10.12)
+      const math = isMathFunction(v);
       const n = parseNumber(value);
       if (n !== null) {
-        if (n < 0) return;
-        style.lineHeight = n;
+        if (n < 0 && !math) return;
+        style.lineHeight = Math.max(0, n);
         style.lineHeightIsLength = false;
         return;
       }
       const len = parseLength(value, ctx);
       if (typeof len === 'number') {
-        if (len < 0) return;
-        style.lineHeight = len;
+        if (len < 0 && !math) return;
+        style.lineHeight = Math.max(0, len);
         style.lineHeightIsLength = true;
       } else if (len && typeof len === 'object') {
         // a percentage of the element's own font size, the one it is
@@ -5884,8 +5886,8 @@ export function applyDeclaration(
         // 12px …; line-height: 100% }` under a `.lead { font-size: 16px }`
         // set sixteen-pixel text on twelve-pixel lines
         const px = resolve(len, ctx.em);
-        if (px < 0) return;
-        style.lineHeight = px;
+        if (px < 0 && !math) return;
+        style.lineHeight = Math.max(0, px);
         style.lineHeightIsLength = true;
       }
       return;

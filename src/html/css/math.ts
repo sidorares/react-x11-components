@@ -949,6 +949,11 @@ const LENGTH_PCT: Expected = { type: { length: 1 }, pct: 'length' };
 const LENGTH_ONLY: Expected = { type: { length: 1 }, pct: null };
 const NUMBER_ONLY: Expected = { type: NUMBER, pct: null };
 const NUMBER_PCT: Expected = { type: NUMBER, pct: null, number: true };
+const PERCENT_ONLY: Expected = {
+  type: { percent: 1 },
+  pct: null,
+  percent: true,
+};
 
 /** The properties whose value a math function may be all of, by what it
  *  must come to. */
@@ -966,6 +971,11 @@ const EXPECTED: Record<string, Expected> = {
   'flex-shrink': NUMBER_ONLY,
   'math-depth': NUMBER_ONLY,
   'font-weight': NUMBER_ONLY,
+  'font-width': PERCENT_ONLY,
+  'font-stretch': PERCENT_ONLY,
+  // a number, a length, or a percentage of the font's size (CSS Inline 3,
+  // 4.2)
+  'line-height': { ...LENGTH_PCT, orNumber: true },
   orphans: NUMBER_ONLY,
   widows: NUMBER_ONLY,
   'column-count': NUMBER_ONLY,
@@ -1319,5 +1329,5 @@ export function mathAnglePercentage(value: string): string | null | undefined {
 
 /** The same of a percentage, which is no length's (`font-width`). */
 export function mathPercentage(value: string): string | null | undefined {
-  return mathAs({ type: { percent: 1 }, pct: null, percent: true }, value);
+  return mathAs(PERCENT_ONLY, value);
 }

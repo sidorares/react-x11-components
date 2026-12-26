@@ -1027,7 +1027,7 @@ function fontText(
         ? obliqueText(style.fontStyleAngle) + ' '
         : `${style.fontStyle} `;
   if (style.fontVariantCaps) text += 'small-caps ';
-  if (style.fontWeight !== 400) text += `${style.fontWeight} `;
+  if (style.fontWeight !== 400) text += `${float6(style.fontWeight)} `;
   if (width !== 'normal') text += `${width} `;
   text += size;
   if (style.lineHeight !== 'normal') {
@@ -1735,7 +1735,7 @@ function cssomAt(
     'background-image': backgroundImageText(style.backgroundImageText),
     'font-family': fontFamilyText(style),
     'font-size': px(style.fontSize, scale),
-    'font-weight': String(style.fontWeight),
+    'font-weight': float6(style.fontWeight),
     'font-style':
       style.fontStyle === 'oblique' && style.fontStyleAngle !== null
         ? obliqueText(style.fontStyleAngle)
