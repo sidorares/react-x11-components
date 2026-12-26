@@ -609,6 +609,7 @@ import { SpriteStore, SurfaceCache, newSurface } from './surfaces.js';
 import { FilterStore } from './filters.js';
 import type { SurfaceLike } from './surfaces.js';
 import {
+  blockIndent,
   faceExtentOf,
   faceLineHeight,
   fadeRun,
@@ -12208,10 +12209,14 @@ export class HtmlViewNode extends Node {
       const fonts = this._fonts();
       const bs = block.style;
       const height = fonts ? lineHeightOf(fonts, bs) : bs.fontSize * 1.2;
-      const left = block.x + block.borderLeft + block.padLeft;
-      const right = block.x + block.width - block.borderRight - block.padRight;
+      let left = block.x + block.borderLeft + block.padLeft;
+      let right = block.x + block.width - block.borderRight - block.padRight;
       const align = bs.textAlign;
       const rtl = bs.direction === 'rtl';
+      // the line the first letter typed there would start, indented as it is
+      const indent = blockIndent(block, right - left);
+      if (rtl) right -= indent;
+      else left += indent;
       const x =
         align === 'center'
           ? (left + right) / 2
