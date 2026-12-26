@@ -13438,10 +13438,36 @@ export class HtmlViewNode extends Node {
     get key() {
       return `${node._webFonts.generation} ${node._scale}`;
     },
-    place: (text, outlines) =>
-      placedText(text, node._svgMeasureNow(), outlines),
+    place(text, outlines) {
+      const placed = placedText(text, node._svgMeasureNow(), outlines);
+      return (
+        placed && {
+          ...placed,
+          chars: placed.chars.map((c) =>
+            c.text.length > 1
+              ? { ...c, text: node._oneGlyph(c.owner, c.text) }
+              : c,
+          ),
+        }
+      );
+    },
     outline: (owner, text) => node._textOutline(owner, text),
   }))(this);
+
+  /** A letter and its marks as the one character the face of its element
+   *  has of them, which every engine draws where there is one: the mark's
+   *  own glyph stands otherwise over it. */
+  private _oneGlyph(owner: Element, text: string): string {
+    const one = text.normalize('NFC');
+    const style = one === text ? null : this._styleOf(owner);
+    const face = style && fontOf(style);
+    const has = (face && this._fonts()?.match(face.family ?? '', face)) as {
+      hasGlyph?(point: number): boolean;
+    } | null;
+    return has && [...one].every((c) => has.hasGlyph?.(c.codePointAt(0)!))
+      ? one
+      : text;
+  }
 
   /** `TextPlacer.outline`, of glyphs set large, so that their curves are
    *  cut fine enough for whatever they are drawn through. */
@@ -13456,17 +13482,8 @@ export class HtmlViewNode extends Node {
     if (!(em > 0)) return [];
     const by = Math.max(1, 200 / em, 2 * this._scale);
     const face = { ...fontOf(style), size: em * by };
-    // a letter and its mark are the one glyph the face has of the two, as
-    // every engine shapes them, where it has one
-    const one = text.normalize('NFC');
-    const has = fonts.match(face.family ?? '', face) as {
-      hasGlyph?(point: number): boolean;
-    };
-    const set = [...one].every((c) => has.hasGlyph?.(c.codePointAt(0)!))
-      ? one
-      : text;
     const out: ArrayLike<number>[] = [];
-    for (const line of fonts.layout([{ text: set, ...face }], face, {}).lines) {
+    for (const line of fonts.layout([{ text, ...face }], face, {}).lines) {
       for (const placed of line.runs) {
         const run = glyphRunOf(placed.run);
         if (!run) return null;
