@@ -64,7 +64,7 @@ import {
 } from './harness.js';
 import type { LaidBox } from './harness.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
-import { Html } from '../../src/index.js';
+import { Html, useHtmlHandle } from '../../src/index.js';
 
 afterEach(cleanup);
 
@@ -310,38 +310,34 @@ test('a counter style is looked for from the shadow tree whose rule named it, ou
   const rules =
     "@counter-style foo{system:cyclic;symbols:X Y;suffix:' '}" +
     "@counter-style baz{system:fixed 9;symbols:R;fallback:foo;suffix:' '}";
-  const { node } = await render(html(rules));
-  const lines = () =>
-    drawnText(view(node))
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
-  assert.deepStrictEqual(lines(), [
-    'A doc',
-    'X own',
-    'A outer',
-    'X fallen',
-    'A part',
-    'X text',
-    'X slotted',
-  ]);
+  let handle: ReturnType<typeof useHtmlHandle> | null = null;
+  function Doc() {
+    handle = useHtmlHandle();
+    return h(Html, {
+      source: html(rules),
+      partial: false,
+      handle,
+      'data-testname': 'doc',
+    });
+  }
+  await renderX11(h(Doc), { backend: 'mock' });
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  assert.strictEqual(
+    drawnText(el),
+    'A docX ownA outerX fallenA partX textY slotted',
+  );
   // a page's script writes the tree's sheet again
-  const el = view(node);
   const own = shadowRootOf(findById(el.document, 'p')!)!
     .children[0] as DomElement;
   const text = own.children[0] as unknown as { data: string };
-  text.data = "@counter-style foo{system:cyclic;symbols:M;suffix:' '}";
-  el.refresh([{ type: 'characterData', target: text as never }]);
-  await snapshot(node);
-  assert.deepStrictEqual(lines(), [
-    'A doc',
-    'M own',
-    'A outer',
-    '1. fallen',
-    'A part',
-    'M text',
-    'M slotted',
-  ]);
+  text.data = "@counter-style foo{system:cyclic;symbols:M N;suffix:' '}";
+  await act(() =>
+    handle!.refresh([{ type: 'characterData', target: text as never }]),
+  );
+  assert.strictEqual(
+    drawnText(el),
+    'A docM ownA outer1. fallenA partM textN slotted',
+  );
 });
 
 metric("a list's marker is written in its counter style", async () => {
