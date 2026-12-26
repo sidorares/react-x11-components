@@ -69524,15 +69524,18 @@ export function installDom(
       }
       return self;
     };
+    // named for the member, as Web IDL names an attribute's accessors
+    const named = (f: Any, as: string): Any =>
+      Object.defineProperty(f, 'name', { value: `${as} ${name}` });
     Object.defineProperty(MathMLAnchorElement.prototype, name, {
       ...d,
-      get(this: Any): Any {
+      get: named(function (this: Any): Any {
         return get.call(linkOf(this));
-      },
+      }, 'get'),
       ...(set && {
-        set(this: Any, v: Any) {
+        set: named(function (this: Any, v: Any) {
           set.call(linkOf(this), v);
-        },
+        }, 'set'),
       }),
     });
   }
