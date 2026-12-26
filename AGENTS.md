@@ -10414,7 +10414,10 @@ not before. Three things are load-bearing:
   unrendered, and **anything new a frame's view is handed that changes what
   it lays out is handed in `viewlessOf` too**, or the two come apart:
   `test/html/frame-viewless.test.ts` holds a read before the view to one
-  after it, over generated documents.
+  after it, over generated documents. Such a view has no widgets and no
+  forms, so **an op the widgets answer joins `WIDGET_OPS`**, which goes past
+  it, or a form submitted there, or a field's value set, is lost with
+  nothing said.
 - **A frame put back in the document is a new navigable** (`_frameIn`,
   `_discardNavigable`, HTML 4.8.5's removing and insertion steps): what it
   showed is let go and its attributes are loaded again, a move by

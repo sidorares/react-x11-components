@@ -2914,6 +2914,24 @@ const NODE_READS = new Set([
   'vtRemaining',
 ]);
 
+/** Those of them a view's widgets and forms answer, and not its layout. A
+ *  view no window draws (`DomHost._viewless`) has none, and what it was
+ *  asked was lost with nothing said: a form submitted, a field's value set
+ *  and a focus given before a frame's own view is there. */
+const WIDGET_OPS = new Set([
+  'activate',
+  'blur',
+  'focus',
+  'pickFiles',
+  'reset',
+  'selection',
+  'setSelection',
+  'setValue',
+  'submit',
+  'validate',
+  'value',
+]);
+
 /** The properties a block's declarations are held to the grammars of as
  *  CSSOM reads them, and the shorthands it writes back from their
  *  longhands: box alignment's, the gaps', flex layout's, a box's sides'
@@ -9486,7 +9504,9 @@ export class DomHost {
     if (!NODE_READS.has(op)) return null;
     const node = typeof id === 'number' ? this._nodes.get(id) : undefined;
     if (!node) return null;
-    const view = this._drawing(node);
+    const view = WIDGET_OPS.has(op)
+      ? this._s.drawn.get(treeRootOf(node) as Document)
+      : this._drawing(node);
     return view && view !== this._seams.handle ? view : null;
   }
 

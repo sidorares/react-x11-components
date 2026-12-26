@@ -146,3 +146,28 @@ test('a page that makes frames and reads nothing of them makes no view for them,
   assert.strictEqual(HtmlViewNode.viewlessMade - was, 1);
   read.result.unmount();
 });
+
+test("a field in a frame's document measured before its view is mounted keeps what a script set in it, and hears its focus", async () => {
+  // a view no window draws has no widgets, and what it was handed was lost
+  const page = await scriptedPage(
+    '<div id="at"></div><script>' +
+      'setTimeout(() => {' +
+      '  const frame = document.createElement("iframe");' +
+      '  document.getElementById("at").append(frame);' +
+      '  const doc = frame.contentDocument;' +
+      '  doc.body.innerHTML = "<form><input value=was></form>";' +
+      '  const field = doc.querySelector("input");' +
+      '  const said = [field.offsetWidth > 0];' +
+      '  field.onfocus = () => said.push("focus");' +
+      '  field.value = "typed";' +
+      '  field.setSelectionRange(1, 3);' +
+      '  said.push(field.value, field.selectionStart, field.selectionEnd);' +
+      '  field.focus();' +
+      '  doc.querySelector("form").reset();' +
+      '  said.push(field.value);' +
+      '  console.log("out " + said.join());' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(await page.until('out'), 'true,typed,1,3,focus,was');
+});
