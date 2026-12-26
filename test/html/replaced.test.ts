@@ -3225,6 +3225,29 @@ metric(
 );
 
 metric(
+  "an SVG image's HTML lays out a formula, a document that has none around it",
+  async () => {
+    // WPT's canvas-visited-privacy, which draws one on a canvas
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}img{display:block}</style><img src="a.svg">',
+      {
+        'a.svg': new TextEncoder().encode(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20">' +
+            '<foreignObject width="100%" height="100%">' +
+            '<div xmlns="http://www.w3.org/1999/xhtml">' +
+            '<style>a:any-link > mspace { background: #00ff00 }' +
+            ' a:visited > mspace { background: #ff0000 }</style>' +
+            '<math xmlns="http://www.w3.org/1998/Math/MathML"><a href="">' +
+            '<mspace width="60px" height="20px"/></a></math></div>' +
+            '</foreignObject></svg>',
+        ),
+      },
+    );
+    await expectPixel(result.ctx, 30, 10, '#00ff00');
+  },
+);
+
+metric(
   'a paint that names no paint server is its fallback, or none, and a url() names the element its decoded id is',
   async () => {
     // SVG 2, 13.2: `fill="url(#x) green"` is green where #x is no paint

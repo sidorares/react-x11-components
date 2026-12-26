@@ -26,6 +26,7 @@ import * as ntk from 'react-x11/ntk';
 import {
   isSvgRoot,
   mutationGeneration,
+  noteMath,
   rawTextOf,
   shadowRootOf,
   untoldGeneration,
@@ -5860,6 +5861,7 @@ export function svgFromBytes(
     const doc = parseDocument(text, { xmlMode: true });
     const root = findRoot(doc.children);
     if (!root) return null;
+    if (/<(?:[\w-]+:)?math[\s>/]/.test(text)) noteMath();
     const view = svgViewSpec(fragment);
     const target = fragment && !view ? elementById(doc, fragment) : null;
     // the view a fragment names is the root's, which its natural size is of

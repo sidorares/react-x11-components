@@ -668,6 +668,12 @@ export const SHADOW_DISABLED = new WeakSet<Element>();
  *  element the parser made is MathML's (`isMathMLElement`), and nothing
  *  walks up the tree to say so. */
 let mathSeen = false;
+
+/** A formula was parsed by something other than the document's parser: an
+ *  SVG image's HTML holds one (`svgFromBytes`). */
+export function noteMath(): void {
+  mathSeen = true;
+}
 /** What `isMathMLElement` worked out, for the tree as it was then. */
 let mathMemo = new WeakMap<Element, boolean>();
 let mathMemoAt = -1;
