@@ -30531,9 +30531,11 @@ test("an animation's delay, iterations, direction and easing are drawn as Web An
     await frames(clock, 1);
     return drawnStyle(doc, 'd').opacity;
   };
-  // its delay filled backwards from a quarter in, then the first iteration
-  // forwards, the second backwards, part of a third, and held there
-  assert.equal(await at(0), 0.25);
+  // its delay filled backwards from a quarter in, where the step to a
+  // quarter has not been made yet (CSS Easing 2's "before flag"), then the
+  // first iteration forwards, the second backwards, part of a third, and
+  // held there
+  assert.equal(await at(0), 0);
   assert.equal(await at(750), 0.5);
   assert.equal(await at(1500), 0.75);
   assert.equal(await at(2400), 0);
