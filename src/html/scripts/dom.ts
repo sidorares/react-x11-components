@@ -30807,7 +30807,16 @@ export function installDom(
     /** HTML 4.8.11.5, the media element load algorithm: whatever it was
      *  doing ends, it is paused, and it loads its source again. */
     load(): void {
-      if (mediaLoads() || askOf(this).source || askOf(this).stream) {
+      if (
+        mediaLoads() ||
+        askOf(this).source ||
+        askOf(this).stream ||
+        // a stream named by a `<source>` needs no network either
+        (!this.hasAttribute('src') &&
+          Array.from(this.children).some(
+            (c: Any) => c.localName === 'source' && mediaSourceUrls.has(c.src),
+          ))
+      ) {
         mediaLoad(this);
         return;
       }
