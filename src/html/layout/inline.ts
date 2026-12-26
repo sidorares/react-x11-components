@@ -3740,6 +3740,8 @@ function layoutSpaced(
     const dx = place ? place(natural) : 0;
     const edges: EdgePlacement[] = [];
     const after = layout.lines[i + 1];
+    // where its last letter ends, which its rounded width is a hair past
+    const last = natural.runs?.at(-1);
     while (next < spacers.length) {
       const { at, edge, bare } = spacers[next];
       // a bare end is on the line of the text it closes, and a bare start on
@@ -3758,7 +3760,7 @@ function layoutSpaced(
       const x = run
         ? natural.x + run.x
         : at >= natural.end
-          ? natural.x + natural.width
+          ? natural.x + (last ? last.x + last.width : natural.width)
           : layout.caretPosition(
               codePointAt((offsets ??= layoutOffsets(layout)), at),
             ).x;
