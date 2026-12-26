@@ -822,11 +822,17 @@ test('raw MPEG audio plays one frame after another from where its group starts, 
   const on = append(frames, { offset: 0, group: 'end' });
   near(on.ranges[1][1], 10 + 200 * each, 'or where the last ended');
   // the player is told of AAC, and handed the frames without their headers
+  const g = feedFor();
+  const b = g.open('audio/aac');
+  g.feeds.append(b, frames, { ...PARAMS, mode: 'sequence' });
+  g.feeds.end(b);
   await tick();
-  const media = f.text(await f.get('1/a.m3u8')) || '';
+  assert.match(g.text(await g.get('1/master.m3u8')), /CODECS="mp4a\.40\.2"/);
+  const media = g.text(await g.get('1/a.m3u8'));
   const path = listed(media).segments[0]?.[1];
   assert.ok(path, media);
-  assert.match(f.text(await f.get('1/master.m3u8')), /CODECS="mp4a\.40\.2"/);
+  const segment = await g.get(`1/${path}`);
+  assert.equal(segment.body!.at(-1)!.length, 93);
 });
 
 test("the page's end lists the rest and ends the playlist", async () => {

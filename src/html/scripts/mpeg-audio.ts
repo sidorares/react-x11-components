@@ -149,6 +149,10 @@ const startsWith = (b: Uint8Array, at: number, text: string): boolean => {
   return true;
 };
 
+/** Whether a tag starts there, before a file's frames or after them. */
+const tagAt = (b: Uint8Array, at: number): boolean =>
+  startsWith(b, at, 'ID3') || startsWith(b, at, 'TAG');
+
 /** What `Fmp4Reader` is to fragmented MP4, to MPEG audio. */
 export class MpegAudioReader {
   /** Why what arrived cannot be read any further, once it cannot. */
@@ -259,7 +263,8 @@ export class MpegAudioReader {
   }
 
   /** The next place past what is no frame that one, a tag or their start may
-   *  be: a header with another after it, where that is here to be read. */
+   *  be: a header with another or a tag after it, where that is here to be
+   *  read. */
   private _lost(b: Uint8Array, from: number): number {
     for (let at = from; at < b.length; at += 1) {
       if (b[at] === 0xff) {
@@ -268,10 +273,8 @@ export class MpegAudioReader {
         if (!header) continue;
         const next = at + header.size;
         if (next + this._head > b.length || this._read(b, next)) return at;
-      } else if (
-        b.length - at >= 3 &&
-        (startsWith(b, at, 'ID3') || startsWith(b, at, 'TAG'))
-      ) {
+        if (tagAt(b, next)) return at;
+      } else if (tagAt(b, at)) {
         return at;
       }
     }
