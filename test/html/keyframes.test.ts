@@ -50,6 +50,54 @@ test("a keyframe-like object's getters are called for its animatable properties 
   assert.deepEqual(out, [order, order]);
 });
 
+test('Web Animations’ interfaces are in Web IDL’s shape', async () => {
+  const out = await inPage(
+    `function threw(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+     var A = Animation.prototype;
+     var a = e.animate(null, { duration: 100, id: 'x' });
+     var ev = new AnimationPlaybackEvent('finish', { currentTime: 5 });
+     return [
+       ['id', 'effect', 'replaceState', 'ready', 'onfinish', 'play', 'commitStyles'].filter(function (k) {
+         return Object.keys(A).indexOf(k) < 0;
+       }),
+       ['getTiming', 'getComputedTiming', 'updateTiming'].filter(function (k) {
+         return Object.keys(AnimationEffect.prototype).indexOf(k) < 0;
+       }),
+       Object.keys(KeyframeEffect.prototype).sort(),
+       [a.id, a.replaceState, Object.keys(a).filter(function (k) { return k[0] !== '_'; })],
+       threw(function () { return A.playState; }),
+       threw(function () { return AnimationTimeline.prototype.currentTime; }),
+       threw(function () { return Document.prototype.timeline; }),
+       threw(function () { new AnimationEffect(); }),
+       threw(function () { new KeyframeEffect(null, null).setKeyframes(); }),
+       KeyframeEffect.length,
+       A.ready instanceof Promise && (A.ready.catch(function () {}), true),
+       [ev.currentTime, ev.timelineTime, Object.keys(ev).join()],
+     ];`,
+  );
+  assert.deepEqual(out, [
+    [],
+    [],
+    [
+      'composite',
+      'getKeyframes',
+      'iterationComposite',
+      'pseudoElement',
+      'setKeyframes',
+      'target',
+    ],
+    ['x', 'active', []],
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    1,
+    true,
+    [5, null, 'isTrusted'],
+  ]);
+});
+
 test('commitStyles writes the values of an element the script made a moment ago', async () => {
   const out = await inPage(
     `var d = document.createElement('div');
