@@ -67,3 +67,91 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  'a prefetch asks as a navigation does and says what it is, is told of any response, and is asked again as its href changes',
+  async () => {
+    const page = await policed(
+      '',
+      `<script>
+      function told(l) {
+        return new Promise(function (done) {
+          l.onload = function () { done('load'); };
+          l.onerror = function () { done('error'); };
+          setTimeout(function () { done('none'); }, 300);
+        });
+      }
+      function prefetch(href) {
+        var l = document.createElement('link');
+        l.rel = 'prefetch';
+        l.setAttribute('href', href);
+        document.head.appendChild(l);
+        return l;
+      }
+      (async function () {
+        var out = [];
+        out.push(await told(prefetch('https://example.com\u0000mozilla.org')));
+        var l = prefetch('/a');
+        out.push(await told(l));
+        l.href = '/b';
+        out.push(await told(l));
+        l.href = '/b';
+        l.title = 'the same';
+        out.push(await told(l));
+        console.log('out ' + out.join('|'));
+      })();
+    </script>`,
+    );
+    assert.equal(await page.until('out'), 'none|load|load|none');
+    assert.deepEqual(
+      page.sent.map((r) => r.url),
+      ['https://example.test/a', 'https://example.test/b'],
+    );
+    const headers = new Map(page.sent[0].headers);
+    assert.equal(
+      headers.get('accept'),
+      'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    );
+    assert.equal(headers.get('sec-purpose'), 'prefetch');
+    page.unmount();
+  },
+);
+
+scripted(
+  'a prefetch and a preload of a blob URL read it as they are made, revoked straight after or not',
+  async () => {
+    const page = await policed(
+      '',
+      `<script>
+      function link(rel, as, revoke) {
+        var url = URL.createObjectURL(new Blob(['hello'], { type: 'text/plain' }));
+        var l = document.createElement('link');
+        l.rel = rel;
+        if (as) l.as = as;
+        l.href = url;
+        var told = new Promise(function (done) {
+          l.onload = l.onerror = function (e) { done(e.type); };
+        });
+        document.head.appendChild(l);
+        if (revoke) URL.revokeObjectURL(url);
+        return told;
+      }
+      var gone = URL.createObjectURL(new Blob(['x']));
+      URL.revokeObjectURL(gone);
+      var late = document.createElement('link');
+      late.rel = 'prefetch';
+      late.href = gone;
+      var last = new Promise(function (done) {
+        late.onload = late.onerror = function (e) { done(e.type); };
+      });
+      document.head.appendChild(late);
+      Promise.all([link('preload', 'fetch'), link('preload', 'fetch', true),
+        link('prefetch', ''), link('prefetch', '', true), last])
+        .then(function (r) { console.log('out ' + r.join('|')); });
+    </script>`,
+    );
+    assert.equal(await page.until('out'), 'load|load|load|load|error');
+    assert.equal(page.sent.length, 0);
+    page.unmount();
+  },
+);

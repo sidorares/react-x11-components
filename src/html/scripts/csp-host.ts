@@ -390,6 +390,21 @@ export class PageCsp<T = unknown> {
     return allowed;
   }
 
+  /** Whether a policy, enforced or reported, refuses a request, with nothing
+   *  told: what is asked of a response the document has already, before the
+   *  request it would answer is made. */
+  refuses(request: CspRequest): boolean {
+    const effective = effectiveDirective(request.destination);
+    if (!effective) return false;
+    const self = this._seams.origin();
+    return this.policies.some((policy) => {
+      const list = directiveFor(policy.directives, effective);
+      return (
+        !!list && !requestMatches(list, request, request.url, self, digest)
+      );
+    });
+  }
+
   /** The enforced policies' directives, for what asks `connect-src` of
    *  them (`connectAllowed`). */
   enforced(): CspPolicy[] {
