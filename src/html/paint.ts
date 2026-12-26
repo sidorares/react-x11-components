@@ -204,6 +204,7 @@ import {
   CLIPPED_CELLS,
   COLLAPSED_CELLS,
   COLUMN_LINES,
+  COLUMN_BOXES,
   COLUMN_PIECES,
   COLUMN_ROWS,
   columned,
@@ -232,6 +233,7 @@ import {
 import type {
   AtomicPlacement,
   BoxTree,
+  ColumnRow,
   SubtreesBuilt,
   ColumnPiece,
   EdgePlacement,
@@ -3436,13 +3438,37 @@ function inMulticol(box: Box): boolean {
   return false;
 }
 
+/** The columns a box is in, where they are one row in no other columns, and
+ *  where their row starts on the page. */
+function onlyColumns(
+  box: Box,
+): { row: ColumnRow; x: number; y: number } | null {
+  for (let up = box.parent; up; up = up.parent) {
+    if (!up.style.columns) continue;
+    const rows = COLUMN_BOXES.get(up);
+    if (rows?.length !== 1 || !rows[0].every.step || inMulticol(up)) {
+      return null;
+    }
+    const [row] = rows;
+    return {
+      row,
+      x: up.contentX + row.every.left,
+      y: up.contentY + row.top,
+    };
+  }
+  return null;
+}
+
 /**
  * A broken box's pieces, and a piece of no height at the top of each column
  * after its last that what it holds overflows into: a fragment of the box
  * there, as CSS Fragmentation 3, 4.1 has a transform take its origin from,
  * where the box has no block size left (WPT's css-break/transform-006 and
  * -013). What the box holds is found in its column by its own pieces, by
- * how far across its first piece stands from the box's.
+ * how far across its first piece stands from the box's; and one set whole
+ * in a column, by the column its left is in. One that starts in a column
+ * before the box's first has the box's fragment there where it starts
+ * (transform-009).
  */
 function overflowPieces(
   box: Box,
@@ -3473,8 +3499,8 @@ function overflowPieces(
           const across = both && holder ? both.x - holder.x : 0;
           for (const o of own) {
             const x = o.x - across;
-            // a column after the box's last
-            if (x <= last.x + 0.5 || seen(x)) continue;
+            // a column the box is not in
+            if (seen(x)) continue;
             extra.push({
               x,
               y: o.y,
@@ -3490,6 +3516,32 @@ function overflowPieces(
     }
   };
   walk(box, 0);
+  // what is positioned in the box and set whole in a column it is not in
+  const columns = onlyColumns(box);
+  if (columns) {
+    const { row, x: from, y: top } = columns;
+    const { step } = row.every;
+    const column = (x: number): number =>
+      (step > 0 ? Math.floor : Math.ceil)((x - from + 0.5) / step);
+    const at = column(last.x);
+    for (const child of box.children) {
+      if (child.style.position !== 'absolute' || COLUMN_PIECES.has(child)) {
+        continue;
+      }
+      const c = column(child.x);
+      const x = last.x + (c - at) * step;
+      if (c === at || seen(x)) continue;
+      const y = c < column(pieces[0].x) ? child.y : top;
+      extra.push({
+        x,
+        y,
+        width: last.width,
+        height: 0,
+        wholeY: y,
+        wholeHeight: 0,
+      });
+    }
+  }
   if (!extra.length) return pieces;
   return [...pieces, ...extra.sort((a, b) => a.x - b.x)];
 }
