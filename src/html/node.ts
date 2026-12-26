@@ -10893,7 +10893,7 @@ export class HtmlViewNode extends Node {
       const value = prop.startsWith('--')
         ? style.custom?.get(prop)
         : prop === 'transform'
-          ? cssomTransform(style.transform, this._scale)
+          ? cssomTransform(style.transform, this._scale, true)
           : record[prop];
       if (value !== undefined) out.push(`${prop}\u0000${value}`);
     }
@@ -13661,9 +13661,10 @@ export class HtmlViewNode extends Node {
     // inheriting from the select, and never the select's own style, whose
     // `appearance` is not its. A list box, by its `size` or `multiple`, has
     // no picker, and reads as itself (WPT's select-picker-pseudo-box-type)
-    if (pseudo === 'picker(select)' && !isDropDown(element)) {
-      if (tagOf(element) !== 'select') return null;
-    } else if (pseudo === 'picker(select)') {
+    // Of any other element it is what its rules make of it too, though it
+    // is never one's box (WPT's cssom/getComputedStyle-pseudo-picker)
+    const listBox = tagOf(element) === 'select' && !isDropDown(element);
+    if (pseudo === 'picker(select)' && !listBox) {
       const own = cascade.selectPartStyleFor(element, 'picker', style);
       return cssomStyle(
         own ?? inherit(style, cascade.initial),
