@@ -1156,6 +1156,72 @@ test('a worker whose script changed waits for the pages of the one before, unles
   assert.equal(await page.text('out'), 'second');
 });
 
+test("a waiting worker's matchAll lists none of the clients the active one controls, and may navigate none of them", async (t) => {
+  // WPT's clients-matchall-exact-controller: both versions of a registration
+  // answered with the active one's clients
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+        function state(worker, want) {
+          return new Promise(function (go) {
+            function look() { if (worker.state === want) go(); }
+            worker.addEventListener('statechange', look);
+            look();
+          });
+        }
+        function ask(worker) {
+          return new Promise(function (go) {
+            var channel = new MessageChannel();
+            channel.port1.onmessage = function (e) { go(e.data); };
+            worker.postMessage({ port: channel.port2 }, [channel.port2]);
+          });
+        }
+        var said = [];
+        navigator.serviceWorker.onmessage = null;
+        navigator.serviceWorker.register('/sw.js?claims').then(function (reg) {
+          return state(reg.installing, 'activated');
+        }).then(function () {
+          return navigator.serviceWorker.register('/sw.js?waits');
+        }).then(function (reg) {
+          return state(reg.installing, 'installed').then(function () {
+            return ask(reg.active);
+          }).then(function (text) {
+            said.push('active ' + text);
+            return ask(reg.waiting);
+          });
+        }).then(function (text) {
+          said.push('waiting ' + text);
+          document.getElementById('out').textContent = said.join(', ');
+        });
+        </script>`,
+      '/sw.js': `
+        var claims = location.search === '?claims';
+        self.onactivate = function (e) { e.waitUntil(clients.claim()); };
+        self.onmessage = function (e) {
+          var port = e.data.port;
+          e.waitUntil(clients.matchAll().then(function (own) {
+            return clients.matchAll({ includeUncontrolled: true }).then(function (all) {
+              var text = own.length + ' of ' + all.length;
+              if (claims) return text;
+              return all[0].navigate('/elsewhere').then(
+                function () { return text + ' navigated'; },
+                function (err) { return text + ' ' + err.name; });
+            });
+          }).then(function (text) { port.postMessage(text); }));
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'active 1 of 1, waiting 0 of 1 TypeError',
+    page.logs.join('\n'),
+  );
+});
+
 test("a frame the scope of a worker holds is that worker's client", async (t) => {
   const site = await serve(
     {
