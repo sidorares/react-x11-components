@@ -414,7 +414,8 @@ function sameStyle(
     a.hyphen === b.hyphen &&
     a.variations === b.variations &&
     a.language === b.language &&
-    a.adjustBy === b.adjustBy
+    a.adjustBy === b.adjustBy &&
+    a.asWritten === b.asWritten
   );
 }
 
