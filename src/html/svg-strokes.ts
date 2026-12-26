@@ -3,8 +3,10 @@
 //
 // Such a stroke's outline is worked out in the host coordinate space, the
 // one the outermost `<svg>`'s viewport is in, and the shape's fill in its
-// own. `SvgView` reads nothing of the property, so the drawing's copy
-// (`copyTree` in svg.ts) says it in what `SvgView` does read. Where the
+// own. `SvgView` read nothing of the property before sidorares/ntk#608, and
+// one that does measures the stroke in the box it is drawn in, which is
+// device pixels here, so the drawing's copy (`copyTree` in svg.ts) says it
+// in what `SvgView` always read and leaves the property off. Where the
 // matrix from the shape to the host turns and scales it evenly, its stroke's
 // lengths are divided by the scale. Where it does not, no stroke of the
 // shape's own is the host's: the outline is laid down in host coordinates
@@ -62,6 +64,17 @@ function saysNonScaling(attribs: Readonly<Record<string, string>>): boolean {
   return (
     (said ?? attribs['vector-effect'])?.trim().toLowerCase() === NON_SCALING
   );
+}
+
+/** Attributes with no `vector-effect`, by a `style` or not: those of a shape
+ *  whose stroke is worked out, which `SvgView` is not to do again. */
+function workedOut(attribs: Record<string, string>): Record<string, string> {
+  const out = { ...attribs };
+  delete out['vector-effect'];
+  if (declared(out.style, 'vector-effect') !== undefined) {
+    out.style += ';vector-effect:none';
+  }
+  return out;
 }
 
 /** The scale of a matrix that turns, flips and scales evenly, or null for
@@ -206,8 +219,9 @@ const PLACED = new Set([
 /**
  * What draws a shape whose stroke does not scale, given the matrix from its
  * user space to the host's: the shape, its stroke's lengths divided by the
- * matrix's scale, or null for one to draw as it is. `inherited` is what each
- * element around it hands on, root first, which its stroke may come from.
+ * matrix's scale and its `vector-effect` left off, or null for one to draw as
+ * it is. `inherited` is what each element around it hands on, root first,
+ * which its stroke may come from.
  */
 export function nonScalingStroke(
   name: string,
@@ -234,6 +248,7 @@ export function nonScalingStroke(
   };
   const stroke = property('stroke')?.trim();
   if (!stroke || stroke === 'none') return null;
+  attribs = workedOut(attribs);
   const even = evenScale(matrix);
   const back = invert(matrix);
   if (even === null && back) {
@@ -281,9 +296,11 @@ export function nonScalingStroke(
   }
   const scale =
     even ?? Math.sqrt(Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2]));
-  if (!(scale > 0) || Math.abs(scale - 1) < 1e-6) return null;
+  if (!(scale > 0)) return null;
   const width = userLength(property('stroke-width') ?? '1');
-  if (!Number.isFinite(width)) return null;
+  if (!Number.isFinite(width) || Math.abs(scale - 1) < 1e-6) {
+    return new Element(name, attribs, children);
+  }
   let over = `stroke-width:${width / scale}`;
   const dashes = property('stroke-dasharray')?.trim();
   if (dashes && dashes !== 'none') {
