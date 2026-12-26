@@ -37,6 +37,7 @@ import {
   translate,
   wholeAgain,
   ratioWidth,
+  clampWidth,
 } from './block.js';
 import type { LayoutContext } from './block.js';
 import { firstAlignedBaselineIn } from './inline.js';
@@ -85,11 +86,16 @@ export function layoutTable(
   // — and one its ratio makes a width of its height for has that width,
   // as a block has (CSS Sizing 4, 5.1; WPT's
   // grid-item-aspect-ratio-justify-self-002)
+  // — and so has a fixed one whose width is a percentage of none
+  // (`widestFixed`)
+  const cyclic = cyclicWidth(table.style, table.parent?.width ?? contentWidth);
+  const widest = cyclic ? widestFixed(table, ctx) : null;
+  if (widest !== null) contentWidth = widest;
   const own =
     (table.style.width === AUTO &&
       table.style.widthKeyword !== 'stretch' &&
       ratioWidth(table) === null) ||
-    cyclicWidth(table.style, table.parent?.width ?? contentWidth);
+    (cyclic && widest === null);
   // — and one a grid stretches across its area is as wide as that, as a
   // table with a width of its own is (`STRETCHED_ACROSS`)
   const auto = own && !STRETCHED_ACROSS.has(table);
@@ -154,6 +160,22 @@ export function layoutTable(
   if (cut < grid.rows.length) setRowsAside(table, grid, cut, height, ctx);
   return height;
 }
+
+/** The width of a table of fixed layout whose own is a percentage of a
+ *  width there is none of yet, or null for another. No content sizes
+ *  its columns, and its percentage is of whatever holds it, so it is as
+ *  wide as it can be made: a flex item, a float or a column around it takes
+ *  all the room there is, where the table came to its borders (WPT's
+ *  css-flexbox/fixed-table-layout-with-percentage-width-in-flex-item). All
+ *  three engines give it a width no page has, Chromium's a million pixels,
+ *  which its container cuts to its own. */
+function widestFixed(table: Box, ctx: LayoutContext): number | null {
+  if (table.style.tableLayout !== 'fixed') return null;
+  table.width = clampWidth(table, FIXED_WIDEST * (ctx.scale ?? 1), NaN);
+  return table.contentWidth;
+}
+
+const FIXED_WIDEST = 1e6;
 
 /** Whether a table whose width reads as `auto` is still one fixed layout
  *  applies to: a keyword other than `max-content`, or a `calc-size()`. */

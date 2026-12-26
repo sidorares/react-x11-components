@@ -3431,6 +3431,31 @@ test("an inline table whose first row has no line stands on that row's first cel
   assert.strictEqual(cells.y + 40, plain.y + 30);
 });
 
+test('a fixed table whose width is a percentage takes all the room a box around it is sized in', async () => {
+  // No content sizes its columns, and its percentage is of the box that is
+  // being sized, so every engine measures it wider than any page, which its
+  // container cuts to its own: it came to its borders (WPT's css-flexbox/
+  // fixed-table-layout-with-percentage-width-in-flex-item). Every width is
+  // Chrome's.
+  const table = (id: string, style: string) =>
+    `<div id="${id}" style="display:table;table-layout:fixed;` +
+    `box-sizing:border-box;border:1px solid;height:9px;${style}"></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}.w{width:300px;height:10px}.f{display:flex}' +
+      '</style>' +
+      `<div class="w f"><div>${table('a', 'width:100%')}</div>` +
+      `<div>${table('b', 'width:50%')}</div></div>` +
+      `<div class="w"><div id="c" style="float:left">${table('d', 'width:calc(10% + 5px)')}</div></div>` +
+      `<div class="w f"><div id="e">${table('f', 'width:30%;max-width:60px')}</div></div>` +
+      `<div class="w f"><div>${table('g', 'width:100%;table-layout:auto')}</div></div>`,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    Object.fromEntries([...'abcdefg'].map((id) => [id, boxOf(el, id).width])),
+    { a: 150, b: 75, c: 300, d: 35, e: 60, f: 18, g: 2 },
+  );
+});
+
 test('a fixed-layout table with a stretch width is fixed to it, where it was sized by its content', async () => {
   // `stretch` is a width the table has, the room its margins leave, which
   // a fixed layout is fixed to as to a length (csswg-drafts#10937; WPT's
