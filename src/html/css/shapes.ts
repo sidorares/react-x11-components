@@ -186,6 +186,8 @@ const PROPS: Record<string, boolean> = {
   'font-weight': true,
   opacity: false,
   display: false,
+  // how far a span of text stands off its line (CSS Inline 3, 4.3)
+  'baseline-shift': false,
   'clip-path': false,
   // what the drawing's copy draws through the document (`DrawingFilter`)
   filter: false,
@@ -550,6 +552,14 @@ export function shapeValue(
         out.push(px);
       }
       return out.join(' ');
+    }
+    case 'baseline-shift': {
+      const v = value.toLowerCase();
+      if (v === 'baseline' || v === 'sub' || v === 'super') return v;
+      // a percentage is of the span's own font size, which `SvgView` has
+      if (/^[-+]?(?:\d*\.)?\d+%$/.test(v)) return v;
+      const px = NUMBER.test(v) ? Number(v) : lengthIn(v, ctx.units);
+      return px === null ? null : String(px);
     }
     case 'stroke-dashoffset': {
       if (ofViewport(value)) return value;

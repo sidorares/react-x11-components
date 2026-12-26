@@ -1020,6 +1020,36 @@ const through = (m: Matrix, box: Box): Box => {
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 };
 
+/**
+ * How far above its line's a text element's baseline is, by its
+ * `baseline-shift` and those of the elements around it in its text, which add
+ * up (CSS Inline 3, 4.3): a length, a percentage of the element's own font
+ * size, and for `super` and `sub` half its font's height, as Chrome has them
+ * and `SvgView` draws them.
+ */
+function riseOf(el: Element, measure: SvgMeasure): number {
+  let rise = 0;
+  for (let at: AnyNode | null = el; at instanceof Element; at = at.parent) {
+    const style = /(?:^|;)\s*baseline-shift\s*:\s*([^;!]+)/i.exec(
+      attr(at, 'style') ?? '',
+    );
+    const said = (style?.[1] ?? attr(at, 'baseline-shift'))?.trim();
+    if (said) {
+      const how = said.toLowerCase();
+      if (how === 'super' || how === 'sub') {
+        const run = measure.text(at, 'x');
+        const half = (run.ascent + run.descent) / 2;
+        rise += how === 'super' ? half : -half;
+      } else {
+        const em = measure.fontSize(at);
+        rise += length(how, em, em);
+      }
+    }
+    if (at.name === 'text') break;
+  }
+  return rise;
+}
+
 /** The pen a `<text>` writes with: where it is, moved by each `<tspan>`. */
 interface Pen {
   x: number;
@@ -1054,6 +1084,7 @@ function textBox(el: Element, measure: SvgMeasure): Box | null {
   };
   const place = (at: Element): void => {
     const em = measure.fontSize(at);
+    const rise = riseOf(at, measure);
     const x = attr(at, 'x');
     const y = attr(at, 'y');
     if (x !== undefined) pen.x = numbers(x)[0] ?? 0;
@@ -1074,7 +1105,7 @@ function textBox(el: Element, measure: SvgMeasure): Box | null {
               : pen.x;
         pen.box = union(pen.box, {
           x: start,
-          y: pen.y - run.ascent,
+          y: pen.y - rise - run.ascent,
           width: run.width,
           height: run.ascent + run.descent,
         });
@@ -1106,6 +1137,7 @@ function textRuns(
   };
   const place = (at: Element): void => {
     const em = measure.fontSize(at);
+    const rise = riseOf(at, measure);
     const x = attr(at, 'x');
     const y = attr(at, 'y');
     if (x !== undefined) pen.x = numbers(x)[0] ?? 0;
@@ -1128,7 +1160,7 @@ function textRuns(
           el: at,
           box: {
             x: start,
-            y: pen.y - run.ascent,
+            y: pen.y - rise - run.ascent,
             width: run.width,
             height: run.ascent + run.descent,
           },
@@ -1373,6 +1405,8 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     return 0;
   };
   const out: PlacedChar[] = [];
+  /** Each element's `riseOf`. */
+  const rises = new Map<Element, number>();
   const pen = { x: 0, y: 0 };
   const chunks: number[] = [];
   chars.forEach((c, i) => {
@@ -1386,12 +1420,15 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     pen.x += valueFor(i, c.chain, 'dx') ?? 0;
     pen.y += valueFor(i, c.chain, 'dy') ?? 0;
     const run = measure.text(owner, c.ch);
+    let rise = rises.get(owner);
+    if (rise === undefined) rises.set(owner, (rise = riseOf(owner, measure)));
     // down a line every character takes an em, as a sideways glyph does
     const advance = vertical ? measure.fontSize(owner) : run.width;
     out.push({
       owner,
-      x: pen.x,
-      y: pen.y,
+      // a line down the page has its over side at the right
+      x: vertical ? pen.x + rise : pen.x,
+      y: vertical ? pen.y : pen.y - rise,
       advance,
       ascent: run.ascent,
       descent: run.descent,
