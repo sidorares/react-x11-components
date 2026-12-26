@@ -11585,6 +11585,11 @@ keywords come to, a marker's and a use's, gradients in the context's space
 among them, is `SvgView`'s; `<Html>`'s part is to keep them: `svgPaint`
 takes them from a rule, and nothing between the cascade and the copy turns
 one into a colour.
+**What moves a copy's element is run as what moves the original is** (`resolve`'s
+`copy`, `ShapeAnimations`' `copied`), on starts of the copies' own, with a frame
+an animation leaves out inherited through the `<use>` (`inheritedBy`). A copy an
+animation runs in is resolved again at each ask (`copyRuns`), so nothing new
+that a copy's style reads of the time is kept in `ShapeCopies`.
 
 **A `url()` into a `data:image/svg+xml` document is one of the copy's own**
 (`dataRefs`, `dataElement`): the document is parsed once, the element its
@@ -11612,7 +11617,14 @@ a redirect from the page's origin to another is another origin's, so
 `askImage` whose
 image landed between the paint and its microtask repaints its box**: another
 box's ask answered at once tells only the boxes it knew of, and the second
-icon a sprite draws stayed empty.
+icon a sprite draws stayed empty. What the named element names is read from
+its own document in turn (`externalDocuments`), so **anything that lists what a
+drawing needs of other documents follows the elements it names there**, or a
+symbol that `<use>`s another file's draws without it.
+**And a `<use>` is an image element to what asks and tells**
+(`useDocumentUrl`, through `imageUrlOf`): the scan asks for its document as it
+goes in (`_askUse`) and `_watchImage` tells its `load` or `error`, which are the
+document's a page may read and not any image's (`_imageOutcome`).
 
 **A `url()` of another document's element in a `fill`, a `stroke`, a
 `clip-path`, a `filter`, a `marker` or a `mask` is a `<use>`'s sprite again**
@@ -12833,7 +12845,10 @@ it is in again and those that name it (`inlineDrawing`, `Named`), and
 read back through `animVal`, `getComputedStyle` and `getCTM`, and drawn at
 rest. **Anything new that hands an SVG image to paint passes it through
 `_svgFrameOf`**, or it is drawn as written; and a drawing that animates
-keeps no raster, an inline one as much as an image (`keptAs`).
+keeps no raster, an inline one as much as an image (`keptAs`). **`keptAs` asks
+that of the tree, never of the last draw**: a drawing told of a change is made
+again and asked before it is drawn, and answered from what a draw had read, it
+found the raster of another moment and stood still on it.
 
 **On macOS a clip that is not a rectangle of whole pixels is a mask**, and
 CoreGraphics draws through one at some four times the cost of a
