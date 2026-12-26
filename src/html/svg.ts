@@ -374,12 +374,16 @@ export interface ForeignBox extends ForeignRect {
  * `el` is the document's element, `ctx` the context the drawing draws it
  * on — its matrix the object's user space, clipped to whatever clips the
  * object in the drawing, and lent as the drawing's is (`lend`) — and `box`
- * where the object is in that user space, with its opacity.
+ * where the object is in that user space, with its opacity. `apart` where
+ * `ctx` is a surface of the drawing's own, which it masks or clips what is
+ * in it through: its pixels are no window's, whose damage says nothing of
+ * them.
  */
 export type ForeignPainter = (
   el: Element,
   ctx: ClipContext,
   box: ForeignBox,
+  apart: boolean,
 ) => void;
 
 function svgViewClass(): SvgViewConstructor | null {
@@ -1100,8 +1104,17 @@ const SERVER_TRANSFORM: Record<string, string> = {
  * reads the attribute alone, and takes any value of it, an empty one
  * among them, for the server's own.
  */
-function serverTransform(el: Element, attribs: Record<string, string>): void {
+function serverTransform(
+  el: Element,
+  attribs: Record<string, string>,
+  /** What the rules and its `style` come to (`ShapeStyles`), a matrix. */
+  ruled: string | undefined,
+): void {
   const name = SERVER_TRANSFORM[localName(el.name)];
+  if (ruled) {
+    attribs[name] = ruled;
+    return;
+  }
   const css = declared(attribs, 'transform');
   const fromCss = css === undefined ? null : cssToSvgTransform(css);
   if (fromCss !== null) {
@@ -2021,7 +2034,12 @@ export class SvgDrawing {
             }
             return;
           }
-          foreign?.(FOREIGN_COPIES.get(node) ?? node, on, object);
+          foreign?.(
+            FOREIGN_COPIES.get(node) ?? node,
+            on,
+            object,
+            on !== lent.ctx,
+          );
         };
         opts.foreignObject = handed;
       }
@@ -5246,7 +5264,9 @@ function copyTree(
     // where `SvgView` would read it otherwise
     // a paint server's transform as `SvgView` is to read it, and a paint
     // through one that is none as its fallback (`serverTransform`)
-    if (SERVER_TRANSFORM[localName(el.name)]) serverTransform(el, attribs);
+    if (SERVER_TRANSFORM[localName(el.name)]) {
+      serverTransform(el, attribs, own?.transform);
+    }
     if (
       attribs.fill !== undefined ||
       attribs.stroke !== undefined ||

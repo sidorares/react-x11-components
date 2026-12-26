@@ -10527,6 +10527,8 @@ shorthand or the longhand, or `-webkit-mask-composite`'s `source-over`,
 place, cut to the mask painting area.
 `exclude` is how a page draws a ring: a layer in its content box over one in
 its border box leaves the padding between.
+A drawing's element's layers are combined so too, but where one of them is a
+`<mask>`, which is only ever added to the others.
 That is how Wikipedia and every design system that draws its icons with CSS
 writes an icon: a `background-color` masked by an SVG.
 A layer whose image has not arrived is transparent, so an icon is not drawn at

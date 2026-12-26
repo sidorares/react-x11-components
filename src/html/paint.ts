@@ -21951,9 +21951,14 @@ function foreignPainter(
   objects: ReadonlyMap<Element, ForeignObject>,
   options: PaintOptions,
 ): ForeignPainter {
-  return (el, ctx, box) => {
+  return (el, ctx, box, apart) => {
     const object = objects.get(el);
-    if (object) paintForeign(ctx as PaintContext, object, box, options);
+    if (!object) return;
+    // on a surface of the drawing's, a masked object's, the window's damage
+    // is of other pixels: cut by it, what a mask is laid over was not
+    // painted but where the two happened to meet (WPT's mask-clip-5)
+    const on = apart ? { ...options, damage: null } : options;
+    paintForeign(ctx as PaintContext, object, box, on);
   };
 }
 

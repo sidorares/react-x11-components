@@ -5493,6 +5493,69 @@ test("a percentage height in a foreignObject is of the object's height", async (
 });
 
 metric(
+  "a rule that names a drawing's element by its type reaches it, whichever element of SVG it is",
+  async (t) => {
+    withForeignObjects(t);
+    // the types a rule could reach into a drawing by were a list with no
+    // `foreignObject`, `textPath`, paint server or filter primitive in it,
+    // and such a rule said nothing
+    const { result } = await render(
+      ALONE +
+        '<style>foreignObject{opacity:0}feFlood{flood-color:#00ff00}' +
+        'pattern{transform:translateX(10px)}</style>' +
+        '<svg width="120" height="40"><defs>' +
+        '<filter id="f" x="0" y="0" width="1" height="1"><feFlood/></filter>' +
+        '<pattern id="p" width="20" height="40" patternUnits="userSpaceOnUse">' +
+        '<rect width="10" height="40" fill="#0000ff"/></pattern></defs>' +
+        '<foreignObject width="40" height="40">' +
+        '<div style="background:#ff0000;height:40px"></div></foreignObject>' +
+        '<rect x="40" width="40" height="40" fill="#ff0000" filter="url(#f)"/>' +
+        '<rect x="80" width="40" height="40" fill="url(#p)"/></svg>',
+      200,
+    );
+    const { ctx } = result;
+    await waitForPixel(ctx, 60, 20, '#00ff00', { message: 'the flood' });
+    await expectPixel(ctx, 20, 20, '#ffffff', { message: 'the object' });
+    await expectPixel(ctx, 85, 20, '#ffffff', { message: 'the pattern moved' });
+    await expectPixel(ctx, 95, 20, '#0000ff', { message: 'by a tile’s half' });
+  },
+);
+
+metric(
+  'a masked foreignObject is drawn wherever in the page its drawing is',
+  async (t) => {
+    withForeignObjects(t);
+    // A masked element is drawn on a surface of its own, from its corner,
+    // and an object on it was cut to the part of the window being painted:
+    // in a drawing far from the window's corner, the paint its mask's image
+    // asked for as it landed drew nothing (WPT's mask-clip-5)
+    const image = svgBytes(
+      `<svg ${SVG_NS} width="50" height="50">` +
+        '<rect width="50" height="50" fill="#0000ff"/></svg>',
+    );
+    const { ctx } = await renderX11(
+      h(Html, {
+        source:
+          '<style>foreignObject{mask-image:url(m.svg);mask-clip:fill-box;' +
+          'mask-origin:fill-box;mask-repeat:no-repeat}</style>' +
+          '<svg width="200" height="200" style="position:absolute;' +
+          'left:220px;top:10px"><foreignObject x="50" y="50" width="150" ' +
+          'height="150"><div style="background:#00ff00;height:150px"></div>' +
+          '</foreignObject></svg>',
+        partial: false,
+        onResource: async () => {
+          await new Promise((go) => setTimeout(go, 20));
+          return { kind: 'image' as const, bytes: image };
+        },
+      }),
+      { width: 440, height: 440, fonts: FONTS },
+    );
+    await waitForPixel(ctx, 290, 80, '#00ff00', { message: 'drawn' });
+    await expectPixel(ctx, 360, 80, '#ffffff', { message: 'and masked' });
+  },
+);
+
+metric(
   "a foreignObject's HTML is laid out in the object's box and drawn there",
   async (t) => {
     withForeignObjects(t);
