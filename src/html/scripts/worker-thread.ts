@@ -1019,14 +1019,17 @@ if (!init.service) {
     },
   };
 }
-engine.call('__becomeWorker', {
-  url: init.url,
-  name: init.name,
-  shared: !!init.shared,
-  service: init.service ?? null,
-  born,
-  module: init.type === 'module',
-});
+host.clockFrom =
+  Number(
+    engine.call('__becomeWorker', {
+      url: init.url,
+      name: init.name,
+      shared: !!init.shared,
+      service: init.service ?? null,
+      born,
+      module: init.type === 'module',
+    }),
+  ) || 0;
 
 /** The worker's script, where it has yet to run. */
 let script: (() => void) | null = null;
@@ -1079,7 +1082,7 @@ port.on('message', (m: ToWorker) => {
     if (unheard) unheard.push(m.data);
     else engine.call('__workerMessage', [0, m.data]);
   } else if (m.kind === 'service') {
-    engine.call('__sw', [m.text]);
+    engine.call('__sw', [host.serviceHeard(m.text)]);
     engine.call('__swDispatched', null);
   } else if (m.kind === 'caches') {
     cacheAsks.get(m.id)?.(m.answer);

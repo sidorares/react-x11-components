@@ -16,7 +16,11 @@
 // standard asks a site to expect of one. `clients.matchAll()` lists the
 // clients of the process. Another process's change to a registration is read
 // as the next request asks about the scope (`_sync`).
-import { determineReferrer, referrerPolicyOfHeaders } from '../referrer.js';
+import {
+  determineReferrer,
+  referrerPolicyOf,
+  referrerPolicyOfHeaders,
+} from '../referrer.js';
 import type {
   AbortSignalLike,
   AbortControllerClass,
@@ -42,11 +46,19 @@ import type {
   HtmlServiceWorkerVersion,
   HtmlServiceWorkers,
 } from '../service-workers.js';
-import { contentType, readDataUrl, resourceResult } from '../network.js';
+import {
+  ACCEPT,
+  contentType,
+  readDataUrl,
+  resourceResult,
+} from '../network.js';
 import type { ResourceKind } from '../network.js';
 import type { ResourceResult } from '../resources.js';
 import type { CorsMode } from '../url.js';
-import { wholeBytes } from './host.js';
+import { joinBytes, wholeBytes } from './host.js';
+import { isRedirectStatus, redirectOf } from './fetch-hops.js';
+import { resourceEntry } from '../resource-timing.js';
+import type { ResourceClock } from '../resource-timing.js';
 import { askCaches, memoryCaches } from '../cache-storage.js';
 import { embedderPolicyOf } from './coop.js';
 import type { EmbedderPolicy } from './coop.js';
@@ -74,6 +86,7 @@ declare const setTimeout: (fn: () => void, ms?: number) => { unref?(): void };
 declare const clearTimeout: (id: unknown) => void;
 declare const queueMicrotask: (fn: () => void) => void;
 declare const crypto: { randomUUID(): string };
+declare const performance: { now(): number };
 
 /** How many workers a process may have running at once. */
 const MAX_THREADS = 64;
@@ -112,6 +125,29 @@ function tainting(type: FetchResponse['type']): 'basic' | 'cors' | 'opaque' {
 const UPDATE_EVERY_MS = 86_400_000;
 const JS_MIME =
   /^(?:application\/(?:javascript|x-javascript|ecmascript|x-ecmascript)|text\/(?:javascript|ecmascript|jscript|livescript|x-javascript|x-ecmascript|javascript1\.[0-5]))$/;
+
+/** The destination a module of each type that is no script is asked for as
+ *  (HTML 8.1.5.2, "fetch a single module script"). */
+const MODULE_DESTINATIONS: Record<ValueModule, string> = {
+  json: 'json',
+  css: 'style',
+  text: 'text',
+};
+
+/** What a subresource's request says that its URL and its kind do not. */
+export interface ResourceAsked {
+  /** A module's type, where it is no script. */
+  module?: ValueModule;
+  /** Its destination where it is not its kind's: a worklet's module's. */
+  destination?: string;
+  /** Its element's integrity metadata, as written. */
+  integrity?: string;
+  /** What refers it where that is not the document: the stylesheet that
+   *  names it, or the module that imports it. */
+  referrer?: string;
+  /** The policy its referrer is made under. */
+  referrerPolicy?: string;
+}
 
 /** A registry's side of a document or a worker that is one of its clients. */
 export interface ServiceClientSeams {
@@ -398,25 +434,41 @@ export class ServiceClient {
     url: string,
     kind: ResourceKind,
     cors: CorsMode | null,
-    /** Its destination where it is not its kind's: a JSON, a CSS or a text
-     *  module's. */
-    destination?: string,
+    asked: ResourceAsked = {},
   ): Promise<ResourceResult | null | undefined> {
     const controller = new AbortController();
     // a font is asked for by CORS whatever its element says (CSS Fonts 4.9)
     const mode = cors ?? (kind === 'font' ? 'anonymous' : null);
+    const { module, integrity } = asked;
+    // referred by what named it, its document or a stylesheet, under its
+    // policy, both as main fetch has them before a worker hears of it
+    // (Fetch 4.1, steps 8 and 9)
+    const referrerPolicy =
+      referrerPolicyOf(asked.referrerPolicy) ||
+      'strict-origin-when-cross-origin';
     let response: FetchResponse | null;
     try {
       response = await this.fetch(
         {
           url,
           method: 'GET',
-          headers: [],
+          // in its header list before a worker hears of it (Fetch, "fetch",
+          // step 12)
+          headers: [['accept', ACCEPT[module ?? kind]]],
           body: null,
           mode: mode ? 'cors' : 'no-cors',
           credentials: mode === 'anonymous' ? 'same-origin' : 'include',
-          destination: destination ?? DESTINATIONS[kind],
-          referrer: this.url,
+          destination: module
+            ? MODULE_DESTINATIONS[module]
+            : (asked.destination ?? DESTINATIONS[kind]),
+          referrer:
+            determineReferrer(
+              asked.referrer ?? this.url,
+              url,
+              referrerPolicy,
+            ) ?? '',
+          referrerPolicy,
+          ...(integrity ? { integrity } : {}),
         },
         controller.signal,
       );
@@ -822,19 +874,16 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       },
       letGo() {},
       message() {},
-      error: (id, message, filename, line, column) => {
+      // what its script threw that nothing there caught, reported and no
+      // more: a worker whose microtask threw as its script ran has started
+      // all the same (Service Workers 1, "Run Service Worker", step 14),
+      // and whether the script itself came to an end is `started`'s to say,
+      // or the thread's going (`exited`), where it died before it ran any
+      error: (_id, message, filename, line, column) => {
         latest().log?.(
           'error',
           `A service worker threw: ${message} (${filename}:${line}:${column})`,
         );
-        // a script that failed to come up says so here where nothing else
-        // will: a thread that died before it ran anything
-        const version = this._byThread.get(id);
-        if (version?.started) {
-          const started = version.started;
-          version.started = null;
-          started(false);
-        }
       },
       // what a page's worker says never takes the process with it
       service: (id, text, bytes) => {
@@ -1755,7 +1804,16 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       // a navigation follows its redirects itself, so its request's mode is
       // `manual` (HTML 7.4.5, "create navigation params by fetching"), and a
       // worker's `fetch(event.request)` answers one with an opaque redirect
-      { ...request, redirect: 'manual' },
+      {
+        ...request,
+        redirect: 'manual',
+        headers: request.headers.some(([k]) => k.toLowerCase() === 'accept')
+          ? request.headers
+          : [['accept', ACCEPT.document], ...request.headers],
+        // no client's: a navigation's is the one it makes, which is its
+        // `resultingClientId` (WPT's fetch-event)
+        clientId: '',
+      },
       signal,
       resulting,
       registration.preload.enabled,
@@ -1966,13 +2024,15 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           : null,
       mode: request.mode,
       credentials: request.credentials ?? 'same-origin',
-      cache: request.cache ?? 'default',
+      // a reload's is asked of the server again (HTML 7.4.5)
+      cache: request.cache ?? (request.reload ? 'no-cache' : 'default'),
       redirect: request.redirect ?? 'follow',
       referrer: request.referrer ?? '',
       referrerPolicy: request.referrerPolicy ?? '',
       integrity: request.integrity ?? '',
       destination: request.destination,
       reload: !!request.reload,
+      keepalive: !!request.keepalive,
     };
     return new Promise<FetchResponse | null>((resolve, reject) => {
       this._fetches.set(f, {
@@ -2019,49 +2079,114 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           preload,
         }),
       );
-      if (preload) this._preload(version, f, request);
+      if (preload) void this._preload(version, f, request);
     });
   }
 
   /** `navigationPreload`: the navigation's request made as the worker starts
-   *  on it, so a worker that wants it does not wait for itself. */
-  private _preload(
+   *  on it, so a worker that wants it does not wait for itself. Its response
+   *  is the worker's at its head, and its body follows as it comes: a page
+   *  whose body breaks off has a response, whose body errors. A redirect is
+   *  not followed, as the navigation's own is not (Service Workers 1,
+   *  "Handle Fetch", and HTML 7.4.5): the worker has it opaque. */
+  private async _preload(
     version: Version,
     f: number,
     request: HtmlServiceWorkerRequest,
-  ): void {
+  ): Promise<void> {
     const { registration } = version;
     const said = (message: Record<string, unknown>): void =>
       this._post(version, JSON.stringify({ preloaded: f, ...message }));
-    this._network(
-      registration.scope,
-      {
-        url: request.url,
-        method: request.method,
-        headers: [
-          ...request.headers,
-          ['service-worker-navigation-preload', registration.preload.header],
-        ],
-        body: request.body,
-        ...(request.bytes ? { bytes: request.bytes } : {}),
-        credentials: 'include',
+    const clock: ResourceClock = { start: performance.now(), hops: [] };
+    // the worker's entry for it, told before what a script hears of its end,
+    // with how long ago its times are measured from: the two threads' clocks
+    // have origins of their own
+    const timed = (failed = false): Record<string, unknown> => {
+      clock.end = performance.now();
+      if (failed) clock.failed = true;
+      const timing = resourceEntry(clock, {
+        name: request.url.split('#')[0],
+        initiatorType: 'navigation',
+        origin: originOf(registration.scope),
+        mode: 'navigate',
+      });
+      return timing ? { timing, now: performance.now() } : {};
+    };
+    let response: FetchResponse;
+    try {
+      response = await this._network(
+        registration.scope,
+        {
+          url: request.url,
+          method: request.method,
+          headers: [
+            ...request.headers,
+            // a navigation's says it would rather be sent securely (Upgrade
+            // Insecure Requests, 3.2.1)
+            ['upgrade-insecure-requests', '1'],
+            ['service-worker-navigation-preload', registration.preload.header],
+          ],
+          body: request.body,
+          ...(request.bytes ? { bytes: request.bytes } : {}),
+          credentials: 'include',
+          redirect: 'manual',
+          stream: true,
+        },
+        new AbortController().signal,
+      );
+    } catch {
+      said({ ...timed(true), failed: true });
+      return;
+    }
+    clock.hops.push({
+      url: response.url || request.url,
+      sent: clock.start,
+      answered: performance.now(),
+      status: response.status,
+      headers: response.headers,
+    });
+    const chunks: AsyncIterable<Uint8Array> | Uint8Array[] =
+      response.chunks ?? [responseBytes(response)];
+    if (isRedirectStatus(response.status)) {
+      // one that says nowhere to go is what the navigation shows, whose body
+      // is kept with it where no script reads it
+      const pieces: Uint8Array[] = [];
+      try {
+        for await (const piece of chunks) pieces.push(piece);
+      } catch {
+        // as much of it as came
+      }
+      said({
+        ...timed(),
+        redirect: {
+          url: response.url || request.url,
+          location: redirectOf(response.status, response.headers),
+          status: response.status,
+        },
+        base64: base64Of(joinBytes(pieces)),
+      });
+      return;
+    }
+    said({
+      head: {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+        url: response.url,
+        redirected: response.redirected,
+        type: 'basic',
       },
-      new AbortController().signal,
-    ).then(
-      (response) =>
-        said({
-          head: {
-            status: response.status,
-            statusText: response.statusText,
-            headers: response.headers,
-            url: response.url,
-            redirected: response.redirected,
-            type: 'basic',
-          },
-          base64: base64Of(responseBytes(response)),
-        }),
-      () => said({ failed: true }),
-    );
+    });
+    let failed = false;
+    try {
+      for await (const piece of chunks) {
+        clock.bytes = (clock.bytes ?? 0) + piece.length;
+        if (piece.length) said({ chunk: base64Of(piece) });
+      }
+    } catch {
+      failed = true;
+    }
+    said({ ...timed(), end: true, failed });
   }
 
   // --- what a realm asks ------------------------------------------------------
