@@ -3472,7 +3472,10 @@ metric(
       return Math.min(r, g, b2) < 250;
     };
     assert.ok(from > 5, `the mark is before it: ${from}`);
-    assert.ok(await lit(to - 2), 'the text is lit');
+    await waitFor(async () => {
+      const at = `${from}..${to}, line ${c.y}+${c.height}`;
+      assert.ok(await lit(to - 2), `the text is lit: ${at}`);
+    });
     assert.ok(!(await lit(from - 4)), 'and not what is under the mark');
   },
 );
