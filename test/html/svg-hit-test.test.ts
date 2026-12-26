@@ -41,6 +41,42 @@ test('elementFromPoint finds the shape drawn topmost, by fill, stroke and pointe
   assert.deepEqual(out, ['over', 'under', 'svg', 'hollow', 'under', 'svg']);
 });
 
+test('elementsFromPoint lists every shape under the point, and a container only where pointer-events say so', async () => {
+  // CSSOM View 6 (WPT's css/cssom-view/elementsFromPoint-svg and -svg-text):
+  // the topmost shape alone was listed, with every container around it
+  const page = await scriptedPage(
+    `<style>.none { pointer-events: none } .hollow { fill: none }</style>
+     <svg id="svg" width="200" height="100" style="display:block">
+       <rect id="a" width="100" height="100" fill="blue"/>
+       <rect id="none" width="100" height="100" class="none"/>
+       <rect id="hollow" width="100" height="100" class="hollow"/>
+       <g id="g"><rect id="b" x="10" y="10" width="40" height="40"/></g>
+       <g id="boxed" pointer-events="bounding-box">
+         <rect id="c" x="20" y="20" width="10" height="10"/>
+         <rect id="d" x="60" y="20" width="10" height="10"/>
+       </g>
+       <text id="t" x="120" y="50" font-size="20">under<tspan id="s" x="120">over</tspan></text>
+     </svg>
+     <script>addEventListener('load', function () {
+       var at = function (x, y) {
+         return document.elementsFromPoint(x, y).map(function (el) { return el.id || el.localName; }).join(' ');
+       };
+       console.log('out ' + JSON.stringify([
+         at(25, 25), at(12, 12), at(55, 25), at(125, 45), at(150, 90),
+       ]));
+     });</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'c boxed b a svg body html',
+    'b a svg body html',
+    'boxed a svg body html',
+    's t svg body html',
+    'svg body html',
+  ]);
+});
+
 /** What `at(x, y)` answers for each point once a page has loaded. */
 async function hits(
   body: string,

@@ -465,6 +465,45 @@ test('adoptedStyleSheets refuses what is no sheet with a TypeError, and hands no
   assert.deepEqual(out, ['TypeError', 'NotAllowedError', 'TypeError', true, 2]);
 });
 
+test('a shadow tree keeps the sheets it adopted through a template, and lets go of them as it goes to another document', async () => {
+  // CSSOM 6.2.1 (WPT's css/cssom/CSSStyleSheet-template-adoption and
+  // CSSStyleSheet-constructable): they went with it into a frame's document
+  const out = await inPage(
+    '<div id="host"></div><template id="t"></template><iframe id="f"></iframe>',
+    `var host = document.getElementById('host'), r = [];
+     var root = host.attachShadow({ mode: 'open' });
+     root.innerHTML = '<b>x</b><style>b { color: rgb(1, 2, 3) }</style>';
+     var sheet = new CSSStyleSheet();
+     sheet.replaceSync('b { color: rgb(0, 0, 255) }');
+     root.adoptedStyleSheets = [sheet];
+     var held = root.adoptedStyleSheets;
+     function read() {
+       r.push(held.length + ' ' + getComputedStyle(root.firstChild).color);
+     }
+     read();
+     document.getElementById('t').content.appendChild(host);
+     r.push(held.length);
+     document.body.appendChild(host);
+     read();
+     document.getElementById('f').contentDocument.body.appendChild(host);
+     read();
+     r.push(held === root.adoptedStyleSheets);
+     // and what it adopts there and back here is the page's to say again
+     document.body.appendChild(host);
+     root.adoptedStyleSheets = [sheet];
+     read();
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    '1 rgb(0, 0, 255)',
+    1,
+    '1 rgb(0, 0, 255)',
+    '0 rgb(1, 2, 3)',
+    true,
+    '1 rgb(0, 0, 255)',
+  ]);
+});
+
 test('a grid shorthand in cssText is its longhands, read back as the longest shorthand they make', async () => {
   // WPT's css/css-grid/parsing/grid-shorthand-serialization: `cssText`
   // keeps `grid` as its six longhands, as `el.style.grid` does, and writes
@@ -661,6 +700,21 @@ test('an An+B is read as CSS reads one: selectorText takes +1 and 0n + 0, and a 
     'SyntaxError',
     'SyntaxError',
   ]);
+});
+
+test('getComputedStyle answers ::picker(select) of any element by its rules, and no picker of anything but a select', async () => {
+  // WPT's css/cssom/getComputedStyle-pseudo-picker
+  const out = await inPage(
+    '<style>#d::picker(select) { background-color: rgb(0, 0, 255) }</style>' +
+      '<div id="d" style="background-color: rgb(9, 9, 9)"></div><div id="n"></div>',
+    `var d = document.getElementById('d'), n = document.getElementById('n');
+     return [getComputedStyle(d, '::picker(select)').backgroundColor,
+       getComputedStyle(n, '::PICKER( select )').backgroundColor]
+       .concat(['::picker()', '::picker(div)', '::picker( )', '::picker(select)a'].map(function (p) {
+         return getComputedStyle(d, p).length;
+       }));`,
+  );
+  assert.deepEqual(out, ['rgb(0, 0, 255)', 'rgba(0, 0, 0, 0)', 0, 0, 0, 0]);
 });
 
 test('an at-rule of a name CSS has not is no rule of a sheet, and insertRule takes none', async () => {
@@ -1110,6 +1164,19 @@ test("a table's client box is its wrapper's, its captions and its grid's border 
     [true, true, 0, 0, true, 40],
     [true, true, 0, 0, true, 28],
   ]);
+});
+
+test("a table's client box in a vertical flow is read in the page's axes", async () => {
+  // its size, on the page already, was turned a second time, and its width
+  // read as its height (WPT's css-tables/absolute-tables-001)
+  const out = await inPage(
+    '<div style="writing-mode:vertical-rl">' +
+      '<table id="t" style="border-spacing:0"><tr><td style="padding:0">' +
+      '<div style="width:40px;height:30px"></div></td></tr></table></div>',
+    `var t = document.getElementById('t');
+     return [t.clientWidth, t.clientHeight, t.offsetWidth, t.offsetHeight];`,
+  );
+  assert.deepEqual(out, [40, 30, 40, 30]);
 });
 
 test("an element's offsets are read in its own CSS pixels, its effective zoom taken off", async () => {
