@@ -2063,6 +2063,12 @@ export function layoutDocument(
   stripReach.decided = [];
   stripReach.reached = new Map();
   try {
+    // Where the pane shows the document is where the last layout drew it, for
+    // each pass of this one: the shift a pass leaves is of nothing the pane
+    // has yet. Taken from the pass before, the second pass a classic
+    // scrollbar asks for had an `rtl` page's viewport the page's width away
+    // (WPT's anchor-scroll-position-try-002).
+    const drawn = { x: viewportShiftOf(tree), y: viewportShiftYOf(tree) };
     const args = [
       tree,
       fonts,
@@ -2072,6 +2078,7 @@ export function layoutDocument(
       until,
       above,
       seenAt,
+      drawn,
     ] as const;
     let result = layoutDocumentPass(...args);
     const moved = stripReach.settle();
@@ -2116,6 +2123,9 @@ function layoutDocumentPass(
   until?: number,
   above?: number,
   seenAt?: { box: Box; below: number },
+  /** How far the last layout the pane has shown moved the document
+   *  (`VIEWPORT_SHIFT`). */
+  drawn = { x: 0, y: 0 },
 ): LayoutResult {
   // what the last layout set aside is laid out, or set aside again
   putBack(tree);
@@ -2183,7 +2193,7 @@ function layoutDocumentPass(
     placedTransition: PLACED_TRANSITIONS.get(tree),
     ...(tree.anchors
       ? {
-          viewport: unshifted(viewportOf(tree), shifted, shiftedDown),
+          viewport: unshifted(viewportOf(tree), drawn.x, drawn.y),
           scrollOf: (box: Box) => wantedScroll(tree, box),
           question: QUESTIONS.has(tree),
         }
