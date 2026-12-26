@@ -2056,6 +2056,11 @@ async function perform(
   tagInput(harness?.window);
   for (let tick = 0; tick < ticks; tick++) {
     let lifted = false;
+    // a tick takes as long as its longest pause, counted from its start and
+    // not ahead of the source after it: a pause a test puts beside a move
+    // is time for what the move brings about
+    const started = Date.now();
+    let lasts = 0;
     for (const source of actions) {
       const a = source.actions[tick];
       if (!a) continue;
@@ -2069,7 +2074,7 @@ async function perform(
         }
       }
       if (type === 'pause') {
-        await wait(Math.min(Number(a.duration ?? 0), 2000));
+        lasts = Math.max(lasts, Math.min(Number(a.duration ?? 0), 2000));
       } else if (type === 'pointerMove' || type === 'scroll') {
         const x = Number(a.x ?? 0);
         const y = Number(a.y ?? 0);
@@ -2147,6 +2152,8 @@ async function perform(
       }
     }
     await pump(16);
+    const left = started + lasts - Date.now();
+    if (left > 0) await wait(left);
     // the finger's release has been heard as one, and the turn as its
     // pixels
     if (lifted) touching = false;

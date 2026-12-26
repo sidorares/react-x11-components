@@ -560,12 +560,17 @@ class Tab {
   ): Promise<void> {
     const ticks = Math.max(0, ...sources.map((s) => s.actions.length));
     for (let tick = 0; tick < ticks; tick++) {
+      // as long as its longest pause, from its start
+      const started = Date.now();
+      let lasts = 16;
       for (const source of sources) {
         const a = source.actions[tick];
         if (!a) continue;
-        await this._act(a);
+        if (a.type === 'pause') {
+          lasts = Math.max(lasts, Math.min(Number(a.duration ?? 0), 2000));
+        } else await this._act(a);
       }
-      await wait(16);
+      await wait(Math.max(16, started + lasts - Date.now()));
     }
   }
 
@@ -578,9 +583,7 @@ class Tab {
         modifiers: this._modifiers,
         ...params,
       });
-    if (type === 'pause') {
-      await wait(Math.min(Number(a.duration ?? 0), 2000));
-    } else if (type === 'pointerMove' || type === 'scroll') {
+    if (type === 'pointerMove' || type === 'scroll') {
       const x = Number(a.x ?? 0);
       const y = Number(a.y ?? 0);
       const fromX = this._x;
