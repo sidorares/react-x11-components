@@ -7627,9 +7627,11 @@ closes a way out a DOM binding opens by accident:
   up with a height, kept beside `percentHeightBase` (`QUIRK_BASE`) since
   only such a box takes it.
   **Anything new that hands a box its percentage base in a quirks document
-  hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
-  otherwise yet: its tables and its body's height are a standards
-  document's. Its line heights take the line height calculation quirk
+  hands it `QUIRK_BASE` too.** A cell's length `height` is its border box's
+  there, whatever its `box-sizing` (`quirkCellHeight`, which
+  `specifiedHeight` answers less its padding and border, and
+  `withOwnHeight`), so anything new that reads a cell's `height` asks one of
+  the two. Its line heights take the line height calculation quirk
   (3.3, `QUIRK_STRUTS`, `quirkLine`): the block's strut holds a line open
   only where the block holds text on it outside every inline box, a line
   of a `<br>` alone is as tall as the `<br>`'s own line height, and a
