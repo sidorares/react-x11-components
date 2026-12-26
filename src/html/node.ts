@@ -17396,7 +17396,10 @@ export class HtmlViewNode extends Node {
    */
   hiddenFromUser(element: Element): boolean {
     this._prepare(this._width);
-    return this._hiddenIn(element);
+    const tree = this._tree;
+    if (!tree || this._ownBoxOf(tree, element)) return false;
+    const holder = this._skipperOf(tree, element);
+    return !!holder && this._styleOf(holder)?.contentVisibility !== 'auto';
   }
 
   /** Whether an element has no box because a `content-visibility`, `auto`
@@ -17406,13 +17409,6 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree || this._ownBoxOf(tree, element)) return false;
     return !tree.styles.has(element) && inSkipped(tree, element);
-  }
-
-  private _hiddenIn(element: Element): boolean {
-    const tree = this._tree;
-    if (!tree || this._ownBoxOf(tree, element)) return false;
-    const holder = this._skipperOf(tree, element);
-    return !!holder && this._styleOf(holder)?.contentVisibility !== 'auto';
   }
 
   private _containersMoved(tree: BoxTree): Set<Element> | null {
