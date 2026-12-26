@@ -15544,6 +15544,22 @@ margin's width off, on the wrong side, in `vertical-lr` alone. And
 text** (`selfFlips`, `staticAlignment`, `selfAligned`): the keyword layout
 keeps holds them as a start and an end.
 
+**A margin in a `vertical-lr` flow meets the border on its own side of the
+page, which its frame has at the other end** (`startEdge`, `endEdge` in
+`layout/block.ts`). The flow is laid out as `vertical-rl` and put back across,
+its blocks' margins the other way round for that and its borders and padding
+not, so a box's start edge is its frame's bottom one. **Anything new that asks
+whether a border or padding parts two margins asks `startEdge` and
+`endEdge`**, never `borderTop`, or a left margin leaks out past a left border.
+
+**An absolute box a frame holds for its turn alone is placed against what is
+around the frame's root** (`heldByTurn`, `placedAround`): a turn is a
+transform, which contains, and a writing mode is not. The frame still draws
+and clips it, and only its rectangle is the outer one's, turned
+(`positionedContaining`). So **anything new that asks what an absolute box is
+placed against, to keep a block or to set one aside, asks `placedAround`**,
+and `containingBlockFor` only for what draws it.
+
 **A ruby is columns the fix-up makes, and an emphasis mark is drawn where
 an annotation of it would be** (`fixUpRuby`, `placeRuby`, `placeMarks`).
 The cascade keeps a ruby's boxes `inline`, with `rubyKind` saying which
