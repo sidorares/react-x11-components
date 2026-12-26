@@ -40,19 +40,19 @@ async function page(body: string, fetched: string[] = []): Promise<unknown> {
           void logs.push(`${level}: ${text}`),
         fetch: async (request: FetchRequest) => {
           fetched.push(request.url);
+          // `?to=` is a redirect there, told of as a network tells one
+          const to = new URL(request.url).searchParams.get('to');
+          if (to) request.nextHop?.(to);
+          const url = to ?? request.url;
           const clip =
-            clips[
-              request.url
-                .slice(request.url.lastIndexOf('/') + 1)
-                .replace(/#.*$/, '')
-            ];
+            clips[url.slice(url.lastIndexOf('/') + 1).replace(/#.*$/, '')];
           const ok = !!clip;
           if (!ok) await new Promise((r) => setTimeout(r, 60));
           return {
-            url: request.url,
+            url,
             status: ok ? 200 : 404,
             statusText: ok ? 'OK' : 'Not Found',
-            redirected: false,
+            redirected: !!to,
             headers: [
               ['content-type', 'video/mp4'],
               ['content-length', String(ok ? clip.length : 0)],
@@ -229,6 +229,35 @@ test("the document's load waits for a media element still choosing its source", 
        };</script>`,
   );
   assert.deepEqual(told, [true, 3]);
+});
+
+test('a video that came by another origin on its way taints what it is drawn on, whichever way it went', async () => {
+  // WPT's createImageBitmap-origin ("redirected to cross-origin
+  // HTMLVideoElement"): it went by the address in `src` alone, so a redirect
+  // from the page's origin, or a `<source>`, was the page's to read
+  const other = 'https://other.example/clip.mp4';
+  const own = new URL('clip.mp4', PAGE).href;
+  const read = await page(
+    `<script>${OUT}
+       function read(set) { return new Promise(function (go) {
+         var v = document.createElement('video'); v.preload = 'auto';
+         v.oncanplaythrough = function () { createImageBitmap(v).then(function (b) {
+           var x = document.createElement('canvas').getContext('2d'); x.drawImage(b, 0, 0);
+           try { x.getImageData(0, 0, 1, 1); go('read'); } catch (e) { go(e.name); } }); };
+         set(v); }); }
+       function src(url) { return function (v) { v.src = url; }; }
+       Promise.all([read(src('clip.mp4')), read(src('${other}')), read(src('a?to=${other}')),
+         read(src('${other}?to=${own}')),
+         read(function (v) { var s = document.createElement('source'); s.src = '${other}'; v.append(s); })]).then(out);
+     </script>`,
+  );
+  assert.deepEqual(read, [
+    'read',
+    'SecurityError',
+    'SecurityError',
+    'SecurityError',
+    'SecurityError',
+  ]);
 });
 
 test('what a media element fetches is a resource timing entry of its own name, once the fetch is over, a failed one too', async () => {
