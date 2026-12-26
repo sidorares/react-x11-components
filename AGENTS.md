@@ -1287,6 +1287,16 @@ HTTP/1.1. Node 20 cannot run undici 8 (it asks for 22.19), so HTTP/2 is Node
 22.19's and later. A page's `wss:` sockets are its too, from a later floor
 of their own (`socketsVersion`, "A page's WebSocket" below).
 
+`src/html/layout/hyphenation.ts` is the sixth: `hyphen`, TeX's hyphenation
+patterns, is an **optional peer** and a devDependency, nine megabytes with
+every language's table. It is **required and not imported**, a language at a
+time as a paragraph first asks: a table that came a turn later would lay the
+page out twice. **Its package says ISC and its patterns are not all so**: each
+of TeX's files names its own licence, and the package leaves the headers out.
+`LANGUAGES` holds the ones under MIT, the LPPL or terms as free, so **a
+language added there has its file's header read first**
+(hyphenation/tex-hyphen's `hyph-<tag>.tex`).
+
 `src/html/compression-dictionary.ts` is Compression Dictionary Transport
 (RFC 9842), in `HtmlNetwork._send`, where every hop goes: a response with
 `Use-As-Dictionary` is kept as a dictionary once its body has been read, a
@@ -3212,6 +3222,18 @@ whole and the lines are made again (`untrimmedAt`), as `text-wrap: pretty`
 makes them again. And **anything new that splits a paragraph's text items
 before `uprightItems` keeps the features object a value** (`withFeature`),
 or two runs alike are two layouts.
+
+**A word `hyphens: auto` may break has soft hyphens in it that only the
+engine sees** (`hyphenated`, `Item.hyphens`): put into its run as the last
+pass over a paragraph's items, into items of their own, since they are at no
+place of the document's. So **anything that maps a text item into the laid-out
+text goes through `SpanMap.addText`**, never `add` with the item's start and
+length, or every place after the first hyphen of a word is one out; and **a new
+pass over the items goes before `hyphenated`**. They are in the run and not
+runs of their own, because a line's width is its runs' parts of it each rounded
+up, and a word that fits its room exactly was broken. A native engine draws no
+hyphen where it breaks at one, so nothing is hyphenated there
+(`drawsHyphens`).
 
 **An ideographic space a line may end on is a space to the engine**
 (`hangIdeographic`, CSS Text 3, 4.1.3). Other space separators at a line's
