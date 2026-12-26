@@ -9824,7 +9824,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
   }
 
   /** The outermost element around a point in an editing host that a new
-   *  paragraph does not split: a widget, a button, a legend or a caption, and a
+   *  paragraph does not split: a widget, what can hold nothing, a button, a legend or a caption, and a
    *  table where the point is in no cell of it. */
   function unsplittableAt(node: Any): Any {
     var found = null;
@@ -9842,6 +9842,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       if (
         holdsItsOwn(at) ||
         isHtmlElement(at, ['iframe', 'meter', 'progress']) ||
+        isHtmlElement(at, voidElements) ||
         (!inBlock && isHtmlElement(at, ['button', 'legend', 'caption']))
       ) {
         found = at;
@@ -10218,7 +10219,8 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         if (
           isHtmlElement(inlineAt, 'a') ||
           holdsItsOwn(inlineAt) ||
-          isHtmlElement(inlineAt, drawnAtoms)
+          isHtmlElement(inlineAt, drawnAtoms) ||
+          isHtmlElement(inlineAt, voidElements)
         ) {
           carried = [];
         } else if (

@@ -149,6 +149,7 @@ test('Enter in an element that cannot be two breaks its line, or starts one besi
        at('<table><caption>a</caption><tbody><tr><td>b</td></tr></tbody></table>', 'caption'),
        at('<div><select><option>a</option></select></div>', 'option'),
        at('<div><iframe srcdoc="a"></iframe></div>', 'iframe'),
+       at('<div>a<wbr>b</div>', 'wbr'),
        at('<div><table><tbody><tr><td>a</td></tr></tbody></table></div>', 'tr'),
        (function () {
          host.innerHTML = '<table><tbody><tr><td>a</td></tr><tr><td>b</td></tr></tbody></table>';
@@ -164,6 +165,7 @@ test('Enter in an element that cannot be two breaks its line, or starts one besi
     '<table><caption><br>a</caption><tbody><tr><td>b</td></tr></tbody></table>',
     '<div><br></div><div><select><option>a</option></select></div>',
     '<div><br></div><div><iframe srcdoc="a"></iframe></div>',
+    '<div>a</div><div><wbr>b</div>',
     '<div><br></div><div><table><tbody><tr><td>a</td></tr></tbody></table></div>',
     // and a row selected is emptied, with nothing put in
     '<table><tbody><tr><td><br></td></tr><tr><td>b</td></tr></tbody></table>',
