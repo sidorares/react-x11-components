@@ -95,6 +95,7 @@ import {
   FRAMES,
   framed,
   inFrame,
+  setHyphenGlyphs,
   setUpright,
   uprightInMixed,
 } from './writing.js';
@@ -9968,8 +9969,32 @@ function uprightPieces(
     pieces.push({ ...item, run, start: item.start + from, length: to - from });
     from = to;
   };
+  // a soft hyphen, which is nothing until a line breaks at it, and then its
+  // hyphen, a cell a character: `hyphenate-character`'s, or the engine's own
+  // choice, which it makes for the run the word ends in
+  const softHyphen = (to: number): void => {
+    const shown = item.run.hyphen ?? hyphenOf(fonts, item.run);
+    const run: TextRun = { ...item.run, text: '\u00ad' };
+    const glyphs = Array.from(shown, (ch) => uprightGlyph(fonts, item.run, ch));
+    if (glyphs.length) {
+      const length = glyphs.reduce((n, g) => n + (cellLengthOf(g) ?? em), 0);
+      const room = length - advanceOf(fonts, face, shown);
+      run.hyphen = shown;
+      run.letterSpacing = own + room / glyphs.length - HAIR;
+      setHyphenGlyphs(run, glyphs);
+    }
+    pieces.push({ ...item, run, start: item.start + from, length: to - from });
+    from = to;
+  };
   for (let at = 0; at < text.length;) {
     const cp = text.codePointAt(at)!;
+    if (all && cp === 0xad) {
+      piece(at, false);
+      softHyphen(at + 1);
+      any = true;
+      at += 1;
+      continue;
+    }
     const upright = all ? !SPACE_LIKE.test(text[at]) : uprightInMixed(cp);
     let end = at + (cp > 0xffff ? 2 : 1);
     if (!upright) {
@@ -9993,6 +10018,16 @@ function uprightPieces(
   }
   piece(text.length, false);
   return any ? pieces : null;
+}
+
+/** The hyphen a line that breaks at a soft one ends in where the page names
+ *  none, as the engine picks it: U+2010 where the run's font has it, and a
+ *  hyphen-minus where it does not. */
+function hyphenOf(fonts: FontsLike, run: TextRun): string {
+  const face = fonts.match(run.family ?? 'sans-serif', run as never) as {
+    hasGlyph?(point: number): boolean;
+  } | null;
+  return face?.hasGlyph?.(0x2010) ? '\u2010' : '-';
 }
 
 /** White space, which a vertical line sets as it is in any orientation. */
