@@ -15054,8 +15054,12 @@ export function installDom(
       const lined = quiet ? undefined : named ? -this._id : this._id;
       // up to its own document's root, whose scroll is its viewport's
       const root = this.ownerDocument.documentElement;
-      for (let at = this.parentElement; at; at = at.parentElement) {
+      // up the flat tree: a slotted element is in its slot's scrollers, and
+      // what a shadow tree holds in its host's (WPT's css/cssom-view/
+      // scrollIntoView-should-treat-slot-as-scroll-container)
+      for (let at = flatParentNode(this); at; at = flatParentNode(at)) {
         if (at === root) break;
+        if (!(at instanceof Element)) continue;
         const s = scrollStateOf(at);
         if (!s || call('scrollMoves', at._id, this._id) !== true) continue;
         const me = shown(moved(target()));

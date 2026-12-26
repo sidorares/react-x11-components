@@ -14009,6 +14009,26 @@ test("scrollIntoView lines an element up by its scroller's direction: start is t
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '-200|-150');
 });
 
+test('scrollIntoView goes up the flat tree: a slot that scrolls, and what scrolls around a shadow host', async () => {
+  // CSSOM View 7.1 (WPT's css/cssom-view/scrollIntoView-should-treat-slot-
+  // as-scroll-container): the DOM's parents alone were asked
+  const doc = await hosted(
+    '<style>#s { overflow: hidden; width: 100px; height: 100px }</style>' +
+      '<div id="s"><div style="height: 300px"></div><div id="h">' +
+      '<div style="height: 200px"></div><div id="t" style="height: 100px"></div>' +
+      '</div></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s"), h = document.getElementById("h");' +
+      'var root = h.attachShadow({ mode: "closed" });' +
+      'root.innerHTML = "<slot style=\"display: block; overflow: hidden; height: 100px\"></slot><p style=\"margin: 0; height: 100px\"></p>";' +
+      'var slot = root.firstChild, r = [];' +
+      'document.getElementById("t").scrollIntoView(); r.push(slot.scrollTop, s.scrollTop);' +
+      's.scrollTop = 0; root.lastChild.scrollIntoView(); r.push(s.scrollTop);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '200|300|400');
+});
+
 test('scrollIntoViewIfNeeded scrolls nothing for what shows already, and centres what does not, or shows as little where it is told false', async () => {
   const doc = await hosted(
     '<div id="s" style="overflow:hidden;width:100px;height:100px">' +
