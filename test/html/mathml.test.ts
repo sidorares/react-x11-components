@@ -655,11 +655,15 @@ metric(
     const { node } = await render(
       '<style>annotation { display: initial }</style><math><semantics>' +
         '<mspace id=s width=10px height=10px /><annotation id=a>note</annotation>' +
-        '</semantics><mtext id=t>a<b id=b>b</b>c</mtext></math>',
+        '</semantics><mtext id=t>a<b id=b>b</b>c</mtext></math>' +
+        '<div style="width: 40px"><math><semantics><mspace width=1px />' +
+        '<annotation id=w><span>note-of a-thing</span></annotation></semantics></math></div>',
     );
     const a = boxIn(node, 'a');
     assert.ok(a.width > 5 && a.height > 5, `drawn: ${a.width} by ${a.height}`);
     assert.ok(Math.abs(a.x - right(boxIn(node, 's'))) < 0.01, 'after its base');
+    const w = boxIn(node, 'w');
+    assert.ok(Math.abs(w.height - a.height) < 0.01, `on one line: ${w.height}`);
     const el = view(node);
     const display = (id: string) =>
       el.computedStyle(findById(el.document, id)!)?.display;
