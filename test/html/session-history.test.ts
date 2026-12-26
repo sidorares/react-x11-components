@@ -329,6 +329,69 @@ test('a step back to a document made again puts back what its controls held as i
   );
 });
 
+test("a step back to a document made again puts its frames where they were left, and a reload where their src says, each counting the frames' steps", async () => {
+  // HTML 7.4.1, "nested histories" (WPT's iframe-history-restore-on-
+  // container-traversal): every frame was loaded from its src again, and
+  // the steps its navigations took were forgotten once the page was left
+  const fetched: string[] = [];
+  const doc = await tab(
+    {
+      'a.html':
+        '<iframe src="other.html"></iframe><iframe name="f" src="one.html"></iframe>' +
+        '<script>onload = function () { setTimeout(function () {' +
+        '  console.log("a " + frames.f.location.pathname + " " + history.length); }, 0); };' +
+        '</script>',
+      'b.html': '<script>console.log("b " + history.length)</script>',
+    },
+    `${SITE}a.html`,
+    {
+      fetch: async (request) => {
+        const file = new URL(request.url).pathname.slice(1);
+        fetched.push(file);
+        return {
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/html']],
+          body: `<p>${file}`,
+        };
+      },
+    },
+  );
+  assert.deepEqual(await logged(doc, 'a ', 1), ['/one.html 1']);
+  const goFrame = async (to: string) => {
+    doc.run(
+      `var f = document.querySelectorAll('iframe')[1];` +
+        `f.onload = function () { console.log('went ' + frames.f.location.pathname + ' ' + history.length); };` +
+        `frames.f.location.href = '${to}';`,
+    );
+  };
+  await goFrame('two.html');
+  assert.deepEqual(await logged(doc, 'went ', 1), ['/two.html 2']);
+  doc.run('location.href = "b.html"');
+  assert.deepEqual(await logged(doc, 'b ', 1), ['3'], "the frame's step");
+  fetched.length = 0;
+  doc.run('history.back()');
+  assert.equal((await logged(doc, 'a ', 2))[1], '/two.html 3');
+  assert.deepEqual(fetched, ['other.html', 'two.html'], 'and never its src');
+  // the frame's own step before it, with the page staying
+  doc.run(
+    `document.querySelectorAll('iframe')[1].onload = function () {` +
+      ` console.log('went ' + frames.f.location.pathname + ' ' + history.length); };` +
+      `history.back()`,
+  );
+  assert.equal((await logged(doc, 'went ', 2))[1], '/one.html 3');
+  doc.run('history.forward()');
+  assert.equal((await logged(doc, 'went ', 3))[2], '/two.html 3');
+  doc.run('location.reload()');
+  assert.equal(
+    (await logged(doc, 'a ', 3))[2],
+    '/one.html 3',
+    'a reload loads what the markup names, and keeps the steps',
+  );
+});
+
 test('a step the host takes by itself keeps what the controls of the document it leaves hold, for a step back to it', async () => {
   // HTML 7.4.1, "persisted user state", by the host's Back and Forward
   // (`HtmlSessionHistory.go`), which ask the page nothing: the session

@@ -2231,6 +2231,28 @@ type HostUrlPatternClass = new (...args: unknown[]) => HostUrlPattern;
 /** The elements that hold a document of their own: a frame's. */
 const FRAME_TAGS = new Set(['iframe', 'frame', 'object', 'embed']);
 
+/** Where each frame of a document a step came back to was as it was left
+ *  (`SessionRecord.frames`), by which it was: at the entry with the greatest
+ *  step at or before the one the step went to (HTML 7.4.1, "get the target
+ *  history entry"). None for a document come to any other way. */
+function framesLeftAt(
+  arrival: SessionArrival | null,
+): Map<number, { name: string; url: string }> {
+  const out = new Map<number, { name: string; url: string }>();
+  if (arrival?.type !== 'traverse' || !arrival.entry.frames) return out;
+  const step = arrival.step ?? arrival.entry.step ?? 0;
+  for (const was of JSON.parse(arrival.entry.frames) as {
+    nth: number;
+    name: string;
+    entries: SessionRecord[];
+  }[]) {
+    let shown = was.entries[0];
+    for (const e of was.entries) if ((e.step ?? 0) <= step) shown = e;
+    if (shown?.url) out.set(was.nth, { name: was.name, url: shown.url });
+  }
+  return out;
+}
+
 /** What says which image an `<img>` shows, or how it is fetched (HTML
  *  4.8.4.3.8, "relevant mutations"): changing one loads its image again. */
 const IMAGE_ATTRIBUTES = new Set([
@@ -17026,6 +17048,7 @@ export class DomHost {
         const written = JSON.parse(text(a)) as {
           entries?: unknown;
           index?: unknown;
+          step?: unknown;
         } | null;
         if (!written || !Array.isArray(written.entries)) return null;
         writeSession(
@@ -17035,6 +17058,7 @@ export class DomHost {
               !!e && typeof e === 'object',
           ),
           Number(written.index) || 0,
+          typeof written.step === 'number' ? written.step : undefined,
         );
         return null;
       },
@@ -17093,6 +17117,25 @@ export class DomHost {
         return this.ownFrame ? `frame:${taken.size}` : taken.size;
       },
     ],
+    // which of the document's frames one was, of those put in before the
+    // document loaded, by which a step back to it finds it again
+    [
+      'frameNth',
+      function (op, a, b, c, d) {
+        return this._frameNths.get(this._element(a)) ?? -1;
+      },
+    ],
+    // the frames loaded at the entry they were left at since this was last
+    // asked, each by which it was
+    [
+      'framesRestored',
+      function (op, a, b, c, d) {
+        const now = this._framesRestored.splice(0);
+        return now
+          .map(([nth, frame]) => `${nth}:${this.idOf(frame)}`)
+          .join(' ');
+      },
+    ],
     [
       'sessionPlan',
       function (op, a, b, c, d) {
@@ -17112,6 +17155,7 @@ export class DomHost {
           key: typeof plan?.key === 'string' ? plan.key : undefined,
           navState:
             typeof plan?.navState === 'string' ? plan.navState : undefined,
+          step: typeof plan?.step === 'number' ? plan.step : undefined,
           textDirective: this._sendTextDirective(),
           ...((type === 'push' || type === 'replace') && {
             initiator: this._navigationInitiator(),
@@ -20754,9 +20798,49 @@ export class DomHost {
       // whose referrer is its creator's URL, unredacted by any policy (HTML
       // 7.3.1.2, "create a new browsing context", step 13)
       this._s.referrers.set(doc, this._documentUrl(this._ownerOf(frame)));
+      this._restoreFrame(frame);
       this._loadFrame(frame, false, null, inserted);
     }
     return this._scriptable(frame) ? doc : null;
+  }
+
+  /** Which of the document's frames each was, of those put in before it
+   *  loaded (`frameNth`), and the next. */
+  private readonly _frameNths = new WeakMap<Element, number>();
+  private _nextFrame = 0;
+  /** Those loaded where a step back to the document left them, and what it
+   *  left: read from the entry once, as the first frame goes in. */
+  private _framesRestored: [number, Element][] = [];
+  /** Whether the document is completely loaded, after which a frame put in
+   *  is none of those it was left with: set by the runner. */
+  completed = false;
+  private _framesLeftAt: Map<number, { name: string; url: string }> | null =
+    null;
+
+  /**
+   * A frame of a document a step came back to, going in: sent to the entry
+   * it was at when the document was left, rather than to what its attributes
+   * name (HTML 7.4.1, "nested histories"), where it is the frame it was, by
+   * its place among them and its name. An entry of a `srcdoc` document, which
+   * only the attribute can make, is left to it.
+   */
+  private _restoreFrame(frame: Element): void {
+    if (
+      this.completed ||
+      (frame.name !== 'iframe' && frame.name !== 'frame') ||
+      this._ownerOf(frame) !== this.document
+    ) {
+      return;
+    }
+    const nth = this._nextFrame;
+    this._nextFrame += 1;
+    this._frameNths.set(frame, nth);
+    this._framesLeftAt ??= framesLeftAt(this.arrival);
+    const left = this._framesLeftAt.get(nth);
+    if (!left || left.name !== (frame.attribs.name ?? '')) return;
+    this._framesRestored.push([nth, frame]);
+    if (/^about:srcdoc/i.test(left.url)) return;
+    this._frameSent.set(frame, left.url);
   }
 
   /** Whether this document's scripts reach a frame's document (HTML 7.2.3.1,
