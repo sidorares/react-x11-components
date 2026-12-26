@@ -582,6 +582,9 @@ export interface PlacedLine {
   width: number;
   height: number;
   baseline: number;
+  /** Where its text starts and ends in the document's. */
+  textStart: number;
+  textEnd: number;
   texts: PlacedText[];
   atomics: { x: number; box: { width: number } }[];
   edges?: { side: 'start' | 'end'; x: number; width: number }[];
