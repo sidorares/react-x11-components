@@ -2252,10 +2252,10 @@ export function makeHtmlHandle(
       root: Element | null,
       margin: readonly MarginLength[] | null,
     ) => nodeRef.current?.intersectionsOf(elements, root, margin) ?? null,
-    viewless: (document, size, baseUrl, charset) => {
+    viewless: (document, size, baseUrl, charset, frame) => {
       const page = nodeRef.current;
       if (!page) return null;
-      const node = page.viewlessOf(document, size, baseUrl, charset);
+      const node = page.viewlessOf(document, size, baseUrl, charset, frame);
       return makeHtmlHandle({ current: node }, () => {});
     },
     textPointAt: (x: number, y: number) =>

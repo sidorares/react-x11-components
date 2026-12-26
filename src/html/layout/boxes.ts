@@ -1752,6 +1752,10 @@ export interface BuildOptions {
    *  in a view of its own over its box, where it is a drawing that an image
    *  could otherwise show (`DomHost.framed`). */
   framed?(el: Element): boolean;
+  /** Whether a drawing that is the document's root fills the viewport
+   *  whatever size it says it is: one shown in an `<object>` or an
+   *  `<embed>`, which takes that size for its own box. */
+  rootFills?: boolean;
   /** Whether the size an element's box takes is still to come, whatever
    *  it shows meanwhile — the one it chose before, where that is in: the
    *  box it is built with waits for it (`BoxTree.awaiting`). Not whether
@@ -6075,6 +6079,17 @@ class Builder {
       | { gradient: GradientImage }
       | null = null,
   ): void {
+    if (
+      replaced === 'svg' &&
+      this._options.rootFills &&
+      into.parent === null &&
+      isRootElement(el)
+    ) {
+      style = copyStyle(style);
+      style.width = style.height = { pct: 100 };
+      style.minWidth = style.minHeight = 0;
+      style.maxWidth = style.maxHeight = 'none';
+    }
     const box = new Box('replaced', el, style);
     box.replaced = replaced;
     into.append(box);

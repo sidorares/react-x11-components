@@ -795,6 +795,7 @@ import {
   namedBy,
   namersOf,
   SvgDrawing,
+  svgIntrinsics,
 } from './svg.js';
 import {
   around,
@@ -1017,9 +1018,12 @@ export interface HtmlViewProps {
   canvasImage?: (element: Element) => unknown | null;
   canvasOpaque?: (element: Element) => boolean;
   canvasLayer?: (element: Element) => { readonly surface: unknown } | null;
-  /** Whether an `<object>` or an `<embed>` shows its document as it stands,
-   *  over its box, where an image of it could otherwise be drawn. */
-  framed?: (element: Element) => boolean;
+  /** The document an `<object>` or an `<embed>` holds: whether it is shown
+   *  as it stands, over its box, where an image of it could otherwise be
+   *  drawn, and its root where that is a drawing, whose size the box is. */
+  framed?: (
+    element: Element,
+  ) => { readonly live: boolean; readonly root: Element | null } | null;
   /** The parsed document, once per parse — the DOM handle. */
   onDocument?: (document: Document) => void;
   /** Bumped by the component to force a re-read of a mutated DOM. */
@@ -2694,10 +2698,12 @@ export class HtmlViewNode extends Node {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
+    /** The element the document is shown in. */
+    frameElement?: Element,
   ): HtmlViewNode {
     HtmlViewNode.viewlessMade += 1;
     return this._detached(
-      { source: '', document, baseUrl, charset },
+      { source: '', document, baseUrl, charset, frameElement },
       this._props().onResource,
       size,
     );
@@ -2776,7 +2782,12 @@ export class HtmlViewNode extends Node {
   private _detached(
     of: Pick<
       HtmlViewProps,
-      'source' | 'document' | 'contentType' | 'baseUrl' | 'charset'
+      | 'source'
+      | 'document'
+      | 'contentType'
+      | 'baseUrl'
+      | 'charset'
+      | 'frameElement'
     >,
     onResource: HtmlViewProps['onResource'],
     size: { width: number; height: number },
@@ -2804,8 +2815,13 @@ export class HtmlViewNode extends Node {
       width: size.width * s,
       height: size.height * s,
     };
+    node._viewless = true;
     return node;
   }
+
+  /** Whether no window draws this view (`viewlessOf`): its viewport is the
+   *  size it was made at, where another with no pane has the window's. */
+  private _viewless = false;
 
   // --- units ----------------------------------------------------------------
   //
@@ -7018,6 +7034,7 @@ export class HtmlViewNode extends Node {
       if (frame > 0) return frame;
       break;
     }
+    if (this._viewless && this.abs.height > 0) return this.abs.height;
     const root = this.root;
     const height = root?.abs?.height;
     return height && height > 0 ? height : 600;
@@ -8070,7 +8087,10 @@ export class HtmlViewNode extends Node {
           imageBroken: (el) => this._imageBroken(el),
           holdsDocument: (el) =>
             this._resources.holdsDocument(imageUrlOf(el) ?? ''),
-          framed: (el) => this._props().framed?.(el) ?? false,
+          framed: (el) => this._props().framed?.(el)?.live ?? false,
+          rootFills: /^(?:object|embed)$/.test(
+            this._props().frameElement?.name ?? '',
+          ),
           sizePending: (el) => this._sizePending(el),
           urlSize: (url, style) =>
             this._resources.imageSize(url, !!style && storedAsWritten(style)),
@@ -9821,6 +9841,12 @@ export class HtmlViewNode extends Node {
     const own = style ?? this._tree?.styles.get(el)?.style;
     const stored = !!own && storedAsWritten(own);
     if (!choosesSource(el)) {
+      // the drawing a script may have changed since its image was read
+      const root =
+        el.name === 'object' || el.name === 'embed'
+          ? this._props().framed?.(el)?.root
+          : null;
+      if (root) return svgIntrinsics(root);
       return this._resources.imageSize(imageUrlOf(el) ?? '', stored);
     }
     const shown = this._images.shown(el);

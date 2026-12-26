@@ -130,6 +130,7 @@ import {
   notePreferredSet,
   frameInserted,
   frameOrderOf,
+  isElement,
 } from '../dom.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -1648,6 +1649,7 @@ export interface HandleInternals {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
+    frame: Element,
   ): HtmlHandle | null;
   /** Where a press at a logical window point would put a text field's
    *  caret, an offset into what it shows; null where it has no widget. */
@@ -4726,6 +4728,10 @@ function treeRootOf(node: AnyNode): AnyNode {
  *  control's state. */
 const SAME_VALUE_STATEFUL = new Set(['checked', 'value', 'selected', 'open']);
 
+/** The attributes of a drawing's root its natural size is read from
+ *  (`svgIntrinsics`), in lower case. */
+const SVG_SIZED_BY = new Set(['width', 'height', 'viewbox']);
+
 /** A string argument of an op, or '' for anything else. */
 const text = (v: Primitive): string => (typeof v === 'string' ? v : '');
 
@@ -6772,11 +6778,52 @@ export class DomHost {
    * (`DomShared.live`). A drawing with nothing to change it stays a picture,
    * which `object-fit` reaches and a mount over the box would not: one with
    * a script is live from the start, and one a page's script writes into is
-   * from then on.
+   * from then on. And the document's root where it is a drawing, whose own
+   * size is the element's natural one, as it stands (CSS Images 3, 5.1).
+   * Null for an element with no document.
    */
-  framed(element: Element): boolean {
+  framed(element: Element): { live: boolean; root: Element | null } | null {
     const document = this._frames.get(element);
-    return !!document && this._s.live.has(document);
+    if (!document) return null;
+    const root = document.children.find(isElement) ?? null;
+    return {
+      live: this._s.live.has(document),
+      root: root && tagOf(root) === 'svg' ? root : null,
+    };
+  }
+
+  /** A drawing's root in an `<object>` or an `<embed>` says another size:
+   *  told as a change of an attribute nothing has, which sizes the element's
+   *  box by it. */
+  private _objectSized(doc: Document, change: HtmlChange): void {
+    if (
+      change.type !== 'attributes' ||
+      !SVG_SIZED_BY.has((change.attributeName ?? '').toLowerCase()) ||
+      (change.target as Element).parent !== doc
+    ) {
+      return;
+    }
+    const frame = this._frameOf.get(doc);
+    if (frame && this._s.live.has(doc)) this._sizeAnew(frame);
+  }
+
+  private _sizeAnew(frame: Element): void {
+    if (!this._loadsFrame(frame)) return;
+    this._tell(frame, {
+      type: 'attributes',
+      target: frame,
+      attributeName: '-rx-framed',
+    });
+  }
+
+  /** `frame` shows `doc` from here on. An `<object>` or an `<embed>` that
+   *  was the size of the drawing it showed is that no more. */
+  private _showDocument(frame: Element, doc: Document): void {
+    const sized =
+      (frame.name === 'object' || frame.name === 'embed') &&
+      this.framed(frame)?.root;
+    this._frames.set(frame, doc);
+    if (sized) this._sizeAnew(frame);
   }
 
   /** A placeholder canvas's bitmap is `width` by `height` now
@@ -19859,6 +19906,7 @@ export class DomHost {
         size,
         this._documentBase(at),
         this.encodingOfDocument(at),
+        frame,
       ) ?? null;
     if (view) this._viewlessViews.set(at, { view, ...size });
     else this._viewlessViews.delete(at);
@@ -20321,6 +20369,7 @@ export class DomHost {
       this._changes.push(change);
       return;
     }
+    if (this._xml.has(doc)) this._objectSized(doc, change);
     if (this._s.drawn.has(doc)) {
       let list = this._s.changes.get(doc);
       if (!list) this._s.changes.set(doc, (list = []));
@@ -21160,7 +21209,7 @@ export class DomHost {
     // 7.3.1.2)
     setQuirksDocument(doc, true);
     this._keepFocusIn(frame, doc);
-    this._frames.set(frame, doc);
+    this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
     this._takeContainer(frame, doc);
     this._s.sandboxes.set(doc, this._frameSandbox(frame));
@@ -22441,7 +22490,7 @@ export class DomHost {
     const owed = !realm && this._waitsForView(frame);
     if (owed) this._loadsOwed.set(doc, loaded);
     this._keepFocusIn(frame, doc);
-    this._frames.set(frame, doc);
+    this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
     this._takeContainer(frame, doc);
     this._frameAt.set(frame, address);
