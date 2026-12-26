@@ -92,6 +92,8 @@ import {
   firstAlignedBaselineIn,
   itemBaselineOf,
   lastAlignedBaselineIn,
+  mirroredBaselineIn,
+  mirroredLastBaselineIn,
   replacedBaseline,
 } from './inline.js';
 import { TABLE_CONTENT } from './table.js';
@@ -4811,11 +4813,21 @@ function alignedBaseline(
   central: boolean,
 ): number {
   const last = baselineKind(style, box.style) === 'last';
+  // An item's lines are put back across it where they run left to right,
+  // each whole, and a flex box's items across it where it does, each whole:
+  // where the baseline ends up is read as far from the item's bottom as it
+  // is from its top now (`mirroredBaselineIn`) where one of the two is
+  const against = fonts !== null && stacksAgainst(style, box.style);
+  const mirrored = fonts !== null && leftToRight(style) !== against;
   const found = last
-    ? lastAlignedBaselineIn(box, fonts)
+    ? mirrored
+      ? mirroredLastBaselineIn(box, fonts)
+      : lastAlignedBaselineIn(box, fonts)
     : box.kind === 'replaced'
       ? null
-      : firstAlignedBaselineIn(box, fonts);
+      : mirrored
+        ? mirroredBaselineIn(box, fonts)
+        : firstAlignedBaselineIn(box, fonts);
   if (found === null) {
     const made = last
       ? central
@@ -4828,24 +4840,7 @@ function alignedBaseline(
     // baseline-synthesis-vert-lr-line-under)
     return fonts !== null && leftToRight(style) ? box.height - made : made;
   }
-  // a box that runs left to right puts its items back across it after it
-  // aligns them, each whole (`reflectFrame`), and an item that runs left
-  // to right puts its own lines back across its content box: where the
-  // baseline ends up is where it was in the item, moved by how much more
-  // edge the item has on one side than the other, for an item that is put
-  // back, and from its other edge, for one that is not
-  if (fonts !== null && leftToRight(style)) {
-    if (leftToRight(box.style)) {
-      const near = box.contentY - box.y;
-      const far = box.height - near - box.contentHeight;
-      return found - box.y + far - near;
-    }
-    return box.height - (found - box.y);
-  }
-  if (fonts !== null && stacksAgainst(style, box.style)) {
-    return 2 * (box.contentY - box.y) + box.contentHeight - (found - box.y);
-  }
-  return found - box.y;
+  return against ? box.height - (found - box.y) : found - box.y;
 }
 
 /**

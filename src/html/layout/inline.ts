@@ -93,6 +93,7 @@ import type {
 import type { FloatContext } from './floats.js';
 import {
   FRAMES,
+  awaitsReflection,
   framed,
   inFrame,
   setUpright,
@@ -6435,6 +6436,7 @@ function ownBaseline(box: Box): number | null {
   ) {
     return null;
   }
+  madeUpBy = null;
   const baseline =
     source === 'first'
       ? firstBaselineIn(box)
@@ -6459,12 +6461,16 @@ function ownBaseline(box: Box): number | null {
  * and the line beside it was lined up with its other line. The line the
  * baseline is on is followed down to through what holds it, each block,
  * flex box and grid put back across its content box and each table's cells
- * across the table's;
- * the baseline as read where it is on no line found so.
+ * across the table's. And one an item made up from its border box is where
+ * the item will be, at the edge it is at now: on the right of a grid whose
+ * item it is that runs from the left, the boxes beside it on the line were
+ * lined up with the grid's other side (WPT's grid-container-baseline-001).
+ * The baseline as read where it is on neither.
  */
 function putBack(box: Box, baseline: number): number {
   if (!framed.any) return baseline;
-  const path = baselinePath(box, baseline, 0);
+  const path =
+    baselinePath(box, baseline, 0) ?? madeUpPath(box, baseline, madeUpBy);
   if (!path) return baseline;
   // how far what is being put back has been moved so far
   let moved = 0;
@@ -6492,7 +6498,36 @@ function putBack(box: Box, baseline: number): number {
     if (!('kind' in next)) return at + (next as LineBox).baseline;
     moved = at - y;
   }
-  return baseline;
+  return baseline + moved;
+}
+
+/** The boxes from an atomic down to the item whose border box its baseline
+ *  is made up from (`madeUpBy`), each one put back across what holds it;
+ *  null where that is no item in it, or something on the way is not put
+ *  back as a block is. */
+function madeUpPath(
+  box: Box,
+  baseline: number,
+  item: Box | null,
+): Box[] | null {
+  if (
+    item === null ||
+    (baseline !== item.y + item.height && baseline !== item.y + item.height / 2)
+  ) {
+    return null;
+  }
+  const path = [item];
+  for (let at = item.parent; at; at = at.parent) {
+    if (
+      at.style.writingMode !== 'vertical-lr' ||
+      (at.kind !== 'block' && at.kind !== 'flex')
+    ) {
+      return null;
+    }
+    path.unshift(at);
+    if (at === box) return path;
+  }
+  return null;
 }
 
 /** The boxes from an atomic down to the line its baseline is on, each one
@@ -6693,8 +6728,14 @@ export function itemBaselineOf(item: Box, last = false): number {
   const found = last
     ? alignmentLast(item)
     : childBaseline(item, firstBaselineIn);
-  return found ?? item.y + (madeUpMiddles ? item.height / 2 : item.height);
+  if (found !== null) return found;
+  madeUpBy = item;
+  return item.y + (madeUpMiddles ? item.height / 2 : item.height);
 }
+
+/** The item `itemBaselineOf` made a baseline up for last, which `putBack`
+ *  finds where that will be by. */
+let madeUpBy: Box | null = null;
 
 /** Whether an item with no baseline makes one up in its middle, as one in
  *  a vertical line's central baseline does, while `middleBaseline` asks. */
@@ -6730,18 +6771,28 @@ function lineBaseline(block: Box, line: LineBox): number {
     : base;
   if (!mirroredLines) return at;
   // where it is once the line is put back across, whole, in its block's
-  // content box (`reflectFrame`): as far from the line's other edge as it
-  // is from this one, and as far from the block's bottom as the line is
-  // from its content's top, past the block's own edges there
-  // (`mirroredBaselineIn`)
-  const above = block.contentY - block.y;
-  const below = block.y + block.height - block.contentY - block.contentHeight;
-  return 2 * line.y + line.height - at + below - above;
+  // content box (`reflectFrame`), and that block in what holds it, up to
+  // the box asked about: as far down each from its top as `down`
+  let down = at - line.y;
+  let { y, height } = line;
+  for (let up: Box | null = block; up; up = up.parent) {
+    const top = up.contentY;
+    down +=
+      (awaitsReflection(up) ? 2 * top + up.contentHeight - y - height : y) -
+      up.y;
+    y = up.y;
+    height = up.height;
+    if (up === mirroredIn) break;
+  }
+  // read as far from that box's top as it will be from its bottom
+  return y + height - down;
 }
 
 /** Whether `lineBaseline` reads a line as it is put back across
  *  (`mirroredBaselineIn`). */
 let mirroredLines = false;
+/** The box whose baseline is read so. */
+let mirroredIn: Box | null = null;
 
 /**
  * `firstAlignedBaselineIn` for a box a `vertical-lr` frame puts back across
@@ -6757,11 +6808,14 @@ export function mirroredBaselineIn(
   fonts: FontsLike | null,
 ): number | null {
   const was = mirroredLines;
+  const wasIn = mirroredIn;
   mirroredLines = true;
+  mirroredIn = box;
   try {
     return firstAlignedBaselineIn(box, fonts);
   } finally {
     mirroredLines = was;
+    mirroredIn = wasIn;
   }
 }
 
@@ -6773,11 +6827,14 @@ export function mirroredLastBaselineIn(
   fonts: FontsLike | null,
 ): number | null {
   const was = mirroredLines;
+  const wasIn = mirroredIn;
   mirroredLines = true;
+  mirroredIn = box;
   try {
     return lastAlignedBaselineIn(box, fonts);
   } finally {
     mirroredLines = was;
+    mirroredIn = wasIn;
   }
 }
 

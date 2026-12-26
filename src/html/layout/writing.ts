@@ -913,6 +913,18 @@ export function allUpright(layout: TextLayoutLike): boolean {
  *  since is not put back twice. */
 const REFLECTED = new WeakMap<Box, number>();
 
+/** Whether what a box holds is still to be put back across it: it runs left
+ *  to right, and `reflectFrame` has not been over its last layout. A layout
+ *  kept from an earlier pass over the frame has been, and its lines are
+ *  where they go. */
+export function awaitsReflection(box: Box): boolean {
+  const mode = box.style.writingMode;
+  return (
+    (mode === 'vertical-lr' || mode === 'sideways-lr') &&
+    REFLECTED.get(box) !== box.layoutSerial
+  );
+}
+
 /** For a grid, or grid lanes, in a `vertical-lr` frame, the height its
  *  rows, or its lanes' stacking, were put back across in (`reflectFrame`):
  *  laid out from its content box's top, as `vertical-rl`'s, a row at
