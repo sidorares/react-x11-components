@@ -1592,6 +1592,9 @@ export interface HandleInternals {
    *  before a page's animation frame callbacks
    *  (`HtmlViewNode.updateScrollAnimations`). */
   updateScrollAnimations?(): void;
+  /** Whether the app has a player that plays anything at all, which a
+   *  stream with none plays without (`DomHost._hasPlayer`). */
+  playsMedia?(): boolean;
   /** An element's `scroll-margin` and a scroll container's
    *  `scroll-padding`, the viewport's for null, top first, in CSS pixels
    *  (`HtmlViewNode.scrollInsets`). */
