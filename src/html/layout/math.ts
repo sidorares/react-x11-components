@@ -822,10 +822,13 @@ export function layoutMathAt(
 ): void {
   operatorPass += 1;
   const avail = Number.isFinite(contentWidth) ? contentWidth : 0;
+  const outer = unlimited;
+  unlimited = !Number.isFinite(contentWidth);
   const content =
     role === 'cell'
       ? rowContent(box, inFlow(box), ctx, avail, null)
       : contentOf(box, role, ctx, avail, null);
+  unlimited = outer;
   finishHeight(box, content.ascent + content.descent);
   let inset = 0;
   if (Number.isFinite(contentWidth)) {
@@ -845,6 +848,12 @@ export function layoutMathAt(
   settle(box, content, inset, contentWidth);
   placeOutOfFlow(box, ctx);
 }
+
+/** Whether the formula being laid out has no width to give: what is no
+ *  MathML box in it is then as wide as its content is at its widest, which
+ *  the formula's width is worked out from, and only a percentage is of
+ *  nothing. */
+let unlimited = false;
 
 /** A MathML box's absolutely positioned children, laid out against their
  *  containing blocks once its flow is, from the start of its content box
@@ -948,7 +957,7 @@ function layoutChild(
   // row's width again, less what floating point lost of it, an annotation
   // broke at its hyphen
   const own = child.kind === 'block' && child.style.width === AUTO;
-  layoutAtomicAt(child, ctx, own ? Infinity : avail);
+  layoutAtomicAt(child, ctx, own || unlimited ? Infinity : avail);
   const height = child.height;
   let ascent: number;
   if (child.kind === 'table' && child.el && tagOf(child.el) === 'mtable') {
