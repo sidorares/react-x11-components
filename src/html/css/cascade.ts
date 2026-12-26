@@ -2949,8 +2949,11 @@ function namespacedAttribute(inside: string): (el: Element) => boolean {
     }
     // and those `attribs` cannot hold, which only a selector in a namespace,
     // or of any, can reach (`EXTRA_ATTRIBUTES`)
+    // under its name as it was set, which on an HTML element the selector's
+    // in lower case has to be
     for (const x of EXTRA_ATTRIBUTES.get(el) ?? []) {
-      if (x.name.slice(x.name.indexOf(':') + 1) !== name) continue;
+      const local = x.name.slice(x.name.indexOf(':') + 1);
+      if (local !== (folded ? lower : name)) continue;
       if (namespace !== null && x.ns !== namespace) continue;
       held = x.value;
       if (test(el)) return true;

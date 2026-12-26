@@ -1288,3 +1288,20 @@ test("a shape's box and its used size are the ones its rules, its style and its 
     'visiblefill',
   ]);
 });
+
+test("a shape's side that inherits reads as its parent's, and what a drawing never draws reads as it computes", async () => {
+  // WPT's css-viewport/zoom/svg-computed-style and svg/render/foreignObject-
+  // in-non-rendered-getComputedStyle: each read 0px
+  const out = await run(
+    'const at = (id) => document.getElementById(id);' +
+      'const size = (id) => { const c = getComputedStyle(at(id)); return [c.width, c.height]; };' +
+      'at("r").ownerSVGElement.style.width = "9px";' +
+      'return [size("r"), size("f")];',
+    '<rect id="r" width="200" height="100" style="width: inherit"/>' +
+      '<pattern><foreignObject id="f"></foreignObject></pattern>',
+  );
+  assert.deepEqual(out, [
+    ['9px', '100px'],
+    ['auto', 'auto'],
+  ]);
+});

@@ -14567,16 +14567,22 @@ export class HtmlViewNode extends Node {
   ): [number, number] | null {
     if (!SIZED_SHAPES.has(tagOf(element).toLowerCase())) return null;
     if (!outermostSvg(element) || this._unrendered(element, style)) return null;
+    // nor what a drawing holds and never draws itself, as in a `<pattern>`
+    if (unrendered(element, this._svgMeasureNow())) return null;
     const size = shapeSize(element, this._svgMeasureNow());
-    // an object is laid out by its attributes, and reads as its style says
-    if (tagOf(element).toLowerCase() !== 'foreignobject') return size;
+    // an object is laid out by its attributes, and reads as its style says,
+    // and so does a side that inherits, whose value is no shape's to know
+    const object = tagOf(element).toLowerCase() === 'foreignobject';
+    if (!object && !INHERITS_SIZE.test(element.attribs.style ?? '')) {
+      return size;
+    }
     const of = this._drawingReference(element, style);
     const k = this._scale * style.effectiveZoom;
     const side = (len: Len, drawn: number, whole: number): number =>
       len === AUTO ? drawn : Math.max(0, resolveLen(len, whole * k) / k);
     return [
-      side(style.width, 0, of?.width ?? 0),
-      side(style.height, 0, of?.height ?? 0),
+      side(style.width, object ? 0 : size[0], of?.width ?? 0),
+      side(style.height, object ? 0 : size[1], of?.height ?? 0),
     ];
   }
 
@@ -30465,6 +30471,8 @@ function rootPaint(style: ComputedStyle): Record<string, string> {
 
 /** The elements of a drawing whose `width` and `height` size them. */
 const SIZED_SHAPES = new Set(['rect', 'image', 'foreignobject']);
+/** A `style` that has a side inherit. */
+const INHERITS_SIZE = /(?:^|[;\s])(?:width|height)\s*:\s*inherit\b/i;
 
 function sameChain(a: Element[], b: Element[]): boolean {
   if (a.length !== b.length) return false;

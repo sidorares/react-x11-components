@@ -162,6 +162,19 @@ test("a style attribute's url() and a script's keyframe's compute against the do
   ]);
 });
 
+test("a url() in a sheet's @keyframes computes against the sheet's base, in a function too", async () => {
+  // WPT's css-backgrounds/animations/background-image-interpolation
+  const out = await inPage(
+    '<base href="http://example.test/base/"><style>@keyframes k { from, to { background-image: cross-fade(url(a.png) 50%, url(b.png) 50%) } }</style>' +
+      '<div id="a" style="animation: k 100s paused"></div><div id="b" style="background-image: cross-fade(url(a.png) 50%, url(b.png) 50%)"></div>',
+    `return ['a', 'b'].map(function (id) { return getComputedStyle(document.getElementById(id)).backgroundImage; });`,
+  );
+  assert.deepEqual(out, [
+    'cross-fade(url("http://example.test/base/a.png") 50%, url("http://example.test/base/b.png") 50%)',
+    'cross-fade(url("http://example.test/base/a.png") 50%, url("http://example.test/base/b.png") 50%)',
+  ]);
+});
+
 test('a sheet in a shadow tree has no title, whatever its element says', async () => {
   // HTML 4.2.6 and CSSOM 6.1.1 (WPT's stylesheet-title-002)
   const out = await inPage(
