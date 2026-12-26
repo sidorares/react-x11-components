@@ -46,6 +46,7 @@ import {
   FRAMES,
   FRAME_ROOTS,
   ROWS_MIRRORED,
+  frameModeOf,
   frameTurn,
   frameOf,
   framed,
@@ -999,6 +1000,9 @@ function reachOf(
   // its border box and all it holds, but for its margin box, which is the
   // container's in-flow bounds (`reachable`)
   let group: Took[] | null = null;
+  // the frame a scroll container is laid out in, which may have put its
+  // blocks back across, their margins with them (`marginsPutBack`)
+  const mode = framed.any && holder ? frameModeOf(holder) : null;
   const take = (
     x1: number,
     y1: number,
@@ -1248,28 +1252,44 @@ function reachOf(
         // own, end (`COLLAPSED_END`)
         const end = COLLAPSED_END.get(child);
         const through = end !== undefined && collapsesThrough(child);
-        const marginTop = through ? 0 : child.marginTop;
-        const marginBottom = through ? Math.max(0, end) : child.marginBottom;
+        let { marginTop, marginRight, marginBottom, marginLeft } = child;
+        if (through) {
+          marginTop = 0;
+          marginBottom = Math.max(0, end);
+        }
+        if (mode) {
+          const put = marginsPutBack(
+            {
+              style: child.style,
+              marginTop,
+              marginRight,
+              marginBottom,
+              marginLeft,
+            },
+            mode,
+          );
+          [marginTop, marginRight, marginBottom, marginLeft] = put;
+        }
         if (ox || oy) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
           take(
-            child.x + dx - ox - Math.max(0, child.marginLeft),
+            child.x + dx - ox - Math.max(0, marginLeft),
             child.y + dy - oy - Math.max(0, marginTop),
-            x2 - ox + child.marginRight,
+            x2 - ox + marginRight,
             y2 - oy + marginBottom,
             false,
           );
         } else {
           take(
-            child.x + dx - Math.max(0, child.marginLeft),
+            child.x + dx - Math.max(0, marginLeft),
             child.y + dy - Math.max(0, marginTop),
-            x2 + child.marginRight,
+            x2 + marginRight,
             y2 + marginBottom,
             false,
           );
         }
         // and its border box, where a negative one ends that inside it
-        if (child.marginRight < 0 || marginBottom < 0) {
+        if (marginRight < 0 || marginBottom < 0) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
         }
       } else take(child.x + dx, child.y + dy, x2, y2, outOfFlow, true);

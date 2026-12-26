@@ -1793,6 +1793,52 @@ test('a scroll container whose last block collapses its margins through it ends 
   assert.equal(node.scrollStateOf(el(node, 't1'))?.height, 150);
 });
 
+test('a scroll container in a vertical flow reaches as far past its last block as that block has a margin, whichever way the flow runs', async () => {
+  // css-overflow/scrollable-overflow-padding: in a `vertical-lr` flow the
+  // margin was counted on the block's other side, and left out
+  const held = [
+    // its end margin, and with it moved out of the way
+    ['<div style="block-size:200px;margin-block-end:50px"></div>', 260],
+    [
+      '<div style="block-size:200px;margin-block-end:50px;position:relative;inset-block-start:-1000px"></div>',
+      260,
+    ],
+    // past its start margin, and drawn in by a negative one
+    ['<div style="block-size:200px;margin-block:20px 50px"></div>', 280],
+    ['<div style="block-size:200px;margin-block-end:-50px"></div>', 205],
+    // and an empty one's, which collapse with those before
+    [
+      '<div style="block-size:200px;margin-block-end:10px"></div>' +
+        '<div style="margin-block-end:50px"></div>',
+      260,
+    ],
+  ] as const;
+  const page =
+    '<style>body{margin:0}.t{inline-size:100px;block-size:100px;' +
+    'overflow:scroll;padding-block:5px}</style>' +
+    ['horizontal-tb', 'vertical-rl', 'vertical-lr']
+      .map(
+        (mode) =>
+          `<div style="writing-mode:${mode}">` +
+          held
+            .map(([kids], i) => `<div class="t" id="${mode}${i}">${kids}</div>`)
+            .join('') +
+          '</div>',
+      )
+      .join('');
+  const { el: node } = await renderScrolled(page, 400);
+  for (const mode of ['horizontal-tb', 'vertical-rl', 'vertical-lr']) {
+    assert.deepEqual(
+      held.map((_, i) => {
+        const state = node.scrollStateOf(el(node, mode + i))!;
+        return mode === 'horizontal-tb' ? state.height : state.width;
+      }),
+      held.map(([, reach]) => reach),
+      mode,
+    );
+  }
+});
+
 test("a box that does not scroll reaches by its children's border boxes, and a vertical scroller by their margin boxes", async () => {
   // Chromium's and WebKit's scrollWidth and scrollHeight, each case, and
   // Firefox's for the scroll containers: only a
