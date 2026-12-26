@@ -45,6 +45,7 @@ import { AUTO, gapOf } from '../css/values.js';
 import {
   columnLineTrim,
   contained,
+  containsOutOfFlow,
   establishesBFC,
   firstFormattedLine,
   forgetOwnLayout,
@@ -5103,14 +5104,15 @@ export function spansColumns(box: Box): boolean {
  * and the container a block in the container's flow and formatting
  * context. One in a formatting context of its own — a flex item, a box that
  * scrolls, a float — is set in its column as it would be without, as all
- * three engines have it.
+ * three engines have it, and so is one in a box that holds the fixed boxes
+ * in it: a transform or a filter, whose picture is of what it holds.
  */
 export function isSpanner(box: Box): boolean {
   if (!spansColumns(box)) return false;
   for (let at = box.parent; at; at = at.parent) {
     if (at.kind !== 'block') return false;
     if (at.style.columns) return true;
-    if (!flows(at) || establishesBFC(at)) return false;
+    if (!spannedThrough(at)) return false;
   }
   return false;
 }
@@ -5135,14 +5137,33 @@ export function containingParent(box: Box): Box | null {
   return BROKEN_BY.get(box) ?? box.parent;
 }
 
+/** Whether a box in a multicol container's columns holds one that asks to
+ *  span them, at any depth of block: what its own style says decides
+ *  whether that one does (`spannedThrough`). */
+export function holdsSpanner(box: Box): boolean {
+  let around = box.parent;
+  while (around && !around.style.columns) around = around.parent;
+  if (!around) return false;
+  const stack = [...box.children];
+  while (stack.length) {
+    const at = stack.pop()!;
+    if (spansColumns(at)) return true;
+    if (at.kind === 'block' && !at.style.columns) stack.push(...at.children);
+  }
+  return false;
+}
+
 /** Whether a block in a multicol container's flow is one a spanner is laid
- *  out through: what its content is, in its turn, is the container's. */
+ *  out through: what its content is, in its turn, is the container's. Not
+ *  one that is the containing block of the fixed boxes in it (WPT's
+ *  css-multicol/multicol-span-all-010). */
 function spannedThrough(box: Box): boolean {
   return (
     box.kind === 'block' &&
     flows(box) &&
     !box.style.columns &&
-    !establishesBFC(box)
+    !establishesBFC(box) &&
+    !containsOutOfFlow(box, true)
   );
 }
 

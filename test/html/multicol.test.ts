@@ -317,20 +317,107 @@ test('a multicol flex item a row stretches has columns as tall as the row', asyn
   assert.deepStrictEqual([b.x, b.y], [50, 0]);
 });
 
-test('a multicol container with a column-width is no wider than that at its narrowest', async () => {
-  // WPT's css-multicol/multicol-width-004, as Chromium has it: a column at
-  // its narrowest is the least of its content and its column-width, and at
-  // its widest the most of them
+test('a multicol container with a column-width is as wide as its columns, and one column at its narrowest', async () => {
+  // WPT's css-multicol/multicol-width-004 and -005, as Firefox and Chromium
+  // have them: a column is as wide as `column-width` says, whatever its
+  // content, and at its narrowest the container is one column, no wider
+  // than its content, however many `column-count` allows
   const { node } = await render(
-    '<style>body{margin:0}</style>' +
-      '<article id="min" style="width:min-content;column-width:80px">' +
-      '<div style="width:100px">a</div></article>' +
-      '<article id="max" style="width:max-content;column-width:80px">' +
-      '<div style="width:100px">a</div></article>',
+    '<style>body{margin:0}article{column-gap:10px}' +
+      '.n{width:min-content}.x{width:max-content}</style>' +
+      ['80px', '120px', '2 80px', '2 110px']
+        .flatMap((columns, i) => [
+          `<article class="n" id="n${i}" style="columns:${columns}">` +
+            '<div style="width:100px">a</div></article>',
+          `<article class="x" id="x${i}" style="columns:${columns}">` +
+            '<div style="width:100px">a</div></article>',
+        ])
+        .join(''),
   );
   const el = view(node);
-  assert.strictEqual(boxOf(el, 'min').width, 80, 'at its narrowest');
-  assert.strictEqual(boxOf(el, 'max').width, 100, 'at its widest');
+  const widths = (which: string) =>
+    [0, 1, 2, 3].map((i) => boxOf(el, `${which}${i}`).width);
+  assert.deepStrictEqual(widths('n'), [80, 100, 80, 100], 'at its narrowest');
+  assert.deepStrictEqual(widths('x'), [80, 120, 170, 230], 'at its widest');
+});
+
+test('a box that spans the columns from inside blocks makes the container as wide as it, and no column wider', async () => {
+  // WPT's css-multicol/intrinsic-size-003, with Chrome's widths. In a box
+  // with a formatting context of its own, or a transform, it spans nothing
+  const { node } = await render(
+    '<style>body{margin:0}article{columns:3;column-gap:10px;' +
+      'width:max-content}.s{column-span:all;width:100px;height:5px}' +
+      '.w{width:40px}</style>' +
+      '<article id="a"><div><div><div class="s"></div></div></div></article>' +
+      '<article id="b"><div class="w"></div><div style="padding:0 7px">' +
+      '<div class="s"></div></div></article>' +
+      '<article id="c"><div style="display:flow-root">' +
+      '<div class="s"></div></div></article>' +
+      '<article id="d"><div style="transform:scale(1)">' +
+      '<div class="s"></div></div></article>',
+  );
+  const el = view(node);
+  const widths = ['a', 'b', 'c', 'd'].map((id) => boxOf(el, id).width);
+  assert.deepStrictEqual(widths, [100, 140, 320, 320]);
+});
+
+test('a box in one that holds the fixed boxes in it spans no columns', async () => {
+  // CSS Multi-column 1, 6, and WPT's css-multicol/multicol-span-all-010 and
+  // -017: in a transform or a filter it is set in its column, as in a box
+  // with paint containment
+  const spanned = async (style: string) => {
+    const { node } = await render(
+      '<style>body{margin:0}</style>' +
+        '<div style="columns:2;column-gap:0;column-fill:auto;width:200px;' +
+        `height:100px"><div style="${style}"><div id="s" ` +
+        'style="column-span:all;height:10px"></div></div></div>',
+    );
+    return boxOf(view(node), 's').width === 200;
+  };
+  assert.ok(await spanned(''));
+  assert.ok(await spanned('position:relative'));
+  for (const style of [
+    'transform:scale(1)',
+    'filter:contrast(100%)',
+    'will-change:transform',
+    'contain:paint',
+  ]) {
+    assert.ok(!(await spanned(style)), style);
+  }
+});
+
+test('a transform put on a box or taken off it changes whether what it holds spans the columns', async () => {
+  // WPT's css-multicol/ancestor-toggle-spanner-001: the box is a stacking
+  // context and holds the absolute boxes in it either way, so a restyle in
+  // place left the box in its column
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-gap:0;width:200px"><div id="a" ' +
+      'style="position:relative;z-index:1;transform:none"><div id="s" ' +
+      'style="column-span:all;height:10px"></div></div></div>',
+  );
+  const el = view(node);
+  const target = findById(el.document, 'a')!;
+  // of its first fragment, which is a column wide where a column holds it
+  const width = () => el.elementRects(findById(el.document, 's')!)![0].width;
+  assert.strictEqual(width(), 200);
+  for (const [transform, wide] of [
+    ['translate(0,5px)', 100],
+    ['none', 200],
+    ['scale(1)', 100],
+  ] as const) {
+    const oldValue = target.attribs.style;
+    target.attribs.style = oldValue.replace(
+      /transform:.*/,
+      `transform:${transform}`,
+    );
+    await act(async () => {
+      el.touchDocument([
+        { type: 'attributes', target, attributeName: 'style', oldValue },
+      ]);
+    });
+    assert.strictEqual(width(), wide, transform);
+  }
 });
 
 test('column-width, the columns shorthand and the gap say how many columns there are and how wide', async () => {
