@@ -2,7 +2,7 @@
 // pieces of what a break falls inside.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { act, cleanup, renderX11, screen } from 'react-x11/test';
+import { act, cleanup, expectPixel, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
 import { parseColor } from '../../src/html/css/values.js';
@@ -3441,6 +3441,63 @@ test("a multicol container another's columns break has its rules in each piece, 
   ]);
 });
 
+metric(
+  "a vertical-lr table's collapsed borders are at its rows' own lines in columns",
+  async () => {
+    // WPT's css-break/table/table-collapsed-borders-paint-vlr-rtl: each row's
+    // border is over the line the row before it ends at, where every line
+    // had the border of the line before. Chrome has the rows at 5 to 55,
+    // 55 on to 35 in the second column, and 35 to 75 there
+    const row = (width: number, color: string): string =>
+      `<tr style="block-size:${width}px">` +
+      `<td style="border:10px solid ${color}"></td></tr>`;
+    const table = (before: number, height: number): string =>
+      '<!DOCTYPE html><style>body{margin:0;background:#ffffff;' +
+      'writing-mode:vertical-lr}td{padding:0}</style>' +
+      '<div style="columns:2;gap:0;column-fill:auto;inline-size:200px;' +
+      `block-size:${height}px"><div style="block-size:${before}px"></div>` +
+      '<table style="border-collapse:collapse;inline-size:100%">' +
+      row(50, '#00ff00') +
+      row(80, '#000000') +
+      row(40, '#0000ff') +
+      '</table></div>';
+    for (const [before, height, points] of [
+      [
+        0,
+        100,
+        [
+          [5, 50, '#00ff00'],
+          [55, 50, '#00ff00'],
+          [35, 150, '#000000'],
+          [75, 150, '#0000ff'],
+          [55, 150, '#ffffff'],
+        ],
+      ],
+      // and in one that is whole in its column
+      [
+        20,
+        240,
+        [
+          [25, 50, '#00ff00'],
+          [75, 50, '#00ff00'],
+          [155, 50, '#000000'],
+          [195, 50, '#0000ff'],
+        ],
+      ],
+    ] as const) {
+      const { node, result } = await render(table(before, height));
+      const { abs } = view(node) as unknown as {
+        abs: { x: number; y: number };
+      };
+      for (const [x, y, colour] of points) {
+        await expectPixel(result.ctx, abs.x + x, abs.y + y, colour, {
+          message: `${before} ${x},${y}`,
+        });
+      }
+    }
+  },
+);
+
 test('a vertical multicol container has its rows of columns and their row rules, a vertical-lr one from its left', async () => {
   // WPT's multicol-gap-decorations-writing-mode and -multi-value-writing-mode:
   // rows of two columns 50px tall, three of them, the row rules orange then
@@ -4971,6 +5028,41 @@ metric(
       assert.deepStrictEqual(await at(50, top + 3), [255, 0, 0], `${top}`);
       assert.deepStrictEqual(await at(50, top + 17), [0, 255, 0], `${top}`);
     }
+  },
+);
+
+metric(
+  'a table columns broke in a vertical-lr multicol has each piece of it from its column’s left',
+  async () => {
+    // what is left of the caption starts the second column, and the grid
+    // comes after it (WPT's css-break/table/table-grid-paint-vlr-rtl): put
+    // back across the whole table, the caption was at the column's far end
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff}</style>' +
+        '<div style="writing-mode:vertical-lr;inline-size:200px;' +
+        'block-size:100px;columns:2;gap:0;column-fill:auto">' +
+        '<table style="inline-size:100%;border-spacing:0;' +
+        'background:#ff0000"><caption style="block-size:140px;' +
+        'background:#0000ff"></caption><tr style="background:#00ff00">' +
+        '<td style="padding:0;block-size:40px"></td></tr></table></div>',
+      300,
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = async (x: number, y: number) =>
+      Array.from(
+        (
+          await pixelsIn(result.ctx, {
+            x: abs.x + x,
+            y: abs.y + y,
+            width: 1,
+            height: 1,
+          })
+        ).slice(0, 3),
+      );
+    assert.deepStrictEqual(await at(50, 50), [0, 0, 255], 'the caption');
+    assert.deepStrictEqual(await at(20, 150), [0, 0, 255], 'its rest, first');
+    assert.deepStrictEqual(await at(60, 150), [0, 255, 0], 'then the row');
+    assert.deepStrictEqual(await at(90, 150), [255, 255, 255], 'and no more');
   },
 );
 

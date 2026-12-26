@@ -88,14 +88,6 @@ export function collapseEdges(box: Box): void {
  *  across (`collapseTable`). */
 const ACROSS: Partial<Record<Side, Side>> = { Top: 'Bottom', Bottom: 'Top' };
 
-/** Whether a table is in a multicol container's columns. */
-function inColumns(table: Box): boolean {
-  for (let at: Box | null = table.parent; at; at = at.parent) {
-    if (at.style.columns) return true;
-  }
-  return false;
-}
-
 /** Edges with their top and bottom changed places. */
 function flipped(edges: Edges): Edges {
   return { ...edges, top: edges.bottom, bottom: edges.top };
@@ -224,12 +216,8 @@ export function collapseTable(table: Box): CollapsedTable {
   // frame's bottom, so the side a row line meets of each box is the other
   // one, and the halves a box keeps above and below change places
   const mode = table.style.writingMode;
-  // — but in columns, whose pieces are moved after the rows are put back,
-  // where the lines are left where the layout put them
   const flip =
-    (mode === 'vertical-lr' || mode === 'sideways-lr') &&
-    putBackAcross(table) &&
-    !inColumns(table);
+    (mode === 'vertical-lr' || mode === 'sideways-lr') && putBackAcross(table);
   const candidates: Candidate[] = [];
   const offer = (box: Box | null, side: Side, origin: Origin): void => {
     if (!box) return;
