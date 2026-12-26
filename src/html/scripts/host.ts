@@ -8689,7 +8689,6 @@ export class DomHost {
       type: 'attributes',
       target: el,
       attributeName: '-rx-adopted',
-      oldValue: null,
     });
   }
 
