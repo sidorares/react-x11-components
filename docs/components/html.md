@@ -915,7 +915,9 @@ file holding the characters of its own range, is laid out as it was. And a
 list is measured by its first available font (CSS Fonts 4, 5.1), the first
 family whose range holds the space: an `ex`, a `ch`, the strut and a
 `normal` line height are that family's, and not an icon face's that leads
-the list for a few characters. A `local()` face's range holds in the
+the list for a few characters; and an inline box of such a line height holds
+its line open as far as that family reaches, whatever font its letters fell
+back to. A `local()` face's range holds in the
 lists its own family is named in: another list that names the system's
 family itself is set in it whole.
 
@@ -970,6 +972,8 @@ face's private name after it — no engine has the name, and the layout takes
 it out again — and `Arial, serif` written elsewhere is Arial as Arial is. A
 line of text in faces of more than one rule's metrics, the face whose lines
 are overridden beside another, stands on its line as the engine set it.
+A character the list sets in another face, or that the engine falls back for, is
+set at the text's own size.
 
 **A variable face is set at the weight its rule has for a style's.** The
 weight a style asks for is a place on a variable font's `wght` axis, clamped

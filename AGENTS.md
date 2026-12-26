@@ -3313,7 +3313,9 @@ paths take nothing else it places, where they had been handed to
 `sans-serif` lost their breaks on every page whose first font lacks the
 script. So **anything new `finishLine` does to a line of text alone
 `restrutLines` does too**, or these paragraphs' lines come out another
-height than the same text broken by the loop. And
+height than the same text broken by the loop: the first fonts of the inline
+boxes a text is in, which hold its line open whatever its letters fell back
+to (`boxFonts`), are asked in both. And
 **`keep-all` and `nowrap` add no word**, as they add no other place. A
 paragraph that fits its room whole, with no forced break, takes none of it
 (`fitsWhole`): it breaks nowhere, which is the engine's one line, and
@@ -10825,6 +10827,8 @@ The pair is one object, as the engine tells runs apart by theirs: **anything new
 Letters spaced apart take no optional ligature, which comes between the two (CSS Fonts 4, 6.12: default, `@font-face`, `font-variant`, letter spacing, `font-feature-settings`).
 ntk turns `liga`, `clig`, `dlig` and `hlig` off under whatever features it is handed, so what it is handed says so: `featuresOf` writes 0 for each `font-variant-ligatures` turned on, and `unligated` for each a face's rule did, and only the style's `font-feature-settings` puts one back.
 **Anything new that hands a letter-spaced run features asks `OPTIONAL_LIGATURES` first.**
+A list with a scaled face in it is cut at the characters its other faces draw (`adjustedByFace`, `WebFonts.unscaled`), since the descriptor is its own face's: **anything new that sizes a run by its list's first face asks which face draws each character**, or a fallback letter is scaled with it.
+And the face whose range has U+0020 is loaded for any document with text (`WebFonts._measure`), as it holds its lines open whether or not a space is drawn.
 
 **A font-relative length in what picks a face is the parent's font's**
 (`FONT_PARENT_UNITS`, `ctxFont`; w3c/csswg-drafts#8169): `font-weight`,

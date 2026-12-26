@@ -2096,6 +2096,10 @@ function layLinesOf(
   let hasEdges = false;
   let hasOffset = false;
   let raised = false;
+  // whether any text is in an inline box whose own font holds a line open
+  // past the block's (`BoxRooms.deep`), which no box of a line `text-fit`
+  // scaled does: its font is at the text's size and not its style's
+  let deep = false;
   for (const item of items) {
     if (item.kind === 'atomic') hasAtomics = true;
     else if (item.kind === 'text') {
@@ -2104,6 +2108,9 @@ function layLinesOf(
       if (!raised && fonts && inBoxOwningLeading(fonts, block, item.box)) {
         hasOffset = true;
         raised = true;
+      }
+      if (!deep && fonts && !options.fit) {
+        deep = inDeeperBox(fonts, block, item.box);
       }
     } else if (item.kind === 'edge') {
       hasEdges = true;
@@ -2142,7 +2149,9 @@ function layLinesOf(
     : null;
   // and where one makes a line taller than its text's boxes are, a glyph
   // set in a font the box's own is not (`tallerThanBoxes`)
-  const boxed: BoxRooms | null = fonts ? { fonts, styleOf: ownStyle } : null;
+  const boxed: BoxRooms | null = fonts
+    ? { fonts, styleOf: ownStyle, deep }
+    : null;
   // and the first line holds what it is handed besides: a marker's room
   const firstStrut = withRoom(strut, options.firstStrut);
   // text with emphasis marks, whose lines make room for them a piece at a
@@ -5292,6 +5301,14 @@ function finishLine(
         own = Math.min(own, room.ascent);
         under = Math.min(under, room.descent);
       }
+    }
+    // and no shorter than the first font of each box it is in
+    const fontsOwn = boxed?.deep
+      ? boxFonts(boxed, open.texts[i], natural)
+      : null;
+    if (fontsOwn) {
+      own = Math.max(own, fontsOwn.ascent);
+      under = Math.max(under, fontsOwn.descent);
     }
     // and no shorter than the fonts on it reach, where every box's line
     // height is `normal` (`reachOfFonts`)
@@ -8935,7 +8952,7 @@ function firstLineSetting(
     // css-pseudo/first-line-line-height-002)
     strut: strut && own,
     lifts: new Lifts(fonts, style, of),
-    boxed: { fonts, styleOf: of },
+    boxed: { fonts, styleOf: of, deep: true },
     justify: justify && {
       ...justify,
       base,
@@ -9553,6 +9570,15 @@ function shortOfStrut(
     ) {
       return true;
     }
+    const fonts =
+      boxed?.deep && text && natural ? boxFonts(boxed, text, natural) : null;
+    if (
+      fonts &&
+      (ascent < fonts.ascent - 0.5 ||
+        line.height - ascent < fonts.descent - 0.5)
+    ) {
+      return true;
+    }
   }
   return liftsApart(lines);
 }
@@ -9607,6 +9633,11 @@ function restrutLines(
         own = Math.max(own, reach.ascent);
         under = Math.max(under, reach.descent);
       }
+    }
+    const fontsOwn = boxed?.deep ? boxFonts(boxed, text, natural) : null;
+    if (fontsOwn) {
+      own = Math.max(own, fontsOwn.ascent);
+      under = Math.max(under, fontsOwn.descent);
     }
     const ascent = holds ? Math.max(holds.ascent, own) : own;
     const descent = holds ? Math.max(holds.descent, under) : under;
@@ -9667,6 +9698,82 @@ function reachOfFonts(
 }
 
 /**
+ * How far the first fonts of the inline boxes a text is in reach about its
+ * baseline, those of a `normal` line height, the boxes around them as well:
+ * such a box is as tall as its first available font's line whatever its
+ * letters are set in (CSS 2.1 10.8.1), and the fonts they fell back to only
+ * add to it. An engine's line is as tall as the fonts it set letters in, so
+ * a word its box's large font has none of stood on a line of the fallback's
+ * height (WPT's size-adjust-unicode-range-system-fallback). Null where no
+ * box says any.
+ */
+function boxFonts(
+  boxed: BoxRooms,
+  text: LineText,
+  natural: TextLayoutLike['lines'][number],
+): InlineDecoration | null {
+  let ascent = -Infinity;
+  let descent = -Infinity;
+  let seen: Box | null = null;
+  for (const run of natural.runs) {
+    const parent = text.spans.boxAt?.(run.start)?.parent ?? null;
+    if (parent === seen) continue;
+    seen = parent;
+    for (let at = parent; at?.kind === 'inline'; at = at.parent) {
+      const style = boxed.styleOf(at);
+      // one raised off the baseline is `Lifts`' to place
+      if (style.verticalAlign !== 'baseline') break;
+      if (style.lineHeight !== 'normal') continue;
+      const room = strutOf(boxed.fonts, style);
+      ascent = Math.max(ascent, room.ascent);
+      descent = Math.max(descent, room.descent);
+    }
+  }
+  return ascent === -Infinity ? null : { ascent, descent };
+}
+
+/** Whether a text is in an inline box of a `normal` line height whose first
+ *  font reaches past the block's strut (`BoxRooms.deep`). Asked of every
+ *  text of every paragraph, so a box in its block's font is past at once
+ *  and any other answer is kept on its style, as `ownsLeading`'s is. */
+function inDeeperBox(fonts: FontsLike, block: Box, text: Box): boolean {
+  const outer = block.style;
+  for (let at = text.parent; at && at !== block; at = at.parent) {
+    if (at.kind !== 'inline') break;
+    const style = at.style;
+    if (
+      style.lineHeight !== 'normal' ||
+      (outer.lineHeight === 'normal' &&
+        style.textSize === outer.textSize &&
+        style.fontFamily === outer.fontFamily &&
+        style.fontWeight === outer.fontWeight &&
+        style.fontStyle === outer.fontStyle)
+    ) {
+      continue;
+    }
+    let known = DEEPER.get(style);
+    if (!known || known.block !== outer || known.fonts !== fonts) {
+      const own = strutOf(fonts, style);
+      const holds = strutOf(fonts, outer);
+      known = {
+        fonts,
+        block: outer,
+        deeper:
+          own.ascent > holds.ascent + 0.5 || own.descent > holds.descent + 0.5,
+      };
+      DEEPER.set(style, known);
+    }
+    if (known.deeper) return true;
+  }
+  return false;
+}
+
+const DEEPER = new WeakMap<
+  ComputedStyle,
+  { fonts: FontsLike; block: ComputedStyle; deeper: boolean }
+>();
+
+/**
  * Whether a run of a line is the bidi controls alone that an inline box's
  * `unicode-bidi` opens and closes it with, which are no box's text: they
  * take no room on the line, and say nothing of how tall a box's text is.
@@ -9688,6 +9795,10 @@ function controlsAlone(run: { span?: unknown }): boolean {
 interface BoxRooms {
   fonts: FontsLike;
   styleOf: (box: Box) => ComputedStyle;
+  /** Whether some text may be in an inline box of a `normal` line height
+   *  whose first font is taller than the block's line (`inDeeperBox`), so
+   *  that a line is asked for its boxes' own fonts (`boxFonts`). */
+  deep: boolean;
 }
 
 /** How far a text's room may differ from its boxes' before it counts. */
