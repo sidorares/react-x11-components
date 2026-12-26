@@ -8668,7 +8668,9 @@ export class DomHost {
       if (!canvas && tagOf(at) === 'canvas') canvas = at;
       if (!canvas) between.push(at);
     }
-    if (drawing) return visible(drawing, asks);
+    // a drawing's own element is asked for as itself, above: one in a
+    // `<defs>`, or in what a style hides, is no focusable area (SVG 2, 15.6)
+    if (drawing) return namespaceOf(el) !== SVG_NS && visible(drawing, asks);
     if (!canvas || !visible(canvas, asks)) return false;
     return between.every(
       (at) => this._handle.computedStyle(at)?.display !== 'none',

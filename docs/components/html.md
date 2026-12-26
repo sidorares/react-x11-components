@@ -6694,6 +6694,12 @@ An owner with no role of its own takes its behavior's, and an item with a generi
 `focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements.
 `grid`, whose navigation is in two dimensions, owns no focusgroup yet.
 
+An inline `<svg>`'s links and its elements with a `tabindex` are stops too, in
+the markup's order and where they are drawn.
+One in a `<defs>`, a `<mask>` or another element that draws nothing of its own,
+or in what a style hides, is none: it takes no focus from a script either, and
+`getClientRects()` answers no rectangle for it.
+
 **The focus is the document's to draw.** The element Tab reaches is
 `:focus` and `:focus-visible`, and every element around it `:focus-within`,
 so a page's focus styles show — the Zen Garden's `a:focus`, a 5px outline
