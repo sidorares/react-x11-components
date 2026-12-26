@@ -86,6 +86,7 @@ import {
   RUBY_COLUMNS,
   laidApart,
   letteredAfter,
+  HUNG_TEXT,
   SHADOWED_TEXT,
   SHIFTED_LINES,
   TEXT_RAISES,
@@ -1063,7 +1064,16 @@ type Item =
       hyphens?: readonly number[];
     }
   | { kind: 'atomic'; box: Box }
-  | { kind: 'edge'; box: Box; side: 'start' | 'end'; width: number }
+  | {
+      kind: 'edge';
+      box: Box;
+      side: 'start' | 'end';
+      width: number;
+      /** No inline box's edge: the room the closing punctuation before it
+       *  gives up, which hangs past the line's end (`hangPunctuation`). Its
+       *  box is the text's. */
+      hang?: true;
+    }
   /** A float, where it is in the content: placed when the lines reach it
    *  (`InlineOptions.floatBoxes`). */
   | { kind: 'float'; box: Box };
@@ -1994,10 +2004,15 @@ function layLinesOf(
   let keepsSpaces = false;
   // and what keeps them as `break-spaces` does (`layoutBreakSpaces`)
   let breakSpaced = false;
+  // and punctuation that may hang (`hangPunctuation`)
+  let hangs = false;
   for (const item of items) {
     if (item.kind !== 'text' || item.control) continue;
     const style = item.box.style;
     if (style.textShadow) (shadowed ??= new Set()).add(style.textShadow);
+    if (style.passiveInherited['hanging-punctuation'] !== undefined) {
+      hangs = true;
+    }
     if (style.whiteSpace === 'pre-wrap') keepsSpaces = true;
     // and ideographic spaces, which hang wherever white space collapses
     if ((item.run as IdeographicRun).ideographic !== undefined) {
@@ -2046,6 +2061,7 @@ function layLinesOf(
     }
   }
   reopenAfterBreaks(items);
+  const hung = hangs ? hangPunctuation(block, items, fonts) : 0;
   if (options.firstLine) firstLineColour(items, options.firstLine);
   if (options.prettyAt) separateAt(items, options.prettyAt);
   // the last of the passes over the text, since the soft hyphens it puts in
@@ -2096,7 +2112,9 @@ function layLinesOf(
     style.textAlign !== 'justify' &&
     lastAlign !== 'justify' &&
     alignShift(style.textAlign, rtl) !== alignShift(lastAlign, rtl);
-  const indents = blockIndents(block, options.width);
+  let indents = blockIndents(block, options.width);
+  // punctuation that hangs at the start takes back the room it has there
+  if (hung) indents = { ...indents, first: indents.first - hung };
   const indent = indents.first;
   // whether any line is indented, which no one layout of all of them can do
   const indented = !!(indents.first || indents.forced || indents.soft);
@@ -2827,7 +2845,7 @@ function layLinesOf(
           x: band.left + open.x,
           width: item.width,
         };
-        open.edges.push(placed);
+        if (!item.hang) open.edges.push(placed);
         open.order.push({ kind: 'edge', at: open.x, item: placed });
         open.x += item.width;
       }
@@ -3107,6 +3125,30 @@ function layLinesOf(
         room - tied,
       );
     }
+    // the punctuation the text ends in takes no room where it hangs, so the
+    // line is the last wherever all but it fits
+    const ending = lineItems[segment.nextIndex];
+    if (ending?.kind === 'edge' && ending.hang && wraps(style)) {
+      const whole = fragmentLayout(
+        fonts,
+        segment.runs,
+        lineBase,
+        style,
+        lineHeight,
+        'normal',
+        room - tied - ending.width,
+      );
+      const only = whole.lines[0];
+      if (
+        only &&
+        only.width <= room - tied - ending.width + FIT_SLACK &&
+        !breakBefore(segment.runs, only.end, true) &&
+        !(whole.truncated ?? inkBeyond(segment.runs, only.end))
+      ) {
+        fragment = whole;
+        laidRuns = segment.runs;
+      }
+    }
     let first = fragment.lines[0];
     if (!first) {
       index = segment.nextIndex;
@@ -3380,7 +3422,7 @@ function layLinesOf(
           x: band.left + open.x,
           width: next.width,
         };
-        open.edges.push(placed);
+        if (!next.hang) open.edges.push(placed);
         open.order.push({ kind: 'edge', at: open.x, item: placed });
         open.x += next.width;
         advanced.index += 1;
@@ -13522,6 +13564,79 @@ function blockIndents(
 }
 
 const NO_INDENTS = { first: 0, forced: 0, soft: 0 };
+
+/** What `hanging-punctuation: first` hangs at a line's start (CSS Text 3,
+ *  8.2.1), and what `last` hangs at its end. */
+const HANGS_FIRST = /^[\p{Ps}\p{Pi}\p{Pf}'"\u3000]/u;
+const HANGS_LAST = /[\p{Pe}\p{Pi}\p{Pf}'"]$/u;
+
+function hangsPunctuation(box: Box, side: 'first' | 'last'): boolean {
+  const said = box.style.passiveInherited['hanging-punctuation'];
+  return said !== undefined && said.split(' ').includes(side);
+}
+
+/**
+ * Hang the bracket or the quote an element's first line starts with, or its
+ * last ends with, where `hanging-punctuation` says so of that text (CSS Text
+ * 3, 8.2.1): it is drawn past the line's start or end and takes no room, as
+ * though it had a negative margin as wide as it is. Answers how wide the one
+ * at the start is, which the line's indent is short by, and puts an edge of
+ * minus its width after the one at the end. One with an inline box's margin,
+ * border or padding between it and the line's edge does not hang.
+ */
+function hangPunctuation(block: Box, items: Item[], fonts: FontsLike): number {
+  const passed = (item: Item): boolean =>
+    item.kind === 'float' ||
+    (item.kind === 'edge' && !item.width) ||
+    (item.kind === 'text' && (!!item.control || !item.run.text));
+  const wide = (item: Extract<Item, { kind: 'text' }>, text: string): number =>
+    fonts.layout([{ ...item.run, text }], {}, { wrap: false }).width;
+  let hung = 0;
+  const siblings = block.parent?.children;
+  const own =
+    !!block.el || !siblings || holdsItems(block.parent!.style) || false;
+  if (own || siblings![siblings!.length - 1] === block) {
+    let i = items.length - 1;
+    // past the break the element ends on, whose line is the one it ends
+    const end = items[i];
+    if (end?.kind === 'text' && end.run.text === '\n') i -= 1;
+    while (i >= 0 && passed(items[i])) i -= 1;
+    const item = items[i];
+    if (item?.kind === 'text' && hangsPunctuation(item.box, 'last')) {
+      const mark = HANGS_LAST.exec(item.run.text)?.[0];
+      const width = mark ? wide(item, mark) : 0;
+      if (width > 0) {
+        items.splice(i + 1, 0, {
+          kind: 'edge',
+          box: item.box,
+          side: 'end',
+          width: -width,
+          hang: true,
+        });
+        hung = width;
+      }
+    }
+  }
+  let started = 0;
+  if (own || siblings![0] === block) {
+    const item = items.find((it) => !passed(it));
+    if (item?.kind === 'text' && hangsPunctuation(item.box, 'first')) {
+      if ((item.run as IdeographicRun).ideographic !== undefined) {
+        // a space to the engine, spaced out to an ideographic one
+        started =
+          advanceOf(fonts, fontOf(item.box.style), ' ') +
+          (item.run.letterSpacing ?? 0);
+      } else {
+        const mark = HANGS_FIRST.exec(item.run.text)?.[0];
+        if (mark) started = wide(item, mark);
+      }
+    }
+  }
+  const most = Math.max(hung, started);
+  if (most) HUNG_TEXT.set(block, most);
+  else HUNG_TEXT.delete(block);
+  return started;
+}
 
 function indentOf(style: ComputedStyle, width: number): number {
   const indent = style.textIndent;

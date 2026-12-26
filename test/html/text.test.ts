@@ -1657,6 +1657,81 @@ metric('a tab is set from where the room before it ends', async () => {
   assert.deepStrictEqual(drawn(), before);
 });
 
+metric(
+  'hanging-punctuation hangs the bracket or the quote a block starts or ends with, which takes no room',
+  async () => {
+    const at = 'font:20px sans-serif;margin:0 40px;';
+    const { node } = await render(
+      `<style>p{${at}width:200px}.h{hanging-punctuation:first last}` +
+        'span.b{border:solid #000;border-width:0 5px}</style>' +
+        // the widths of the marks, and of what they stand by
+        `<p><i id="open">(</i><i id="close">)</i><i id="quote">"</i>` +
+        '<i id="body">ab cd</i></p>' +
+        '<p id="first" class="h">(ab<br>(cd</p><p id="plain">ab</p>' +
+        '<p id="last" class="h" style="text-align:right">ab<br>cd)</p>' +
+        '<p id="end" style="text-align:right">cd</p>' +
+        '<p id="rtl" class="h" dir="rtl">(ab)</p>' +
+        '<p id="edged" class="h"><span class="b">(</span>ab</p>' +
+        '<p id="inner"><span class="h">"</span>ab</p>' +
+        '<div id="fit" class="h" style="float:left;font:20px sans-serif">' +
+        '(ab cd)</div><div id="wrap" class="h"></div>',
+    );
+    const el = view(node);
+    const wide = (id: string) => {
+      const r = el.elementRect(findById(el.document, id)!)!;
+      return r.width;
+    };
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) < 0.6, `${what}: ${a}, not ${b}`);
+    const text = (id: string, line = 0) => linesOf(el, id)[line].texts[0];
+    const content = boxOf(el, 'plain').x;
+    near(text('first').drawX, content - wide('open'), 'the first line');
+    const second = linesOf(el, 'first')[1];
+    near(second.x, content, 'a line after a break does not');
+    // the letters end where they do with no bracket after them
+    const right = (id: string, line: number) => {
+      const l = linesOf(el, id)[line];
+      return l.x + l.width;
+    };
+    near(right('last', 1), right('end', 0), 'the last line');
+    near(right('last', 0), right('end', 0), 'and the one before it');
+    // from the right, and past the left
+    const rtl = linesOf(el, 'rtl')[0];
+    near(rtl.x + rtl.width, content + 200 + wide('open'), 'right to left');
+    // not past the border it is in, and by its own text's say
+    near(linesOf(el, 'edged')[0].x, content, 'a border before it');
+    near(text('inner').drawX, content - wide('quote'), 'an inner element');
+    // and the box is as wide as the rest
+    near(boxOf(el, 'fit').width, wide('body'), 'shrunk to fit');
+  },
+);
+
+metric(
+  'a line holds its last word where the punctuation after it hangs',
+  async () => {
+    // its width is the text's without the bracket, to the pixel
+    const page = (style: string, width: number) =>
+      `<p id="p" style="font:20px sans-serif;margin:0;width:${width}px;` +
+      `${style}">ab cd<span>)</span></p>`;
+    const probe = await render(
+      '<p><i id="i" style="font:20px sans-serif">ab cd</i></p>',
+    );
+    const el = view(probe.node);
+    const r = el.elementRect(findById(el.document, 'i')!)!;
+    await probe.result.unmount();
+    const lines = async (style: string) => {
+      const { result, node } = await render(
+        page(style, Math.ceil(r.width) + 1),
+      );
+      const n = linesOf(view(node), 'p').length;
+      await result.unmount();
+      return n;
+    };
+    assert.strictEqual(await lines('hanging-punctuation:last'), 1);
+    assert.strictEqual(await lines('hanging-punctuation:first'), 2);
+  },
+);
+
 test('text-shadow is read, inherited, and has no spread and no inset', async () => {
   const { node } = await render(
     '<div id="a" style="text-shadow:1px 2px 3px red, blue 4px 5px">' +

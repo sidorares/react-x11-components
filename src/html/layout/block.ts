@@ -10321,7 +10321,9 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
     (style.whiteSpace !== 'normal' &&
       style.whiteSpace !== 'pre-wrap' &&
       !whole) ||
-    style.textIndent !== 0
+    style.textIndent !== 0 ||
+    // punctuation that hangs takes no room (`hangPunctuation`)
+    style.passiveInherited['hanging-punctuation'] !== undefined
   ) {
     return null;
   }

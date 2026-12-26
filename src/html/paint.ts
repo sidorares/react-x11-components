@@ -218,6 +218,7 @@ import {
   INLINE_OFFSETS,
   laidApart,
   MOVED_OFF_LINES,
+  HUNG_TEXT,
   SHADOWED_TEXT,
   SHAPE_STYLES,
   SHIFTED_LINES,
@@ -1719,18 +1720,20 @@ function apartReach(
 const LINE_CASTS = new WeakMap<LineBox, { top: number; bottom: number }>();
 const CAST_LINES = new WeakSet<readonly LineBox[]>();
 
-/** How far past a block's text the shadows it casts fall on each side, at
- *  most (`SHADOWED_TEXT`); null where its text casts none. */
+/** How far past a block's lines the shadows its text casts fall on each
+ *  side, at most (`SHADOWED_TEXT`), and the punctuation hung past them
+ *  reaches (`HUNG_TEXT`); null where it has neither. */
 function textShadowReach(
   box: Box,
 ): { left: number; top: number; right: number; bottom: number } | null {
   const casts = SHADOWED_TEXT.get(box);
-  if (!casts) return null;
+  const hung = HUNG_TEXT.get(box) ?? 0;
+  if (!casts && !hung) return null;
   let left = 0;
   let top = 0;
   let right = 0;
   let bottom = 0;
-  for (const shadows of casts) {
+  for (const shadows of casts ?? []) {
     for (const s of shadows) {
       const reach = shadowReach(s.blur);
       left = Math.max(left, reach - s.x);
@@ -1739,6 +1742,8 @@ function textShadowReach(
       bottom = Math.max(bottom, reach + s.y);
     }
   }
+  left += hung;
+  right += hung;
   return { left, top, right, bottom };
 }
 
