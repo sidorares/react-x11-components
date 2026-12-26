@@ -2303,7 +2303,9 @@ function layoutDocumentPass(
     // a frame is put back across as it is laid out (`layoutFramed`), and a
     // box positioned in one is laid out after that: what it holds is put
     // back across its own content box once it is
-    if (putBackAcross(box) && !mirrored) putBack(box, box.contentHeight);
+    if (putBackAcross(box) && !mirrored) {
+      putFrameAcross(box, box.contentHeight);
+    }
     if (strip) {
       // placed as its frame reads, whose columns were put back across one by
       // one, and cut into them as the strip runs
@@ -5783,10 +5785,10 @@ function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
     moveTo(frame, box.contentX, box.contentY + box.contentHeight);
   } else moveTo(frame, box.contentX + room, box.contentY);
   if (reflects(mode)) {
-    putBack(frame, room);
+    putFrameAcross(frame, room);
   } else if (mode === 'vertical-rl' || mode === 'sideways-rl') {
     // what in it runs left to right is put back across within itself
-    putBack(frame, room, false);
+    putFrameAcross(frame, room, false);
   }
   // top-layer siblings left on the root outside the frame (`makeFrame`):
   // a `::view-transition` is against the viewport in the page's axes
@@ -13278,7 +13280,7 @@ function acrossColumns(box: Box, geometry: ColumnGeometry): void {
 
 /** Put what a frame holds back across it (`reflectFrame`), its boxes where
  *  the strips of the columns they are in had them. */
-function putBack(frame: Box, room: number, leftToRight = true): void {
+function putFrameAcross(frame: Box, room: number, leftToRight = true): void {
   const restate = columnsSet.any ? noteStrips(frame) : null;
   reflectFrame(frame, room, translate, moveLine, establishesBFC, leftToRight);
   restate?.();
