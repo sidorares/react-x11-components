@@ -208,6 +208,7 @@ import type { ScriptAnimations } from './scripted.js';
 import {
   motionAgain,
   ANCHOR_SIZE_UNSET,
+  READ_ALONE,
   animatedFields,
   applyDeclaration,
   fontQuery,
@@ -13014,7 +13015,7 @@ export class Cascade {
             continue;
           }
         }
-        const fields = animatedFields(prop);
+        const fields = READ_ALONE.has(prop) ? null : animatedFields(prop);
         if (!fields) {
           // a property whose values this cannot read goes over half-way,
           // as its declaration: the element's own, where that end is it

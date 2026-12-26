@@ -12957,6 +12957,33 @@ export function animatedFields(
   return INHERIT_TARGETS[prop] ?? null;
 }
 
+/**
+ * The field a transition named for a property that only goes over whole
+ * holds, which `allow-discrete` has one do (CSS Transitions 2, 3.1), and
+ * null for a property of a field of its own (`animatedFields`): the passive
+ * record its entry is in, or the text a longhand of `font` that no field
+ * says reads as. One field, so that it is one transition to a page.
+ */
+export function heldFields(
+  name: string,
+): readonly (keyof ComputedStyle)[] | null {
+  const prop = PREFIXED_ALIASES[name] ?? name;
+  if (READ_ALONE.has(prop)) return ['fontUnsaidText'];
+  if (animatedFields(prop) || !Object.hasOwn(PASSIVE, prop)) return null;
+  return [PASSIVE[prop].inherited ? 'passiveInherited' : 'passive'];
+}
+
+/** The longhands of `font` whose computed text no field of theirs says
+ *  (`fontUnsaidText`), and that go over whole: an animation of one goes
+ *  over as its declaration, which sets the text as well. */
+export const READ_ALONE: ReadonlySet<string> = new Set([
+  'font-variant-east-asian',
+  'font-variant-alternates',
+  'font-variant-emoji',
+  'font-optical-sizing',
+  'font-language-override',
+]);
+
 /** The longhand a transition on `field` is of, as `transitionProperty`
  *  names it (CSS Transitions 2, 6.1): `named` where that sets the field
  *  alone, and otherwise the first longhand that does — the one a shorthand
@@ -12964,6 +12991,7 @@ export function animatedFields(
 export function propertyOfField(field: string, named: string): string {
   const own = animatedFields(named);
   if (own?.length === 1 && own[0] === field) return named;
+  if (heldFields(named)?.[0] === field) return named;
   if (!FIELD_PROPERTIES) {
     FIELD_PROPERTIES = new Map();
     for (const name of [

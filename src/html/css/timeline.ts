@@ -44,6 +44,7 @@ import type { ScriptSampling } from './scripted.js';
 import {
   INHERITED,
   animatedFields,
+  heldFields,
   propertyOfField,
   SPACING_PARTS,
   POSITION_MIRRORS,
@@ -2684,6 +2685,7 @@ function transitionFields(
               physicalNames(name, rtl, mode)?.flatMap(
                 (physical) => animatedFields(physical) ?? [],
               ) ??
+              heldFields(name) ??
               animatedFields(name) ??
               []
             ).filter((f) => !SPACING_PARTS.has(f) && !POSITION_MIRRORS.has(f));

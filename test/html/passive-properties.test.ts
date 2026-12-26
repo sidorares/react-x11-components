@@ -312,6 +312,61 @@ test('baseline-shift runs as a length, and adds onto the one under it', async ()
   ]);
 });
 
+test('a transition named for a property that only goes over whole holds it to the half under allow-discrete, and starts none without', async () => {
+  // CSS Transitions 2, 3.1 (WPT's css-fonts/discrete-no-interpolation,
+  // css-color-adjust/animation/forced-color-adjust-no-interpolation): named,
+  // it went over at once, where `all` ran it
+  const cases = [
+    ['font-synthesis-weight', 'auto', 'none'],
+    ['forced-color-adjust', 'auto', 'none'],
+    ['font-optical-sizing', 'auto', 'none'],
+    ['font-variant-alternates', 'normal', 'historical-forms'],
+    ['font-variant-east-asian', 'normal', 'full-width'],
+    ['mix-blend-mode', 'normal', 'multiply'],
+  ];
+  const page = await scriptedPage(
+    `<div id="t"></div><script>
+      var t = document.getElementById('t');
+      var read = function (name) { return getComputedStyle(t).getPropertyValue(name); };
+      var out = ${JSON.stringify(cases)}.map(function (c) {
+        var got = [c[0]];
+        ['allow-discrete', 'normal'].forEach(function (behavior) {
+          t.style.cssText = c[0] + ':' + c[1];
+          read(c[0]);
+          t.style.transition = c[0] + ' 1s linear ' + behavior;
+          t.style.setProperty(c[0], c[2]);
+          read(c[0]);
+          var a = t.getAnimations()[0];
+          if (!a) return got.push('none');
+          a.pause();
+          a.currentTime = 400;
+          got.push(a.transitionProperty, read(c[0]));
+          a.currentTime = 600;
+          got.push(read(c[0]));
+          a.cancel();
+        });
+        t.style.cssText = '';
+        var anim = t.animate([[c[0], c[1]], [c[0], c[2]]].map(function (f) {
+          var o = {};
+          o[f[0].replace(/-(.)/g, function (_, l) { return l.toUpperCase(); })] = f[1];
+          return o;
+        }), 1000);
+        anim.pause();
+        anim.currentTime = 600;
+        got.push(read(c[0]));
+        anim.cancel();
+        return got;
+      });
+      console.log('out ' + JSON.stringify(out));
+    </script>`,
+  );
+  assert.deepEqual(
+    JSON.parse(await page.until('out')),
+    cases.map(([name, from, to]) => [name, name, from, to, 'none', to]),
+  );
+  page.result.unmount();
+});
+
 test("dynamic-range-limit runs as a mix of its two ends' shares of each keyword", async () => {
   // CSS Color HDR 1, 5.1: each keyword's share runs, and what it comes to
   // reads as a keyword with all of it or a mix of those with any (WPT's
