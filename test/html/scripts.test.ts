@@ -30687,11 +30687,11 @@ test('a transition of all tells each longhand that changes, once, by its name, a
     ],
   ];
   const doc = await hosted(
-    '<div id="top"></div><p id="out"></p><script>' +
-      `var cases = ${JSON.stringify(cases)}, heard = {}, top = document.getElementById("top");` +
-      'top.addEventListener("transitionrun", function (e) { (heard[e.target.id] = heard[e.target.id] || []).push(e.propertyName); });' +
+    '<div id="box"></div><p id="out"></p><script>' +
+      `var cases = ${JSON.stringify(cases)}, heard = {}, box = document.getElementById("box");` +
+      'box.addEventListener("transitionrun", function (e) { (heard[e.target.id] = heard[e.target.id] || []).push(e.propertyName); });' +
       'cases.forEach(function (c, i) { var d = document.createElement("div"); d.id = "c" + i; d.textContent = "x";' +
-      '  d.style.setProperty(c[0], c[1]); top.append(d); });' +
+      '  d.style.setProperty(c[0], c[1]); box.append(d); });' +
       'var two = document.createElement("div"); two.style.cssText = "position: relative; top: 0; left: 0"; document.body.append(two);' +
       'requestAnimationFrame(function () { requestAnimationFrame(function () {' +
       '  cases.forEach(function (c, i) { var d = document.getElementById("c" + i); d.style.transition = "all 100s"; d.style.setProperty(c[0], c[2]); });' +

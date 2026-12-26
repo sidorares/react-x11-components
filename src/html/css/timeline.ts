@@ -2805,7 +2805,7 @@ function fieldsNamed(
   name: string,
   rtl: boolean,
   mode: ComputedStyle['writingMode'],
-): readonly string[] {
+): Iterable<string> {
   if (name === 'all') return transitionableFields();
   if (isCustom(name)) return [name];
   return (
@@ -2824,13 +2824,13 @@ function namesField(
   field: string,
   writing: ComputedStyle,
 ): boolean {
-  return list.properties.some((name) =>
-    fieldsNamed(
-      name,
-      writing.direction === 'rtl',
-      writing.writingMode,
-    ).includes(field),
-  );
+  const rtl = writing.direction === 'rtl';
+  return list.properties.some((name) => {
+    for (const named of fieldsNamed(name, rtl, writing.writingMode)) {
+      if (named === field) return true;
+    }
+    return false;
+  });
 }
 
 /** Whether a style's transitions run `display` itself, which only
