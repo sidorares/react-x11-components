@@ -34,6 +34,41 @@ test("a frame's viewport is its CSS size, whatever its zoom or a transform draws
   assert.equal(await page.until('sizes'), '80 40 80 true 60 30');
 });
 
+test("a frame's devicePixelRatio is its window's by the frame's zoom, and a change of it is a resize", async () => {
+  // CSS Viewport 1, 5.4; css-viewport/zoom/zoom-iframe-dynamic and
+  // srcset/select-an-image-source-zoom. A transform changes neither
+  const page = await scriptedPage(
+    ['<script>1</script>', '']
+      .map(
+        (script, i) =>
+          `<iframe id="f${i}" srcdoc="<p>z</p>${script}" style="border:0;` +
+          'width:40px;height:20px;zoom:2"></iframe>',
+      )
+      .join('') +
+      '<iframe id="t" srcdoc="<p>t</p>" style="border:0;width:40px;' +
+      'height:20px;transform:scale(2)"></iframe>' +
+      '<script>onload = async function () {' +
+      '  var said = [];' +
+      '  for (var id of ["f0", "f1", "t"]) {' +
+      '    var f = document.getElementById(id), w = f.contentWindow;' +
+      '    said.push(w.devicePixelRatio / devicePixelRatio, w.innerWidth,' +
+      '      w.matchMedia("(resolution: " + 2 * devicePixelRatio + "dppx)").matches);' +
+      '    if (id === "t") break;' +
+      '    var heard = new Promise(function (r) { w.onresize = r; });' +
+      '    f.style.zoom = 3;' +
+      '    await Promise.race([heard, new Promise(function (r) { setTimeout(r, 1500); })' +
+      '      .then(function () { said.push("no resize"); })]);' +
+      '    said.push(w.devicePixelRatio / devicePixelRatio, w.innerWidth);' +
+      '  }' +
+      '  console.log("ratio " + said.join(" "));' +
+      '};</script>',
+  );
+  assert.equal(
+    await page.until('ratio'),
+    '2 40 true 3 40 2 40 true 3 40 1 40 false',
+  );
+});
+
 test("a frame's document no view draws runs its animations as a page reads its style", async () => {
   const page = await scriptedPage(
     // with no box, no view draws it, and its viewport is HTML's default

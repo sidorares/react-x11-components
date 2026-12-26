@@ -40,6 +40,7 @@ import type {
 import type { ScriptsOptions } from './runner.js';
 import type { Popup, PopupAsk } from './popups.js';
 import { arriveAt } from './session.js';
+import { madeByParser, tagOf } from '../dom.js';
 import { fireDomEvent } from '../dom-events.js';
 import { HtmlServiceWorkers } from '../service-workers.js';
 import { readyFor } from '../encoding.js';
@@ -212,7 +213,7 @@ export async function throughWorker(
     request = { ...request, client: now };
   }
   // held to the document's policies before it is asked for, and by where it
-  // landed after (CSP 3, 4.1.2 and 4.1.3); a script's are the runner's
+  // landed after (CSP 3, 4.1.2 and 4.1.3); a `<script>`'s are the runner's
   const doc = policed ?? scripts.runner?.()?.host;
   const destination = destinationOf(request);
   // what a speculative parse asks for is asked for nowhere a policy holds
@@ -227,6 +228,11 @@ export async function throughWorker(
       url: sent,
       destination,
       nonce: request.element ? doc.nonceOf(request.element) : '',
+      // what a script directive asks of a script's preload, as of a script
+      ...(destination === 'script' && {
+        integrity: request.element?.attribs.integrity ?? '',
+        parserInserted: !!request.element && madeByParser(request.element),
+      }),
     };
     // what a request is refused is told at the document, which the
     // violation is of, and not at the element that asked (CSP 3, 4.1.2,
@@ -313,7 +319,9 @@ export function speculationRefused(doc: DomHost | null | undefined): boolean {
 }
 
 /** The destination a resource is fetched as (Fetch 2.2.5), by its kind and
- *  its element: what a policy holds it to. A script's is none here. */
+ *  its element: what a policy holds it to. A `<script>`'s is none here, as
+ *  its runner holds it, and a preload's is, which no runner sees: one with
+ *  no nonce was fetched under a `script-src` that names one. */
 function destinationOf(request: ResourceRequest): string | null {
   switch (request.kind) {
     case 'image': {
@@ -327,6 +335,10 @@ function destinationOf(request: ResourceRequest): string | null {
     case 'video':
     case 'audio':
       return request.kind;
+    case 'script':
+      return request.element && tagOf(request.element) === 'link'
+        ? 'script'
+        : null;
     default:
       return null;
   }
@@ -429,6 +441,9 @@ export function useScripts(
     },
     get globalPrivacyControl() {
       return latest.current.globalPrivacyControl;
+    },
+    get crossOriginIsolation() {
+      return latest.current.crossOriginIsolation;
     },
     get language() {
       return latest.current.language;
