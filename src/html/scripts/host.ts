@@ -28568,8 +28568,17 @@ export class DomHost {
     // the registrations of the key the frame's document will have, a third
     // party's apart from its first party's
     const storageKey = this.storageKeyOfFrame(request.url);
+    // no worker hears what an `<object>` or an `<embed>` is sent to (HTML
+    // 7.4.5, "create navigation params by fetching": its request's service
+    // workers mode is `none`), wherever it goes from there
+    const heard =
+      request.destination !== 'object' && request.destination !== 'embed';
     // no origin of its own to be a client of any scope in
-    if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url, storageKey)) {
+    if (
+      heard &&
+      !(sandbox & SB_ORIGIN) &&
+      keeper?.controls(request.url, storageKey)
+    ) {
       // what crosses to the worker's thread is data: the hop a redirect
       // makes is asked of again as its answer comes back
       const { nextHop: _hop, ...data } = request;

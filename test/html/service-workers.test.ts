@@ -918,6 +918,73 @@ test('what a frame left behind as it was taken out asks the registry nothing, an
   assert.equal(await page.text('out'), '0 InvalidStateError true true');
 });
 
+test("what an object or an embed names is its network's to answer, whatever worker controls its page and wherever it goes next", async (t) => {
+  // WPT's embed-and-object-are-not-intercepted: HTML 7.4.5 has such a
+  // navigation's request ask no worker, and ours heard every one
+  const pixel = Uint8Array.from(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  );
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': `onfetch = function (e) {
+        var path = new URL(e.request.url).pathname;
+        if (path === '/inner' || path === '/next') {
+          e.respondWith(new Response('<!doctype html><script>parent.heard("worker");</' + 'script>',
+            { headers: { 'content-type': 'text/html' } }));
+        } else if (path === '/pixel.png') e.respondWith(Response.error());
+      };`,
+      '/inner': '<!doctype html><script>parent.heard("network");</script>',
+      '/next': '<!doctype html><script>parent.heard("next");</script>',
+      '/pixel.png': ['image/png', pixel],
+      '/page': `<!doctype html><p id="out"></p><script>
+        var told = [];
+        var waiting = null;
+        var heard = function (what) { told.push(what); if (waiting) waiting(); };
+        var make = function (tag, name, url, type) {
+          var el = document.createElement(tag);
+          if (type) el.type = type;
+          el[name] = url;
+          return new Promise(function (go) {
+            waiting = type ? null : go;
+            if (type) {
+              el.onload = function () { told.push('image'); go(); };
+              el.onerror = function () { told.push('error'); go(); };
+            }
+            document.body.append(el);
+          });
+        };
+        make('object', 'data', '/inner').then(function () {
+          return make('embed', 'src', '/inner');
+        }).then(function () {
+          return make('object', 'data', '/pixel.png', 'image/png');
+        }).then(function () {
+          return new Promise(function (go) { waiting = go; window[0].location = '/next'; });
+        }).then(function () {
+          return fetch('/inner').then(function (r) { return r.text(); });
+        }).then(function (own) {
+          told.push(own.indexOf('worker') > 0);
+          document.getElementById('out').textContent = told.join(' ');
+        });
+      </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'network network image next true',
+    page.logs.join('\n'),
+  );
+});
+
 test('what a worker hands back whole or as it comes reaches an image and a sheet', async (t) => {
   const pixel = Uint8Array.from(
     Buffer.from(

@@ -350,7 +350,14 @@ async function answer(
   host: ((request: ResourceRequest) => unknown) | undefined,
 ): Promise<unknown> {
   const { kind } = request;
-  if (kind === 'image' || kind === 'stylesheet' || kind === 'font') {
+  // what an `<object>` or an `<embed>` names is a navigation of it whatever
+  // it turns out to be, which no worker hears (HTML 7.4.5)
+  const plugIn =
+    request.element?.name === 'object' || request.element?.name === 'embed';
+  if (
+    !plugIn &&
+    (kind === 'image' || kind === 'stylesheet' || kind === 'font')
+  ) {
     // the mode an image asks in is the store's, and a sheet's its element's
     const raw = request.element?.attribs?.crossorigin;
     const answered = await scripts.workerResource?.(

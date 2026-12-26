@@ -2704,7 +2704,10 @@ for the pages of the one before it unless it calls `skipWaiting()`.
 Once active it hears a `fetch` event for every navigation its scope holds, and
 for what its clients ask for: a page's `fetch` and `XMLHttpRequest`, its
 scripts and module imports, its stylesheets, fonts and images, a frame's
-document, and what its dedicated and shared workers fetch. `respondWith` takes
+document, and what its dedicated and shared workers fetch.
+It hears nothing of what an `<object>` or an `<embed>` names, a document or an
+image, as in every browser.
+`respondWith` takes
 any `Response`, a stream's as it comes, and one that calls nothing falls through
 to the network; `navigationPreload`, `clients.get`, `matchAll`, `claim`,
 `postMessage` and `WindowClient.navigate` are there, and `controller`,
