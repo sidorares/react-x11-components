@@ -14417,6 +14417,11 @@ export class HtmlViewNode extends Node {
     // 11.1.1), so a page that writes back the width it read keeps it (WPT's
     // getComputedStyle-width-scroll)
     const gutter = (gutters.any && GUTTERS.get(box)) || NO_GUTTER;
+    // what a box fixed to the viewport is placed in, beside its bars
+    const port = this._scrollportSize({
+      width: this._laidOutWidth,
+      height: this._viewportHeight(),
+    });
     const used: UsedBox = {
       width: strip?.width ?? box.width,
       height: strip?.height ?? box.height,
@@ -14428,7 +14433,7 @@ export class HtmlViewNode extends Node {
         box.borderLeft - gutter.left,
       ],
       padding: [box.padTop, box.padRight, box.padBottom, box.padLeft],
-      insets: resolvedInsets(box, this._laidOutWidth, this._viewportHeight()),
+      insets: resolvedInsets(box, port.width, port.height),
       inline: box.kind === 'inline',
       replaced: box.replaced !== 'none',
       // a grid's tracks as its layout left them, which its templates read
