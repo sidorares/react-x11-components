@@ -3151,7 +3151,9 @@ function linesOf(
     // two together (`ATOMIC_GLUE`), and after a ruby it is where there is
     // one after its base's text
     // An edge that closes an inline box around it is no place of its own.
-    const last = open.order.findLast((placed) => placed.kind !== 'edge');
+    let end = open.order.length - 1;
+    while (open.order[end]?.kind === 'edge') end -= 1;
+    const last = open.order[end];
     const startsLine =
       wraps(style) &&
       (open.hang > 0 ||
