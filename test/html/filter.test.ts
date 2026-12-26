@@ -1723,6 +1723,28 @@ test('a store past its budget gives up what the last paint did not draw, and not
   assert.deepStrictEqual(held(), [false, true, false, true]);
 });
 
+test("an inline box's blur reaches past its text, and is a float's in it too", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // WPT's filter-effects/filtered-inline-applies-to-float: with the span's
+  // own layer filtered as well as its lines, the float was in a group of
+  // no size
+  const result = await drawn(
+    '<style>span{filter:blur(4px)}</style>' +
+      '<div style="padding:20px 30px;width:140px">' +
+      '<span><b style="background:#ff0000">wide</b>' +
+      '<i style="float:right;width:40px;height:40px;background:#0000ff">' +
+      '</i></span></div>',
+  );
+  await waitForPixel(result.ctx, 150, 40, '#0000ff', {
+    message: 'the float',
+  });
+  const data = (await result.ctx.getImageData(26, 30, 1, 1)).data;
+  assert.ok(
+    data[1] < 250 && data[1] > 100,
+    `the glow four pixels before it: ${data.join()}`,
+  );
+});
+
 test('a filter named in a data: URL is run over a block and over an inline box', async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // WPT's filter-effects/blur-text, a paragraph blurred so: a url() was

@@ -1325,8 +1325,12 @@ function boundsOf(
   // filtered on has to hold it (`filteredFor`). The filter comes before a
   // clip path and a transform (Filter Effects 1, 2), so it is reached
   // before they cut and move it.
-  const outsets =
-    own && x1 !== Infinity ? filterOutsets(box.style.filter) : null;
+  // — or what an inline box has on its lines, filtered at its turn
+  const filtered =
+    x1 !== Infinity &&
+    box.style.filter !== null &&
+    (own || (box.kind === 'inline' && paintsApart(box)));
+  const outsets = filtered ? filterOutsets(box.style.filter) : null;
   if (outsets) {
     x1 -= outsets.left;
     y1 -= outsets.top;
@@ -1335,10 +1339,9 @@ function boundsOf(
   }
   // and a `<filter>` draws all of its region, which reaches past the box
   // by a tenth of it each way where it says nothing (Filter Effects 1, 9.5)
-  const graphs =
-    own && x1 !== Infinity && box.style.filter
-      ? filterGraphsOf(box, box.style.filter, box.x, box.y)
-      : null;
+  const graphs = filtered
+    ? filterGraphsOf(box, box.style.filter!, box.x, box.y)
+    : null;
   if (graphs) {
     for (const graph of graphs) {
       const r = graph.region;
@@ -4821,6 +4824,10 @@ function paintFiltered(
 ): boolean {
   const colour = colourOf(box.style.filter!);
   if (!runsOverPixels(colour)) return false;
+  // an inline box's is run over what it has on its lines (`paintApart`), and
+  // lent to the floats and blocks it holds (`lendFilter`), which are all it
+  // paints besides
+  if (box.kind === 'inline') return false;
   if (passesThrough(box)) return false;
   const kept = filteredFor(
     ctx,
