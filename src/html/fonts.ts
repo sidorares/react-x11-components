@@ -964,7 +964,9 @@ export class WebFonts implements FontFamilies {
    * 700: Gmail declares its family at 400, 500 and 700, each the same
    * variable file, and on macOS every one of them was its file's regular.
    * Only where a browser would embolden the face instead (`emboldened`) is
-   * a single weight left as the engine sets it.
+   * a single weight left as the engine sets it, and under
+   * `font-synthesis-weight: none` a browser would not (WPT's
+   * matching/style-ranges-over-weight-direction).
    * The width is said wherever the file has the axis and the value is not
    * its default, since no engine moves it: a rule's `auto` clamps it to
    * nothing narrower than the file's own range, as `auto` has it (4.4).
@@ -977,14 +979,19 @@ export class WebFonts implements FontFamilies {
     /** An oblique's angle, in degrees, where the slant is one: what a face
      *  with a `slnt` axis is set at (`variationsOf`). */
     angle: number | null = null,
+    /** False under `font-synthesis-weight: none`, which makes no bold of a
+     *  face declared at a lighter weight (`emboldened`). */
+    emboldens = true,
   ): FaceSetting | null {
     if (!this.active) return null;
     let byFace = this._settings.get(list);
     if (!byFace) this._settings.set(list, (byFace = new Map()));
     // the upright and the italic by the weight's sign, as most runs ask;
-    // an oblique, or an italic that takes no oblique face, by its name
-    const slanted =
-      italic === true || italic === 'italic'
+    // an oblique, or an italic that takes no oblique face, by its name, and
+    // so is a run no bold is made for
+    const slanted = !emboldens
+      ? `${italic}|${weight}|${angle}|none`
+      : italic === true || italic === 'italic'
         ? -weight
         : italic === false || italic === 'normal'
           ? weight
@@ -1008,7 +1015,14 @@ export class WebFonts implements FontFamilies {
       );
       if (face) {
         const family = face.name === first ? list : leading(face.name, list);
-        const variations = variationsOf(face, weight, stretch, italic, angle);
+        const variations = variationsOf(
+          face,
+          weight,
+          stretch,
+          italic,
+          angle,
+          emboldens,
+        );
         const metrics = metricsOf(face.rule);
         const features = face.rule.features ?? null;
         if (family !== list || variations || metrics || features) {
@@ -1872,10 +1886,11 @@ export function variationsOf(
   stretch: number,
   italic: boolean | Slant = false,
   angle: number | null = null,
+  emboldens = true,
 ): Variations | null {
   const range = ranged(face);
   const wght =
-    range && !emboldened(face, weight)
+    range && !(emboldens && emboldened(face, weight))
       ? Math.max(range[0], Math.min(weight, range[1]))
       : undefined;
   let wdth: number | undefined;

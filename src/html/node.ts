@@ -391,6 +391,7 @@ import {
   COLUMN_BOXES,
   GENERATED_ON,
   GRID_TRACKS,
+  TRANSPOSED,
   generatedStyle,
   INLINE_OFFSETS,
   LINE_BOX_RAISES,
@@ -1814,6 +1815,21 @@ interface FrameClock {
   indexAt(now: number): number;
   /** When to look again, or null once it shows what it will for good. */
   nextChange(now: number): number | null;
+}
+
+/** A grid's tracks as its layout left them, on its own axes: a subgrid laid
+ *  out with them turned has its rows for the layout's columns. */
+function ownTracks(box: Box): ReturnType<typeof GRID_TRACKS.get> {
+  const tracks = GRID_TRACKS.get(box);
+  if (!tracks || !TRANSPOSED.has(box)) return tracks;
+  const { cols, rows, colLines, rowLines } = tracks;
+  return {
+    ...tracks,
+    cols: rows,
+    rows: cols,
+    colLines: rowLines,
+    rowLines: colLines,
+  };
 }
 
 export class HtmlViewNode extends Node {
@@ -14160,8 +14176,8 @@ export class HtmlViewNode extends Node {
    * spans where it subgrids them (CSS Grid 2, 9); `'none'` where it is
    * known to subgrid nothing there — no grid around it, or one it keeps
    * its layout apart from, or the stacking axis of grid lanes; and null
-   * where it may and the layout does not say, which is across writing
-   * modes, which no subgrid here is laid out across.
+   * where it may and the layout does not say. One across writing modes is
+   * laid out with its axes turned (`TRANSPOSED`).
    */
   private _subgridSpans(
     box: Box,
@@ -14177,7 +14193,9 @@ export class HtmlViewNode extends Node {
       if (sub) return sub.lines.tracks;
       return across && around?.grid ? null : 'none';
     };
-    return { cols: span('cols'), rows: span('rows') };
+    return TRANSPOSED.has(box)
+      ? { cols: span('rows'), rows: span('cols') }
+      : { cols: span('cols'), rows: span('rows') };
   }
 
   private _usedBox(box: Box, style: ComputedStyle): UsedBox {
@@ -14200,7 +14218,7 @@ export class HtmlViewNode extends Node {
       replaced: box.replaced !== 'none',
       // a grid's tracks as its layout left them, which its templates read
       // as (CSS Grid 1, 7.2.6)
-      grid: box.style.grid ? GRID_TRACKS.get(box) : undefined,
+      grid: box.style.grid ? ownTracks(box) : undefined,
       // and what its `subgrid` on each axis came to (CSS Grid 2, 9)
       subgrid: box.style.grid ? this._subgridSpans(box, style) : undefined,
     };
@@ -33983,6 +34001,7 @@ const FACE_FIELDS = [
   'features',
   // which of a family's faces sets the text (`axes.ts`)
   'slant',
+  'synthesizesBold',
   // marks take room on the line (`finishLine`)
   'emphasis',
   // and so does the hyphen a line wraps with

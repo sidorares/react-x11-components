@@ -383,6 +383,7 @@ export function installDom(
       op !== 'holdsDocument' &&
       op !== 'framePending' &&
       op !== 'scriptsSandboxed' &&
+      op !== 'downloadsSandboxed' &&
       op !== 'refreshSandboxed' &&
       op !== 'parsedForm' &&
       op !== 'selection' &&
@@ -607,6 +608,7 @@ export function installDom(
     'frameOrders',
     'framePending',
     'scriptsSandboxed',
+    'downloadsSandboxed',
     'refreshSandboxed',
     'docNames',
     'lastModified',
@@ -2322,15 +2324,37 @@ export function installDom(
   });
   /** The functions `branded` made. */
   const brandedFns = new WeakSet<Any>();
+  /** A promise rejected with what an operation that returns one would have
+   *  thrown (Web IDL 3.7.6), by the runtime's own `Promise`. */
+  const rejectedOwn: Any = Promise.reject.bind(Promise);
+  /** The global's operations that return a promise, called on what is no
+   *  global a rejection of it. */
+  const PROMISED_GLOBALS = new Set([
+    'fetch',
+    'createImageBitmap',
+    'skipWaiting',
+  ]);
   /** `fn`, a getter, a setter or an operation of the global's, under the
    *  name `name`, checking what it is called on first (`globalThisOf`). */
   const branded = (fn: Any, name: string): Any => {
     if (typeof fn !== 'function' || brandedFns.has(fn)) return fn;
-    const made = {
-      [name](this: Any, ...args: Any[]): Any {
-        return reflectApply(fn, globalThisOf(this), args);
-      },
-    }[name];
+    const made = PROMISED_GLOBALS.has(name)
+      ? {
+          [name](this: Any, ...args: Any[]): Any {
+            let self: Any;
+            try {
+              self = globalThisOf(this);
+            } catch (error) {
+              return rejectedOwn(error);
+            }
+            return reflectApply(fn, self, args);
+          },
+        }[name]
+      : {
+          [name](this: Any, ...args: Any[]): Any {
+            return reflectApply(fn, globalThisOf(this), args);
+          },
+        }[name];
     Object.defineProperty(made, 'length', { value: fn.length });
     brandedFns.add(made);
     return made;
@@ -8213,10 +8237,13 @@ export function installDom(
   };
   /** An interface's operations as Web IDL has them: enumerable, and those
    *  `required` names throwing a `TypeError` where they are called with
-   *  fewer arguments than that, their `length` that many. */
+   *  fewer arguments than that, their `length` that many. Those `promised`
+   *  names return a promise, which is rejected with whatever they would have
+   *  thrown (3.7.6, step 2.1.5). */
   const idlOperations = (
     Interface: Any,
     required: Record<string, number> = {},
+    promised: readonly string[] = [],
   ): void => {
     const proto = Interface.prototype;
     for (const key of Object.getOwnPropertyNames(proto)) {
@@ -8229,21 +8256,34 @@ export function installDom(
       const named = Interface.name;
       // what it is called on is held to the interface first, then what it
       // is called with to its arguments (Web IDL 3.7.6)
-      const value = {
-        [key](this: Any, ...args: Any[]): Any {
-          if (!(this instanceof Interface)) {
-            throw new TypeError(
-              `Failed to execute '${key}' on '${named}': Illegal invocation`,
-            );
-          }
-          if (args.length < n) {
-            throw new TypeError(
-              `Failed to execute '${key}' on '${named}': ${n} argument${n > 1 ? 's' : ''} required, but only ${args.length} present.`,
-            );
-          }
-          return reflectApply(own, this, args);
-        },
-      }[key];
+      const held = function (self: Any, args: Any[]): Any {
+        if (!(self instanceof Interface)) {
+          throw new TypeError(
+            `Failed to execute '${key}' on '${named}': Illegal invocation`,
+          );
+        }
+        if (args.length < n) {
+          throw new TypeError(
+            `Failed to execute '${key}' on '${named}': ${n} argument${n > 1 ? 's' : ''} required, but only ${args.length} present.`,
+          );
+        }
+        return reflectApply(own, self, args);
+      };
+      const value = promised.includes(key)
+        ? {
+            [key](this: Any, ...args: Any[]): Any {
+              try {
+                return held(this, args);
+              } catch (error) {
+                return rejectedOwn(error);
+              }
+            },
+          }[key]
+        : {
+            [key](this: Any, ...args: Any[]): Any {
+              return held(this, args);
+            },
+          }[key];
       Object.defineProperty(value, 'length', {
         value: hasOwn.call(required, key) ? required[key] : own.length,
       });
@@ -15006,6 +15046,9 @@ export function installDom(
           typeof arg === 'object' &&
           (arg.block !== undefined || arg.inline !== undefined)
         ),
+        undefined,
+        !!(arg && typeof arg === 'object') &&
+          str(arg.container ?? 'all') === 'nearest',
       );
     }
     /** WebKit's, which Chrome and Firefox have and pages call: nothing
@@ -15031,6 +15074,13 @@ export function installDom(
       /** Whether the page named the alignment, which no snap area's own
        *  lines it up over. */
       named = false,
+      /** What is brought into view in place of this element, a frame: part
+       *  of its document's viewport, from its content box's corner. */
+      part?: number[],
+      /** Whether the nearest scroll container around it alone is scrolled,
+       *  as `container: 'nearest'` asks (CSSOM View 7.1), and nothing past
+       *  its document's viewport where it has none. */
+      nearest = false,
     ): void {
       // what a `content-visibility: auto` element skips is laid out to be
       // scrolled to, and the element relevant to the user (CSS Containment
@@ -15088,10 +15138,15 @@ export function installDom(
       // `scroll-margin`, in the scrollport inset by the container's
       // `scroll-padding` (CSS Scroll Snap 1, 6.1 and 6.2), each read once
       // there is a container to scroll
-      const insets = (port: Any): number[] =>
-        String(call('scrollInsets', this._id, port ? port._id : undefined))
+      const insets = (port: Any): number[] => {
+        const all = String(
+          call('scrollInsets', this._id, port ? port._id : undefined),
+        )
           .split(',')
           .map(Number);
+        // the margins are the frame's, and none of what is in it
+        return part ? [0, 0, 0, 0, ...all.slice(4)] : all;
+      };
       // what a container further out lines up is the element as the scroll
       // containers it has come through show it, their scrollports clipping
       // its border box, as Chromium has it — the whole of it where they
@@ -15151,8 +15206,23 @@ export function installDom(
       // lines it up where they leave it
       let pendX = 0;
       let pendY = 0;
-      const moved = (r: number[] | null): number[] | null =>
-        r && (pendX || pendY) ? [r[0] - pendX, r[1] - pendY, r[2], r[3]] : r;
+      const moved = (r: number[] | null): number[] | null => {
+        if (r && part) {
+          const cs = getComputedStyle(this);
+          r = [
+            r[0] +
+              this.clientLeft +
+              (parseFloat(cs.paddingLeft) || 0) +
+              part[0],
+            r[1] + this.clientTop + (parseFloat(cs.paddingTop) || 0) + part[1],
+            part[2],
+            part[3],
+          ];
+        }
+        return r && (pendX || pendY)
+          ? [r[0] - pendX, r[1] - pendY, r[2], r[3]]
+          : r;
+      };
       // the element a snap container lines up as its `scroll-snap-align`
       // says: a scroll into view's, and not the focus's, which comes to
       // rest at the snap position nearest where it brought the element, as
@@ -15206,6 +15276,7 @@ export function installDom(
           smoothScroll(at, [s[0], s[1]], [toX, toY], (x, y, last) =>
             call('scrollElement', at._id, x, y, last ? lined : undefined),
           );
+          if (nearest) return;
           continue;
         }
         smoothRuns.delete(at);
@@ -15216,17 +15287,44 @@ export function installDom(
           byY ? s[1] + byY : undefined,
           lined,
         );
+        if (nearest) return;
       }
       // the axes a scroll of the viewport moves it on: none for what is
       // fixed to it, and for a fixed box that follows its anchor, those
       const moves = String(call('atViewport', this._id) ?? 'xy');
-      if (!moves) return;
       const r = shown(moved(target()));
       if (!r) return;
       // the viewport of the document it is in: a frame's of this realm's,
       // which its own view scrolls, where it is not this one's
       const own = this.ownerDocument;
       const v = own === document ? viewport() : frameViewport(own);
+      // and on through the frame the document is in, of its origin, whose
+      // own document's containers line up what its viewport comes to show
+      // of the element (CSSOM View 7.1, "scroll a target into view")
+      const onward = (sx: number, sy: number): void => {
+        if (nearest) return;
+        const frame =
+          own === document
+            ? frameElementNow()
+            : wrap(Number(call('frameElement', own._id)));
+        if (typeof frame?._intoView !== 'function') return;
+        const x = r[0] - sx;
+        const y = r[1] - sy;
+        const x1 = Math.max(0, x);
+        const y1 = Math.max(0, y);
+        const x2 = Math.min(v.width, x + r[2]);
+        const y2 = Math.min(v.height, y + r[3]);
+        const seen = x2 >= x1 && y2 >= y1;
+        frame._intoView(
+          block,
+          inline,
+          quiet,
+          behavior,
+          false,
+          seen ? [x1, y1, x2 - x1, y2 - y1] : [x, y, r[2], r[3]],
+        );
+      };
+      if (!moves) return onward(v.scrollX, v.scrollY);
       const [mt, mr, mb, ml, pt, pr, pb, pl] = insets(null);
       const how = axes(own.documentElement);
       let byX = place(
@@ -15243,7 +15341,16 @@ export function installDom(
       );
       if (!moves.includes('x')) byX = 0;
       if (!moves.includes('y')) byY = 0;
-      if (quiet && !byX && !byY) return;
+      if (quiet && !byX && !byY) return onward(v.scrollX, v.scrollY);
+      const page = own.documentElement;
+      const pageX = own === document ? pageScrollX(v) : v.scrollX;
+      const pageY = own === document ? pageScrollY(v) : v.scrollY;
+      if (page && scrollsSmoothly(page, behavior) && (byX || byY)) {
+        page._scrollTo(pageX + byX, pageY + byY, false, behavior);
+        // lined up where the glide is going
+        return onward(v.scrollX + byX, v.scrollY + byY);
+      }
+      if (page) smoothRuns.delete(page);
       if (own !== document) {
         call(
           'viewScrollTo',
@@ -15252,20 +15359,9 @@ export function installDom(
           undefined,
           lined,
         );
-        return;
-      }
-      const page = document.documentElement;
-      if (page && scrollsSmoothly(page, behavior) && (byX || byY)) {
-        page._scrollTo(
-          pageScrollX(v) + byX,
-          pageScrollY(v) + byY,
-          false,
-          behavior,
-        );
-        return;
-      }
-      if (page) smoothRuns.delete(page);
-      call('scrollTo', pageScrollX(v) + byX, pageScrollY(v) + byY, lined);
+      } else call('scrollTo', pageX + byX, pageY + byY, lined);
+      const now = own === document ? viewport() : frameViewport(own);
+      onward(now.scrollX, now.scrollY);
     }
     /** A shadow root `<Html>` draws, as it draws a declarative one: the
      *  host's boxes are the tree's, with the host's children in its
@@ -22253,6 +22349,13 @@ export function installDom(
           streams,
           streamOuts.map((out) => out.kind),
           streamWires,
+          (value: Any) => {
+            try {
+              return serializeClone(value);
+            } catch {
+              return null;
+            }
+          },
         );
       } catch (error) {
         for (const out of outs) out.abort();
@@ -29539,7 +29642,8 @@ export function installDom(
       if (!m) continue;
       const seconds =
         Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3]);
-      if (Number.isFinite(seconds) && seconds > 0) {
+      // a page's own seek goes before its URL's
+      if (Number.isFinite(seconds) && seconds > 0 && !(ask.startAt > 0)) {
         ask.time = seconds;
         ask.startAt = seconds;
       }
@@ -29857,7 +29961,10 @@ export function installDom(
     mediaDelay(el, false);
     mediaLazyForget(el);
     ask.poster = true;
-    ask.startAt = 0;
+    // where a page sought before it had anything to play is where it starts
+    // (4.8.11.5, "default playback start position"), and where the media it
+    // had started is not
+    if (network !== 0) ask.startAt = 0;
     // what was current of its cues exits with what it played
     if (network !== 0) textTracksOf?.timeMarchesOn(el, false);
     const load = ask.load;
@@ -48686,6 +48793,10 @@ export function installDom(
    *  that realm says a frame, an audio data or a chunk of its own is, as
    *  `partsOf` has it, or null for what is none. */
   let foreignCodecs: ((value: Any) => Any) | null = null;
+  /** And any other platform object of that realm's, none of this one's
+   *  classes: serialized there (`serializeClone`), or null for what nothing
+   *  serializes. */
+  let foreignCloned: ((value: Any) => string | null) | null = null;
   /** The most of a page's own buffer a module keeps a copy of (`compiled`):
    *  one larger is posted nowhere, rather than held twice. */
   const WASM_KEPT = 16 * 1024 * 1024;
@@ -49006,10 +49117,17 @@ export function installDom(
     } else if (tag === 'Object') {
       out = {};
     } else {
-      throw new DOMException(
-        `${tag} object could not be cloned.`,
-        'DataCloneError',
-      );
+      // a blob, an image's data or a key of the realm that posted it
+      const text = foreignCloned?.(value);
+      if (typeof text !== 'string') {
+        throw new DOMException(
+          `${tag} object could not be cloned.`,
+          'DataCloneError',
+        );
+      }
+      out = deserializeClone(text);
+      seen.set(value, out);
+      return out;
     }
     seen.set(value, out);
     if (Array.isArray(value) || tag === 'Object') {
@@ -51062,6 +51180,41 @@ export function installDom(
    *  redirects (`__workerUrl`). */
   let relocate: (url: string) => void = () => {};
 
+  /** The members of `WorkerGlobalScope` and of the mixin it includes,
+   *  `WindowOrWorkerGlobalScope`, which a worker's global inherits. */
+  const WORKER_SCOPE_MEMBERS = [
+    'self',
+    'location',
+    'navigator',
+    'importScripts',
+    'fonts',
+    'onerror',
+    'onlanguagechange',
+    'onoffline',
+    'ononline',
+    'onrejectionhandled',
+    'onunhandledrejection',
+    'origin',
+    'isSecureContext',
+    'crossOriginIsolated',
+    'reportError',
+    'btoa',
+    'atob',
+    'setTimeout',
+    'clearTimeout',
+    'setInterval',
+    'clearInterval',
+    'queueMicrotask',
+    'createImageBitmap',
+    'structuredClone',
+    'fetch',
+    'indexedDB',
+    'performance',
+    'scheduler',
+    'caches',
+    'crypto',
+    'trustedTypes',
+  ];
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
@@ -51819,6 +51972,7 @@ export function installDom(
     report: (error: Any) => report(error),
     handlerProperty,
     idlAttributes,
+    idlOperations,
     setHandler: (target: Any, type: string, fn: Any) =>
       setHandler(target, type, fn),
     heard: (target: Any, type: string) => heard(target, type),
@@ -51881,6 +52035,7 @@ export function installDom(
     responseFrom,
     requestFrom,
     idlAttributes,
+    idlOperations,
     get AbortController() {
       return AbortController;
     },
@@ -61887,6 +62042,10 @@ export function installDom(
    *  realm's to hand over. Another origin's `download` says nothing, as a
    *  browser takes it, or a link could name any file it likes. */
   const downloadLink = (anchor: Any): boolean => {
+    // a sandboxed document saves nothing without `allow-downloads` (HTML
+    // 4.6.5, "allowed to download"), whoever clicks its link
+    const doc = anchor.ownerDocument;
+    if (doc && call('downloadsSandboxed', doc._id) === true) return false;
     const href = str(anchor.href);
     let foreign = false;
     try {
@@ -75514,6 +75673,16 @@ export function installDom(
     workerRealm = !shared;
     // and what it defined checks what it is called on, as the window's did
     brandGlobal();
+    // what `WorkerGlobalScope` has, its own and `WindowOrWorkerGlobalScope`'s,
+    // is its prototype's: only the members of an interface that is `[Global]`,
+    // as a worker's own is and this one is not, are the global object's own
+    // (Web IDL 3.7.6 and 3.7.7; WPT's fetch-on-the-right-interface)
+    for (const key of WORKER_SCOPE_MEMBERS) {
+      const d = Object.getOwnPropertyDescriptor(G, key);
+      if (!d || !d.configurable) continue;
+      Object.defineProperty(WorkerGlobalScope.prototype, key, d);
+      delete (G as Any)[key];
+    }
     // which the host's entries are told by (`DomHost.clockFrom`)
     return clockFrom;
   });
@@ -76825,6 +76994,9 @@ export function installDom(
     /** Its `opener`, where it is the window this realm's frames are in;
      *  null else. */
     opener?: () => Any;
+    /** What `close()` does of it (HTML 7.2.2.3): nothing for a frame's
+     *  window, which no script closes. */
+    close?: () => void;
   }): Any => {
     const blocked = (): Any =>
       new DOMException(
@@ -76850,7 +77022,9 @@ export function installDom(
       get opener() {
         return opts.opener?.() ?? null;
       },
-      close() {},
+      close() {
+        opts.close?.();
+      },
       focus() {},
       blur() {},
     };
@@ -76959,6 +77133,9 @@ export function installDom(
         up: (key, self) => (key === 'top' ? topWindow : (aboveParent ?? self)),
         // where it is the top, the window that opened it
         opener: () => (topWindow === window ? topOpener() : null),
+        close: () => {
+          if (topWindow === window) call('closeTop');
+        },
       });
       aboveParent = null;
       parentLink = { global: null, window, frame };
@@ -77060,6 +77237,7 @@ export function installDom(
         length: () => Number(call('topFrames')),
         up: (_key, self) => self,
         opener: topOpener,
+        close: () => void call('closeTop'),
       });
     }
     topWindow = window;
@@ -77176,6 +77354,7 @@ export function installDom(
       streams?: Any,
       streamKinds?: Any,
       streamWires?: Any,
+      clonedOf?: Any,
     ) => {
       const across = realmAcross(Number(from));
       const seen = new Map<Any, Any>();
@@ -77225,6 +77404,8 @@ export function installDom(
       // of this one's agent cluster
       const before = foreignWasm;
       const beforeCodecs = foreignCodecs;
+      const beforeCloned = foreignCloned;
+      foreignCloned = typeof clonedOf === 'function' ? clonedOf : null;
       foreignWasm = typeof wasmOf === 'function' ? wasmOf : null;
       foreignCodecs = typeof codecsOf === 'function' ? codecsOf : null;
       let data: Any;
@@ -77233,6 +77414,7 @@ export function installDom(
       } finally {
         foreignWasm = before;
         foreignCodecs = beforeCodecs;
+        foreignCloned = beforeCloned;
       }
       tellMessage(data, str(origin), from, ports);
     },

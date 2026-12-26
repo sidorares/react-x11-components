@@ -3536,6 +3536,31 @@ const sandboxed = (tokens: string, code: string): string =>
     document.body.append(frame);
   `);
 
+test('a frame of a window a page opened closes it with top.close() only where its sandbox lets it send the top elsewhere', async () => {
+  // HTML 7.2.2.3; WPT's sandbox-top-close
+  const s = await scene(
+    page(`
+      const closes = (sandbox) => new Promise((go) => {
+        const popup = window.open('about:blank');
+        addEventListener('message', () => go(popup.closed), { once: true });
+        const frame = popup.document.createElement('iframe');
+        frame.sandbox = sandbox;
+        frame.srcdoc = \`<script>
+          window.top.close(); parent.opener.postMessage('done', '*');
+        <\\/script>\`;
+        popup.document.body.append(frame);
+      });
+      (async () => console.log('closed', [
+        await closes('allow-scripts'),
+        await closes('allow-scripts allow-top-navigation'),
+      ].join()))();
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('closed'), 'false,true');
+});
+
 /** A plain `<a>` and how a script follows it, which has no opener. */
 const clickBlank = (to: string, rel = ''): string => `{
   const a = document.createElement('a');
