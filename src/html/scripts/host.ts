@@ -13338,6 +13338,22 @@ export class DomHost {
         );
       },
     ],
+    // a document's loading stopped (`window.stop()`): the navigations of its
+    // frames still loading are aborted, and each keeps the document it has
+    // (HTML 7.4.2.4, "abort a document and its descendants"; WPT's
+    // iframe-initially-empty-is-updated)
+    [
+      'stopFrames',
+      function (op, a, b, c, d) {
+        const doc = this._node(Number(a));
+        for (const frame of [...this._framesLoading]) {
+          if (this._ownerOf(frame) !== doc) continue;
+          this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
+          this._frameDone(frame);
+        }
+        return null;
+      },
+    ],
     // the referrer policy of a document of this tree's, which a frame's
     // session reads of the one it leaves (HTML 7.2.6.5): one the realm
     // holds already, whose `<meta>` it could read itself
