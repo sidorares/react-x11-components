@@ -5,6 +5,7 @@
 // kept as it was written, as it always was here, so a value a page sets and
 // reads back is never lost to a grammar this has not got.
 
+import { clampComposed, clampLonghands } from './line-clamp.js';
 import { maskComposed, maskLonghands, maskTakes } from './mask-shorthand.js';
 import {
   backgroundComposed,
@@ -1160,6 +1161,18 @@ export function specifiedValue(
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     return parseTextTransform(word) ?? null;
   }
+  // a shorthand of `max-lines`, `block-ellipsis` and `continue`, as they
+  // serialize it
+  if (name === 'line-clamp' || name === '-webkit-line-clamp') {
+    if (CSS_WIDE.test(value.trim().toLowerCase())) return undefined;
+    const longhands = clampLonghands(name, value);
+    return longhands
+      ? clampComposed(name, (n) => {
+          const found = longhands.find(([longhand]) => longhand === n);
+          return found?.[1] ?? null;
+        })
+      : null;
+  }
   // CSS Inline 3, 5: each as it computes, and the shorthand as its
   // longhands serialize it
   if (
@@ -1875,6 +1888,8 @@ export function expandShorthand(
   if (grid) return grid;
   const align = alignLonghands(name, value, specifiedValue);
   if (align) return align;
+  const clamp = clampLonghands(name, value);
+  if (clamp !== undefined) return clamp;
   if (name === 'size') {
     const v = value.trim();
     const sides = CSS_WIDE.test(v.toLowerCase())
@@ -2071,6 +2086,8 @@ export function composeShorthand(
   if (grid !== null) return grid;
   const align = alignShorthand(name, longhand);
   if (align !== null) return align;
+  const clamp = clampComposed(name, longhand);
+  if (clamp !== null) return clamp;
   const list = listStyleShorthand(name, longhand);
   if (list !== null) return list;
   if (name === 'size') {

@@ -10714,7 +10714,7 @@ export function textOverflowMarkOf(value: string): string | null {
  *  string, what it draws and how it computes, or null for none of them.
  *  `auto`, its name for `ellipsis` before, is read as it is, since a WPT
  *  test still writes it (discard-multicol-002). */
-function readBlockEllipsis(
+export function readBlockEllipsis(
   value: string,
 ): { on: boolean; mark: string; text: string } | null {
   const lower = value.toLowerCase();
