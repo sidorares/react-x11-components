@@ -3396,6 +3396,8 @@ in them and no other tree; and `document.timeline` answers from the realm's
 animations. Under `animate={false}` one that fills
 forwards is drawn at its end and any other not at all, as a CSS animation
 at rest is.
+A frame's document that has no script of its own lists its own the same way,
+and a page seeks, pauses and cancels them, on `contentDocument.timeline`.
 
 **A CSS animation is a `CSSAnimation` in `getAnimations()`** (CSS
 Animations 2, 4.1), listed before a script's, in its element's tree order

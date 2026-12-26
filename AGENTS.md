@@ -14299,6 +14299,17 @@ box is written at (`_frameViewportAbove`), never the window's: the root of a
 quirks-mode frame fills its viewport, so its first layout was the window
 tall, and its pane drew a scroll bar for it.
 
+**A CSS animation or transition of a frame's document runs in the view that
+draws the frame**, and a page with no realm of its own there holds its object
+all the same. What the page lists of a document or an element is asked of the
+view that draws it (`_cssListed`), which notes whose each run is, and what it
+does to one by its key goes back there (`_cssView`): **anything new a page can
+do to a run by its key goes through `_cssView`**, or it is done to the page's
+own timeline, which has never heard of it. And a frame's computed style, which
+is a cascade's of the host's own with nothing running, takes from the view what
+an animation or a transition sets on the element or around it
+(`animatedAround`).
+
 **A frame's document is told the reader prefers its element's colour
 scheme** (`RootLook.preferredScheme`, `frameSchemeOf`, CSS Color Adjust 1,
 2.3): the `<iframe>`'s used scheme where its `color-scheme` or the page's
