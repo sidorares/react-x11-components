@@ -412,6 +412,7 @@ import {
   TEXT_SHIFTS,
   TRANSITION_IMAGES,
   TRANSITION_KEYS,
+  UNDRAWN_MARKERS,
   TRANSITION_STYLES,
   anonymousMade,
   awaitedIntrinsics,
@@ -2060,7 +2061,7 @@ export class HtmlViewNode extends Node {
     if (pseudo === 'marker') {
       const box = this._boxOf(tree, el);
       const marker = box?.marker;
-      if (!marker) return UNRENDERED;
+      if (!marker) return (box && UNDRAWN_MARKERS.get(box)) ?? UNRENDERED;
       return marker.style && marker.style !== box.style ? marker.style : null;
     }
     if (
@@ -25257,6 +25258,17 @@ export class HtmlViewNode extends Node {
     );
   }
 
+  /** The style of a list item's `::marker` that its rules give it, drawn
+   *  or not; undefined where none reaches it. */
+  private _markerStyleOf(
+    tree: BoxTree,
+    el: Element,
+  ): ComputedStyle | undefined {
+    const box = this._boxOf(tree, el);
+    if (!box) return undefined;
+    return box.marker?.style ?? UNDRAWN_MARKERS.get(box);
+  }
+
   /** The style of an element's `::before` or `::after` that has no box,
    *  its rules' and its animations', or undefined where it generates none. */
   private _unboxedPseudo(
@@ -25359,7 +25371,7 @@ export class HtmlViewNode extends Node {
         order.set(el, (order.get(root) ?? 0) + i / (all.size + 1));
       }
     }
-    const PSEUDO_ORDER = ['', 'marker', 'before', 'after'];
+    const PSEUDO_ORDER = ['', 'marker', 'before', 'backdrop', 'after'];
     const listed = this._timeline
       .cssAnimations()
       .filter((a) => !this._shapeMotion.isCopy(a.el))
@@ -25417,7 +25429,11 @@ export class HtmlViewNode extends Node {
           : a.pseudo === 'before' || a.pseudo === 'after'
             ? (generatedStyle(this._pseudoBoxOf(tree, el, a.pseudo)) ??
               this._unboxedPseudo(el, a.pseudo))
-            : transitionBoxes.get(a)?.style;
+            : a.pseudo === 'backdrop'
+              ? this._backdropOf(tree, el)?.style
+              : a.pseudo === 'marker'
+                ? this._markerStyleOf(tree, el)
+                : transitionBoxes.get(a)?.style;
       if (!style) continue;
       const lists = style.animations;
       const i = a.index;
@@ -25560,7 +25576,7 @@ export class HtmlViewNode extends Node {
     if (!tree) return [];
     const order = new Map<object, number>();
     for (const el of tree.styles.keys()) order.set(el, order.size);
-    const PSEUDO_ORDER = ['', 'marker', 'before', 'after'];
+    const PSEUDO_ORDER = ['', 'marker', 'before', 'backdrop', 'after'];
     const within = (el: Element): boolean => {
       if (!element || el === element) return true;
       if (!subtree) return false;
