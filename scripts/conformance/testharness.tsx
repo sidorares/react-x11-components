@@ -143,6 +143,8 @@ import type {
 } from '../../src/html/index.js';
 import './wpt-hosts.js';
 import { mkdtempSync } from 'node:fs';
+import { oneFrameAtATime } from './one-frame.js';
+import type { FrameNode } from './one-frame.js';
 import { fuzzyOf } from './fuzzy.js';
 import { rootWaits } from './reftest-wait.js';
 import { isCrashtestName } from './test-kind.js';
@@ -1438,6 +1440,8 @@ async function show(element: React.ReactElement | null): Promise<void> {
             height: HEIGHT,
             fonts: FONTS,
           });
+    const { windowNode } = harness as { windowNode?: unknown };
+    if (windowNode) oneFrameAtATime(windowNode as FrameNode);
     // the in-process server has no platform codecs, so a page's peer
     // connections would offer no H.264, which WPT's WebRTC tests and Interop
     // 2026 count: react-x11/test's codecs stand in for VideoToolbox, Annex-B
