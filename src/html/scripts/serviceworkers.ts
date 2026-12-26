@@ -417,6 +417,16 @@ export function installServiceWorkers(
       return (this._push ??= new PushManager(KEY, this));
     }
     update(): Any {
+      // no worker updates itself while it installs (Service Workers 1,
+      // 3.2.6, step 4)
+      if (self !== null && self.worker._state === 'installing') {
+        return rejected(
+          new DOMException(
+            "Failed to execute 'update' on 'ServiceWorkerRegistration': The worker is installing.",
+            'InvalidStateError',
+          ),
+        );
+      }
       return ask({ op: 'update', registration: this._id }).then((answer: Any) =>
         registrationOf(answer.registration),
       );
@@ -574,7 +584,7 @@ export function installServiceWorkers(
       try {
         script = new D.URL(`${url}`, base);
         scope =
-          options?.scope === undefined || options.scope === null
+          options?.scope === undefined
             ? new D.URL('./', script.href)
             : new D.URL(`${options.scope}`, base);
       } catch {

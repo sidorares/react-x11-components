@@ -1091,6 +1091,106 @@ test("a worker's addAll hands each body to the host as it comes, so what it cach
   assert.equal(await page.text('out'), `${PARTS} ${SIZE} true`);
 });
 
+test("a worker's scripts are fetched as Service Workers 1 has them: past the HTTP cache by updateViaCache, an import from a data: URL or through a redirect, and none that a redirect or another origin's Service-Worker-Allowed brought", async (t) => {
+  // WPT's import-scripts-data-url, registration-updateviacache,
+  // registration-scope-module-static-import, update-import-scripts,
+  // update-not-allowed, register-default-scope, registration-security-error
+  // and Service-Worker-Allowed-header
+  const fresh = { 'cache-control': 'max-age=1000' };
+  const worker = (version: string) => `
+    importScripts('data:text/javascript,var fromData = "data"', '/moved.js', '/lib.js');
+    var updating;
+    self.oninstall = function (e) {
+      self.skipWaiting();
+      e.waitUntil(registration.update().then(
+        function () { updating = 'updated'; },
+        function (err) { updating = err.name; }));
+    };
+    self.onfetch = function (e) {
+      if (new URL(e.request.url).pathname === '/made') {
+        e.respondWith(new Response(['${version}', fromData, moved, lib, updating].join(' ')));
+      }
+    };`;
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': ANSWERED,
+      '/sw.js': ['text/javascript', worker('one'), fresh],
+      '/moved.js': ['redirect', '/far.js'],
+      '/far.js': 'var moved = "moved";',
+      '/lib.js': ['text/javascript', 'var lib = "first";', fresh],
+      '/scope/sw.js': ['text/javascript', 'importScripts("/there.js");'],
+      '/there.js': 'self.there = true;',
+      '/scope/moved.js': ['redirect', '/scope/sw.js'],
+      '/scope/allowed.js': [
+        'text/javascript',
+        '',
+        { 'service-worker-allowed': 'http://127.0.0.1/scope/' },
+      ],
+      '/update': `<!doctype html><p id="out"></p><script>
+        var said = [];
+        function refused(url, options) {
+          return navigator.serviceWorker.register(url, options).then(
+            function () { said.push('registered'); },
+            function (err) { said.push(err.name); });
+        }
+        navigator.serviceWorker.getRegistration('/').then(function (reg) {
+          return reg.update();
+        }).then(function () { return refused('/scope/moved.js'); })
+          .then(function () { return refused('/scope/allowed.js'); })
+          .then(function () { return refused('/scope/sw.js', { scope: null }); })
+          .then(function () {
+            return navigator.serviceWorker.register('/scope/sw.js', { updateViaCache: 'none' });
+          }).then(function (reg) {
+            var first = reg.installing;
+            return new Promise(function (go) {
+              first.onstatechange = function () { if (first.state === 'activated') go(); };
+            }).then(function () { return fetch('/gone'); })
+              .then(function () { return reg.update(); })
+              .then(function () { said.push('gone ' + !!reg.installing); });
+          }).then(function () {
+            document.getElementById('out').textContent = said.join(', ');
+          });
+        </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'one data moved first InvalidStateError',
+    page.logs.join('\n'),
+  );
+  cleanup();
+
+  // both new on the server and fresh in the cache: the main script is asked
+  // for again and its import is not. And an import that is there no more is
+  // no new worker
+  site.pages.set('/sw.js', ['text/javascript', worker('two'), fresh]);
+  site.pages.set('/lib.js', ['text/javascript', 'var lib = "second";', fresh]);
+  const gone = site.pages.get.bind(site.pages);
+  site.pages.get = (path) => {
+    if (path === '/gone') site.pages.delete('/there.js');
+    return gone(path);
+  };
+  const update = await show(site.url('/update'), network, keeper);
+  assert.equal(
+    await update.text('out'),
+    'SecurityError, SecurityError, SecurityError, gone false',
+    update.logs.join('\n'),
+  );
+  cleanup();
+  const after = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await after.text('out'),
+    'two data moved first InvalidStateError',
+    after.logs.join('\n'),
+  );
+});
+
 test('a worker with nothing to do gives its thread up, and comes back for what it hears', async (t) => {
   const site = await serve(
     {
