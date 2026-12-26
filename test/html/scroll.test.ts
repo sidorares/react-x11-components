@@ -22,7 +22,7 @@ import {
 } from 'react-x11/keysyms';
 import type { DrawnNode } from 'react-x11';
 
-import { Html } from '../../src/html/index.js';
+import { Html, removeNode } from '../../src/html/index.js';
 import { useHtmlHandle } from '../../src/index.js';
 import { snapClock } from '../../src/html/node.js';
 import { holdClock } from '../held-clock.js';
@@ -1293,6 +1293,49 @@ test('a scroll that brings an area into view lines it up as its scroll-snap-alig
     140,
     'a scroll to a place is where it asked',
   );
+});
+
+test('a scroll key scrolls the list whose pressed row went, or what is around a list that went', async () => {
+  // where the press was is where the keys start from, whatever became of
+  // what was pressed (WPT's css-overflow/keyboard-scroll): the page scrolled
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}.s{height:100px;overflow:auto}' +
+      '.t{height:1000px}</style>' +
+      '<div id="outer" class="s"><div id="inner" class="s">' +
+      '<p id="row" style="margin:0">a row</p><div class="t"></div></div>' +
+      '<div class="t"></div></div><div class="t"></div>',
+    300,
+    400,
+    { animate: false },
+  );
+  const press = async () => {
+    const at = {
+      dx: 20 - node.abs.width / 2,
+      dy: 10 - node.abs.height / 2,
+    };
+    await act(async () => {
+      fireEvent.mouseDown(node as unknown as DrawnNode, at);
+      fireEvent.mouseUp(node as unknown as DrawnNode, at);
+    });
+  };
+  const take = async (id: string) => {
+    const gone = el(node, id);
+    const target = gone.parent as typeof gone;
+    removeNode(gone);
+    await act(async () =>
+      node.touchDocument([
+        { type: 'childList', target, addedNodes: [], removedNodes: [gone] },
+      ]),
+    );
+  };
+  await press();
+  await take('row');
+  await userEvent.key(XK_DOWN);
+  assert.equal(node.scrollStateOf(el(node, 'inner'))?.y, 40, 'the list');
+  await take('inner');
+  await userEvent.key(XK_DOWN);
+  assert.equal(node.scrollStateOf(el(node, 'outer'))?.y, 40, 'around it');
+  assert.equal(paneOf(node).scrollY, 0, 'and never the page');
 });
 
 test('the viewport snaps under the scroll keys and the wheel where the root makes it a snap container', async (t) => {
