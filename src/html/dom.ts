@@ -1024,6 +1024,7 @@ export function imageUrlOf(el: Element): string | undefined {
     const href = svgImageHref(el);
     return href ? corsKeyed(href, imageCors(el)) : undefined;
   }
+  if (tag === 'use') return useDocumentUrl(el);
   const src = attr(el, 'src');
   return src && tag === 'img' ? corsKeyed(src, imageCors(el)) : src;
 }
@@ -1046,6 +1047,16 @@ export function feImageUrlOf(el: Element): string | undefined {
  *  namespace. */
 export function isSvgImage(el: Element): boolean {
   return el.namespace === SVG_NS && tagOf(el) === 'image';
+}
+
+/** The document a drawing's `<use>` names an element of, where that is not
+ *  its own: asked for as the `<use>` goes in, and `load` or `error` fired at
+ *  it once that is settled (SVG 2, 5.6 and 15.9). */
+export function useDocumentUrl(el: Element): string | undefined {
+  if (tagOf(el) !== 'use') return undefined;
+  const href = svgImageHref(el)?.trim();
+  const hash = href ? href.indexOf('#') : -1;
+  return hash > 0 && hash < href!.length - 1 ? href!.slice(0, hash) : undefined;
 }
 
 /** What an SVG `<image>` shows: its `href`, or SVG 1.1's `xlink:href`
@@ -3728,6 +3739,8 @@ function scanElements(
       }
     } else if (tag === 'feimage' && feImageUrlOf(el)) {
       facts.resources.push(el);
+    } else if (tag === 'use' && useDocumentUrl(el)) {
+      facts.resources.push(el);
     } else if (tag === 'svg') {
       if (!inDrawing(el)) facts.drawings.push(el);
     } else if (shadow) {
@@ -3798,6 +3811,11 @@ function changesFacts(changes: readonly HtmlChange[]): boolean {
         if (name === 'type' || name === 'src') return true;
         continue;
       }
+      // and of a `<use>`, the document it names an element of
+      if (tag === 'use') {
+        if (/^(?:xlink:)?href$/i.test(change.attributeName)) return true;
+        continue;
+      }
       if (FACT_TAGS.has(tag)) return true;
       continue;
     }
@@ -3838,6 +3856,7 @@ function holdsFacts(node: AnyNode): boolean {
     if (FACT_TAGS.has(tag) || tag === 'source' || SHADOW_ROOTS.has(el)) {
       return true;
     }
+    if (tag === 'use' && useDocumentUrl(el)) return true;
     for (const child of el.children) if (isElement(child)) stack.push(child);
   }
   return false;

@@ -11584,6 +11584,10 @@ icon a sprite draws stayed empty. What the named element names is read from
 its own document in turn (`externalDocuments`), so **anything that lists what a
 drawing needs of other documents follows the elements it names there**, or a
 symbol that `<use>`s another file's draws without it.
+**And a `<use>` is an image element to what asks and tells**
+(`useDocumentUrl`, through `imageUrlOf`): the scan asks for its document as it
+goes in (`_askUse`) and `_watchImage` tells its `load` or `error`, which are the
+document's a page may read and not any image's (`_imageOutcome`).
 
 **A `url()` of another document's element in a `fill`, a `stroke`, a
 `clip-path`, a `filter`, a `marker` or a `mask` is a `<use>`'s sprite again**

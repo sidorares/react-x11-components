@@ -18431,6 +18431,16 @@ export class DomHost {
         this._imageDrawn(target)?.askImage?.(target);
         this._imageUpdateOwed(target);
       }
+      // and a `<use>`'s, which asks for the document it names an element of
+      // while it is in one (SVG 2, 5.6)
+      if (
+        (name === 'href' || name === 'xlink:href') &&
+        target instanceof Element &&
+        tagOf(target) === 'use' &&
+        this._inDocument(target)
+      ) {
+        this._imageDrawn(target)?.askImage?.(target);
+      }
       // a `<source>` before an `<img>` in a `<picture>` says which image it
       // shows, so its attributes are the `<img>`'s relevant mutations too
       // (HTML 4.8.4.3.8), connected or not
