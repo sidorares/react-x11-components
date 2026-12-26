@@ -122,12 +122,16 @@ import {
   updatePositionVisibility,
   scrollStateOf,
   scrolledBy,
+  settleBars,
+  takeGutter,
+  takeViewportGutter,
   ownScroll,
   viewportOf,
   wantedScroll,
   wantedScrollTop,
 } from './scroll.js';
 import type { ScrollOffset, Viewport } from './scroll.js';
+import { gutters } from './gutters.js';
 import type { Matrix, Placed } from '../css/transform.js';
 import {
   affineOf,
@@ -253,6 +257,7 @@ import {
   combinedMarkerRun,
   advanceOf,
   fontOf,
+  TAB_ORIGINS,
 } from './inline.js';
 import type {
   DocumentRun,
@@ -268,7 +273,7 @@ import {
   svgShapeSubpaths,
 } from '../css/motion.js';
 import type { TextRun } from '../../richtext/index.js';
-import { forgetGridItem } from './css-grid.js';
+import { forgetGridItem, subgridsColumns } from './css-grid.js';
 import {
   columnLines,
   forgetMaxContent,
@@ -2049,21 +2054,39 @@ export function layoutDocument(
       above,
       seenAt,
     ] as const;
-    const result = layoutDocumentPass(...args);
+    let result = layoutDocumentPass(...args);
     const moved = stripReach.settle();
-    if (!moved.length) return result;
-    // laid out again, what it holds as much as the container: a block a
-    // layout keeps hands on none of the positioned boxes in it
-    const up = new Set<Box>();
-    for (const box of moved) forgetSizesIn(box, up);
-    const again = layoutDocumentPass(...args);
-    stripReach.settle();
-    return again;
+    if (moved.length) {
+      // laid out again, what it holds as much as the container: a block a
+      // layout keeps hands on none of the positioned boxes in it
+      const up = new Set<Box>();
+      for (const box of moved) forgetSizesIn(box, up);
+      result = layoutDocumentPass(...args);
+      stripReach.settle();
+    }
+    // The bars an `auto` box shows are of what it holds, which only a
+    // layout says, so where one comes or goes the document is laid out
+    // again with it: each time for the boxes in the ones the time before
+    // changed, and one goes only the first time, so that none goes on
+    // coming and going (`settleBars`).
+    for (let i = 0; tree.classicBars && i < BAR_PASSES; i += 1) {
+      const drops = i === 0 && !tree.classicBars.keeps;
+      const barred = settleBars(tree, result, viewportHeight, drops);
+      if (barred === null) break;
+      const up = new Set<Box>();
+      for (const box of barred) forgetSizesIn(box, up);
+      result = layoutDocumentPass(...args);
+      stripReach.settle();
+    }
+    return result;
   } finally {
     stripReach.decided = outer.decided;
     stripReach.reached = outer.reached;
   }
 }
+
+/** How many times a layout is done again for the scrollbars it changed. */
+const BAR_PASSES = 6;
 
 function layoutDocumentPass(
   tree: BoxTree,
@@ -2088,6 +2111,16 @@ function layoutDocumentPass(
   const marks = layerMarks.moved;
   // whether any box's layout asks whether it holds a frame
   framed.any = tree.vertical;
+  // and the scrollbars that take room: the viewport's out of what the
+  // initial containing block is of (CSS Overflow 3, 3.3), and each box's as
+  // its edges are resolved
+  gutters.bars = tree.classicBars ?? null;
+  const window = [viewportWidth, viewportHeight] as const;
+  if (gutters.bars) {
+    const gutter = takeViewportGutter(tree, viewportWidth);
+    viewportWidth = Math.max(0, viewportWidth - gutter.right);
+    viewportHeight = Math.max(0, viewportHeight - gutter.bottom);
+  }
   quirkHeights.any = tree.quirks === true;
   quirkLines.any = tree.lineQuirks === true;
   // and whether the layers gathered after it ask for a broken block's
@@ -2231,7 +2264,7 @@ function layoutDocumentPass(
     if (escapes(tree)) {
       LAID_WHOLE.add(tree);
       forgetLayers(tree);
-      return layoutDocument(tree, fonts, viewportWidth, viewportHeight, scale);
+      return layoutDocument(tree, fonts, ...window, scale);
     }
   }
   // A formatting context holds its floats and the margins of its last
@@ -2493,7 +2526,8 @@ function layoutDocumentPass(
     // reach, and the document is as tall as the window and what spills
     // past its top
     height: spillDown > 0 ? viewportHeight + spillDown : bottom,
-    readsViewportHeight: ctx.under.read,
+    // whether the viewport shows a classic scrollbar is of its height too
+    readsViewportHeight: ctx.under.read || !!tree.classicBars?.viewport,
     partial: (aside?.size ?? 0) > 0,
   };
 }
@@ -2552,6 +2586,8 @@ export function layoutApart(
     tree.vertical ||
     tree.firstLine ||
     tree.foreign ||
+    // whether what one holds has bars is asked of a whole layout
+    tree.classicBars ||
     columned.any ||
     asideIn(tree) ||
     was.partial ||
@@ -2599,6 +2635,7 @@ export function layoutApart(
   }
   const marks = layerMarks.moved;
   framed.any = false;
+  gutters.bars = null;
   quirkHeights.any = tree.quirks === true;
   quirkLines.any = tree.lineQuirks === true;
   brokenZIndex.any = tree.positionedInline;
@@ -3257,8 +3294,8 @@ function statedOuterWidth(box: Box, containingWidth: number): number {
   const set = resolve(width, containingWidth, NaN);
   const border =
     boxSizing === 'border-box'
-      ? Math.max(set, box.horizontalExtra)
-      : set + box.horizontalExtra;
+      ? Math.max(set, box.setExtraX)
+      : set + box.setExtraX;
   return border + box.marginLeft + box.marginRight;
 }
 
@@ -4130,10 +4167,18 @@ function layoutInlineContent(
     firstLine && ctx.firstLineStyler && setsFonts(firstLine, box.style)
       ? { style: firstLine, styler: ctx.firstLineStyler }
       : undefined;
-  let result = layoutInline(
-    box,
-    restyled ? { ...options, firstLineStyle: restyled } : options,
-  );
+  const lay = () =>
+    layoutInline(
+      box,
+      restyled ? { ...options, firstLineStyle: restyled } : options,
+    );
+  let result = lay();
+  // a tab in a ruby on these lines, laid out again from where its line has
+  // it; where a float was placed with them they are left as they came
+  for (let round = 0; round < 4 && !floated; round += 1) {
+    if (!placeRubyTabs(box, ctx, result, contentWidth)) break;
+    result = lay();
+  }
   if (
     firstLine &&
     !restyled &&
@@ -4415,8 +4460,8 @@ function bottomIfCut(box: Box, container: Box, bottom: number): number {
       set === null
         ? natural
         : at.style.boxSizing === 'border-box'
-          ? Math.max(set, at.verticalExtra)
-          : set + at.verticalExtra;
+          ? Math.max(set, at.setExtraY)
+          : set + at.setExtraY;
     const used = clampHeight(at, outer);
     bottom = at.y + used;
     // a margin that hangs out of a box goes on hanging where the box ends
@@ -4560,6 +4605,73 @@ function sizeAtomics(box: Box, ctx: LayoutContext, contentWidth: number): void {
     resolveEdges(child, contentWidth);
     layoutAtomic(child, ctx, contentWidth);
   }
+}
+
+/** Whether a ruby column's base holds a tab its white space keeps, in it or
+ *  in a ruby in it. Kept by the box, whose text is one for its life. */
+const RUBY_TABS = new WeakMap<Box, boolean>();
+function rubyTabbed(base: Box): boolean {
+  let tabbed = RUBY_TABS.get(base);
+  if (tabbed === undefined) {
+    tabbed = false;
+    const stack = [...base.children];
+    while (!tabbed && stack.length) {
+      const at = stack.pop()!;
+      if (at.kind === 'text') {
+        const { whiteSpace } = at.style;
+        tabbed =
+          (whiteSpace === 'pre' || whiteSpace === 'pre-wrap') &&
+          at.text.includes('\t');
+        continue;
+      }
+      const ruby = RUBY_COLUMNS.get(at);
+      if (ruby) stack.push(...ruby.base.children);
+      else if (at.kind === 'inline') stack.push(...at.children);
+    }
+    RUBY_TABS.set(base, tabbed);
+  }
+  return tabbed;
+}
+
+/**
+ * The ruby columns of a block's lines whose bases hold a tab, laid out
+ * again with the stops of the line they are on (CSS Text 3, 4.2, whose tab
+ * stops are the block container's): a column is an atomic inline here, laid
+ * out before the line places it, from whose own start its tabs were set
+ * (WPT's ruby-tab-in-base-001 to -003). Whether any moved, and the lines are
+ * to be made again.
+ */
+function placeRubyTabs(
+  block: Box,
+  ctx: LayoutContext,
+  result: InlineResult,
+  contentWidth: number,
+): boolean {
+  let moved = false;
+  const rtl = block.style.direction === 'rtl';
+  for (const line of result.lines) {
+    for (const placed of line.atomics) {
+      const column = placed.box;
+      const base = RUBY_COLUMNS.get(column)?.base;
+      if (!base || !rubyTabbed(base)) continue;
+      // from the edge the block's own stops are counted from to the base's
+      const within = rtl
+        ? contentWidth -
+          placed.x -
+          (base.contentX + base.contentWidth - column.x)
+        : placed.x + base.contentX - column.x;
+      const origin = (TAB_ORIGINS.get(block) ?? 0) + within;
+      if (!Number.isFinite(origin)) continue;
+      if (Math.abs((TAB_ORIGINS.get(base) ?? 0) - origin) < 1e-6) continue;
+      TAB_ORIGINS.set(base, origin);
+      LAID_OWN.delete(column);
+      forgetSizes(base);
+      resolveEdges(column, contentWidth);
+      layoutAtomic(column, ctx, contentWidth);
+      moved = true;
+    }
+  }
+  return moved;
 }
 
 /** An inline-level box that lays out as a block inside: `inline-block`, a
@@ -5098,7 +5210,10 @@ export function layoutSubtree(
     // and a grid measured is its tracks at their narrowest, which a least
     // width of its own would stretch: they are no contribution of its own,
     // and what they come to is asked of what is around it
-    if (measuring && box.style.grid) {
+    // and a subgrid of its grid's columns is as wide as its area, whatever
+    // limits it has of its own there (CSS Grid 2, 9; WPT's
+    // subgrid-stretch)
+    if ((measuring && box.style.grid) || subgridsColumns(box)) {
       borderBox = Math.max(width, box.horizontalExtra);
     } else if (box.kind !== 'table-cell') {
       borderBox = clampWidth(box, width, base, measuring ? undefined : ctx);
@@ -5263,8 +5378,8 @@ function framedFloor(box: Box): number {
     set === null
       ? Infinity
       : box.style.boxSizing === 'border-box'
-        ? Math.max(set, box.horizontalExtra)
-        : set + box.horizontalExtra;
+        ? Math.max(set, box.setExtraX)
+        : set + box.setExtraX;
   const width = clampWidth(box, outer, NaN);
   return Number.isFinite(width) ? width - box.horizontalExtra : Infinity;
 }
@@ -5287,8 +5402,8 @@ function autoFloor(box: Box, y: number): number {
     set === null
       ? Infinity
       : box.style.boxSizing === 'border-box'
-        ? Math.max(set, box.verticalExtra)
-        : set + box.verticalExtra;
+        ? Math.max(set, box.setExtraY)
+        : set + box.setExtraY;
   const height = clampHeight(box, outer);
   return Number.isFinite(height)
     ? y + height - box.padBottom - box.borderBottom
@@ -5680,7 +5795,13 @@ function layoutBoxAt(
   // sibling's collapse, which is exactly where an escaped margin goes.
   // Kept as a strut too, for the next sibling's margins to collapse with
   // all of the ones it came to rather than with their sum.
-  if (flow.hanging.pos || flow.hanging.neg) {
+  // Not out of a quirks-mode body stretched past what it holds, whose last
+  // margin is then inside it (`quirkFill`).
+  const past =
+    quirkHeights.any &&
+    box.height > withFloats + box.verticalExtra + 0.01 &&
+    quirkFill(box) !== null;
+  if (!past && (flow.hanging.pos || flow.hanging.neg)) {
     const bottom = join(flow.hanging, box.marginBottom);
     box.bottomStrut = bottom;
     box.marginBottom = marginOf(bottom);
@@ -6143,8 +6264,8 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
     if (set !== null && Number.isFinite(set)) {
       const borderBox =
         box.style.boxSizing === 'border-box'
-          ? Math.max(set, box.verticalExtra)
-          : Math.max(0, set) + box.verticalExtra;
+          ? Math.max(set, box.setExtraY)
+          : Math.max(0, set) + box.setExtraY;
       return Math.max(0, clampHeight(box, borderBox) - box.verticalExtra);
     }
   }
@@ -6259,8 +6380,8 @@ function tableFrameWidth(
   const specified = Math.max(0, resolve(style.width, available, 0));
   const borderBox =
     style.boxSizing === 'border-box'
-      ? Math.max(specified, frame.horizontalExtra)
-      : specified + frame.horizontalExtra;
+      ? Math.max(specified, frame.setExtraX)
+      : specified + frame.setExtraX;
   if (frame.intrinsicMinContent < 0) {
     frame.intrinsicMinContent = measureIntrinsicWidth(
       frame,
@@ -6314,7 +6435,7 @@ function maxContentHeightOf(box: Box | null): number {
   if (least !== null && Number.isFinite(least)) max = Math.max(max, least);
   return box.style.boxSizing === 'border-box'
     ? Math.max(0, max - box.verticalExtra)
-    : Math.max(0, max);
+    : Math.max(0, max + box.setExtraY - box.verticalExtra);
 }
 
 /** Move a line and what is on it down by `dy`, as `translate` moves a
@@ -6723,6 +6844,13 @@ function columnLimit(box: Box): number {
   if (specifiedHeight(box) === null) {
     const given = heightGiven(box);
     if (given !== null) return Math.max(0, given - box.verticalExtra);
+    // nor does size containment, which makes the box as tall as nothing,
+    // make its columns so: they are balanced and overflow it, as Blink sets
+    // them, where columns of no height ran on across the page (WPT's
+    // contain-size-multicol-002)
+    if (heightContained(box)) {
+      return Math.max(0, clampHeight(box, Infinity) - box.verticalExtra);
+    }
   }
   const height = box.height;
   finishHeight(box, specifiedHeight(box) === null ? Infinity : 0);
@@ -7373,8 +7501,8 @@ export function percentBaseInside(box: Box): number {
   const set = Math.max(0, resolved);
   const borderBox =
     box.style.boxSizing === 'border-box'
-      ? Math.max(set, box.verticalExtra)
-      : set + box.verticalExtra;
+      ? Math.max(set, box.setExtraY)
+      : set + box.setExtraY;
   return Math.max(0, clampHeight(box, borderBox) - box.verticalExtra);
 }
 
@@ -7464,7 +7592,7 @@ function specifiedHeight(box: Box): number | null {
     if (outer === null) return null;
     return style.boxSizing === 'border-box'
       ? outer
-      : Math.max(0, outer - box.verticalExtra);
+      : Math.max(0, outer - box.setExtraY);
   }
   return resolveOrNull(style.height, box.percentHeightBase);
 }
@@ -7700,7 +7828,12 @@ export function ratioHeight(box: Box): number | null {
   }
   return ratio.border
     ? Math.max(0, box.width / ratio.ratio - box.verticalExtra)
-    : Math.max(0, box.contentWidth / ratio.ratio);
+    : Math.max(
+        0,
+        (box.width - box.setExtraX) / ratio.ratio +
+          box.setExtraY -
+          box.verticalExtra,
+      );
 }
 
 /**
@@ -7895,8 +8028,7 @@ export function heightFromWidth(box: Box, width: number): number | null {
   if (!ratio) return null;
   return ratio.border
     ? width / ratio.ratio
-    : Math.max(0, width - box.horizontalExtra) / ratio.ratio +
-        box.verticalExtra;
+    : Math.max(0, width - box.setExtraX) / ratio.ratio + box.setExtraY;
 }
 
 /** A border-box height through a box's ratio into its border-box width. */
@@ -7907,8 +8039,7 @@ function acrossRatio(
 ): number {
   return ratio.border
     ? height * ratio.ratio
-    : Math.max(0, height - box.verticalExtra) * ratio.ratio +
-        box.horizontalExtra;
+    : Math.max(0, height - box.setExtraY) * ratio.ratio + box.setExtraX;
 }
 
 /**
@@ -7934,8 +8065,8 @@ export function ratioWidth(
   const outer = clampHeight(
     box,
     style.boxSizing === 'border-box'
-      ? Math.max(set, box.verticalExtra)
-      : set + box.verticalExtra,
+      ? Math.max(set, box.setExtraY)
+      : set + box.setExtraY,
   );
   return acrossRatio(box, ratio, outer);
 }
@@ -8015,8 +8146,8 @@ export function heightInArea(
     return clampHeight(
       box,
       style.boxSizing === 'border-box'
-        ? Math.max(own, box.verticalExtra)
-        : own + box.verticalExtra,
+        ? Math.max(own, box.setExtraY)
+        : own + box.setExtraY,
       content,
     );
   }
@@ -8027,7 +8158,7 @@ export function heightInArea(
     return clampHeight(
       box,
       sized
-        ? sizedBy(sized, height, box.verticalExtra, style.boxSizing, room)
+        ? sizedBy(sized, height, box.setExtraY, style.boxSizing, room)
         : height,
       content,
     );
@@ -8286,7 +8417,7 @@ function ratioMinimum(
     style.maxWidth === 'none'
       ? Infinity
       : (resolveOrNull(style.maxWidth, containingWidth) ?? Infinity) +
-        (style.boxSizing === 'border-box' ? 0 : box.horizontalExtra);
+        (style.boxSizing === 'border-box' ? 0 : box.setExtraX);
   return Math.max(width, Math.min(box.intrinsicMinContent, max));
 }
 
@@ -8370,7 +8501,7 @@ export function finishHeight(box: Box, contentHeight: number): void {
     const outer =
       box.style.boxSizing === 'border-box'
         ? specified
-        : specified + box.verticalExtra;
+        : specified + box.setExtraY;
     box.height = Math.max(clampHeight(box, outer, content), content);
     // less what its rows taken out were given of it
     const gone = COLLAPSED_HEIGHT.get(box);
@@ -8397,8 +8528,8 @@ export function finishHeight(box: Box, contentHeight: number): void {
   const height = specified ?? contentHeight;
   const borderBox =
     box.style.boxSizing === 'border-box' && specified !== null
-      ? Math.max(height, extra)
-      : height + extra;
+      ? Math.max(height, box.setExtraY)
+      : height + (specified !== null ? box.setExtraY : extra);
   // a `calc-size()` of that height, its content's or `stretch`'s (CSS
   // Values 5, 9)
   const sized = box.style.height === AUTO ? box.style.heightSize : null;
@@ -8408,7 +8539,7 @@ export function finishHeight(box: Box, contentHeight: number): void {
       ? sizedBy(
           sized,
           borderBox,
-          extra,
+          box.setExtraY,
           box.style.boxSizing,
           box.percentHeightBase,
         )
@@ -8423,7 +8554,16 @@ export function finishHeight(box: Box, contentHeight: number): void {
   // the root element fills the viewport and the body the root element in a
   // quirks-mode document (`quirkFill`)
   if (specified === null && quirkHeights.any) {
-    const fill = quirkFill(box);
+    let fill = quirkFill(box);
+    // the body from where its margin put it, which one of what it holds may
+    // have collapsed with, as Blink fills it (`CalculateQuirkyBodyMargin
+    // BlockSum`): from its own margin alone, a first paragraph's larger one
+    // made the document that much taller than its window
+    if (fill !== null && !isRootElement(box.el!)) {
+      const down = box.y - box.parent!.contentY;
+      if (Number.isFinite(down))
+        fill = Math.max(0, fill + box.marginTop - down);
+    }
     if (fill !== null) box.height = Math.max(box.height, fill);
   }
   // in a row of columns a spanner ends, its part of that height
@@ -8520,7 +8660,7 @@ export function clampHeight(box: Box, height: number, content = NaN): number {
       : resolve(style.minHeight, Number.isFinite(base) ? base : 0);
   const max =
     style.maxHeight === 'none' ? null : resolveOrNull(style.maxHeight, base);
-  const extra = style.boxSizing === 'border-box' ? 0 : box.verticalExtra;
+  const extra = style.boxSizing === 'border-box' ? 0 : box.setExtraY;
   if (max !== null) out = Math.min(out, max + extra);
   if (min !== null) out = Math.max(out, min + extra);
   const least = heightLimit(
@@ -8552,7 +8692,7 @@ function heightLimit(
   return sizedBy(
     sized,
     height,
-    box.verticalExtra,
+    box.setExtraY,
     box.style.boxSizing,
     box.percentHeightBase,
   );
@@ -8663,8 +8803,8 @@ function blockWidth(
   const specified = Math.max(0, resolve(style.width, percentBase, 0));
   const borderBox =
     style.boxSizing === 'border-box'
-      ? Math.max(specified, box.horizontalExtra)
-      : specified + box.horizontalExtra;
+      ? Math.max(specified, box.setExtraX)
+      : specified + box.setExtraX;
   return clampWidth(box, borderBox, percentBase, ctx, containingWidth);
 }
 
@@ -8699,13 +8839,7 @@ export function sizedBy(
 export function sizedWidth(box: Box, width: number, base: number): number {
   const { style } = box;
   if (!style.widthSize || style.width !== AUTO) return width;
-  return sizedBy(
-    style.widthSize,
-    width,
-    box.horizontalExtra,
-    style.boxSizing,
-    base,
-  );
+  return sizedBy(style.widthSize, width, box.setExtraX, style.boxSizing, base);
 }
 
 /**
@@ -8833,8 +8967,8 @@ export function transferredWidth(box: Box, width: number): number {
     const px = resolveOrNull(len, box.percentHeightBase);
     if (px === null || !Number.isFinite(px)) return null;
     return style.boxSizing === 'border-box'
-      ? Math.max(px, box.verticalExtra)
-      : px + box.verticalExtra;
+      ? Math.max(px, box.setExtraY)
+      : px + box.setExtraY;
   };
   const maxH = style.maxHeight === 'none' ? null : heightOf(style.maxHeight);
   const minH = style.minHeight === AUTO ? null : heightOf(style.minHeight);
@@ -8858,7 +8992,7 @@ export function transferredHeight(
   const ratio = boxRatio(box);
   if (!ratio) return height;
   const style = box.style;
-  const extra = style.boxSizing === 'border-box' ? 0 : box.horizontalExtra;
+  const extra = style.boxSizing === 'border-box' ? 0 : box.setExtraX;
   const down = (width: number) => heightFromWidth(box, width + extra)!;
   let out = height;
   if (style.maxWidth !== 'none') {
@@ -8897,7 +9031,7 @@ export function clampWidth(
   room = containingWidth,
 ): number {
   const style = box.style;
-  const extra = style.boxSizing === 'border-box' ? 0 : box.horizontalExtra;
+  const extra = style.boxSizing === 'border-box' ? 0 : box.setExtraX;
   let out = width;
   const max =
     style.maxWidth === 'none'
@@ -8966,7 +9100,7 @@ function keywordWidth(
   return sizedBy(
     sized,
     width,
-    box.horizontalExtra,
+    box.setExtraX,
     box.style.boxSizing,
     containingWidth,
   );
@@ -9126,8 +9260,8 @@ function fitRoom(
   if (typeof size !== 'object') return available;
   const fit = Math.max(0, resolve(size.fit, percentBase, 0));
   return box.style.boxSizing === 'border-box'
-    ? Math.max(fit, box.horizontalExtra)
-    : fit + box.horizontalExtra;
+    ? Math.max(fit, box.setExtraX)
+    : fit + box.setExtraX;
 }
 
 /**
@@ -9155,8 +9289,8 @@ function shrinkToFitWidth(
     const specified = Math.max(0, resolve(style.width, available, 0));
     const borderBox =
       style.boxSizing === 'border-box'
-        ? Math.max(specified, box.horizontalExtra)
-        : specified + box.horizontalExtra;
+        ? Math.max(specified, box.setExtraX)
+        : specified + box.setExtraX;
     return clampWidth(box, borderBox, available, ctx);
   }
   // `stretch` fills the room its margins leave, as a block's `auto` does
@@ -9593,7 +9727,8 @@ export function ownLeastWidth(child: Box, ctx: LayoutContext): number {
 function leastOfItsOwn(child: Box, ctx: LayoutContext): number {
   const style = child.style;
   const edges = extraInNoRoom(child);
-  const extra = style.boxSizing === 'border-box' ? 0 : edges;
+  const set = edges - child.horizontalExtra + child.setExtraX;
+  const extra = style.boxSizing === 'border-box' ? 0 : set;
   let least = Math.max(
     edges,
     style.minWidth === AUTO ? 0 : resolve(style.minWidth, 0) + extra,
@@ -9611,7 +9746,7 @@ function leastOfItsOwn(child: Box, ctx: LayoutContext): number {
     const sized = style.minWidthSize;
     least = Math.max(
       least,
-      sized ? sizedBy(sized, through, edges, style.boxSizing, NaN) : through,
+      sized ? sizedBy(sized, through, set, style.boxSizing, NaN) : through,
     );
   }
   return least;
@@ -9705,7 +9840,8 @@ function itemWithin(
   const least = (): number | null =>
     known === undefined ? (known = content()) : known;
   const edges = extraInNoRoom(child);
-  const extra = style.boxSizing === 'border-box' ? 0 : edges;
+  const set = edges - child.horizontalExtra + child.setExtraX;
+  const extra = style.boxSizing === 'border-box' ? 0 : set;
   // what is replaced may be as narrow as a percentage of nothing lets it be
   // (CSS Sizing 3, 5.2.2), and then its content has no size at all, whatever
   // asks for one: only a least width of a length holds it
@@ -9730,9 +9866,7 @@ function itemWithin(
       : contentSizedWidth(child, ctx, size, 0, 0);
     forgetAround(child);
     const through = transferredWidth(child, width);
-    return sized
-      ? sizedBy(sized, through, edges, style.boxSizing, NaN)
-      : through;
+    return sized ? sizedBy(sized, through, set, style.boxSizing, NaN) : through;
   };
   // what its ratio makes of a height it has is its size too, as the size of
   // its content, and no narrower than its content for that, unless it may be
@@ -10788,7 +10922,7 @@ export function intrinsicWidth(
           sizedBy(
             style.minWidthSize,
             drew + child.horizontalExtra,
-            child.horizontalExtra,
+            child.setExtraX,
             style.boxSizing,
             NaN,
           ),
@@ -10919,7 +11053,7 @@ function widestInALine(box: Box, ctx: LayoutContext): number {
 /** What a box's own width leaves out of its border box: its padding and
  *  border, unless `box-sizing` puts them in. */
 function contentExtra(box: Box): number {
-  return box.style.boxSizing === 'border-box' ? 0 : box.horizontalExtra;
+  return box.style.boxSizing === 'border-box' ? 0 : box.setExtraX;
 }
 
 /**
@@ -12280,10 +12414,7 @@ function anchoredStyle(
       }
       // the anchor's border box, which a box sized to it takes as its own
       // border box
-      const extra =
-        prop === 'width'
-          ? box.borderLeft + box.borderRight + box.padLeft + box.padRight
-          : box.borderTop + box.borderBottom + box.padTop + box.padBottom;
+      const extra = prop === 'width' ? box.setExtraX : box.setExtraY;
       own()[prop] =
         style.boxSizing === 'border-box' ? value : Math.max(0, value - extra);
     }
@@ -13505,7 +13636,8 @@ function positionedIn(
   const table =
     box.kind === 'table' || (framed.any && FRAMES.get(box)?.kind === 'table');
   const fits = table;
-  const fitsDown = fits && style.alignSelf !== 'stretch';
+  const fitsDown =
+    fits && (style.alignSelf !== 'stretch' || style.alignSelfText === 'normal');
   const fitsAcross = fits && style.justifySelf !== 'stretch';
   const between =
     top !== null && bottom !== null && (alignY ? alignY.stretch : !fitsDown)
@@ -13517,7 +13649,7 @@ function positionedIn(
       ? sizedBy(
           style.heightSize,
           between,
-          box.verticalExtra,
+          box.setExtraY,
           style.boxSizing,
           cbHeight,
         )
@@ -14047,8 +14179,11 @@ function selfAligned(
   container: ComputedStyle | null = null,
 ): SelfAligned | null {
   const style = box.style;
-  const value = down ? style.alignSelf : style.justifySelf;
   const text = down ? style.alignSelfText : style.justifySelfText;
+  // `normal` said outright is laid out as `stretch` outside a grid
+  // (`settleAlign`), and in a `position-area` is none
+  const value =
+    text === 'normal' ? 'normal' : down ? style.alignSelf : style.justifySelf;
   const anchorCentre = anchoring?.centre
     ? down
       ? anchoring.centre.y
@@ -15024,7 +15159,30 @@ function inlineContainingBlock(
     x = Math.min(first.x, last.x);
     width = Math.max(first.x + first.width, last.x + last.width) - x;
   }
-  return { x, y: first.y, width, height: last.y + last.height - first.y };
+  return { x, width, ...acrossLines(first, last) };
+}
+
+/**
+ * How far down its block's lines an inline containing block reaches: from
+ * the top of its first fragment to the bottom of its last — or the other
+ * way up in a `vertical-lr` frame, whose lines were put back across the page
+ * in the frame's other direction (`reflectFrame`), so that its first line is
+ * the lowest. Read as running down there too, a box across two lines was a
+ * line of nothing between them (WPT's css-position/
+ * position-absolute-in-inline-vertical-lr).
+ */
+function acrossLines(
+  first: CbRect,
+  last: CbRect,
+): { y: number; height: number } {
+  const [top, bottom] =
+    last.y < first.y && last.y + last.height < first.y + first.height
+      ? [last, first]
+      : [first, last];
+  return {
+    y: top.y,
+    height: Math.max(0, bottom.y + bottom.height - top.y),
+  };
 }
 
 /**
@@ -15081,12 +15239,7 @@ function brokenContainingBlock(
     x = Math.min(first.x, last.x);
     width = Math.max(first.x + first.width, last.x + last.width) - x;
   }
-  return {
-    x,
-    y: first.y,
-    width,
-    height: Math.max(0, last.y + last.height - first.y),
-  };
+  return { x, width, ...acrossLines(first, last) };
 }
 
 /** How far an inline box's padding box reaches across a line, left and
@@ -16058,6 +16211,8 @@ export function resolveEdges(box: Box, containingWidth: number): void {
     }
   }
   if (box.kind === 'table' || box.kind === 'table-cell') collapseEdges(box);
+  // and the room classic scrollbars take, inside its border (`gutters.ts`)
+  if (gutters.bars !== null) takeGutter(box);
 }
 
 function edge(len: Len, containingWidth: number): number {
