@@ -27447,10 +27447,28 @@ export class DomHost {
         ...context,
         origin: this._origin(),
       });
-      if (record) this.entries?.call('__resourceTiming', [record]);
+      if (record) this._entryMade(record);
     } catch (error) {
       this._seams.log('warn', `A resource timing entry was not made: ${error}`);
     }
+  }
+
+  /** Where the realm's `performance.now()` counts from on this thread's
+   *  clock: 0 for a document's, and where a worker was made for a worker's,
+   *  whose thread may have been waiting for one since long before. */
+  clockFrom = 0;
+
+  /** A resource timing entry told, its times moved from `later` before this
+   *  thread's clock to the realm's own. */
+  private _entryMade(record: ResourceEntryRecord, later = 0): void {
+    const moved = later - this.clockFrom;
+    if (moved) {
+      for (const key of ENTRY_TIMES) {
+        // never to 0 or before it, which says there was no such time
+        if (record[key]) record[key] = Math.max(record[key] + moved, 0.005);
+      }
+    }
+    this.entries?.call('__resourceTiming', [record]);
   }
 
   /** A resource the document's host fetched for it, timed as it went
@@ -28869,9 +28887,7 @@ export class DomHost {
       head?: unknown;
     };
     if (timing) {
-      const later = performance.now() - (now ?? 0);
-      for (const key of ENTRY_TIMES) if (timing[key]) timing[key] += later;
-      this.entries?.call('__resourceTiming', [timing]);
+      this._entryMade(timing, performance.now() - (now ?? 0));
     }
     if (redirect) {
       const bytes = new Uint8Array(Buffer.from(m.base64 ?? '', 'base64'));

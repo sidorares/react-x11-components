@@ -75094,7 +75094,8 @@ export function installDom(
     workerRealm = !shared;
     // and what it defined checks what it is called on, as the window's did
     brandGlobal();
-    return true;
+    // which the host's entries are told by (`DomHost.clockFrom`)
+    return clockFrom;
   });
 
   // a blob `createImageBitmap` was handed, decoded by the host: its size

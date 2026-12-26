@@ -966,14 +966,17 @@ if (!init.service) {
     },
   };
 }
-engine.call('__becomeWorker', {
-  url: init.url,
-  name: init.name,
-  shared: !!init.shared,
-  service: init.service ?? null,
-  born,
-  module: init.type === 'module',
-});
+host.clockFrom =
+  Number(
+    engine.call('__becomeWorker', {
+      url: init.url,
+      name: init.name,
+      shared: !!init.shared,
+      service: init.service ?? null,
+      born,
+      module: init.type === 'module',
+    }),
+  ) || 0;
 
 /** The worker's script, where it has yet to run. */
 let script: (() => void) | null = null;
