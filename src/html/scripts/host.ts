@@ -18958,21 +18958,55 @@ export class DomHost {
           return JSON.stringify(this._clips.append(held.id, bytes));
         }
         const asked = JSON.parse(text(c) || '{}') as Partial<AppendParams>;
-        return JSON.stringify(
-          this._feeds.append(held.id, bytes, {
-            offset: Number(asked.offset) || 0,
-            mode: asked.mode === 'sequence' ? 'sequence' : 'segments',
-            windowStart: Number(asked.windowStart) || 0,
-            windowEnd:
-              asked.windowEnd === null || asked.windowEnd === undefined
-                ? Infinity
-                : Number(asked.windowEnd),
-            time: Number(asked.time) || 0,
-            ...(asked.group !== undefined && {
-              group: asked.group === 'end' ? 'end' : Number(asked.group) || 0,
-            }),
+        const { initData, ...told } = this._feeds.append(held.id, bytes, {
+          offset: Number(asked.offset) || 0,
+          mode: asked.mode === 'sequence' ? 'sequence' : 'segments',
+          windowStart: Number(asked.windowStart) || 0,
+          windowEnd:
+            asked.windowEnd === null || asked.windowEnd === undefined
+              ? Infinity
+              : Number(asked.windowEnd),
+          time: Number(asked.time) || 0,
+          ...(asked.group !== undefined && {
+            group: asked.group === 'end' ? 'end' : Number(asked.group) || 0,
           }),
+        });
+        return JSON.stringify({
+          ...told,
+          ...(initData && {
+            initData: initData.map((d) =>
+              Buffer.from(d.buffer, d.byteOffset, d.byteLength).toString(
+                'base64',
+              ),
+            ),
+          }),
+        });
+      },
+    ],
+    // the keys a media element's `MediaKeys` holds (`eme.ts`), and where its
+    // stream stops for want of one
+    [
+      'mseKeys',
+      function (op, a, b, c, d) {
+        const keys = JSON.parse(text(b) || '[]') as [string, string][];
+        this._feeds.setKeys(
+          this._element(a),
+          new Map(
+            keys
+              .filter(([, key]) => /^[0-9a-f]{32}$/.test(key))
+              .map(([id, key]) => [
+                id,
+                Uint8Array.from(key.match(/../g)!, (h) => parseInt(h, 16)),
+              ]),
+          ),
         );
+        return null;
+      },
+    ],
+    [
+      'mseLocked',
+      function (op, a, b, c, d) {
+        return this._feeds.locked(this._element(a), Number(b) || 0);
       },
     ],
     [

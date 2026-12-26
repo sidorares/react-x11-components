@@ -93,6 +93,9 @@ export interface MseElement {
   metadata(duration: number, width: number, height: number): void;
   /** What is buffered moved. */
   buffered(): void;
+  /** An initialization segment came with what a licence is asked by, its
+   *  `pssh` boxes, as base64 (EME's `cenc` initialization data). */
+  encrypted?(initData: string): void;
   /** The stream has ended, with something to play. */
   ended(): void;
   /** What its player said, in the page's own time, of a stream another
@@ -115,6 +118,9 @@ export interface MseInstalled {
   seekable(source: unknown): unknown;
   /** Whether it has `time`, and how far on it has it from there. */
   ahead(source: unknown, time: number): number;
+  /** How far the element's clock may go from `time` before a frame no key
+   *  opens (`eme.ts`), or null where none is in its way. */
+  locked(source: unknown, time: number): number | null;
   /** Whether a player plays what it holds as it is appended (`feeds.ts`),
    *  so that the element's clock is its player's from the start. */
   streams(source: unknown): boolean;
@@ -691,6 +697,10 @@ export function installMse(deps: MseDeps): MseInstalled {
           fire(this, new Event('updateend'));
           if (media.state === 'open') endStream(s.source, 'decode');
           return;
+        }
+        if (told.sealed) media.sealed = true;
+        for (const data of told.initData ?? []) {
+          media.element?.encrypted?.(data);
         }
         // MSE 3.5.7, the initialization segment received algorithm: the
         // first selects its tracks, so the buffer is active from then
@@ -1579,6 +1589,14 @@ export function installMse(deps: MseDeps): MseInstalled {
         talk.post('time', { time });
       }
       return ahead;
+    },
+    locked(source: Any, time: number): number | null {
+      // a worker's stream is asked of no keys: the element's are the page's,
+      // and its frames the worker's
+      if (slotsOf(source)?.handle) return null;
+      const media = slotOf(source, 'source');
+      if (!media.sealed || !media.element) return null;
+      return host('mseLocked', media.element.id, time);
     },
     ended(source: Any): boolean {
       const s = slotsOf(source)?.across ?? slotOf(source, 'source');
