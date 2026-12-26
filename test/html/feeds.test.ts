@@ -32,14 +32,17 @@ import {
 import type { Fmp4Item, Fmp4Sample } from '../../src/html/scripts/fmp4.js';
 import { Feeds, feedTakes, TARGET } from '../../src/html/scripts/feeds.js';
 import { MpegAudioReader } from '../../src/html/scripts/mpeg-audio.js';
+import { decryptSample } from '../../src/html/scripts/cenc.js';
 import type { AppendParams, FeedReply } from '../../src/html/scripts/feeds.js';
 import {
   audioSamples,
   fmp4Init,
   fmp4Segment,
   join,
+  psshOf,
   videoSamples,
 } from '../fmp4-fixture.js';
+import type { FixtureCrypt } from '../fmp4-fixture.js';
 import { mulberry32 } from '../mulberry32.js';
 
 await preloadHtmlScripts();
@@ -238,6 +241,56 @@ test("a segment of the player's reads back as the frames it was cut from, offset
       [1024, 512, false, [6]],
     ],
   );
+});
+
+/** The key the video of an encrypted stream is sealed with. */
+const SEALED: FixtureCrypt = {
+  scheme: 'cenc',
+  kid: Uint8Array.from({ length: 16 }, (_, i) => i + 1),
+  key: Uint8Array.from({ length: 16 }, (_, i) => 0xf0 - i),
+};
+const SEALED_KEYS = new Map([[hex(SEALED.kid), SEALED.key]]);
+
+test('an encrypted track is read as what it holds, and each sample decrypts to what it was, by either scheme and wherever its vectors are', () => {
+  const samples = videoSamples(0, 12, FRAME, GOP).map((s, i) => ({
+    ...s,
+    data: Uint8Array.from({ length: 500 + i }, (_, b) => (b * 7 + i) & 255),
+  }));
+  for (const [scheme, aux] of [
+    ['cenc', 'senc'],
+    ['cenc', 'saio'],
+    ['cbcs', 'senc'],
+    ['cbcs', 'saio'],
+  ] as const) {
+    const crypt = { ...SEALED, scheme, aux };
+    const { reader, samples: got } = read(
+      join([fmp4Init(VIDEO, crypt), fmp4Segment(1, 0, samples, crypt)]),
+    );
+    const what = `${scheme} ${aux}`;
+    assert.equal(reader.failed, null, what);
+    const [track] = reader.init!.tracks;
+    assert.deepEqual(
+      [track.format, track.codec, track.crypt?.scheme],
+      ['avc1', 'avc1.4d401f', scheme],
+      what,
+    );
+    assert.equal(hex(reader.init!.pssh!), hex(psshOf(SEALED.kid)), what);
+    // the player's segment is of the clear entry
+    assert.equal(
+      readInit(initSegment(track).subarray(28))!.tracks[0].codec,
+      'avc1.4d401f',
+    );
+    assert.equal(got.length, samples.length, what);
+    got.forEach((s, i) => {
+      assert.equal(s.crypt!.kid, hex(SEALED.kid), what);
+      assert.notEqual(hex(s.data), hex(samples[i].data), what);
+      assert.equal(
+        hex(decryptSample(s.data, s.crypt!, SEALED.key)),
+        hex(samples[i].data),
+        `${what} ${i}`,
+      );
+    });
+  }
 });
 
 /** An MP3 frame, 128 kbit/s at 44.1 kHz in two channels: 417 bytes and
@@ -703,6 +756,46 @@ test('a blocking reload is held until its segment is listed, and let go with the
   );
   away();
   assert.equal((await held).status, 499);
+});
+
+test('what no key opens yet is not listed, and is once its key is here, decrypted', async () => {
+  const f = feedFor();
+  const v = f.open();
+  const append = (bytes: Uint8Array) => f.feeds.append(v, bytes, PARAMS);
+  // a clear GOP, some five seconds, and an encrypted one after it
+  append(join([fmp4Init(VIDEO), videoSegment(0)]));
+  const samples = videoSamples(GOP, GOP, FRAME, GOP);
+  const told = append(
+    join([
+      fmp4Init(VIDEO, SEALED),
+      fmp4Segment(2, GOP * FRAME, samples, SEALED),
+    ]),
+  );
+  assert.equal(told.sealed, true);
+  assert.deepEqual(told.initData?.map(hex), [hex(psshOf(SEALED.kid))]);
+  assert.equal(told.ranges.length, 1, 'all of it is buffered');
+  f.feeds.end(v);
+  await tick();
+  const lead = listed(f.text(await f.get('1/v.m3u8')));
+  const seconds = (l: ReturnType<typeof listed>) =>
+    l.segments.reduce((n, [d]) => n + d, 0);
+  assert.ok(Math.abs(seconds(lead) - (GOP * FRAME) / 15360) < 0.01);
+  assert.equal(lead.ended, false, 'more of it is to come');
+  // a player stops short of the end of what is listed, so it is asked for
+  // well before the clock is there
+  assert.ok(f.feeds.locked(f.element, 0)! <= 0);
+  f.feeds.setKeys(f.element, SEALED_KEYS);
+  assert.equal(f.feeds.locked(f.element, 0), null);
+  const all = listed(f.text(await f.get('1/v.m3u8')));
+  assert.ok(Math.abs(seconds(all) - (2 * GOP * FRAME) / 15360) < 0.01);
+  assert.equal(all.ended, true);
+  assert.equal(all.maps.length, 1, 'both are of one clear entry');
+  const last = await f.get(`1/${all.segments.at(-1)![1]}`);
+  assert.equal(
+    hex(last.body!.at(-1)!),
+    hex(samples.at(-1)!.data),
+    'the player is handed what was encrypted',
+  );
 });
 
 test('raw MPEG audio plays one frame after another from where its group starts, whatever its appends are', async () => {
@@ -1311,5 +1404,68 @@ scriptedTest(
     assert.ok(!seen.includes('error'), JSON.stringify(events(doc)));
     await doc.exec('log(["at", v.currentTime === ms.duration, v.paused]);');
     assert.deepEqual(events(doc).at(-1), ['at', true, true]);
+  },
+);
+
+/** Base64url, as a JSON Web Key has its members. */
+const base64url = (b: Uint8Array) => Buffer.from(b).toString('base64url');
+
+scriptedTest(
+  'an encrypted stream asks for a key as its init segment comes, waits where it has none, and plays to its end with one',
+  async () => {
+    const doc = await mount(
+      BUFFER_PAGE,
+      {
+        ...FILES,
+        'v-init': fmp4Init(VIDEO, SEALED),
+        'v-0': fmp4Segment(1, 0, videoSamples(0, GOP, FRAME, GOP), SEALED),
+      },
+      false,
+    );
+    await until(() => events(doc).some((e) => e[0] === 'open'));
+    await doc.exec(
+      '["encrypted", "waitingforkey", "canplay", "playing", "ended", "error"].forEach(function (t) {' +
+        '  v.addEventListener(t, function (e) { log([t, v.readyState, t === "encrypted" ? [e.initDataType, new Uint8Array(e.initData).length] : v.currentTime > 4]);' +
+        '    if (t === "encrypted") window.data = e.initData; }); });' +
+        'v.playbackRate = 16;' +
+        '(async function () {' +
+        '  var access = await navigator.requestMediaKeySystemAccess("org.w3.clearkey", [{ initDataTypes: ["cenc"], videoCapabilities: [{ contentType: \'video/mp4; codecs="avc1.4D401F"\' }] }]);' +
+        '  window.keys = await access.createMediaKeys(); await v.setMediaKeys(keys);' +
+        '  await append(vb, "v-init"); await append(vb, "v-0"); await append(ab, "a-init"); await append(ab, "a-0");' +
+        '  ab.remove(5, Infinity); await new Promise(function (go) { ab.addEventListener("updateend", go, { once: true }); });' +
+        '  ms.endOfStream(); v.play().catch(function () {}); log(["set"]);' +
+        '})().catch(function (e) { log(["failed", String(e)]); });',
+    );
+    await until(() =>
+      events(doc).some((e) => e[0] === 'set' || e[0] === 'failed'),
+    );
+    await until(() => events(doc).some((e) => e[0] === 'waitingforkey'));
+    await settle(300);
+    await doc.exec('log(["still", v.currentTime, v.paused]);');
+    assert.deepEqual(
+      events(doc).slice(1),
+      [
+        ['encrypted', 0, ['cenc', psshOf(SEALED.kid).length]],
+        ['waitingforkey', 1, false],
+        ['set'],
+        ['still', 0, false],
+      ],
+      'it waits, and has told the page once',
+    );
+    await doc.exec(
+      '(async function () { var s = keys.createSession();' +
+        's.addEventListener("message", function (e) {' +
+        '  var kid = JSON.parse(new TextDecoder().decode(e.message)).kids[0];' +
+        `  s.update(new TextEncoder().encode(JSON.stringify({ keys: [{ kty: "oct", kid: kid, k: ${JSON.stringify(base64url(SEALED.key))} }], type: "temporary" }))); });` +
+        'await s.generateRequest("cenc", window.data); })().catch(function (e) { log(["failed", String(e)]); });',
+    );
+    await until(() =>
+      events(doc).some((e) => e[0] === 'ended' || e[0] === 'failed'),
+    );
+    assert.deepEqual(events(doc).slice(5), [
+      ['canplay', 4, false],
+      ['playing', 4, false],
+      ['ended', 4, true],
+    ]);
   },
 );

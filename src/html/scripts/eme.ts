@@ -16,12 +16,13 @@
 // as `required` is refused, and so is a `persistent-license` session, so no
 // licence outlives its document and nothing names the machine.
 //
-// **Nothing decrypts yet.** What is played is the host's player's, which is
-// handed a URL (`videos.ts`), and no player here is handed a key, so encrypted
-// media plays no more with a key than without one. A configuration is
+// **What a page streams through a `MediaSource` is what is decrypted**, on the
+// host, as its segments are cut (`feeds.ts`): the platform's player is handed
+// H.264 and AAC, and never a key, so the keys an element has go to the host
+// each time they move (`open`). A file played by its URL is the player's to
+// open, encrypted or not, and tells no `encrypted` event. A configuration is
 // supported only where a media element plays its container (`canPlayType`),
-// and only for the codecs Clear Key would decrypt in it. No `encrypted` event
-// is told, since nothing reads a stream's initialization data either.
+// and only for the codecs Clear Key decrypts in it.
 //
 // A window's, and a secure context's (`[SecureContext]`): a worker has none.
 
@@ -42,6 +43,9 @@ export interface EmeDeps {
   allowed(): boolean;
   /** What a media element's `canPlayType` answers for a type. */
   canPlay(type: string): string;
+  /** The keys an element has now, `[[id, key]…]` in hexadecimal, as JSON:
+   *  those of every session of its `MediaKeys` that is not closed. */
+  open(element: unknown, keys: string): void;
 }
 
 /** What it gives back. */
@@ -53,6 +57,9 @@ export interface EmeInstalled {
   mediaKeysOf(element: object): unknown;
   /** A media element's `setMediaKeys`, past its brand check. */
   setMediaKeys(element: object, args: ArrayLike<unknown>): Promise<unknown>;
+  /** The `encrypted` event an element is told as its stream's initialization
+   *  data comes (EME 7.4.1). */
+  encrypted(initDataType: string, initData: Uint8Array): unknown;
 }
 
 export function installEme(deps: EmeDeps): EmeInstalled {
@@ -67,6 +74,7 @@ export function installEme(deps: EmeDeps): EmeInstalled {
   const task: Any = D.task;
   const allowed: Any = D.allowed;
   const canPlay: Any = D.canPlay;
+  const open: Any = D.open;
 
   const WM: Any = WeakMap;
   const wmGet: Any = WM.prototype.get;
@@ -649,7 +657,13 @@ export function installEme(deps: EmeDeps): EmeInstalled {
       if (token !== TOKEN) throw illegalConstructor('MediaKeys');
       apply(wmSet, slots, [
         this,
-        { keys: true, sessionTypes: configuration.sessionTypes.slice() },
+        {
+          keys: true,
+          sessionTypes: configuration.sessionTypes.slice(),
+          /** Its sessions not closed yet, and the elements it is set on. */
+          sessions: [],
+          elements: [],
+        },
       ]);
     }
     createSession(...args: Any[]): Any {
@@ -672,7 +686,9 @@ export function installEme(deps: EmeDeps): EmeInstalled {
           'NotSupportedError',
         );
       }
-      return new MediaKeySession(TOKEN, type);
+      const session = new MediaKeySession(TOKEN, type, this);
+      s.sessions.push(session);
+      return session;
     }
     getStatusForPolicy(...args: Any[]): Any {
       return promised(() => {
@@ -831,6 +847,19 @@ export function installEme(deps: EmeDeps): EmeInstalled {
     slotOf(map, 'statuses').entries = entries;
     task(() => fire(session, new Event('keystatuseschange')));
   };
+  /** What a `MediaKeys` holds told to the host, for each element it is set
+   *  on, or for `element` alone. */
+  const keysMoved = (keys: Any, element?: Any): void => {
+    const k = keys ? slotOf(keys, 'keys') : { sessions: [], elements: [] };
+    const all: [string, string][] = [];
+    for (const session of k.sessions) {
+      for (const { id, key } of slotOf(session, 'session').held.values()) {
+        all.push([hexOf(id), hexOf(key)]);
+      }
+    }
+    const said = stringify(all);
+    for (const el of element ? [element] : k.elements) open(el, said);
+  };
   /** EME 6.6.4.3, "Session Closed". */
   const sessionClosed = (session: Any, reason: string): void => {
     const s = slotOf(session, 'session');
@@ -838,6 +867,9 @@ export function installEme(deps: EmeDeps): EmeInstalled {
     s.closing = true;
     s.closed = true;
     s.held = new Map();
+    const { sessions } = slotOf(s.keys, 'keys');
+    sessions.splice(sessions.indexOf(session), 1);
+    keysMoved(s.keys);
     updateStatuses(session, []);
     s.expiration = NaN;
     s.closedResolve(reason);
@@ -866,12 +898,17 @@ export function installEme(deps: EmeDeps): EmeInstalled {
   };
 
   class MediaKeySession extends EventTarget {
-    constructor(token: Any = undefined, type: Any = undefined) {
+    constructor(
+      token: Any = undefined,
+      type: Any = undefined,
+      keys: Any = undefined,
+    ) {
       super();
       if (token !== TOKEN) throw illegalConstructor('MediaKeySession');
       const s: Any = {
         session: true,
         type,
+        keys,
         sessionId: '',
         expiration: NaN,
         map: new MediaKeyStatusMap(TOKEN),
@@ -1065,6 +1102,7 @@ export function installEme(deps: EmeDeps): EmeInstalled {
             );
           }
           for (const [id, key] of keys) s.held.set(hexOf(id), { id, key });
+          keysMoved(s.keys);
           updateStatuses(
             this,
             [...s.held.values()].map((k: Any) => [k.id, 'usable']),
@@ -1096,6 +1134,7 @@ export function installEme(deps: EmeDeps): EmeInstalled {
             'released',
           ]);
           s.held = new Map();
+          keysMoved(s.keys);
           updateStatuses(this, released);
           s.expiration = NaN;
           return undefined;
@@ -1256,10 +1295,27 @@ export function installEme(deps: EmeDeps): EmeInstalled {
       apply(wmSet, attaching, [element, true]);
       return later(() => {
         apply(wmDelete, attaching, [element]);
+        const had = mediaKeysOf(element);
+        if (had) {
+          const { elements } = slotOf(had, 'keys');
+          elements.splice(elements.indexOf(element), 1);
+        }
         apply(wmSet, attached, [element, keys]);
+        if (keys) slotOf(keys, 'keys').elements.push(element);
+        keysMoved(keys, element);
         return undefined;
       });
     });
 
-  return { interfaces, request, mediaKeysOf, setMediaKeys };
+  return {
+    interfaces,
+    request,
+    mediaKeysOf,
+    setMediaKeys,
+    encrypted: (initDataType, initData): Any =>
+      new MediaEncryptedEvent('encrypted', {
+        initDataType,
+        initData: initData.buffer,
+      }),
+  };
 }

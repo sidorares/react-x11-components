@@ -51,7 +51,8 @@ import type { Element } from 'domhandler';
 
 import { Fmp4Reader, initSegment, mediaSegment } from './fmp4.js';
 import { MpegAudioReader } from './mpeg-audio.js';
-import type { Fmp4Track, SegmentSample } from './fmp4.js';
+import { decryptSample, decrypts } from './cenc.js';
+import type { Fmp4Track, SampleCrypt, SegmentSample } from './fmp4.js';
 
 /** A segment's longest, in seconds: the playlist's target duration. */
 export const TARGET = 2;
@@ -165,6 +166,8 @@ interface Frame {
   sync: boolean;
   data: Uint8Array;
   config: Config;
+  /** How its bytes are encrypted, until they are not (`Feed.opens`). */
+  crypt?: SampleCrypt;
 }
 
 /** How far apart two frames may be in decode time and still follow on. */
@@ -415,6 +418,12 @@ export interface FeedAnswer {
   parsing?: true;
   /** Its first initialization segment, once it has had one. */
   init?: { width: number; height: number; duration: number | null };
+  /** What each initialization segment it read asks a licence with, its
+   *  `pssh` boxes, where it has any (EME's `encrypted` event). */
+  initData?: Uint8Array[];
+  /** Some of it is encrypted, so that how far it plays is asked too
+   *  (`Feeds.locked`). */
+  sealed?: true;
   /** `timestampOffset`, where a `sequence` buffer moved it. */
   offset?: number;
   /** Where the frames it added end, at most: MSE's group end timestamp,
@@ -484,6 +493,9 @@ class SourceStore {
           out.failed = true;
           break;
         }
+        const { pssh } = item.init;
+        if (pssh) (out.initData ??= []).push(pssh);
+        if (item.init.tracks.some((t) => t.crypt)) out.sealed = true;
         continue;
       }
       const sample = item.sample;
@@ -507,6 +519,7 @@ class SourceStore {
           sync: sample.sync,
           data: sample.data,
           config: held.config,
+          ...(sample.crypt && { crypt: sample.crypt }),
         };
       };
       let frame = at();
@@ -563,9 +576,11 @@ class SourceStore {
         track.kind === 'video'
           ? VIDEO_CODEC.test(track.codec)
           : this._generates || AUDIO_CODEC.test(track.codec);
-      // an encrypted track, and one of another codec, is none the player
-      // is handed anything of
-      if (!takes) return false;
+      // one of another codec, or of a scheme nothing here decrypts, is none
+      // the player is handed anything of
+      if (!takes || (track.crypt && !decrypts(track.crypt.scheme))) {
+        return false;
+      }
       ids.set(track.id, {
         kind: track.kind,
         config: this.feed.config(track),
@@ -801,6 +816,8 @@ export class Feed {
   private _origin: Promise<string> | null = null;
   private _failures: number[] = [];
   private readonly _plays: boolean;
+  /** The keys the element's `MediaKeys` has, by their IDs in hexadecimal. */
+  private _keys: ReadonlyMap<string, Uint8Array> = new Map();
   disposed = false;
 
   constructor(
@@ -843,6 +860,47 @@ export class Feed {
       if (t) return t;
     }
     return null;
+  }
+
+  /** The page's keys moved: what they open follows on. */
+  setKeys(keys: ReadonlyMap<string, Uint8Array>): void {
+    this._keys = keys;
+    this.changed();
+  }
+
+  /** Whether a frame is what its codec reads: decrypted, once its key is
+   *  here. */
+  private _opens(f: Frame): boolean {
+    if (!f.crypt) return true;
+    const key = this._keys.get(f.crypt.kid);
+    if (!key) return false;
+    f.data = decryptSample(f.data, f.crypt, key);
+    f.crypt = undefined;
+    return true;
+  }
+
+  /** Where the first frame to show from `time` on that no key opens is, in
+   *  the page's seconds, or null where none is. With a player, short of it by
+   *  what a player needs listed past where it is: it stops there, and its
+   *  clock comes no nearer. */
+  locked(time: number): number | null {
+    let first = Infinity;
+    for (const store of this.stores) {
+      for (const t of store.tracks.values()) {
+        for (const f of t.frames) {
+          if (
+            f.crypt &&
+            f.pts < first &&
+            f.pts + f.duration > time &&
+            !this._keys.has(f.crypt.kid)
+          ) {
+            first = f.pts;
+          }
+        }
+      }
+    }
+    if (first === Infinity) return null;
+    return this._plays ? first - (4 * TARGET + 1) : first;
   }
 
   /** Every buffer has had its first init segment, so the tracks there will
@@ -967,6 +1025,7 @@ export class Feed {
       if (!head || Math.abs(head.dts - s.videoNext) > head.duration / 2) {
         return false;
       }
+      if (!this._opens(head)) return false;
       let cut = -1;
       let i = first + 1;
       for (; i < frames.length; i += 1) {
@@ -974,6 +1033,8 @@ export class Feed {
         if (!following(frames[i - 1], f)) break;
         const span = f.dts - head.dts;
         if (
+          // what no key opens yet waits for it, and what is before it does not
+          !this._opens(f) ||
           f.config !== head.config ||
           span >= TARGET - 0.0005 ||
           (f.sync && span >= AT_KEY)
@@ -1001,11 +1062,13 @@ export class Feed {
       if (first < 0) return false;
       const head = frames[first];
       if (Math.abs(head.pts - s.audioNext) > head.duration / 2) return false;
+      if (!this._opens(head)) return false;
       let cut = -1;
       let i = first + 1;
       for (; i < frames.length; i += 1) {
         if (!following(frames[i - 1], frames[i])) break;
         if (
+          !this._opens(frames[i]) ||
           frames[i].config !== head.config ||
           frames[i].pts - head.pts >= TARGET - 0.0005
         ) {
@@ -1045,6 +1108,7 @@ export class Feed {
           if (taken.length && !following(taken[taken.length - 1], frames[i])) {
             break;
           }
+          if (!this._opens(frames[i])) return false;
           taken.push(frames[i]);
         }
       } else {
@@ -1402,6 +1466,12 @@ export class Feed {
  */
 export class Feeds {
   private readonly _stores = new Map<number, SourceStore>();
+  /** The keys each element has been given, whether or not it has a feed
+   *  yet. */
+  private readonly _keys = new WeakMap<
+    Element,
+    ReadonlyMap<string, Uint8Array>
+  >();
   private readonly _feeds = new Map<Element, Feed>();
 
   constructor(private readonly _seams: FeedSeams) {}
@@ -1421,6 +1491,8 @@ export class Feeds {
       feed?.dispose();
       feed = new Feed(element, pageSrc, this._seams, time);
       this._feeds.set(element, feed);
+      const keys = this._keys.get(element);
+      if (keys) feed.setKeys(keys);
     }
     const store = new SourceStore(feed, type);
     feed.stores.add(store);
@@ -1464,6 +1536,17 @@ export class Feeds {
   /** `abort()`, and `changeType()` to a type a feed takes. */
   reset(id: number): void {
     this._stores.get(id)?.reset();
+  }
+
+  /** The keys an element's `MediaKeys` holds now (`eme.ts`). */
+  setKeys(element: Element, keys: ReadonlyMap<string, Uint8Array>): void {
+    this._keys.set(element, keys);
+    this._feeds.get(element)?.setKeys(keys);
+  }
+
+  /** Where an element's stream stops for want of a key (`Feed.locked`). */
+  locked(element: Element, time: number): number | null {
+    return this._feeds.get(element)?.locked(time) ?? null;
   }
 
   changeType(id: number, type: string): void {

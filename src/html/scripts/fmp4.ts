@@ -45,6 +45,48 @@ export interface Fmp4Track {
    *  starts its first frame a frame in for its B-frames. */
   shift: number;
   defaults: Defaults;
+  /** How its samples are encrypted, where they are (Common Encryption,
+   *  ISO/IEC 23001-7): `entry`, `format` and `codec` are then of what they
+   *  are once decrypted. */
+  crypt?: TrackCrypt;
+}
+
+/** What a track's samples, or a group of them, are encrypted by: `tenc`'s
+ *  defaults, or a `seig` sample group's own. */
+interface CryptDefaults {
+  /** Whether they are at all. */
+  protected: boolean;
+  /** The key's ID, in hexadecimal. */
+  kid: string;
+  /** How long each sample's own initialization vector is, or 0 where they
+   *  have one between them. */
+  ivSize: number;
+  iv: Uint8Array | null;
+  /** `cbcs`'s pattern: how many 16-byte blocks are encrypted, and how many
+   *  after them are not. */
+  crypt: number;
+  skip: number;
+}
+
+export interface TrackCrypt {
+  /** `cenc`, AES-128 in counter mode, or `cbcs`, in blocks chained; any
+   *  other is one nothing here decrypts. */
+  scheme: string;
+  defaults: CryptDefaults;
+  /** The track's `seig` sample groups, from its sample table. */
+  groups: CryptDefaults[];
+}
+
+/** How a sample is encrypted: what decrypts it, but for the key. */
+export interface SampleCrypt {
+  scheme: string;
+  kid: string;
+  iv: Uint8Array;
+  crypt: number;
+  skip: number;
+  /** Its parts, `[clear, encrypted]` bytes one after another, or null where
+   *  all of it is encrypted. */
+  parts: [number, number][] | null;
 }
 
 /** An initialization segment (MSE's ISO BMFF byte stream format, 3). */
@@ -52,6 +94,9 @@ export interface Fmp4Init {
   tracks: Fmp4Track[];
   /** How long the stream says it is, in seconds, where it says. */
   duration: number | null;
+  /** Its `pssh` boxes one after another, what a page asks for a licence
+   *  with (EME's `cenc` initialization data), where it has any. */
+  pssh?: Uint8Array;
 }
 
 /** A coded frame, in ticks of its track's timescale. */
@@ -65,6 +110,8 @@ export interface Fmp4Sample {
   sync: boolean;
   /** Its bytes, a copy the reader keeps no hold on. */
   data: Uint8Array;
+  /** How they are encrypted, where they are. */
+  crypt?: SampleCrypt;
 }
 
 /** What a push came to, in the order the stream has it: a new
@@ -86,6 +133,7 @@ interface Due {
   pts: number;
   duration: number;
   sync: boolean;
+  crypt?: SampleCrypt;
 }
 
 const u32At = (b: Uint8Array, at: number): number =>
@@ -166,6 +214,119 @@ function mp4aCodec(b: Uint8Array, from: number, to: number): string {
   return oti ? `mp4a.${hex(oti)}` : 'mp4a';
 }
 
+/** Where a sample entry's child boxes start, past its head. */
+const VISUAL = 78;
+const SOUND = 28;
+
+/** `isProtected`, a vector's size, the key's ID and a constant vector, as
+ *  `tenc` and a `seig` sample group both end (ISO/IEC 23001-7, 6 and 8.2). */
+function cryptDefaults(b: Uint8Array, at: number, pattern: number) {
+  const ivSize = b[at + 1];
+  const constant = b[at] && !ivSize;
+  return {
+    protected: b[at] === 1,
+    kid: [...b.subarray(at + 2, at + 18)].map(hex).join(''),
+    ivSize,
+    iv: constant ? b.slice(at + 19, at + 19 + b[at + 18]) : null,
+    crypt: pattern >> 4,
+    skip: pattern & 15,
+  };
+}
+
+/** The `seig` groups of an `sgpd` box (ISO/IEC 14496-12, 8.9.3), or none
+ *  where its groups are of something else. */
+function cryptGroups(b: Uint8Array, from: number): CryptDefaults[] {
+  if (typeAt(b, from + 4) !== 'seig') return [];
+  const version = b[from];
+  let at = from + 8;
+  let each = 0;
+  if (version === 1) {
+    each = u32At(b, at);
+    at += 4;
+  } else if (version >= 2) {
+    at += 4;
+  }
+  const count = u32At(b, at);
+  at += 4;
+  const out: CryptDefaults[] = [];
+  for (let i = 0; i < count && at + 20 <= b.length; i += 1) {
+    let size = each;
+    if (version === 1 && !each) {
+      size = u32At(b, at);
+      at += 4;
+    }
+    const group = cryptDefaults(b, at + 2, b[at + 1]);
+    out.push(group);
+    at += size || 20 + (group.iv ? 1 + group.iv.length : 0);
+  }
+  return out;
+}
+
+/** An encrypted track's sample entry, `encv` or `enca`, as the entry of
+ *  what it holds: that one's name, without the box that says how it is
+ *  encrypted, which is read (ISO/IEC 14496-12, 8.12). Null where it says
+ *  neither. */
+function clearEntry(
+  b: Uint8Array,
+  from: number,
+  to: number,
+): { entry: Uint8Array; crypt: TrackCrypt } | null {
+  const inner = from + 8 + (typeAt(b, from + 4) === 'encv' ? VISUAL : SOUND);
+  const kept: Uint8Array[] = [b.slice(from, inner)];
+  let format = '';
+  let crypt: TrackCrypt | null = null;
+  for (const [type, at, end] of children(b, inner, to) ?? []) {
+    if (type !== 'sinf') {
+      kept.push(b.subarray(at - 8, end));
+      continue;
+    }
+    const sinf = children(b, at, end);
+    const frma = child(sinf, 'frma');
+    const schm = child(sinf, 'schm');
+    const schi = child(sinf, 'schi');
+    const tenc = schi && child(children(b, schi[1], schi[2]), 'tenc');
+    if (!frma || !tenc) return null;
+    format = typeAt(b, frma[1]);
+    crypt = {
+      scheme: schm ? typeAt(b, schm[1] + 4) : 'cenc',
+      defaults: cryptDefaults(
+        b,
+        tenc[1] + 6,
+        // a version 0 has no pattern, its byte reserved
+        b[tenc[1]] ? b[tenc[1] + 5] : 0,
+      ),
+      groups: [],
+    };
+  }
+  if (!crypt) return null;
+  const entry = concat(kept);
+  entry.set(u32(entry.length));
+  entry.set(ascii(format), 4);
+  return { entry, crypt };
+}
+
+/** Each sample's vector and parts as `senc` has them, or the auxiliary
+ *  information `saiz` and `saio` place (ISO/IEC 23001-7, 7): read at `at`,
+ *  a sample at a time. */
+function auxiliary(
+  b: Uint8Array,
+  at: number,
+  ivSize: number,
+  parted: boolean,
+): { iv: Uint8Array; parts: [number, number][] | null; end: number } {
+  const iv = b.slice(at, at + ivSize);
+  at += ivSize;
+  if (!parted) return { iv, parts: null, end: at };
+  const parts: [number, number][] = [];
+  const count = u16At(b, at);
+  at += 2;
+  for (let i = 0; i < count && at + 6 <= b.length; i += 1) {
+    parts.push([u16At(b, at), u32At(b, at + 2)]);
+    at += 6;
+  }
+  return { iv, parts, end: at };
+}
+
 /** A track's sample entry, read for its name and its size. */
 function readEntry(
   b: Uint8Array,
@@ -180,7 +341,7 @@ function readEntry(
   const format = typeAt(b, from + 4);
   const body = from + 8;
   if (format === 'avc1' || format === 'avc3') {
-    const inner = children(b, body + 78, to);
+    const inner = children(b, body + VISUAL, to);
     const avcC = child(inner, 'avcC');
     const codec = avcC
       ? `${format}.${hex(b[avcC[1] + 1])}${hex(b[avcC[1] + 2])}${hex(b[avcC[1] + 3])}`
@@ -193,7 +354,7 @@ function readEntry(
     };
   }
   if (format === 'mp4a') {
-    const inner = children(b, body + 28, to);
+    const inner = children(b, body + SOUND, to);
     const esds = child(inner, 'esds');
     return {
       format,
@@ -261,8 +422,16 @@ export function readInit(b: Uint8Array): Fmp4Init | null {
     if (!first || !timescale) return null;
     // the entry's head is before where `children` says its body starts
     const entryFrom = first[1] - 8;
-    const entry = b.slice(entryFrom, first[2]);
-    const read = readEntry(b, entryFrom, first[2]);
+    const sealed = /^enc[av]$/.test(first[0])
+      ? clearEntry(b, entryFrom, first[2])
+      : null;
+    const entry = sealed?.entry ?? b.slice(entryFrom, first[2]);
+    const read = readEntry(entry, 0, entry.length);
+    if (sealed) {
+      for (const [type, at] of children(b, stbl![1], stbl![2]) ?? []) {
+        if (type === 'sgpd') sealed.crypt.groups.push(...cryptGroups(b, at));
+      }
+    }
     const tkhdWidth = u32At(b, tkhd[1] + (v1 ? 88 : 76)) / 0x10000;
     const tkhdHeight = u32At(b, tkhd[1] + (v1 ? 92 : 80)) / 0x10000;
     let shift = 0;
@@ -297,9 +466,14 @@ export function readInit(b: Uint8Array): Fmp4Init | null {
       height: Math.round(tkhdHeight) || read.height,
       shift,
       defaults: defaults.get(id) ?? { duration: 0, size: 0, flags: 0 },
+      ...(sealed && { crypt: sealed.crypt }),
     });
   }
-  return tracks.length ? { tracks, duration } : null;
+  if (!tracks.length) return null;
+  const pssh = top
+    .filter(([type]) => type === 'pssh')
+    .map(([, from, to]) => b.subarray(from - 8, to));
+  return { tracks, duration, ...(pssh.length && { pssh: concat(pssh) }) };
 }
 
 /** The boxes a byte stream may have at its top (ISO/IEC 14496-12, table 1,
@@ -513,6 +687,7 @@ export class Fmp4Reader {
           : u32At(b, tfdt[1] + 4)
         : (this._decodeNext.get(track.id) ?? 0);
       let data = base;
+      const before = due.length;
       for (const [kind, rf] of traf ?? []) {
         if (kind !== 'trun') continue;
         const version = b[rf];
@@ -563,12 +738,94 @@ export class Fmp4Reader {
         }
         dataEnd = Math.max(dataEnd, data);
       }
+      if (track.crypt) this._seal(b, traf!, track.crypt, due.slice(before));
       this._decodeNext.set(track.id, dts);
     }
     due.sort((x, y) => x.at - y.at);
     this._due = due;
     this._next = 0;
     return true;
+  }
+
+  /** How each sample of a track fragment is encrypted: by its track's
+   *  defaults or its group's, with a vector and parts of its own from
+   *  `senc`, or where there is none, from where `saio` says they are. */
+  private _seal(
+    b: Uint8Array,
+    traf: [string, number, number][],
+    crypt: TrackCrypt,
+    samples: Due[],
+  ): void {
+    const own: CryptDefaults[] = [];
+    const runs: [number, number][] = [];
+    for (const [type, at] of traf) {
+      if (type === 'sgpd') own.push(...cryptGroups(b, at));
+      if (type !== 'sbgp' || typeAt(b, at + 4) !== 'seig') continue;
+      let from = at + (b[at] ? 12 : 8);
+      const count = u32At(b, from);
+      from += 4;
+      for (let i = 0; i < count; i += 1, from += 8) {
+        runs.push([u32At(b, from), u32At(b, from + 4)]);
+      }
+    }
+    // a group's number is the fragment's own past 0x10000 (14496-12, 8.9.4)
+    const groupOf = (index: number): CryptDefaults =>
+      (index > 0x10000
+        ? own[index - 0x10001]
+        : index
+          ? crypt.groups[index - 1]
+          : undefined) ?? crypt.defaults;
+    const senc = child(traf, 'senc');
+    const saiz = child(traf, 'saiz');
+    const saio = child(traf, 'saio');
+    let at = -1;
+    let parted = false;
+    let sizes: ((i: number) => number) | null = null;
+    if (senc) {
+      parted = (u32At(b, senc[1]) & 2) !== 0;
+      at = senc[1] + 8;
+    } else if (saiz && saio) {
+      const head = saiz[1] + (u32At(b, saiz[1]) & 1 ? 12 : 4);
+      const all = b[head];
+      sizes = (i) => all || b[head + 5 + i];
+      const from = saio[1] + (u32At(b, saio[1]) & 1 ? 12 : 4) + 4;
+      // from the fragment's start, as its samples are
+      at = b[saio[1]] ? u64At(b, from) : u32At(b, from);
+      if (at >= b.length) at = -1;
+    }
+    let run = 0;
+    let left = runs[0]?.[0] ?? 0;
+    samples.forEach((sample, i) => {
+      while (run < runs.length && !left) {
+        run += 1;
+        left = runs[run]?.[0] ?? 0;
+      }
+      const by = groupOf(runs[run]?.[1] ?? 0);
+      if (run < runs.length) left -= 1;
+      let iv = by.iv;
+      let parts: [number, number][] | null = null;
+      const size = sizes ? sizes(i) : -1;
+      if (at >= 0 && size !== 0 && (by.protected || size > 0)) {
+        const aux = auxiliary(
+          b,
+          at,
+          by.ivSize,
+          sizes ? size > by.ivSize : parted,
+        );
+        at = sizes ? at + size : aux.end;
+        if (by.ivSize) iv = aux.iv;
+        parts = aux.parts;
+      }
+      if (!by.protected) return;
+      sample.crypt = {
+        scheme: crypt.scheme,
+        kid: by.kid,
+        iv: iv ?? new Uint8Array(0),
+        crypt: by.crypt,
+        skip: by.skip,
+        parts,
+      };
+    });
   }
 
   /** What of a `mdat` has arrived: each sample whose last byte has, and
@@ -609,6 +866,7 @@ export class Fmp4Reader {
         duration: next.duration,
         sync: next.sync,
         data,
+        ...(next.crypt && { crypt: next.crypt }),
       },
     });
     if (this._next >= this._due.length) {

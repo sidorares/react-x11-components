@@ -9894,7 +9894,7 @@ connection meets that first.
   kept apart from the blobs' (`mediaSourceUrls`), since a `fetch` finds
   nothing behind one, and an element goes through the load algorithm for one
   with no network, or a page waits for a `sourceopen` that never comes.
-- **Encrypted media is Clear Key's, and nothing in it decrypts yet**
+- **Encrypted media is Clear Key's, decrypted on the host**
   (`eme.ts`). `requestMediaKeySystemAccess` takes `org.w3.clearkey` alone,
   every other key system a `NotSupportedError`: a DRM system's module is a
   platform's, signed, and none is here. Three things are load-bearing.
@@ -9903,10 +9903,18 @@ connection meets that first.
   refused, so `load()` always fails. **A configuration is supported where a
   media element plays its container** (`canPlayType`), and only for the
   codecs Clear Key decrypts in it, so a host with no player supports none.
-  And **a licence is held by its session and handed to no player**: what is
-  played is opened by URL, so encrypted media plays with a key as it plays
-  without one, and the playback tests WPT's runner passes pass on its fake
-  player. Anything that hands a key to a player says so here first.
+  And **a player is handed no key**: a session's keys go to the host for each
+  element its `MediaKeys` is set on (`keysMoved`, `mseKeys`), and a feed
+  decrypts a frame as it cuts it into a segment (`Feed._opens`, `cenc.ts`),
+  under the clear sample entry `clearEntry` makes of the sealed one. So
+  **anything new that moves what a session holds calls `keysMoved`**, and
+  anything new that takes a frame for a segment asks `_opens` first, or the
+  player is handed noise. A frame no key opens is still buffered, and what
+  stops the clock is `Feeds.locked`, asked with `ahead` (`mediaBuffered`):
+  with a player it answers short of the frame, by what AVFoundation needs
+  listed past where it plays, since the clock would come no nearer and the
+  page would never be asked for the key. A worker's `MediaSource` has no keys
+  yet, and a file played by its URL is the player's.
 - **A feed is a playlist that only grows, and what AVFoundation does with
   one decided its shape** (`feeds.ts`, `fmp4.ts`, `loopback.ts`, each found
   by playing a playlist to it, docs/components/html.md). The host keeps a

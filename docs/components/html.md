@@ -2481,7 +2481,8 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   of VP9** (`src/html/scripts/mse.ts`, `feeds.ts`, `clips.ts`): a media
   element opens one through its object URL. Where the host's player reads
   HLS and MP4 (`canPlayType`), `isTypeSupported` and `addSourceBuffer` take
-  MP4 whose codecs are H.264 and AAC, what YouTube streams, and what is
+  MP4 whose codecs are H.264 and AAC, what YouTube streams, and raw MP3
+  (`audio/mpeg`) and AAC (`audio/aac`), and what is
   appended is played as it is appended, over a playlist the host serves
   ([Video](#video)). So YouTube's watch page plays, and hls.js streams
   through it as it does on Safari, where it set its playlist as the `src`.
@@ -2509,9 +2510,14 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   or a `persistent-license` session: nothing is kept past the document.
   A configuration is supported only where a media element plays its
   container (`canPlayType`).
-  **Clear Key content does not play yet**: no player here is handed a key,
-  and no `encrypted` event is told, since nothing reads a stream's
-  initialization data.
+  **What a page streams through a `MediaSource` is decrypted** on the host as
+  its segments are cut, by Common Encryption's `cenc` and `cbcs` schemes, so
+  the platform's player is handed H.264 and AAC and never a key.
+  An initialization segment with `pssh` boxes tells `encrypted` at its
+  element, and a stream that comes to a frame no key opens waits there, tells
+  `waitingforkey` once, and goes on as the key comes.
+  A file played by its URL is the player's to open, so an encrypted one plays
+  only where the player opens it, and tells no `encrypted` event.
   A secure context's and a window's, but for `MediaEncryptedEvent` and the
   two handlers, which a window has in any context.
 

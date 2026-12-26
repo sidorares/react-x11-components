@@ -28333,6 +28333,8 @@ export function installDom(
      *  its end are the player's from then on, and the model's only fill
      *  in between what the player says. */
     player: boolean;
+    /** EME's "playback blocked waiting for key" (`mediaBuffered`). */
+    keyless: boolean;
     /** Which run of the load algorithm this is: a fetch or a timer of an
      *  earlier one finds another and does nothing. */
     load: number;
@@ -28459,6 +28461,7 @@ export function installDom(
         ended: false,
         autoplaying: true,
         player: false,
+        keyless: false,
         load: 0,
         abort: null,
         source: null,
@@ -28543,6 +28546,8 @@ export function installDom(
   // from the player. Where there is no network it never loads, and it is
   // ready as soon as it is asked, as it was before.
 
+  /** Makes an `encrypted` event (`eme.ts`), once a window's realm has it. */
+  let encryptedEvent: ((type: string, data: Uint8Array) => Any) | null = null;
   let networkAnswer: boolean | null = null;
   const mediaLoads = (): boolean =>
     (networkAnswer ??= call('hasNetwork') === true);
@@ -28891,8 +28896,42 @@ export function installDom(
       mediaReadyDown(el, 1);
       return;
     }
+    const locked = MSE.locked(source, at);
+    if (locked !== null && locked <= at) {
+      mediaKeyless(el, at);
+      return;
+    }
+    ask.keyless = false;
     ask.limit = MSE.ended(source) ? null : at + ahead;
-    mediaReady(el, ahead >= MEDIA_ENOUGH || MSE.ended(source) ? 4 : 3);
+    if (locked === null) {
+      mediaReady(el, ahead >= MEDIA_ENOUGH || MSE.ended(source) ? 4 : 3);
+      return;
+    }
+    if (ask.limit === null || locked < ask.limit) ask.limit = locked;
+    mediaReady(el, Math.min(ahead, locked - at) >= MEDIA_ENOUGH ? 4 : 3);
+  };
+  /** EME 7.5.3, "Wait for Key": the frame at the clock is one no key of the
+   *  element's opens, so it waits there, its ready state what was shown
+   *  before it, and the page is told once. Its keys moving asks again
+   *  (`mediaBuffered`). `waitingforkey` is told before what the lower ready
+   *  state tells, as Chrome tells them. */
+  const mediaKeyless = (el: Any, at: number): void => {
+    const ask = askOf(el);
+    ask.limit = at;
+    if (ask.keyless) return;
+    ask.keyless = true;
+    const { load, ready: was } = ask;
+    ask.ready = was >= 2 ? 2 : 1;
+    mediaSync(el);
+    mediaTask(() => {
+      if (ask.load === load) fireMedia(el, 'waitingforkey');
+    });
+    if (was < 3 || ask.paused !== false || ask.ended) return;
+    mediaTask(() => {
+      if (ask.load !== load) return;
+      fireMedia(el, 'timeupdate');
+      fireMedia(el, 'waiting');
+    });
   };
   /** The resource fetch failed (HTML 4.8.11.5): where it chooses among
    *  its `<source>`s, the candidate failed and the next is tried
@@ -29032,7 +29071,18 @@ export function installDom(
       // all of it is in, so enough of it; and it stays loading, as Chrome's
       // does, since a page may append again
       ended(): void {
-        if (ask.load === load) mediaReady(el, 4);
+        if (ask.load !== load) return;
+        if (MSE.locked(source, mediaTime(ask)) === null) mediaReady(el, 4);
+        else mediaBuffered(el);
+      },
+      encrypted(initData: string): void {
+        const bytes = bytesOfBase64(initData);
+        mediaTask(() => {
+          if (ask.load !== load || !encryptedEvent) return;
+          const event = encryptedEvent('cenc', bytes);
+          event.isTrusted = true;
+          dispatch(el, event);
+        }, el);
       },
     });
     if (attached) ask.source = source;
@@ -29783,6 +29833,7 @@ export function installDom(
     ask.autoplaying = true;
     if (el.hasAttribute('autoplay')) autoplayMedia.add(el);
     ask.player = false;
+    ask.keyless = false;
     captureSync(el);
     mediaSelect(el);
   };
@@ -71451,7 +71502,12 @@ export function installDom(
       task: (fn: () => void) => setTimer(fn, 0, [], false),
       allowed: () => call('featureAllowed', 'encrypted-media') !== false,
       canPlay: (type: string) => String(call('canPlayType', type) ?? ''),
+      open: (el: Any, keys: string): void => {
+        call('mseKeys', el._id, keys);
+        if (askOf(el).source) mediaBuffered(el);
+      },
     });
+    encryptedEvent = EME.encrypted;
     handlerProperty(HTMLMediaElement.prototype, 'encrypted');
     handlerProperty(HTMLMediaElement.prototype, 'waitingforkey');
     define('MediaEncryptedEvent', EME.interfaces.MediaEncryptedEvent);
