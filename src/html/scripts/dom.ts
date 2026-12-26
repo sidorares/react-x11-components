@@ -12212,8 +12212,15 @@ export function installDom(
     },
   });
 
-  /** What `append`, `before` and their kin take: nodes, and strings that
-   *  are text. */
+  /** Whether a value is a node, one another realm of this group made among
+   *  them, which is no instance of this one's `Node` (`idOf`). */
+  const anyNode = (value: Any): boolean =>
+    value instanceof Node ||
+    (typeof value === 'object' &&
+      value !== null &&
+      typeof value.__handOver === 'function');
+  /** What `append`, `before` and their kin take: nodes, a frame's or a
+   *  popup's as much as this realm's, and strings that are text. */
   const nodesFrom = (
     items: Any[],
     /** The node they go into or beside, whose node document the fragment
@@ -12223,15 +12230,14 @@ export function installDom(
     of: Any,
   ): number => {
     for (const item of items) notAttr(item);
-    if (items.length === 1 && items[0] instanceof Node) return items[0]._id;
+    if (items.length === 1 && anyNode(items[0])) return idOf(items[0]);
     const doc = of.nodeType === 9 ? of : of.ownerDocument;
     const docId = doc && doc !== document ? doc._id : 0;
     const fragment = Number(call('create', 'fragment', '', docId));
     for (const item of items) {
-      const id =
-        item instanceof Node
-          ? item._id
-          : Number(call('create', 'text', str(item), docId));
+      const id = anyNode(item)
+        ? idOf(item)
+        : Number(call('create', 'text', str(item), docId));
       call('insert', fragment, id, 0);
     }
     return fragment;
@@ -12586,6 +12592,11 @@ export function installDom(
   }
   Object.defineProperty(DocumentType.prototype, 'nodeType', nodeTypeOf(10));
 
+  /** The first element under a node with an ID (DOM 4.2.4), which no element
+   *  has an empty one of: compared whole and with its case, whatever mode
+   *  the document is in, as no `#id` selector is in quirks mode. */
+  const byIdIn = (root: Any, id: Any): Any =>
+    wrap(Number(call('byId', str(id), root._id)));
   class DocumentFragment extends ParentNode {
     /** `new DocumentFragment()` (DOM 4.7). A `ShadowRoot` is made by
      *  `attachShadow` alone: `super()` is `Node`'s, which refuses it. */
@@ -12594,9 +12605,7 @@ export function installDom(
       return constructed(new.target, 'fragment', '');
     }
     getElementById(id: Any): Any {
-      return wrap(
-        Number(call('query', this._id, `#${cssEscape(str(id))}`, false)),
-      );
+      return byIdIn(this, id);
     }
   }
   Object.defineProperty(DocumentFragment.prototype, 'nodeType', nodeTypeOf(11));
@@ -16302,9 +16311,7 @@ export function installDom(
       if (!this.parentElement?.closest('svg')) this._scale = scale;
     }
     getElementById(id: Any): Any {
-      return wrap(
-        Number(call('query', this._id, `#${cssEscape(str(id))}`, false)),
-      );
+      return byIdIn(this, id);
     }
     /** The graphics elements in it a rectangle in its user units meets
      *  (SVG 2, 5.11.2), each as a pointer could hit it (`hitBox`), in its
@@ -16753,13 +16760,29 @@ export function installDom(
         this._setAttr(attr, v === null ? '' : str(v));
       },
     );
+  /** A URL attribute's value encoding-parsed relative to its element's node
+   *  document, or as it is written where that is no URL. The host knows the
+   *  base of the page's document and of its frames', and not that of one an
+   *  API made, which is the facade's (`baseURI`): a relative URL in
+   *  `createHTMLDocument()`'s, at `about:blank`, is none. */
+  const addressOf = (el: Any, raw: string): string => {
+    const doc = el.ownerDocument;
+    if (doc._blank || doc._ownUrl !== undefined) {
+      try {
+        return encodingParse(raw, doc.baseURI, doc);
+      } catch {
+        return raw;
+      }
+    }
+    return String(call('resolve', raw, el._id));
+  };
   /** A URL: the attribute resolved against the document's base, or as it
    *  is written where it is none, and "" where there is no attribute. */
   const ADDRESS: Reflection = (attr) =>
     accessor(
       function () {
         const raw = attrValue(this, attr);
-        return raw === null ? '' : String(call('resolve', raw, this._id));
+        return raw === null ? '' : addressOf(this, raw);
       },
       function (v) {
         this._setAttr(attr, orTrusted(v, usv));
@@ -17271,6 +17294,15 @@ export function installDom(
     for (const abort of [...pending]) abort();
   };
 
+  /** An element's child text content (DOM 4.11): the text of its `Text`
+   *  children, a CDATA section of an XML document's among them. */
+  const childText = (el: Any): string => {
+    let text = '';
+    for (const node of Array.from(el.childNodes as ArrayLike<Any>)) {
+      if (node.nodeType === 3 || node.nodeType === 4) text += node.data;
+    }
+    return text;
+  };
   class HTMLScriptElement extends HTMLElement {
     /** Whether a `type` is one a script element runs (HTML 4.12.1):
      *  `classic`, `module`, `importmap` and `speculationrules`, whose
@@ -17292,11 +17324,7 @@ export function installDom(
     /** Its child text content: the data of its text children, and none of
      *  what an element in it holds (HTML 4.12.1). */
     get text(): string {
-      let text = '';
-      for (const node of Array.from(this.childNodes as ArrayLike<Any>)) {
-        if (node.nodeType === 3) text += node.data;
-      }
-      return text;
+      return childText(this);
     }
     // what a script's text is set through, each a sink of Trusted Types.
     // The text goes to the host itself: `Node.prototype.textContent` answers
@@ -30825,11 +30853,7 @@ export function installDom(
     /** Its child text content (HTML 4.2.2): the data of its text children,
      *  and none of what an element or a comment in it holds. */
     get text(): string {
-      let text = '';
-      for (const node of Array.from(this.childNodes as ArrayLike<Any>)) {
-        if (node.nodeType === 3) text += node.data;
-      }
-      return text;
+      return childText(this);
     }
     // all it holds replaced with the text, as `textContent` replaces it
     set text(v: Any) {
@@ -36975,7 +36999,7 @@ export function installDom(
       } else if (value === 'off') this._designMode = false;
     }
     getElementById(id: Any): Any {
-      return wrap(Number(call('byId', str(id), this._id)));
+      return byIdIn(this, id);
     }
     execCommand(id: Any, _showUI?: Any, value: Any = ''): boolean {
       htmlCommands(this, 'execCommand');
@@ -40382,14 +40406,17 @@ export function installDom(
     return !realmFramed || call('fullyActive') !== false;
   };
   /** A node's relevant global is its node document's (an adopted node goes
-   *  with its document): a frame's document's, of this realm's, is fully
-   *  active all the way up; any other is this realm's own, as a document
-   *  `createHTMLDocument` made is. */
+   *  with its document), whichever realm runs that and made the node: a
+   *  frame's is fully active all the way up, and the host says so of a
+   *  document another realm runs. One of no browsing context is this
+   *  realm's own, as a document `createHTMLDocument` made is. */
   const documentRuns = (doc: Any): boolean => {
     if (!doc || doc === document) return realmActive();
     if (doc._unloadCounter > 0) return true;
-    const frame = Number(call('frameElement', doc._id));
-    return frame > 0 ? activeToTheTop(doc) : realmActive();
+    const active = call('documentActive', doc._id);
+    return active === null || active === undefined
+      ? realmActive()
+      : active === true;
   };
   listenersRun = (target: Any): boolean => {
     if (target instanceof Node) {
@@ -47109,10 +47136,17 @@ export function installDom(
   }
 
   class TreeWalker extends Traversal {
-    currentNode: Any;
+    _currentNode: Any;
     constructor(root: Any, whatToShow: Any, filter: Any) {
       super(root, whatToShow, filter);
-      this.currentNode = root;
+      this._currentNode = root;
+    }
+    get currentNode(): Any {
+      return this._currentNode;
+    }
+    set currentNode(node: Any) {
+      idOf(node, "Failed to set the 'currentNode' property on 'TreeWalker'");
+      this._currentNode = node;
     }
     parentNode(): Any {
       let node = this.currentNode;
