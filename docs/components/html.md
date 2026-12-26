@@ -13569,6 +13569,8 @@ the list (core's `nativeMenu`). Elsewhere it is the drawn menu.
 every field it has, often with neither a border nor a background. A field
 the page set none of them on keeps the theme's frame, and so does every
 `<input type=submit>`: core's `<Button>` draws its own label.
+A line taller than the room its paddings leave, `height: 30px; padding: 10px`
+around 16px text, is drawn over them, as in a browser, up to the border.
 
 The web's edges are Chrome's, as a button's are: a text field's 2px inset
 border round 1px of padding above and below and 2px beside, a text area's

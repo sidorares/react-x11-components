@@ -13275,7 +13275,10 @@ const NATURAL_LINE_HEIGHT = new WeakMap<
   { byStyle: WeakMap<ComputedStyle, number>; byFace: Map<string, number> }
 >();
 
-function naturalLineHeight(fonts: FontsLike, style: ComputedStyle): number {
+export function naturalLineHeight(
+  fonts: FontsLike,
+  style: ComputedStyle,
+): number {
   let cache = NATURAL_LINE_HEIGHT.get(fonts);
   if (!cache) {
     cache = { byStyle: new WeakMap(), byFace: new Map() };

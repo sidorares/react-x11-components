@@ -55,7 +55,11 @@ import { invert, mapRect, matrixOf } from './css/transform.js';
 import { heldBack, heldShift, placedMatrix } from './layout/block.js';
 import type { Box, BoxTree, ReplacedKind } from './layout/boxes.js';
 import { transformText } from './layout/boxes.js';
-import { lineHeightMultiplier, lineHeightOf } from './layout/inline.js';
+import {
+  lineHeightMultiplier,
+  lineHeightOf,
+  naturalLineHeight,
+} from './layout/inline.js';
 import { frameOf } from './layout/writing.js';
 import type { FontsLike } from './layout/inline.js';
 import {
@@ -566,6 +570,11 @@ export function controlRectsOf(
           if (box.style.direction !== 'rtl') content.x += indent;
           content.width = Math.max(0, content.width - indent);
         }
+      }
+      if (fonts && !turn) {
+        const over = fieldOverflow(box, fonts, scale);
+        content.y -= over;
+        content.height += 2 * over;
       }
       rect.bare = {
         ...content,
@@ -1561,6 +1570,30 @@ function fieldIndent(style: ComputedStyle, width: number): number {
   if (typeof indent === 'number') return indent;
   if (indent === 'auto') return 0;
   return resolve(indent, width);
+}
+
+/**
+ * How far past its content box a one-line field's text is drawn, above and
+ * below, in device pixels: where the box is shorter than its line, `height:
+ * 30px; padding: 10px` around 16px text, the line runs into the padding on
+ * both sides, as every engine draws it, up to the field's border. A widget
+ * the content box tall cut the letters to what was left between the
+ * paddings (WPT's input-scrollable-region-001). All of the smaller of them,
+ * since core centres a line by its capitals and not by its height, and so
+ * says how far it reaches either way; as far on both sides, and whole
+ * logical pixels, which a widget is placed on, so that the line stays
+ * centred where it was.
+ */
+export function fieldOverflow(
+  box: Box,
+  fonts: FontsLike,
+  scale: number,
+): number {
+  if (box.replaced !== 'input') return 0;
+  // a line a fraction of a pixel over its box has no ink there
+  const over = naturalLineHeight(fonts, box.style) - box.contentHeight;
+  if (over < scale) return 0;
+  return Math.floor(Math.min(box.padTop, box.padBottom) / scale) * scale;
 }
 
 /**
