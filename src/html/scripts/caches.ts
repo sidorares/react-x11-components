@@ -424,16 +424,29 @@ export function installCaches(deps: CachesDeps): CachesInternals {
   D.idlAttributes(Cache);
   D.idlAttributes(CacheStorage);
 
-  // an interface's operations are enumerable, as Web IDL has them (3.7.7)
-  for (const Kind of [Cache, CacheStorage] as any[]) {
-    const proto = Kind.prototype;
-    for (const key of Object.getOwnPropertyNames(proto)) {
-      if (key === 'constructor' || key.startsWith('_')) continue;
-      const d = Object.getOwnPropertyDescriptor(proto, key);
-      if (d && typeof d.value === 'function' && !d.enumerable) {
-        Object.defineProperty(proto, key, { ...d, enumerable: true });
-      }
-    }
+  // both as Web IDL has them: each operation enumerable, held to its
+  // interface and its arguments, and a rejection where it would have thrown
+  // (3.7.6), an interface no script constructs of no arguments, and its name
+  // its class string
+  D.idlOperations(
+    Cache,
+    { match: 1, matchAll: 0, add: 1, addAll: 1, put: 2, delete: 1, keys: 0 },
+    ['match', 'matchAll', 'add', 'addAll', 'put', 'delete', 'keys'],
+  );
+  D.idlOperations(
+    CacheStorage,
+    { match: 1, has: 1, open: 1, delete: 1, keys: 0 },
+    ['match', 'has', 'open', 'delete', 'keys'],
+  );
+  for (const [name, Kind] of [
+    ['Cache', Cache],
+    ['CacheStorage', CacheStorage],
+  ] as const) {
+    Object.defineProperty(Kind, 'length', { value: 0 });
+    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+      value: name,
+      configurable: true,
+    });
   }
   return { CacheStorage, Cache, caches: new CacheStorage(KEY) };
 }
