@@ -448,6 +448,34 @@ test('a placeholder is the size its OffscreenCanvas came to from the next frame 
   assert.equal(await p.until('worker|'), '12|6');
 });
 
+test('createImageBitmap reads what a placeholder shows, createImageData is of its context’s space, and a canvas goes from one worker to another', async () => {
+  // WPT's offscreencanvas.resize, canvas-color-space-settings and
+  // offscreencanvas.transfercontrol.to.offscreen.w
+  const p = await page(
+    '<canvas id="c" width="10" height="20"></canvas><canvas id="d" width="100" height="50"></canvas><script>' +
+      LOG +
+      'var c = document.getElementById("c"); var oc = c.transferControlToOffscreen();' +
+      'oc.getContext("2d"); oc.width = 30; oc.height = 40;' +
+      'var first = createImageBitmap(c);' +
+      'requestAnimationFrame(function () { createImageBitmap(c).then(function (then) {' +
+      '  first.then(function (b) { log("bitmap", b.width, b.height, then.width, then.height); }); }); });' +
+      'var x = document.createElement("canvas").getContext("2d", { colorSpace: "display-p3" });' +
+      'log("space", x.createImageData(1, 1).colorSpace, x.createImageData(1, 1, {}).colorSpace,' +
+      '  x.createImageData(1, 1, { colorSpace: "srgb" }).colorSpace);' +
+      `var a = ${worker('onmessage = function (e) { if (e.data.port) self.to = e.data.port; else self.to.postMessage(e.data, [e.data]); }')};` +
+      `var b = ${worker('onmessage = function (e) { e.data.port.onmessage = function (m) { postMessage([m.data.width, m.data.height]); }; }')};` +
+      'b.onmessage = function (e) { log("sent", e.data.join(",")); };' +
+      'var ch = new MessageChannel(); var moved = document.getElementById("d").transferControlToOffscreen();' +
+      'b.postMessage({ port: ch.port2 }, [ch.port2]); a.postMessage({ port: ch.port1 }, [ch.port1]);' +
+      'a.postMessage(moved, [moved]);' +
+      '</script>',
+    15000,
+  );
+  assert.equal(await p.until('space|'), 'display-p3|display-p3|srgb');
+  assert.equal(await p.until('bitmap|'), '10|20|30|40');
+  assert.equal(await p.until('sent|'), '100,50');
+});
+
 test('a worker has OffscreenCanvas, createImageBitmap and animation frames, and no canvas element’s context', async () => {
   const p = await page(
     '<script>' +

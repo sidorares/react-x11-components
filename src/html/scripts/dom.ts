@@ -23019,6 +23019,8 @@ export function installDom(
   const imageDataSettings = (
     settings: Any,
     where: string,
+    /** The space of what says none: a context's, for a context's. */
+    fallback = 'srgb',
   ): { format: string | null; space: string } => {
     if (
       settings !== undefined &&
@@ -23047,7 +23049,7 @@ export function installDom(
     }
     return {
       format: format === undefined ? null : str(format),
-      space: space === undefined ? 'srgb' : str(space),
+      space: space === undefined ? fallback : str(space),
     };
   };
   /** The colour spaces a canvas and an `ImageData` may be in
@@ -25386,7 +25388,7 @@ export function installDom(
       }
       const w = enforcedLong(a, where);
       const h = enforcedLong(b, where);
-      const settings = imageDataSettings(c, where);
+      const settings = imageDataSettings(c, where, this._settings.colorSpace);
       if (!w || !h) {
         throw new DOMException(
           `${where}: The source ${w ? 'height' : 'width'} is 0.`,
@@ -28210,7 +28212,9 @@ export function installDom(
         if (image instanceof OffscreenCanvas && image._detached) {
           throw unusable('The image source is detached.');
         }
-        const state = canvasState(image);
+        // what the canvas shows: a placeholder's last frame, a WebGL
+        // context's drawing buffer
+        const state = canvasBitmap(image);
         if (!state.width || !state.height) {
           throw unusable(
             'The image argument is a canvas element with a width or height of 0.',
@@ -49500,8 +49504,12 @@ export function installDom(
     const to = wires.get(`${across.key} ${str(wrapper.q)}`)?._other;
     if (!to) return true;
     let made: Any;
+    // a port of this realm's between two threads hands on what it is sent,
+    // a canvas as much as a port (WPT's
+    // offscreencanvas.transfercontrol.to.offscreen.w)
+    const canvasesMoved: Any[] = [];
     try {
-      made = deserializeWith(str(wrapper.d), across);
+      made = deserializeWith(str(wrapper.d), across, canvasesMoved);
     } catch {
       // what could not be made again is the port's `messageerror`, or the
       // transferred stream's it carries
@@ -49514,7 +49522,7 @@ export function installDom(
       }
       return true;
     }
-    to._deliver(made.data, made.ports);
+    to._deliver(made.data, [...made.ports, ...canvasesMoved]);
     return true;
   };
   /**
@@ -50166,6 +50174,9 @@ export function installDom(
   const deserializeWith = (
     text: string,
     across?: Across,
+    /** Filled with the `OffscreenCanvas`es the message moved, for a message
+     *  that goes on from here: a canvas is only ever moved. */
+    canvasesMoved?: Any[],
   ): { data: Any; ports: Any[] } => {
     const parsed = JSON.parse(text);
     const byWire = new Map<string, Any>();
@@ -50190,9 +50201,12 @@ export function installDom(
         port._other._other = port;
         byWire.set(str(wire), port);
       }
-      return { data: remake(parsed.v, byWire, across), ports };
+      return { data: remake(parsed.v, byWire, across, canvasesMoved), ports };
     }
-    return { data: remake(parsed, byWire, across), ports: [] };
+    return {
+      data: remake(parsed, byWire, across, canvasesMoved),
+      ports: [],
+    };
   };
   /** What a `BroadcastChannel`'s message is read across: no wire, and an
    *  agent cluster to compare a module's with, as a realm's (`r`) or, in a
@@ -50226,6 +50240,7 @@ export function installDom(
     json: Any,
     byWire: Map<string, Any>,
     across?: Across,
+    canvasesMoved?: Any[],
   ): Any => {
     const made: Any[] = [];
     const make = (v: Any): Any => {
@@ -50284,6 +50299,7 @@ export function installDom(
           // a canvas the message transferred, whose frames go back across
           // to where it shows
           out = new OffscreenCanvas(Number(v.w) || 0, Number(v.h) || 0);
+          canvasesMoved?.push(out);
           if (across && typeof v.k === 'string') {
             out._route = { across, token: v.k };
           }
