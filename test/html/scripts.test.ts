@@ -27198,6 +27198,32 @@ test('an animation runs for its timing, then its promise resolves and its finish
   );
 });
 
+test('a replaced animation is told of its removal once what replaced it has said it finished, at its end, and several in composite order', async () => {
+  // WPT's web-animations/interfaces/Animation/onremove
+  const doc = await hosted(
+    '<div id="d">x</div><div id="e">x</div><p id="out"></p><script>' +
+      'var r = [], $ = function (i) { return document.getElementById(i); };' +
+      'var fade = function (el) { return el.animate({ opacity: 1 }, { duration: 1, fill: "forwards" }); };' +
+      'onload = function () {' +
+      '  var a = fade($("d")), b = fade($("d")), at = null;' +
+      '  b.onfinish = function (e) { at = e.timelineTime; };' +
+      '  a.onremove = function (e) {' +
+      '    r.push(a.replaceState, e.currentTime, at !== null, e.timelineTime === at);' +
+      '    var seen = [];' +
+      '    ["A", "B", "C", "D"].forEach(function (n) {' +
+      '      fade($("e")).onremove = function () { seen.push(n);' +
+      '        if (seen.length === 3) $("out").textContent = r.concat(seen).join("|"); }; });' +
+      '  };' +
+      '};' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'removed|1|true|true|A|B|C',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an animation whose end comes before the callbacks of a frame another finished in finishes', async () => {
   // A frame that finishes an animation runs its callbacks in a task after
   // it, and an end timer that fires before that task asked for no frame,
@@ -28101,32 +28127,6 @@ metric(
     );
   },
 );
-
-test('a replaced animation is told of its removal once what replaced it has said it finished, at its end, and several in composite order', async () => {
-  // WPT's web-animations/interfaces/Animation/onremove
-  const doc = await hosted(
-    '<div id="d">x</div><div id="e">x</div><p id="out"></p><script>' +
-      'var r = [], $ = function (i) { return document.getElementById(i); };' +
-      'var fade = function (el) { return el.animate({ opacity: 1 }, { duration: 1, fill: "forwards" }); };' +
-      'onload = function () {' +
-      '  var a = fade($("d")), b = fade($("d")), at = null;' +
-      '  b.onfinish = function (e) { at = e.timelineTime; };' +
-      '  a.onremove = function (e) {' +
-      '    r.push(a.replaceState, e.currentTime, at !== null, e.timelineTime === at);' +
-      '    var seen = [];' +
-      '    ["A", "B", "C", "D"].forEach(function (n) {' +
-      '      fade($("e")).onremove = function () { seen.push(n);' +
-      '        if (seen.length === 3) $("out").textContent = r.concat(seen).join("|"); }; });' +
-      '  };' +
-      '};' +
-      '</script>',
-  );
-  assert.equal(
-    await settled(doc, 'out', (t) => t !== ''),
-    'removed|1|true|true|A|B|C',
-    doc.logs.join('\n'),
-  );
-});
 
 metric(
   'a drawing a script changes while it is out of the document is drawn as it is when it comes back',
