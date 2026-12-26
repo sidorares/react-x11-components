@@ -193,6 +193,7 @@ import {
 } from './layout/writing.js';
 import type { UprightCell } from './layout/writing.js';
 import {
+  annotated,
   BOX_RAISES,
   LINE_BOX_RAISES,
   PADDED_FACES,
@@ -1272,6 +1273,18 @@ function boundsOf(
         const natural = text.layout.lines[text.layoutLine];
         if (!natural) continue;
         const baseline = text.drawY + natural.baseline;
+        // its emphasis marks, which the line makes no room for
+        const marks = annotated.any ? EMPHASIS_MARKS.get(text) : undefined;
+        if (marks) {
+          for (const mark of marks) {
+            const from = text.drawY + mark.y;
+            top = Math.min(top, from - (cast?.top ?? 0));
+            bottom = Math.max(
+              bottom,
+              from + mark.layout.height + (cast?.bottom ?? 0),
+            );
+          }
+        }
         top = Math.min(
           top,
           baseline - (natural.ascent ?? 0) - (cast?.top ?? 0),
@@ -3576,23 +3589,30 @@ function paintThrough(
   // pixel down the page is drawn from a whole one, and turned about where
   // it was laid out it came back off the grid — a square mirrored onto
   // itself showed a line of what was under it along each side. A browser
-  // snaps a transformed box's corner before its transform the same way.
+  // snaps a transformed box's corner before its transform the same way: the
+  // corner layout gave it, and none of the transform's own translation,
+  // which layout moved the box by (`translationOf`) and which keeps its
+  // fraction here (WPT's svg/coordinate-systems/outer-svg-transform-
+  // attribute-002, a third of a pixel out).
   const left = corner.x + options.originX;
   const top = corner.y + options.originY;
-  let ox = options.originX + Math.round(left) - left;
-  let oy = options.originY + Math.round(top) - top;
+  const ox = options.originX + Math.round(left) - left;
+  const oy = options.originY + Math.round(top) - top;
   if (matrix.length === 9) {
     paintProjected(ctx, box, options, projectionMoved(matrix, ox, oy));
     return;
   }
   const [a, b, c, d] = matrix;
+  const [tx, ty] = translationOf(box);
+  const toX = options.originX + Math.round(left - tx) - (left - tx);
+  const toY = options.originY + Math.round(top - ty) - (top - ty);
   let through: Matrix = [
     a,
     b,
     c,
     d,
-    matrix[4] + ox - (a * ox + c * oy),
-    matrix[5] + oy - (b * ox + d * oy),
+    matrix[4] + toX - (a * ox + c * oy),
+    matrix[5] + toY - (b * ox + d * oy),
   ];
   let within = options;
   // A frame of a writing mode is a quarter turn, which maps whole pixels to
@@ -3709,7 +3729,7 @@ function paintThroughInside(
     framed.any && FRAME_ROOTS.has(box) && axisAligned(a, b, c, d) && a === 0;
   if (
     ctx.scalesText !== true &&
-    (turnedFrame || !drawnAsPaths(box)) &&
+    (turnedFrame || !drawnAsPaths(box, options)) &&
     paintRaster(ctx, box, inside, through)
   ) {
     return;
@@ -4593,17 +4613,22 @@ function paintUnfaded(
  * Whether all a box and what it holds draw is paths and flat colour:
  * backgrounds, borders, outlines and inline drawings with no text in them
  * — no text and no list marker, whose glyphs a context may not turn, and
- * no image, gradient, shadow or mask, which one draws through a picture's
+ * no image but a drawing's, gradient, shadow or mask, which one draws through a picture's
  * transform (`paintTransformed`).
  */
-function drawnAsPaths(box: Box): boolean {
+function drawnAsPaths(box: Box, options?: PaintOptions): boolean {
   if (box.subtreeTextEnd > box.subtreeTextStart) return false;
   const stack: Box[] = [box];
   while (stack.length) {
     const at = stack.pop()!;
     // nor of what a frame's document or a canvas's picture is
-    if (at.marker || at.replaced === 'image' || at.replaced === 'frame') {
-      return false;
+    if (at.marker || at.replaced === 'frame') return false;
+    // an image is its pixels, but one that is a drawing of paths, which was
+    // soft where the raster of it was scaled up (WPT's
+    // svg/coordinate-systems/view-transform-viewBox)
+    if (at.replaced === 'image') {
+      const image = options?.imageFor(at);
+      if (!(image instanceof SvgDrawing && image.pathsAlone())) return false;
     }
     // a drawing's text is glyphs too: bun.sh's badge turned and its
     // words stayed level
@@ -7684,19 +7709,11 @@ function maskElementImage(
     kept = { generation, drawings: new Map() };
     MASK_DRAWINGS.set(mask, kept);
   }
-  const key = `${width} ${height} ${ox} ${oy} ${type}`;
+  const shapes = typer?.shapes?.(mask) ?? null;
+  const key = `${width} ${height} ${ox} ${oy} ${type} ${shapes?.key ?? ''}`;
   let image = kept.drawings.get(key);
   if (!image) {
-    image = maskDrawing(
-      mask,
-      ids,
-      width,
-      height,
-      type,
-      typer?.shapes?.(mask) ?? null,
-      ox,
-      oy,
-    );
+    image = maskDrawing(mask, ids, width, height, type, shapes, ox, oy);
     kept.drawings.set(key, image);
   }
   return { image, width, height, ratio: width / height };
@@ -23768,8 +23785,11 @@ function drawSideways(
     const stop = start + Math.max(line.width, line.advance ?? 0);
     let from = start - reach;
     for (const cell of cells[i]) {
-      let left = x + cell.x;
-      let right = left + cell.width;
+      // from whole pixel to whole pixel, as the glyphs either side of it
+      // are placed: cut at the fraction it starts at, the last row of the
+      // letter before it was drawn faint, and the first of the one after
+      let left = Math.round(x + cell.x);
+      let right = Math.round(x + cell.x + cell.width);
       if (left <= start + CELL_AT_END) left = start - reach;
       if (right >= stop - CELL_AT_END) right = stop + reach;
       if (left > from) ctx.rect(from, top, left - from, height);
