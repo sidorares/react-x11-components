@@ -130,6 +130,8 @@ import {
   notePreferredSet,
   frameInserted,
   frameOrderOf,
+  animateClass,
+  classOf,
 } from '../dom.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -381,12 +383,13 @@ import {
 } from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
-import { matchesSyntax, syntaxMatch, validSyntax } from '../css/syntax.js';
 import {
+  matchesSyntax,
   RELATIVE_LENGTH,
-  propertyRuleText,
-  readPropertyRule,
-} from '../css/property-rule.js';
+  syntaxMatch,
+  validSyntax,
+} from '../css/syntax.js';
+import { propertyRuleText, readPropertyRule } from '../css/property-rule.js';
 import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
@@ -1660,6 +1663,7 @@ export interface HandleInternals {
     size: { width: number; height: number },
     baseUrl: string | undefined,
     charset: string | undefined,
+    canvasFallback: boolean,
   ): HtmlHandle | null;
   /** Where a press at a logical window point would put a text field's
    *  caret, an offset into what it shows; null where it has no widget. */
@@ -8834,7 +8838,9 @@ export class DomHost {
    * `display: none` on it or between it and the canvas keeps it from the
    * focus whether or not scripts run, as in every engine (WPT's
    * canvas-descendants-focusability-003); nothing here draws that content,
-   * so the styles say, a container query of the canvas's among them.
+   * so the styles say, a container query of the canvas's among them. Where a
+   * sandbox takes the scripts away the canvas is that content, boxes and all
+   * (`BuildOptions.canvasFallback`).
    */
   private _renderedForFocus(el: Element): boolean {
     const visible = this._handle.checkVisibility;
@@ -8845,13 +8851,14 @@ export class DomHost {
     const asks = { opacity: false, visibility: false };
     if (visible(el, asks) || tagOf(el) === 'area') return true;
     const between: Element[] = [el];
+    const scriptless = !!((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS);
     let canvas: Element | null = null;
     // what a drawing holds, and the HTML its `<foreignObject>` does, has no
     // box of the document's: the drawing's outermost `<svg>` says
     let drawing: Element | null = namespaceOf(el) === SVG_NS ? el : null;
     for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
       if (namespaceOf(at) === SVG_NS) drawing = at;
-      if (!canvas && tagOf(at) === 'canvas') canvas = at;
+      if (!canvas && !scriptless && tagOf(at) === 'canvas') canvas = at;
       if (!canvas) between.push(at);
     }
     // a drawing's own element is asked for as itself, above: one in a
@@ -15525,13 +15532,29 @@ export class DomHost {
             continue;
           }
           let own = ANIMATED.get(el);
+          const classWas = classOf(el) ?? null;
           for (const name in attrs) {
             const v = attrs[name];
             if (v === null) own?.delete(name);
             else (own ??= new Map()).set(name, v);
+            if (name === 'class') animateClass(el, v);
           }
           if (own?.size) ANIMATED.set(el, own);
           else ANIMATED.delete(el);
+          // a class it is put in is the rules', as one a script gives it is,
+          // and `getAttribute` still answers what is written
+          if (
+            'class' in attrs &&
+            classWas !== (classOf(el) ?? null) &&
+            this._isDocument(shadowIncludingRoot(el))
+          ) {
+            this._tell(el, {
+              type: 'attributes',
+              target: el,
+              attributeName: 'class',
+              oldValue: classWas,
+            });
+          }
           // and the drawing it is in is drawn again with it, as a change
           // of an attribute nothing has, which reaches the drawing and
           // those that name it (`inlineDrawing`)
@@ -17342,6 +17365,12 @@ export class DomHost {
           doc instanceof Document &&
           ((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS) !== 0
         );
+      },
+    ],
+    [
+      'initialBlank',
+      function (op, a, b, c, d) {
+        return this._initialBlank.has(this._node(a) as Document);
       },
     ],
     [
@@ -20107,6 +20136,7 @@ export class DomHost {
         size,
         this._documentBase(at),
         this.encodingOfDocument(at),
+        !!((this._s.sandboxes.get(at) ?? 0) & SB_SCRIPTS),
       ) ?? null;
     if (view) this._viewlessViews.set(at, { view, ...size });
     else this._viewlessViews.delete(at);
@@ -20551,7 +20581,9 @@ export class DomHost {
       change.oldValue !== undefined &&
       change.attributeName !== undefined &&
       !SAME_VALUE_STATEFUL.has(change.attributeName) &&
-      (change.target as Element).attribs?.[change.attributeName] ===
+      (change.attributeName === 'class'
+        ? classOf(change.target as Element)
+        : (change.target as Element).attribs?.[change.attributeName]) ===
         change.oldValue
     ) {
       return;
@@ -27572,10 +27604,17 @@ export class DomHost {
   }
 
   /** Whether the document is still where a user can see it: not one whose
-   *  frame has gone. */
+   *  frame has gone, or a frame that one is in, or that a frame it is in
+   *  shows no more (HTML 7.3.3, "fully active"). */
   private _fullyActive(): boolean {
-    const frame = this._frameOf.get(this.document);
-    return !frame || shadowIncludingRoot(frame) instanceof Document;
+    let frame = this._frameOf.get(this.document);
+    for (let steps = 0; frame && steps < 64; steps += 1) {
+      const root = shadowIncludingRoot(frame);
+      if (!(root instanceof Document)) return false;
+      frame = this._frameOf.get(root);
+      if (frame && this._frames.get(frame) !== root) return false;
+    }
+    return true;
   }
 
   /** Whether a document of a browsing context is fully active (HTML 7.3.3),

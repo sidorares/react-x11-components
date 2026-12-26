@@ -896,19 +896,26 @@ test('a property @property registers has its initial value where nothing sets it
   // CSS Properties and Values 1, 2.4 and 3. A page draws the stops of a
   // gradient from `--blob-core`, registered at `0%` and set only on some
   // elements; unregistered, it was no value on the rest, and they drew no
-  // gradient. A rule with no `inherits` registers nothing, and the
-  // universal syntax may have no initial value.
+  // gradient. A rule with no `inherits` inherits, and one with no initial
+  // value has none.
   const { node } = await render(
     '<style>' +
       '@property --c { syntax: "<color>"; inherits: false; initial-value: #ff0000 }' +
       '@property --i { syntax: "<color>"; inherits: true; initial-value: #00ff00 }' +
-      '@property --bad { syntax: "<color>"; initial-value: #0000ff }' +
+      '@property --bad { syntax: "<shape>"; inherits: false; initial-value: #0000ff }' +
+      '@property --none { syntax: "<color>"; inherits: false; initial-value: 1px }' +
+      '@property --says { syntax: "<color>"; initial-value: #0000ff }' +
+      '@property --typed { syntax: "<color>"; inherits: false }' +
       '@property --u { syntax: "*"; inherits: false }' +
       '.c { color: var(--c) } .i { color: var(--i) }' +
       '.bad { color: var(--bad, #123456) } .u { color: var(--u, #abcdef) }' +
+      '.none { color: var(--none, #654321) } .says { color: var(--says) }' +
+      '.typed { color: var(--typed, #fedcba) }' +
       '</style>' +
       '<p id="plain" class="c">x</p><p id="plain-i" class="i">x</p>' +
       '<p id="bad" class="bad">x</p><p id="u" class="u">x</p>' +
+      '<p id="none" class="none">x</p><p id="says" class="says">x</p>' +
+      '<p id="typed" class="typed">x</p>' +
       '<div style="--c: #0000ff; --i: #ffff00">' +
       '<p id="under" class="c">x</p><p id="under-i" class="i">x</p>' +
       '<p id="reset" class="c" style="--c: initial">x</p>' +
@@ -924,6 +931,9 @@ test('a property @property registers has its initial value where nothing sets it
       'plain-i',
       'bad',
       'u',
+      'none',
+      'says',
+      'typed',
       'under',
       'under-i',
       'reset',
@@ -933,8 +943,14 @@ test('a property @property registers has its initial value where nothing sets it
     [
       '#ff0000',
       '#00ff00',
-      '#123456',
+      // an unknown type is no syntax, which is as though unsaid: the
+      // universal one, whose initial value is the one it says
+      '#0000ff',
       '#abcdef',
+      // and an initial value of another type is no rule
+      '#654321',
+      '#0000ff',
+      '#fedcba',
       // not its parent's: it does not inherit
       '#ff0000',
       '#ffff00',

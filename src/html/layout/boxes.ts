@@ -739,11 +739,12 @@ export type ReplacedKind =
  * face centred in its content box — that face's ascent and descent — and a
  * checkbox, a radio button or a range on its border box's bottom, its
  * bottom margin under the line. A `<textarea>` is none of these, and sits
- * on its bottom margin edge as a box that scrolls does.
+ * on its bottom margin edge as a box that scrolls does, but where
+ * `baseline-source` names its first line (`line`, that line's height).
  */
 export const CONTROL_BASELINES = new WeakMap<
   Box,
-  InlineDecoration | 'border'
+  (InlineDecoration & { line?: number }) | 'border'
 >();
 
 function controlBaseline(
@@ -751,11 +752,15 @@ function controlBaseline(
   kind: ReplacedKind,
   style: ComputedStyle,
   options: BuildOptions,
-): InlineDecoration | 'border' | null {
+): (InlineDecoration & { line?: number }) | 'border' | null {
   if (kind === 'checkbox' || kind === 'radio' || kind === 'range') {
     return 'border';
   }
+  const first =
+    kind === 'textarea' &&
+    passiveValue(style.passive, 'baseline-source') === 'first';
   if (
+    !first &&
     kind !== 'input' &&
     kind !== 'select' &&
     kind !== 'button' &&
@@ -765,12 +770,13 @@ function controlBaseline(
   }
   // a list box shows rows, and sits on its bottom edge
   if (kind === 'select' && Number(attr(el, 'size') ?? 1) > 1) return null;
-  return (
-    options.faceExtent?.(style) ?? {
-      ascent: style.fontSize * 0.8,
-      descent: style.fontSize * 0.2,
-    }
-  );
+  const face = options.faceExtent?.(style) ?? {
+    ascent: style.fontSize * 0.8,
+    descent: style.fontSize * 0.2,
+  };
+  if (!first) return face;
+  const line = options.lineHeight?.(style) ?? face.ascent + face.descent;
+  return { ...face, line };
 }
 
 /** A replaced box's intrinsic dimensions, in device pixels. */
@@ -1742,6 +1748,11 @@ export interface ForeignObject {
 
 export interface BuildOptions {
   cascade: Cascade;
+  /** Whether a `<canvas>` shows its fallback content, an inline box as any
+   *  element's, since nothing may ever draw in it: a document whose sandbox
+   *  takes its scripts away (HTML 4.12.5, "the element instead represents
+   *  its fallback content"). */
+  canvasFallback?: boolean;
   /** A view transition's tree, where one is under way: what hangs off the
    *  root element in the top layer (`TransitionTree`). */
   transition?:
@@ -1790,6 +1801,9 @@ export interface BuildOptions {
    *  in device pixels: where a control sets its text, which is where its
    *  baseline is (`CONTROL_BASELINES`). */
   faceExtent?(style: ComputedStyle): InlineDecoration | undefined;
+  /** How tall a line of a style's text is, in device pixels: where a text
+   *  area's first line is, whose baseline it may sit on. */
+  lineHeight?(style: ComputedStyle): number | undefined;
   /** The size a real widget wants, so the box in the flow is the size the
    *  control will be drawn at. */
   controlSize(
@@ -5689,7 +5703,9 @@ class Builder {
             ? this._options.imageSize(el)
               ? 'image'
               : 'button'
-            : replacedKind(el, tag);
+            : tag === 'canvas' && this._options.canvasFallback
+              ? 'none'
+              : replacedKind(el, tag);
     // An `<img>` whose image could not be had and that says what it is
     // (HTML 15.4.2, "images"): a phrasing element of its alt text, as
     // Chromium and Gecko draw one, where it was an empty box of no size
