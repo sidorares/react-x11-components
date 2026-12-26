@@ -305,6 +305,21 @@ test('a transform list is written as Chromium writes it', () => {
     specifiedValue('transform', 'TRANSLATEX(1px) rotate(0) SkewY(0)'),
     'translateX(1px) rotate(0deg) skewY(0deg)',
   );
+  // and the axis is the end of no other name
+  for (const list of [
+    'matrix(1, 0, 0, 1, 12, 20)',
+    'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)',
+    'translateY(1px) translateZ(2px) rotateX(3deg) rotateZ(4deg) scaleZ(2)',
+  ]) {
+    assert.strictEqual(specifiedValue('transform', list), list);
+    assert.strictEqual(
+      specifiedValue(
+        'transform',
+        list.toUpperCase().replace(/(PX|DEG)/g, (u) => u.toLowerCase()),
+      ),
+      list,
+    );
+  }
   assert.strictEqual(specifiedValue('transform', 'scale(1px)'), null);
 });
 

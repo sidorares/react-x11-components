@@ -2561,7 +2561,11 @@ function transformText(word: string): string {
   let rest = word;
   while ((m = fns.exec(word))) {
     const lower = m[1].toLowerCase();
-    const name = lower.replace(/[xyz]$/, (axis) => axis.toUpperCase());
+    // the axis one runs along, which `matrix` ends in and has none of
+    const name = lower.replace(
+      /^(translate|scale|rotate|skew)([xyz])$/,
+      (_, fn: string, axis: string) => fn + axis.toUpperCase(),
+    );
     let args = m[2]
       .split(',')
       .map((a) => a.trim())
