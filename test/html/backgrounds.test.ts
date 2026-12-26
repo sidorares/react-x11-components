@@ -23,7 +23,7 @@ import {
 import { parseColor } from '../../src/html/css/values.js';
 import { specifiedValue } from '../../src/html/css/specified.js';
 import { absoluteImageText } from '../../src/html/css/image-text.js';
-import { backgroundImageText } from '../../src/html/computed.js';
+import { backgroundImageText, cssomStyle } from '../../src/html/computed.js';
 import { blend, mixIn } from '../../src/html/css/color.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import { SvgDrawing } from '../../src/html/svg.js';
@@ -4174,6 +4174,24 @@ test("a gradient computes with a conic's angle in degrees, a currentcolor its bo
     shapeOutsideText('linear-gradient(45deg, red, blue)', 1),
     'linear-gradient(45deg, rgb(255, 0, 0), rgb(0, 0, 255))',
   );
+});
+
+test("a mask image's lengths compute in the element's own font size, as a background's do", async () => {
+  // WPT's mask-image-computed: read back, an `em` was of 16px
+  const gradient =
+    'radial-gradient(circle 1em at calc(-1em + 10px) 1lh, red, blue)';
+  const { node } = await render(
+    `<style>div { font-size: 40px; line-height: 2 } #a { mask-image: ${gradient} }` +
+      ` #b { mask: ${gradient} }</style><div id="a"></div><div id="b"></div>`,
+  );
+  for (const id of ['a', 'b']) {
+    const style = (boxOf(view(node), id) as unknown as { style: ComputedStyle })
+      .style;
+    assert.equal(
+      cssomStyle(style, 1, null)['mask-image'],
+      'radial-gradient(40px at -30px 80px, rgb(255, 0, 0), rgb(0, 0, 255))',
+    );
+  }
 });
 
 test('a mask on an inline box masks a block that breaks it', async () => {

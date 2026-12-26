@@ -2516,6 +2516,71 @@ metric(
 );
 
 metric(
+  "a drawing's element's mask layers are combined as mask-composite says",
+  async () => {
+    // CSS Masking 1, 7.8: each layer with what those under it came to. They
+    // were added together whatever it said (WPT's mask-composite-2d)
+    const left = svgBytes(
+      `<svg ${SVG_NS} width="30" height="10">` +
+        '<rect width="20" height="10" fill="#0000ff"/></svg>',
+    );
+    const right = svgBytes(
+      `<svg ${SVG_NS} width="30" height="10">` +
+        '<rect x="10" width="20" height="10" fill="#0000ff"/></svg>',
+    );
+    const rects = (y: number, cls: string) =>
+      ['add', 'subtract', 'intersect', 'exclude']
+        .map(
+          (op, i) =>
+            `<rect class="${cls}" style="mask-composite:${op}" x="${i * 30}" ` +
+            `y="${y}" width="30" height="10" fill="#00ff00"/>`,
+        )
+        .join('');
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        'rect{mask-image:url(left.svg),url(right.svg)}' +
+        '.g{mask-image:linear-gradient(to right,#000 20px,transparent 20px),' +
+        'linear-gradient(to right,transparent 10px,#000 10px)}' +
+        '.none{mask-image:linear-gradient(#000,#000),none;' +
+        'mask-composite:intersect}</style>' +
+        `<svg width="120" height="30">${rects(0, 'i')}${rects(10, 'g')}` +
+        '<rect class="none" y="20" width="30" height="10" fill="#00ff00"/>' +
+        '</svg>',
+      { 'left.svg': left, 'right.svg': right },
+      130,
+    );
+    await act();
+    await act();
+    await act();
+    const shown = {
+      add: [true, true, true],
+      subtract: [true, false, false],
+      intersect: [false, true, false],
+      exclude: [true, false, true],
+    };
+    for (const [row, of] of [
+      [5, 'images'],
+      [15, 'gradients'],
+    ] as const) {
+      for (const [i, [op, parts]] of Object.entries(shown).entries()) {
+        for (const [k, there] of parts.entries()) {
+          await expectPixel(
+            result.ctx,
+            i * 30 + k * 10 + 5,
+            row,
+            there ? '#00ff00' : '#ffffff',
+            { message: `${op} of ${of}, part ${k}` },
+          );
+        }
+      }
+    }
+    await expectPixel(result.ctx, 15, 25, '#ffffff', {
+      message: 'nothing is in both a layer and none',
+    });
+  },
+);
+
+metric(
   "a drawing's element masked by an image that comes to nothing is drawn whole",
   async () => {
     // CSS Masking 1, 7.1: a layer whose image fails to load is ignored, and
@@ -5526,6 +5591,69 @@ test("a percentage height in a foreignObject is of the object's height", async (
     message: 'the object filled',
   });
 });
+
+metric(
+  "a rule that names a drawing's element by its type reaches it, whichever element of SVG it is",
+  async (t) => {
+    withForeignObjects(t);
+    // the types a rule could reach into a drawing by were a list with no
+    // `foreignObject`, `textPath`, paint server or filter primitive in it,
+    // and such a rule said nothing
+    const { result } = await render(
+      ALONE +
+        '<style>foreignObject{opacity:0}feFlood{flood-color:#00ff00}' +
+        'pattern{transform:translateX(10px)}</style>' +
+        '<svg width="120" height="40"><defs>' +
+        '<filter id="f" x="0" y="0" width="1" height="1"><feFlood/></filter>' +
+        '<pattern id="p" width="20" height="40" patternUnits="userSpaceOnUse">' +
+        '<rect width="10" height="40" fill="#0000ff"/></pattern></defs>' +
+        '<foreignObject width="40" height="40">' +
+        '<div style="background:#ff0000;height:40px"></div></foreignObject>' +
+        '<rect x="40" width="40" height="40" fill="#ff0000" filter="url(#f)"/>' +
+        '<rect x="80" width="40" height="40" fill="url(#p)"/></svg>',
+      200,
+    );
+    const { ctx } = result;
+    await waitForPixel(ctx, 60, 20, '#00ff00', { message: 'the flood' });
+    await expectPixel(ctx, 20, 20, '#ffffff', { message: 'the object' });
+    await expectPixel(ctx, 85, 20, '#ffffff', { message: 'the pattern moved' });
+    await expectPixel(ctx, 95, 20, '#0000ff', { message: 'by a tile’s half' });
+  },
+);
+
+metric(
+  'a masked foreignObject is drawn wherever in the page its drawing is',
+  async (t) => {
+    withForeignObjects(t);
+    // A masked element is drawn on a surface of its own, from its corner,
+    // and an object on it was cut to the part of the window being painted:
+    // in a drawing far from the window's corner, the paint its mask's image
+    // asked for as it landed drew nothing (WPT's mask-clip-5)
+    const image = svgBytes(
+      `<svg ${SVG_NS} width="50" height="50">` +
+        '<rect width="50" height="50" fill="#0000ff"/></svg>',
+    );
+    const { ctx } = await renderX11(
+      h(Html, {
+        source:
+          '<style>foreignObject{mask-image:url(m.svg);mask-clip:fill-box;' +
+          'mask-origin:fill-box;mask-repeat:no-repeat}</style>' +
+          '<svg width="200" height="200" style="position:absolute;' +
+          'left:220px;top:10px"><foreignObject x="50" y="50" width="150" ' +
+          'height="150"><div style="background:#00ff00;height:150px"></div>' +
+          '</foreignObject></svg>',
+        partial: false,
+        onResource: async () => {
+          await new Promise((go) => setTimeout(go, 20));
+          return { kind: 'image' as const, bytes: image };
+        },
+      }),
+      { width: 440, height: 440, fonts: FONTS },
+    );
+    await waitForPixel(ctx, 290, 80, '#00ff00', { message: 'drawn' });
+    await expectPixel(ctx, 360, 80, '#ffffff', { message: 'and masked' });
+  },
+);
 
 metric(
   "a foreignObject's HTML is laid out in the object's box and drawn there",

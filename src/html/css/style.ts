@@ -8188,7 +8188,9 @@ export function maskPropertyOf(
       }
       if (images.length) {
         const imageTexts = splitCommas(value).map((part) =>
-          /^\s*none\s*$/i.test(part) ? null : part.trim(),
+          /^\s*none\s*$/i.test(part)
+            ? null
+            : absoluteImageText(part.trim(), ctx),
         );
         return { ...mask, images, imageTexts };
       }
@@ -8312,7 +8314,7 @@ function readMask(value: string, ctx: UnitContext): MaskLayers | null {
         const read = maskImageOf(part, ctx);
         if (read === undefined) return null;
         image = read;
-        imageText = v === 'none' ? null : part;
+        imageText = v === 'none' ? null : absoluteImageText(part, ctx);
         i += 1;
       } else if (v === 'repeat-x' || v === 'repeat-y' || REPEATS.has(v)) {
         if (!once(2)) return null;
