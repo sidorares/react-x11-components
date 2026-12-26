@@ -61,7 +61,14 @@ import {
   type OpenerPolicy,
   type PolicyOf,
 } from './coop.js';
-import { DomShared, blankDocument, trustworthy } from './host.js';
+import {
+  DEEP_REALM,
+  DomShared,
+  SIBLING,
+  TOP_REALM,
+  blankDocument,
+  trustworthy,
+} from './host.js';
 import type { FramePost } from './host.js';
 import type { RunnerSeams, ScriptRunner } from './runner.js';
 import { ScriptEngine } from './engine.js';
@@ -74,38 +81,18 @@ declare const URL: UrlClass;
 declare const TextEncoder: new () => { encode(text: string): Uint8Array };
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 
-/** What a realm adds to a frame's number in its parent's document to name
- *  that frame as its sibling (`realmAt`), which the facade adds too. */
-const SIBLING = 2 ** 30;
-
-/** What a realm calls the document at the top of its frames, which it
- *  reaches past a parent of another origin's (`ScriptRunner.linkTop`), and
- *  what that one adds to a realm's number to call a realm below it it has
- *  no frame for. The facade's numbers too (`__linkTop`). */
-const TOP_REALM = 2 ** 29;
-const DEEP_REALM = 2 ** 28;
-
-/** The realm of `number` among `top`'s frames', however deep. */
-function realmNumbered(top: ScriptRunner, number: number): ScriptRunner | null {
-  for (const child of top.frameRealms()) {
-    if (child.realmNumber === number) return child;
-    const found = realmNumbered(child, number);
-    if (found) return found;
-  }
-  return null;
-}
-
-/** The realm of the page whose code is running (`ScriptEngine.incumbent`),
- *  among the realms `runner` shares a tree or a group with, else null. */
-function incumbentRunner(runner: ScriptRunner): ScriptRunner | null {
-  const engine = ScriptEngine.incumbent;
-  if (!engine || engine === runner.engine) return null;
+/** The first of the realms `runner` shares a tree or a group with that
+ *  `is` what is looked for. */
+function findRealm(
+  runner: ScriptRunner,
+  is: (at: ScriptRunner) => boolean,
+): ScriptRunner | null {
   const tops = new Set<ScriptRunner>([runner.topmost]);
   for (const slot of runner.host.shared.windows?.slots ?? []) {
     if (slot.runner) tops.add(slot.runner.topmost);
   }
   const under = (at: ScriptRunner): ScriptRunner | null => {
-    if (at.engine === engine) return at;
+    if (is(at)) return at;
     for (const child of at.frameRealms()) {
       const found = under(child);
       if (found) return found;
@@ -119,6 +106,14 @@ function incumbentRunner(runner: ScriptRunner): ScriptRunner | null {
   return null;
 }
 
+/** The realm of the page whose code is running (`ScriptEngine.incumbent`),
+ *  among the realms `runner` shares a tree or a group with, else null. */
+function incumbentRunner(runner: ScriptRunner): ScriptRunner | null {
+  const engine = ScriptEngine.incumbent;
+  if (!engine || engine === runner.engine) return null;
+  return findRealm(runner, (at) => at.engine === engine);
+}
+
 /** What `viewer` calls `target` (the facade's numbers, `tellMessage`), or
  *  null where it has no name for it. */
 function nameFor(viewer: ScriptRunner, target: ScriptRunner): number | null {
@@ -128,8 +123,9 @@ function nameFor(viewer: ScriptRunner, target: ScriptRunner): number | null {
   if (theirs?.runner === viewer) return theirs.from;
   if (up && theirs && up.runner === theirs.runner) return SIBLING + theirs.from;
   if (viewer.topmost === target) return TOP_REALM;
-  if (target.topmost === viewer) return DEEP_REALM + target.realmNumber;
   if (!theirs && !up && target.slot && viewer.slot) return -target.slot.id;
+  // any other frame, however deep and in whichever window of the group
+  if (theirs) return DEEP_REALM + target.frameNumber;
   return null;
 }
 
@@ -190,8 +186,16 @@ export interface WindowOps {
   /** The opener's number of the window this document's frames are in, which
    *  a frame reaches through a `top` of another origin (HTML 7.2.3.1). */
   topOpener(): number;
-  /** How many frames a window has. */
-  lengthOf(id: number): number;
+  /** The document a window of the group shows, by its number, and the
+   *  number of the window that shows a document, or 0. */
+  documentOf(id: number): Document | null;
+  numberOf(document: Document): number;
+  /** The global of a window's document handed to this realm, by what this
+   *  one calls it (`DomHost._calls`): false where it has no realm, or is of
+   *  another origin-domain. */
+  hand(name: number): boolean;
+  /** The same, of the realm a host is of. */
+  handHost(host: object): boolean;
   /** A script of this document reached a property of a window whose
    *  top-level window is in another virtual browsing context group (HTML
    *  7.1.3.3): its reports are sent, and the body this document's observers
@@ -804,6 +808,9 @@ export function slotFor(key: object): WindowSlot | null {
  *  after it, and what a page made and named by a URL. */
 const LOCAL = /^(about:blank([?#]|$)|blob:)/i;
 
+/** An address that matches `about:blank` (HTML 2.4.2). */
+const ABOUT_BLANK = /^about:blank(?:[?#]|$)/i;
+
 /** The origin of an address, or `fallback` for none: `about:blank` has one
  *  only by who sent the window there. */
 function originOfUrl(url: string, fallback = 'null'): string {
@@ -1039,6 +1046,10 @@ export class Popup implements HtmlPopup {
       } else {
         this._url = to;
         if (source) this._source = source;
+        // to `about:blank`, which no host loads where the window shows it
+        if (ABOUT_BLANK.test(to)) {
+          this.initial?.blankLoaded(() => this._url === to);
+        }
       }
     };
     return new Proxy({} as RunnerSeams, {
@@ -1096,9 +1107,7 @@ function startWindow(
   // at the address it was opened at where that is `about:blank` with a
   // query or a fragment, which no navigation goes to: the URL and history
   // update steps give the document that address (HTML, "window open steps")
-  const at = /^about:blank(?:[?#]|$)/i.test(popup.openedAt)
-    ? popup.openedAt
-    : 'about:blank';
+  const at = ABOUT_BLANK.test(popup.openedAt) ? popup.openedAt : 'about:blank';
   const blank = make(document, at, popup.seams(seams));
   popup.initial = blank;
   blank.openerPolicy = policy;
@@ -1200,12 +1209,10 @@ export function windowOps(
     if (name < 0) {
       const there = slotById(-name)?.runner;
       if (!there) return null;
-      // a frame's realm, which that window has no name for: its message
-      // comes from no window it can reach (0 is a top's parent, null)
-      return { runner: there, from: runner.slot ? -runner.slot.id : 0 };
+      return { runner: there, from: nameFor(there, runner) ?? 0 };
     }
     // a frame of the parent's document, which a frame reaches through a
-    // parent of another origin's (`SIBLING` in the facade's `siblingOf`):
+    // parent of another origin's (`SIBLING` in the facade's `farWindowOf`):
     // each calls the other by its frame's number there
     if (name >= SIBLING) {
       const parent = runner.parentRealm;
@@ -1214,17 +1221,21 @@ export function windowOps(
         ? { runner: there, from: SIBLING + parent.from }
         : null;
     }
-    // the top of this one's frames, and a realm below the top that this
-    // one is, each by what the other calls it
+    // the top of this one's frames, and any other frame of the page's
     if (name === TOP_REALM) {
       const top = runner.topmost;
       return top === runner
         ? null
-        : { runner: top, from: DEEP_REALM + runner.realmNumber };
+        : { runner: top, from: DEEP_REALM + runner.frameNumber };
     }
     if (name >= DEEP_REALM) {
-      const there = realmNumbered(runner, name - DEEP_REALM);
-      return there && { runner: there, from: TOP_REALM };
+      const frame = runner.host.frameNumbered(name - DEEP_REALM);
+      const shown = frame && runner.host.shared.frames.get(frame);
+      const there =
+        shown && findRealm(runner, (at) => at.host.document === shown);
+      return there
+        ? { runner: there, from: nameFor(there, runner) ?? 0 }
+        : null;
     }
     if (name > 0) {
       const there = runner.frameRealm(name);
@@ -1318,6 +1329,13 @@ export function windowOps(
     if (javascript) runOpenedAt(popup, javascript, runner);
     return slot.id;
   };
+  /** Another realm's global handed to this one, where the two are of one
+   *  origin-domain. */
+  const handTo = (there: ScriptRunner | null | undefined): boolean =>
+    !!there &&
+    there !== runner &&
+    sameOriginDomain(runner, there) &&
+    runner.engine.handOver(there.engine);
   return {
     open,
     openedBy: () => runner.slot?.popup?.openedBy ?? null,
@@ -1458,7 +1476,15 @@ export function windowOps(
       }
       return opener.id;
     },
-    lengthOf: (id) => slotById(id)?.runner?.host.frames().length ?? 0,
+    documentOf: (id) => slotById(id)?.runner?.host.document ?? null,
+    numberOf(document) {
+      for (const slot of reachable()?.slots ?? []) {
+        if (slot.runner?.host.document === document) return slot.id;
+      }
+      return 0;
+    },
+    hand: (name) => handTo(realmAt(name)?.runner),
+    handHost: (host) => handTo(findRealm(runner, (at) => at.host === host)),
     access(id, key, set) {
       // the accessor is the realm whose code is running, which reached the
       // window through this realm's proxy of it: `openee.other` is the

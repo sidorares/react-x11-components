@@ -164,6 +164,60 @@ metric(
   },
 );
 
+metric(
+  'a field shorter between its paddings than its line shows the whole line, over the padding, and no further than its border',
+  async () => {
+    // the widget was the content box, 8px of it here, and cut the letters
+    // to that (WPT's css-overflow/input-scrollable-region-001). Every
+    // engine draws the line over the padding
+    const { node } = await render(
+      '<style>body{margin:0}input{display:block;margin:0;height:30px;' +
+        'width:100px;box-sizing:border-box;border:1px solid;' +
+        'font-size:16px}</style>' +
+        '<input placeholder="cut" style="padding:10px">' +
+        '<input placeholder="tight" style="padding:12px 0 2px">' +
+        '<input placeholder="room" style="padding:2px">',
+    );
+    const at = (node as unknown as { abs: { y: number } }).abs;
+    const place = async (hint: string) => {
+      const field = await screen.findByPlaceholder(hint);
+      const { y, height } = (
+        field as unknown as { abs: { y: number; height: number } }
+      ).abs;
+      return [y - at.y, height];
+    };
+    const [y, height] = await place('cut');
+    assert.ok(height >= 16 && height <= 28, `a line and no more: ${height}`);
+    assert.strictEqual(y + height / 2, 15, 'centred where its content box is');
+    // as far either way, so as far as the smaller padding
+    assert.deepStrictEqual(await place('tight'), [30 + 11, 18]);
+    assert.deepStrictEqual(await place('room'), [60 + 3, 24]);
+    // and its letters are drawn over the padding: taller than the 8px
+    // between them
+    await cleanup();
+    const { result } = await render(
+      '<style>body{margin:0}input{display:block;margin:0;height:30px;' +
+        'width:100px;box-sizing:border-box;border:1px solid #0000ff;' +
+        'background:#ffffff;color:#000000;font-size:20px;padding:10px}' +
+        '</style><input value="MMM">',
+    );
+    await act();
+    await waitFor(async () => {
+      const data = await pixelsIn(result.ctx, {
+        x: 12,
+        y: 2,
+        width: 40,
+        height: 26,
+      });
+      const rows = new Set<number>();
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 2] < 100) rows.add(Math.floor(i / 4 / 40));
+      }
+      assert.ok(rows.size > 10, `rows of ink: ${[...rows]}`);
+    });
+  },
+);
+
 /** What a text field's widget was handed, found by its placeholder. */
 const fieldProps = (placeholder: string) =>
   (
@@ -1226,6 +1280,47 @@ test("a text field's widget is set in its element's text-align and direction", a
   assert.strictEqual(start.style.direction, 'rtl');
 });
 
+metric(
+  "a right-to-left field's lines are as wide as its box, and start at its right edge",
+  async () => {
+    // Core keeps two pixels at the right of such a field for its caret, and
+    // the widget of one the page drew was its content box, so a text area
+    // three letters wide held two a line (WPT's
+    // trailing-space-and-text-alignment-rtl-001)
+    const { node } = await render(
+      '<style>textarea,input{border:1px solid;padding:0;margin:0;' +
+        // a pixel past the letters, since core's box is whole pixels
+        'direction:rtl;font:40px/1 sans-serif;width:calc(3ch + 1px)}</style>' +
+        '<textarea id="a">000 0</textarea><input id="i" value="00">',
+    );
+    await waitFor(() =>
+      assert.strictEqual(screen.all((n) => n.kind === 'textarea').length, 1),
+    );
+    type Rect = { x: number; y: number; width: number };
+    type Field = { textRangeRects(from: number, to: number): Rect[] };
+    const drawn = (kind: string, to: number) =>
+      (
+        screen.all((n) => n.kind === kind)[0] as unknown as Field
+      ).textRangeRects(0, to);
+    const right = (id: string) => {
+      const box = boxOf(view(node), id);
+      return box.x + box.width - 1;
+    };
+    const line = drawn('textarea', 3);
+    assert.strictEqual(line.length, 1, 'three letters on one line');
+    for (const [rect, id] of [
+      [line[0], 'a'],
+      [drawn('textinput', 2)[0], 'i'],
+    ] as const) {
+      const at = node.abs.x + right(id);
+      assert.ok(
+        Math.abs(rect.x + rect.width - at) < 1,
+        `#${id}'s text ends at ${rect.x + rect.width}, its box at ${at}`,
+      );
+    }
+  },
+);
+
 test("a text field's widget cuts its line in its element's text-overflow mark", async () => {
   // Core's field draws a value or a placeholder wider than it cut in a mark
   // while nobody edits it, from its `textOverflow`, which no field was
@@ -1299,6 +1394,42 @@ test("a page's scrollLeft scrolls a text area's widget, whose line scrolled to i
       (n) => n._scrollX > 0,
     );
   await waitFor(() => assert.deepStrictEqual(scrolled(), [true, false]));
+  page.result.unmount();
+});
+
+test("a page reads how far a field's widget has scrolled, from where its text starts", async () => {
+  // its box scrolls nothing, so both read 0 however far the user or the page
+  // had gone, and a page lays its highlights behind a field by them (WPT's
+  // text-input-scroll-on-blur)
+  const page = await scriptedPage(
+    '<style>input, textarea { width: 80px; height: 40px }' +
+      ' .r { direction: rtl } .v { writing-mode: vertical-rl }</style>' +
+      ['', 'r', 'v'].map((c) => `<input class="${c}">`).join('') +
+      `<textarea>${'one two three four '.repeat(9)}</textarea>` +
+      '<input value="ab"><script>' +
+      'const all = [...document.querySelectorAll("input,textarea")];' +
+      'const turn = () => new Promise((go) => requestAnimationFrame(() => setTimeout(go)));' +
+      'const say = (el) => [el.scrollLeft, el.scrollTop].map((n) => Math.sign(n)).join();' +
+      '(async () => {' +
+      '  await turn();' +
+      '  const out = [];' +
+      '  for (const el of all) {' +
+      '    if (el.localName === "input" && !el.value) el.value = (el.className === "r" ? "\u05d0\u05d1\u05d2" : "very").repeat(12);' +
+      '    el.focus();' +
+      '    if (el.localName === "input") el.setSelectionRange(99, 99);' +
+      '    else { el.scrollTop = 30; out.push("t" + Math.round(el.scrollTop)); }' +
+      '    await turn(); await turn();' +
+      '    out.push(say(el));' +
+      '    el.blur(); await turn(); await turn();' +
+      '    if (el.localName === "input") out.push(say(el));' +
+      '  }' +
+      '  console.log("done " + out.join(" "));' +
+      '})();</script>',
+  );
+  assert.strictEqual(
+    await page.until('done'),
+    '1,0 0,0 -1,0 0,0 0,1 0,0 t30 0,1 0,0 0,0',
+  );
   page.result.unmount();
 });
 
@@ -2329,6 +2460,39 @@ metric(
     assert.deepStrictEqual(selected('a', 'b', 'c', 'd'), ['c', 'd']);
     await press('b');
     assert.deepStrictEqual(selected('a', 'b', 'c', 'd'), ['b'], 'and alone');
+  },
+);
+
+metric(
+  "a vertical list box's rows go across: as many wide as its size, and scrolled that way",
+  async () => {
+    // It was as many rows tall and scrolled down, whichever way its rows
+    // went (WPT's select-size-scrolling-and-sizing, select-multiple-scrolling)
+    const options = Array.from(
+      { length: 9 },
+      (_, i) => `<option>Option ${i + 1}`,
+    ).join('');
+    const { node } = await render(
+      '<style>body{margin:0}select{font:16px/18px sans-serif;display:block;' +
+        'border:1px solid;margin:0}</style>' +
+        `<select id="down" size="3">${options}</select>` +
+        '<select id="lr" size="3" style="writing-mode:vertical-lr">' +
+        `${options}</select>` +
+        '<select id="rl" size="5" style="writing-mode:vertical-rl">' +
+        `${options}</select>`,
+    );
+    const el = view(node);
+    const row = 16 * 1.2 + 1;
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) < 0.6, `${what}: ${a} and ${b}`);
+    const [down, lr, rl] = ['down', 'lr', 'rl'].map((id) => boxOf(el, id));
+    near(down.height, 3 * row + 2, 'three rows tall');
+    near(lr.width, 3 * row + 2, 'three rows wide');
+    near(rl.width, 5 * row + 2, 'five rows wide');
+    near(lr.height, rl.height, 'and as long as its longest option');
+    const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+    assert.strictEqual(style('lr')['overflow-x'], 'auto');
+    assert.strictEqual(style('lr')['overflow-y'], 'hidden');
   },
 );
 

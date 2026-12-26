@@ -78,6 +78,8 @@ import {
   upperIn,
 } from '../css/text-transform.js';
 import { frameOf, holdsTurnBack, makeFrame } from './writing.js';
+import { GUTTERS, gutters } from './gutters.js';
+import type { ClassicBars } from './gutters.js';
 import type {
   Cascade,
   FirstLetterRules,
@@ -103,6 +105,7 @@ import {
   densityOf,
   firstLineParent,
   inherit,
+  isItemStyle,
   listGradientOf,
   masked,
   urlOf,
@@ -688,6 +691,21 @@ export class Box {
   get verticalExtra(): number {
     return this.borderTop + this.borderBottom + this.padTop + this.padBottom;
   }
+  /** What a `content-box` width of the box's own has around it: its border
+   *  and its padding, and none of the room its scrollbars take, which comes
+   *  out of the content (CSS Overflow 3, 3.2; `gutters.ts`). */
+  get setExtraX(): number {
+    const gutter = gutters.any ? GUTTERS.get(this) : undefined;
+    return gutter
+      ? this.horizontalExtra - gutter.left - gutter.right
+      : this.horizontalExtra;
+  }
+  get setExtraY(): number {
+    const gutter = gutters.any ? GUTTERS.get(this) : undefined;
+    return gutter
+      ? this.verticalExtra - gutter.top - gutter.bottom
+      : this.verticalExtra;
+  }
 }
 
 export type ReplacedKind =
@@ -721,11 +739,12 @@ export type ReplacedKind =
  * face centred in its content box — that face's ascent and descent — and a
  * checkbox, a radio button or a range on its border box's bottom, its
  * bottom margin under the line. A `<textarea>` is none of these, and sits
- * on its bottom margin edge as a box that scrolls does.
+ * on its bottom margin edge as a box that scrolls does, but where
+ * `baseline-source` names its first line (`line`, that line's height).
  */
 export const CONTROL_BASELINES = new WeakMap<
   Box,
-  InlineDecoration | 'border'
+  (InlineDecoration & { line?: number }) | 'border'
 >();
 
 function controlBaseline(
@@ -733,11 +752,15 @@ function controlBaseline(
   kind: ReplacedKind,
   style: ComputedStyle,
   options: BuildOptions,
-): InlineDecoration | 'border' | null {
+): (InlineDecoration & { line?: number }) | 'border' | null {
   if (kind === 'checkbox' || kind === 'radio' || kind === 'range') {
     return 'border';
   }
+  const first =
+    kind === 'textarea' &&
+    passiveValue(style.passive, 'baseline-source') === 'first';
   if (
+    !first &&
     kind !== 'input' &&
     kind !== 'select' &&
     kind !== 'button' &&
@@ -747,12 +770,13 @@ function controlBaseline(
   }
   // a list box shows rows, and sits on its bottom edge
   if (kind === 'select' && Number(attr(el, 'size') ?? 1) > 1) return null;
-  return (
-    options.faceExtent?.(style) ?? {
-      ascent: style.fontSize * 0.8,
-      descent: style.fontSize * 0.2,
-    }
-  );
+  const face = options.faceExtent?.(style) ?? {
+    ascent: style.fontSize * 0.8,
+    descent: style.fontSize * 0.2,
+  };
+  if (!first) return face;
+  const line = options.lineHeight?.(style) ?? face.ascent + face.descent;
+  return { ...face, line };
 }
 
 /** A replaced box's intrinsic dimensions, in device pixels. */
@@ -1692,6 +1716,9 @@ export interface BoxTree {
    *  (`propagateOverflow`): what the host that scrolls the document is
    *  told it asks of it. */
   viewportOverflow: ViewportOverflow;
+  /** The document's scrollbars, where they are classic and take room
+   *  (`gutters.ts`), which the element sets before a layout. */
+  classicBars?: ClassicBars | null;
 }
 
 /**
@@ -1721,6 +1748,11 @@ export interface ForeignObject {
 
 export interface BuildOptions {
   cascade: Cascade;
+  /** Whether a `<canvas>` shows its fallback content, an inline box as any
+   *  element's, since nothing may ever draw in it: a document whose sandbox
+   *  takes its scripts away (HTML 4.12.5, "the element instead represents
+   *  its fallback content"). */
+  canvasFallback?: boolean;
   /** A view transition's tree, where one is under way: what hangs off the
    *  root element in the top layer (`TransitionTree`). */
   transition?:
@@ -1769,6 +1801,9 @@ export interface BuildOptions {
    *  in device pixels: where a control sets its text, which is where its
    *  baseline is (`CONTROL_BASELINES`). */
   faceExtent?(style: ComputedStyle): InlineDecoration | undefined;
+  /** How tall a line of a style's text is, in device pixels: where a text
+   *  area's first line is, whose baseline it may sit on. */
+  lineHeight?(style: ComputedStyle): number | undefined;
   /** The size a real widget wants, so the box in the flow is the size the
    *  control will be drawn at. */
   controlSize(
@@ -3401,7 +3436,7 @@ function holdsReader(root: Box): boolean {
  *  its style and its element, and is no item. */
 function isListItem(box: Box): boolean {
   return (
-    box.style.display === 'list-item' &&
+    isItemStyle(box.style) &&
     (box.el !== null || !!box.pseudo) &&
     box.kind !== 'text'
   );
@@ -5668,7 +5703,9 @@ class Builder {
             ? this._options.imageSize(el)
               ? 'image'
               : 'button'
-            : replacedKind(el, tag);
+            : tag === 'canvas' && this._options.canvasFallback
+              ? 'none'
+              : replacedKind(el, tag);
     // An `<img>` whose image could not be had and that says what it is
     // (HTML 15.4.2, "images"): a phrasing element of its alt text, as
     // Chromium and Gecko draw one, where it was an empty box of no size
@@ -5780,12 +5817,14 @@ class Builder {
         // and a cell, whose content is laid out across the page as a
         // horizontal block's is (CSS Writing Modes 4, 7.3)
         kind === 'table-cell' ||
+        // and a table, whose rows run down the page
+        kind === 'table' ||
         (kind === 'flex' && style.grid && !subgridsIn(style, into)) ||
         (kind === 'flex' && !style.grid)) &&
       holdsTurnBack(flowModeAround(into), style, into) &&
       this._inOrthogonal(into)
     ) {
-      // and a horizontal one, a block or a grid, in such a flow's frame,
+      // and a horizontal one, a block, a table or a grid, in such a flow's frame,
       // whose own frame turns back what that one turned (`makeFrame`'s
       // `back`)
       this._turnBack.set(box, flowModeAround(into));
@@ -5838,8 +5877,7 @@ class Builder {
       gradient?: Gradient;
     } | null = null;
     let insideImage: NonNullable<Marker['image']> | null = null;
-    const listImage =
-      style.display === 'list-item' ? urlOf(style.listStyleImage) : null;
+    const listImage = isItemStyle(style) ? urlOf(style.listStyleImage) : null;
     if (listImage !== null) {
       // asked for as generated content's images are, and the tree built
       // again when it arrives; until it has, and where it never does, the
@@ -5857,7 +5895,7 @@ class Builder {
     // an outside marker's, since an inside one is an image of the line,
     // which draws a url's pixels and no gradient
     const listGradient =
-      style.display === 'list-item' && style.listStylePosition !== 'inside'
+      isItemStyle(style) && style.listStylePosition !== 'inside'
         ? listGradientOf(style.listStyleImage)
         : null;
     if (listGradient) {
@@ -5867,7 +5905,7 @@ class Builder {
         gradient: listGradient.gradient,
       };
     }
-    if (style.display === 'list-item') {
+    if (isItemStyle(style)) {
       // the item's number, the `list-item` counter it has just counted
       const written = markerFor(
         style,
@@ -6948,14 +6986,13 @@ class Builder {
     // a list item it generates has a marker as an element's has, of the
     // `list-item` counter it has just counted (CSS 2.1 12.5): outside it,
     // or at the start of its content
-    const written =
-      style.display === 'list-item'
-        ? markerFor(
-            style,
-            this._listItemValue(style),
-            this._options.cascade.counterStyles,
-          )
-        : null;
+    const written = isItemStyle(style)
+      ? markerFor(
+          style,
+          this._listItemValue(style),
+          this._options.cascade.counterStyles,
+        )
+      : null;
     let marker = written?.text ?? '';
     let flush = !!written?.flush;
     // its own `::marker`, the `::before::marker` rules', where any reach it
@@ -7096,7 +7133,7 @@ class Builder {
     const resets = style.counterReset;
     const increments = style.counterIncrement;
     const sets = style.counterSet;
-    const listItem = style.display === 'list-item';
+    const listItem = isItemStyle(style);
     if (!resets && !increments && !sets && !listItem) return;
     // a list item that counts and numbers nothing: what follows it is
     // numbered as before wherever as many of them are where it was
@@ -7158,7 +7195,7 @@ class Builder {
         by += change.value;
         increments = true;
       }
-      if (!increments && name === 'list-item' && st.display === 'list-item') {
+      if (!increments && name === 'list-item' && isItemStyle(st)) {
         by = -1;
         increments = true;
       }
@@ -9388,7 +9425,7 @@ function namesImages(style: ComputedStyle): boolean {
     // what a browser fetches as the style is computed, used or not: a list
     // image on what is no list item, which a list item's marker asks for
     // itself (`_contentImages`)
-    (style.display !== 'list-item' && urlOf(style.listStyleImage) !== null) ||
+    (!isItemStyle(style) && urlOf(style.listStyleImage) !== null) ||
     // and a `filter` that names another document's `<filter>`
     !!style.filter?.some((f) => f.fn === 'url' && f.url[0] !== '#')
   );
