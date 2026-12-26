@@ -231,7 +231,7 @@ import {
   svgStepsOf,
 } from './css/svg-properties.js';
 import type { SvgUnits } from './css/svg-properties.js';
-import { substitute } from './css/vars.js';
+import { hasVar } from './css/vars.js';
 import type { UsedBox } from './computed.js';
 import {
   Cascade,
@@ -13829,8 +13829,13 @@ export class HtmlViewNode extends Node {
         const property = SVG_PROPERTIES[name];
         if (!property) return undefined;
         let v = value.trim();
-        if (/\bvar\(/i.test(v)) {
-          const done = substitute(v, style?.custom ?? null);
+        if (hasVar(v)) {
+          const done = cascade.substitutedFor(
+            el,
+            name,
+            v,
+            style?.custom ?? null,
+          );
           if (done === null) return undefined;
           v = done.trim();
         }

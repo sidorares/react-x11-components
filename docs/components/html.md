@@ -4353,6 +4353,11 @@ Its `getCTM` and `getScreenCTM` are its own `transform`, with no viewport
 above it to place it in.
 A path's `d` in a rule or its `style` is the outline it is measured by, over
 its attribute, `none` an empty one, as the drawing draws it.
+Its computed value is absolute, every command in capitals, and that is what an
+animation of `d` runs between.
+A number of path data with no digit after its point, `23.`, is an error: the
+path is drawn and measured up to the command before it.
+A path of a move alone has no length, and is a point where it moves to.
 An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
 `checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
 paths around each, a `<use>`'s the box of what it draws; a shape's stroke and

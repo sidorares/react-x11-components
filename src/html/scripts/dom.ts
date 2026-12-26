@@ -68465,12 +68465,14 @@ export function installDom(
     computed: (el: Any, property: string) => {
       const id = el?._id;
       if (!id) return '';
-      const r = call('computed', id, '');
-      const all =
-        typeof r === 'string' && r
-          ? JSON.parse(r[0] === '~' ? r.slice(1) : r)
-          : {};
-      if (property in all) return String(all[property]);
+      if (!computedSvgNames().has(property)) {
+        const r = call('computed', id, '');
+        const all =
+          typeof r === 'string' && r
+            ? JSON.parse(r[0] === '~' ? r.slice(1) : r)
+            : {};
+        if (property in all) return String(all[property]);
+      }
       const s = call('computed', id, '', undefined, 'svg');
       const svg = typeof s === 'string' && s ? JSON.parse(s) : {};
       return property in svg ? String(svg[property]) : '';
