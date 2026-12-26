@@ -1433,14 +1433,17 @@ export class AnimationTimeline {
     // whether the other half of a field's longhand (`HALVES`) does not
     // interpolate between where it is and where it goes, which makes the
     // longhand one that does not
-    const halfSteps = (field: string, from: unknown): boolean => {
-      const half = HALVES[field];
-      if (half === undefined) return false;
-      const to = fieldOf(a, half);
-      return (
-        !same(from, to) && interpolateField(half, from, to, 0.5) === undefined
-      );
-    };
+    const halfSteps = (
+      field: string,
+      fromOf: (half: string) => unknown,
+    ): boolean =>
+      HALVES[field]?.some((half) => {
+        const from = fromOf(half);
+        const to = fieldOf(a, half);
+        return (
+          !same(from, to) && interpolateField(half, from, to, 0.5) === undefined
+        );
+      }) ?? false;
     for (const [field, index] of fields) {
       if (running.has(field) || completed.has(field)) continue;
       if (animated?.has(field)) continue;
@@ -1458,8 +1461,7 @@ export class AnimationTimeline {
       // transition says `allow-discrete` (CSS Transitions 2, 3.1)
       const steps =
         passiveOf(field) !== null ||
-        (HALVES[field] !== undefined &&
-          halfSteps(field, fieldOf(was, HALVES[field])));
+        halfSteps(field, (half) => fieldOf(was, half));
       if (
         (steps || mix(field, from, to) === undefined) &&
         item(list.behaviors, index) !== 'allow-discrete'
@@ -1509,17 +1511,14 @@ export class AnimationTimeline {
       const easing = item(list.easings, index);
       // whatever comes of it, this one is cancelled (CSS Transitions 1, 3)
       this._cancelled(el, pseudo, run);
-      const half = HALVES[field];
-      const halfRun = half === undefined ? undefined : running.get(half);
       const steps =
         passiveOf(field) !== null ||
-        (half !== undefined &&
-          halfSteps(
-            field,
-            halfRun
-              ? transitValue(half, halfRun, now)
-              : fieldOf(wasNow(), half),
-          ));
+        halfSteps(field, (half) => {
+          const halfRun = running.get(half);
+          return halfRun
+            ? transitValue(half, halfRun, now)
+            : fieldOf(wasNow(), half);
+        });
       if (
         same(current, to) ||
         ((steps || mix(field, current, to) === undefined) &&
@@ -2450,7 +2449,7 @@ export interface Transit {
 let transitSeq = 0;
 
 /**
- * The fields that are halves of one longhand, each by the other: a
+ * The fields that are parts of one longhand, each by the others: a
  * transition runs on a longhand (CSS Transitions 1, 2), so where one half
  * does not interpolate neither does the other. `contain-intrinsic-width`
  * is a length and whether it is `auto` (CSS Sizing 4, 5.1), and from `auto
@@ -2460,18 +2459,25 @@ let transitSeq = 0;
  * is a length and whether it is `normal` (CSS Box Alignment 3, 8.1), and
  * from `normal` to `20px` its length ran from nothing while `normal` went
  * over at once, `6px` at 0.3 where it is `20px` (WPT's css-align
- * row-gap-interpolation and column-gap-interpolation).
+ * row-gap-interpolation and column-gap-interpolation). A line height is a
+ * number and whether it is a length, and under `allow-discrete` from `4` to
+ * `14px` the number ran to 14 lines (WPT's line-height-interpolation); and
+ * so is a tab size (tab-size-interpolation), and a `text-indent` a length
+ * and two keywords beside it (text-indent-interpolation).
  */
-const HALVES: Readonly<Record<string, string>> = {
-  containIntrinsicWidth: 'containIntrinsicAutoWidth',
-  containIntrinsicAutoWidth: 'containIntrinsicWidth',
-  containIntrinsicHeight: 'containIntrinsicAutoHeight',
-  containIntrinsicAutoHeight: 'containIntrinsicHeight',
-  rowGap: 'rowGapNormal',
-  rowGapNormal: 'rowGap',
-  columnGap: 'columnGapNormal',
-  columnGapNormal: 'columnGap',
-};
+const HALVES: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
+  [
+    ['containIntrinsicWidth', 'containIntrinsicAutoWidth'],
+    ['containIntrinsicHeight', 'containIntrinsicAutoHeight'],
+    ['rowGap', 'rowGapNormal'],
+    ['columnGap', 'columnGapNormal'],
+    ['lineHeight', 'lineHeightIsLength'],
+    ['tabSize', 'tabSizeIsLength'],
+    ['textIndent', 'textIndentHanging', 'textIndentEachLine'],
+  ].flatMap((fields) =>
+    fields.map((field) => [field, fields.filter((f) => f !== field)]),
+  ),
+);
 
 /** Whether a field a transition runs on is a custom property's, which is
  *  its name. */
