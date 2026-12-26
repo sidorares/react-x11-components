@@ -963,9 +963,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       // 4, 3.5)
       return edge === 'left' ? `${side} left` : side;
     }),
-    // CSS Text 4, 6.3: where a line breaks a word with a hyphen it makes
-    // at least this many letters, before it and after, which nothing here
-    // hyphenates by yet. A third the same as the second, and a second the
+    // CSS Text 4, 6.3: how many letters a word has at least for a line to
+    // break it with a hyphen, and how many are before the hyphen and after
+    // (`hyphenLimits`). A third the same as the second, and a second the
     // same as the first with no third, are left out as Chrome writes it
     'hyphenate-limit-chars': inherited('auto', (v) => {
       const parts = wordsOf(v).map(limitCount);

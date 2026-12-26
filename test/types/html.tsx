@@ -21,6 +21,7 @@ export const asComponent = (
       source="<h1>Hello</h1><p>a <em>document</em></p>"
       partial={false}
       selectable
+      scrollbars="classic"
       stylesheet="p { margin: 0 }"
       fontSize={15}
       monoFamily="'JetBrains Mono', monospace"
