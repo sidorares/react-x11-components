@@ -835,6 +835,26 @@ test('raw MPEG audio plays one frame after another from where its group starts, 
   assert.ok(path, media);
   const segment = await g.get(`1/${path}`);
   assert.equal(segment.body!.at(-1)!.length, 93);
+  // and MP3 as it came, after a tag that says when it starts: no player of
+  // macOS's takes it in an MP4
+  const h = feedFor();
+  const c = h.open('audio/mpeg');
+  const mp3 = Array.from({ length: 200 }, (_, i) => mp3Frame(i & 63));
+  h.feeds.append(c, join(mp3), { ...PARAMS, mode: 'sequence' });
+  h.feeds.end(c);
+  await tick();
+  assert.match(h.text(await h.get('1/master.m3u8')), /CODECS="mp4a\.40\.34"/);
+  await h.get('1/a.m3u8');
+  const packed = h.text(await h.get('1/a.m3u8'));
+  assert.doesNotMatch(packed, /EXT-X-MAP/);
+  const names = listed(packed).segments.map(([, name]) => name);
+  assert.deepEqual(names, ['a0.mp3', 'a1.mp3', 'a2.mp3']);
+  const second = (await h.get('1/a1.mp3')).body!;
+  assert.equal(second[0].length, 73);
+  const at = new DataView(second[0].buffer).getUint32(69) / 90_000;
+  const before = (await h.get('1/a0.mp3')).body!.length - 1;
+  assert.ok(Math.abs(at - (before * 1152) / 44100) < 0.0001, `${at}`);
+  assert.equal(hex(second[1]), hex(mp3[before]));
 });
 
 test("the page's end lists the rest and ends the playlist", async () => {
