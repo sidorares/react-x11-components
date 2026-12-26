@@ -183,6 +183,45 @@ metric(
 );
 
 metric(
+  "vertical-lr's lines stack from their under side, which is what trim-start trims there",
+  async () => {
+    // their over side is at the right in both flows, vertical-rl's
+    // block-start and vertical-lr's block-end (WPT's
+    // text-box-trim-end-001?class=vlr,cap and ?class=vlr,ex,
+    // text-box-trim-start-001?class=vlr,alphabetic)
+    const of = (mode: string) =>
+      ['start', 'end']
+        .map(
+          (side) =>
+            `<div id="${mode}-${side}" style="writing-mode:vertical-${mode};` +
+            `text-box:trim-${side} cap text">x</div>`,
+        )
+        .join('');
+    const { node } = await render(
+      '<style>body{margin:0} div{font:40px/2 monospace}</style>' +
+        of('rl') +
+        of('lr') +
+        '<div style="columns:2;column-fill:auto;height:90px;writing-mode:vertical-lr;' +
+        'text-box:trim-end cap text" id="columns">x</div>',
+    );
+    const el = view(node);
+    await act();
+    const width = (id: string) =>
+      el.elementRect(findById(el.document, id)!)!.width;
+    const near = (a: string, b: string) =>
+      assert.ok(
+        Math.abs(width(a) - width(b)) < 0.6,
+        `${a} ${width(a)}, ${b} ${width(b)}`,
+      );
+    // down to a capital, which is more than down to the text's descent
+    assert.ok(width('rl-start') < width('rl-end') - 3, 'the two differ');
+    near('lr-end', 'rl-start');
+    near('lr-start', 'rl-end');
+    near('columns', 'lr-end');
+  },
+);
+
+metric(
   "a list item's marker reaches no higher than the trimmed line it is on",
   async () => {
     // an outside marker on the first line of a nested list pushed that
@@ -288,6 +327,48 @@ metric(
 );
 
 metric(
+  'a multicol container a spanner breaks into rows trims its first line and its last, on a spanner or in a column',
+  async () => {
+    // WPT's text-box-trim-multicol-013: rows about a spanner kept every
+    // half leading
+    const S = '<div style="column-span:all">x</div>';
+    const cases = [S, S + S, `${S}x${S}`, `x${S}x${S}`, `x${S}x${S}x`];
+    const of = (trim: string) =>
+      cases
+        .map(
+          (body, i) =>
+            `<div class="m" id="${trim}${i}" style="text-box-trim:trim-${trim}">${body}</div>`,
+        )
+        .join('');
+    const { node } = await render(
+      '<style>body{margin:0}.m{columns:3;margin:10px;' +
+        'font:20px/60px sans-serif;orphans:1;widows:1}</style>' +
+        '<p id="l" style="font:20px/60px sans-serif">x</p>' +
+        '<p id="t" style="font:20px/60px sans-serif;text-box-trim:trim-both">x</p>' +
+        of('both') +
+        of('start'),
+      400,
+    );
+    const el = view(node);
+    const height = (id: string) =>
+      el.elementRect(findById(el.document, id)!)!.height;
+    const off = height('l') - height('t');
+    assert.ok(off > 20, `a line loses ${off}`);
+    const lines = [1, 2, 3, 4, 5];
+    lines.forEach((n, i) => {
+      const got = height(`both${i}`);
+      assert.ok(Math.abs(got - (n * 60 - off)) < 0.6, `${i}: ${got}`);
+      // one side of it alone, and no line between trimmed
+      const start = height(`start${i}`);
+      assert.ok(
+        start > got + 1 && start < n * 60 - 1,
+        `${i}, the start: ${start}`,
+      );
+    });
+  },
+);
+
+metric(
   'a multicol container trims the line each column starts with and ends with, which makes room for another',
   async () => {
     // a 40px line, two to a 70px column only once each loses its half
@@ -321,6 +402,46 @@ metric(
     assert.ok(
       Math.abs(rect('b').y - rect('a').y - 40) < 0.5,
       `${rect('b').y - rect('a').y}`,
+    );
+  },
+);
+
+metric(
+  'an inline box measures as its trimmed content area, and a scroller reaches no further than its trimmed last line',
+  async () => {
+    // the background was drawn trimmed and `getBoundingClientRect` answered
+    // the face's whole height; and a scroll container scrolled on past its
+    // last line into the room the trim took off it (WPT's
+    // text-box-on-non-root-inline-box, text-box-trim-scroll-container-004)
+    const { node } = await render(
+      '<style>body{margin:0} div{font:20px/40px monospace}</style>' +
+        '<div id="row"><span id="plain">x</span> ' +
+        '<span id="both" style="text-box:trim-both cap alphabetic">x</span> ' +
+        '<span id="end" style="text-box:trim-end text alphabetic">x</span></div>' +
+        '<div id="s" style="height:60px;overflow:auto;' +
+        'text-box:trim-both text">x<br>x<br>x</div>',
+    );
+    const el = view(node);
+    await act();
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    const [{ at: baseline }] = baselinesOf(el, 'row');
+    const plain = rect('plain');
+    const end = rect('end');
+    assert.ok(plain.y + plain.height > baseline + 2, 'its descent');
+    assert.equal(end.y, plain.y, 'trim-end keeps the top');
+    assert.ok(
+      Math.abs(end.y + end.height - baseline) < 0.01,
+      'to its baseline',
+    );
+    const both = rect('both');
+    assert.ok(both.y > plain.y + 1, 'from its capitals');
+    assert.ok(Math.abs(both.y + both.height - baseline) < 0.01);
+    // three 40px lines, less the half leading of the first and the last
+    const scroller = findById(el.document, 's')!;
+    const state = el.scrollStateOf(scroller)!;
+    assert.ok(
+      Math.abs(state.height - (120 - (40 - plain.height))) < 0.01,
+      `${state.height} of ${plain.height}`,
     );
   },
 );

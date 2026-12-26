@@ -177,6 +177,7 @@ import {
 } from './multicol.js';
 import type { Columns, SpannedRows } from './multicol.js';
 import {
+  END_TRIMMED,
   BOX_RAISES,
   Box,
   CUE_BOXES,
@@ -5654,9 +5655,17 @@ function layoutBoxAt(
     ];
     height = Math.max(height, line);
   }
-  // its first and last lines trimmed to their text (CSS Inline 3, 5.1)
-  if (box.style.textBoxTrim !== 'none' && rows === null && !columns) {
-    if (ctx.fonts) height = trimTextBox(box, height, ctx.fonts);
+  // its first and last lines trimmed to their text (CSS Inline 3, 5.1), a
+  // multicol container's as its columns are filled (`trimmedColumns`), but
+  // for one a spanner breaks into rows: its first line and its last, on a
+  // spanner or in a column (WPT's text-box-trim-multicol-013)
+  let trimmed = 0;
+  if (box.style.textBoxTrim !== 'none' && (!columns || rows !== null)) {
+    if (ctx.fonts) {
+      const whole = height;
+      height = trimTextBox(box, height, ctx.fonts);
+      trimmed = whole - height;
+    }
   }
   // A box that establishes a formatting context contains its own floats, so
   // it has to be at least as tall as they are. One that does not, does not —
@@ -5674,7 +5683,7 @@ function layoutBoxAt(
           floats.bottom === -Infinity ? 0 : floats.bottom - box.contentY,
         )
       : height;
-  if (rows !== null) finishHeight(box, rows);
+  if (rows !== null) finishHeight(box, rows - trimmed);
   else if (columns) {
     finishHeight(
       box,
@@ -6845,11 +6854,10 @@ function trimmedMarkerAscent(
 }
 
 /** The first line box anywhere under a box, in layout order. */
-/** The lines a box trimmed at their start or end (`trimTextBox`): a box
- *  trims a line no box in it trimmed already, since the innermost trim
- *  wins (CSS Inline 3, 5.1). */
+/** The lines a box trimmed at their start (`trimTextBox`), as `END_TRIMMED`
+ *  has the ones trimmed at their end: a box trims a line no box in it
+ *  trimmed already, since the innermost trim wins (CSS Inline 3, 5.1). */
 const START_TRIMMED = new WeakSet<LineBox>();
-const END_TRIMMED = new WeakSet<LineBox>();
 
 /**
  * `text-box-trim` (CSS Inline 3, 5.1): a block container's first formatted
@@ -6871,7 +6879,7 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
       const { line, holder, path } = found;
       // in the font `::first-line` gives the line, where it gives one
       const style = firstLineOf(holder) ?? holder.style;
-      const by = line.baseline - edgeMetric(fonts, style, true);
+      const by = roomPast(fonts, line, style, !startsUnder(holder));
       if (by) {
         moveContent(box, -by);
         for (const between of path) {
@@ -6885,10 +6893,9 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
   if (trim !== 'trim-start') {
     const found = edgeLine(box, true);
     if (found && !END_TRIMMED.has(found.line)) {
-      END_TRIMMED.add(found.line);
       const { line, holder, path } = found;
-      const by =
-        line.height - line.baseline - edgeMetric(fonts, holder.style, false);
+      const by = roomPast(fonts, line, holder.style, startsUnder(holder));
+      END_TRIMMED.set(line, by);
       if (by) {
         for (const between of path) between.height -= by;
         height -= by;
@@ -6923,9 +6930,30 @@ export function columnLineTrim(
   end: boolean,
 ): number {
   if ((end ? END_TRIMMED : START_TRIMMED).has(line)) return 0;
-  return end
-    ? line.height - line.baseline - edgeMetric(fonts, block.style, false)
-    : line.baseline - edgeMetric(fonts, block.style, true);
+  return roomPast(fonts, line, block.style, end === startsUnder(block));
+}
+
+/** The room a line has past the edge `text-box-edge` names, on its over side
+ *  or its under one. */
+function roomPast(
+  fonts: FontsLike,
+  line: LineBox,
+  style: ComputedStyle,
+  over: boolean,
+): number {
+  const metric = edgeMetric(fonts, style, over);
+  return over ? line.baseline - metric : line.height - line.baseline - metric;
+}
+
+/** Whether a block's lines stack from their under side: in `vertical-lr`,
+ *  whose lines have their over side at the right as `vertical-rl`'s do and
+ *  go on to the right from there (CSS Writing Modes 4, 6.3). Its frame lays
+ *  them out top to bottom as any and is put back across after
+ *  (`reflectFrame`), each line whole. */
+function startsUnder(block: Box): boolean {
+  return (
+    framed.any && block.style.writingMode === 'vertical-lr' && inFrame(block)
+  );
 }
 
 /** A block container's first formatted line, which its `text-box-trim`

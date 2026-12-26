@@ -632,6 +632,7 @@ import { SpriteStore, SurfaceCache, newSurface } from './surfaces.js';
 import { FilterStore } from './filters.js';
 import type { SurfaceLike } from './surfaces.js';
 import {
+  contentAreaOf,
   faceExtentOf,
   faceLineHeight,
   fadeRun,
@@ -31598,7 +31599,7 @@ function fragmentHeights(box: Box, bands: Rect[], fonts: FontsLike): void {
   let block = box.parent;
   while (block && !block.lines) block = block.parent;
   if (!block?.lines?.length) return;
-  const face = faceExtentOf(fonts, box.style);
+  const face = contentAreaOf(fonts, box.style);
   const byTop = new Map<number, LineBox>();
   for (const line of block.lines) byTop.set(line.y, line);
   for (let i = 0; i < bands.length; i += 1) {
