@@ -606,8 +606,20 @@ export function layoutGrid(
   const height = layoutGridDown(box, ctx, contentWidth);
   if (ROWS_UP.has(box)) {
     const top = box.contentY;
+    // across all of the height it is given, where that is more than its
+    // tracks (WPT's subgrid/grid-gap-009)
+    const given = percentBaseInside(box);
+    const extent = Number.isFinite(given) ? given : height;
     for (const child of box.children) {
-      translate(child, 0, 2 * top + height - 2 * child.y - child.height);
+      // a margin box is put back, its margins the page's sides' already
+      const margins = child.outOfFlow
+        ? 0
+        : child.marginTop - child.marginBottom;
+      translate(
+        child,
+        0,
+        2 * top + extent - 2 * child.y - child.height + margins,
+      );
     }
   }
   return height;
@@ -1820,7 +1832,7 @@ export function laneSubgrid(
     return false;
   }
   const which = axis === 'cols' ? 'columns' : 'rows';
-  const flipped = axis === 'cols' ? runsAgainst(child) : ROWS_UP.has(child);
+  const flipped = axis === 'cols' ? runsAgainst(child) : rowsAgainst(child);
   const sub: SubgridAxis = {
     lines: subgridLines(
       lines,
@@ -2040,7 +2052,7 @@ function subgridOf(
     which: 'columns' | 'rows',
   ): SubgridAxis => {
     const flipped =
-      which === 'columns' ? runsAgainst(child) : ROWS_UP.has(child);
+      which === 'columns' ? runsAgainst(child) : rowsAgainst(child);
     return {
       lines: subgridLines(
         lines,
@@ -2176,11 +2188,18 @@ function subgridRowEdges(
 
 /** A subgrid's margin, border and padding at the start and at the end of
  *  its own rows: its top and its bottom, or its bottom and its top where
- *  its rows run up (`ROWS_UP`). */
+ *  its rows run up (`rowsRunUp`). Its margins are the other way round in a
+ *  flow that runs left to right, which takes them so (`REFLECTED_MARGINS`). */
 function blockEdges(box: Box): [number, number] {
-  const top = box.marginTop + box.borderTop + box.padTop;
-  const bottom = box.marginBottom + box.borderBottom + box.padBottom;
-  return ROWS_UP.has(box) ? [bottom, top] : [top, bottom];
+  const mode = box.parent?.style.writingMode;
+  const reflected = mode === 'vertical-lr' || mode === 'sideways-lr';
+  const top =
+    (reflected ? box.marginBottom : box.marginTop) + box.borderTop + box.padTop;
+  const bottom =
+    (reflected ? box.marginTop : box.marginBottom) +
+    box.borderBottom +
+    box.padBottom;
+  return rowsRunUp(box) ? [bottom, top] : [top, bottom];
 }
 
 /**
@@ -2218,6 +2237,21 @@ function inlineEdges(box: Box): [number, number] {
 function runsAgainst(child: Box): boolean {
   const parent = child.parent?.style.direction ?? 'ltr';
   return child.style.direction !== parent;
+}
+
+/** Whether a grid's rows run up the frame it is laid out in: laid out from
+ *  the frame's top and put back across after, by its own layout where it is
+ *  an orthogonal subgrid (`ROWS_UP`), and with the rest of the flow where it
+ *  is a vertical one that runs left to right (`reflectFrame`). */
+function rowsRunUp(box: Box): boolean {
+  const mode = box.style.writingMode;
+  return ROWS_UP.has(box) || mode === 'vertical-lr' || mode === 'sideways-lr';
+}
+
+/** Whether a subgrid's rows run the other way from its grid's: its first is
+ *  its grid's last of those it spans, as tall as the one at the other end. */
+function rowsAgainst(child: Box): boolean {
+  return !!child.parent && rowsRunUp(child) !== rowsRunUp(child.parent);
 }
 
 /** The parent's tracks a subgrid spans, the other way round where it

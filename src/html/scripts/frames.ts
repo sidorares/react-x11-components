@@ -214,6 +214,18 @@ function parentOf(
   return { url: host.url, policy: host.documentReferrerPolicy() };
 }
 
+/** Where each frame's document is scrolled to, in CSS pixels: its pane is
+ *  its view's, which goes as the frame stops being drawn, and the next one
+ *  starts there. */
+const SCROLLED = new WeakMap<Document, { x: number; y: number }>();
+
+/** What keeps a scroll of the pane for the pass that has the extent for it:
+ *  the document's element (`HtmlViewNode`), in the pane's logical pixels. */
+interface HeldScroll {
+  oweScrollReach(x: number): void;
+  oweScrollDown(y: number): void;
+}
+
 /** The pane a frame's document scrolls in, read through the members every
  *  node of core's has. */
 interface FramePane {
@@ -378,6 +390,20 @@ function FrameDocument({
       }
     };
   }, [realm, host, document, handle]);
+  // a frame shown again, its `display: none` taken off, is where it was
+  // scrolled to before, held for the pass that finds how far its document
+  // reaches
+  useLayoutEffect(() => {
+    const at = undrawn ? undefined : SCROLLED.get(document);
+    const pane = scroller.current;
+    if (!at || !pane) return;
+    const { current: node } = handle.ref as unknown as {
+      current: HeldScroll | null;
+    };
+    node?.oweScrollReach(at.x);
+    pane.scrollTo(at);
+    node?.oweScrollDown(at.y);
+  }, [document, undrawn, handle]);
   // a navigated `about:blank` or `srcdoc` has no realm of its own, so
   // nothing calls `arriveAt` for it: the frame's session takes it as the
   // host puts it in, and else here, once a document (`showBare`)
@@ -502,8 +528,14 @@ function FrameDocument({
       }),
       // a document of the page realm's has its pane's `scroll` told there,
       // among the page's scroll steps' targets
-      onScroll: () =>
-        realm ? scripts.scrolled?.() : context.parent.frameScrolled(document),
+      onScroll: () => {
+        if (!undrawn) {
+          const { scrollX, scrollY } = viewportNow.current();
+          SCROLLED.set(document, { x: scrollX, y: scrollY });
+        }
+        if (realm) scripts.scrolled?.();
+        else context.parent.frameScrolled(document);
+      },
     },
     h(Html, {
       source: '',

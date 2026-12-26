@@ -52,6 +52,7 @@ import {
   anyXmlDocuments,
   assignedSlot,
   attr,
+  ADJUSTED_FOREIGN_ATTRIBUTES,
   attributeName,
   flatParentOf,
   isDefinedElement,
@@ -2954,10 +2955,60 @@ function namespacedAttribute(inside: string): (el: Element) => boolean {
   };
 }
 
-/** `text` with each attribute selector in a namespace, or of any, taken out
- *  of it into `hoisted`, and `:-rx-hoisted(n)` left in its place. Asked only
- *  of a selector with a bar in it. */
-function hoistAttributes(text: string, hoisted: Hoisted[]): string {
+/** An attribute selector whose name has a capital in it, up to it. */
+const MIXED_ATTRIBUTE = /\[[ \t\n\r\f]*[^\]=~|^$*"' \t\n\r\f]*[A-Z]/;
+
+/**
+ * The test of an attribute selector with a capital in its name, as the inside
+ * of its brackets, in an HTML document (Selectors 4, 6.6): the name is in
+ * lower case to an HTML element, and as it is written to any other, on which
+ * a script's `setAttribute('viewBox')` keeps its case. What HTML's parser
+ * made of a drawing keeps its names in lower case here, and has the name it
+ * adjusts to (13.2.6.5). css-select has one name for both, in lower case.
+ */
+function mixedCaseAttribute(inside: string): (el: Element) => boolean {
+  const start = inside.search(/[^ \t\n\r\f]/);
+  const { value: name, end } = readIdent(inside, start);
+  const lower = asciiLower(name);
+  let held: string | undefined;
+  const adapter = {
+    ...DomUtils,
+    isTag,
+    getAttributeValue: () => held,
+    hasAttrib: () => held !== undefined,
+  };
+  // an HTML element's value goes with no regard to case where HTML lists its
+  // attribute, which css-select knows by the name
+  const make = (text: string, xmlMode: boolean) =>
+    compile(text, { xmlMode, adapter } as unknown as Parameters<
+      typeof compile
+    >[1]) as unknown as (el: Element) => boolean;
+  const ofHtml = make(
+    `[${asciiLower(inside.slice(0, end))}${inside.slice(end)}]`,
+    false,
+  );
+  const ofOthers = make(`[${inside}]`, true);
+  return (el) => {
+    const { attribs } = el;
+    if (!(lower in attribs) && !(name in attribs)) return false;
+    const html = namespaceOf(el) === HTML_NAMESPACE;
+    const adjusted =
+      el.namespace === undefined &&
+      ADJUSTED_FOREIGN_ATTRIBUTES.get(lower) === name;
+    held = attribs[html || (adjusted && !(name in attribs)) ? lower : name];
+    return held !== undefined && (html ? ofHtml : ofOthers)(el);
+  };
+}
+
+/** `text` with each attribute selector in a namespace, or of any, and in an
+ *  HTML document (`mixed`) each with a capital in its name, taken out of it
+ *  into `hoisted`, and `:-rx-hoisted(n)` left in its place. Asked only of a
+ *  selector that may have one. */
+function hoistAttributes(
+  text: string,
+  hoisted: Hoisted[],
+  mixed: boolean,
+): string {
   let out = '';
   let i = 0;
   while (i < text.length) {
@@ -2976,6 +3027,12 @@ function hoistAttributes(text: string, hoisted: Hoisted[]): string {
       const bar = attributeBar(inside);
       if (bar > 0 && startsIdent(inside, bar + 1)) {
         hoisted.push(namespacedAttribute(inside));
+        out += `:-rx-hoisted(${hoisted.length - 1})`;
+        i = end;
+        continue;
+      }
+      if (mixed && bar < 0 && MIXED_ATTRIBUTE.test(`[${inside}`)) {
+        hoisted.push(mixedCaseAttribute(inside));
         out += `:-rx-hoisted(${hoisted.length - 1})`;
         i = end;
         continue;
@@ -3011,7 +3068,8 @@ type Hoisted = string | ((el: Element) => boolean);
  * what `el` is in. What is left of an argument goes through `insideHas`.
  *
  * An attribute selector in a namespace goes the same way, since css-select
- * refuses it (`namespacedAttribute`).
+ * refuses it (`namespacedAttribute`), and so does one with a capital in its
+ * name where the document is HTML's (`mixedCaseAttribute`).
  *
  * Only what is compiled changes: what reads a rule for what it reaches reads
  * it as written, and never sees `-rx-hoisted` or the `* > `.
@@ -3020,12 +3078,17 @@ export function compileHoisted<Pseudos extends object>(
   selector: string,
   pseudos: Pseudos,
   make: (selector: string, pseudos: Pseudos) => (el: Element) => boolean,
+  /** Whether names are matched as an XML document's are. */
+  xml = false,
 ): (el: Element) => boolean {
   const hoisted: Hoisted[] = [];
   selector = headingBare(selector);
-  let text = selector.includes('|')
-    ? hoistAttributes(selector, hoisted)
-    : selector;
+  const mixed =
+    !xml && selector.includes('[') && MIXED_ATTRIBUTE.test(selector);
+  let text =
+    mixed || selector.includes('|')
+      ? hoistAttributes(selector, hoisted, mixed)
+      : selector;
   if (/:has\(/i.test(text)) text = hoistFromHas(text, hoisted, false);
   if (!hoisted.length) return make(text, pseudos);
   const matchers: ((el: Element) => boolean)[] = [];
@@ -3103,6 +3166,7 @@ function compileSelector(
         } as unknown as Parameters<typeof compile>[1]) as unknown as (
           node: Element,
         ) => boolean,
+      names === true,
     );
   // compiled here, so a selector css-select refuses throws to the caller;
   // but for what an `:is()` or a `:where()` forgives (Selectors 4, 4.2),
@@ -12898,12 +12962,16 @@ export class Cascade {
       const { rule, progress, easing } = sample;
       const declarations: Declaration[] = [];
       const lastFrame = rule.frames[rule.frames.length - 1] ?? null;
+      // what this one makes is under the next, and never under another
+      // property of its own: the two sides of a `background-position` are
+      // one field, which the second mixed again from what the first had
+      const made = new Map<string, unknown>();
       for (const [prop, frames] of tracksFor(
         rule,
         base.direction === 'rtl',
         base.writingMode,
       )) {
-        const span = spanAt(frames, progress, easing);
+        const span = spanAt(frames, progress, easing, sample.before);
         const { from, to, q } = span;
         if (svg && SVG_PROPERTIES[prop]) {
           svg.push({
@@ -13094,8 +13162,9 @@ export class Cascade {
           important: false,
           computed: settled,
         });
-        for (const key of fields) under.set(key, computed[key]);
+        for (const key of fields) made.set(key, computed[key]);
       }
+      for (const [key, value] of made) under.set(key, value);
       if (declarations.length) out.push(declarations);
     }
     this._unchangedFor = unchanged;
