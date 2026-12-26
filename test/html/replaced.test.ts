@@ -5704,7 +5704,10 @@ metric(
         '<rect x="40" y="100" width="20" height="20" fill="url(#flat)"/>' +
         '<rect class="o" x="110" y="50" width="20" height="20" fill="#00ff00" stroke="#ff0000" stroke-width="20"/>' +
         '<rect x="160" y="50" width="20" height="20" fill="color-mix(in srgb, currentColor 100%, transparent 0%)"/>' +
-        '</svg>',
+        '</svg>' +
+        // and in the order its `<use>` says, with no rule in the drawing
+        '<svg width="100" height="40"><defs><rect id="u" x="10" y="10" width="20" height="20" fill="#00ff00" stroke="#ff0000" stroke-width="20"/></defs>' +
+        '<use href="#u" style="paint-order:stroke"/></svg>',
       200,
     );
     const ctx = result.ctx;
@@ -5725,6 +5728,8 @@ metric(
     await expectPixel(ctx, 113, 60, '#00ff00', { message: 'fill over stroke' });
     await expectPixel(ctx, 105, 60, '#ff0000', { message: 'and its stroke' });
     await expectPixel(ctx, 170, 60, '#0000ff', { message: 'a mix of ink' });
+    await expectPixel(ctx, 13, 160, '#00ff00', { message: "a use's order" });
+    await expectPixel(ctx, 5, 160, '#ff0000', { message: 'and stroke' });
   },
 );
 

@@ -5059,7 +5059,9 @@ function copyTree(
       !blendDeclared(target.attribs) &&
       !blendsUnder(target, null) &&
       // nor a stroke that is worked out where the copy is
-      !(host && holdsNonScaling(target))
+      !(host && holdsNonScaling(target)) &&
+      // nor an order to paint in, which the shapes in it inherit from it
+      !(orders && (order !== null || ordersPaint(target)))
     ) {
       return null;
     }
