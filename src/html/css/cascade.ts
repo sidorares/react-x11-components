@@ -52,6 +52,7 @@ import {
   anyXmlDocuments,
   assignedSlot,
   attr,
+  ADJUSTED_FOREIGN_ATTRIBUTES,
   attributeName,
   flatParentOf,
   isDefinedElement,
@@ -177,6 +178,7 @@ import {
 import type { AnimationTimeline, Sample } from './timeline.js';
 import {
   addMotion,
+  isContainer,
   isShapeMotion,
   placedByWhatItHolds,
   presentedMotion,
@@ -298,7 +300,9 @@ import {
   SHAPE_TAGS,
   isShapeProp,
   isUse,
+  CLIP_PATH,
   shapeFont,
+  shapeFontSize,
   shapeValue,
   urlIds,
   useHref,
@@ -1194,7 +1198,17 @@ class RuleIndex {
 }
 
 /** Both bars, hidden by nothing (`scrollbarHidden`). */
-const SHOWN = { x: false, y: false };
+/** What a page's `::-webkit-scrollbar` makes of an element's scrollbars
+ *  (`Cascade.scrollbarHidden`): which it hides, whether it styles them at
+ *  all, and how thick it makes them. */
+export interface OwnScrollbars {
+  x: boolean;
+  y: boolean;
+  own?: boolean;
+  width?: number;
+  height?: number;
+}
+const SHOWN: OwnScrollbars = { x: false, y: false };
 
 /** The pseudo-elements a rule can style here. */
 type PseudoElement =
@@ -2944,10 +2958,60 @@ function namespacedAttribute(inside: string): (el: Element) => boolean {
   };
 }
 
-/** `text` with each attribute selector in a namespace, or of any, taken out
- *  of it into `hoisted`, and `:-rx-hoisted(n)` left in its place. Asked only
- *  of a selector with a bar in it. */
-function hoistAttributes(text: string, hoisted: Hoisted[]): string {
+/** An attribute selector whose name has a capital in it, up to it. */
+const MIXED_ATTRIBUTE = /\[[ \t\n\r\f]*[^\]=~|^$*"' \t\n\r\f]*[A-Z]/;
+
+/**
+ * The test of an attribute selector with a capital in its name, as the inside
+ * of its brackets, in an HTML document (Selectors 4, 6.6): the name is in
+ * lower case to an HTML element, and as it is written to any other, on which
+ * a script's `setAttribute('viewBox')` keeps its case. What HTML's parser
+ * made of a drawing keeps its names in lower case here, and has the name it
+ * adjusts to (13.2.6.5). css-select has one name for both, in lower case.
+ */
+function mixedCaseAttribute(inside: string): (el: Element) => boolean {
+  const start = inside.search(/[^ \t\n\r\f]/);
+  const { value: name, end } = readIdent(inside, start);
+  const lower = asciiLower(name);
+  let held: string | undefined;
+  const adapter = {
+    ...DomUtils,
+    isTag,
+    getAttributeValue: () => held,
+    hasAttrib: () => held !== undefined,
+  };
+  // an HTML element's value goes with no regard to case where HTML lists its
+  // attribute, which css-select knows by the name
+  const make = (text: string, xmlMode: boolean) =>
+    compile(text, { xmlMode, adapter } as unknown as Parameters<
+      typeof compile
+    >[1]) as unknown as (el: Element) => boolean;
+  const ofHtml = make(
+    `[${asciiLower(inside.slice(0, end))}${inside.slice(end)}]`,
+    false,
+  );
+  const ofOthers = make(`[${inside}]`, true);
+  return (el) => {
+    const { attribs } = el;
+    if (!(lower in attribs) && !(name in attribs)) return false;
+    const html = namespaceOf(el) === HTML_NAMESPACE;
+    const adjusted =
+      el.namespace === undefined &&
+      ADJUSTED_FOREIGN_ATTRIBUTES.get(lower) === name;
+    held = attribs[html || (adjusted && !(name in attribs)) ? lower : name];
+    return held !== undefined && (html ? ofHtml : ofOthers)(el);
+  };
+}
+
+/** `text` with each attribute selector in a namespace, or of any, and in an
+ *  HTML document (`mixed`) each with a capital in its name, taken out of it
+ *  into `hoisted`, and `:-rx-hoisted(n)` left in its place. Asked only of a
+ *  selector that may have one. */
+function hoistAttributes(
+  text: string,
+  hoisted: Hoisted[],
+  mixed: boolean,
+): string {
   let out = '';
   let i = 0;
   while (i < text.length) {
@@ -2966,6 +3030,12 @@ function hoistAttributes(text: string, hoisted: Hoisted[]): string {
       const bar = attributeBar(inside);
       if (bar > 0 && startsIdent(inside, bar + 1)) {
         hoisted.push(namespacedAttribute(inside));
+        out += `:-rx-hoisted(${hoisted.length - 1})`;
+        i = end;
+        continue;
+      }
+      if (mixed && bar < 0 && MIXED_ATTRIBUTE.test(`[${inside}`)) {
+        hoisted.push(mixedCaseAttribute(inside));
         out += `:-rx-hoisted(${hoisted.length - 1})`;
         i = end;
         continue;
@@ -3001,7 +3071,8 @@ type Hoisted = string | ((el: Element) => boolean);
  * what `el` is in. What is left of an argument goes through `insideHas`.
  *
  * An attribute selector in a namespace goes the same way, since css-select
- * refuses it (`namespacedAttribute`).
+ * refuses it (`namespacedAttribute`), and so does one with a capital in its
+ * name where the document is HTML's (`mixedCaseAttribute`).
  *
  * Only what is compiled changes: what reads a rule for what it reaches reads
  * it as written, and never sees `-rx-hoisted` or the `* > `.
@@ -3010,12 +3081,17 @@ export function compileHoisted<Pseudos extends object>(
   selector: string,
   pseudos: Pseudos,
   make: (selector: string, pseudos: Pseudos) => (el: Element) => boolean,
+  /** Whether names are matched as an XML document's are. */
+  xml = false,
 ): (el: Element) => boolean {
   const hoisted: Hoisted[] = [];
   selector = headingBare(selector);
-  let text = selector.includes('|')
-    ? hoistAttributes(selector, hoisted)
-    : selector;
+  const mixed =
+    !xml && selector.includes('[') && MIXED_ATTRIBUTE.test(selector);
+  let text =
+    mixed || selector.includes('|')
+      ? hoistAttributes(selector, hoisted, mixed)
+      : selector;
   if (/:has\(/i.test(text)) text = hoistFromHas(text, hoisted, false);
   if (!hoisted.length) return make(text, pseudos);
   const matchers: ((el: Element) => boolean)[] = [];
@@ -3093,6 +3169,7 @@ function compileSelector(
         } as unknown as Parameters<typeof compile>[1]) as unknown as (
           node: Element,
         ) => boolean,
+      names === true,
     );
   // compiled here, so a selector css-select refuses throws to the caller;
   // but for what an `:is()` or a `:where()` forgives (Selectors 4, 4.2),
@@ -6013,6 +6090,28 @@ export class Cascade {
   }
   private _viewportWidth = 0;
   private _viewportHeight = 0;
+  /** The room the viewport's classic scrollbars always take, whatever the
+   *  document comes to (`viewportReserve`): what a `vw` and a `vh` are of
+   *  less, where a media query is asked of all of the viewport (CSS Values
+   *  4, 6.1.2). */
+  get reserved(): { width: number; height: number } {
+    return this._reserved;
+  }
+  set reserved(room: { width: number; height: number }) {
+    const was = this._reserved;
+    if (room.width === was.width && room.height === was.height) return;
+    this._reserved = room;
+    this.highlightGeneration += 1;
+    this._reregister();
+  }
+  private _reserved = { width: 0, height: 0 };
+  /** What `100vw` and `100vh` come to, in device pixels. */
+  get unitWidth(): number {
+    return Math.max(0, this._viewportWidth - this._reserved.width);
+  }
+  get unitHeight(): number {
+    return Math.max(0, this._viewportHeight - this._reserved.height);
+  }
   /** Whether the desktop has asked for less motion, which
    *  `prefers-reduced-motion` is answered from: set before a restyle, as
    *  the viewport is, so a change of it restyles over the sheets as they
@@ -6804,8 +6903,8 @@ export class Cascade {
             ? (computeRegistered(initial, syntax, {
                 em: this.initial.fontSize,
                 rem: this.initial.fontSize,
-                vw: this.viewportWidth,
-                vh: this.viewportHeight,
+                vw: this.unitWidth,
+                vh: this.unitHeight,
                 scale: this.scale,
               }) ?? lengthZero(initial, syntax))
             : initial,
@@ -9448,7 +9547,7 @@ export class Cascade {
     const inline = UNIT_AXIS.get(query) === 'inline';
     if (size) return inline ? size.width : size.height;
     this._viewportRead(inline ? 'vw' : 'vh');
-    return inline ? this.viewportWidth : this.viewportHeight;
+    return inline ? this.unitWidth : this.unitHeight;
   }
 
   /**
@@ -9476,7 +9575,7 @@ export class Cascade {
         )
       : null;
     const size = found ? this._sizeOf(found[0]) : null;
-    const viewport = inline ? this.viewportWidth : this.viewportHeight;
+    const viewport = inline ? this.unitWidth : this.unitHeight;
     if (found && reader) {
       let reads = this._containerReads.get(reader);
       if (!reads) this._containerReads.set(reader, (reads = new Map()));
@@ -9646,8 +9745,8 @@ export class Cascade {
             this._rootFace(this._chIn(root ?? style, root ?? style) * rootZoom),
           ric: () =>
             this._rootFace(this._icIn(root ?? style, root ?? style) * rootZoom),
-          vw: this.viewportWidth * zoom,
-          vh: this.viewportHeight * zoom,
+          vw: this.unitWidth * zoom,
+          vh: this.unitHeight * zoom,
           viewport: this._queryViewportRead,
           cq: (axis) => this._queryUnit(container, axis, zoom, reader),
           // and its `cqi` and `cqb` are of the container's writing mode,
@@ -10222,8 +10321,8 @@ export class Cascade {
       lh: () =>
         parent ? this._lineHeightOf(parent) / unit : above.fontSize * 1.2,
       rlh: () => this._lineHeightOf(root) / rootUnit,
-      vw: this.viewportWidth / this.scale,
-      vh: this.viewportHeight / this.scale,
+      vw: this.unitWidth / this.scale,
+      vh: this.unitHeight / this.scale,
       scale: 1,
       initial: this.initial,
       fallbackFamily: () => this.initial.fontFamily,
@@ -11950,12 +12049,18 @@ export class Cascade {
    * both at `display: none`, and the vertical one at `width: 0` and the
    * horizontal one at `height: 0`, as Chrome and Safari have it. Pages
    * hide a carousel's bar so, often beside `scrollbar-width: none`, which
-   * the computed style holds. Kept by element, as a placeholder's is.
+   * the computed style holds. It hides nothing where `scrollbar-width` or
+   * `scrollbar-color` is set. And how thick it makes the ones it leaves, in
+   * device pixels, where it says so in a length: `width` the one down the
+   * side, and `height` the one along the bottom. Kept by element, as a
+   * placeholder's is.
    */
-  scrollbarHidden(
-    el: Element,
-    style: ComputedStyle,
-  ): { x: boolean; y: boolean } {
+  scrollbarHidden(el: Element, style: ComputedStyle): OwnScrollbars {
+    // which says nothing where the standard's own properties do (CSS
+    // Scrollbars 1, and WPT's scrollbar-width-016)
+    if (style.scrollbarWidth !== 'auto' || style.scrollbarThumbColor !== null) {
+      return SHOWN;
+    }
     const index = this._pseudo.scrollbar;
     if (!index.size || !index.reaches(el)) return SHOWN;
     const candidates: Candidate[] = [];
@@ -11968,7 +12073,13 @@ export class Cascade {
     candidates.sort(byCascade);
     const out = this._computeStyle(el, style, false, candidates);
     const none = out.display === 'none';
-    const hidden = { x: none || out.height === 0, y: none || out.width === 0 };
+    const hidden: OwnScrollbars = {
+      x: none || out.height === 0,
+      y: none || out.width === 0,
+      own: true,
+      ...(typeof out.width === 'number' && { width: out.width }),
+      ...(typeof out.height === 'number' && { height: out.height }),
+    };
     this._scrollbars.set(el, { from: style, key, hidden });
     return hidden;
   }
@@ -11976,7 +12087,7 @@ export class Cascade {
   /** What `scrollbarHidden` keeps, by element. */
   private _scrollbars = new WeakMap<
     Element,
-    { from: ComputedStyle; key: string; hidden: { x: boolean; y: boolean } }
+    { from: ComputedStyle; key: string; hidden: OwnScrollbars }
   >();
 
   /** What `_widgetPart` keeps, by element. */
@@ -12060,8 +12171,8 @@ export class Cascade {
     const ctx: UnitContext = {
       em: style.fontSize,
       rem: root.fontSize * rootZoom,
-      vw: this.viewportWidth * zoom,
-      vh: this.viewportHeight * zoom,
+      vw: this.unitWidth * zoom,
+      vh: this.unitHeight * zoom,
       scale: this.scale * zoom,
       zoom,
       ex: () => this._exOf(style),
@@ -12295,7 +12406,8 @@ export class Cascade {
       if (!(line > 0)) line = style.fontSize * 1.2;
       this._normalLines.set(key, line);
     }
-    return line;
+    // and that font is set at the size `font-size-adjust` says
+    return line * this._adjustFactor(style);
   }
 
   /**
@@ -12854,12 +12966,16 @@ export class Cascade {
       const { rule, progress, easing } = sample;
       const declarations: Declaration[] = [];
       const lastFrame = rule.frames[rule.frames.length - 1] ?? null;
+      // what this one makes is under the next, and never under another
+      // property of its own: the two sides of a `background-position` are
+      // one field, which the second mixed again from what the first had
+      const made = new Map<string, unknown>();
       for (const [prop, frames] of tracksFor(
         rule,
         base.direction === 'rtl',
         base.writingMode,
       )) {
-        const span = spanAt(frames, progress, easing);
+        const span = spanAt(frames, progress, easing, sample.before);
         const { from, to, q } = span;
         if (svg && SVG_PROPERTIES[prop]) {
           svg.push({
@@ -13050,8 +13166,9 @@ export class Cascade {
           important: false,
           computed: settled,
         });
-        for (const key of fields) under.set(key, computed[key]);
+        for (const key of fields) made.set(key, computed[key]);
       }
+      for (const [key, value] of made) under.set(key, value);
       if (declarations.length) out.push(declarations);
     }
     this._unchangedFor = unchanged;
@@ -13065,8 +13182,8 @@ export class Cascade {
     return {
       em: style.fontSize,
       rem: style.fontSize,
-      vw: this.viewportWidth * zoom,
-      vh: this.viewportHeight * zoom,
+      vw: this.unitWidth * zoom,
+      vh: this.unitHeight * zoom,
       scale: this.scale * zoom,
       zoom,
     };
@@ -13167,8 +13284,8 @@ export class Cascade {
       revertedRule: roll ? () => this._revertedRule(roll) : undefined,
       fallbackFamily: () => (authored ? this.initial.fontFamily : null),
       codeFamily: () => (authored ? null : this._codeFamily),
-      vw: this.viewportWidth * zoom,
-      vh: this.viewportHeight * zoom,
+      vw: this.unitWidth * zoom,
+      vh: this.unitHeight * zoom,
       vertical: () => (writingAhead ?? style.writingMode) !== 'horizontal-tb',
       viewport: this._viewportRead,
       cq: (axis) => this._containerUnit(el, !own, axis),
@@ -13750,8 +13867,8 @@ export class Cascade {
         ctx ??= {
           em: parentStyle.fontSize,
           rem: parentStyle.fontSize,
-          vw: this.viewportWidth,
-          vh: this.viewportHeight,
+          vw: this.unitWidth,
+          vh: this.unitHeight,
           scale: this.scale,
           initial: this.initial,
         };
@@ -14250,8 +14367,8 @@ export class Cascade {
       Number.isFinite(device) && device > 0 ? device / this.scale : 0;
     return {
       rem: css(root.fontSize / root.effectiveZoom),
-      vw: css(this.viewportWidth),
-      vh: css(this.viewportHeight),
+      vw: css(this.unitWidth),
+      vh: css(this.unitHeight),
     };
   }
 
@@ -14293,6 +14410,26 @@ export class Cascade {
     root: Element,
     style: ComputedStyle,
     copies: ShapeCopies | null = null,
+  ): ShapeStyles | null {
+    // what is styled so far is what a box asked for on the way is of: a
+    // `<g>` clipped to its fill box is as large as the rules make what it
+    // holds (`SvgMeasure.shape`)
+    const clock = this.shapeAnimations;
+    const around = clock?.styling ?? null;
+    const styling = { root, of: null };
+    if (clock) clock.styling = styling;
+    try {
+      return this._shapeStyles(root, style, copies, styling);
+    } finally {
+      if (clock) clock.styling = around;
+    }
+  }
+
+  private _shapeStyles(
+    root: Element,
+    style: ComputedStyle,
+    copies: ShapeCopies | null,
+    styling: { of: ReadonlyMap<Element, ShapeStyle> | null },
   ): ShapeStyles | null {
     this.shapeAnimations?.begin(root);
     const index = this._shapes;
@@ -14461,6 +14598,42 @@ export class Cascade {
     };
 
     let ctx: ShapeContext | null = null;
+    /** The units an element's lengths are read in: `ctx`'s, with its own
+     *  font size for an `em`. Its ancestors in the drawing are styled
+     *  already, and an element a `<use>` copies is of the size it has where
+     *  it stands. */
+    const fontUnitsOf = (
+      el: Element,
+      candidates: Candidate[],
+      ctx: ShapeContext,
+    ): UnitContext => {
+      const k = ctx.units.scale || 1;
+      let own: string | undefined;
+      for (const c of candidates) {
+        for (const d of pick(c)) {
+          if (d.vars) continue;
+          const size =
+            d.prop === 'font-size'
+              ? shapeValue('font-size', d.value, ctx)
+              : d.prop === 'font'
+                ? shapeFont(d.value, ctx)?.['font-size']
+                : null;
+          if (size) own = size;
+        }
+      }
+      const sizeOf = (at: Element, said: string | undefined): number => {
+        if (at === root) return ctx.units.em / k;
+        const up =
+          at.parent && isTag(at.parent) ? (at.parent as Element) : root;
+        const value =
+          said ?? of?.get(at)?.['font-size'] ?? attr(at, 'font-size');
+        const inherited = (): number => sizeOf(up, of?.get(up)?.['font-size']);
+        return value === undefined || value === 'inherit'
+          ? inherited()
+          : shapeFontSize(value, inherited());
+      };
+      return { ...ctx.units, em: sizeOf(el, own) * k };
+    };
     /** What an element's rules come to, against the drawing's style and
      *  the custom properties the element has. */
     const resolve = (
@@ -14483,8 +14656,8 @@ export class Cascade {
           em: style.fontSize,
           rem: (rootStyle.fontSize * zoom) / rootStyle.effectiveZoom,
           remRead: this._remRead,
-          vw: this.viewportWidth * zoom,
-          vh: this.viewportHeight * zoom,
+          vw: this.unitWidth * zoom,
+          vh: this.unitHeight * zoom,
           viewport: this._viewportRead,
           scale: this.scale * zoom,
           zoom,
@@ -14495,6 +14668,13 @@ export class Cascade {
       };
       let own: Record<string, string> | null = null;
       let motion: ShapeMotion | null = null;
+      // an `em` is of the element's own font, which the drawing's box has
+      // the size of only where nothing between sets another
+      const units =
+        el && !isRoot && candidates.some((c) => pick(c).some(readsFontSize))
+          ? fontUnitsOf(el, candidates, ctx)
+          : null;
+      const ctxOf: ShapeContext = units ? { ...ctx, units } : ctx;
       /** Its CSS mask's declarations, in cascade order (`drawingMask`). */
       let masks: [string, string][] | null = null;
       /** A declaration's value with its `var()`s and its `attr()`s
@@ -14568,9 +14748,9 @@ export class Cascade {
           let value: string | null;
           if (d.vars) {
             value =
-              (raw === null ? null : shapeValue(d.prop, raw, ctx)) ??
-              shapeValue(d.prop, 'unset', ctx);
-          } else value = shapeValue(d.prop, d.value, ctx);
+              (raw === null ? null : shapeValue(d.prop, raw, ctxOf)) ??
+              shapeValue(d.prop, 'unset', ctxOf);
+          } else value = shapeValue(d.prop, d.value, ctxOf);
           if (value !== null) (own ??= {})[d.prop] = value;
         }
       }
@@ -14588,20 +14768,37 @@ export class Cascade {
         !clip.startsWith('url(')
       ) {
         own = own ?? {};
-        own['clip-path'] = drawingClipPath(
-          clip,
-          el,
-          root,
-          own!,
-          ctx,
-          this.shapeAnimations,
-        );
+        if (isContainer(el)) {
+          own['clip-path'] = clip;
+          (boxed ??= []).push({ el, clip, masks: null, ctx: ctxOf, at: place });
+        } else {
+          own['clip-path'] = drawingClipPath(
+            clip,
+            el,
+            root,
+            own!,
+            ctxOf,
+            this.shapeAnimations,
+          );
+        }
       }
       // its CSS mask, laid down in its boxes as the layers its copy makes a
       // `<mask>` of (`maskCopied`)
       if (masks && el && !isRoot) {
         own ??= {};
-        own.mask = drawingMask(masks, el, root, own, ctx, this.shapeAnimations);
+        if (isContainer(el)) {
+          own.mask = 'none';
+          (boxed ??= []).push({ el, clip: null, masks, ctx: ctxOf, at: place });
+        } else {
+          own.mask = drawingMask(
+            masks,
+            el,
+            root,
+            own,
+            ctxOf,
+            this.shapeAnimations,
+          );
+        }
       }
       if (el && !isRoot) motion = underAttributes(el, motion);
       const clock = this.shapeAnimations;
@@ -14618,7 +14815,7 @@ export class Cascade {
           motion,
           own,
           (name) => this.keyframes(name, tree.root),
-          ctx,
+          ctxOf,
         );
         if (moved) own = { ...own, ...moved };
       }
@@ -14635,6 +14832,17 @@ export class Cascade {
       own: Record<string, string> | null;
       at: number;
     }[] = [];
+    // the containers clipped or masked by a box of what they hold, which is
+    // styled after them
+    let boxed = null as
+      | {
+          el: Element;
+          clip: string | null;
+          masks: [string, string][] | null;
+          ctx: ShapeContext;
+          at: number;
+        }[]
+      | null;
     const named = (own: Record<string, string>, at: number): string => {
       let part = `${at}{`;
       for (const prop in own) part += `${prop}:${own[prop]};`;
@@ -14643,6 +14851,10 @@ export class Cascade {
 
     // (made as they are first needed: most drawings need none of them)
     let of = null as Map<Element, ShapeStyle> | null;
+    const put = (el: Element, own: ShapeStyle): void => {
+      styling.of = of ??= new Map();
+      of.set(el, own);
+    };
     // the `<use>`s met, and the drawing's own elements by their ids, which
     // one looks in first
     let uses = null as Element[] | null;
@@ -14688,7 +14900,7 @@ export class Cascade {
         candidates && resolve(candidates, el === root, customOf(el), el);
       if (!own) return;
       urlIds('', own, refer);
-      (of ??= new Map()).set(el, own);
+      put(el, own);
       key += named(own, place);
     };
     walk(root, false, each);
@@ -14718,7 +14930,9 @@ export class Cascade {
     const units = ctx as ShapeContext | null;
     if (deferred.length && units && this.shapeAnimations) {
       const styled = of;
-      for (const { el, motion, own, at } of deferred) {
+      // from the last back, since a container's box is of what the ones in
+      // it are moved by
+      for (const { el, motion, own, at } of deferred.reverse()) {
         const moved = this.shapeAnimations.sample(
           el,
           root,
@@ -14729,9 +14943,28 @@ export class Cascade {
           (kid) => styled?.get(kid),
         );
         if (!moved) continue;
-        (of ??= new Map()).set(el, { ...own, ...moved });
+        put(el, { ...own, ...moved });
         key += `~${named(moved, at)}`;
       }
+    }
+    for (const { el, clip, masks, ctx, at } of boxed ?? []) {
+      const own = { ...of?.get(el) } as Record<string, string>;
+      const laid: Record<string, string> = clip
+        ? {
+            'clip-path': drawingClipPath(
+              clip,
+              el,
+              root,
+              own,
+              ctx,
+              this.shapeAnimations,
+            ),
+          }
+        : {
+            mask: drawingMask(masks!, el, root, own, ctx, this.shapeAnimations),
+          };
+      put(el, { ...own, ...laid });
+      key += `~${named(laid, at)}`;
     }
     if (!uses) return of ? { of, used: null, key } : null;
 
@@ -16431,6 +16664,17 @@ const UNIT_CYCLES = new WeakMap<ComputedStyle, Map<string, Set<string>>>();
 const ELEMENT_UNITS =
   /\dcq(?:[whib]|min|max)\b|sibling-(?:index|count)\(|(?<![\w-])random(?:-item)?\(/i;
 
+/** Whether a declaration of a drawing's element may read its font's size:
+ *  one with a font-relative unit that is not the size itself. */
+function readsFontSize(d: Declaration): boolean {
+  return (
+    d.prop !== 'font-size' &&
+    d.prop !== 'font' &&
+    d.prop !== 'font-family' &&
+    /\d(?:em|ex|ch|cap|ic|lh)\b/i.test(d.value)
+  );
+}
+
 /** A unit a registered value reads of the element's font, line height,
  *  root, viewport or writing mode. */
 const FONT_UNITS =
@@ -18112,11 +18356,6 @@ function settleRecord(
   for (const key of Object.keys(record)) out[key] = settleSums(record[key]);
   return out;
 }
-
-/** What a drawing's element's basic-shape `clip-path` is handed to its
- *  copy as: `CLIP_PATH`, the fill rule, a space, and the path data in user
- *  units — or `none` where it cannot be laid down. */
-export const CLIP_PATH = 'rx-clip ';
 
 /**
  * A drawing's element's basic-shape `clip-path` laid down in its reference
