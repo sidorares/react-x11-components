@@ -9363,8 +9363,9 @@ function parseRadialGradient(
         out.extent = word as RadialExtent;
         continue;
       }
-      const len = parseLength(word, ctx);
-      if (len === null || len === AUTO || !notNegative(len)) return null;
+      // a calculation below nought is nought: `calc(10px - 0.5em)`
+      const len = nonNegativeLen(parseLength(word, ctx), word);
+      if (len === null || len === AUTO) return null;
       sizes.push(len);
     }
     if (sizes.length === 1) {
