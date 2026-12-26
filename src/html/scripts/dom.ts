@@ -66826,7 +66826,9 @@ export function installDom(
           editingHostOf(points[2]) === host &&
           host.nodeType === 1 &&
           host.isConnected &&
-          focusedIn(document) !== host
+          // the host's own answer, since a body that has not got the focus
+          // reads as what has it where nothing does (`focusedIn`)
+          Number(call('active')) !== host._id
         ) {
           host.focus({ preventScroll: true });
         }

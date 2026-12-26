@@ -1047,4 +1047,11 @@ test('a line the caret is in is not cut for its ellipsis, and is again once the 
   );
   const [early] = await drawn(ellipsis, '', 'caret("a")');
   assert.ok(early === wholeA, 'put there before the page was laid out');
+  // and in an editable body, which nothing but the selection focuses
+  const [inBody] = await drawn(
+    ellipsis,
+    '',
+    'document.body.contentEditable = "true"; caret("a")',
+  );
+  assert.ok(inBody === wholeA, 'in an editable body');
 });
