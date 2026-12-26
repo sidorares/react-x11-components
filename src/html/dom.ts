@@ -2425,7 +2425,9 @@ export function isDefinedElement(el: Element): boolean {
   if (CUSTOMIZED.has(el)) return true;
   // made in another namespace, or none (`''`): never a custom element
   if (isForeign(el)) return true;
-  return !(isCustomElementName(el.name) || isValueOf(el) !== undefined);
+  // by its local name, which a prefix is no part of
+  const name = el.namespace === undefined ? el.name : localNameOf(el);
+  return !(isCustomElementName(name) || isValueOf(el) !== undefined);
 }
 export const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 
