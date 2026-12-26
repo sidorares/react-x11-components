@@ -11894,6 +11894,11 @@ export class HtmlViewNode extends Node {
    *  core's index: null where nothing says, and -1 for a word or a block a
    *  click took whole. */
   private _selectingFrom: number | null = null;
+  /** The editing host the last press was in, which a drag from it stays in
+   *  (`_dragSelects`), as every engine keeps a selection in one. */
+  private _selectingIn: Element | null = null;
+  /** Where that press was, for a drag that comes back to it. */
+  private _hostCaret: { node: AnyNode; offset: number } | null = null;
   /** The word or the block a double or a triple click took, which a drag
    *  from it goes on by, whole words and blocks at a time. */
   private _clickedUnit: (TextUnit & { block: boolean }) | null = null;
@@ -11938,6 +11943,24 @@ export class HtmlViewNode extends Node {
     );
   }
 
+  /** The editing host a logical window point is in what is editable of. */
+  private _hostAt(x: number, y: number): Element | null {
+    let el = this._drawnAt(x, y);
+    if (!el || !isEditable(el)) return null;
+    while (!isEditingHost(el) && isElement(el.parent)) el = el.parent;
+    return isEditingHost(el) ? el : null;
+  }
+
+  /** The text of the editing host a drag began in. */
+  private _hostUnits(): TextUnit | null {
+    const host = this._selectingIn;
+    const tree = this._tree;
+    if (!host || !tree) return null;
+    const start = unitOfPoint(tree, host, 0);
+    const end = unitOfPoint(tree, host, host.children.length);
+    return { start, end: Math.max(start, end) };
+  }
+
   /** Which press of a double or a triple click one is. */
   private _countOf(ev: X11MouseEvent): number {
     return Math.max(1, (ev.detail || 1) - this.pressesBefore);
@@ -11948,20 +11971,22 @@ export class HtmlViewNode extends Node {
    *  letters up to white space, across blocks, and the whole document. */
   private _pressSelects(ev: X11MouseEvent): void {
     this._clickedUnit = null;
+    this._hostCaret = null;
+    this._selectingIn = this._hostAt(ev.x, ev.y);
     const caret = this._pressCaret;
     this._pressCaret = null;
+    const count = this._countOf(ev);
+    const counted = (detail: number): X11MouseEvent =>
+      Object.create(ev, { detail: { value: detail } }) as typeof ev;
     if (ev.shiftKey && this._selectionSurface()) {
-      super.defaultMouseDown?.(ev);
+      super.defaultMouseDown?.(counted(count));
       this._selectingFrom = this.selectionRange ? this._selectingFrom : null;
       this._pressCaret = this.selectionRange ? null : caret;
       return;
     }
-    const count = this._countOf(ev);
     const unit = count > 1 ? this._unitOf(ev, count > 2) : null;
     // told as one press, core's begins the drag, and the unit is set over it
-    super.defaultMouseDown?.(
-      Object.create(ev, { detail: { value: 1 } }) as typeof ev,
-    );
+    super.defaultMouseDown?.(counted(1));
     if (unit && unit.end > unit.start) {
       this._clickedUnit = { ...unit, block: count > 2 };
       this._selectUnits(unit.start, unit.end);
@@ -11972,7 +11997,14 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!at || !tree || !this._selectionSurface()) return;
     this._selectingFrom = this._toPoints(this._selectable(at.units));
-    this._pressCaret = pointOfUnit(tree, at.units, at.end);
+    const point = pointOfUnit(tree, at.units, at.end);
+    // in an editing host the page has put its caret there itself, on a line
+    // with no text among them (`editForPress`)
+    if (this._selectingIn) {
+      this._hostCaret = point;
+      return;
+    }
+    this._pressCaret = point;
     this._pressCarets += 1;
     // a caret draws nothing, so no paint is coming that would have the page
     // told of it
@@ -11985,12 +12017,31 @@ export class HtmlViewNode extends Node {
   private _dragSelects(ev: X11MouseEvent): void {
     if (this._unselectableAt(ev.x, ev.y)) return;
     const from = this._clickedUnit;
+    const within = this._hostUnits();
     if (!from) {
-      super.defaultMouseDrag?.(ev);
+      if (within) {
+        const at = this._placeOf(ev);
+        const anchor = this._selectingFrom;
+        if (!at || anchor === null) return;
+        const to = Math.max(within.start, Math.min(at.units, within.end));
+        const self = this as unknown as DrawnNode;
+        this._selectionSurface()?.setSelection(
+          { node: self, index: anchor },
+          { node: self, index: this._toPoints(this._selectable(to)) },
+        );
+        if (this.selectionRange) {
+          this._pressCaret = this._hostCaret;
+          this._pressCarets += 1;
+        }
+      } else super.defaultMouseDrag?.(ev);
       return;
     }
     const to = this._unitOf(ev, from.block);
     if (!to) return;
+    if (within) {
+      to.start = Math.max(within.start, Math.min(to.start, within.end));
+      to.end = Math.max(within.start, Math.min(to.end, within.end));
+    }
     const back = to.start < from.start;
     const anchor = back ? from.end : from.start;
     this._selectUnits(anchor, back ? to.start : Math.max(from.end, to.end));

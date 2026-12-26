@@ -63,7 +63,15 @@ export interface PointerDeps {
   disabled(el: unknown): boolean;
   /** A press and its release dismiss the popovers they are outside. */
   lightDismiss(type: string, to: unknown, x: number, y: number): void;
-  editForPress(to: unknown, x: number, y: number): boolean;
+  /** A press in an editing host focuses it and moves its caret there, or its
+   *  selection's end. */
+  editForPress(
+    to: unknown,
+    x: number,
+    y: number,
+    button: number,
+    extend: boolean,
+  ): void;
 }
 
 /** What `installDom` has of this. */
@@ -582,16 +590,17 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     if (type === 'pointerdown' || type === 'pointerup') {
       lightDismiss(type, to, at.init.clientX, at.init.clientY);
     }
-    // a press in an editing host focuses it and puts the caret there,
-    // which leaves nothing for the document's own selection to do
-    if (
-      type === 'pointerdown' &&
-      (e.button ?? 0) === 0 &&
-      pointerGo &&
-      mouseGo &&
-      deps.editForPress(to, at.init.clientX, at.init.clientY)
-    ) {
-      return false;
+    // a press in an editing host focuses it and puts the caret there, and
+    // the document's own press goes on from it: a drag selects, as a double
+    // click does
+    if (down && pointerGo && mouseGo) {
+      deps.editForPress(
+        to,
+        at.init.clientX,
+        at.init.clientY,
+        button,
+        !!at.init.shiftKey,
+      );
     }
     return pointerGo && mouseGo;
   };

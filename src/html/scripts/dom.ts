@@ -10929,7 +10929,8 @@ export function installDom(
     secure: () => call('secureContext') === true,
     disabled: (el) => mouseBarred(el),
     lightDismiss: (type, to, x, y) => lightDismiss(type, to, x, y),
-    editForPress: (to, x, y) => editForPress(to, x, y),
+    editForPress: (to, x, y, button, extend) =>
+      editForPress(to, x, y, button, extend),
   });
   /** Whether a page listens for `pointerrawupdate`, which is only made
    *  for one that does (Pointer Events 3, 5.2.2). */
@@ -67736,17 +67737,36 @@ export function installDom(
     return true;
   };
 
-  /** What a press not cancelled does in an editing host: it focuses it and
-   *  puts the caret at the letter nearest the press. */
-  const editForPress = (target: Any, x: number, y: number): boolean => {
+  /** What a press not cancelled does in an editing host, with any button:
+   *  it focuses it and puts the caret at the letter nearest the press. With
+   *  Shift it takes the selection's focus there instead, but in a link,
+   *  where a shifted click is the link's; and a secondary press on what is
+   *  selected leaves it so, for the menu that acts on it. */
+  const editForPress = (
+    target: Any,
+    x: number,
+    y: number,
+    button: number,
+    extend: boolean,
+  ): void => {
     const host = editingHostOf(target);
-    if (!host) return false;
+    if (!host) return;
     host.focus();
     const at = document.caretPositionFromPoint(x, y);
-    if (at && host.contains(at.offsetNode)) {
-      selection.collapse(at.offsetNode, at.offset);
-    } else editRange(host);
-    return true;
+    if (!at || !host.contains(at.offsetNode)) {
+      editRange(host);
+      return;
+    }
+    const { offsetNode: node, offset } = at;
+    const range = selection._range;
+    const here = !!range && host.contains(range.commonAncestorContainer);
+    if (button === 2 && here && !range.collapsed) {
+      if (range.isPointInRange(node, offset)) return;
+    }
+    const link = target.closest?.('a[href]');
+    if (extend && here && !(link && host.contains(link))) {
+      selection.extend(node, offset);
+    } else selection.collapse(node, offset);
   };
 
   /** Events dispatched as the user agent's own. */

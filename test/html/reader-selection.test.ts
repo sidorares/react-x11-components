@@ -77,8 +77,8 @@ async function page(body: string, scripts = true) {
     server.injectPointerMove(Math.round(x), Math.round(y));
     await step();
   };
-  const button = async (down: boolean) => {
-    server.injectButton(1, down);
+  const button = async (down: boolean, which = 1) => {
+    server.injectButton(which, down);
     await step(2);
   };
   return {
@@ -90,12 +90,16 @@ async function page(body: string, scripts = true) {
     said: () => log[log.length - 1],
     text: () => (view.parent as unknown as DrawnNode).selectedText(),
     /** So many presses at one place, the last held where `hold`. */
-    press: async (at: [number, number], times = 1, hold = false) => {
+    press: async (at: [number, number], times = 1, hold = false, which = 1) => {
       await move(at);
       for (let i = 0; i < times; i += 1) {
-        await button(true);
-        if (!hold || i < times - 1) await button(false);
+        await button(true, which);
+        if (!hold || i < times - 1) await button(false, which);
       }
+    },
+    shift: async (down: boolean) => {
+      server.injectKey(server.keymap.keycodeForKeysym(0xffe1), down);
+      await step();
     },
     release: () => button(false),
   };
@@ -248,4 +252,60 @@ test('modify by a character goes over a <br> to the start of the text after it, 
     'back||foo:3|foo:3|none',
     'word|| foo:1| foo:1|none',
   ]);
+});
+
+const HOST =
+  '<style>div{line-height:40px}</style><p>above it</p><div id="h" contenteditable>one two three</div><p>below it</p>' +
+  '<script>const h = document.getElementById("h");' +
+  'document.addEventListener("contextmenu", (e) => e.preventDefault());' +
+  'document.addEventListener("mouseup", () => say(document.activeElement.id));</script>';
+
+test('a drag and a double click select in an editing host, which has the focus, and go no further than it', async () => {
+  // a press there never reached the document's selection: nothing in a
+  // contenteditable could be selected with the pointer
+  const p = await page(HOST);
+  await p.press(p.on('two'), 1, true);
+  await p.move(p.on('hree'));
+  await p.release();
+  assert.equal(p.said(), 'h|two t|one two three:4|one two three:9|forward');
+  assert.equal(p.text(), 'two t', 'and drawn as the reader’s');
+  await p.press(p.on('two'), 1, true);
+  await p.move([20, 100]);
+  await p.release();
+  assert.equal(
+    p.said(),
+    'h|two three|one two three:4|one two three:13|forward',
+  );
+  await p.press(p.on('two'), 1, true);
+  await p.move([20, 20]);
+  await p.release();
+  assert.equal(p.said(), 'h|one |one two three:4|one two three:0|backward');
+  await p.press(p.on('hree'), 2);
+  assert.equal(p.said(), 'h|three|one two three:8|one two three:13|none');
+});
+
+test('a drag in an editing host back to where it began leaves the caret there', async () => {
+  const p = await page(HOST);
+  await p.press(p.on('two'), 1, true);
+  await p.move(p.on('hree'));
+  await p.move(p.on('two'));
+  await p.release();
+  assert.equal(p.said(), 'h||one two three:4|one two three:4|none');
+});
+
+test('any button moves an editing host’s caret, Shift extends its selection, and a secondary press on what is selected keeps it', async () => {
+  // WPT's selection/contenteditable/modifying-selection-with-*
+  const p = await page(HOST);
+  await p.press(p.on('wo'));
+  assert.equal(p.said(), 'h||one two three:5|one two three:5|none');
+  await p.shift(true);
+  await p.press(p.on('ree'));
+  await p.shift(false);
+  assert.equal(p.said(), 'h|wo th|one two three:5|one two three:10|forward');
+  await p.press(p.on('three'), 1, false, 3);
+  assert.equal(p.said(), 'h|wo th|one two three:5|one two three:10|forward');
+  await p.press(p.on('ne'), 1, false, 3);
+  assert.equal(p.said(), 'h||one two three:1|one two three:1|none');
+  await p.press(p.on('ree'), 1, false, 2);
+  assert.equal(p.said(), 'h||one two three:10|one two three:10|none');
 });
