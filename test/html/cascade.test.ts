@@ -2570,6 +2570,22 @@ test('`:focus` matches no element, and a rule that names it stays in the cascade
   assert.strictEqual(boxOf(el, 'p').x, 0, 'nothing is focused');
 });
 
+test('no pseudo-class follows a highlight pseudo-element, where a user action’s follows a ::before', () => {
+  // WPT's css-pseudo/parsing/highlight-pseudos, for `::selection` and its kin
+  const rules = (selector: string) =>
+    parseStylesheet(`${selector} { color: red }`).rules.length;
+  for (const name of [
+    'selection',
+    'target-text',
+    'spelling-error',
+    'grammar-error',
+  ]) {
+    assert.strictEqual(rules(`p::${name}`), 1, name);
+    assert.strictEqual(rules(`p::${name}:hover`), 0, `${name}:hover`);
+  }
+  assert.strictEqual(rules('p::before:hover'), 1);
+});
+
 test('a @supports test is answered by what is drawn, and what only a browser draws is left open', () => {
   // A page keeps a background image under `not` for an engine without
   // masks. Entered as every `@supports` block was, Wikipedia's chevron was
