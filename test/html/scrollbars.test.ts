@@ -27,9 +27,16 @@ const CLASSIC = { scrollbars: 'classic' };
 const BAR = 15;
 const THIN = 11;
 
+/** A box, with the sizes of its content box. */
+const laid = (el: HtmlViewNode, id: string) =>
+  boxOf(el, id) as ReturnType<typeof boxOf> & {
+    contentWidth: number;
+    contentHeight: number;
+  };
+
 /** A box's border box's width and height, and its content box's. */
 function sizes(el: HtmlViewNode, id: string): number[] {
-  const box = boxOf(el, id);
+  const box = laid(el, id);
   return [box.width, box.height, box.contentWidth, box.contentHeight];
 }
 
@@ -138,7 +145,7 @@ test('a bar a container query is answered by stays, where without it the content
     CLASSIC,
   );
   const el = view(node);
-  const now = () => [boxOf(el, 's').contentWidth, boxOf(el, 'in').height];
+  const now = () => [laid(el, 's').contentWidth, boxOf(el, 'in').height];
   assert.deepEqual(now(), [100 - BAR, 50]);
   const target = findById(el.document, 'in')!;
   target.attribs.style = 'width:10px';
