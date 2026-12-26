@@ -5395,8 +5395,17 @@ export class DomHost {
           value,
         ];
       };
-      const mine = attributeEntries(a).map(named);
-      const theirs = attributeEntries(b).map(named);
+      // and an option's `selected` as the page set it, whichever option its
+      // select has selected
+      const written = (el: Element): [string, string, string][] => {
+        const all = attributeEntries(el).map(named);
+        const kept = el.name === 'option' ? selectedDefault(el) : undefined;
+        if (kept === undefined) return all;
+        const rest = all.filter((e) => e[0] !== '' || e[1] !== 'selected');
+        return kept === null ? rest : [...rest, ['', 'selected', kept]];
+      };
+      const mine = written(a);
+      const theirs = written(b);
       if (mine.length !== theirs.length) return false;
       for (const [ns, local, value] of mine) {
         if (

@@ -9518,6 +9518,19 @@ test("XMLSerializer declares each namespace once, generates a prefix for an attr
   );
 });
 
+test("an option selected by its select equals one that is not, and keeps its attribute's say", async () => {
+  // DOM 4.4, "equals", is of attributes, not of selectedness (WPT's
+  // sethtml-tree-construction)
+  const doc = await hosted(
+    '<p id=out></p><select id=s><option>a</option><option>b</option></select><script>' +
+      'var s = document.getElementById("s"), o = document.createElement("option"); o.textContent = "b";' +
+      's.selectedIndex = 1; var r = [s.options[1].isEqualNode(o)]; o.setAttribute("selected", ""); r.push(s.options[1].isEqualNode(o));' +
+      'document.getElementById("out").textContent = r.join();' +
+      '</script>',
+  );
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'true,false');
+});
+
 test('XMLSerializer writes an attribute whose prefix is bound to no namespace with the name it was set by', async () => {
   // WPT's send-entity-body-document-bogus: no `ns1` is made up for it
   const doc = await hosted(

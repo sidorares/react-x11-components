@@ -13058,11 +13058,12 @@ export function installDom(
       return getHTML(this, options);
     }
     setHTMLUnsafe(html: Any, options: Any = undefined): void {
-      const text = trustedString(
+      const [text, vetted] = vettedHtml(
         html,
-        'TrustedHTML',
+        options,
         'ShadowRoot setHTMLUnsafe',
       );
+      options = vetted;
       // its scripts run where `runScripts` says (HTML 8.5.1)
       const run = runScriptsOf(options);
       call(
@@ -14606,6 +14607,11 @@ export function installDom(
       // set; a name without a namespace has no use for one
       const local = qualified.slice(colon + 1);
       const uri = ns === null || ns === undefined || ns === '' ? null : str(ns);
+      // asked before anything is read of the element, since the default
+      // policy may take the attribute away or put it on another (Trusted
+      // Types' "set an attribute value")
+      const asks = !attrChecked;
+      if (asks) value = this._trustedAttrValue(local, uri, value);
       // one `attribs` cannot hold beside the others (`EXTRA_ATTRIBUTES`):
       // one there already of the namespace and local name, or a new one of
       // a namespace with no prefix, or of a name `attribs` has in another
@@ -14642,9 +14648,11 @@ export function installDom(
       const wasNamespace = settingNamespace;
       settingInNamespace = !!ns;
       settingNamespace = ns ? str(ns) : null;
+      if (asks) attrChecked = true;
       try {
         this._setAttr(key, value);
       } finally {
+        if (asks) attrChecked = false;
         settingInNamespace = was;
         settingNamespace = wasNamespace;
       }
@@ -14739,7 +14747,8 @@ export function installDom(
       return getHTML(this, options);
     }
     setHTMLUnsafe(html: Any, options: Any = undefined): void {
-      const text = trustedString(html, 'TrustedHTML', 'Element setHTMLUnsafe');
+      const [text, vetted] = vettedHtml(html, options, 'Element setHTMLUnsafe');
+      options = vetted;
       // its scripts run where `runScripts` says (HTML 8.5.1)
       const run = runScriptsOf(options);
       call(
@@ -37315,12 +37324,13 @@ export function installDom(
     static parseHTMLUnsafe(html: Any, options: Any = undefined): Any {
       // held to the Trusted Types of the global this function is of, the
       // current global, whoever calls it (whatwg/html#11778)
-      const text = trustedString(
+      const [text, vetted] = vettedHtml(
         html,
-        'TrustedHTML',
+        options,
         'Document parseHTMLUnsafe',
+        false,
       );
-      const json = sanitizerJson(options, false, 'parseHTMLUnsafe');
+      const json = sanitizerJson(vetted, false, 'parseHTMLUnsafe');
       const doc = wrap(
         Number(call('parseDocument', text, json, undefined, true)),
       );
@@ -43309,8 +43319,10 @@ export function installDom(
     for (const timer of timers.values()) {
       if (timer.page && timer.due < deadline) deadline = timer.due;
     }
-    if (frameCallbacks.size)
+    // the callbacks a frame under way has taken and is still to run too
+    if (frameCallbacks.size || takenFrameCallbacks.get(frameCallbacks)?.size) {
       deadline = Math.min(deadline, now() + IDLE_FRAME_MS);
+    }
     return deadline;
   };
   /** `IdleDeadline` (requestidlecallback, 4): a callback's argument. */
@@ -69933,6 +69945,25 @@ export function installDom(
   // the host's too, and what it settles goes in as each chunk is written.
   /** `runScripts` of an `Unsafe` form's options, read first, as Web IDL
    *  reads a dictionary's members in their order. */
+  /** The markup and the options an `…HTMLUnsafe` insertion takes, the
+   *  options vetted first, before the markup or the place (the parser
+   *  options of Trusted Types), and the markup vetted with them. */
+  const vettedHtml = (
+    html: Any,
+    options: Any,
+    sink: string,
+    runs = true,
+  ): [string, Any] => {
+    const vetting = ttOf
+      ? ttOf.parserOptions(options, sink, runs)
+      : { options, vetted: false };
+    return [
+      vetting.vetted
+        ? ttOf.htmlString(html)
+        : trustedString(html, 'TrustedHTML', sink),
+      vetting.options,
+    ];
+  };
   const runScriptsOf = (options: Any): boolean =>
     options !== undefined &&
     options !== null &&
@@ -70055,16 +70086,13 @@ export function installDom(
         {
           [unsafe](this: Any, html: Any, options: Any = undefined): void {
             needs(this, unsafe, arguments.length);
-            // options vetted first, before the markup or the place (the
-            // parser options of Trusted Types), and markup vetted with them
-            const vetting = ttOf
-              ? ttOf.parserOptions(options, `${owner} ${unsafe}`)
-              : { options, vetted: false };
-            const text = vetting.vetted
-              ? ttOf.htmlString(html)
-              : trustedString(html, 'TrustedHTML', `${owner} ${unsafe}`);
-            const run = runScriptsOf(vetting.options);
-            const json = sanitizerJson(vetting.options, false, unsafe);
+            const [text, vetted] = vettedHtml(
+              html,
+              options,
+              `${owner} ${unsafe}`,
+            );
+            const run = runScriptsOf(vetted);
+            const json = sanitizerJson(vetted, false, unsafe);
             const around = this.parentNode ?? this;
             call(
               'insertHtml',
