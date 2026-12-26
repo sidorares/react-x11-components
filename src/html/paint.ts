@@ -24143,11 +24143,12 @@ function castShadows(
       const right = stretch.x + s.x + stretch.width + reach;
       ctx.beginPath();
       if (own) {
-        // the line's rules, on whole pixels, as they are drawn: cut at a
-        // fraction of one, an overline over its line's top was cast faint
+        // the line's rules, on whole pixels, as they are drawn, to the one
+        // past where they end: cut at a fraction of one, an overline over
+        // its line's top was cast faint
         const from = Math.round(x);
         const far = COORD_LIMIT;
-        ctx.rect(from, -far, Math.round(right) - from, 2 * far);
+        ctx.rect(from, -far, Math.ceil(right) - from, 2 * far);
       } else {
         const y = stretch.y + s.y - reach;
         ctx.rect(x, y, right - x, stretch.height + 2 * reach);
