@@ -173,6 +173,10 @@ const PROPS: Record<string, boolean> = {
   'fill-opacity': true,
   'stroke-opacity': true,
   'clip-rule': true,
+  // what a shape draws first (SVG 2, 13.8), and the space a gradient's stops
+  // are mixed in (14.2.4), which the copy draws them by
+  'paint-order': true,
+  'color-interpolation': true,
   // the markers a rule gives a shape (SVG 2, 11.6.2), which may be in
   // another document: a rule's were never drawn, nor asked for
   'marker-start': true,
@@ -343,6 +347,8 @@ const INITIAL: Record<string, string> = {
   'fill-opacity': '1',
   'stroke-opacity': '1',
   'clip-rule': 'nonzero',
+  'paint-order': 'normal',
+  'color-interpolation': 'sRGB',
   visibility: 'visible',
   opacity: '1',
   display: 'inline',
@@ -379,6 +385,12 @@ const INITIAL: Record<string, string> = {
   'text-transform': 'none',
   'white-space': 'normal',
 };
+
+/** Whether an element takes a shape's property from the one around it where
+ *  nothing says. */
+export function shapeInherits(prop: string): boolean {
+  return PROPS[prop] === true;
+}
 
 /** A shape's property at its initial value, as `SvgView` reads it; null
  *  for one with none here. */
@@ -472,6 +484,22 @@ const LINE_JOINS: Record<string, string> = {
   'miter-clip': 'miter',
   arcs: 'miter',
 };
+
+/** What a `paint-order` has a shape draw, first to last (SVG 2, 13.8): the
+ *  three in their usual order after those it names. Null for no value of
+ *  its. */
+export function paintOrderOf(value: string): string[] | null {
+  const words = value.trim().toLowerCase().split(/\s+/);
+  const all = ['fill', 'stroke', 'markers'];
+  if (words.length === 1 && words[0] === 'normal') return all;
+  if (
+    words.some((w) => !all.includes(w)) ||
+    new Set(words).size !== words.length
+  ) {
+    return null;
+  }
+  return [...words, ...all.filter((w) => !words.includes(w))];
+}
 
 /** The properties of a shape that a colour is written in. */
 const SHAPE_COLORS = new Set([
@@ -648,6 +676,14 @@ export function shapeValue(
     case 'clip-rule': {
       const v = value.toLowerCase();
       return v === 'nonzero' || v === 'evenodd' ? v : null;
+    }
+    case 'paint-order': {
+      const v = value.toLowerCase();
+      return paintOrderOf(v) ? v : null;
+    }
+    case 'color-interpolation': {
+      const v = value.toLowerCase();
+      return v === 'auto' || v === 'srgb' || v === 'linearrgb' ? v : null;
     }
     case 'marker-start':
     case 'marker-mid':

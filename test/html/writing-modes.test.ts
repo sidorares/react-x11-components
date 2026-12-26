@@ -34,6 +34,7 @@ import {
   view,
 } from './harness.js';
 import type { PaintOp, Region } from './harness.js';
+import type { DocumentRun } from '../../src/html/layout/inline.js';
 import {
   FRAMES,
   uprightCells,
@@ -480,6 +481,43 @@ test('a horizontal block in a vertical root, with no width to go by, is as wide 
     assert.strictEqual(rectOf(view(node), 'h').width, 400, mode);
     cleanup();
   }
+});
+
+test('an orthogonal item its row stretches sets its lines along all of that height, in a grid and a flex box', async () => {
+  // CSS Grid 1, 11.1 and CSS Flexbox 1, 9.4 step 11: a stretched item is
+  // laid out at the size it is stretched to. Its lines kept the length its
+  // content came to, so text that starts at the bottom, or is centred,
+  // stayed at the top (WPT's subgrid/orthogonal-writing-mode-002 and -004).
+  // Every place is Chrome's.
+  const item = (id: string, style: string) =>
+    `<p style="${style}"><b id="${id}"></b></p>`;
+  const up = 'writing-mode:vertical-lr;direction:rtl';
+  const centred = 'writing-mode:vertical-rl;text-align:center';
+  const { node } = await render(
+    '<style>body{margin:0;font:0/0 serif}p{margin:0}.g{display:grid;' +
+      'grid:auto/auto auto}.f{display:flex}.g,.f{width:max-content;' +
+      'height:max-content}b{display:inline-block;width:12px;height:14px}' +
+      'i{display:block;width:9px;height:44px}</style>' +
+      `<div class="g">${item('a', up)}<i></i></div>` +
+      `<div class="g">${item('b', centred)}<i></i></div>` +
+      `<div class="f">${item('c', up)}<i></i></div>` +
+      `<div class="f">${item('d', centred)}<i></i></div>` +
+      '<div class="g" style="writing-mode:vertical-rl">' +
+      `${item('e', 'writing-mode:horizontal-tb')}` +
+      '<i style="width:60px;height:9px"></i></div>',
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const r = el.elementRect(findById(el.document, id)!)!;
+    return [r.x, r.y % 44];
+  };
+  assert.deepStrictEqual(['a', 'b', 'c', 'd'].map(at), [
+    [0, 30],
+    [0, 15],
+    [0, 30],
+    [0, 15],
+  ]);
+  assert.strictEqual(at('e')[0], 0, 'the left of an item 60 across');
 });
 
 test("an orthogonal flow's percentage of a size its containing block does not have is of the room it falls back to", async () => {
@@ -1207,6 +1245,61 @@ test('a mixed vertical line turns the fullwidth hyphen and comparison signs, and
 });
 
 metric(
+  "an upright character's glyph takes the features its text asks for over vert, and is one a face, a width and a feature set",
+  async () => {
+    // WPT's font-default-04: `"vert" 2` is a face's second alternate, and was
+    // drawn as the first, or as whatever was asked of the letter before
+    const { node } = await render(
+      PAGE +
+        '<p id="p" style="writing-mode:vertical-rl;text-orientation:upright">' +
+        'A<span style="font-feature-settings:\'vert\' 2">A</span>' +
+        '<span style="font-feature-settings:\'vert\' 0">A</span>' +
+        '<span style="font-feature-settings:\'ss01\'">A</span>' +
+        '<span style="font-stretch:75%">A</span>' +
+        '<span style="font-variation-settings:\'wght\' 300">A</span>' +
+        '<span style="font-synthesis-weight:none">A</span></p>',
+      400,
+    );
+    const seen: Record<string, unknown>[] = [];
+    const lines = linesOf(view(node), 'p') as unknown as {
+      texts: { layout: never; layoutLine: number }[];
+    }[];
+    for (const line of lines) {
+      for (const text of line.texts) {
+        for (const cell of uprightCells(text.layout)?.[text.layoutLine] ?? []) {
+          const drawn = cell.glyph as {
+            lines: { runs: { span?: unknown }[] }[];
+          };
+          for (const run of drawn.lines[0].runs) {
+            const span = run.span as DocumentRun;
+            seen.push({
+              features: { ...span.features },
+              stretch: span.stretch,
+              variations: span.variations && { ...span.variations },
+              synthesizesBold: span.synthesizesBold,
+            });
+          }
+        }
+      }
+    }
+    const plain = {
+      stretch: 100,
+      variations: undefined,
+      synthesizesBold: undefined,
+    };
+    assert.deepStrictEqual(seen, [
+      { ...plain, features: { vert: 1 } },
+      { ...plain, features: { vert: 2 } },
+      { ...plain, features: { vert: 0 } },
+      { ...plain, features: { vert: 1, ss01: 1 } },
+      { ...plain, features: { vert: 1 }, stretch: 75 },
+      { ...plain, features: { vert: 1 }, variations: { wght: 300 } },
+      { ...plain, features: { vert: 1 }, synthesizesBold: false },
+    ]);
+  },
+);
+
+metric(
   "a ch set upright, and an ic in a vertical line, is its glyph's vertical advance, an em where the face has none",
   async () => {
     // CSS Values 4, 6.1.1, as an upright cell is laid out: WPT's
@@ -1286,6 +1379,56 @@ metric(
     walk((el as unknown as { _tree: { root: never } })._tree.root);
     const wide = cells.find((c) => c.glyph.width > c.glyph.height);
     assert.ok(wide, 'a composition wider than it is tall');
+  },
+);
+
+metric(
+  'a line set upright that breaks at a soft hyphen ends in its hyphen, a cell a character, and draws nothing for one it does not break at',
+  async () => {
+    // The hyphen was in the style of the run the word ends in, whose cell is
+    // drawn from that run's one glyph, and nothing drew it (WPT's
+    // hyphens-vertical-002 and -004)
+    const { node } = await render(
+      PAGE +
+        '<style>div{writing-mode:vertical-rl;text-orientation:upright;' +
+        'font:20px/1 monospace;height:170px;hyphenate-character:"+="}' +
+        '#d{hyphenate-character:auto}</style>' +
+        '<div id="a">hyphen&shy;ation</div>' +
+        '<div id="b">hyphen+=<br>ation</div>' +
+        '<div id="c">hyp&shy;hen</div>' +
+        '<div id="d">hyphen&shy;ation</div>',
+    );
+    const el = view(node);
+    type Laid = {
+      lines?: { texts: { layout: never; layoutLine: number }[] }[];
+      children: Laid[];
+    };
+    const drawn = (id: string) => {
+      const out: string[] = [];
+      const walk = (box: Laid) => {
+        for (const line of box.lines ?? []) {
+          const shown: string[] = [];
+          for (const text of line.texts) {
+            const cells = uprightCells(text.layout)?.[text.layoutLine] ?? [];
+            for (const { x, glyph } of cells) {
+              const { glyphs } = glyph.lines[0].runs[0].run as unknown as {
+                glyphs: { codePoints: number[] }[];
+              };
+              const ch = String.fromCodePoint(...glyphs[0].codePoints);
+              shown.push(`${ch}${Math.round(x)}`);
+            }
+          }
+          out.push(shown.join(' '));
+        }
+        for (const child of box.children) walk(child);
+      };
+      walk(boxOf(el, id) as unknown as Laid);
+      return out;
+    };
+    assert.deepStrictEqual(drawn('a'), drawn('b'));
+    assert.strictEqual(drawn('a')[0], 'h0 y20 p40 h60 e80 n100 +120 =140');
+    assert.deepStrictEqual(drawn('c'), ['h0 y20 p40 h60 e80 n100']);
+    assert.match(drawn('d')[0], / [-\u2010]120$/);
   },
 );
 
