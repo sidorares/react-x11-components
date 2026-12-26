@@ -4234,10 +4234,14 @@ export function importLayerOf(afterUrl: string): {
 } {
   const m = /^\s*layer(?:\s*\(\s*((?:\\.|[^)])*)\s*\))?/i.exec(afterUrl);
   if (!m) return { layer: false, rest: afterUrl };
-  const raw = m[1];
-  const layer =
-    raw === undefined ? null : raw.trim() === '' ? false : raw.trim();
-  return { layer, rest: afterUrl.slice(m[0].length) };
+  const raw = m[1]?.trim();
+  // one whose name is none is no layer, and is left to the media list,
+  // where it is a query that never holds (WPT's css/cssom/CSSImportRule-
+  // layer-false-positive)
+  if (raw !== undefined && !raw.includes('\\') && !LAYER_NAME.test(raw)) {
+    return { layer: false, rest: afterUrl };
+  }
+  return { layer: raw ?? null, rest: afterUrl.slice(m[0].length) };
 }
 
 /**
