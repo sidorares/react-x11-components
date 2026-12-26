@@ -4463,11 +4463,23 @@ export function noteStrips(box: Box, inside?: ColumnGeometry): () => void {
       height,
     });
   };
+  // and each line, which an inline box's fragments are read from
+  // (`stripShiftOf`)
+  const lines: [LineBox, ColumnGeometry, number, number][] = [];
   if (inside) note(box);
-  const stack: [Box, boolean][] = [[box, !!inside]];
+  const stack: [Box, ColumnGeometry | null][] = [[box, inside ?? null]];
   while (stack.length) {
     const [at, held] = stack.pop()!;
-    const columns = held || GEOMETRY.has(at);
+    const columns = GEOMETRY.get(at) ?? held;
+    for (const line of (columns && at.lines) || []) {
+      const moved = LINE_SHIFTS.get(line);
+      lines.push([
+        line,
+        columns!,
+        line.x - (moved?.dx ?? 0),
+        line.y - (moved?.dy ?? 0) - columns!.tops[0],
+      ]);
+    }
     for (const child of at.children) {
       if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
         continue;
@@ -4481,6 +4493,10 @@ export function noteStrips(box: Box, inside?: ColumnGeometry): () => void {
       const dx = at.x - x;
       const dy = at.y - (geometry.tops[0] + from);
       STRIP.set(at, { geometry, dx, dy, width, height });
+    }
+    for (const [line, geometry, x, from] of lines) {
+      const dy = line.y - (geometry.tops[0] + from);
+      LINE_SHIFTS.set(line, { dx: line.x - x, dy });
     }
   };
 }

@@ -17691,10 +17691,9 @@ function placedIn(
   const own = strip ? stripOf(box) : null;
   if (strip && own) {
     const cb = stripPadding(containing, strip);
-    const y =
-      containing.kind !== 'inline' && stripMirrored(box, containing, strip)
-        ? 2 * strip.y + strip.height - own.y - own.height
-        : own.y;
+    const y = stripMirrored(box, containing, strip)
+      ? 2 * strip.y + strip.height - own.y - own.height
+      : own.y;
     return {
       top: y - box.marginTop - cb.y,
       left: own.x - box.marginLeft - cb.x,
