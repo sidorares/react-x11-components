@@ -167,6 +167,7 @@ import {
   cutFromSpanner,
   spannerStrip,
   stripReach,
+  throughRow,
   moveColumns,
   stripOf,
   stripStatic,
@@ -2310,10 +2311,11 @@ function layoutDocumentPass(
         containing,
         strip.geometry.container,
         containingBlockFor,
+        strip.y,
       );
       cutIntoColumns(
         box,
-        strip.geometry,
+        throughRow(box, containing, strip),
         (b, dx, dy) => translate(b, dx, dy, () => false),
         clipDownStrip(containing, strip.geometry.container),
         overflowAt(containing),
