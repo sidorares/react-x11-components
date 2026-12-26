@@ -3016,6 +3016,28 @@ function borderImageSource(token: string): string | null {
   return specified === undefined ? token : specified;
 }
 
+/**
+ * A rectangle as it crosses to a page: four numbers, each to the nearest
+ * billionth of a pixel, so that none holds the last bits of a double. A page
+ * compares what it reads: `576mm` of units came to 576.0000000000001, and
+ * the difference of two edges in one place to 1.4e-14, where a browser's
+ * layout keeps 64ths and reads 576 and 0 (WPT's mathml lengths-2 and
+ * attribute-overflow).
+ */
+export function rectText(rect: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}): string {
+  return `${settled(rect.x)},${settled(rect.y)},${settled(rect.width)},${settled(rect.height)}`;
+}
+
+/** A length to a billionth, up to where a double has no such digit. */
+function settled(length: number): number {
+  return Math.abs(length) < 4e6 ? Math.round(length * 1e9) / 1e9 : length;
+}
+
 /** A declaration block's declarations, from its text: an element's
  *  `style` attribute, or what a rule's braces hold. */
 /** The longhands of a box's size, margins, paddings and insets, whose
@@ -7742,7 +7764,7 @@ export class DomHost {
       number[],
       number?,
     ][];
-    const rect = (r: Rect) => `${r.x},${r.y},${r.width},${r.height}`;
+    const rect = (r: Rect) => rectText(r);
     return observers
       .map(([rootId, margin, ids, docId]) => {
         const rootDoc = docId ? this._nodes.get(docId) : null;
@@ -7842,7 +7864,7 @@ export class DomHost {
     ids: number[],
     margin: MarginLength[] | null,
   ): string {
-    const rect = (r: Rect) => `${r.x},${r.y},${r.width},${r.height}`;
+    const rect = (r: Rect) => rectText(r);
     const view = this._s.drawn.get(doc) as
       (HtmlHandle & Partial<HandleInternals>) | undefined;
     const elements = ids.map((id) => {
@@ -7881,7 +7903,7 @@ export class DomHost {
    * in none, and no part shown where a frame above it shows none of it.
    */
   private _throughFrames(el: Element, margin: MarginLength[] | null): string {
-    const rect = (r: Rect) => `${r.x},${r.y},${r.width},${r.height}`;
+    const rect = (r: Rect) => rectText(r);
     let doc = this._ownerOf(el);
     const view = (
       doc === this.document ? this._seams.handle : this._s.drawn.get(doc)
@@ -14474,7 +14496,7 @@ export class DomHost {
         const element = this._element(a);
         const rect =
           this._handle.elementRect(element) ?? this._foreignRect(element);
-        return rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : '';
+        return rect ? rectText(rect) : '';
       },
     ],
     // each fragment, flat, four numbers a rectangle; '' where the element
@@ -14485,9 +14507,7 @@ export class DomHost {
         this.flush();
         const rects = this._handle.elementRects?.(this._element(a));
         if (!rects || rects.length < 2) return '';
-        return rects
-          .map((r) => `${r.x},${r.y},${r.width},${r.height}`)
-          .join(',');
+        return rects.map((r) => rectText(r)).join(',');
       },
     ],
     // a pseudo-element's box, the edge it names, four numbers or '' where
@@ -14504,7 +14524,7 @@ export class DomHost {
             ? edge
             : 'border',
         );
-        return rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : '';
+        return rect ? rectText(rect) : '';
       },
     ],
     // the axes a scroll of the viewport moves an element on: none for one
