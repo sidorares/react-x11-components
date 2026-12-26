@@ -16267,6 +16267,13 @@ export function installDom(
     /** The `<svg>` around an element, past which what it says is drawn
      *  (SVG 2, 4.6.2): d3 reads a point through this one's matrix. */
     get ownerSVGElement(): Any {
+      // the outermost one a `<foreignObject>` holds has none
+      if (
+        this instanceof SVGSVGElement &&
+        this.parentElement instanceof SVGForeignObjectElement
+      ) {
+        return null;
+      }
       for (let at = this.parentElement; at; at = at.parentElement) {
         if (at instanceof SVGSVGElement) return at;
         if (!(at instanceof SVGElement)) return null;
@@ -16553,7 +16560,8 @@ export function installDom(
           "Failed to set the 'currentScale' property on 'SVGSVGElement': The provided float value is non-finite.",
         );
       }
-      if (this.parentElement?.closest('svg')) return;
+      // only the outermost of a drawing, which one a `<foreignObject>` holds is
+      if (this.ownerSVGElement) return;
       this._scale = scale;
       zoomSvg(this);
     }
@@ -69142,6 +69150,77 @@ export function installDom(
     dispatch(field, trusted(new Event('change', { bubbles: true })));
     return true;
   };
+  /**
+   * A key that moves the caret of an editing host, or with Shift the
+   * selection's focus: an arrow by a letter or a line, or with Ctrl, Option
+   * on a Mac, by a word, and Home and End to the line's ends, or with Ctrl
+   * the host's; on a Mac Command and an arrow go there too. Whether it was
+   * one. A selection an arrow is pressed on without Shift collapses to the
+   * end the arrow points at.
+   */
+  const caretKey = (host: Any, key: string, e: Any): boolean => {
+    const mac = platform === 'MacIntel';
+    const across = key === 'ArrowLeft' || key === 'ArrowRight';
+    const down = key === 'ArrowUp' || key === 'ArrowDown';
+    const edge = key === 'Home' || key === 'End';
+    if (!across && !down && !edge) return false;
+    // chords the window or the application may have
+    if (mac ? e.ctrlKey : e.altKey || e.metaKey) return false;
+    const word = across && (mac ? e.altKey : e.ctrlKey);
+    if (!editRange(host)) return false;
+    const back = key === 'ArrowLeft' || key === 'ArrowUp' || key === 'Home';
+    const all = edge ? e.ctrlKey : down && mac && e.metaKey;
+    if (all) {
+      const [node, offset] = hostEdge(host, back);
+      if (e.shiftKey) selection.extend(node, offset);
+      else selection.collapse(node, offset);
+      return true;
+    }
+    const line = edge || (across && mac && e.metaKey);
+    if (across && !line && !e.shiftKey && !selection.isCollapsed) {
+      const range = selection._range;
+      // the end the arrow points at: in a block that runs right to left the
+      // left is its end
+      const rtl =
+        getComputedStyle(elementAt(range.startContainer)).direction === 'rtl';
+      if (back !== rtl) {
+        selection.collapse(range.startContainer, range.startOffset);
+      } else selection.collapse(range.endContainer, range.endOffset);
+      return true;
+    }
+    selection.modify(
+      e.shiftKey ? 'extend' : 'move',
+      across ? (back ? 'left' : 'right') : back ? 'backward' : 'forward',
+      line ? 'lineboundary' : word ? 'word' : down ? 'line' : 'character',
+    );
+    return true;
+  };
+  /** The element a node is, or is in. */
+  const elementAt = (node: Any): Any =>
+    node.nodeType === 1 ? node : node.parentElement;
+  /** The first or the last point of what an editing host holds: in its
+   *  first or last text, or beside what is there. */
+  const hostEdge = (host: Any, start: boolean): [Any, number] => {
+    let at = host;
+    for (;;) {
+      const child = start ? at.firstChild : at.lastChild;
+      if (!child || child.nodeType === 8) break;
+      if (
+        child.nodeType === 1 &&
+        (!child.firstChild || !child.isContentEditable)
+      ) {
+        const n = at.childNodes.length;
+        // before a last `<br>`, which holds its line
+        return [at, start ? 0 : child.localName === 'br' ? n - 1 : n];
+      }
+      at = child;
+      if (at.nodeType === 3) break;
+    }
+    return [
+      at,
+      start ? 0 : at.nodeType === 3 ? at.length : at.childNodes.length,
+    ];
+  };
   const editForKey = (target: Any, e: Any): boolean => {
     const key = String(e.key ?? '');
     const chord = e.ctrlKey || e.metaKey;
@@ -69156,6 +69235,7 @@ export function installDom(
     }
     const host = editingHostOf(target);
     if (!host) return false;
+    if (caretKey(host, key, e)) return true;
     const undoing = historyChord(e);
     if (undoing) return undoOrRedo(undoing, true) || true;
     // a chord deletes a word from a caret, and what is selected as a key
@@ -75451,7 +75531,16 @@ export function installDom(
         }
         return go;
       }
-      case 'mousedown':
+      case 'mousedown': {
+        const go = POINTERS.press(e, target, mods);
+        // a press on a scroll marker is on none of the document's text, and
+        // takes the selection away, as Chrome's does (WPT's
+        // scroll-buttons-selection)
+        if (go && e.pseudo === 'scroll-marker' && !e.button) {
+          selectionOf(target.ownerDocument).removeAllRanges();
+        }
+        return go;
+      }
       case 'mouseup':
         return POINTERS.press(e, target, mods);
       case 'mousemove':

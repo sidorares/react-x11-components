@@ -440,6 +440,43 @@ metric(
 );
 
 metric(
+  "a press on a scroll marker takes the page's selection away, as in Chrome",
+  async () => {
+    const page = await scriptedPage(
+      '<style>#s{width:100px;height:40px;overflow:scroll;' +
+        'scroll-marker-group:before}#s div{height:60px}' +
+        '#s::scroll-marker-group{display:block;height:20px}' +
+        '#s div::scroll-marker{content:"";display:inline-block;width:20px;' +
+        'height:20px}</style><div id="s"><div id="a">one</div><div>two</div>' +
+        '</div><script>getSelection().selectAllChildren(a);' +
+        'const say = (t) => console.log(t, String(getSelection()), ' +
+        'getSelection().anchorNode === null);' +
+        "addEventListener('mouseup', () => say('up'));say('ready')</script>",
+    );
+    assert.strictEqual(await page.until('ready'), 'one false');
+    const find = (n: unknown): DrawnNode | null => {
+      if (n instanceof HtmlViewNode) return n as unknown as DrawnNode;
+      for (const child of (n as { children?: unknown[] }).children ?? []) {
+        const found = find(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    const doc = find(page.result.windowNode)!;
+    const at = {
+      dx: 10 - (doc.abs.x + doc.abs.width / 2),
+      dy: 10 - (doc.abs.y + doc.abs.height / 2),
+    };
+    await act(async () => {
+      fireEvent.mouseMove(doc, at);
+      fireEvent.mouseDown(doc, at);
+      fireEvent.mouseUp(doc, at);
+    });
+    assert.strictEqual(await page.until('up'), 'true');
+  },
+);
+
+metric(
   'a press nearest text no one can see lands in the text that is seen',
   async () => {
     // Blink passes over a box that is not visible (`IsHitTestCandidate`)
@@ -955,6 +992,66 @@ metric(
 );
 
 metric(
+  "a drawing's text a page selects once it is painted is painted again, and again as the selection goes",
+  async () => {
+    // nothing repainted it: core claims what is selected of the document's
+    // text, and a drawing's is no part of it
+    const page = await scriptedPage(
+      '<style>::selection{background-color:transparent}text::selection{color:#00ff00}</style>' +
+        '<svg width="100" height="40"><text id="t" x="0" y="30" fill="#ff0000" font-size="40">WW</text></svg>' +
+        '<script>addEventListener("mousemove",(e)=>{const s=getSelection();' +
+        'if(e.clientY<20)s.selectAllChildren(document.getElementById("t"));' +
+        'else s.removeAllRanges();});console.log("ready");</script>',
+    );
+    await page.until('ready');
+    const colours = async (): Promise<string> => {
+      const data = await pixelsIn(page.result.ctx, {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 40,
+      });
+      let red = false;
+      let green = false;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 200 && data[i + 1] < 60) red = true;
+        if (data[i + 1] > 200 && data[i] < 60) green = true;
+      }
+      return `${red ? 'red' : ''}${green ? 'green' : ''}`;
+    };
+    const until = async (want: string, why: string): Promise<void> => {
+      let seen = await colours();
+      for (let tries = 0; tries < 50 && seen !== want; tries += 1) {
+        await new Promise((go) => setTimeout(go, 20));
+        seen = await colours();
+      }
+      assert.strictEqual(seen, want, why);
+    };
+    const find = (n: unknown): DrawnNode | null => {
+      if (n instanceof HtmlViewNode) return n as unknown as DrawnNode;
+      for (const child of (n as { children?: unknown[] }).children ?? []) {
+        const found = find(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    const doc = find(page.result.windowNode)!;
+    const move = (y: number): Promise<void> =>
+      act(async () => {
+        fireEvent.mouseMove(doc, {
+          dx: 50 - (doc.abs.x + doc.abs.width / 2),
+          dy: y - (doc.abs.y + doc.abs.height / 2),
+        });
+      });
+    await until('red', 'drawn before anything is selected');
+    await move(10);
+    await until('green', 'selected');
+    await move(30);
+    await until('red', 'let go of');
+  },
+);
+
+metric(
   'a selection a page makes in the task it attaches a shadow root is drawn over what the shadow tree holds',
   async () => {
     // the points are made the document's text where they are drawn, and
@@ -1128,6 +1225,42 @@ metric(
     assert.strictEqual(
       await page.until('edges'),
       'Editable:8 inside:6 inside:0 one two three:13 one two three:0 one two three:13',
+    );
+  },
+);
+
+metric(
+  'Selection.modify stops a word at the end of its block, puts a letter past a block at the next one, and a press or a move past the end of a wrapped line stays on it',
+  async () => {
+    // two blocks' texts meet with nothing between them, so `abc` and `def`
+    // were one word, and a wrapped line's end one place with the next's
+    // start (editing/whitespaces/forwarddelete-chars-following-collapsible-
+    // white-space, editing/run/caret-navigation-around-line-break)
+    const page = await scriptedPage(
+      '<div style="font: 16px/20px monospace">' +
+        '<p id="a" style="margin:0">abc</p><p id="b" style="margin:0">def</p>' +
+        '<p id="w" style="margin:0;width:5.5ch;overflow-wrap:break-word">line1<span></span>line2</p>' +
+        '<p id="z" style="margin:0">x<br><br>y</p>' +
+        '</div><script>' +
+        'var s = getSelection(), r = [];' +
+        'function at() { var n = s.focusNode; return (n.nodeType === 3 ? n.data : n.id) + ":" + s.focusOffset; }' +
+        'function go(n, o, way, unit) { s.collapse(n, o); s.modify("move", way, unit); r.push(at()); }' +
+        'var a = document.getElementById("a").firstChild, b = document.getElementById("b").firstChild;' +
+        'var w = document.getElementById("w"), z = document.getElementById("z");' +
+        'go(a, 0, "forward", "word"); go(b, 3, "backward", "word");' +
+        'go(a, 3, "forward", "character"); go(b, 0, "backward", "character");' +
+        'go(w.firstChild, 5, "forward", "line"); go(w.lastChild, 5, "backward", "line");' +
+        'go(z.firstChild, 1, "forward", "character"); go(z.lastChild, 0, "backward", "line");' +
+        'go(z.firstChild, 0, "forward", "lineboundary");' +
+        'var box = w.getBoundingClientRect();' +
+        'var p = document.caretPositionFromPoint(box.right - 1, box.top + 10);' +
+        'r.push(p.offsetNode.data + ":" + p.offset);' +
+        'console.log("stops " + r.join(" "));' +
+        '</script>',
+    );
+    assert.strictEqual(
+      await page.until('stops'),
+      'abc:3 def:0 def:0 abc:3 line2:5 line1:5 z:2 z:2 x:1 line1:5',
     );
   },
 );
