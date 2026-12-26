@@ -315,6 +315,11 @@ when:
     them, so they read as one reused: `domainLookup…` and `connect…` are
     `fetchStart`, and `nextHopProtocol` is `http/1.1`, whatever undici
     spoke.
+  - **A page's own request says what its network says of it**
+    (`FetchResponse`): when its first informational response came
+    (`interimAt`), which is `firstInterimResponseStart` and `responseStart`,
+    and the cache that answered it (`cached`), which is a `deliveryType` of
+    `cache`, for a body a 304 let be used again as well.
   - **Another origin shows what it lets the page see.** Its times, its
     `transferSize` and its `serverTiming` need its `Timing-Allow-Origin`, at
     every hop, and `null` is what it names once a redirect has left the
@@ -4542,6 +4547,7 @@ history, as a tab's, and keeps its `opener` across them.
 | `referrer`    | The address of what opened it, or null with `noreferrer`.                                     |
 | `post`        | The form to post, where a form's `target` opened it.                                          |
 | `closed`      | Whether it has closed or is closing.                                                          |
+| `downloads`   | Whether it may save a file. Where not, `HtmlNetwork.html`'s `refuse` gives up an attachment.  |
 | `close()`     | The user closed it: its document unloads, and the page's `closed` reads true.                 |
 | `onClose(fn)` | The page closed it. Stop showing it.                                                          |
 | `onFocus(fn)` | A script asked for it to come to the front.                                                   |
@@ -4605,9 +4611,8 @@ flags to hand on goes to `popups.open` instead, since a tab carries none, as doe
 every window with no opener a sandbox opens (see [Sandboxes and framing](#sandboxes-and-framing)).
 
 To the host a window that left is the window it was: `HtmlPopup` goes on, and its
-documents still have `scripts.popup`. It is not isolated, since it stays in this
-process as every window with an opener does, so `crossOriginIsolated` is false, and
-`Cross-Origin-Embedder-Policy` is read only to name the policy. Nothing is reported:
+documents still have `scripts.popup`. It stays in this process, as every window with
+an opener does, so it is not isolated: see below. Nothing is reported:
 `Cross-Origin-Opener-Policy-Report-Only` does nothing. A window with sandboxing flags
 turns down a document with a policy as a network error: nothing of it runs or is
 drawn.
@@ -4617,6 +4622,26 @@ new size at once and `resize` is told at the next frame, as a browser tells
 it, which is also where a view transition under way finds the window
 resized and is skipped; the host hears them through `HtmlPopup.onResize`. Not done:
 `moveTo` ([the design](../prd-popups.md#left-out)).
+
+**`crossOriginIsolated` is false unless the host says what its process holds.**
+A page whose response has `Cross-Origin-Opener-Policy: same-origin` and a
+`Cross-Origin-Embedder-Policy`, over a secure context, has the `SharedArrayBuffer`
+constructor, and nothing else of cross-origin isolation.
+Two threads that share memory are a clock fine enough to read what is in a process's
+memory by (Spectre), and a page's process here is its application's.
+A host whose process holds nothing of anyone who has not agreed to be read — no
+cookies, no keys, no other site's document, none of the application's own secrets —
+says so with `scripts.crossOriginIsolation: 'concrete'`.
+Then such a page has the capability: `crossOriginIsolated` is true, a frame of another
+origin has it where its `allow` names `cross-origin-isolated`, and a
+`SharedArrayBuffer` and a shared `WebAssembly.Memory` cross to its workers, its frames
+and its own origin's windows by a message, a port, a channel or `structuredClone`, as
+new objects over one memory.
+What is of another agent cluster, a frame of another origin or a shared or a service
+worker, hears `messageerror`, and no store keeps one.
+An application that shows a page in its own process should not say it, and the example
+browser does not ([the design](../prd-cross-origin-isolation.md)).
+On Bun it does nothing.
 
 **A followed link pings what its `ping` names** (HTML 4.6.6, hyperlink
 auditing), where the document's scripts run: each `http:` or `https:` URL in
@@ -5619,6 +5644,7 @@ has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 - `navigator.getBattery()` (Battery Status API): `devices.battery`, else the specification's default values, what a user agent answers that cannot tell.
 - `navigator.share()` and `canShare()` (Web Share API): `devices.share`, handed the data and each file's bytes after a press of the user's; with none, a share passes every check and is aborted.
 - `navigator.install()` (Web Install, tentative): every check, then aborted, since nothing here installs a web app.
+- `navigator.getGamepads()` (Gamepad): no gamepad is read, so the list is empty and `gamepadconnected` never fires; `Gamepad`, `GamepadButton`, `GamepadHapticActuator` and `GamepadEvent` are there to be found.
 - `window.viewport` (CSS Viewport 1): one segment, the viewport, and null in a frame.
 
 A folding screen is `foldingScreen` (`HtmlDisplay`): its `posture`, and the `features` across the viewport, each a fold or hinge `vertical` or `horizontal` at an `offset` with a `maskLength`, in CSS pixels.
@@ -6675,6 +6701,12 @@ An owner with no role of its own takes its behavior's, and an item with a generi
 `focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements.
 `grid`, whose navigation is in two dimensions, owns no focusgroup yet.
 
+An inline `<svg>`'s links and its elements with a `tabindex` are stops too, in
+the markup's order and where they are drawn.
+One in a `<defs>`, a `<mask>` or another element that draws nothing of its own,
+or in what a style hides, is none: it takes no focus from a script either, and
+`getClientRects()` answers no rectangle for it.
+
 **The focus is the document's to draw.** The element Tab reaches is
 `:focus` and `:focus-visible`, and every element around it `:focus-within`,
 so a page's focus styles show — the Zen Garden's `a:focus`, a 5px outline
@@ -6890,6 +6922,9 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   joshwcomeau.com waited behind a preload that was never told, and every
   later update of the page with it. A preload of anything else is asked for
   nothing and told nothing, as nothing waits on one.
+- **A preload holds no `load` of the window's**, but for a URL an element
+  shows or reads too, and what it came to is told once the script the parse
+  waits at has run, which may set the handler that hears it.
 - **A `<link rel=preload as=fetch>` or `as=track` is the document's own
   request**, a potential-CORS one by its `crossorigin`, timed with the link
   for its initiator, and told by its `load` or its `error`.
@@ -8908,6 +8943,9 @@ The root's `overscroll-behavior` is the viewport's: `contain` or `none` on an
 axis keeps a wheel the viewport has no room for on that axis from scrolling
 what is around the document, a frame's page around a frame among them.
 A scroll container's own is not acted on yet: a wheel goes on past it.
+`scroll-axis-lock: none` lets a wheel move a scroll container on both axes at
+once, and the root element's the viewport, where a gesture mostly along one
+axis is kept to it under `auto`, its initial value.
 `overflow-clip-margin` moves the edge `clip` and paint containment cut at: out
 from the box it names by its length, or in where the length is negative, the
 rounded corners moving out as a browser's do.

@@ -73,8 +73,15 @@ export interface ServiceWorkerDeps {
   cookieList(list: unknown, what: string): unknown[];
   /** A `Request` as a `fetch` event hands it to a worker. */
   requestFrom(wire: unknown, signal: unknown): unknown;
-  /** A response made of what the registry preloaded. */
-  responseFrom(head: unknown, bytes: Uint8Array | null): unknown;
+  /** A response made of what the registry preloaded: its body's bytes, or
+   *  the stream of one still arriving. */
+  responseFrom(head: unknown, body: unknown): unknown;
+  /** A body the registry sends in pieces, read as it is asked for. */
+  fedBody(over: () => void): {
+    stream: unknown;
+    arrived(bytes: Uint8Array): void;
+    end(error: unknown): void;
+  };
   NOTE: () => {
     showFor(registration: unknown, title: unknown, options: unknown): unknown;
     listFor(registration: unknown, filter: unknown): unknown;
@@ -417,6 +424,16 @@ export function installServiceWorkers(
       return (this._push ??= new PushManager(KEY, this));
     }
     update(): Any {
+      // no worker updates itself while it installs (Service Workers 1,
+      // 3.2.6, step 4)
+      if (self !== null && self.worker._state === 'installing') {
+        return rejected(
+          new DOMException(
+            "Failed to execute 'update' on 'ServiceWorkerRegistration': The worker is installing.",
+            'InvalidStateError',
+          ),
+        );
+      }
       return ask({ op: 'update', registration: this._id }).then((answer: Any) =>
         registrationOf(answer.registration),
       );
@@ -600,7 +617,7 @@ export function installServiceWorkers(
       try {
         script = new D.URL(`${url}`, base);
         scope =
-          options?.scope === undefined || options.scope === null
+          options?.scope === undefined
             ? new D.URL('./', script.href)
             : new D.URL(`${options.scope}`, base);
       } catch {
@@ -1708,6 +1725,9 @@ export function installServiceWorkers(
   idlAttributes(Clients);
 
   const preloads = new Map<number, Any>();
+  /** The bodies of the preloads whose responses a script has, still
+   *  arriving, by their events. */
+  const preloadBodies = new Map<number, Any>();
   const fetchEvents = new Map<number, Any>();
 
   /** What a worker hears from its registry. */
@@ -1868,11 +1888,24 @@ export function installServiceWorkers(
     }
     if (m.preloaded !== undefined) {
       const waiting = preloads.get(m.preloaded);
-      if (!waiting) return;
-      preloads.delete(m.preloaded);
-      if (m.failed) waiting.reject(new TypeError('Failed to fetch'));
-      else {
-        waiting.resolve(D.responseFrom(m.head, bytesOfBase64(m.base64)));
+      if (waiting && m.head) {
+        preloads.delete(m.preloaded);
+        // a redirect's is opaque, and has no body a script reads; any other's
+        // body comes after its head
+        if (m.head.held) waiting.resolve(D.responseFrom(m.head, null));
+        else {
+          const body = D.fedBody(() => preloadBodies.delete(m.preloaded));
+          preloadBodies.set(m.preloaded, body);
+          waiting.resolve(D.responseFrom(m.head, body.stream));
+        }
+      } else if (waiting && m.failed) {
+        preloads.delete(m.preloaded);
+        waiting.reject(new TypeError('Failed to fetch'));
+      } else {
+        const body = preloadBodies.get(m.preloaded);
+        if (!body) return;
+        if (m.chunk !== undefined) body.arrived(bytesOfBase64(m.chunk));
+        if (m.end) body.end(m.failed ? new TypeError('network error') : null);
       }
       return;
     }

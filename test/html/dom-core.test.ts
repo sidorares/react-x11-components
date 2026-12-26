@@ -331,6 +331,19 @@ test('a textarea’s value has line feeds, and wrap=hard breaks what a form send
   ]);
 });
 
+test("a TreeWalker's currentNode takes a node and nothing else", async () => {
+  const out = await inPage(`
+    var w = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+    var threw = [null, {}, window, 'x', undefined].map(function (v) {
+      try { w.currentNode = v; return 'none'; } catch (e) { return e.name; }
+    });
+    var kept = w.currentNode === document.body;
+    w.currentNode = document.documentElement;
+    return [threw.join(), kept, w.currentNode === document.documentElement];
+  `);
+  assert.deepEqual(out, [Array(5).fill('TypeError').join(), true, true]);
+});
+
 test('a range counts a processing instruction’s data, and surrounds nothing in a text', async () => {
   const out = await inPage(
     `var xml = document.implementation.createDocument(null, 'r', null);
@@ -406,6 +419,16 @@ test('only an HTML element hosts a shadow root, by its local name whatever its p
     'none',
     'NotSupportedError',
   ]);
+});
+
+test('a noscript is hidden where scripts run, and an element of its name in another namespace is not', async () => {
+  // HTML 15.3.1; WPT's non-html-noscript
+  const out = await inPage(
+    `return ['http://www.w3.org/1999/xhtml', 'http://www.w3.org/2000/svg', 'urn:x'].map(function (ns) {
+       return getComputedStyle(document.body.appendChild(document.createElementNS(ns, 'noscript'))).display;
+     });`,
+  );
+  assert.deepEqual(out, ['none', 'inline', 'inline']);
 });
 
 test('dir=auto reads a field’s value only where it is text, and a slot in a shadow tree as its host', async () => {
@@ -497,6 +520,17 @@ test('new Document() is an XML document whose interface is Document, and no XMLD
   assert.deepEqual(out, [false, true, 'application/xml', 'DIV', true]);
 });
 
+test('a script’s and a title’s text is that of their Text children, a CDATA section among them, and of no element', async () => {
+  // DOM 4.11, "child text content"; WPT's script-text-xhtml
+  const out = await inPage(
+    `var doc = new DOMParser().parseFromString(
+       '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>a<![CDATA[<b>]]></title></head><body><script type="x">1<x>2</x><![CDATA[3]]></scr' + 'ipt></body></html>',
+       'application/xhtml+xml');
+     return [doc.querySelector('script').text, doc.querySelector('title').text];`,
+  );
+  assert.deepEqual(out, ['13', 'a<b>']);
+});
+
 test('document.implementation is one DOMImplementation, which no page constructs', async () => {
   const out = await inPage(
     `var i = document.implementation;
@@ -539,6 +573,36 @@ test('a focus told inside a script runs none of its microtasks, and a custom ele
      return r;`,
   );
   assert.deepEqual(out, ['focusin', 'after focus', 'bar in', 'app in true']);
+});
+
+test('a message’s listeners each run the microtasks they queued before the next one, and those of an event a script dispatches wait for the script', async () => {
+  // WPT's checkpoint-after-window-onerror; the stack is empty after a
+  // callback of a task's own event, and not of a `dispatchEvent()`'s
+  const out = await laterInPage(
+    `var r = [];
+     var on = function (at, type, name) {
+       at.addEventListener(type, function () {
+         r.push(name);
+         Promise.resolve().then(function () { r.push(name + ' promise'); });
+       });
+     };
+     on(window, 'message', 'a'); on(window, 'message', 'b');
+     postMessage('x', '*');
+     await task(); await task();
+     var c = new MessageChannel();
+     on(c.port1, 'message', 'c'); on(c.port1, 'message', 'd');
+     c.port1.start(); c.port2.postMessage('y');
+     await task(); await task();
+     on(box, 'z', 'e'); on(box, 'z', 'f');
+     box.dispatchEvent(new Event('z'));
+     r.push('dispatched');
+     await task();
+     return r.join(', ');`,
+  );
+  assert.equal(
+    out,
+    'a, a promise, b, b promise, c, c promise, d, d promise, e, f, dispatched, e promise, f promise',
+  );
 });
 
 test('a copy of a customized built-in is one, however it was made', async () => {
@@ -653,6 +717,56 @@ test('a query asks its argument, and a pseudo-element matches nothing', async ()
     'InvalidCharacterError',
     true,
     'TypeError',
+  ]);
+});
+
+test('an attribute selector folds its name for an HTML element, and matches it as written on any other', async () => {
+  // Selectors 4, 6.6 (dom/nodes/querySelector-mixed-case): a script's
+  // `viewBox` on a drawing keeps its case, and what the parser made of one
+  // has the name it adjusts to
+  const out = await inPage(`
+    var svgNs = 'http://www.w3.org/2000/svg';
+    var box = document.createElement('div');
+    box.innerHTML = '<svg id="parsed" viewBox="0 0 1 1"></svg>' +
+      '<i id="html" dataIndex="0" TYPE="Text"></i>';
+    var made = document.createElementNS(svgNs, 'svg');
+    made.id = 'made';
+    made.setAttribute('viewBox', 'v');
+    made.setAttribute('dataIndex', '1');
+    made.setAttribute('type', 'Text');
+    box.append(made);
+    document.body.append(box);
+    var ids = function (selector) {
+      return Array.from(box.querySelectorAll(selector), function (el) {
+        return el.id;
+      }).join();
+    };
+    var style = document.createElement('style');
+    style.textContent = '#made[viewBox] { width: 7px }' +
+      '#made[viewbox] { width: 8px } i[dataINDEX] { color: rgb(1, 2, 3) }';
+    document.head.append(style);
+    return [
+      ids('[viewBox]'), ids('[VIEWBOX]'), ids('[dataIndex]'), ids('[dataindex]'),
+      ids('[DataIndex]'), ids('[dataIndex="1"]'), ids('[ viewBox ^= "0" ]'),
+      ids(':is(svg)[viewBox="V" i]'), ids(':not([dataIndex])'),
+      ids('[TYPE="text"]'),
+      getComputedStyle(made).width,
+      getComputedStyle(document.getElementById('html')).color,
+    ];
+  `);
+  assert.deepEqual(out, [
+    'parsed,made',
+    '',
+    'html,made',
+    'html',
+    'html',
+    'made',
+    'parsed',
+    'made',
+    'parsed',
+    'html',
+    '7px',
+    'rgb(1, 2, 3)',
   ]);
 });
 
@@ -2087,4 +2201,45 @@ test("replaceWith() replaces the document's element in one step, and the element
     ];
   `);
   assert.deepEqual(out, [true, true, 'dark', 0]);
+});
+
+test('getElementById finds an id whole and with its case, and getElementsByClassName folds ASCII case in quirks mode', async () => {
+  // DOM 4.2.4 and 4.2.6.2: an id is compared as it is whatever the mode,
+  // and no element has an empty one; a class with no regard to ASCII case
+  // in a quirks document alone
+  const markup =
+    '<svg id="s"><g id="Inner"></g></svg><p class="K"></p>' +
+    '<p class="k"></p><p class="&#x212a;" id="kelvin"></p><p id="A"></p>';
+  const code = `
+    var fragment = document.createDocumentFragment();
+    fragment.append(document.createElement('div'), document.createElement('b'));
+    fragment.firstChild.id = '';
+    fragment.lastChild.id = 'Foo';
+    var svg = document.getElementById('s');
+    console.log('out ' + JSON.stringify([
+      fragment.getElementById(''), fragment.getElementById('foo'),
+      fragment.getElementById('Foo') === fragment.lastChild,
+      svg.getElementById('inner'), svg.getElementById('Inner') !== null,
+      document.getElementById(''), document.getElementById('a'),
+      document.getElementsByClassName('k').length,
+      document.getElementsByClassName('\\u212a').length,
+    ]));`;
+  for (const [doctype, classes] of [
+    ['<!doctype html>', 1],
+    ['', 2],
+  ] as const) {
+    const page = await scriptedPage(
+      `${markup}<script>${code}</script>`,
+      5000,
+      {},
+      1,
+      doctype,
+    );
+    assert.deepEqual(
+      JSON.parse(await page.until('out')),
+      [null, null, true, null, true, null, null, classes, 1],
+      doctype || 'quirks mode',
+    );
+    page.result.unmount();
+  }
 });

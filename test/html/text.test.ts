@@ -3140,6 +3140,45 @@ metric(
 );
 
 metric(
+  'an inline box is as wide as its text, however much of it an ellipsis hides',
+  async () => {
+    // an ellipsis is how the line is drawn (CSS Overflow 3, 5.1), and pages
+    // find a label cut short by its `offsetWidth` (WPT's css-overflow
+    // text-overflow-ellipsis-width-001). It was as wide as what was left
+    const { node } = await render(
+      '<style>.t{width:60px;overflow:hidden;white-space:nowrap}' +
+        '.e{text-overflow:ellipsis}.s{text-overflow:"--"}</style>' +
+        ['', 'e', 's']
+          .map(
+            (c, i) =>
+              `<div class="t ${c}"><span id="a${i}">a label that is</span>` +
+              ` <b id="b${i}">far too long</b></div>` +
+              `<div dir="rtl" class="t ${c}"><span id="r${i}">a label ` +
+              'that is far too long</span></div>',
+          )
+          .join(''),
+    );
+    const el = view(node);
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    for (const id of ['a', 'b', 'r']) {
+      const whole = rect(`${id}0`);
+      assert.ok(whole.width > 60, `${id}: longer than its box`);
+      for (const i of [1, 2]) {
+        const cut = rect(`${id}${i}`);
+        assert.ok(
+          Math.abs(cut.width - whole.width) < 0.5,
+          `${id}${i} is ${whole.width} wide: ${cut.width}`,
+        );
+        assert.ok(
+          Math.abs(cut.x - whole.x) < 0.5,
+          `${id}${i} starts at ${whole.x}: ${cut.x}`,
+        );
+      }
+    }
+  },
+);
+
+metric(
   "text-overflow's ellipsis is in the block's font and colour, not the text it ends",
   async () => {
     // CSS Overflow 3, 5.1: the ellipsis is rendered in the block
