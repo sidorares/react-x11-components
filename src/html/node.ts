@@ -6217,7 +6217,9 @@ export class HtmlViewNode extends Node {
       // an element put in for one that read the same is the sheet now
       for (let i = 0; i < read.length; i += 1) {
         const source = kept.sheets[i].source;
-        if (source) source.element = read[i].element;
+        if (source) {
+          source.element = read[i].constructed ? null : read[i].element;
+        }
       }
       this._cascade.previous = this._previousStyle;
       this._cascade.scripts = this._scripts;
@@ -22466,6 +22468,12 @@ export class HtmlViewNode extends Node {
     if (change.type === 'attributes') {
       const el = change.target;
       const name = change.attributeName.toLowerCase();
+      // the sheets a frame's document adopted, told at its root
+      // (`setAdoptedBy`)
+      if (name === '-rx-adopted') {
+        if (!this._sheetsKept(el, scope)) scope.sheets = true;
+        return true;
+      }
       if (!changesCascade(el, name, change.oldValue ?? null)) return true;
       if (!SHEET_TAGS.has(tagOf(el))) return false;
       if (!this._sheetsKept(el, scope)) scope.sheets = true;
