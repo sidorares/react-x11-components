@@ -537,6 +537,39 @@ test('a shorthand in a frame is its longhands, and one that goes over half-way l
   );
 });
 
+test('a weight and an aspect stop at the ends of their ranges where an easing overshoots or a sum passes them', () => {
+  // WPT's css-fonts/animations/font-weight-composition and
+  // font-size-adjust-interpolation
+  const weight = (from: number, to: number, q: number) =>
+    interpolateField('fontWeight', from, to, q);
+  assert.deepStrictEqual(
+    [weight(600, 1000, 1.5), weight(100, 900, -1), weight(100, 900, 0.5)],
+    [1000, 1, 500],
+  );
+  const adjust = (from: number, to: number, q: number) =>
+    interpolateField(
+      'fontSizeAdjust',
+      { metric: 'cap-height', value: from },
+      { metric: 'cap-height', value: to },
+      q,
+    );
+  assert.deepStrictEqual(adjust(0.5, 2, -1), {
+    metric: 'cap-height',
+    value: 0,
+  });
+  assert.deepStrictEqual(adjust(0, 2, 1.5), { metric: 'cap-height', value: 3 });
+  assert.strictEqual(
+    interpolateField(
+      'fontSizeAdjust',
+      null,
+      { metric: 'ex-height', value: 1 },
+      0.3,
+    ),
+    undefined,
+    'none goes over half-way',
+  );
+});
+
 test('a script’s keyframe puts a longhand over a shorthand and a physical property over a logical one, whatever order their names come in', () => {
   const effect = readEffect(
     JSON.stringify([
