@@ -98,6 +98,37 @@ test('blocks of one white space join as the reference joins them, and a <pre> gi
   ]);
 });
 
+test('text inserted at a caret in an element that can hold nothing goes before it, at the end of the text on its line', async () => {
+  // WPT's insert-text-in-void-element: nothing went in, with true answered
+  const out = await inPage(
+    `var into = function (html, selector) {
+       host.innerHTML = html;
+       getSelection().collapse(host.querySelector(selector), 0);
+       document.execCommand('insertText', false, 'xy');
+       return host.innerHTML;
+     };
+     return [
+       into('<div><img></div>', 'img'),
+       into('<div>abc<img>def</div>', 'img'),
+       into('<div><b>abc</b><img></div>', 'img'),
+       into('<div>abc<b></b><img></div>', 'img'),
+       into('<div><a href="x">abc</a><img></div>', 'img'),
+       into('<div><b>abc</b><hr></div>', 'hr'),
+       into('<div><br>def</div>', 'br'),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    '<div>xy<img></div>',
+    '<div>abcxy<img>def</div>',
+    '<div><b>abcxy</b><img></div>',
+    '<div>abcxy<b></b><img></div>',
+    // a link keeps to its text, and a rule is on no line
+    '<div><a href="x">abc</a>xy<img></div>',
+    '<div><b>abc</b>xy<hr></div>',
+    '<div>xy<br>def</div>',
+  ]);
+});
+
 test('a selection’s offset in a processing instruction counts its data, and selectAllChildren its children', async () => {
   const out = await inPage(
     `var pi = document.createProcessingInstruction('t', 'abcd');
@@ -181,36 +212,5 @@ test('an insertion at a caret leaves a run of no-break spaces as it is, and reba
     // and a space that collapses is taken out as the reference has it
     '<div>abc</div><div><br></div>',
     '<div>abc<br><br></div>',
-  ]);
-});
-
-test('text inserted at a caret in an element that can hold nothing goes before it, at the end of the text on its line', async () => {
-  // WPT's insert-text-in-void-element: nothing went in, with true answered
-  const out = await inPage(
-    `var into = function (html, selector) {
-       host.innerHTML = html;
-       getSelection().collapse(host.querySelector(selector), 0);
-       document.execCommand('insertText', false, 'xy');
-       return host.innerHTML;
-     };
-     return [
-       into('<div><img></div>', 'img'),
-       into('<div>abc<img>def</div>', 'img'),
-       into('<div><b>abc</b><img></div>', 'img'),
-       into('<div>abc<b></b><img></div>', 'img'),
-       into('<div><a href="x">abc</a><img></div>', 'img'),
-       into('<div><b>abc</b><hr></div>', 'hr'),
-       into('<div><br>def</div>', 'br'),
-     ];`,
-  );
-  assert.deepEqual(out, [
-    '<div>xy<img></div>',
-    '<div>abcxy<img>def</div>',
-    '<div><b>abcxy</b><img></div>',
-    '<div>abcxy<b></b><img></div>',
-    // a link keeps to its text, and a rule is on no line
-    '<div><a href="x">abc</a>xy<img></div>',
-    '<div><b>abc</b>xy<hr></div>',
-    '<div>xy<br>def</div>',
   ]);
 });
