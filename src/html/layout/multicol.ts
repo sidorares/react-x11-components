@@ -2073,6 +2073,7 @@ function fill(
       ) {
         over = true;
         if (group.bottom - end - start > 1 + EPS) {
+          hang[starts.length - 1] = start + 1;
           next(i, start + 1, true, start + 1 + end);
         } else {
           i += 1;
