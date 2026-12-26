@@ -243,7 +243,7 @@ export class PageCsp<T = unknown> {
 
   /** Another document's, copied: what a local document inherits from the
    *  one that made it (CSP 3, 4.2.1; HTML's policy container). */
-  inherit(from: PageCsp<unknown>): void {
+  inherit(from: Pick<PageCsp, 'policies' | 'upgradeInherited'>): void {
     this._add(from.policies.map((p) => ({ ...p })));
     if (from.upgradeInherited) this.upgradeInherited = true;
   }
