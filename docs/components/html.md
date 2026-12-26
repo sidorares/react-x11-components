@@ -13129,7 +13129,9 @@ beside the content, which is laid out in what it leaves (CSS Overflow 3,
 - with a track and a thumb in `scrollbar-color`'s colours, and none where
   `scrollbar-width: none` or a `::-webkit-scrollbar` of no size hides it;
 - as thick as a `::-webkit-scrollbar`'s `width` and `height` say, in lengths,
-  though drawn as the others are.
+  though drawn as the others are;
+- counted in the size a `<textarea>`'s `cols` and `rows` give it, though the
+  text area's own widget still draws an overlay thumb.
 
 The viewport has them too, as the root element's `overflow`, or its body's,
 `scrollbar-gutter`, `scrollbar-width` and `scrollbar-color` say.

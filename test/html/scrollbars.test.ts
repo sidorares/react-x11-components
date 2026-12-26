@@ -359,6 +359,29 @@ test('a scroll container that is a stacking context draws its classic bars, besi
   assert.deepEqual(sizes(el, 'none').slice(0, 2), [300, 0]);
 });
 
+test("a classic bar is painted with its box's background, under what comes after the box and over nothing it holds", async () => {
+  // WPT's CSS2 overflow-scroll-paint-order, overflow-scroll-float-paint-order
+  // and css-position's position-fixed-scroll-nested-fixed
+  const { node } = await render(
+    '<style>body{margin:0}.s{width:100px;height:100px;overflow-y:scroll;' +
+      'scrollbar-color:#ff0000 #ffff00}.s>div{height:200px}' +
+      '.over{height:100px;margin-top:-100px;background:#008000}</style>' +
+      '<div class="s"><div></div></div><div class="over"></div>' +
+      '<div class="s" style="position:relative"><div></div>' +
+      '<div style="position:absolute;inset:0;background:#0000ff"></div></div>',
+    400,
+    CLASSIC,
+  );
+  const order = (await fillsOf(view(node)))
+    .filter((f) => f.w > 0 && f.h > 0)
+    .map((f) => f.style);
+  const at = (c: string) => order.indexOf(parseColor(c)!);
+  const last = (c: string) => order.lastIndexOf(parseColor(c)!);
+  assert.equal(order.filter((c) => c === parseColor('#ffff00')).length, 2);
+  assert.ok(at('#ffff00') < at('#008000'), 'under the box after it');
+  assert.ok(last('#ffff00') < at('#0000ff'), 'under a layer it holds');
+});
+
 test("a press on a classic bar's track pages what it scrolls and a drag of its thumb scrolls it, the viewport's as much as a box's", async () => {
   const { el } = await renderScrolled(
     '<!doctype html><style>body{margin:0}#s{height:100px;overflow-y:scroll}' +
@@ -400,6 +423,106 @@ test("a press on a classic bar's track pages what it scrolls and a drag of its t
   assert.equal(pane(), 200, 'a page of the document');
   await press(outer, 75, 250);
   assert.equal(pane(), 400, 'its thumb dragged to the end');
+});
+
+test('a press on the bar of a box that is scaled, turned, fixed or in a vertical flow is found where the bar is drawn', async () => {
+  const source =
+    '<!doctype html><style>body{margin:0;height:900px}' +
+    '.s{position:absolute;width:100px;height:100px;overflow-y:scroll}' +
+    '.s div{height:400px;width:20px}</style>' +
+    '<div class="s" id="scaled" style="left:0;top:0;transform:scale(2);' +
+    'transform-origin:0 0"><div></div></div>' +
+    '<div class="s" id="turned" style="left:250px;top:0;' +
+    'transform:rotate(90deg)"><div></div></div>' +
+    '<div class="s" id="fixed" style="position:fixed;left:250px;top:150px">' +
+    '<div></div></div>' +
+    '<div style="position:absolute;left:0;top:250px;width:100px;' +
+    'height:100px;writing-mode:vertical-rl"><div class="s" id="flow" ' +
+    'style="position:static"><div></div></div></div>';
+  for (const props of [CLASSIC, {}]) {
+    const { el } = await renderScrolled(source, 400, 400, props);
+    const target = el as unknown as DrawnNode;
+    const press = async (id: string, x: number, y: number) => {
+      const at = {
+        dx: x - (el.abs.x + el.abs.width / 2),
+        dy: y - (el.abs.y + el.abs.height / 2),
+      };
+      await act(async () => fireEvent.mouseDown(target, at));
+      await act(async () => fireEvent.mouseUp(target, at));
+      await act();
+      const state = el.scrollStateOf(findById(el.document, id) as never)!;
+      return state.y;
+    };
+    const classic = props === CLASSIC;
+    // nine tenths of the way down each bar, past its thumb, as it is drawn
+    const across = classic ? BAR / 2 : 4;
+    const drawn = classic ? 100 : 0;
+    assert.equal(await press('scaled', 200 - 2 * across, 180), drawn);
+    assert.equal(await press('turned', 260, 100 - across), drawn);
+    // an overlay bar is drawn in no box under a matrix, and pressed in none
+    assert.equal(await press('scaled', 100 - across, 90), drawn);
+    assert.equal(await press('fixed', 350 - across, 240), 100);
+    assert.equal(await press('flow', 100 - across, 340), 100);
+    cleanup();
+  }
+});
+
+test('a text area wraps its lines whatever the white space of the text around it, and has no bar along them', async () => {
+  // HTML's 15.3.10, as every browser's sheet has it
+  const { node } = await render(
+    '<style>div{white-space:nowrap}</style>' +
+      '<textarea id="out" cols="3" rows="1"></textarea>' +
+      '<div><textarea id="in" cols="3" rows="1"></textarea>' +
+      '<textarea id="off" wrap="off" cols="3" rows="1"></textarea></div>',
+    600,
+    CLASSIC,
+  );
+  const el = view(node);
+  const style = (id: string) =>
+    el.computedStyle(findById(el.document, id) as never)!['white-space'];
+  assert.equal(style('in'), 'pre-wrap');
+  assert.equal(style('off'), 'pre');
+  const [out, inside, off] = ['out', 'in', 'off'].map((id) => boxOf(el, id));
+  assert.equal(inside.height, out.height);
+  assert.equal(off.height, out.height + BAR);
+});
+
+test("a text area's cols and rows leave room for its classic bars, along its lines and down them", async () => {
+  // WPT's textarea-scrollbar-sizing-001 and -002
+  const areas = (css: string) =>
+    [
+      ['', ''],
+      ['hidden', 'overflow:hidden'],
+      ['down', 'overflow-block:hidden'],
+      ['along', 'overflow-inline:scroll'],
+      ['thin', 'scrollbar-width:thin'],
+      ['none', 'scrollbar-width:none'],
+      ['pre', 'white-space:pre'],
+    ]
+      .map(
+        ([id, own]) =>
+          `<textarea id="${id || 'plain'}" cols="3" rows="1" style="${css}${own}"></textarea>`,
+      )
+      .join('');
+  for (const [css, along, down] of [
+    ['', 'width', 'height'],
+    ['writing-mode:vertical-lr;', 'height', 'width'],
+  ] as const) {
+    const { node } = await render(areas(css), 600, CLASSIC);
+    const el = view(node);
+    const base = boxOf(el, 'hidden');
+    const over = (id: string) => {
+      const box = boxOf(el, id);
+      return [box[along] - base[along], box[down] - base[down]];
+    };
+    assert.deepEqual(over('plain'), [BAR, 0], css);
+    assert.deepEqual(over('down'), [0, 0], css);
+    assert.deepEqual(over('along'), [BAR, BAR], css);
+    assert.deepEqual(over('thin'), [THIN, 0], css);
+    assert.deepEqual(over('none'), [0, 0], css);
+    assert.deepEqual(over('pre'), [BAR, BAR], css);
+    cleanup();
+  }
 });
 
 test('a box of no height has no room for a classic bar along its bottom', async () => {
