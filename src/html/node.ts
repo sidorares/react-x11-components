@@ -55,6 +55,7 @@ import {
   isMathMLElement,
   modalBlockerOf,
   topLayerOf,
+  classOf,
 } from './dom.js';
 import type { Videos } from './videos.js';
 import {
@@ -21819,7 +21820,7 @@ export class HtmlViewNode extends Node {
       const reach = cascade.attributeChange(
         name,
         change.oldValue,
-        attr(el, name) ?? null,
+        (name === 'class' ? classOf(el) : attr(el, name)) ?? null,
       );
       if (!reach) return false;
       let bits = reach.bits;

@@ -4413,7 +4413,7 @@ What an SVG
 property's value is while a CSS animation or transition runs on it is not
 worked out: it reads the value at rest.
 
-**SMIL runs for a page's scripts, and is drawn at rest.** `<animate>`,
+**SMIL runs for a page's scripts, and is drawn.** `<animate>`,
 `<set>`, `<animateTransform>` and `<animateMotion>` keep time on their
 outermost `<svg>`'s clock, which starts at the document's `load` and which
 `pauseAnimations()`, `unpauseAnimations()` and `setCurrentTime()` drive
@@ -4433,10 +4433,16 @@ tells only what began or ended across it, and nothing it passed over. Nothing
 is kept but the instance times events and `beginElement()` add: each read
 works the intervals out again from the attributes, once for a time and a
 change to the tree, so an attribute a script changes is in the next read.
-Two things are not done: what animation sets in a page's own drawing is not
-drawn, so an inline drawing shows its attributes as written, and an animated
-`color` does not reach a `fill` of `currentColor` under it, nor an animated
-`class` the rules it selects.
+Animations that begin by each other, `begin="0s; b.end"` beside
+`begin="a.end"`, or by their own end, go round for as long as the clock runs.
+An `onbegin` runs for any `beginEvent`, one a page dispatches as much as one
+the clock tells.
+A `by` of a keyword, a boolean or a string has no effect, and values that
+cannot run between go over at the middle.
+An animated `class` is what the rules match an element by, while
+`getAttribute()` and `classList` answer what is written.
+One thing is not done: an animated `color` does not reach a `fill` of
+`currentColor` under it.
 
 **An SVG image's SMIL runs, and is drawn.** An `<img>`, a background or a
 marker that is an SVG with `<animate>`, `<set>`, `<animateTransform>` or

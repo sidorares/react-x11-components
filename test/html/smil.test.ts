@@ -335,3 +335,160 @@ test('a to animation of what does not interpolate is what is under it for its fi
   );
   assert.deepEqual(out, ['none', 'inline', 100]);
 });
+
+test('animations that begin by each other go round, and a later one by either of them', async () => {
+  // WPT's cyclic-syncbase, syncbase-after-removal and
+  // correct-events-for-short-animations-with-syncbases: an element in the
+  // middle of its own list was read as having no interval, so each of these
+  // ran once
+  const out = await atLoad(
+    `<rect id="r" width="10" height="10">
+       <set id="a" attributeName="x" to="100" begin="0; b.end" dur="1s"/>
+       <set id="b" attributeName="y" to="100" begin="a.end" dur="1s"/>
+       <set id="c" attributeName="width" to="100" begin="b.begin+0.25s" dur="0.5s"/>
+     </rect>
+     <rect id="q" width="10" height="10">
+       <animate id="s" attributeName="width" from="10" to="20" begin="0s;s.end+10ms" dur="10ms" repeatCount="3"/>
+       <set id="t" attributeName="height" to="1" begin="s.repeat(2)+1ms" end="t.begin+5ms"/>
+     </rect>`,
+    `var r = $('r'), q = $('q');
+     var now = function (t) {
+       at(t); return [r.x.animVal.value, r.y.animVal.value, r.width.animVal.value].join();
+     };
+     var start = function (t, id) { at(t); return Math.round($(id).getStartTime() * 1e3) / 1e3; };
+     return [now(0.5), now(1.01), now(1.5), now(2.5), now(3.3), now(1.5),
+             start(0.005, 's'), start(8.005, 's'), start(80.005, 's'), start(0.005, 's'),
+             (at(0.023), q.height.animVal.value), (at(0.027), q.height.animVal.value),
+             (at(40.023), q.height.animVal.value)];`,
+  );
+  assert.deepEqual(out, [
+    '100,0,10',
+    '0,100,10',
+    '0,100,100',
+    '100,0,10',
+    '0,100,100',
+    '0,100,100',
+    0,
+    8,
+    80,
+    0,
+    1,
+    10,
+    1,
+  ]);
+});
+
+test('an animation that begins by its own end is told of each time it does', async () => {
+  const page = await scriptedPage(
+    `<svg><rect width="10" height="10">
+       <animate id="a" attributeName="width" from="50" to="100" begin="0s;a.end" dur="20ms"/>
+     </rect></svg>
+     <script>var n = 0;
+       document.getElementById('a').addEventListener('beginEvent', function () {
+         if (++n === 3) console.log('three');
+       });</script>`,
+  );
+  await page.until('three');
+  page.result.unmount();
+});
+
+test('an event a page dispatches in its onload begins what waits for it, no script having met the drawing', async () => {
+  // WPT's beginevents-1 and use-instance-animate-event-base
+  const page = await scriptedPage(
+    `<svg><rect id="r" width="10" height="10">
+       <animate begin="click" dur="10ms" fill="freeze" attributeName="width" from="1" to="7"/>
+     </rect></svg>
+     <script>window.onload = function () {
+       var r = document.getElementById('r');
+       r.firstElementChild.addEventListener('endEvent', function () {
+         console.log('ended ' + r.width.animVal.value);
+       });
+       r.dispatchEvent(new Event('click'));
+     };</script>`,
+  );
+  assert.equal(await page.until('ended '), '7');
+  page.result.unmount();
+});
+
+test('an onbegin runs for any beginEvent, a page may dispatch one', async () => {
+  const out = await atLoad(
+    `<rect><animate id="a" attributeName="x" from="0" to="1" begin="9s" dur="1s" onbegin="window.seen = [event.type]" onbeginEvent="window.seen.push('no')"/></rect>`,
+    `var a = $('a'), order = [];
+     a.dispatchEvent(new Event('beginEvent'));
+     a.onend = function (e) { order.push(this === a, e.type); };
+     a.addEventListener('endEvent', function () { order.push('listener'); });
+     a.dispatchEvent(new Event('endEvent'));
+     a.dispatchEvent(new Event('end'));
+     return window.seen.concat(order);`,
+  );
+  assert.deepEqual(out, ['beginEvent', true, 'endEvent', 'listener']);
+});
+
+test('a by animation of a keyword or of no path has no effect, and what cannot run between goes over at the middle', async () => {
+  // WPT's non-additive-type-by-animation,
+  // animate-path-from-by-animation-both-empty and svglengthlist-animation-3
+  const out = await atLoad(
+    `<filter id="f"><feConvolveMatrix id="c" preserveAlpha="false"><animate attributeName="preserveAlpha" by="true" dur="4s"/></feConvolveMatrix>
+       <animate attributeName="filterUnits" by="userSpaceOnUse" dur="4s"/></filter>
+     <path id="p" d="M 1 2 L 3 4"><animate attributeName="d" from="" by="" dur="4s"/></path>
+     <text id="t" x="50"><animate attributeName="x" from="50" to="70 80" dur="4s"/></text>
+     <marker id="m"><animate attributeName="orient" to="180deg" dur="4s"/></marker>
+     <marker id="n"><animate attributeName="orient" from="auto" to="auto-start-reverse" dur="4s"/></marker>`,
+    `var out = [];
+     [1, 2, 3].forEach(function (t) {
+       at(t);
+       out.push([$('c').preserveAlpha.animVal, $('f').filterUnits.animVal,
+         getComputedStyle($('p')).d, $('t').x.animVal.numberOfItems,
+         $('m').orientAngle.animVal.value, $('n').orientType.animVal].join('|'));
+     });
+     $('n').orientType.baseVal = SVGMarkerElement.SVG_MARKER_ORIENT_AUTO_START_REVERSE;
+     out.push($('n').getAttribute('orient'));
+     return out;`,
+  );
+  assert.deepEqual(out, [
+    'false|2|path("M 1 2 L 3 4")|1|45|1',
+    'false|2|path("M 1 2 L 3 4")|2|90|1',
+    'false|2|path("M 1 2 L 3 4")|2|135|3',
+    'auto-start-reverse',
+  ]);
+});
+
+test('times past what a float holds stay resolved', async () => {
+  // WPT's syncbase-offset-overflow
+  const huge = `3${'0'.repeat(38)}s`;
+  const out = await atLoad(
+    `<animate id="a" attributeName="x" begin="${huge}" dur="1s"/>
+     <animate id="b" attributeName="x" begin="a.begin+${huge}" dur="1s"/>
+     <animate id="c" attributeName="x" begin="0s" dur="${huge}" repeatCount="2"/>
+     <animate id="d" attributeName="x" begin="c.end" dur="1s"/>`,
+    `return ['a', 'b', 'd'].map(function (id) { return isFinite($(id).getStartTime()); });`,
+  );
+  assert.deepEqual(out, [true, true, true]);
+});
+
+test("an animated class is the rules' and no attribute's", async () => {
+  // WPT's attribute-value-unaffected-by-animation-001 and
+  // smil-values-empty-segments
+  const out = await atLoad(
+    `<style>.on { fill: blue } .on + .next { fill: lime } .off { fill: red }</style>
+     <rect id="a" class="off"><set attributeName="class" to="on" begin="1s" end="2s"/></rect>
+     <rect id="b" class="next" fill="black"/>
+     <rect id="c"><animate attributeName="class" values="on;;off;" dur="3s" begin="0s" calcMode="discrete" fill="freeze"/></rect>`,
+    `var now = function (t) {
+       at(t);
+       return ['a', 'b', 'c'].map(function (id) { return getComputedStyle($(id)).fill; }).join(' ');
+     };
+     return [now(0.5), now(1.5), $('a').getAttribute('class'), $('a').className.baseVal,
+             $('a').className.animVal, $('c').hasAttribute('class'), now(2.5), now(0.5)];`,
+  );
+  assert.deepEqual(out, [
+    'rgb(255, 0, 0) rgb(0, 0, 0) rgb(0, 0, 255)',
+    'rgb(0, 0, 255) rgb(0, 255, 0) rgb(0, 0, 0)',
+    'off',
+    'off',
+    'on',
+    false,
+    'rgb(255, 0, 0) rgb(0, 0, 0) rgb(255, 0, 0)',
+    'rgb(255, 0, 0) rgb(0, 0, 0) rgb(0, 0, 255)',
+  ]);
+});

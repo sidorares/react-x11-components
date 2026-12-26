@@ -2639,15 +2639,16 @@ export function installDom(
     // an attribute is a handler only where the element has the handler
     // (HTML 8.1.8.1): `onreadystatechange` is a document's alone, and on a
     // `<div>` it is an attribute like any
-    // a SMIL element's `onbegin` is `beginEvent`'s, which `smil.ts` runs,
-    // and no handler of an event named `begin`
-    if (SMIL?.ownsHandler(target, type)) return null;
     return target instanceof Element && `on${type.toLowerCase()}` in target
       ? target
       : null;
   };
   /** The `on<type>` handler of a target, a property's or its attribute's. */
   const handlerOf = (target: Any, type: string): Any => {
+    // a SMIL element's `onbegin` is `beginEvent`'s, and no handler of an
+    // event named `begin` (SVG Animations 2, 2.5)
+    const smil = SMIL?.handler(target, type);
+    if (smil !== undefined) return smil;
     const own = target._handlers[type];
     if (own !== undefined) return own;
     const el = handlerElement(target, type);
@@ -56457,6 +56458,7 @@ export function installDom(
       return names;
     };
     const read = (): void => {
+      SMIL?.flushClasses();
       if (readAt === opEpoch && readIn === taskEpoch) return;
       take(call('computed', id, which));
       readAt = opEpoch;
@@ -67975,6 +67977,7 @@ export function installDom(
     return typeof v === 'string' ? v : null;
   };
   // --- SMIL (`smil.ts`) --------------------------------------------------------
+  const SMIL_TAGS = 'animate, set, animateMotion, animateTransform';
   let smilAt = -1;
   let smilEls: Any[] = [];
   SMIL = smilApi({
@@ -68009,11 +68012,9 @@ export function installDom(
       if (!svgSeen) return [];
       if (smilAt !== treeEpoch) {
         smilAt = treeEpoch;
-        smilEls = [
-          ...document.querySelectorAll(
-            'animate, set, animateMotion, animateTransform',
-          ),
-        ].filter((el: Any) => el instanceof SVGElement);
+        smilEls = [...document.querySelectorAll(SMIL_TAGS)].filter(
+          (el: Any) => el instanceof SVGElement,
+        );
       }
       return smilEls;
     },
@@ -68033,13 +68034,15 @@ export function installDom(
     },
     isSvg: (el: Any) => el instanceof SVGElement,
     onLoad: (fn: () => void) => {
-      if (document.readyState === 'complete') fn();
+      const start = (): void => {
+        // a page whose scripts have met no drawing yet may still dispatch an
+        // event one of its animations begins by, from its own `onload`
+        if (!svgSeen) document.querySelector(SMIL_TAGS);
+        fn();
+      };
+      if (document.readyState === 'complete') start();
       else {
-        reflectApply(listen, windowTarget, [
-          'load',
-          () => fn(),
-          { once: true },
-        ]);
+        reflectApply(listen, windowTarget, ['load', start, { once: true }]);
       }
     },
     languages: () => {
@@ -68050,7 +68053,6 @@ export function installDom(
       const fn = attributeHandler(el, type);
       return fn === NOT_COMPILED ? null : fn;
     },
-    report: (error: Any) => report(error),
   });
   for (const [key, d] of Object.entries(SMIL.svgMembers)) {
     Object.defineProperty(
