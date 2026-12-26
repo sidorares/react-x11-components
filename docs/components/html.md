@@ -8765,6 +8765,7 @@ shorthand where the block declares all its longhands, as CSSOM serializes a
 declaration block, those of more longhands first: `border: 1px solid` with
 `border-top-width` changed after it is
 `border-width: 2px 1px 1px; border-style: solid; border-color: currentcolor; border-image: none`.
+So have `overflow`, `overscroll-behavior`, `text-decoration`, `list-style`, `transition`, `scroll-margin` and `scroll-padding`: `el.style.overflow = 'hidden'` writes `overflow: hidden`, and one the attribute declares is its longhands to a page.
 A property a block declares twice is the block's once, by its last
 declaration, but that a normal one after an important one is dropped, as
 Blink and Gecko parse a block: `color: green; color: var(--x)` is

@@ -10528,6 +10528,15 @@ font sets every longhand to a marker that reads back as ''. The cascade's
 the text is not set in. A family is written unquoted where its words read
 back as it (`familyNameText`), which `getComputedStyle` reads too.
 
+**A shorthand kept as its longhands is written back whole, in the attribute
+as in `cssText`** (`STORED_SHORTHANDS` in `scripts/host.ts`). A `style`
+attribute is what a page serializes, compares and copies, and `overflow-x:
+hidden; overflow-y: hidden` is in no browser's. So **anything new
+`expandShorthand` splits joins `STORED_SHORTHANDS`** where the cascade reads
+the two the same, which also has a block that declares the shorthand read as
+its longhands; one it would refuse half of stays out, as the alignment
+shorthands do.
+
 **What `el.style` keeps of `background` is its longhands, where the layers'
 grammar reads it** (`background-shorthand.ts`: `backgroundLonghands`,
 `backgroundComposed`, `collapseBackgrounds`). Each layer's image, position,

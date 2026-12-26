@@ -2923,9 +2923,35 @@ const ALIGN_SPECIFIED = new Set([
   ...BOX_SPECIFIED,
   ...GRID_SPECIFIED,
 ]);
+/** The shorthands a block writes back whole wherever it has all their
+ *  longhands, and its stored text with it, which is the `style` attribute a
+ *  page reads: `el.style.overflow = 'hidden'` writes `overflow: hidden`, as
+ *  every browser does. Only those the cascade reads the same either way. */
+const SIDES = ['top', 'right', 'bottom', 'left'];
+const STORED_SHORTHANDS: Record<string, readonly string[]> = {
+  ...BOX_SHORTHANDS,
+  overflow: ['overflow-x', 'overflow-y'],
+  'overscroll-behavior': ['overscroll-behavior-x', 'overscroll-behavior-y'],
+  'text-decoration': [
+    'text-decoration-line',
+    'text-decoration-thickness',
+    'text-decoration-style',
+    'text-decoration-color',
+  ],
+  'list-style': ['list-style-position', 'list-style-image', 'list-style-type'],
+  transition: [
+    'transition-property',
+    'transition-duration',
+    'transition-timing-function',
+    'transition-delay',
+    'transition-behavior',
+  ],
+  'scroll-margin': SIDES.map((side) => `scroll-margin-${side}`),
+  'scroll-padding': SIDES.map((side) => `scroll-padding-${side}`),
+};
 const ALIGN_SHORTHANDS: Record<string, readonly string[]> = {
   ...ALIGN_ONLY_SHORTHANDS,
-  ...BOX_SHORTHANDS,
+  ...STORED_SHORTHANDS,
   ...GRID_SHORTHANDS,
 };
 
@@ -3055,18 +3081,21 @@ function declarationsIn(block: string | null | undefined) {
     // what a block says of box alignment, the gaps and flex layout is
     // held to their grammars and its shorthands read as their longhands,
     // as `el.style` sets them (`align-specified.ts`)
-    if (!ALIGN_SPECIFIED.has(decl.prop)) return [decl];
+    if (!ALIGN_SPECIFIED.has(decl.prop) && !(decl.prop in STORED_SHORTHANDS)) {
+      return [decl];
+    }
     const specified = specifiedValue(decl.prop, value);
     if (specified === null) return [];
-    if (specified === undefined) return [decl];
-    const longhands = expandShorthand(decl.prop, specified);
+    if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [decl];
+    const kept = specified ?? value;
+    const longhands = expandShorthand(decl.prop, kept);
     return longhands
       ? longhands.map(([prop, v]) => ({
           prop,
           value: v,
           important: decl.important,
         }))
-      : [{ ...decl, value: specified }];
+      : [{ ...decl, value: kept }];
   });
   // and of those, only a longhand's last declaration stands, as a block
   // that parses one again keeps it (CSSOM 6.7, "set a CSS declaration")
@@ -3225,13 +3254,15 @@ function withAlignShorthands(
   const said = new Set<string>();
   for (const d of decls) {
     if (said.has(d.prop)) continue;
-    // the text a block keeps, which the cascade reads, says only a box's
-    // sides as their shorthand: an alignment shorthand would drop both its
+    // the text a block keeps, which the cascade reads, says no alignment
+    // shorthand (`STORED_SHORTHANDS`): one would drop both its
     // halves where the cascade refuses one, as Chromium's refuses
     // `align-content: last baseline`. Of the shorthands a longhand is in,
     // the one with the most longhands is tried first, and the next where
     // its value makes none: `grid`, then `grid-template` (CSSOM 6.7.2)
-    const shorthands = Object.keys(stored ? BOX_SHORTHANDS : ALIGN_SHORTHANDS)
+    const shorthands = Object.keys(
+      stored ? STORED_SHORTHANDS : ALIGN_SHORTHANDS,
+    )
       .filter((s) => ALIGN_SHORTHANDS[s].includes(d.prop))
       .sort((a, b) => ALIGN_SHORTHANDS[b].length - ALIGN_SHORTHANDS[a].length);
     const composed = shorthands.find((shorthand) => {

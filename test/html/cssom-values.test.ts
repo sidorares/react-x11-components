@@ -473,6 +473,46 @@ test('a grid shorthand in cssText is its longhands, read back as the longest sho
   ]);
 });
 
+test('a shorthand set through el.style is written whole into the style attribute, and one the attribute says reads as its longhands', async () => {
+  // `el.style.overflow = 'hidden'` wrote `overflow-x: hidden; overflow-y:
+  // hidden;`, and a decoration four longhands, where every browser writes
+  // the shorthand (WPT's editing/run/delete); and one written in the
+  // attribute said nothing of its longhands
+  const cases: [string, string, string][] = [
+    ['overflow', 'hidden scroll', 'overflow-y'],
+    ['overscroll-behavior', 'contain', 'overscroll-behavior-x'],
+    ['text-decoration', 'underline 2px dotted red', 'text-decoration-style'],
+    ['list-style', 'inside square', 'list-style-type'],
+    ['transition', 'color 1s, width 2s ease-in', 'transition-duration'],
+    ['scroll-margin', '1px 2px', 'scroll-margin-left'],
+    ['scroll-padding', 'auto', 'scroll-padding-top'],
+    // kept as it was written, which no longhand says yet
+    ['overflow', 'var(--x)', 'overflow-x'],
+  ];
+  const out = await inPage(
+    '<div id="e"></div>',
+    `var e = document.getElementById('e');
+     var said = ${JSON.stringify(cases)}.map(function (c) {
+       e.removeAttribute('style');
+       e.style.setProperty(c[0], c[1]);
+       var written = e.getAttribute('style');
+       e.setAttribute('style', c[0] + ':' + c[1]);
+       return [written, e.style.getPropertyValue(c[2]), e.style.cssText];
+     });
+     // a longhand changed after leaves no shorthand it is not said by
+     e.setAttribute('style', 'overflow: hidden');
+     e.style.removeProperty('overflow-x');
+     return said.concat([[e.getAttribute('style')]]);`,
+  );
+  const whole = (i: number) => `${cases[i][0]}: ${cases[i][1]};`;
+  const longhands = ['scroll', 'contain', 'dotted', 'square', '1s, 2s'];
+  longhands.push('2px', 'auto', '');
+  assert.deepEqual(out, [
+    ...longhands.map((v, i) => [whole(i), v, whole(i)]),
+    ['overflow-y: hidden;'],
+  ]);
+});
+
 test('CSS.supports() is false for a property a style has not got, a value that is no colour, and what is no condition', async () => {
   // CSSOM's `CSS.supports()` answers what the page could set: an unknown
   // name, `color: rainbow`, `;` and a condition cut short are false, where
