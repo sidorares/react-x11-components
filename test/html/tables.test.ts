@@ -15,6 +15,7 @@ import {
   render,
   renderWithBytes,
   view,
+  solidPng,
 } from './harness.js';
 import type { LaidBox, PaintOp } from './harness.js';
 
@@ -1951,6 +1952,47 @@ test("a cell's height takes its padding in where the document is in quirks mode"
     await heights('<!doctype html>'),
     [60, 80, 60, 30, 70, 50, 300],
   );
+});
+
+test('a cell of no width is as wide as the images side by side in it where the document is in quirks mode', async () => {
+  // the table cell width calculation quirk (Quirks Mode Standard 3), for a
+  // picture sliced into pieces: they were stacked in a table set narrower
+  // (WPT's css-tables/tentative/table-quirks)
+  const img = '<img src="a.png" style="width:50px;height:20px">';
+  const cells: [string, string, number][] = [
+    ['a', img.repeat(5), 250],
+    // a space between two is a place to break, as is a cell's own width
+    ['b', `${img}${img} ${img}${img}`, 100],
+    // and what inline boxes they are in is no matter
+    ['c', `<b>${img}</b><i style="padding-left:5px">${img}</i>`, 105],
+  ];
+  const page =
+    '<html><head><style>body{margin:0;font-size:0}table{border-spacing:0;' +
+    'width:20px}td{padding:0}</style></head><body>' +
+    cells
+      .map(
+        ([id, html]) => `<table><tr><td id="${id}">${html}</td></tr></table>`,
+      )
+      .join('') +
+    `<table><tr><td id="w" style="width:20px">${img.repeat(2)}</td></tr></table>` +
+    '</body></html>';
+  const png = solidPng(4, 4, [255, 0, 0]);
+  const widths = async (doctype: string) => {
+    const { node, result } = await render(doctype + page, 400, {
+      scripting: true,
+      onResource: ({ kind }: { kind: string }) =>
+        kind === 'image' ? { kind, bytes: png } : null,
+    });
+    await act();
+    const el = view(node);
+    const out = [...cells.map(([id]) => id), 'w'].map(
+      (id) => boxOf(el, id).width,
+    );
+    result.unmount();
+    return out;
+  };
+  assert.deepStrictEqual(await widths(''), [250, 100, 105, 50]);
+  assert.deepStrictEqual(await widths('<!doctype html>'), [50, 50, 55, 50]);
 });
 
 test('a height a cell on the baseline sets is a least one, not room under its lift', async () => {
