@@ -5586,7 +5586,13 @@ function restyle(attribs: Record<string, string>, own: ShapeStyle): void {
   let added = '';
   for (const prop in own) {
     const value = own[prop];
-    if (prop === 'display' || prop === 'visibility') continue;
+    if (prop === 'display') continue;
+    // hidden, it is left out of the copy; and visible, it is where what it
+    // is in is not, or its attribute says it is hidden
+    if (prop === 'visibility') {
+      if (value === 'visible') added += 'visibility:visible;';
+      continue;
+    }
     // where it is and how large are its attributes (`placeBy`)
     if (GEOMETRY_OF[prop]) continue;
     if (value === 'inherit') {
@@ -5692,22 +5698,28 @@ export function elementDrawing(
   height: number,
   shapes: ShapeStyles | null,
 ): SvgDrawing {
-  const brought = [el, ...namedOutside(el, ids)];
+  // the element itself, and by a `<use>` only a `<symbol>`, which nothing
+  // else draws: a `<use>`'s copy is styled in a tree of its own
+  const symbol = localName(el.name) === 'symbol';
+  const from = [...namedOutside(el, ids), el];
+  const copies = from.map((each) => cloneNode(each, true));
   const defs = new Element('defs', {});
-  adopt(
-    defs,
-    brought.map((each) => cloneNode(each, true)),
-  );
+  adopt(defs, symbol ? copies : copies.slice(0, -1));
   const root = new Element('svg', {
     xmlns: 'http://www.w3.org/2000/svg',
     width: String(width),
     height: String(height),
   });
-  adopt(root, [defs, new Element('use', { href: `#${el.attribs.id}` })]);
+  adopt(root, [
+    defs,
+    symbol
+      ? new Element('use', { href: `#${el.attribs.id}` })
+      : copies[copies.length - 1],
+  ]);
   const drawing = new SvgDrawing(root, svgIntrinsics(root), true, null);
   if (shapes) {
     const of = new Map<Element, ShapeStyle>();
-    brought.forEach((from, i) => styleCopy(from, defs.children[i], shapes, of));
+    from.forEach((each, i) => styleCopy(each, copies[i], shapes, of));
     if (of.size) drawing.given = { of, used: null, key: shapes.key };
   }
   return drawing;
