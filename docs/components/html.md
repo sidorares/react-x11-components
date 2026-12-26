@@ -10463,6 +10463,9 @@ A gradient reads back as Chromium writes one, in `el.style` and in
 shape or centre, and left out where it is the stops' own, `to bottom`,
 `ellipse`, `farthest-corner` and a centre `at center` left out, a position's
 sides across then down, and a stop's colour before its positions.
+`getComputedStyle` has a colour at two positions as the two stops it is short
+for, in a background, a `list-style-image`, a `content` and a `shape-outside`
+alike.
 `el.style` keeps a stop's colour in its canonical form, an `hwb()` and a hex
 as an `rgb()`, and `getComputedStyle` has a centre as a percentage or a length
 on each axis, every length in pixels and a conic stop's angle in degrees.

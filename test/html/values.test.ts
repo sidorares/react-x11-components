@@ -2356,6 +2356,28 @@ test('background-image computes to the images as written, its urls, colours and 
   assert.strictEqual(image('bad'), 'url("a.png")');
 });
 
+test('a gradient computes the same wherever an image is taken, a colour at two positions as two stops', async () => {
+  // WPT's css-lists/parsing/list-style-image-computed and css-content/
+  // parsing/content-computed: `content` read its gradient as written
+  const css = 'radial-gradient(black 0% 0.5em, 25%, green 30% 60%)';
+  const want =
+    'radial-gradient(rgb(0, 0, 0) 0%, rgb(0, 0, 0) 20px, 25%, ' +
+    'rgb(0, 128, 0) 30%, rgb(0, 128, 0) 60%)';
+  const { node } = await render(
+    `<p id=a style="font-size:40px;background-image:${css}"></p>` +
+      `<p id=b style="font-size:40px;list-style-image:${css}"></p>` +
+      `<p id=c style="font-size:40px;content:${css}"></p>` +
+      `<p id=d style="font-size:40px;shape-outside:${css}"></p>`,
+  );
+  const el = view(node);
+  const read = (id: string, name: string) =>
+    el.computedStyle(findById(el.document, id)!)![name];
+  assert.strictEqual(read('a', 'background-image'), want);
+  assert.strictEqual(read('b', 'list-style-image'), want);
+  assert.strictEqual(read('c', 'content'), want);
+  assert.strictEqual(read('d', 'shape-outside'), want);
+});
+
 test('font-family reads as its list was written, serialized as the engines serialize it', async () => {
   // Chrome 151's answers, each read back from that browser, but where WPT's
   // css-fonts/parsing/ has moved past it: a name of identifiers is bare
