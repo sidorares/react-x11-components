@@ -157,6 +157,33 @@ test('a bar a container query is answered by stays, where without it the content
   assert.deepEqual(now(), [100 - BAR, 50], 'and after a change');
 });
 
+test("a container's units count the bar of overflow: auto as its own, and leave out one that always shows", async () => {
+  // WPT's scrollbar-container-units-inline and -block: what the units size
+  // would decide whether an auto one shows
+  const { node } = await render(
+    '<style>body{margin:0}.c{width:100px;height:100px}' +
+      '.i{container-type:inline-size}.i div{width:100cqw;height:200px}' +
+      '.b{container-type:size}.b div{width:200px;height:100cqh}</style>' +
+      '<div class="c i" style="overflow-y:scroll"><div id="a"></div></div>' +
+      '<div class="c i" style="overflow-y:auto"><div id="b"></div></div>' +
+      '<div class="c i" style="overflow-y:auto;scrollbar-gutter:stable">' +
+      '<div id="c"></div></div>' +
+      '<div class="c b" style="overflow-x:scroll"><div id="d"></div></div>' +
+      '<div class="c b" style="overflow-x:auto"><div id="e"></div></div>',
+    400,
+    CLASSIC,
+  );
+  const el = view(node);
+  assert.deepEqual(
+    ['a', 'b', 'c'].map((id) => boxOf(el, id).width),
+    [100 - BAR, 100, 100 - BAR],
+  );
+  assert.deepEqual(
+    ['d', 'e'].map((id) => boxOf(el, id).height),
+    [100 - BAR, 100],
+  );
+});
+
 test('a ::-webkit-scrollbar says how thick a classic bar is', async () => {
   const { node } = await render(
     '<style>body{margin:0}#s{width:100px;height:100px;overflow:scroll}' +

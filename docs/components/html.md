@@ -12289,6 +12289,9 @@ queries read straight after.
 `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax` are hundredths of the nearest
 size container's content box that has the axis, or the viewport's where none
 has.
+A classic scroll bar that `overflow: auto` shows takes nothing off them, since
+what they size would decide whether it does; one that always shows does, and
+so does a gutter `scrollbar-gutter: stable` keeps.
 A container unit passes over a container whose box takes no size containment,
 to the next one out.
 `inline-size` and `block-size` in a query are the container's own axes, so in
