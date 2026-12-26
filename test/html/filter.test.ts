@@ -1532,6 +1532,35 @@ test("where the context runs no filter, what is behind a box with a backdrop fil
   });
 });
 
+test('what is behind a box with a backdrop filter is read again where an image behind it arrives', async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // read before the image was in, it was kept: no change to the tree says
+  // that what is behind it is another (WPT's filter-effects/
+  // backdrop-filter-boundary)
+  let arrive: (bytes: Uint8Array) => void = () => {};
+  const coming = new Promise<Uint8Array>((go) => (arrive = go));
+  const { ctx } = await renderX11(
+    h(Html, {
+      source:
+        '<body style="margin:0"><style>div { position: absolute; top: 0 }' +
+        ' #under { left: 0; width: 80px; height: 40px; background: url(p.png) }' +
+        ' #glass { left: 20px; width: 40px; height: 40px;' +
+        ' backdrop-filter: invert(1) }</style>' +
+        '<div id="under"></div><div id="glass"></div>',
+      partial: false,
+      onResource: async () => ({
+        kind: 'image' as const,
+        bytes: await coming,
+      }),
+    }),
+    { width: 200, height: 60, fonts: FONTS },
+  );
+  await waitForPixel(ctx, 40, 20, '#000000', { message: 'the canvas' });
+  arrive(solidPng(80, 40, [255, 0, 0]));
+  await waitForPixel(ctx, 10, 20, '#ff0000', { message: 'the image' });
+  await waitForPixel(ctx, 40, 20, '#00ffff', { message: 'and inverted' });
+});
+
 test("an inline box's backdrop filter is drawn under each of its fragments", async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // an inline box was passed over, and drew no backdrop at all, and one with

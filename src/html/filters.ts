@@ -945,6 +945,15 @@ export class FilterStore {
     }
   }
 
+  /** `stale` for what was read behind the boxes `over` says draw over what
+   *  changed (`backdrop-filter`): a read of the page and not of the box. */
+  staleBackdrops(over: (box: object) => boolean): void {
+    for (const slots of this.kept.values()) {
+      const hit = slots.get('backdrop');
+      if (hit?.fresh && over(hit.box)) this._stale(hit);
+    }
+  }
+
   /** `stale` for every element. */
   staleAll(): void {
     for (const slots of this.kept.values()) {
