@@ -8525,6 +8525,42 @@ function paintOwnBackground(
   }
 }
 
+/** Clip a fieldset's border to what is not behind its rendered legend:
+ *  false where the context cannot clip, and nothing was pushed. */
+function clipPastLegend(
+  ctx: PaintContext,
+  box: Pick<Frame, 'x' | 'y' | 'width' | 'height' | 'borderTop'>,
+  legend: Box,
+  options: PaintOptions,
+): boolean {
+  if (!canClip(ctx)) return false;
+  // the border's block-start edge from its outer edge to the legend's
+  // margin box, whichever reaches further, across the legend's border
+  // box: what is left is to either side of that, and below it
+  const top = Math.min(legend.y - legend.marginTop, box.y);
+  const bottom = Math.max(
+    legend.y + legend.height + legend.marginBottom,
+    box.y + box.borderTop,
+  );
+  const ox = options.originX;
+  const oy = options.originY;
+  const left = box.x - 1;
+  const right = box.x + box.width + 1;
+  const end = box.y + box.height + 1;
+  ctx.save();
+  ctx.beginPath!();
+  ctx.rect!(left + ox, top - 1 + oy, legend.x - left, end - top + 1);
+  ctx.rect!(
+    legend.x + legend.width + ox,
+    top - 1 + oy,
+    right - legend.x - legend.width,
+    end - top + 1,
+  );
+  ctx.rect!(legend.x + ox, bottom + oy, legend.width, end - bottom);
+  ctx.clip!();
+  return true;
+}
+
 /** A box's shadows, its background and its border, less what of the
  *  border is behind a fieldset's rendered legend, where one is handed. */
 function paintEdges(
@@ -8563,33 +8599,7 @@ function paintEdges(
   }
   if (style.boxShadow) paintShadows(ctx, box, options, true);
   if (themed || box.bordersCollapsed) return;
-  const cut = legend && ctx.beginPath && ctx.rect && ctx.clip;
-  if (cut) {
-    // the border's block-start edge from its outer edge to the legend's
-    // margin box, whichever reaches further, across the legend's border
-    // box: what is left is to either side of that, and below it
-    const top = Math.min(legend.y - legend.marginTop, box.y);
-    const bottom = Math.max(
-      legend.y + legend.height + legend.marginBottom,
-      box.y + box.borderTop,
-    );
-    const ox = options.originX;
-    const oy = options.originY;
-    const left = box.x - 1;
-    const right = box.x + box.width + 1;
-    const end = box.y + box.height + 1;
-    ctx.save();
-    ctx.beginPath!();
-    ctx.rect!(left + ox, top - 1 + oy, legend.x - left, end - top + 1);
-    ctx.rect!(
-      legend.x + legend.width + ox,
-      top - 1 + oy,
-      right - legend.x - legend.width,
-      end - top + 1,
-    );
-    ctx.rect!(legend.x + ox, bottom + oy, legend.width, end - bottom);
-    ctx.clip!();
-  }
+  const cut = legend !== null && clipPastLegend(ctx, box, legend, options);
   try {
     if (!paintBorderImage(ctx, box, options)) paintBorders(ctx, box, options);
   } finally {
@@ -9264,6 +9274,10 @@ function paintColumnPieces(
   if (!ctx.save || !ctx.restore || !ctx.beginPath || !ctx.rect || !ctx.clip)
     return;
   const rules = pieceRules(box, pieces);
+  // a fieldset's own border, which its rendered legend took more room than
+  // (`paintBackgroundOf`)
+  const place = legendsPlaced.any ? LEGEND_PLACE.get(box) : undefined;
+  const shift = place && !place.flipped ? place.shift : 0;
   for (const piece of pieces) {
     if (!(piece.height > 0 && piece.width > 0)) continue;
     if (piece.cloned) {
@@ -9297,16 +9311,16 @@ function paintColumnPieces(
     }
     const frame: Frame = {
       x: piece.x,
-      y: piece.wholeY,
+      y: piece.wholeY + shift,
       width: piece.width,
-      height: piece.wholeHeight,
+      height: piece.wholeHeight - (place?.shift ?? 0),
       // a table's background and borders are its grid's, inside the
       // captions of the whole box (CSS 2.1 17.4), which a piece is part of
       captionTop: box.captionTop,
       captionBottom: box.captionBottom,
-      borderTop: box.borderTop,
+      borderTop: place && !place.flipped ? place.border : box.borderTop,
       borderRight: box.borderRight,
-      borderBottom: box.borderBottom,
+      borderBottom: place?.flipped ? place.border : box.borderBottom,
       borderLeft: box.borderLeft,
       padTop: box.padTop,
       padRight: box.padRight,
@@ -9384,7 +9398,11 @@ function paintColumnPieces(
     paintLayers(ctx, frame, options, frameImages(ctx, frame, options));
     if (shadows) paintShadows(ctx, frame, options, true);
     // a cell's collapsed borders are its table's to draw, along the grid
-    if (!box.bordersCollapsed) paintBorders(ctx, frame, options);
+    if (!box.bordersCollapsed) {
+      const cut = pastLegend(ctx, piece, frame, place?.legend, options);
+      paintBorders(ctx, frame, options);
+      if (cut) ctx.restore();
+    }
     // the rules in its gaps, as the whole box has them: the piece's part
     // of them, which leaves none at a break (CSS Gap Decorations 1, 3.6)
     if (rules) pieceGapRules(ctx, box, piece, rules, options);
@@ -9416,16 +9434,42 @@ function pieceGapRules(
   );
 }
 
+/** Clip a broken fieldset's border past its rendered legend, in the piece
+ *  the legend is in (`clipPastLegend`). */
+function pastLegend(
+  ctx: PaintContext,
+  piece: ColumnPiece,
+  frame: Frame,
+  legend: Box | undefined,
+  options: PaintOptions,
+): boolean {
+  return (
+    legend !== undefined &&
+    legend.x + legend.width > piece.x &&
+    legend.x < piece.x + piece.width &&
+    legend.y + legend.height > piece.y &&
+    legend.y < piece.y + piece.height &&
+    clipPastLegend(ctx, frame, legend, options)
+  );
+}
+
 /** A piece's frame: the piece, with every edge of its box. */
 function pieceFrame(box: Box, piece: ColumnPiece): Frame {
+  // a fieldset's first starts through the middle of its rendered legend, and
+  // each has the fieldset's own border
+  const place = legendsPlaced.any ? LEGEND_PLACE.get(box) : undefined;
+  const shift =
+    place && !place.flipped && piece === COLUMN_PIECES.get(box)?.[0]
+      ? place.shift
+      : 0;
   return {
     x: piece.x,
-    y: piece.y,
+    y: piece.y + shift,
     width: piece.width,
-    height: piece.height,
+    height: piece.height - shift,
     captionTop: 0,
     captionBottom: 0,
-    borderTop: box.borderTop,
+    borderTop: place && !place.flipped ? place.border : box.borderTop,
     borderRight: box.borderRight,
     borderBottom: box.borderBottom,
     borderLeft: box.borderLeft,
@@ -9451,7 +9495,10 @@ function paintClonedPiece(
   if (style.boxShadow) paintShadows(ctx, frame, options, false);
   paintLayers(ctx, frame, options, frameImages(ctx, frame, options));
   if (style.boxShadow) paintShadows(ctx, frame, options, true);
+  const legend = legendsPlaced.any ? LEGEND_PLACE.get(box)?.legend : undefined;
+  const cut = pastLegend(ctx, piece, frame, legend, options);
   paintBorders(ctx, frame, options);
+  if (cut) ctx.restore();
 }
 
 /** A box's outline: a piece at a time where columns broke it and it clones
