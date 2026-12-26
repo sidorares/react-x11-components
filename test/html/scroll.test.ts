@@ -59,12 +59,12 @@ const LIST =
 const el = (node: HtmlViewNode, id: string) => findById(node.document, id)!;
 
 /** The pane around the document: what scrolls it. */
-function paneOf(node: HtmlViewNode): { scrollY: number } {
+function paneOf(node: HtmlViewNode): { scrollX: number; scrollY: number } {
   type Up = { parent: Up | null; props?: { style?: { overflow?: string } } };
   let at = (node as unknown as Up).parent;
   while (at && at.props?.style?.overflow !== 'scroll') at = at.parent;
   assert.ok(at, 'a pane');
-  return at as unknown as { scrollY: number };
+  return at as unknown as { scrollX: number; scrollY: number };
 }
 
 /** A turn of the wheel at a point in the document, in notches down. */
@@ -156,6 +156,41 @@ test('the wheel goes on to the pane around the document where the scroll contain
   await new Promise((r) => setTimeout(r, 300));
   await wheel(node, 50, 50 + paneOf(node).scrollY, -1);
   assert.equal(node.scrollStateOf(list)?.y, 300 - 48);
+});
+
+test('the wheel turned on both axes moves a scroll container that locks to neither by all of it', async () => {
+  // CSS Overflow 5, `scroll-axis-lock`: `auto` keeps the wheel to the axis it
+  // is mostly on, as core does, and `none` moves by both, the root's for the
+  // viewport (WPT's css-overflow scroll-axis-lock-none-wheel and -viewport)
+  const { el: node } = await renderScrolled(
+    '<style>:root{scroll-axis-lock:none}body{margin:0}' +
+      '.s{width:100px;height:100px;overflow:scroll}' +
+      '.c{width:1000px;height:1000px}</style>' +
+      '<div id="a" class="s"><div class="c"></div></div>' +
+      '<div id="b" class="s" style="scroll-axis-lock:none">' +
+      '<div class="c"></div></div><div class="c"></div>',
+    300,
+  );
+  const turn = (x: number, y: number) =>
+    act(async () =>
+      fireEvent.wheel(node as unknown as DrawnNode, {
+        dx: x - node.abs.width / 2,
+        dy: y - node.abs.height / 2,
+        deltaX: 0.25,
+        deltaY: 3,
+      }),
+    );
+  const at = (id: string) => {
+    const state = node.scrollStateOf(el(node, id));
+    return [state?.x, state?.y];
+  };
+  await turn(50, 50);
+  assert.deepEqual(at('a'), [0, 144], 'kept to the axis it is mostly on');
+  await turn(50, 150);
+  assert.deepEqual(at('b'), [12, 144], 'both');
+  await turn(200, 50);
+  const pane = paneOf(node);
+  assert.deepEqual([pane.scrollX, pane.scrollY], [12, 144], 'the viewport');
 });
 
 test('a scroll container whose origin is at its end scrolls to whole pixels at both ends, where what it holds spills a fraction past the other', async () => {

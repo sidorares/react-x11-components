@@ -25195,6 +25195,60 @@ export class HtmlViewNode extends Node {
     return stops('x', dx) || stops('y', dy);
   }
 
+  /** What of the wheel's turns `defaultWheel` took is less than a device
+   *  pixel, on each axis, for the next to add to. */
+  private _wheelLeft = { x: 0, y: 0 };
+
+  /**
+   * The wheel turned on both axes at once. Core keeps such a turn to the axis
+   * it is mostly on, so that a finger's stray does not move a page sideways,
+   * which is `scroll-axis-lock: auto` (CSS Overflow 5, "Scroll axis
+   * locking"). A scroll container that says `none` — the root says it for
+   * the viewport — moves by all of it, so where the one either axis goes to
+   * does, both are scrolled here and core does nothing more.
+   */
+  override defaultWheel(ev: {
+    deltaX: number;
+    deltaY: number;
+    preventDefault(): void;
+  }): void {
+    if (!ev.deltaX || !ev.deltaY || !this._tree) return;
+    const across = this._wheelScroller(ev.deltaX, 0);
+    const down = this._wheelScroller(0, ev.deltaY);
+    const paneAcross = !across && this._paneRoom(ev.deltaX, 0);
+    const paneDown = !down && this._paneRoom(0, ev.deltaY);
+    const root = this._rootBox();
+    const free = (box: Box | null | undefined) =>
+      box?.style.passive?.['scroll-axis-lock'] === 'none';
+    if (
+      !free(across) &&
+      !free(down) &&
+      !((paneAcross || paneDown) && free(root))
+    ) {
+      return;
+    }
+    ev.preventDefault();
+    const s = this._scale;
+    const x = this._wheelLeft.x + ev.deltaX * s;
+    const y = this._wheelLeft.y + ev.deltaY * s;
+    const dx = Math.trunc(x);
+    const dy = Math.trunc(y);
+    this._wheelLeft = { x: x - dx, y: y - dy };
+    if (across && across === down) {
+      this._wheelBox(across, dx / s, dy / s);
+      return;
+    }
+    if (across) this._wheelBox(across, dx / s, 0);
+    if (down) this._wheelBox(down, 0, dy / s);
+    if (!paneAcross && !paneDown) return;
+    this._scrolledBy.add(this._source.document);
+    const pane = this._pane()!;
+    if (this._viewportWheel(ev.deltaX, ev.deltaY)) {
+      this._armWheelSnap(this._source.document, pane.scrollX, pane.scrollY);
+    }
+    this._panePanBy(paneAcross ? dx / s : 0, paneDown ? dy / s : 0);
+  }
+
   /** Scroll the scroll container `canScroll` found, by logical pixels. */
   scrollBy(by: { x?: number; y?: number }): void {
     const box = this._wheelScroller(by.x ?? 0, by.y ?? 0);
@@ -25204,6 +25258,11 @@ export class HtmlViewNode extends Node {
       this._wheelViewport(by);
       return;
     }
+    this._wheelBox(box, by.x ?? 0, by.y ?? 0);
+  }
+
+  /** A scroll container scrolled by the wheel, by logical pixels. */
+  private _wheelBox(box: Box, dx: number, dy: number): void {
     const state = scrollStateOf(box);
     const s = this._scale;
     // a snap container snaps once the wheel has rested on it, in the
@@ -25213,8 +25272,8 @@ export class HtmlViewNode extends Node {
     }
     this._scrollBox(
       box,
-      state.x / s + (wheelScrolls(box, 'x') ? (by.x ?? 0) : 0),
-      state.y / s + (wheelScrolls(box, 'y') ? (by.y ?? 0) : 0),
+      state.x / s + (wheelScrolls(box, 'x') ? dx : 0),
+      state.y / s + (wheelScrolls(box, 'y') ? dy : 0),
     );
   }
 

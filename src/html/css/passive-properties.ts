@@ -873,6 +873,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       'none',
       keyword('none', 'both', 'horizontal', 'vertical', 'block', 'inline'),
     ),
+    // read of a scroll container as the wheel turns on it, and of the root
+    // for the viewport (`HtmlViewNode.defaultWheel`)
+    'scroll-axis-lock': own('auto', keyword('auto', 'none')),
     'scroll-behavior': own('auto', keyword('auto', 'smooth')),
     'scrollbar-gutter': own('auto', (v) => {
       const words = wordsOf(v);
