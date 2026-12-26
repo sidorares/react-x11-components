@@ -11730,6 +11730,9 @@ window draws, made as the image comes in: the image is in once what that view
 loads is, a `data:` URL and nothing else. `SvgDrawing.objects` hands the drawing
 what paints its HTML, so **anything that draws an SVG image draws it through
 `drawImage`**, a canvas's raster included, and gets the HTML with no more said.
+The view is made for an image with text and an `@font-face` as well, whose
+families the image's own cascade maps its lists through (`setFamilies`): styled
+again as each look finds more in, since a list is mapped as the faces are then.
 
 And one finding it made: **a type selector matches no element with a
 capital in its name.** The parser keeps SVG's camelCase (`foreignObject`,

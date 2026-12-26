@@ -10298,6 +10298,8 @@ kin of an element in one in the object's user units, from the object's corner.
 An SVG image, an `<img>`'s, a background's or one a canvas draws, draws the HTML
 in its own the same way, styled by its own sheets and with the images and fonts
 its markup holds as `data:` URLs, which are all an image may load.
+Its text is set in the faces its own `@font-face` rules load that way, and in the
+font a rule gives its root, and the image is in once they are.
 A page that makes a picture of a part of itself puts that part in such an image.
 Under a `<switch>`, an object, or a group around it, that asks for SVG 1.1's
 `Extensibility` in `requiredFeatures` is drawn, and the fallback after it is

@@ -1,6 +1,7 @@
 // <Html> — replaced elements: images, SVG, aspect-ratio and object-fit.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 import {
   act,
   cleanup,
@@ -57,6 +58,7 @@ import {
   svgBytes,
   view,
   withForeignObjects,
+  imagesIn,
 } from './harness.js';
 import type { LaidBox, PaintOp, ReplacedBox } from './harness.js';
 import { animationClock } from '../../src/html/node.js';
@@ -3120,6 +3122,64 @@ metric(
     await expectPixel(ctx, 80, 70, '#00aa00');
     await expectPixel(ctx, 40, 110, '#0000ff');
     await expectPixel(ctx, 10, 70, '#ff0000');
+  },
+);
+
+metric(
+  "an SVG image's text is set in the faces its own sheets load, and in the font a rule gives its root",
+  async () => {
+    // an exported diagram carries its fonts in it as data: URLs; WPT's
+    // text-font-face-load-image
+    const bytes = readFileSync(FONTS!.monospace);
+    const face =
+      '@font-face { font-family: Own;' +
+      ` src: url(data:font/ttf;base64,${bytes.toString('base64')}) }`;
+    const drawing = (css: string) =>
+      '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40">' +
+      `<style>${css}</style>` +
+      '<text x="4" y="30">Willing</text></svg>';
+    const drawn = async (source: string, files: Record<string, string>) => {
+      const result = await renderX11(
+        h(Html, {
+          source: `<style>body { margin: 0 } img, svg { display: block }</style>${source}`,
+          partial: false,
+          'data-testname': 'doc',
+          onResource: (r: { url: string; kind: string }) => {
+            const data = /^data:font[^,]*,(.*)$/.exec(r.url);
+            if (r.kind === 'font' && data) {
+              return {
+                kind: 'font' as const,
+                bytes: new Uint8Array(Buffer.from(data[1], 'base64')),
+              };
+            }
+            return r.kind === 'image' && files[r.url]
+              ? {
+                  kind: 'image' as const,
+                  bytes: new TextEncoder().encode(files[r.url]),
+                }
+              : null;
+          },
+        }),
+        { width: 220, height: 60, fonts: FONTS! },
+      );
+      const el = view(screen.getByTestName('doc') as DrawnNode);
+      await imagesIn(el);
+      await act();
+      await act();
+      const pixels = await snapshot(result, el);
+      await cleanup();
+      return pixels;
+    };
+    const css = 'svg { font: 24px Own }';
+    const image = await drawn('<img src="a.svg">', {
+      'a.svg': drawing(face + css),
+    });
+    const inline = await drawn(drawing(face + css), {});
+    assert.strictEqual(bytesApart(image, inline), 0, 'as in a page');
+    const without = await drawn('<img src="a.svg">', { 'a.svg': drawing(css) });
+    assert.ok(bytesApart(image, without) > 0, 'in its own face');
+    const small = await drawn('<img src="a.svg">', { 'a.svg': drawing(face) });
+    assert.ok(bytesApart(without, small) > 0, "at its root's size");
   },
 );
 

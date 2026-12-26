@@ -829,7 +829,7 @@ import type {
   ShownSource,
   StreamShown,
 } from './media-devices.js';
-import type { ClipContext, IntrinsicSize } from './svg.js';
+import type { ClipContext, ForeignPainter, IntrinsicSize } from './svg.js';
 import { CanvasText } from './canvas-text.js';
 import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
@@ -2686,8 +2686,8 @@ export class HtmlViewNode extends Node {
 
   /**
    * The HTML an SVG image's `<foreignObject>`s hold (`SvgDrawing.objects`),
-   * laid out by a view of the image as the document it is, which no window
-   * draws: a page that draws a part of itself on a canvas puts that part's
+   * and the faces its own sheets load (`SvgDrawing.setFamilies`), by a view of
+   * the image as the document it is, which no window draws: a page that draws a part of itself on a canvas puts that part's
    * markup in such an image. Its document loads what a `data:` URL holds and
    * nothing else, as an image's does (HTML 2.5), and the image is in once
    * that is, which the promise says; null where it loads nothing.
@@ -2701,23 +2701,32 @@ export class HtmlViewNode extends Node {
       { width: size.width ?? 300, height: size.height ?? 150 },
     );
     const ours = svg.foreignObjects();
-    svg.objects = () => {
+    const objects = (): ForeignPainter | null => {
       view._prepare(view.abs.width);
       const laid = view._tree?.foreign;
       const root = view._source.document.children.find(isElement);
       const theirs = laid && root ? foreignObjectsUnder(root) : [];
       if (!laid || theirs.length !== ours.length) return null;
-      const objects = new Map<Element, ForeignObject>();
+      const found = new Map<Element, ForeignObject>();
       ours.forEach((el, i) => {
         const object = laid.get(theirs[i]);
-        if (object) objects.set(el, object);
+        if (object) found.set(el, object);
       });
-      return imageObjectPainter(objects, view._paintOptions(null, null));
+      return imageObjectPainter(found, view._paintOptions(null, null));
     };
+    if (ours.length) svg.objects = objects;
     // laid out, it has asked for all it shows, and what comes may ask more
     const settled = (): boolean => {
       view._looked = null;
       view._prepare(view.abs.width);
+      // its text wants the faces its sheets load, and is set in what came
+      if (view._webFonts.any) {
+        const { width, height } = view.abs;
+        svg.setFamilies(view._webFonts, width, height, view._scale);
+        if (view._webFonts.request(svg.text)) {
+          svg.setFamilies(view._webFonts, width, height, view._scale);
+        }
+      }
       return !view._resources.pending && !view._webFonts.loading;
     };
     if (settled()) return null;
