@@ -9874,6 +9874,21 @@ export class DomHost {
         return cut;
       },
     ],
+    // an element asked for the pointer's capture (`setPointerCapture`)
+    [
+      'capture',
+      function (op, a, b, c, d) {
+        this._captureOf = this._node(a);
+        return null;
+      },
+    ],
+    // whether what asked for it was not taken out of the document since
+    [
+      'captureKept',
+      function (op, a, b, c, d) {
+        return this._captureOf !== null;
+      },
+    ],
     // a page came to listen for its selection's changes
     [
       'slotsHeard',
@@ -19365,6 +19380,21 @@ export class DomHost {
     }
   }
 
+  /** What asked for the pointer's capture last, until a script takes it out
+   *  of the document: put back in the same call, it has lost the capture all
+   *  the same (Pointer Events 3, 10.5). */
+  private _captureOf: AnyNode | null = null;
+  private _captureOut(removed: readonly AnyNode[]): void {
+    let at = this._captureOf;
+    while (at) {
+      if (removed.includes(at)) {
+        this._captureOf = null;
+        return;
+      }
+      at = at instanceof ShadowRoot ? at.host : at.parent;
+    }
+  }
+
   /** Whether what a script took out held the focused element: it lost the
    *  focus as it went (`_focusFixedUp`). */
   private _focusRemoved(removed: readonly AnyNode[]): void {
@@ -19403,6 +19433,7 @@ export class DomHost {
     this._tell(parent, change);
     if (removed.length) {
       if (!this._moving) this._focusRemoved(removed);
+      if (!this._moving && this._captureOf) this._captureOut(removed);
       this._pointerLost(parent, removed);
       if (!this._moving) this._renderBlocking.removed();
       for (const node of removed) forgetParsedForms(node);
