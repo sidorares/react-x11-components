@@ -189,6 +189,15 @@ const PROPS: Record<string, boolean> = {
   'font-size': true,
   'font-style': true,
   'font-weight': true,
+  // and where it is set and how: a chart's labels are centred on their ticks
+  // by a class's `text-anchor: middle` (SVG 2, 11.10)
+  'text-anchor': true,
+  'dominant-baseline': true,
+  'alignment-baseline': false,
+  'letter-spacing': true,
+  'word-spacing': true,
+  'text-transform': true,
+  'white-space': true,
   opacity: false,
   display: false,
   'clip-path': false,
@@ -313,6 +322,11 @@ export const ROOT_BOX_PROPS: ReadonlySet<string> = new Set([
   'font-size',
   'font-style',
   'font-weight',
+  // and how its text is spaced and written (`textInherited` in svg.ts)
+  'letter-spacing',
+  'word-spacing',
+  'text-transform',
+  'white-space',
 ]);
 
 /** Each at its initial value (SVG 2, 13; CSS Color 4; CSS Display 3). */
@@ -357,6 +371,13 @@ const INITIAL: Record<string, string> = {
   'font-size': 'medium',
   'font-style': 'normal',
   'font-weight': '400',
+  'text-anchor': 'start',
+  'dominant-baseline': 'auto',
+  'alignment-baseline': 'baseline',
+  'letter-spacing': '0',
+  'word-spacing': '0',
+  'text-transform': 'none',
+  'white-space': 'normal',
 };
 
 /** A shape's property at its initial value, as `SvgView` reads it; null
@@ -694,10 +715,74 @@ export function shapeValue(
       if (v === 'normal' || v === 'italic') return v;
       return /^oblique\b/.test(v) ? 'oblique' : null;
     }
+    case 'text-anchor':
+    case 'dominant-baseline':
+    case 'alignment-baseline':
+    case 'text-transform':
+    case 'white-space': {
+      const v = value.toLowerCase();
+      return TEXT_WORDS[prop].has(v) ? v : null;
+    }
+    case 'letter-spacing':
+    case 'word-spacing': {
+      const v = value.toLowerCase();
+      if (v === 'normal') return '0';
+      // an `em`, an `ex` and a percentage are of the element's own size,
+      // which `SvgView` has; any other length is user units
+      if (INHERITED_SIZE.test(v)) {
+        return v.endsWith('%') ? `${parseFloat(v) / 100}em` : v;
+      }
+      const px = lengthIn(value, ctx.units);
+      return px === null ? null : String(px);
+    }
     default:
       return null;
   }
 }
+
+/** The keywords each property of a drawing's text takes, as `SvgView` reads
+ *  them (SVG 2, 11.10; CSS Inline 3, 4.2; CSS Text 3, 2.1 and 3). */
+const TEXT_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  'text-anchor': new Set(['start', 'middle', 'end']),
+  'dominant-baseline': new Set([
+    'auto',
+    'text-bottom',
+    'text-after-edge',
+    'alphabetic',
+    'ideographic',
+    'middle',
+    'central',
+    'mathematical',
+    'hanging',
+    'text-top',
+    'text-before-edge',
+  ]),
+  'alignment-baseline': new Set([
+    'auto',
+    'baseline',
+    'text-bottom',
+    'text-after-edge',
+    'before-edge',
+    'after-edge',
+    'alphabetic',
+    'ideographic',
+    'middle',
+    'central',
+    'mathematical',
+    'hanging',
+    'text-top',
+    'text-before-edge',
+  ]),
+  'text-transform': new Set(['none', 'uppercase', 'lowercase', 'capitalize']),
+  'white-space': new Set([
+    'normal',
+    'nowrap',
+    'pre',
+    'pre-wrap',
+    'pre-line',
+    'break-spaces',
+  ]),
+};
 
 /** The `font-size` keywords, which `SvgView` reads as they are. */
 const FONT_SIZE_WORDS = new Set([

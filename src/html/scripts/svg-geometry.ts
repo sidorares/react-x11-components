@@ -1108,15 +1108,9 @@ interface Pen {
  *  or a `y` starts a new one, is anchored by itself. */
 function textBox(el: Element, measure: SvgMeasure): Box | null {
   const pen: Pen = { x: 0, y: 0, box: null };
-  const anchorOf = (at: Element): string => {
-    for (let up: AnyNode | null = at; up; up = up.parent) {
-      if (up instanceof Element) {
-        const a = attr(up, 'text-anchor');
-        if (a) return a;
-      }
-    }
-    return 'start';
-  };
+  const styles = measure.shape && ((at: Element) => measure.shape?.(at));
+  const anchorOf = (at: Element): string =>
+    styledProperty(at, 'text-anchor', styles) ?? 'start';
   const place = (at: Element): void => {
     const em = measure.fontSize(at);
     const x = attr(at, 'x');
@@ -1160,15 +1154,9 @@ function textRuns(
 ): Array<{ el: Element; box: Box }> {
   const out: Array<{ el: Element; box: Box }> = [];
   const pen = { x: 0, y: 0 };
-  const anchorOf = (at: Element): string => {
-    for (let up: AnyNode | null = at; up; up = up.parent) {
-      if (up instanceof Element) {
-        const a = attr(up, 'text-anchor');
-        if (a) return a;
-      }
-    }
-    return 'start';
-  };
+  const styles = measure.shape && ((at: Element) => measure.shape?.(at));
+  const anchorOf = (at: Element): string =>
+    styledProperty(at, 'text-anchor', styles) ?? 'start';
   const place = (at: Element): void => {
     const em = measure.fontSize(at);
     const x = attr(at, 'x');
@@ -1642,7 +1630,11 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
       up instanceof Element;
       up = up.parent
     ) {
-      const a = inheritedProperty(up, 'text-anchor');
+      const a = styledProperty(
+        up,
+        'text-anchor',
+        measure.shape && ((at) => measure.shape?.(at)),
+      );
       if (a) {
         anchor = a;
         break;

@@ -277,6 +277,7 @@ import {
   shapesMaskImage,
   svgImagePlace,
   blendsUnder,
+  textInherited,
 } from './svg.js';
 import type {
   DrawingCut,
@@ -20855,7 +20856,7 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
   const fill = paint(style.fill);
   const stroke = paint(style.stroke);
   const size = style.fontSize / scale;
-  const inherited = svgInherited(style);
+  const inherited = svgInherited(style) + textInherited(style, scale);
   const units = options.drawingUnits?.() ?? null;
   // cut past its box by `overflow-clip-margin`, which the drawing cannot
   // do: drawn uncut, under a clip of that edge (`drawingClip`)
