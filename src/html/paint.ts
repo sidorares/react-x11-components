@@ -2953,12 +2953,7 @@ function clipArea(
   const top = frameY(box) + options.originY;
   const right = left + box.width;
   const bottom = top + frameHeight(box);
-  const [t, r, b, l] = edgeInsets(box, style.backgroundClip);
-  const x = Math.round(left + l);
-  const y = Math.round(top + t);
-  const w = Math.round(right - r) - x;
-  const h = Math.round(bottom - b) - y;
-  if (!(w > 0 && h > 0)) return null;
+  let [t, r, b, l] = edgeInsets(box, style.backgroundClip);
   let corners = rounded
     ? cornersOf(
         style,
@@ -2966,6 +2961,15 @@ function clipArea(
         Math.round(bottom) - Math.round(top),
       )
     : null;
+  // and in from the edge where the border hides it
+  if (corners && !corners.shape && !(t || r || b || l)) {
+    if (hidesEdge(box, style)) t = r = b = l = 1;
+  }
+  const x = Math.round(left + l);
+  const y = Math.round(top + t);
+  const w = Math.round(right - r) - x;
+  const h = Math.round(bottom - b) - y;
+  if (!(w > 0 && h > 0)) return null;
   if (corners && (t || r || b || l)) {
     corners = spreadCorners(
       corners,
@@ -2978,6 +2982,33 @@ function clipArea(
     );
   }
   return clampArea(options, x, y, w, h, corners);
+}
+
+/**
+ * Whether a rounded box's border hides the edge of a background painted out
+ * to it: a solid, opaque one on every side, and two device pixels wide at
+ * least. The background then stops a pixel short, under the border, as
+ * browsers have it stop: both are smoothed over the same pixels at the
+ * corners, and what the border leaves of one is the page's and not the
+ * background's. A red image under a green border showed a red fringe round
+ * each corner (WPT's background-image-centered-with-border-radius).
+ */
+function hidesEdge(box: Frame, style: ComputedStyle): boolean {
+  if (style.borderImage.source || style.borderShape) return false;
+  const covers = (width: number, line: string, color: string | null): boolean =>
+    width >= 2 &&
+    line === 'solid' &&
+    (rgbaOf(inkColor(color ?? 'currentColor', style.color))?.[3] ?? 0) >= 1;
+  return (
+    covers(box.borderTop, style.borderTopStyle, style.borderTopColor) &&
+    covers(box.borderRight, style.borderRightStyle, style.borderRightColor) &&
+    covers(
+      box.borderBottom,
+      style.borderBottomStyle,
+      style.borderBottomColor,
+    ) &&
+    covers(box.borderLeft, style.borderLeftStyle, style.borderLeftColor)
+  );
 }
 
 /** What the background and border painters read of a box — which an
