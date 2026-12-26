@@ -1182,9 +1182,12 @@ scriptedTest(
     assert.ok(at >= 12 && at <= 12.5, `${at}`);
     // the audio is buffered to twenty seconds: the player says it got there,
     // and the clock waits there
+    // past the wait its `play()` told, with nothing appended yet
+    const waits = () => events(doc).filter((e) => e[0] === 'waiting');
+    const told = waits().length;
     await act(() => player.time(19.95));
-    await until(() => events(doc).some((e) => e[0] === 'waiting'), 3000);
-    const waited = events(doc).find((e) => e[0] === 'waiting');
+    await until(() => waits().length > told, 3000);
+    const waited = waits()[told];
     assert.ok(waited, JSON.stringify(events(doc).slice(-8)));
     assert.ok((waited[1] as number) <= 2, `ready ${waited[1]}`);
     const [held] = await now();
