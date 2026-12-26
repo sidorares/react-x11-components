@@ -10587,6 +10587,9 @@ A rule's `style` reads, sets and serializes them through it (`faceDeclarations` 
 `unicode-range` is read over the tokens a tokenizer makes of it (`urangesOf`, CSS Syntax 3, 7.1), never over its text: `u+0a` is an identifier and a dimension, `u+1e-20` a number in scientific notation, and a comment may stand between any two.
 The cascade loads faces by `parseFontFace`, which takes more than the grammar does.
 So **anything new a face is matched or loaded by is read in `parseFontFace`, and anything new a page reads of a rule goes through the grammar**, or the two come apart in what a page is told.
+`@font-palette-values` is one reader for both: `paletteValuesParts` is what `CSSFontPaletteValuesRule` says of a rule, and `paletteOfRule` makes the palette `Cascade.fontPaletteOf` finds for a style by its families, kept by the parsed rule, so that a cascade made again hands the same object on.
+A run is told from another by that object (`DocumentRun.palette`), and ntk keeps what it works out by it: **anything new that makes a palette makes one object a palette**, or every repaint resolves its colours again.
+It draws nothing until the floor's ntk has `palette` on a run (sidorares/ntk#605, for #593), which is a floor bump and nothing here.
 `@font-feature-values` is the same pair: the cascade sets text by `parseFeatureValues`, and `CSSFontFeatureValuesRule` reads, serializes and writes the rule by `css/feature-values-rule.ts`, which merges a type's blocks, a name keeping its first place and its last value, and writes the types in the CSSOM's order after `font-display`.
 A map's `set`, `delete` and `clear` write the rule again in its sheet (`replaceRule`), so the cascade reads what a page set.
 

@@ -231,6 +231,14 @@ export interface Stylesheet {
   }[];
   /** `@font-feature-values` rules, in order (`FeatureValuesRule`). */
   featureValues?: FeatureValuesRule[];
+  /** `@font-palette-values` rules (CSS Fonts 4, 9.2), in order: the name
+   *  and the descriptors as written, which `Cascade.fontPaletteOf` reads. */
+  paletteValues?: {
+    prelude: string;
+    declarations: Declaration[];
+    media: MediaCondition[][] | null;
+    layer: readonly number[] | null;
+  }[];
   /** `@keyframes` rules, in order (`KeyframesRule`). */
   keyframes?: KeyframesRule[];
   /** The custom properties its `@property` rules register, in order. */
@@ -1020,6 +1028,13 @@ export function parseStylesheet(
         } else if (name === 'font-feature-values' && at.block !== null) {
           const rule = parseFeatureValues(at.prelude, at.block);
           if (rule) (sheet.featureValues ??= []).push({ ...rule, layer });
+        } else if (name === 'font-palette-values' && at.block !== null) {
+          (sheet.paletteValues ??= []).push({
+            prelude: at.prelude,
+            declarations: parseDeclarations(at.block),
+            media,
+            layer,
+          });
         } else if (name === 'counter-style' && at.block !== null) {
           (sheet.counterStyles ??= []).push({
             prelude: at.prelude,
@@ -4934,7 +4949,7 @@ export function withoutQuotedGenerics(list: string): string {
 
 /** A family name as a face or a list keys it: marked where a string gave
  *  a generic family's name (`QUOTED_GENERIC`). */
-function keyedFamily(family: FamilyName): string {
+export function keyedFamily(family: FamilyName): string {
   return family.quoted && GENERIC_FAMILIES.has(family.name.toLowerCase())
     ? QUOTED_GENERIC + family.name
     : family.name;

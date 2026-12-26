@@ -4515,6 +4515,7 @@ function setsFonts(line: ComputedStyle, block: ComputedStyle): boolean {
     line.fontFeatureSettings !== block.fontFeatureSettings ||
     line.fontVariantEastAsian !== block.fontVariantEastAsian ||
     line.fontAlternateFeatures !== block.fontAlternateFeatures ||
+    line.fontPalette !== block.fontPalette ||
     line.textTransform !== block.textTransform
   );
 }

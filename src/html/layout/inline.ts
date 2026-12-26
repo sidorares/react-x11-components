@@ -34,7 +34,7 @@ import { codePointAtOffset, codeUnitOffsets } from '../../internal/text.js';
 import type { TextRun } from '../../richtext/index.js';
 import { autospaceFlags } from '../css/autospace.js';
 import { fadeColor } from '../css/color.js';
-import type { BoxShadow, ComputedStyle } from '../css/style.js';
+import type { BoxShadow, ComputedStyle, FontPalette } from '../css/style.js';
 import {
   CONTAIN_LAYOUT,
   copyStyle,
@@ -161,6 +161,10 @@ export interface DocumentRun extends TextRun {
   /** `font-optical-sizing: none`, which ntk takes as the run's own and
    *  sets no `opsz` from the size for; absent for `auto`. */
   opticalSizing?: 'none';
+  /** The palette a colour font's glyphs are drawn in (`font-palette`), one
+   *  object a palette, which the engine takes as it is; absent for a font's
+   *  own first. */
+  palette?: FontPalette;
   /** An oblique's angle, in degrees (`fontStyleAngle`), which a face's
    *  `slnt` axis is set at below the layout cache (`axes.ts`); absent for
    *  any other run, and for an `oblique` that says none, which is 14deg. */
@@ -10305,6 +10309,7 @@ export function runFor(
   if (style.fontUnsaidText['font-optical-sizing'] === 'none') {
     run.opticalSizing = 'none';
   }
+  if (style.fontPalette) run.palette = style.fontPalette;
   // and the language system the font shapes it in
   const language = languageSystemOf(style, el);
   if (language) run.language = language;

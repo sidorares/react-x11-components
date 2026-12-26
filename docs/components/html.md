@@ -10603,6 +10603,11 @@ has its header row at the left with the rows under it.
 - `font-kerning` and `font-feature-settings` (the font's own OpenType
   features: small capitals where the font has them, none synthesized; a
   setting may be a math function, rounded to an integer and held at nought)
+- `font-palette` and `@font-palette-values` (`base-palette`,
+  `override-colors`, by family, in layers and under `@media`): the colours a
+  colour font's glyphs are painted in, handed to the text engine with each
+  run as its `palette`, which an ntk that draws colour fonts paints `COLR`
+  version 0 layers in; `palette-mix()` is not read
 - `text-shadow` (any number, blurred or hard)
 - `line-height`
 - `font-variation-settings`, read back as an animation or a transition runs it

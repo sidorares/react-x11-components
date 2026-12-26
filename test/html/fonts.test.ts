@@ -237,6 +237,48 @@ test("a from-font aspect is the element's own font's, which its children inherit
   assert.deepStrictEqual(adjust('c'), own);
 });
 
+test("font-palette is the font's light or dark palette, or what @font-palette-values says for the first family that has one", async () => {
+  // CSS Fonts 4, 9: the run hands it to the text engine, which paints a
+  // colour font's layers in it
+  const { node } = await render(
+    '<style>@font-palette-values --p { font-family: B; base-palette: 1 }' +
+      '@font-palette-values --p { font-family: "A B", b; base-palette: 2; override-colors: 3 #00FF00, 7 rgb(0 0 255 / 50%) }' +
+      '@font-palette-values --p { font-family: C; base-palette: dark }' +
+      '@media (width < 1px) { @font-palette-values --p { font-family: C; base-palette: 9 } }' +
+      '@layer x { @font-palette-values --p { font-family: C; base-palette: 8 } }' +
+      '@font-palette-values --q { font-family: C; base-palette: 5 }' +
+      'div { font-palette: --p }</style>' +
+      '<p id="none" style="font-family: B">x</p>' +
+      '<p id="light" style="font-family: B; font-palette: light">x</p>' +
+      '<div id="b" style="font-family: serif, B">x<span id="in">y</span></div>' +
+      '<div id="ab" style="font-family: \'A B\'">x</div>' +
+      '<div id="c" style="font-family: C, B">x<i id="ci" style="font-family: B">y</i></div>' +
+      '<div id="d" style="font-family: D">x</div>' +
+      '<div id="q" style="font-family: C; font-palette: --q">x</div>',
+  );
+  const el = view(node);
+  const of = (id: string) =>
+    runFor('x', (boxOf(el, id) as unknown as { style: ComputedStyle }).style)
+      .palette;
+  assert.strictEqual(of('none'), undefined, "the font's own first");
+  assert.deepStrictEqual(of('light'), { base: 'light' });
+  const second = {
+    base: 2,
+    colors: { 3: '#00ff00', 7: 'rgba(0, 0, 255, 0.5)' },
+  };
+  assert.deepStrictEqual(of('b'), second, 'the last rule for the family');
+  assert.strictEqual(of('b'), of('in'), 'one object a palette');
+  assert.deepStrictEqual(of('ab'), second);
+  assert.deepStrictEqual(
+    of('c'),
+    { base: 'dark' },
+    'its media and layer asked',
+  );
+  assert.deepStrictEqual(of('ci'), second, "by the element's own families");
+  assert.strictEqual(of('d'), undefined, 'a name no rule gives this family');
+  assert.deepStrictEqual(of('q'), { base: 5 });
+});
+
 test('font-size-adjust holds each face a list sets text in to its own metric', () => {
   // CSS Fonts 5, 2.5 applies the value to each face used: a character only
   // a later family has is set at the size that makes that face's x-height

@@ -1160,6 +1160,10 @@ export interface ComputedStyle {
    *  since the text engine tells two runs' variations apart by identity
    *  (`variationSettingsOf`). */
   fontVariationSettings: Readonly<Record<string, number>> | null;
+  /** The palette a colour font's glyphs are drawn in, which `font-palette`
+   *  names, for the element's families (`Cascade.fontPaletteOf`); null for
+   *  `normal`. One object a palette, by which two runs are told apart. */
+  fontPalette: FontPalette | null;
   /** What each of those longhands computes to where its bit is set, by its
    *  name: what `getComputedStyle` reads (`unsaidText`). */
   fontUnsaidText: Readonly<Record<string, string>>;
@@ -2251,6 +2255,7 @@ export const INHERITED = [
   'fontAlternateFeatures',
   'fontUnsaid',
   'fontVariationSettings',
+  'fontPalette',
   'fontUnsaidText',
   'tabSize',
   'tabSizeIsLength',
@@ -2463,6 +2468,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     fontAlternateFeatures: '',
     fontUnsaid: 0,
     fontVariationSettings: null,
+    fontPalette: null,
     fontUnsaidText: NO_UNSAID,
     tabSize: 8,
     tabSizeIsLength: false,
@@ -2953,6 +2959,7 @@ export function inherit(
   out.fontAlternateFeatures = parent.fontAlternateFeatures;
   out.fontUnsaid = parent.fontUnsaid;
   out.fontVariationSettings = parent.fontVariationSettings;
+  out.fontPalette = parent.fontPalette;
   out.fontUnsaidText = parent.fontUnsaidText;
   out.tabSize = parent.tabSize;
   out.tabSizeIsLength = parent.tabSizeIsLength;
@@ -3351,6 +3358,7 @@ export const FIRST_LINE_INHERITED = [
   'fontVariantEastAsian',
   'fontVariantAlternates',
   'fontAlternateFeatures',
+  'fontPalette',
   'underline',
   'underlineStyle',
   'underlineThickness',
@@ -10674,6 +10682,18 @@ function alternatesText(value: string): string {
       return `${word.slice(0, at).toLowerCase()}(${names.join(',')})`;
     })
     .join(' ');
+}
+
+/**
+ * The colours a colour font's glyphs are drawn in (CSS Fonts 4, 9), as the
+ * text engine takes it on a run: the font's palette, by its index or as the
+ * one it has for a light or a dark background, and colours of a page's own
+ * in place of some of its entries. An engine that draws no colour font reads
+ * none of it.
+ */
+export interface FontPalette {
+  base?: number | 'light' | 'dark';
+  colors?: Record<number, string>;
 }
 
 /** The values a `@font-feature-values` rule gives a family's names, by the
