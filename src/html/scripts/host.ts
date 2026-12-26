@@ -7830,6 +7830,7 @@ export class DomHost {
       : null;
     let ox = 0;
     let oy = 0;
+    const start = doc;
     for (let depth = 0; depth < 16; depth++) {
       const frame = this._s.frameOf.get(doc);
       // a window's own document, a popup's, has its own viewport for the
@@ -7860,6 +7861,10 @@ export class DomHost {
               ? topHost._seams.handle
               : undefined))
       ) as (HtmlHandle & Partial<HandleInternals>) | undefined;
+      // the scroll margin reaches the frames and the scroll containers
+      // around the target as far as they are of one origin-domain with it
+      // (3.2.7; WPT's scroll-margin-propagation)
+      if (margin && !this._documentsOfOneDomain(start, parent)) margin = null;
       const at = parentView?.intersectionsOf?.([frame], null, margin)
         ?.targets[0];
       const style = parentView?.computedStyle(frame, null);
@@ -7890,16 +7895,19 @@ export class DomHost {
             px('padding-bottom'),
         ),
       };
-      shown =
-        shown && at.shown && !flat
-          ? meet(
-              meet(
-                { ...shown, x: shown.x + content.x, y: shown.y + content.y },
-                content,
-              ),
-              at.shown,
-            )
-          : null;
+      if (shown) {
+        shown = {
+          ...shown,
+          x: shown.x + content.x,
+          y: shown.y + content.y,
+        };
+        if (at.inside !== undefined) {
+          shown = at.inside && meet(shown, at.inside);
+        } else {
+          shown =
+            at.shown && !flat ? meet(meet(shown, content), at.shown) : null;
+        }
+      }
       ox += content.x;
       oy += content.y;
       if (top) {
@@ -7913,6 +7921,20 @@ export class DomHost {
       doc = parent;
     }
     return '';
+  }
+
+  /** Whether two documents of the page tree are of one origin-domain, in
+   *  whichever realms they run. */
+  private _documentsOfOneDomain(a: Document, b: Document): boolean {
+    if (a === b) return true;
+    const one = this._s.runs.get(a) as DomHost | undefined;
+    const other = this._s.runs.get(b) as DomHost | undefined;
+    if (one && other) return one.sameOriginDomainWith(other);
+    const origin = one?.origin ?? this._originOfDocument(a);
+    return (
+      origin !== 'null' &&
+      origin === (other?.origin ?? this._originOfDocument(b))
+    );
   }
 
   /** Whether what the page hears of its viewport waits: its `resize`, its
