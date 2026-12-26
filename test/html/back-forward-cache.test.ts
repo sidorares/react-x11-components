@@ -477,6 +477,30 @@ test('what a session keeps goes as its window leaves its group, since a slot in 
   }
 });
 
+test('a document kept from before its window opened another goes, and one loaded again at its entry finds that window by its name', async () => {
+  // WPT's rel-opener-prevents-browsing-context-group-change
+  const doc = await tab(
+    { 'a.html': page('a'), 'b.html': page('b') },
+    `${SITE}a.html`,
+    3,
+    undefined,
+    undefined,
+    undefined,
+    () => ({ popups: { unblocked: true, open: () => true } }),
+  );
+  await until(doc, 'a pageshow false 1');
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  assert.equal(doc.session.kept.length, 1);
+  doc.run('window.open("", "side").mark = "found";');
+  assert.equal(doc.session.kept.length, 0);
+  doc.logs.length = 0;
+  doc.run('history.back();');
+  await until(doc, 'a pageshow false 1');
+  doc.run('console.log("side " + window.open("", "side").mark);');
+  await until(doc, 'side found');
+});
+
 test('what a kept document plays is paused, in its tree and out of it, and told so as it is shown again', async () => {
   const doc = await tab(
     {
@@ -1305,6 +1329,34 @@ test('a kept document whose worker holds a lock is let go as another asks for it
   await until(doc, 'b got true');
   await settle();
   assert.deepEqual(doc.session.kept, []);
+});
+
+test('a kept document with a BroadcastChannel is let go as another posts to it, and one of another name leaves it kept', async () => {
+  // WPT's back-forward-cache/broadcastchannel/evict-on-message
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'window.c = new BroadcastChannel("news"); c.onmessage = function (e) { say("heard " + e.data); };',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+  );
+  await until(doc, 'a pageshow false 1');
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  assert.ok(doc.runnerAt(`${SITE}a.html`)?.engine.frozen);
+  doc.run('new BroadcastChannel("other").postMessage(1);');
+  await settle();
+  assert.equal(doc.session.kept.length, 1);
+  doc.run('new BroadcastChannel("news").postMessage(1);');
+  await settle();
+  assert.deepEqual(doc.session.kept, []);
+  doc.run('history.back();');
+  await until(doc, 'a loaded', 2);
+  assert.ok(!doc.logs.includes('a heard 1'), doc.logs.join('\n'));
 });
 
 test('a kept document holding a lock stays kept where another asks for a lock of another name', async () => {

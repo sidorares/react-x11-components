@@ -168,7 +168,8 @@ test('the background shorthand is its longhands, a layer at a time, and composes
     set('purple url("https://example.com/") repeat-x top left'),
     {
       'background-image': 'url("https://example.com/")',
-      'background-position': 'left top',
+      'background-position-x': 'left',
+      'background-position-y': 'top',
       'background-size': 'auto',
       'background-repeat': 'repeat-x',
       'background-attachment': 'scroll',
@@ -177,7 +178,8 @@ test('the background shorthand is its longhands, a layer at a time, and composes
       'background-color': 'purple',
     },
   );
-  assert.equal(set('no-repeat 12px')['background-position'], '12px center');
+  assert.equal(set('no-repeat 12px')['background-position-x'], '12px');
+  assert.equal(set('no-repeat 12px')['background-position-y'], 'center');
   assert.equal(set('border-area')['background-origin'], 'border-box');
   assert.equal(set('border-area')['background-clip'], 'border-area');
   assert.equal(
@@ -217,6 +219,33 @@ test('the background shorthand is its longhands, a layer at a time, and composes
     ),
     '',
   );
+});
+
+test('background-position is its two axes, a side and its offset one of them, and composes back from them', () => {
+  // CSS Backgrounds 4, 2.4 (WPT's css/cssom/style-background-position-
+  // longhands)
+  const set = (value: string) =>
+    expandShorthand('background-position', value)?.map(([, v]) => v);
+  assert.deepEqual(set('left 10px top 20px'), ['left 10px', 'top 20px']);
+  assert.deepEqual(set('top'), ['center', 'top']);
+  assert.deepEqual(set('center top 10px'), ['center', 'top 10px']);
+  assert.deepEqual(set('right 1px center, 3px'), [
+    'right 1px, 3px',
+    'center, center',
+  ]);
+  assert.deepEqual(set('inherit'), ['inherit', 'inherit']);
+  assert.equal(set('red'), undefined);
+  const back = (x: string | null, y: string | null) =>
+    composeShorthand('background-position', (n) => (n.endsWith('x') ? x : y));
+  assert.equal(back('10px', '20px'), '10px 20px');
+  assert.equal(back('right 10px', '20px'), 'right 10px top 20px');
+  assert.equal(back('center', 'bottom 1px'), 'center bottom 1px');
+  assert.equal(back('1px, 2px', 'top, bottom'), '1px top, 2px bottom');
+  // what one position cannot say is none
+  assert.equal(back('1px, 2px', 'top'), '');
+  assert.equal(back('x-start 1px', 'top'), '');
+  assert.equal(back('inherit', 'top'), '');
+  assert.equal(back('1px', null), '');
 });
 
 test('a -webkit- gradient is read as the gradient it draws, its keywords where it starts and its angle from the right (the Compat Standard)', async () => {
