@@ -74,8 +74,10 @@ export const DRIVER = `(function () {
   var internal = window.test_driver_internal;
   if (!internal) return;
   function post(what, body) {
-    // from the document's own address, which a page's <base> moves nothing of
-    return fetch(new URL('/__testdriver__/' + what, location.href).href, { method: 'POST', body: JSON.stringify(body || {}) })
+    // from the document's own address, which a page's <base> moves nothing of,
+    // and in a srcdoc frame, whose address no path resolves against, its base
+    var at = location.protocol === 'about:' ? document.baseURI : location.href;
+    return fetch(new URL('/__testdriver__/' + what, at).href, { method: 'POST', body: JSON.stringify(body || {}) })
       .then(function (r) { return r.text(); })
       .then(function (t) { var o = JSON.parse(t || '{}'); if (o.error) throw new Error(o.error); return o; });
   }
