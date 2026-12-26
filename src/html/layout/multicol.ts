@@ -2548,10 +2548,32 @@ function fill(
 }
 
 /** The lines of a block that a line is among, in order: the groups about
- *  it that are lines of its block, past the room between them. */
+ *  it that are lines of its block, past the room between them — and those of
+ *  the paragraph it is of, where a block in an inline box broke that
+ *  (`brokenParagraph`), past the blocks. */
 function linesAbout(groups: Group[], i: number): number[] {
   const block = groups[i].block;
   const run = [i];
+  const pieces = block && brokenParagraph(block);
+  if (pieces) {
+    let at = block;
+    for (let k = i - 1; k >= 0; k -= 1) {
+      const { block: of, sliced } = groups[k];
+      if (of && pieces.includes(of)) {
+        at = of;
+        if (!sliced) run.unshift(k);
+      } else if (at === pieces[0]) break;
+    }
+    at = block;
+    for (let k = i + 1; k < groups.length; k += 1) {
+      const { block: of, sliced } = groups[k];
+      if (of && pieces.includes(of)) {
+        at = of;
+        if (!sliced) run.push(k);
+      } else if (at === pieces[pieces.length - 1]) break;
+    }
+    return run;
+  }
   for (let k = i - 1; k >= 0 && groups[k].block === block; k -= 1) {
     if (!groups[k].sliced) run.unshift(k);
   }
@@ -2559,6 +2581,36 @@ function linesAbout(groups: Group[], i: number): number[] {
     if (!groups[k].sliced) run.push(k);
   }
   return run;
+}
+
+/**
+ * The anonymous blocks the lines of one paragraph are in, in order, where a
+ * block in an inline box broke it in two or more (CSS 2.1 9.2.1.1); null for
+ * a block that is no piece of one. Its lines are one paragraph's to
+ * `orphans` and `widows`, as Blink and Gecko count them: one line after the
+ * block, at a column's foot, has the ones before it for company. Counted a
+ * piece at a time, both lines after it went to the next column (WPT's
+ * css-position/position-absolute-in-inline-007b).
+ */
+function brokenParagraph(block: Box): Box[] | null {
+  const siblings = block.parent?.children;
+  if (block.el || block.pseudo || !siblings) return null;
+  const pieces = [block];
+  const at = siblings.indexOf(block);
+  for (const step of [-1, 1]) {
+    let past = false;
+    for (let i = at + step; i >= 0 && i < siblings.length; i += step) {
+      const next = siblings[i];
+      if (next.outOfFlow) continue;
+      if (BROKEN_BY.has(next)) past = true;
+      else if (past && !next.el && !next.pseudo && next.lines?.length) {
+        past = false;
+        if (step < 0) pieces.unshift(next);
+        else pieces.push(next);
+      } else break;
+    }
+  }
+  return pieces.length > 1 ? pieces : null;
 }
 
 /**

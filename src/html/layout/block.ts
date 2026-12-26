@@ -15292,6 +15292,19 @@ function startsOutOfFlow(inline: Box): boolean {
   return false;
 }
 
+/** How far columns moved a line of `block` from where the strip had it: by
+ *  itself, where they cut the block, or with the block, which they moved
+ *  whole to a later column and noted no line of. */
+function columnShiftOf(
+  line: LineBox,
+  block: Box,
+): { dx: number; dy: number } | undefined {
+  const own = stripShiftOf(line);
+  if (own) return own;
+  const strip = stripOf(block);
+  return strip ? { dx: block.x - strip.x, dy: block.y - strip.y } : undefined;
+}
+
 function inlineContainingBlock(
   inline: Box,
   box: Box,
@@ -15319,7 +15332,7 @@ function inlineContainingBlock(
     // positioned in the inline box is laid out against the strip, and cut
     // into the columns after (CSS Position 3, 4.2; WPT's
     // css-break/out-of-flow-in-multicolumn-048)
-    const moved = columned.any ? stripShiftOf(line) : undefined;
+    const moved = columned.any ? columnShiftOf(line, block!) : undefined;
     const rect = {
       x: span[0] - (moved?.dx ?? 0),
       y: top - (moved?.dy ?? 0),
@@ -15349,7 +15362,7 @@ function inlineContainingBlock(
     // only a line before the one the first fragment is on
     const line =
       at >= 0 && at < block.lines.indexOf(firstLine!) ? block.lines[at] : null;
-    const moved = line && columned.any ? stripShiftOf(line) : undefined;
+    const moved = line && columned.any ? columnShiftOf(line, block) : undefined;
     if (line) {
       const x = Math.min(caretX(line, start, false), line.x + line.width);
       const [top, bottom] = fragmentRow(line, inline, face, false);
@@ -15368,7 +15381,7 @@ function inlineContainingBlock(
     const x = strip ? strip.fromX + strip.x : at ? at.from.x + at.x : 0;
     const y = strip ? strip.fromY + strip.y : at ? at.from.y + at.y : 0;
     const dyOf = (l: LineBox) =>
-      columned.any ? (stripShiftOf(l)?.dy ?? 0) : 0;
+      columned.any ? (columnShiftOf(l, block!)?.dy ?? 0) : 0;
     const line = block?.lines?.find(
       (l) => l.y - dyOf(l) <= y && y < l.y - dyOf(l) + l.height,
     );
@@ -15436,7 +15449,7 @@ function brokenContainingBlock(
       const span = spanOn(line, piece);
       if (!span) continue;
       const [top, bottom] = fragmentRow(line, piece, face, false);
-      const moved = columned.any ? stripShiftOf(line) : undefined;
+      const moved = columned.any ? columnShiftOf(line, block!) : undefined;
       out.push({
         x: span[0] - (moved?.dx ?? 0),
         y: top - (moved?.dy ?? 0),
