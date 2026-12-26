@@ -336,6 +336,7 @@ import {
   NO_SNAP_ALIGN,
   copyStyle,
   inherit,
+  isItemStyle,
   physicalDeclarations,
   preferredSchemeOf,
   sameComputedOverflow,
@@ -5396,10 +5397,9 @@ export class HtmlViewNode extends Node {
       // what a style names that a browser asks for as it is computed: a
       // list image on what is no list item (WPT's fetch/metadata
       // css-images); a cursor's are `_cursorsAsked`'s
-      const list =
-        box.style.display === 'list-item'
-          ? null
-          : urlOf(box.style.listStyleImage);
+      const list = isItemStyle(box.style)
+        ? null
+        : urlOf(box.style.listStyleImage);
       if (list !== null) {
         this._resources.request({ url: list, kind: 'image', element }, true);
       }
