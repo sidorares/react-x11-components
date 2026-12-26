@@ -1199,12 +1199,12 @@ scripted(
       React.createElement(Html, {
         key: name,
         source:
-          `<!doctype html><head>${policy}<style>` +
+          `<!doctype html><head>${policy}<script>` +
+          `document.addEventListener('securitypolicyviolation', function (e) {` +
+          `console.log('${name} refused', e.violatedDirective); });</script><style>` +
           `@font-face { font-family: Shared; src: url(https://example.test/shared.ttf); }` +
           `body { font-family: Shared, sans-serif; }</style></head><body>text` +
-          `<script>document.addEventListener('securitypolicyviolation', function (e) {` +
-          `console.log('${name} refused', e.violatedDirective); });` +
-          `document.fonts.ready.then(function () { document.fonts.forEach(function (f) {` +
+          `<script>document.fonts.ready.then(function () { document.fonts.forEach(function (f) {` +
           `console.log('${name}', f.status); }); });</script></body>`,
         partial: false,
         baseUrl: PAGE_URL,
