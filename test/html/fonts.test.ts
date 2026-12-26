@@ -2,7 +2,8 @@
 // asked for.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { act, cleanup, renderX11, screen } from 'react-x11/test';
+import { readFileSync } from 'node:fs';
+import { act, cleanup, renderX11, screen, waitFor } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
 import {
@@ -224,6 +225,65 @@ metric(
   },
 );
 
+metric(
+  'a line is held open by the first font of the inline box its text is in, whatever font the text falls back to',
+  async () => {
+    // CSS 2.1 10.8.1, as Blink and Gecko have it (WPT's size-adjust-unicode-
+    // range-system-fallback): the face is three ems tall and has no letter
+    const mono = new Uint8Array(readFileSync(FONTS!.monospace));
+    const { node } = await render(
+      '<style>@font-face { font-family: Tall; src: url(tall.ttf);' +
+        ' unicode-range: U+20; ascent-override: 300%; descent-override: 100%; line-gap-override: 0% }' +
+        ' div { font: 20px serif } span { font-family: Tall, serif }</style>' +
+        '<div id="plain">x</div><div id="in"><span id="s">x</span></div>' +
+        '<div id="nested"><span><b style="font: 10px serif">x</b></span></div>' +
+        '<div id="set"><span style="line-height: 20px">x</span></div>',
+      200,
+      {
+        baseUrl: 'https://example.test/',
+        onResource: ({ kind }: { kind: string }) =>
+          kind === 'font' ? { kind: 'font', bytes: mono } : null,
+      },
+    );
+    const el = view(node);
+    const height = (id: string) =>
+      (boxOf(el, id) as unknown as { height: number }).height;
+    await waitFor(() =>
+      assert.ok(Math.abs(height('in') - 80) <= 1, `a span's: ${height('in')}`),
+    );
+    assert.ok(Math.abs(height('nested') - 80) <= 1, `${height('nested')}`);
+    assert.ok(height('plain') < 30, `no span: ${height('plain')}`);
+    // a line height of its own says how tall the box is: 60 above the
+    // baseline and 20 below less 30 either side, and the block's descent
+    assert.ok(Math.abs(height('set') - 35) < 2, `${height('set')}`);
+  },
+);
+
+metric(
+  "a normal line height is the font's at the size font-size-adjust sets it, and a number the computed size's",
+  async () => {
+    // Blink, Gecko and WebKit read it off the primary font, which is the
+    // adjusted one (WPT's font-size-adjust-ic-height): read at the computed
+    // size, text adjusted smaller stood in a line of the size it was not
+    const { node } = await render(
+      '<style>div { font: 100px serif } .s { font-size-adjust: ic-height 0.5 }' +
+        ' .t { font-size-adjust: ic-height 2 }</style>' +
+        '<div id="a">x</div><div id="s" class="s">x</div><div id="t" class="t">x</div>' +
+        '<div id="n" class="s" style="line-height: 1.5">x</div>' +
+        '<div id="lh" class="s" style="width: 1lh">x</div>',
+    );
+    const el = view(node);
+    const box = (id: string) =>
+      boxOf(el, id) as unknown as { width: number; height: number };
+    const own = box('a').height;
+    assert.ok(own > 100, `a line of the font's: ${own}`);
+    assert.ok(Math.abs(box('s').height - own / 2) <= 1, `${box('s').height}`);
+    assert.ok(Math.abs(box('t').height - own * 2) <= 1, `${box('t').height}`);
+    assert.strictEqual(box('n').height, 150);
+    assert.ok(Math.abs(box('lh').width - own / 2) <= 1, `${box('lh').width}`);
+  },
+);
+
 test("a from-font aspect is the element's own font's, which its children inherit", async () => {
   const { node } = await render(
     '<div id="p" style="font: 100px serif; font-size-adjust: from-font">' +
@@ -313,6 +373,62 @@ test('font-size-adjust holds each face a list sets text in to its own metric', (
   assert.strictEqual(x.size, 100);
   assert.strictEqual(a.family, 'b, c');
   assert.ok(Math.abs((a.size as number) - 200) < 1e-9, `${a.size}`);
+});
+
+test("a size-adjust scales the characters its own face draws, and none of the list's others or the engine's fallback", () => {
+  // CSS Fonts 5, 4.11 (WPT's size-adjust-unicode-range-system-fallback): a
+  // run was scaled whole, by its first face's rule
+  const has: Record<string, string> = { a: 'x ', b: 'A', c: 'Z' };
+  const seen: { text: string; family?: string; size?: number }[][] = [];
+  const engine = {
+    layout(content: (typeof seen)[number]) {
+      seen.push(
+        content.map(({ text, family, size }) => ({ text, family, size })),
+      );
+      return { lines: [], width: 0, height: 0 };
+    },
+    match(list: string) {
+      const family = list.split(',')[0].trim();
+      return {
+        hasGlyph: (point: number) =>
+          has[family].includes(String.fromCodePoint(point)),
+      };
+    },
+  } as unknown as FontsLike;
+  const scaled = (family: string) => ({
+    family,
+    variations: null,
+    metrics: { scale: 1.5, ascent: null, descent: null, lineGap: null },
+  });
+  const laid = fontAxes(engine, {
+    active: true,
+    ranged: false,
+    setting: ((list: string) =>
+      list.startsWith('b') ? scaled(list) : null) as never,
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+    unscaled: (list: string) =>
+      list.includes('b') ? list.replace(/b(?:, )?/, '') || 'other' : null,
+  });
+  laid.layout([{ text: 'x AxZ\nZ?x', family: 'a, b, c', size: 100 }], {}, {});
+  assert.deepStrictEqual(seen[0], [
+    { text: 'x ', family: 'a, b, c', size: 100 },
+    { text: 'A', family: 'b, c', size: 150 },
+    { text: 'x', family: 'a, b, c', size: 100 },
+    // a line feed is in no face, and stays in its text's
+    { text: 'Z\nZ', family: 'c', size: 100 },
+    { text: '?', family: 'a, c', size: 100 },
+    { text: 'x', family: 'a, b, c', size: 100 },
+  ]);
+  // the scaled face first, and nothing else in the list
+  laid.layout([{ text: 'A?', family: 'b', size: 100 }], {}, {});
+  assert.deepStrictEqual(seen[1], [
+    { text: 'A', family: 'b', size: 150 },
+    { text: '?', family: 'other', size: 100 },
+  ]);
+  // and a list with no scaled face is handed on as it was
+  laid.layout([{ text: 'xZ', family: 'a, c', size: 100 }], {}, {});
+  assert.deepStrictEqual(seen[2], [{ text: 'xZ', family: 'a, c', size: 100 }]);
 });
 
 test('font-stretch is a percentage, inherited, and the font shorthand sets its keywords', async () => {
@@ -1123,6 +1239,60 @@ test("a variable face whose rule names no weight is set across its file's weight
     { wght: 400 },
     'a weight the rule names holds it',
   );
+});
+
+test("no bold is made of a face declared at a lighter weight under font-synthesis: none, which holds it at its rule's", async () => {
+  // WPT's matching/style-ranges-over-weight-direction: with nothing to make
+  // a bold of, the engine was left to move the axis past the rule
+  const { variationsOf } = await import('../../src/html/fonts.js');
+  const rule = parseStylesheet(
+    '@font-face { font-family: f; src: url(f.ttf); font-weight: 500 }',
+  ).fontFaces![0];
+  const face = {
+    rule,
+    state: 'ready',
+    local: null,
+    wght: [100, 1000],
+    wdth: null,
+    slnt: null,
+    ital: false,
+  } as never;
+  const at = (emboldens: boolean) =>
+    variationsOf(face, 700, 100, false, null, emboldens);
+  assert.strictEqual(at(true), null, "the engine's to make");
+  assert.deepStrictEqual(at(false), { wght: 500 });
+
+  // and the run says so to what sets the face, in a style that asks for none
+  const { runFor } = await import('../../src/html/layout/inline.js');
+  const { node } = await render(
+    '<b id="a">x</b><b id="n" style="font-synthesis: none">x<i id="i">y</i></b>' +
+      '<b id="s" style="font-synthesis: style">x</b>' +
+      '<b id="w" style="font-synthesis: weight">x</b>',
+  );
+  const el = view(node);
+  const run = (id: string) =>
+    runFor('x', (boxOf(el, id) as unknown as { style: ComputedStyle }).style);
+  assert.deepStrictEqual(
+    ['a', 'n', 'i', 's', 'w'].map((id) => run(id).synthesizesBold),
+    [undefined, false, false, false, undefined],
+  );
+  const asked: unknown[] = [];
+  const engine = {
+    layout: () => ({ lines: [], width: 0, height: 0 }),
+    match: () => ({ metrics: () => ({ ascent: 1, descent: 0 }) }),
+  } as unknown as FontsLike;
+  const laid = fontAxes(engine, {
+    active: true,
+    ranged: false,
+    setting: (...args) => {
+      asked.push(args[5]);
+      return null;
+    },
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+  });
+  laid.layout([run('a'), run('n')], {}, {});
+  assert.deepStrictEqual(asked, [true, false]);
 });
 
 test("an oblique sets a face's slnt axis at its angle held to the rule, an italic its ital axis, and the rule's font-variation-settings goes over both", async () => {

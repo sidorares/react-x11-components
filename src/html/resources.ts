@@ -47,7 +47,6 @@ import {
   headerSize,
 } from './image-header.js';
 import type { ExifResolution } from './image-header.js';
-import { preloadKind } from './dom.js';
 import { CORS_MARK, corsOfKey } from './url.js';
 import { sriMatches } from './sri.js';
 import type { UrlResolver } from './url.js';
@@ -319,14 +318,8 @@ export type MediaAnswer<K extends PlayerKind = PlayerKind> =
 /** Where a video request is (`MediaAnswer`). */
 export type VideoAnswer = MediaAnswer<'video'>;
 
-/** Whether what asks is a `<link rel=preload>`. */
-const isPreloadLink = (el: Element | null | undefined): boolean =>
-  !!el && el.name === 'link' && preloadKind(el) !== null;
-
 interface Entry {
   state: 'pending' | 'ready' | 'failed';
-  /** Asked for by `<link rel=preload>`s alone, and taken by nothing yet. */
-  preload?: boolean;
   /** What it was first asked for as. */
   asked?: ResourceRequest['kind'];
   /** A stylesheet's own URL, after redirects, as the host said it. */
@@ -340,6 +333,9 @@ interface Entry {
   bytes?: Uint8Array;
   charset?: string;
   decoded?: { fallbacks: string; sheet: DecodedStylesheet };
+  /** Whether it is the document a `<use>` names an element of
+   *  (`ResourceRequest.markup`). */
+  markup?: true;
   /** An ntk `Image`, or an `SvgDrawing`. */
   image?: unknown;
   /** A GIF of more than one frame: `image` is its first. */
@@ -362,6 +358,9 @@ interface Entry {
   /** Whether only a lazy image has asked for it, which holds no `load`
    *  (`request`'s `lazily`). */
   lazily?: boolean;
+  /** Only a `<link rel=preload>` asked for it, which holds no `load`: true
+   *  until something that shows or reads it does (`request`). */
+  preload?: boolean;
   /** An image whose element went on to another source before it came,
    *  which holds no `load` any more (HTML's "abort the image request")
    *  until something asks for it again (`abandon`). */
@@ -490,11 +489,17 @@ export class ResourceStore {
 
   /** How many of the requests the document's `load` waits for are on their
    *  way: asked for, and neither answered nor failed, an image's decode
-   *  included. A lazy image holds no `load` (HTML's "delay load event"). */
+   *  included. A lazy image holds no `load` (HTML's "delay load event"), and
+   *  nor does a preload nothing has asked for since (4.6.7.12). */
   get pending(): number {
     let n = 0;
     for (const entry of this._entries.values()) {
-      if (entry.state === 'pending' && !entry.lazily && !entry.abandoned) {
+      if (
+        entry.state === 'pending' &&
+        !entry.lazily &&
+        !entry.preload &&
+        !entry.abandoned
+      ) {
         n += 1;
       }
     }
@@ -537,29 +542,34 @@ export class ResourceStore {
    *  changes no box; or only preloads it, a sheet's `<link rel=preload>`,
    *  and its arrival changes nothing. Asked for again by what lays it out,
    *  it does. `late` is asked for after the boxes were built, so an answer
-   *  as it is asked is told as a late one is; and `'lazily'`, by a lazy
-   *  image, which holds no `load`, until something else asks for it.
+   *  as it is asked is told as a late one is; `'lazily'`, by a lazy image,
+   *  which holds no `load`, until something else asks for it; and
+   *  `'preload'`, by a `<link rel=preload>`, which holds none either, though
+   *  it is asked for with the markup and is late in nothing.
    */
   request(
     request: ResourceRequest,
     paintOnly = false,
-    late: boolean | 'lazily' = false,
+    how: boolean | 'lazily' | 'preload' = false,
   ): void {
     if (this._destroyed || !request.url) return;
     const url = this._key(request.url);
-    const lazily = late === 'lazily';
-    const preloads = isPreloadLink(request.element);
+    const lazily = how === 'lazily';
+    const preload = how === 'preload';
+    const late = !!how && !preload;
     let known = this._entries.get(url);
-    if (known?.preload && !preloads) {
-      known.preload = false;
-      if (this.takesPreload?.(corsOfKey(url).url, request) === false) {
-        this._entries.delete(url);
-        known = undefined;
-      }
+    if (
+      known?.preload &&
+      !preload &&
+      this.takesPreload?.(corsOfKey(url).url, request) === false
+    ) {
+      this._entries.delete(url);
+      known = undefined;
     }
     if (known) {
       if (!paintOnly) known.layout = true;
       if (!lazily) known.lazily = false;
+      if (!preload) known.preload = false;
       known.abandoned = false;
       if (!request.speculative) {
         known.quiet = false;
@@ -574,9 +584,10 @@ export class ResourceStore {
       asked: request.kind,
       layout: !paintOnly || this._expected.has(url),
       lazily,
+      preload,
       quiet: !!request.speculative,
       paints: paintOnly && request.kind === 'image',
-      ...(preloads && { preload: true }),
+      ...(request.markup && { markup: true as const }),
       ...(request.speculative && { taken: { by: false } }),
     };
     if (!request.speculative) notePainter(entry, request.element);
@@ -600,12 +611,12 @@ export class ResourceStore {
             },
       );
     } catch {
-      this._fail(url, entry, !!late);
+      this._fail(url, entry, late);
       if (late) this._done(url);
       return;
     }
     if (!answer) {
-      this._fail(url, entry, !!late);
+      this._fail(url, entry, late);
       if (late) this._done(url);
       return;
     }
@@ -744,6 +755,7 @@ export class ResourceStore {
     const svg = svgFromBytes(
       result.bytes,
       fragmentOf(landed || corsOfKey(url).url),
+      entry.markup,
     );
     if (svg) {
       const take = (): void => {
