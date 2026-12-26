@@ -6708,7 +6708,9 @@ only in the blocks `STROKED_TEXT` names. Two things are load-bearing.
 And **the stroke is snapped to pixels as ntk snaps the glyph**
 (`PLACED_ON_PIXELS`, `gridShift`), or it is up to half a pixel off the fill.
 An engine whose runs carry no glyphs has the stroke made of the layout's
-`coverage` as a picture (`strokePicture`), kept by the layout, and
+`coverage` as a picture (`strokePicture`, over `strokeCoverage` in
+`text-stroke.ts`, whose distances are exact to a fraction of a pixel where the
+labels' `distanceField` steps), kept by the layout, and
 `strokeOutlinesOn(false)` sends ntk's that way for a test to hold the two
 together.
 

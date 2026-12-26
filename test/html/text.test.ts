@@ -12,6 +12,7 @@ import {
 } from '../../src/html/layout/inline.js';
 import { prettyBreaks } from '../../src/html/layout/pretty.js';
 import { strokeOutlinesOn } from '../../src/html/paint.js';
+import { strokeCoverage } from '../../src/html/text-stroke.js';
 import type {
   PrettyLine,
   PrettySetting,
@@ -1736,12 +1737,38 @@ metric(
     assert.ok(outlined.ink > 2000 && outlined.red > 200, `${outlined.ink}`);
     const near = (a: number, b: number, by: number, what: string) =>
       assert.ok(Math.abs(a - b) <= by, `${what}: ${a} and ${b}`);
-    near(covered.ink, outlined.ink, outlined.ink * 0.04, 'ink');
-    near(covered.red, outlined.red, outlined.red * 0.08, 'red');
+    near(covered.ink, outlined.ink, outlined.ink * 0.03, 'ink');
+    near(covered.red, outlined.red, outlined.red * 0.05, 'red');
     const top = (rows: number[]) => rows.findIndex((ink) => ink > 3);
     near(top(covered.rows), top(outlined.rows), 1, 'the first row');
   },
 );
+
+test('a stroke made of what a shape covers is as wide as it says along an edge anywhere in a pixel', () => {
+  // a half plane from `edge` on, a row of it: what each pixel has of the
+  // line is what the line covers of it
+  const wide = (edge: number, stroke: number) => {
+    const row = Array.from({ length: 24 }, (_, x) =>
+      Math.round(255 * Math.min(1, Math.max(0, x + 1 - edge))),
+    );
+    const shape = Uint8Array.from([row, row, row].flat());
+    const line = strokeCoverage(shape, 24, 3, stroke).slice(24, 48);
+    const of = (x: number) =>
+      Math.max(
+        0,
+        Math.min(x + 1, edge + stroke / 2) - Math.max(x, edge - stroke / 2),
+      );
+    for (let x = 0; x < 24; x += 1) {
+      assert.ok(
+        Math.abs(line[x] / 255 - of(x)) < 0.02,
+        `${stroke} wide at ${edge}, pixel ${x}: ${line[x] / 255}, not ${of(x)}`,
+      );
+    }
+  };
+  for (const edge of [10, 10.25, 10.5, 10.9]) {
+    for (const stroke of [1, 2, 3.5, 6]) wide(edge, stroke);
+  }
+});
 
 test('-webkit-text-stroke is its width and its colour, inherited, and no width below nothing', async () => {
   const { node } = await render(

@@ -310,7 +310,7 @@ import type { ColourFilter, FilterFunction, FilterStep } from './css/filter.js';
 import { MATH_GLYPH_DRAWN, MATH_MARKS, mathml } from './layout/math-boxes.js';
 import type { FilterStore, Filtered } from './filters.js';
 import { runsGraph } from './filters.js';
-import { distanceField, SDF_CUTOFF, SDF_EDGE } from '../internal/sdf.js';
+import { strokeCoverage } from './text-stroke.js';
 import {
   compileFilter,
   feImagePixels,
@@ -23493,15 +23493,13 @@ export function strokeOutlinesOn(on: boolean): void {
   strokesByOutline = on;
 }
 
-/** How far each pixel of a layout is from its glyphs' edge
- *  (`distanceField`), as far as a stroke `radius` was worked out for
- *  reaches, with `pad` pixels round the layout. */
+/** How much of each pixel of a layout a stroke covers (`strokeCoverage`),
+ *  with `pad` pixels round the layout for what of it is past the glyphs. */
 interface StrokeField {
   data: Uint8Array;
   width: number;
   height: number;
   pad: number;
-  radius: number;
 }
 
 /** Each layout's fields, by the stroke's width, and the pictures made of
@@ -23537,14 +23535,11 @@ function strokeField(
         : null;
     if (covered) {
       const { width, height, data } = covered;
-      // far enough into a glyph for the half of the stroke that is there
-      const radius = (stroke / 2 + 1) / SDF_CUTOFF;
       field = {
-        data: distanceField(data, width, height, radius, 1, 0),
+        data: strokeCoverage(data, width, height, stroke),
         width,
         height,
         pad,
-        radius,
       };
     }
     fields.set(stroke, field);
@@ -23575,7 +23570,7 @@ function strokePicture(
   if (kept) return kept;
   const field = strokeField(layout, stroke);
   if (!field) return null;
-  const { data, width, height, pad, radius } = field;
+  const { data, width, height, pad } = field;
   const x0 = line.x + run.x;
   const x1 = x0 + run.width;
   const meets = (x: number): boolean =>
@@ -23597,13 +23592,6 @@ function strokePicture(
   const h = below - above;
   if (w <= 0 || h <= 0) return null;
   const [r, g, b, a] = rgbaOf(color) ?? [0, 0, 0, 1];
-  // how much a stroke covers of a pixel at each distance a byte says
-  const alphas = new Uint8ClampedArray(256);
-  for (let byte = 0; byte < 256; byte += 1) {
-    const d = (SDF_EDGE - byte / 255) * radius;
-    const over = Math.min(d + 0.5, stroke / 2) - Math.max(d - 0.5, -stroke / 2);
-    alphas[byte] = Math.max(0, over) * a * 255;
-  }
   const pixels = new Uint8ClampedArray(w * h * 4);
   for (let y = 0, o = 0; y < h; y += 1) {
     let i = (above + y) * width + from;
@@ -23611,7 +23599,7 @@ function strokePicture(
       pixels[o] = r * 255;
       pixels[o + 1] = g * 255;
       pixels[o + 2] = b * 255;
-      pixels[o + 3] = alphas[data[i]];
+      pixels[o + 3] = data[i] * a;
     }
   }
   const drawn = {
