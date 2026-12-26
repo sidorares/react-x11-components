@@ -11597,7 +11597,8 @@ export class HtmlViewNode extends Node {
     this._disarmFrame();
     this._resources.destroy();
     this._webFonts.destroy();
-    this._source.destroy();
+    // a frame's own parse goes on for the view that takes this one's place
+    if (parseOf(this._source.document) !== this._source) this._source.destroy();
     this._shadowCache?.destroy();
     this._shadowCache = null;
     this._drawings?.destroy();
