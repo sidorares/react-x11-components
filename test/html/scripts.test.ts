@@ -28102,51 +28102,6 @@ metric(
   },
 );
 
-test('an animation that is current is a stacking context by what it sets, and which one is goes by the way it plays', async () => {
-  // Web Animations 1, 4.5.4 and 5.6, and WPT's
-  // web-animations/animation-model/side-effects-of-animations-current and
-  // -none: in each case a positioned box before the target is over it but
-  // where the target is a stacking context
-  const cases = [
-    ['before its start', 0.5, 1],
-    ['before it, backwards', 0.5, -1],
-    ['past its end', 2.5, 1],
-    ['past it, backwards', 2.5, -1],
-  ] as const;
-  const doc = await hosted(
-    '<style>body { margin: 0 } .t { position: relative; width: 50px; height: 10px }' +
-      ' .t div { width: 100%; height: 100% } .under { position: absolute }</style>' +
-      cases
-        .map(
-          () =>
-            '<div class="t"><div class="under"></div><div class="on"></div></div>',
-        )
-        .join('') +
-      '<p id="out"></p><script>' +
-      `var cases = ${JSON.stringify(cases)}, K = 1e6;` +
-      'onload = async function () {' +
-      '  var on = document.querySelectorAll(".on");' +
-      '  await Promise.all(cases.map(function (c, i) {' +
-      '    var a = on[i].animate([{ opacity: 1 }, { opacity: 1 }], { duration: K, delay: K, endDelay: K });' +
-      '    a.currentTime = c[1] * K; a.playbackRate = c[2]; return a.ready; }));' +
-      '  await new Promise(function (ok) { requestAnimationFrame(function () { requestAnimationFrame(ok); }); });' +
-      '  document.getElementById("out").textContent = cases.map(function (c, i) {' +
-      '    var r = on[i].getBoundingClientRect();' +
-      '    return c[0] + ": " + document.elementFromPoint(r.left + 5, r.top + 5).className; }).join("|"); };' +
-      '</script>',
-  );
-  assert.deepEqual(
-    (await settled(doc, 'out', (t) => t !== '')).split('|'),
-    [
-      'before its start: on',
-      'before it, backwards: under',
-      'past its end: under',
-      'past it, backwards: on',
-    ],
-    doc.logs.join('\n'),
-  );
-});
-
 metric(
   'a drawing a script changes while it is out of the document is drawn as it is when it comes back',
   async () => {
@@ -31065,6 +31020,51 @@ test("an animation's delay, iterations, direction and easing are drawn as Web An
   assert.equal(await at(1500), 0.75);
   assert.equal(await at(2400), 0);
   assert.equal(await at(2600), 0.25);
+});
+
+test('an animation that is current is a stacking context by what it sets, and which one is goes by the way it plays', async () => {
+  // Web Animations 1, 4.5.4 and 5.6, and WPT's
+  // web-animations/animation-model/side-effects-of-animations-current and
+  // -none: in each case a positioned box before the target is over it but
+  // where the target is a stacking context
+  const cases = [
+    ['before its start', 0.5, 1],
+    ['before it, backwards', 0.5, -1],
+    ['past its end', 2.5, 1],
+    ['past it, backwards', 2.5, -1],
+  ] as const;
+  const doc = await hosted(
+    '<style>body { margin: 0 } .t { position: relative; width: 50px; height: 10px }' +
+      ' .t div { width: 100%; height: 100% } .under { position: absolute }</style>' +
+      cases
+        .map(
+          () =>
+            '<div class="t"><div class="under"></div><div class="on"></div></div>',
+        )
+        .join('') +
+      '<p id="out"></p><script>' +
+      `var cases = ${JSON.stringify(cases)}, K = 1e6;` +
+      'onload = async function () {' +
+      '  var on = document.querySelectorAll(".on");' +
+      '  await Promise.all(cases.map(function (c, i) {' +
+      '    var a = on[i].animate([{ opacity: 1 }, { opacity: 1 }], { duration: K, delay: K, endDelay: K });' +
+      '    a.currentTime = c[1] * K; a.playbackRate = c[2]; return a.ready; }));' +
+      '  await new Promise(function (ok) { requestAnimationFrame(function () { requestAnimationFrame(ok); }); });' +
+      '  document.getElementById("out").textContent = cases.map(function (c, i) {' +
+      '    var r = on[i].getBoundingClientRect();' +
+      '    return c[0] + ": " + document.elementFromPoint(r.left + 5, r.top + 5).className; }).join("|"); };' +
+      '</script>',
+  );
+  assert.deepEqual(
+    (await settled(doc, 'out', (t) => t !== '')).split('|'),
+    [
+      'before its start: on',
+      'before it, backwards: under',
+      'past its end: under',
+      'past it, backwards: on',
+    ],
+    doc.logs.join('\n'),
+  );
 });
 
 test('a cancelled animation leaves the element its own style, and one finished with no fill leaves it too', async () => {
