@@ -4354,14 +4354,26 @@ the stroke's width, caps and dashes.
 A stroke's join is a miter while `stroke-miterlimit` allows it and a bevel
 past it, or round or a bevel as `stroke-linejoin` says; a dash ends as
 `stroke-linecap` says; and a `vector-effect: non-scaling-stroke` width is
-the screen's, as much narrower in user units as they are drawn larger. So does what
-a point over an inline drawing is over (`svgElementAt`): `elementFromPoint`,
-and every press, move and hover, find the shape drawn topmost there through
-the transforms around it, its fill where `pointer-events` asks for a
-painted or any fill and its stroke likewise, a text's run by the box it
-takes up, an image's rectangle, and the `<svg>` itself where the point is
-over none. What a rule of the document's says of `pointer-events`, `fill` or
-`visibility` is not read there, only the attributes and `style`.
+the screen's, as much narrower in user units as they are drawn larger.
+What a point over an inline drawing is over goes by them too
+(`svgElementAt`): `elementFromPoint`, and every press, move and hover, find
+the shape drawn topmost there through the transforms around it, its fill
+where `pointer-events` asks for a painted or any fill and its stroke
+likewise, a text's run by the box it takes up, or a character's where a list
+places it, an image's rectangle, and the `<svg>` itself where the point is
+over none.
+What its `clip-path` cuts away of an element, and of what it holds, is not
+hit, by a basic shape or by a `<clipPath>`, clipped in its turn and holding
+text or a `<use>`.
+`pointer-events: bounding-box` hits all of an element's box, a `<g>`'s too.
+The geometry all of these read is what the drawing is drawn with: a rule's
+`width`, `r` or `d`, a `transform` in CSS, an animation's, and the attribute
+under them.
+`getComputedStyle` reads the used `width` and `height` of a `<rect>`, an
+`<image>` and a `<foreignObject>`, `auto` of an image its natural size, or
+300 by 150 where it has none.
+What a script's `animate()` sets on a drawing's element is in none of it
+yet.
 A text's characters are laid out as SVG 2's text
 layout has them (`placedChars`), white space collapsed, each at the `x`
 and `y` its element's lists give it or where the one before ended, moved by
