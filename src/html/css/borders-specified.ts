@@ -119,7 +119,13 @@ export function colorSpecified(value: string): string | null {
   return fn && COLOR_FUNCTIONS.has(fn) ? v : null;
 }
 
-const MATH_ANY = /(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
+const MATH_ANY =
+  /(?:calc|min|max|clamp|round|mod|rem|abs|sign|sibling-index|sibling-count)\(/i;
+/** A count of the element's siblings, a number of its own (CSS Values 5,
+ *  9). */
+const COUNTED = /^sibling-(?:index|count)\(\s*\)$/i;
+/** What such a count is written as. */
+const countedText = (t: string): string => t.toLowerCase().replace(/\s/g, '');
 
 /** A list's parts at the top level, split at `sep`: not inside a
  *  function's parentheses. */
@@ -374,6 +380,10 @@ function legacyMath(v: string): string | null {
   const out: string[] = [];
   for (let i = 0; i < 3; i += 1) {
     const t = channels[i];
+    if (COUNTED.test(t)) {
+      out.push(countedText(t));
+      continue;
+    }
     if (MATH.test(t)) {
       const text = serializeMath(t);
       if (!text) return null;
@@ -409,7 +419,9 @@ function legacyMath(v: string): string | null {
   }
   let a = '';
   if (alpha !== undefined) {
-    if (MATH.test(alpha)) {
+    if (COUNTED.test(alpha)) {
+      a = ` / ${countedText(alpha)}`;
+    } else if (MATH.test(alpha)) {
       const text = serializeMath(alpha);
       if (!text) return null;
       a = ` / ${text}`;

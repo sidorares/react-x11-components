@@ -519,7 +519,8 @@ export function specifiedValue(
   // written elsewhere
   if (
     /(?<![\w-])(?:sibling-index|sibling-count)\(/i.test(value) &&
-    !ALIGN_SPECIFIED.has(name)
+    !ALIGN_SPECIFIED.has(name) &&
+    !PLAIN_COLOR.test(name)
   ) {
     return specifiedMath(name, value);
   }

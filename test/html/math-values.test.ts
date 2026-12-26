@@ -293,6 +293,78 @@ test('sibling-index() and sibling-count() are numbers of no argument in a math f
   }
 });
 
+test('a colour whose channel counts the element’s siblings is kept in its canonical form, and refused where the count is of no channel’s type', async (t) => {
+  // each row is Chrome's: what el.style keeps, '' for none, and what it
+  // computes to of the second of two children (WPT's alpha-color-parsing-valid)
+  if (!SCRIPTS_CONTAINED) return t.skip('no contained realm');
+  const cases = [
+    [
+      'alpha(from green / calc(sibling-index() * 0.2))',
+      'alpha(from green / calc(0.2 * sibling-index()))',
+      'color(srgb 0 0.501961 0 / 0.4)',
+    ],
+    [
+      'rgb(from green calc(sibling-index() * 2) g b)',
+      'rgb(from green calc(2 * sibling-index()) g b)',
+      'color(srgb 0.0156863 0.501961 0)',
+    ],
+    [
+      'rgb(1 2 3 / calc(sibling-index() * 0.2))',
+      'rgb(1 2 3 / calc(0.2 * sibling-index()))',
+      'rgba(1, 2, 3, 0.4)',
+    ],
+    [
+      'rgb(calc(sibling-index() * 10) 2 3)',
+      'rgb(calc(10 * sibling-index()) 2 3)',
+      'rgb(20, 2, 3)',
+    ],
+    [
+      'hsl(calc(sibling-count() * 10) 20% 30%)',
+      'hsl(calc(10 * sibling-count()) 20 30)',
+      'rgb(92, 71, 61)',
+    ],
+    [
+      'color(srgb calc(sibling-index() * 0.1) 0 0)',
+      'color(srgb calc(0.1 * sibling-index()) 0 0)',
+      'color(srgb 0.2 0 0)',
+    ],
+    [
+      'oklch(calc(sibling-index() * 0.1) 0.1 20)',
+      'oklch(calc(0.1 * sibling-index()) 0.1 20)',
+      'oklch(0.2 0.1 20)',
+    ],
+    [
+      'color-mix(in srgb, red calc(sibling-index() * 10%), blue)',
+      'color-mix(in srgb, red calc(10% * sibling-index()), blue)',
+      'color(srgb 0.2 0 0.8)',
+    ],
+    ['rgb(sibling-index() 2 3)', 'rgb(sibling-index() 2 3)', 'rgb(2, 2, 3)'],
+    [
+      'hwb(sibling-index() 10% 10%)',
+      'hwb(sibling-index() 10 10)',
+      'rgb(230, 32, 26)',
+    ],
+    [
+      'rgb(1 2 3 / sibling-index())',
+      'rgb(1 2 3 / sibling-index())',
+      'rgb(1, 2, 3)',
+    ],
+    ['rgb(calc(sibling-index() * 1px) 2 3)', '', 'rgba(0, 0, 0, 0)'],
+  ];
+  const page = await scriptedPage(
+    `<main><p></p><div id="t"></div></main><script>
+      const t = document.getElementById('t');
+      console.log('out ' + JSON.stringify(${JSON.stringify(cases)}.map(([value]) => {
+        t.style.backgroundColor = '';
+        t.style.backgroundColor = value;
+        return [value, t.style.backgroundColor, getComputedStyle(t).backgroundColor];
+      })));
+    </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), cases);
+  page.result.unmount();
+});
+
 test('progress() is a math function as specified: three arguments of one type and no more than one dimension, held to its span but where no-clamp says', () => {
   // CSS Values 5, 10.1. `progress()` was no function the specified value
   // knew, so every one was kept as written, `progress()` and
