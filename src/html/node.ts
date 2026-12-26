@@ -165,6 +165,7 @@ import {
   scriptUrlOf,
   styleGateOf,
   isMove,
+  parseOf,
   isQuirksDocument,
   userActionParentOf,
 } from './dom.js';
@@ -1047,6 +1048,8 @@ export interface HtmlViewProps {
   framed?: (
     element: Element,
   ) => { readonly live: boolean; readonly root: Element | null } | null;
+  /** Whether a `<canvas>` is its fallback content (`BuildOptions`). */
+  canvasFallback?: boolean;
   /** The parsed document, once per parse — the DOM handle. */
   onDocument?: (document: Document) => void;
   /** Bumped by the component to force a re-read of a mutated DOM. */
@@ -2724,11 +2727,19 @@ export class HtmlViewNode extends Node {
     baseUrl: string | undefined,
     charset: string | undefined,
     /** The element the document is shown in. */
-    frameElement?: Element,
+    frameElement: Element | undefined,
+    canvasFallback: boolean,
   ): HtmlViewNode {
     HtmlViewNode.viewlessMade += 1;
     return this._detached(
-      { source: '', document, baseUrl, charset, frameElement },
+      {
+        source: '',
+        document,
+        baseUrl,
+        charset,
+        frameElement,
+        canvasFallback,
+      },
       this._props().onResource,
       size,
     );
@@ -2813,6 +2824,7 @@ export class HtmlViewNode extends Node {
       | 'baseUrl'
       | 'charset'
       | 'frameElement'
+      | 'canvasFallback'
     >,
     onResource: HtmlViewProps['onResource'],
     size: { width: number; height: number },
@@ -3733,6 +3745,19 @@ export class HtmlViewNode extends Node {
    *  an append when the new source extends the old — see `HtmlSource`. */
   private _read(): void {
     const props = this._props();
+    // a frame's document handed over unread goes on being parsed whichever
+    // view draws it (`parseInto`), and any other is this view's own
+    const parse = props.document ? parseOf(props.document) : null;
+    const taken = parse !== null && parse !== this._source;
+    if (taken) {
+      this._source = parse;
+      // what changed while nothing drew it was told to nobody
+      parse.touch();
+    } else if (!parse && parseOf(this._source.document) === this._source) {
+      this._source = new HtmlSource();
+      this._source.setScripting(props.scripting ?? false);
+      this._source.setDocument(props.scripting ?? false);
+    }
     // a parse that waits for its scripts, where a host runs them: turned
     // off while it waits, it reads on to the end of what it has
     const released = this._source.setYields(!!props.onParserBlocked);
@@ -3742,16 +3767,22 @@ export class HtmlViewNode extends Node {
     // it (HTML 7.5.5, 7.5.6), whatever its bytes read as text
     const media =
       !props.document && !!props.contentType && showsMedia(props.contentType);
-    const changed = props.document
-      ? this._source.adopt(props.document)
-      : media
-        ? this._source.setSource(
-            mediaDocumentHtml(props.baseUrl ?? '', props.contentType!),
-            true,
-          )
-        : props.contentType && isXmlType(props.contentType)
-          ? this._source.setXml(props.source ?? '', props.contentType, complete)
-          : this._source.setSource(props.source ?? '', complete);
+    const changed = parse
+      ? parse.begin() || taken
+      : props.document
+        ? this._source.adopt(props.document)
+        : media
+          ? this._source.setSource(
+              mediaDocumentHtml(props.baseUrl ?? '', props.contentType!),
+              true,
+            )
+          : props.contentType && isXmlType(props.contentType)
+            ? this._source.setXml(
+                props.source ?? '',
+                props.contentType,
+                complete,
+              )
+            : this._source.setSource(props.source ?? '', complete);
     if (media && changed) {
       MEDIA_DOCUMENTS.set(
         this._source.document,
@@ -8160,6 +8191,7 @@ export class HtmlViewNode extends Node {
           rootFills: /^(?:object|embed)$/.test(
             this._props().frameElement?.name ?? '',
           ),
+          canvasFallback: this._props().canvasFallback,
           sizePending: (el) => this._sizePending(el),
           urlSize: (url, style) =>
             this._resources.imageSize(url, !!style && storedAsWritten(style)),
@@ -11983,7 +12015,8 @@ export class HtmlViewNode extends Node {
     this._disarmFrame();
     this._resources.destroy();
     this._webFonts.destroy();
-    this._source.destroy();
+    // a frame's own parse goes on for the view that takes this one's place
+    if (parseOf(this._source.document) !== this._source) this._source.destroy();
     this._shadowCache?.destroy();
     this._shadowCache = null;
     this._drawings?.destroy();
