@@ -23738,6 +23738,27 @@ test('normalize moves a live range in a text it merges, or just before one, into
   );
 });
 
+test('a range over the soft hyphen a line breaks at is as wide as its hyphen', async () => {
+  // WPT's css/cssom-view/getBoundingClientRect-shy
+  const doc = await hosted(
+    '<div style="font: 20px monospace; width: 9ch"><p id="a">12\u00ad456\u00ad789012</p>' +
+      '<p>12\u00ad456<b id="b" style="font: inherit">\u00ad</b>789012</p><p><span id="c">456</span></p></div>' +
+      '<p id="out"></p><script>' +
+      'function wide(id, s, e) { var r = document.createRange(), t = document.getElementById(id).firstChild;' +
+      '  r.setStart(t, s); r.setEnd(t, e); return Math.round(r.getBoundingClientRect().width); }' +
+      'var three = wide("c", 0, 3), one = Math.round(three / 3);' +
+      'document.getElementById("out").textContent = [Math.abs(wide("a", 6, 7) - one) <= 1,' +
+      '  wide("a", 3, 6) === three, Math.abs(wide("a", 3, 7) - three - one) <= 1,' +
+      '  wide("a", 0, 8) === wide("a", 0, 7), Math.abs(wide("b", 0, 1) - one) <= 1].join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'true true true true true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a range out of the document, or collapsed where no text is, has no client rects', async () => {
   // CSSOM View 6.2: a range in a detached tree, and one a boundary point
   // set across trees collapsed at a shadow root, measure as nothing; one

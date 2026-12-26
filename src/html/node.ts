@@ -4432,7 +4432,8 @@ export class HtmlViewNode extends Node {
       // what a `<link rel=preload>` fetches is nobody's yet: its arrival
       // changes nothing, until a sheet's link or an image asks for it too
       const key = tag === 'img' ? this._toAsk(el, url) : url;
-      if (key !== null) {
+      if (tag === 'use') this._askUse(el, url);
+      else if (key !== null) {
         this._resources.request(
           {
             url: key,
@@ -4447,7 +4448,7 @@ export class HtmlViewNode extends Node {
       // the markup's own, the first time it is seen: what a page's script
       // changes after that it says (`askImage`)
       if (
-        (tag === 'img' || isSvgImage(el)) &&
+        (tag === 'img' || tag === 'use' || isSvgImage(el)) &&
         props.onImage &&
         !this._imageKeys.has(el)
       ) {
@@ -4808,8 +4809,10 @@ export class HtmlViewNode extends Node {
         }
       } else {
         const url = imageUrlOf(el);
-        const key = url ? this._toAsk(el, url) : null;
-        if (key !== null) {
+        const use = tagOf(el) === 'use';
+        const key = url && !use ? this._toAsk(el, url) : null;
+        if (url && use) this._askUse(el, url);
+        else if (key !== null) {
           this._resources.request(
             { url: key, kind: 'image', element: el },
             false,
@@ -5079,6 +5082,28 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /** Ask for the document a `<use>` names an element of, which is read
+   *  whatever type its markup is served as and which only a paint reads. One
+   *  at a `data:` URL is not asked for: no browser draws one. */
+  private _askUse(el: Element, url: string): void {
+    if (/^data:/i.test(url)) return;
+    this._resources.request(
+      { url, kind: 'image', element: el, markup: true },
+      true,
+      true,
+    );
+  }
+
+  /** What an image, or the document a `<use>` names an element of, came to:
+   *  the second a drawing the page may read, or an error. */
+  private _imageOutcome(el: Element, key: string): 'load' | 'error' {
+    const image = this._resources.image(key);
+    if (tagOf(el) !== 'use') return image ? 'load' : 'error';
+    return image instanceof SvgDrawing && this._resources.readable(key)
+      ? 'load'
+      : 'error';
+  }
+
   /** Watch what an `<img>` shows now, unless that is what it was watched
    *  for: told at once of what is here, or as it settles
    *  (`_imageSettled`). */
@@ -5115,10 +5140,16 @@ export class HtmlViewNode extends Node {
       // nothing to show is news only where a source was named, as in every
       // engine: an empty `srcset`, or a `<picture>` with nothing to offer,
       // is told nothing, which HTML's "uses srcset or picture" would tell
+      // — and a `<use>` of its own document fetches nothing
+      if (tagOf(el) === 'use') return;
       const named = isSvgImage(el)
         ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
         : attr(el, 'src') !== undefined;
       this._tellImage(el, named ? 'error' : 'none');
+      return;
+    }
+    if (tagOf(el) === 'use' && /^data:/i.test(url)) {
+      this._tellImage(el, 'error');
       return;
     }
     // one that waits is told nothing of what another's request came to
@@ -5126,7 +5157,7 @@ export class HtmlViewNode extends Node {
     const state = this._resources.state(key);
     if (state === 'ready' || state === 'failed') {
       this._imageShown.set(el, key);
-      this._tellImage(el, this._resources.image(key) ? 'load' : 'error');
+      this._tellImage(el, this._imageOutcome(el, key));
       return;
     }
     const waiting = this._imagesWaiting.get(key);
@@ -5140,10 +5171,9 @@ export class HtmlViewNode extends Node {
     if (!waiting) return;
     this._imagesWaiting.delete(key);
     if (this._imagesOf !== this._source.document) return;
-    const outcome = this._resources.image(key) ? 'load' : 'error';
     for (const el of waiting) {
       this._imageShown.set(el, key);
-      this._tellImage(el, outcome);
+      this._tellImage(el, this._imageOutcome(el, key));
     }
   }
 
@@ -5165,7 +5195,7 @@ export class HtmlViewNode extends Node {
   private _tellImage(el: Element, outcome: ImageOutcome): void {
     // a drawing a page's canvas may draw is a raster first, which its
     // `load` waits for (`_svgRaster`)
-    if (outcome === 'load') {
+    if (outcome === 'load' && tagOf(el) !== 'use') {
       const waiting = this._svgRasterFor(el);
       if (waiting) {
         void waiting.then(() => {
@@ -14135,6 +14165,10 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     if (!cascade) return null;
     const memo = new Map<Element, Record<string, string>>();
+    // the colours an element's own `currentcolor` finished: the keyword is
+    // what a child inherits, for its own colour to finish (CSS Color 4,
+    // 9.2; WPT's stop-color-inheritance-currentcolor)
+    const waits = new Map<Record<string, string>, Map<string, string>>();
     const initial: Record<string, string> = {};
     for (const name in SVG_PROPERTIES)
       initial[name] = SVG_PROPERTIES[name].initial;
@@ -14178,8 +14212,8 @@ export class HtmlViewNode extends Node {
           v = done.trim();
         }
         const word = v.toLowerCase();
+        // an attribute takes them as a declaration does (SVG 2, 6.6)
         if (
-          !attribute &&
           /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/.test(word)
         ) {
           return `\u0000${word}`;
@@ -14189,18 +14223,29 @@ export class HtmlViewNode extends Node {
           : property.specified;
         return read(v) ?? undefined;
       };
+      const above = waits.get(parent);
+      const own = new Map<string, string>();
       // and what it computes to
       const resolve = (name: string, w: string | undefined): string => {
         const property = SVG_PROPERTIES[name];
-        const inherit = property.inherited ? parent[name] : property.initial;
-        if (w === undefined) return inherit;
-        if (w[0] !== '\u0000') return property.computed(w, units);
-        const word = w.slice(1);
-        return word === 'inherit'
-          ? parent[name]
-          : word === 'initial'
-            ? property.initial
-            : inherit;
+        const word =
+          w === undefined ? 'unset' : w[0] === '\u0000' && w.slice(1);
+        own.delete(name);
+        let said = w;
+        if (word) {
+          if (
+            word === 'initial' ||
+            (word !== 'inherit' && !property.inherited)
+          ) {
+            return property.initial;
+          }
+          said = above?.get(name);
+          if (said === undefined) return parent[name];
+        }
+        if (/^(?:color|paint)$/.test(property.kind ?? '')) {
+          if (/\bcurrentcolor\b/i.test(said!)) own.set(name, said!);
+        }
+        return property.computed(said!, units);
       };
       const won: Record<string, string> = {};
       const take = (
@@ -14256,6 +14301,7 @@ export class HtmlViewNode extends Node {
           step.q,
           units.colorText,
         );
+        own.delete(step.prop);
       }
       if (important.length) {
         const over: Record<string, string> = {};
@@ -14263,8 +14309,16 @@ export class HtmlViewNode extends Node {
         for (const name in over) out[name] = resolve(name, over[name]);
       }
       // and its transitions, over everything else (CSS Cascade 5, 6.1)
-      if (style) this._svgTransitions(el, style, out, units.colorText);
+      if (style) {
+        const ran = [...own.keys()].map((name) => [name, out[name]] as const);
+        this._svgTransitions(el, style, out, units.colorText);
+        for (const [name, was] of ran) if (out[name] !== was) own.delete(name);
+      }
+      // the shorthand reads as its three where they are one (SVG 2, 11.6.4)
+      const [start, ...others] = MARKER_LONGHANDS.map((side) => out[side]);
+      out.marker = others.every((side) => side === start) ? start : '';
       memo.set(el, out);
+      if (own.size) waits.set(out, own);
       return out;
     };
     return of(element);
