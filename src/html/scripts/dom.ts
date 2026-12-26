@@ -532,6 +532,7 @@ export function installDom(
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
     'adoptedCount',
+    'sheetsOf',
     'sandboxRefusesNavigation',
     'frameNavigable',
     'gpu',
@@ -12845,7 +12846,7 @@ export function installDom(
     set adoptedStyleSheets(sheets: Any) {
       const held = rootSheets(this);
       held.settle();
-      setAdopted(held.sheets, sheets, 'ShadowRoot', held.changed);
+      setAdopted(held.sheets, sheets, 'ShadowRoot', this, held.changed);
     }
   }
   /** What has the focus in a document, wherever it is in its trees, and
@@ -20769,6 +20770,7 @@ export function installDom(
     'DOMParser',
     'Request',
     'Response',
+    'CSSStyleSheet',
   ];
   /** The static methods of a constructor in `BASED_PER_WINDOW` that parse a
    *  URL, which a frame window's own runs with its document as the current
@@ -34288,6 +34290,9 @@ export function installDom(
     /** The number the host has it by, from the first time a shadow root
      *  adopts it (`tellSheet`). */
     _adopted = 0;
+    /** Its constructor document, the only one whose trees may adopt it
+     *  (CSSOM 6.1.2): of the window whose constructor made it. */
+    _maker: Any = constructingIn ?? document;
     get parentStyleSheet(): Any {
       return this._ownerRule?.parentStyleSheet ?? null;
     }
@@ -34921,13 +34926,19 @@ export function installDom(
   /** Whether a page may adopt a sheet: one it constructed. What is no
    *  `CSSStyleSheet` at all fails Web IDL's conversion first, a TypeError
    *  (Web IDL 3.2.30, an observable array's indexed value). */
-  const adoptable = (sheet: Any, on: string): void => {
+  const adoptable = (sheet: Any, on: string, root: Any): void => {
     if (!(sheet instanceof CSSStyleSheet)) {
       throw new TypeError(
         `Failed to set the 'adoptedStyleSheets' property on '${on}': Failed to convert value to 'CSSStyleSheet'.`,
       );
     }
-    if (!sheet._constructed) {
+    const doc = root === sheet._maker ? root : (root.ownerDocument ?? root);
+    if (
+      !sheet._constructed ||
+      // of another document, a template's content being its template's
+      (doc !== sheet._maker &&
+        wrap(Number(call('sheetsOf', root._id))) !== sheet._maker)
+    ) {
       throw new DOMException(
         `Failed to set the 'adoptedStyleSheets' property on '${on}': Sharing constructed stylesheets in multiple documents is not allowed`,
         'NotAllowedError',
@@ -34939,6 +34950,8 @@ export function installDom(
   const adoptedArray = (
     sheets: Any[],
     on: string,
+    /** The tree's root, or null for the realm's own document. */
+    root: Any,
     changed: () => void,
     settle: () => void = () => {},
   ): Any =>
@@ -34949,7 +34962,7 @@ export function installDom(
       },
       set(target: Any, key: Any, value: Any): boolean {
         if (typeof key === 'string' && /^\d+$/.test(key)) {
-          adoptable(value, on);
+          adoptable(value, on, root ?? document);
         }
         target[key] = value;
         changed();
@@ -34966,10 +34979,11 @@ export function installDom(
     sheets: Any[],
     value: Any,
     on: string,
+    root: Any,
     changed: () => void,
   ): void => {
     const list = Array.from(value ?? []);
-    for (const sheet of list) adoptable(sheet, on);
+    for (const sheet of list) adoptable(sheet, on, root);
     // defined, never set: `splice` sets each index, which reaches a setter
     // a page put on `Array.prototype` and hands it the backing list
     sheets.length = 0;
@@ -35003,7 +35017,7 @@ export function installDom(
       ),
     );
   };
-  const adopted: Any = adoptedArray(adoptedSheets, 'Document', adopt);
+  const adopted: Any = adoptedArray(adoptedSheets, 'Document', null, adopt);
 
   /** How many sheets the host has been told of (`tellSheet`). */
   let toldSheets = 0;
@@ -35018,12 +35032,13 @@ export function installDom(
       sheet.disabled ? '' : hostSheetText(sheet),
     );
   };
-  /** Each shadow root's adopted sheets, from the first time it is asked:
+  /** Each shadow root's adopted sheets, and those of a document other than
+   *  the realm's own, a frame's, from the first time it is asked:
    *  the sheets, the array a page edits them in, and the numbers the host
    *  was last told, which a `push`, a write and then a `length`, leaves as
    *  the write told them. */
   const heldBy = new WeakMap<object, Any>();
-  const rootSheets = (root: Any): Any => {
+  const rootSheets = (root: Any, on = 'ShadowRoot'): Any => {
     let held = heldBy.get(root);
     if (held) return held;
     const sheets: Any[] = [];
@@ -35049,7 +35064,7 @@ export function installDom(
       sheets,
       changed,
       settle,
-      array: adoptedArray(sheets, 'ShadowRoot', changed, settle),
+      array: adoptedArray(sheets, on, root, changed, settle),
     };
     heldBy.set(root, held);
     return held;
@@ -36495,11 +36510,15 @@ export function installDom(
      *  after the document's own, as CSSOM orders them: an array a page
      *  may set whole or edit in place, as Chrome's is. */
     get adoptedStyleSheets(): Any {
-      return this === document ? adopted : [];
+      return this === document ? adopted : rootSheets(this, 'Document').array;
     }
     set adoptedStyleSheets(sheets: Any) {
-      if (this !== document) return;
-      setAdopted(adoptedSheets, sheets, 'Document', adopt);
+      if (this === document) {
+        setAdopted(adoptedSheets, sheets, 'Document', this, adopt);
+        return;
+      }
+      const held = rootSheets(this, 'Document');
+      setAdopted(held.sheets, sheets, 'Document', this, held.changed);
     }
     get styleSheets(): Any {
       return heldList(this, 'styleSheets', () =>

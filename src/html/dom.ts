@@ -1508,8 +1508,32 @@ export function isMove(change: HtmlChange): boolean {
  */
 export interface AdoptedSheet {
   text: string;
-  /** The trees that hold it, which an edit is told of. */
-  roots: Set<ShadowRoot>;
+  /** The trees that hold it, which an edit is told of: shadow trees, and
+   *  frames' documents of the realm's. */
+  roots: Set<ShadowRoot | Document>;
+}
+
+/** What each frame's document of a page's realm adopted: the page's own
+ *  document's sheets are the host's `stylesheet` instead. */
+const DOCUMENT_ADOPTED = new WeakMap<Document, readonly AdoptedSheet[]>();
+
+/** The sheets a page's script had a tree adopt (`adoptedStyleSheets`): its
+ *  last ones, after its own. */
+export function adoptedBy(
+  root: ShadowRoot | Document,
+): readonly AdoptedSheet[] {
+  return root instanceof ShadowRoot
+    ? root.adopted
+    : (DOCUMENT_ADOPTED.get(root) ?? []);
+}
+
+/** Set them (`adoptedBy`). */
+export function setAdoptedBy(
+  root: ShadowRoot | Document,
+  sheets: readonly AdoptedSheet[],
+): void {
+  if (root instanceof ShadowRoot) root.adopted = sheets;
+  else DOCUMENT_ADOPTED.set(root, sheets);
 }
 
 /** `shadowrootmode`'s states (HTML 4.12.3), `open` and `closed` — any other
@@ -2508,7 +2532,7 @@ export type SheetRef = (
    *  always holds. */
   media: MediaCondition[] | null;
   /** A sheet its tree adopted, which no element is: `element` is the
-   *  tree's host. */
+   *  tree's host, or the document's root. */
   constructed?: boolean;
 };
 
@@ -3353,16 +3377,19 @@ export class HtmlSource {
         shadow,
         trees,
       );
-      if (root instanceof ShadowRoot) {
-        for (const { text } of root.adopted) {
-          sheets.push({
-            kind: 'inline',
-            text,
-            element: root.host,
-            media: null,
-            constructed: true,
-          });
-        }
+      const element =
+        root instanceof ShadowRoot
+          ? root.host
+          : root.children.find((n): n is Element => isElement(n));
+      const adopted = element && adoptedBy(root as ShadowRoot | Document);
+      for (const { text } of adopted || []) {
+        sheets.push({
+          kind: 'inline',
+          text,
+          element: element!,
+          media: null,
+          constructed: true,
+        });
       }
     }
     this._facts = facts;
@@ -3790,6 +3817,8 @@ const FACT_TAGS = new Set([
 function changesFacts(changes: readonly HtmlChange[]): boolean {
   for (const change of changes) {
     if (change.type === 'attributes') {
+      // what a frame's document adopted (`setAdoptedBy`)
+      if (change.attributeName === '-rx-adopted') return true;
       const tag = tagOf(change.target);
       // of an `<input>`, what makes it an image button: a checkbox ticked,
       // told as its `checked`, scanned the whole document at each tick

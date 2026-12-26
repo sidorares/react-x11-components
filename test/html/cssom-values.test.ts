@@ -483,6 +483,51 @@ test('a shadow tree keeps the sheets it adopted through a template, and lets go 
   ]);
 });
 
+test("a frame's document adopts the sheets its own window constructs, and no document another's", async () => {
+  // CSSOM 6.1.2 and 6.2.1 (WPT's css/cssom/CSSStyleSheet-constructable and
+  // CSSStyleSheet-modify-after-removal): a frame's adopted none
+  const out = await inPage(
+    '<iframe id="f"></iframe>',
+    `var f = document.getElementById('f'), w = f.contentWindow, d = f.contentDocument, r = [];
+     d.body.innerHTML = '<style>b { display: block; width: 11px; color: rgb(1, 2, 3) }</style><b>x</b>';
+     var b = d.querySelector('b');
+     function read() { r.push(w.getComputedStyle(b).color + ' ' + b.offsetWidth); }
+     function refused(run) { try { run(); return 'taken'; } catch (e) { return e.name; } }
+     read();
+     var sheet = new w.CSSStyleSheet(), mine = new CSSStyleSheet();
+     sheet.replaceSync('b { color: rgb(0, 0, 255); width: 22px }');
+     d.adoptedStyleSheets = [sheet];
+     r.push(d.adoptedStyleSheets.length, sheet instanceof CSSStyleSheet);
+     read();
+     sheet.insertRule('b { color: rgb(0, 128, 0); width: 33px }', 1);
+     read();
+     r.push(refused(function () { d.adoptedStyleSheets = [mine]; }),
+       refused(function () { d.adoptedStyleSheets.push(mine); }),
+       refused(function () { document.adoptedStyleSheets = [sheet]; }));
+     d.adoptedStyleSheets = [];
+     read();
+     w.eval('let made = new CSSStyleSheet(); document.adoptedStyleSheets = [made];');
+     var made = d.adoptedStyleSheets[0];
+     f.remove();
+     made.insertRule('i {}', 0);
+     r.push(made.cssRules.length, document.adoptedStyleSheets.length);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'rgb(1, 2, 3) 11',
+    1,
+    true,
+    'rgb(0, 0, 255) 22',
+    'rgb(0, 128, 0) 33',
+    'NotAllowedError',
+    'NotAllowedError',
+    'NotAllowedError',
+    'rgb(1, 2, 3) 11',
+    1,
+    0,
+  ]);
+});
+
 test('a grid shorthand in cssText is its longhands, read back as the longest shorthand they make', async () => {
   // WPT's css/css-grid/parsing/grid-shorthand-serialization: `cssText`
   // keeps `grid` as its six longhands, as `el.style.grid` does, and writes

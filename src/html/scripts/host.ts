@@ -126,6 +126,8 @@ import {
   parseFragment,
   applyPatchesIn,
   shadowRootOf,
+  adoptedBy,
+  setAdoptedBy,
   streamingFragment,
   notePreferredSet,
   frameInserted,
@@ -8675,6 +8677,22 @@ export class DomHost {
     return inert;
   }
 
+  /** Tell the view of the sheets a tree adopted. */
+  private _tellAdopted(root: ShadowRoot | Document): void {
+    if (root instanceof ShadowRoot) {
+      this._tell(root.host, { type: 'shadowRoot', target: root.host });
+      return;
+    }
+    const el = root.children.find((n): n is Element => n instanceof Element);
+    if (!el) return;
+    this._tell(el, {
+      type: 'attributes',
+      target: el,
+      attributeName: '-rx-adopted',
+      oldValue: null,
+    });
+  }
+
   /** The document whose constructed sheets a document's trees may adopt:
    *  itself, or its template's for an inert template document. */
   private _sheetsOf(doc: Document): Document {
@@ -13088,25 +13106,25 @@ export class DomHost {
           return null;
         }
         sheet.text = text(b);
-        for (const root of sheet.roots) {
-          this._tell(root.host, { type: 'shadowRoot', target: root.host });
-        }
+        for (const root of sheet.roots) this._tellAdopted(root);
         return null;
       },
     ],
-    // the sheets a shadow root adopted, by those numbers, in order
+    // the sheets a shadow root, or a frame's document, adopted, by those
+    // numbers, in order
     [
       'adoptShadow',
       function (op, a, b, c, d) {
-        const root = this._node(a) as ShadowRoot;
-        for (const sheet of root.adopted) sheet.roots.delete(root);
-        root.adopted = text(b)
+        const root = this._node(a) as ShadowRoot | Document;
+        for (const sheet of adoptedBy(root)) sheet.roots.delete(root);
+        const sheets = text(b)
           ? text(b)
               .split(',')
               .map((id) => this._adoptedSheets.get(Number(id))!)
           : [];
-        for (const sheet of root.adopted) sheet.roots.add(root);
-        this._tell(root.host, { type: 'shadowRoot', target: root.host });
+        setAdoptedBy(root, sheets);
+        for (const sheet of sheets) sheet.roots.add(root);
+        this._tellAdopted(root);
         return null;
       },
     ],
@@ -13115,7 +13133,14 @@ export class DomHost {
     [
       'adoptedCount',
       function (op, a, b, c, d) {
-        return (this._node(a) as ShadowRoot).adopted.length;
+        return adoptedBy(this._node(a) as ShadowRoot | Document).length;
+      },
+    ],
+    // the document whose constructed sheets a node's trees may adopt
+    [
+      'sheetsOf',
+      function (op, a, b, c, d) {
+        return this.idOf(this._sheetsOf(this._ownerOf(this._node(a))));
       },
     ],
     // a sheet's text as rules, for a sheet of the page's own and what a
@@ -24260,6 +24285,10 @@ export class DomHost {
       const text = s.name === 'link' ? linkedText(s) : DomUtils.textContent(s);
       return text === null ? [] : [{ text, media, under }];
     });
+    for (const { text } of adoptedBy(doc)) {
+      const under = sheetConditions('');
+      if (under !== false) styles.push({ text, media: '', under });
+    }
     // its viewport is the frame's content box, where the frame is drawn:
     // Acid3's media queries ask a frame of 0 by 0, then of 100 by 100
     const size = this._frameSize(doc);
