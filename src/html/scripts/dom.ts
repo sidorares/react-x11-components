@@ -51419,8 +51419,8 @@ export function installDom(
   };
   /** A `Response` made of what the host holds of one, which nothing changes;
    *  an opaque one's body stays there, under the number it is held by. */
-  const responseFrom = (head: Any, bytes: Uint8Array | null): Any => {
-    const response: Any = new Response(bytes, {
+  const responseFrom = (head: Any, body: Any): Any => {
+    const response: Any = new Response(body, {
       [RESPONSE_MADE]: true,
       status: head.status,
       statusText: head.statusText,
@@ -51432,6 +51432,27 @@ export function installDom(
     });
     response._held = head.held ?? null;
     return response;
+  };
+  /** A body told in pieces, which a read takes what has come of
+   *  (`fetchedBody`): `over` once all of it has been read, or it is let go. */
+  const fedBody = (over: () => void): Any => {
+    const fed = streamInternals.fedBytes(
+      () => {
+        if (body.pulled()) over();
+      },
+      () => over(),
+    );
+    const body = fetchedBody(fed);
+    return {
+      stream: fed.stream,
+      arrived: (bytes: Uint8Array) => body.arrived(bytes),
+      end: (error: Any) => {
+        if (error) {
+          body.failed(error);
+          over();
+        } else if (body.ended()) over();
+      },
+    };
   };
   const SW = serviceWorkersApi({
     call: call as Any,
@@ -51460,6 +51481,7 @@ export function installDom(
     trustedScriptURL: (value: Any, sink: string) =>
       trustedString(value, 'TrustedScriptURL', sink),
     origin: () => str(workerLocation?.origin ?? location.origin),
+    fedBody,
     bytesOfBase64,
     base64OfBytes,
     serializeClone: serializeClone as Any,

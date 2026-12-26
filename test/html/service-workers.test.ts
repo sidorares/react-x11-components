@@ -299,6 +299,85 @@ test("a worker's answer takes the network's place, and one it leaves alone goes 
   assert.ok(!site.asked.includes('/made'), 'the network never heard');
 });
 
+test("a navigation preload is the worker's at its head, its redirect opaque and followed by the navigation, and its fetch an entry of the worker's", async (t) => {
+  // WPT's navigation-preload: a redirect was followed out of the worker's
+  // sight, a body that broke off was no response at all, the request did not
+  // say Upgrade-Insecure-Requests, and nothing timed it
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/plain': ['text/plain', 'the network'],
+      '/moved': ['redirect', '/there'],
+      '/there': '<!doctype html><p id="out">there</p>',
+      // cut short of the length it says, and its connection closed
+      '/broken': [
+        'text/plain',
+        'some',
+        { 'content-length': '100', connection: 'close' },
+      ],
+      '/sw.js': `
+        self.addEventListener('activate', function (e) {
+          e.waitUntil(self.registration.navigationPreload.enable());
+        });
+        var seen = '';
+        function shown(text) {
+          return new Response('<!doctype html><p id="out">' + text + '</p>',
+            { headers: { 'content-type': 'text/html' } });
+        }
+        self.onfetch = function (e) {
+          var path = new URL(e.request.url).pathname;
+          if (path === '/plain') {
+            e.respondWith(e.preloadResponse.then(function (r) {
+              return r.text().then(function (text) {
+                var made = performance.getEntriesByName(e.request.url);
+                var one = made[0];
+                return shown([r.type, r.status, text, made.length,
+                  one && one.initiatorType, one && one.decodedBodySize,
+                  one && one.startTime > 0 &&
+                    one.responseStart >= one.requestStart &&
+                    one.responseEnd >= one.responseStart &&
+                    one.responseEnd <= performance.now()].join(', '));
+              });
+            }));
+          } else if (path === '/moved') {
+            e.respondWith(e.preloadResponse.then(function (r) {
+              seen = [r.type, r.status, r.url === e.request.url,
+                Array.from(r.headers).length].join(', ');
+              return r;
+            }));
+          } else if (path === '/seen') e.respondWith(shown(seen));
+          else if (path === '/broken') {
+            e.respondWith(e.preloadResponse.then(function (r) {
+              return r.text().then(
+                function () { return shown('whole'); },
+                function () { return shown(r.status + ', broken off'); });
+            }, function () { return shown('no response'); }));
+          }
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const reads = async (path: string): Promise<string> => {
+    const page = await show(site.url(path), network, keeper);
+    const text = await page.text('out');
+    cleanup();
+    return text;
+  };
+  assert.equal(
+    await reads('/plain'),
+    'basic, 200, the network, 1, navigation, 11, true',
+  );
+  const said = site.headers.get('/plain')!;
+  assert.equal(said['upgrade-insecure-requests'], '1');
+  assert.equal(said['service-worker-navigation-preload'], 'true');
+  assert.equal(await reads('/moved'), 'there');
+  assert.equal(await reads('/seen'), 'opaqueredirect, 0, true, 0');
+  assert.equal(await reads('/broken'), '200, broken off');
+});
+
 test("a prefetch of a page the worker controls is a fetch event that says Sec-Purpose and makes no client, and its answer is the navigation's", async (t) => {
   const site = await serve(
     {

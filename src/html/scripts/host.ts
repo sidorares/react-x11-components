@@ -409,6 +409,7 @@ import {
 import type { SpeculationRuleSet } from './speculation-rules.js';
 import type { AgentCluster } from './agent-cluster.js';
 import {
+  ENTRY_TIMES,
   navigationFields,
   resourceEntry,
   serverTimingOf,
@@ -416,6 +417,7 @@ import {
 import type {
   ResourceClock,
   ResourceContext,
+  ResourceEntryRecord,
   ResourceHop,
 } from '../resource-timing.js';
 import { XAttr, compileXPath, evaluateXPath, prefixesIn } from './xpath.js';
@@ -1965,7 +1967,7 @@ export async function wholeBytes(response: FetchResponse): Promise<Uint8Array> {
 }
 
 /** Bytes as one piece. */
-function joinBytes(pieces: Uint8Array[]): Uint8Array {
+export function joinBytes(pieces: Uint8Array[]): Uint8Array {
   let size = 0;
   for (const piece of pieces) size += piece.length;
   const whole = new Uint8Array(size);
@@ -28773,6 +28775,8 @@ export class DomHost {
     url: string,
     location: string | null,
     status: number,
+    /** Its body, which a navigation that is sent nowhere shows. */
+    bytes?: Uint8Array,
   ): FetchResponse {
     const told: FetchResponse = {
       url: url.split('#')[0],
@@ -28786,7 +28790,12 @@ export class DomHost {
     if (!this._secureContext()) return told;
     return {
       ...told,
-      held: this._hold({ ...told, location, redirectStatus: status }),
+      held: this._hold({
+        ...told,
+        ...(bytes ? { bytes } : {}),
+        location,
+        redirectStatus: status,
+      }),
     };
   }
 
@@ -28840,6 +28849,41 @@ export class DomHost {
     return (
       response.bytes ?? new Uint8Array(Buffer.from(response.body, 'latin1'))
     );
+  }
+
+  /**
+   * What a service worker's registry told it, with what is this host's to
+   * make of a navigation preload (`ServiceWorkerRegistry._preload`): the
+   * entry of its fetch, on this thread's clock, and a redirect, held here as
+   * one the worker's own `fetch` saw is, so that what it answers with is
+   * followed from where the redirect was.
+   */
+  serviceHeard(text: string): string {
+    if (!text.startsWith('{"preloaded":')) return text;
+    const { timing, now, redirect, ...m } = JSON.parse(text) as {
+      preloaded: number;
+      timing?: ResourceEntryRecord;
+      now?: number;
+      redirect?: { url: string; location: string | null; status: number };
+      base64?: string;
+      head?: unknown;
+    };
+    if (timing) {
+      const later = performance.now() - (now ?? 0);
+      for (const key of ENTRY_TIMES) if (timing[key]) timing[key] += later;
+      this.entries?.call('__resourceTiming', [timing]);
+    }
+    if (redirect) {
+      const bytes = new Uint8Array(Buffer.from(m.base64 ?? '', 'base64'));
+      delete m.base64;
+      m.head = this._opaqueRedirect(
+        redirect.url,
+        redirect.location,
+        redirect.status,
+        bytes,
+      );
+    }
+    return JSON.stringify(m);
   }
 
   /** What a service worker's realm said to its registry: a body held here

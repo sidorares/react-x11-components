@@ -46,7 +46,10 @@ import { contentType, resourceResult } from '../network.js';
 import type { ResourceKind } from '../network.js';
 import type { ResourceResult } from '../resources.js';
 import type { CorsMode } from '../url.js';
-import { wholeBytes } from './host.js';
+import { joinBytes, wholeBytes } from './host.js';
+import { isRedirectStatus, redirectOf } from './fetch-hops.js';
+import { resourceEntry } from '../resource-timing.js';
+import type { ResourceClock } from '../resource-timing.js';
 import { askCaches, memoryCaches } from '../cache-storage.js';
 import { embedderPolicyOf } from './coop.js';
 import type { EmbedderPolicy } from './coop.js';
@@ -72,6 +75,7 @@ declare const setTimeout: (fn: () => void, ms?: number) => { unref?(): void };
 declare const clearTimeout: (id: unknown) => void;
 declare const queueMicrotask: (fn: () => void) => void;
 declare const crypto: { randomUUID(): string };
+declare const performance: { now(): number };
 
 /** How many workers a process may have running at once. */
 const MAX_THREADS = 64;
@@ -1950,49 +1954,114 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           preload,
         }),
       );
-      if (preload) this._preload(version, f, request);
+      if (preload) void this._preload(version, f, request);
     });
   }
 
   /** `navigationPreload`: the navigation's request made as the worker starts
-   *  on it, so a worker that wants it does not wait for itself. */
-  private _preload(
+   *  on it, so a worker that wants it does not wait for itself. Its response
+   *  is the worker's at its head, and its body follows as it comes: a page
+   *  whose body breaks off has a response, whose body errors. A redirect is
+   *  not followed, as the navigation's own is not (Service Workers 1,
+   *  "Handle Fetch", and HTML 7.4.5): the worker has it opaque. */
+  private async _preload(
     version: Version,
     f: number,
     request: HtmlServiceWorkerRequest,
-  ): void {
+  ): Promise<void> {
     const { registration } = version;
     const said = (message: Record<string, unknown>): void =>
       this._post(version, JSON.stringify({ preloaded: f, ...message }));
-    this._network(
-      registration.scope,
-      {
-        url: request.url,
-        method: request.method,
-        headers: [
-          ...request.headers,
-          ['service-worker-navigation-preload', registration.preload.header],
-        ],
-        body: request.body,
-        ...(request.bytes ? { bytes: request.bytes } : {}),
-        credentials: 'include',
+    const clock: ResourceClock = { start: performance.now(), hops: [] };
+    // the worker's entry for it, told before what a script hears of its end,
+    // with how long ago its times are measured from: the two threads' clocks
+    // have origins of their own
+    const timed = (failed = false): Record<string, unknown> => {
+      clock.end = performance.now();
+      if (failed) clock.failed = true;
+      const timing = resourceEntry(clock, {
+        name: request.url.split('#')[0],
+        initiatorType: 'navigation',
+        origin: originOf(registration.scope),
+        mode: 'navigate',
+      });
+      return timing ? { timing, now: performance.now() } : {};
+    };
+    let response: FetchResponse;
+    try {
+      response = await this._network(
+        registration.scope,
+        {
+          url: request.url,
+          method: request.method,
+          headers: [
+            ...request.headers,
+            // a navigation's says it would rather be sent securely (Upgrade
+            // Insecure Requests, 3.2.1)
+            ['upgrade-insecure-requests', '1'],
+            ['service-worker-navigation-preload', registration.preload.header],
+          ],
+          body: request.body,
+          ...(request.bytes ? { bytes: request.bytes } : {}),
+          credentials: 'include',
+          redirect: 'manual',
+          stream: true,
+        },
+        new AbortController().signal,
+      );
+    } catch {
+      said({ ...timed(true), failed: true });
+      return;
+    }
+    clock.hops.push({
+      url: response.url || request.url,
+      sent: clock.start,
+      answered: performance.now(),
+      status: response.status,
+      headers: response.headers,
+    });
+    const chunks: AsyncIterable<Uint8Array> | Uint8Array[] =
+      response.chunks ?? [responseBytes(response)];
+    if (isRedirectStatus(response.status)) {
+      // one that says nowhere to go is what the navigation shows, whose body
+      // is kept with it where no script reads it
+      const pieces: Uint8Array[] = [];
+      try {
+        for await (const piece of chunks) pieces.push(piece);
+      } catch {
+        // as much of it as came
+      }
+      said({
+        ...timed(),
+        redirect: {
+          url: response.url || request.url,
+          location: redirectOf(response.status, response.headers),
+          status: response.status,
+        },
+        base64: base64Of(joinBytes(pieces)),
+      });
+      return;
+    }
+    said({
+      head: {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+        url: response.url,
+        redirected: response.redirected,
+        type: 'basic',
       },
-      new AbortController().signal,
-    ).then(
-      (response) =>
-        said({
-          head: {
-            status: response.status,
-            statusText: response.statusText,
-            headers: response.headers,
-            url: response.url,
-            redirected: response.redirected,
-            type: 'basic',
-          },
-          base64: base64Of(responseBytes(response)),
-        }),
-      () => said({ failed: true }),
-    );
+    });
+    let failed = false;
+    try {
+      for await (const piece of chunks) {
+        clock.bytes = (clock.bytes ?? 0) + piece.length;
+        if (piece.length) said({ chunk: base64Of(piece) });
+      }
+    } catch {
+      failed = true;
+    }
+    said({ ...timed(), end: true, failed });
   }
 
   // --- what a realm asks ------------------------------------------------------
