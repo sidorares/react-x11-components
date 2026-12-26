@@ -11876,7 +11876,7 @@ export class HtmlViewNode extends Node {
       so: start.offset,
       ec: end.node,
       eo: end.offset,
-      key: `${range.start}:${range.end}`,
+      key: `${this._presses} ${range.start}:${range.end}`,
       direction:
         this._selectingFrom === null || range.start === this._selectingFrom
           ? 'forward'
@@ -11890,6 +11890,9 @@ export class HtmlViewNode extends Node {
    *  made or a page sets one, and how many presses did. */
   private _pressCaret: { node: AnyNode; offset: number } | null = null;
   private _pressCarets = 0;
+  /** How many presses began a selection: one that comes to the units the last
+   *  one did is another, the text there having changed since. */
+  private _presses = 0;
   /** The end of the reader's selection that stays as it is dragged, as
    *  core's index: null where nothing says, and -1 for a word or a block a
    *  click took whole. */
@@ -11956,6 +11959,7 @@ export class HtmlViewNode extends Node {
       this._pressCaret = this.selectionRange ? null : caret;
       return;
     }
+    this._presses += 1;
     const count = this._countOf(ev);
     const unit = count > 1 ? this._unitOf(ev, count > 2) : null;
     // told as one press, core's begins the drag, and the unit is set over it
@@ -26374,7 +26378,7 @@ export class HtmlViewNode extends Node {
   /** What core's selection is, as cheaply as it can be said. */
   selectionKey(): string {
     const range = this.selectionRange;
-    if (range) return `${range.start},${range.end}`;
+    if (range) return `${this._presses} ${range.start},${range.end}`;
     return this._pressCaret ? `press ${this._pressCarets}` : '';
   }
 

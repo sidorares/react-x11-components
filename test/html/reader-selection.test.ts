@@ -249,3 +249,23 @@ test('modify by a character goes over a <br> to the start of the text after it, 
     'word|| foo:1| foo:1|none',
   ]);
 });
+
+test('what the reader selected is the page’s before it changes the text under it, and the same drag over new text is another selection', async () => {
+  // WPT's selection/anchor-removal
+  const p = await page(
+    '<div id="d"></div><script>const d = document.getElementById("d");' +
+      'const fill = () => { d.innerHTML = "<p>first</p><p>second</p>"; }; fill(); getSelection().removeAllRanges();' +
+      'let n = 0; document.addEventListener("mouseup", () => { n += 1;' +
+      ' if (n === 1) { d.firstChild.remove(); say("gone"); fill(); getSelection().removeAllRanges(); }' +
+      ' else say("again"); });</script>',
+  );
+  for (let i = 0; i < 2; i += 1) {
+    await p.press(p.on('rst'), 1, true);
+    await p.move(p.on('cond'));
+    await p.release();
+  }
+  assert.deepEqual(p.log, [
+    'gone|se|DIV:0|second:2|forward',
+    'again|rst\n\nse|first:2|second:2|forward',
+  ]);
+});
