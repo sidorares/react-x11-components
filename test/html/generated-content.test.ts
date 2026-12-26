@@ -2869,6 +2869,38 @@ test("a scroll container's ::scroll-marker-group is a box beside it, holding the
   assert.strictEqual(scroller.y, group.y + group.height, 'the group above');
 });
 
+test("a scroll container's ::scroll-marker-group leaves out what is in one inside it with a group of its own", async () => {
+  // a marker is in the group of the nearest scroll container around its
+  // element that has one (CSS Overflow 5, 3.2), and was in each group around
+  // it: a carousel in a carousel had its slides' dots in both. A scroll
+  // container with no group leaves what it holds to the one around it (WPT's
+  // scroll-markers/nested-scroll-markers-under-content-visibility-auto)
+  const { node } = await render(
+    '<style>body{margin:0}.s{width:200px;height:50px;overflow:scroll}' +
+      '.g{scroll-marker-group:after}.i{height:50px}' +
+      '.i::scroll-marker,#in::scroll-marker{content:"";width:10px;' +
+      'height:10px}</style><div id="out" class="s g">' +
+      '<div class="i"></div><div id="in" class="s g"><div class="i"></div>' +
+      '<div class="i"></div></div><div class="s"><div class="i"></div>' +
+      '</div></div>',
+  );
+  const markers = (id: string) => {
+    const scroller = boxOf(view(node), id) as LaidBox & {
+      parent: LaidBox | null;
+    };
+    const siblings = scroller.parent!.children;
+    const group = siblings[siblings.indexOf(scroller) + 1];
+    assert.strictEqual(group?.pseudo, 'scroll-marker-group', id);
+    return group.children.length;
+  };
+  assert.strictEqual(markers('in'), 2, 'its own two');
+  assert.strictEqual(
+    markers('out'),
+    3,
+    'its item, the scroller in it, and the item of the one with no group',
+  );
+});
+
 test('a ::scroll-marker-group no rule styles is made, a block, and holds its positioned markers', async () => {
   // the group is made wherever `scroll-marker-group` asks for one, of the
   // initial style blockified, and is the containing block of its markers
