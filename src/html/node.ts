@@ -11249,7 +11249,7 @@ export class HtmlViewNode extends Node {
     const was = this._classic?.viewport;
     const root = this._rootBox();
     const s = this._scale;
-    const gutter = root && passiveValue(root.style, 'scrollbar-gutter');
+    const gutter = root && passiveValue(root.style.passive, 'scrollbar-gutter');
     return (this._classic = {
       thickness: Math.round(CLASSIC_BAR * s),
       thin: Math.round(CLASSIC_THIN_BAR * s),

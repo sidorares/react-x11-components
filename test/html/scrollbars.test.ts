@@ -45,7 +45,9 @@ test('a classic scrollbar takes its room out of the content, and an overlay one 
   assert.deepEqual(sizes(classic, 'content'), [214, 114, 185, 85]);
   assert.equal(boxOf(classic, 'in').width, 185);
   assert.deepEqual(sizes(classic, 'border'), [200, 100, 171, 71]);
-  const state = classic.scrollStateOf(findById(classic, 'content') as never)!;
+  const state = classic.scrollStateOf(
+    findById(classic.document, 'content') as never,
+  )!;
   assert.deepEqual([state.clientWidth, state.clientHeight], [195, 95]);
   cleanup();
   const overlay = view((await render(source, 400)).node);
@@ -230,7 +232,7 @@ test("a press on a classic bar's track pages what it scrolls and a drag of its t
     CLASSIC,
   );
   const target = el as unknown as DrawnNode;
-  const box = findById(el, 's') as never;
+  const box = findById(el.document, 's') as never;
   const pane = (): number => {
     let at = target.parent as unknown as { scrollY?: number; parent: never };
     while (typeof at.scrollY !== 'number') at = at.parent;

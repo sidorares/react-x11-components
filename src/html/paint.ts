@@ -176,6 +176,7 @@ import {
   thumbRect,
   wheelScrolls,
 } from './layout/scroll.js';
+import type { ScrollBar } from './layout/scroll.js';
 import {
   FRAME_ROOTS,
   allUpright,
