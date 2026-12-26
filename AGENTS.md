@@ -8263,7 +8263,7 @@ closes a way out a DOM binding opens by accident:
   not the realm whose window it went by: a frame linked to its page by
   `document.domain` reaches a sibling through the page's `frames`, and its
   message is from the frame, named back to it as the page names it
-  (`siblingOf`, by `siblingIndex`). So **anything new that says who sent
+  (`farWindowOf`, by `siblingIndex`). So **anything new that says who sent
   something across realms asks `incumbentRunner`**. Three things are
   load-bearing. **Anything that reaches another document is refused on the host
   by origin**: `frameDocument`, `frameLocation`, `setFrameLocation`,

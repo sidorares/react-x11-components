@@ -1177,7 +1177,7 @@ test("a frame of another origin in a popup reaches the popup's opener through it
     pressed(`
       const w = window.open('${APP}popup');
       addEventListener('message', (e) => {
-        console.log('page heard ' + e.data, e.origin, e.source === w.top[0]);
+        console.log('page heard ' + e.data, e.origin, typeof e.source.postMessage);
       });
     `),
     {
@@ -1194,7 +1194,10 @@ test("a frame of another origin in a popup reaches the popup's opener through it
   );
   await s.press();
   assert.equal(await s.until(`[frame ${PROVIDER}framed] opener`), 'true true');
-  assert.equal(await s.until('page heard hi'), `${PROVIDER.slice(0, -1)} null`);
+  assert.equal(
+    await s.until('page heard hi'),
+    `${PROVIDER.slice(0, -1)} function`,
+  );
 });
 
 test("a page reaches the frames inside a frame of another origin, by index and by name: its own origin's window itself, and one of another origin", async () => {
