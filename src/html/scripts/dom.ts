@@ -7698,6 +7698,8 @@ export function installDom(
     /** The document it is the default timeline of, where that is not the
      *  realm's own (`timelineOf`): inactive while it has no window. */
     _doc: Any = null;
+    /** Another realm's timeline that it stands for here (`timelineHere`). */
+    _for: Any = null;
     constructor(options: Any = {}) {
       super();
       this._origin = Number(options?.originTime ?? 0);
@@ -7719,6 +7721,27 @@ export function installDom(
       found = new DocumentTimeline();
       found._doc = doc;
       otherTimelines.set(doc, found);
+    }
+    return found;
+  };
+  /** A timeline a page hands an animation, as this realm runs it, or null
+   *  where it is none. A document's of a same-origin frame is of that realm's
+   *  class, and its time is this realm's: the two read one clock. */
+  const realmTimelines = new WeakMap<Any, Any>();
+  const timelineHere = (v: Any): Any => {
+    if (v instanceof AnimationTimeline) return v;
+    if (
+      !v ||
+      Object.prototype.toString.call(v) !== '[object DocumentTimeline]' ||
+      typeof v._origin !== 'number'
+    ) {
+      return null;
+    }
+    let found = realmTimelines.get(v);
+    if (!found) {
+      found = new DocumentTimeline({ originTime: v._origin });
+      found._for = v;
+      realmTimelines.set(v, found);
     }
     return found;
   };
@@ -9138,8 +9161,11 @@ export function installDom(
     _notifyToken = 0;
     constructor(effect: Any = null, timeline?: Any) {
       super();
-      const tl = timeline === undefined ? documentTimeline : timeline;
-      if (tl !== null && !(tl instanceof AnimationTimeline)) {
+      const tl =
+        timeline === undefined
+          ? documentTimeline
+          : timeline && timelineHere(timeline);
+      if (!tl && timeline !== null) {
         throw new TypeError(
           "Failed to construct 'Animation': parameter 2 is not of type 'AnimationTimeline'.",
         );
@@ -9289,12 +9315,12 @@ export function installDom(
       removeReplacedSoon();
     }
     get timeline(): Any {
-      return this._timeline;
+      return this._timeline?._for ?? this._timeline;
     }
     /** Web Animations 2, 4.4.1, "set the timeline of an animation". */
     set timeline(v: Any) {
-      const tl = v ?? null;
-      if (tl !== null && !(tl instanceof AnimationTimeline)) {
+      const tl = v === null || v === undefined ? null : timelineHere(v);
+      if (!tl && v !== null && v !== undefined) {
         throw new TypeError(
           "Failed to set the 'timeline' property on 'Animation': The provided value is not of type 'AnimationTimeline'.",
         );

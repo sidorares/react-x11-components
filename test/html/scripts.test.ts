@@ -1831,6 +1831,33 @@ test("a History member called on a same-origin frame's History acts in the frame
   );
 });
 
+test("an animation runs on the document timeline of a same-origin frame's realm, and answers with it", async () => {
+  // WPT's web-animations/timing-model/timelines/sibling-iframe-timeline: the
+  // frame's is of another realm's class, and was no timeline here
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><div id="t" style="height: 10px">t</div><iframe id="f" src="f.html"></iframe><script>' +
+      'f.onload = function () {' +
+      '  var there = f.contentWindow.document.timeline, r = [there === document.timeline];' +
+      '  var a = t.animate({ opacity: [1, 0] }, { duration: 1000, timeline: there });' +
+      '  r.push(a.timeline === there);' +
+      '  a.ready.then(function () {' +
+      '    r.push(a.playState, Math.abs(there.currentTime - a.startTime) < 500);' +
+      '    a.timeline = null; r.push(a.timeline); a.timeline = there; r.push(a.timeline === there);' +
+      '    try { new Animation(null, {}); } catch (e) { r.push(e.name); }' +
+      '    out.textContent = r.join(); }); };' +
+      '</script>',
+    { 'f.html': '<script>var x = 1;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'false,true,running,true,,true,TypeError',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's document of another origin whose one script is its <body onload> runs it", async () => {
   // a \`data:\` page, opaque, which the page's realm runs nothing of: it took
   // no realm of its own, having no \`<script>\`, and its handler never ran
