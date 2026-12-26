@@ -13015,7 +13015,15 @@ export class Cascade {
             continue;
           }
         }
-        const fields = READ_ALONE.has(prop) ? null : animatedFields(prop);
+        // as its declaration only where that is of the property alone: a
+        // `font` in a frame would set every longhand it names again, over
+        // the ones that have run already
+        const alone = (f: typeof from): boolean =>
+          !f?.declaration || f.declaration.prop === prop;
+        const fields =
+          READ_ALONE.has(prop) && alone(from) && alone(to)
+            ? null
+            : animatedFields(prop);
         if (!fields) {
           // a property whose values this cannot read goes over half-way,
           // as its declaration: the element's own, where that end is it
