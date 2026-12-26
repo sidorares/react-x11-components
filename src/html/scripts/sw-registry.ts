@@ -16,7 +16,11 @@
 // standard asks a site to expect of one. `clients.matchAll()` lists the
 // clients of the process. Another process's change to a registration is read
 // as the next request asks about the scope (`_sync`).
-import { determineReferrer, referrerPolicyOfHeaders } from '../referrer.js';
+import {
+  determineReferrer,
+  referrerPolicyOf,
+  referrerPolicyOfHeaders,
+} from '../referrer.js';
 import type {
   AbortSignalLike,
   AbortControllerClass,
@@ -42,11 +46,19 @@ import type {
   HtmlServiceWorkerVersion,
   HtmlServiceWorkers,
 } from '../service-workers.js';
-import { contentType, resourceResult } from '../network.js';
+import {
+  ACCEPT,
+  contentType,
+  readDataUrl,
+  resourceResult,
+} from '../network.js';
 import type { ResourceKind } from '../network.js';
 import type { ResourceResult } from '../resources.js';
 import type { CorsMode } from '../url.js';
-import { wholeBytes } from './host.js';
+import { joinBytes, wholeBytes } from './host.js';
+import { isRedirectStatus, redirectOf } from './fetch-hops.js';
+import { resourceEntry } from '../resource-timing.js';
+import type { ResourceClock } from '../resource-timing.js';
 import { askCaches, memoryCaches } from '../cache-storage.js';
 import { embedderPolicyOf } from './coop.js';
 import type { EmbedderPolicy } from './coop.js';
@@ -72,6 +84,7 @@ declare const setTimeout: (fn: () => void, ms?: number) => { unref?(): void };
 declare const clearTimeout: (id: unknown) => void;
 declare const queueMicrotask: (fn: () => void) => void;
 declare const crypto: { randomUUID(): string };
+declare const performance: { now(): number };
 
 /** How many workers a process may have running at once. */
 const MAX_THREADS = 64;
@@ -105,8 +118,34 @@ function tainting(type: FetchResponse['type']): 'basic' | 'cors' | 'opaque' {
       : 'basic';
 }
 
+/** How long a registration goes without its scripts asked for past the HTTP
+ *  cache (Service Workers 1, "stale"). */
+const UPDATE_EVERY_MS = 86_400_000;
 const JS_MIME =
   /^(?:application\/(?:javascript|x-javascript|ecmascript|x-ecmascript)|text\/(?:javascript|ecmascript|jscript|livescript|x-javascript|x-ecmascript|javascript1\.[0-5]))$/;
+
+/** The destination a module of each type that is no script is asked for as
+ *  (HTML 8.1.5.2, "fetch a single module script"). */
+const MODULE_DESTINATIONS: Record<ValueModule, string> = {
+  json: 'json',
+  css: 'style',
+  text: 'text',
+};
+
+/** What a subresource's request says that its URL and its kind do not. */
+export interface ResourceAsked {
+  /** A module's type, where it is no script. */
+  module?: ValueModule;
+  /** Its destination where it is not its kind's: a worklet's module's. */
+  destination?: string;
+  /** Its element's integrity metadata, as written. */
+  integrity?: string;
+  /** What refers it where that is not the document: the stylesheet that
+   *  names it, or the module that imports it. */
+  referrer?: string;
+  /** The policy its referrer is made under. */
+  referrerPolicy?: string;
+}
 
 /** A registry's side of a document or a worker that is one of its clients. */
 export interface ServiceClientSeams {
@@ -132,7 +171,11 @@ export interface ServiceClientSeams {
   fetch(request: FetchRequest, signal: AbortSignalLike): Promise<FetchResponse>;
   navigate(url: string, how: 'here' | 'tab'): void;
   /** What a worker started while it is the latest is given of the page. */
-  workerSeams(): Partial<PageWorkersSeams> & { keySecrets?: Uint8Array[] };
+  workerSeams(): Partial<PageWorkersSeams> & {
+    keySecrets?: Uint8Array[];
+    /** `WorkerInit.mayIsolate`. */
+    mayIsolate?: boolean;
+  };
   caches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer;
   /** A blob URL its realm made, for a worker of its origin that reads it. */
   blob?(url: string): { type: string; base64: string } | null;
@@ -386,25 +429,41 @@ export class ServiceClient {
     url: string,
     kind: ResourceKind,
     cors: CorsMode | null,
-    /** Its destination where it is not its kind's: a JSON, a CSS or a text
-     *  module's. */
-    destination?: string,
+    asked: ResourceAsked = {},
   ): Promise<ResourceResult | null | undefined> {
     const controller = new AbortController();
     // a font is asked for by CORS whatever its element says (CSS Fonts 4.9)
     const mode = cors ?? (kind === 'font' ? 'anonymous' : null);
+    const { module, integrity } = asked;
+    // referred by what named it, its document or a stylesheet, under its
+    // policy, both as main fetch has them before a worker hears of it
+    // (Fetch 4.1, steps 8 and 9)
+    const referrerPolicy =
+      referrerPolicyOf(asked.referrerPolicy) ||
+      'strict-origin-when-cross-origin';
     let response: FetchResponse | null;
     try {
       response = await this.fetch(
         {
           url,
           method: 'GET',
-          headers: [],
+          // in its header list before a worker hears of it (Fetch, "fetch",
+          // step 12)
+          headers: [['accept', ACCEPT[module ?? kind]]],
           body: null,
           mode: mode ? 'cors' : 'no-cors',
           credentials: mode === 'anonymous' ? 'same-origin' : 'include',
-          destination: destination ?? DESTINATIONS[kind],
-          referrer: this.url,
+          destination: module
+            ? MODULE_DESTINATIONS[module]
+            : (asked.destination ?? DESTINATIONS[kind]),
+          referrer:
+            determineReferrer(
+              asked.referrer ?? this.url,
+              url,
+              referrerPolicy,
+            ) ?? '',
+          referrerPolicy,
+          ...(integrity ? { integrity } : {}),
         },
         controller.signal,
       );
@@ -1003,6 +1062,9 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         storage: registration.key,
         secure: true,
         keySecrets: this._latest?.seams.workerSeams().keySecrets ?? [],
+        ...(this._latest?.seams.workerSeams().mayIsolate && {
+          mayIsolate: true,
+        }),
         referrerPolicy: version.referrerPolicy,
         csp: version.csp,
         embedder: version.embedder,
@@ -1256,7 +1318,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         this._resolve(job, registration);
         return;
       }
-      registration.updateViaCache = job.updateViaCache;
+      if (registration.updateViaCache !== job.updateViaCache) {
+        // told whether or not a new worker comes of it, or another document's
+        // object for the registration reads the mode it had
+        registration.updateViaCache = job.updateViaCache;
+        this._tellOrigin(registration.key, { reg: this._view(registration) });
+      }
     } else {
       registration = {
         id: uuid(),
@@ -1388,7 +1455,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         );
         if (!sameBytes(now.body, script.body)) return false;
       } catch {
-        return false;
+        // one that is there no more is no change (Service Workers 1,
+        // "Update", a bad import script response is passed over)
       }
     }
     return true;
@@ -1410,6 +1478,26 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       embedder: EmbedderPolicy;
     }
   > {
+    // a `data:` URL's is its own response, as any script's is (Fetch,
+    // "scheme fetch"), which no network is asked for
+    if (!main && /^data:/i.test(url)) {
+      const read = readDataUrl(url);
+      const type = read?.type ?? '';
+      if (
+        !read ||
+        !(module ? moduleTypeAllows(type, module) : JS_MIME.test(type))
+      ) {
+        throw new JobError('TypeError', `The script '${url}' is no script.`);
+      }
+      return {
+        url,
+        type,
+        body: read.bytes,
+        referrerPolicy: '',
+        csp: [],
+        embedder: 'unsafe-none',
+      };
+    }
     let response: FetchResponse;
     try {
       response = await this._network(
@@ -1417,6 +1505,17 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         {
           url,
           method: 'GET',
+          // the HTTP cache's word is asked again of the server for the main
+          // script but under `all`, for an import under `none` alone, and for
+          // either once a day has gone by (Service Workers 1, "Update", and
+          // "importScripts")
+          ...((main
+            ? registration.updateViaCache !== 'all'
+            : registration.updateViaCache === 'none') ||
+          (registration.lastCheck > 0 &&
+            Date.now() - registration.lastCheck > UPDATE_EVERY_MS)
+            ? { cache: 'no-cache' }
+            : {}),
           // the main script's alone: an import is any other script, or the
           // JSON or text module it names
           headers: main
@@ -1445,16 +1544,18 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): An unknown error occurred when fetching the script.`,
       );
     }
+    // the main script's alone: what it imports may be redirected, whatever
+    // its scope (WPT's registration-scope-module-static-import)
+    if (main && response.redirected) {
+      throw new JobError(
+        'SecurityError',
+        `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The script resource is behind a redirect, which is disallowed.`,
+      );
+    }
     if (response.status < 200 || response.status > 299) {
       throw new JobError(
         'TypeError',
         `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): A bad HTTP response code (${response.status}) was received when fetching the script.`,
-      );
-    }
-    if (response.redirected) {
-      throw new JobError(
-        'TypeError',
-        `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The script resource is behind a redirect, which is disallowed.`,
       );
     }
     const type = headerIn(response.headers, 'content-type') ?? '';
@@ -1471,15 +1572,22 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     if (main) {
       const allowed = headerIn(response.headers, 'service-worker-allowed');
       const script = new URL(url);
-      const max =
-        allowed === null
-          ? script.pathname.replace(/[^/]*$/, '')
-          : new URL(allowed, script).pathname;
+      let max: string | null;
+      if (allowed === null) max = script.pathname.replace(/[^/]*$/, '');
+      else {
+        // another origin's path allows nothing, nor does what is no URL
+        // (Service Workers 1, "Update", the max scope string null)
+        let limit: { origin: string; pathname: string } | null = null;
+        try {
+          limit = new URL(allowed, script);
+        } catch {}
+        max = limit?.origin === script.origin ? limit.pathname : null;
+      }
       const path = new URL(registration.scope).pathname;
-      if (!path.startsWith(max)) {
+      if (max === null || !path.startsWith(max)) {
         throw new JobError(
           'SecurityError',
-          `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The path of the provided scope ('${path}') is not under the max scope allowed ('${max}'). Adjust the scope, move the Service Worker script, or use the Service-Worker-Allowed HTTP header to allow the scope.`,
+          `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The path of the provided scope ('${path}') is not under the max scope allowed ('${max ?? allowed}'). Adjust the scope, move the Service Worker script, or use the Service-Worker-Allowed HTTP header to allow the scope.`,
         );
       }
     }
@@ -1686,7 +1794,16 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       // a navigation follows its redirects itself, so its request's mode is
       // `manual` (HTML 7.4.5, "create navigation params by fetching"), and a
       // worker's `fetch(event.request)` answers one with an opaque redirect
-      { ...request, redirect: 'manual' },
+      {
+        ...request,
+        redirect: 'manual',
+        headers: request.headers.some(([k]) => k.toLowerCase() === 'accept')
+          ? request.headers
+          : [['accept', ACCEPT.document], ...request.headers],
+        // no client's: a navigation's is the one it makes, which is its
+        // `resultingClientId` (WPT's fetch-event)
+        clientId: '',
+      },
       signal,
       resulting,
       registration.preload.enabled,
@@ -1897,13 +2014,15 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           : null,
       mode: request.mode,
       credentials: request.credentials ?? 'same-origin',
-      cache: request.cache ?? 'default',
+      // a reload's is asked of the server again (HTML 7.4.5)
+      cache: request.cache ?? (request.reload ? 'no-cache' : 'default'),
       redirect: request.redirect ?? 'follow',
       referrer: request.referrer ?? '',
       referrerPolicy: request.referrerPolicy ?? '',
       integrity: request.integrity ?? '',
       destination: request.destination,
       reload: !!request.reload,
+      keepalive: !!request.keepalive,
     };
     return new Promise<FetchResponse | null>((resolve, reject) => {
       this._fetches.set(f, {
@@ -1950,49 +2069,114 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           preload,
         }),
       );
-      if (preload) this._preload(version, f, request);
+      if (preload) void this._preload(version, f, request);
     });
   }
 
   /** `navigationPreload`: the navigation's request made as the worker starts
-   *  on it, so a worker that wants it does not wait for itself. */
-  private _preload(
+   *  on it, so a worker that wants it does not wait for itself. Its response
+   *  is the worker's at its head, and its body follows as it comes: a page
+   *  whose body breaks off has a response, whose body errors. A redirect is
+   *  not followed, as the navigation's own is not (Service Workers 1,
+   *  "Handle Fetch", and HTML 7.4.5): the worker has it opaque. */
+  private async _preload(
     version: Version,
     f: number,
     request: HtmlServiceWorkerRequest,
-  ): void {
+  ): Promise<void> {
     const { registration } = version;
     const said = (message: Record<string, unknown>): void =>
       this._post(version, JSON.stringify({ preloaded: f, ...message }));
-    this._network(
-      registration.scope,
-      {
-        url: request.url,
-        method: request.method,
-        headers: [
-          ...request.headers,
-          ['service-worker-navigation-preload', registration.preload.header],
-        ],
-        body: request.body,
-        ...(request.bytes ? { bytes: request.bytes } : {}),
-        credentials: 'include',
+    const clock: ResourceClock = { start: performance.now(), hops: [] };
+    // the worker's entry for it, told before what a script hears of its end,
+    // with how long ago its times are measured from: the two threads' clocks
+    // have origins of their own
+    const timed = (failed = false): Record<string, unknown> => {
+      clock.end = performance.now();
+      if (failed) clock.failed = true;
+      const timing = resourceEntry(clock, {
+        name: request.url.split('#')[0],
+        initiatorType: 'navigation',
+        origin: originOf(registration.scope),
+        mode: 'navigate',
+      });
+      return timing ? { timing, now: performance.now() } : {};
+    };
+    let response: FetchResponse;
+    try {
+      response = await this._network(
+        registration.scope,
+        {
+          url: request.url,
+          method: request.method,
+          headers: [
+            ...request.headers,
+            // a navigation's says it would rather be sent securely (Upgrade
+            // Insecure Requests, 3.2.1)
+            ['upgrade-insecure-requests', '1'],
+            ['service-worker-navigation-preload', registration.preload.header],
+          ],
+          body: request.body,
+          ...(request.bytes ? { bytes: request.bytes } : {}),
+          credentials: 'include',
+          redirect: 'manual',
+          stream: true,
+        },
+        new AbortController().signal,
+      );
+    } catch {
+      said({ ...timed(true), failed: true });
+      return;
+    }
+    clock.hops.push({
+      url: response.url || request.url,
+      sent: clock.start,
+      answered: performance.now(),
+      status: response.status,
+      headers: response.headers,
+    });
+    const chunks: AsyncIterable<Uint8Array> | Uint8Array[] =
+      response.chunks ?? [responseBytes(response)];
+    if (isRedirectStatus(response.status)) {
+      // one that says nowhere to go is what the navigation shows, whose body
+      // is kept with it where no script reads it
+      const pieces: Uint8Array[] = [];
+      try {
+        for await (const piece of chunks) pieces.push(piece);
+      } catch {
+        // as much of it as came
+      }
+      said({
+        ...timed(),
+        redirect: {
+          url: response.url || request.url,
+          location: redirectOf(response.status, response.headers),
+          status: response.status,
+        },
+        base64: base64Of(joinBytes(pieces)),
+      });
+      return;
+    }
+    said({
+      head: {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+        url: response.url,
+        redirected: response.redirected,
+        type: 'basic',
       },
-      new AbortController().signal,
-    ).then(
-      (response) =>
-        said({
-          head: {
-            status: response.status,
-            statusText: response.statusText,
-            headers: response.headers,
-            url: response.url,
-            redirected: response.redirected,
-            type: 'basic',
-          },
-          base64: base64Of(responseBytes(response)),
-        }),
-      () => said({ failed: true }),
-    );
+    });
+    let failed = false;
+    try {
+      for await (const piece of chunks) {
+        clock.bytes = (clock.bytes ?? 0) + piece.length;
+        if (piece.length) said({ chunk: base64Of(piece) });
+      }
+    } catch {
+      failed = true;
+    }
+    said({ ...timed(), end: true, failed });
   }
 
   // --- what a realm asks ------------------------------------------------------
@@ -2350,11 +2534,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       }
       case 'matchAll': {
         const type = m.type ?? 'window';
+        // this worker's own clients, and none of another version's of the
+        // registration: a waiting worker has none (Service Workers 1, 4.3.2)
         const list = reachable().filter(
           (client) =>
             (type === 'all' || client.seams.type === type) &&
-            (m.includeUncontrolled ||
-              client.controller?.registration === registration),
+            (m.includeUncontrolled || client.controller === version),
         );
         answer({ clients: list.map((c) => this._clientView(c)) });
         return;
@@ -2397,7 +2582,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       }
       case 'navigate': {
         const client = this._clients.get(m.id!);
-        if (client?.controller?.registration !== registration) {
+        if (!client || client.controller !== version) {
           answer({
             error: {
               name: 'TypeError',
