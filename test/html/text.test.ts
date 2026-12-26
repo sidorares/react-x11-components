@@ -1639,6 +1639,103 @@ test('text-shadow is read, inherited, and has no spread and no inset', async () 
   assert.strictEqual(shadows('e'), null);
 });
 
+metric(
+  '-webkit-text-stroke draws a line along each glyph, over its fill or under it, in the width and the colour it says',
+  async () => {
+    // nothing was drawn of one: `color: transparent` with a stroke, the
+    // outlined headings of many a page, was no text at all
+    const { result, node } = await render(
+      '<style>body{margin:0;background:#fff}p{margin:0;font:bold 60px sans-serif;' +
+        'height:80px;color:#0000ff}#o{color:transparent;' +
+        '-webkit-text-stroke:3px #ff0000}#f{-webkit-text-stroke:8px #ff0000}' +
+        '#s{-webkit-text-stroke:8px #ff0000;paint-order:stroke fill}' +
+        '#w b{color:#00ff00}#w{-webkit-text-stroke-width:4px}' +
+        '</style>' +
+        '<p id="p">Hill</p><p id="o">Hill</p><p id="f">Hill</p>' +
+        '<p id="s">Hill</p><p id="w">H<b>ill</b></p>',
+      400,
+    );
+    const el = view(node);
+    const count = async (id: string) => {
+      const box = boxOf(el, id);
+      const data = await pixelsIn(result.ctx, {
+        x: Math.round(box.x),
+        y: Math.round(box.y),
+        width: 300,
+        height: Math.round(box.height),
+      });
+      const n = { red: 0, green: 0, blue: 0, left: Infinity };
+      for (let i = 0; i < data.length; i += 4) {
+        const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+        if (r > 200 && g < 60 && b < 60) n.red += 1;
+        if (g > 200 && r < 60 && b < 60) n.green += 1;
+        if (b > 200 && r < 60 && g < 60) n.blue += 1;
+        if (r + g + b < 700) n.left = Math.min(n.left, (i / 4) % 300);
+      }
+      return n;
+    };
+    const [plain, outline, over, under, own] = [
+      await count('p'),
+      await count('o'),
+      await count('f'),
+      await count('s'),
+      await count('w'),
+    ];
+    assert.ok(plain.blue > 500 && !plain.red, JSON.stringify(plain));
+    // the edge alone, half of it outside the glyph
+    assert.ok(outline.red > 300 && !outline.blue, JSON.stringify(outline));
+    assert.ok(plain.left - outline.left >= 1, `${plain.left} ${outline.left}`);
+    // over the fill the stroke covers half its width of it, and none under it
+    assert.ok(over.red > under.red, `${over.red} over, ${under.red} under`);
+    assert.ok(over.blue < plain.blue / 2, `${over.blue} of ${plain.blue}`);
+    assert.ok(
+      Math.abs(under.blue - plain.blue) < plain.blue * 0.05,
+      `${under.blue} of ${plain.blue}`,
+    );
+    assert.strictEqual(under.left, over.left, 'reaching as far');
+    // with no colour of its own it is the text's, each element's
+    assert.ok(own.blue > 0 && own.green > 0, JSON.stringify(own));
+  },
+);
+
+test('-webkit-text-stroke is its width and its colour, inherited, and no width below nothing', async () => {
+  const { node } = await render(
+    '<style>div{color:#00ff00}#b{-webkit-text-stroke:1.5px red}' +
+      '#c{-webkit-text-stroke:green;font-size:20px}' +
+      '#d{-webkit-text-stroke:0.1em;-webkit-text-stroke:-1px red;' +
+      'font-size:20px;paint-order:stroke}#e{-webkit-text-stroke:initial}' +
+      '#z{zoom:2}u{color:transparent}#v{-webkit-text-stroke:1px blue}' +
+      '#x{-webkit-text-stroke:0 blue}</style><u id="u">u</u>' +
+      '<u id="v">v</u><u id="x">x</u>' +
+      '<div id="a">a</div><div id="b"><p id="i">b</p>' +
+      '<p id="z">z</p><p id="e">e</p></div>' +
+      '<div id="c">c</div><div id="d">d</div>',
+  );
+  const el = view(node);
+  const read = (id: string, name = '-webkit-text-stroke') =>
+    el.computedStyle(findById(el.document, id)!)?.[name];
+  assert.strictEqual(read('a'), '0px rgb(0, 255, 0)');
+  assert.strictEqual(read('b'), '1.5px rgb(255, 0, 0)');
+  assert.strictEqual(read('i'), '1.5px rgb(255, 0, 0)', 'inherited');
+  assert.strictEqual(read('z', '-webkit-text-stroke-width'), '1.5px');
+  assert.strictEqual(read('e'), '0px rgb(0, 255, 0)', 'set back');
+  assert.strictEqual(read('c'), '0px rgb(0, 128, 0)', 'a colour alone');
+  assert.strictEqual(read('d'), '2px rgb(0, 255, 0)', 'a length alone');
+  // the zoomed text's is drawn as many times as wide
+  const width = (id: string) => boxOf(el, id).style.textStrokeWidth;
+  assert.deepStrictEqual([width('i'), width('z')], [1.5, 3]);
+  // a line under a stroked text that says no colour is in the stroke's
+  const line = (id: string) => boxOf(el, id).style.underline;
+  assert.deepStrictEqual(
+    [line('u'), line('v'), line('x')],
+    ['transparent', 'blue', 'transparent'].map((c) => parseColor(c)),
+  );
+  assert.deepStrictEqual(
+    [boxOf(el, 'd').style.strokeFirst, boxOf(el, 'b').style.strokeFirst],
+    [true, false],
+  );
+});
+
 metric('text casts its shadows under it, the last first', async () => {
   // it cast none. Each is the layout drawn clear of the window with its
   // shadow offset back, so that only the shadow lands; a hard one is

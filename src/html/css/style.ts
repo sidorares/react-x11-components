@@ -1999,6 +1999,15 @@ export interface ComputedStyle {
    *  is not the text's `color` — Tailwind's `text-transparent` over a
    *  `bg-clip-text` gradient; null for `color`, as `currentColor` is. */
   textFillColor: string | null;
+  /** `-webkit-text-stroke-width`: how thick a line is drawn along the edge
+   *  of each glyph, half of it either side, in device pixels and not
+   *  snapped to them. */
+  textStrokeWidth: number;
+  /** Its colour, null for the text's `color`. */
+  textStrokeColor: string | null;
+  /** `paint-order` with the stroke before the fill, which leaves the half of
+   *  it outside the glyph showing. */
+  strokeFirst: boolean;
 
   /** `none`, or the lines drawn, space-separated in the order written:
    *  `underline line-through` draws both. */
@@ -2224,6 +2233,9 @@ export const INHERITED = [
   'colorScheme',
   'colorSchemeKeywords',
   'textFillColor',
+  'textStrokeWidth',
+  'textStrokeColor',
+  'strokeFirst',
   'fontFamily',
   'familyWritten',
   'fontFamilyText',
@@ -2785,6 +2797,9 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     borderImage: NO_BORDER_IMAGE,
     mask: NO_MASK,
     textFillColor: null,
+    textStrokeWidth: 0,
+    textStrokeColor: null,
+    strokeFirst: false,
 
     textDecorationLine: 'none',
     textDecorationColor: null,
@@ -2926,6 +2941,9 @@ export function inherit(
   out.colorScheme = parent.colorScheme;
   out.colorSchemeKeywords = parent.colorSchemeKeywords;
   out.textFillColor = parent.textFillColor;
+  out.textStrokeWidth = parent.textStrokeWidth;
+  out.textStrokeColor = parent.textStrokeColor;
+  out.strokeFirst = parent.strokeFirst;
   out.passiveInherited = parent.passiveInherited;
   out.imageRendering = parent.imageRendering;
   out.fontFamily = parent.fontFamily;
@@ -3235,6 +3253,7 @@ export function zoomedBy(style: ComputedStyle, r: number): ComputedStyle {
     out.lineHeight = style.lineHeight * r;
   }
   out.textIndent = zoomLen(style.textIndent, r);
+  out.textStrokeWidth *= r;
   out.letterSpacing *= r;
   out.wordSpacing *= r;
   out.letterSpacingFixed *= r;
@@ -3341,6 +3360,9 @@ export const FIRST_LINE_INHERITED = [
   'color',
   'colorSource',
   'textFillColor',
+  'textStrokeWidth',
+  'textStrokeColor',
+  'strokeFirst',
   'fontFamily',
   'familyWritten',
   'fontFamilyText',
@@ -3419,6 +3441,7 @@ const COLOR_PROPS: Record<string, keyof ComputedStyle> = {
   'border-left-color': 'borderLeftColor',
   'text-decoration-color': 'textDecorationColor',
   '-webkit-text-fill-color': 'textFillColor',
+  '-webkit-text-stroke-color': 'textStrokeColor',
 };
 
 /** The source fields `COLOR_SOURCES` names: what draws nothing, and changes
@@ -4596,6 +4619,45 @@ export function applyDeclaration(
       if (thumb === null || track === null) return;
       style.scrollbarThumbColor = thumb;
       style.scrollbarTrackColor = track;
+      return;
+    }
+    case '-webkit-text-stroke-width': {
+      const width = strokeWidth(value, ctx);
+      if (width !== null) style.textStrokeWidth = width;
+      return;
+    }
+    // its width and its colour, in either order, each set back where it is
+    // not said
+    case '-webkit-text-stroke': {
+      let width: number | null = null;
+      let color: string | null = null;
+      const words = splitValue(value);
+      if (!words.length || words.length > 2) return;
+      for (const word of words) {
+        const w: number | null = width === null ? strokeWidth(word, ctx) : null;
+        if (w !== null) {
+          width = w;
+          continue;
+        }
+        const c: string | null = color === null ? parseColor(word) : null;
+        if (c === null) return;
+        color = c;
+      }
+      style.textStrokeWidth = width ?? 0;
+      style.textStrokeColor = color;
+      return;
+    }
+    // of an HTML element's text, whose stroke this is about; a drawing's
+    // elements read theirs as written (`svg-properties.ts`)
+    case 'paint-order': {
+      const words = value.trim().toLowerCase().split(/\s+/);
+      const known = words.every((w) => /^(?:fill|stroke|markers)$/.test(w));
+      if (known ? new Set(words).size < words.length : words[0] !== 'normal') {
+        return;
+      }
+      const fill = words.indexOf('fill');
+      const stroke = words.indexOf('stroke');
+      style.strokeFirst = stroke >= 0 && (fill < 0 || stroke < fill);
       return;
     }
     case 'caret-color': {
@@ -7890,6 +7952,17 @@ function alignKeyword(value: string): string | null {
 }
 
 const MATH_FUNCTION = /^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
+/** A `-webkit-text-stroke-width`: a `<line-width>` left where it falls, a
+ *  tenth of a pixel wide and all, where a border's is whole pixels. */
+function strokeWidth(value: string, ctx: UnitContext): number | null {
+  const kw = BORDER_WIDTH_KEYWORDS[value.trim().toLowerCase()];
+  if (kw !== undefined) return kw * ctx.scale;
+  const len = parseLength(value, ctx);
+  if (typeof len !== 'number') return null;
+  if (len < 0) return MATH_FUNCTION.test(value.trim()) ? 0 : null;
+  return len;
+}
+
 function borderWidth(value: string, ctx: UnitContext): number | null {
   const kw = BORDER_WIDTH_KEYWORDS[value.trim().toLowerCase()];
   // The keywords are CSS pixels that never pass through `parseLength`, so
@@ -12911,6 +12984,10 @@ const INHERITED_NAMES = new Set<string>([
   'caret-color',
   'color-scheme',
   '-webkit-text-fill-color',
+  '-webkit-text-stroke',
+  '-webkit-text-stroke-width',
+  '-webkit-text-stroke-color',
+  'paint-order',
   'font',
   'font-family',
   'font-size',
@@ -13818,6 +13895,10 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   color: ['color'],
   'color-scheme': ['colorScheme', 'colorSchemeKeywords'],
   '-webkit-text-fill-color': ['textFillColor'],
+  '-webkit-text-stroke': ['textStrokeWidth', 'textStrokeColor'],
+  '-webkit-text-stroke-width': ['textStrokeWidth'],
+  '-webkit-text-stroke-color': ['textStrokeColor'],
+  'paint-order': ['strokeFirst'],
   'background-clip': [
     'backgroundClipText',
     'backgroundClip',
@@ -14807,6 +14888,7 @@ export function decorate(style: ComputedStyle, parent?: ComputedStyle): void {
   const own = style.textDecorationLine;
   if (own === 'none') return;
   const lines = own.split(' ');
+  const color = decorationColor(style);
   // `auto` is left to the user agent (CSS Text Decoration 4, 2.4.1), which
   // takes it from the font of the text it is drawn under, as Chromium,
   // Firefox and WebKit do: null here, for each run's own font
@@ -14819,10 +14901,7 @@ export function decorate(style: ComputedStyle, parent?: ComputedStyle): void {
       ? null
       : usedThickness(style);
   if (lines.includes('underline')) {
-    style.underline = inkColor(
-      style.textDecorationColor ?? 'currentColor',
-      style.color,
-    );
+    style.underline = color;
     style.underlineStyle = style.textDecorationStyle;
     style.underlineThickness = thickness;
     style.underlineOffset =
@@ -14832,21 +14911,30 @@ export function decorate(style: ComputedStyle, parent?: ComputedStyle): void {
           (style.textUnderlineOffsetPct / 100) * style.fontSize;
   }
   if (lines.includes('line-through')) {
-    style.lineThrough = inkColor(
-      style.textDecorationColor ?? 'currentColor',
-      style.color,
-    );
+    style.lineThrough = color;
     style.lineThroughStyle = style.textDecorationStyle;
     style.lineThroughThickness = thickness;
   }
   if (lines.includes('overline')) {
-    style.overline = inkColor(
-      style.textDecorationColor ?? 'currentColor',
-      style.color,
-    );
+    style.overline = color;
     style.overlineStyle = style.textDecorationStyle;
     style.overlineThickness = thickness;
   }
+}
+
+/** The colour an element's decorations are drawn in: its own, and where it
+ *  says none the one its glyphs are stroked in, where that says one that can
+ *  be seen, as Chromium and WebKit have it — the line under an outlined
+ *  heading in `color: transparent` is in the outline's colour. */
+function decorationColor(style: ComputedStyle): string {
+  const own = style.textDecorationColor ?? 'currentColor';
+  const stroke = style.textStrokeWidth > 0 ? style.textStrokeColor : null;
+  return own === 'currentColor' &&
+    stroke !== null &&
+    stroke !== 'currentColor' &&
+    !isTransparent(stroke)
+    ? stroke
+    : inkColor(own, style.color);
 }
 
 /**

@@ -219,6 +219,7 @@ import {
   laidApart,
   MOVED_OFF_LINES,
   SHADOWED_TEXT,
+  STROKED_TEXT,
   SHAPE_STYLES,
   SHIFTED_LINES,
   STICKY_SIZES,
@@ -348,6 +349,10 @@ export interface PaintContext extends FillContext {
     y: number,
   ): void;
   closePath?(): void;
+  stroke?(): void;
+  strokeStyle?: unknown;
+  lineWidth?: number;
+  miterLimit?: number;
   ellipse?(
     x: number,
     y: number,
@@ -1720,17 +1725,20 @@ const LINE_CASTS = new WeakMap<LineBox, { top: number; bottom: number }>();
 const CAST_LINES = new WeakSet<readonly LineBox[]>();
 
 /** How far past a block's text the shadows it casts fall on each side, at
- *  most (`SHADOWED_TEXT`); null where its text casts none. */
+ *  most (`SHADOWED_TEXT`), and the strokes of its glyphs reach
+ *  (`STROKED_TEXT`), which the shadows are of too; null where it has
+ *  neither. */
 function textShadowReach(
   box: Box,
 ): { left: number; top: number; right: number; bottom: number } | null {
   const casts = SHADOWED_TEXT.get(box);
-  if (!casts) return null;
+  const stroke = (STROKED_TEXT.get(box) ?? 0) * STROKE_REACH;
+  if (!casts && !stroke) return null;
   let left = 0;
   let top = 0;
   let right = 0;
   let bottom = 0;
-  for (const shadows of casts) {
+  for (const shadows of casts ?? []) {
     for (const s of shadows) {
       const reach = shadowReach(s.blur);
       left = Math.max(left, reach - s.x);
@@ -1738,6 +1746,12 @@ function textShadowReach(
       top = Math.max(top, reach - s.y);
       bottom = Math.max(bottom, reach + s.y);
     }
+  }
+  if (stroke) {
+    left += stroke;
+    top += stroke;
+    right += stroke;
+    bottom += stroke;
   }
   return { left, top, right, bottom };
 }
@@ -3765,9 +3779,29 @@ function paintUpright(
   const stack: Box[] = [frame];
   const layers = STACKED.get(frame) ?? [];
   let over: Rect[] = [];
-  const draw = (cells: UprightCell[] | undefined, x0: number, y0: number) => {
+  const draw = (
+    cells: UprightCell[] | undefined,
+    x0: number,
+    y0: number,
+    text: LineText | null = null,
+  ) => {
+    // whose the cell is, where some of its block's text is stroked
+    const setter = (cell: UprightCell): Box | null => {
+      const line = text?.layout.lines[text.layoutLine];
+      const run = line?.runs.find(
+        (r) => Math.abs(line.x + r.x - cell.x) < CELL_AT_END,
+      );
+      return run ? (text!.spans.boxAt?.(run.start) ?? null) : null;
+    };
     for (const cell of cells ?? []) {
       const glyph = cell.glyph;
+      const drawGlyph = (gx: number, gy: number): void => {
+        const by = text ? setter(cell) : null;
+        const own = by && (() => by);
+        if (own) strokeGlyphs(ctx, glyph, gx, gy, true, null, own);
+        glyph.draw(ctx, gx, gy);
+        if (own) strokeGlyphs(ctx, glyph, gx, gy, false, null, own);
+      };
       const x = x0 + cell.x + cell.width / 2 + cell.shift + ox;
       const y = y0 + cell.middle + oy;
       const px = a * x + c * y + e - glyph.width / 2;
@@ -3810,11 +3844,11 @@ function paintUpright(
         ctx.rect(gx - 1, gy - 1, glyph.width + 2, glyph.height + 2);
         for (const r of hit) ctx.rect(r.x, r.y, r.width, r.height);
         ctx.clip('evenodd');
-        glyph.draw(ctx, gx, gy);
+        drawGlyph(gx, gy);
         ctx.restore();
         continue;
       }
-      glyph.draw(ctx, gx, gy);
+      drawGlyph(gx, gy);
     }
   };
   while (stack.length) {
@@ -3836,6 +3870,7 @@ function paintUpright(
           uprightCells(text.layout)?.[text.layoutLine],
           text.drawX,
           text.drawY,
+          STROKED_TEXT.has(box) ? text : null,
         );
       }
     }
@@ -23167,6 +23202,9 @@ function paintLinePartUnder(
   // (WPT's `text-overflow-013`), where a paragraph's lines, which share
   // one layout, are drawn once whole
   const drawn = new Map<unknown, number[]>();
+  // and the strokes of its glyphs, under them or over them
+  // (`-webkit-text-stroke`, `paint-order`)
+  const stroked = STROKED_TEXT.has(box);
   // text a `::highlight()` or a `::selection` colours is drawn in that
   // colour where it is lit, the selection's over the highlights'
   const lit = highlightOptions(options);
@@ -23175,7 +23213,15 @@ function paintLinePartUnder(
       ? recoloredWith(visible, [...lit, options], skip)
       : null;
   if (interleave?.late.length) {
-    drawInterleaved(ctx, visible, interleave.late, dx, dy, options.matrix);
+    drawInterleaved(
+      ctx,
+      visible,
+      interleave.late,
+      dx,
+      dy,
+      options.matrix,
+      stroked,
+    );
   }
   for (const line of interleave?.late.length ? [] : visible) {
     for (const text of line.texts) {
@@ -23216,16 +23262,22 @@ function paintLinePartUnder(
           ? uprightCells(text.layout)
           : null;
       if (cells) {
-        drawSideways(ctx, text, text.drawX + dx, top);
+        drawSideways(ctx, text, text.drawX + dx, top, stroked);
         continue;
       }
       const bands = recolored?.get(text.layout);
       const clipped =
         rows !== undefined && clipToRows(ctx, text, rows, text.drawX + dx, top);
       const shown = !!text.shown && clipToShown(ctx, text, dx, top);
+      if (stroked) {
+        strokeText(ctx, text, text.drawX + dx, top, true, options.damage);
+      }
       if (bands) {
         drawRecolored(ctx, options, text.layout, text.drawX + dx, top, bands);
       } else text.layout.draw(ctx, text.drawX + dx, top);
+      if (stroked) {
+        strokeText(ctx, text, text.drawX + dx, top, false, options.damage);
+      }
       if (shown) ctx.restore();
       if (clipped) ctx.restore();
     }
@@ -23272,15 +23324,22 @@ function drawSideways(
   text: LineText,
   x: number,
   y: number,
+  /** Whether some of it is stroked (`STROKED_TEXT`). */
+  stroked: boolean,
 ): void {
   const layout = text.layout;
   if (allUpright(layout)) return;
+  const draw = (): void => {
+    if (stroked) strokeText(ctx, text, x, y, true);
+    layout.draw(ctx, x, y);
+    if (stroked) strokeText(ctx, text, x, y, false);
+  };
   if (
     typeof ctx.clip !== 'function' ||
     typeof ctx.rect !== 'function' ||
     typeof ctx.beginPath !== 'function'
   ) {
-    layout.draw(ctx, x, y);
+    draw();
     return;
   }
   ctx.save();
@@ -23317,8 +23376,121 @@ function drawSideways(
     if (end > from) ctx.rect(from, top, end - from, height);
   }
   ctx.clip();
-  layout.draw(ctx, x, y);
+  draw();
   ctx.restore();
+}
+
+/** How far past a glyph's edge its stroke reaches, at most, by the stroke's
+ *  width: half of it, and at a sharp corner `STROKE_MITER` times that. */
+const STROKE_MITER = 4;
+const STROKE_REACH = STROKE_MITER / 2;
+
+/** The largest size ntk draws from bitmaps of its glyphs, each on a whole
+ *  pixel, where a larger one is drawn where it falls. */
+const PLACED_ON_PIXELS = 256;
+
+/**
+ * The strokes of a layout's glyphs (`-webkit-text-stroke`), each run's in
+ * the width and the colour of the element its text is in, faded with it: a
+ * line along the glyph's outline, half of it either side. Under the glyphs
+ * where `first` asks for the ones `paint-order` puts there, and over them
+ * for the rest. A run that carries no glyphs to outline, as CoreText's and
+ * DirectWrite's carry none, has none drawn.
+ */
+function strokeGlyphs(
+  ctx: PaintContext,
+  layout: LineText['layout'],
+  left: number,
+  top: number,
+  first: boolean,
+  /** What of it is worth drawing, where it is not drawn aside. */
+  damage: Rect | null | undefined,
+  boxOf: (start: number) => Box | null,
+  /** The part of the text to stroke, where it is not all of it. */
+  from = 0,
+  to = Infinity,
+): void {
+  if (
+    !ctx.beginPath ||
+    !ctx.moveTo ||
+    !ctx.lineTo ||
+    !ctx.closePath ||
+    !ctx.stroke
+  ) {
+    return;
+  }
+  for (const line of layout.lines) {
+    for (const laid of line.runs) {
+      if (laid.start >= to || laid.end <= from) continue;
+      const box = boxOf(laid.start);
+      const style = box?.style;
+      if (!style || !(style.textStrokeWidth > 0)) continue;
+      if (style.strokeFirst !== first) continue;
+      const run = glyphRunOf(laid.run);
+      if (!run) continue;
+      const slack = run.size + style.textStrokeWidth * STROKE_REACH;
+      let pen = left + line.x + laid.x;
+      const baseline = top + line.baseline;
+      if (
+        damage &&
+        (baseline + slack < damage.y ||
+          baseline - 2 * slack > damage.y + damage.height ||
+          pen - slack > damage.x + damage.width ||
+          pen + laid.width + slack < damage.x)
+      ) {
+        continue;
+      }
+      const color = fadeColor(
+        inkColor(style.textStrokeColor ?? 'currentColor', style.color),
+        textFade(box),
+      );
+      if (isTransparent(color)) continue;
+      // on the pixel ntk draws the glyph from, and as far off it as it
+      // draws one to put its line's ascent on one (`gridShift`)
+      const snaps = run.size <= PLACED_ON_PIXELS;
+      const shift = snaps ? (run.font.gridShift?.(run.size) ?? 0) : 0;
+      ctx.save();
+      ctx.beginPath();
+      for (const g of run.glyphs) {
+        const x = pen + g.dx;
+        const y = baseline - g.dy;
+        pen += g.ax;
+        const gx = snaps ? Math.round(x) : x;
+        const gy = (snaps ? Math.round(y) : y) - shift;
+        for (const poly of run.font.outline(g.id, run.size)) {
+          if (poly.length < 4) continue;
+          ctx.moveTo(gx + poly[0], gy + poly[1]);
+          for (let i = 2; i < poly.length; i += 2) {
+            ctx.lineTo(gx + poly[i], gy + poly[i + 1]);
+          }
+          ctx.closePath();
+        }
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = style.textStrokeWidth;
+      ctx.miterLimit = STROKE_MITER;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+/** The strokes of a text of a line, each run's the element's it is in
+ *  (`strokeGlyphs`). */
+function strokeText(
+  ctx: PaintContext,
+  text: LineText,
+  left: number,
+  top: number,
+  first: boolean,
+  damage: Rect | null = null,
+  from?: number,
+  to?: number,
+): void {
+  const boxAt = text.spans.boxAt;
+  if (!boxAt) return;
+  const boxOf = (start: number): Box | null => boxAt.call(text.spans, start);
+  strokeGlyphs(ctx, text.layout, left, top, first, damage, boxOf, from, to);
 }
 
 /** Whether an atomic on a line is painted with the positioned boxes, and
@@ -23648,7 +23820,20 @@ function drawInterleaved(
   dx: number,
   dy: number,
   matrix: Matrix | undefined,
+  /** Whether some of the text is stroked (`STROKED_TEXT`). */
+  stroked: boolean,
 ): void {
+  const part = (
+    text: LineText,
+    left: number,
+    top: number,
+    from: number,
+    to: number,
+  ): void => {
+    if (stroked) strokeText(ctx, text, left, top, true, null, from, to);
+    onlyOf(text.layout, [{ from, to }]).draw(ctx, left, top);
+    if (stroked) strokeText(ctx, text, left, top, false, null, from, to);
+  };
   late.sort(
     (a, b) => a.line - b.line || a.t - b.t || a.c - b.c || a.depth - b.depth,
   );
@@ -23686,13 +23871,11 @@ function drawInterleaved(
         late[next].t === ti
       ) {
         const cut = Math.max(at, Math.min(late[next].c, to));
-        if (cut > at) {
-          onlyOf(text.layout, [{ from: at, to: cut }]).draw(ctx, left, top);
-        }
+        if (cut > at) part(text, left, top, at, cut);
         at = cut;
         late[next++].paint();
       }
-      if (to > at) onlyOf(text.layout, [{ from: at, to }]).draw(ctx, left, top);
+      if (to > at) part(text, left, top, at, to);
     }
     while (next < late.length && late[next].line === li) late[next++].paint();
   }
@@ -24343,6 +24526,9 @@ function castShadows(
     ctx.shadowOffsetX = move.offsetX;
     ctx.shadowOffsetY = move.offsetY;
     layout.draw(ctx, left + move.x, top + move.y);
+    // the stroke's shadow with the glyphs', whichever is over the other
+    strokeText(ctx, text, left + move.x, top + move.y, true);
+    strokeText(ctx, text, left + move.x, top + move.y, false);
     rules?.(move.x, move.y);
     ctx.restore!();
   }
@@ -24590,6 +24776,9 @@ interface InkLine {
 interface GlyphRun {
   font: {
     outline(glyphId: number, size: number): readonly ArrayLike<number>[];
+    /** How far up a bitmap of its glyphs is drawn to put the line's ascent
+     *  on a whole pixel. */
+    gridShift?(size: number): number;
   };
   size: number;
   glyphs: readonly { id: number; ax: number; dx: number; dy: number }[];

@@ -845,6 +845,10 @@ export const TEXT_RAISES = new WeakMap<LineText, number>();
  *  and in no other, and their ink reaches as far past the text as the
  *  shadows fall (`computePaintBounds`). */
 export const SHADOWED_TEXT = new WeakMap<Box, readonly BoxShadow[][]>();
+/** The blocks some of whose text has its glyphs stroked
+ *  (`-webkit-text-stroke`), and the widest stroke: the paint pass looks for
+ *  strokes in these alone, and their ink reaches past the text by it. */
+export const STROKED_TEXT = new WeakMap<Box, number>();
 export const BOX_RAISES = new WeakMap<Box, number>();
 
 /** And the raise, on one line, of each inline box a `top` or `bottom` box

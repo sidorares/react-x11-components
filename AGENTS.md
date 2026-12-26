@@ -6698,6 +6698,17 @@ decoration's shadow was under every glyph's. **Anything new a text draws
 that is no glyph — a mark, a rule — is drawn in each shadow there**, through
 the same `rules` callback, or a shadowed text casts none of it.
 
+**A glyph's stroke is drawn from its outline, where the engine draws the
+glyph** (`strokeGlyphs` in `paint.ts`, `-webkit-text-stroke`). It is no field
+of a run: paint asks the element a run is in, as it does for a shadow, and
+only in the blocks `STROKED_TEXT` names. Two things are load-bearing.
+**Anything new that draws a line's text draws its strokes with it**
+(`strokeText`, first the ones `paint-order` puts under the glyphs), or
+`color: transparent` with a stroke, an outlined heading, is no text at all.
+And **the stroke is snapped to pixels as ntk snaps the glyph**
+(`PLACED_ON_PIXELS`, `gridShift`), or it is up to half a pixel off the fill. An
+engine whose runs carry no glyphs draws none, as its underlines are unbroken.
+
 **An underline leaves out the glyphs it crosses, glyph by glyph**
 (`text-decoration-skip-ink`, `inkGapsOf` in `paint.ts`, the `InkGaps`
 `paintRunRules` takes). `auto` is the initial value, so every underlined

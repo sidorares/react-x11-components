@@ -202,6 +202,17 @@ export function px(device: number, scale: number): string {
   return `${digits6(device / scale)}px`;
 }
 
+/** The colour a text's glyphs are filled or stroked with, which is the text's
+ *  own where nothing says another. */
+function glyphColor(color: string | null, style: ComputedStyle): string {
+  return cssomColor(
+    color ?? 'currentColor',
+    null,
+    style.color,
+    style.colorSource,
+  );
+}
+
 /** A length as Chrome writes one: six significant digits, so a quarter of
  *  a sixteenth of a pixel is kept (`10.4375px`), and a fraction of float
  *  noise is not. Past a million it goes by `num`, where `%.6g` would write
@@ -3350,6 +3361,14 @@ const SHORTHANDS: Record<string, Composer> = {
       ? all['container-name']
       : `${all['container-name']} / ${all['container-type']}`,
   'text-box': (_, style) => textBoxText(style.textBoxTrim, style.textBoxEdge),
+  '-webkit-text-fill-color': (_, style) =>
+    glyphColor(style.textFillColor, style),
+  '-webkit-text-stroke-width': (_, style, scale) =>
+    px(style.textStrokeWidth, scale),
+  '-webkit-text-stroke-color': (_, style) =>
+    glyphColor(style.textStrokeColor, style),
+  '-webkit-text-stroke': (_, style, scale) =>
+    `${px(style.textStrokeWidth, scale)} ${glyphColor(style.textStrokeColor, style)}`,
   // its style and its colour, each as it computes (CSS Text Decoration 3,
   // 3.3)
   'text-emphasis': (_, style) => {
