@@ -327,6 +327,9 @@ export interface KeyframesRule {
   media: MediaCondition[][] | null;
   /** The cascade layer the rule is in, as a style rule's. */
   layer: readonly number[] | null;
+  /** Whether it is a script's effect's, whose keyframes at one offset are
+   *  each their own (`addTrackFrame`). */
+  script?: true;
 }
 
 /** One frame of a `@keyframes`: a block of declarations at the offsets its

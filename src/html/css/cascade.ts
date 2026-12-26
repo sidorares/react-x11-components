@@ -12859,7 +12859,7 @@ export class Cascade {
         base.direction === 'rtl',
         base.writingMode,
       )) {
-        const span = spanAt(frames, progress, easing);
+        const span = spanAt(frames, progress, easing, sample.before);
         const { from, to, q } = span;
         if (svg && SVG_PROPERTIES[prop]) {
           svg.push({
