@@ -1655,6 +1655,44 @@ metric(
 );
 
 metric(
+  "::first-line word spacing is the first line's alone, moves where it breaks, and is balanced with",
+  async () => {
+    // It was no property that sets the line's fonts, so the line was set and
+    // broken at the block's (WPT's text-wrap-balance-word-spacing-001)
+    const { el } = await renderWithBytes(
+      '<style>body{margin:0}p{margin:0;width:200px;font:20px/20px monospace}' +
+        '.w::first-line{word-spacing:30px}#u{word-spacing:30px}' +
+        '#n::first-line{word-spacing:0}#b{width:240px;text-wrap:balance}' +
+        '</style>' +
+        '<p id="p" class="w">aa bb cc dd ee ff gg</p>' +
+        '<p id="i" class="w">aa <b style="font-weight:400">bb cc</b> dd ee</p>' +
+        '<p id="u">aa bb cc dd</p><p id="n" style="word-spacing:30px">' +
+        'aa bb cc dd ee ff gg hh</p>' +
+        '<p id="b" class="w">aa bb cc dd eeee</p>',
+      {},
+    );
+    const text = drawnText(el);
+    const linesIn = (id: string) =>
+      linesOf(el, id).map((line) =>
+        line.texts.map((t) => text.slice(t.textStart, t.textEnd)).join(''),
+      );
+    // a letter is 12px: three words are 156px spaced so, and four 222
+    assert.deepStrictEqual(linesIn('p'), ['aa bb cc ', 'dd ee ff gg']);
+    assert.deepStrictEqual(linesIn('i'), ['aa bb cc ', 'dd ee']);
+    assert.deepStrictEqual(linesIn('u'), ['aa bb cc ', 'dd']);
+    // and as wide as the block's own spacing sets them
+    const width = (id: string) => linesOf(el, id)[0].width;
+    assert.ok(Math.abs(width('p') - width('u')) < 0.1, `${width('p')}`);
+    assert.ok(Math.abs(width('i') - width('u')) < 0.1, `${width('i')}`);
+    // none on the line, where the block has some
+    assert.deepStrictEqual(linesIn('n'), ['aa bb cc dd ee ', 'ff gg hh']);
+    // `aa bb cc dd` fits the 240px, and `aa bb`, 90px, over the 120px of the
+    // rest is evener
+    assert.deepStrictEqual(linesIn('b'), ['aa bb ', 'cc dd eeee']);
+  },
+);
+
+metric(
   'an image generated content names is drawn, at its size, among its text',
   async () => {
     // `content: url(…)` was dropped from the value: the rest was drawn and

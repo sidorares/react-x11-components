@@ -4543,12 +4543,14 @@ function setsFonts(line: ComputedStyle, block: ComputedStyle): boolean {
   return (
     line.fontFamily !== block.fontFamily ||
     line.fontSize !== block.fontSize ||
+    line.textSize !== block.textSize ||
     line.fontWeight !== block.fontWeight ||
     line.fontStyle !== block.fontStyle ||
     line.fontStretch !== block.fontStretch ||
     line.lineHeight !== block.lineHeight ||
     line.lineHeightIsLength !== block.lineHeightIsLength ||
     line.letterSpacing !== block.letterSpacing ||
+    line.wordSpacing !== block.wordSpacing ||
     line.fontVariantCaps !== block.fontVariantCaps ||
     line.fontVariantNumeric !== block.fontVariantNumeric ||
     line.fontVariantLigatures !== block.fontVariantLigatures ||

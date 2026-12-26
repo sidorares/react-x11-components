@@ -1954,6 +1954,10 @@ function layLinesOf(
   }
   // small capitals the face does not have, made of its capitals
   synthesizeSmallCaps(items, fonts);
+  // a `::first-line`'s own word spacing goes on its spaces, runs of their own
+  if (options.firstLineStyle) {
+    spacesApart(items, block, options.firstLineStyle);
+  }
   // the characters a vertical line sets upright, each in an em of its own
   // (`uprightItems`); and `vertical-lr`'s lines, made a piece at a time so
   // that each can be put back across the frame alone (`reflectFrame`)
@@ -8943,10 +8947,7 @@ function firstLineSetting(
   justify: LineJustify | null,
 ): FirstLineSetting {
   const style = how.style;
-  const of = (box: Box): ComputedStyle =>
-    box === block || !box.parent
-      ? style
-      : styleOnFirstLine(box, of(box.parent), how.styler);
+  const of = (box: Box): ComputedStyle => onFirstLine(box, block, how);
   // and in its `text-transform` where the line has one of its own, which
   // the boxes' text was not made with: a word carried from one run into
   // the next, as the box builder carries it (`letteredAfter`)
@@ -8957,6 +8958,11 @@ function firstLineSetting(
     const own = item.box.style;
     const on = of(item.box);
     let run = restyledRun(item.run, own, on, item.box);
+    // the word spacing the line has in place of the box's (`spacesApart`)
+    const spacing = on.wordSpacing - own.wordSpacing;
+    if (spacing && !item.control && WORD_SPACES.test(run.text)) {
+      run = { ...run, letterSpacing: (run.letterSpacing ?? 0) + spacing };
+    }
     const transform = on.textTransform;
     if (
       !item.control &&
@@ -9007,6 +9013,58 @@ const ON_FIRST_LINE = new WeakMap<
   Box,
   { parent: ComputedStyle; style: ComputedStyle }
 >();
+
+/** The spaces word spacing goes after, a run of them being one item. */
+const WORD_SPACES = /^[ \u00a0]+$/;
+
+/**
+ * The text of the boxes whose `word-spacing` is another on the first line,
+ * cut at its spaces (`wordSpaced`), so that the line can space them
+ * (`firstLineSetting`). In every line's items, since the first line's are
+ * the same ones restyled, by one index; a space cut so and not spaced kerns
+ * as it did in its text.
+ */
+function spacesApart(
+  items: Item[],
+  block: Box,
+  how: NonNullable<InlineOptions['firstLineStyle']>,
+): void {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item.kind !== 'text' || item.control) continue;
+    const on = onFirstLine(item.box, block, how);
+    if (on.wordSpacing === item.box.style.wordSpacing) continue;
+    const { text } = item.run;
+    const cuts: Item[] = [];
+    let from = 0;
+    for (const word of text.split(/([ \u00a0]+)/)) {
+      if (!word) continue;
+      const run: TextRun = { ...item.run, text: word };
+      if (WORD_SPACES.test(word)) run.kernAcross = true;
+      cuts.push({
+        ...item,
+        run,
+        start: item.start + from,
+        length: word.length,
+      });
+      from += word.length;
+    }
+    if (cuts.length < 2) continue;
+    items.splice(i, 1, ...cuts);
+    i += cuts.length - 1;
+  }
+}
+
+/** A box's style on the first line of the block it is in. */
+function onFirstLine(
+  box: Box,
+  block: Box,
+  how: NonNullable<InlineOptions['firstLineStyle']>,
+): ComputedStyle {
+  return box === block || !box.parent
+    ? how.style
+    : styleOnFirstLine(box, onFirstLine(box.parent, block, how), how.styler);
+}
 
 /** A box's style on a first line, where its parent's there is `parent`. */
 function styleOnFirstLine(
