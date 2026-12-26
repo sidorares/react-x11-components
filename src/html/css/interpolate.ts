@@ -35,6 +35,7 @@ import type {
   ClipPath,
   ComputedStyle,
   CornerShapes,
+  GapRule,
   GridTemplate,
   GridTrack,
   SizeOf,
@@ -44,6 +45,8 @@ import type {
 import { insetEdges } from './basic-shape.js';
 import type { ShapeCommand, ShapeFunction } from './shape-function.js';
 import { halfCorner, shapeAtHalfCorner } from './corner-shape.js';
+import { firstOf, single } from './gap-rule.js';
+import type { RuleList } from './gap-rule.js';
 import {
   IDENTITY,
   multiply,
@@ -53,6 +56,7 @@ import {
   turnAbout,
 } from './transform.js';
 import type {
+  Axis,
   Matrix,
   Primitive,
   TransformFunction,
@@ -68,6 +72,7 @@ import {
   slerpQuaternions,
 } from './transform3d.js';
 import type { Mat4 } from './transform3d.js';
+import { snapBorderWidth } from './values.js';
 import type { Len, Pct } from './values.js';
 import { addPassive, mixPassive } from './passive-mix.js';
 import type { ShapeMix } from './passive-mix.js';
@@ -200,11 +205,13 @@ export function interpolateField(
     case 'borderImage':
       return interpolateBorderImage(a, b, q);
     case 'columnRule':
-    case 'rowRule': {
-      // and a rule is no thinner than nothing
-      const rule = mix(a, b, q) as { width: number } | undefined;
-      return rule && { ...rule, width: Math.max(0, rule.width) };
-    }
+    case 'rowRule':
+      return interpolateGapRule(
+        a as GapRule,
+        b as GapRule,
+        (x, y) => mix(x, y, q),
+        true,
+      );
     case 'transform':
       return interpolateTransforms(
         a as TransformFunction[] | null,
@@ -1039,6 +1046,9 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   // so is one of a shape's, and a `path()` run with a `shape()` is one
   'clipPath',
   'shapeOutside',
+  // `10px` run to `20px, 30px` is `10px, 10px` at its start
+  'columnRule',
+  'rowRule',
 ]);
 
 /** The fields that hold numbers and still do not interpolate: a grid line,
@@ -1265,6 +1275,91 @@ function repeatedLists(
 }
 
 /**
+ * A gap's rule run between two, or added, by `run` (CSS Gap Decorations 1,
+ * 4.6): its widths, its colours and its insets, each width and colour a list
+ * of the gaps' (`ruleListsRun`). Undefined where a list does not run, or
+ * where anything else of the rule differs, and it goes over whole. Taken as
+ * one record, a rule that had been set never ran against the initial one,
+ * nor against another: each said it has no list, which is no value `mix`
+ * runs.
+ */
+function interpolateGapRule(
+  a: GapRule,
+  b: GapRule,
+  run: (x: unknown, y: unknown) => unknown,
+  /** Whether a width is held to what it computes to, no less than nothing
+   *  and whole pixels: a sum is only once it has been interpolated. */
+  held: boolean,
+): GapRule | undefined {
+  if (
+    a.style !== b.style ||
+    !same(a.styles ?? null, b.styles ?? null) ||
+    a.break !== b.break ||
+    a.visibility !== b.visibility
+  ) {
+    return undefined;
+  }
+  const widths = ruleListsRun(
+    a.widths ?? listOfOne(a.width),
+    b.widths ?? listOfOne(b.width),
+    (x, y) => {
+      const w = run(x, y);
+      if (typeof w !== 'number') return undefined;
+      return held ? snapBorderWidth(Math.max(0, w)) : w;
+    },
+  );
+  const colors = ruleListsRun(
+    a.colors ?? listOfOne(a.color),
+    b.colors ?? listOfOne(b.color),
+    (x, y) => run(x, y) as string | undefined,
+  );
+  const inset = run(a.inset, b.inset) as GapRule['inset'] | undefined;
+  if (!widths || !colors || !inset) return undefined;
+  return {
+    ...b,
+    width: firstOf(widths),
+    widths: single(widths) ? undefined : widths,
+    color: firstOf(colors),
+    colors: single(colors) ? undefined : colors,
+    inset,
+  };
+}
+
+const listOfOne = <T>(value: T): RuleList<T> => ({
+  lead: [value],
+  auto: null,
+  trail: [],
+});
+
+/**
+ * Two lists of a gap rule's values run between, or added, value by value.
+ * With no `repeat(auto, …)` in either each is a repeatable list, repeated to
+ * the length both divide. With one in both, its values are one, and the
+ * values before it and after it go one to one, so there have to be as many
+ * in each. Undefined with one in only one of them.
+ */
+function ruleListsRun<T>(
+  a: RuleList<T>,
+  b: RuleList<T>,
+  run: (x: T, y: T) => T | undefined,
+): RuleList<T> | undefined {
+  const over = (x: readonly T[], y: readonly T[]) =>
+    repeatedLists(x, y, run as (x: unknown, y: unknown) => unknown) as
+      T[] | undefined;
+  if (!a.auto !== !b.auto) return undefined;
+  if (!a.auto || !b.auto) {
+    const lead = over(a.lead, b.lead);
+    return lead && { lead, auto: null, trail: [] };
+  }
+  const beside = (x: readonly T[], y: readonly T[]) =>
+    x.length !== y.length ? undefined : x.length ? over(x, y) : [];
+  const lead = beside(a.lead, b.lead);
+  const auto = over(a.auto, b.auto);
+  const trail = beside(a.trail, b.trail);
+  return lead && auto && trail && { lead, auto, trail };
+}
+
+/**
  * A border image `q` of the way between two, a longhand at a time (CSS
  * Backgrounds 3, 6): each of `border-image-slice`, `-width` and `-outset`
  * runs where its sides are of one type each — a number beside a number, a
@@ -1472,18 +1567,21 @@ function solidFunction(m: Mat4): TransformFunction {
 
 /** A function at nothing, of the kind `fn` is. */
 function identityOf(fn: TransformFunction): TransformFunction {
-  if ('by' in fn) return { by: [0, 0] };
+  if ('by' in fn) {
+    return fn.z === undefined
+      ? { ...fn, by: [0, 0] }
+      : { ...fn, by: [0, 0], z: 0 };
+  }
   if (!fn.fn)
     return 'solid' in fn ? { solid: IDENTITY4 } : { matrix: IDENTITY };
   switch (fn.fn.kind) {
     case 'scale':
       return primitive(
         fn.fn.z === undefined
-          ? { kind: 'scale', x: 1, y: 1 }
-          : { kind: 'scale', x: 1, y: 1, z: 1 },
+          ? { ...fn.fn, x: 1, y: 1 }
+          : { ...fn.fn, x: 1, y: 1, z: 1 },
       );
     case 'rotate':
-      return primitive({ kind: 'rotate', angle: 0 });
     case 'rotate3d':
       return primitive({ ...fn.fn, angle: 0 });
     case 'skew':
@@ -1503,10 +1601,15 @@ function interpolateFunction(
 ): TransformFunction | null | undefined {
   if ('by' in f || 'by' in g) {
     if (!('by' in f) || !('by' in g)) return null;
-    const by = mix(f.by, g.by, q);
+    const by = mix(f.by, g.by, q) as [Len, Len] | undefined;
     if (by === undefined) return null;
+    // two lengths of nothing are the second, a percentage or not, as Blink
+    // blends them
+    for (const i of [0, 1] as const) {
+      if (nothing(f.by[i]) && nothing(g.by[i])) by[i] = g.by[i];
+    }
     const z = (f.z ?? 0) + ((g.z ?? 0) - (f.z ?? 0)) * q;
-    return z ? { by: by as [Len, Len], z } : { by: by as [Len, Len] };
+    return translation(f, g, by, z);
   }
   if (!f.fn || !g.fn) {
     if (f.fn || g.fn) return null;
@@ -1523,7 +1626,8 @@ function interpolateFunction(
   const at = (u: number, v: number) => u + (v - u) * q;
   let fn: Primitive;
   if (s.kind === 'rotate' && t.kind === 'rotate') {
-    fn = { kind: 'rotate', angle: at(s.angle, t.angle) };
+    fn = writtenAlong(s, t, { kind: 'rotate', angle: at(s.angle, t.angle) });
+    if (s.solid || t.solid) fn = { ...fn, solid: true };
   } else if (turns(s) && turns(t)) {
     // two turns about axes of their own are matrices, taken apart
     const turn = turnBetween(s, t, q);
@@ -1531,9 +1635,11 @@ function interpolateFunction(
       const between = betweenMatrices4(solidOf(f, 0, 0), solidOf(g, 0, 0), q);
       return between ? solidFunction(between) : undefined;
     }
-    fn = turn;
+    fn = writtenAlong(s, t, turn);
   } else if (s.kind === 'scale' && t.kind === 'scale') {
-    fn =
+    fn = writtenAlong(
+      s,
+      t,
       s.z === undefined && t.z === undefined
         ? { kind: 'scale', x: at(s.x, t.x), y: at(s.y, t.y) }
         : {
@@ -1541,7 +1647,8 @@ function interpolateFunction(
             x: at(s.x, t.x),
             y: at(s.y, t.y),
             z: at(s.z ?? 1, t.z ?? 1),
-          };
+          },
+    );
   } else if (s.kind === 'skew' && t.kind === 'skew' && s.along === t.along) {
     fn = { kind: 'skew', x: at(s.x, t.x), y: at(s.y, t.y), along: s.along };
   } else if (s.kind === 'perspective' && t.kind === 'perspective') {
@@ -1557,6 +1664,37 @@ function interpolateFunction(
     return null;
   }
   return primitive(fn);
+}
+
+/** Whether a length is nothing, a percentage of it or not. */
+function nothing(v: Len): boolean {
+  if (typeof v === 'number') return v === 0;
+  return v !== 'auto' && !v.of && v.pct === 0 && !v.px;
+}
+
+/** What two functions of a kind come to, as the function they both were:
+ *  `translateX()` between two of them, and the general one of the kind
+ *  between any other two (CSS Transforms 2, 14). */
+function writtenAlong<T extends Primitive>(
+  s: { along?: Axis },
+  t: { along?: Axis },
+  fn: T,
+): T {
+  return s.along && s.along === t.along ? { ...fn, along: s.along } : fn;
+}
+
+/** A translation two of them come to: in space where either was written
+ *  so, though it moves nothing toward the viewer. */
+function translation(
+  f: { z?: number; along?: Axis },
+  g: { z?: number; along?: Axis },
+  by: [Len, Len],
+  z: number,
+): TransformFunction {
+  const out: TransformFunction =
+    f.z === undefined && g.z === undefined ? { by } : { by, z };
+  if (f.along && f.along === g.along) out.along = f.along;
+  return out;
 }
 
 /** Whether a primitive is a turn, in the plane or in space. */
@@ -2049,6 +2187,9 @@ export function addField(
       );
     case 'mask':
       return maskPositions(under, value, sum);
+    case 'columnRule':
+    case 'rowRule':
+      return interpolateGapRule(under as GapRule, value as GapRule, sum, false);
     case 'backgroundPositions':
     case 'backgroundSizes':
       return repeatedLists(under, value, sum);
@@ -2194,8 +2335,7 @@ function accumulateFunction(
     const y = sum(f.by[1], g.by[1]);
     if (x === undefined || y === undefined) return null;
     const z = (f.z ?? 0) + (g.z ?? 0);
-    const by = [x, y] as [Len, Len];
-    return z ? { by, z } : { by };
+    return translation(f, g, [x, y] as [Len, Len], z);
   }
   if (!f.fn || !g.fn) {
     if (f.fn || g.fn) return null;
@@ -2209,7 +2349,8 @@ function accumulateFunction(
   const t = g.fn;
   let fn: Primitive;
   if (s.kind === 'rotate' && t.kind === 'rotate') {
-    fn = { kind: 'rotate', angle: s.angle + t.angle };
+    fn = writtenAlong(s, t, { kind: 'rotate', angle: s.angle + t.angle });
+    if (s.solid || t.solid) fn = { ...fn, solid: true };
   } else if (
     s.kind === 'rotate3d' &&
     t.kind === 'rotate3d' &&
@@ -2218,8 +2359,11 @@ function accumulateFunction(
     s.z === t.z
   ) {
     fn = { ...s, angle: s.angle + t.angle };
+    if (s.along !== t.along) delete fn.along;
   } else if (s.kind === 'scale' && t.kind === 'scale') {
-    fn =
+    fn = writtenAlong(
+      s,
+      t,
       s.z === undefined && t.z === undefined
         ? { kind: 'scale', x: s.x + t.x - 1, y: s.y + t.y - 1 }
         : {
@@ -2227,7 +2371,8 @@ function accumulateFunction(
             x: s.x + t.x - 1,
             y: s.y + t.y - 1,
             z: (s.z ?? 1) + (t.z ?? 1) - 1,
-          };
+          },
+    );
   } else if (s.kind === 'skew' && t.kind === 'skew' && s.along === t.along) {
     fn = { kind: 'skew', x: s.x + t.x, y: s.y + t.y, along: s.along };
   } else {

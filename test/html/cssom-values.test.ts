@@ -663,6 +663,21 @@ test('an An+B is read as CSS reads one: selectorText takes +1 and 0n + 0, and a 
   ]);
 });
 
+test('getComputedStyle answers ::picker(select) of any element by its rules, and no picker of anything but a select', async () => {
+  // WPT's css/cssom/getComputedStyle-pseudo-picker
+  const out = await inPage(
+    '<style>#d::picker(select) { background-color: rgb(0, 0, 255) }</style>' +
+      '<div id="d" style="background-color: rgb(9, 9, 9)"></div><div id="n"></div>',
+    `var d = document.getElementById('d'), n = document.getElementById('n');
+     return [getComputedStyle(d, '::picker(select)').backgroundColor,
+       getComputedStyle(n, '::PICKER( select )').backgroundColor]
+       .concat(['::picker()', '::picker(div)', '::picker( )', '::picker(select)a'].map(function (p) {
+         return getComputedStyle(d, p).length;
+       }));`,
+  );
+  assert.deepEqual(out, ['rgb(0, 0, 255)', 'rgba(0, 0, 0, 0)', 0, 0, 0, 0]);
+});
+
 test('an at-rule of a name CSS has not is no rule of a sheet, and insertRule takes none', async () => {
   // CSS Syntax 3, 9.2 (WPT's css/cssom/CSSStyleSheet-replace-parse-errors)
   const out = await inPage(
