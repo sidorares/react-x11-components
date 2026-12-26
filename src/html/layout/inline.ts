@@ -6106,7 +6106,8 @@ function levelled(
   // A bidi control takes no room and has no level of its own, whether
   // `unicode-bidi` stands for it or the document holds it: X9 removes it,
   // and bidi-js gives it the level of what is before it, which may be
-  // another piece's. It is no end of a piece, nor of a run of one level.
+  // another piece's. It is no end of a piece, nor of a run of one level,
+  // but where it opens or closes an isolate below that (`isolateBetween`).
   const quiet = (at: number): boolean =>
     spans.isGap(at) || isControl(paragraph.charCodeAt(para + at));
   let lowest = Infinity;

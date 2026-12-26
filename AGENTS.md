@@ -3198,7 +3198,11 @@ line is laid out from is `laidRuns`, and what follows it is `segment`'s**:
 anything new that asks what is past the line reads the segment, or it finds
 the start's end for the paragraph's. And **order is the paragraph's levels'
 to say** (`levelPieces`), whatever a start's resolve to, so a start wrongly
-taken costs a fragment split and never an order. **A paragraph nothing in
+taken costs a fragment split and never an order. An isolate's marks have a
+level too, that of what is around it, though they take no room: **anything
+new that orders a line's pieces, or splits one, keeps that level between the
+two it parts** (`isolateBetween`), or a word and the `<bdi>` after it are one
+run to reverse, and change places. **A paragraph nothing in
 which reads right to left has its lines from a start too** (`lineOfStart`),
 for the engines that do not shorten such text themselves, as ntk does: one
 layout of a start of some two lines, kept where a place a line is certain
