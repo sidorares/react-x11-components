@@ -62,6 +62,8 @@ export interface MseDeps {
   /** The realm's own `Map`, whose methods no page replaces. */
   Table: unknown;
   cross(port: unknown): MsePort;
+  /** A `TimeRanges` of `[start, end]` pairs, which it holds from then on. */
+  timeRanges(ranges: readonly (readonly [number, number])[]): unknown;
 }
 
 /** A port as this talks through it: each message a type and its value. */
@@ -292,24 +294,7 @@ export function installMse(deps: MseDeps): MseInstalled {
     task(() => fire(list, new Event('removesourcebuffer')));
   };
 
-  /** A `TimeRanges` of `[start, end]` pairs. */
-  const timeRanges = (ranges: Any): Any => {
-    const bound = (i: Any, at: number): number => {
-      const n = +i >>> 0;
-      if (n >= ranges.length) {
-        throw new DOMException(
-          `The index provided (${n}) is greater than the maximum bound (${ranges.length}).`,
-          'IndexSizeError',
-        );
-      }
-      return ranges[n][at];
-    };
-    return {
-      length: ranges.length,
-      start: (i: Any) => bound(i, 0),
-      end: (i: Any) => bound(i, 1),
-    };
-  };
+  const timeRanges: Any = D.timeRanges;
 
   const sbFailed = (method: string, message: string): string =>
     `Failed to execute '${method}' on 'SourceBuffer': ${message}`;
