@@ -2270,7 +2270,7 @@ async function perform(
       }
     }
     await pump(16);
-    // the finger's release has been heard as one, and each turn as its
+    // the finger's release has been heard as one, and the turn as its
     // pixels
     if (lifted) touching = false;
     wheelsOwed = [];
