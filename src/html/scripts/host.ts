@@ -10112,9 +10112,7 @@ export class DomHost {
         const boxes: Rect[] = [];
         if (inDocument) {
           const measure = (
-            this._drawing(
-              r.sc instanceof Element ? r.sc : (r.sc.parent as Element),
-            ) as Partial<HandleInternals> | null
+            this._drawing(r.sc) as Partial<HandleInternals> | null
           )?.svgMeasure?.();
           // the border boxes of each element it holds whole whose parent it
           // does not (CSSOM View 6.2): two empty boxes between four lines
