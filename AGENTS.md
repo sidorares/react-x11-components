@@ -9232,6 +9232,10 @@ scroll at a document's load does not yet.
 - **What a thread is told it hears as a task, and a thread keeps no process
   alive.** `PageWorkers`' `background` unrefs a service worker's thread: it has no
   page to answer for it, and held the process 30 seconds past its last client.
+- **Whether a worker started is its script's end to say, and its thread's**
+  (`started`, `_threadGone`), never an error it reported: one whose queued
+  microtask threw as its script ran is registered in every engine, where any
+  error heard before `started` had failed the registration.
 - **A frame a worker can have for a client has a realm.** A secure page's frame of
   its own origin has one whatever it holds (`_frameLoaded`), a script or none, a
   page or a 404's JSON, since its `navigator` has to answer for it and a claim

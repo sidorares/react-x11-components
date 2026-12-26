@@ -803,19 +803,16 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       },
       letGo() {},
       message() {},
-      error: (id, message, filename, line, column) => {
+      // what its script threw that nothing there caught, reported and no
+      // more: a worker whose microtask threw as its script ran has started
+      // all the same (Service Workers 1, "Run Service Worker", step 14),
+      // and whether the script itself came to an end is `started`'s to say,
+      // or the thread's going (`exited`), where it died before it ran any
+      error: (_id, message, filename, line, column) => {
         latest().log?.(
           'error',
           `A service worker threw: ${message} (${filename}:${line}:${column})`,
         );
-        // a script that failed to come up says so here where nothing else
-        // will: a thread that died before it ran anything
-        const version = this._byThread.get(id);
-        if (version?.started) {
-          const started = version.started;
-          version.started = null;
-          started(false);
-        }
       },
       // what a page's worker says never takes the process with it
       service: (id, text, bytes) => {
