@@ -2263,7 +2263,7 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
         {
           el: this,
           special: (s: Any, n: number) => {
-            if (n < 1 || n > 3) {
+            if (n !== 1 && n !== 2 && n !== 3) {
               throw new TypeError(
                 "Failed to set the 'baseVal' property on 'SVGAnimatedEnumeration': The enumeration value provided is invalid.",
               );
