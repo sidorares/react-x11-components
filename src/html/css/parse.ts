@@ -4960,7 +4960,7 @@ export function withoutQuotedGenerics(list: string): string {
 
 /** A family name as a face or a list keys it: marked where a string gave
  *  a generic family's name (`QUOTED_GENERIC`). */
-function keyedFamily(family: FamilyName): string {
+export function keyedFamily(family: FamilyName): string {
   return family.quoted && GENERIC_FAMILIES.has(family.name.toLowerCase())
     ? QUOTED_GENERIC + family.name
     : family.name;
