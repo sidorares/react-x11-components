@@ -992,6 +992,54 @@ metric(
 );
 
 metric(
+  "a drawing's text a page selects once it is painted is painted again, and again as the selection goes",
+  async () => {
+    // nothing repainted it: core claims what is selected of the document's
+    // text, and a drawing's is no part of it
+    const page = await scriptedPage(
+      '<style>::selection{background-color:transparent}text::selection{color:#00ff00}</style>' +
+        '<svg width="100" height="40"><text id="t" x="0" y="30" fill="#ff0000" font-size="40">WW</text></svg>' +
+        '<script>addEventListener("mousemove",(e)=>{const s=getSelection();' +
+        'if(e.clientY<80)s.selectAllChildren(document.getElementById("t"));' +
+        'else s.removeAllRanges();});console.log("ready");</script>',
+    );
+    await page.until('ready');
+    const colours = async (): Promise<string> => {
+      const data = await pixelsIn(page.result.ctx, {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 40,
+      });
+      let red = false;
+      let green = false;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 200 && data[i + 1] < 60) red = true;
+        if (data[i + 1] > 200 && data[i] < 60) green = true;
+      }
+      return `${red ? 'red' : ''}${green ? 'green' : ''}`;
+    };
+    const until = async (want: string, why: string): Promise<void> => {
+      let seen = await colours();
+      for (let tries = 0; tries < 50 && seen !== want; tries += 1) {
+        await new Promise((go) => setTimeout(go, 20));
+        seen = await colours();
+      }
+      assert.strictEqual(seen, want, why);
+    };
+    const move = (dy: number): Promise<void> =>
+      act(async () => {
+        fireEvent.mouseMove(page.result.windowNode, { dx: 0, dy });
+      });
+    await until('red', 'drawn before anything is selected');
+    await move(0);
+    await until('green', 'selected');
+    await move(40);
+    await until('red', 'let go of');
+  },
+);
+
+metric(
   'a selection a page makes in the task it attaches a shadow root is drawn over what the shadow tree holds',
   async () => {
     // the points are made the document's text where they are drawn, and
