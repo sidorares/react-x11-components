@@ -1677,7 +1677,15 @@ function lineOfPath(el: Element, measure: SvgMeasure): TextLine | null {
       return out;
     });
     if (!lines.some((line) => line.length)) return null;
-    const declared = attr(shape, 'pathLength')?.trim();
+    // its `path-length`, which is the property of the attribute (svgwg
+    // 9.6.1), in user units
+    const declared = (
+      /^\s*[\d.]+(?:px)?\s*$/i.exec(
+        styledProperty(shape, 'path-length', (at) => measure.shape?.(at)) ?? '',
+      )?.[0] ?? attr(shape, 'pathLength')
+    )
+      ?.replace(/px\s*$/i, '')
+      .trim();
     const said = declared ? Number(declared) : NaN;
     // in the shape's own units, which its transform may stretch
     if (said >= 0) scale = totalLength(drawn) / said;

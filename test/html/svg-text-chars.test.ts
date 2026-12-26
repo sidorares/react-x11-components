@@ -88,9 +88,12 @@ test('a textPath’s characters are on its path: its href’s, its own path’s,
         '<text><textPath id="f" href="#moved" path="nonsense">ab</textPath></text>' +
         '<text><textPath id="g" href="#nil" startOffset="0">ab</textPath></text>' +
         '<text id="h"><textPath href="#moved">ab</textPath>c</text>' +
-        '<text><textPath id="i" href="#moved" side="right">ab</textPath></text>',
+        '<text><textPath id="i" href="#moved" side="right">ab</textPath></text>' +
+        // a path that is not drawn has a length by its style all the same
+        '<path id="none" d="M 10 60 H 210" style="display:none; path-length:10px"/>' +
+        '<text><textPath id="j" href="#none" startOffset="5">ab</textPath></text>',
       `return [at('a', 0), turn('a', 0), ends('a', 0)[1] === at('a', 1)[1], at('b', 0), at('c', 0), turn('d', 1),
-         at('e', 0), at('f', 0), at('g', 0), at('h', 2), at('i', 0), Math.abs(turn('i', 0))];`,
+         at('e', 0), at('f', 0), at('g', 0), at('h', 2), at('i', 0), Math.abs(turn('i', 0)), at('j', 0)];`,
     ),
     [
       [50, 10],
@@ -106,8 +109,26 @@ test('a textPath’s characters are on its path: its href’s, its own path’s,
       [305, 40],
       [305, 40],
       180,
+      [110, 60],
     ],
   );
+});
+
+test('a space on a path, or in text turned about, is as wide as it is in a line', async () => {
+  // WPT's svg/text/reftests rtl-text-path and textpath-shape-001: measured
+  // alone a space came to nothing, as an engine leaves the white space a
+  // line ends on out of its width, and the letters after it closed up
+  const [path, turned, line] = (await said(
+    '<path id="p" d="M 0 40 H 300"/>' +
+      '<text><textPath id="a" href="#p">a b</textPath></text>' +
+      '<text id="b" y="80">\u202eb a\u202c</text>' +
+      '<text y="120"><tspan>a </tspan><tspan id="c">b</tspan></text>',
+    "return [at('a', 2)[0], Math.abs(at('b', 1)[0] - at('b', 3)[0]), at('c', 0)[0]];",
+  )) as number[];
+  const near = (is: number, was: number, what: string): void =>
+    assert.ok(Math.abs(is - was) < 0.1, `${what}: ${is}, not ${was}`);
+  near(path, line, 'on a path');
+  assert.ok(turned > line * 0.6, `turned about: ${turned} of ${line}`);
 });
 
 test('textLength spreads the characters or stretches their glyphs, and a line may run down or up', async () => {

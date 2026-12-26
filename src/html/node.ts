@@ -13414,10 +13414,17 @@ export class HtmlViewNode extends Node {
           };
         }
         const face = { ...fontOf(style), size: em * this._scale };
-        const layout = fonts.layout([{ text, ...face }], face, {});
+        const across = (of: string): number =>
+          fonts.layout([{ text: of, ...face }], face, {}).width;
+        // the white space a line ends on is in no engine's width of it, so
+        // a space alone is as wide as it parts two letters
+        const width =
+          text && !text.trim()
+            ? across(`x${text}x`) - across('xx')
+            : across(text);
         const metrics = fonts.match(face.family ?? '', face).metrics(face.size);
         return {
-          width: layout.width / this._scale,
+          width: width / this._scale,
           ascent: metrics.ascent / this._scale,
           descent: metrics.descent / this._scale,
         };
