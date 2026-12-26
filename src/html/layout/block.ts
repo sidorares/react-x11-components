@@ -6360,9 +6360,24 @@ function layoutRows(
   const joined = joinedGeometry(box);
   // the rows the columns wrap into, which a spanner keeps to as well
   const grid = rowGridOf(box, limit);
+  /** Whether a row between two spanners holds only boxes both are in, which
+   *  start before it and end after it, with nothing of theirs in it: there
+   *  is no row there, and the spanners' margins adjoin (WPT's css-multicol/
+   *  multicol-span-all-margin-003). */
+  const passes = (held: Box[], r: number): boolean =>
+    held.every((b) => {
+      const piece = broken.get(b);
+      return piece
+        ? r > piece.first &&
+            r < piece.last &&
+            passes(slices.get(b)!.rows[r] ?? [], r)
+        : b.kind === 'text' || b.kind === 'break';
+    });
   try {
     for (let r = 0; r <= spanners.length; r += 1) {
-      const row = slices.get(box)!.rows[r] ?? [];
+      const held = slices.get(box)!.rows[r] ?? [];
+      const none = held.length > 0 && passes(held, r);
+      const row = none ? [] : held;
       for (const [b, piece] of broken) {
         if (r < piece.first || r > piece.last) continue;
         b.children = slices.get(b)!.rows[r] ?? [];
@@ -6444,7 +6459,7 @@ function layoutRows(
         from += strip;
       }
       for (const [b, piece] of broken) {
-        if (r < piece.first || r > piece.last) continue;
+        if (none || r < piece.first || r > piece.last) continue;
         notePiece(b, piece, r);
       }
       const child = spanners[r];

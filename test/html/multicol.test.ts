@@ -1695,6 +1695,53 @@ test('a row of columns after a spanner in a multicol container in the columns ar
   );
 });
 
+test('the margins of two spanners with nothing between them in the block they are in adjoin', async () => {
+  // WPT's css-multicol/multicol-span-all-margin-003, and Chrome's rectangles:
+  // the block has no piece between the two, where it starts and ends past them
+  const spanner = (id: string, margin: string) =>
+    `<div id="${id}" style="column-span:all;height:10px;${margin}"></div>`;
+  const s = spanner('s', 'margin-bottom:50px');
+  const t = spanner('t', 'margin-top:80px');
+  for (const [html, m, w, second] of [
+    [`<div id="w">${s}${t}</div>`, 100, '0,0,50,0 0,100,50,0', '0,90,100,10'],
+    [
+      `<div id="w"><div>${s}</div>${t}</div>`,
+      150,
+      '0,0,50,0 0,60,50,0 0,150,50,0',
+      '0,140,100,10',
+    ],
+    [`<div id="w">${s}</div>${t}`, 150, '0,0,50,0 0,60,50,0', '0,140,100,10'],
+    [
+      `<div id="w">${s}<div></div>${t}</div>`,
+      150,
+      '0,0,50,0 0,60,50,0 0,150,50,0',
+      '0,140,100,10',
+    ],
+    [
+      `<div id="w">${spanner('s', 'margin-bottom:-5px')}${t}</div>`,
+      95,
+      '0,0,50,0 0,95,50,0',
+      '0,85,100,10',
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div id="m" ' +
+        `style="columns:2;gap:0;width:100px">${html}</div>`,
+    );
+    const n = view(node);
+    const rects = (id: string) =>
+      n
+        .elementRects(findById(n.document, id) as never)!
+        .map((r) => [r.x, r.y, r.width, r.height].join())
+        .join(' ');
+    assert.deepStrictEqual(
+      [boxOf(n, 'm').height, rects('w'), rects('t')],
+      [m, w, second],
+      html,
+    );
+  }
+});
+
 test('what is positioned after a spanner in a block it breaks stands where that row of columns starts', async () => {
   // the block is in the strip as its first row has it, and the box out of
   // the flow in its second row stood from where that row had the block:
