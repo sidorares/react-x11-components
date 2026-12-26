@@ -32,7 +32,7 @@ import {
 } from '../css/font-specified.js';
 import { INTRINSIC_AUTO, REMEMBERING } from '../layout/remembered.js';
 import { FRAMED_VIDEOS } from '../paint-timing.js';
-import { linksOf } from '../link-header.js';
+import { EARLY_HINT_LINKS, linksOf } from '../link-header.js';
 import {
   ceremonyJson,
   creationRequestOf,
@@ -24710,6 +24710,14 @@ export class DomHost {
   /** What each `<link>` last fetched here (`_preloadLink`). */
   private readonly _linkFetches = new WeakMap<Element, string>();
 
+  /** A link of the document's response, or of an Early Hints one, that is
+   *  this realm's to fetch and to keep (HTML 4.6.4 and 7.4.6): a
+   *  `modulepreload`, or a preload `as=fetch` or `as=track`, asked for as an
+   *  element's is and told nothing, as no element waits on it. */
+  preloadHeaderLink(el: Element): void {
+    this._preloadLink(el, false, false);
+  }
+
   /**
    * A `<link rel=preload>` or `modulepreload` a page's script put in, of
    * anything but what `<Html>` asks for itself and tells of (`preloadKind`:
@@ -24724,6 +24732,8 @@ export class DomHost {
     /** One asked for before, where what it asks for may have changed: the
      *  same thing is asked for once. */
     again = false,
+    /** Whether an element waits to hear what it came to. */
+    told = true,
   ): void {
     const { rel, href } = el.attribs;
     if (!rel || !href || isForeign(el) || preloadKind(el)) return;
@@ -24742,9 +24752,9 @@ export class DomHost {
     ) {
       return;
     }
-    const id = this.idOf(el);
+    const id = told ? this.idOf(el) : 0;
     const tell = (type: string) => {
-      if (!this._disposed) this.entries?.call('__fire', [id, type]);
+      if (id && !this._disposed) this.entries?.call('__fire', [id, type]);
     };
     if (dictionary) {
       // a dictionary, fetched for a later response to be coded against
@@ -24839,7 +24849,8 @@ export class DomHost {
           cors === undefined || withCredentials ? 'include' : 'same-origin',
         redirect: 'follow',
         destination: as === 'fetch' ? '' : 'track',
-        initiator: 'link',
+        // a 103's says so (HTML 7.4.6)
+        initiator: EARLY_HINT_LINKS.has(el) ? 'early-hints' : 'link',
       };
       const key = preloadKey(request);
       const made = this._timedFetch(request);
@@ -29835,7 +29846,11 @@ export class DomHost {
    */
   private _takePreload(request: PageRequest): Promise<FetchResponse> | null {
     if (!this._preloads.size || request.method !== 'GET') return null;
-    if (request.integrity || request.initiator === 'link') return null;
+    if (request.integrity) return null;
+    // a preload itself takes none
+    if (request.initiator === 'link' || request.initiator === 'early-hints') {
+      return null;
+    }
     const key = preloadKey(request);
     const made = this._preloads.get(key);
     if (!made) return null;

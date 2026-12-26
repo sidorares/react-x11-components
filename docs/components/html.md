@@ -7082,6 +7082,11 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   and the document takes each as it asks for it.
   One a policy of the 103's could refuse, or with a `media`, a `type` or an
   `imagesrcset` to go by, is asked for once the document is in.
+- **A `Link` header's `rel=modulepreload`, and a 103's, is fetched into the
+  document's module map** as a `<link>`'s is, and tells nobody what it came
+  to.
+- **A `Link` header's preload `as=fetch` or `as=track`, and a 103's, is the
+  document's preloaded resource**, which the first request of its key takes.
 - **A `<link rel=prefetch>` a script puts in is the document's own
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features

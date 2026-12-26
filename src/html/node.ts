@@ -142,6 +142,7 @@ import {
   madeByParser,
   heldSheet,
   preloadCors,
+  hostPreload,
   preloadKind,
   preloadsFromSet,
   relTokens,
@@ -880,7 +881,13 @@ export const ELEMENT = 'htmlview';
  *  view, which asks for the same preloads and no more. */
 const HEADER_LINKS = new WeakMap<
   Document,
-  { headers: unknown; earlyHints: unknown; links: Element[] }
+  {
+    headers: unknown;
+    earlyHints: unknown;
+    links: Element[];
+    /** Its realm's to fetch (`onHeaderLink`), until the host is told. */
+    theirs: Element[];
+  }
 >();
 
 /** The ntk connection a node is built against, derived from `Node`'s own
@@ -1028,6 +1035,10 @@ export interface HtmlViewProps {
    *  of is watched, one in no document with the rest, and a host with no
    *  use for it leaves it out and pays for none of that. */
   onImage?: (element: Element, outcome: 'load' | 'error') => void;
+  /** A link of the response's `Link` header, or of an Early Hints one's,
+   *  once each, whose preload is the realm's to fetch and to keep: a
+   *  `modulepreload`, and a preload `as=fetch` or `as=track`. */
+  onHeaderLink?: (link: Element, document: Document) => void;
   /** The pane that scrolls the element — the nearest scroll container
    *  around it, the host's — scrolled: noticed as the element paints, which
    *  a scroll that moves the document under the pane's viewport makes it
@@ -4604,6 +4615,12 @@ export class HtmlViewNode extends Node {
         this._watchImage(el);
       }
     }
+    if (props.onHeaderLink) {
+      const theirs = HEADER_LINKS.get(this._source.document)?.theirs;
+      for (const el of theirs?.splice(0) ?? []) {
+        props.onHeaderLink(el, this._source.document);
+      }
+    }
   }
 
   /**
@@ -4632,6 +4649,7 @@ export class HtmlViewNode extends Node {
       return kept.links;
     }
     const links: Element[] = [];
+    const theirs: Element[] = [];
     const base = props.baseUrl;
     const self = base ? originOf(base) : '';
     const hinted = new Set<string>();
@@ -4648,17 +4666,24 @@ export class HtmlViewNode extends Node {
         (p) => p.disposition === 'enforce',
       );
       for (const { href, params } of linksOf(headers)) {
-        if (
-          !/(?:^|[\t\n\f\r ])preload(?:[\t\n\f\r ]|$)/i.test(params.rel ?? '')
-        ) {
-          continue;
-        }
+        const rel = relTokens(params.rel);
+        const module = rel.includes('modulepreload');
+        if (!module && !rel.includes('preload')) continue;
         const attribs: Record<string, string> = {};
         for (const name of LINK_HEADER_ATTRIBUTES) {
           if (Object.hasOwn(params, name)) attribs[name] = params[name];
         }
         attribs.href = base ? resolveUrl(href, base) : href;
         const link = new Element('link', attribs);
+        if (module || hostPreload(link)) {
+          // held to the document's policies as the realm fetches it
+          if (early) {
+            EARLY_HINT_LINKS.add(link);
+            hinted.add(sameAs(link));
+          } else if (hinted.has(sameAs(link))) continue;
+          theirs.push(link);
+          continue;
+        }
         const kind = preloadKind(link);
         // a preload with no `as`, or one no destination is, preloads
         // nothing (HTML 4.6.4, "process a link header"), where it went on
@@ -4705,6 +4730,7 @@ export class HtmlViewNode extends Node {
       headers: props.headers,
       earlyHints: props.earlyHints,
       links,
+      theirs,
     });
     return links;
   }

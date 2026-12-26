@@ -112,6 +112,9 @@ function initiatorOf(request: ResourceRequest): string {
     return 'early-hints';
   }
   if (tag === 'link') {
+    // a module preload's module is a script's fetch, and no link's (Resource
+    // Timing 2; WPT's initiator-type/link)
+    if (request.kind === 'script' && !isPreloadRequest(request)) return 'other';
     // what a `<link>` names itself, and not what the sheet it names
     // imports or draws with, an `@import`, a font, an image
     const href = (request.element.attribs.href ?? '').trim();
@@ -1019,6 +1022,9 @@ export interface InternalHtmlProps extends HtmlProps {
   _onSnapsOwed?: () => void;
   /** What an `<img>` came to (`HtmlViewProps`). */
   _onImage?: (element: Element, outcome: 'load' | 'error') => void;
+  /** A link of the response's `Link` header whose preload the realm fetches
+   *  and keeps (`DomHost.preloadHeaderLink`). */
+  _onHeaderLink?: (link: Element, document: Document) => void;
   /** What a player with no picture said, for the page that played it
    *  (`HtmlViewProps.onMediaEvent`). */
   _onMediaEvent?: MediaEventHandler;
@@ -1701,6 +1707,7 @@ export function useScriptedHtml(
     _cssEventsHeard: scripts.cssEventsHeard,
     _onSnapsOwed: scripts.snapsOwed,
     ...(scripts.imageSettled && { _onImage: onImage }),
+    _onHeaderLink: scripts.headerLink,
     _onMediaEvent: scripts.mediaEvent,
     _unloadCheck: unloadCheck,
     _evaluate: evaluate,
