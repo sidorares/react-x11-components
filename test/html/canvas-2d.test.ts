@@ -968,6 +968,29 @@ test("a context's filter runs over what a draw paints, before its alpha, its sha
   ]);
 });
 
+test("a context's filter takes a system colour and a light-dark(), as its fill does", async () => {
+  // WPT's canvas_shadows_system_colors: a list with one was no filter, and
+  // was ignored
+  const out = await inPage(
+    `var seen = [];
+     x.filter = 'drop-shadow(0px 30px 0 GrayText)'; seen.push(x.filter);
+     x.fillRect(0, 0, 20, 20); seen.push(at(10, 40));
+     x.filter = 'none'; x.fillStyle = 'GrayText'; x.fillRect(50, 0, 10, 10); seen.push(at(55, 5));
+     x.filter = 'drop-shadow(0px 30px 0 light-dark(red, blue))';
+     x.fillRect(70, 0, 20, 20); seen.push(at(80, 40));
+     var e = document.createElement('i'); e.style.color = 'GrayText';
+     document.body.appendChild(e);
+     seen.push(getComputedStyle(e).color.match(/\\d+/g).map(Number));
+     return seen;`,
+  );
+  const [text, shadow, fill, picked, css] = out as unknown[];
+  assert.equal(text, 'drop-shadow(0px 30px 0 GrayText)');
+  assert.deepEqual(shadow, fill);
+  // the one the page's text is set in, which is the palette's
+  assert.deepEqual((fill as number[]).slice(0, 3), css);
+  assert.deepEqual(picked, [255, 0, 0, 255]);
+});
+
 test('a layer is drawn as one with the alpha, the operator and the filter there were, which are set back in it', async () => {
   // Chromium's canvas layers (WPT's 2d.layer.*): what is drawn in it is
   // composited once, at endLayer, as an image is

@@ -49,6 +49,11 @@ test('each policy says what it says, of the same origin, another and an insecure
   }
   // nothing of a page that is not the web's
   assert.equal(determineReferrer('about:blank', same, 'unsafe-url'), null);
+  // a blank is trustworthy, and another origin (Secure Contexts 3.1)
+  assert.equal(
+    determineReferrer(PAGE, 'about:blank', 'strict-origin-when-cross-origin'),
+    `${new URL(PAGE).origin}/`,
+  );
   assert.equal(determineReferrer('data:,x', same, 'unsafe-url'), null);
   // a URL past 4096 goes as its origin
   const long = `https://a.example/${'x'.repeat(5000)}`;
