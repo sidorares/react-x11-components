@@ -10,6 +10,8 @@
 import { Element, Text } from 'domhandler';
 import type { AnyNode } from 'domhandler';
 
+import { parseMath } from '../css/calc.js';
+import { CLIP_PATH, GEOMETRY_OF } from '../css/shapes.js';
 import { invert, mapPoint, multiply } from '../css/transform.js';
 import type { Matrix } from '../css/transform.js';
 
@@ -29,6 +31,10 @@ export interface SvgMeasure {
    *  its attribute (SVG 2, 9.3.2): its path data, `''` for `none`; null
    *  where none does, and the attribute is the path. */
   pathData?(el: Element): string | null;
+  /** What the rules, a `style` and CSS animations give a drawing's element
+   *  now, as its drawing is drawn with it (`ShapeStyles.of`): a geometry
+   *  property, or its whole transform. Null where they give it nothing. */
+  shape?(el: Element): Readonly<Record<string, string>> | null;
   /** Where an outermost `<svg>` was laid out, in CSS pixels. */
   box(svg: Element): Box | null;
   /** Where an outermost `<svg>`'s content box, which its drawing is in, is
@@ -43,6 +49,10 @@ export interface SvgMeasure {
   foreignPlace?(svg: Element): SvgPlace | null;
   /** Whether a style hides an element, and all it holds, from the drawing. */
   hidden(el: Element): boolean;
+  /** An element's computed `pointer-events` and whether its `visibility` is
+   *  `visible`: from its rules, its `style` and its attributes, inherited
+   *  as each is. Absent, they are its attributes' and its `style`'s. */
+  pointed?(el: Element): { events: string; visible: boolean } | null;
   /** What one of a relative unit comes to in an element's style, or the
    *  initial style's for none, in CSS pixels; null where there is none. */
   unit(el: Element | null, unit: string): number | null;
@@ -100,6 +110,26 @@ const attr = (el: Element, name: string): string | undefined =>
   ANIMATED.get(el)?.get(name) ??
   el.attribs[name] ??
   el.attribs[name.toLowerCase()];
+/** A geometry property of an element as it is drawn (SVG 2, 6.1): what SMIL
+ *  sets on it, else what the rules and its `style` give it, over its
+ *  attribute. `auto` where a style says so. */
+function geometry(
+  el: Element,
+  name: string,
+  measure: SvgMeasure,
+): string | undefined {
+  if (!GEOMETRY_OF[name]?.has(tag(el)) || ANIMATED.get(el)?.has(name)) {
+    return attr(el, name);
+  }
+  const ruled = measure.shape?.(el);
+  if (ruled) return ruled[name] ?? attr(el, name);
+  const style = el.attribs.style;
+  if (style?.includes(name)) {
+    const said = ownProperty(el, name);
+    if (said !== undefined) return said;
+  }
+  return attr(el, name);
+}
 const NUMBER = /[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g;
 const numbers = (text: string | undefined): number[] =>
   (text?.match(NUMBER) ?? []).map(Number);
@@ -124,6 +154,15 @@ function length(
   relative?: (unit: string) => number | null,
 ): number {
   if (raw === undefined) return 0;
+  if (raw.includes('(')) {
+    // a math function, which a style takes and an attribute (SVG 2, 6.1)
+    const sum = parseMath(raw.trim(), (token) =>
+      /[a-z]$/i.test(token) ? length(token, fontSize, percent, relative) : null,
+    );
+    if (sum === null || sum === 'auto') return 0;
+    if (typeof sum === 'number') return sum;
+    return (sum.pct / 100) * percent + (sum.px ?? 0);
+  }
   const m =
     /^\s*([-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?)([a-z%]*)\s*$/i.exec(raw);
   if (!m) return 0;
@@ -155,12 +194,17 @@ const relativeTo =
  *  declaration. */
 const STYLE_TRANSFORM = /(?:^|;)\s*transform\s*:\s*([^;]*)/i;
 
-/** A `transform` attribute's matrix (SVG 2's transform list). */
-export function ownTransform(el: Element): Matrix {
-  // the `transform` property its `style` sets, which is over the attribute
-  // (CSS Transforms 1, 12; SVG 2, 6.2), about the origin a drawing's
-  // element starts with; what a sheet's rules give it is not read here
-  const inline = STYLE_TRANSFORM.exec(el.attribs.style ?? '')?.[1]?.trim();
+/** An element's transform as it is drawn: the one a style or an animation
+ *  gives it over its attribute (CSS Transforms 1, 12), as one list about
+ *  the drawing's origin, or the attribute's (SVG 2's transform list). */
+export function ownTransform(el: Element, measure?: SvgMeasure): Matrix {
+  const ruled = ANIMATED.get(el)?.has('transform')
+    ? undefined
+    : measure?.shape?.(el)?.transform;
+  // where no cascade says, the `transform` property its `style` sets, about
+  // the origin a drawing's element starts with
+  const inline =
+    ruled ?? STYLE_TRANSFORM.exec(el.attribs.style ?? '')?.[1]?.trim();
   const text =
     inline !== undefined
       ? /^none$/i.test(inline)
@@ -273,8 +317,8 @@ function viewportMatrix(svg: Element, measure: SvgMeasure): Matrix {
   const rel = relativeTo(svg, measure);
   const width = length(attr(svg, 'width') ?? '100%', em, pw, rel);
   const height = length(attr(svg, 'height') ?? '100%', em, ph, rel);
-  const x = length(attr(svg, 'x'), em, pw, rel);
-  const y = length(attr(svg, 'y'), em, ph, rel);
+  const x = length(geometry(svg, 'x', measure), em, pw, rel);
+  const y = length(geometry(svg, 'y', measure), em, ph, rel);
   return multiply([1, 0, 0, 1, x, y], viewBoxFit(svg, width, height));
 }
 /** An `<svg>`'s size in the units of what it holds. */
@@ -298,11 +342,11 @@ function viewportSize(svg: Element, measure: SvgMeasure): [number, number] {
 /** `getCTM`: from an element's user units to its viewport's. */
 export function ctmOf(el: Element, measure: SvgMeasure): Matrix {
   if (isSvg(el)) return viewportMatrix(el, measure);
-  let out = ownTransform(el);
+  let out = ownTransform(el, measure);
   for (let at = el.parent; at; at = at.parent) {
     if (!(at instanceof Element)) break;
     if (isSvg(at)) return multiply(viewportMatrix(at, measure), out);
-    out = multiply(ownTransform(at), out);
+    out = multiply(ownTransform(at, measure), out);
   }
   return out;
 }
@@ -316,7 +360,7 @@ export function screenCtmOf(el: Element, measure: SvgMeasure): Matrix | null {
     if (!outer) break;
     let up = IDENTITY;
     for (let at = svg.parent; at && at !== outer; at = at.parent) {
-      if (at instanceof Element) up = multiply(ownTransform(at), up);
+      if (at instanceof Element) up = multiply(ownTransform(at, measure), up);
     }
     out = multiply(multiply(viewportMatrix(outer, measure), up), out);
     svg = outer;
@@ -576,8 +620,10 @@ export function shapeLines(el: Element, measure: SvgMeasure): number[][] {
   const svg = viewportOf(el);
   const [pw, ph] = svg ? viewportSize(svg, measure) : [0, 0];
   const rel = relativeTo(el, measure);
-  const across = (name: string): number => length(attr(el, name), em, pw, rel);
-  const down = (name: string): number => length(attr(el, name), em, ph, rel);
+  const across = (name: string): number =>
+    length(geometry(el, name, measure), em, pw, rel);
+  const down = (name: string): number =>
+    length(geometry(el, name, measure), em, ph, rel);
   const ring = (cx: number, cy: number, rx: number, ry: number): number[] => {
     const out: number[] = [];
     for (let s = 0; s <= 96; s += 1) {
@@ -603,7 +649,12 @@ export function shapeLines(el: Element, measure: SvgMeasure): number[][] {
     case 'circle': {
       const r = Math.max(
         0,
-        length(attr(el, 'r'), em, Math.hypot(pw, ph) / Math.SQRT2, rel),
+        length(
+          geometry(el, 'r', measure),
+          em,
+          Math.hypot(pw, ph) / Math.SQRT2,
+          rel,
+        ),
       );
       return [ring(across('cx'), down('cy'), r, r)];
     }
@@ -611,12 +662,13 @@ export function shapeLines(el: Element, measure: SvgMeasure): number[][] {
       // a radius that is `auto`, none or negative is the other one (SVG 2,
       // 10.4)
       const given = (name: string): boolean => {
-        const v = (attr(el, name) ?? '').trim();
+        const v = (geometry(el, name, measure) ?? '').trim();
         return v !== '' && v.toLowerCase() !== 'auto' && !v.startsWith('-');
       };
       const rx = given('rx') ? across('rx') : given('ry') ? down('ry') : 0;
       const ry = given('ry') ? down('ry') : given('rx') ? across('rx') : 0;
-      return [ring(across('cx'), down('cy'), rx, ry)];
+      const [a, b] = [Math.max(0, rx), Math.max(0, ry)];
+      return [ring(across('cx'), down('cy'), a, b)];
     }
     case 'line':
       return [[across('x1'), down('y1'), across('x2'), down('y2')]];
@@ -630,6 +682,22 @@ export function shapeLines(el: Element, measure: SvgMeasure): number[][] {
     default:
       return [];
   }
+}
+
+/** The size a `<rect>`, an `<image>` or a `<foreignObject>` is drawn at, in
+ *  its user units: one that is `auto` or in error is a rectangle's 0. */
+export function shapeSize(el: Element, measure: SvgMeasure): [number, number] {
+  if (tag(el) !== 'rect') {
+    const box = bboxOf(el, measure);
+    if (box) return [box.width, box.height];
+  }
+  const svg = viewportOf(el);
+  const [pw, ph] = svg ? viewportSize(svg, measure) : [0, 0];
+  const em = measure.fontSize(el);
+  const rel = relativeTo(el, measure);
+  const side = (name: string, of: number): number =>
+    Math.max(0, length(geometry(el, name, measure), em, of, rel));
+  return [side('width', pw), side('height', ph)];
 }
 
 /** The length of a shape's outline. */
@@ -719,12 +787,25 @@ export function pointInFill(
   measure: SvgMeasure,
   x: number,
   y: number,
+  /** The property that says its rule: a clip path's shapes' is another. */
+  ruled: 'fill-rule' | 'clip-rule' = 'fill-rule',
 ): boolean {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
-  const evenodd = inheritedProperty(el, 'fill-rule') === 'evenodd';
+  const evenodd =
+    styledProperty(el, ruled, (at) => measure.shape?.(at)) === 'evenodd';
+  return inLines(shapeLines(el, measure), evenodd, x, y);
+}
+
+/** Whether a point is in an outline filled by a rule, an edge counted in. */
+function inLines(
+  lines: number[][],
+  evenodd: boolean,
+  x: number,
+  y: number,
+): boolean {
   let winding = 0;
   let crossings = 0;
-  for (const line of shapeLines(el, measure)) {
+  for (const line of lines) {
     if (line.length < 4) continue;
     const n = line.length;
     for (let i = 0; i < n; i += 2) {
@@ -773,33 +854,30 @@ export function pointInStroke(
 ): boolean {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
   const em = measure.fontSize(el);
-  let width = length(inheritedProperty(el, 'stroke-width') ?? '1', em, 0);
+  const styles: ShapeStylesOf = (at) => measure.shape?.(at);
+  const property = (name: string) => styledProperty(el, name, styles);
+  const own = (name: string) => styles(el)?.[name] ?? ownProperty(el, name);
+  let width = length(property('stroke-width') ?? '1', em, 0);
   // a stroke that does not scale is as wide on the screen as it says, so
   // in user units as much narrower as they are drawn larger (SVG 2, 13.6)
-  if (ownProperty(el, 'vector-effect') === 'non-scaling-stroke') {
+  if (own('vector-effect') === 'non-scaling-stroke') {
     const m = screenCtmOf(el, measure) ?? ctmOf(el, measure);
     const scale = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
     if (scale > 0) width /= scale;
   }
   if (!(width > 0)) return false;
   const half = width / 2;
-  const cap = inheritedProperty(el, 'stroke-linecap') ?? 'butt';
-  const join = inheritedProperty(el, 'stroke-linejoin') ?? 'miter';
-  const limit = Math.max(
-    1,
-    Number(inheritedProperty(el, 'stroke-miterlimit') ?? 4) || 4,
-  );
+  const cap = property('stroke-linecap') ?? 'butt';
+  const join = property('stroke-linejoin') ?? 'miter';
+  const limit = Math.max(1, Number(property('stroke-miterlimit') ?? 4) || 4);
   const lines = shapeLines(el, measure);
-  const dashes = numbers(inheritedProperty(el, 'stroke-dasharray')).map((d) =>
-    Math.abs(d),
-  );
+  const dashes = numbers(property('stroke-dasharray')).map((d) => Math.abs(d));
   if (dashes.length % 2) dashes.push(...dashes);
   const period = dashes.reduce((a, b) => a + b, 0);
   // a dash is a length along the path as `pathLength` measures it
   const declared = Number(attr(el, 'pathLength'));
   const scale = declared > 0 ? totalLength(lines) / declared : 1;
-  const offset =
-    length(inheritedProperty(el, 'stroke-dashoffset') ?? '0', em, 0) * scale;
+  const offset = length(property('stroke-dashoffset') ?? '0', em, 0) * scale;
   const dashed = (at: number): boolean => {
     if (!(period > 0)) return true;
     const p = period * scale;
@@ -1029,6 +1107,19 @@ interface Pen {
 /** What a text element and the `<tspan>`s in it take up. Each line, a `x`
  *  or a `y` starts a new one, is anchored by itself. */
 function textBox(el: Element, measure: SvgMeasure): Box | null {
+  // a `<tspan>`'s is where its text writes it, after what comes before it:
+  // laid out alone, it started at the text's corner (WPT's css/cssom-view/
+  // cssom-getBoundingClientRect-003)
+  const root = textRootOf(el);
+  if (root && root !== el) {
+    let box: Box | null = null;
+    for (const run of textRuns(root, measure)) {
+      let at: AnyNode | null = run.el;
+      while (at && at !== el) at = at.parent;
+      if (at) box = union(box, run.box);
+    }
+    return box;
+  }
   const pen: Pen = { x: 0, y: 0, box: null };
   const anchorOf = (at: Element): string => {
     for (let up: AnyNode | null = at; up; up = up.parent) {
@@ -1128,6 +1219,150 @@ function textRuns(
   return out;
 }
 
+/** Whether a point is in a box, its edges counted in. */
+const within = (b: Box, x: number, y: number): boolean =>
+  x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height;
+
+/** Whether an element of text places or turns its characters one by one, by
+ *  a list, a `rotate`, a length or a path, itself or in what it holds. */
+function placesChars(el: Element): boolean {
+  if (tag(el) === 'textpath') return true;
+  for (const name of ['x', 'y', 'dx', 'dy']) {
+    if (/[^\s,][\s,]+[^\s,]/.test(attr(el, name)?.trim() ?? '')) return true;
+  }
+  if (attr(el, 'rotate') !== undefined) return true;
+  if (attr(el, 'textLength') !== undefined) return true;
+  return kids(el).some(placesChars);
+}
+
+/** The element of a `<text>` whose text a point in the text's user units is
+ *  over, the last drawn there of those `takes` says may be hit. */
+function textAt(
+  text: Element,
+  measure: SvgMeasure,
+  x: number,
+  y: number,
+  takes: (el: Element) => boolean,
+): Element | null {
+  let over: Element | null = null;
+  if (!placesChars(text)) {
+    for (const run of textRuns(text, measure)) {
+      if (within(run.box, x, y) && takes(run.el)) over = run.el;
+    }
+    return over;
+  }
+  for (const c of placedChars(text, measure)) {
+    const turn = (-c.rotate * Math.PI) / 180;
+    const dx = x - c.x;
+    const dy = y - c.y;
+    const along = dx * Math.cos(turn) - dy * Math.sin(turn);
+    const across = dx * Math.sin(turn) + dy * Math.cos(turn);
+    const inside = c.vertical
+      ? across >= 0 &&
+        across <= c.advance &&
+        Math.abs(along) <= (c.ascent + c.descent) / 2
+      : along >= 0 &&
+        along <= c.advance &&
+        across >= -c.ascent &&
+        across <= c.descent;
+    if (inside && takes(c.owner)) over = c.owner;
+  }
+  return over;
+}
+
+/** An element's `clip-path` as its drawing has it, or null for none. */
+function clipOf(el: Element, measure: SvgMeasure): string | null {
+  const value =
+    measure.shape?.(el)?.['clip-path'] ?? ownProperty(el, 'clip-path');
+  return value && value !== 'none' && value !== 'inherit' ? value : null;
+}
+
+/** How deep a clip path clipped by another is followed. */
+const CLIP_DEPTH = 16;
+
+/**
+ * Whether a point in an element's user units is in what its `clip-path`
+ * shows of it (CSS Masking 1, 5 and 6.3): a basic shape, as the cascade laid
+ * it down (`CLIP_PATH`), or the union of what a `<clipPath>` holds, each by
+ * its geometry and its own clip path, in the clip path's units. One that
+ * names no `<clipPath>` clips nothing.
+ */
+export function inClipPath(
+  el: Element,
+  measure: SvgMeasure,
+  x: number,
+  y: number,
+  depth = 0,
+): boolean {
+  const value = clipOf(el, measure);
+  if (!value) return true;
+  if (value.startsWith(CLIP_PATH)) {
+    const rest = value.slice(CLIP_PATH.length);
+    const space = rest.indexOf(' ');
+    return inLines(
+      pathLines(rest.slice(space + 1), 4),
+      rest.slice(0, space) === 'evenodd',
+      x,
+      y,
+    );
+  }
+  const id = /url\(\s*['"]?#([^'")\s]+)/i.exec(value);
+  const path = id && elementByIdIn(el, id[1]);
+  if (!path || tag(path) !== 'clippath') return true;
+  if (depth > CLIP_DEPTH) return false;
+  if ((attr(path, 'clipPathUnits') ?? '').trim() === 'objectBoundingBox') {
+    const box = bboxOf(el, measure);
+    if (!box || !(box.width > 0 && box.height > 0)) return false;
+    x = (x - box.x) / box.width;
+    y = (y - box.y) / box.height;
+  }
+  const into = (
+    at: Element,
+    px: number,
+    py: number,
+  ): [number, number] | null => {
+    const inv = invert(ownTransform(at, measure));
+    return inv && mapPoint(inv, px, py);
+  };
+  const inner = into(path, x, y);
+  if (!inner || !inClipPath(path, measure, inner[0], inner[1], depth + 1)) {
+    return false;
+  }
+  const holds = (
+    kid: Element,
+    px: number,
+    py: number,
+    deep: number,
+  ): boolean => {
+    if (deep > CLIP_DEPTH || measure.hidden(kid)) return false;
+    const at = into(kid, px, py);
+    if (!at || !inClipPath(kid, measure, at[0], at[1], deep + 1)) return false;
+    const name = tag(kid);
+    if (SHAPES.test(name)) {
+      return pointInFill(kid, measure, at[0], at[1], 'clip-rule');
+    }
+    if (name === 'text') {
+      return !!textAt(kid, measure, at[0], at[1], () => true);
+    }
+    if (name !== 'use') return false;
+    const href = (attr(kid, 'href') ?? attr(kid, 'xlink:href') ?? '').trim();
+    const target = href.startsWith('#')
+      ? elementByIdIn(kid, href.slice(1))
+      : null;
+    const em = measure.fontSize(kid);
+    return (
+      !!target &&
+      holds(
+        target,
+        at[0] - length(geometry(kid, 'x', measure), em, 0),
+        at[1] - length(geometry(kid, 'y', measure), em, 0),
+        deep + 1,
+      )
+    );
+  };
+  return kids(path).some((kid) => holds(kid, inner[0], inner[1], depth + 1));
+}
+
 /** The shapes a point can be over, by `pointer-events` (SVG 2, 15.6): what
  *  a value asks of a painted fill and stroke, and of `visibility`. */
 const POINTER: Record<
@@ -1146,6 +1381,8 @@ const POINTER: Record<
   all: { fill: 1, stroke: 1, visible: false },
 };
 const SHAPES = /^(rect|circle|ellipse|line|polyline|polygon|path)$/;
+/** The shapes of a size, which one of no size has none of (SVG 2, 10.2). */
+const FLAT = /^(rect|circle|ellipse)$/;
 
 /**
  * The element of an inline `<svg>` drawn topmost at a point, CSS pixels
@@ -1159,8 +1396,14 @@ export function svgElementAt(
   x: number,
   y: number,
   measure: SvgMeasure,
+  /** The size of its content box, in the same units: its rectangle's where
+   *  this is absent. */
+  size?: { width: number; height: number },
+  /** Every element the point is over, in the order they are painted, where
+   *  a page asks for all of them (`elementsFromPoint`). */
+  every?: Element[],
 ): Element | null {
-  const outer = measure.box(svg);
+  const outer = size ?? measure.box(svg);
   // matrices to the drawing's own corner rather than the document's
   const own: SvgMeasure = {
     ...measure,
@@ -1171,84 +1414,110 @@ export function svgElementAt(
         : measure.box(at),
   };
   let hit: Element | null = null;
+  const take = (at: Element): void => {
+    hit = at;
+    if (!every) return;
+    // a text's own text may be on both sides of what a `<tspan>` of it has
+    // there: it is listed once, where it is topmost
+    const was = every.indexOf(at);
+    if (was >= 0) every.splice(was, 1);
+    every.push(at);
+  };
+  const styles: ShapeStylesOf = (at) => measure.shape?.(at);
+  const pointed = (at: Element): { events: string; visible: boolean } => {
+    const said = measure.pointed?.(at);
+    if (said) return said;
+    const word = (name: string, or: string): string =>
+      (inheritedProperty(at, name) ?? or).toLowerCase();
+    return {
+      events: word('pointer-events', 'auto'),
+      visible: word('visibility', 'visible') === 'visible',
+    };
+  };
+  const paintOf = (at: Element, prop: string, or: string): string =>
+    (styledProperty(at, prop, styles) ?? or).toLowerCase();
+  /** The point in an element's user units; null where none is it. */
+  const pointIn = (at: Element): [number, number] | null => {
+    const m = screenCtmOf(at, own);
+    const inv = m && invert(m);
+    return inv ? mapPoint(inv, x, y) : null;
+  };
   const visit = (el: Element): void => {
     for (const kid of el.children) {
       if (!(kid instanceof Element)) continue;
       const name = tag(kid);
       if (NEVER_DRAWN.test(name)) continue;
       if (attr(kid, 'display') === 'none' || measure.hidden(kid)) continue;
-      const pe = (
-        inheritedProperty(kid, 'pointer-events') ?? 'visiblepainted'
-      ).toLowerCase();
-      if (pe === 'none') {
-        // what it holds may answer for itself
-        if (name === 'g' || name === 'a' || name === 'svg' || name === 'switch')
-          visit(kid);
-        continue;
+      // what its clip path cuts away is no part of it, nor of what it holds
+      // (CSS Masking 1, 5)
+      if (clipOf(kid, measure)) {
+        const at = pointIn(kid);
+        if (!at || !inClipPath(kid, measure, at[0], at[1])) continue;
       }
+      const { events: pe, visible } = pointed(kid);
       if (name === 'g' || name === 'a' || name === 'svg' || name === 'switch') {
+        // a container is hit by its box alone (SVG 2, 15.6)
+        if (pe === 'bounding-box' && inBox(kid)) take(kid);
         visit(kid);
         continue;
       }
+      if (pe === 'none') continue;
+      if (pe === 'bounding-box' && name !== 'text') {
+        if (inBox(kid)) take(kid);
+        continue;
+      }
       const rule = POINTER[pe] ?? POINTER.visiblepainted;
-      const visibility = (
-        inheritedProperty(kid, 'visibility') ?? 'visible'
-      ).toLowerCase();
-      const m = screenCtmOf(kid, own);
-      const inv = m && invert(m);
-      if (!inv) continue;
-      const [px, py] = mapPoint(inv, x, y);
+      const at = pointIn(kid);
+      if (!at) continue;
+      const [px, py] = at;
       if (SHAPES.test(name)) {
-        const seen = !rule.visible || visibility === 'visible';
-        if (!seen) continue;
-        const fill = (inheritedProperty(kid, 'fill') ?? 'black').toLowerCase();
-        const stroke = (
-          inheritedProperty(kid, 'stroke') ?? 'none'
-        ).toLowerCase();
-        const fills = rule.fill === 1 || (rule.fill === 2 && fill !== 'none');
+        if (rule.visible && !visible) continue;
+        // one with no area is not drawn, its stroke included, so nothing is
+        // over it (SVG 2, 10.2; WPT's disabled-shapes-not-hit)
+        if (FLAT.test(name) && !bboxOf(kid, measure)) continue;
+        const fills =
+          rule.fill === 1 ||
+          (rule.fill === 2 && paintOf(kid, 'fill', 'black') !== 'none');
         const strokes =
-          rule.stroke === 1 || (rule.stroke === 2 && stroke !== 'none');
+          rule.stroke === 1 ||
+          (rule.stroke === 2 && paintOf(kid, 'stroke', 'none') !== 'none');
         if (
           (fills && pointInFill(kid, measure, px, py)) ||
           (strokes && pointInStroke(kid, measure, px, py))
         ) {
-          hit = kid;
+          take(kid);
         }
       } else if (name === 'text') {
-        for (const run of textRuns(kid, measure)) {
-          const b = run.box;
-          const runVisible =
-            (
-              inheritedProperty(run.el, 'visibility') ?? 'visible'
-            ).toLowerCase() === 'visible';
-          if (rule.visible && !runVisible) continue;
-          if (
-            px >= b.x &&
-            px <= b.x + b.width &&
-            py >= b.y &&
-            py <= b.y + b.height
-          ) {
-            hit = run.el;
-          }
-        }
+        if (pe === 'bounding-box' && inBox(kid)) take(kid);
+        // a character cell is hit by its element's own value, whichever of
+        // the two is painted
+        textAt(kid, measure, px, py, (run) => {
+          const its = pointed(run);
+          if (its.events === 'none') return false;
+          const by = POINTER[its.events] ?? POINTER.visiblepainted;
+          const over =
+            (its.visible || !by.visible) &&
+            (by.fill === 1 ||
+              by.stroke === 1 ||
+              paintOf(run, 'fill', 'black') !== 'none' ||
+              paintOf(run, 'stroke', 'none') !== 'none');
+          if (over) take(run);
+          return over;
+        });
       } else if (
         name === 'image' ||
         name === 'foreignobject' ||
         name === 'use'
       ) {
-        if (rule.visible && visibility !== 'visible') continue;
-        const b = bboxOf(kid, measure);
-        if (
-          b &&
-          px >= b.x &&
-          px <= b.x + b.width &&
-          py >= b.y &&
-          py <= b.y + b.height
-        ) {
-          hit = kid;
-        }
+        if (rule.visible && !visible) continue;
+        if (inBox(kid)) take(kid);
       }
     }
+  };
+  const inBox = (at: Element): boolean => {
+    const point = pointIn(at);
+    const box = point && bboxOf(at, measure);
+    return !!box && within(box, point[0], point[1]);
   };
   visit(svg);
   return hit;
@@ -1268,6 +1537,11 @@ export interface PlacedChar {
   rotate: number;
   /** Whether it runs down. */
   vertical: boolean;
+  /** The `Text` it is of, and where it starts there and how long it is, in
+   *  UTF-16 code units. */
+  node: Text;
+  at: number;
+  units: number;
 }
 /** The text element an element of text is in. */
 function textRootOf(el: Element): Element | null {
@@ -1290,15 +1564,26 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
   const root = textRootOf(el);
   if (!root) return [];
   // the characters, each with the elements around it and its index in each
-  const chars: Array<{ ch: string; chain: Element[] }> = [];
+  const chars: Array<{
+    ch: string;
+    chain: Element[];
+    node: Text;
+    at: number;
+    units: number;
+  }> = [];
   let space = true;
   const collect = (at: Element, chain: Element[]): void => {
     for (const kid of at.children) {
       if (kid instanceof Text) {
-        for (const ch of kid.data.replace(/[\n\r]/g, '').replace(/\t/g, ' ')) {
+        let at = 0;
+        for (const c of kid.data) {
+          const start = at;
+          at += c.length;
+          if (c === '\n' || c === '\r') continue;
+          const ch = c === '\t' ? ' ' : c;
           if (ch === ' ' && space) continue;
           space = ch === ' ';
-          chars.push({ ch, chain });
+          chars.push({ ch, chain, node: kid, at: start, units: c.length });
         }
       } else if (kid instanceof Element && !measure.hidden(kid)) {
         collect(kid, [...chain, kid]);
@@ -1372,7 +1657,9 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     if (y !== undefined) pen.y = y;
     pen.x += valueFor(i, c.chain, 'dx') ?? 0;
     pen.y += valueFor(i, c.chain, 'dy') ?? 0;
-    const run = measure.text(owner, c.ch);
+    // a space alone is a line's end to a text engine, and of no width there:
+    // it is as wide as a space that ends no line
+    const run = measure.text(owner, c.ch === ' ' ? '\u00a0' : c.ch);
     // down a line every character takes an em, as a sideways glyph does
     const advance = vertical ? measure.fontSize(owner) : run.width;
     out.push({
@@ -1384,6 +1671,9 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
       descent: run.descent,
       rotate: rotateFor(i, c.chain),
       vertical,
+      node: c.node,
+      at: c.at,
+      units: c.units,
     });
     if (vertical) pen.y += advance;
     else pen.x += advance;
@@ -1418,6 +1708,61 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
   return out.filter((_, i) => chars[i].chain.includes(el));
 }
 
+/**
+ * Where the parts of an SVG text's `Text`s a range holds are drawn, in the
+ * document's CSS pixels: a rectangle a run of characters on one line, each
+ * its em cell, through the text's matrices (CSSOM View 6.2). Null for a
+ * `Text` in no SVG text, or none of whose characters are laid out.
+ */
+export function svgTextRects(
+  parts: readonly { node: Text; from: number; to: number }[],
+  measure: SvgMeasure,
+): Box[] {
+  const placed = new Map<Element, PlacedChar[]>();
+  const out: Box[] = [];
+  for (const { node, from, to } of parts) {
+    const parent = node.parent;
+    const root = parent instanceof Element ? textRootOf(parent) : null;
+    if (!root) continue;
+    let chars = placed.get(root);
+    if (!chars) placed.set(root, (chars = placedChars(root, measure)));
+    const m = screenCtmOf(root, measure);
+    if (!m) continue;
+    let run: Box | null = null;
+    let last: PlacedChar | null = null;
+    for (const c of chars) {
+      if (c.node !== node || c.at + c.units <= from || c.at >= to) continue;
+      const cell: Box = c.vertical
+        ? {
+            x: c.x - (c.ascent + c.descent) / 2,
+            y: c.y,
+            width: c.ascent + c.descent,
+            height: c.advance,
+          }
+        : {
+            x: c.x,
+            y: c.y - c.ascent,
+            width: c.advance,
+            height: c.ascent + c.descent,
+          };
+      const follows: boolean =
+        !!last &&
+        last.vertical === c.vertical &&
+        (c.vertical
+          ? last.x === c.x && Math.abs(last.y + last.advance - c.y) < 0.01
+          : last.y === c.y && Math.abs(last.x + last.advance - c.x) < 0.01);
+      if (run && !follows) {
+        out.push(through(m, run));
+        run = null;
+      }
+      run = union(run, cell);
+      last = c;
+    }
+    if (run) out.push(through(m, run));
+  }
+  return out;
+}
+
 /** `getBBox` (SVG 2, 8.10): what an element takes up in its own user units,
  *  a child's through its transform, and no stroke. */
 export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
@@ -1442,8 +1787,9 @@ export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
         }
       }
       // a shape with no area is a shape not drawn, and not one at its corner
-      const flat = /^(rect|circle|ellipse)$/.test(name);
-      return flat && box && !(box.width > 0 && box.height > 0) ? null : box;
+      return FLAT.test(name) && box && !(box.width > 0 && box.height > 0)
+        ? null
+        : box;
     }
     case 'use': {
       // what it draws, in its own user units, moved by its `x` and `y`
@@ -1461,11 +1807,12 @@ export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
         if (tag(target) === 'symbol') {
           for (const kid of kids(target)) {
             const inner = bboxOf(kid, measure);
-            if (inner) box = union(box, through(ownTransform(kid), inner));
+            if (inner)
+              box = union(box, through(ownTransform(kid, measure), inner));
           }
         } else {
           const inner = bboxOf(target, measure);
-          if (inner) box = through(ownTransform(target), inner);
+          if (inner) box = through(ownTransform(target, measure), inner);
         }
       } finally {
         MEASURING_USES.delete(el);
@@ -1480,8 +1827,8 @@ export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
           0,
           0,
           1,
-          length(attr(el, 'x'), em, pw, rel),
-          length(attr(el, 'y'), em, ph, rel),
+          length(geometry(el, 'x', measure), em, pw, rel),
+          length(geometry(el, 'y', measure), em, ph, rel),
         ],
         box,
       );
@@ -1496,28 +1843,28 @@ export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
       // and a foreignObject's 0 (SVG 2, 12.3.3 and 23.2); one rendered as
       // nothing has no box (svgwg#1018)
       const given = (name: string): boolean => {
-        const v = (attr(el, name) ?? '').trim();
+        const v = (geometry(el, name, measure) ?? '').trim();
         return v !== '' && v.toLowerCase() !== 'auto' && !v.startsWith('-');
       };
       let width = given('width')
-        ? length(attr(el, 'width'), em, pw, rel)
+        ? length(geometry(el, 'width', measure), em, pw, rel)
         : null;
       let height = given('height')
-        ? length(attr(el, 'height'), em, ph, rel)
+        ? length(geometry(el, 'height', measure), em, ph, rel)
         : null;
       const natural = name === 'image' ? measure.imageSize?.(el) : null;
       if (natural && (width === null || height === null)) {
         const ratio = natural.ratio;
+        // and the default object size where it has none (CSS Images 3, 5.2)
         if (width === null && height === null) {
           width =
             natural.width ??
-            (natural.height && ratio ? natural.height * ratio : null);
-          height =
-            natural.height ?? (width !== null && ratio ? width / ratio : null);
+            (natural.height && ratio ? natural.height * ratio : 300);
+          height = natural.height ?? (ratio ? width / ratio : 150);
         } else if (width === null) {
-          width = ratio ? height! * ratio : natural.width;
+          width = ratio ? height! * ratio : (natural.width ?? 300);
         } else {
-          height = ratio ? width / ratio : natural.height;
+          height = ratio ? width / ratio : (natural.height ?? 150);
         }
       }
       if (name === 'foreignobject') {
@@ -1536,8 +1883,8 @@ export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
         return null;
       }
       return {
-        x: length(attr(el, 'x'), em, pw, rel),
-        y: length(attr(el, 'y'), em, ph, rel),
+        x: length(geometry(el, 'x', measure), em, pw, rel),
+        y: length(geometry(el, 'y', measure), em, ph, rel),
         width,
         height,
       };
@@ -1548,7 +1895,7 @@ export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
         if (/^(title|desc|metadata|style|script)$/i.test(kid.name)) continue;
         if (unrendered(kid, measure)) continue;
         const inner = bboxOf(kid, measure);
-        if (inner) box = union(box, through(ownTransform(kid), inner));
+        if (inner) box = union(box, through(ownTransform(kid, measure), inner));
       }
       return box;
     }
@@ -1568,7 +1915,7 @@ export function strokeBoxOf(
   /** What the rules give an element of the drawing, where its cascade is
    *  at hand: a `stroke-width` a rule gives a `<g>`'s child is its stroke
    *  as much as one its attribute or its `style` says. */
-  styles?: ShapeStylesOf,
+  styles: ShapeStylesOf = (at) => measure.shape?.(at),
 ): Box | null {
   const name = tag(el);
   switch (name) {
@@ -1606,7 +1953,7 @@ export function strokeBoxOf(
         if (/^(title|desc|metadata|style|script)$/i.test(kid.name)) continue;
         if (unrendered(kid, measure)) continue;
         const inner = strokeBoxOf(kid, measure, styles);
-        if (inner) box = union(box, through(ownTransform(kid), inner));
+        if (inner) box = union(box, through(ownTransform(kid, measure), inner));
       }
       return box;
     }
@@ -1692,7 +2039,8 @@ export function hitBox(el: Element, measure: SvgMeasure): Box | null {
       let region: Box | null = null;
       for (const kid of kids(path)) {
         const inner = bboxOf(kid, measure);
-        if (inner) region = union(region, through(ownTransform(kid), inner));
+        if (inner)
+          region = union(region, through(ownTransform(kid, measure), inner));
       }
       const ctm = screenCtmOf(at, measure);
       box = region && ctm ? overlap(box, through(ctm, region)) : null;

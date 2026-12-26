@@ -196,11 +196,18 @@ export function makeFrame(
   // in the frame's axes with all of its own style turned into them — its
   // edges, its sizes, its spacing — so that its rows run down the frame,
   // across the page; and the root is a bare block around it, which keeps
-  // only what places it in the page's flow.
-  const table = !back && box.kind === 'table';
+  // only what places it in the page's flow. A horizontal one in a vertical
+  // flow's frame, which has turned its style already, is its own frame in
+  // the style it had on the page.
+  const table = box.kind === 'table';
   let frameOwn = style;
   if (table) {
-    frameOwn = tableFrameStyle(box.style, mode, style);
+    frameOwn = tableFrameStyle(
+      back
+        ? copyStyle(UNFRAMED.get(box.style) ?? box.style)
+        : framedStyle(box.style, mode),
+      style,
+    );
     box.style = tableRootStyle(box.style, frameStyle);
     box.kind = 'block';
   }
@@ -287,15 +294,13 @@ export function makeFrame(
   return frame;
 }
 
-/** A vertical table's frame's style: the table's own turned into the
- *  frame's axes, with the turn of `frame`, and none of what places it in
- *  the page's flow, which its root keeps (`tableRootStyle`). */
+/** A table's frame's style: the table's own in the frame's axes, `out`,
+ *  given the turn of `frame` and none of what places it in the page's flow,
+ *  which its root keeps (`tableRootStyle`). */
 function tableFrameStyle(
-  own: ComputedStyle,
-  mode: WritingMode,
+  out: ComputedStyle,
   frame: ComputedStyle,
 ): ComputedStyle {
-  const out = framedStyle(own, mode);
   out.display = 'table';
   out.transform = frame.transform;
   out.transformOrigin = frame.transformOrigin;
@@ -795,7 +800,12 @@ export function uprightInMixed(cp: number): boolean {
   if (cp >= 0xe000 && cp <= 0xfaff) return true; // private use, compatibility
   if (cp >= 0xfe10 && cp <= 0xfe1f) return true; // vertical forms
   if (cp >= 0xfe30 && cp <= 0xfe6f) return true; // compatibility, small forms
-  if (cp >= 0xff00 && cp <= 0xff60) return true; // fullwidth forms
+  // fullwidth forms, but the hyphen-minus and the three signs between the
+  // semicolon and the question mark, which are turned as their halfwidth
+  // ones are
+  if (cp >= 0xff00 && cp <= 0xff60) {
+    return cp !== 0xff0d && (cp < 0xff1c || cp > 0xff1e);
+  }
   if (cp >= 0xffe0 && cp <= 0xffe7) return true;
   if (cp >= 0x1f000 && cp <= 0x1faff) return true; // pictographs, emoji
   return cp >= 0x20000 && cp <= 0x3fffd; // the CJK supplementary planes
@@ -840,6 +850,20 @@ function uprightShiftOf(run: TextRun | undefined): number {
   return (run && (run as unknown as Record<symbol, number>)[SHIFT]) || 0;
 }
 
+const HYPHEN = Symbol('hyphen');
+
+/** The glyphs a line that breaks at an upright soft hyphen's run ends in,
+ *  a cell each, one under the other (`setUpright`, for the run they are the
+ *  hyphen of): nothing of the run is drawn where no line breaks there. */
+export function setHyphenGlyphs(
+  run: TextRun,
+  glyphs: readonly TextLayoutLike[],
+): void {
+  setUpright(run, glyphs[0]);
+  (run as unknown as Record<symbol, readonly TextLayoutLike[]>)[HYPHEN] =
+    glyphs;
+}
+
 /** The glyph a run set upright is drawn from, or undefined for any other
  *  run. */
 export function uprightGlyphOf(
@@ -860,6 +884,15 @@ export interface UprightCell {
   glyph: TextLayoutLike;
 }
 
+/** How far a face's central baseline is above its alphabetic one: half way
+ *  between its ascent and its descent, each a whole number of pixels, as
+ *  Blink takes them, and the odd one over the baseline (`ascentOnLine` in
+ *  `inline.ts`). */
+export function liftOf(face: { ascent: number; descent: number }): number {
+  const ascent = Math.round(face.ascent);
+  return ascent - Math.ceil((ascent + Math.round(face.descent)) / 2);
+}
+
 /** A layout's upright cells, a list for each of its lines — null for a
  *  layout with none — worked out once for the layout, which is kept across
  *  passes (`TextLayoutCache`). */
@@ -875,18 +908,25 @@ export function uprightCells(layout: TextLayoutLike): UprightCell[][] | null {
     const line = layout.lines[i];
     for (const run of line.runs) {
       const glyph = uprightGlyphOf(run.span);
-      if (!glyph || run.end <= run.start) continue;
+      if (!glyph) continue;
+      const hyphen = (
+        run.span as unknown as Record<symbol, readonly TextLayoutLike[]>
+      )[HYPHEN];
+      const shown = (run as { hyphen?: boolean }).hyphen;
+      if (hyphen ? !shown : run.end <= run.start) continue;
       cells ??= layout.lines.map(() => []);
-      const own = glyph.lines[0];
-      cells[i].push({
-        x: line.x + run.x,
-        shift: uprightShiftOf(run.span),
-        width: run.width,
-        middle: own
-          ? line.baseline + (own.descent - own.ascent) / 2
-          : line.y + line.height / 2,
-        glyph,
-      });
+      const glyphs = hyphen ?? [glyph];
+      const width = run.width / glyphs.length;
+      for (let k = 0; k < glyphs.length; k += 1) {
+        const own = glyphs[k].lines[0];
+        cells[i].push({
+          x: line.x + run.x + k * width,
+          shift: uprightShiftOf(run.span),
+          width,
+          middle: own ? line.baseline - liftOf(own) : line.y + line.height / 2,
+          glyph: glyphs[k],
+        });
+      }
     }
   }
   CELLS.set(layout, cells);
