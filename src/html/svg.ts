@@ -26,6 +26,7 @@ import * as ntk from 'react-x11/ntk';
 import {
   isSvgRoot,
   mutationGeneration,
+  treeGeneration,
   rawTextOf,
   shadowRootOf,
   untoldGeneration,
@@ -483,11 +484,18 @@ export interface DrawingFilter {
   /** Whether it is a group that keeps what blends in it to itself, which
    *  is drawn alone, on nothing, and over what is under it as it comes. */
   isolate: boolean;
+  /** Whether it is in a `<mask>` that masks by luminance, where `SvgView`
+   *  draws each mark as the luminance it makes, erasing what is under it by
+   *  its alpha first: what the filter made is drawn the same way. */
+  luminance: boolean;
 }
 
 /** The drawing a `data:image/svg+xml` URL holds, its root fitted by
  *  `fit`; null for one that does not read. */
-function dataDrawing(url: string, fit: string | undefined): SvgDrawing | null {
+export function dataDrawing(
+  url: string,
+  fit: string | undefined,
+): SvgDrawing | null {
   const m = /^data:image\/svg\+xml([^,]*),(.*)$/is.exec(url);
   if (!m) return null;
   let text = m[2];
@@ -517,7 +525,7 @@ const DATA_DOCUMENTS = new Map<string, Map<string, Element> | null>();
  * into another document, and one written out in the URL needs no fetch).
  * Null where it names nothing, or the URL is no such document.
  */
-function dataElement(url: string): Element | null {
+export function dataElement(url: string): Element | null {
   const hash = url.lastIndexOf('#');
   if (hash < 0) return null;
   const doc = url.slice(0, hash);
@@ -964,6 +972,13 @@ function imageStand(
 
 /** The objects `copyTree` stood in for filtered elements, by the object. */
 const FILTER_JOBS = new WeakMap<Element, DrawingFilter>();
+
+/** Whether a `<mask>` masks by its alpha, by its `mask-type` as the copy
+ *  has it: its `style` over its attribute. */
+function masksByAlpha(attribs: Record<string, string>): boolean {
+  const said = /(?:^|;)\s*mask-type\s*:\s*([\w-]+)/i.exec(attribs.style ?? '');
+  return /^alpha$/i.test((said?.[1] ?? attribs['mask-type'] ?? '').trim());
+}
 
 /** The filtered elements of a copied tree, by the tree. */
 const TREE_JOBS = new WeakMap<Element, DrawingFilter[]>();
@@ -2147,6 +2162,28 @@ export class SvgDrawing {
     return this.hasFilters || (shapesFilter(shapes) && drawsForeignObjects());
   }
 
+  /**
+   * Whether it draws something where its root is hidden: an element that is
+   * `visible` again, which `visibility` lets be, or one with a filter,
+   * whose result is drawn whether its source is or not.
+   */
+  drawsHidden(shapes: ShapeStyles | null): boolean {
+    if (this.filteredWith(shapes)) return true;
+    if (shapes) {
+      for (const own of shapes.of.values()) {
+        if (own.visibility === 'visible') return true;
+      }
+    }
+    const generation = treeGeneration();
+    if (this._shownAt !== generation) {
+      this._shownAt = generation;
+      this._shown = holdsVisible(this._root);
+    }
+    return this._shown;
+  }
+  private _shownAt = -1;
+  private _shown = false;
+
   /** A filtered element drawn alone, unfiltered, on `ctx` in the user space
    *  its object is drawn in, which the caller has set on it. */
   private _drawSolo(
@@ -2909,6 +2946,11 @@ function withPaint(root: Element, paint: string, inherited = ''): Element {
     const colon = declaration.indexOf(':');
     if (colon < 0) continue;
     const name = declaration.slice(0, colon);
+    // a box's own, which its rules have settled
+    if (name === 'visibility') {
+      attribs.style = `${attribs.style ? `${attribs.style};` : ''}${declaration}`;
+      continue;
+    }
     if (attribs[name] === undefined)
       attribs[name] = declaration.slice(colon + 1);
   }
@@ -3819,6 +3861,17 @@ function hiddenObjects(root: Element): boolean {
   return walk(root, false);
 }
 
+/** Whether an element in the drawing says it is `visible`. */
+function holdsVisible(root: Element): boolean {
+  for (const child of root.children) {
+    if (child.type !== 'tag') continue;
+    const el = child as Element;
+    const v = declared(el.attribs, 'visibility') ?? el.attribs.visibility;
+    if (v?.trim().toLowerCase() === 'visible' || holdsVisible(el)) return true;
+  }
+  return false;
+}
+
 /** Whether a `<use>` in a drawing names an element of the document that
  *  holds an animation of a page's SMIL: a sprite's symbol in an `<svg>`
  *  of its own, which the copy draws with what it sets (`_pageSmil`). */
@@ -4599,6 +4652,8 @@ function copyTree(
   /** Whether the element being copied is in a `<symbol>`, whose viewport
    *  is the one each `<use>` of it is in, which the copy does not know. */
   let inSymbol = false;
+  // whether what is copied is in a `<mask>` that masks by luminance
+  let inLuminance = false;
   /** The `<svg>` a `<use>` copies at its own size, and that size. */
   let resizing: {
     el: Element;
@@ -5426,15 +5481,18 @@ function copyTree(
     // matrix it is in
     const drawnBy = matrix;
     const wasInSymbol = inSymbol;
+    const wasInLuminance = inLuminance;
     if (here && viewport && el !== root && localName(el.name) === 'svg') {
       matrix &&= under(matrix, viewportMatrix(el, attribs, viewport));
       viewport = nestedViewport(el, attribs, viewport);
     }
     if (el !== root && localName(el.name) === 'symbol') inSymbol = true;
+    if (localName(el.name) === 'mask') inLuminance = !masksByAlpha(attribs);
     if (!object) copyInto(children, el, here, depth, hidden, styles, size);
     viewport = outer;
     matrix = outerMatrix;
     inSymbol = wasInSymbol;
+    inLuminance = wasInLuminance;
     ancestry.pop();
     const shape = (own: Record<string, string>): Element =>
       (drawnBy &&
@@ -5491,11 +5549,20 @@ function copyTree(
         dataImages,
         blend,
         isolate,
+        luminance: inLuminance,
       };
       jobs.push({ job, made, chain: ancestry.slice() });
       const stand = new Element(
         'foreignObject',
-        { x: '-1e6', y: '-1e6', width: '2e6', height: '2e6' },
+        {
+          x: '-1e6',
+          y: '-1e6',
+          width: '2e6',
+          height: '2e6',
+          // handed over however hidden its element is, which only the
+          // element's own drawing is: a filter's result is drawn
+          visibility: 'visible',
+        },
         [],
       );
       FILTER_JOBS.set(stand, job);
@@ -5592,7 +5659,13 @@ function restyle(attribs: Record<string, string>, own: ShapeStyle): void {
   let added = '';
   for (const prop in own) {
     const value = own[prop];
-    if (prop === 'display' || prop === 'visibility') continue;
+    if (prop === 'display') continue;
+    // hidden, it is left out of the copy; and visible, it is where what it
+    // is in is not, or its attribute says it is hidden
+    if (prop === 'visibility') {
+      if (value === 'visible') added += 'visibility:visible;';
+      continue;
+    }
     // where it is and how large are its attributes (`placeBy`)
     if (GEOMETRY_OF[prop]) continue;
     if (value === 'inherit') {
@@ -5638,6 +5711,91 @@ function placeBy(
     else if (prop === 'd') attribs.d = value.slice(6, -2);
     else attribs[prop] = value;
   }
+}
+
+/** What an element and what it holds name outside it by an id — a gradient,
+ *  a `<clipPath>`, a `<use>`'s element — and what that names in turn. */
+function namedOutside(
+  root: Element,
+  ids: ReadonlyMap<string, Element>,
+): Element[] {
+  const brought: Element[] = [];
+  const seen = new Set<Element>([root]);
+  const named = (el: Element): void => {
+    const each = (id: string): void => {
+      const to = ids.get(id);
+      if (!to || seen.has(to)) return;
+      seen.add(to);
+      brought.push(to);
+      named(to);
+    };
+    urlIds(el.name, el.attribs, each);
+    const href = el.attribs.href ?? el.attribs['xlink:href'];
+    if (href && href[0] === '#') each(href.slice(1));
+    for (const child of el.children) {
+      if ((child as Element).attribs) named(child as Element);
+    }
+  };
+  named(root);
+  return brought;
+}
+
+/** What the document's rules give an element and what it holds, given to a
+ *  copy of it (`SvgDrawing.given`). */
+function styleCopy(
+  from: ChildNode,
+  to: ChildNode,
+  shapes: ShapeStyles,
+  of: Map<Element, ShapeStyle>,
+): void {
+  if (from.type !== 'tag' || to.type !== 'tag') return;
+  const own = shapes.of.get(from as Element);
+  if (own) of.set(to as Element, own);
+  const a = (from as Element).children;
+  const b = (to as Element).children;
+  for (let i = 0; i < a.length && i < b.length; i += 1) {
+    styleCopy(a[i], b[i], shapes, of);
+  }
+}
+
+/**
+ * An element of the document as an `feImage` in a box's filter shows it
+ * (Filter Effects 1, 9.15): a drawing `width` by `height` CSS pixels, from
+ * the corner of the element's user space, of the element as a `<use>` of it
+ * draws it. What it names by an id outside it is copied in with it.
+ */
+export function elementDrawing(
+  el: Element,
+  ids: ReadonlyMap<string, Element>,
+  width: number,
+  height: number,
+  shapes: ShapeStyles | null,
+): SvgDrawing {
+  // the element itself, and by a `<use>` only a `<symbol>`, which nothing
+  // else draws: a `<use>`'s copy is styled in a tree of its own
+  const symbol = localName(el.name) === 'symbol';
+  const from = [...namedOutside(el, ids), el];
+  const copies = from.map((each) => cloneNode(each, true));
+  const defs = new Element('defs', {});
+  adopt(defs, symbol ? copies : copies.slice(0, -1));
+  const root = new Element('svg', {
+    xmlns: 'http://www.w3.org/2000/svg',
+    width: String(width),
+    height: String(height),
+  });
+  adopt(root, [
+    defs,
+    symbol
+      ? new Element('use', { href: `#${el.attribs.id}` })
+      : copies[copies.length - 1],
+  ]);
+  const drawing = new SvgDrawing(root, svgIntrinsics(root), true, null);
+  if (shapes) {
+    const of = new Map<Element, ShapeStyle>();
+    from.forEach((each, i) => styleCopy(each, copies[i], shapes, of));
+    if (of.size) drawing.given = { of, used: null, key: shapes.key };
+  }
+  return drawing;
 }
 
 /** The id a `<mask>`'s copy goes by in `maskDrawing`'s drawing: one the
@@ -5693,25 +5851,7 @@ export function maskDrawing(
     copy,
     mask.children.map((child) => cloneNode(child, true)),
   );
-  // what it names outside itself, and what that names in turn
-  const brought: Element[] = [];
-  const seen = new Set<Element>([mask]);
-  const named = (el: Element): void => {
-    const each = (id: string): void => {
-      const to = ids.get(id);
-      if (!to || seen.has(to)) return;
-      seen.add(to);
-      brought.push(to);
-      named(to);
-    };
-    urlIds(el.name, el.attribs, each);
-    const href = el.attribs.href ?? el.attribs['xlink:href'];
-    if (href && href[0] === '#') each(href.slice(1));
-    for (const child of el.children) {
-      if ((child as Element).attribs) named(child as Element);
-    }
-  };
-  named(mask);
+  const brought = namedOutside(mask, ids);
   const defs = new Element('defs', {});
   adopt(
     defs,
@@ -5737,19 +5877,11 @@ export function maskDrawing(
     // to (`clipCopies`), a fill from a class. Drawn raw, a mask's
     // `clip-path: circle()` cut nothing (WPT mask-image-3f to 3h)
     const of = new Map<Element, ShapeStyle>();
-    const pair = (from: ChildNode, to: ChildNode): void => {
-      if (from.type !== 'tag' || to.type !== 'tag') return;
-      const own = shapes.of.get(from as Element);
-      if (own) of.set(to as Element, own);
-      const a = (from as Element).children;
-      const b = (to as Element).children;
-      for (let i = 0; i < a.length && i < b.length; i += 1) pair(a[i], b[i]);
-    };
     const a = mask.children;
     for (let i = 0; i < a.length && i < copy.children.length; i += 1) {
-      pair(a[i], copy.children[i]);
+      styleCopy(a[i], copy.children[i], shapes, of);
     }
-    brought.forEach((el, i) => pair(el, defs.children[i]));
+    brought.forEach((el, i) => styleCopy(el, defs.children[i], shapes, of));
     // a layer's `mask-mode` over the `mask-type` a rule gives the mask: it
     // is set on the copy, and what the rules give it is laid over that
     // (WPT's mask-mode-to-mask-type)

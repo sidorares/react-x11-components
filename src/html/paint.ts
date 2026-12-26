@@ -267,6 +267,9 @@ import { columnArea, tableGrid } from './layout/grid.js';
 import type { Cell } from './layout/grid.js';
 import {
   SvgDrawing,
+  dataDrawing,
+  dataElement,
+  elementDrawing,
   maskDrawing,
   atDensity,
   concreteSize,
@@ -1322,8 +1325,12 @@ function boundsOf(
   // filtered on has to hold it (`filteredFor`). The filter comes before a
   // clip path and a transform (Filter Effects 1, 2), so it is reached
   // before they cut and move it.
-  const outsets =
-    own && x1 !== Infinity ? filterOutsets(box.style.filter) : null;
+  // — or what an inline box has on its lines, filtered at its turn
+  const filtered =
+    x1 !== Infinity &&
+    box.style.filter !== null &&
+    (own || (box.kind === 'inline' && paintsApart(box)));
+  const outsets = filtered ? filterOutsets(box.style.filter) : null;
   if (outsets) {
     x1 -= outsets.left;
     y1 -= outsets.top;
@@ -1332,10 +1339,9 @@ function boundsOf(
   }
   // and a `<filter>` draws all of its region, which reaches past the box
   // by a tenth of it each way where it says nothing (Filter Effects 1, 9.5)
-  const graphs =
-    own && x1 !== Infinity && box.style.filter
-      ? filterGraphsOf(box, box.style.filter, box.x, box.y)
-      : null;
+  const graphs = filtered
+    ? filterGraphsOf(box, box.style.filter!, box.x, box.y)
+    : null;
   if (graphs) {
     for (const graph of graphs) {
       const r = graph.region;
@@ -4818,6 +4824,10 @@ function paintFiltered(
 ): boolean {
   const colour = colourOf(box.style.filter!);
   if (!runsOverPixels(colour)) return false;
+  // an inline box's is run over what it has on its lines (`paintApart`), and
+  // lent to the floats and blocks it holds (`lendFilter`), which are all it
+  // paints besides
+  if (box.kind === 'inline') return false;
   if (passesThrough(box)) return false;
   const kept = filteredFor(
     ctx,
@@ -4965,10 +4975,13 @@ function filteredFor(
   /** Whether the box may be drawn over its shadows as it is: not faded,
    *  blended or moved through a matrix. */
   plain = false,
+  /** What draws the group, where it is not the box's own paint: an inline
+   *  box's, on its block's lines (`paintApart`). */
+  group: (on: PaintContext, at: PaintOptions) => void = (on, at) =>
+    paintGroupOf(on, box, at),
 ): Kept | null | undefined {
   const store = options.filters;
   if (!store || !options.surface || !ctx.drawImage) return null;
-  if (box.kind === 'inline') return null;
   // a shadow in `currentColor` is in the box's colour
   let steps = colour.steps && resolvedSteps(colour.steps, box.style.color);
   let own =
@@ -4981,6 +4994,14 @@ function filteredFor(
           width: box.boundsWidth,
           height: box.boundsHeight,
         });
+  if (
+    own.width >= RASTER_SIDE ||
+    own.height >= RASTER_SIDE ||
+    own.width * own.height >= RASTER_LIMIT
+  ) {
+    const drawn = filteredInkDrawn(box);
+    own = (drawn && meet(own, drawn)) ?? own;
+  }
   const under = FILTERED_CANVAS.get(box);
   const area = under && !through ? canvasExtent(under.tree, options) : null;
   if (area) {
@@ -5013,6 +5034,10 @@ function filteredFor(
   // surface: none there, and the list is ignored; one that draws nothing,
   // and the box is not drawn
   let graphed = false;
+  // what its `feImage`s show that is to be drawn is drawn below the box, and
+  // read with it
+  const pictures: FilterPicture[] = [];
+  let tall = h;
   if (steps?.some((step) => step.kind === 'svg')) {
     const made = graphStepsFor(
       steps,
@@ -5020,11 +5045,17 @@ function filteredFor(
       box.x + options.originX - x0,
       box.y + options.originY - y0,
       options,
+      h,
+      pictures,
     );
     if (made === null) return null;
     if (made === 'none') return undefined;
     steps = made;
     graphed = true;
+    for (const picture of pictures) {
+      tall = Math.max(tall, picture.y + picture.height);
+    }
+    if (tall > RASTER_SIDE || w * tall > RASTER_LIMIT) return null;
   }
   // what the box draws, and not where within a pixel its corner falls,
   // which moves under it every frame of a transition (`placed`)
@@ -5035,7 +5066,8 @@ function filteredFor(
   if (drawsAgainstViewport(box)) {
     key += ` ${options.viewport?.x ?? 0} ${options.viewport?.y ?? 0}`;
   }
-  const kept = store.at(box.el ?? box, box.pseudo ?? '', box, w, h, key);
+  for (const picture of pictures) key += ` ${picture.key}`;
+  const kept = store.at(box.el ?? box, box.pseudo ?? '', box, w, tall, key);
   // shadows alone, kept for this silhouette, under a box that holds nothing
   // and is cut by nothing: the shadows and then the box, drawn where they
   // go, which is the group over the shadows drawn there, and costs the
@@ -5066,11 +5098,10 @@ function filteredFor(
   // `filter` — is handed the group this paint makes, and nothing lags
   if (!store.unfiltered && !graphed && 'filter' in ctx) {
     if (!kept.fresh) {
-      const group = store.group(kept, fx, fy);
-      if (!group) return null;
-      paintGroupOf(
-        group.ctx as PaintContext,
-        box,
+      const made = store.group(kept, fx, fy);
+      if (!made) return null;
+      group(
+        made.ctx as PaintContext,
         through
           ? onSurface(options, x0, y0, w, h)
           : inGroup(options, x0, y0, w, h),
@@ -5091,16 +5122,31 @@ function filteredFor(
     }
   }
   if (!kept.fresh && !kept.reading) {
-    const surface = options.surface(w, h);
+    const surface = options.surface(w, tall);
     if (!surface) return null;
     const on = surface.getContext('2d') as PaintContext;
     const groupRead = { pending: false };
-    paintGroupOf(on, box, {
+    if (pictures.length) {
+      on.save();
+      on.beginPath?.();
+      on.rect?.(0, 0, w, h);
+      on.clip?.();
+    }
+    group(on, {
       ...(through
         ? onSurface(options, x0, y0, w, h)
         : inGroup(options, x0, y0, w, h)),
       groupRead,
     });
+    if (pictures.length) on.restore();
+    for (const picture of pictures) {
+      on.save();
+      on.beginPath?.();
+      on.rect?.(picture.x, picture.y, picture.width, picture.height);
+      on.clip?.();
+      picture.draw(on);
+      on.restore();
+    }
     // a backdrop in it is still on its way: read once it has come, at the
     // paint its arrival asks for, and draw what was read before till then
     if (groupRead.pending) surface.destroy?.();
@@ -5149,13 +5195,15 @@ function resolvedSteps(
   return out ?? steps;
 }
 
-/** The `<filter>` a `url()` names, in the document `box` is in: null for
- *  one it does not have, or that is no `<filter>`. */
+/** The `<filter>` a `url()` names, in the document `box` is in, or in the
+ *  one a `data:` URL holds: null for one it does not have, or that is no
+ *  `<filter>`. */
 function filterElementOf(box: Box, url: string): Element | null {
   const hash = url.indexOf('#');
   if (hash < 0) return null;
-  const ids = documentIds(box);
-  const el = ids?.get(url.slice(hash + 1)) ?? null;
+  const el = /^data:/i.test(url)
+    ? dataElement(url)
+    : (documentIds(box)?.get(url.slice(hash + 1)) ?? null);
   return el && tagOf(el) === 'filter' ? el : null;
 }
 
@@ -5194,12 +5242,20 @@ function compileFor(
   if (!el) return null;
   const ids = documentIds(box);
   const s = scale > 0 ? scale : 1;
-  const ref = FILTER_REFERENCE.get(box) ?? {
+  let ref = FILTER_REFERENCE.get(box) ?? {
     x: 0,
     y: 0,
     width: box.width,
     height: box.height,
   };
+  // an inline box's is the rectangle around its fragments
+  if (box.kind === 'inline') {
+    const around = fragmentsRect(box);
+    if (!around) return 'none';
+    ex += around.x - box.x;
+    ey += around.y - box.y;
+    ref = { ...around, x: 0, y: 0 };
+  }
   return compileFilter(
     el,
     {
@@ -5210,7 +5266,10 @@ function compileFor(
         width: ref.width / s,
         height: ref.height / s,
       },
-      viewport: [box.width / s, box.height / s],
+      viewport:
+        box.kind === 'inline'
+          ? [ref.width / s, ref.height / s]
+          : [box.width / s, box.height / s],
       color: box.style.color,
       em: box.style.fontSize / s,
     },
@@ -5269,18 +5328,37 @@ function filterVersion(box: Box, filter: Element): number {
   return version;
 }
 
+/** What an `feImage` in a box's filter shows where that has to be drawn: an
+ *  element of the document, or a drawing. Drawn in a rectangle the filter
+ *  region's size on the rows below the box, on the surface the box is read
+ *  from, and read with it (`CompiledFilter.stacked`): a read of its own
+ *  would land a round trip apart from the box's. */
+interface FilterPicture {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** What it is drawn from, for the read's key. */
+  key: string;
+  draw(on: PaintContext): void;
+}
+
 /** A list's steps with each `url()` compiled for the box as it is drawn on
  *  a surface with its border box's corner at (`ex`, `ey`): null where one
  *  names no `<filter>`, which has the whole list ignored (Filter Effects 1,
- *  4), and `'none'` where one leaves the box undrawn. */
+ *  4), and `'none'` where one leaves the box undrawn. What their `feImage`s
+ *  show that has to be drawn is put in `pictures`, from the row `top` on. */
 function graphStepsFor(
   steps: readonly FilterStep[],
   box: Box,
   ex: number,
   ey: number,
   options: PaintOptions,
+  top: number,
+  pictures: FilterPicture[],
 ): FilterStep[] | null | 'none' {
   const out: FilterStep[] = [];
+  let row = top;
   for (const step of steps) {
     if (step.kind !== 'svg') {
       out.push(step);
@@ -5291,9 +5369,26 @@ function graphStepsFor(
     if (made === 'none') return 'none';
     const version = filterVersion(box, filterElementOf(box, step.url)!);
     const named = namedImages(made, box, options);
+    const drawn = drawnImages(made, box, step.scale, options);
+    let filter = named ? { ...made, images: named.images } : made;
+    if (drawn.size) {
+      filter = { ...filter, stacked: [...drawn.keys()], stackTop: row };
+      for (const picture of drawn.values()) {
+        const at = row;
+        pictures.push({
+          ...picture,
+          y: at,
+          draw: (on) => {
+            on.translate?.(0, at - made.region.y);
+            picture.draw(on);
+          },
+        });
+        row += made.region.height;
+      }
+    }
     out.push({
       kind: 'graph',
-      filter: named ? { ...made, images: named.images } : made,
+      filter,
       key:
         `${step.url} ${made.key} ${version} ${box.style.color}` +
         (named?.key ?? ''),
@@ -5345,6 +5440,86 @@ function namedImages(
     key += ` ${href}:${width}x${height}`;
   }
   return images ? { images, key } : null;
+}
+
+/**
+ * What a box's `<filter>` shows by an `feImage` that has to be drawn
+ * (`FilterPicture`), each as it is drawn in the filter's own pixels, by the
+ * name it is read back under: an element of the document, drawn from its
+ * subregion's corner as a `<use>` of it would be (Filter Effects 1, 9.15; as
+ * Chromium and WebKit place one, and Firefox shows none), and a drawing,
+ * fitted into its subregion.
+ */
+function drawnImages(
+  filter: CompiledFilter,
+  box: Box,
+  scale: number,
+  options: PaintOptions,
+): Map<string, FilterPicture> {
+  const out = new Map<string, FilterPicture>();
+  const { region } = filter;
+  for (const prim of filter.primitives) {
+    if (prim.kind !== 'feimage') continue;
+    const href = String(prim.params.href ?? '');
+    const sub = prim.whole ?? prim.sub;
+    if (!href || !(sub.width > 0 && sub.height > 0)) continue;
+    const fit = String(prim.params.fit ?? 'xMidYMid meet');
+    const add = (
+      name: string,
+      key: string,
+      draw: FilterPicture['draw'],
+    ): void => {
+      if (!out.has(name)) out.set(name, { ...region, key, draw });
+    };
+    if (href[0] === '#') {
+      const ids = documentIds(box);
+      const id = href.slice(1);
+      const el = ids?.get(id);
+      if (!el) continue;
+      const s = scale > 0 ? scale : 1;
+      const width = region.width + Math.max(0, region.x - sub.x);
+      const height = region.height + Math.max(0, region.y - sub.y);
+      add(id, `${href} ${treeGeneration()}`, (on) =>
+        elementDrawing(
+          el,
+          ids!,
+          width / s,
+          height / s,
+          options.maskType?.shapes?.(el) ?? null,
+        ).drawImage(
+          on as unknown as Parameters<SvgDrawing['drawImage']>[0],
+          sub.x,
+          sub.y,
+          width,
+          height,
+          s,
+          box.style.colorScheme,
+          surfaceMaker(options),
+        ),
+      );
+      continue;
+    }
+    // a drawing in its URL is read as it is drawn, once a read
+    const written = /^data:image\/svg\+xml/i.test(href);
+    const loaded = written
+      ? null
+      : options.backgroundImageFor?.(href, box)?.image;
+    if (!written && !(loaded instanceof SvgDrawing)) continue;
+    add(href, `${href} ${fit}`, (on) =>
+      (written ? dataDrawing(href, fit) : (loaded as SvgDrawing))?.drawImage(
+        on as unknown as Parameters<SvgDrawing['drawImage']>[0],
+        sub.x,
+        sub.y,
+        sub.width,
+        sub.height,
+        scale > 0 ? scale : 1,
+        box.style.colorScheme,
+        surfaceMaker(options),
+        fit,
+      ),
+    );
+  }
+  return out;
 }
 
 /** A number for each highlight's styler, which stands for the style it
@@ -5715,6 +5890,8 @@ interface BackdropFilter {
   colours: string;
   blur: number;
   url?: { step: FilterStep; key: string };
+  /** The list's steps, where a `drop-shadow()` is among them. */
+  steps?: FilterStep[];
 }
 
 /**
@@ -6056,9 +6233,21 @@ function makeBackdrop(
 ): Backdrop | null {
   const root = bp.root;
   const k = Math.max(1, Math.floor(filter.blur / BACKDROP_PX));
-  const across = Math.max(1, Math.ceil(w / k));
-  const down = Math.max(1, Math.ceil(h / k));
   const pad = Math.ceil((3 * filter.blur) / k);
+  // the box from edge to edge, a hair more or less than `k` a pixel, where
+  // the blur reaches a fair part of the way across it: rounded up at `k`,
+  // the last pixel is partly of the page past the box, which a wide blur
+  // spread over all of it (WPT's backdrop-filter-boundary). A box far
+  // longer than its blur reaches keeps to `k`, so that one like it but for
+  // its length is blurred on the same grid (backdrop-filters-blur-large).
+  const cells = (length: number): [number, number] => {
+    const near = Math.max(1, Math.round(length / k));
+    return near < 8 * pad
+      ? [near, length / near]
+      : [Math.max(1, Math.ceil(length / k)), k];
+  };
+  const [across, kx] = cells(w);
+  const [down, ky] = cells(h);
   const outW = across + 2 * pad;
   const outH = down + 2 * pad;
   if (outW > RASTER_SIDE || outH > RASTER_SIDE) return null;
@@ -6093,9 +6282,12 @@ function makeBackdrop(
   // where none runs it, what is behind is read back and filtered here
   // a `url()` is its `<filter>` run over the pixels read back, which no
   // context's `filter` runs
+  // and no more does a `drop-shadow()` of the backdrop
   const reading =
-    (filter.url ? true : to.filter !== css) && !!store && !!on.transform;
-  if (filter.url && !reading) {
+    (filter.url || filter.steps ? true : to.filter !== css) &&
+    !!store &&
+    !!on.transform;
+  if ((filter.url || !css) && !reading) {
     for (const s of surfaces) s.destroy?.();
     return null;
   }
@@ -6122,7 +6314,8 @@ function makeBackdrop(
     }
     const key =
       `backdrop ${x},${y},${w},${h} ${k} ${treeGeneration()} ` +
-      `${filter.colours} ${filter.blur} ${ready} ${filter.url?.key ?? ''}`;
+      `${filter.colours} ${filter.blur} ${ready} ${filter.url?.key ?? ''}` +
+      (filter.steps ? stepsKey(filter.steps) : '');
     kept = store!.at(box.el ?? box, 'backdrop', box, outW, outH, key);
     if (kept.fresh || kept.reading) {
       for (const s of surfaces) s.destroy?.();
@@ -6134,19 +6327,21 @@ function makeBackdrop(
           box,
           x,
           y,
-          k,
+          kx,
+          ky,
           pad,
           outW,
           outH,
-          filter.blur,
+          filter.blur / k,
           filter.url,
+          filter.steps,
         ),
         kept,
         at,
       );
     }
   }
-  const matrix: Matrix = [1 / k, 0, 0, 1 / k, -x / k, -y / k];
+  const matrix: Matrix = [1 / kx, 0, 0, 1 / ky, -x / kx, -y / ky];
   const until = { box, reached: false };
   on.save();
   on.transform(...matrix);
@@ -6212,12 +6407,14 @@ function makeBackdrop(
       box,
       x,
       y,
-      k,
+      kx,
+      ky,
       pad,
       outW,
       outH,
-      filter.blur,
+      filter.blur / k,
       filter.url,
+      filter.steps,
     );
     if (!read && !kept.raw) {
       (bp.waiting ??= []).push({ x, y, width: w, height: h });
@@ -6232,8 +6429,8 @@ function makeBackdrop(
     down,
     x,
     y,
-    width: across * k,
-    height: down * k,
+    width: across * kx,
+    height: down * ky,
   };
 }
 
@@ -6264,17 +6461,43 @@ function readBackdrop(
   box: Box,
   x: number,
   y: number,
-  k: number,
+  /** The window's pixels one of the surface's covers, across and down. */
+  kx: number,
+  ky: number,
   pad: number,
   outW: number,
   outH: number,
-  /** The blur's deviation in the window's pixels (`makeBackdrop`'s). */
-  deviation: number,
+  /** The blur's deviation in the surface's pixels. */
+  blur: number,
   /** The `<filter>` a list of one `url()` is, compiled for the box
    *  (`backdropUrl`). */
   url?: BackdropFilter['url'],
+  /** The list's steps where a `drop-shadow()` is among them, which the
+   *  shadow's place in the list decides what of. */
+  shadowed?: FilterStep[],
 ): Backdrop | null {
   if (!kept.raw) return null;
+  if (shadowed) {
+    const steps = resolvedSteps(shadowed, box.style.color).map((step) =>
+      step.kind === 'shadow'
+        ? { ...step, x: step.x / kx, y: step.y / ky, blur: step.blur / kx }
+        : step.kind === 'colour'
+          ? { ...step, blur: step.blur / kx }
+          : step,
+    );
+    const surface = store.filtered(kept, [], stepsKey(steps), 0, steps);
+    if (!surface) return null;
+    return {
+      surface,
+      kept: true,
+      across: outW,
+      down: outH,
+      x: x - pad * kx,
+      y: y - pad * ky,
+      width: outW * kx,
+      height: outH * ky,
+    };
+  }
   if (url) {
     const surface = store.filtered(kept, [], `graph ${url.key}`, 0, [url.step]);
     if (!surface) return null;
@@ -6283,17 +6506,16 @@ function readBackdrop(
       kept: true,
       across: outW,
       down: outH,
-      x: x - pad * k,
-      y: y - pad * k,
-      width: outW * k,
-      height: outH * k,
+      x: x - pad * kx,
+      y: y - pad * ky,
+      width: outW * kx,
+      height: outH * ky,
     };
   }
   const list = box.style.backdropFilter!.filter(
     (f) => f.fn !== 'blur' && f.fn !== 'drop-shadow' && f.fn !== 'opacity',
   );
   const colour = colourOf(list);
-  const blur = deviation / k;
   const matrices = colour?.matrices ?? [];
   const surface = store.filtered(
     kept,
@@ -6307,10 +6529,10 @@ function readBackdrop(
     kept: true,
     across: outW,
     down: outH,
-    x: x - pad * k,
-    y: y - pad * k,
-    width: outW * k,
-    height: outH * k,
+    x: x - pad * kx,
+    y: y - pad * ky,
+    width: outW * kx,
+    height: outH * ky,
   };
 }
 
@@ -6328,28 +6550,38 @@ function mirrorEdges(
   pad: number,
 ): void {
   if (!on.drawImage || !on.transform) return;
-  const mx = Math.min(pad, across);
-  const my = Math.min(pad, down);
-  for (const ix of [-1, 0, 1]) {
-    for (const iy of [-1, 0, 1]) {
-      // the part of the surface a cell is, drawn where it is and flipped
-      // about the edge the cell meets
-      const sx = ix > 0 ? across - mx : 0;
-      const sy = iy > 0 ? down - my : 0;
-      const sw = ix === 0 ? across : mx;
-      const sh = iy === 0 ? down : my;
-      const ex = ix < 0 ? pad : pad + across;
-      const ey = iy < 0 ? pad : pad + down;
+  const cells = (length: number): [number, number, number, boolean][] => {
+    const whole = length + 2 * pad;
+    // one pixel is the same whichever way it is turned
+    if (length === 1) return [[0, 1, 0, false]];
+    const out: [number, number, number, boolean][] = [];
+    const n = Math.ceil(pad / length);
+    for (let i = -n; i <= n; i += 1) {
+      const at = pad + i * length;
+      const from = Math.max(0, at);
+      const to = Math.min(whole, at + length);
+      if (!(to > from)) continue;
+      const odd = i % 2 !== 0;
+      // the part of the surface the cell shows, and where that is
+      out.push([odd ? at + length - to : from - at, to - from, from, odd]);
+    }
+    return out;
+  };
+  const rows = cells(down);
+  for (const [sx, sw, dx, flipX] of cells(across)) {
+    for (const [sy, sh, dy, flipY] of rows) {
+      const dw = across === 1 ? across + 2 * pad : sw;
+      const dh = down === 1 ? down + 2 * pad : sh;
       on.save();
       on.transform(
-        ix ? -1 : 1,
+        flipX ? -1 : 1,
         0,
         0,
-        iy ? -1 : 1,
-        ix ? 2 * ex : 0,
-        iy ? 2 * ey : 0,
+        flipY ? -1 : 1,
+        flipX ? 2 * dx + dw : 0,
+        flipY ? 2 * dy + dh : 0,
       );
-      on.drawImage(inner, sx, sy, sw, sh, pad + sx, pad + sy, sw, sh);
+      on.drawImage(inner, sx, sy, sw, sh, dx, dy, dw, dh);
       on.restore();
     }
   }
@@ -7032,6 +7264,8 @@ function thingsDrawn(box: Box): number {
   }
   if (box.collapsed) things += 2;
   if (style.boxShadow !== null) things += 1;
+  // drawn under all the rest of the box, over what is behind it
+  if (style.backdropFilter !== null) things += 1;
   if (style.outlineStyle !== 'none' && style.outlineWidth > 0) things += 1;
   if (style.textShadow !== null || style.textDecorationLine !== 'none') {
     things += 1;
@@ -7961,6 +8195,16 @@ function paintContent(
     }
     const lit = options.litReplaced?.get(box);
     if (lit) paintReplacedHighlights(ctx, box, options, lit);
+  } else if (
+    // a hidden drawing draws what in it is `visible` again, and what a
+    // filter makes of what is not (SVG 2, 11.4; Filter Effects 1, 5)
+    box.replaced === 'svg' &&
+    box.el &&
+    box.style.visibility !== 'visible' &&
+    !ownBackShown(box) &&
+    inlineDrawing(box.el).drawsHidden(options.shapeStyler?.(box) ?? null)
+  ) {
+    paintSvg(ctx, box, options);
   }
 
   // A box that does not let its content overflow clips it to its padding
@@ -11806,7 +12050,31 @@ function drawnInk(box: Box): { ink: Rect | null; whole: boolean } {
   return { ink, whole: drawn.whole && same };
 }
 
-function unmaskedInk(box: Box): { ink: Rect | null; whole: boolean } {
+/**
+ * What a filtered box draws in its own coordinates where its ink is too large
+ * for a surface (`filteredFor`): its ink less what in it draws nothing, grown
+ * by what its filter reaches past it. A child faded to nothing that a turn
+ * takes past the viewer reaches no end of the way, and the filter of all the
+ * box shows was dropped for it. Null where that is no smaller.
+ */
+function filteredInkDrawn(box: Box): Rect | null {
+  const { ink, whole } = unmaskedInk(box, true);
+  if (!ink || whole) return null;
+  const out = filterOutsets(box.style.filter);
+  if (!out) return ink;
+  return {
+    x: ink.x - out.left,
+    y: ink.y - out.top,
+    width: ink.width + out.left + out.right,
+    height: ink.height + out.top + out.bottom,
+  };
+}
+
+function unmaskedInk(
+  box: Box,
+  /** Whether what is asked is what the box draws before its own matrix. */
+  within = false,
+): { ink: Rect | null; whole: boolean } {
   if (drawsNothing(box)) return { ink: null, whole: false };
   let whole = true;
   let parts: Rect[] | null = null;
@@ -11817,7 +12085,7 @@ function unmaskedInk(box: Box): { ink: Rect | null; whole: boolean } {
     if (!drawn.whole) whole = false;
     if (drawn.ink) (parts ??= []).push(drawn.ink);
   }
-  if (whole || box.kind === 'inline' || placedMatrix(box)) {
+  if (whole || box.kind === 'inline' || (!within && placedMatrix(box))) {
     return { ink: inkOf(box), whole };
   }
   let x1 = Infinity;
@@ -14332,6 +14600,23 @@ function paintApart(ctx: PaintContext, box: Box, options: PaintOptions): void {
   let block = box.parent;
   while (block && block.kind === 'inline') block = block.parent;
   if (!block) return;
+  // what it has on the lines, through its filter, which comes before its
+  // clip and its mask (CSS Masking 1, 1.1)
+  const drawn = (on: PaintContext, at: PaintOptions): void => {
+    const colour = box.style.filter && colourOf(box.style.filter);
+    if (runsOverPixels(colour)) {
+      const kept = filteredFor(on, box, at, null, colour!, false, (to, there) =>
+        paintLines(to, block, there, box),
+      );
+      if (kept) {
+        drawThrough(on, kept.surface, null, kept.x, kept.y, 1);
+        return;
+      }
+      // nothing read of it yet
+      if (kept === undefined) return;
+    }
+    paintLines(on, block, at, box);
+  };
   const content = (on: PaintContext, at: PaintOptions): void => {
     // under its `clip-path`, measured in its first fragment
     let pushed = false;
@@ -14342,7 +14627,7 @@ function paintApart(ctx: PaintContext, box: Box, options: PaintOptions): void {
       if (!(path.rect.w > 0 && path.rect.h > 0)) return;
       pushed = pushPathClip(on, path);
     }
-    paintLines(on, block, at, box);
+    drawn(on, at);
     if (pushed) on.restore();
   };
   // and its mask, laid down in its fragments (`maskAreas`)
@@ -14419,6 +14704,23 @@ function maskAreas(box: Box): { areas: MaskArea[]; bounds: Rect } | null {
  */
 function firstFragmentBox(box: Box): Box | null {
   return fragmentBoxes(box, true)[0] ?? null;
+}
+
+/** The rectangle around an inline box's fragments, which its `<filter>`'s
+ *  region is of, in the document's coordinates; null for a box on no line. */
+function fragmentsRect(
+  box: Box,
+): { x: number; y: number; width: number; height: number } | null {
+  const pieces = fragmentBoxes(box);
+  if (!pieces.length) return null;
+  const x = Math.min(...pieces.map((p) => p.x));
+  const y = Math.min(...pieces.map((p) => p.y));
+  return {
+    x,
+    y,
+    width: Math.max(...pieces.map((p) => p.x + p.width)) - x,
+    height: Math.max(...pieces.map((p) => p.y + p.height)) - y,
+  };
 }
 
 /** Each fragment of an inline box as `firstFragmentBox` makes the first, in
@@ -20976,7 +21278,9 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
   const fill = paint(style.fill);
   const stroke = paint(style.stroke);
   const size = style.fontSize / scale;
-  const inherited = svgInherited(style);
+  const inherited =
+    svgInherited(style) +
+    (style.visibility === 'visible' ? '' : 'visibility:hidden;');
   const units = options.drawingUnits?.() ?? null;
   // cut past its box by `overflow-clip-margin`, which the drawing cannot
   // do: drawn uncut, under a clip of that edge (`drawingClip`)
@@ -21429,6 +21733,7 @@ function drawingFilterPainter(
       job.list.length === 1 &&
       graphs.size === 1 &&
       !job.blend &&
+      !job.luminance &&
       !job.imageIds.length &&
       drawGraphed(
         ctx,
@@ -21510,87 +21815,102 @@ function drawingFilterPainter(
     const key =
       `drawing ${JSON.stringify(job.list)} ${r.x},${r.y},${r.width},${r.height} ` +
       `${matrix.join(',')} ${treeGeneration()} ${color}`;
-    const kept = store.at(
-      job.element,
-      'drawing filter',
-      box,
-      r.width,
-      tall,
-      key,
-    );
-    if (!kept.fresh && !kept.reading) {
-      const surface = options.surface(r.width, tall);
-      if (!surface) return;
-      const sctx = surface.getContext('2d') as PaintContext & {
-        setTransform?(
-          a: number,
-          b: number,
-          c: number,
-          d: number,
-          e: number,
-          f: number,
-        ): void;
-      };
-      sctx.save?.();
-      if (stacked.length) {
-        sctx.beginPath?.();
-        sctx.rect?.(0, 0, r.width, r.height);
-        sctx.clip?.();
-      }
-      sctx.setTransform?.(t.a, t.b, t.c, t.d, t.e - r.x, t.f - r.y);
-      source(sctx);
-      sctx.restore?.();
-      stacked.forEach((id, i) => {
+    // the element drawn and read, and `run` over it
+    const made = (as: string, run: FilterStep[]) => {
+      const kept = store.at(
+        job.element,
+        `drawing filter${as}`,
+        box,
+        r.width,
+        tall,
+        key,
+      );
+      if (!kept.fresh && !kept.reading) {
+        const surface = options.surface?.(r.width, tall);
+        if (!surface) return null;
+        const sctx = surface.getContext('2d') as PaintContext & {
+          setTransform?(
+            a: number,
+            b: number,
+            c: number,
+            d: number,
+            e: number,
+            f: number,
+          ): void;
+        };
         sctx.save?.();
-        sctx.beginPath?.();
-        sctx.setTransform?.(1, 0, 0, 1, 0, 0);
-        sctx.rect?.(0, (i + 1) * r.height, r.width, r.height);
-        sctx.clip?.();
-        const drawing = job.dataImages.get(id);
-        if (drawing !== undefined) {
-          // an image of a drawing fills its subregion, fitted as the
-          // `feImage` says
-          const sub = [...graphs.values()]
-            .flatMap((g) => g.primitives)
-            .find((p) => p.kind === 'feimage' && p.params.href === id)?.sub;
-          if (drawing && sub && sub.width > 0 && sub.height > 0) {
-            drawing.draw(
-              sctx as unknown as Parameters<SvgDrawing['draw']>[0],
-              sub.x - r.x,
-              sub.y - r.y + (i + 1) * r.height,
-              sub.width,
-              sub.height,
-              scale,
-              color,
-            );
-          }
-        } else {
-          sctx.setTransform?.(
-            t.a,
-            t.b,
-            t.c,
-            t.d,
-            t.e - r.x,
-            t.f - r.y + (i + 1) * r.height,
-          );
-          image(id, sctx);
+        if (stacked.length) {
+          sctx.beginPath?.();
+          sctx.rect?.(0, 0, r.width, r.height);
+          sctx.clip?.();
         }
+        sctx.setTransform?.(t.a, t.b, t.c, t.d, t.e - r.x, t.f - r.y);
+        source(sctx);
         sctx.restore?.();
-      });
-      if (!store.read(kept, surface, sctx)) return;
+        stacked.forEach((id, i) => {
+          sctx.save?.();
+          sctx.beginPath?.();
+          sctx.setTransform?.(1, 0, 0, 1, 0, 0);
+          sctx.rect?.(0, (i + 1) * r.height, r.width, r.height);
+          sctx.clip?.();
+          const drawing = job.dataImages.get(id);
+          if (drawing !== undefined) {
+            // an image of a drawing fills its subregion, fitted as the
+            // `feImage` says
+            const prim = [...graphs.values()]
+              .flatMap((g) => g.primitives)
+              .find((p) => p.kind === 'feimage' && p.params.href === id);
+            const sub = prim?.whole ?? prim?.sub;
+            if (drawing && sub && sub.width > 0 && sub.height > 0) {
+              drawing.draw(
+                sctx as unknown as Parameters<SvgDrawing['draw']>[0],
+                sub.x - r.x,
+                sub.y - r.y + (i + 1) * r.height,
+                sub.width,
+                sub.height,
+                scale,
+                color,
+              );
+            }
+          } else {
+            sctx.setTransform?.(
+              t.a,
+              t.b,
+              t.c,
+              t.d,
+              t.e - r.x,
+              t.f - r.y + (i + 1) * r.height,
+            );
+            image(id, sctx);
+          }
+          sctx.restore?.();
+        });
+        if (!store.read(kept, surface, sctx)) return null;
+      }
+      return kept.raw ? store.filtered(kept, [], key, 0, run) : null;
+    };
+    const draw = (out: ReturnType<typeof made>, op: string | null): void => {
+      if (!out) return;
+      ctx.save!();
+      ctx.setTransform!(1, 0, 0, 1, 0, 0);
+      if (colour.alpha < 1 && typeof ctx.globalAlpha === 'number') {
+        ctx.globalAlpha *= colour.alpha;
+      }
+      if (op) ctx.globalCompositeOperation = op;
+      ctx.drawImage!(out, 0, 0, r.width, r.height, r.x, r.y, r.width, r.height);
+      ctx.restore!();
+    };
+    if (!job.luminance) {
+      draw(made('', steps), job.blend ? compositeOp(ctx, job.blend) : null);
+      return;
     }
-    if (!kept.raw) return;
-    const out = store.filtered(kept, [], key, 0, steps);
-    if (!out) return;
-    ctx.save!();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (colour.alpha < 1 && typeof ctx.globalAlpha === 'number') {
-      ctx.globalAlpha *= colour.alpha;
-    }
-    const op = job.blend ? compositeOp(ctx, job.blend) : null;
-    if (op) ctx.globalCompositeOperation = op;
-    ctx.drawImage(out, 0, 0, r.width, r.height, r.x, r.y, r.width, r.height);
-    ctx.restore!();
+    // in a mask, as `SvgView` draws a mark there: what is under it erased by
+    // its alpha, and its luminance added
+    const light = made(' luminance', [...steps, { kind: 'luminance' }]);
+    const cover = made('', steps);
+    if (!light || !cover) return;
+    draw(cover, 'destination-out');
+    draw(light, 'lighter');
   };
 }
 

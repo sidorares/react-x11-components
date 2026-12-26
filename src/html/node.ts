@@ -48,7 +48,7 @@ import {
 } from './frame-sizing.js';
 import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
-import { connected as elementConnected } from './layout/boxes.js';
+import { connected as elementConnected, laidApart } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import {
   isInputButton,
@@ -18373,10 +18373,19 @@ export class HtmlViewNode extends Node {
    * itself where `self` (`paintSprite`): what it draws is not what they
    * hold.
    */
-  private _dropSprites(box: Box, self: boolean, coloursOnly = false): void {
+  private _dropSprites(
+    box: Box,
+    self: boolean,
+    coloursOnly = false,
+    /** Whether the page behind the boxes over it is another now: not where
+     *  a read of it has only landed, which two backdrops that meet would
+     *  have ask for each other's again without end. */
+    behind = true,
+  ): void {
     const sprites = this._sprites?.size ? this._sprites : null;
     const filtered = this._filtered?.size ? this._filtered : null;
     if (!sprites && !filtered) return;
+    if (behind) this._staleBehind(box);
     for (let at = self ? box : box.parent; at; at = at.parent) {
       sprites?.drop(at);
       filtered?.stale(at.el ?? at, at.pseudo ?? '', coloursOnly);
@@ -18393,7 +18402,7 @@ export class HtmlViewNode extends Node {
   private readonly _filterArrived = (of: object): void => {
     if (this.destroyed) return;
     const box = of as Box;
-    this._dropSprites(box, false);
+    this._dropSprites(box, false, false, false);
     if (this._lifted.size && this._insideLifted(box)) {
       this._spriteGen += 1;
       this.spritesChanged();
@@ -18401,6 +18410,29 @@ export class HtmlViewNode extends Node {
     const ink = this._inkOf(box);
     if (ink) this._repaintInk([ink]);
   };
+
+  /**
+   * Marks what was read of the page behind each box with a `backdrop-filter`
+   * that `box` may be behind out of date, where what `box` draws changes
+   * with no change to the tree, which a read is kept by: an image that
+   * arrives, a frame of one, a canvas, a hover. The page under a frosted
+   * card was blurred as it was before its photograph came (WPT's
+   * filter-effects/backdrop-filter-boundary). What a card holds is over its
+   * own backdrop and no part of it.
+   */
+  private _staleBehind(box: Box): void {
+    const filtered = this._filtered;
+    if (!filtered?.size) return;
+    let ink: Rect | null | undefined;
+    filtered.staleBackdrops((over) => {
+      for (let at: Box | null = box; at; at = at.parent) {
+        if (at === over) return false;
+      }
+      ink ??= this._inkOf(box);
+      const card = ink && this._inkOf(over as Box);
+      return !!card && !!rectWithin(card, ink!);
+    });
+  }
 
   /**
    * What a restyle of `box` from `was` to `now` leaves of the surfaces kept
@@ -18424,6 +18456,7 @@ export class HtmlViewNode extends Node {
   ): void {
     const sprites = this._sprites;
     const filtered = this._filtered;
+    this._staleBehind(box);
     let kept = false;
     for (let at: Box | null = box; at && !kept; at = at.parent) {
       kept =
@@ -34546,6 +34579,7 @@ function takesInPlace(
   now: ComputedStyle,
   diff: HoverChange,
 ): boolean {
+  if (box.kind === 'inline' && laidApart(was) !== laidApart(now)) return false;
   if (!diff.wills && !diff.stacks) return true;
   if (box.kind === 'inline') return false;
   const before = askedIn(box, was, stacksLayers);

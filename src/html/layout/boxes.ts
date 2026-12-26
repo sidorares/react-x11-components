@@ -9744,14 +9744,16 @@ export function isOffset(style: ComputedStyle): boolean {
  *  and painted at its own turn among the layers (`paintsApart`): one an
  *  inset moves or a `z-index` places, one a view transition may capture by
  *  a name, whose image is it alone (CSS View Transitions 1, 7.4), one a
- *  `clip-path` cuts, under its clip (CSS Masking 1, 5), and one a mask cuts,
- *  laid down in its fragments (7). */
+ *  `clip-path` cuts, under its clip (CSS Masking 1, 5), one a mask cuts,
+ *  laid down in its fragments (7), and one a filter is run over (Filter
+ *  Effects 1, 5). */
 export function laidApart(style: ComputedStyle): boolean {
   return (
     isOffset(style) ||
     (typeof style.zIndex === 'number' && isRelative(style)) ||
     style.viewTransitionName !== 'none' ||
     style.clipPath !== null ||
+    style.filter !== null ||
     masked(style)
   );
 }
