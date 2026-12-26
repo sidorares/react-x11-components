@@ -34989,6 +34989,74 @@ test("a scriptless frame's window hears its own scroll, from its document, and i
   assert.equal(page, 'doc true|win true|end 40', logs.join('\n'));
 });
 
+test("scrollIntoView({ container: 'nearest' }) scrolls the nearest scroll container alone, and nothing around a frame", async () => {
+  // WPT's cssom-view/scrollIntoView-container
+  const { text, logs } = await hostedFrames(
+    '<style>.s { overflow: auto; height: 100px } .g { height: 200px } #t { height: 100px }</style>' +
+      '<div id="o" class="s"><div class="g"></div><div id="i" class="s"><div class="g"></div>' +
+      '<div id="t"></div><iframe id="f" src="none.html" height="100"></iframe></div></div>' +
+      '<p id="out"></p><script>' +
+      'var o = document.getElementById("o"), i = document.getElementById("i"), t = document.getElementById("t"), said = [];' +
+      'function at() { said.push(o.scrollTop + "," + i.scrollTop); o.scrollTop = i.scrollTop = 0; }' +
+      'onload = function () { setTimeout(function () {' +
+      '  t.scrollIntoView({ container: "nearest" }); at();' +
+      '  i.scrollIntoView({ container: "nearest" }); at();' +
+      '  t.scrollIntoView({ container: "all" }); at();' +
+      '  var w = document.getElementById("f").contentWindow;' +
+      '  w.document.getElementById("p").scrollIntoView({ container: "nearest" });' +
+      '  setTimeout(function () {' +
+      '    said.push(w.scrollY > 0); at();' +
+      '    document.getElementById("out").textContent = said.join(" ");' +
+      '  }, 100);' +
+      '}, 100); };' +
+      '</script>',
+    {
+      'none.html': '<div style="height: 400px"></div><p id="p">x</p>',
+    },
+    true,
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.equal(page, '0,200 200,0 200,200 true 0,0', logs.join('\n'));
+});
+
+test('scrollIntoView in a frame goes on through what scrolls around it, in a realm of its own or none, and stops at a sandbox', async () => {
+  // CSSOM View 7.1 (WPT's css/cssom-view/scrollIntoView-iframes and
+  // scroll-target-into-view-fragment-in-same-origin-subframe): only the
+  // frame's own viewport was scrolled
+  const inner =
+    '<style>html, body { margin: 0 }</style><div style="height: 300px"></div>' +
+    '<div id="t" style="height: 10px"></div><div style="height: 300px"></div>';
+  const own =
+    inner + '<script>onload = function () { t.scrollIntoView(); };</script>';
+  const { text, logs } = await hostedFrames(
+    '<style>.s { height: 100px; overflow: hidden } .s::before, .s::after { content: ""; display: block; height: 200px }' +
+      ' iframe { display: block; width: 300px; height: 80px; border: 2px solid; padding: 3px }</style>' +
+      '<div class="s"><iframe id="f" src="none.html"></iframe></div>' +
+      '<div class="s"><iframe id="g" src="own.html"></iframe></div>' +
+      '<div class="s"><iframe id="h" src="own.html" sandbox="allow-scripts"></iframe></div>' +
+      '<p id="out"></p><script>' +
+      'var fs = document.querySelectorAll("iframe");' +
+      'onload = function () { setTimeout(function () {' +
+      '  fs[0].contentDocument.getElementById("t").scrollIntoView();' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = [fs[0].contentWindow.scrollY, fs[1].contentWindow.scrollY]' +
+      '      .concat(Array.from(fs).map(function (f) { return f.parentNode.scrollTop; })).join("|");' +
+      '  }, 100);' +
+      '}, 100); };' +
+      '</script>',
+    { 'none.html': inner, 'own.html': own },
+    true,
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.equal(page, '300|300|205|205|0', logs.join('\n'));
+});
+
 test('a scriptless frame is scrolled to its fragment, its scroll-margin taken off, after the page hears its load', async () => {
   // the page realm, which holds the document, tries to scroll it to its
   // fragment, as `scrollIntoView` lines an element up, in a task after the
@@ -35313,6 +35381,87 @@ test('a frame of another origin runs at its own origin, and the two reach each o
     logs.join('\n'),
   );
   assert.equal(text('f', 'got'), '1:https://example.test');
+});
+
+test("a page's function a frame's realm calls posts to its own window as the page, and the frame's own code there as the frame", async () => {
+  // HTML 9.4.3, the incumbent settings object: the innermost script's
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'function tell(what) { window.postMessage(what, "*"); }' +
+      'addEventListener("message", function (e) {' +
+      '  r.push(e.data + " " + (e.source === window ? "page" :' +
+      '    e.source === document.getElementById("f").contentWindow ? "frame" : "neither"));' +
+      '  if (r.length === 3) document.getElementById("out").textContent = r.join("|"); });' +
+      '</script><iframe id="f" src="a.html"></iframe>',
+    {
+      'a.html':
+        '<script>parent.tell("called"); parent.postMessage("posted", "*");' +
+        '(0, eval)("parent.postMessage(\\"evaluated\\", \\"*\\")");</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'called page|posted frame|evaluated frame',
+    logs.join('\n'),
+  );
+});
+
+test("a page's function a frame's realm calls moves the page's own port and stream to its own window, from strict code and from a module", async () => {
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>"use strict"; var r = [];' +
+      'function give() { var c = new MessageChannel();' +
+      '  window.postMessage({ p: c.port1 }, "*", [c.port1]);' +
+      '  var s = new ReadableStream();' +
+      '  window.postMessage({ s: s }, "*", [s]);' +
+      '  window.postMessage({ b: new Blob(["ab"]) }, "*"); }' +
+      'addEventListener("message", function (e) { var d = e.data;' +
+      '  r.push((d.p instanceof MessagePort && e.ports[0] === d.p ? "port" :' +
+      '    d.s instanceof ReadableStream ? "stream" :' +
+      '    d.b instanceof Blob ? "blob " + d.b.size : String(d)) +' +
+      '    " " + (e.source === window));' +
+      '  if (r.length === 4) document.getElementById("out").textContent = r.join("|"); });' +
+      '</script><iframe id="f"></iframe><script type="module">' +
+      'window.fromModule = function () { window.postMessage("module", "*"); };' +
+      'document.getElementById("f").src = "a.html";</script>',
+    { 'a.html': '<script>parent.give(); parent.fromModule();</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'port true|stream true|blob 2 true|module true',
+    logs.join('\n'),
+  );
+});
+
+test("a blob of a frame's realm, alone and inside an object, is a blob of the page's where the frame posts it to its parent", async () => {
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'addEventListener("message", function (e) {' +
+      '  var b = e.data.b || e.data;' +
+      '  var from = e.source === document.getElementById("f").contentWindow;' +
+      '  if (!(b instanceof Blob)) { r.push(String(b)); return; }' +
+      '  b.text().then(function (t) { r.push(t + " " + b.type + " " + from);' +
+      '    if (r.length === 2) document.getElementById("out").textContent = r.join("|"); }); });' +
+      '</script><iframe id="f" src="a.html"></iframe>',
+    {
+      'a.html':
+        '<script>parent.postMessage(new Blob(["one"], { type: "text/a" }), "*");' +
+        'parent.postMessage({ b: new Blob(["two"], { type: "text/b" }) }, "*");</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'one text/a true|two text/b true',
+    logs.join('\n'),
+  );
 });
 
 test('a frame in a realm of its own is shown after its load, and the document it leaves for another is asked first and unloads in that realm as it goes', async () => {

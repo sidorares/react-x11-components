@@ -15046,6 +15046,9 @@ export function installDom(
           typeof arg === 'object' &&
           (arg.block !== undefined || arg.inline !== undefined)
         ),
+        undefined,
+        !!(arg && typeof arg === 'object') &&
+          str(arg.container ?? 'all') === 'nearest',
       );
     }
     /** WebKit's, which Chrome and Firefox have and pages call: nothing
@@ -15071,6 +15074,13 @@ export function installDom(
       /** Whether the page named the alignment, which no snap area's own
        *  lines it up over. */
       named = false,
+      /** What is brought into view in place of this element, a frame: part
+       *  of its document's viewport, from its content box's corner. */
+      part?: number[],
+      /** Whether the nearest scroll container around it alone is scrolled,
+       *  as `container: 'nearest'` asks (CSSOM View 7.1), and nothing past
+       *  its document's viewport where it has none. */
+      nearest = false,
     ): void {
       // what a `content-visibility: auto` element skips is laid out to be
       // scrolled to, and the element relevant to the user (CSS Containment
@@ -15128,10 +15138,15 @@ export function installDom(
       // `scroll-margin`, in the scrollport inset by the container's
       // `scroll-padding` (CSS Scroll Snap 1, 6.1 and 6.2), each read once
       // there is a container to scroll
-      const insets = (port: Any): number[] =>
-        String(call('scrollInsets', this._id, port ? port._id : undefined))
+      const insets = (port: Any): number[] => {
+        const all = String(
+          call('scrollInsets', this._id, port ? port._id : undefined),
+        )
           .split(',')
           .map(Number);
+        // the margins are the frame's, and none of what is in it
+        return part ? [0, 0, 0, 0, ...all.slice(4)] : all;
+      };
       // what a container further out lines up is the element as the scroll
       // containers it has come through show it, their scrollports clipping
       // its border box, as Chromium has it — the whole of it where they
@@ -15191,8 +15206,23 @@ export function installDom(
       // lines it up where they leave it
       let pendX = 0;
       let pendY = 0;
-      const moved = (r: number[] | null): number[] | null =>
-        r && (pendX || pendY) ? [r[0] - pendX, r[1] - pendY, r[2], r[3]] : r;
+      const moved = (r: number[] | null): number[] | null => {
+        if (r && part) {
+          const cs = getComputedStyle(this);
+          r = [
+            r[0] +
+              this.clientLeft +
+              (parseFloat(cs.paddingLeft) || 0) +
+              part[0],
+            r[1] + this.clientTop + (parseFloat(cs.paddingTop) || 0) + part[1],
+            part[2],
+            part[3],
+          ];
+        }
+        return r && (pendX || pendY)
+          ? [r[0] - pendX, r[1] - pendY, r[2], r[3]]
+          : r;
+      };
       // the element a snap container lines up as its `scroll-snap-align`
       // says: a scroll into view's, and not the focus's, which comes to
       // rest at the snap position nearest where it brought the element, as
@@ -15246,6 +15276,7 @@ export function installDom(
           smoothScroll(at, [s[0], s[1]], [toX, toY], (x, y, last) =>
             call('scrollElement', at._id, x, y, last ? lined : undefined),
           );
+          if (nearest) return;
           continue;
         }
         smoothRuns.delete(at);
@@ -15256,17 +15287,44 @@ export function installDom(
           byY ? s[1] + byY : undefined,
           lined,
         );
+        if (nearest) return;
       }
       // the axes a scroll of the viewport moves it on: none for what is
       // fixed to it, and for a fixed box that follows its anchor, those
       const moves = String(call('atViewport', this._id) ?? 'xy');
-      if (!moves) return;
       const r = shown(moved(target()));
       if (!r) return;
       // the viewport of the document it is in: a frame's of this realm's,
       // which its own view scrolls, where it is not this one's
       const own = this.ownerDocument;
       const v = own === document ? viewport() : frameViewport(own);
+      // and on through the frame the document is in, of its origin, whose
+      // own document's containers line up what its viewport comes to show
+      // of the element (CSSOM View 7.1, "scroll a target into view")
+      const onward = (sx: number, sy: number): void => {
+        if (nearest) return;
+        const frame =
+          own === document
+            ? frameElementNow()
+            : wrap(Number(call('frameElement', own._id)));
+        if (typeof frame?._intoView !== 'function') return;
+        const x = r[0] - sx;
+        const y = r[1] - sy;
+        const x1 = Math.max(0, x);
+        const y1 = Math.max(0, y);
+        const x2 = Math.min(v.width, x + r[2]);
+        const y2 = Math.min(v.height, y + r[3]);
+        const seen = x2 >= x1 && y2 >= y1;
+        frame._intoView(
+          block,
+          inline,
+          quiet,
+          behavior,
+          false,
+          seen ? [x1, y1, x2 - x1, y2 - y1] : [x, y, r[2], r[3]],
+        );
+      };
+      if (!moves) return onward(v.scrollX, v.scrollY);
       const [mt, mr, mb, ml, pt, pr, pb, pl] = insets(null);
       const how = axes(own.documentElement);
       let byX = place(
@@ -15283,7 +15341,16 @@ export function installDom(
       );
       if (!moves.includes('x')) byX = 0;
       if (!moves.includes('y')) byY = 0;
-      if (quiet && !byX && !byY) return;
+      if (quiet && !byX && !byY) return onward(v.scrollX, v.scrollY);
+      const page = own.documentElement;
+      const pageX = own === document ? pageScrollX(v) : v.scrollX;
+      const pageY = own === document ? pageScrollY(v) : v.scrollY;
+      if (page && scrollsSmoothly(page, behavior) && (byX || byY)) {
+        page._scrollTo(pageX + byX, pageY + byY, false, behavior);
+        // lined up where the glide is going
+        return onward(v.scrollX + byX, v.scrollY + byY);
+      }
+      if (page) smoothRuns.delete(page);
       if (own !== document) {
         call(
           'viewScrollTo',
@@ -15292,20 +15359,9 @@ export function installDom(
           undefined,
           lined,
         );
-        return;
-      }
-      const page = document.documentElement;
-      if (page && scrollsSmoothly(page, behavior) && (byX || byY)) {
-        page._scrollTo(
-          pageScrollX(v) + byX,
-          pageScrollY(v) + byY,
-          false,
-          behavior,
-        );
-        return;
-      }
-      if (page) smoothRuns.delete(page);
-      call('scrollTo', pageScrollX(v) + byX, pageScrollY(v) + byY, lined);
+      } else call('scrollTo', pageX + byX, pageY + byY, lined);
+      const now = own === document ? viewport() : frameViewport(own);
+      onward(now.scrollX, now.scrollY);
     }
     /** A shadow root `<Html>` draws, as it draws a declarative one: the
      *  host's boxes are the tree's, with the host's children in its
@@ -22293,6 +22349,13 @@ export function installDom(
           streams,
           streamOuts.map((out) => out.kind),
           streamWires,
+          (value: Any) => {
+            try {
+              return serializeClone(value);
+            } catch {
+              return null;
+            }
+          },
         );
       } catch (error) {
         for (const out of outs) out.abort();
@@ -29579,7 +29642,8 @@ export function installDom(
       if (!m) continue;
       const seconds =
         Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3]);
-      if (Number.isFinite(seconds) && seconds > 0) {
+      // a page's own seek goes before its URL's
+      if (Number.isFinite(seconds) && seconds > 0 && !(ask.startAt > 0)) {
         ask.time = seconds;
         ask.startAt = seconds;
       }
@@ -29897,7 +29961,10 @@ export function installDom(
     mediaDelay(el, false);
     mediaLazyForget(el);
     ask.poster = true;
-    ask.startAt = 0;
+    // where a page sought before it had anything to play is where it starts
+    // (4.8.11.5, "default playback start position"), and where the media it
+    // had started is not
+    if (network !== 0) ask.startAt = 0;
     // what was current of its cues exits with what it played
     if (network !== 0) textTracksOf?.timeMarchesOn(el, false);
     const load = ask.load;
@@ -48726,6 +48793,10 @@ export function installDom(
    *  that realm says a frame, an audio data or a chunk of its own is, as
    *  `partsOf` has it, or null for what is none. */
   let foreignCodecs: ((value: Any) => Any) | null = null;
+  /** And any other platform object of that realm's, none of this one's
+   *  classes: serialized there (`serializeClone`), or null for what nothing
+   *  serializes. */
+  let foreignCloned: ((value: Any) => string | null) | null = null;
   /** The most of a page's own buffer a module keeps a copy of (`compiled`):
    *  one larger is posted nowhere, rather than held twice. */
   const WASM_KEPT = 16 * 1024 * 1024;
@@ -49046,10 +49117,17 @@ export function installDom(
     } else if (tag === 'Object') {
       out = {};
     } else {
-      throw new DOMException(
-        `${tag} object could not be cloned.`,
-        'DataCloneError',
-      );
+      // a blob, an image's data or a key of the realm that posted it
+      const text = foreignCloned?.(value);
+      if (typeof text !== 'string') {
+        throw new DOMException(
+          `${tag} object could not be cloned.`,
+          'DataCloneError',
+        );
+      }
+      out = deserializeClone(text);
+      seen.set(value, out);
+      return out;
     }
     seen.set(value, out);
     if (Array.isArray(value) || tag === 'Object') {
@@ -77276,6 +77354,7 @@ export function installDom(
       streams?: Any,
       streamKinds?: Any,
       streamWires?: Any,
+      clonedOf?: Any,
     ) => {
       const across = realmAcross(Number(from));
       const seen = new Map<Any, Any>();
@@ -77325,6 +77404,8 @@ export function installDom(
       // of this one's agent cluster
       const before = foreignWasm;
       const beforeCodecs = foreignCodecs;
+      const beforeCloned = foreignCloned;
+      foreignCloned = typeof clonedOf === 'function' ? clonedOf : null;
       foreignWasm = typeof wasmOf === 'function' ? wasmOf : null;
       foreignCodecs = typeof codecsOf === 'function' ? codecsOf : null;
       let data: Any;
@@ -77333,6 +77414,7 @@ export function installDom(
       } finally {
         foreignWasm = before;
         foreignCodecs = beforeCodecs;
+        foreignCloned = beforeCloned;
       }
       tellMessage(data, str(origin), from, ports);
     },
