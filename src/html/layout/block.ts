@@ -126,6 +126,7 @@ import {
   takeGutter,
   takeViewportGutter,
   ownScroll,
+  setViewport,
   viewportOf,
   wantedScroll,
   wantedScrollTop,
@@ -2043,17 +2044,37 @@ export function layoutDocument(
   const outer = { decided: stripReach.decided, reached: stripReach.reached };
   stripReach.decided = [];
   stripReach.reached = new Map();
+  // The viewport was handed over as the last layout left the document, and
+  // each pass here moves the document by what spills past a scroll origin
+  // at its right or its bottom, so for the next pass it is moved as far:
+  // unmoved, a box anchored in a right-to-left page was seen as far off as
+  // the page spills, and took a position option it has no need of (WPT's
+  // css-anchor-position/anchor-scroll-position-try-002, once a scroll bar
+  // showed).
+  const seen = tree.anchors ? viewportOf(tree) : null;
+  const spilt = VIEWPORT_SHIFT.get(tree) ?? 0;
+  const spiltDown = VIEWPORT_SHIFT_Y.get(tree) ?? 0;
+  const again = () => {
+    if (seen) {
+      setViewport(tree, {
+        ...seen,
+        x: seen.x + (VIEWPORT_SHIFT.get(tree) ?? 0) - spilt,
+        y: seen.y + (VIEWPORT_SHIFT_Y.get(tree) ?? 0) - spiltDown,
+      });
+    }
+    return layoutDocumentPass(...args);
+  };
+  const args = [
+    tree,
+    fonts,
+    viewportWidth,
+    viewportHeight,
+    scale,
+    until,
+    above,
+    seenAt,
+  ] as const;
   try {
-    const args = [
-      tree,
-      fonts,
-      viewportWidth,
-      viewportHeight,
-      scale,
-      until,
-      above,
-      seenAt,
-    ] as const;
     let result = layoutDocumentPass(...args);
     const moved = stripReach.settle();
     if (moved.length) {
@@ -2061,7 +2082,7 @@ export function layoutDocument(
       // layout keeps hands on none of the positioned boxes in it
       const up = new Set<Box>();
       for (const box of moved) forgetSizesIn(box, up);
-      result = layoutDocumentPass(...args);
+      result = again();
       stripReach.settle();
     }
     // The bars an `auto` box shows are of what it holds, which only a
@@ -2075,13 +2096,14 @@ export function layoutDocument(
       if (barred === null) break;
       const up = new Set<Box>();
       for (const box of barred) forgetSizesIn(box, up);
-      result = layoutDocumentPass(...args);
+      result = again();
       stripReach.settle();
     }
     return result;
   } finally {
     stripReach.decided = outer.decided;
     stripReach.reached = outer.reached;
+    if (seen) setViewport(tree, seen);
   }
 }
 

@@ -157,6 +157,45 @@ test('a bar a container query is answered by stays, where without it the content
   assert.deepEqual(now(), [100 - BAR, 50], 'and after a change');
 });
 
+test('a bar that comes to a right-to-left page leaves an anchored box where it was', async () => {
+  // WPT's css-anchor-position/anchor-scroll-position-try-002: the layout the
+  // bar had made again took the page's spill past its left for a scroll, and
+  // the box, seen as out of the window, took its other option and kept it
+  const { el } = await renderScrolled(
+    '<!DOCTYPE html><html dir="rtl"><style>body{margin:0}#anchor{' +
+      'anchor-name:--a;width:50px;height:50px;margin-right:100px}' +
+      '#wide{width:100px;height:1px}#box{position:fixed;width:50px;' +
+      'height:50px;position-anchor:--a;top:anchor(top);left:anchor(right);' +
+      'position-try-fallbacks:--left}@position-try --left{left:auto;' +
+      'right:anchor(left)}</style><div id="anchor"></div>' +
+      '<div id="wide"></div><div id="box"></div></html>',
+    300,
+    400,
+    CLASSIC,
+  );
+  const apart = () => {
+    const at = (id: string) =>
+      el.elementRect(findById(el.document, id) as never)!.x;
+    return at('box') - at('anchor');
+  };
+  assert.equal(apart(), 50, 'at its right');
+  const wide = findById(el.document, 'wide')!;
+  wide.attribs.style = 'width:4000px';
+  await act(() =>
+    el.touchDocument([
+      {
+        type: 'attributes',
+        target: wide,
+        attributeName: 'style',
+        oldValue: null,
+      },
+    ]),
+  );
+  await act();
+  assert.deepEqual(el.viewportBarRoom(), { width: 0, height: BAR });
+  assert.equal(apart(), 50, 'and still');
+});
+
 test('a ::-webkit-scrollbar says how thick a classic bar is', async () => {
   const { node } = await render(
     '<style>body{margin:0}#s{width:100px;height:100px;overflow:scroll}' +
