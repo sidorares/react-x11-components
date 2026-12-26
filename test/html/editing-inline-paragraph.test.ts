@@ -111,6 +111,7 @@ test('the empty half of a paragraph split at the edge of its inline elements goe
        at('<p><a href="x" data-at>foo</a></p>', 3),
        at('<p><a href="x"><b data-at>foo</b></a></p>', 3),
        at('<p><b><meter data-at>foo</meter></b></p>', 0),
+       at('<p style="display:inline" data-at>foo</p>', 3),
      ];`,
   );
   assert.deepEqual(out, [
@@ -125,5 +126,9 @@ test('the empty half of a paragraph split at the edge of its inline elements goe
     // and a widget is in one half alone (WPT's
     // insertparagraph-in-non-splittable-element)
     '<p><b><br></b></p><p><b><meter data-at="">foo</meter></b></p>',
+    // a paragraph laid out inline is split itself, and not copied in its
+    // copy (WPT's insertparagraph-with-white-space-style)
+    '<div><p style="display:inline" data-at="">foo</p></div>' +
+      '<div><p style="display:inline" data-at=""><br></p></div>',
   ]);
 });

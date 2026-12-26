@@ -10125,11 +10125,15 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // Gecko have it and `editing/data` expects: Enter at the end of a bold
       // line starts a bold one. Not a link, which ends with its text and
       // with it what is in it; nor what gives a line no style, a `<span>` of
-      // no attributes or what is not drawn.
+      // no attributes or what is not drawn. No further than a `<div>` or a
+      // `<p>` laid out inline, which the split makes two of itself.
       var carried: Any[] = [];
       for (
         var inlineAt: Any = getActiveRange().startContainer;
-        inlineAt && inlineAt != container && !isBlockNode(inlineAt);
+        inlineAt &&
+        inlineAt != container &&
+        !isBlockNode(inlineAt) &&
+        !isProhibitedParagraphChild(inlineAt);
         inlineAt = inlineAt.parentNode
       ) {
         if (inlineAt.nodeType != 1) continue;
