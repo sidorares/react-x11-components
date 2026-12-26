@@ -144,12 +144,12 @@ expandos and its listeners across. `w.onload = f` set straight after
 
 ### Writing into it
 
-`w.document.write(...)` into a popup is the classic print window, and there is
-no parser to write into: `<Html>` has not mounted. What is written is read back
-at once, by parsing all of it into the document, and the scripts in it run at
-`close()` or at the end of the task, once (`writeWindow`). A second `write` makes
-new nodes, so an element a page took between two writes goes stale, which a
-browser's parser would keep. Nobody found that to matter.
+`w.document.write(...)` into a popup is the classic print window. The realm of
+its `about:blank` reads it as a realm reads any document of its own that a
+script opened: a parser of its own, there and then, whose inline scripts run
+inside the `write` that closed them and whose external ones hold it until they
+are here, and whose end tells `load`. `open` gives the document the opener's
+address (HTML 8.4.2, step 12), whose origin it has already.
 
 ### Nodes across realms
 
@@ -397,8 +397,9 @@ decision of `coop.ts`:
   of what it answers.
 - `blob-popup` and `coep-blob-popup`: no host can load a `blob:` document, as
   nothing hands it the bytes.
-- `coep-with-*`, three: each passes but for `crossOriginIsolated`, which is false
-  here on purpose.
+- `coep-with-*`, three: each passed but for `crossOriginIsolated`, which is true
+  since for a host that grants it, as the conformance runner does
+  (docs/prd-cross-origin-isolation.md).
 - `coop-navigated-popup`: a relative address set on another window's `location` is
   resolved against that window, where HTML resolves it against the page that set it.
 - `coop-same-origin-allow-popups-document-write`: `<meta http-equiv=refresh>` does

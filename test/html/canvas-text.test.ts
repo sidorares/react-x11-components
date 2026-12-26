@@ -364,6 +364,28 @@ test("the context's fontStretch chooses a face as a font-stretch does", async ()
   assert.strictEqual(e, b, 'and a family that reads like one is a family');
 });
 
+test('a string of two directions is drawn as its runs are, each by itself from the left', async () => {
+  // WPT's fillText-bidi-ltr and fillText-bidi-rtl: in one raster the runs
+  // after the first were set at a fraction of its pixel, a shade apart
+  const p = await scriptedPage(
+    '<script>' +
+      LOG +
+      'x.font = "20px sans-serif";' +
+      'function pixels() { var d = [].slice.call(x.getImageData(0, 0, 300, 200).data); wipe(); return d; }' +
+      'function apart(whole, dir, runs) {' +
+      '  x.direction = dir; x.textAlign = "left"; x.fillText(whole, 10, 100); var a = pixels(), at = 10;' +
+      '  runs.forEach(function (r) { x.direction = r[1]; x.fillText(r[0], at, 100); at += x.measureText(r[0]).width; });' +
+      '  var b = pixels(), n = 0; for (var i = 0; i < a.length; i += 1) if (a[i] !== b[i]) n += 1;' +
+      '  return n + "/" + a.some(function (v) { return v > 200; });' +
+      '}' +
+      'log("out", apart("abc \u05d0\u05d1\u05d2 def", "ltr", [["abc ", "ltr"], ["\u05d0\u05d1\u05d2", "rtl"], [" def", "ltr"]]),' +
+      '  apart("abc \u202e123\u202c def", "ltr", [["abc ", "ltr"], ["321", "ltr"], [" def", "ltr"]]),' +
+      '  apart("\u05d0\u05d1\u05d2 123 \u05d3\u05d4\u05d5", "rtl", [[" \u05d3\u05d4\u05d5", "rtl"], ["123", "ltr"], ["\u05d0\u05d1\u05d2 ", "rtl"]]));' +
+      '</script>',
+  );
+  assert.equal(await p.until('out|'), '0/true|0/true|0/true');
+});
+
 test('a string set right to left starts past the spaces it ends on, which are on its left', async () => {
   // an engine leaves those out of a line's width, so its first letter went
   // at the anchor, and a run drawn after another lost the space between them

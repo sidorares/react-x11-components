@@ -132,6 +132,7 @@ import {
   SB_ORIGIN,
   SB_POPUPS,
   SB_PROPAGATES,
+  SB_SCRIPTS,
   sandboxOfPolicy,
 } from './scripts/sandbox.js';
 import { linkTarget, navigableFor } from './scripts/target.js';
@@ -909,6 +910,18 @@ export interface HtmlProps {
   monoFamily?: string;
   /** Selection band fill. Default: theme accent at 35% opacity. */
   selectionColor?: string;
+  /**
+   * How the document's scrollbars are laid out. `'overlay'`, the default,
+   * draws a thin bar over what scrolls and takes no room, as core draws a
+   * pane's. `'classic'` is a browser's with its scrollbars always shown: a
+   * bar 15 CSS pixels wide beside the content, which is laid out in what it
+   * leaves, with a track of its own, `scrollbar-gutter` keeping room for one
+   * that does not show. The viewport has them too, drawn by the document at
+   * the edges of the pane that scrolls it, so give that pane
+   * `scrollbar={false}`. See [Scroll
+   * containers](docs/components/html.md#scroll-containers).
+   */
+  scrollbars?: 'overlay' | 'classic';
   /** The root `<box>`'s style. */
   style?: Style | Style[];
   /**
@@ -1283,6 +1296,13 @@ export interface HtmlHandle {
    * widget that scrolls is mounted for it.
    */
   scrollControl(element: Element, x?: number, y?: number): boolean;
+  /**
+   * How far a text field has scrolled what it holds, as a page's
+   * `scrollLeft` and `scrollTop` read it: from where its text starts, and
+   * negative where that runs left or up the page. An unfocused field of one
+   * line shows its start. Null for what is no text field, or has no widget.
+   */
+  controlScroll(element: Element): { x: number; y: number } | null;
   /** What another application is dragging over the document, for a host
    *  that takes drops for it, as one of a `<Frame>` pane does: whether what
    *  is under it takes the drop. A drag from another application reaches the
@@ -1417,8 +1437,9 @@ function useCodeFamily(source: string, family: string): string | null {
 // --- the component ----------------------------------------------------------
 
 /** The elements a `referrerpolicy` attribute says the referrer of what
- *  they load for (HTML 2.5.5): an image's, a script's and a link's. */
-const REFERRING = new Set(['img', 'script', 'link']);
+ *  they load for (HTML 2.5.5): an image's, a script's and a link's, and a
+ *  drawing's `<image>`'s (SVG 2, 12.3). */
+const REFERRING = new Set(['img', 'image', 'script', 'link']);
 
 /**
  * A rendered HTML document. Text selects across the whole of it — mouse
@@ -1868,6 +1889,10 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onFocusStops: stops.onFocusStops,
     watchStops: stops.watch,
     onViewportOverflow,
+    ...(props.scrollbars && { scrollbars: props.scrollbars }),
+    ...((props as InternalHtmlProps)._viewportBars === false && {
+      viewportBars: false,
+    }),
     onScrollReach: setScrollReach,
     onElementScroll: props.onElementScroll,
     onViewportScroll: props._onViewportScroll,
@@ -1883,6 +1908,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     canvasOpaque: props.canvasOpaque,
     canvasLayer: props.canvasLayer,
     framed: props._framed,
+    canvasFallback: !!(sandbox & SB_SCRIPTS),
     domRevision,
     animate,
     reducedMotion,
@@ -2016,6 +2042,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       onMouseMoveCapture: events.onMouseMoveCapture,
       onMouseLeave: events.onMouseLeave,
       onWheelCapture: events.onWheelCapture,
+      onWheel: events.onWheel,
       onMouseDown: (ev: X11MouseEvent<DrawnNode>) => {
         // a press in an `<iframe>`'s document is that document's, as a key
         // typed there is: it bubbles out of the frame's own `<Html>`, whose
@@ -2155,8 +2182,10 @@ export function makeHtmlHandle(
       nodeRef.current?.accessibility(element) ?? null,
     askImage: (element) => nodeRef.current?.askImage(element),
     imageSelected: (element) => nodeRef.current?.imageSelected(element) ?? '',
-    imagePixels: (element, wide) =>
-      nodeRef.current?.imagePixels(element, wide) ?? null,
+    imagePixels: (element, wide, unstyled) =>
+      nodeRef.current?.imagePixels(element, wide, unstyled) ?? null,
+    imagePixelsAt: (element, width, height) =>
+      nodeRef.current?.imagePixelsAt(element, width, height) ?? null,
     sheetResponse: (element) => nodeRef.current?.sheetResponse(element) ?? null,
     imageState: (element) =>
       nodeRef.current?.imageState(element) ?? {
@@ -2201,6 +2230,7 @@ export function makeHtmlHandle(
     scrollGestureOwed: (element: Element | null) =>
       nodeRef.current?.scrollGestureOwed(element) ?? false,
     takeCssEvents: () => nodeRef.current?.takeCssEvents() ?? [],
+    updateScrollAnimations: () => nodeRef.current?.updateScrollAnimations(),
     scrollInsets: (element: Element, scroller: Element | null) =>
       nodeRef.current?.scrollInsets(element, scroller) ?? [
         0, 0, 0, 0, 0, 0, 0, 0,
@@ -2251,10 +2281,17 @@ export function makeHtmlHandle(
       root: Element | null,
       margin: readonly MarginLength[] | null,
     ) => nodeRef.current?.intersectionsOf(elements, root, margin) ?? null,
-    viewless: (document, size, baseUrl, charset) => {
+    viewless: (document, size, baseUrl, charset, frame, canvasFallback) => {
       const page = nodeRef.current;
       if (!page) return null;
-      const node = page.viewlessOf(document, size, baseUrl, charset);
+      const node = page.viewlessOf(
+        document,
+        size,
+        baseUrl,
+        charset,
+        frame,
+        canvasFallback,
+      );
       return makeHtmlHandle({ current: node }, () => {});
     },
     textPointAt: (x: number, y: number) =>
@@ -2304,8 +2341,12 @@ export function makeHtmlHandle(
       (nodeRef.current?.settle(), nodeRef.current?.elementsAtPoint(x, y)) ?? [],
     documentSize: () =>
       nodeRef.current?.documentSize() ?? { width: 0, height: 0 },
+    viewportBarRoom: () =>
+      nodeRef.current?.viewportBarRoom() ?? { width: 0, height: 0 },
     requestResize: () => nodeRef.current?.requestResize() ?? false,
     interrupted: () => nodeRef.current?.interrupted(),
+    animatedAround: (element) =>
+      nodeRef.current?.animatedAround(element) ?? null,
     cssAnimations: (element, subtree) =>
       nodeRef.current?.cssAnimationsOf(element, subtree) ?? [],
     cssTransitions: (element, subtree) =>
@@ -2419,6 +2460,7 @@ export function makeHtmlHandle(
     svgMeasure: () => nodeRef.current?.svgMeasure() ?? null,
     svgComputed: (el: Element) => nodeRef.current?.svgComputed(el) ?? null,
     canvasText: () => nodeRef.current?.canvasText() ?? null,
+    systemColors: () => nodeRef.current?.systemColors(),
     foreignRect: (element) => nodeRef.current?.foreignRect(element) ?? null,
     mediaEnvironment: () => nodeRef.current?.mediaEnvironment() ?? '',
     pictureOf: (element: Element) =>
@@ -2477,6 +2519,8 @@ export function makeHtmlHandle(
       }) ?? false,
     scrollControl: (element: Element, x?: number, y?: number) =>
       nodeRef.current?.interactive?.scrollControl?.(element, x, y) ?? false,
+    controlScroll: (element: Element) =>
+      nodeRef.current?.controlScroll(element) ?? null,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
     hidePickers: () => nodeRef.current?.interactive?.hidePickers?.(),
@@ -2674,6 +2718,7 @@ function documentInteraction(
       live.current?.forms.setSelection(el, selection) ?? false,
     scrollControl: (el, x, y) =>
       live.current?.forms.scrollField(el, x, y) ?? false,
+    controlScrolled: (el) => live.current?.forms.scrolled(el) ?? null,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
     hidePickers: () => live.current?.forms.hidePickers(),
     download: (request) => {
@@ -2855,6 +2900,10 @@ function useDocumentEvents(
   movesHeard?: () => boolean,
 ) {
   const pressed = React.useRef<Element | null>(null);
+  /** The wheel's gesture over what is mounted beside the document
+   *  (`onWheel`): when its last turn was, and whether what is mounted had
+   *  room for its first. */
+  const beside = React.useRef<{ at: number; room: boolean } | null>(null);
   /** The wheel transaction under way (UI Events 5.4.1): the element its
    *  first wheel was over, and when the last of its wheels was. */
   const wheeling = React.useRef<{
@@ -2898,7 +2947,8 @@ function useDocumentEvents(
     panning: boolean;
     held?: boolean;
   } | null>(null);
-  /** Whether the last press was a finger's that panned. */
+  /** Whether the last press was a finger's that panned, or that went as far
+   *  and was the page's: neither is a tap. */
   const panned = React.useRef(false);
   const fire = (
     type: HtmlDomEventType,
@@ -3152,7 +3202,10 @@ function useDocumentEvents(
         return false;
       }
       // the whole way from the press, as the content follows the finger
-      if (!node.touchPan(ev.x - f.x, ev.y - f.y)) return false;
+      if (!node.touchPan(ev.x - f.x, ev.y - f.y)) {
+        f.held = true;
+        return false;
+      }
       f.panning = true;
       if (onDomEvent && target) fire('pointercancel', target, mouse(ev));
       return true;
@@ -3186,10 +3239,12 @@ function useDocumentEvents(
         ? { x: ev.x, y: ev.y, samples: [[nowMs(), ev.x, ev.y]], panning: false }
         : null;
       if (finger.current) view.current?.touchStart(ev.x, ev.y);
-      // a press on a scroll container's bar is the bar's (`defaultMouseDown`)
+      // a press on a scroll container's bar is the bar's (`defaultMouseDown`),
+      // but for a finger's, which goes to what the bar is drawn over
       const node = view.current;
       if (
         node &&
+        !finger.current &&
         ev.target === (node as unknown) &&
         node.scrollBarAt(ev.x, ev.y)
       ) {
@@ -3270,6 +3325,9 @@ function useDocumentEvents(
           panned.current = true;
           return;
         }
+        // nor is a finger that went past the slop a tap, whoever kept it
+        // from panning: its release clicks nothing
+        if (f.held) panned.current = true;
       }
       if (barPress.current) return;
       if (!onDomEvent) return;
@@ -3279,7 +3337,11 @@ function useDocumentEvents(
       const pseudo = pseudoAt(ev, target);
       releasedPseudo.current = pseudo;
       // nothing to keep from happening: a cancelled release still clicks
-      fire('mouseup', target, { ...mouse(ev), pseudo });
+      fire('mouseup', target, {
+        ...mouse(ev),
+        pseudo,
+        ...(panned.current && { swiped: true }),
+      });
     },
     onKeyDownCapture: (ev: X11KeyboardEvent<DrawnNode>) => {
       view.current?.noteInput();
@@ -3343,10 +3405,8 @@ function useDocumentEvents(
     },
     onWheelCapture: (ev: X11WheelEvent<DrawnNode>) => {
       // where it turned, for the scroll container under it to take it
-      // (`canScroll`), where it turned over what the document draws
-      view.current?.wheelAt(
-        ev.target === (view.current as unknown) ? { x: ev.x, y: ev.y } : null,
-      );
+      // (`canScroll`)
+      view.current?.wheelAt({ x: ev.x, y: ev.y });
       if (!onDomEvent) return;
       // a wheel soon after the last is of its transaction, and goes to the
       // element the transaction's first went to, whatever has come under
@@ -3389,6 +3449,45 @@ function useDocumentEvents(
       });
       if (!go) ev.preventDefault();
     },
+    /**
+     * The wheel over what is mounted beside the document — a frame, a field,
+     * a player — whose element a scroll container of the document's holds.
+     * Core asks each node out from the one under the pointer, and the mount
+     * is beside the document's and not in it, so the wheel went from a frame
+     * with nothing to scroll straight to the page, past the panel the frame
+     * is in. What is mounted has the wheel where it has room for it, then
+     * the document's scroll containers, and then core's walk goes on. Which
+     * it is holds for the gesture, as core latches one: a frame scrolled to
+     * its end does not hand on the rest of the flick.
+     */
+    onWheel: (ev: X11WheelEvent<DrawnNode>) => {
+      const node = view.current;
+      if (!node || ev.defaultPrevented) return;
+      if ((ev.target as unknown) === node) return;
+      const s = node.scale;
+      const dx = ev.deltaX * s;
+      const dy = ev.deltaY * s;
+      const now = wheelClock.now();
+      let turn = beside.current;
+      if (!turn || now - turn.at > WHEEL_LATCH_MS) {
+        let room = false;
+        const root = ev.currentTarget as unknown as WheelNode | null;
+        for (
+          let n = ev.target as unknown as WheelNode | null;
+          n && n !== root && !room;
+          n = n.parent
+        ) {
+          room = n.scrollRoom
+            ? n.scrollRoom(dx, dy)
+            : (n.canScroll?.(dx, dy) ?? false);
+        }
+        turn = beside.current = { at: now, room };
+      }
+      turn.at = now;
+      if (turn.room || !node.canScroll(dx, dy)) return;
+      ev.preventDefault();
+      node.scrollBy({ x: ev.deltaX, y: ev.deltaY });
+    },
     /** Whether the press now under way is a scroll bar's. */
     onBar: () => barPress.current,
     /** The element the press now under way was on: none of a finger's,
@@ -3423,7 +3522,9 @@ function useDocumentEvents(
       if (pressed.current === down) pressed.current = null;
       released.current = null;
       if (!onDomEvent || !down || !up) return true;
-      const target = sharedAncestor(down, up);
+      // a tap clicks what is under it as it ends, whatever the press
+      // listeners did with what it went down on, as every engine has it
+      const target = isTouch(ev) ? up : sharedAncestor(down, up);
       if (!target) return true;
       // the others' click is a click of no default (UI Events 3.5), which
       // a disabled control hears too, as in every engine
@@ -3599,6 +3700,17 @@ declare module 'react-x11/jsx-runtime' {
     }
   }
 }
+
+/** A node core's wheel may scroll: a built-in scroller says whether it has
+ *  room from where it is, and any other whether it scrolls at all. */
+interface WheelNode {
+  parent: WheelNode | null;
+  scrollRoom?(dx: number, dy: number): boolean;
+  canScroll?(dx: number, dy: number): boolean;
+}
+
+/** How long a quiet wheel ends a gesture: core's. */
+const WHEEL_LATCH_MS = 250;
 
 /** How long a wheel transaction outlasts its last wheel (UI Events 5.4.1
  *  leaves it to the user agent; Blink keeps a gesture's target about this
