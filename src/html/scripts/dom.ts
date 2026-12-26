@@ -22572,7 +22572,7 @@ export function installDom(
   const frameLocations = new WeakMap<object, Any>();
   /** The keys a `Location` of another origin answers undefined to, rather
    *  than throwing (HTML 7.2.3.3, "CrossOriginPropertyFallback"). */
-  const SILENT_ACROSS: PropertyKey[] = [
+  const SILENT_ACROSS: (string | symbol)[] = [
     'then',
     Symbol.toStringTag,
     Symbol.hasInstance,
