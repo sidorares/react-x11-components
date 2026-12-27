@@ -236,6 +236,8 @@ import {
   copyComputedStyle,
   CONTAIN_LAYOUT,
   CONTAIN_SIZE,
+  SAID_NONE,
+  SCOPE_READS,
   decorate,
   inherit,
   initialAtZoom,
@@ -251,6 +253,7 @@ import {
 } from './style.js';
 import type {
   FeatureValues,
+  FontPalette,
   AnchorSizeField,
   BoxShadow,
   ComputedStyle,
@@ -265,6 +268,7 @@ import {
   counterStyleRule,
 } from './counter-styles.js';
 import type { CounterStyleRule } from './counter-styles.js';
+import { paletteOfRule, paletteValuesParts } from './palette-values-rule.js';
 import { PALETTE_CHROME } from './ua.js';
 import {
   isMathMLElement,
@@ -1938,11 +1942,12 @@ export interface TransitionPart {
     | 'new';
   name: string | null;
   classes: readonly string[];
-  onlyChild: boolean;
+  /** What `:only-child` or `:not(:only-child)` asks, null for neither. */
+  onlyChild: boolean | null;
 }
 
 const TRANSITION_PART =
-  /::view-transition(?:-(group-children|group|image-pair|old|new)\(\s*([^()]*?)\s*\))?(:only-child)?$/i;
+  /::view-transition(?:-(group-children|group|image-pair|old|new)\(\s*([^()]*?)\s*\))?(:only-child|:not\(\s*:only-child\s*\))?$/i;
 
 /** What each rule for a view transition's pseudo-element styles, by the
  *  rule for its originating element (`splitTransitionPart`). */
@@ -1988,7 +1993,7 @@ function splitTransitionPart(
     part: (m[1]?.toLowerCase() ?? 'view-transition') as TransitionPart['part'],
     name,
     classes,
-    onlyChild: !!m[3],
+    onlyChild: m[3] ? !/^:not/i.test(m[3]) : null,
   };
   const specificity =
     specificityOf(head) + (typed ? 1 : 0) + (m[3] ? 1_000 : 0);
@@ -6012,7 +6017,10 @@ export class Cascade {
    *  2, 2.2.1, step 5): each has layout containment and
    *  `view-transition-scope: all` for the transition's length, over what its
    *  rules give it, and a style of its own. */
-  transitionScopes: ReadonlySet<Element> | null = null;
+  transitionScopes: ReadonlyMap<
+    Element,
+    { width: number; height: number } | null
+  > | null = null;
   /** The author's rules that could style a shape in a drawing: the ones
    *  that declare a property a shape has (`shapes.ts`) and whose subject
    *  is no element of HTML's alone. They are in `_index` too, for the
@@ -6060,10 +6068,13 @@ export class Cascade {
    * tree, a shadow tree of the `<use>`'s (SVG 2, 5.5.1), so a selector is
    * matched against its original with nothing above that element and
    * nothing beside it — the top of a copy is its tree's first child and
-   * its last, whichever of its parent's it is. And nothing in it is under
-   * the pointer, as nothing in a drawing is: it has no box to be.
+   * its last, whichever of its parent's it is. Its top is hovered and
+   * active as its `<use>` is (`_copyHovered`), and nothing deeper in it is
+   * said to be: a hit test finds the `<use>` and not what of it.
    */
   private _copyTop: Element | null = null;
+  private _copyHovered = false;
+  private _copyActive = false;
   private _copyAdapter!: CssSelectAdapter;
   /** What the selectors that test the pointer, and the ones that test the
    *  focus, say of the elements a change of it reaches. */
@@ -6240,6 +6251,14 @@ export class Cascade {
   >();
   /** Whether a shadow tree has a `@counter-style` rule. */
   private _treeCounters = false;
+  /** The sheets' `@font-palette-values` rules, in order (`fontPaletteOf`). */
+  private _paletteRules: {
+    name: string;
+    families: string[];
+    palette: FontPalette;
+    media: MediaCondition[][] | null;
+    layer: readonly number[] | null;
+  }[] = [];
   /** What the sheets' `@font-feature-values` rules give each family's
    *  names, null where they have none (`settleAlternates`). */
   featureValues: FeatureValues | null = null;
@@ -6847,7 +6866,21 @@ export class Cascade {
       }
     }
     for (const sheet of sheets) {
-      // its registrations, made once every sheet is read (`_register`)
+      // the palettes, one object a rule for as long as its sheet's parse
+      // is kept: a run is told from another by it
+      for (const rule of sheet.paletteValues ?? []) {
+        let read = PALETTE_RULES.get(rule);
+        if (read === undefined) {
+          const parts = paletteValuesParts(rule.prelude, rule.declarations);
+          read = parts && { name: parts.name, ...paletteOfRule(parts) };
+          PALETTE_RULES.set(rule, read);
+        }
+        if (!read) continue;
+        const { media, layer } = rule;
+        this._paletteRules.push({ ...read, media, layer });
+        if (media) this._keyframeMedia.push(media);
+      }
+      // and its registrations, made once every sheet is read (`_register`)
       for (const rule of sheet.properties ?? []) {
         this._propertyRules.push(rule);
         if (rule.media) this._propertyMedia.push(rule.media);
@@ -6933,6 +6966,35 @@ export class Cascade {
       styles,
     });
     return styles;
+  }
+
+  /**
+   * The palette a style's `font-palette` comes to (CSS Fonts 4, 9.1, 9.2):
+   * a font's for a light or a dark background, or what the
+   * `@font-palette-values` of the name says for the first of the element's
+   * families that has one — the last such rule whose media hold, in the
+   * latest layer. Null for `normal`, and for a name no rule gives.
+   */
+  fontPaletteOf(style: ComputedStyle): FontPalette | null {
+    const named = style.passiveInherited['font-palette'];
+    if (named === undefined || named === 'normal') return null;
+    if (named === 'light') return LIGHT_PALETTE;
+    if (named === 'dark') return DARK_PALETTE;
+    const rules = this._paletteRules.filter(
+      ({ name, media }) => name === named && (!media || this._mediaHold(media)),
+    );
+    if (!rules.length) return null;
+    for (const family of style.familyWritten.split(',')) {
+      const key = family.trim().toLowerCase();
+      let best: (typeof rules)[number] | null = null;
+      for (const rule of rules) {
+        if (!rule.families.includes(key)) continue;
+        if (best && compareLayers(rule.layer, best.layer) < 0) continue;
+        best = rule;
+      }
+      if (best) return best.palette;
+    }
+    return null;
   }
 
   /**
@@ -7091,8 +7153,9 @@ export class Cascade {
         el === now.cascade._copyTop ? [el] : DomUtils.getSiblings(el),
       prevElementSibling: (el) =>
         el === now.cascade._copyTop ? null : DomUtils.prevElementSibling(el),
-      isHovered: () => false,
-      isActive: () => false,
+      isHovered: (el) =>
+        el === now.cascade._copyTop && now.cascade._copyHovered,
+      isActive: (el) => el === now.cascade._copyTop && now.cascade._copyActive,
     };
   }
 
@@ -10474,11 +10537,31 @@ export class Cascade {
     if (this.visitedLink) {
       shared = this._withVisited(el, parentStyle, inFlexContainer, shared);
     }
-    if (!this.transitionScopes?.has(el)) return shared;
+    const size = this.transitionScopes?.get(el);
+    if (size === undefined) return shared;
     // a transition's scope: its own style, and a key nothing else has
     const style = copyStyle(shared.style);
+    SCOPE_READS.set(style, shared.style);
     style.viewTransitionScope = 'all';
     style.contain |= CONTAIN_LAYOUT;
+    // it is captured itself, as the document's root is, by the same name
+    // where no rule gives it one or says `none`, as Chromium has it
+    if (
+      style.viewTransitionName === 'none' &&
+      style.viewTransitionNameTree !== SAID_NONE
+    ) {
+      style.viewTransitionName = 'root';
+      style.viewTransitionNameTree = shadowRootAround(el);
+    }
+    // and while its update runs it keeps the size it was captured at, as
+    // though `contain: size` and that size were its rules'
+    if (size) {
+      style.contain |= CONTAIN_SIZE;
+      style.containIntrinsicWidth = size.width;
+      style.containIntrinsicHeight = size.height;
+      style.containIntrinsicAutoWidth = false;
+      style.containIntrinsicAutoHeight = false;
+    }
     return { style, key: this._nextShareKey++ };
   }
 
@@ -11096,7 +11179,7 @@ export class Cascade {
             p.part === part &&
             (p.name === null || p.name === name) &&
             p.classes.every((c) => classes.includes(c)) &&
-            (!p.onlyChild || onlyChild)
+            (p.onlyChild === null || p.onlyChild === onlyChild)
           );
         },
       );
@@ -12836,20 +12919,41 @@ export class Cascade {
             const was = this.previous?.(el, pseudo) ?? null;
             // one not rendered before has none, and its starting style
             // stands for it (CSS Transitions 2, 3.1)
-            return was === UNRENDERED || was?.display === 'none'
-              ? this._startingStyle(
-                  el,
-                  pseudo,
-                  settledParent ?? parentStyle,
-                  inFlexContainer,
-                  candidates,
-                  own,
-                )
-              : was;
+            if (was !== UNRENDERED && was?.display !== 'none') return was;
+            const starting = this._startingStyle(
+              el,
+              pseudo,
+              settledParent ?? parentStyle,
+              inFlexContainer,
+              candidates,
+              own,
+            );
+            // a legend is laid out as a block whatever its `display`, which
+            // reads as it was written: two of one block are no change
+            if (starting && own && tagOf(el) === 'legend') {
+              const from = copyStyle(starting);
+              const to = copyStyle(settled);
+              blockify(from, true);
+              blockify(to, true);
+              if (from.display === to.display) {
+                starting.display = settled.display;
+              }
+            }
+            return starting;
           },
           animated,
           target,
           this._registration,
+          (base, samples) =>
+            this._animatedDeclarations(
+              el,
+              parentStyle,
+              inFlexContainer,
+              candidates,
+              own,
+              base,
+              samples,
+            ),
         );
         // a custom property in transition is read by what its style reads
         // it with a `var()` (CSS Properties and Values 1, 2.6): the style
@@ -12870,7 +12974,10 @@ export class Cascade {
           (style.lineHeight !== settled.lineHeight ||
             style.lineHeightIsLength !== settled.lineHeightIsLength) &&
           !animated?.has('lineHeight');
-        if (custom || sized || lined) {
+        // and what an effect a page gave one draws, over what the rest run
+        const pages = timeline.transitSamples(el, pseudo);
+        const paged = fieldsAnimatedBy(pages, style);
+        if (custom || sized || lined || pages) {
           const transitioned = style;
           const declarations: Declaration[] = [];
           for (const [prop, { value, tainted }] of custom ?? []) {
@@ -12909,19 +13016,41 @@ export class Cascade {
             el,
             parentStyle,
             inFlexContainer,
-            withAnimations(candidates, [declarations, ...(layers ?? [])]),
+            withAnimations(candidates, [
+              declarations,
+              ...(pages
+                ? this._animatedDeclarations(
+                    el,
+                    parentStyle,
+                    inFlexContainer,
+                    candidates,
+                    own,
+                    transitioned,
+                    pages,
+                    svgSteps,
+                  )
+                : []),
+              ...(layers ?? []),
+            ]),
             own,
           );
           const record = style as unknown as Record<string, unknown>;
           const was = transitioned as unknown as Record<string, unknown>;
           for (const field of timeline.transitsOf(el, pseudo)?.keys() ?? []) {
-            if (!field.startsWith('--')) record[field] = was[field];
+            if (!field.startsWith('--') && !paged?.has(field)) {
+              record[field] = was[field];
+            }
           }
           style.willChange |= transitioned.willChange;
+          for (const { rule } of pages ?? []) {
+            style.willChange |= animatedWillChange(rule);
+          }
           transferTransitioned(transitioned, style);
         }
         if (settledParent && !settledOf(style)) noteSettled(style, target);
-        if (animated) noteAnimated(style, animated);
+        if (animated || paged) {
+          noteAnimated(style, new Set([...(animated ?? []), ...(paged ?? [])]));
+        }
         // a `content-visibility` a transition runs brings its own
         // containment, which the cascade settled for the value after
         if (style.contentVisibility !== settled.contentVisibility) {
@@ -13710,6 +13839,7 @@ export class Cascade {
     if (style.fontVariantAlternates || style.fontAlternateFeatures) {
       settleAlternates(style, this.featureValues);
     }
+    style.fontPalette = this.fontPaletteOf(style);
 
     // A table never keeps HTML's alignment, `-webkit-center` and its kin:
     // the `<td align="center">` every mail centres its body table in
@@ -15221,10 +15351,17 @@ export class Cascade {
       styled = new Map();
       copies?.resolved.set(style, styled);
     }
-    const match = (target: Element): CopyMatch => {
+    const follows = this.shapesFollowPointer;
+    const { hovered, active } = this._pointer;
+    /** Whether the pointer's state reaches a `<use>`'s copy, which is then
+     *  matched for that copy alone. */
+    const pointed = (use: Element): boolean =>
+      follows && (hovered.has(use) || active.has(use));
+    const match = (target: Element, by: Element): CopyMatch => {
       // what a page's script animates now is not what it did at the build
       const scripted =
-        !!scripts && (scripts.has(target) || scripts.within(target));
+        pointed(by) ||
+        (!!scripts && (scripts.has(target) || scripts.within(target)));
       let copy = scripted ? undefined : matched.get(target);
       if (copy) return copy;
       const rules: CopyMatch['rules'] = [];
@@ -15232,6 +15369,8 @@ export class Cascade {
       let size = 0;
       found = new Set();
       this._copyTop = target;
+      this._copyHovered = hovered.has(by);
+      this._copyActive = active.has(by);
       try {
         walk(target, true, (el, candidates) => {
           if (isUse(el)) inner.push(el);
@@ -15251,6 +15390,7 @@ export class Cascade {
         });
       } finally {
         this._copyTop = null;
+        this._copyHovered = this._copyActive = false;
       }
       copy = { rules, size, uses: inner };
       if (!scripted) matched.set(target, copy);
@@ -15264,9 +15404,9 @@ export class Cascade {
       if (id === null) continue;
       const target = ids?.get(id) ?? byId(id);
       if (!target) continue;
-      const copy = match(target);
+      const copy = match(target, use);
       // what moves in it does in each copy on its own, and at each asking
-      const moves = copy.rules.some((rule) => rule.moves);
+      const moves = pointed(use) || copy.rules.some((rule) => rule.moves);
       let done = moves ? undefined : styled.get(target);
       if (!done) {
         let into: Map<Element, ShapeStyle> | null = null;
@@ -16228,7 +16368,9 @@ function noteTree(
       style.animationTimelineTree = tree;
       return;
     case 'view-transition-name':
-      style.viewTransitionNameTree = tree;
+      if (style.viewTransitionName !== 'none') {
+        style.viewTransitionNameTree = tree;
+      }
       return;
     case 'view-transition-class':
       style.viewTransitionClassTree = tree;
@@ -18764,6 +18906,15 @@ function unchangedFor(
   const width = span.end - span.start;
   return Math.min(out, (width * duration) / (visible * steepest));
 }
+
+const LIGHT_PALETTE: FontPalette = Object.freeze({ base: 'light' });
+const DARK_PALETTE: FontPalette = Object.freeze({ base: 'dark' });
+
+/** What each `@font-palette-values` rule of a kept parse was read as. */
+const PALETTE_RULES = new WeakMap<
+  object,
+  { name: string; families: string[]; palette: FontPalette } | null
+>();
 
 /** A record of composited fields, each as a style holds it (`settleSums`). */
 function settleRecord(

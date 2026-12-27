@@ -313,6 +313,7 @@ export const RUN_FIELDS = [
   'angle',
   'opticalSizing',
   'synthesizesBold',
+  'palette',
   'emphasis',
   'hyphen',
   'variations',
@@ -368,6 +369,7 @@ function sameRun(a: DocumentRun, b: DocumentRun): boolean {
     a.angle === b.angle &&
     a.opticalSizing === b.opticalSizing &&
     a.synthesizesBold === b.synthesizesBold &&
+    a.palette === b.palette &&
     a.emphasis === b.emphasis &&
     a.hyphen === b.hyphen &&
     a.variations === b.variations &&
@@ -414,6 +416,7 @@ function sameStyle(
     a.angle === b.angle &&
     a.opticalSizing === b.opticalSizing &&
     a.synthesizesBold === b.synthesizesBold &&
+    a.palette === b.palette &&
     a.emphasis === b.emphasis &&
     a.hyphen === b.hyphen &&
     a.variations === b.variations &&

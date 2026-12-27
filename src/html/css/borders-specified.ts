@@ -6,6 +6,7 @@
 // is a colour as a border's is.
 
 import { rgbaOf, specifiedColorText, SYSTEM_COLOR } from './color.js';
+import { colorValid } from './color-syntax.js';
 import { serializeMath } from './calc-tree.js';
 import { parseLength, splitValue } from './values.js';
 import type { UnitContext } from './values.js';
@@ -524,7 +525,7 @@ export function lineOf(value: string): [string, string, string] | null {
       continue;
     }
     const c: string | null = color === null ? colorSpecified(w) : null;
-    if (c !== null) {
+    if (c !== null && colorValid(w) !== false) {
       color = c;
       continue;
     }

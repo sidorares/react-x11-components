@@ -4,7 +4,14 @@
 import { afterEach, test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement as h } from 'react';
-import { act, cleanup, fireEvent, renderX11, waitFor } from 'react-x11/test';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderX11,
+  screen,
+  waitFor,
+} from 'react-x11/test';
 import {
   XK_BACKSPACE,
   XK_DELETE,
@@ -17,6 +24,7 @@ import {
   XK_UP,
 } from 'react-x11/keysyms';
 import { ThemeProvider } from 'react-x11';
+import type { DrawnNode } from 'react-x11';
 
 import { Html, useHtmlHandle } from '../../src/html/index.js';
 import type { HtmlHandle } from '../../src/html/index.js';
@@ -35,6 +43,9 @@ await preloadHtmlScripts();
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
 
 const PAGE = 'https://example.test/page.html';
+
+/** What a condition is waited for, on a slow machine. */
+const WAIT = { timeout: 20_000 };
 
 async function settle(ms = 20) {
   for (let i = 0; i < 4; i += 1) {
@@ -1052,6 +1063,107 @@ test('an editing host in a shadow tree is edited as any is, by a command and by 
     ),
     ['ad', 1],
   );
+});
+
+test('the commands and the keys edit a document a frame shows, with a selection and steps to undo of its own', async () => {
+  // what TinyMCE and its kin edit: a document written into a frame, with no
+  // script in it, that the page runs the commands of
+  const p = await open(
+    `<div id=e contenteditable>page</div>
+    <iframe id=f srcdoc="<body contenteditable><p>abc</p></body>"></iframe><script>
+      const f = document.getElementById('f');
+      function report(...xs) { document.getElementById('out').textContent = JSON.stringify(xs); }
+      report();
+    </script>`,
+  );
+  const html = `f.contentDocument.body.innerHTML`;
+  await waitFor(async () => {
+    assert.deepEqual(await p.run(`report(${html})`), ['<p>abc</p>']);
+  }, WAIT);
+  assert.deepEqual(
+    await p.run(`
+      const d = f.contentDocument, text = d.querySelector('p').firstChild;
+      getSelection().collapse(document.getElementById('e').firstChild, 0);
+      d.getSelection().setBaseAndExtent(text, 1, text, 2);
+      const made = [d.execCommand('bold'), ${html}, d.queryCommandState('bold'), document.queryCommandState('bold')];
+      const undone = [document.execCommand('undo'), d.execCommand('undo'), ${html}, d.queryCommandEnabled('redo')];
+      report(made, undone, [d.execCommand('undo'), d.execCommand('redo'), ${html}]);`),
+    [
+      [true, '<p>a<b>b</b>c</p>', true, false],
+      [false, true, '<p>abc</p>', true],
+      [false, true, '<p>a<b>b</b>c</p>'],
+    ],
+  );
+  // and what is typed there, at the selection it had before it was focused
+  await p.run(`
+    f.contentDocument.body.innerHTML = '<p>abc</p>';
+    f.contentWindow.getSelection().collapse(f.contentDocument.querySelector('p').firstChild, 1);
+    f.contentWindow.focus(); f.contentDocument.body.focus();`);
+  await p.type('x', ' ', 'Enter');
+  assert.deepEqual(
+    await p.run(`report(${html}, document.getElementById('e').innerHTML)`),
+    ['<p>ax&nbsp;</p><p>bc</p>', 'page'],
+  );
+  await p.type('Backspace', 'Control+z', 'Control+z', 'Control+z');
+  assert.deepEqual(await p.run(`report(${html})`), ['<p>abc</p>']);
+});
+
+test('a press in an editing host a frame shows puts the caret where it lands, which the frame draws, and what is typed goes there', async () => {
+  await renderX11(
+    h(
+      ThemeProvider,
+      { colorScheme: 'light' } as Record<string, unknown>,
+      h(
+        'box',
+        { style: { width: 400, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<!doctype html><p>page</p><iframe id="f" srcdoc="<p style=height:200px></p><div contenteditable>abcdef</div><p style=height:400px></p>"></iframe><script>f.onload = () => f.contentWindow.scrollTo(0, 180)</script>',
+          partial: false,
+          baseUrl: PAGE,
+          scripts: {},
+        }),
+      ),
+    ),
+    FONTS
+      ? { width: 440, height: 400, fonts: FONTS }
+      : { width: 440, height: 400 },
+  );
+  // what the frame's own element answers: its document, its text's places in
+  // the window's pixels, and where its caret was drawn
+  type View = DrawnNode & {
+    document?: Node;
+    textCaretRect(i: number): { x: number; y: number; height: number } | null;
+    _caretDrawn: { x: number } | null;
+  };
+  const found = () =>
+    screen
+      .all((n) => n.kind === 'htmlview')
+      .map((n) => n as unknown as View)
+      .find((v) => v.document && textOf(v.document).trim() === 'abcdef');
+  // drawn, and scrolled to the host
+  const top = () => found()?.textCaretRect(3)?.y ?? Infinity;
+  await waitFor(() => assert.ok(top() <= 180, 'the frame is drawn'), WAIT);
+  const view = found()!;
+  const at = view.textCaretRect(3)!;
+  const on = {
+    dx: at.x - (view.abs.x + view.abs.width / 2),
+    dy: at.y + at.height / 2 - (view.abs.y + view.abs.height / 2),
+  };
+  await act(async () => {
+    fireEvent.mouseDown(view, on);
+    fireEvent.mouseUp(view, on);
+  });
+  await waitFor(() => {
+    const drawn = view._caretDrawn;
+    assert.ok(drawn, 'the caret is drawn in the frame');
+    if (FONTS) assert.ok(Math.abs(drawn.x - at.x) < 2, 'where the press was');
+  }, WAIT);
+  await act(async () => fireEvent.char('x'));
+  await waitFor(() => {
+    const text = textOf(view.document!).trim();
+    assert.equal(FONTS ? text : text.length, FONTS ? 'abcxdef' : 7);
+  }, WAIT);
 });
 
 test('a line the caret is in is not cut for its ellipsis, and is again once the caret leaves it', async (t) => {

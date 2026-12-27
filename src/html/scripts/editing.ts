@@ -861,6 +861,16 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     return isEditingHost(node) && isInlineNode(node);
   }
 
+  /** An editing host laid out as an inline block, or its kin: inline to what
+   *  is around it, and what it holds is in lines of its own, which its start
+   *  and its end are the ends of, whatever text is beside it (WPT's
+   *  delete-last-word-in-inline-block-editing-host). */
+  function holdsItsLines(node: Any): boolean {
+    return (
+      isEditingHost(node) && /^inline-/.test(computedStyle(node, 'display'))
+    );
+  }
+
   /** Whether the active range has an end in `node` or in what it holds:
    *  a deletion that goes on into a block joins the line to it, and leaves
    *  no line of its own (WPT's delete-without-unwrapping-first-line-of-
@@ -5288,7 +5298,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
   // 1, and that child is either a visible block node or a visible br."
   function isBlockStartPoint(node: Any, offset: Any): Any {
     return (
-      (!node.parentNode && offset == 0) ||
+      (offset == 0 && (!node.parentNode || holdsItsLines(node))) ||
       (0 <= offset - 1 &&
         offset - 1 < node.childNodes.length &&
         isVisible(node.childNodes[offset - 1]) &&
@@ -5302,7 +5312,8 @@ export function installEditing(deps: EditingDeps): EditingInternals {
   // offset, and that child is a visible block node."
   function isBlockEndPoint(node: Any, offset: Any): Any {
     return (
-      (!node.parentNode && offset == getNodeLength(node)) ||
+      (offset == getNodeLength(node) &&
+        (!node.parentNode || holdsItsLines(node))) ||
       (offset < node.childNodes.length &&
         isVisible(node.childNodes[offset]) &&
         isBlockNode(node.childNodes[offset]))
@@ -5960,6 +5971,112 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     }
   }
 
+  /** The `<br>` a text a deletion left ending in a line feed needs, where
+   *  its white space keeps feeds and nothing follows it in its block: a
+   *  feed there lays out no line after it (CSS Text 3, 4.1.2), and the
+   *  caret's would be lost (WPT's backspace-end-of-plaintext-only-pre). And
+   *  one that held such a line taken out, once the feed before it is. */
+  function holdLineAfterFeed(text: Any): void {
+    if (
+      text.nodeType != 3 ||
+      !keepsFeeds(computedStyle(text.parentNode, 'whiteSpace'))
+    ) {
+      return;
+    }
+    if (/\n$/.test(text.data)) {
+      if (besidePoint(text, text.length, false).kind == 'end') {
+        text.parentNode.insertBefore(
+          document.createElement('br'),
+          text.nextSibling,
+        );
+      }
+      return;
+    }
+    var next = text.nextSibling;
+    if (text.data && isEditable(next) && isExtraneousLineBreak(next)) {
+      next.parentNode.removeChild(next);
+    }
+  }
+
+  /** Whether an editing host at `node` holds nothing but white space that
+   *  collapses: a delete there has nothing to take, and moves no caret
+   *  (WPT's selection-change-not-fired-if-selection-set-to-root). */
+  function inEmptyHost(node: Any): boolean {
+    var host = getEditingHostOf(node);
+    return (
+      !!host &&
+      !host.firstElementChild &&
+      !/[^ \t\n\f\r]/.test(host.textContent) &&
+      /^(normal|nowrap)$/.test(computedStyle(host, 'whiteSpace'))
+    );
+  }
+
+  /** Whether `element` is an image, or its kin, between two texts whose
+   *  white space beside it is non-breaking alone: taken out, the browsers
+   *  rebalance the text after it and leave the one before (WPT's
+   *  chrome-compat delete-img), where a space (0x0020) either side has both
+   *  made canonical as one run. */
+  function amongHardSpaces(element: Any): boolean {
+    if (!isHtmlElement(element, 'img')) return false;
+    var before = element.previousSibling;
+    var after = element.nextSibling;
+    if (!before || !after || before.nodeType != 3 || after.nodeType != 3) {
+      return false;
+    }
+    var run =
+      /[ \xa0]*$/.exec(before.data)![0] + /^[ \xa0]*/.exec(after.data)![0];
+    return run != '' && run.indexOf(' ') == -1;
+  }
+
+  /** An image `amongHardSpaces` beside the caret, taken out. Whether there
+   *  was one. */
+  function deleteHardSpacedImage(back: boolean): boolean {
+    var range = getActiveRange();
+    var node = range.startContainer;
+    var offset = range.startOffset;
+    var image =
+      node.nodeType == 3
+        ? back
+          ? offset == 0 && node.previousSibling
+          : offset == node.length && node.nextSibling
+        : node.childNodes[back ? offset - 1 : offset];
+    if (!image || !isEditable(image) || !amongHardSpaces(image)) return false;
+    var before = image.previousSibling;
+    var after = image.nextSibling;
+    image.parentNode.removeChild(image);
+    rebalanceInText(after, 0, {});
+    getSelection().collapse(before, before.length);
+    getActiveRange().setStart(before, before.length);
+    getActiveRange().collapse(true);
+    return true;
+  }
+
+  /** What is selected in a document whose root is the editing host, held to
+   *  its body where it reaches outside it: no engine deletes a `<body>` or a
+   *  `<head>`, or edits what a head holds (WPT's select-all-and-delete-in-
+   *  html-element-having-contenteditable). */
+  function holdToBody(): void {
+    var range = getActiveRange();
+    var body = document.body;
+    if (!body || !isEditable(body) || range.collapsed) return;
+    var outside = function (node: Any): boolean {
+      return node != body && !isAncestor(body, node);
+    };
+    var length = body.childNodes.length;
+    // only one that takes in some of the body
+    if (
+      getPosition(range.endContainer, range.endOffset, body, 0) == 'before' ||
+      getPosition(range.startContainer, range.startOffset, body, length) ==
+        'after'
+    ) {
+      return;
+    }
+    if (outside(range.startContainer)) range.setStart(body, 0);
+    if (outside(range.endContainer)) {
+      range.setEnd(body, length);
+    }
+  }
+
   /** `container` taken out where it holds nothing now, and each container
    *  above it that then holds nothing, up to `stop`. */
   function removeIfEmpty(container: Any, stop: Any): void {
@@ -5996,6 +6113,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     if (!getActiveRange()) {
       return;
     }
+    holdToBody();
 
     // an insertion at a caret leaves a run of non-breaking spaces around it
     // as it is, as the browsers do (WPT's editing/whitespaces/chrome-compat),
@@ -6202,6 +6320,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // collapsed space false."
       canonicalizeWhitespace(startNode, startOffset, false);
       dropPaddingAfterSpace(startNode);
+      if (!flags.inserting) holdLineAfterFeed(startNode);
 
       // "If direction is "forward", call collapseToStart() on the context
       // object's Selection."
@@ -6295,6 +6414,23 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         (isEditable(parent_) || isEditingHost(parent_)) &&
         !inlineHost(parent_)
       ) {
+        // a deletion that empties the host leaves it no inline element, as
+        // every engine has it (WPT's delete-to-make-editing-host-empty)
+        const holder = isInlineNode(parent_) ? emptiedWrapper(parent_) : null;
+        if (
+          holder &&
+          !parent_.hasChildNodes() &&
+          isEditingHost(holder.parentNode) &&
+          holder.parentNode.childNodes.length == 1
+        ) {
+          const host = holder.parentNode;
+          host.replaceChild(document.createElement('br'), holder);
+          getSelection().collapse(host, 0);
+          getActiveRange().setStart(host, 0);
+          getActiveRange().collapse(true);
+          restoreStatesAndValues(overrides);
+          return;
+        }
         parent_.appendChild(document.createElement('br'));
       }
 
@@ -6351,7 +6487,10 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       startBlock == endBlock ||
       keepEndBlock
     ) {
-      if (startBlock == endBlock) dropPaddingAfterSpace(startNode);
+      if (startBlock == endBlock) {
+        dropPaddingAfterSpace(startNode);
+        if (!flags.inserting) holdLineAfterFeed(startNode);
+      }
       // the caret at the start of what is left of the block kept whole
       if (keepEndBlock && endBlock.parentNode) {
         getSelection().collapse(endBlock, 0);
@@ -8111,6 +8250,8 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         deleteSelection({ selected: true });
         return true;
       }
+      if (inEmptyHost(getActiveRange().startContainer)) return true;
+      if (deleteHardSpacedImage(true)) return true;
 
       // "Canonicalize whitespace at the active range's start."
       canonicalizeWhitespace(
@@ -8836,6 +8977,8 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         deleteSelection({ selected: true });
         return true;
       }
+      if (inEmptyHost(getActiveRange().startContainer)) return true;
+      if (deleteHardSpacedImage(false)) return true;
 
       // "Canonicalize whitespace at the active range's start."
       canonicalizeWhitespace(

@@ -315,6 +315,8 @@ when:
   of `resource`. The buffer is 250 entries until
   `setResourceTimingBufferSize` says other, and `resourcetimingbufferfull`
   fires at `performance` as it fills. A `data:` or a `blob:` URL makes none.
+  What a frame's document asks for is its own page's entries, where that has a
+  realm of its own, and none of its container's.
   - **The times are what the host stamped** (`ResourceRequest.timing`):
     `HtmlNetwork` stamps when each request on the way was sent and
     answered, and when the body ended. A host that stamps nothing makes an
@@ -919,6 +921,12 @@ When it arrives, the text that can be seen is set in it at the next frame,
 and the rest a slice at a time, nearest first, once nothing is being scrolled
 or typed, so a face never holds up what is under the pointer for text nobody
 can see. A script that reads the layout finds all of it set.
+A `font-display` of `optional` or `fallback` says how long the text waits: a
+face that comes more than a tenth of a second after its text first wants it,
+or three seconds more for `fallback`, sets nothing in that document, which
+keeps the family it has been read in, and is there for the next one that asks.
+`block` hides no text while its face is on its way: it is set in the next
+family, as `swap`'s is.
 
 **A family is no face for a character its `unicode-range` leaves out.** A
 text engine knows a file and not its rule, and sets any character the file
@@ -2553,7 +2561,8 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   of VP9** (`src/html/scripts/mse.ts`, `feeds.ts`, `clips.ts`): a media
   element opens one through its object URL. Where the host's player reads
   HLS and MP4 (`canPlayType`), `isTypeSupported` and `addSourceBuffer` take
-  MP4 whose codecs are H.264 and AAC, what YouTube streams, and what is
+  MP4 whose codecs are H.264 and AAC, what YouTube streams, and raw MP3
+  (`audio/mpeg`) and AAC (`audio/aac`), and what is
   appended is played as it is appended, over a playlist the host serves
   ([Video](#video)). So YouTube's watch page plays, and hls.js streams
   through it as it does on Safari, where it set its playlist as the `src`.
@@ -2595,6 +2604,8 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   said, a message later than in a window.
   A handle is transferred, never copied, and opens its source once.
   A worker terminated while its stream plays takes the stream with it.
+  An encrypted stream a worker appends is not decrypted: the keys are the
+  page's.
   A shared worker and a service worker have none of it, and a handle posted to
   one is a `messageerror`.
 - **Encrypted Media Extensions, for Clear Key alone**
@@ -2610,9 +2621,14 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   or a `persistent-license` session: nothing is kept past the document.
   A configuration is supported only where a media element plays its
   container (`canPlayType`).
-  **Clear Key content does not play yet**: no player here is handed a key,
-  and no `encrypted` event is told, since nothing reads a stream's
-  initialization data.
+  **What a page streams through a `MediaSource` is decrypted** on the host as
+  its segments are cut, by Common Encryption's `cenc` and `cbcs` schemes, so
+  the platform's player is handed H.264 and AAC and never a key.
+  An initialization segment with `pssh` boxes tells `encrypted` at its
+  element, and a stream that comes to a frame no key opens waits there, tells
+  `waitingforkey` once, and goes on as the key comes.
+  A file played by its URL is the player's to open, so an encrypted one plays
+  only where the player opens it, and tells no `encrypted` event.
   A secure context's and a window's, but for `MediaEncryptedEvent` and the
   two handlers, which a window has in any context.
 
@@ -3810,6 +3826,7 @@ Shift extends the selection, but in a link, and a secondary press on what is sel
 A host that takes the focus has its caret before its first letter or `<br>`, however deep, before its `focus` is told.
 A move never leaves the editing host the focus is in.
 What an editing host holds that is not editable is passed over whole.
+Generated content holds no caret: a move by a line goes past it, into the text beside it.
 The arrow keys, Home and End move the caret of a focused editing host so, and with Shift the selection's focus: an arrow by a letter or a line, or with Ctrl (Option on a Mac) by a word, Home and End to the line's ends, or with Ctrl the host's, and Command and an arrow there on a Mac.
 Up and Down keep to the place across the page they set out from, over a shorter line between.
 A selection collapses to the end an arrow points at, and a press past the end of a wrapped line puts the caret at that line's end and not at the start of the next.
@@ -3941,10 +3958,24 @@ pseudo-elements are there.
   element has a transition of its own, beside the document's and any
   other element's, and one started on the root element is the document's.
   One started on an element with no box that can hold the tree — none, an
-  inline box, `display: contents` — is skipped with `InvalidStateError`.
-  What it does not do yet: hold the element's rendering while its update
-  runs, keep the element at the size it had while its children change,
-  and hit-test through its captured parts.
+  inline box, `display: contents` — is skipped with `InvalidStateError`, as
+  is one whose element comes to have none, or to be the document's root,
+  while its update runs.
+  The element is captured itself, as `root` where no rule names it, as in
+  Chromium; `view-transition-name: none` leaves it out.
+  While its update runs the element is drawn as it was, and keeps the size
+  it had, as under `contain: size`; `getComputedStyle` says neither
+  containment.
+  Its tree is over it as the top layer is over a document: neither the
+  element's scroll moves it nor its `overflow` cuts it.
+  An element that clips holds the groups of what is in it, cut as it cuts
+  them, unless a rule gives it a `view-transition-group`, as in Chromium.
+  A transition started inside another's element is drawn in the pictures of
+  the outer one.
+  An element another transition is drawing is not captured a second time:
+  the later transition is skipped with `InvalidStateError`.
+  What it does not do yet: draw the tree over an element that is an image, a
+  control or an `<svg>`, which no browser does either.
 - **Nested groups** (CSS View Transitions 2, 3.3). `view-transition-group`
   puts an element's group in the group of a named element around it:
   `contain` holds the groups of the named elements in it, `nearest` goes
@@ -4298,6 +4329,17 @@ preloadHtmlScripts()` answers which, and loads the engine before the
 
 Turning `scripts` on or off makes a new document, as a browser reloads a
 page for its switch.
+
+**A document a frame shows is edited as the page is**, one written into an `<iframe>` with no script of its own among them, as TinyMCE and other editors make theirs.
+`frame.contentDocument.execCommand()` and its queries, the keys typed there and a press's caret go by that document's own selection, and it has steps to undo of its own.
+`caretPositionFromPoint` and `caretRangeFromPoint` of such a document answer for its viewport, and a mouse event's `clientX` and `clientY` there are the frame's, however either is scrolled.
+What the user drags over there to select is not in that document's `getSelection()` yet, so a command after a drag edits where the press put the caret.
+
+**An editing host keeps the caret a place to be.**
+A deletion that empties one leaves it a `<br>` and none of the inline elements that held its text, and one that empties a line after a kept line feed holds that line with a `<br>`.
+A press on an element with nothing in it, shown by its padding alone, puts the caret in it.
+Space on an editable button or summary that has the focus presses it, and is a letter of its label where the focus is in a host around it.
+On a Mac, Option with Backspace or Delete takes a word, as Option with an arrow moves by one.
 
 **`execCommand` is the W3C editing specification's**
 ([execCommand](https://w3c.github.io/editing/docs/execCommand/)): every
@@ -7267,13 +7309,34 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   Each is asked for as a header's preload is, held to the 103's own policies,
   and its entry says `initiatorType: "early-hints"`; the final response's
   same link is that preload, and no second one.
-  They are asked for once the document is in, not as the 103 arrives.
+  `HtmlNetwork` asks for a script's, a sheet's, a font's or an image's as the
+  103 arrives, since a server may hold its final response until they have been,
+  and the document takes each as it asks for it.
+  One a policy of the 103's could refuse, or with a `media`, a `type` or an
+  `imagesrcset` to go by, is asked for once the document is in.
+- **A `Link` header's `rel=modulepreload`, and a 103's, is fetched into the
+  document's module map** as a `<link>`'s is, and tells nobody what it came
+  to.
+- **A `Link` header's preload `as=fetch` or `as=track`, and a 103's, is the
+  document's preloaded resource**, which the first request of its key takes.
 - **A `<link rel=prefetch>` a script puts in is the document's own
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features
   tests ask for a resource that way and wait for one or the other, so each
-  waited out its time where it was told neither. One the parser met is not
-  asked for.
+  waited out its time where it was told neither.
+  It asks for what a navigation does (`Accept`), since one may be answered with
+  it, and says `Sec-Purpose: prefetch`.
+  Any response is its `load`, a 404 as much as a 200, and only a network error
+  its `error`.
+- **A `<link>` that comes to name something else fetches that**: a new `href`,
+  `rel`, `as`, `type`, `media` or `crossorigin` on a prefetch or a preload is
+  asked for as it is set, and the same thing once.
+- **A preload whose `media` the viewport does not match fetches nothing**, a
+  `Link` header's as much as the markup's, and one with a `media` waits for the
+  first layout.
+- **What a preload fetched is held to the document's policies again as
+  something takes it**, so an image one brought before a `<meta>` forbade it is
+  an `error`.
 
 A `mousemove` is told at every move the pointer makes over what the
 document draws, a hit test each, which is why a host decides what crossing
@@ -8598,9 +8661,12 @@ once `vertical-align: baseline` has moved it down to the row's baseline, and
 not more room under that move (CSS 2.1 17.5.3), as in Chrome.
 That height is of the box the cell's `box-sizing` names, at least its padding
 and border where that is the border box, and the cell's `min-height` and
-`max-height` count for nothing in it, as in Chrome; the quirks-mode rule that
-takes every cell's height as a border box is not followed, since `<Html>` has
-no quirks mode.
+`max-height` count for nothing in it, as in Chrome. In a document in quirks
+mode a cell's length `height` is its border box's whatever its `box-sizing`,
+as browsers have it there.
+And a cell with no width of its own is there as wide as the images side by
+side in it, with nothing between them, so a picture cut in slices stays whole
+in a table set narrower than it.
 A cell spanning rows asks its first row for its baseline and the rows for its
 content and height alone, as Chrome does, so content the baseline moved down
 can hang out of it.
@@ -8902,13 +8968,19 @@ On Windows, and on macOS before that, each thing drawn is faded on its own, so
 where two of its boxes overlap the lower shows through: CoreGraphics drew a
 surface under an alpha at more cost than drawing again what was on it.
 A box fixed to the viewport inside one fades each thing too.
+A box in the group that a clip around the group does not cut, being positioned
+from outside it, is faded, masked and blended with the rest: the clip goes
+inside the group, around what it does cut.
 An inline element under 1 fades what it holds: its text, with the decorations,
 shadows and selection drawn with it, its background, borders and outline, the
 inline-blocks and images on its lines, and a block inside it.
 All but the block are drawn on its block's lines, where a paragraph's text is
 one batch of glyphs that no context fades a part of, so each is faded on its
-own, the text in the colours it is set in, and its background shows through
-its text where a browser's group would not let it.
+own, the text in the colours it is set in.
+One with a background, a border or a shadow under its text, its own or an inline
+element's in it, is faded as the group it is, so that none of them shows through
+the text: it is laid out apart from the text around it and painted among the
+positioned boxes, as a browser paints it.
 The floats and positioned boxes in it are faded as an element's are, and a
 hover or an animation that changes its opacity sets its text again in the new
 colours where it is, as a change of colour does — `filter` (and
@@ -10556,6 +10628,9 @@ that element and nothing beside it, so for an icon from a sprite
 What the copy inherits is the `<use>`'s: its `fill` and `stroke`, the `color`
 a `currentColor` is, its custom properties — and so what a hover changes of
 it, `a:hover use { fill: red }` or a link's `color`.
+The element a `<use>` names is hovered, and active, in its copy while the
+`<use>` is: `rect:hover` reaches the copy under the pointer and no other.
+What is deeper in the copy is not, so `symbol path:hover` reaches nothing.
 A copy of one of the drawing's own elements is styled the same way, and so may
 be drawn otherwise than the element where it stands.
 A symbol a rule gives `display: none` is still found by a `<use>`, which draws
@@ -11041,6 +11116,9 @@ has its header row at the left with the rows under it.
   list, at the smaller size a browser sets it at: see [Fonts](#fonts)), the
   families a document brings with `@font-face` ([Fonts](#fonts)), the
   `font-variant` longhands
+- small capitals made of a face's capitals where it has none, a letter whose
+  capital is more characters written out as those: a `ß` is SS, and an `ﬁ` is
+  FI, each spaced as a letter
 - `font-kerning` and `font-feature-settings` (the font's own OpenType
   features: small capitals where the font has them, none synthesized; a
   setting may be a math function, rounded to an integer and held at nought)
@@ -11052,9 +11130,12 @@ has its header row at the left with the rows under it.
 - `line-height` (`normal` is the first available font's own line at the size
   `font-size-adjust` sets it)
 - `font-variation-settings`, read back as an animation or a transition runs it
-- `font-palette` as a page reads it: a keyword, a palette's name or a
-  `palette-mix()`, which two palettes run through in an animation. Nothing is
-  painted by it yet
+- `font-palette` (a keyword or a palette's name) and `@font-palette-values`
+  (`base-palette`, `override-colors`, by family, in layers and under
+  `@media`): the colours a colour font's `COLR` version 0 glyphs are painted
+  in, where the text engine draws them, as ntk does from 8.32. A
+  `palette-mix()`, which two palettes run through in an animation, is read
+  back and painted in the font's first palette
 - `text-align` (with `justify`: a line but a paragraph's last, or one a forced
   break ends, is widened at its spaces to fill its box — by the text engine
   where it says it takes `justify` (`fonts.justifies`, ntk's and react-x11's
@@ -14558,6 +14639,12 @@ document finds — does so from a paint, where a throw is the application's
 end, for a document it did not write. It is caught, the document is left
 blank, and the error is reported once through `console.error` outside
 production; a change to the source, or the width, tries again.
+
+**A private-use character no family of its list has is a missing glyph.**
+What such a character stands for is up to the font that has it, so an icon
+whose font did not load is the first family's missing glyph (CSS Fonts 4) and
+not whatever an installed font keeps at that code point. ntk does so from 8.32;
+an engine without `privateUseFallback` draws the installed font's.
 
 **A character the text engine cannot shape is drawn as U+FFFD.** The engine
 picks the face a character is drawn in, and it can pick one its shaper has

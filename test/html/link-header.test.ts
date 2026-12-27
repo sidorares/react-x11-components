@@ -129,6 +129,28 @@ test('a preload of an imagesrcset chooses for the viewport the document is laid 
   );
 });
 
+test('a preload whose media the viewport does not match fetches nothing, a header’s or the markup’s', async () => {
+  const link =
+    '<wide.png>; rel=preload; as=image; media="(min-width: 300px)", <narrow.png>; rel=preload; as=image; media="(max-width: 299px)"';
+  assert.deepEqual(await served('<!doctype html><body>', [['Link', link]]), [
+    'dir/wide.png',
+  ]);
+  cleanup();
+  assert.deepEqual(
+    await served('<!doctype html><body>', [['Link', link]], 200),
+    ['dir/narrow.png'],
+  );
+  cleanup();
+  assert.deepEqual(
+    await served(
+      '<!doctype html><link rel=preload as=style href=wide.css media="(min-width: 300px)">' +
+        '<link rel=preload as=style href=narrow.css media="(max-width: 299px)"><body>',
+      [],
+    ),
+    ['dir/wide.css'],
+  );
+});
+
 test('a style preload with crossorigin is asked for by CORS', async () => {
   // WPT's fetch/metadata/preload: `<link rel=preload as=style crossorigin>`
   // said Sec-Fetch-Mode: no-cors, where an image's preload said cors

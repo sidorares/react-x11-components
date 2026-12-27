@@ -53,7 +53,7 @@ import { colourFilter } from './css/filter.js';
 import type { FilterFunction } from './css/filter.js';
 import { drawnShadows, copyStyle, masked, sameValue } from './css/style.js';
 import type { ComputedStyle } from './css/style.js';
-import { transitValue } from './css/timeline.js';
+import { transitSpan, transitValue } from './css/timeline.js';
 import type { AnimationTimeline, Transit } from './css/timeline.js';
 import { matrix4Of, matrixOf, outOfPlane } from './css/transform.js';
 import type { Matrix } from './css/transform.js';
@@ -83,6 +83,7 @@ import {
   drawsOwn,
   hasRect,
   holds,
+  holdsUncut,
   inkMeets,
   outlineGrowth,
   ownBounds,
@@ -348,6 +349,8 @@ export function liftOf(
       // nor one waiting for the paint that first shows it, whose start is
       // not known yet
       if (run.pending) return null;
+      // nor one a page gave an effect, which the document draws
+      if (run.effect !== undefined) return null;
       if (host.now >= run.start + run.duration) continue;
       // A `visibility` that jumps at the end of a delay, as a fade out that
       // hides what it faded says it does (`transition: opacity .4s,
@@ -516,7 +519,7 @@ function clockMoves(
   const transits = host.timeline.transitsOf(el, pseudo);
   if (transits) {
     for (const [, run] of transits) {
-      if (host.now < run.start + run.duration) return true;
+      if (host.now < transitSpan(run)[1]) return true;
     }
   }
   return false;
@@ -542,7 +545,8 @@ function scrollDraws(
   }
   const transits = host.timeline.transitsOf(el, pseudo);
   if (transits) {
-    for (const field of transits.keys()) {
+    for (const [field, run] of transits) {
+      if (run.effect !== undefined) return true;
       if (field !== 'visibility' && !LIFTABLE.has(field)) return true;
     }
   }
@@ -755,6 +759,9 @@ function liftableBox(
       if (holds(box, fixed) && !aboveInTopLayer(box, fixed)) return false;
     }
   }
+  // nor is one holding a box that a clip around it does not cut, which its
+  // layer, cut to the clip, would cut (`escapedFrom` in `paint.ts`)
+  if (holdsUncut(box, host.tree.root)) return false;
   // up to the box whose layer its own goes in, which carries its fade, its
   // turn and its animation, and was asked about the rest — or to a box in
   // the top layer, which nothing around it fades or turns
@@ -980,7 +987,7 @@ function turningDisc(
   const transits = host.timeline.transitsOf(el, pseudo);
   if (transits) {
     for (const [, run] of transits) {
-      if (host.now < run.start + run.duration) return null;
+      if (host.now < transitSpan(run)[1]) return null;
     }
   }
   const animations = child.style.animations;
@@ -1868,7 +1875,7 @@ export function shadowLiftOf(host: SpriteHost, el: Element): ShadowLift | null {
   const serials: number[] = [];
   for (const [field, run] of transits) {
     // one waiting for its first paint has no start yet
-    if (run.pending) return null;
+    if (run.pending || run.effect !== undefined) return null;
     if (host.now >= run.start + run.duration || !(run.duration > 0)) continue;
     if (field === 'boxShadow') shadows = true;
     // a fade fades the shadows with the box, and a moving origin moves

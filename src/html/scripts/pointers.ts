@@ -53,8 +53,9 @@ export interface PointerDeps {
    *  `view`: a frame's where the target is a frame's. */
   viewOf(target: unknown): unknown;
   document(): unknown;
-  /** How far the page is scrolled now. */
-  scrolled(): { scrollX: number; scrollY: number };
+  /** How far the document an event's target is in is scrolled now, by the
+   *  target's id: the page's own where there is none. */
+  scrolled(target?: number): { scrollX: number; scrollY: number };
   /** What counts how often the tree may have changed. */
   treeEpoch(): number;
   /** Whether anything listens for `pointerrawupdate`. */
@@ -337,7 +338,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
    *  the point as it was, a fraction of a pixel on a scaled display, and a
    *  mouse's floors it, as Chromium's does (`atMouse`). */
   const pointAt = (e: Any, mods: Any, detail = 0): At => {
-    const s = scrolled();
+    const s = scrolled(e.target);
     const pageX = e.x ?? 0;
     const pageY = e.y ?? 0;
     const clientX = pageX - s.scrollX;

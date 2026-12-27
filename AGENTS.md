@@ -6066,6 +6066,18 @@ A text field's keys are its own, a `contenteditable` on it or around it
 whatever (`editForKey`): taken for an editing host's, they were put in the
 field as children, where every engine's widget edits its value.
 
+**An edit is of a document, which the realm that makes it need not be of**
+(`editDocument`, `editSelection`, `editingOf`, `editingAt`). A frame's
+document with no realm of its own is this realm's to edit, which is how TinyMCE
+and its kin work: a document written into an `<iframe>`, the page running its
+commands and hearing its keys. So the commands, their state and the steps to
+undo are by document, and the section on editing in the facade reads
+`editDocument` and `editSelection`, never `document` and `selection`:
+**anything new there that names either edits the page where the user is typing
+in a frame**, and anything new that edits for a target goes in through
+`editingAt`. Its caret is drawn by the frame's view (`_frameCarets`), and a
+mouse's event is told in its target's own viewport (`viewportOf`).
+
 **`execCommand` is the editing specification's reference implementation,
 ported, and it asks the page nothing the page could see** (`scripts/editing.ts`,
 source text `installDom` makes the first time a page asks about a command).
@@ -6157,7 +6169,7 @@ selected by, which WPT's editing tests ask, so `addRange` and `collapse` ask
 whether the document is the node's shadow-including root, where they asked
 for its root. A frame's
 document that has no realm of its own has a selection of its own, which its
-window and its document answer, and no host draws: the frame's window had
+window and its document answer, and the frame's view draws: the frame's window had
 the page's, which took no range of the frame's document. And a `Range` a
 same-origin frame's realm made is of no class here, its nodes that realm's,
 so `addRange` takes it at its points into one of this realm's. Three things
@@ -6424,9 +6436,15 @@ marked (`EARLY_HINT_LINKS`, which `initiatorOf` names `early-hints`), and a
 final link the same as one is that preload. Two things are load-bearing.
 **A host that loads a document hands its `earlyHints` on** with its
 `headers`, `scripts.earlyHints` where scripts run, or nothing is preloaded
-early. And **they are asked for once the document is in, not as the 103
-comes**: a server that holds its final response until the preload arrives
-(WPT's `preload-finished-before-final-response`) waits out its time.
+early. And **the network asks for them as the 103 comes**
+(`HtmlNetwork._preloadHints`), since a server may hold its final response
+until they are asked for (WPT's `preload-finished-before-final-response`),
+and what it asked for waits in `_hinted` for the document's own request of
+the same key, which takes it once, whatever the cache may keep. It asks only
+for what the document is sure to ask for the same way: one a policy of the
+103's holds, or with a `media`, a `type` or an `imagesrcset`, waits for the
+document. **Anything new that goes in where `load` keeps a resource goes in
+`_keyOf`**, or the document's request misses its preload and is a second one.
 
 **A paint timing entry is marked by what the host says the document
 painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,
@@ -7847,9 +7865,11 @@ closes a way out a DOM binding opens by accident:
   up with a height, kept beside `percentHeightBase` (`QUIRK_BASE`) since
   only such a box takes it.
   **Anything new that hands a box its percentage base in a quirks document
-  hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
-  otherwise yet: its tables and its body's height are a standards
-  document's. Its line heights take the line height calculation quirk
+  hands it `QUIRK_BASE` too.** A cell's length `height` is its border box's
+  there, whatever its `box-sizing` (`quirkCellHeight`, which
+  `specifiedHeight` answers less its padding and border, and
+  `withOwnHeight`), so anything new that reads a cell's `height` asks one of
+  the two. Its line heights take the line height calculation quirk
   (3.3, `QUIRK_STRUTS`, `quirkLine`): the block's strut holds a line open
   only where the block holds text on it outside every inline box, a line
   of a `<br>` alone is as tall as the `<br>`'s own line height, and a
@@ -10357,7 +10377,7 @@ connection meets that first.
   room ahead of the clock crosses two marks, asked at each append, removal,
   end and quarter second of play. A worker's source has no clock of its own,
   and is told the element's once a second (`'time'`, down its handle's port).
-- **Encrypted media is Clear Key's, and nothing in it decrypts yet**
+- **Encrypted media is Clear Key's, decrypted on the host**
   (`eme.ts`). `requestMediaKeySystemAccess` takes `org.w3.clearkey` alone,
   every other key system a `NotSupportedError`: a DRM system's module is a
   platform's, signed, and none is here. Three things are load-bearing.
@@ -10366,10 +10386,18 @@ connection meets that first.
   refused, so `load()` always fails. **A configuration is supported where a
   media element plays its container** (`canPlayType`), and only for the
   codecs Clear Key decrypts in it, so a host with no player supports none.
-  And **a licence is held by its session and handed to no player**: what is
-  played is opened by URL, so encrypted media plays with a key as it plays
-  without one, and the playback tests WPT's runner passes pass on its fake
-  player. Anything that hands a key to a player says so here first.
+  And **a player is handed no key**: a session's keys go to the host for each
+  element its `MediaKeys` is set on (`keysMoved`, `mseKeys`), and a feed
+  decrypts a frame as it cuts it into a segment (`Feed._opens`, `cenc.ts`),
+  under the clear sample entry `clearEntry` makes of the sealed one. So
+  **anything new that moves what a session holds calls `keysMoved`**, and
+  anything new that takes a frame for a segment asks `_opens` first, or the
+  player is handed noise. A frame no key opens is still buffered, and what
+  stops the clock is `Feeds.locked`, asked with `ahead` (`mediaBuffered`):
+  with a player it answers short of the frame, by what AVFoundation needs
+  listed past where it plays, since the clock would come no nearer and the
+  page would never be asked for the key. A worker's `MediaSource` has no keys
+  yet, and a file played by its URL is the player's.
 - **A feed is a playlist that only grows, and what AVFoundation does with
   one decided its shape** (`feeds.ts`, `fmp4.ts`, `loopback.ts`, each found
   by playing a playlist to it, docs/components/html.md). The host keeps a
@@ -11017,6 +11045,12 @@ only where this one's `font-src` lets its files through, and is else asked for
 again, to be refused and told of. **Anything new that takes a face from the
 registry asks `_refused` first**, in `setFaces` as in `_load`.
 
+**A private-use character is drawn from its list's families or not at all**
+(CSS Fonts 4, 5.3): `fontAxes` says `privateUseFallback: false` on the style of
+every layout a document asks for, so anything new that lays text out through
+the document's fonts has it. ntk has the option from 8.32 (sidorares/ntk#620),
+and another engine goes on looking.
+
 **A family's name is read in one place** (`readFamilyName`, `css/parse.ts`),
 whoever asks: a `font-family`, a `font`, a drawing's, a `@font-face`'s and
 `getComputedStyle`. What it takes and refuses is Chrome's, read back from that
@@ -11079,6 +11113,9 @@ A rule's `style` reads, sets and serializes them through it (`faceDeclarations` 
 `unicode-range` is read over the tokens a tokenizer makes of it (`urangesOf`, CSS Syntax 3, 7.1), never over its text: `u+0a` is an identifier and a dimension, `u+1e-20` a number in scientific notation, and a comment may stand between any two.
 The cascade loads faces by `parseFontFace`, which takes more than the grammar does.
 So **anything new a face is matched or loaded by is read in `parseFontFace`, and anything new a page reads of a rule goes through the grammar**, or the two come apart in what a page is told.
+`@font-palette-values` is one reader for both: `paletteValuesParts` is what `CSSFontPaletteValuesRule` says of a rule, and `paletteOfRule` makes the palette `Cascade.fontPaletteOf` finds for a style by its families, kept by the parsed rule, so that a cascade made again hands the same object on.
+A run is told from another by that object (`DocumentRun.palette`), and ntk keeps what it works out by it: **anything new that makes a palette makes one object a palette**, or every repaint resolves its colours again.
+ntk paints a run's `palette` from 8.32 (sidorares/ntk#605), and an older one passes it over.
 `@font-feature-values` is the same pair: the cascade sets text by `parseFeatureValues`, and `CSSFontFeatureValuesRule` reads, serializes and writes the rule by `css/feature-values-rule.ts`, which merges a type's blocks, a name keeping its first place and its last value, and writes the types in the CSSOM's order after `font-display`.
 A map's `set`, `delete` and `clear` write the rule again in its sheet (`replaceRule`), so the cascade reads what a page set.
 
@@ -11229,6 +11266,14 @@ So **anything that matches a face hands `bestFace` the angle too**, as `setting`
 A page's `font-variation-settings` is the run's own `variations` from the start (`runFor`), in any family, since it is what the page asked of whatever font sets the text, and one object a value (`variationSettingsOf`).
 Where a face of the document's has a point of its own, the page's axes go over it (`overSetting`), as CSS Fonts 4, 7.7 applies them last, and the pair is one object too.
 So **anything new that sets a run's `variations` keeps it an object a value**, as both of these do, or a paragraph is set a run a word.
+
+**A face that came too late for its `font-display` has loaded, and sets no
+text** (`Face.late`, `SWAP_MS`, CSS Fonts 4, 4.9.1). `optional` has a tenth of
+a second from when a style first wants the face, and `fallback` three seconds
+more, both kept by the face's key for the document's life, since any change
+to its sheets makes its faces anew and finds the file registered. So
+**anything new that asks whether a face sets text asks `isReady`**, never its
+`state`, which is what `document.fonts` tells a page of.
 
 **A face's rule sets its size and its lines, in the same layer.**
 `size-adjust` scales the run's size there, and `layout/axes.ts` answers
@@ -12094,7 +12139,11 @@ kept between calls: css-select remembers what it found above an element
 for as long as the matcher lives, and above an element is not the same in
 a copy. What a copy matched is the same whichever `<use>` makes it, so it
 is kept for the build with the document's id index (`ShapeCopies`), and a
-page of hundreds of sprite icons matches each symbol once. Blink used to
+page of hundreds of sprite icons matches each symbol once. **But for the copy
+of a `<use>` the pointer is over**, whose top is hovered with it (`pointed`):
+that one is matched on its own and keyed on its own, or every copy of the
+shape is drawn hovered. No selector reaches a copy from its `<use>`, so a move
+onto or off one asks its drawing for its shapes again (`_askUses`). Blink used to
 style a copy as its original where the original stands
 (`CorrespondingElement()`), and that is still how it is remembered. Chrome
 154 does not: `.sprite .line` misses a sprite's line. Settle a claim like
@@ -14439,6 +14488,16 @@ does. A height's limit of a keyword is the content's, which only
 `finishHeight` has, so `clampHeight` is handed it there and answers without
 that limit everywhere else.
 
+**A clip goes inside a group that holds something it does not cut**
+(`escapedFrom`, `PaintOptions.within`). An opacity, a mask, a `clip-path` and a
+blend are of all an element holds, and an overflow clip only of what is in it
+by its containing block, so where a box in the group is positioned from outside
+the clip, the clip is pushed around what the group holds (`paintWithin`) and not
+around the group: pushed around it, the box was painted once the clip had ended,
+at full strength, or was cut by it. **Anything new that makes a box a group
+which is no containing block joins `grouped`**, and one with such a box in it
+goes on no layer (`holdsUncut`), whose clip would cut it.
+
 **An inline element's opacity is in the colours its text is set in.**
 What an inline box holds is drawn on its block's lines, and a paragraph's
 text is one batch of glyphs, so the fade of the inline boxes around a run
@@ -14451,6 +14510,13 @@ and all, and re-inks every run under an inline box whose opacity changed
 is on the lines is faded where it is painted (`inlineFade`), and none of
 it may be text faded through the context's alpha, which ntk's glyphs do
 not take (`fadesGlyphs`).
+One with a ground under its text, its own or an inline box's in it, is a group
+instead (`groupFades`):
+laid out apart (`laidApart`), painted as a layer onto a surface
+(`paintFadedLines`), and what is in it kept at full strength by `inlineFade`.
+**What turns `laidApart` for an inline box is no restyle in place**, since only
+a layout sets its text apart: its own style, and in a faded box the ground of
+one inside it.
 
 **An inline element's filter is run over what it has on its lines, and lent
 to what stands outside them** (`paintApart`, `lendFilter`). Its text is laid
@@ -15412,7 +15478,9 @@ of the flow with the line its static position is on, which leaves it a
 strip place, though it is laid out against the multicol container after:
 a box positioned in it took that for a containing block in the strip, and
 was cut into a column a column away. So anything new that asks whether a
-box is in the columns asks `inColumns`, which climbs past such a box. An
+box is in the columns asks `inColumns`, which climbs past such a box. Where the
+strip had a line is `columnShiftOf`'s to say, never `stripShiftOf`'s alone: a
+block the columns moved whole notes no line of its own. An
 inline anchor in the columns is the rectangle around its fragments where
 the columns put them to a box outside them (`columnedInlineRect`), and
 unfragmented to one in the strip, as a block anchor is. And **lines a cut
@@ -15639,6 +15707,17 @@ padding box (`_placementOf`'s `scope`). A scope's style comes out with
 `_runOfElement`**, never `_vt` alone, or the document's transition answers
 for an element's; and anything that walks every live run goes through
 `_runs()`.
+A scope is captured itself, by the name `root` where no rule names it, so
+it is a hole that holds its own tree: **anything new that passes over a
+captured box paints `SCOPE_TREES`' tree of it** (`paintScopeTree`), which
+the fix-up may have put in an anonymous block, so nothing looks for it among
+the scope's children. An image of a transition leaves out its own tree and
+draws the tree of one started inside it. While the update runs the scope is
+its picture (`PaintOptions.held`) and is held to its size
+(`Cascade.transitionScopes`), and what its style is without either is kept
+for a page (`SCOPE_READS`): **anything new a scope's style is given for the
+transition is read back through that**. And the tree is not the scope's to
+scroll or to cut (`staysPut`, `scopeBoxOf`).
 
 **A nested group is placed from its container's group-children, and a
 container comes first** (`containingGroups`, `nestedMatrix`, `parentOf`).

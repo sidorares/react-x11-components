@@ -299,6 +299,59 @@ test("a from-font aspect is the element's own font's, which its children inherit
   assert.deepStrictEqual(adjust('c'), own);
 });
 
+test("font-palette is the font's light or dark palette, or what @font-palette-values says for the first family that has one", async () => {
+  // CSS Fonts 4, 9: the run hands it to the text engine, which paints a
+  // colour font's layers in it
+  const { node } = await render(
+    '<style>@font-palette-values --p { font-family: B; base-palette: 1 }' +
+      '@font-palette-values --p { font-family: "A B", b; base-palette: 2; override-colors: 3 #00FF00, 7 rgb(0 0 255 / 50%) }' +
+      '@font-palette-values --p { font-family: C; base-palette: dark }' +
+      '@media (width < 1px) { @font-palette-values --p { font-family: C; base-palette: 9 } }' +
+      '@layer x { @font-palette-values --p { font-family: C; base-palette: 8 } }' +
+      '@font-palette-values --q { font-family: C; base-palette: 5 }' +
+      '@font-palette-values --r { font-family: C; base-palette: calc(1 + 1);' +
+      ' override-colors: calc(2 + sign(100em - 1px)) red, calc(-4) blue }' +
+      '@font-palette-values --s { font-family: C; base-palette: calc(1px); override-colors: calc(2%) red }' +
+      'div { font-palette: --p }</style>' +
+      '<p id="none" style="font-family: B">x</p>' +
+      '<p id="light" style="font-family: B; font-palette: light">x</p>' +
+      '<div id="b" style="font-family: serif, B">x<span id="in">y</span></div>' +
+      '<div id="ab" style="font-family: \'A B\'">x</div>' +
+      '<div id="c" style="font-family: C, B">x<i id="ci" style="font-family: B">y</i></div>' +
+      '<div id="d" style="font-family: D">x</div>' +
+      '<div id="q" style="font-family: C; font-palette: --q">x</div>' +
+      '<div id="r" style="font-family: C; font-palette: --r">x</div>' +
+      '<div id="s" style="font-family: C; font-palette: --s">x</div>',
+  );
+  const el = view(node);
+  const of = (id: string) =>
+    runFor('x', (boxOf(el, id) as unknown as { style: ComputedStyle }).style)
+      .palette;
+  assert.strictEqual(of('none'), undefined, "the font's own first");
+  assert.deepStrictEqual(of('light'), { base: 'light' });
+  const second = {
+    base: 2,
+    colors: { 3: '#00ff00', 7: 'rgba(0, 0, 255, 0.5)' },
+  };
+  assert.deepStrictEqual(of('b'), second, 'the last rule for the family');
+  assert.strictEqual(of('b'), of('in'), 'one object a palette');
+  assert.deepStrictEqual(of('ab'), second);
+  assert.deepStrictEqual(
+    of('c'),
+    { base: 'dark' },
+    'its media and layer asked',
+  );
+  assert.deepStrictEqual(of('ci'), second, "by the element's own families");
+  assert.strictEqual(of('d'), undefined, 'a name no rule gives this family');
+  assert.deepStrictEqual(of('q'), { base: 5 });
+  assert.deepStrictEqual(
+    of('r'),
+    { base: 2, colors: { 3: 'red', 0: 'blue' } },
+    'an index may be a calculation (font-palette-23b)',
+  );
+  assert.deepStrictEqual(of('s'), {}, 'of a number');
+});
+
 test('font-size-adjust holds each face a list sets text in to its own metric', () => {
   // CSS Fonts 5, 2.5 applies the value to each face used: a character only
   // a later family has is set at the size that makes that face's x-height
@@ -431,6 +484,30 @@ test("a size-adjust scales the characters its own face draws, and none of the li
   // and a list with no scaled face is handed on as it was
   laid.layout([{ text: 'xZ', family: 'a, c', size: 100 }], {}, {});
   assert.deepStrictEqual(seen[2], [{ text: 'xZ', family: 'a, c', size: 100 }]);
+});
+
+test("a private-use character is kept to its list's families in every layout a document asks for", async () => {
+  // CSS Fonts 4, 5.3 (WPT's matching/font-unicode-PUA-primary-font)
+  const seen: unknown[] = [];
+  const engine = {
+    layout(_: unknown, style: Record<string, unknown>) {
+      seen.push(style);
+      return { lines: [], width: 0, height: 0 };
+    },
+  } as unknown as FontsLike;
+  const laid = fontAxes(engine, {
+    active: false,
+    ranged: false,
+    setting: () => null,
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+  });
+  const style = { family: 'serif', size: 16 };
+  laid.layout([{ text: '\ue0ad' }], style, {});
+  laid.layout('\ue0ad' as never, style, {});
+  const kept = { ...style, privateUseFallback: false };
+  assert.deepStrictEqual(seen, [kept, kept]);
+  assert.deepStrictEqual(style, { family: 'serif', size: 16 }, 'its own');
 });
 
 test('font-stretch is a percentage, inherited, and the font shorthand sets its keywords', async () => {
@@ -1500,5 +1577,35 @@ metric(
       await act(() => new Promise((r) => setTimeout(r, 20)));
     }
     assert.deepStrictEqual(asked, ['https://example.test/drawn.woff']);
+  },
+);
+
+metric(
+  'a letter whose capital is more characters is a synthesized small capital written out as those, each spaced as a letter',
+  async () => {
+    // WPT's css-fonts/small-caps-letter-spacing-001 and -002: the letter was
+    // left lower-case at full size, as no offset of the text could move
+    const at = async (text: string, last: number) => {
+      const { node } = await render(
+        '<style>p { font: 20px sans-serif; letter-spacing: 10px;' +
+          ' font-variant: small-caps; margin: 0 }' +
+          ' b { display: inline-block; width: 5px }</style>' +
+          `<p id="float" style="float: left">${text}</p>` +
+          `<p style="clear: both">${text}<b id="after"></b></p>` +
+          `<p id="narrow" style="width: 150px">${text} ${text}</p>`,
+        300,
+      );
+      const out = {
+        width: boxOf(view(node), 'float').width,
+        after: boxOf(view(node), 'after').x,
+        height: boxOf(view(node), 'narrow').height,
+        // where the caret is drawn before the word's last letter
+        caret: view(node).textCaretRect(last)!.x,
+      };
+      cleanup();
+      return out;
+    };
+    assert.deepStrictEqual(await at('Straße', 5), await at('Strasse', 6));
+    assert.deepStrictEqual(await at('Oﬃce', 3), await at('Office', 5));
   },
 );

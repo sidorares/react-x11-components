@@ -34,7 +34,7 @@ import { codePointAtOffset, codeUnitOffsets } from '../../internal/text.js';
 import type { TextRun } from '../../richtext/index.js';
 import { autospaceFlags } from '../css/autospace.js';
 import { fadeColor } from '../css/color.js';
-import type { BoxShadow, ComputedStyle } from '../css/style.js';
+import type { BoxShadow, ComputedStyle, FontPalette } from '../css/style.js';
 import {
   drawnShadows,
   CONTAIN_LAYOUT,
@@ -47,6 +47,7 @@ import {
   undecorated,
 } from '../css/style.js';
 import {
+  AUTO,
   inkColor,
   isTransparent,
   parseColor,
@@ -78,6 +79,7 @@ import {
   BOX_RAISES,
   BREAKS_AT_END,
   CLAMPED,
+  COLUMN_BOXES,
   COLUMN_ROWS,
   columned,
   CONTROL_BASELINES,
@@ -87,6 +89,7 @@ import {
   PADDED_FACES,
   FIT_FACTORS,
   RUBY_COLUMNS,
+  groupFades,
   annotated,
   laidApart,
   letteredAfter,
@@ -148,6 +151,7 @@ import {
 } from './spacing-trim.js';
 import type { TrimLanguage } from './spacing-trim.js';
 import { MATH_BASELINES, mathml } from './math-boxes.js';
+import { MIN_CONTENT_PROBE, quirkHeights } from './block.js';
 import { legendPlacedIn, renderedLegend } from './fieldset.js';
 import type { BreakAt, BreakRule } from './word-break.js';
 import type { PrettySetting } from './pretty.js';
@@ -189,6 +193,10 @@ export interface DocumentRun extends TextRun {
    *  bolder (`WebFonts.setting`). Read below the layout cache, as `stretch`
    *  is; absent for `auto`. */
   synthesizesBold?: false;
+  /** The palette a colour font's glyphs are drawn in (`font-palette`), one
+   *  object a palette, which the engine takes as it is; absent for a font's
+   *  own first. */
+  palette?: FontPalette;
   /** An oblique's angle, in degrees (`fontStyleAngle`), which a face's
    *  `slnt` axis is set at below the layout cache (`axes.ts`); absent for
    *  any other run, and for an `oblique` that says none, which is 14deg. */
@@ -1083,6 +1091,10 @@ type Item =
        *  (`hyphenated`), ascending: laid out, and no text of the
        *  document's either. */
       hyphens?: readonly number[];
+      /** A letter in the run stands for a capital of more characters than
+       *  it has, a \u00df for SS, till the passes that cut the text by its
+       *  offsets are done (`writeOutCapitals`). */
+      expands?: true;
     }
   | { kind: 'atomic'; box: Box }
   | { kind: 'edge'; box: Box; side: 'start' | 'end'; width: number }
@@ -2033,7 +2045,9 @@ function layLinesOf(
     fonts = recording(fonts);
   }
   // small capitals the face does not have, made of its capitals
-  synthesizeSmallCaps(items, fonts);
+  const vertical =
+    framed.any && block.style.writingMode !== 'horizontal-tb' && inFrame(block);
+  synthesizeSmallCaps(items, fonts, vertical);
   // a `::first-line`'s own word spacing goes on its spaces, runs of their own
   if (options.firstLineStyle) {
     spacesApart(items, block, options.firstLineStyle);
@@ -2041,8 +2055,6 @@ function layLinesOf(
   // the characters a vertical line sets upright, each in an em of its own
   // (`uprightItems`); and `vertical-lr`'s lines, made a piece at a time so
   // that each can be put back across the frame alone (`reflectFrame`)
-  const vertical =
-    framed.any && block.style.writingMode !== 'horizontal-tb' && inFrame(block);
   if (vertical) uprightItems(items, fonts, block.style.writingMode);
   // and across, the ideographic spaces a line may end on, as spaces; but
   // not in a ruby column's base or annotation, whose text is in the line
@@ -2134,6 +2146,7 @@ function layLinesOf(
   if (wraps(blockStyle) && !breakSpaced && !vertical) {
     items = hyphenated(items, fonts);
   }
+  items = writeOutCapitals(items);
 
   const style = blockStyle;
   // and what its `text-overflow` is read from, which an anonymous block's
@@ -2210,7 +2223,7 @@ function layLinesOf(
       ) {
         hasOffset = true;
         raised = true;
-      } else if (!hasOffset && laidApart(item.box.style)) hasOffset = true;
+      } else if (!hasOffset && laidApart(item.box)) hasOffset = true;
     }
   }
   // a float in the content is placed on the line it is on, which only the
@@ -2960,6 +2973,7 @@ function layLinesOf(
         open.x + pendingWidth + outer + held > roomWidth + FIT_SLACK &&
         wraps(breakDecider(lineItems, index, box, block).style) &&
         !open.glued &&
+        !stuckImages(block, options.width, lineItems, index) &&
         (!text ||
           breaksAfterLine(open, style, fonts, lineBase, text, breaksAnywhere))
       ) {
@@ -3473,7 +3487,10 @@ function layLinesOf(
           if (!text) continue;
           const m = hung.exec(text);
           if (!m) break;
-          if (!trailing) placed.trailRun = segment.runs[i];
+          if (!trailing) {
+            placed.trailRun = segment.runs[i];
+            placed.trailAt = runStarts(segment.runs)[i] + text.length - 1;
+          }
           trailing = m[0] + trailing;
           if (m[0].length < text.length) break;
         }
@@ -5279,6 +5296,38 @@ function breakDecider(
 }
 
 /**
+ * The table cell width calculation quirk (Quirks Mode Standard 3): whether
+ * two images, one straight after the other, are not to be broken between.
+ * They are not where a quirks-mode document's cell of no width of its own is
+ * asked how narrow it comes, so its column is as wide as a picture sliced in
+ * pieces is. In the width the cell gets, its lines break as any do, as in
+ * Blink (`IsStickyImagesQuirkForContentSize`).
+ */
+function stuckImages(
+  block: Box,
+  width: number,
+  items: readonly Item[],
+  /** Where the second of them is. */
+  index: number,
+): boolean {
+  if (
+    !quirkHeights.any ||
+    width !== MIN_CONTENT_PROBE ||
+    block.kind !== 'table-cell' ||
+    block.style.width !== AUTO ||
+    block.style.widthKeyword !== null
+  ) {
+    return false;
+  }
+  const picture = (item: Item | undefined): boolean =>
+    item?.kind === 'atomic' && item.box.replaced === 'image';
+  // whatever inline boxes open or close between the two
+  let before = index - 1;
+  while (items[before]?.kind === 'edge') before -= 1;
+  return picture(items[index]) && picture(items[before]);
+}
+
+/**
  * The most `unbreakableAfter` could come to, with no layout: the edges on
  * the way, and the text up to its first white space at half again its size
  * a character, which no glyph a document sets words in is wider than, and
@@ -6562,6 +6611,7 @@ function levelled(
   if (text.trail && text.trailRun && lastHang > 0) {
     tail.item.trail = lastHang;
     tail.item.trailRun = lastRuns[lastRuns.length - 2];
+    tail.item.trailAt = runStarts(lastRuns)[lastRuns.length - 1] - 1;
   }
   if (text.hung) {
     const rtl = (tail.level! & 1) === 1;
@@ -7425,6 +7475,9 @@ function alignmentLast(box: Box): number | null {
   if ((framed.any && FRAMES.has(box)) || keptIn(box)) return null;
   if (box.kind === 'flex') return heldIn(box, flexBaseline(box, true));
   if (box.kind === 'table') return heldIn(box, tableBaseline(box, true));
+  if (box.style.columns && COLUMN_BOXES.has(box)) {
+    return heldIn(box, columnsBaseline(box, alignmentLast, false));
+  }
   if (box.lines?.length) {
     const line = box.lines[box.lines.length - 1];
     return heldIn(box, lineBaseline(box, line));
@@ -7455,10 +7508,12 @@ function alignmentLast(box: Box): number | null {
  * Chromium takes it: a row of empty cells of other borders, stretched to
  * the row, stood on the cell with the thinnest (WPT's
  * flex-align-baseline-table-001). Not the table's bottom: a table of
- * empty rows stands on its first one, and the rest hang below the line.
+ * empty rows stands on its first one, and the rest hang below the line. A
+ * first row of no cells at all gives its top, as in Chromium, however
+ * tall it is (WPT's css-tables baseline-table).
  */
 function tableBaseline(table: Box, last = false): number | null {
-  const { cells } = tableGrid(table);
+  const { rows, cells } = tableGrid(table);
   // its last baseline is its last row's, taken the same way
   let row = 0;
   if (last) for (const cell of cells) row = Math.max(row, cell.row);
@@ -7471,7 +7526,7 @@ function tableBaseline(table: Box, last = false): number | null {
     const b = cell.box;
     first ??= b.y + b.height - b.borderBottom;
   }
-  return first;
+  return first ?? (rows.length && !last ? rows[0].y : null);
 }
 
 /**
@@ -7499,6 +7554,9 @@ function lastBaselineIn(box: Box): number | null {
     if (math !== undefined) return box.y + math;
   }
   if (box.kind === 'flex') return heldIn(box, flexBaseline(box));
+  if (box.style.columns && COLUMN_BOXES.has(box)) {
+    return heldIn(box, columnsBaseline(box, lastOf, false));
+  }
   if (box.lines?.length) {
     const line = box.lines[box.lines.length - 1];
     return heldIn(box, lineBaseline(box, line));
@@ -7530,6 +7588,9 @@ export function firstBaselineIn(box: Box): number | null {
   if (box.kind === 'flex') return heldIn(box, flexBaseline(box));
   // a table's is its first row's, past any caption above it
   if (box.kind === 'table') return heldIn(box, tableBaseline(box));
+  if (box.style.columns && COLUMN_BOXES.has(box)) {
+    return heldIn(box, columnsBaseline(box, firstOf, true));
+  }
   if (box.lines?.length) {
     return heldIn(box, lineBaseline(box, box.lines[0]));
   }
@@ -7544,6 +7605,51 @@ export function firstBaselineIn(box: Box): number | null {
     if (found !== null) return heldIn(box, found);
   }
   return null;
+}
+
+const firstOf = (child: Box): number | null =>
+  childBaseline(child, firstBaselineIn);
+const lastOf = (child: Box): number | null =>
+  childBaseline(child, lastBaselineIn);
+
+/**
+ * A multicol container's baseline: its first is the topmost first baseline
+ * of its columns, and its last the lowest of their last ones, whichever
+ * column it is in (CSS Box Alignment 3, 9.1; WPT's css-multicol/
+ * baseline-002). Down a column a line is under the one before it, so it is
+ * the topmost, or the lowest, of all its lines.
+ */
+function columnsBaseline(
+  box: Box,
+  of: (child: Box) => number | null,
+  first: boolean,
+): number | null {
+  let best: number | null = null;
+  const take = (y: number | null): void => {
+    if (y === null) return;
+    best = best === null ? y : first ? Math.min(best, y) : Math.max(best, y);
+  };
+  const walk = (at: Box): void => {
+    if (at.lines?.length) {
+      for (const line of at.lines) take(lineBaseline(at, line));
+      return;
+    }
+    for (const child of at.children) {
+      const plain =
+        child.kind === 'block' &&
+        !child.outOfFlow &&
+        !child.isFloat &&
+        !child.style.columns &&
+        !scrolls(child.style) &&
+        !keptIn(child) &&
+        !(framed.any && FRAMES.has(child)) &&
+        !(mathml.any && MATH_BASELINES.has(child));
+      if (plain) walk(child);
+      else take(of(child));
+    }
+  };
+  walk(box);
+  return best;
 }
 
 /**
@@ -8073,7 +8179,7 @@ function collect(
           (child.decoration !== null &&
             child.style.borderRadius.some((r) => r !== 0)) ||
           outlineAlone(child) ||
-          laidApart(child.style) ||
+          laidApart(child) ||
           child.style.verticalAlign !== 'baseline' ||
           (fonts !== null && ownsLeading(fonts, block, child.style)) ||
           // and one a vertical line lines up by its own middle
@@ -8086,7 +8192,8 @@ function collect(
           out.push({ kind: 'edge', box: child, side: 'start', width: start });
         }
         // what it holds is faded with it, and with the boxes around it
-        const inner = fade * child.style.opacity;
+        // — or in its colours, where it is no group of its own
+        const inner = groupFades(child) ? 1 : fade * child.style.opacity;
         // `unicode-bidi` as the controls it stands for, inside the box's
         // edges and around its text, where it has any
         const controls =
@@ -9273,6 +9380,40 @@ function startTrimmedLines(
 const TRIMMABLE =
   /[\u3001\u3002\u3008-\u3011\u3014-\u301b\u301d-\u301f\uff08\uff09\uff0c\uff0e\uff1a\uff1b\uff3b\uff3d\uff5b\uff5d\uff5f\uff60\u2018\u201c\u2019\u201d]/;
 
+/** Whether a piece of an inline box that clones its edges has them where it
+ *  was cut: not one between two blocks with nothing in it, which makes no
+ *  line, as every engine has it (WPT's css-break/box-decoration-break-clone-
+ *  block-in-inline-001). The first and the last have an edge of their own. */
+function clonesEdges(piece: Box): boolean {
+  return piece.cut !== 3 || !holdsNothing(piece);
+}
+
+/** Whether an inline box holds nothing a line is made for: white space that
+ *  collapses, and inline boxes with no edges about nothing. */
+function holdsNothing(box: Box): boolean {
+  return box.children.every((child) => {
+    if (child.outOfFlow || child.isFloat) return true;
+    const s = child.style;
+    if (child.kind === 'text') {
+      return (
+        (s.whiteSpace === 'normal' || s.whiteSpace === 'nowrap') &&
+        /^[ \t\n\r\f]*$/.test(child.text)
+      );
+    }
+    return (
+      child.kind === 'inline' &&
+      s.display === 'inline' &&
+      usedBorder(s.borderLeftWidth, s.borderLeftStyle) === 0 &&
+      usedBorder(s.borderRightWidth, s.borderRightStyle) === 0 &&
+      resolve(s.paddingLeft, 1) === 0 &&
+      resolve(s.paddingRight, 1) === 0 &&
+      resolve(s.marginLeft, 1) === 0 &&
+      resolve(s.marginRight, 1) === 0 &&
+      holdsNothing(child)
+    );
+  });
+}
+
 /**
  * An inline box's margin, border and padding, resolved onto it — percentages
  * of the containing block's width, as a block's are — and the widths of its
@@ -9297,8 +9438,11 @@ function inlineEdges(
   box.padLeft = resolve(s.paddingLeft, width);
   box.marginLeft = resolve(s.marginLeft, width);
   box.marginRight = resolve(s.marginRight, width);
-  if (box.cut) {
-    // a piece of a box broken around a block has no edge where it was cut
+  if (box.cut && !(s.boxDecorationBreak === 'clone' && clonesEdges(box))) {
+    // a piece of a box broken around a block has no edge where it was cut,
+    // but of one that clones its edges, which each piece has (CSS
+    // Fragmentation 3, 5.4; WPT's css-break/box-decoration-break-clone-
+    // split-inline)
     const rtl = s.direction === 'rtl';
     if (box.cut & (rtl ? 2 : 1)) {
       box.marginLeft = box.borderLeft = box.padLeft = 0;
@@ -10751,12 +10895,20 @@ export const SMALL_CAPS_SCALE = 0.7;
  * each letter that would be a small capital is its capital at 70% of the
  * size, in a run of its own: a lower-case letter, and for `all-small-caps`
  * the rest of the text too. Under `small-caps` what has no case — a space,
- * a digit, a mark of punctuation — keeps its size, as Blink keeps it. Only
- * a letter whose capital is one character is made one, so every offset
- * holds. Under `font-synthesis-small-caps: none` nothing is made, and the
+ * a digit, a mark of punctuation — keeps its size, as Blink keeps it. A
+ * letter whose capital is more characters than it has, a `ß` or an `ﬁ`,
+ * stays as it is in the run till `writeOutCapitals`, so that every offset
+ * holds, and is made none where the lines are cut after that. Under `font-synthesis-small-caps: none` nothing is made, and the
  * text is set as the face has it, lower case and all (CSS Fonts 4, 7.6).
  */
-function synthesizeSmallCaps(items: Item[], fonts: FontsLike): void {
+function synthesizeSmallCaps(
+  items: Item[],
+  fonts: FontsLike,
+  vertical: boolean,
+): void {
+  // whether a capital may be more characters than its letter: not where the
+  // lines are cut by the text's offsets after `writeOutCapitals`
+  let expand: boolean | null = null;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item.kind !== 'text' || item.control) continue;
@@ -10772,7 +10924,11 @@ function synthesizeSmallCaps(items: Item[], fonts: FontsLike): void {
     }
     const all = caps.includes('c2sc');
     if (hasSmallCaps(fonts, item.run, all)) continue;
-    const pieces = smallCapsPieces(item, all, withoutCaps(features));
+    expand ??=
+      !vertical &&
+      !items.some((other) => isText(other) && other.box.style.breakSpaces) &&
+      !breaksOwnWay(items);
+    const pieces = smallCapsPieces(item, all, withoutCaps(features), expand);
     if (!pieces) continue;
     items.splice(i, 1, ...pieces);
     i += pieces.length - 1;
@@ -10785,12 +10941,15 @@ function smallCapsPieces(
   item: Extract<Item, { kind: 'text' }>,
   all: boolean,
   features: Readonly<Record<string, number>> | null,
+  /** Whether a letter whose capital is more characters is made one too. */
+  expand: boolean,
 ): Extract<Item, { kind: 'text' }>[] | null {
   const text = item.run.text;
   const pieces: Extract<Item, { kind: 'text' }>[] = [];
   let from = 0;
   let small = false;
   let capitals = '';
+  let expands = false;
   const cut = (to: number): void => {
     if (to === from) return;
     const run: TextRun = small
@@ -10804,28 +10963,70 @@ function smallCapsPieces(
       if (features) run.features = features;
       else delete run.features;
     }
-    pieces.push({ ...item, run, start: item.start + from, length: to - from });
+    const piece = { ...item, run, start: item.start + from, length: to - from };
+    pieces.push(expands ? { ...piece, expands } : piece);
     from = to;
     capitals = '';
+    expands = false;
   };
   let any = false;
   for (let at = 0; at < text.length;) {
     const ch = String.fromCodePoint(text.codePointAt(at)!);
     const upper = ch.toUpperCase();
     // everything, for `all-small-caps`: its spaces are small too
-    const becomes = (all || upper !== ch) && upper.length === ch.length;
+    const becomes =
+      (all || upper !== ch) && (expand || upper.length === ch.length);
     if (becomes !== small) {
       cut(at);
       small = becomes;
     }
     if (becomes) {
-      capitals += upper;
+      if (upper.length === ch.length) capitals += upper;
+      else {
+        capitals += ch;
+        expands = true;
+      }
       any = true;
     }
     at += ch.length;
   }
   cut(text.length);
   return any ? pieces : null;
+}
+
+/**
+ * Synthesized small capitals with each letter whose capital is more
+ * characters than it has written out as those: a `ß` is SS, and an `ﬃ` is
+ * FFI, each a letter of its own to `letter-spacing` (CSS Fonts 4, 6.2; WPT's
+ * css-fonts/small-caps-letter-spacing). The characters past the first are at
+ * no place of the document's, as a hyphen `hyphenated` put in is, so this is
+ * done with it, after every pass that cuts a run by its offsets. New items,
+ * where any has such a letter, and the same ones where none does.
+ */
+function writeOutCapitals(items: Item[]): Item[] {
+  if (!items.some((item) => isText(item) && item.expands)) return items;
+  return items.map((item) => {
+    if (!isText(item) || !item.expands) return item;
+    const put = new Set(item.hyphens);
+    const added: number[] = [];
+    let text = '';
+    let at = 0;
+    for (const ch of item.run.text) {
+      const upper = put.has(at) ? ch : ch.toUpperCase();
+      for (let n = ch.length; n < upper.length; n += 1) {
+        added.push(text.length + n);
+      }
+      if (put.has(at)) added.push(text.length);
+      text += upper;
+      at += ch.length;
+    }
+    return {
+      ...item,
+      run: { ...item.run, text },
+      length: text.length,
+      hyphens: added,
+    };
+  });
 }
 
 /**
@@ -11671,6 +11872,7 @@ export function runFor(
   if (style.passiveInherited['font-synthesis-weight'] === 'none') {
     run.synthesizesBold = false;
   }
+  if (style.fontPalette) run.palette = style.fontPalette;
   // and the language system the font shapes it in
   const language = languageSystemOf(style, el);
   if (language) run.language = language;

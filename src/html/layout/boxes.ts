@@ -100,6 +100,7 @@ import {
   FIRST_LINE_INHERITED,
   MARKER_NUMERIC,
   NO_MASK,
+  WILL_STACK,
   blockify,
   holdsItems,
   copyStyle,
@@ -113,7 +114,7 @@ import {
   urlOf,
   verticalMode,
 } from '../css/style.js';
-import { AUTO } from '../css/values.js';
+import { AUTO, isTransparent } from '../css/values.js';
 import { passiveValue } from '../css/passive-properties.js';
 import { focusableElement } from '../focus.js';
 import {
@@ -329,10 +330,14 @@ export interface LineText {
    * none where the line ends on them, since CSS removes them there (CSS
    * Text 3, 4.1.2). They are the text's, in the elements they are in, and
    * `trailRun` is the run they are the end of: whose underline, line
-   * through and highlight go on under them.
+   * through and highlight go on under them. `trailAt` is where the last of
+   * them is in the text the layout was made of, which says whose box they
+   * are in where they are a run of their own: the engine, stripping them,
+   * leaves no run for it.
    */
   trail?: number;
   trailRun?: TextRun;
+  trailAt?: number;
   /** What of the text is drawn, from its left to its right, from the
    *  left of its line of the layout (`drawX` and the line's `x`), where `text-overflow` cut a line that turns where it is
    *  drawn (`visualCut`): the rest of its layout is hidden. */
@@ -1456,11 +1461,17 @@ export interface TransitionImageBox {
   style: ComputedStyle;
   width: number;
   height: number;
+  /** Where what it shows was drawn, from its corner, which is past its box
+   *  where its element's ink was. */
+  ink: { x: number; y: number; width: number; height: number } | null;
 }
 
 /** Each box of a view transition's tree, by the pseudo-element it is as
  *  its styles are keyed: `view-transition`, `view-transition-group(a)`… */
 export const TRANSITION_KEYS = new WeakMap<Box, string>();
+/** The `::view-transition` box of a transition started on an element, by
+ *  the element's box, which may hold it in an anonymous block. */
+export const SCOPE_TREES = new WeakMap<Box, Box>();
 
 /** The style a box of a view transition's tree has, where the box is laid
  *  out by another: `::view-transition`, against the snapshot containing
@@ -1472,7 +1483,12 @@ export const TRANSITION_STYLES = new WeakMap<Box, ComputedStyle>();
 /** The box of a view transition's old or new image, by what it shows. */
 export const TRANSITION_IMAGES = new WeakMap<
   Box,
-  { name: string; which: 'old' | 'new'; scope: Element }
+  {
+    name: string;
+    which: 'old' | 'new';
+    scope: Element;
+    ink: TransitionImageBox['ink'];
+  }
 >();
 
 /** The blocks that broke an inline box under full opacity in pieces, and
@@ -1495,7 +1511,9 @@ export function inlineFade(
   box: Box | null,
   styles?: ReadonlyMap<Box, ComputedStyle>,
 ): number {
-  if (box?.kind !== 'inline') return 1;
+  // one faded as a group, on its own, holds what is in it at full strength,
+  // and is in no box that is faded
+  if (box?.kind !== 'inline' || groupFades(box, styles)) return 1;
   // the outermost first, as the layout multiplies them going in
   // (`collect`): a product taken in another order may differ in its last
   // bit, and the colour rounded from it with it, which a run's colour is
@@ -6919,7 +6937,8 @@ class Builder {
     if (laid) laid.position = 'fixed';
     const root = make(laid ?? tree.style, into, 'view-transition');
     if (laid) TRANSITION_STYLES.set(root, tree.style);
-    if (!scoped) root.topLayer = true;
+    if (scoped) SCOPE_TREES.set(into, root);
+    else root.topLayer = true;
     // each group in its container's group-children, which comes after
     // the container's image pair (CSS View Transitions 2, 3.3); none where
     // its container is not drawn
@@ -6950,7 +6969,12 @@ class Builder {
           pair.append(box);
           GENERATED_FROM.set(box, el);
           TRANSITION_KEYS.set(box, `view-transition-${which}(${g.name})`);
-          TRANSITION_IMAGES.set(box, { name: g.name, which, scope: el });
+          TRANSITION_IMAGES.set(box, {
+            name: g.name,
+            which,
+            scope: el,
+            ink: image.ink,
+          });
         }
       }
       if (g.children && g.children.display !== 'none') {
@@ -9951,16 +9975,112 @@ export function isOffset(style: ComputedStyle): boolean {
  *  inset moves or a `z-index` places, one a view transition may capture by
  *  a name, whose image is it alone (CSS View Transitions 1, 7.4), one a
  *  `clip-path` cuts, under its clip (CSS Masking 1, 5), one a mask cuts,
- *  laid down in its fragments (7), and one a filter is run over (Filter
- *  Effects 1, 5). */
-export function laidApart(style: ComputedStyle): boolean {
+ *  laid down in its fragments (7), one a filter is run over (Filter
+ *  Effects 1, 5), and one faded with a ground under its text
+ *  (`fadesGround`). */
+export function laidApart(box: Box, style = box.style): boolean {
   return (
     isOffset(style) ||
     (typeof style.zIndex === 'number' && isRelative(style)) ||
     style.viewTransitionName !== 'none' ||
     style.clipPath !== null ||
     style.filter !== null ||
-    masked(style)
+    masked(style) ||
+    fadesGround(box, style)
+  );
+}
+
+/**
+ * Whether an inline box is painted as one of its stacking context's layers
+ * rather than by its lines (CSS 2.1 Appendix E, step 8): one an inset moves,
+ * so that what is after it in the flow goes under it, and it over a
+ * positioned box before it, or one its `z-index` places, under the flow of
+ * its context where that is negative. Its text is what makes it possible: a
+ * box with an inset has its text laid out apart from the text around it
+ * (`collect`), and a line paints a batch a layout, so what is the box's can
+ * be left out of the line (`LinesApart`) and drawn at its turn
+ * (`paintApart`). A box with every inset and its `z-index` `auto` is in its
+ * paragraph's layout, moves nowhere, and stays on its line: laid out apart,
+ * joshwcomeau.com's hundreds of them would each take a paragraph off the one
+ * layout it is. One with a
+ * `view-transition-name` is laid out apart too (`laidApart`): a transition
+ * captures it alone, and leaves it out of what it is in. Nor is one in a
+ * faded inline box a layer: it is faded with it, by its colours or in its
+ * group (`groupFades`), and would be a second time. One that
+ * names the fade in `will-change` counts, which one in transition or
+ * animated does: its opacity crosses 1 with no gathering of the layers
+ * (`hoverChange`), and an answer that turned there would leave the box to
+ * neither its lines nor its layer.
+ */
+export function paintsApart(
+  box: Box,
+  styles?: ReadonlyMap<Box, ComputedStyle>,
+): boolean {
+  const styleOf = (b: Box) => styles?.get(b) ?? b.style;
+  if (box.kind !== 'inline' || !laidApart(box, styleOf(box))) return false;
+  for (let at = box.parent; at?.kind === 'inline'; at = at.parent) {
+    if (namesFade(styleOf(at))) return false;
+  }
+  return true;
+}
+
+/** Whether an inline box draws a ground under its text: a background, a
+ *  border or a shadow. */
+export function hasGround(style: ComputedStyle): boolean {
+  return (
+    !isTransparent(style.backgroundColor) ||
+    style.backgroundGradient !== null ||
+    style.backgroundImage !== null ||
+    style.backgroundImages !== null ||
+    style.boxShadow !== null ||
+    style.borderTopStyle !== 'none' ||
+    style.borderRightStyle !== 'none' ||
+    style.borderBottomStyle !== 'none' ||
+    style.borderLeftStyle !== 'none'
+  );
+}
+
+/** Whether a style fades an inline box, or names the fade in `will-change`,
+ *  as one in transition or animated does: a fade crosses 1 then with nothing
+ *  laid out again. */
+export function namesFade(style: ComputedStyle): boolean {
+  return style.opacity < 1 || (style.willChange & WILL_STACK) !== 0;
+}
+
+/**
+ * Whether a faded inline box has a ground under its text, its own or that of
+ * an inline box in it. Faded each on its own, the ground showed through the
+ * text, where the box is one group (CSS Color 4, 3.2; WPT's
+ * t32-opacity-offscreen-multiple-boxes).
+ */
+function fadesGround(box: Box, style: ComputedStyle): boolean {
+  return (
+    namesFade(style) &&
+    style.filter === null &&
+    (hasGround(style) || groundWithin(box))
+  );
+}
+
+/** Whether an inline box in `box`, on its lines, has a ground. */
+function groundWithin(box: Box): boolean {
+  for (const child of box.children) {
+    if (child.kind !== 'inline' || child.outOfFlow || child.isFloat) continue;
+    if (hasGround(child.style) || groundWithin(child)) return true;
+  }
+  return false;
+}
+
+/** Whether what an inline box has on its block's lines is faded as the group
+ *  it is, painted as a layer (`paintsApart`), and not each thing in its own
+ *  colours (`inlineFade`). */
+export function groupFades(
+  box: Box,
+  styles?: ReadonlyMap<Box, ComputedStyle>,
+): boolean {
+  return (
+    box.kind === 'inline' &&
+    fadesGround(box, styles?.get(box) ?? box.style) &&
+    paintsApart(box, styles)
   );
 }
 

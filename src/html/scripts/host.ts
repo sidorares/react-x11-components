@@ -33,7 +33,7 @@ import {
 } from '../css/font-specified.js';
 import { INTRINSIC_AUTO, REMEMBERING } from '../layout/remembered.js';
 import { FRAMED_VIDEOS } from '../paint-timing.js';
-import { linksOf } from '../link-header.js';
+import { EARLY_HINT_LINKS, linksOf } from '../link-header.js';
 import {
   ceremonyJson,
   creationRequestOf,
@@ -63,7 +63,7 @@ import {
 } from '../css/filter.js';
 import type { FilterStep } from '../css/filter.js';
 import { compileFilter } from '../css/svg-filter.js';
-import { trustworthy } from '../fetch-metadata.js';
+import { DOCUMENT_ACCEPT, trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
 import { inEncoding } from '../url.js';
@@ -884,6 +884,9 @@ export interface WorkerInit {
   name: string;
   source: string | null;
   origin: string;
+  /** What an owner of an opaque origin keys its channels by, for a worker
+   *  made of one of its blobs, which is of the same origin. */
+  opaque?: string;
   /** Its owner's storage key (`DomHost.storageKey`), which its caches and,
    *  for a shared worker, which thread it connects to go by: its origin
    *  alone where its owner is first-party. */
@@ -1148,6 +1151,16 @@ const NOT_MODULE_DESTINATIONS = new Set([
   'xslt',
 ]);
 
+/** The attributes of a `<link>` that say what it preloads or prefetches. */
+const LINK_FETCH_ATTRIBUTES = new Set([
+  'rel',
+  'href',
+  'as',
+  'type',
+  'media',
+  'crossorigin',
+]);
+
 /** A request's preload key (HTML 4.6.7.12): what a preload and the request
  *  that consumes it agree on. */
 const preloadKey = (request: PageRequest): string =>
@@ -1397,6 +1410,8 @@ export interface HandleInternals {
   /** And its effect, as a page gave it another or set its keyframes
    *  (`HtmlViewNode.effectAnimation`). */
   effectAnimation(key: number, effect: string): void;
+  /** And a CSS transition's (`HtmlViewNode.effectTransition`). */
+  effectTransition(key: number, effect: string): void;
   /** And an end of its range, as a page's `rangeStart` or `rangeEnd` set
    *  it (`HtmlViewNode.rangeAnimation`). */
   rangeAnimation(key: number, end: boolean, edge: string): void;
@@ -2920,6 +2935,9 @@ function closeShown(shown: HtmlShownNotification | null | undefined): void {
     // a page that has gone cannot hear it did not close
   }
 }
+
+/** `rgb()` and `hsl()` of channels, and not of another colour. */
+const LEGACY_CHANNELS = /^\s*(?:rgb|hsl)a?\(\s*(?!from\s)/i;
 
 /** A colour a canvas is handed, its system colours and `light-dark()`s
  *  made the light scheme's, as a canvas, which is no element, has them. The
@@ -7640,7 +7658,7 @@ export class DomHost {
       if (node.name === 'link') {
         if (this._linksAsked.has(node)) continue;
         this._linksAsked.add(node);
-        this._preloadLink(node);
+        this._preloadLink(node, true);
       } else this._parsedLinks(node.children);
     }
   }
@@ -11153,16 +11171,19 @@ export class DomHost {
       'textAt',
       function (op, a, b, c, d) {
         this.flush();
-        const v = this._seams.viewport();
+        // of the document asked, a frame's by its id
+        const view = this._pointView(Number(d) || 0);
+        if (!view) return '';
+        const { handle, v } = view;
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return '';
         const px = v.left + x * v.zoom;
         const py = v.top + y * v.zoom;
-        const hit = this._handle.elementAt(px, py);
-        const caret = hit && this._caretOn(hit, px, py, c === 'range');
+        const hit = handle.elementAt(px, py);
+        const caret = hit && this._caretOn(handle, hit, px, py, c === 'range');
         if (caret) return `${this.idOf(caret.node)},${caret.offset}`;
-        const at = this._handle.textPointAt?.(px, py);
+        const at = handle.textPointAt?.(px, py);
         return at ? `${this.idOf(at.node)},${at.offset}` : '';
       },
     ],
@@ -12054,6 +12075,25 @@ export class DomHost {
           this._tell(host, { type: 'shadowRoot', target: host });
         }
         return null;
+      },
+    ],
+    // whether a node, or one it is in, is a child of a shadow host that no
+    // slot takes, and so in no flat tree
+    [
+      'unslotted',
+      function (op, a, b, c, d) {
+        let at: AnyNode | null = this._node(a) as AnyNode;
+        for (; at?.parent; at = at.parent as AnyNode) {
+          const { parent } = at;
+          if (
+            isElement(parent as AnyNode) &&
+            shadowRootOf(parent as Element) &&
+            !assignedSlot(at as ChildNode)
+          ) {
+            return true;
+          }
+        }
+        return false;
       },
     ],
     // the slot a node is assigned to (DOM 4.2.2.3), where its tree is
@@ -13341,6 +13381,8 @@ export class DomHost {
           ...init,
           source: typeof b === 'string' ? b : null,
           origin: this._origin(),
+          ...(this.originless &&
+            typeof b === 'string' && { opaque: String(this._token) }),
           storage: this.storageKey(),
           // whatever the facade says of a third party's
           ...(init.shared &&
@@ -13849,9 +13891,13 @@ export class DomHost {
         const value = canvasColorValue(text(a), this._seams.handle);
         const rgba = rgbaOf(value);
         if (!rgba) return '';
-        const form = colorFormText(value);
+        // a legacy colour is one with a `none` in it too, which a canvas
+        // writes as the hex it draws (WPT's canvas/color.window)
+        const form = LEGACY_CHANNELS.test(value) ? null : colorFormText(value);
         if (form) return form;
-        const [r, g, blue] = rgba.slice(0, 3).map((v) => Math.round(v * 255));
+        const [r, g, blue] = rgba
+          .slice(0, 3)
+          .map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255));
         const alpha = Math.round(rgba[3] * 255);
         if (alpha >= 255) {
           return `#${[r, g, blue].map((n) => n.toString(16).padStart(2, '0')).join('')}`;
@@ -14054,7 +14100,8 @@ export class DomHost {
         );
       },
     ],
-    // the page's selection, drawn as the reader's is
+    // the page's selection, drawn as the reader's is, or that of a frame's
+    // document this realm runs, by its id, drawn by the frame's view
     [
       'setDocumentSelection',
       function (op, a, b, c, d) {
@@ -14065,16 +14112,20 @@ export class DomHost {
         const points = text(a)
           ? (JSON.parse(text(a)) as [number, number, number, number])
           : null;
-        this._handle.selectPoints?.(
-          points
-            ? {
-                sc: this._node(points[0]),
-                so: points[1],
-                ec: this._node(points[2]),
-                eo: points[3],
-              }
-            : null,
-        );
+        const at = points && {
+          sc: this._node(points[0]),
+          so: points[1],
+          ec: this._node(points[2]),
+          eo: points[3],
+        };
+        const frame = Number(b) ? this._node(b) : null;
+        if (frame) {
+          const view: (HtmlHandle & Partial<HandleInternals>) | undefined =
+            this._s.drawn.get(frame as Document);
+          view?.selectPoints?.(at);
+          return null;
+        }
+        this._handle.selectPoints?.(at);
         // what the page set is what it has heard of
         this._selectionTold = this._handle.selectionPoints?.()?.key ?? '';
         // and its range, live, is drawn again where it moves (`documentCaret`)
@@ -14088,6 +14139,15 @@ export class DomHost {
     [
       'documentCaret',
       function (op, a, b, c, d) {
+        const frame = Number(b) ? this._node(b) : null;
+        if (frame) {
+          this._frameCarets.set(frame as Document, {
+            range: Number(a) || 0,
+            told: '',
+            view: null,
+          });
+          return null;
+        }
         this._caret = Number(a) || 0;
         // the range drawn is this one where its points are what was drawn,
         // and not a composed range's, from one tree into another
@@ -16577,6 +16637,13 @@ export class DomHost {
       'effectAnimation',
       function (op, a, b, c, d) {
         this._cssView(a)?.effectAnimation?.(Number(a), String(b));
+        return null;
+      },
+    ],
+    [
+      'effectTransition',
+      function (op, a, b, c, d) {
+        this._cssView(a)?.effectTransition?.(Number(a), String(b));
         return null;
       },
     ],
@@ -19647,21 +19714,55 @@ export class DomHost {
           return JSON.stringify(this._clips.append(held.id, bytes));
         }
         const asked = JSON.parse(text(c) || '{}') as Partial<AppendParams>;
-        return JSON.stringify(
-          this._feeds.append(held.id, bytes, {
-            offset: Number(asked.offset) || 0,
-            mode: asked.mode === 'sequence' ? 'sequence' : 'segments',
-            windowStart: Number(asked.windowStart) || 0,
-            windowEnd:
-              asked.windowEnd === null || asked.windowEnd === undefined
-                ? Infinity
-                : Number(asked.windowEnd),
-            time: Number(asked.time) || 0,
-            ...(asked.group !== undefined && {
-              group: asked.group === 'end' ? 'end' : Number(asked.group) || 0,
-            }),
+        const { initData, ...told } = this._feeds.append(held.id, bytes, {
+          offset: Number(asked.offset) || 0,
+          mode: asked.mode === 'sequence' ? 'sequence' : 'segments',
+          windowStart: Number(asked.windowStart) || 0,
+          windowEnd:
+            asked.windowEnd === null || asked.windowEnd === undefined
+              ? Infinity
+              : Number(asked.windowEnd),
+          time: Number(asked.time) || 0,
+          ...(asked.group !== undefined && {
+            group: asked.group === 'end' ? 'end' : Number(asked.group) || 0,
           }),
+        });
+        return JSON.stringify({
+          ...told,
+          ...(initData && {
+            initData: initData.map((d) =>
+              Buffer.from(d.buffer, d.byteOffset, d.byteLength).toString(
+                'base64',
+              ),
+            ),
+          }),
+        });
+      },
+    ],
+    // the keys a media element's `MediaKeys` holds (`eme.ts`), and where its
+    // stream stops for want of one
+    [
+      'mseKeys',
+      function (op, a, b, c, d) {
+        const keys = JSON.parse(text(b) || '[]') as [string, string][];
+        this._feeds.setKeys(
+          this._element(a),
+          new Map(
+            keys
+              .filter(([, key]) => /^[0-9a-f]{32}$/.test(key))
+              .map(([id, key]) => [
+                id,
+                Uint8Array.from(key.match(/../g)!, (h) => parseInt(h, 16)),
+              ]),
+          ),
         );
+        return null;
+      },
+    ],
+    [
+      'mseLocked',
+      function (op, a, b, c, d) {
+        return this._feeds.locked(this._element(a), Number(b) || 0);
       },
     ],
     [
@@ -19990,8 +20091,19 @@ export class DomHost {
         attributeName: name!,
         oldValue,
       });
-      if (target instanceof Element)
+      if (target instanceof Element) {
         this._renderBlocking.changed(target, name!);
+        // a link that comes to name something else fetches that (HTML
+        // 4.6.7.12 to 4.6.7.15, "the appropriate times to fetch and process
+        // this type of link")
+        if (
+          target.name === 'link' &&
+          LINK_FETCH_ATTRIBUTES.has(name!) &&
+          this._inDocument(target)
+        ) {
+          this._preloadLink(target, true);
+        }
+      }
       // a frame's `name` set is its navigable's name (HTML 4.8.5)
       if (
         name === 'name' &&
@@ -21353,6 +21465,7 @@ export class DomHost {
    * the text nearest the point.
    */
   private _caretOn(
+    handle: HtmlHandle & Partial<HandleInternals>,
     el: Element,
     x: number,
     y: number,
@@ -21364,7 +21477,7 @@ export class DomHost {
       (tag === 'input' && CARET_FIELD_TYPES.has(inputType(el)))
     ) {
       if (range) return { node: el, offset: 0 };
-      const offset = this._handle.controlIndexAt?.(el, x, y);
+      const offset = handle.controlIndexAt?.(el, x, y);
       return { node: el, offset: offset ?? 0 };
     }
     if ((tag === 'audio' || tag === 'video') && el.parent) {
@@ -21648,21 +21761,46 @@ export class DomHost {
    *  from the page, and it is read again at each flush, as the highlights
    *  are. A caret in another document than this realm's is none. */
   private _syncCaret(): void {
-    let point: { node: AnyNode; offset: number } | null = null;
-    if (this._caret) {
-      try {
-        const r = this._ranges.get(this._caret);
-        if (r.sc === r.ec && r.so === r.eo && this._inDocument(r.sc)) {
-          point = { node: r.sc, offset: r.so };
-        }
-      } catch {
-        // a range the page has let go of
-      }
+    const point = this._caretOf(this._caret);
+    const at = point && this._inDocument(point.node) ? point : null;
+    const key = at ? `${this.idOf(at.node)},${at.offset}` : '';
+    if (key !== this._caretTold) {
+      this._caretTold = key;
+      this._seams.handle.setCaret?.(at);
     }
-    const key = point ? `${this.idOf(point.node)},${point.offset}` : '';
-    if (key === this._caretTold) return;
-    this._caretTold = key;
-    this._seams.handle.setCaret?.(point);
+    for (const [doc, held] of this._frameCarets) {
+      const view: (HtmlHandle & Partial<HandleInternals>) | undefined =
+        this._s.drawn.get(doc);
+      if (!view) continue;
+      const own = this._caretOf(held.range);
+      const spot = own && shadowIncludingRoot(own.node) === doc ? own : null;
+      const told = spot ? `${this.idOf(spot.node)},${spot.offset}` : '';
+      if (told === held.told && view === held.view) continue;
+      held.told = told;
+      held.view = view;
+      view.setCaret?.(spot);
+    }
+  }
+
+  /** The caret of each frame's document this realm runs, as its live range's
+   *  id, and what its view was last told (`_syncCaret`). */
+  private readonly _frameCarets = new Map<
+    Document,
+    { range: number; told: string; view: HtmlHandle | null }
+  >();
+
+  /** Where a live range is collapsed, or null where it is not or the page
+   *  let go of it. */
+  private _caretOf(range: number): { node: AnyNode; offset: number } | null {
+    if (!range) return null;
+    try {
+      const r = this._ranges.get(range);
+      return r.sc === r.ec && r.so === r.eo
+        ? { node: r.sc, offset: r.so }
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   /** The custom highlights of each document's registry, as `highlights`
@@ -24146,6 +24284,8 @@ export class DomHost {
     if (!old || !this.entries || this._disposed || !this._ids.has(old)) return;
     if (this._initialBlank.has(old) || this._s.realms.has(old)) return;
     this._framesShown.delete(frame);
+    // its caret goes with it, which held the document
+    this._frameCarets.delete(old);
     // what it kept the screen on for goes with it, whatever it says
     this._wakeLetGo(old);
     const swap =
@@ -25728,6 +25868,17 @@ export class DomHost {
     }
   }
 
+  /** What each `<link>` last fetched here (`_preloadLink`). */
+  private readonly _linkFetches = new WeakMap<Element, string>();
+
+  /** A link of the document's response, or of an Early Hints one, that is
+   *  this realm's to fetch and to keep (HTML 4.6.4 and 7.4.6): a
+   *  `modulepreload`, or a preload `as=fetch` or `as=track`, asked for as an
+   *  element's is and told nothing, as no element waits on it. */
+  preloadHeaderLink(el: Element): void {
+    this._preloadLink(el, false, false);
+  }
+
   /**
    * A `<link rel=preload>` or `modulepreload` a page's script put in, of
    * anything but what `<Html>` asks for itself and tells of (`preloadKind`:
@@ -25737,9 +25888,22 @@ export class DomHost {
    * here. A page's loader can wait on it before it puts the script in, as
    * Squoosh's does: with neither told, its editor never loaded.
    */
-  private _preloadLink(el: Element): void {
+  private _preloadLink(
+    el: Element,
+    /** One asked for before, where what it asks for may have changed: the
+     *  same thing is asked for once. */
+    again = false,
+    /** Whether an element waits to hear what it came to. */
+    told = true,
+  ): void {
     const { rel, href } = el.attribs;
     if (!rel || !href || isForeign(el) || preloadKind(el)) return;
+    const asks = (kind: string, url: string): boolean => {
+      const key = `${kind} ${el.attribs.crossorigin ?? '-'} ${url}`;
+      const same = again && this._linkFetches.get(el) === key;
+      this._linkFetches.set(el, key);
+      return !same;
+    };
     const prefetch = /(?:^|\s)prefetch(?:\s|$)/i.test(rel);
     const dictionary = /(?:^|\s)compression-dictionary(?:\s|$)/i.test(rel);
     if (
@@ -25749,9 +25913,9 @@ export class DomHost {
     ) {
       return;
     }
-    const id = this.idOf(el);
+    const id = told ? this.idOf(el) : 0;
     const tell = (type: string) => {
-      if (!this._disposed) this.entries?.call('__fire', [id, type]);
+      if (id && !this._disposed) this.entries?.call('__fire', [id, type]);
     };
     if (dictionary) {
       // a dictionary, fetched for a later response to be coded against
@@ -25762,7 +25926,7 @@ export class DomHost {
       // `load` or `error`. One whose URL does not parse asks for nothing
       // and is told nothing, against its own document's base
       const url = this._resolve(href, el, true);
-      if (!url) return;
+      if (!url || !asks('dictionary', url)) return;
       void this._fetchDictionary(
         url,
         el.attribs.crossorigin,
@@ -25773,18 +25937,22 @@ export class DomHost {
     if (prefetch) {
       // a prefetch is the document's own request, held to its policies and
       // to Mixed Content at each hop as a `fetch` is (HTML 4.6.7.15; Fetch's
-      // destination "", no-cors): it is heard of by its `load` or `error`
-      let url: string;
-      try {
-        url = this._resolve(href);
-      } catch {
-        return;
-      }
+      // destination "", no-cors): it is heard of by its `load` or `error`.
+      // One whose URL does not parse asks for nothing and is told nothing
+      const url = this._resolve(href, null, true);
+      if (!url || !asks('prefetch', url)) return;
       const cors = el.attribs.crossorigin;
       this._timedFetch({
         url,
         method: 'GET',
-        headers: [],
+        // for a navigation as much as for the document, so it asks for what
+        // one does, and says what it is (Fetch 4.5, "HTTP-network-or-cache
+        // fetch": a request of the `prefetch` initiator)
+        headers: [
+          ['accept', DOCUMENT_ACCEPT],
+          ['sec-purpose', 'prefetch'],
+        ],
+        uaHeaders: ['accept', 'sec-purpose'],
         body: null,
         // a potential-CORS request, by its `crossorigin` (HTML 4.6.7.15)
         mode: cors !== undefined ? 'cors' : 'no-cors',
@@ -25798,12 +25966,10 @@ export class DomHost {
         destination: '',
         initiator: 'link',
       }).then(
+        // anything but a network error, a 404 as much as a 200
         (response) => {
           release(response);
-          const { status } = response;
-          tell(
-            status === 0 || (status >= 200 && status < 300) ? 'load' : 'error',
-          );
+          tell('load');
         },
         () => tell('error'),
       );
@@ -25817,12 +25983,11 @@ export class DomHost {
     if (!/(?:^|\s)modulepreload(?:\s|$)/i.test(rel)) {
       const as = hostPreload(el);
       if (!as) return;
-      let url: string;
-      try {
-        url = this._resolve(href);
-      } catch {
-        return;
-      }
+      // nor of a `media` the document's environment does not match
+      const media = el.attribs.media?.trim();
+      if (media && !this._handle.matchMedia(media)) return;
+      const url = this._resolve(href, null, true);
+      if (!url || !asks(as, url)) return;
       const cors = el.attribs.crossorigin;
       const withCredentials =
         cors !== undefined && cors.toLowerCase() === 'use-credentials';
@@ -25845,14 +26010,16 @@ export class DomHost {
           cors === undefined || withCredentials ? 'include' : 'same-origin',
         redirect: 'follow',
         destination: as === 'fetch' ? '' : 'track',
-        initiator: 'link',
+        // a 103's says so (HTML 7.4.6)
+        initiator: EARLY_HINT_LINKS.has(el) ? 'early-hints' : 'link',
       };
       const key = preloadKey(request);
       const made = this._timedFetch(request);
       // where one of the same key is on its way already, this is the one
       // a request takes, and that one's response goes
       this._preloads.get(key)?.then(release, () => {});
-      this._preloads.set(key, made);
+      // a blob URL is read again by what asks for it, with no network
+      if (!/^blob:/i.test(url)) this._preloads.set(key, made);
       made.then(
         (response) => {
           const { status } = response;
@@ -25873,12 +26040,8 @@ export class DomHost {
     }
     // one whose `media` holds nowhere is no preload (`hostPreload`)
     if (sheetConditions(el.attribs.media ?? '') === false) return;
-    let url: string;
-    try {
-      url = this._resolve(href);
-    } catch {
-      return;
-    }
+    const url = this._resolve(href, null, true);
+    if (!url || !asks('module', url)) return;
     // into the realm's module map, where an `import()` of it finds it, and
     // the two are one fetch
     const preload = this.entries?.preloadModule;
@@ -25928,6 +26091,14 @@ export class DomHost {
   /** A request the document makes for a link, timed as a page's `fetch`
    *  is, so the page reads its resource timing entry (`_markTiming`). */
   private _timedFetch(request: PageRequest): Promise<FetchResponse> {
+    // no network has a blob URL: it is what it names as the request is made,
+    // which a page may revoke straight after (Fetch 4.2, "blob")
+    if (/^blob:/i.test(request.url)) {
+      const held = this._blobResponse(request.url);
+      return held
+        ? Promise.resolve(held)
+        : Promise.reject(new TypeError('Failed to fetch'));
+    }
     const clock: ResourceClock = { start: performance.now(), hops: [] };
     return this._fetchFor(request, new AbortController().signal, clock).then(
       (response) => {
@@ -30935,7 +31106,11 @@ export class DomHost {
    */
   private _takePreload(request: PageRequest): Promise<FetchResponse> | null {
     if (!this._preloads.size || request.method !== 'GET') return null;
-    if (request.integrity || request.initiator === 'link') return null;
+    if (request.integrity) return null;
+    // a preload itself takes none
+    if (request.initiator === 'link' || request.initiator === 'early-hints') {
+      return null;
+    }
     const key = preloadKey(request);
     const made = this._preloads.get(key);
     if (!made) return null;

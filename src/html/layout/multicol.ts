@@ -280,6 +280,9 @@ interface Taken {
 }
 
 interface Gathered {
+  /** Where what is gathered starts down the strip: under the rows of columns
+   *  before it, where spanners part them (`layoutRows`). */
+  start: number;
   units: Unit[];
   lines: Map<LineBox, Unit>;
   /** The boxes that go whole. */
@@ -339,7 +342,11 @@ function whole(box: Box, avoiding = true): boolean {
   ) {
     return true;
   }
-  if (avoiding && box.style.breakInside === 'avoid') return true;
+  // — but for a break forced inside it, which nothing it says avoids (CSS
+  // Fragmentation 3, 4.4)
+  if (avoiding && box.style.breakInside === 'avoid' && !forcedWithin(box)) {
+    return true;
+  }
   // size containment makes a box monolithic (CSS Containment 2, 3.1), and
   // a forced break in it is none
   if (contained(box, CONTAIN_SIZE)) return true;
@@ -658,6 +665,30 @@ function space(
 }
 
 /**
+ * Whether a box is the anonymous block around the start of an inline box a
+ * block in it broke, with nothing on its line. A break between the two is
+ * one to avoid: a block in a `<span>` that is all a bordered box holds goes
+ * on to the next column with the border, as one straight in the box does
+ * (CSS Fragmentation 3, 4.1; WPT's css-break/block-in-inline-009). Where no
+ * column holds both, the block goes on without the border.
+ */
+function emptyStart(box: Box, among: readonly Box[]): boolean {
+  if (box.kind !== 'block' || box.el || box.pseudo || box.height > EPS) {
+    return false;
+  }
+  if (!flows(box) || !box.children.some((c) => c.kind === 'inline')) {
+    return false;
+  }
+  const next = among[among.indexOf(box) + 1];
+  if (!next || !BROKEN_BY.has(next) || !flows(next)) return false;
+  let held = false;
+  eachAside(box, () => {
+    held = true;
+  });
+  return !held;
+}
+
+/**
  * The units of a box's content, in the strip, and which box or line each
  * is: a line for each line, a box for each box that goes whole, and the
  * content of any other block in its turn — whose own top edge goes with its
@@ -896,14 +927,16 @@ function gather(
       REPEATED.delete(child);
     }
     const takes = pending && (!beside || child.y >= pendingBelow - EPS);
-    // — and a multicol container's first box's, which it propagates to
-    // the container whatever context that box breaks in (CSS
-    // Fragmentation 3, 3.1.1; WPT's css-multicol/spanner-fragmentation-009)
+    // — and the first box's in one that goes whole, which it propagates to
+    // that box whatever is broken in there (CSS Fragmentation 3, 3.1.1): a
+    // multicol container's (WPT's css-multicol/spanner-fragmentation-009),
+    // and one's `break-inside: avoid` keeps whole (css-break/
+    // break-between-force-000)
     const before =
       takes ||
       (!heading &&
         (forces(child.style.passive['break-before']) ||
-          (!!child.style.columns && startsWithForcedBreak(child))));
+          (keeps(child) && startsWithForcedBreak(child))));
     heading = false;
     if (takes || !beside) {
       pending = false;
@@ -925,19 +958,29 @@ function gather(
       }
       if (
         forces(child.style.passive['break-after']) ||
-        (!!child.style.columns && endsWithForcedBreak(child))
+        (keeps(child) && endsWithForcedBreak(child))
       ) {
         pending = true;
         pendingBelow = Math.max(pendingBelow, child.y + child.height);
       } else if (!beside) pending = false;
       if (shun) unit.avoid = true;
-      shunning = avoids(child.style.passive['break-after']);
+      shunning =
+        avoids(child.style.passive['break-after']) ||
+        emptyStart(child, children);
     };
     // the room clearance set it down by, which is none of its margin
     const clear = CLEARED_FROM.get(child);
     if (clear !== undefined && child.y - clear > EPS) {
       const room = space(clear, child.y, null, into);
       if (!parallel) first ??= room;
+    } else if (!first && !parallel && establishesBFC(child)) {
+      // and the room a formatting context first in the box was set down by,
+      // under a float it does not fit beside: a break falls there, with the
+      // float before it (CSS Fragmentation 3, 4.1's class C; WPT's css-break/
+      // class-c-breakpoint-after-float-003)
+      const at = child.y - Math.max(0, child.marginTop);
+      const under = Math.max(box.contentY, into.start);
+      if (at - under > EPS) first = space(under, at, null, into);
     }
     const tall = into.tall?.has(child) ?? false;
     if (!tall && whole(child)) {
@@ -1619,13 +1662,37 @@ function holdsOne(box: Box): boolean {
   return false;
 }
 
+/** Whether what a box holds makes no unit of its own to say a forced break
+ *  at its start or its end, which the box has to: a multicol container, and
+ *  a box `break-inside: avoid` keeps whole. */
+function keeps(box: Box): boolean {
+  return !!box.style.columns || box.style.breakInside === 'avoid';
+}
+
+/** Whether a break is forced between two boxes a box holds, at any depth:
+ *  one at its start or its end is the box's own to take on. */
+function forcedWithin(box: Box, depth = 0): boolean {
+  if (box.lines?.length || depth > 64) return false;
+  const held = box.children.filter(flows);
+  return held.some(
+    (child, i) =>
+      (i > 0 &&
+        (forces(child.style.passive['break-before']) ||
+          startsWithForcedBreak(child))) ||
+      (i < held.length - 1 &&
+        (forces(child.style.passive['break-after']) ||
+          endsWithForcedBreak(child))) ||
+      (!whole(child, false) && forcedWithin(child, depth + 1)),
+  );
+}
+
 /** Whether a box's content ends with a forced break: a `break-after`
  *  that forces one on its last box in the flow, or on that box's last,
  *  and so on down (CSS Fragmentation 3, 3.1.1). */
 function endsWithForcedBreak(box: Box): boolean {
   let at: Box | undefined = box;
   for (let depth = 0; at && depth < 64; depth += 1) {
-    if (at.lines?.length) return false;
+    if (at.lines?.length || contained(at, CONTAIN_LAYOUT)) return false;
     let last: Box | undefined;
     for (let i = at.children.length - 1; i >= 0 && !last; i -= 1) {
       const c = at.children[i];
@@ -1644,8 +1711,9 @@ function endsWithForcedBreak(box: Box): boolean {
 function startsWithForcedBreak(box: Box): boolean {
   let at: Box | undefined = box;
   for (let depth = 0; at && depth < 64; depth += 1) {
-    // a line comes first
-    if (at.lines?.length) return false;
+    // a line comes first, and a box with layout containment takes none on
+    // (CSS Containment 2, 3.2)
+    if (at.lines?.length || contained(at, CONTAIN_LAYOUT)) return false;
     const first: Box | undefined = at.children.find(
       (c) => flows(c) && c.kind !== 'text' && c.kind !== 'break',
     );
@@ -2007,7 +2075,7 @@ interface Clones {
 /** The most columns content is set in: past it, the rest stays in the
  *  last. A column a fraction of a pixel tall would make one for every such
  *  fraction of a box that can be cut anywhere. */
-const MOST_COLUMNS = 2000;
+const MOST_COLUMNS = 5000;
 
 /**
  * The groups set in columns of a height: each column filled until the next
@@ -2521,6 +2589,33 @@ function fill(
       const from = goesOn ? columnTop : group.top;
       const bottom = columnTop + height;
       const foot = bottom - drop(i, true, bottom);
+      // — but a pixel of it at least in each column, where the edges a
+      // break clones leave no room for it, or it would go on without end
+      // (WPT's css-multicol/multicol-zero-height-003)
+      const end = bottom - foot;
+      const start = goesOn
+        ? tops[tops.length - 1]
+        : from +
+          (clones && end > 0
+            ? clones.start(i, true, from) - clones.start(i, false, from)
+            : 0);
+      if (
+        fixed &&
+        foot - start < 1 - EPS &&
+        // where it starts in the column, and not under a margin past its foot
+        (goesOn || group.top < bottom - EPS) &&
+        (goesOn || i === head || bare(i, true))
+      ) {
+        over = true;
+        if (group.bottom - end - start > 1 + EPS) {
+          hang[starts.length - 1] = start + 1;
+          next(i, start + 1, true, start + 1 + end);
+        } else {
+          i += 1;
+          goesOn = false;
+        }
+        continue;
+      }
       if (foot - from > EPS) next(i, foot, true, bottom);
       else next(shunned(i), groups[shunned(i)].top, false);
       continue;
@@ -2677,10 +2772,32 @@ function fill(
 }
 
 /** The lines of a block that a line is among, in order: the groups about
- *  it that are lines of its block, past the room between them. */
+ *  it that are lines of its block, past the room between them — and those of
+ *  the paragraph it is of, where a block in an inline box broke that
+ *  (`brokenParagraph`), past the blocks. */
 function linesAbout(groups: Group[], i: number): number[] {
   const block = groups[i].block;
   const run = [i];
+  const pieces = block && brokenParagraph(block);
+  if (pieces) {
+    let at = block;
+    for (let k = i - 1; k >= 0; k -= 1) {
+      const { block: of, sliced } = groups[k];
+      if (of && pieces.includes(of)) {
+        at = of;
+        if (!sliced) run.unshift(k);
+      } else if (at === pieces[0]) break;
+    }
+    at = block;
+    for (let k = i + 1; k < groups.length; k += 1) {
+      const { block: of, sliced } = groups[k];
+      if (of && pieces.includes(of)) {
+        at = of;
+        if (!sliced) run.push(k);
+      } else if (at === pieces[pieces.length - 1]) break;
+    }
+    return run;
+  }
   for (let k = i - 1; k >= 0 && groups[k].block === block; k -= 1) {
     if (!groups[k].sliced) run.unshift(k);
   }
@@ -2688,6 +2805,36 @@ function linesAbout(groups: Group[], i: number): number[] {
     if (!groups[k].sliced) run.push(k);
   }
   return run;
+}
+
+/**
+ * The anonymous blocks the lines of one paragraph are in, in order, where a
+ * block in an inline box broke it in two or more (CSS 2.1 9.2.1.1); null for
+ * a block that is no piece of one. Its lines are one paragraph's to
+ * `orphans` and `widows`, as Blink and Gecko count them: one line after the
+ * block, at a column's foot, has the ones before it for company. Counted a
+ * piece at a time, both lines after it went to the next column (WPT's
+ * css-position/position-absolute-in-inline-007b).
+ */
+function brokenParagraph(block: Box): Box[] | null {
+  const siblings = block.parent?.children;
+  if (block.el || block.pseudo || !siblings) return null;
+  const pieces = [block];
+  const at = siblings.indexOf(block);
+  for (const step of [-1, 1]) {
+    let past = false;
+    for (let i = at + step; i >= 0 && i < siblings.length; i += step) {
+      const next = siblings[i];
+      if (next.outOfFlow) continue;
+      if (BROKEN_BY.has(next)) past = true;
+      else if (past && !next.el && !next.pseudo && next.lines?.length) {
+        past = false;
+        if (step < 0) pieces.unshift(next);
+        else pieces.push(next);
+      } else break;
+    }
+  }
+  return pieces.length > 1 ? pieces : null;
 }
 
 /**
@@ -2827,6 +2974,7 @@ export function layoutColumns(
   ROWS_CUT.delete(box);
   const gatherAll = (tall?: Set<Box>): Gathered => {
     const into: Gathered = {
+      start: from,
       units: [],
       lines: new Map(),
       boxes: new Map(),
@@ -2887,13 +3035,28 @@ export function layoutColumns(
       ? outer.base +
         (Math.floor((y - outer.base + EPS) / outer.height) + 1) * outer.height
       : Infinity;
+  // — less the edges a break in it clones (CSS Fragmentation 3, 5.4), which
+  // each of its pieces keeps at its foot, and at its head from the second on:
+  // down the strip its rows follow one another with no room for them, as a
+  // box the columns about it cut takes none for its own (`Clones`; WPT's
+  // css-multicol/multicol-breaking-004)
+  const cloning = outer !== null && box.style.boxDecorationBreak === 'clone';
+  const clonedHead = cloning ? box.borderTop + box.padTop : 0;
+  const clonedFoot = cloning ? box.borderBottom + box.padBottom : 0;
+  /** Where a row that starts at a point down the strip is cut. */
+  const cutAt = (y: number): number => {
+    if (!outer || !(clonedHead + clonedFoot > EPS)) return outerEnd(y);
+    const each = Math.max(1, outer.height - clonedHead - clonedFoot);
+    const first = outerEnd(top) - clonedFoot;
+    return first + Math.max(0, Math.floor((y - first + EPS) / each) + 1) * each;
+  };
   const ownBottom = !grid && Number.isFinite(limit) ? top + limit : Infinity;
   let nested =
     outer !== null &&
     cutAbout(box, outer.box) &&
     (grid
       ? Number.isFinite(grid.height)
-      : !Number.isFinite(limit) || ownBottom > outerEnd(top) + EPS);
+      : !Number.isFinite(limit) || ownBottom > cutAt(top) + EPS);
   // the rows of boxes side by side are set a lane at a time (`Parallel`),
   // but where a break clones edges or repeats a table's header, or the
   // columns are in rows of their own heights: those set a row as one
@@ -3023,7 +3186,7 @@ export function layoutColumns(
     const sizes: number[] = [];
     /** Where the outer column a point down the strip is in ends, for a
      *  container the columns about it cut. */
-    const rowEnd = (y: number): number => (nested ? outerEnd(y) : Infinity);
+    const rowEnd = (y: number): number => (nested ? cutAt(y) : Infinity);
     // the last row there is: the one the container's own height ends in,
     // past which its columns go on in that row beyond its edge, as they
     // do in one that is not cut (8.2)
@@ -3234,7 +3397,7 @@ export function layoutColumns(
     reach = groups.length ? rowTop(end) + foot - top : 0;
     // cut where the outer columns end wherever its rows reach past the first
     // one's foot, or its own height does, whatever its content fills
-    if (nested && (end > 0 || ownBottom > outerEnd(top) + EPS)) {
+    if (nested && (end > 0 || ownBottom > cutAt(top) + EPS)) {
       NESTED_ROWS.add(box);
     } else NESTED_ROWS.delete(box);
     if (nested) ROWS_CUT.add(box);
@@ -3324,8 +3487,20 @@ export function layoutColumns(
     )
   ) {
     height = Number.isFinite(limit) ? limit : strip;
-    columnHeight = height;
     filled = fill(groups, from, height, height >= limit, clones?.edges);
+    // where nothing limits them, only forced breaks part the content, and
+    // the columns are as tall as the tallest of what they part it into,
+    // not as all of it (WPT's css-multicol/multicol-fill-auto-004)
+    if (!Number.isFinite(limit) && filled.starts.length > 1) {
+      const { tops } = filled;
+      height = 0;
+      for (let c = 0; c < tops.length; c += 1) {
+        const end = c + 1 < tops.length ? tops[c + 1] : from + strip;
+        height = Math.max(height, end - tops[c]);
+      }
+      filled = fill(groups, from, height, true, clones?.edges);
+    }
+    columnHeight = height;
     // a container with a `max-height` and less than a column of content
     // is as tall as its content
     if (filled.starts.length === 1) {
@@ -3508,7 +3683,10 @@ export function layoutColumns(
   // — and nothing that overflows a box ending it sooner for the breaks
   // runs on past the first column, which is cut into the columns after
   // (`place`)
+  // — and only where the first column is where the content was laid out:
+  // right to left it is the one at the right
   if (
+    left(0) === 0 &&
     from === top &&
     topOf(0) === top &&
     !done.trims[0] &&

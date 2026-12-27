@@ -15,6 +15,7 @@ import {
   render,
   renderWithBytes,
   view,
+  solidPng,
 } from './harness.js';
 import type { LaidBox, PaintOp } from './harness.js';
 
@@ -1950,6 +1951,115 @@ test("cells aligned on the baseline hang their first lines from the row's", asyn
   assert.strictEqual(a.y, t.y + 40, 'the padded cell sets the baseline');
   assert.strictEqual(b.y, a.y, 'and the other hangs from it');
 });
+
+test("a cell's height takes its padding in where the document is in quirks mode", async () => {
+  // the table cell height box sizing quirk (Quirks Mode Standard 3): a page
+  // or a mail with no doctype gives a `<td height="40">` 40 pixels, padding
+  // and all, where it came out taller by it (WPT's css-tables/tentative/
+  // table-quirks)
+  const page =
+    '<html><head><style>body{margin:0}table{border-spacing:0}td{padding:10px;' +
+    'border:0}td div{width:10px;height:5px}</style></head><body>' +
+    '<table id="t"><tr><td id="a" height="40"><div></div></td></tr>' +
+    '<tr><td id="b" style="height:60px;box-sizing:content-box"><div></div></td></tr>' +
+    '<tr><td id="c" style="height:60px;box-sizing:border-box"><div></div></td></tr>' +
+    // no shorter than what it holds
+    '<tr><td id="d" height="10"><div></div></td></tr>' +
+    // and what takes a percentage of it takes it of what the padding leaves
+    '<tr><td id="e" height="50"><div id="p" style="height:100%"></div></td></tr>' +
+    '</table></body></html>';
+  const heights = async (doctype: string) => {
+    const { node, result } = await render(doctype + page, 400, {
+      scripting: true,
+    });
+    const el = view(node);
+    const out = ['a', 'b', 'c', 'd', 'e', 'p', 't'].map(
+      (id) => boxOf(el, id).height,
+    );
+    result.unmount();
+    return out;
+  };
+  assert.deepStrictEqual(await heights(''), [40, 60, 60, 25, 50, 30, 235]);
+  assert.deepStrictEqual(
+    await heights('<!doctype html>'),
+    [60, 80, 60, 30, 70, 50, 300],
+  );
+});
+
+test('a cell of no width is as wide as the images side by side in it where the document is in quirks mode', async () => {
+  // the table cell width calculation quirk (Quirks Mode Standard 3), for a
+  // picture sliced into pieces: they were stacked in a table set narrower
+  // (WPT's css-tables/tentative/table-quirks)
+  const img = '<img src="a.png" style="width:50px;height:20px">';
+  const cells: [string, string, number][] = [
+    ['a', img.repeat(5), 250],
+    // a space between two is a place to break, as is a cell's own width
+    ['b', `${img}${img} ${img}${img}`, 100],
+    // and what inline boxes they are in is no matter
+    ['c', `<b>${img}</b><i style="padding-left:5px">${img}</i>`, 105],
+  ];
+  const page =
+    '<html><head><style>body{margin:0;font-size:0}table{border-spacing:0;' +
+    'width:20px}td{padding:0}</style></head><body>' +
+    cells
+      .map(
+        ([id, html]) => `<table><tr><td id="${id}">${html}</td></tr></table>`,
+      )
+      .join('') +
+    `<table><tr><td id="w" style="width:20px">${img.repeat(2)}</td></tr></table>` +
+    '</body></html>';
+  const png = solidPng(4, 4, [255, 0, 0]);
+  const widths = async (doctype: string) => {
+    const { node, result } = await render(doctype + page, 400, {
+      scripting: true,
+      onResource: ({ kind }: { kind: string }) =>
+        kind === 'image' ? { kind, bytes: png } : null,
+    });
+    await act();
+    const el = view(node);
+    const out = [...cells.map(([id]) => id), 'w'].map(
+      (id) => boxOf(el, id).width,
+    );
+    result.unmount();
+    return out;
+  };
+  assert.deepStrictEqual(await widths(''), [250, 100, 105, 50]);
+  assert.deepStrictEqual(await widths('<!doctype html>'), [50, 50, 55, 50]);
+});
+
+metric(
+  'an inline table whose first row has no cells stands on the line by the top of that row',
+  async () => {
+    // its row gives a baseline whether or not a cell is in it (CSS 2.1
+    // 17.5.3): the table stood by its bottom edge, or by a later row's cell
+    // (WPT's css-tables/tentative/baseline-table)
+    const cases: [string, number][] = [
+      ['<tr></tr>', 15],
+      ['<tr></tr><tr><td>x</td></tr>', 15],
+      ['<tr style="height:20px"></tr><tr></tr>', 15],
+      ['<tr style="height:20px"></tr><tr><td>x</td></tr>', 15],
+      // with no row it is the table's bottom edge
+      ['<tbody></tbody>', 30],
+    ];
+    const { node } = await render(
+      '<style>body{margin:0;font:10px/1 sans-serif}table{display:inline-table;' +
+        'border:15px solid;border-spacing:0}td{padding:0}' +
+        // an empty inline block sits on the line by its bottom edge
+        'i{display:inline-block;width:10px;height:100px}</style>' +
+        cases
+          .map(
+            ([rows], n) =>
+              `<div><i id="i${n}"></i><table id="t${n}">${rows}</table></div>`,
+          )
+          .join(''),
+    );
+    const el = view(node);
+    cases.forEach(([rows, above], n) => {
+      const line = boxOf(el, `i${n}`).y + 100;
+      assert.strictEqual(line - boxOf(el, `t${n}`).y, above, rows);
+    });
+  },
+);
 
 test('a height a cell on the baseline sets is a least one, not room under its lift', async () => {
   // CSS 2.1 17.5.3: a cell's height "does not increase the height of the

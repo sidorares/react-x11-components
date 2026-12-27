@@ -31,6 +31,7 @@ import type {
   ConsoleProperty,
   ConsoleResult,
   ConsoleValue,
+  DocumentFetches,
   RemoteAsk,
 } from './scripted.js';
 import type { Element } from 'domhandler';
@@ -85,6 +86,7 @@ import {
 import { serverTimingOf } from '../resource-timing.js';
 import type { ResourceClock } from '../resource-timing.js';
 import { integrityMatches } from './integrity.js';
+import { readDataUrl } from '../network.js';
 import { PageWorkers } from './workers.js';
 import { registryOf } from './sw-registry.js';
 import type { ServiceClient } from './sw-registry.js';
@@ -180,6 +182,9 @@ export interface ScriptsOptions extends Omit<
      *  script its response names none for is decoded in
      *  (`HtmlScripts.load`). */
     encoding?: string,
+    /** What the document it is in fetches with, where that is not the
+     *  page's: a frame's (`DocumentFetches`). */
+    by?: DocumentFetches,
   ): Promise<LoadedScript | null>;
   /** The headers of the response the document came in
    *  (`HtmlScripts.headers`). */
@@ -1094,6 +1099,11 @@ export class ScriptRunner {
     return out;
   }
 
+  /** The realm that runs a frame's document, whichever view of it is up. */
+  realmOf(document: Document): ScriptRunner | null {
+    return this._seats.get(document)?.runner ?? null;
+  }
+
   /** The realm of a frame of this document, by its id here. */
   frameRealm(id: number): ScriptRunner | null {
     const document = this.host.frameDocumentAt(id);
@@ -1288,6 +1298,19 @@ export class ScriptRunner {
       if (!this.host.csp.request({ url: request.url, destination })) {
         throw new TypeError('Failed to fetch');
       }
+    }
+    // no network has a `data:` URL, which a worker's module may import
+    if (/^data:/i.test(request.url)) {
+      const read = readDataUrl(request.url);
+      if (!read) throw new TypeError('Failed to fetch');
+      return {
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', read.type]],
+        body: new TextDecoder().decode(read.bytes),
+      };
     }
     if (id !== undefined && this._crossSiteWorkers.has(id)) {
       request = { ...request, sameSiteCookies: 'none' };

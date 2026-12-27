@@ -7,7 +7,7 @@
 
 import type { Element } from 'domhandler';
 import { shadowRootAround } from './dom.js';
-import { AnimationTimeline } from './css/timeline.js';
+import { AnimationTimeline, type Running } from './css/timeline.js';
 import { readIdent } from './css/parse.js';
 import { timingAt } from './css/animation.js';
 import type { ComputedStyle } from './css/style.js';
@@ -64,6 +64,10 @@ export interface OldImage extends Placement {
   inkY: number;
   inkWidth: number;
   inkHeight: number;
+  /** Where its element drew, from its corner, before its own transform:
+   *  what the image reaches past its box, where the ink above has room for
+   *  the transform as well. Null for the root's. */
+  reach?: { x: number; y: number; width: number; height: number } | null;
   /** Whether a frame of another origin is in it, whose pixels no filter
    *  naming an SVG `<filter>` is run over. */
   foreign?: boolean;
@@ -221,6 +225,13 @@ export function capturedAsNew(el: Element | null | undefined): boolean {
   return !!el && CAPTURED_NEW.has(el);
 }
 
+/** A picture of a box, and where its corner is from the box's. */
+export interface HeldPicture {
+  surface: SurfaceLike;
+  inkX: number;
+  inkY: number;
+}
+
 export class ViewTransitionRun {
   /** The element it was started on (CSS View Transitions 2, 2.2), whose
    *  subtree its names are found in and whose box its tree is hung in; null
@@ -232,6 +243,9 @@ export class ViewTransitionRun {
   /** Its old state captured and its update not yet done, or its tree
    *  drawn. */
   phase: 'old' | 'live' = 'old';
+  /** Its scope as it was captured, all it holds in it, which is drawn in
+   *  its place until its new state is (`PaintOptions.held`). */
+  shown: HeldPicture | null = null;
   /** The timer for its tree's next frame. */
   timer: unknown = null;
   /** Its names, in the order its groups are drawn: the old state's in
@@ -296,6 +310,8 @@ export class ViewTransitionRun {
 
   dispose(): void {
     this.release();
+    this.shown?.surface.destroy?.();
+    this.shown = null;
     for (const entry of this.entries.values()) {
       entry.old?.surface?.destroy?.();
     }
@@ -375,11 +391,18 @@ export function captureClasses(
  * `Infinity` where one is paused or runs for ever — a transition is over
  * only once all of them are (CSS View Transitions 1, 7.9).
  */
-export function animationsEnd(style: ComputedStyle): number {
+export function animationsEnd(
+  style: ComputedStyle,
+  /** Its runs, in the order of its `animation-name` list. */
+  runs: readonly (Running | null)[] | null = null,
+): number {
   const lists = style.animations;
   let end = 0;
   lists.names.forEach((name, i) => {
     if (name === null) return;
+    // one a page moved, played, paused or cancelled is the page's to say
+    // (`scriptedTransition`): where it is, at what rate and which way
+    if (runs?.[i]?.pageSought || runs?.[i]?.pageCancelled) return;
     if (lists.playStates[i % lists.playStates.length] === 'paused') {
       end = Infinity;
       return;

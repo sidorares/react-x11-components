@@ -44,6 +44,7 @@ import {
   CONTAIN_PAINT,
   CONTAIN_SIZE,
   CONTAIN_STYLE,
+  SCOPE_READS,
   computedOverflowOf,
   flexWrapText,
   fontVariantPartText,
@@ -1096,7 +1097,12 @@ function display(style: ComputedStyle): string {
     return style.display === 'list-item' ? 'flow-root list-item' : 'flow-root';
   }
   if (style.webkitBox === 'block') return '-webkit-box';
-  if (style.webkitBox === 'inline') return '-webkit-inline-box';
+  if (style.webkitBox === 'inline') {
+    // a line clamp makes it an inline block, and being floated or positioned
+    // the block kind of whichever it is
+    if (style.display === 'inline-flex') return '-webkit-inline-box';
+    return style.display === 'flex' ? '-webkit-box' : style.display;
+  }
   if (style.rubyKind === 'ruby') {
     return style.display === 'block' ? 'block ruby' : 'ruby';
   }
@@ -1709,13 +1715,13 @@ function cssomAt(
     'content-visibility': style.contentVisibility,
     'container-name': style.containerName || 'none',
     'contain-intrinsic-width': intrinsicSizeText(
-      style.containIntrinsicAutoWidth,
-      style.containIntrinsicWidth,
+      (SCOPE_READS.get(style) ?? style).containIntrinsicAutoWidth,
+      (SCOPE_READS.get(style) ?? style).containIntrinsicWidth,
       scale,
     ),
     'contain-intrinsic-height': intrinsicSizeText(
-      style.containIntrinsicAutoHeight,
-      style.containIntrinsicHeight,
+      (SCOPE_READS.get(style) ?? style).containIntrinsicAutoHeight,
+      (SCOPE_READS.get(style) ?? style).containIntrinsicHeight,
       scale,
     ),
     'container-type': containerTypeText(style),
@@ -1754,7 +1760,7 @@ function cssomAt(
     'view-transition-name': style.viewTransitionName,
     'view-transition-class': style.viewTransitionClass,
     'view-transition-scope': style.viewTransitionScope,
-    'view-transition-group': style.viewTransitionGroup,
+    'view-transition-group': style.viewTransitionGroup || 'normal',
     color: cssomColor(color, style.colorSource, color, style.colorSource),
     'color-scheme': style.colorSchemeKeywords,
     'background-color': cssomColor(
@@ -1973,7 +1979,8 @@ function cssomAt(
   );
   out['text-box-trim'] = style.textBoxTrim;
   out['text-box-edge'] = style.textBoxEdge;
-  out.contain = containText(style.contain & ~style.containFromVisibility);
+  const said = SCOPE_READS.get(style) ?? style;
+  out.contain = containText(said.contain & ~said.containFromVisibility);
   // each shadow as Chrome writes it, its colour first and `inset` last
   out['box-shadow'] = style.boxShadow
     ? style.boxShadow

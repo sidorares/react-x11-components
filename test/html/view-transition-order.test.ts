@@ -8,7 +8,7 @@
 // hold the rest.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import { act, cleanup } from 'react-x11/test';
+import { act, cleanup, waitFor } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
@@ -540,5 +540,258 @@ test("a dialog's ::backdrop with a name of its own is captured, and drawn by its
   await page.until('ready');
   assert.equal(await colourAt(page, 120, 20), '#808080');
   assert.equal(await colourAt(page, 20, 20), '#00ff00');
+  page.result.unmount();
+});
+
+/** Waits until a window point is of a colour, as `#rrggbb`. */
+async function becomes(
+  page: Awaited<ReturnType<typeof scriptedPage>>,
+  x: number,
+  y: number,
+  colour: string,
+): Promise<void> {
+  await waitFor(async () => {
+    const d = await pixelsIn(page.result.ctx, { x, y, width: 1, height: 1 });
+    const at = [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0'));
+    assert.equal('#' + at.join(''), colour, `at ${x}, ${y}`);
+  });
+}
+
+/** What a page of scoped transitions logs, once it has said `over`. */
+async function scopedLog(html: string): Promise<string[]> {
+  const page = await scriptedPage(html);
+  await page.until('over');
+  const said = page.logs
+    .map((l) => l.replace(/^log: /, ''))
+    .filter((l) => l !== 'over');
+  page.result.unmount();
+  return said;
+}
+
+test("a transition's scope is captured as root where no rule names it", async () => {
+  assert.deepEqual(
+    await scopedLog(
+      `<style>
+         div { width: 20px; height: 20px }
+         #said { view-transition-name: none }
+         #own { view-transition-name: mine }
+         ::view-transition-group(*) { animation-play-state: paused }
+       </style>
+       <div id="plain"></div><div id="said"></div><div id="own"></div>
+       <script>
+         onload = async function () {
+           for (const id of ['plain', 'said', 'own']) {
+             const el = document.getElementById(id);
+             const t = el.startViewTransition();
+             await t.ready;
+             const names = el.getAnimations({ subtree: true })
+               .map((a) => a.effect.pseudoElement)
+               .filter((n) => n.includes('group'));
+             console.log(id + ' ' + names.join());
+             t.skipTransition();
+             await t.finished;
+           }
+           console.log('over');
+         };
+       </script>`,
+    ),
+    [
+      'plain ::view-transition-group(root)',
+      'said ',
+      'own ::view-transition-group(mine)',
+    ],
+  );
+});
+
+test("a transition's scope keeps its size while its update runs, which its style does not say", async () => {
+  assert.deepEqual(
+    await scopedLog(
+      `<style>
+         #scope { display: inline-block; padding: 10px; border: 5px solid }
+         #child { width: 60px; height: 30px }
+       </style>
+       <div id="scope"><div id="child"></div></div>
+       <script>
+         onload = async function () {
+           const box = () => {
+             const r = scope.getBoundingClientRect();
+             return r.width + 'x' + r.height;
+           };
+           const t = scope.startViewTransition(() => {
+             child.style.width = '100px';
+             const s = getComputedStyle(scope);
+             console.log(box() + ' ' + s.contain + ' ' + s.containIntrinsicSize);
+           });
+           await t.ready;
+           console.log(box());
+           console.log('over');
+         };
+       </script>`,
+    ),
+    ['90x60 none none', '130x60'],
+  );
+});
+
+test('a scoped transition is skipped where its scope has no box, or another draws what it names', async () => {
+  assert.deepEqual(
+    await scopedLog(
+      `<style>
+         div { width: 20px; height: 20px }
+         #in { view-transition-name: foo }
+         ::view-transition-group(*) { animation-play-state: paused }
+       </style>
+       <div id="gone"></div><div id="out"><div id="in"></div></div>
+       <script>
+         onload = async function () {
+           const how = (p) => p.then(() => 'ready', (e) => e.name);
+           const t = gone.startViewTransition(() => {
+             gone.style.display = 'none';
+           });
+           console.log(await how(t.ready));
+           await t.finished;
+           const first = document.startViewTransition();
+           await first.ready;
+           console.log(await how(out.startViewTransition().ready));
+           console.log('over');
+         };
+       </script>`,
+    ),
+    ['InvalidStateError', 'InvalidStateError'],
+  );
+});
+
+test("a page that finishes or cancels one scope's animations ends its transition alone", async () => {
+  assert.deepEqual(
+    await scopedLog(
+      `<style>
+         div { width: 20px; height: 20px }
+         ::view-transition-group(*), ::view-transition-old(*) { animation: unset }
+         ::view-transition-new(*) { animation: hold 1s paused }
+         @keyframes hold { from { opacity: 0.5 } }
+       </style>
+       <div id="a"></div><div id="b"></div>
+       <script>
+         onload = async function () {
+           for (const how of ['finish', 'cancel']) {
+             const one = a.startViewTransition();
+             const two = b.startViewTransition();
+             await Promise.all([one.ready, two.ready]);
+             document.getAnimations()
+               .filter((x) => x.effect.target === a)
+               .forEach((x) => x[how]());
+             await one.finished;
+             console.log(how + ' ' + document.getAnimations()
+               .map((x) => x.effect.target.id).join());
+             two.skipTransition();
+             await two.finished;
+           }
+           console.log('over');
+         };
+       </script>`,
+    ),
+    ['finish b', 'cancel b'],
+  );
+});
+
+test('a group is styled by whether it is the only one', async () => {
+  assert.deepEqual(
+    await scopedLog(
+      `<style>
+         #scope, #part { width: 20px; height: 20px }
+         ::view-transition-group(*) { animation-play-state: paused }
+         ::view-transition-group(root):not(:only-child) { top: 7px }
+         ::view-transition-group(root):only-child { top: 3px }
+       </style>
+       <div id="scope"><div id="part"></div></div>
+       <script>
+         onload = async function () {
+           for (const name of ['none', 'part']) {
+             part.style.viewTransitionName = name;
+             const t = scope.startViewTransition();
+             await t.ready;
+             console.log(
+               getComputedStyle(scope, '::view-transition-group(root)').top);
+             t.skipTransition();
+             await t.finished;
+           }
+           console.log('over');
+         };
+       </script>`,
+    ),
+    ['3px', '7px'],
+  );
+});
+
+test('a transition draws its scope as it was while its update runs', async () => {
+  const page = await scriptedPage(
+    `<style>
+       body { margin: 0 }
+       #scope { width: 40px; height: 40px; background: #00ff00 }
+       #scope.after { background: #ff0000 }
+     </style>
+     <div id="scope"></div><div id="next" style="width: 40px; height: 40px"></div>
+     <script>
+       onload = function () {
+         scope.startViewTransition(() => new Promise(() => {
+           scope.className = 'after';
+           next.style.background = '#ffff00';
+           console.log('updated');
+         }));
+       };
+     </script>`,
+  );
+  await page.until('updated');
+  // what is beside it is the update's, and it is not
+  await becomes(page, 20, 60, '#ffff00');
+  await becomes(page, 20, 20, '#00ff00');
+  page.result.unmount();
+});
+
+test("a scope's tree is neither scrolled nor cut by the scope", async () => {
+  const page = await scriptedPage(
+    `<style>
+       body { margin: 0 }
+       #scope { width: 60px; height: 60px; overflow: auto; scrollbar-width: none }
+       #part { width: 200px; height: 200px }
+       #scope::view-transition { background: #0000ff; right: -40px }
+       #scope::view-transition-group(*) { animation-play-state: paused; opacity: 0 }
+     </style>
+     <div id="scope">text<div id="part"></div></div>
+     <script>
+       onload = function () {
+         scope.scrollTo(30, 30);
+         scope.startViewTransition().ready.then(() => console.log('ready'));
+       };
+     </script>`,
+  );
+  await page.until('ready');
+  await becomes(page, 2, 2, '#0000ff');
+  await becomes(page, 90, 50, '#0000ff');
+  page.result.unmount();
+});
+
+test('a transition inside the scope of another is drawn in its pictures', async () => {
+  const page = await scriptedPage(
+    `<style>
+       body { margin: 0 }
+       #outer { width: 100px; height: 100px; position: relative }
+       #inner { width: 30px; height: 30px; border: 5px solid #ff0000;
+                position: absolute; left: 20px; top: 20px }
+       #inner::view-transition { background: #0000ff }
+       ::view-transition-group(*) { animation-play-state: paused }
+     </style>
+     <div id="outer"><div id="inner"></div></div>
+     <script>
+       onload = async function () {
+         await inner.startViewTransition().ready;
+         await outer.startViewTransition().ready;
+         console.log('ready');
+       };
+     </script>`,
+  );
+  await page.until('ready');
+  // the inner one's tree, and its picture of the border, in the outer's
+  await becomes(page, 40, 40, '#0000ff');
+  await becomes(page, 22, 40, '#ff0000');
   page.result.unmount();
 });

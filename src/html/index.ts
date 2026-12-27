@@ -1921,6 +1921,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     cssEventsHeard: props._cssEventsHeard,
     onSnapsOwed: props._onSnapsOwed,
     onImage: imageTold ? handleImage : undefined,
+    onHeaderLink: props._onHeaderLink,
     canvasImage: props.canvasImage,
     canvasOpaque: props.canvasOpaque,
     canvasLayer: props.canvasLayer,
@@ -1941,11 +1942,20 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onLayout: lifecycle.onLayout,
     onSheet: onDomEvent ? handleSheet : undefined,
     batched: props._batched,
+    takesPreload: props._takesPreload,
     parserCustom: props._parserCustom,
     ref: viewRef as React.Ref<unknown>,
     // grown with the component, where an application grows it: the root's
     // background covers the whole of it, as a page's covers the window
-    style: { alignSelf: 'stretch', flexGrow: 1 },
+    style: {
+      alignSelf: 'stretch',
+      flexGrow: 1,
+      // and what it draws past its width is under the pointer too: the
+      // element is no wider than the pane, so once the pane was scrolled
+      // across by more than that, no wheel and no press in it was the
+      // document's. The pane cuts what this reaches past the document
+      ...(scrollReach > 0 ? { hitSlop: { right: scrollReach } } : null),
+    },
   };
 
   const children: ReactNode[] = [
@@ -2395,6 +2405,8 @@ export function makeHtmlHandle(
     timeAnimation: (key, timing) => nodeRef.current?.timeAnimation(key, timing),
     effectAnimation: (key, effect) =>
       nodeRef.current?.effectAnimation(key, effect),
+    effectTransition: (key, effect) =>
+      nodeRef.current?.effectTransition(key, effect),
     rangeAnimation: (key, end, edge) =>
       nodeRef.current?.rangeAnimation(key, end, edge),
     timelineAnimation: (key, kind, el, axis) =>

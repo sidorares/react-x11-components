@@ -4697,6 +4697,7 @@ function setsFonts(line: ComputedStyle, block: ComputedStyle): boolean {
     line.fontFeatureSettings !== block.fontFeatureSettings ||
     line.fontVariantEastAsian !== block.fontVariantEastAsian ||
     line.fontAlternateFeatures !== block.fontAlternateFeatures ||
+    line.fontPalette !== block.fontPalette ||
     line.textTransform !== block.textTransform
   );
 }
@@ -5994,7 +5995,9 @@ function layoutBoxAt(
         box,
         columns,
         withFloats,
-        columnLimit(box),
+        // columns are a pixel tall at least, as Blink makes them, whatever
+        // the container's height (WPT's css-multicol/multicol-zero-height-001)
+        Math.max(1, columnLimit(box)),
         box.contentY,
         false,
         undefined,
@@ -7978,7 +7981,22 @@ function specifiedHeight(box: Box): number | null {
       ? outer
       : Math.max(0, outer - box.setExtraY);
   }
+  if (quirkHeights.any && box.kind === 'table-cell') {
+    const quirk = quirkCellHeight(box);
+    if (quirk !== null) return quirk;
+  }
   return resolveOrNull(style.height, box.percentHeightBase);
+}
+
+/** The table cell height box sizing quirk (Quirks Mode Standard 3): a cell's
+ *  length `height` is its border box's in a quirks-mode document, whatever
+ *  its `box-sizing`, as pages and mail written without a doctype have it.
+ *  So a content box's is that less its padding and border; null for a cell
+ *  the quirk changes nothing of. */
+function quirkCellHeight(box: Box): number | null {
+  const { height, boxSizing } = box.style;
+  if (typeof height !== 'number' || boxSizing === 'border-box') return null;
+  return Math.max(0, height - box.setExtraY);
 }
 
 /** Where an absolutely positioned box's `stretch` height starts in its
@@ -15552,6 +15570,19 @@ function startsOutOfFlow(inline: Box): boolean {
   return false;
 }
 
+/** How far columns moved a line of `block` from where the strip had it: by
+ *  itself, where they cut the block, or with the block, which they moved
+ *  whole to a later column and noted no line of. */
+function columnShiftOf(
+  line: LineBox,
+  block: Box,
+): { dx: number; dy: number } | undefined {
+  const own = stripShiftOf(line);
+  if (own) return own;
+  const strip = stripOf(block);
+  return strip ? { dx: block.x - strip.x, dy: block.y - strip.y } : undefined;
+}
+
 function inlineContainingBlock(
   inline: Box,
   box: Box,
@@ -15579,7 +15610,7 @@ function inlineContainingBlock(
     // positioned in the inline box is laid out against the strip, and cut
     // into the columns after (CSS Position 3, 4.2; WPT's
     // css-break/out-of-flow-in-multicolumn-048)
-    const moved = columned.any ? stripShiftOf(line) : undefined;
+    const moved = columned.any ? columnShiftOf(line, block!) : undefined;
     const rect = {
       x: span[0] - (moved?.dx ?? 0),
       y: top - (moved?.dy ?? 0),
@@ -15609,7 +15640,7 @@ function inlineContainingBlock(
     // only a line before the one the first fragment is on
     const line =
       at >= 0 && at < block.lines.indexOf(firstLine!) ? block.lines[at] : null;
-    const moved = line && columned.any ? stripShiftOf(line) : undefined;
+    const moved = line && columned.any ? columnShiftOf(line, block) : undefined;
     if (line) {
       const x = Math.min(caretX(line, start, false), line.x + line.width);
       const [top, bottom] = fragmentRow(line, inline, face, false);
@@ -15628,7 +15659,7 @@ function inlineContainingBlock(
     const x = strip ? strip.fromX + strip.x : at ? at.from.x + at.x : 0;
     const y = strip ? strip.fromY + strip.y : at ? at.from.y + at.y : 0;
     const dyOf = (l: LineBox) =>
-      columned.any ? (stripShiftOf(l)?.dy ?? 0) : 0;
+      columned.any ? (columnShiftOf(l, block!)?.dy ?? 0) : 0;
     const line = block?.lines?.find(
       (l) => l.y - dyOf(l) <= y && y < l.y - dyOf(l) + l.height,
     );
@@ -15700,7 +15731,7 @@ function brokenContainingBlock(
       const span = spanOn(line, piece);
       if (!span) continue;
       const [top, bottom] = fragmentRow(line, piece, face, false);
-      const moved = columned.any ? stripShiftOf(line) : undefined;
+      const moved = columned.any ? columnShiftOf(line, block!) : undefined;
       out.push({
         x: span[0] - (moved?.dx ?? 0),
         y: top - (moved?.dy ?? 0),
