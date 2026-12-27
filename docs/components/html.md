@@ -9277,6 +9277,8 @@ over the content box, once they are in — the document is laid out again as
 they arrive — and an SVG image what it fills, where its fill's alpha is; a
 linear or a radial gradient is worked out a pixel at a time from its line or
 its rings.
+An image is asked for by CORS, as in a browser, and lines go round the margin
+box of one of another origin that does not let the page have it.
 Only lines go around it: another float and a box with a formatting context of
 its own keep to the margin box.
 Not yet: a float in a vertical writing mode, which keeps its margin box, and

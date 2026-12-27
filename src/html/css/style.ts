@@ -4364,7 +4364,7 @@ export function applyDeclaration(
         style.shapeImage = null;
       } else if (isShapeImage(v)) {
         style.shapeOutside = absoluteImageText(v, ctx);
-        style.shapeImage = backgroundImageOf(v, ctx) ?? null;
+        style.shapeImage = imageByCors(backgroundImageOf(v, ctx) ?? null);
       } else if (shapeOutsideSpecified(v)) {
         style.shapeImage = null;
         const shape = parseClipPath(v, ctx);
@@ -8229,6 +8229,12 @@ function maskImageOf(
   ctx: UnitContext,
 ): BackgroundImage | undefined {
   const image = backgroundImageOf(text, ctx);
+  return image && imageByCors(image);
+}
+
+/** An image asked for by CORS: a mask layer's, and a `shape-outside`'s, which
+ *  a page reads by where the lines beside its float go (CSS Shapes 1, 3.2). */
+function imageByCors(image: BackgroundImage): BackgroundImage {
   if (typeof image === 'string') return byCors(image);
   return image && 'url' in image ? { ...image, url: byCors(image.url) } : image;
 }
