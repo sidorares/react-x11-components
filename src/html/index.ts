@@ -113,7 +113,7 @@ import type { ControlRect } from './controls.js';
 import type { ElementScroll } from './layout/scroll.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
 import type { HtmlFile, HtmlPickFiles } from './files.js';
-import { madeUpByCore, useForms } from './widgets.js';
+import { CLICK_SLOP, madeUpByCore, useForms } from './widgets.js';
 import { useVideos } from './videos.js';
 import { useSounds } from './sounds.js';
 import type { MediaState } from './media.js';
@@ -148,7 +148,7 @@ import type {
 } from './scripts/scripted.js';
 import type { HandleInternals } from './scripts/host.js';
 import type { MarginLength } from './paint.js';
-import { useParsedOnceLaidOut } from './parsed.js';
+import { useParsedOnceLaidOut, type ImageOutcome } from './parsed.js';
 import type { ResourceRequest, ResourceResult } from './resources.js';
 
 export {
@@ -387,6 +387,20 @@ export type { CoreMediaOptions } from './core-media.js';
 export { gpuWebGL } from './webgl.js';
 export { dawnWebGPU } from './webgpu.js';
 export type { HtmlWebGPU } from './webgpu.js';
+export { onnxWebNN } from './onnx.js';
+export type { OnnxWebNNOptions } from './onnx.js';
+export type {
+  HtmlWebNN,
+  HtmlWebNNContext,
+  HtmlWebNNContextOptions,
+  HtmlWebNNGraph,
+  HtmlWebNNGraphDescription,
+  HtmlWebNNOperand,
+  HtmlWebNNOperator,
+  WebNNDescriptor,
+  WebNNOptions,
+  WebNNSupport,
+} from './webnn.js';
 export type {
   HtmlGLCommand,
   HtmlGLContext,
@@ -1326,7 +1340,7 @@ export interface HtmlHandle {
   showPicker(element: Element): boolean;
   /** Shut whatever control's picker is down: an auto popover or a dialog a
    *  page shows hides it. */
-  hidePickers?(): void;
+  hidePickers?(but?: Element): void;
   /** Give an element the focus, as Tab gives it: a control's widget, a
    *  link, a button, an element with a `tabindex`. False where it takes
    *  none. `visible`, where given, is whether its focus shows,
@@ -1841,8 +1855,9 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   // a `<link>`'s sheet applied, or not to be had, and what an `<img>` came
   // to: told as the page's `load` or `error` at the element, after the fact
   const handleSheet = React.useCallback(
-    (element: Element, outcome: 'load' | 'error') =>
-      void fireDomEvent(onDomEvent, outcome, element),
+    (element: Element, outcome: ImageOutcome) => {
+      if (outcome !== 'none') void fireDomEvent(onDomEvent, outcome, element);
+    },
     [onDomEvent],
   );
 
@@ -1852,7 +1867,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   const imageToldRef = React.useRef(imageTold);
   imageToldRef.current = imageTold;
   const handleImage = React.useCallback(
-    (element: Element, outcome: 'load' | 'error') => {
+    (element: Element, outcome: ImageOutcome) => {
       const told = imageToldRef.current;
       if (told) lifecycle.imageHeld(told, element, outcome);
     },
@@ -2169,8 +2184,9 @@ export function makeHtmlHandle(
       force();
     },
     elementAt: (x: number, y: number) =>
-      (nodeRef.current?.settle(), nodeRef.current?.elementAtPoint(x, y)) ??
-      null,
+      (nodeRef.current?.settle(),
+      nodeRef.current?.scrollBarOwnerAt(x, y) ??
+        nodeRef.current?.elementAtPoint(x, y)) ?? null,
     hrefAt: (x: number, y: number) =>
       nodeRef.current?.hrefAtPoint(x, y) ?? null,
     elementRect: (element: Element) =>
@@ -2181,6 +2197,8 @@ export function makeHtmlHandle(
     accessibility: (element: Element) =>
       nodeRef.current?.accessibility(element) ?? null,
     askImage: (element) => nodeRef.current?.askImage(element),
+    imageLoadingChanged: (element) =>
+      nodeRef.current?.imageLoadingChanged(element),
     imageSelected: (element) => nodeRef.current?.imageSelected(element) ?? '',
     imagePixels: (element, wide, unstyled) =>
       nodeRef.current?.imagePixels(element, wide, unstyled) ?? null,
@@ -2255,6 +2273,7 @@ export function makeHtmlHandle(
     contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],
     contentKey: () => nodeRef.current?.contentKey() ?? '',
     layoutPending: () => nodeRef.current?.layoutPending() ?? false,
+    barRoom: (element: Element) => nodeRef.current?.barRoomOf(element) ?? null,
     effectiveZoom: (element: Element) =>
       nodeRef.current?.effectiveZoomOf(element) ?? 1,
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,
@@ -2270,6 +2289,7 @@ export function makeHtmlHandle(
     selectionKey: () => nodeRef.current?.selectionKey() ?? '',
     hoverAgain: () => nodeRef.current?.hoverAgain(),
     fragmentShown: (url: string) => nodeRef.current?.fragmentShown(url),
+    addressMoved: (url: string) => nodeRef.current?.addressMoved(url),
     canvasSeen: () => nodeRef.current?.canvasSeen(),
     hoverOn: (element) => nodeRef.current?.hoverOn(element),
     pointIn: (how, element, x, y) =>
@@ -2530,7 +2550,7 @@ export function makeHtmlHandle(
       nodeRef.current?.controlScroll(element) ?? null,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
-    hidePickers: () => nodeRef.current?.interactive?.hidePickers?.(),
+    hidePickers: (but) => nodeRef.current?.interactive?.hidePickers?.(but),
     pickFiles: (element: Element) =>
       nodeRef.current?.interactive?.pickFiles(element),
     download: (request: HtmlDownloadRequest) =>
@@ -2727,7 +2747,7 @@ function documentInteraction(
       live.current?.forms.scrollField(el, x, y) ?? false,
     controlScrolled: (el) => live.current?.forms.scrolled(el) ?? null,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
-    hidePickers: () => live.current?.forms.hidePickers(),
+    hidePickers: (but) => live.current?.forms.hidePickers(but),
     download: (request) => {
       const save = live.current?.onDownload;
       save?.(request);
@@ -2771,18 +2791,14 @@ function documentInteraction(
         // what had it hears it go now, so that its getting it back when
         // the dialog closes, in the same task, is news to it
         now.forms.letGo();
-        now.forms.focused(el, true);
-        now.forms.owe(el);
-        now.stops.hold();
+        if (now.forms.focusedOwed(el)) now.stops.hold();
         return true;
       }
       return took;
     },
     told: (el) => {
       const now = live.current;
-      now?.forms.focused(el, true);
-      now?.forms.owe(el);
-      now?.stops.hold();
+      if (now?.forms.focusedOwed(el)) now.stops.hold();
     },
     settleFocus: () => {
       const now = live.current;
@@ -2795,7 +2811,13 @@ function documentInteraction(
       // and core's, where a widget or a stop of it still has it: its blur
       // finds nothing holding the element, and tells nothing
       const node = focusedNode(view.current);
-      if (node && owner(node) === el) node.blur();
+      if (node && owner(node) === el) {
+        node.blur();
+        // and the document keeps the keys, as after a `blur()`: Tab goes on
+        // from where the element stood, where core's own started again at
+        // the window's first stop
+        now?.stops.hold();
+      }
     },
     blur: () => {
       const now = live.current;
@@ -2936,11 +2958,16 @@ function useDocumentEvents(
    *  starts again with a button (UI Events 3.5). */
   const countFrom = React.useRef(0);
   const lastButton = React.useRef(0);
+  /** Where the last press was, while the pointer has stayed there: a press
+   *  dragged away was no click, and the next is a first one. */
+  const stayedAt = React.useRef<{ x: number; y: number } | null>(null);
   /** The keys down, which a press of one again is the repeat of. */
   const keysDown = React.useRef(new Set<number>());
   /** Whether the press was on a scroll container's bar: no click, no
    *  link, no event of the page's comes of it. */
   const barPress = React.useRef(false);
+  /** The scroller the bar being pressed is of. */
+  const barOwner = React.useRef<Element | null>(null);
   /** The finger down, where the backend says a press is one: where it
    *  was, the last few points it went through, `[ms, x, y]`, for its speed
    *  as it lets go, whether it has become a pan — which no click, no
@@ -2953,6 +2980,9 @@ function useDocumentEvents(
     samples: [number, number, number][];
     panning: boolean;
     held?: boolean;
+    /** Whether it pans nothing, there being nothing that can go that way:
+     *  its pointer is cancelled, and its touch told to its end. */
+    still?: boolean;
   } | null>(null);
   /** Whether the last press was a finger's that panned, or that went as far
    *  and was the page's: neither is a tap. */
@@ -3141,7 +3171,8 @@ function useDocumentEvents(
       forms.controlOf(reached) ??
       stops.elementOf(reached) ??
       node.focusedElement;
-    if (!target || !activatedBySpace(target)) return;
+    // and one a `keydown` listener disabled is activated no more
+    if (!target || !activatedBySpace(target) || isDisabled(target)) return;
     keyActive.current = true;
     // the element alone, as Chromium and Gecko have a key's activation
     node.setActive(target, true);
@@ -3197,6 +3228,11 @@ function useDocumentEvents(
     const last = f.samples[f.samples.length - 1];
     f.samples.push([nowMs(), ev.x, ev.y]);
     if (f.samples.length > 8) f.samples.shift();
+    if (f.still) {
+      const target = pressed.current;
+      if (onDomEvent && target) fire('touchmove', target, mouse(ev));
+      return true;
+    }
     if (!f.panning) {
       if (f.held) return false;
       if (Math.hypot(ev.x - f.x, ev.y - f.y) < TOUCH_SLOP_PX) return false;
@@ -3209,9 +3245,19 @@ function useDocumentEvents(
         return false;
       }
       // the whole way from the press, as the content follows the finger
-      if (!node.touchPan(ev.x - f.x, ev.y - f.y)) {
+      const pans = node.touchPan(ev.x - f.x, ev.y - f.y);
+      if (!pans) {
         f.held = true;
         return false;
+      }
+      // a pan of nothing, where nothing can scroll that way: the pointer is
+      // the browser's all the same, and the touch goes on being told
+      if (pans === 'still') {
+        f.still = true;
+        if (onDomEvent && target) {
+          fire('pointercancel', target, { ...mouse(ev), touchGoesOn: true });
+        }
+        return true;
       }
       f.panning = true;
       if (onDomEvent && target) fire('pointercancel', target, mouse(ev));
@@ -3256,6 +3302,12 @@ function useDocumentEvents(
         node.scrollBarAt(ev.x, ev.y)
       ) {
         barPress.current = true;
+        // a page hears it pressed at the scroller, which keeps nothing from
+        // scrolling (WPT's pointerevent_mouse-pointer-on-scrollbar)
+        barOwner.current = node.scrollBarOwnerAt(ev.x, ev.y);
+        if (barOwner.current && onDomEvent) {
+          fire('mousedown', barOwner.current, mouse(ev));
+        }
         return;
       }
       barPress.current = false;
@@ -3269,15 +3321,18 @@ function useDocumentEvents(
       // of a held Space as it activates the control (its
       // `synthesizeClick`), which leaves the key's `:active` as it is
       if (!keyActive.current) node?.setActive(target);
+      if (ev.button !== lastButton.current || !stayedAt.current) {
+        countFrom.current = ev.detail - 1;
+      } else if (ev.detail === 1) countFrom.current = 0;
+      lastButton.current = ev.button;
+      stayedAt.current = { x: ev.x, y: ev.y };
+      if (node) node.pressesBefore = countFrom.current;
       if (!onDomEvent) return;
       if (!target) return;
       pressed.current = target;
       pressPoint.current =
         ev.target === (node as unknown) ? { x: ev.x, y: ev.y } : null;
       pressedBy.current.set(ev.button, target);
-      if (ev.button !== lastButton.current) countFrom.current = ev.detail - 1;
-      else if (ev.detail === 1) countFrom.current = 0;
-      lastButton.current = ev.button;
       // a press on what the document draws holds the pointer until its
       // release, wherever that is: a stroke dragged off the window ends
       if (ev.target === (node as unknown)) ev.capturePointer?.();
@@ -3294,7 +3349,11 @@ function useDocumentEvents(
         ev.button === 1 &&
         !finger.current &&
         ev.target === (node as unknown) &&
-        node?.startsSelectionAt(ev.x, ev.y) &&
+        node?.startsSelectionAt(
+          ev.x,
+          ev.y,
+          ev.detail - countFrom.current > 1,
+        ) &&
         !fire('selectstart', target, modifiersOf(ev))
       ) {
         node.selectsNothing();
@@ -3334,9 +3393,14 @@ function useDocumentEvents(
         }
         // nor is a finger that went past the slop a tap, whoever kept it
         // from panning: its release clicks nothing
-        if (f.held) panned.current = true;
+        if (f.held || f.still) panned.current = true;
       }
-      if (barPress.current) return;
+      if (barPress.current) {
+        const owner = barOwner.current;
+        barOwner.current = null;
+        if (owner && onDomEvent) fire('mouseup', owner, mouse(ev));
+        return;
+      }
       if (!onDomEvent) return;
       const target = pointedAt(ev) ?? (pressed.current && offDocument());
       if (!target) return;
@@ -3373,6 +3437,10 @@ function useDocumentEvents(
     onCompositionEndCapture: composition('compositionend'),
     onMouseMoveCapture: (ev: X11MouseEvent<DrawnNode>) => {
       const node = view.current;
+      const stayed = stayedAt.current;
+      if (stayed && Math.hypot(ev.x - stayed.x, ev.y - stayed.y) > CLICK_SLOP) {
+        stayedAt.current = null;
+      }
       if (finger.current && fingerMoved(ev)) return;
       node?.notePointer(ev.x, ev.y);
       // over what the document draws, `:hover` moves before the page hears

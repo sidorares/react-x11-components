@@ -45,7 +45,11 @@ import type { HtmlServiceWorkers } from '../service-workers.js';
 import type { ServiceClient } from './sw-registry.js';
 import { makeHtmlHandle } from '../index.js';
 import { reportEndpointsOf, runningScriptAt } from './csp-host.js';
-import { determineReferrer, type ReferrerPolicy } from '../referrer.js';
+import {
+  determineReferrer,
+  referredUnder,
+  type ReferrerPolicy,
+} from '../referrer.js';
 import {
   groupSwitchReports,
   leavesGroup,
@@ -216,6 +220,9 @@ export interface PopupAsk {
   /** Whether a user's activation was behind it, as the page had it before
    *  the window spent it: absent, as the host has it now. */
   user?: boolean;
+  /** The referrer policy of the link that opened it, where it has one of its
+   *  own, which its first document is asked for under. */
+  policy?: ReferrerPolicy;
 }
 
 /** A runner made for a document the host asked for. */
@@ -883,7 +890,13 @@ export class Popup implements HtmlPopup {
   ) {
     this.id = id;
     this.openedBy = opener?.host ?? null;
-    const source = opener?.host.navigationSource(ask.url);
+    const sent = opener?.host.navigationSource(ask.url);
+    const source =
+      sent &&
+      referredUnder(
+        sent,
+        ask.features.noreferrer ? 'no-referrer' : (ask.policy ?? ''),
+      );
     this._source =
       source && typeof ask.user === 'boolean'
         ? { ...source, user: ask.user }
@@ -1189,6 +1202,7 @@ export function windowOps(
     noopener: boolean,
     noreferrer: boolean,
     post: FramePost | null,
+    policy?: ReferrerPolicy,
   ): boolean;
 } {
   /** The group this document can reach: none once its window has left it,
@@ -1595,7 +1609,7 @@ export function windowOps(
         ? JSON.stringify({ url: made.from.url, body: made.from.body })
         : '';
     },
-    follow(url, target, noopener, noreferrer, post) {
+    follow(url, target, noopener, noreferrer, post, policy = '') {
       // what comes of it may be no window at all, and is never a tab
       const flags = runner.host.popupSandbox;
       const popups = runner.seams.popups;
@@ -1604,14 +1618,28 @@ export function windowOps(
       if (there) {
         if (maySend(runner, there, url)) {
           there.initiator = policyFrom(runner);
-          there.navigate(url, 'here', post, runner.host.navigationSource(url));
+          there.navigate(
+            url,
+            'here',
+            post,
+            referredUnder(
+              runner.host.navigationSource(url),
+              noreferrer ? 'no-referrer' : policy,
+            ),
+          );
         }
         return true;
       }
       if (noopener && !flags) return false;
       if (popups && !allowed(popups, url)) return true;
       const name = target.toLowerCase() === '_blank' ? '' : target;
-      const ask = { url, name, features: { popup: false, noreferrer }, post };
+      const ask = {
+        url,
+        name,
+        features: { popup: false, noreferrer },
+        post,
+        policy,
+      };
       if (noopener) {
         apart(ask);
         return true;

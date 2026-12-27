@@ -49,6 +49,7 @@ import {
   selectedOptions,
 } from '../../src/html/form.js';
 import { isTransparent, parseColor } from '../../src/html/css/values.js';
+import type { ComputedStyle } from '../../src/html/css/style.js';
 import { lineHeightMultiplier } from '../../src/html/layout/inline.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
 import {
@@ -341,6 +342,32 @@ test('a block-level list box is as wide as its own size, at any display', async 
   }
   assert.strictEqual(widths[0], 57);
   assert.deepStrictEqual(widths, [57, 57, 57]);
+  // and a customizable one fills its line, as a box of its display does
+  // (WPT's customizable-select-listbox-appearance-grid)
+  const { node } = await render(
+    '<style>body{margin:0}</style><select id="s" size="4" style="' +
+      'appearance:base-select;display:grid;margin:0">' +
+      '<option>a</option></select>',
+    400,
+  );
+  assert.strictEqual(boxOf(view(node), 's').width, 400);
+});
+
+test("a list box's checked option takes the page's own colour while the list box has no focus", async () => {
+  // WPT's option-checked-styling: the user agent's grey won over it, which
+  // it does with its focused colours alone
+  const { node } = await render(
+    '<style>option{background-color:red}option:checked{background:lime}</style>' +
+      '<select size="3" multiple><option id="a" selected>a</option>' +
+      '<option id="b">b</option></select>',
+  );
+  const colour = (id: string) =>
+    rgbaOf(
+      (boxOf(view(node), id) as unknown as { style: ComputedStyle }).style
+        .backgroundColor!,
+    );
+  assert.deepStrictEqual(colour('a'), rgbaOf('lime'));
+  assert.deepStrictEqual(colour('b'), rgbaOf('red'));
 });
 
 test('an empty editing host is a line tall', async () => {

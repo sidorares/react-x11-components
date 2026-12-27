@@ -87,6 +87,22 @@ async function run(body: string, markup = ''): Promise<unknown> {
   return JSON.parse(logs[0]);
 }
 
+test("a text's box is anchored by the text-anchor a rule or its style gives it, as by its attribute", async () => {
+  // mermaid and every chart library measure a label by getBBox, and one a
+  // class centred was measured from its point on
+  const out = (await run(
+    'const box = (id) => { const b = document.getElementById(id).getBBox(); return [Math.round(b.x + b.width / 2), Math.round(b.x + b.width)]; };' +
+      'return ["a", "b", "c", "d"].map(box);',
+    '<style>#b { text-anchor: middle } .e { text-anchor: end }</style>' +
+      '<text id="a" x="100" y="20" text-anchor="middle">label</text>' +
+      '<text id="b" x="100" y="20">label</text>' +
+      '<g class="e"><text id="c" x="100" y="20">label</text></g>' +
+      '<text id="d" x="100" y="20" style="text-anchor: end">label</text>',
+  )) as number[][];
+  assert.deepEqual([out[0][0], out[1][0]], [100, 100], 'about its middle');
+  assert.deepEqual([out[2][1], out[3][1]], [100, 100], 'up to its end');
+});
+
 test("an SVG length in a container's units is of the nearest size container, and setting it writes user units", async () => {
   // CSS Conditional 5, 3.1: they were the viewport's, 400 wide (WPT's
   // container-units-svglength)
@@ -1240,6 +1256,42 @@ test("a chart library's page sets its geometry through baseVal and reads it back
   );
 });
 
+test('a computed `d` is absolute, `23.` is no number, and a move alone is a point', async () => {
+  // WPT's svg/path/property/serialization.svg and d-interpolation-*.svg, and
+  // svg/path/parsing's number-error-trailing-decimal, number-exponent and
+  // moveto-absolute; and svg/styling/invalidation/attribute-style-invalidation
+  assert.deepEqual(
+    await run(
+      'const path = (d) => make("path", { d });' +
+        'const d = (text) => { const p = make("path"); p.style.d = text; return [p.style.d, getComputedStyle(p).d].join(" | "); };' +
+        'const out = [d("path(\'m 10 20 q 30 60 40 50 h 5 z l 1 2 a 3 4 0 1 0 5 6\')"), d("path(\'M 0 0 L 23. 4\')"), getComputedStyle(path("m 1 2 l 3 4")).d];' +
+        'const p = make("path"); const a = p.animate([{ d: "path(\'m 0 0 l 10 10\')" }, { d: "path(\'M 20 20 L 40 60\')" }], 1000); a.pause(); a.currentTime = 500; out.push(getComputedStyle(p).d);' +
+        'const arc = make("path").animate([{ d: "path(\'M 0 0 A 1 1 0 1 0 5 5\')" }, { d: "path(\'M 0 0 A 1 1 0 0 1 5 5\')" }], 1000); arc.pause(); arc.currentTime = 250; out.push(getComputedStyle(arc.effect.target).d);' +
+        'const by = make("rect", { "data-w": "7" }); by.style.strokeWidth = "attr(data-w px)"; out.push(getComputedStyle(by).strokeWidth); by.setAttribute("data-w", "9"); out.push(getComputedStyle(by).strokeWidth);' +
+        'const at = (text) => { const q = path(text); const e = q.getPointAtLength(q.getTotalLength()); return [Math.round(e.x), Math.round(e.y)].join(); };' +
+        'out.push(at("M 10,10 L 50,50 L 23.,100"), at("M0 0L15. 20"), at("M0 0 1.5.5"), at("M 1e+2,2e+1"), at("m5-6"), tried(() => at("")), tried(() => at("L 1 2")));' +
+        'return out;',
+    ),
+    [
+      'path("m 10 20 q 30 60 40 50 h 5 Z l 1 2 a 3 4 0 1 0 5 6") | path("M 10 20 Q 40 80 50 70 H 55 Z L 11 22 A 3 4 0 1 0 16 28")',
+      ' | none',
+      'path("M 1 2 L 4 6")',
+      'path("M 10 10 L 25 35")',
+      // a flag between 1 and 0 is set, and an attr() is the attribute's
+      'path("M 0 0 A 1 1 0 1 1 5 5")',
+      '7px',
+      '9px',
+      '50,50',
+      '0,0',
+      '2,1',
+      '100,20',
+      '5,-6',
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+    ],
+  );
+});
+
 test("a drawing's attributes keep SVG's case, for a script, a selector and a copy", async () => {
   // HTML 13.2.6.1, "adjust SVG attributes": the parser kept them in lower
   // case, so `getAttribute('viewBox')` was null and `setAttribute` made a
@@ -1343,5 +1395,22 @@ test("a shape's box and its used size are the ones its rules, its style and its 
     ['0px', '7px', 'auto'],
     'visiblefill',
     'visiblefill',
+  ]);
+});
+
+test("a shape's side that inherits reads as its parent's, and what a drawing never draws reads as it computes", async () => {
+  // WPT's css-viewport/zoom/svg-computed-style and svg/render/foreignObject-
+  // in-non-rendered-getComputedStyle: each read 0px
+  const out = await run(
+    'const at = (id) => document.getElementById(id);' +
+      'const size = (id) => { const c = getComputedStyle(at(id)); return [c.width, c.height]; };' +
+      'at("r").ownerSVGElement.style.width = "9px";' +
+      'return [size("r"), size("f")];',
+    '<rect id="r" width="200" height="100" style="width: inherit"/>' +
+      '<pattern><foreignObject id="f"></foreignObject></pattern>',
+  );
+  assert.deepEqual(out, [
+    ['9px', '100px'],
+    ['auto', 'auto'],
   ]);
 });
