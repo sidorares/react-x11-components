@@ -16769,6 +16769,35 @@ test("a window's document is referred by what sent the window there, and a tab o
   );
 });
 
+test("MathML's <a> has the members of a link, each a TypeError off an element, and is written as an object", async () => {
+  // WPT's mathml/idlharness: `href` is no stringifier there, as it is of an
+  // HTML <a>, and a member read off the prototype asked the host for no node
+  const doc = await hosted(
+    `<math><a id="m" href="b" target="t"></a></math><p id="out"></p>
+     <script>
+       const m = document.getElementById('m');
+       const kind = Object.getPrototypeOf(m);
+       const thrown = (run) => { try { return String(run()); } catch (e) { return e.name; } };
+       m.rel = 'noopener';
+       document.getElementById('out').textContent = [
+         m.href, m.target, m.getAttribute('rel'), String(m),
+         thrown(() => kind.href), thrown(() => kind.target),
+         thrown(() => { kind.href = 'c'; }),
+         thrown(() => Object.getOwnPropertyDescriptor(kind, 'rel').get.call({})),
+         Object.getOwnPropertyDescriptor(kind, 'href').get.name,
+         Object.getOwnPropertyDescriptor(kind, 'href').set.name,
+       ].join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'https://example.test/dir/b t noopener [object MathMLAnchorElement]' +
+      ' TypeError TypeError TypeError TypeError get href set href',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a link a script clicks opens a tab under the link's own referrer policy", async () => {
   // HTML 4.6.4 and 7.4.2.2 (WPT's mathml/relations/html5-tree/a-rel-policy):
   // `rel=noreferrer` was dropped on the way to the host
