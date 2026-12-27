@@ -5703,6 +5703,7 @@ for `appearance: auto`, with what Chromium adds:
 | An enabled image button, and an `<area>` with an `href`                                                                    | `pointer` |
 
 `cursor` inherits, so these keep a control from taking the page's.
+A `cursor` takes a `url()`, an `image-set()` and a `light-dark()` of them, and no gradient, each with a hot spot whose numbers may be calculations, which it computes; none of the images is loaded, so the keyword at its end is what shows.
 `<button>` and `<label>` had `pointer` here, as `<summary>` did, which no
 engine gives a cursor. A summary's text shows the I-beam. The resolution's
 rules for `appearance: base` wait for it: `pointer` over a control clicked
@@ -10947,11 +10948,13 @@ that wide, centred on the box (CSS UI 4, 5.4), so an outline with any offset
 is drawn.
 `outline-offset` computes as a line width does, its sign kept
 (csswg-drafts#12906): under a device pixel is one, and anything more is the
-whole device pixels in it, as `outline-width` is.
+whole device pixels in it, as `outline-width` is, in an animation too.
+`inset` brings the outline's outer edge to the border box's, whatever its width.
 `auto` is the platform's own ring (CSS UI 4, 5.3), which is the palette's
-here: its `focusRing` colour where the outline's is the text's, its
+here: its `focusRing` colour where the outline's is `auto`, its
 `focusRingWidth` whatever width was given, and its `focusRingOffset` outside
 the `outline-offset` — drawn solid, as the window's own widgets draw theirs.
+A page reads the width, the offset and the colour that were written.
 `-webkit-focus-ring-color` is the palette's ring colour, so normalize.css's
 `outline: 5px auto -webkit-focus-ring-color` is read rather than dropped.
 
@@ -11161,7 +11164,8 @@ has its header row at the left with the rows under it.
   clipped, where the string leaves it no room. It is how the line is drawn,
   and no part of how wide it is: a table cell or a flex item holding the block
   is sized by the whole line, so a button whose label is a `truncate` span is
-  cut only where something lets it shrink, as `min-w-0` does)
+  cut only where something lets it shrink, as `min-w-0` does. A block of an
+  editing host is not cut while the caret is in it, so what is typed shows)
 - `overflow-wrap` (a word too long for its line runs past the line's end, as
   in a browser, unless the paragraph says it may be cut:
   `overflow-wrap: break-word` or `anywhere`, `word-break: break-all` or
@@ -12423,9 +12427,8 @@ style holds no more of than layout needs, such as `overflow-wrap: anywhere`,
 `break-inside: avoid-column` and `aspect-ratio: 16 / 9`, and what takes a list
 or a function to write out, such as the background's layers, `box-shadow`,
 `filter` and the grid's templates.
-`outline-offset` reads with the focus ring's gap added where `outline-style`
-is `auto`, `object-position: left top` as `0px 0px`, and `unicode-bidi` on a
-block as `normal`.
+`object-position: left top` reads as `0px 0px`, and `unicode-bidi` on a block
+as `normal`.
 
 A system colour (CSS Color 4) is the palette's where the element's colour
 scheme is the palette's — `Canvas` its ground, `CanvasText` its text,
@@ -13780,8 +13783,8 @@ away and a ring of the page's own takes its place. Core's ring, round a
 widget that is only the content box of a field the page drew, stood inside
 the page's border. A field the palette draws is rounded as its frame is, so
 its ring is too. A caret in a field the page drew is the page's text
-colour, as `caret-color: auto` is in a browser; `caret-color` itself is
-not read.
+colour, as `caret-color: auto` is in a browser, and in any field the colour
+its `caret-color` names, `transparent` for no caret.
 Its `text-indent` starts its line that far in, at its start side, as that
 much padding there would, which is how the engines draw it; a negative one,
 a page hiding the text, is left as it is. The other controls are core's components, which keep their focus

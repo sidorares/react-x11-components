@@ -1144,6 +1144,47 @@ metric(
   },
 );
 
+metric("a text field's caret is the colour its caret-color names", async () => {
+  // it was the text's whatever the page said, so one a page made transparent
+  // was drawn (CSS UI 4, 3.2; WPT's css-overflow/text-overflow-ellipsis-
+  // editing-input)
+  const { result, node } = await render(
+    '<style>input,textarea{color:#ff0000}.bare{border:0;background:none}' +
+      '.none{caret-color:transparent}.blue{caret-color:#0000ff}' +
+      '.own{caret-color:currentColor}</style>' +
+      '<input class="none"><input class="bare none">' +
+      '<input id="blue" class="bare blue">' +
+      '<input class="bare own"><input class="bare">' +
+      '<textarea class="bare blue"></textarea><textarea class="none"></textarea>',
+  );
+  const carets = () =>
+    ['textinput', 'textarea'].flatMap((kind) =>
+      screen
+        .all((n) => n.kind === kind)
+        .map(
+          (n) =>
+            (n as unknown as { props: { caretColor?: string } }).props
+              .caretColor,
+        ),
+    );
+  const seen = carets();
+  assert.strictEqual(seen.length, 7);
+  for (const none of [seen[0], seen[1], seen[6]]) {
+    assert.ok(none && isTransparent(none), `transparent: ${none}`);
+  }
+  assert.deepStrictEqual(
+    [seen[2], seen[3], seen[4], seen[5]],
+    ['#0000ff', '#ff0000', '#ff0000', '#0000ff'],
+  );
+  // and a change of it alone reaches the widget
+  const el = view(node);
+  findById(el.document, 'blue')!.attribs.class = 'bare none';
+  await act(() => el.touchDocument());
+  await act();
+  assert.ok(isTransparent(carets()[2]!));
+  result.unmount();
+});
+
 metric(
   "a styled field's text is filled with its -webkit-text-fill-color, and its caret keeps its color",
   async () => {

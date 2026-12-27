@@ -10824,17 +10824,21 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
         return null;
       }
       for (const edge of line.edges ?? []) if (edge.width !== 0) return null;
+      let hung = false;
       for (const text of line.texts) {
         const runs = lineRuns(text.layout, text.layoutLine);
         if (!runs) return null;
-        // spaces a layout hung, as the line-at-a-time loop's do, say
-        // nothing of the room `break-spaces` gives them
-        if (spaces && runs.some(hangsSpaces)) return null;
+        hung ||= spaces && runs.some(hangsSpaces);
         pieces.push(...runs);
       }
       // a `break-spaces` block's lines are one text, cut where it wrapped,
-      // a word broken between two of them read whole again
-      if (!spaces && pieces.length) pieces.push(breakRun(pieces));
+      // a word broken between two of them read whole again. Where an inline
+      // box had them laid out as `pre-wrap`'s are, their spaces hung, a
+      // probe lays them out so too, and they are read so, each ending where
+      // a word does
+      if (pieces.length && (!spaces || (hung && !cutMidWord(box, at - 1)))) {
+        pieces.push(breakRun(pieces));
+      }
     }
     if (pieces.length) {
       const piece = widestPiece(fonts, spaces ? joinedRuns(pieces) : pieces);
