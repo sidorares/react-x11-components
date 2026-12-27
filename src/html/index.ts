@@ -387,6 +387,8 @@ export type { CoreMediaOptions } from './core-media.js';
 export { gpuWebGL } from './webgl.js';
 export { dawnWebGPU } from './webgpu.js';
 export type { HtmlWebGPU } from './webgpu.js';
+export { onnxWebNN } from './onnx.js';
+export type { OnnxWebNNOptions } from './onnx.js';
 export type {
   HtmlWebNN,
   HtmlWebNNContext,
@@ -1338,7 +1340,7 @@ export interface HtmlHandle {
   showPicker(element: Element): boolean;
   /** Shut whatever control's picker is down: an auto popover or a dialog a
    *  page shows hides it. */
-  hidePickers?(): void;
+  hidePickers?(but?: Element): void;
   /** Give an element the focus, as Tab gives it: a control's widget, a
    *  link, a button, an element with a `tabindex`. False where it takes
    *  none. `visible`, where given, is whether its focus shows,
@@ -2182,8 +2184,9 @@ export function makeHtmlHandle(
       force();
     },
     elementAt: (x: number, y: number) =>
-      (nodeRef.current?.settle(), nodeRef.current?.elementAtPoint(x, y)) ??
-      null,
+      (nodeRef.current?.settle(),
+      nodeRef.current?.scrollBarOwnerAt(x, y) ??
+        nodeRef.current?.elementAtPoint(x, y)) ?? null,
     hrefAt: (x: number, y: number) =>
       nodeRef.current?.hrefAtPoint(x, y) ?? null,
     elementRect: (element: Element) =>
@@ -2540,7 +2543,7 @@ export function makeHtmlHandle(
       nodeRef.current?.controlScroll(element) ?? null,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
-    hidePickers: () => nodeRef.current?.interactive?.hidePickers?.(),
+    hidePickers: (but) => nodeRef.current?.interactive?.hidePickers?.(but),
     pickFiles: (element: Element) =>
       nodeRef.current?.interactive?.pickFiles(element),
     download: (request: HtmlDownloadRequest) =>
@@ -2737,7 +2740,7 @@ function documentInteraction(
       live.current?.forms.scrollField(el, x, y) ?? false,
     controlScrolled: (el) => live.current?.forms.scrolled(el) ?? null,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
-    hidePickers: () => live.current?.forms.hidePickers(),
+    hidePickers: (but) => live.current?.forms.hidePickers(but),
     download: (request) => {
       const save = live.current?.onDownload;
       save?.(request);
@@ -2956,6 +2959,8 @@ function useDocumentEvents(
   /** Whether the press was on a scroll container's bar: no click, no
    *  link, no event of the page's comes of it. */
   const barPress = React.useRef(false);
+  /** The scroller the bar being pressed is of. */
+  const barOwner = React.useRef<Element | null>(null);
   /** The finger down, where the backend says a press is one: where it
    *  was, the last few points it went through, `[ms, x, y]`, for its speed
    *  as it lets go, whether it has become a pan — which no click, no
@@ -3159,7 +3164,8 @@ function useDocumentEvents(
       forms.controlOf(reached) ??
       stops.elementOf(reached) ??
       node.focusedElement;
-    if (!target || !activatedBySpace(target)) return;
+    // and one a `keydown` listener disabled is activated no more
+    if (!target || !activatedBySpace(target) || isDisabled(target)) return;
     keyActive.current = true;
     // the element alone, as Chromium and Gecko have a key's activation
     node.setActive(target, true);
@@ -3289,6 +3295,12 @@ function useDocumentEvents(
         node.scrollBarAt(ev.x, ev.y)
       ) {
         barPress.current = true;
+        // a page hears it pressed at the scroller, which keeps nothing from
+        // scrolling (WPT's pointerevent_mouse-pointer-on-scrollbar)
+        barOwner.current = node.scrollBarOwnerAt(ev.x, ev.y);
+        if (barOwner.current && onDomEvent) {
+          fire('mousedown', barOwner.current, mouse(ev));
+        }
         return;
       }
       barPress.current = false;
@@ -3376,7 +3388,12 @@ function useDocumentEvents(
         // from panning: its release clicks nothing
         if (f.held || f.still) panned.current = true;
       }
-      if (barPress.current) return;
+      if (barPress.current) {
+        const owner = barOwner.current;
+        barOwner.current = null;
+        if (owner && onDomEvent) fire('mouseup', owner, mouse(ev));
+        return;
+      }
       if (!onDomEvent) return;
       const target = pointedAt(ev) ?? (pressed.current && offDocument());
       if (!target) return;

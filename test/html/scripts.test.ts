@@ -16383,6 +16383,24 @@ test("a control the parser makes in an open element a script moved out of its fo
   assert.equal(doc.text('out'), 'false true 1 true 0', doc.logs.join('\n'));
 });
 
+test('a modal dialog takes the focus as it shows whatever around it is inert, and only its own inert keeps it from it', async () => {
+  // HTML 6.3.2: a modal dialog escapes the `inert` of what is around it
+  // (WPT's inert-with-modal-dialog-003)
+  const doc = await hosted(
+    `<div id="w" inert><dialog id="d"><input id="i"></dialog></div><p id="out"></p>
+     <script>
+       const d = document.getElementById('d'), r = [];
+       const at = () => { r.push(document.activeElement.id || document.activeElement.localName); document.activeElement.blur(); };
+       d.showModal(); at(); d.close();
+       d.inert = true; d.showModal(); at(); d.close();
+       d.inert = false; d.show(); at(); d.close();
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'i body body', doc.logs.join('\n'));
+});
+
 test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
   // HTML 7.4.2.2, "follow the hyperlink", step 1 (WPT's
   // activation-behavior.window): an <a> in no document still goes. Every
@@ -16628,6 +16646,33 @@ test("a window's document is referred by what sent the window there, and a tab o
   );
 });
 
+test("a link a script clicks opens a tab under the link's own referrer policy", async () => {
+  // HTML 4.6.4 and 7.4.2.2 (WPT's mathml/relations/html5-tree/a-rel-policy):
+  // `rel=noreferrer` was dropped on the way to the host
+  const doc = await hosted(
+    `<a target="_blank" href="${PAGE}?a"></a>
+     <a target="_blank" rel="noreferrer" href="${PAGE}?b"></a>
+     <a target="_blank" rel="noopener opener noreferrer" href="${PAGE}?c"></a>
+     <a target="_blank" referrerpolicy="origin" href="${PAGE}?d"></a>
+     <a target="_blank" referrerpolicy="no-referrer" href="${PAGE}?e"></a>
+     <script>
+       document.querySelectorAll('a').forEach(function (a) { a.click(); });
+     </script>`,
+  );
+  await settle();
+  assert.deepEqual(
+    doc.tabs.map((t) => [t?.referrer ?? null, t?.referrerPolicy]),
+    [
+      [PAGE, ''],
+      [null, ''],
+      [null, ''],
+      [PAGE, 'origin'],
+      [null, ''],
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a file input set to a FileList holds the File objects it was given, which its entry list hands back', async () => {
   // HTML 4.10.5.4 and 4.10.21.4 (WPT's constructing-form-data-set): the
   // files were made again from what the host held, and another File came
@@ -16772,6 +16817,78 @@ test("a select's selectedcontent holds a copy of what its selected option holds"
   assert.equal(
     doc.text('out'),
     '<b>one</b>|true|two|1|true|two|three|one',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a click on interactive content in a label is that content's, and one beside it is still the label's", async () => {
+  // HTML 4.10.4 (WPT's clicking-interactive-content): a click on a select, a
+  // details or a link beside the label's button clicked the button too
+  const doc = await hosted(
+    `<p id="out"></p><label id="l"><button id="b" type="button"></button><i id="i">text</i></label>
+     <script>
+       const label = document.getElementById('l');
+       let clicked = 0;
+       document.getElementById('b').addEventListener('click', () => { clicked += 1; });
+       const on = (html) => {
+         const box = document.createElement('div');
+         box.innerHTML = html;
+         label.appendChild(box);
+         clicked = 0;
+         const el = box.firstElementChild;
+         el.click();
+         const inner = document.createElement('span');
+         el.appendChild(inner);
+         inner.click();
+         box.remove();
+         return clicked;
+       };
+       document.getElementById('out').textContent = [
+         '<select></select>', '<details></details>', '<label>x</label>', '<input>',
+         '<img usemap="">', '<iframe></iframe>', '<video controls></video>',
+         '<img>', '<b>x</b>',
+       ].map(on).join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), '0 0 0 0 0 0 0 2 2', doc.logs.join('\n'));
+});
+
+test("the custom elements a selectedcontent's copies hold run their reactions before what selected the option returns", async () => {
+  // WPT's selectedcontent-custom-element-reactions: they waited for a later
+  // change to the tree, and the old copy's went first
+  const doc = await hosted(
+    `<p id="out"></p>
+     <form id="f"><select id="s"><button><selectedcontent></selectedcontent></button>
+       <option><x-log>zero</x-log></option><option id="one"><x-log>one</x-log></option></select></form>
+     <script>
+       let log = [];
+       customElements.define('x-log', class extends HTMLElement {
+         constructor() { super(); log.push('new ' + this.textContent); }
+         connectedCallback() { log.push('in ' + this.textContent); }
+         disconnectedCallback() { log.push('out ' + this.textContent); }
+       });
+       const s = document.getElementById('s');
+       const r = [];
+       const after = (change) => { log = []; change(); r.push(log.join(',')); };
+       after(() => { s.selectedIndex = 1; });
+       after(() => { s.options[0].selected = true; });
+       after(() => { s.selectedIndex = 1; });
+       after(() => { document.getElementById('f').reset(); });
+       after(() => { s.options[0].remove(); });
+       setTimeout(() => {
+         r.push(log.join(','));
+         document.getElementById('out').textContent = r.join('|');
+       }, 0);
+     </script>`,
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  const one = 'new one,in one,out zero';
+  const zero = 'new zero,in zero,out one';
+  assert.equal(
+    doc.text('out'),
+    // a removal's copy waits for the end of the task
+    [one, zero, one, zero, 'out zero', `out zero,${one}`].join('|'),
     doc.logs.join('\n'),
   );
 });

@@ -353,6 +353,84 @@ test('the viewport has classic bars where the document is taller than the pane t
   assert.equal(boxOf(el, 'tall').width, 400);
 });
 
+test('a fixed box anchored in a page that scrolls from its right is placed by where the anchor is, with a classic bar as with none', async () => {
+  // the bar has the document laid out a second time, which took the pane to
+  // be the page's width away, so the anchor was out of view and the box took
+  // its fallback (WPT's anchor-scroll-position-try-002 and -005)
+  for (const scrollbars of ['overlay', 'classic']) {
+    const { el, result } = await renderScrolled(
+      '<!doctype html><html dir="rtl"><style>body{margin:0}' +
+        '#anchor{anchor-name:--a;width:50px;height:50px;margin-right:100px}' +
+        '#wide{width:10px;height:1px}' +
+        '#f{display:none;position:fixed;width:50px;height:50px;' +
+        'position-anchor:--a;' +
+        'top:anchor(top);left:anchor(right);position-try-fallbacks:--p}' +
+        '@position-try --p{left:auto;right:anchor(left)}</style>' +
+        '<div id="anchor"></div><div id="wide"></div><div id="f"></div>',
+      200,
+      400,
+      { scrollbars },
+    );
+    await act();
+    // shown as the page comes to need the bar, so placed for the first time
+    // in the layout that has it
+    const style = (id: string, text: string) => {
+      const at = findById(el.document, id) as {
+        attribs: Record<string, string>;
+      };
+      at.attribs.style = text;
+    };
+    style('wide', 'width:4000px');
+    style('f', 'display:block');
+    el.touchDocument(null);
+    await act();
+    const rect = (id: string) =>
+      el.elementRect(findById(el.document, id) as never)!;
+    const anchor = rect('anchor');
+    assert.equal(rect('f').x, anchor.x + anchor.width, scrollbars);
+    result.unmount();
+  }
+});
+
+test('a box with no area brings up no bar of the viewport, and a vertical page scrolls to the end of its last margin', async () => {
+  const across = async (source: string) => {
+    const { el, result } = await renderScrolled(
+      `<!doctype html>${source}`,
+      200,
+      400,
+      CLASSIC,
+    );
+    const bar = el.viewportBarRoom().height;
+    const width = (el as unknown as { _documentWidth: number })._documentWidth;
+    result.unmount();
+    return [bar, width];
+  };
+  // an empty block moved over by its offset, and an empty absolute one
+  // (WPT's run-in-contains-relpos-block-001, top-layer-containing-block)
+  const box = (style: string) => across(`<div style="${style}"></div>`);
+  assert.deepEqual(await box('position:relative;left:48px'), [0, 400]);
+  assert.deepEqual(
+    await box('position:absolute;left:1000px;width:20px'),
+    [0, 400],
+  );
+  assert.deepEqual(
+    await box('position:absolute;left:1000px;width:20px;height:1px'),
+    [BAR, 1020],
+  );
+  // a body 500px across the page, with its margins, in a root that is as
+  // wide as the viewport and no wider (WPT's sizing-orthog-htb-in-vlr-001)
+  for (const mode of ['vertical-lr', 'vertical-rl', 'sideways-lr']) {
+    assert.deepEqual(
+      await across(
+        `<style>html{writing-mode:${mode}}body{margin:0 100px}` +
+          'div{width:500px;height:50px}</style><div></div>',
+      ),
+      [BAR, 700],
+      mode,
+    );
+  }
+});
+
 test('vw and vh leave out the bars the viewport always has, and count the ones that come and go, as media queries count both', async () => {
   // CSS Values 4, 6.1.2 (WPT's viewport-units-scrollbars-* and
   // viewport-units-gutter-*)

@@ -69,6 +69,7 @@ import { inEncoding } from '../url.js';
 import {
   determineReferrer,
   linkReferrerPolicy,
+  referredUnder,
   referrerPolicyOf,
   referrerPolicyOfHeaders,
   referrerPolicyOfMeta,
@@ -6325,12 +6326,14 @@ export class DomHost {
     target: string,
     noreferrer: boolean,
     user?: boolean,
+    /** A link's own (`linkReferrerPolicy`). */
+    policy: ReferrerPolicy = '',
   ): void {
     if (this.sandbox & SB_POPUPS) return;
     const name = /^_blank$/i.test(target) ? '' : target;
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
-      this.windows?.apart({ url, name, features, post: null });
+      this.windows?.apart({ url, name, features, post: null, policy });
     } else {
       // and refers it as any navigation, but where the page said not to
       const source = this.tabSource(user, url);
@@ -6339,7 +6342,7 @@ export class DomHost {
         'tab',
         null,
         name,
-        noreferrer ? { ...source, referrer: null } : source,
+        referredUnder(source, noreferrer ? 'no-referrer' : policy),
       );
     }
   }
@@ -7829,6 +7832,9 @@ export class DomHost {
     }
     const el = this._seams.handle.pointerElement?.() ?? null;
     if (!el || el === this._under) return;
+    // `:hover` first, as a move has it: a page's `mouseover` listener reads
+    // the style of what it is told the pointer is over
+    this._seams.handle.hoverAgain?.();
     this.dispatch({
       ...NO_MODIFIERS,
       type: 'mouseover',
@@ -10055,8 +10061,11 @@ export class DomHost {
     d: Primitive,
   ): Primitive {
     // the selectedcontent updates a removal queued are done by the time the
-    // page asks anything again (`_selectedPending`)
-    if (this._selectedPending.size) this._selectedFlush();
+    // page asks anything again (`_selectedPending`), but for what the facade
+    // asks as the removal itself returns
+    if (this._selectedPending.size && op !== 'ceTake' && op !== 'faceStates') {
+      this._selectedFlush();
+    }
     // a WebTransport session's or stream's (`transports.ts`)
     if (op.charCodeAt(0) === 119 && op.charCodeAt(1) === 116) {
       return this._transports().op(op, a, b, c);
@@ -17499,11 +17508,14 @@ export class DomHost {
     [
       'windowTab',
       function (op, a, b, c, d) {
+        // `window.open` says whether by `noreferrer`, and a link its policy
+        const policy = typeof b === 'string' ? referrerPolicyOf(b) : '';
         this._openTab(
           text(a),
           text(c),
-          !!b,
+          b === true || policy === 'no-referrer',
           typeof d === 'boolean' ? d : undefined,
+          policy,
         );
         return null;
       },
@@ -17619,6 +17631,7 @@ export class DomHost {
           noopener,
           noreferrer,
           null,
+          referrerPolicyOf(text(d)),
         );
         return made ?? false;
       },
@@ -19549,8 +19562,8 @@ export class DomHost {
   /** Shut a control's picker in the view that draws `el`'s document. */
   private _hidePickers(el: Element): void {
     const view = this._drawing(el) as
-      (HtmlHandle & { hidePickers?(): void }) | null;
-    view?.hidePickers?.();
+      (HtmlHandle & { hidePickers?(but?: Element): void }) | null;
+    view?.hidePickers?.(el);
   }
 
   /** The `toggle` each details owes, by the state it started from: one a
@@ -19681,7 +19694,12 @@ export class DomHost {
     try {
       updateSelectedContents(
         select,
-        (option) => option.children.map((kid) => this._clone(kid, true)),
+        (option) =>
+          option.children.map((kid) => {
+            const copy = this._clone(kid, true);
+            if (this._custom) this._customMade(copy);
+            return copy;
+          }),
         (target, nodes) => {
           if (!nodes.length && !target.children.length) return;
           this._replaceAll(target, nodes);

@@ -16,6 +16,7 @@ import {
   HtmlViewNode,
   preloadHtmlScripts,
 } from '../../src/html/index.js';
+import { specifiedValue } from '../../src/html/css/specified.js';
 import { snapClock } from '../../src/html/node.js';
 import { holdClock, type HeldClock } from '../held-clock.js';
 import { findById, FONTS } from './harness.js';
@@ -476,6 +477,20 @@ test('a finger that stops before it lifts flings nothing, and snaps to the posit
   // 50px down, past the row at 40: the nearest position ahead of where it
   // began, which a fling would have taken farther
   assert.equal(scrollTop(p, 's'), 40);
+});
+
+test('touch-action reads back from a style with its words in order, and takes one of a kind', () => {
+  // WPT's pointerevents/parsing/touch-action-valid and -invalid
+  const read = (value: string) => specifiedValue('touch-action', value);
+  assert.equal(read('pan-y pan-x'), 'pan-x pan-y');
+  assert.equal(
+    read('PINCH-ZOOM pan-up pan-left'),
+    'pan-left pan-up pinch-zoom',
+  );
+  assert.equal(read('manipulation'), 'manipulation');
+  for (const bad of ['auto none', 'manipulation pan-x', 'pan-y pan-x pan-y']) {
+    assert.equal(read(bad), null, bad);
+  }
 });
 
 test('touch-action: none keeps a finger’s press a press, which the page goes on hearing', async () => {

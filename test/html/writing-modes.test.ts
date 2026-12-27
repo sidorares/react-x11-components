@@ -34,7 +34,7 @@ import {
   view,
 } from './harness.js';
 import type { PaintOp, Region } from './harness.js';
-import type { DocumentRun } from '../../src/html/layout/inline.js';
+import type { DocumentRun, FontsLike } from '../../src/html/layout/inline.js';
 import {
   FRAMES,
   uprightCells,
@@ -1789,6 +1789,35 @@ metric(
       '<div style="writing-mode:sideways-lr;font-size:60px">L</div>',
     );
     assert.ok(bottom(ccw) > 2 * top(ccw), JSON.stringify(ccw.rows));
+  },
+);
+
+metric(
+  'an upright character whose baseline is half a pixel down is drawn on the pixel below, as one a hair further on is',
+  async () => {
+    // a cell is a hair short of its em, which put such a baseline just above
+    // the half and its glyph a pixel up from the same character's in a run
+    // after another (WPT's css-ruby/ruby-overhang-spaces-vertical-003)
+    const size = 32;
+    const { node } = await render(PAGE + '<div>x</div>', 200);
+    const { fonts } = view(node).app as unknown as { fonts: FontsLike };
+    const { ascent } = fonts.match('sans-serif', { size }).metrics(size);
+    cleanup();
+    // the leading is whole pixels, so the baseline's fraction is the ascent's
+    // and the indent's: a box is drawn from a whole pixel, its line is not
+    const half = 1.5 - (ascent % 1);
+    const at = (down: number) =>
+      inkOf(
+        '<div style="writing-mode:vertical-rl;text-orientation:upright;' +
+          `font-size:${size}px;line-height:1;text-indent:${down}px">H</div>`,
+      );
+    const [before, on, after] = [
+      await at(half - 0.05),
+      await at(half),
+      await at(half + 0.05),
+    ];
+    assert.strictEqual(after.y, before.y + 1, 'the two are either side of it');
+    assert.strictEqual(on.y, after.y);
   },
 );
 

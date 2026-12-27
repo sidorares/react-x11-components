@@ -478,6 +478,7 @@ import {
   VIEWPORT_STICKY,
   forgetSizesIn,
   isInlineLevel,
+  skipsItsContents,
   anchorsFoundIn,
   threeDParent,
   threeDRoot,
@@ -1238,7 +1239,7 @@ export interface DocumentInteraction {
   controlScrolled?(el: Element): { along: number; down: number } | null;
   showPicker(el: Element): boolean;
   /** Shut whatever control's picker is down (`Forms.hidePickers`). */
-  hidePickers?(): void;
+  hidePickers?(but?: Element): void;
   pickFiles(el: Element): void;
   setFiles(el: Element, files: readonly HtmlFile[]): void;
   download(request: HtmlDownloadRequest): boolean;
@@ -27567,7 +27568,9 @@ export class HtmlViewNode extends Node {
     const s = this._scale;
     for (const [el, want] of [...this._scrollOffsets]) {
       const box = this._scrollerOf(el);
-      if (!box) continue;
+      // one whose contents are skipped has nothing in it to scroll and keeps
+      // its place for when they are back (WPT's content-visibility-081)
+      if (!box || skipsItsContents(box)) continue;
       const state = scrollStateOf(box);
       const is = {
         x: (state.x - state.originX) / s,
@@ -27828,10 +27831,17 @@ export class HtmlViewNode extends Node {
   } | null = null;
 
   /** Whether a logical window point is on a bar of a scroll container in
-   *  the document: a press there is the bar's, and no link's, no
-   *  selection's and not the page's (`<Html>`'s `onMouseDownCapture`). */
+   *  the document: a press there is the bar's, and no link's and no
+   *  selection's (`<Html>`'s `onMouseDownCapture`). */
   scrollBarAt(x: number, y: number): boolean {
     return this._barAt(x, y) !== null;
+  }
+
+  /** The scroll container whose bar is under a logical window point, which
+   *  is what a page hears pressed there and `elementFromPoint` answers, as
+   *  in every engine; null on one of the viewport's. */
+  scrollBarOwnerAt(x: number, y: number): Element | null {
+    return this._barAt(x, y)?.box?.el ?? null;
   }
 
   /** Whether a bar's thumb is being dragged: the release that ends it is
