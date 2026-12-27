@@ -2483,7 +2483,7 @@ the document's says so there**, and the rendering update's focus fixup asks
 the same of what holds the focus (`_focusableArea`, `_hasBox`), or it blurs
 a frame later what `focus()` took.
 
-**A focus told is owed until something takes it** (`Forms.owe`,
+**A focus told is owed until something takes it** (`Forms.focusedOwed`,
 `settleFocus`). A control has no widget until a render after it is laid out,
 and a script's `focus()` is told at once, as HTML has it (`told`), so the
 page goes by what it heard from there. It was asked of `<Html>` once more,
@@ -2494,7 +2494,9 @@ did nothing. The render that mounts a widget or a stop hands the focus on,
 and `activeElement` answers for it until then. **Wait for what takes it, as
 for a layout, and never for a count of turns.** Anything that moves the focus
 before then goes through `Forms.focused` or `letGo`, which take the debt
-back, and a press on the document does, as it lands (`pressLanded`). A
+back, and a press on the document does, as it lands (`pressLanded`). It is
+owed before the page hears of it, never after: a `focus` listener finds its
+element is the `activeElement`, and may `blur()` it, which then stands. A
 dialog with nothing in it to focus takes the focus itself the same way
 (HTML 4.11.4.2): owed, with no widget or stop ever to take it, until
 something else does or it closes, which lets it go (`closeDialog`). And one
@@ -5943,8 +5945,10 @@ may cancel them**, as its `wheel` is: a page's passive listener reads
 it. **Anything new that lands the user's touch somewhere goes through
 `touchEvent`**, which keeps that. **The move that would pan is the page's
 first**: the host tells it as a `touchmove` (`touchMoved`) before
-`touchPan`, which answers false where nothing can scroll the way the finger
-set off, and a page that cancels it keeps the finger a press; the
+`touchPan`, and a page that cancels it keeps the finger a press. Where
+nothing can scroll the way the finger set off, `touchPan` answers
+`'still'`: the pointer is cancelled, as in every engine, and the touch told
+to its `touchend`; the
 `pointermove` of that move tells no second `touchmove` (`touchMoveTold`).
 A finger so kept is no tap either: its release says `swiped`, and tells no
 mouse's events and no click. And **a pan
@@ -7920,7 +7924,8 @@ closes a way out a DOM binding opens by accident:
   page's focusing steps do, on those axes.
   A scroll into view goes on through the frames of its origin around the
   document (`onward` in `_intoView`), but for the fragment of an SVG document,
-  which scrolls nothing outside it (`fragmentKeepsIn`, svgwg#1219).
+  which scrolls nothing outside it (`fragmentKeepsIn`, svgwg#1219), and in a
+  frame not the document either.
   `scrollIntoView` scrolled the page 30px on for that header, and a list
   300px for a box absolute in a `position: relative` wrapper around it,
   where Chrome scrolls neither: no scroll moves a box positioned against
@@ -8827,6 +8832,11 @@ closes a way out a DOM binding opens by accident:
   finds the image by. So **anything new that reads a style image's url as an
   address reads it through `corsOfKey`**, or it reads the modifiers as part
   of the URL.
+  A mask layer's image and a `shape-outside`'s are asked for by CORS whatever
+  their `url()` says (`imageByCors`, CSS Masking 1, 7.1, CSS Shapes 1, 3.2),
+  since a page can tell what they hold by where the lines beside a float go.
+  So **an image whose pixels anything but the paint reads goes through
+  `imageByCors`** as its style is read, or a page reads another origin's.
   The address is every address a redirect took it through, too
   (`ImageResponse.through`, from the result's `redirects`): a no-cors
   response is opaque once its way leaves the origin, wherever it lands, so
@@ -9682,6 +9692,29 @@ a `DataCloneError`.
   working. Where a store keeps databases past the
   process it answers `keySecret()`, or a key in one opens for that process's
   life and reads back as no record after it.
+- **A page's WebNN is one set of rules run twice** (`webnn-ops.ts`, source
+  text the engine hands the realm and the host calls itself). The realm's run
+  (`webnn.ts`) is what throws where a page went wrong; the host's
+  (`checkGraph` in `ml.ts`), over what crossed, is what guards the engine,
+  which is native code: a page can replace what the realm's calls, and a shape
+  that does not come of its operator is what a kernel reads out of bounds by.
+  Six things are load-bearing. **Anything new an operation takes or refuses
+  goes in `webnn-ops.ts`**, never in either caller, or the host lets through
+  what the page was refused. **What the host cannot check before it runs is
+  the engine's**: the numbers in a tensor, an index or a divisor. **What a
+  context is asked goes on its timeline** (`PageML`'s chain), a refusal too,
+  so a page hears its answers in the order it asked. **A tensor and a graph
+  come out of the budget before the engine is asked, and go back as the
+  timeline lets them go**, a lost context's as well; what a page drops
+  without a `destroy()` is freed as its wrapper is collected
+  (`deps.collected`), so nothing kept by a number on the host may be held by
+  the realm for longer than its wrapper. **A graph is walked with no
+  recursion**, since a page makes a chain of operators as long as it likes.
+  And **the seam's shapes are plain data** (`src/html/webnn.ts`), which is
+  what lets a worker's cross its thread (`ml-relay.ts`): anything new on it is
+  added to both halves there. With no seam there is no `navigator.ml`, as with
+  `webgpu`: a page takes the attribute for the feature, and one that always
+  failed would leave it with no model at all.
 - **A WebAuthn ceremony's authenticators are the host's, and none is
   attached by default** (`HtmlDevices.authenticators`, `src/html/webauthn.ts`,
   `scripts/credentials.ts`). The realm converts the arguments, checks the
@@ -10620,6 +10653,10 @@ not before. Three things are load-bearing:
   element since the last build, and `_styleOf` then answers from a cascade
   that has not seen it. One that is not rendered waits (`_embedsWaiting`), and
   is looked at after each paint, which is what loads one a script shows.
+  The view asked is the one that draws the element's document (`_drawing`),
+  a frame's as much as the page's: the page's has no style for what is in a
+  frame, and asked, no `<object>` or `<embed>` there ever loaded. And a read
+  of a waiting one's `contentDocument` answers null and loads nothing.
   A box that is replaced by nothing has `replaced` `'none'`, a string, so
   **anything that asks whether an `<object>` shows what it names asks
   `replaced !== 'none'`**: read as truthy, every `<embed>` in an `<object>`'s
@@ -10706,7 +10743,9 @@ not before. Three things are load-bearing:
   once the document changes, the frame's size moves or the frame's view
   mounts (`dropViewless`). So **anything new that reads a frame's document
   asks `_drawing`**, never `drawn.get` alone, or it reads such a frame as
-  unrendered, and **anything new a frame's view is handed that changes what
+  unrendered. But not what moves the focus or asks who has it (`FOCUS_OPS`):
+  such a view has no widget and no stop and tells the page nothing, so the
+  page's view holds the focus until the frame's mounts. And **anything new a frame's view is handed that changes what
   it lays out is handed in `viewlessOf` too**, or the two come apart:
   `test/html/frame-viewless.test.ts` holds a read before the view to one
   after it, over generated documents.
@@ -15515,6 +15554,11 @@ a classic bar is drawn in its box's own coordinates, under every matrix around
 it: anything new that asks a bar about a window point goes through it.
 A `<textarea>`'s thumb is core's, over its text, and only the room for its bar
 is counted here (`textAreaBars`).
+A bar is kept across the passes a container query makes from the second on,
+since the first layout sizes what is in an unsized container by the viewport
+and may show a bar for it alone. And **the border box a page reads knows
+nothing of the bars** (`_usedBox`), so what works out a content box from it
+takes `barRoomOf` off as well, as a `ResizeObserver` does.
 
 Three things sit on that. **A sticky box is placed again at every scroll
 of its container and after every layout** (`restickWithin`,

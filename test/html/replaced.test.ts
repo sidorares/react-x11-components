@@ -1766,7 +1766,8 @@ test('a broken image that renders its alt text takes no ratio from its width and
   // where the attributes' ratio made one 420 wide 236 tall
   const { node } = await render(
     '<div style="width:420px"><img id="s" src="a.png" width="1600" height="900" alt="alt text" style="width:100%;height:auto"></div>' +
-      '<img id="n" src="a.png" width="1600" height="900" alt="alt text" style="width:auto;height:auto">',
+      '<img id="n" src="a.png" width="1600" height="900" alt="alt text" style="width:auto;height:auto">' +
+      '<img id="r" src="a.png" alt="alt" style="display:block;width:100px;aspect-ratio:1/2">',
     500,
     { onResource: () => null },
   );
@@ -1783,6 +1784,9 @@ test('a broken image that renders its alt text takes no ratio from its width and
   assert.equal(s.kind, 'block', 'its alt text');
   assert.equal(s.width, 420);
   assert.equal(s.height, n.height, "its text's height, not the ratio's");
+  // but one its page's rules give it is its box's (WPT's css-sizing
+  // replaced-element-036)
+  assert.equal((boxOf(doc, 'r') as unknown as { height: number }).height, 200);
 });
 
 test('a broken image is an icon’s box with no alt, its alt text where it has one, and nothing where its alt is empty', async () => {
