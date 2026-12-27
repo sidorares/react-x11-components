@@ -761,7 +761,6 @@ export const GRAMMARS: Readonly<
     '-webkit-left',
     '-webkit-right',
     '-webkit-center',
-    '-webkit-match-parent',
   ),
   'text-wrap': textWrap,
   'column-width': columnWidth,

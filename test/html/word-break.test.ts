@@ -299,3 +299,15 @@ test('line-break: loose breaks before centred punctuation and postfixes in Chine
     [1, 2],
   );
 });
+
+test('loose breaks before each of the leaders that are kept together', () => {
+  // CSS Text 3, 5.3: every inseparable character, where a line broke before
+  // `\u2026` and not before `\u22ef` (WPT's css-text-line-break-in-loose)
+  for (const leader of ['\u2026', '\u22ef', '\ufe19']) {
+    const text = `\u6587${leader}\u6587`;
+    assert.ok(
+      places(text, [rule(text, { lineBreak: 'loose' })]).includes(1),
+      leader,
+    );
+  }
+});

@@ -535,6 +535,8 @@ test('a keyword property takes its keywords each at most once, as the three brow
     ['object-fit', 'auto', ''],
     ['font-synthesis', 'small-caps style weight', 'weight style small-caps'],
     ['font-synthesis', 'none weight', ''],
+    ['text-align', '-webkit-match-parent', ''],
+    ['text-align', 'match-parent', 'match-parent'],
     ['font-synthesis', 'style oblique-only', ''],
     ['font-style', 'italic oblique', ''],
     ['font-style', 'auto', ''],

@@ -1088,6 +1088,9 @@ type Item =
       /** A bidi control `unicode-bidi` stands for (`bidiControls`): laid
        *  out, and no text of the document's. */
       control?: true;
+      /** A control that is the room `text-autospace` puts between two
+       *  characters (`autospaced`), and orders nothing. */
+      room?: true;
       /** Where the run's text has a soft hyphen `hyphens: auto` put there
        *  (`hyphenated`), ascending: laid out, and no text of the
        *  document's either. */
@@ -1708,7 +1711,7 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
   // is in the document's text, which a line that starts at one sets whole
   const trimmedAfter: number[] = [];
   const items = spacingTrimmed(
-    autospaced(collected, statics),
+    autospaced(collected, statics, block.style, options.fonts),
     statics,
     block.style.writingMode === 'vertical-rl' ||
       block.style.writingMode === 'vertical-lr',
@@ -4472,8 +4475,9 @@ function breakRulesOf(
  * (`breakOpportunities`), the text laid out on one line to measure where
  * each is (`caretPosition`), and each line ends at the last that fits —
  * past the room at the first where none does — and is laid out alone, as a
- * `break-spaces` line is. Left to right only: a caret's place says nothing
- * of a line's width where the text is reordered.
+ * `break-spaces` line is. Not where the text is reordered, of which a
+ * caret's place says nothing of a line's width: left to right, or all of it
+ * right to left, whose places are from its line's right.
  */
 /**
  * Whether a paragraph's text fits its room on one line, with no forced
@@ -4524,7 +4528,8 @@ function layoutOwnBreaks(
     text += item.run.text;
   }
   // nothing that reorders a line, whose width no caret says
-  if (style.direction === 'rtl' || RTL_TEXT.test(text)) return null;
+  const rtl = style.direction === 'rtl';
+  if (rtl ? !ONLY_RTL.test(text) : RTL_TEXT.test(text)) return null;
   const starts = runStarts(runs);
   const rules = breakRulesOf(items);
   const breaks = breakOpportunities(text, rules);
@@ -4575,8 +4580,11 @@ function layoutOwnBreaks(
   const lineOf = new Map<number, number>();
   for (let l = 0; l < one.lines.length; l += 1) {
     for (const run of one.lines[l].runs) {
-      if (!xs.has(run.start)) xs.set(run.start, run.x);
-      if (!xs.has(run.end)) xs.set(run.end, run.x + run.width);
+      const [first, last] = rtl
+        ? [-run.x - run.width, -run.x]
+        : [run.x, run.x + run.width];
+      if (!xs.has(run.start)) xs.set(run.start, first);
+      if (!xs.has(run.end)) xs.set(run.end, last);
     }
     lineOf.set(one.lines[l].start, l);
   }
@@ -4585,7 +4593,8 @@ function layoutOwnBreaks(
     const x = xs.get(at);
     if (x !== undefined) return x;
     offsets ??= codeUnitOffsets(text);
-    return one.caretPosition(codePointAtOffset(offsets, at)).x;
+    const { x: caret } = one.caretPosition(codePointAtOffset(offsets, at));
+    return rtl ? -caret : caret;
   };
   // the white space a line ends on hangs past it, but for the spaces
   // `break-spaces` keeps, which take room
@@ -4623,7 +4632,13 @@ function layoutOwnBreaks(
     let last = b;
     while (last < breaks.length - 1 && !breaks[last].required) last += 1;
     // a forced break starts a line of its own in the measuring layout
-    const x0 = lineOf.has(from) ? 0 : xAt(from);
+    const l = lineOf.get(from);
+    const x0 =
+      l === undefined
+        ? xAt(from)
+        : rtl
+          ? -Math.max(...one.lines[l].runs.map((run) => run.x + run.width))
+          : 0;
     const fits = (k: number): boolean =>
       xAt(inkEnd(breaks[k].at, from)) - x0 <= width + FIT_SLACK;
     if (!fits(b)) return cuts ? -1 : breaks[b].at;
@@ -4645,6 +4660,10 @@ function layoutOwnBreaks(
     if (to <= from) to = total;
     const own = sliceRuns(runs, from, to).slice();
     const spans = new SpanMap();
+    // letters that join stay joined where a line breaks between them (CSS
+    // Text 3, 5.6): a joiner at each end, no text of the document's
+    const joined = [joinsAt(text, from), joinsAt(text, to)];
+    if (joined[0]) spans.add(0, 1);
     let piece = 0;
     for (let k = 0; k < items.length; k += 1) {
       const start = starts[k];
@@ -4660,6 +4679,12 @@ function layoutOwnBreaks(
       // engine measures, aligns and never hangs (`layoutBreakSpaces`)
       if (rules[k].breakSpaces) own[piece] = keptRun(own[piece]);
       piece += 1;
+    }
+    if (joined[0]) own[0] = { ...own[0], text: '\u200d' + own[0].text };
+    if (joined[1]) {
+      const end = own.length - 1;
+      own[end] = { ...own[end], text: own[end].text + '\u200d' };
+      spans.add(0, 1);
     }
     // a layout of its own, as a `break-spaces` line is
     let layout = fonts.layout(own, base, {
@@ -4677,11 +4702,34 @@ function layoutOwnBreaks(
     const first = lines.length;
     widest = Math.max(widest, emitLayout(layout, spans, 0, y, lines));
     // the spaces `pre-wrap` keeps that the line hangs, drawn past its end
-    if (keepsSpaces) hangLines(lines, first, own, fonts, false);
+    if (keepsSpaces) hangLines(lines, first, own, fonts, rtl);
     y += layout.height;
     from = to;
   }
   return { lines, height: y, width: widest };
+}
+
+/** Text all of which reads right to left: no letter or numeral of another
+ *  direction, and no control. */
+const ONLY_RTL =
+  /^(?:(?![\u200e\u200f\u202a-\u202e\u2066-\u2069])(?:[\u0590-\u065f\u066a-\u06ef\u06fa-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]|[^\p{L}\p{N}]))*$/u;
+
+/** An Arabic letter that joins the one after it, its marks with it: not one
+ *  that joins only what is before it, nor a hamza. */
+const JOINS_NEXT =
+  /(?![\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2\u06d3\u06d5\u06ee\u06ef])[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]\p{Mn}*$/u;
+/** And one that joins the one before it. */
+const JOINS_LAST =
+  /^(?![\u0621\u0674])[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]/;
+
+/** Whether the letters either side of a place in a text join there. */
+function joinsAt(text: string, at: number): boolean {
+  return (
+    at > 0 &&
+    at < text.length &&
+    JOINS_LAST.test(text.slice(at, at + 1)) &&
+    JOINS_NEXT.test(text.slice(Math.max(0, at - 8), at))
+  );
 }
 
 /**
@@ -7998,7 +8046,7 @@ export function emptyBoxPoint(
     1,
     seek,
   );
-  const items = autospaced(collected, [seek]);
+  const items = autospaced(collected, [seek], block.style, fonts);
   if (seek.index < 0) return null;
   const rtl = block.style.direction === 'rtl';
   const before = penAfter(items, seek.index, lines, rtl);
@@ -8860,7 +8908,7 @@ const NO_HYPHENS: readonly number[] = [];
 
 function hasControls(items: Item[]): boolean {
   for (const item of items)
-    if (item.kind === 'text' && item.control) return true;
+    if (item.kind === 'text' && item.control && !item.room) return true;
   return false;
 }
 
@@ -9101,13 +9149,24 @@ function autospaceClass(ch: string): -1 | 0 | 1 | 2 | 3 {
  * `text-autospace` (CSS Text 4, 6.4): room between an ideograph and a letter
  * or a numeral of another script beside it, `text-autospace-size` ems of
  * the text before the boundary, which the style of that text has to ask
- * for. It goes on as letter spacing on the character before the boundary,
- * split from its run into one of its own, inside a text and across the
- * edges of the inline boxes the two are in; an atomic between them parts
- * them. `marks` are indexes into `items`, moved along with the items they
+ * for, inside a text and across the edges of the inline boxes the two are
+ * in; an atomic between them parts them. It is a space of the engine's own,
+ * no text of the document's, spaced to be as wide: a line may break there
+ * and hangs it, where it is no part of either line, and nothing before it is
+ * cut, neither a ligature nor a base from its mark. One that does not break,
+ * where no line may break between the two (`word-break: keep-all`, `nowrap`).
+ * In a justified block, whose lines share their room out at spaces, and under
+ * `break-spaces`, which keeps a space on its line, it is letter spacing on
+ * the character before the boundary instead, split from its run into one of
+ * its own. `marks` are indexes into `items`, moved along with the items they
  * point at. Nothing is split where no text holds an ideograph.
  */
-function autospaced(items: Item[], marks: { index: number }[]): Item[] {
+function autospaced(
+  items: Item[],
+  marks: { index: number }[],
+  block: ComputedStyle,
+  fonts: FontsLike | null | undefined,
+): Item[] {
   if (
     !items.some((item) => item.kind === 'text' && IDEOGRAPH.test(item.run.text))
   ) {
@@ -9179,7 +9238,13 @@ function autospaced(items: Item[], marks: { index: number }[]): Item[] {
     }
     const { run } = item;
     const style = item.box.style;
-    const room = (run.size ?? style.fontSize) * style.textAutospaceSize;
+    const size = run.size ?? style.fontSize;
+    const room = size * style.textAutospaceSize;
+    const apart =
+      !!fonts &&
+      block.textAlign !== 'justify' &&
+      block.textAlignLast !== 'justify' &&
+      !style.breakSpaces;
     let from = 0;
     const push = (to: number, extra: number): void => {
       if (to <= from) return;
@@ -9202,6 +9267,29 @@ function autospaced(items: Item[], marks: { index: number }[]): Item[] {
       from = to;
     };
     for (const [base, last] of list) {
+      if (apart) {
+        push(last + 1, 0);
+        const whole = !wraps(style) || style.wordBreak === 'keep-all';
+        const text = whole ? '\u00a0' : ' ';
+        const extra = room - advanceOf(fonts, run as Face, text);
+        const space: AutospacedRun = {
+          ...run,
+          text,
+          letterSpacing: extra,
+          kernAcross: true,
+          autospace: size ? extra / size : 0,
+        };
+        out.push({
+          kind: 'text',
+          run: space,
+          box: item.box,
+          length: 1,
+          start: item.start + last + 1,
+          control: true,
+          room: true,
+        });
+        continue;
+      }
       // the character the room is after, alone in its run: its cluster,
       // its marks with it, since the engine puts no spacing after a mark
       // alone; or its code point, whose low surrogate `last` may be, where

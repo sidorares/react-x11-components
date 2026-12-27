@@ -4656,3 +4656,34 @@ metric(
     }
   },
 );
+
+metric(
+  'break-all breaks a line of Arabic inside a word, whose letters stay joined there',
+  async () => {
+    // CSS Text 3, 5.2 and 5.6 (WPT's word-break-break-all-004): text that
+    // reads right to left broke at its spaces alone
+    const word = '\u0633\u0633\u0633\u0633';
+    const all = `${word} ${word}`;
+    const p = (id: string, text: string, style: string) =>
+      `<p id="${id}" dir="rtl" style="margin:0;font:40px sans-serif;${style}">${text}</p>`;
+    const whole = await render(p('a', all, 'width:fit-content'), 900);
+    const wide = boxOf(view(whole.node), 'a').width;
+    cleanup();
+    const { node } = await render(
+      p('b', all, `word-break:break-all;width:${wide - 2}px`) +
+        p('c', `${all.slice(0, -1)}\u200d`, 'width:fit-content') +
+        // and not what reads both ways, which a caret's place says nothing of
+        p('d', `${all} abc`, `word-break:break-all;width:${wide - 2}px`),
+      900,
+    );
+    const el = view(node);
+    assert.deepStrictEqual(lineTextsOf(el, 'b'), [all.slice(0, -1), '\u0633']);
+    const [first] = linesOf(el, 'b');
+    assert.ok(Math.abs(first.width - boxOf(el, 'c').width) < 0.5, 'joined');
+    assert.strictEqual(
+      lineTextsOf(el, 'd').join(''),
+      `${all} abc`,
+      'every letter on a line',
+    );
+  },
+);

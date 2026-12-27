@@ -5,7 +5,15 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act, cleanup } from 'react-x11/test';
 
-import { findById, metric, render, view } from './harness.js';
+import {
+  boxOf,
+  findById,
+  lineTextsOf,
+  linesOf,
+  metric,
+  render,
+  view,
+} from './harness.js';
 
 afterEach(cleanup);
 
@@ -109,5 +117,41 @@ metric(
     // the second block starts six characters further into the document
     const b = el.textCaretRect(11)!.x;
     assert.ok(Math.abs(a - b) < 0.5, `${a} where ${b}`);
+  },
+);
+
+metric(
+  'the room is no part of a line that breaks there, nor does it part a ligature or a mark from its base',
+  async () => {
+    // WPT's text-autospace-break-001, -ligature-001 and -combining-marks:
+    // the room was letter spacing on the character before it, which took
+    // room at a line's end and was cut out of its word
+    const style =
+      '<style>body{margin:0} p{font:40px/1 monospace;margin:0}</style>';
+    const three = await render(
+      style + '<p id="three" style="width:fit-content">\u56fd\u56fd\u56fd</p>',
+    );
+    const wide = boxOf(view(three.node), 'three').width;
+    cleanup();
+    // two pixels past the three, where the room is five
+    const { node } = await render(
+      style +
+        `<p id="fits" style="width:${wide + 2}px">\u56fd\u56fd\u56fdX</p>` +
+        '<p id="keeps" style="width:fit-content;white-space:nowrap">\u56fdX</p>' +
+        '<p id="off" style="width:fit-content;text-autospace:no-autospace">\u56fdX</p>' +
+        '<p id="word">fi\u56fd</p>',
+    );
+    const el = view(node);
+    await act();
+    assert.deepEqual(lineTextsOf(el, 'fits'), ['\u56fd\u56fd\u56fd', 'X']);
+    const width = (id: string) =>
+      el.elementRect(findById(el.document, id)!)!.width;
+    assert.ok(Math.abs(width('keeps') - width('off') - 5) < 0.5);
+    // the word before it whole, in one run
+    const [line] = linesOf(el, 'word');
+    const runs = line.texts[0].layout.lines[line.texts[0].layoutLine].runs;
+    assert.equal(runs[0].end - runs[0].start, 2);
+    // and what a reader copies has none of it
+    assert.ok(!/\u56fd /.test(el.textContent()));
   },
 );
