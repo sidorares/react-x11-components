@@ -50,6 +50,8 @@ export interface SvgDomDeps {
   animEpoch?(): number;
   /** An attribute set by the name it is kept under, as `setAttribute`. */
   setAttr(el: unknown, name: string, value: string): void;
+  /** Whether a value is one a Trusted Types policy made. */
+  isTrusted(value: unknown): boolean;
   /** What moves wherever an attribute may have changed since. */
   epoch(): number;
   /** What one of a relative unit comes to for an element, in CSS pixels:
@@ -1311,6 +1313,8 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
     const space = (): void => {
       while (i < text.length && /[\s,]/.test(text[i])) i += 1;
     };
+    // a comma before the first number is an error
+    if (/^\s*,/.test(text)) return out;
     const number = (): number | null => {
       NUMBER_AT.lastIndex = i;
       const m = NUMBER_AT.exec(text);
@@ -1419,11 +1423,10 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
     }
   };
   const stringsOf = (raw: string, state: Any): string[] =>
+    // a set of comma-separated tokens keeps an empty one (HTML 2.3.8), so
+    // an attribute of nothing is one of them
     state.separator === ','
-      ? raw
-          .split(',')
-          .map((w) => w.trim())
-          .filter(Boolean)
+      ? raw.split(',').map((w) => w.trim())
       : raw.split(/\s+/).filter(Boolean);
   /** An item a list is handed, as the list holds it: a copy where it is
    *  anything's already (SVG 2, 4.5.5, "newItem" steps). */
@@ -1824,8 +1827,9 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
     setAttr(s.el, s.attr, v ? 'true' : 'false');
   });
   const booleanRead = (s: Any): boolean => getAttr(s.el, s.attr) === 'true';
+  // `(DOMString or TrustedScriptURL)`, which a script's `href` is a sink of
   const SVGAnimatedString = primitiveClass('SVGAnimatedString', (s, v) => {
-    s.write(s, `${v}`);
+    s.write(s, deps.isTrusted(v) ? v : `${v}`);
   });
   const stringRead = (s: Any): string => getAttr(s.el, s.attr) ?? '';
   const stringWrite = (s: Any, v: string): void => setAttr(s.el, s.attr, v);

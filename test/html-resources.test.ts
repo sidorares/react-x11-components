@@ -2951,6 +2951,35 @@ withFonts(
 );
 
 withFonts(
+  "a family list is gone through in order, a face of the document's or the system's",
+  async () => {
+    // CSS Fonts 4, 5.3. ntk took a loaded face over an installed family named
+    // before it until 8.32.1, so text was set in a web font the page named as
+    // its fallback
+    const { node, result } = await mount(
+      '<style>@font-face { font-family: Doc; src: url(r.woff2) format("woff2") }' +
+        '#first { font-family: Doc, monospace }' +
+        '#second { font-family: monospace, Doc }' +
+        '#third { font-family: "No Such Family", Doc, monospace }</style>' +
+        '<p id="first">x</p><p id="second">x</p><p id="third">x</p>',
+      (r) => (r.kind === 'font' ? { kind: 'font', bytes: REGULAR! } : null),
+      {},
+      true,
+    );
+    await settle(node);
+    const set = (id: string) =>
+      familyOf(result.app as never, boxOf(node, id).style, 400);
+    assert.match(
+      boxOf(node, 'second').style.fontFamily,
+      /^monospace, html webfont [a-z]+, sans-serif$/,
+    );
+    assert.strictEqual(set('first'), 'KaTeX_Main');
+    assert.notStrictEqual(set('second'), 'KaTeX_Main', "the system's is first");
+    assert.strictEqual(set('third'), 'KaTeX_Main', 'one nobody has is passed');
+  },
+);
+
+withFonts(
   'a face whose outlines cannot be read is passed over, and the document is drawn',
   async (t) => {
     // a CFF table fontkit cannot decode opens as a font, and threw at the

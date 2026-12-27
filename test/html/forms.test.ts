@@ -49,6 +49,7 @@ import {
   selectedOptions,
 } from '../../src/html/form.js';
 import { isTransparent, parseColor } from '../../src/html/css/values.js';
+import type { ComputedStyle } from '../../src/html/css/style.js';
 import { widgetLineHeight } from '../../src/html/layout/inline.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
 import {
@@ -341,6 +342,32 @@ test('a block-level list box is as wide as its own size, at any display', async 
   }
   assert.strictEqual(widths[0], 57);
   assert.deepStrictEqual(widths, [57, 57, 57]);
+  // and a customizable one fills its line, as a box of its display does
+  // (WPT's customizable-select-listbox-appearance-grid)
+  const { node } = await render(
+    '<style>body{margin:0}</style><select id="s" size="4" style="' +
+      'appearance:base-select;display:grid;margin:0">' +
+      '<option>a</option></select>',
+    400,
+  );
+  assert.strictEqual(boxOf(view(node), 's').width, 400);
+});
+
+test("a list box's checked option takes the page's own colour while the list box has no focus", async () => {
+  // WPT's option-checked-styling: the user agent's grey won over it, which
+  // it does with its focused colours alone
+  const { node } = await render(
+    '<style>option{background-color:red}option:checked{background:lime}</style>' +
+      '<select size="3" multiple><option id="a" selected>a</option>' +
+      '<option id="b">b</option></select>',
+  );
+  const colour = (id: string) =>
+    rgbaOf(
+      (boxOf(view(node), id) as unknown as { style: ComputedStyle }).style
+        .backgroundColor!,
+    );
+  assert.deepStrictEqual(colour('a'), rgbaOf('lime'));
+  assert.deepStrictEqual(colour('b'), rgbaOf('red'));
 });
 
 test('an empty editing host is a line tall', async () => {
@@ -3487,6 +3514,106 @@ metric(
     assert.strictEqual(clips.tinted, null, 'seen through the veil');
     assert.strictEqual(clips.icon, null, 'under its own icon');
     assert.strictEqual(clips.clear, null);
+  },
+);
+
+metric(
+  'a widget in a vertical flow is placed and cut where the page draws it',
+  async () => {
+    // its box is laid out across the page, 300px along a line that runs
+    // down it: compared as laid out, it was hidden by a box 290px to the
+    // right of it, and by no box over it
+    const placed = async (html: string) => {
+      const { node } = await render(
+        '<style>body{margin:0;font:16px/20px sans-serif}' +
+          'input{margin:0;vertical-align:top}' +
+          'i{display:inline-block;height:300px}' +
+          '.v{writing-mode:vertical-rl;height:400px}' +
+          '.over{position:absolute;width:60px;height:60px;background:#fff}' +
+          `</style>${html}`,
+      );
+      await act();
+      const rect = (
+        view(node) as unknown as { _controls: { x: number; y: number }[] }
+      )._controls[0];
+      const { c } = clipsOf(node);
+      cleanup();
+      return { x: Math.round(rect.x), y: Math.round(rect.y), clip: c };
+    };
+    const line = '<i></i><input id=c type=checkbox>';
+    const free = { x: 7, y: 300, clip: null };
+    const hidden = { ...free, clip: { x: 7, y: 300, width: 0, height: 0 } };
+    const over = (style: string) => `<b class=over style="${style}"></b>`;
+    assert.deepEqual(
+      await placed(`<div class=v>${line}</div>${over('left:290px;top:0')}`),
+      free,
+    );
+    assert.deepEqual(
+      await placed(`<div class=v>${line}</div>${over('left:0;top:290px')}`),
+      hidden,
+    );
+    // and one laid out in the flow with it
+    assert.deepEqual(
+      await placed(
+        `<div class=v style="position:relative">${line}${over('left:0;top:290px')}</div>`,
+      ),
+      hidden,
+    );
+    // a box that clips it, narrower than the line is long
+    assert.deepEqual(
+      await placed(
+        `<div style="overflow:hidden;width:100px"><div class=v>${line}</div></div>`,
+      ),
+      free,
+    );
+    // a horizontal block in the flow, whose turn is undone
+    assert.deepEqual(
+      await placed(
+        '<div class=v style="width:300px"><div style="writing-mode:horizontal-tb;width:100px">' +
+          '<input id=c type=checkbox></div></div>',
+      ),
+      { x: 200, y: 0, clip: null },
+    );
+  },
+);
+
+metric(
+  'an inline box a negative margin pulls over the control before it hides its widget',
+  async () => {
+    // WPT's css-writing-modes/forms/checkbox-appearance-native-vertical-lr-
+    // baseline.optional, whose label is drawn over its checkbox
+    const clipWith = async (html: string, mode = 'horizontal-tb') => {
+      const { node } = await render(
+        '<style>body{margin:0;font:16px/20px sans-serif}input{margin:0}' +
+          `div{writing-mode:${mode}}span{margin-inline-start:-30px}</style><div>${html}</div>`,
+      );
+      await act();
+      const { c } = clipsOf(node);
+      cleanup();
+      return c as { width: number } | null;
+    };
+    const box = '<input id=c type=checkbox>';
+    for (const mode of ['horizontal-tb', 'vertical-rl', 'vertical-lr']) {
+      assert.equal(
+        (
+          await clipWith(
+            `${box}<span style="background:red">Label</span>`,
+            mode,
+          )
+        )?.width,
+        0,
+        mode,
+      );
+    }
+    // not what shows it through, what is beside it, nor what it is over
+    for (const html of [
+      `${box}<span>Label</span>`,
+      `${box}<span style="background:rgba(255,0,0,.5)">Label</span>`,
+      `${box}<span style="background:red;margin:0">Label</span>`,
+      `<span style="background:red;margin:0 -30px 0 0">Label</span>${box}`,
+    ]) {
+      assert.equal(await clipWith(html), null, html);
+    }
   },
 );
 

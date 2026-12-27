@@ -47,6 +47,7 @@ import {
   columnLineTrim,
   contained,
   establishesBFC,
+  firstLineIn,
   firstFormattedLine,
   forgetOwnLayout,
   moveTo,
@@ -68,6 +69,7 @@ import {
 } from './boxes.js';
 import type { Box, ColumnPiece, LineBox, LineText } from './boxes.js';
 import { LEGEND_PLACE, legendsPlaced } from './fieldset.js';
+import { clipsOverflow, containingBlockOf } from '../paint.js';
 
 /** A multicol container's columns: how many, how wide, and the gap. */
 export interface Columns {
@@ -351,6 +353,9 @@ function whole(box: Box, avoiding = true): boolean {
   // broken as any block is, and only what scrolls or clips its overflow,
   // a multicol container, a clamp, and an orthogonal flow, whose block
   // axis is across the columns', go whole
+  // — and a table's rows and row groups, which `overflow` does not apply to
+  // (CSS Overflow 3, 3.1; WPT's css-break/table/overflow-scroll-row)
+  if (box.kind === 'table-row' || box.kind === 'table-row-group') return false;
   if (!establishesBFC(box)) return false;
   return (
     monolithic(box) ||
@@ -782,13 +787,12 @@ function gather(
   // with layout containment does not take on (CSS Containment 2, 3.2), so
   // there it is no break at all (WPT's css-contain/contain-layout-breaks-002)
   let heading = contained(box, CONTAIN_LAYOUT);
-  // a table that repeats a group, its groups in the order it lays them
-  // out, its header first and its footer last, wherever they are in the
-  // tree, which the room for them is reckoned in
+  // a table's captions and groups in the order it lays them out, its header
+  // first and its footer last, wherever they are in the tree: down the
+  // strip, which its breaks go by (WPT's css-break/table/
+  // sections-and-captions-mixed-order)
   const children =
-    box.kind === 'table' && into.repeats?.has(box)
-      ? laidOrder(box.children)
-      : box.children;
+    box.kind === 'table' ? laidOrder(box.children) : box.children;
   // a table with no rows has its grid as tall as its height makes it, and
   // nothing in it: room a break may fall anywhere in, between its captions
   // (WPT's css-break/table/specified-block-size-004)
@@ -4047,7 +4051,11 @@ function clonesOf(
       box,
       first,
       last,
-      start: box.borderTop + box.padTop,
+      // a fieldset's own border after its first piece, which its rendered
+      // legend is in (WPT's css-break/box-decoration-break-clone-025)
+      start:
+        ((legendsPlaced.any ? LEGEND_PLACE.get(box)?.border : undefined) ??
+          box.borderTop) + box.padTop,
       end: box.borderBottom + box.padBottom,
     });
   }
@@ -4145,7 +4153,9 @@ export const REPEATED = new WeakMap<
 function laidOrder(children: Box[]): Box[] {
   const header = children.find((c) => c.style.display === 'table-header-group');
   const footer = children.find((c) => c.style.display === 'table-footer-group');
-  if (!header && !footer) return children;
+  if (!header && !footer && !children.some((c) => c.kind === 'table-caption')) {
+    return children;
+  }
   const bottom = (c: Box) =>
     c.kind === 'table-caption' && c.style.captionSide === 'bottom';
   const middle = children.filter(
@@ -4780,6 +4790,69 @@ export function stripShiftOf(
   return LINE_SHIFTS.get(line);
 }
 
+/**
+ * How large a box in a multicol container's columns is, and how far what it
+ * holds reaches from its padding box's corner, down the strip they were cut
+ * from: as if nothing broke it, which is what a page reads as its client box
+ * and its scrolling area (CSSOM View 6; WPT's css-multicol/
+ * scroll-width-height.tentative). Its pieces come to its height one after
+ * another, and what it holds is where the strip had it. Null for a box in no
+ * columns.
+ */
+export function stripArea(box: Box): {
+  width: number;
+  height: number;
+  reachX: number;
+  reachY: number;
+} | null {
+  if (!columnsSet.any) return null;
+  const strip = stripOf(box);
+  if (!strip) return null;
+  const { container } = strip.geometry;
+  const pieces = COLUMN_PIECES.get(box);
+  const across = box.borderLeft + box.borderRight;
+  const down = box.borderTop + box.borderBottom;
+  const width = Math.max(0, (pieces ? pieces[0].width : box.width) - across);
+  const height = Math.max(
+    0,
+    (pieces?.reduce((sum, p) => sum + p.height, 0) ?? box.height) - down,
+  );
+  const x = strip.x + box.borderLeft;
+  const y = strip.y + box.borderTop;
+  let reachX = width;
+  let reachY = height;
+  const stack = [box];
+  while (stack.length) {
+    const at = stack.pop()!;
+    for (const line of at.lines ?? []) {
+      const moved = stripShiftOf(line);
+      reachX = Math.max(reachX, line.x + line.width - (moved?.dx ?? 0) - x);
+      reachY = Math.max(reachY, line.y + line.height - (moved?.dy ?? 0) - y);
+    }
+    // what a multicol container in it holds is in columns of its own
+    if (at !== box && at.style.columns) continue;
+    for (const child of at.children) {
+      if (child.kind === 'text' || child.kind === 'break') continue;
+      if (child.kind !== 'inline') {
+        // a box positioned against something outside it is no part of it
+        if (child.outOfFlow) {
+          let holder: Box | null = containingBlockOf(child);
+          while (holder && holder !== box) holder = holder.parent;
+          if (!holder) continue;
+        }
+        const s = stripOf(child);
+        if (s?.geometry.container !== container) continue;
+        reachX = Math.max(reachX, s.x + s.width - x);
+        reachY = Math.max(reachY, s.y + s.height - y);
+        // nor what a box in it clips
+        if (clipsOverflow(child)) continue;
+      }
+      stack.push(child);
+    }
+  }
+  return { width, height, reachX, reachY };
+}
+
 /** The column a point down the strip is in, between boxes: at a break it
  *  is in the column the break ends, which is where Blink leaves what is out
  *  of the flow and stood before the box the next column starts with. */
@@ -5203,6 +5276,9 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
   // that wide the next time (WPT's css-break/flexbox/multi-line-row-flex-
   // fragmentation-056 and -057, multi-line-column-flex-fragmentation-046)
   if (span) box.layoutSerial = -Math.abs(box.layoutSerial);
+  // the line an outside marker stands on, and where the strip has it
+  const line = box.marker ? firstLineIn(box) : null;
+  const marked = line && { line, x: line.x, y: line.y };
   // A box whose height is not what it holds came to — one of its own, or
   // one its content runs out of — is that tall across its pieces, the room
   // a break leaves at a column's foot taken out of it, as Blink consumes
@@ -5533,8 +5609,10 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       height: was.height,
     });
     if (box.marker) {
-      box.marker.x += to.dx(first);
-      box.marker.y += to.dy(first);
+      // with the line it stands on, which may be in a column after the
+      // one the item starts in (WPT's css-multicol/multicol-list-item-008)
+      box.marker.x += marked ? marked.line.x - marked.x : to.dx(first);
+      box.marker.y += marked ? marked.line.y - marked.y : to.dy(first);
     }
     box.x = x1;
     box.y = y1;
