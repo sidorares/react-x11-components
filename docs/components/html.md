@@ -1587,6 +1587,7 @@ since this component navigates nowhere by itself:
 | `visibility`     | none: always shown        | Whether the page's window is hidden (`HtmlVisibility`): what `document.visibilityState` answers, and a view transition under way is skipped as it is hidden.                        |
 | `webgl`          | none: draws nothing       | What a page's WebGL contexts draw through (`HtmlWebGL`). `await gpuWebGL()` is one, on the GPU through x11-dri. See below.                                                          |
 | `webgpu`         | none: no `navigator.gpu`  | What a page's `navigator.gpu` runs on: an object shaped like WebGPU's `GPU` (`HtmlWebGPU`). `await dawnWebGPU()` is one, Dawn's own `webgpu` package. See below.                    |
+| `webnn`          | none: no `navigator.ml`   | What a page's `navigator.ml` (WebNN) runs its graphs on: an engine of graphs, handed checked ones and tensors as bytes (`HtmlWebNN`). `await onnxWebNN()` is one. See below.        |
 | `preludes`       | none                      | Scripts run in each new document's realm before any of its own, at its global scope, in order — `Page.addScriptToEvaluateOnNewDocument`'s. A top-level document's, not its frames'. |
 | `cookies`        | none: no cookies          | What `document.cookie`, `navigator.cookieEnabled` and `cookieStore` read and write (`HtmlDocumentCookies`): a `CookieJar`, the one the network sends with. See below.               |
 | `storage`        | memory, per process       | Where `localStorage`, `sessionStorage`, IndexedDB and `caches` are kept (`HtmlStorage`). `HtmlProfile`'s keeps them on disk, shared by every process that opens it. See below.      |
@@ -2532,6 +2533,8 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   appended is played as it is appended, over a playlist the host serves
   ([Video](#video)). So YouTube's watch page plays, and hls.js streams
   through it as it does on Safari, where it set its playlist as the `src`.
+  Raw MP3 and AAC go in as well (`audio/mpeg`, `audio/aac`), each frame after
+  the one before it.
   `addSourceBuffer` takes one thing more, VP9 in WebM, where the host's
   player plays VP9 (`canPlayType` of `video/mp4; codecs="vp09…"`), and
   `isTypeSupported` still says no to it: a page that does not ask and
@@ -2539,8 +2542,30 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   scroll. When that stream ends the player is handed a file of it, so
   nothing shows until then. Every other type throws `NotSupportedError`, the
   path such a page has for a type it cannot decode, and on X11 and Wayland,
-  with no player, every type does. A window's alone: a worker has none, and
-  `canConstructInDedicatedWorker` is false.
+  with no player, every type does. Where a host says the types play and the app
+  has no player, a stream plays by the page's own clock, as a file does there,
+  and shows nothing.
+- **`ManagedMediaSource`** is a `MediaSource` that says when it wants more:
+  `streaming` is true and `startstreaming` is told while less than 10 seconds
+  is buffered past the clock, and `endstreaming` once there are 30, or the
+  stream has ended.
+  Its buffers are `ManagedSourceBuffer`s, which tell each change of what they
+  hold with a `bufferedchange`, a `BufferedChangeEvent` of the ranges that
+  came and the ranges that went.
+  It opens whether or not `disableRemotePlayback` is set, since nothing here
+  plays anywhere else.
+  hls.js uses one where it finds it.
+- **A dedicated worker has `MediaSource` as well**, and hands the page its
+  `handle`, a `MediaSourceHandle`, which a media element takes as its
+  `srcObject` (`canConstructInDedicatedWorker` is true).
+  What the worker appends stays with it: its own thread keeps the buffers and
+  serves the player its stream, so a page's busy thread holds up no append.
+  The element's `buffered`, `seekable` and `duration` are what the source last
+  said, a message later than in a window.
+  A handle is transferred, never copied, and opens its source once.
+  A worker terminated while its stream plays takes the stream with it.
+  A shared worker and a service worker have none of it, and a handle posted to
+  one is a `messageerror`.
 - **Encrypted Media Extensions, for Clear Key alone**
   (`src/html/scripts/eme.ts`): `navigator.requestMediaKeySystemAccess`,
   `MediaKeySystemAccess`, `MediaKeys`, `MediaKeySession` and its
@@ -3736,6 +3761,9 @@ By a line it goes to the nearest line below or above, wherever its box is, into 
 A line in a vertical block is one across the page, the way the block stacks them.
 By a paragraph it goes a line at a time until it is in another paragraph, past a `<br>` or out of its block, and by a line's boundary to where its line begins or ends: to the left is the end in a block that runs right to left.
 An empty line a `<br>` holds is a place of its own, before the `<br>`, a letter past a block's end is the start of the next block, and a word ends with its block.
+A press in an editing host moves its caret, with any button, and a drag, a double click and a triple click select in it and go no further than it.
+Shift extends the selection, but in a link, and a secondary press on what is selected leaves it selected.
+A host that takes the focus has its caret before its first letter or `<br>`, however deep, before its `focus` is told.
 A move never leaves the editing host the focus is in.
 What an editing host holds that is not editable is passed over whole.
 The arrow keys, Home and End move the caret of a focused editing host so, and with Shift the selection's focus: an arrow by a letter or a line, or with Ctrl (Option on a Mac) by a word, Home and End to the line's ends, or with Ctrl the host's, and Command and an arrow there on a Mac.
@@ -4708,6 +4736,9 @@ history, as a tab's, and keeps its `opener` across them.
 answers null. A `target` that is a name, or `_blank` with `rel=opener`, has an
 opener, so `<a target=side>` opens a window as `window.open(url, 'side')` does,
 and a form's `target` carries its POST there (`navigate`'s third argument).
+A link's own `referrerpolicy`, and its `rel=noreferrer`, is the policy of the
+`source` the host is handed, for a tab, for a window it opens and for one its
+`target` names.
 
 **A name finds the window it names**: this window, `_parent`, `_top`, a frame of
 the document or of one around it of its origin, then any window of its group, by
@@ -5939,6 +5970,45 @@ A first `speak()` with no user activation behind the page is refused with a `not
 `SpeechRecognition`, its events, `SpeechGrammarList` and `SpeechRecognitionPhrase` are a secure window's.
 There is no recognizer: `start()` ends in an `error` event of `service-not-allowed`, then `end`.
 `available()` answers `unavailable` once its language tags are tags, and `install()` false, where the `install-on-device-speech-recognition` policy lets a document ask.
+
+### Neural networks (WebNN)
+
+`navigator.ml` is there where the host hands it an engine, `scripts.webnn`, in a window and in dedicated, shared and service workers of a secure context.
+With none a page has no `navigator.ml` and none of its interfaces, as in Firefox and Safari: a library that uses WebNN tests for it and runs the model in WebAssembly instead, which a `createContext()` that always failed would not send it to as surely.
+
+- **The interfaces** are `ML`, `MLContext`, `MLGraphBuilder` with every operation of the specification, `MLOperand`, `MLGraph` and `MLTensor`, over the ten data types of it the engine says it runs. `opSupportLimits()` is worked out from what the engine says (`HtmlWebNN.support`): its data types, ranks, largest tensor, and the types it lacks for an operation.
+- **Every graph is validated where the page builds it**, with the operation and its `label` in the message, and once more on the host before the engine sees it.
+- **What happens to a context's tensors happens in order**: a write, a dispatch, a read and a build each start when what was asked before them is done, and the page's thread waits for none of it.
+- **Memory is counted.** A document's tensors and constants come out of `HtmlWebNN.maxMemory`, two gigabytes by default, and so do a graph's operands at any one moment of its run; past that `createTensor()` and `build()` reject.
+- **`accelerated` answers what the engine is**, not what was asked for, and `powerPreference` is handed to it as the preference it is.
+- **The Permissions Policy feature** is `webnn`, `'self'` by default.
+- **A worker's graphs** run on the engine of the process the page is in, its bytes carried across its thread.
+
+#### Over ONNX Runtime
+
+```tsx
+import { Html, onnxWebNN } from '@react-x11/components/html';
+
+const webnn = (await onnxWebNN()) ?? undefined;
+<Html scripts={{ webnn }} />;
+```
+
+`onnxWebNN()` is an engine over `onnxruntime-node`, an optional peer an application installs itself: 307 MB, every platform's build in one package.
+It is null where the package is not installed, or has no build for the platform, an Intel Mac among them.
+
+- **It runs on a thread of its own**, one for the process, started with the first context and ended ten seconds after the last, so a model that takes a second holds no frame of the page's.
+- **`providers`** are ONNX Runtime's execution providers in the order they are tried, `['cpu']` by default. `accelerated` is true only where another is named: a page that asks for the GPU over the default reads `false`.
+- **`threads`** is how many one operation runs over, half the processor's and four at most by default, and **`maxMemory`** the seam's.
+- **Every operation is there**, for tensors of up to eight dimensions and 256 MB, in all the data types but `bfloat16` and `float8e4m3`. What an operation lacks besides, `opSupportLimits()` says: `div` takes no `uint64`, `maxPool2d` no 64-bit integer, and `pow` neither of those nor `uint32`.
+- **Where ONNX Runtime has no kernel for a data type**, the operation runs in a wider one and its result is cast back, `float16` in `float32` among them.
+- **An index out of its dimension is held to it**, and an integer divided by 0 is 0, where the library would refuse the run and the processor end the process.
+
+A page's model runs in the host's process, in native code with no sandbox round it, as a page's WebGPU does over Dawn: hand it to pages you would hand that to.
+
+Where the specification's text and its tests part, a page gets what the tests and Chromium have.
+A fraction cast to an integer loses its fraction, a stride or a dilation larger than what it steps over is refused, a bigint is no floating-point number, two inputs of one name are refused as the graph is built, and a tensor that was destroyed is an `InvalidStateError`.
+
+Not here: a context made of a `GPUDevice` and a tensor exported to one, which are refused with `NotSupportedError`, and `MLGraph.devices`, which is in the tests and not in the specification's IDL.
 
 ### Hardware there is none of
 
@@ -7188,9 +7258,10 @@ in the order Chromium has it, which is what WPT holds a browser to:
   [Scroll containers](#scroll-containers)): the page hears `pointercancel`,
   then `pointerout` and `pointerleave`, and nothing more of it, no `click`
   among it.
-  One that goes as far and pans nothing, for `touch-action` or for want of
-  anything to scroll that way, is the page's to its `pointerup`, and is no
-  tap: no mouse's events and no `click` follow.
+  One `touch-action` keeps from panning is the page's to its `pointerup`,
+  and is no tap: no mouse's events and no `click` follow.
+  One that goes a way nothing can scroll has its pointer cancelled all the
+  same, as in every engine, and its `touchmove`s and `touchend` told.
   A tap clicks what is under the finger as it ends.
 - A finger is told as Touch Events too, each after the pointer's event it
   goes with, as Chromium orders them: `touchstart` after `pointerdown`,
@@ -7237,7 +7308,8 @@ it answers nothing, as all three browsers have it.
 A click on a control's widget — a checkbox, a radio, a button — is the
 widget's to tell, as it ticks or presses; a click on what the document draws
 is the root's. A press on a `<label>` is a click on the label and then one on
-its control, as HTML's activation behaviour is; Enter on a link is a click
+its control, as HTML's activation behaviour is, but on a link, another control
+or other interactive content in the label, which keeps it; Enter on a link is a click
 whose `detail` is 0, and to a page a click of no pointer, whose `pointerId` is
 -1 and whose `pointerType` is empty. `x` and `y` are in the document's coordinates in
 logical pixels, as `elementRect` is, and `button` is the DOM's numbering.
@@ -9257,6 +9329,8 @@ over the content box, once they are in — the document is laid out again as
 they arrive — and an SVG image what it fills, where its fill's alpha is; a
 linear or a radial gradient is worked out a pixel at a time from its line or
 its rings.
+An image is asked for by CORS, as in a browser, and lines go round the margin
+box of one of another origin that does not let the page have it.
 Only lines go around it: another float and a box with a formatting context of
 its own keep to the margin box.
 Not yet: a float in a vertical writing mode, which keeps its margin box, and
@@ -11221,6 +11295,9 @@ annotation over several bases spanning them, and a `ruby-base-container` or a
 A column is an atomic inline, so a line breaks between columns and never
 inside one, as wide as the widest of what it holds, each part centred in it
 but where `ruby-align: start` says otherwise.
+A line breaks beside a ruby only where it may beside its base's letters: an
+opening bracket stays with the ruby after it, and a closing one with the ruby
+before it.
 An annotation is set against what its base holds, over it or under it by
 `ruby-position`: its em box on the em box of the base's text, or on a box on
 the base's line, whatever the ruby's own font.
@@ -11347,6 +11424,7 @@ A mark is drawn over or under each character but a space, a separator, a
 punctuation mark and a control or format character, centred on it and not on
 the `letter-spacing` after it, and where a ruby annotation of the mark would
 be: at half the text's size, its em box against the text's (`placeMarks`).
+In a vertical line it stands upright, a letter too.
 Marks take the room annotations take between lines, so a paragraph with marks
 is laid out a line at a time.
 The five shapes filled and open, and a string's first character; a shape left
@@ -13090,6 +13168,8 @@ surface keeps its finger; its zooms are nothing here, so `manipulation` is
 `auto`.
 The way the finger set off decides: one that set off across what pans down
 alone pans nothing until it lifts.
+`pan-left`, `pan-right`, `pan-up` and `pan-down` say the way it may set off,
+and it may come back from there.
 A range keeps a finger along it, which drags its thumb, and a scroll bar is
 the mouse's: a finger on one pans what the bar is drawn over. Let go while it moves — its speed read across the last tenth of a
 second, as a browser's velocity tracker reads it — it flings on in the
@@ -13250,7 +13330,9 @@ a page's `::-webkit-scrollbar` at `display: none` — or the vertical one at
 `width: 0`, the horizontal at `height: 0` — which is how carousels hide
 theirs; `scrollbar-color`'s thumb colour is the thumb's. A drag of the
 thumb scrolls, and a press on its track pages toward the press; neither is
-a click, a link followed or an event of the page's. The bars are drawn at
+a click or a link followed, and the page hears the press and its release at
+the scroller, which is what `elementFromPoint` answers there, as in every
+browser. The bars are drawn at
 their container's place in the paint order, as Chrome draws them, cut by the
 boxes that clip it: over what it scrolls and the positioned boxes it holds,
 and under what is painted after it, a box positioned over its edge among it.
@@ -13404,6 +13486,7 @@ gutter it always keeps (`scrollbar-gutter: stable`), as in Chrome, and count
 one that comes and goes.
 `getComputedStyle(el).width` counts the box's bar, as in Firefox, so a page
 that writes back what it read keeps the box as it was.
+A `ResizeObserver` is told of the content box the bar leaves.
 A page laid out in a browser on Linux or Windows is laid out so; one on a Mac
 with a trackpad has overlay bars, which is why they are the default here.
 

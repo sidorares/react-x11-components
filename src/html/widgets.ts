@@ -228,6 +228,12 @@ export interface Forms {
    * change to the document.
    */
   focused(el: Element, on: boolean): void;
+  /** `el` took the focus with no widget or stop mounted yet to hold it: told
+   *  as `focused` tells it, and owed before the page hears, whose listeners
+   *  find it is the document's `activeElement` and may let it go. It is what
+   *  `owed` answers until something takes it, or the focus goes elsewhere.
+   *  Whether it still is once they have run. */
+  focusedOwed(el: Element): boolean;
   /** What has the document's focus loses it now, told at once where a blur
    *  is told a microtask later: core's focus went to what is no element of
    *  the document's, as a modal dialog with nothing to focus gives it to
@@ -237,16 +243,12 @@ export interface Forms {
    *  no event says so (HTML's removing steps): what still holds it lets go
    *  quietly, so a focus given to it again is a focus. */
   forget(el: Element): void;
-  /** The page has been told `el` has the focus, and nothing of the
-   *  document's is there yet to take it: what `owed` answers until something
-   *  does, or the focus goes elsewhere. */
-  owe(el: Element): void;
   /** What the page has been told has the focus that nothing has taken yet,
    *  or null: `activeElement`, and what the next render hands on. */
   owed(): Element | null;
   /** What had the focus lost what took it for it — its stop or its widget
    *  went, as one disabled, hidden or no longer focusable does — and the
-   *  focus is owed to it as `owe` owes it, until the rendering update's
+   *  focus is owed to it as `focusedOwed` owes it, until the rendering update's
    *  focus fixup asks (`lost`, HTML 8.1.7.3): the page has it focused till
    *  then, as a browser's does. */
   lose(el: Element): void;
@@ -317,7 +319,7 @@ export interface Forms {
   /** Shut the picker that is down, if one is: an auto popover or a dialog
    *  the page shows hides it, as HTML's "hide all popovers until" hides a
    *  customizable select's picker, which is an auto popover. */
-  hidePickers(): void;
+  hidePickers(but?: Element): void;
   /** HTML's interactive validation: true where the form may go, and else
    *  false, with the reason shown at the first control that is wrong. */
   validate(
@@ -594,7 +596,7 @@ export function useForms(options: FormsOptions): Forms {
   const pageSelected = React.useRef<Element | null>(null);
   const holder = React.useRef<Element | null>(null);
   // What a script focused before a widget or a stop was there to take it,
-  // which may be a good while on a page still loading (`owe`). The page was
+  // which may be a good while on a page still loading (`focusedOwed`). The page was
   // told it has the focus and goes by that: Monaco, believing it, asks for
   // nothing when it is pressed, so a focus let go of here was never had.
   const owedTo = React.useRef<Element | null>(null);
@@ -641,12 +643,13 @@ export function useForms(options: FormsOptions): Forms {
     const caret = had.direction === 'backward' ? had.start : had.end;
     return now.start === caret && now.end === caret ? had : null;
   };
-  const focused = (el: Element, on: boolean) => {
+  const focused = (el: Element, on: boolean, owing = false) => {
     if (on) {
       const first = !SELECTED_IN.has(el);
       SELECTED_IN.add(el);
       blurred.current = null;
-      owedTo.current = null;
+      owedTo.current = owing ? el : null;
+      if (owing) lostTo.current = null;
       const was = holder.current;
       holder.current = el;
       // what accepts typing shows however it took the focus (Selectors 4,
@@ -1620,9 +1623,13 @@ export function useForms(options: FormsOptions): Forms {
       pickerChanged(el, true);
       return true;
     },
-    hidePickers: () => {
+    hidePickers: (but) => {
       const open = picker.current;
-      if (open) pickerChanged(open, false);
+      // a popover or a dialog in an option is shown over the picker it is
+      // in, which is an ancestor of it (HTML 6.12, "hide all popovers until")
+      if (open && !(but && holds(open, but))) {
+        pickerChanged(open, false);
+      }
     },
     validate: (form, submitter, attempt) => {
       if (attempt) attempted(form);
@@ -1704,16 +1711,16 @@ export function useForms(options: FormsOptions): Forms {
     listKey,
     pickFiles,
     setFiles,
-    focused,
+    focused: (el, on) => focused(el, on),
+    focusedOwed: (el) => {
+      focused(el, true, true);
+      return owedTo.current === el;
+    },
     letGo,
     forget: (el) => {
       if (holder.current === el) holder.current = null;
       if (blurred.current === el) blurred.current = null;
       if (owedTo.current === el) owedTo.current = null;
-    },
-    owe: (el) => {
-      owedTo.current = el;
-      lostTo.current = null;
     },
     lose: (el) => {
       owedTo.current = el;
@@ -1755,6 +1762,36 @@ export function useForms(options: FormsOptions): Forms {
   };
 }
 
+/** Whether `inner` is `outer` or in it. */
+function holds(outer: Element, inner: Element): boolean {
+  for (let at: Element['parent'] = inner; at; at = at.parent) {
+    if (at === outer) return true;
+  }
+  return false;
+}
+
+/** HTML's interactive content (3.2.5.2.7), a press on which in a `<label>`
+ *  is no press of the label's. */
+function isInteractiveContent(el: Element): boolean {
+  const tag = tagOf(el);
+  if (tag === 'a') return attr(el, 'href') !== undefined;
+  if (tag === 'audio' || tag === 'video') {
+    return attr(el, 'controls') !== undefined;
+  }
+  if (tag === 'img') return attr(el, 'usemap') !== undefined;
+  if (tag === 'input') return inputType(el) !== 'hidden';
+  return INTERACTIVE_TAGS.has(tag);
+}
+const INTERACTIVE_TAGS = new Set([
+  'button',
+  'details',
+  'embed',
+  'iframe',
+  'label',
+  'select',
+  'textarea',
+]);
+
 /** What a press in the document can be a press of. */
 type Pressable =
   | { kind: 'button'; element: Element }
@@ -1782,6 +1819,7 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
     typeof target?.elementAtPoint === 'function'
       ? target.elementAtPoint(ev.x, ev.y)
       : null;
+  let interactive = false;
   for (
     ;
     node;
@@ -1832,12 +1870,15 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
         : { kind: 'option', element: node, control: select };
     }
     if (tag === 'label') {
-      const control = labeledControl(node);
+      // on interactive content in it, the press is that content's (HTML
+      // 4.10.4)
+      const control = interactive ? null : labeledControl(node);
       return control ? { kind: 'label', element: node, control } : null;
     }
     if (tag === 'summary' && isSummaryOf(node)) {
       return { kind: 'summary', element: node };
     }
+    if (isInteractiveContent(node)) interactive = true;
   }
   return null;
 }

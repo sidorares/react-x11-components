@@ -478,6 +478,7 @@ import {
   VIEWPORT_STICKY,
   forgetSizesIn,
   isInlineLevel,
+  skipsItsContents,
   anchorsFoundIn,
   threeDParent,
   threeDRoot,
@@ -650,6 +651,7 @@ import {
   faceLineHeight,
   fadeRun,
   inlineDecoration,
+  isButton,
   lineHeightOf,
   runFor,
   fontOf,
@@ -1238,7 +1240,7 @@ export interface DocumentInteraction {
   controlScrolled?(el: Element): { along: number; down: number } | null;
   showPicker(el: Element): boolean;
   /** Shut whatever control's picker is down (`Forms.hidePickers`). */
-  hidePickers?(): void;
+  hidePickers?(but?: Element): void;
   pickFiles(el: Element): void;
   setFiles(el: Element, files: readonly HtmlFile[]): void;
   download(request: HtmlDownloadRequest): boolean;
@@ -2050,14 +2052,21 @@ export class HtmlViewNode extends Node {
    * under an element that was `display: none` — which a starting style
    * stands for.
    */
+  private _beganWith: BoxTree['styles'] | 'nothing' | null = null;
   private readonly _previousStyle = (
     el: Element,
     pseudo: string,
   ): ComputedStyle | typeof UNRENDERED | null => {
     const tree = this._tree;
     if (!tree) return UNRENDERED;
+    // a container query answered from a layout styles an element again in
+    // the one update, which is one style change event: what it changes from
+    // is what the document drew before the update, and nothing where it
+    // drew none of it (WPT's container-queries/transition-scrollbars)
+    const began = this._beganWith;
+    if (began && (began === 'nothing' || !began.has(el))) return UNRENDERED;
     // one new to the tree had no style before whatever the sheets did
-    const kept = tree.styles.get(el)?.style;
+    const kept = (began && pseudo === '' ? began : tree.styles).get(el)?.style;
     if (!kept) return UNRENDERED;
     // taken out of the document since it was styled (`_takenOut`)
     if (this._movedOut.get(el) === kept) return UNRENDERED;
@@ -8386,6 +8395,11 @@ export class HtmlViewNode extends Node {
     /** The elements the last pass's container queries answered otherwise
      *  for (`DESCENDING_PASSES`). */
     let lastQueried: Set<Element> | null = null;
+    /** How many times they have, and what the document was styled as before
+     *  the first of the builds (`_previousStyle`). */
+    let requeried = 0;
+    this._beganWith = null;
+    let began: BoxTree['styles'] | 'nothing' | null = null;
     for (let pass = 0; ; pass += 1) {
       builtApart = pass === 0 && !!carried?.builtApart;
       if (pass === 0 && carried) wasLaidAt = carried.wasLaidAt;
@@ -8514,6 +8528,11 @@ export class HtmlViewNode extends Node {
           if (kept) timeline?.endOutside(tree.styles, skipped);
           return tree;
         };
+        // a build of subtrees changes the styles it is handed where they are
+        if (!this._tree) began ??= 'nothing';
+        else if (cascade.queriesContainers || cascade.readsContainers) {
+          began ??= new Map(this._tree.styles);
+        }
         this._lastMade = null;
         this._stylesMoved();
         this._tree = build(true);
@@ -8649,7 +8668,10 @@ export class HtmlViewNode extends Node {
         // and its scrollbars, where they take room: what the viewport's
         // always take is out of its units, so a document that uses one is
         // styled again where that moves, which its own styles decide
-        this._tree.classicBars = this._classicBars(lastQueried !== null);
+        // (a bar the first layout showed may have come of a container that
+        // had no size yet, and is not one to keep: what is sized by it was
+        // the viewport's size)
+        this._tree.classicBars = this._classicBars(requeried > 1);
         const room = viewportReserve(this._tree);
         if (
           room.width !== this._reserved.width ||
@@ -8814,6 +8836,10 @@ export class HtmlViewNode extends Node {
         queried = null;
       }
       lastQueried = queried && new Set(queried);
+      if (queried) {
+        requeried += 1;
+        this._beganWith = began;
+      }
       // and the `content-visibility: auto` elements laid out for the first
       // time, whose relevance to the user is decided from where they came
       // to and laid out again: in the same layout, before anything reads it
@@ -8849,6 +8875,7 @@ export class HtmlViewNode extends Node {
       tails = null;
       parsed = false;
     }
+    this._beganWith = null;
     this._stale = Stale.Nothing;
     this._keepAnchors();
     if (!this._partial && !this._questioned) this._settleClamped();
@@ -12280,6 +12307,12 @@ export class HtmlViewNode extends Node {
     ) {
       this._caretMoved();
     }
+    if (
+      next.scrollbars !== prev.scrollbars ||
+      (next.viewportBars ?? true) !== (prev.viewportBars ?? true)
+    ) {
+      this._invalidate(Stale.Layout);
+    }
     if (next.watchStops !== prev.watchStops) {
       // the rectangles watched from now on are the ones as they stand
       this._watchedRects = new Map(
@@ -12649,6 +12682,11 @@ export class HtmlViewNode extends Node {
    *  core's index: null where nothing says, and -1 for a word or a block a
    *  click took whole. */
   private _selectingFrom: number | null = null;
+  /** The editing host the last press was in, which a drag from it stays in
+   *  (`_dragSelects`), as every engine keeps a selection in one. */
+  private _selectingIn: Element | null = null;
+  /** Where that press was, for a drag that comes back to it. */
+  private _hostCaret: { node: AnyNode; offset: number } | null = null;
   /** The word or the block a double or a triple click took, which a drag
    *  from it goes on by, whole words and blocks at a time. */
   private _clickedUnit: (TextUnit & { block: boolean }) | null = null;
@@ -12693,6 +12731,24 @@ export class HtmlViewNode extends Node {
     );
   }
 
+  /** The editing host a logical window point is in what is editable of. */
+  private _hostAt(x: number, y: number): Element | null {
+    let el = this._drawnAt(x, y);
+    if (!el || !isEditable(el)) return null;
+    while (!isEditingHost(el) && isElement(el.parent)) el = el.parent;
+    return isEditingHost(el) ? el : null;
+  }
+
+  /** The text of the editing host a drag began in. */
+  private _hostUnits(): TextUnit | null {
+    const host = this._selectingIn;
+    const tree = this._tree;
+    if (!host || !tree) return null;
+    const start = unitOfPoint(tree, host, 0);
+    const end = unitOfPoint(tree, host, host.children.length);
+    return { start, end: Math.max(start, end) };
+  }
+
   /** Which press of a double or a triple click one is. */
   private _countOf(ev: X11MouseEvent): number {
     return Math.max(1, (ev.detail || 1) - this.pressesBefore);
@@ -12703,21 +12759,23 @@ export class HtmlViewNode extends Node {
    *  letters up to white space, across blocks, and the whole document. */
   private _pressSelects(ev: X11MouseEvent): void {
     this._clickedUnit = null;
+    this._hostCaret = null;
+    this._selectingIn = this._hostAt(ev.x, ev.y);
     const caret = this._pressCaret;
     this._pressCaret = null;
+    const count = this._countOf(ev);
+    const counted = (detail: number): X11MouseEvent =>
+      Object.create(ev, { detail: { value: detail } }) as typeof ev;
     if (ev.shiftKey && this._selectionSurface()) {
-      super.defaultMouseDown?.(ev);
+      super.defaultMouseDown?.(counted(count));
       this._selectingFrom = this.selectionRange ? this._selectingFrom : null;
       this._pressCaret = this.selectionRange ? null : caret;
       return;
     }
     this._presses += 1;
-    const count = this._countOf(ev);
     const unit = count > 1 ? this._unitOf(ev, count > 2) : null;
     // told as one press, core's begins the drag, and the unit is set over it
-    super.defaultMouseDown?.(
-      Object.create(ev, { detail: { value: 1 } }) as typeof ev,
-    );
+    super.defaultMouseDown?.(counted(1));
     if (unit && unit.end > unit.start) {
       this._clickedUnit = { ...unit, block: count > 2 };
       this._selectUnits(unit.start, unit.end);
@@ -12728,7 +12786,14 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!at || !tree || !this._selectionSurface()) return;
     this._selectingFrom = this._toPoints(this._selectable(at.units));
-    this._pressCaret = this._pointAtPlace(tree, at);
+    const point = this._pointAtPlace(tree, at);
+    // in an editing host the page has put its caret there itself, on a line
+    // with no text among them (`editForPress`)
+    if (this._selectingIn) {
+      this._hostCaret = point;
+      return;
+    }
+    this._pressCaret = point;
     this._pressCarets += 1;
     // a caret draws nothing, so no paint is coming that would have the page
     // told of it
@@ -12741,12 +12806,31 @@ export class HtmlViewNode extends Node {
   private _dragSelects(ev: X11MouseEvent): void {
     if (this._unselectableAt(ev.x, ev.y)) return;
     const from = this._clickedUnit;
+    const within = this._hostUnits();
     if (!from) {
-      super.defaultMouseDrag?.(ev);
+      if (within) {
+        const at = this._placeOf(ev);
+        const anchor = this._selectingFrom;
+        if (!at || anchor === null) return;
+        const to = Math.max(within.start, Math.min(at.units, within.end));
+        const self = this as unknown as DrawnNode;
+        this._selectionSurface()?.setSelection(
+          { node: self, index: anchor },
+          { node: self, index: this._toPoints(this._selectable(to)) },
+        );
+        if (this.selectionRange) {
+          this._pressCaret = this._hostCaret;
+          this._pressCarets += 1;
+        }
+      } else super.defaultMouseDrag?.(ev);
       return;
     }
     const to = this._unitOf(ev, from.block);
     if (!to) return;
+    if (within) {
+      to.start = Math.max(within.start, Math.min(to.start, within.end));
+      to.end = Math.max(within.start, Math.min(to.end, within.end));
+    }
     const back = to.start < from.start;
     const anchor = back ? from.end : from.start;
     this._selectUnits(anchor, back ? to.start : Math.max(from.end, to.end));
@@ -15141,6 +15225,9 @@ export class HtmlViewNode extends Node {
   }
 
   private _usedBox(box: Box, style: ComputedStyle): UsedBox {
+    // a fixed box is placed in what the viewport's classic bars leave of it
+    // (WPT's position-fixed-at-bottom-right-on-viewport)
+    const bars = this._viewportGutter();
     // a box the columns cut is its size in the strip, not the union of its
     // pieces across them (WPT's column-spanner-in-container)
     const strip = columned.any ? stripSize(box) : undefined;
@@ -15160,7 +15247,11 @@ export class HtmlViewNode extends Node {
         box.borderLeft - gutter.left,
       ],
       padding: [box.padTop, box.padRight, box.padBottom, box.padLeft],
-      insets: resolvedInsets(box, this._laidOutWidth, this._viewportHeight()),
+      insets: resolvedInsets(
+        box,
+        this._laidOutWidth - bars.right,
+        this._viewportHeight() - bars.bottom,
+      ),
       inline: box.kind === 'inline',
       replaced: box.replaced !== 'none',
       // a grid's tracks as its layout left them, which its templates read
@@ -24650,6 +24741,25 @@ export class HtmlViewNode extends Node {
     return this._styleOf(element)?.effectiveZoom ?? 1;
   }
 
+  /** The room an element's classic scrollbars take inside its border, top
+   *  first, in CSS pixels, which its content box is without (Resize
+   *  Observer 1, 3.1), or null where they take none. */
+  barRoomOf(element: Element): [number, number, number, number] | null {
+    if (!gutters.any || !this._tree) return null;
+    const box = this._boxOf(this._tree, element);
+    const gutter = box && GUTTERS.get(box);
+    if (!gutter) return null;
+    const s = this._scale * box.style.effectiveZoom;
+    const room: [number, number, number, number] = [
+      gutter.top / s,
+      gutter.right / s,
+      gutter.bottom / s,
+      gutter.left / s,
+    ];
+    const mode = this._tree.vertical ? frameModeOf(box) : null;
+    return mode ? pageSides(room, mode) : room;
+  }
+
   /** Whether a change waits to be laid out, which `geometryKey` answers
    *  with a new key each time it is asked. */
   geometryOwed(): boolean {
@@ -26991,19 +27101,19 @@ export class HtmlViewNode extends Node {
    */
   private _touchAction(x: number, y: number): string {
     const tree = this._tree;
-    if (!tree) return 'xy';
+    if (!tree) return 'lrud';
     const boxes = this._firstBoxesOf(tree);
-    let allowed = 'xy';
+    let allowed = 'lrud';
     for (let el = this._drawnAt(x, y); el; el = flatParentOf(el)) {
       const box = boxes.get(el);
       if (!box) continue;
       const own = box.style.touchAction;
-      allowed = [...allowed].filter((axis) => own.includes(axis)).join('');
+      allowed = [...allowed].filter((way) => own.includes(way)).join('');
       // a range's thumb goes along its own axis with the finger, so only
       // the other pans, whatever its `touch-action` says
       if (tagOf(el) === 'input' && inputType(el) === 'range') {
-        const along = box.style.writingMode === 'horizontal-tb' ? 'x' : 'y';
-        allowed = allowed.replace(along, '');
+        const across = box.style.writingMode === 'horizontal-tb';
+        allowed = allowed.replace(across ? /[lr]/g : /[ud]/g, '');
       }
       if (isScroller(box)) break;
     }
@@ -27014,28 +27124,28 @@ export class HtmlViewNode extends Node {
    * The finger down moved by logical pixels: what it pans scrolls the other
    * way, as the content follows the finger. Answers whether the finger is
    * panning: false where `touch-action` keeps its press a press, which a
-   * page then goes on hearing. What it pans is chosen at its first move
-   * that has an axis to go on.
+   * page then goes on hearing, and `'still'` where nothing can move the way
+   * it went, which every engine cancels the pointer for all the same. What
+   * it pans is chosen at its first move that has an axis to go on.
    */
-  touchPan(dx: number, dy: number): boolean {
+  touchPan(dx: number, dy: number): boolean | 'still' {
     const pan = this._pan;
     if (!pan) return false;
-    const mx = pan.allowed.includes('x') ? dx : 0;
-    const my = pan.allowed.includes('y') ? dy : 0;
+    const mx = /[lr]/.test(pan.allowed) ? dx : 0;
+    const my = /[ud]/.test(pan.allowed) ? dy : 0;
     if (pan.key === undefined) {
       // the way the finger set off says whether it pans at all: one across
       // what pans down alone is the page's for as long as it is down, and
       // drifts into no pan, as Chromium filters a touch (Pointer Events 3,
-      // 11.1)
+      // 11.1). One that sets off the one way it may goes on either way
       const off = Math.abs(dx) - Math.abs(dy);
-      if (off && !pan.allowed.includes(off > 0 ? 'x' : 'y')) return false;
+      const way = off > 0 ? (dx < 0 ? 'r' : 'l') : dy < 0 ? 'd' : 'u';
+      if (off && !pan.allowed.includes(way)) return false;
       if (!mx && !my) return false;
       pan.key = this._latch(pan.at, -mx, -my);
     }
     const key = pan.key;
-    // where nothing can move the way it went, it pans nothing, and is the
-    // page's to go on hearing
-    if (!key) return false;
+    if (!key) return 'still';
     const box = this._gestureBox(key);
     if (box === undefined) return true;
     if (!box) {
@@ -27099,8 +27209,8 @@ export class HtmlViewNode extends Node {
     }
     if (!pan?.key) return;
     const fast = Math.hypot(vx, vy) >= FLING_MIN_SPEED;
-    const mx = fast && pan.allowed.includes('x') ? vx : 0;
-    const my = fast && pan.allowed.includes('y') ? vy : 0;
+    const mx = fast && /[lr]/.test(pan.allowed) ? vx : 0;
+    const my = fast && /[ud]/.test(pan.allowed) ? vy : 0;
     this._comeToRest(pan.key, -mx * FLING_TAU_MS, -my * FLING_TAU_MS);
   }
 
@@ -27510,7 +27620,9 @@ export class HtmlViewNode extends Node {
     const s = this._scale;
     for (const [el, want] of [...this._scrollOffsets]) {
       const box = this._scrollerOf(el);
-      if (!box) continue;
+      // one whose contents are skipped has nothing in it to scroll and keeps
+      // its place for when they are back (WPT's content-visibility-081)
+      if (!box || skipsItsContents(box)) continue;
       const state = scrollStateOf(box);
       const is = {
         x: (state.x - state.originX) / s,
@@ -27771,10 +27883,17 @@ export class HtmlViewNode extends Node {
   } | null = null;
 
   /** Whether a logical window point is on a bar of a scroll container in
-   *  the document: a press there is the bar's, and no link's, no
-   *  selection's and not the page's (`<Html>`'s `onMouseDownCapture`). */
+   *  the document: a press there is the bar's, and no link's and no
+   *  selection's (`<Html>`'s `onMouseDownCapture`). */
   scrollBarAt(x: number, y: number): boolean {
     return this._barAt(x, y) !== null;
+  }
+
+  /** The scroll container whose bar is under a logical window point, which
+   *  is what a page hears pressed there and `elementFromPoint` answers, as
+   *  in every engine; null on one of the viewport's. */
+  scrollBarOwnerAt(x: number, y: number): Element | null {
+    return this._barAt(x, y)?.box?.el ?? null;
   }
 
   /** Whether a bar's thumb is being dragged: the release that ends it is
@@ -33671,8 +33790,15 @@ function deepestAt(
         y >= child.y &&
         y < child.y + child.height;
     // and not in a corner its `border-radius` rounds off, which neither
-    // its background nor its border is drawn in (CSS Backgrounds 3, 5.3)
-    const own = inside && hasRect(child) && !outsideCorners(style, child, x, y);
+    // its background nor its border is drawn in (CSS Backgrounds 3, 5.3).
+    // The corners of a button the page left alone are the palette's, where a
+    // browser's native one is a rectangle to the pointer (WPT's
+    // video-stacking-hit-test)
+    const own =
+      inside &&
+      hasRect(child) &&
+      ((isButton(child) && !style.styledControl) ||
+        !outsideCorners(style, child, x, y));
     // a block an inline box broke around is in that box, which has a
     // fragment around it across the box it is in and as tall as its border
     // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline

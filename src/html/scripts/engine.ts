@@ -89,6 +89,8 @@ import { installPressure } from './pressure.js';
 import { installCredentials } from './credentials.js';
 import { installPayment } from './payment.js';
 import { installSpeech } from './speech.js';
+import { installWebNN } from './webnn.js';
+import { webnnOperations } from './webnn-ops.js';
 import { installMediaRecorder } from './mediarecorder.js';
 import { installCsp } from './csp-page.js';
 import { installWorklets } from './worklets.js';
@@ -551,13 +553,15 @@ const INSTALL = `(function () {
   const credentials = (${installCredentials.toString()});
   const payment = (${installPayment.toString()});
   const speech = (${installSpeech.toString()});
+  const webnn = (${installWebNN.toString()});
+  const webnnOps = (${webnnOperations.toString()});
   const bridge = globalThis.__bridge;
   const named = globalThis.__named === true;
   const worker = globalThis.__worker === true;
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, sensors, pressure, mediaRecorder, credentials, payment, speech, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, sensors, pressure, mediaRecorder, credentials, payment, speech, webnn, webnnOps, named, worker, stackNatives);
 })()`;
 
 /**
@@ -2185,7 +2189,16 @@ export class ScriptEngine {
       return false;
     }
     // inside another script, which put this one in (`_prepareScript`)
-    this.call('__exec', [script, this._depth > 0, muted]);
+    // and where it starts, which is all that is known of where it threw a
+    // value with no stack: the runtime says no more of a `throw 1`
+    this.call('__exec', [
+      script,
+      this._depth > 0,
+      muted,
+      String(url),
+      at?.line ?? 1,
+      at?.column ?? 1,
+    ]);
     let compiled: VmScript | null = null;
     try {
       compiled = new vm.Script(code, {
