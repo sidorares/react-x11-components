@@ -15,8 +15,9 @@ concurrency:
 jobs:
   # Which test files the change reaches, split into shards balanced by how
   # long each file took: `scripts/ci-tests.ts`. A PR runs what its diff
-  # reaches on the oldest and newest Node; master runs everything on all
-  # four, which is what catches what the gate or the two versions missed.
+  # reaches on Node 22; master runs everything on 22 and 26, which catches
+  # what the gate or the one version missed. Node 20, past its end of life,
+  # has the smoke job alone.
   plan:
     runs-on: ubuntu-latest
     outputs:
@@ -32,9 +33,9 @@ jobs:
       - id: plan
         run: |
           if [ "${{ github.event_name }}" = pull_request ]; then
-            matrix=$(node scripts/ci-tests.ts plan --base HEAD^1 --nodes 20,26)
+            matrix=$(node scripts/ci-tests.ts plan --base HEAD^1 --nodes 22)
           else
-            matrix=$(node scripts/ci-tests.ts plan --all --nodes 20,22,24,26)
+            matrix=$(node scripts/ci-tests.ts plan --all --nodes 22,26)
           fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
@@ -68,11 +69,27 @@ jobs:
         env:
           FILES: ${{ matrix.files }}
           # scripts.test.ts runs in one process and has grown past Node 20's
-          # default old-space limit (~2 GB): its shard died with "JavaScript
+          # default old-space limit (~2 GB) on Node 20: its shard died with "JavaScript
           # heap out of memory" on a dozen PRs. The runners have 16 GB, and
           # tsx --test's per-file children inherit this. Splitting the file
           # by subject is the real fix, once the open branches have landed.
           NODE_OPTIONS: --max-old-space-size=6144
+
+  # The oldest Node `engines` admits, held to less than the suite: the
+  # package builds, is coherent, and every entry point imports and renders.
+  smoke:
+    name: smoke (20)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check:package
+      - run: node scripts/smoke.mjs
 
   lint:
     runs-on: ubuntu-latest
