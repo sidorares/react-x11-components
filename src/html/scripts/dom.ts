@@ -45027,6 +45027,79 @@ export function installDom(
     Object.prototype.toString.call(
       ArrayBuffer.isView(init) ? init.buffer : init,
     ) === '[object SharedArrayBuffer]';
+  /** A body another realm of the page's made — the page's handed to its
+   *  frame's `fetch`, or a frame's to the page's — as this realm's own: Web
+   *  IDL asks a platform object's brand and never its realm, and it is of no
+   *  class here, where it was sent as `[object ReadableStream]`. */
+  const bodyHere = (init: Any): Any => {
+    if (!init || typeof init !== 'object' || ArrayBuffer.isView(init)) {
+      return init;
+    }
+    const fileHere = (blob: Any): Any =>
+      typeof blob.name === 'string'
+        ? new File([Uint8Array.from(blob._bytes)], blob.name, {
+            type: blob.type,
+            lastModified: blob.lastModified,
+          })
+        : new Blob([Uint8Array.from(blob._bytes)], { type: blob.type });
+    switch (Object.prototype.toString.call(init)) {
+      case '[object ReadableStream]': {
+        if (
+          init instanceof ReadableStream ||
+          typeof init.getReader !== 'function' ||
+          init.locked
+        ) {
+          return init;
+        }
+        const reader = init.getReader();
+        const made: Any = streamInternals.readable(
+          () => undefined,
+          async () => {
+            const { done, value } = await reader.read();
+            const controller = streamInternals.controllerOf(made) as Any;
+            if (done) controller.close();
+            // a view of its realm's is none of this one's either
+            else {
+              controller.enqueue(
+                ArrayBuffer.isView(value)
+                  ? new Uint8Array(value as Any)
+                  : value,
+              );
+            }
+          },
+          (reason) => reader.cancel(reason),
+          0,
+        );
+        return made;
+      }
+      case '[object Blob]':
+      case '[object File]':
+        return init instanceof Blob || !('_bytes' in init)
+          ? init
+          : fileHere(init);
+      case '[object ArrayBuffer]':
+        return init instanceof ArrayBuffer
+          ? init
+          : new Uint8Array(init).slice().buffer;
+      case '[object FormData]': {
+        if (init instanceof FormData || typeof init.entries !== 'function') {
+          return init;
+        }
+        const form = new FormData();
+        for (const [name, value] of init.entries()) {
+          form.append(
+            name,
+            typeof value === 'string' ? value : fileHere(value),
+          );
+        }
+        return form;
+      }
+      case '[object URLSearchParams]':
+        return PARAMS.has(init) ? init : new URLSearchParams(str(init));
+      default:
+        return init;
+    }
+  };
   const extractBody = (
     init: Any,
     on = "Failed to construct 'Response'",
@@ -45036,7 +45109,10 @@ export function installDom(
         `${on}: The provided ArrayBufferView value must not be shared.`,
       );
     }
+    // before what another realm made is copied, which is none that can
+    // change size
     refuseResizable(init, on);
+    init = bodyHere(init);
     if (init instanceof ReadableStream) {
       // a stream a reader holds, or one read from, is no body (Fetch 5,
       // "extract a body")
@@ -45540,6 +45616,11 @@ export function installDom(
       cloneBody(this, copy);
       copy._held = this._held;
       return copy;
+    }
+    /** What another realm of the page's takes an opaque response of this
+     *  one's by, whose host has another's numbers (`responseHere`). */
+    _heldOut(): Any {
+      return this._held === null ? null : call('heldOut', this._held);
     }
     static error(): Any {
       return new Response(null, {
@@ -52578,6 +52659,27 @@ export function installDom(
     response._held = head.held ?? null;
     return response;
   };
+  /** Whether a value is a `Response`, whichever realm of the page's made it
+   *  (Web IDL 3.2.16). */
+  const isResponse = (x: Any): boolean =>
+    x instanceof Response ||
+    (!!x &&
+      typeof x === 'object' &&
+      Object.prototype.toString.call(x) === '[object Response]' &&
+      typeof x._heldOut === 'function');
+  /** One another realm made as this realm's own, its body read through. */
+  const responseHere = (x: Any): Any => {
+    if (x instanceof Response) return x;
+    const { status, statusText, headers, url, redirected, type, body } = x;
+    const made = responseFrom(
+      { status, statusText, headers: [...headers], url, redirected, type },
+      null,
+    );
+    const token = x._heldOut();
+    if (typeof token === 'string') made._held = call('heldIn', token) ?? null;
+    if (body) made._stream = bodyHere(body);
+    return made;
+  };
   /** A body told in pieces, which a read takes what has come of
    *  (`fetchedBody`): `over` once all of it has been read, or it is let go. */
   const fedBody = (over: () => void): Any => {
@@ -52661,7 +52763,6 @@ export function installDom(
     input: () => input(),
     DOMException,
     Request,
-    Response,
     fetch,
     bytesOfBase64,
     base64OfBytes,
@@ -52675,7 +52776,12 @@ export function installDom(
         response._bodyUsed = true;
       });
     },
-    disturbed: (response: Any) => bodyUnusable(response),
+    disturbed: (response: Any) =>
+      response instanceof Response
+        ? bodyUnusable(response)
+        : response.bodyUsed || !!response.body?.locked,
+    isResponse,
+    responseHere,
     responseFrom,
     requestFrom,
     idlAttributes,
@@ -71254,7 +71360,8 @@ export function installDom(
         }
       });
     const bytesOf = async (source: Any, name: string): Promise<Any> => {
-      const response = await source;
+      const given = await source;
+      const response = isResponse(given) ? responseHere(given) : given;
       if (!(response instanceof Response)) {
         throw new TypeError(
           `WebAssembly.${name}(): Argument 0 must be provided and must be a Response or Response promise`,
