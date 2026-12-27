@@ -1787,7 +1787,7 @@ export interface HandleInternals {
     x: number,
     y: number,
     target?: Element | null,
-    relative?: boolean,
+    relative?: boolean | 'step',
     /** Where a relative scroll began, as the page has it, in CSS pixels
      *  from the viewport's corner: ahead of the pane, which a scroll made
      *  earlier in the task may not have moved yet. */
@@ -1803,7 +1803,7 @@ export interface HandleInternals {
     x: number,
     y: number,
     target: Element | null,
-    relative: boolean,
+    relative: boolean | 'step',
     /** Whether the page named the alignment `target` comes in with. */
     named?: boolean,
   ): void;
@@ -15963,7 +15963,7 @@ export class DomHost {
         const to = this._handle.scrollElementTo(
           el,
           { x, y },
-          d === true,
+          d === true || (d === 'step' && d),
           typeof d === 'number' ? this._element(Math.abs(d)) : null,
           // the target's id negated where the page named the alignment
           typeof d === 'number' && d < 0,
@@ -15988,8 +15988,10 @@ export class DomHost {
         const named = typeof c === 'number' && c < 0;
         // relative where `d` is true, or where it is where the scroll
         // began as the page reads it
-        const relative = d === true || typeof d === 'string';
-        const began = typeof d === 'string' ? d.split(',').map(Number) : null;
+        const step = d === 'step';
+        const relative = step ? 'step' : d === true || typeof d === 'string';
+        const began =
+          typeof d === 'string' && !step ? d.split(',').map(Number) : null;
         const from =
           began && began.every(Number.isFinite)
             ? {
@@ -17157,7 +17159,7 @@ export class DomHost {
           Number(x) || 0,
           Number(y) || 0,
           target,
-          relative === '1',
+          relative === '1' || (relative === '2' && 'step'),
           typeof d === 'number' && d < 0,
         );
         return null;

@@ -15824,6 +15824,9 @@ And `scroll-state(scrolled)` hears a relative one alone: **anything new that
 scrolls to a place, and not a way, goes through `_toPlace`, or
 `_viewportToPlace` for the window**, or a page that hides its header as it is
 scrolled down hides it for a `scrollTo()`.
+A smooth `scrollBy()`'s steps go that way too, though only the last snaps
+(`step`), and the window's place is noted as moved all the same, since what is
+snapped and stuck is asked again by that.
 
 **A scroll marker group's active link is worked out where a scroll button's
 state is** (`scroll-target-group.ts`, `_noteScrollMarkers`): after each
