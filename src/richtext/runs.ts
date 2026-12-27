@@ -55,6 +55,9 @@ export interface LaidRun {
   /** Extent within the laid-out text, in **code units** (ntk's vocabulary). */
   start: number;
   end: number;
+  /** The hyphen a line shows where it wraps at a soft one: of no extent, at
+   *  the line's end. */
+  hyphen?: boolean;
   span?: TextRun;
   run?: {
     font: { metrics(size: number): { ascent: number; descent: number } };
@@ -486,6 +489,15 @@ function insetStretch(
   return rtl ? [from + end, to - start] : [from + start, to - end];
 }
 
+/** How wide a rule from the whole pixel `left` is that ends at `right`: to
+ *  the nearest one, as it starts on the nearest and as a box's edges are
+ *  drawn. Out to the next, a rule `text-decoration-inset` ends inside its
+ *  text was a pixel longer than the box it is as wide as (WPT's
+ *  text-decoration-inset-003 and -008). */
+function acrossTo(right: number, left: number): number {
+  return Math.max(1, Math.round(right) - left);
+}
+
 /** The underline of a stretch of a line, from `from` to `to` of it, as
  *  `span` has it; `t` is the thickness of a rule that names none. */
 function stretchRule(
@@ -503,7 +515,7 @@ function stretchRule(
     ctx,
     left,
     Math.round(dy + line.baseline + (span.underlineOffset ?? 2 * t)),
-    Math.ceil(line.x + to - left),
+    acrossTo(line.x + to, left),
     span.underlineStyle ?? 'single',
     span.underlineThickness === undefined
       ? t
@@ -577,7 +589,7 @@ function strikeRule(
     ctx,
     left,
     strikeTop(line, dy, span, ascent, t),
-    Math.ceil(line.x + to - left),
+    acrossTo(line.x + to, left),
     span.strikeStyle ?? 'single',
     strikeThickness(span, t),
     t,
@@ -632,7 +644,7 @@ function paintOverlines(
     const end = line.x + b;
     const piece = (left: number, right: number): void => {
       const x = Math.round(dx + left);
-      underlineRule(ctx, x, top, Math.ceil(dx + right - x), style, thick, t);
+      underlineRule(ctx, x, top, acrossTo(dx + right, x), style, thick, t);
     };
     for (let k = 0; gaps && k < gaps.length && at < end; k += 2) {
       if (gaps[k + 1] <= at) continue;
@@ -892,6 +904,15 @@ export function lineBands(
 ): { x: number; width: number }[] {
   const spans: [number, number][] = [];
   for (const positioned of line.runs) {
+    // the hyphen a line shows where it wraps at a soft hyphen stands for the
+    // soft hyphen, which no run holds: at the end of what the runs do
+    if (positioned.hyphen) {
+      if (from <= positioned.start && to > positioned.start) {
+        const x = line.x + positioned.x;
+        spans.push([x, x + positioned.width]);
+      }
+      continue;
+    }
     const a = Math.max(from, positioned.start);
     const b = Math.min(to, positioned.end);
     if (b <= a) continue;

@@ -65,11 +65,24 @@ export interface ShapeStyles {
 }
 
 /** The id a `<use>` names the element it draws by: a fragment of its
- *  `href`. One in another document is none here, where nothing is fetched
- *  for a drawing. */
+ *  `href`, percent-decoded. One in another document is none here, where
+ *  nothing is fetched for a drawing. */
 export function useHref(el: Element): string | null {
   const href = el.attribs.href ?? el.attribs['xlink:href'] ?? '';
-  return href.length > 1 && href.startsWith('#') ? href.slice(1) : null;
+  return href.length > 1 && href.startsWith('#')
+    ? decodedId(href.slice(1))
+    : null;
+}
+
+/** A URL's fragment as the id it names: percent-decoded, and as it is
+ *  written where it is no encoding of anything. */
+export function decodedId(id: string): string {
+  if (!id.includes('%')) return id;
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
+  }
 }
 
 /** What a drawing's element's basic-shape `clip-path` is handed to its
@@ -173,6 +186,10 @@ const PROPS: Record<string, boolean> = {
   'fill-opacity': true,
   'stroke-opacity': true,
   'clip-rule': true,
+  // what a shape draws first (SVG 2, 13.8), and the space a gradient's stops
+  // are mixed in (14.2.4), which the copy draws them by
+  'paint-order': true,
+  'color-interpolation': true,
   // the markers a rule gives a shape (SVG 2, 11.6.2), which may be in
   // another document: a rule's were never drawn, nor asked for
   'marker-start': true,
@@ -189,6 +206,15 @@ const PROPS: Record<string, boolean> = {
   'font-size': true,
   'font-style': true,
   'font-weight': true,
+  // and where it is set and how: a chart's labels are centred on their ticks
+  // by a class's `text-anchor: middle` (SVG 2, 11.10)
+  'text-anchor': true,
+  'dominant-baseline': true,
+  'alignment-baseline': false,
+  'letter-spacing': true,
+  'word-spacing': true,
+  'text-transform': true,
+  'white-space': true,
   opacity: false,
   display: false,
   'clip-path': false,
@@ -313,6 +339,11 @@ export const ROOT_BOX_PROPS: ReadonlySet<string> = new Set([
   'font-size',
   'font-style',
   'font-weight',
+  // and how its text is spaced and written (`textInherited` in svg.ts)
+  'letter-spacing',
+  'word-spacing',
+  'text-transform',
+  'white-space',
 ]);
 
 /** Each at its initial value (SVG 2, 13; CSS Color 4; CSS Display 3). */
@@ -329,6 +360,8 @@ const INITIAL: Record<string, string> = {
   'fill-opacity': '1',
   'stroke-opacity': '1',
   'clip-rule': 'nonzero',
+  'paint-order': 'normal',
+  'color-interpolation': 'sRGB',
   visibility: 'visible',
   opacity: '1',
   display: 'inline',
@@ -357,7 +390,19 @@ const INITIAL: Record<string, string> = {
   'font-size': 'medium',
   'font-style': 'normal',
   'font-weight': '400',
+  'text-anchor': 'start',
+  'dominant-baseline': 'auto',
+  'alignment-baseline': 'baseline',
+  'letter-spacing': '0',
+  'word-spacing': '0',
+  'text-transform': 'none',
+  'white-space': 'normal',
 };
+
+/** Whether a shape's property is inherited. */
+export function shapeInherits(prop: string): boolean {
+  return PROPS[prop] === true;
+}
 
 /** A shape's property at its initial value, as `SvgView` reads it; null
  *  for one with none here. */
@@ -367,7 +412,8 @@ export function shapeInitial(prop: string): string | null {
 
 /** The elements a rule's subject can be, where it names one by its type,
  *  for the rule to reach into a drawing: the ones `SvgView` draws, or
- *  reads a paint from. `a` is both languages'. */
+ *  reads a paint from, one the document draws for it, and what a filter is
+ *  made of. `a` is both languages'. */
 export const SHAPE_TAGS: ReadonlySet<string> = new Set([
   'svg',
   'g',
@@ -388,6 +434,31 @@ export const SHAPE_TAGS: ReadonlySet<string> = new Set([
   'stop',
   'clippath',
   'mask',
+  'defs',
+  'textpath',
+  'foreignobject',
+  'lineargradient',
+  'radialgradient',
+  'pattern',
+  'marker',
+  'filter',
+  'feblend',
+  'fecolormatrix',
+  'fecomponenttransfer',
+  'fecomposite',
+  'feconvolvematrix',
+  'fediffuselighting',
+  'fedisplacementmap',
+  'fedropshadow',
+  'feflood',
+  'fegaussianblur',
+  'feimage',
+  'femerge',
+  'femorphology',
+  'feoffset',
+  'fespecularlighting',
+  'fetile',
+  'feturbulence',
 ]);
 
 /** What a shape's values are read against: the drawing's own `color` and
@@ -451,6 +522,22 @@ const LINE_JOINS: Record<string, string> = {
   'miter-clip': 'miter',
   arcs: 'miter',
 };
+
+/** What a `paint-order` has a shape draw, first to last (SVG 2, 13.8): the
+ *  three in their usual order after those it names. Null for no value of
+ *  its. */
+export function paintOrderOf(value: string): string[] | null {
+  const words = value.trim().toLowerCase().split(/\s+/);
+  const all = ['fill', 'stroke', 'markers'];
+  if (words.length === 1 && words[0] === 'normal') return all;
+  if (
+    words.some((w) => !all.includes(w)) ||
+    new Set(words).size !== words.length
+  ) {
+    return null;
+  }
+  return [...words, ...all.filter((w) => !words.includes(w))];
+}
 
 /** The properties of a shape that a colour is written in. */
 const SHAPE_COLORS = new Set([
@@ -628,6 +715,14 @@ export function shapeValue(
       const v = value.toLowerCase();
       return v === 'nonzero' || v === 'evenodd' ? v : null;
     }
+    case 'paint-order': {
+      const v = value.toLowerCase();
+      return paintOrderOf(v) ? v : null;
+    }
+    case 'color-interpolation': {
+      const v = value.toLowerCase();
+      return v === 'auto' || v === 'srgb' || v === 'linearrgb' ? v : null;
+    }
     case 'marker-start':
     case 'marker-mid':
     case 'marker-end': {
@@ -694,10 +789,74 @@ export function shapeValue(
       if (v === 'normal' || v === 'italic') return v;
       return /^oblique\b/.test(v) ? 'oblique' : null;
     }
+    case 'text-anchor':
+    case 'dominant-baseline':
+    case 'alignment-baseline':
+    case 'text-transform':
+    case 'white-space': {
+      const v = value.toLowerCase();
+      return TEXT_WORDS[prop].has(v) ? v : null;
+    }
+    case 'letter-spacing':
+    case 'word-spacing': {
+      const v = value.toLowerCase();
+      if (v === 'normal') return '0';
+      // an `em`, an `ex` and a percentage are of the element's own size,
+      // which `SvgView` has; any other length is user units
+      if (INHERITED_SIZE.test(v)) {
+        return v.endsWith('%') ? `${parseFloat(v) / 100}em` : v;
+      }
+      const px = lengthIn(value, ctx.units);
+      return px === null ? null : String(px);
+    }
     default:
       return null;
   }
 }
+
+/** The keywords each property of a drawing's text takes, as `SvgView` reads
+ *  them (SVG 2, 11.10; CSS Inline 3, 4.2; CSS Text 3, 2.1 and 3). */
+const TEXT_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  'text-anchor': new Set(['start', 'middle', 'end']),
+  'dominant-baseline': new Set([
+    'auto',
+    'text-bottom',
+    'text-after-edge',
+    'alphabetic',
+    'ideographic',
+    'middle',
+    'central',
+    'mathematical',
+    'hanging',
+    'text-top',
+    'text-before-edge',
+  ]),
+  'alignment-baseline': new Set([
+    'auto',
+    'baseline',
+    'text-bottom',
+    'text-after-edge',
+    'before-edge',
+    'after-edge',
+    'alphabetic',
+    'ideographic',
+    'middle',
+    'central',
+    'mathematical',
+    'hanging',
+    'text-top',
+    'text-before-edge',
+  ]),
+  'text-transform': new Set(['none', 'uppercase', 'lowercase', 'capitalize']),
+  'white-space': new Set([
+    'normal',
+    'nowrap',
+    'pre',
+    'pre-wrap',
+    'pre-line',
+    'break-spaces',
+  ]),
+};
 
 /** The `font-size` keywords, which `SvgView` reads as they are. */
 const FONT_SIZE_WORDS = new Set([

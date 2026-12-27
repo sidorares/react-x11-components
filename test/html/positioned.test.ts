@@ -323,6 +323,46 @@ metric(
   },
 );
 
+metric(
+  "an inline box across two lines of a vertical-lr block holds what is positioned in it from its first line's start side to its last's end, as in vertical-rl",
+  async () => {
+    // CSS 2.1 10.1, item 4, and WPT's css-position/
+    // position-absolute-in-inline-vertical-lr: the block's lines go left to
+    // right, and the box was a line of nothing between the two
+    const block = (mode: string, side: string) =>
+      `<div style="writing-mode:${mode};position:relative;width:200px;` +
+      'height:200px;font:16px/20px serif">a<br>b <span id="' +
+      `${side}-s" style="position:relative">c<i id="${side}-a" ` +
+      'style="position:absolute;inset:0"></i><i id="' +
+      `${side}-first" style="position:absolute;width:3px;height:3px;` +
+      'inset-block-start:0;inset-inline-start:0"></i><br>d e</span></div>';
+    const { node } = await render(
+      `<!doctype html><style>body{margin:0}</style>${block('vertical-lr', 'lr')}${block('vertical-rl', 'rl')}`,
+    );
+    const el = view(node);
+    const find = (id: string) => findById(el.document, id)!;
+    for (const side of ['lr', 'rl']) {
+      const [first, last] = el.elementRects(find(`${side}-s`))!;
+      const all = el.elementRect(find(`${side}-a`))!;
+      const start = side === 'lr' ? first : last;
+      const end = side === 'lr' ? last : first;
+      assert.strictEqual(all.x, start.x, `${side}: its left`);
+      assert.strictEqual(
+        all.x + all.width,
+        end.x + end.width,
+        `${side}: right`,
+      );
+      assert.strictEqual(all.y, first.y, `${side}: where its first starts`);
+      const at = el.elementRect(find(`${side}-first`))!;
+      assert.strictEqual(
+        side === 'lr' ? at.x : at.x + at.width,
+        side === 'lr' ? first.x : first.x + first.width,
+        `${side}: at its first line's start side`,
+      );
+    }
+  },
+);
+
 metric('a relative box after an absolute one is painted over it', async () => {
   // both are positioned, and CSS paints positioned boxes in document order
   // after the flow (CSS 2.1 Appendix E); the relative one was painted with
@@ -1064,9 +1104,9 @@ metric(
     // is hit: a label hidden for a screen reader alone, the older
     // `.sr-only`'s `clip: rect(0, 0, 0, 0)`, took the hover and the press
     // of the link drawn where it lay. What is cut is what paint cuts — the
-    // box, and all it holds but a fixed box where it is no stacking
-    // context, which paints that one itself — so each answer here is held
-    // to the clip its fill was drawn under.
+    // box and all it holds, a fixed box among it, as every browser cuts one
+    // (WPT's css-masking/clip/clip-fixed-pos-transform-descendant-001) — so
+    // each answer here is held to the clip its fill was drawn under.
     const { node } = await render(
       '<style>body{margin:0}div,i,b{position:absolute;left:0;width:200px;' +
         'height:100px}b{position:fixed;left:40px;width:100px}</style>' +
@@ -1105,8 +1145,9 @@ metric(
     assert.strictEqual(at(30, 170), 'abs', 'and what it holds');
     assert.strictEqual(at(180, 170), 'under', 'which the clip cuts with it');
     assert.strictEqual(at(180, 120), 'under', 'as it cuts the box');
-    assert.deepStrictEqual(clips('#ff0000'), [[]], 'a fixed box is let out');
-    assert.strictEqual(at(120, 120), 'far', 'and is hit where it is drawn');
+    assert.deepStrictEqual(clips('#ff0000'), [[shown]], 'a fixed box as well');
+    assert.strictEqual(at(50, 120), 'far', 'and is hit where it is drawn');
+    assert.strictEqual(at(120, 120), 'under', 'and not where it is cut');
     assert.deepStrictEqual(
       clips('#00ff00'),
       [[[0, 200, 60, 100]]],
@@ -1114,8 +1155,13 @@ metric(
     );
     assert.strictEqual(at(50, 250), 'kept', 'hit in the clip');
     assert.strictEqual(at(120, 250), 'under', 'and not past it');
-    assert.deepStrictEqual(clips('#ffff00'), [[]]);
-    assert.strictEqual(at(120, 350), 'out', 'past a clip and an edge at once');
+    // its overflow cuts no fixed box, and its `clip` does
+    assert.deepStrictEqual(clips('#ffff00'), [[[0, 300, 20, 100]]]);
+    assert.strictEqual(
+      at(120, 350),
+      'under',
+      'past a clip and an edge at once',
+    );
     assert.strictEqual(at(30, 350), 'under', 'in the edge, past the clip');
   },
 );
@@ -2785,6 +2831,32 @@ test('an inline box broken around blocks is the containing block of what is posi
   ] as const) {
     assert.equal(b.x, 50, `${name}: from the first piece's start`);
     assert.ok(b.y >= 25 && b.y < 30, `${name}: on its line: ${b.y}`);
+  }
+});
+
+test('a broken inline box that is empty before its first block contains from where that block of it starts, whatever lays it out apart', async () => {
+  // WPT css-break/out-of-flow-in-multicolumn-089. A filter, or an inset,
+  // has the empty piece on a line of no height, and its rectangle started
+  // the font's ascent above that line: in columns, in the one before
+  const contained = async (css: string, columns: string) => {
+    const { node } = await render(
+      `<style>body{margin:0}#m{font:16px/20px serif;width:100px;height:100px;${columns}}` +
+        '.a{position:absolute}#f{position:fixed;top:0;left:0;width:50px;height:200px}' +
+        '</style><div id="m"><div style="height:200px"></div>' +
+        `<span style="${css}"><div style="height:200px"></div><div class="a">` +
+        '<div id="f"></div></div></span></div>',
+    );
+    const { x, y, width, height } = boxOf(view(node), 'f');
+    return [x, y, width, height];
+  };
+  const columns = 'columns:2;column-gap:0;column-fill:auto';
+  for (const css of [
+    'filter:blur(0px)',
+    'will-change:filter',
+    'will-change:filter;position:relative;top:0',
+  ]) {
+    assert.deepEqual(await contained(css, ''), [0, 200, 50, 200], css);
+    assert.deepEqual(await contained(css, columns), [100, 0, 100, 100], css);
   }
 });
 

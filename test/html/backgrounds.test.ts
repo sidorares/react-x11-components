@@ -23,7 +23,7 @@ import {
 import { parseColor } from '../../src/html/css/values.js';
 import { specifiedValue } from '../../src/html/css/specified.js';
 import { absoluteImageText } from '../../src/html/css/image-text.js';
-import { backgroundImageText } from '../../src/html/computed.js';
+import { backgroundImageText, cssomStyle } from '../../src/html/computed.js';
 import { blend, mixIn } from '../../src/html/css/color.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import { SvgDrawing } from '../../src/html/svg.js';
@@ -1051,6 +1051,46 @@ test('a gradient mixed in another space is drawn within a level or two of the mi
     }
   }
   assert.ok(worst <= 2, `${worst.toFixed(1)} levels from the mix`);
+});
+
+test('a gradient round the hue is drawn as the two halves of it are, stopped at the colour it has between them', async () => {
+  // WPT's gradient-longer-hue-hsl-001 and three like it compare the two:
+  // each transition was 64 runs whatever its arc, so the whole was cut where
+  // the halves are not, and what lay on a half came to either side of it
+  const pairs = ['hsl', 'lch', 'oklch', 'hwb'].flatMap((space) => [
+    `linear-gradient(to right in ${space} longer hue,#ff0000,#0000ff)`,
+    `linear-gradient(to right in ${space},#ff0000,color-mix(in ${space} longer hue,#ff0000,#0000ff),#0000ff)`,
+  ]);
+  const { node } = await render(
+    '<style>body{margin:0}div{width:200px;height:10px}</style>' +
+      pairs.map((g) => `<div style="background-image:${g}"></div>`).join(''),
+  );
+  const drawn = (await fillsOf(view(node)))
+    .map((f) => f.style as { line?: number[]; stops?: [number, string][] })
+    .filter((f) => f && f.line)
+    .map((g) => g.stops!.map(([at, c]) => [at, parseRgb(c)] as const));
+  assert.strictEqual(drawn.length, pairs.length);
+  const at = (stops: (typeof drawn)[number], t: number): number[] => {
+    let j = 1;
+    while (j < stops.length - 1 && stops[j][0] < t) j += 1;
+    const [t0, c0] = stops[j - 1];
+    const [t1, c1] = stops[j];
+    const f = t1 > t0 ? (t - t0) / (t1 - t0) : 0;
+    return c0.map((v, k) => v + (c1[k] - v) * f);
+  };
+  for (let i = 0; i < drawn.length; i += 2) {
+    let worst = 0;
+    for (let x = 0.5; x < 200; x += 1) {
+      const whole = at(drawn[i], x / 200);
+      at(drawn[i + 1], x / 200).forEach((v, k) => {
+        // the colour between them is one of whole levels, and the run either
+        // side of it is off by what that left out
+        if (Math.abs(x - 100) > 2)
+          worst = Math.max(worst, Math.abs(v - whole[k]));
+      });
+    }
+    assert.ok(worst < 0.02, `${pairs[i]}: ${worst} of a level apart`);
+  }
 });
 
 test('a gradient with currentcolor in it mixes in its space, by its hints, with the colour of the element that draws it', async () => {
@@ -3378,6 +3418,68 @@ test("background-repeat's space and round fit whole tiles", async () => {
   );
 });
 
+test('a rounded background stops a pixel under an opaque border, which hides its edge, and goes out to it under any other', async () => {
+  // Out to the border's own edge, both were smoothed over the same pixels at
+  // each corner, and the background showed as a fringe round the border
+  // (WPT's css-backgrounds/background-image-centered-with-border-radius)
+  const box = (style: string) =>
+    '<div style="width:40px;height:20px;border-radius:8px;' +
+    `background:#ff0000;${style}"></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      box('border:4px solid #00ff00') +
+      // a hair of a border, one that lets it through, one with gaps and one
+      // with a side missing
+      box('border:1px solid #00ff00') +
+      box('border:4px solid rgba(0,255,0,0.5)') +
+      box('border:4px dashed #00ff00') +
+      box('border:4px solid #00ff00;border-top:none') +
+      // and square, whose edges fall on whole pixels
+      box('border:4px solid #00ff00;border-radius:0'),
+  );
+  const red = (await fillsOf(view(node)))
+    .filter((f) => f.style === parseColor('#ff0000'))
+    .map((f) => [f.x, f.y, f.w, f.h, f.radii?.[0] ?? 0]);
+  assert.deepStrictEqual(red, [
+    [1, 1, 46, 26, 7],
+    [0, 28, 42, 22, 8],
+    [0, 50, 48, 28, 8],
+    [0, 78, 48, 28, 8],
+    [0, 106, 48, 24, 8],
+    [0, 130, 48, 28, 0],
+  ]);
+});
+
+test("background-repeat: space sets an image's tiles from the box's own edge, on the pixels each falls nearest", async () => {
+  // A box a fraction of a pixel down the page had that counted twice, so
+  // its tiles were a pixel off the colour under them (WPT's
+  // css-backgrounds/background-repeat/background-repeat-space)
+  const { node } = await render(
+    '<style>body{margin:0;padding:10.4px 0 0 20.3px}' +
+      'div{width:100px;height:44px;background:#0000fe url(t.png) space}' +
+      '</style><div></div>',
+  );
+  const ops: PaintOp[] = [];
+  await fillsOf(view(node), ops, {
+    backgroundImageFor: () => ({
+      image: { width: 40, height: 20 },
+      width: 40,
+      height: 20,
+      ratio: 2,
+    }),
+  });
+  assert.deepStrictEqual(
+    shownImages(ops).map(({ x, y, w, h }) => [x, y, w, h]),
+    // 40px tiles 60px apart, and 20px ones 24px apart
+    [
+      [20, 10, 40, 20],
+      [80, 10, 40, 20],
+      [20, 34, 40, 20],
+      [80, 34, 40, 20],
+    ],
+  );
+});
+
 /** The images a paint drew that show through the clips around them. */
 function shownImages(ops: PaintOp[]) {
   type Area = { x: number; y: number; w: number; h: number };
@@ -4304,6 +4406,24 @@ test("a gradient computes with a conic's angle in degrees, a currentcolor its bo
   );
 });
 
+test("a mask image's lengths compute in the element's own font size, as a background's do", async () => {
+  // WPT's mask-image-computed: read back, an `em` was of 16px
+  const gradient =
+    'radial-gradient(circle 1em at calc(-1em + 10px) 1lh, red, blue)';
+  const { node } = await render(
+    `<style>div { font-size: 40px; line-height: 2 } #a { mask-image: ${gradient} }` +
+      ` #b { mask: ${gradient} }</style><div id="a"></div><div id="b"></div>`,
+  );
+  for (const id of ['a', 'b']) {
+    const style = (boxOf(view(node), id) as unknown as { style: ComputedStyle })
+      .style;
+    assert.equal(
+      cssomStyle(style, 1, null)['mask-image'],
+      'radial-gradient(40px at -30px 80px, rgb(255, 0, 0), rgb(0, 0, 255))',
+    );
+  }
+});
+
 test('a mask on an inline box masks a block that breaks it', async () => {
   // a mask applies to all an element draws (CSS Masking 1, 7), and the
   // block is drawn by its own box (WPT's mask-image-ib-split)
@@ -4319,4 +4439,39 @@ test('a mask on an inline box masks a block that breaks it', async () => {
   ).style;
   // no mask is one layer of no image
   assert.ok(style.mask.images[0], 'the block has the mask');
+});
+
+test('a rounded box draws no colour under an opaque image that hides it, whose edge it would show through', async () => {
+  // WPT's css-borders/border-radius-clip-002: the colour covered each of the
+  // edge's pixels in part, and the image the same part of what was left, so
+  // the corners had a rim twice as strong as one edge has
+  const drawn = async (background: string, png: Uint8Array) => {
+    const { result, el } = await renderWithBytes(
+      '<style>body{margin:0}div{width:40px;height:40px;border-radius:20px}</style>' +
+        `<div style="background:${background}"></div>`,
+      { 'i.png': png },
+      40,
+    );
+    const data = await snapshot(result, el);
+    await cleanup();
+    return data;
+  };
+  const green = solidPng(8, 8, [0, 128, 0]);
+  const bare = await drawn('url(i.png)', green);
+  assert.strictEqual(bytesApart(await drawn('red url(i.png)', green), bare), 0);
+  assert.strictEqual(
+    bytesApart(await drawn('red url(i.png) 0 0 / cover', green), bare),
+    0,
+    'and one that covers it',
+  );
+  // one that leaves some of the box bare leaves its colour there
+  const some = await drawn('red url(i.png) no-repeat 16px 16px', green);
+  assert.deepStrictEqual(
+    [...some.slice((20 * 40 + 4) * 4).slice(0, 3)],
+    [255, 0, 0],
+  );
+  assert.deepStrictEqual(
+    [...some.slice((20 * 40 + 20) * 4).slice(0, 3)],
+    [0, 128, 0],
+  );
 });

@@ -44,6 +44,9 @@ export interface HtmlServiceWorkerVersion {
    *  started to hear a request it would not answer. */
   handlesFetch: boolean;
   scripts: HtmlServiceWorkerScript[];
+  /** Where each script a redirect took elsewhere landed, by its URL: one of
+   *  another origin's throws nothing the worker may read. Absent, none. */
+  landed?: [string, string][];
   /** The policy its requests' referrers are made under, as its main
    *  script's response said it (`Referrer-Policy`). Absent, none. */
   referrerPolicy?: string;

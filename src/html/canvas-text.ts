@@ -15,6 +15,7 @@ import type { FontFaceInit } from './css/parse.js';
 import { fontQuery } from './css/style.js';
 import type { Cascade } from './css/cascade.js';
 import type { ComputedStyle } from './css/style.js';
+import { embeddingLevelsOf } from './direction.js';
 import { Element } from './dom.js';
 import type { WebFonts } from './fonts.js';
 import { SMALL_CAPS_SCALE, fontOf, hasSmallCaps } from './layout/inline.js';
@@ -456,8 +457,22 @@ export class CanvasText {
     stroke: number,
   ): TextRaster | null {
     const pieces = onOneLine(text);
-    if (pieces.length > 1)
-      return this._rasters(font, pieces, size, setting, stroke);
+    if (pieces.length > 1) {
+      if (setting.direction === 'rtl') pieces.reverse();
+      const alike = pieces.map((piece) => ({ text: piece, setting }));
+      return this._rasters(font, alike, size, stroke);
+    }
+    // each run of one direction is set from an origin of its own: in one
+    // raster those after the first were set at the fraction of its pixel
+    // the ones before came to
+    const runs = directionalRuns(text, setting.direction);
+    if (runs) {
+      const each = runs.map(({ text, direction }) => ({
+        text,
+        setting: { ...setting, direction },
+      }));
+      return this._rasters(font, each, size, stroke);
+    }
     const fonts = this._host.fonts();
     const style = this._style(font);
     if (!fonts || !style) return null;
@@ -491,22 +506,20 @@ export class CanvasText {
     };
   }
 
-  /** The rasters of a string's pieces (`onOneLine`) side by side on their
-   *  baseline, in the order the direction sets them. */
+  /** The rasters of a string's pieces (`onOneLine`, `directionalRuns`) side
+   *  by side on their baseline, from the left. */
   private _rasters(
     font: string,
-    pieces: string[],
+    pieces: readonly { text: string; setting: TextSetting }[],
     size: number,
-    setting: TextSetting,
     stroke: number,
   ): TextRaster | null {
     const parts: TextRaster[] = [];
-    for (const piece of pieces) {
-      const part = this.raster(font, piece, size, setting, stroke);
+    for (const { text, setting } of pieces) {
+      const part = this.raster(font, text, size, setting, stroke);
       if (!part) return null;
       parts.push(part);
     }
-    if (setting.direction === 'rtl') parts.reverse();
     let above = 0;
     let below = 0;
     let left = 0;
@@ -593,6 +606,69 @@ function smallCapsRuns<R extends { text: string; size?: number }>(
  */
 function onOneLine(text: string): string[] {
   return MANDATORY.test(text) ? text.split(AFTER_MANDATORY) : [text];
+}
+
+/** What may turn a text about: a letter of a script that reads from right
+ *  to left, or a control of the bidi algorithm's. */
+const TURNS =
+  /[\u0590-\u08ff\u200f\u202a-\u202e\u2066-\u2069\ufb1d-\ufdff\ufe70-\ufefc]|[\ud802\ud803\ud83a\ud83b]/;
+/** What a text cannot be read backwards with: a mark goes with the letter
+ *  before it, and a bracket is mirrored. */
+const HELD_TOGETHER = /[\p{M}\u200d\p{Bidi_Mirrored}]/u;
+const BIDI_CONTROL = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+
+/**
+ * The runs of one direction a string is drawn as, from the left (UAX #9,
+ * L2), or null for one that is a single run. Where a control turned some of
+ * it, each run is held to its direction by an override of its own, since
+ * the controls are left behind.
+ */
+function directionalRuns(
+  text: string,
+  direction: 'ltr' | 'rtl',
+): { text: string; direction: 'ltr' | 'rtl' }[] | null {
+  if (!TURNS.test(text)) return null;
+  const levels = embeddingLevelsOf(text, direction);
+  const runs: { text: string; level: number }[] = [];
+  let held = false;
+  for (let i = 0; i < text.length; i += 1) {
+    if (BIDI_CONTROL.test(text[i])) {
+      held = true;
+      continue;
+    }
+    const last = runs[runs.length - 1];
+    if (last && last.level === levels[i]) last.text += text[i];
+    else runs.push({ text: text[i], level: levels[i] });
+  }
+  if (runs.length < 2) return null;
+  for (let at = Math.max(...runs.map((r) => r.level)); at > 0; at -= 1) {
+    for (let i = 0; i < runs.length; i += 1) {
+      let end = i;
+      while (end < runs.length && runs[end].level >= at) end += 1;
+      if (end - i > 1) {
+        runs.splice(i, end - i, ...runs.slice(i, end).reverse());
+      }
+      i = Math.max(i, end);
+    }
+  }
+  return runs.map(({ text, level }) => {
+    const rtl = level % 2 === 1;
+    const own = rtl ? 'rtl' : 'ltr';
+    if (
+      !held ||
+      embeddingLevelsOf(text, own).every((at) => (at % 2 === 1) === rtl)
+    ) {
+      return { text, direction: own };
+    }
+    // letters turned about are the same letters from the other end
+    if (rtl && !HELD_TOGETHER.test(text)) {
+      return { text: [...text].reverse().join(''), direction: 'ltr' };
+    }
+    return {
+      text: `${rtl ? '\u202e' : '\u202d'}${text}\u202c`,
+      direction: own,
+    };
+  });
 }
 
 const MANDATORY = /[\v\x85\u2028\u2029]/;

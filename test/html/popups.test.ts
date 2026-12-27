@@ -134,6 +134,8 @@ async function scene(
     headers?: Headers;
     /** The jar `document.cookie` reads. */
     cookies?: CookieJar;
+    /** Windows shown at the first one's size, 640 by 200. */
+    alike?: boolean;
   } = {},
 ): Promise<Scene> {
   const logs: string[] = [];
@@ -275,7 +277,14 @@ async function scene(
       source: doc.body,
       partial: false,
       baseUrl: doc.url,
+      onResource: (request) => {
+        const answer = pages[request.url];
+        return request.kind === 'script' && typeof answer === 'string'
+          ? { kind: 'script', text: answer }
+          : null;
+      },
       scripts,
+      onLink: (href: string) => void logs.push(`link: ${href}`),
       style: { flexGrow: 1 },
     });
   }
@@ -309,8 +318,8 @@ async function scene(
               position: 'absolute',
               top: 200,
               left: i * 210,
-              width: 200,
-              height: 150,
+              width: options.alike ? 640 : 200,
+              height: options.alike ? 200 : 150,
               flexDirection: 'column',
             },
           },
@@ -668,6 +677,34 @@ test('window.open answers at once with a document a page may write', async () =>
   assert.equal(s.popups.length, 1, 'a name finds the window it named');
 });
 
+test("what a page writes into a window's about:blank is read as it is written: its scripts run in order, an external one holding the parse, at its opener's address, and its load is told", async () => {
+  // WPT's addWindow-urlType?urlType=blank: put in its place whole, the
+  // inline script ran before the ones above it, which it needed
+  const s = await scene(
+    pressed(`
+      const w = window.open();
+      w.document.write('<!doctype html><title>made</title><script>window.first = 1<\\/script>');
+      console.log('at once', w.first, w.document.title);
+      const kept = w.document.head;
+      w.document.write('<script src="${APP}part.js"><\\/script><p id=p>in</p>' +
+        '<script>opener.said(typeof part, document.getElementById("p").textContent, location.href, document.baseURI)<\\/script>');
+      window.said = (...all) => console.log('in order', all.join(' '), kept === w.document.head);
+      w.document.close();
+      w.onload = () => {
+        console.log('loaded', w.document.readyState);
+        w.location.hash = 'on';
+        console.log('fragment', w.location.href, w.document.title);
+      };
+    `),
+    { [`${APP}part.js`]: 'function part() {}' },
+  );
+  await s.press();
+  assert.equal(await s.until('at once'), '1 made');
+  assert.equal(await s.until('in order'), `function in ${APP} ${APP} true`);
+  assert.equal(await s.until('loaded'), 'complete');
+  assert.equal(await s.until('fragment'), `${APP}#on made`);
+});
+
 test("a window opened with an opener has a copy of its opener's sessionStorage as it opened, which neither shares again, and a name that finds it copies nothing", async () => {
   // WPT's webstorage/storage_session_window_open, _reopen and
   // event_session_window_open_scope: every window of the process shared one
@@ -790,6 +827,32 @@ test('noopener and noreferrer open a tab, and hand nothing back', async () => {
   assert.deepEqual(s.tabs, [`${APP}a`, `${APP}b`]);
 });
 
+test("a window a link opens is asked for under the link's own referrer policy", async () => {
+  // HTML 4.6.4: one of the page's group, whose host reads its sender
+  const s = await scene(
+    pressed(`
+      ['', 'referrerpolicy="origin"', 'referrerpolicy="no-referrer"'].forEach(function (said, i) {
+        document.body.insertAdjacentHTML('beforeend',
+          '<a target="_blank" rel="opener" ' + said + ' href="${APP}w' + i + '"></a>');
+        document.body.lastElementChild.click();
+      });
+      console.log('done');
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  await s.until('done');
+  assert.deepEqual(
+    s.popups.map((p) => [p.source?.referrer ?? null, p.source?.referrerPolicy]),
+    [
+      [APP, ''],
+      [APP, 'origin'],
+      [null, ''],
+    ],
+  );
+});
+
 test('an invalid address throws, as HTML has it', async () => {
   const s = await scene(
     pressed(`
@@ -862,6 +925,110 @@ test('a link whose target holds a newline and a < opens a tab with no name, as _
   await s.when(() => s.tabs.length > 0, 'no tab opened');
   assert.deepEqual(s.tabs, [`${APP}a`]);
   assert.equal(s.popups.length, 0);
+});
+
+test("a window a page opens hears a resize as it is first shown, at its opener's size too", async () => {
+  // WPT's open-close/open_fires_resize: a window has its opener's size until
+  // it is shown, so one shown at that size had never changed
+  for (const alike of [false, true]) {
+    const s = await scene(
+      pressed(`
+        (async () => {
+          for (const features of ['width=200,height=150', 'popup', '']) {
+            const w = window.open('about:blank', '_blank', features);
+            await new Promise((go) => (w.onresize = go));
+            console.log('resized ' + (features || 'plain'), w.innerWidth);
+          }
+        })();
+      `),
+      {},
+      { popups: { unblocked: true }, alike },
+    );
+    await s.press();
+    const width = alike ? '640' : '200';
+    assert.equal(await s.until('resized width=200,height=150'), width);
+    assert.equal(await s.until('resized popup'), width);
+    assert.equal(await s.until('resized plain'), width);
+  }
+});
+
+test('a frame of another origin in a window a page opens answers the page, not the window it is in', async () => {
+  // WPT's origin-keyed-agent-clusters/about-blank-popup: the frame had no
+  // name for the page, and took its message for its own parent's
+  const s = await scene(
+    pressed(`
+      const popup = window.open();
+      addEventListener('message', (e) => {
+        console.log('heard ' + e.data, e.source === popup.frames[0], e.origin);
+        if (e.data === 'first') popup.frames[0].postMessage('hello', '*');
+      });
+      const f = popup.document.createElement('iframe');
+      f.src = '${PROVIDER}child';
+      popup.document.body.append(f);
+    `),
+    {
+      [`${PROVIDER}child`]:
+        '<!doctype html><body><script>onmessage = (e) => e.source.postMessage("re " + e.data, "*");' +
+        'top.opener.postMessage("first", "*");</script>',
+    },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  const provider = PROVIDER.slice(0, -1);
+  assert.equal(await s.until('heard first'), `true ${provider}`);
+  assert.equal(await s.until('heard re hello'), `true ${provider}`);
+});
+
+test("a message from an about:blank window is from its opener's origin, and a sandbox's from none", async () => {
+  const s = await scene(
+    pressed(`
+      const popup = window.open();
+      addEventListener('message', (e) => console.log('heard ' + e.data, e.origin));
+      const script = popup.document.createElement('script');
+      script.text = 'addEventListener("message", (e) => opener.postMessage("own " + e.origin, "*"));' +
+        'opener.postMessage("blank", "*");' +
+        'postMessage(1, "${APP}");';
+      popup.document.body.append(script);
+      const f = document.createElement('iframe');
+      f.sandbox = 'allow-scripts';
+      f.srcdoc = '<script>onmessage = (e) => parent.postMessage("sandbox " + e.origin, "*"); postMessage(1, "*");<\\/script>';
+      document.body.append(f);
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  const app = APP.slice(0, -1);
+  assert.equal(await s.until('heard blank'), app);
+  assert.equal(await s.until('heard own'), `${app} ${app}`);
+  assert.equal(await s.until('heard sandbox'), 'null null');
+});
+
+test('a link whose address is no URL sends its window nowhere, and its document stays', async () => {
+  // WPT's navigate-to-unparseable-url: the host was handed an address
+  // no network can load, and the runner's window showed an error page
+  const s = await scene(
+    pressed(`
+      const w = window.open('${APP}one');
+      w.onload = () => {
+        w.onpagehide = () => console.log('left');
+        const a = w.document.createElement('a');
+        a.href = '${APP.slice(0, -1)}:notaport/two';
+        w.document.body.append(a);
+        a.click();
+        console.log('clicked', a.href);
+        setTimeout(() => console.log('stayed', w.location.href), 100);
+      };
+    `),
+    { [`${APP}one`]: page('') },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('stayed'), `${APP}one`);
+  assert.ok(
+    !s.logs.some((l) => l.startsWith('link: ') || l.includes('left')),
+    s.logs.join('\n'),
+  );
 });
 
 test('the host hears focus, and closing it by hand tells the opener', async () => {
@@ -3671,12 +3838,12 @@ test('a sandboxed frame in a page of same-origin keeps its flags on the window i
   assert.deepEqual(s.tabs, []);
 });
 
-/** A frame with these tokens that runs `code`. */
+/** A frame with these tokens that runs `code`, in its body. */
 const sandboxed = (tokens: string, code: string): string =>
   page(`
     const frame = document.createElement('iframe');
     frame.sandbox = '${tokens}';
-    frame.srcdoc = \`<script>${code}<\\/script>\`;
+    frame.srcdoc = \`<body><script>${code}<\\/script>\`;
     document.body.append(frame);
   `);
 
@@ -3932,7 +4099,7 @@ test('a sandboxed frame in a page of same-origin opens no document with a policy
     page(`
       const frame = document.createElement('iframe');
       frame.sandbox = 'allow-popups allow-scripts';
-      frame.srcdoc = \`<script>
+      frame.srcdoc = \`<body><script>
         window.open('${APP}strict');
         const a = document.createElement('a');
         a.href = '${APP}strict';

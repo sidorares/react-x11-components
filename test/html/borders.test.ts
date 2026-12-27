@@ -521,6 +521,23 @@ test("getComputedStyle reads each corner's shape, which a border shape leaves as
   ]);
 });
 
+metric(
+  'an outline is drawn round an empty inline box on a line with something on it, and round none alone',
+  async () => {
+    // WPT's css-inline/empty-span-size-001: it was drawn round neither
+    const empty = '<i style="outline:2px solid rgb(1,2,3)"></i>';
+    const ink = async (line: string) =>
+      (await fillsIn(`<p style="margin:9px">${line}</p>`, 'rgb(1,2,3)')).length;
+    assert.ok((await ink(`${empty}<b>x</b>`)) > 0, 'before a word');
+    assert.ok((await ink(`<b>x</b>${empty}`)) > 0, 'after one');
+    assert.ok(
+      (await ink(`<b style="border:1px solid"></b>${empty}`)) > 0,
+      'after an edge',
+    );
+    assert.equal(await ink(empty), 0, 'alone');
+  },
+);
+
 test("an inline box's outline is drawn over its text", async () => {
   // an outline is drawn over its box's content (CSS UI 4, 5.1): a negative
   // offset brings an inline box's over its fragments, and so over their
@@ -1177,6 +1194,28 @@ test('a border shape that reaches past its box is ink there', async () => {
   assert.ok(box.boundsX <= 40 - 32, `across: ${box.boundsX}`);
   assert.ok(box.boundsY <= 40 - 22, `down: ${box.boundsY}`);
 });
+
+metric(
+  'a border thick enough for its scooped corners to meet inside it has no hole, and stays in its outer curve',
+  async () => {
+    // WPT's css-borders/corner-shape/inner-corner-collapse001: each corner
+    // is cut from the padding box, and what two of them cut was put back,
+    // which punched the border and drew outside it
+    const { result } = await render(
+      '<style>body{margin:0}div{width:150px;height:150px;box-sizing:border-box;' +
+        'border:35px solid #008000;border-radius:50%;corner-shape:scoop}</style><div></div>',
+    );
+    const { ctx } = result;
+    const green = '#008000';
+    await expectPixel(ctx, 75, 75, green, { message: 'the middle' });
+    await expectPixel(ctx, 75, 40, green, { message: 'by an edge' });
+    await expectPixel(ctx, 60, 60, green, { message: 'by a corner' });
+    await expectPixel(ctx, 25, 75, green, { message: 'near a tip' });
+    // the outer curve is 75 from the corner: (40, 40) is 57 from it
+    await expectPixel(ctx, 40, 40, '#ffffff', { message: 'outside' });
+    await expectPixel(ctx, 110, 38, '#ffffff', { message: 'outside, right' });
+  },
+);
 
 metric(
   'a shaped corner is drawn on a real server as its path says',

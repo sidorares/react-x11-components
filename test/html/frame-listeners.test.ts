@@ -111,6 +111,47 @@ test("a callback a removed frame's realm made runs no more, as a listener or a h
   );
 });
 
+test("a removed frame's AbortSignal.timeout never aborts, and the page's does", async () => {
+  // HTML 8.6: a timer waits for its global's document to be fully active,
+  // which a removed frame's never is again (dom/abort/abort-signal-timeout)
+  assert.equal(
+    await logged(
+      'var f = document.createElement("iframe"); document.body.append(f);' +
+        'var W = f.contentWindow.AbortSignal;' +
+        'var gone = W.timeout(5), kept = AbortSignal.timeout(5), n = 0;' +
+        'gone.onabort = function () { n++; };' +
+        'var same = [gone instanceof W, gone instanceof AbortSignal,' +
+        '  new AbortController().signal instanceof W, W.abort().aborted];' +
+        'f.remove();' +
+        'await new Promise(function (r) { kept.onabort = r; });' +
+        'await new Promise(function (r) { setTimeout(r, 20); });' +
+        'console.log(same.concat(gone.aborted, n, kept.aborted).join(" "));',
+    ),
+    'true true true true false 0 true',
+  );
+});
+
+test('a listener in a frame of a frame runs no more once the outer frame is removed', async () => {
+  // "fully active" is asked all the way up (HTML 7.3.3): the inner frame is
+  // still in its document, which no window shows any more
+  assert.equal(
+    await logged(
+      'var outer = await addFrame("<p>outer</p>");' +
+        'var doc = outer.contentDocument, inner = doc.createElement("iframe");' +
+        'inner.srcdoc = "<div id=t></div><script>top.api = { document: document,' +
+        " element: document.getElementById('t'), target: new EventTarget() };<\\/script>\";" +
+        'await new Promise(function (r) { inner.onload = r; doc.body.append(inner); });' +
+        'var n = 0, api = window.api, heard = function () { n++; };' +
+        'var all = [api.document, api.element, api.target];' +
+        'all.forEach(function (t) { t.addEventListener("x", heard); });' +
+        'var tell = function () { all.forEach(function (t) { t.dispatchEvent(new Event("x")); }); };' +
+        'tell(); var before = n; outer.remove(); tell();' +
+        'console.log(before + " " + n);',
+    ),
+    '3 3',
+  );
+});
+
 test('removing the frame from a listener skips the rest of that target and the rest of the path', async () => {
   assert.equal(
     await logged(
@@ -139,5 +180,56 @@ test("a traversal's filter a removed frame's realm made is not called, and the s
         'console.log(threw + " " + !!it.called);',
     ),
     'NotSupportedError false',
+  );
+});
+
+test("window.event is the event of the window a callback is of, whichever window's target it is told at", async () => {
+  // DOM 2.10, "inner invoke", steps 8 and 10: the callback's global's current
+  // event is set while it runs, and what it was put back. WPT's
+  // dom/events/event-global-extra.window.
+  assert.equal(
+    await logged(
+      'var f = await addFrame("<script>parent.told = [];' +
+        'window.listener = function (e) {' +
+        ' parent.told.push(window.event === e, parent.event && parent.event.type); };<\\/script>");' +
+        'var plain = document.createElement("iframe"); document.body.append(plain);' +
+        // out of the frame's `load`, whose microtask this is
+        'await new Promise(function (r) { setTimeout(r, 0); });' +
+        'var there = [];' +
+        'document.addEventListener("outer", function () {' +
+        '  document.addEventListener("hi", f.contentWindow.listener);' +
+        '  document.addEventListener("hi", function (e) {' +
+        '    told.push(window.event === e, String(f.contentWindow.event)); });' +
+        '  document.dispatchEvent(new Event("hi"));' +
+        '  told.push(window.event.type); });' +
+        'document.dispatchEvent(new Event("outer"));' +
+        // a frame with no script of its own, whose target the page listens at
+        'var el = plain.contentDocument.body;' +
+        'el.addEventListener("yo", function (e) {' +
+        '  there.push(window.event === e, String(plain.contentWindow.event)); });' +
+        'el.dispatchEvent(new Event("yo"));' +
+        'console.log(told.join(" ") + " | " + there.join(" ") + " | " + window.event);',
+    ),
+    'true outer true undefined outer | true undefined | undefined',
+  );
+});
+
+test("window.event is set on the window whose Function made a handler, and on another's for the error it throws", async () => {
+  // WPT's dom/events/event-global-is-still-set-when-reporting-exception-onerror
+  const seen = (name: string) =>
+    `top.${name} = [top.event, top.frames[0].event, top.frames[1].event];`;
+  assert.equal(
+    await logged(
+      'for (var i = 0; i < 2; i++) document.body.append(document.createElement("iframe"));' +
+        `frames[0].onerror = new frames[1].Function(${JSON.stringify(seen('second'))});` +
+        `window.onerror = new frames[0].Function(${JSON.stringify(`${seen('first')} foo;`)});` +
+        'var mine = new ErrorEvent("error", { error: new Error("mine") });' +
+        'var is = function (e) { return e === mine ? "mine" : e === undefined ? "none" : e === outer ? "outer" : e.error ? e.error.name : e.type; };' +
+        'var outer, t = new EventTarget();' +
+        't.addEventListener("go", function (e) { outer = e; window.dispatchEvent(mine); });' +
+        't.dispatchEvent(new Event("go"));' +
+        'console.log(first.map(is).join(" ") + " | " + second.map(is).join(" ") + " | " + [window.event, frames[0].event, frames[1].event].map(is).join(" "));',
+    ),
+    'outer mine none | outer mine ReferenceError | none none none',
   );
 });
