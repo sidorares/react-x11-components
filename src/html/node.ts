@@ -720,6 +720,7 @@ import {
   inkMeets,
   shadowOutsets,
   outlineGrowth,
+  outsideShapedBorder,
   coverersAfter,
   drawnAtViewport,
   scaleAround,
@@ -34667,7 +34668,9 @@ function deepestAt(
       inside &&
       hasRect(child) &&
       ((isButton(child) && !style.styledControl) ||
-        !outsideCorners(style, child, x, y));
+        !(
+          outsideCorners(style, child, x, y) || outsideShapedBorder(child, x, y)
+        ));
     // a block an inline box broke around is in that box, which has a
     // fragment around it across the box it is in and as tall as its border
     // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline
