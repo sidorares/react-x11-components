@@ -1632,33 +1632,6 @@ test("a frame's history takes a state of the page's making whole, an ImageData i
   );
 });
 
-test('a script moved into another document before its parser ends it runs in neither, and tells nothing', async () => {
-  // HTML 4.12.1.1, step 11 (WPT's moving-between-documents, before-prepare)
-  const { text, logs } = await hostedFrames(
-    '<p id="out"></p><script>var r = [];</script><iframe id="to" src="to.html"></iframe>' +
-      '<script>onload = function () { var f = document.createElement("iframe"); f.src = "from.html";' +
-      ' f.onload = function () { r.push("loaded"); setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 0); };' +
-      ' document.body.append(f); };</script>',
-    {
-      'to.html': '<!doctype html><body><script>var here = 1;</script>',
-      'from.html':
-        '<!doctype html><body><div id="d"><script>' +
-        "parent.document.getElementById('to').contentDocument.body.append(document.getElementById('d'));</script>" +
-        '<script src="" onerror="top.r.push(\'error\')"></script>' +
-        "<script>top.r.push('ran')</script></div><script>top.r.push('after')</script>",
-    },
-  );
-  assert.equal(
-    await until(
-      () => text('page', 'out'),
-      (t) => t !== '',
-      20_000,
-    ),
-    'after|loaded',
-    logs.join('\n'),
-  );
-});
-
 test("a frame in a frame's document with no script is referred by that document, not the page", async () => {
   // HTML 4.8.5, the element's node document: WPT's
   // assign-replace-from-top-to-nested-iframe

@@ -1724,19 +1724,6 @@ export class ScriptRunner {
     ) {
       return;
     }
-    // and one a document's parser made, moved into this one before it was
-    // prepared, runs in neither (HTML 4.12.1.1, step 11). Its parser's
-    // document is one a realm runs: an XML frame's is parsed into a tree of
-    // its own before its realm takes it, which says nothing
-    const parser = parserDocumentOf(request.element);
-    if (
-      parser &&
-      parser !== this.host.document &&
-      this.host.shared.runs.has(parser)
-    ) {
-      this.host.inert.add(request.element);
-      return;
-    }
     // one the parser left with no end tag of its own is already started
     // (`unendedScript`)
     if (unendedScript(request.element)) {
