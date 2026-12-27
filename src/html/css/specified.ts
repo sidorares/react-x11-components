@@ -82,7 +82,11 @@ import {
   backgroundImageSpecified,
   imageSetResolutionsOk,
 } from './image-text.js';
-import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
+import {
+  crossFadeSyntax,
+  gradientSyntax,
+  lightDarkImage,
+} from './gradient-syntax.js';
 import { mathAngle, mathNumber, specifiedMath } from './math.js';
 import { CALC_SIZE, calcSizeSpecified } from './calc-size.js';
 import {
@@ -100,6 +104,7 @@ import {
 } from './triggers-specified.js';
 import { parseShapeFunction } from './shape-function.js';
 import {
+  LIGHT_DARK,
   SYSTEM_COLOR,
   colorSchemeKeywords,
   specifiedColorText,
@@ -539,7 +544,8 @@ export function specifiedValue(
   // written elsewhere
   if (
     /(?<![\w-])(?:sibling-index|sibling-count)\(/i.test(value) &&
-    !ALIGN_SPECIFIED.has(name)
+    !ALIGN_SPECIFIED.has(name) &&
+    !PLAIN_COLOR.test(name)
   ) {
     return specifiedMath(name, value);
   }
@@ -697,6 +703,15 @@ export function specifiedValue(
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     return clipMarginSpecified(word);
+  }
+  // `border-spacing`'s lengths, each one's math in its canonical form
+  if (name === 'border-spacing' && value.includes('(')) {
+    const parts = splitValue(value).filter(Boolean);
+    const math = parts.map((part) => specifiedMath(name, part));
+    if (math.includes(null)) return null;
+    if (parts.length <= 2 && math.some((text) => text !== undefined)) {
+      return math.map((text, i) => text ?? parts[i]).join(' ');
+    }
   }
   // `contain`'s keywords in its grammar's order (CSS Containment 2, 2;
   // CSSOM's canonical order), as `getComputedStyle` writes them: `layout
@@ -1081,6 +1096,21 @@ export function specifiedValue(
     );
     return refused ? null : value.trim();
   }
+  // a layer's `light-dark()` is one of two images, or in `background` of two
+  // colours (CSS Color 5, 6.1 and 7)
+  if (
+    /^(?:background|(?:-webkit-)?mask(?:-image)?)$/.test(name) &&
+    LIGHT_DARK.test(value) &&
+    splitCommas(value).some((layer) =>
+      splitValue(layer.trim()).some(
+        (word) =>
+          lightDarkImage(word) === false &&
+          (name !== 'background' || colorValid(word) === false),
+      ),
+    )
+  ) {
+    return null;
+  }
   // `background-image`'s gradients and `image-set()`s in their canonical
   // forms (`image-text.ts`), where the cascade takes it
   if (name === 'background-image' || name === 'border-image-source') {
@@ -1095,6 +1125,7 @@ export function specifiedValue(
         (layer) =>
           gradientSyntax(layer.trim()) === false ||
           crossFadeSyntax(layer.trim()) === false ||
+          lightDarkImage(layer) === false ||
           !imageSetResolutionsOk(layer.trim()),
       )
     ) {

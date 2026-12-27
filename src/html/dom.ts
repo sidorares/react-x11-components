@@ -1593,8 +1593,32 @@ export function isMove(change: HtmlChange): boolean {
  */
 export interface AdoptedSheet {
   text: string;
-  /** The trees that hold it, which an edit is told of. */
-  roots: Set<ShadowRoot>;
+  /** The trees that hold it, which an edit is told of: shadow trees, and
+   *  frames' documents of the realm's. */
+  roots: Set<ShadowRoot | Document>;
+}
+
+/** What each frame's document of a page's realm adopted: the page's own
+ *  document's sheets are the host's `stylesheet` instead. */
+const DOCUMENT_ADOPTED = new WeakMap<Document, readonly AdoptedSheet[]>();
+
+/** The sheets a page's script had a tree adopt (`adoptedStyleSheets`): its
+ *  last ones, after its own. */
+export function adoptedBy(
+  root: ShadowRoot | Document,
+): readonly AdoptedSheet[] {
+  return root instanceof ShadowRoot
+    ? root.adopted
+    : (DOCUMENT_ADOPTED.get(root) ?? []);
+}
+
+/** Set them (`adoptedBy`). */
+export function setAdoptedBy(
+  root: ShadowRoot | Document,
+  sheets: readonly AdoptedSheet[],
+): void {
+  if (root instanceof ShadowRoot) root.adopted = sheets;
+  else DOCUMENT_ADOPTED.set(root, sheets);
 }
 
 /** `shadowrootmode`'s states (HTML 4.12.3), `open` and `closed` — any other
@@ -1748,9 +1772,14 @@ const MANUAL_ASSIGNED = new WeakMap<Element, ChildNode[]>();
 const MANUAL_SLOT = new WeakMap<ChildNode, Element>();
 
 /** `slot.assign(...nodes)` (HTML 4.12.4): `nodes` are the slot's, in
- *  their order and once each, and no other slot's. */
-export function assignToSlot(slot: Element, nodes: readonly ChildNode[]): void {
-  for (const node of MANUAL_ASSIGNED.get(slot) ?? EMPTY) {
+ *  their order and once each, and no other slot's. Whether they are other
+ *  nodes than it had. */
+export function assignToSlot(
+  slot: Element,
+  nodes: readonly ChildNode[],
+): boolean {
+  const before = MANUAL_ASSIGNED.get(slot) ?? EMPTY;
+  for (const node of before) {
     if (MANUAL_SLOT.get(node) === slot) MANUAL_SLOT.delete(node);
   }
   const set: ChildNode[] = [];
@@ -1766,6 +1795,7 @@ export function assignToSlot(slot: Element, nodes: readonly ChildNode[]): void {
   }
   MANUAL_ASSIGNED.set(slot, set);
   treesChanged();
+  return before.length !== set.length || set.some((n, i) => n !== before[i]);
 }
 
 /** The elements the parser made with a `customelementregistry` attribute,
@@ -2427,7 +2457,9 @@ export function isDefinedElement(el: Element): boolean {
   if (CUSTOMIZED.has(el)) return true;
   // made in another namespace, or none (`''`): never a custom element
   if (isForeign(el)) return true;
-  return !(isCustomElementName(el.name) || isValueOf(el) !== undefined);
+  // by its local name, which a prefix is no part of
+  const name = el.namespace === undefined ? el.name : localNameOf(el);
+  return !(isCustomElementName(name) || isValueOf(el) !== undefined);
 }
 export const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 
@@ -2592,6 +2624,10 @@ export interface DocumentFacts {
   refusedSheets: { element: Element; text: string }[];
   /** `<title>`, when the document had one. */
   title: string | null;
+  /** The `content` of each `<meta name="color-scheme">`, in tree order: the
+   *  page's supported colour schemes are the first that is a `color-scheme`
+   *  value (HTML 4.2.5.4). */
+  schemes: string[];
   /** The first `<base>` with an `href`, as written: the document's base URL
    *  wherever in the document it stands (HTML 2.5.3). */
   base: string | null;
@@ -2610,7 +2646,7 @@ export type SheetRef = (
    *  always holds. */
   media: MediaCondition[] | null;
   /** A sheet its tree adopted, which no element is: `element` is the
-   *  tree's host. */
+   *  tree's host, or the document's root. */
   constructed?: boolean;
 };
 
@@ -3506,16 +3542,19 @@ export class HtmlSource {
         shadow,
         trees,
       );
-      if (root instanceof ShadowRoot) {
-        for (const { text } of root.adopted) {
-          sheets.push({
-            kind: 'inline',
-            text,
-            element: root.host,
-            media: null,
-            constructed: true,
-          });
-        }
+      const element =
+        root instanceof ShadowRoot
+          ? root.host
+          : root.children.find((n): n is Element => isElement(n));
+      const adopted = element && adoptedBy(root as ShadowRoot | Document);
+      for (const { text } of adopted || []) {
+        sheets.push({
+          kind: 'inline',
+          text,
+          element: element!,
+          media: null,
+          constructed: true,
+        });
       }
     }
     this._facts = facts;
@@ -3558,6 +3597,7 @@ export class HtmlSource {
       pictures: was.pictures.slice(),
       refusedSheets: was.refusedSheets.slice(),
       drawings: was.drawings.slice(),
+      schemes: was.schemes.slice(),
       scanned: this.revision,
     };
     const opaque = this.scripting ? NON_RENDERED_SCRIPTING : NON_RENDERED;
@@ -3889,6 +3929,9 @@ function scanElements(
       continue;
     } else if (tag === 'title' && facts.title === null && !isForeign(el)) {
       facts.title = rawTextOf(el).trim();
+    } else if (tag === 'meta' && namesScheme(el)) {
+      const content = attr(el, 'content')?.trim();
+      if (content) facts.schemes.push(content);
     } else if (tag === 'base' && facts.base === null && !isForeign(el)) {
       const href = attr(el, 'href');
       // the first one's, where the document's policies let it be the base
@@ -3900,6 +3943,14 @@ function scanElements(
     }
   }
   return true;
+}
+
+/** Whether a `<meta>` is a `color-scheme`'s. */
+function namesScheme(el: Element): boolean {
+  return (
+    (attr(el, 'name') ?? '').trim().toLowerCase() === 'color-scheme' &&
+    !isForeign(el)
+  );
 }
 
 /** Whether an element is inside an `<svg>`. */
@@ -3945,6 +3996,8 @@ const FACT_TAGS = new Set([
 function changesFacts(changes: readonly HtmlChange[]): boolean {
   for (const change of changes) {
     if (change.type === 'attributes') {
+      // what a frame's document adopted (`setAdoptedBy`)
+      if (change.attributeName === '-rx-adopted') return true;
       const tag = tagOf(change.target);
       // of an `<input>`, what makes it an image button: a checkbox ticked,
       // told as its `checked`, scanned the whole document at each tick
@@ -3959,6 +4012,15 @@ function changesFacts(changes: readonly HtmlChange[]): boolean {
         continue;
       }
       if (FACT_TAGS.has(tag)) return true;
+      // a page's other `<meta>`s, its social cards' among them, say nothing
+      // the scan reads
+      if (
+        tag === 'meta' &&
+        (change.attributeName.toLowerCase() === 'name' ||
+          namesScheme(change.target))
+      ) {
+        return true;
+      }
       continue;
     }
     if (change.type === 'characterData') {
@@ -3999,6 +4061,7 @@ function holdsFacts(node: AnyNode): boolean {
       return true;
     }
     if (tag === 'use' && useDocumentUrl(el)) return true;
+    if (tag === 'meta' && namesScheme(el)) return true;
     for (const child of el.children) if (isElement(child)) stack.push(child);
   }
   return false;
@@ -4055,6 +4118,7 @@ function freshFacts(): ScannedFacts {
     pictures: [],
     refusedSheets: [],
     title: null,
+    schemes: [],
     base: null,
     drawings: [],
     scanned: -1,

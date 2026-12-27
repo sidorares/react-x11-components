@@ -50,7 +50,7 @@ import {
 } from '../../src/html/form.js';
 import { isTransparent, parseColor } from '../../src/html/css/values.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
-import { lineHeightMultiplier } from '../../src/html/layout/inline.js';
+import { widgetLineHeight } from '../../src/html/layout/inline.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
 import {
   FONTS,
@@ -1285,13 +1285,20 @@ metric(
     const rectOf = (id: string) =>
       rects.find((r) => r.element.attribs.id === id)!;
     const box = boxOf(el, 'lined') as unknown as {
-      style: Parameters<typeof lineHeightMultiplier>[1];
+      style: Parameters<typeof widgetLineHeight>[1];
     };
     const fonts = (node as unknown as { app: { fonts: FontsLike } }).app.fonts;
-    const multiple = lineHeightMultiplier(fonts, box.style);
+    const multiple = widgetLineHeight(fonts, box.style)!;
+    // its own lines are a whole number of pixels in the document, which the
+    // widget's own are not
+    const normal = widgetLineHeight(fonts, {
+      ...box.style,
+      lineHeight: 'normal',
+      lineHeightIsLength: false,
+    });
     assert.ok(multiple > 1, `23px is more than 16px monospace's own line`);
     assert.strictEqual(rectOf('lined').bare?.lineHeight, multiple);
-    assert.strictEqual(rectOf('plain').bare?.lineHeight, undefined, 'normal');
+    assert.strictEqual(rectOf('plain').bare?.lineHeight, normal, 'normal');
     assert.strictEqual(
       rectOf('field').bare?.lineHeight,
       undefined,
@@ -1304,7 +1311,7 @@ metric(
     );
     assert.strictEqual(
       (plain as unknown as { style: { lineHeight?: number } }).style.lineHeight,
-      undefined,
+      normal,
     );
     // and the widget's lines are the page's 23px apart (react-x11 2.56.1)
     const lines = (
@@ -1465,6 +1472,34 @@ test("a page's scrollLeft scrolls a text area's widget, whose line scrolled to i
   page.result.unmount();
 });
 
+test('a focused text area stays where a page scrolls it, away from its caret', async () => {
+  // the widget went back to its caret at every paint before react-x11 3.17.0
+  // (react-x11#1146), so a page's scroll of a field being edited, and the
+  // user's wheel, did nothing
+  const page = await scriptedPage(
+    '<style>textarea { width: 120px; height: 40px }</style><textarea id="t">' +
+      Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n') +
+      '</textarea><script>' +
+      'const t = document.getElementById("t");' +
+      'const frame = () => new Promise((go) => requestAnimationFrame(() => setTimeout(go)));' +
+      '(async () => {' +
+      '  await frame();' +
+      '  t.focus(); t.setSelectionRange(0, 0);' +
+      '  await frame(); await frame();' +
+      '  const at = [];' +
+      '  t.scrollTop = 100;' +
+      // each paints the field again
+      '  for (const color of ["red", "blue", "green"]) {' +
+      '    t.style.color = color; await frame(); await frame();' +
+      '    at.push(Math.round(t.scrollTop));' +
+      '  }' +
+      '  console.log("done " + at.join() + " " + (document.activeElement === t));' +
+      '})();</script>',
+  );
+  assert.strictEqual(await page.until('done'), '100,100,100 true');
+  page.result.unmount();
+});
+
 test("a page reads how far a field's widget has scrolled, from where its text starts", async () => {
   // its box scrolls nothing, so both read 0 however far the user or the page
   // had gone, and a page lays its highlights behind a field by them (WPT's
@@ -1484,8 +1519,7 @@ test("a page reads how far a field's widget has scrolled, from where its text st
       '  for (const el of all) {' +
       '    if (el.localName === "input" && !el.value) el.value = (el.className === "r" ? "\u05d0\u05d1\u05d2" : "very").repeat(12);' +
       '    el.focus();' +
-      // the caret at the end, since core keeps a focused text area scrolled
-      // to its caret at every paint, wherever the page scrolled it
+      // the caret at the end, which a move of it scrolls the field to
       '    el.setSelectionRange(999, 999);' +
       '    if (el.localName !== "input") { el.scrollTop = 30; out.push("t" + Math.round(el.scrollTop)); }' +
       '    await turn(); await turn();' +

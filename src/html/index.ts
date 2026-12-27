@@ -1092,8 +1092,9 @@ export interface HtmlHandle {
     element: Element,
     to: { x?: number; y?: number },
     /** A relative scroll, `scrollBy()`'s, which a snap container snaps
-     *  in the direction it went. */
-    relative?: boolean,
+     *  in the direction it went; `step` for a step of a smooth one before
+     *  its last, which goes that way and does not snap. */
+    relative?: boolean | 'step',
     /** The element the scroll brings into view — `scrollIntoView()`'s,
      *  a fragment's — lined up as its `scroll-snap-align` says where it
      *  is one of the container's snap areas. */
@@ -2271,6 +2272,8 @@ export function makeHtmlHandle(
     updateContentVisibility: () => nodeRef.current?.updateContentVisibility(),
     revealSkipped: (element: Element) =>
       nodeRef.current?.revealSkipped(element) ?? false,
+    skipsElement: (element: Element) =>
+      nodeRef.current?.skipsElement(element) ?? false,
     hiddenFromUser: (element: Element) =>
       nodeRef.current?.hiddenFromUser(element) ?? false,
     rememberSizes: () => nodeRef.current?.rememberSizes(),
@@ -2360,7 +2363,7 @@ export function makeHtmlHandle(
       x: number,
       y: number,
       target: Element | null,
-      relative: boolean,
+      relative: boolean | 'step',
       named?: boolean,
     ) => nodeRef.current?.scrollViewport(x, y, target, relative, named),
     snapViewport: (x, y, target, relative, from, named) =>

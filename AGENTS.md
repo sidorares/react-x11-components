@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.16.1` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.16.1` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.17.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.17.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -1032,6 +1032,17 @@ it up. **The floor is a running one and moves often** — every move since
   `SvgView` drew, in `<Html>` and in core's `<svg>`, came out black on a
   Mac — rewind.haveibeenpwned.com's whole "@" among them. No seam here changed
   for it; the floor moves for what a Mac strokes a drawing with.
+
+- `^3.17.0` — a focused `<textarea>` scrolled away from its caret
+  (react-x11#1146): the view went back to the caret at every paint, so a
+  wheel, the bar and a page's `scrollTop` did nothing in a field being
+  edited, `<Html>`'s text areas among them, whose scroll is the widget's
+  (`scrollControl`). The same release has VoiceOver, Voice Control and
+  Accessibility Inspector read and drive an app on macOS (react-x11#1141,
+  over @windowkit/appkit 0.41.0): core's tree is what they are told, so what
+  is mounted for an element reaches them through the role and the name
+  `accessibleNow` gives it, as it reached AT-SPI and UI Automation. No seam
+  here changed for either.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
@@ -5617,6 +5628,9 @@ the cascade works out (`legacyMath`).
 function's to twelve digits. Rounded, `oklch(from hsl(180 0% 50%) l c h)`
 computed from 128 grey, not 127.5. **Anything new that rewrites a colour
 nested in another goes through `nestedColor`**, never `colorSpecified`.
+A page reads it in bytes, as every engine writes one (`colorRead`, in the ops
+a style block's property is read by), so **a new way for a page to read a
+declaration's value goes through `readValue`**.
 Every other colour a colour property is set to is kept in its canonical form
 (`colorPropertySpecified`, CSS Color 4, 15.2), as Chromium and WebKit keep
 it: a hex, an `hsl()` and an `hwb()` as the `rgb()` they are, a keyword in
@@ -6071,10 +6085,13 @@ was handed, and a step that makes the selection a new one, as collapsing it
 does, left the selection behind the range it went on moving. **A key's edit in
 a rich host is the command's** (`editedByCommand`), which is what carries a
 bold the caret holds to what is typed and keeps typed white space visible; a
-`plaintext-only` host's typed inserts stay `edit`'s, since the specification
-knows nothing of one, and its deletes, and the paragraph and the line break a
-page's `execCommand` inserts, are the commands', as Chromium and Gecko make
-them.
+`plaintext-only` host's text and its deletes, and the paragraph and the line
+break a page's `execCommand` inserts, are the commands' too, as Chromium and
+Gecko make them, and only its Enter and its paste stay `edit`'s, since the
+specification knows nothing of one.
+Text goes in the place of the break that holds an empty line (`paddingAt`), so
+**anything new that puts text at a caret takes that break out first**, or an
+empty line stays under what was typed.
 Enter in one is a line break, never a paragraph, and **a line break is a line
 feed or a `<br>` by the white space where it goes** (`feedsAt`), never by the
 host, while the break that holds a line a break ends open is a `<br>`
@@ -6204,6 +6221,26 @@ that turns a unit into a caret's point goes through `pointInText`**, and
 anything that reads a point as a unit hands `unitOfPoint` its `breakAt`, or a
 caret skips every empty line. And a break that ends a block starts no line, so
 the last place on it is before the break (`ends`).
+
+**A drawing's text is laid out once, for a script and for the eye**
+(`placedChars` in `svg-geometry.ts`, SVG 2, 11.8). ntk's `SvgView` sets a
+`<text>` with lists of places and anchors, and that is what draws one that
+needs no more. One on a path, with a `textLength` or a `rotate`, down a line,
+with a bidi control, a list over combining marks, a letter and a mark that
+come to one character, or its letters spaced by a glyph of its font
+(`needsPlacing`), and on X11 any the drawing turns or stretches, is a group of
+its placed characters in the copy (`lettered` in `svg.ts`, over `TextPlacer`),
+glyphs as outlines where the context would set them level (`outlines`, for one
+with no `scalesText`). Two characters side by side are measured as a pair, so
+that one placed by itself is kerned as in a run: by the order they are drawn
+in, since bidi may have parted two that are neighbours in the text.
+Three things are load-bearing. **What `needsPlacing` leaves to `SvgView` has to
+come to the places `placedChars` gives**, or a script is told of another text
+than the one drawn. **Anything new that changes where a character is, or what
+is drawn for it, goes in `placedChars`**, with the line's own two axes apart
+until its end, so a line that runs down gets it as well. And **the copy is
+made again by `TextPlacer.key`**, so anything else a placement comes to read
+of the document joins it.
 
 **What the page selects of a drawing's text is painted from its nodes**
 (`_svgSelected`, `svgSelectionPaint`, `withSelected` in `paintSvg`). A
@@ -6870,7 +6907,13 @@ the styles and for this walk alike.
 **An underline leaves out the glyphs it crosses, glyph by glyph**
 (`text-decoration-skip-ink`, `inkGapsOf` in `paint.ts`, the `InkGaps`
 `paintRunRules` takes). `auto` is the initial value, so every underlined
-link on a page goes this way. Four things are load-bearing. **A glyph's ink
+link on a page goes this way. Five things are load-bearing. **Ink that
+reaches less than half a pixel into the rule is drawn through**
+(`INK_INTO`), as Blink draws it: a round letter dips a little under the
+baseline, and once a baseline is a whole pixel a dotted rule on it was
+broken under every C and S. A dotted or dashed stroke an odd number of
+pixels wide starts half a pixel higher, and is looked at from its top row.
+**A glyph's ink
 across the rule's band is worked out once** (`glyphInk`): from its outline,
 for each contour the extent across of its edges inside the band, kept by
 face, size, glyph and the band's place on the glyph to a quarter of a
@@ -10870,6 +10913,9 @@ not before. Three things are load-bearing:
   it lays out is handed in `viewlessOf` too**, or the two come apart:
   `test/html/frame-viewless.test.ts` holds a read before the view to one
   after it, over generated documents.
+  It is in no window either, so **anything new a view asks of its window or its
+  pane is answered from its own box there** (`_isViewless`), as its viewport's
+  height is.
 - **A frame put back in the document is a new navigable** (`_frameIn`,
   `_discardNavigable`, HTML 4.8.5's removing and insertion steps): what it
   showed is let go and its attributes are loaded again, a move by
@@ -11211,6 +11257,19 @@ ntk turns `liga`, `clig`, `dlig` and `hlig` off under whatever features it is ha
 **Anything new that hands a letter-spaced run features asks `OPTIONAL_LIGATURES` first.**
 A list with a scaled face in it is cut at the characters its other faces draw (`adjustedByFace`, `WebFonts.unscaled`), since the descriptor is its own face's: **anything new that sizes a run by its list's first face asks which face draws each character**, or a fallback letter is scaled with it.
 And the face whose range has U+0020 is loaded for any document with text (`WebFonts._measure`), as it holds its lines open whether or not a space is drawn.
+
+**A face's line metrics are whole pixels, and a face is asked for them so**
+(`metrics(size, true)`, and `wholePixelMetrics` on every layout, which
+`fontAxes` adds; sidorares/ntk#601, in 8.31.0). Blink rounds a font's
+ascent, descent and line gap each to a device pixel and takes their sum for
+`line-height: normal`, a rule's overrides rounded with them (`ruledLine`).
+An engine that takes neither answers its own metrics and lays out by them,
+so nothing here asks which engine it is. **Anything new that reads an
+ascent, a descent or a line height for a line asks with `true`**, or it
+stands a fraction of a pixel off the text the engine set; what reads a
+width, an aspect or a height of a letter need not. And **a multiple handed
+to a widget of core's is `widgetLineHeight`'s**, since core sets its own
+text by the metrics as they are.
 
 **A font-relative length in what picks a face is the parent's font's**
 (`FONT_PARENT_UNITS`, `ctxFont`; w3c/csswg-drafts#8169): `font-weight`,
@@ -14943,8 +15002,10 @@ scheme** (`RootLook.preferredScheme`, `frameSchemeOf`, CSS Color Adjust 1,
 the way down. `look.colorScheme` is the palette's, which the UA sheet's
 colours are made from, and stays so in the frame. So **anything new that
 answers `prefers-color-scheme`, or picks between `light` and `dark` by the
-reader, reads `preferredSchemeOf` or the cascade's `preferredScheme`**,
-never `look.colorScheme`, or a dark widget in a light page takes its light
+reader, reads the node's `_preferredScheme()` or the cascade's
+`preferredScheme`**, which the page's `<meta name="color-scheme">` has a say
+in, never `preferredSchemeOf(look)`, which is the reader's alone, nor
+`look.colorScheme`, or a dark widget in a light page takes its light
 branch. The page's own reads of a frame's document with no realm
 (`_frameComputed`, `_frameMedia`) ask the view that draws the element, at
 once, since a page sets the element's scheme and reads the frame straight
@@ -15802,6 +15863,9 @@ And `scroll-state(scrolled)` hears a relative one alone: **anything new that
 scrolls to a place, and not a way, goes through `_toPlace`, or
 `_viewportToPlace` for the window**, or a page that hides its header as it is
 scrolled down hides it for a `scrollTo()`.
+A smooth `scrollBy()`'s steps go that way too, though only the last snaps
+(`step`), and the window's place is noted as moved all the same, since what is
+snapped and stuck is asked again by that.
 
 **A scroll marker group's active link is worked out where a scroll button's
 state is** (`scroll-target-group.ts`, `_noteScrollMarkers`): after each

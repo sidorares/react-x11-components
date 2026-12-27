@@ -104,7 +104,7 @@ import { closingParen } from './css/vars.js';
 import { listText, mapList } from './css/gap-rule.js';
 import { gradientText } from './css/image-text.js';
 import { listStyleText } from './css/list-specified.js';
-import { webkitRadiusText } from './css/borders-specified.js';
+import { legacyAlpha, webkitRadiusText } from './css/borders-specified.js';
 
 /** What a layout made of an element's principal box, in device pixels:
  *  its border box's size, and its margins, borders and padding. */
@@ -736,7 +736,9 @@ export function cssomColor(
   if (!read) return value;
   const [r, g, b] = read.slice(0, 3).map((c) => Math.round(c * 255));
   const a = read[3];
-  return a >= 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${num(a)})`;
+  return a >= 1
+    ? `rgb(${r}, ${g}, ${b})`
+    : `rgba(${r}, ${g}, ${b}, ${legacyAlpha(a)})`;
 }
 
 /**
@@ -3059,10 +3061,17 @@ const SHORTHANDS: Record<string, Composer> = {
       composeShorthand('animation', (part) => {
         if (/^animation-(?:timeline|range)/.test(part)) return all[part];
         const list = splitCommas(all[part]);
-        return Array.from(
-          { length: count },
-          (_, i) => list[i % list.length],
-        ).join(', ');
+        const delays = splitCommas(all['animation-delay']);
+        return Array.from({ length: count }, (_, i) => {
+          const value = list[i % list.length];
+          // an `auto` duration computes to `0s`, which is left out where no
+          // delay follows it, as the initial one is
+          return part === 'animation-duration' &&
+            value === '0s' &&
+            delays[i % delays.length] === '0s'
+            ? 'auto'
+            : value;
+        }).join(', ');
       }) ?? ''
     );
   },

@@ -517,6 +517,51 @@ test('a shadow tree keeps the sheets it adopted through a template, and lets go 
   ]);
 });
 
+test("a frame's document adopts the sheets its own window constructs, and no document another's", async () => {
+  // CSSOM 6.1.2 and 6.2.1 (WPT's css/cssom/CSSStyleSheet-constructable and
+  // CSSStyleSheet-modify-after-removal): a frame's adopted none
+  const out = await inPage(
+    '<iframe id="f"></iframe>',
+    `var f = document.getElementById('f'), w = f.contentWindow, d = f.contentDocument, r = [];
+     d.body.innerHTML = '<style>b { display: block; width: 11px; color: rgb(1, 2, 3) }</style><b>x</b>';
+     var b = d.querySelector('b');
+     function read() { r.push(w.getComputedStyle(b).color + ' ' + b.offsetWidth); }
+     function refused(run) { try { run(); return 'taken'; } catch (e) { return e.name; } }
+     read();
+     var sheet = new w.CSSStyleSheet(), mine = new CSSStyleSheet();
+     sheet.replaceSync('b { color: rgb(0, 0, 255); width: 22px }');
+     d.adoptedStyleSheets = [sheet];
+     r.push(d.adoptedStyleSheets.length, sheet instanceof CSSStyleSheet);
+     read();
+     sheet.insertRule('b { color: rgb(0, 128, 0); width: 33px }', 1);
+     read();
+     r.push(refused(function () { d.adoptedStyleSheets = [mine]; }),
+       refused(function () { d.adoptedStyleSheets.push(mine); }),
+       refused(function () { document.adoptedStyleSheets = [sheet]; }));
+     d.adoptedStyleSheets = [];
+     read();
+     w.eval('let made = new CSSStyleSheet(); document.adoptedStyleSheets = [made];');
+     var made = d.adoptedStyleSheets[0];
+     f.remove();
+     made.insertRule('i {}', 0);
+     r.push(made.cssRules.length, document.adoptedStyleSheets.length);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'rgb(1, 2, 3) 11',
+    1,
+    true,
+    'rgb(0, 0, 255) 22',
+    'rgb(0, 128, 0) 33',
+    'NotAllowedError',
+    'NotAllowedError',
+    'NotAllowedError',
+    'rgb(1, 2, 3) 11',
+    1,
+    0,
+  ]);
+});
+
 test('a keyword every property takes is kept in lower case, set by itself, in cssText and in a rule', async () => {
   // CSSOM 6.7.2 (WPT's css/cssom/system-color-lowercase)
   const out = await inPage(
@@ -574,6 +619,52 @@ test("an animation named for one of the shorthand's keywords keeps its name thro
     'none none none true',
     'spin spin spin true',
   ]);
+});
+
+test('an animation of 0s keeps its duration as the shorthand is read back, which is not the initial auto', async () => {
+  // WPT's scroll-animations/css/progress-based-animation-animation-longhand-
+  // properties: written back without it, it was `auto`, all of the timeline
+  const out = await inPage(
+    '<p id="a"></p>',
+    `var a = document.getElementById('a');
+     return ['0s linear k forwards', 'k', 'auto k', '0s 1s k', 'k, 0s j'].map(function (v) {
+       a.style.animation = v;
+       return [a.style.animation, a.getAttribute('style'), a.style.animationDuration, getComputedStyle(a).animation].join(' | ');
+     });`,
+  );
+  assert.deepEqual(out, [
+    '0s linear forwards k | animation: 0s linear forwards k; | 0s | linear forwards k',
+    'k | animation: k; | auto | k',
+    'k | animation: k; | auto | k',
+    '0s 1s k | animation: 0s 1s k; | 0s | 0s 1s k',
+    'k, 0s j | animation: k, 0s j; | auto, 0s | k, j',
+  ]);
+});
+
+test('a shorthand set to a keyword every property takes reads back as it, whichever it is', async () => {
+  // CSSOM 6.7.2 (WPT's css/cssom/cssom-setProperty-shorthand): list-style
+  // read an empty string
+  const out = await inPage(
+    '<p id="a"></p>',
+    `var a = document.getElementById('a');
+     return ['list-style', 'animation', 'transition', 'overflow', 'text-decoration', 'offset', 'column-rule', 'margin', 'flex'].filter(function (p) {
+       return ['initial', 'inherit'].some(function (v) {
+         a.style.setProperty(p, v, 'important');
+         var read = a.style.getPropertyValue(p) === v && a.style.getPropertyPriority(p) === 'important';
+         a.style.removeProperty(p);
+         return !read || a.style.length;
+       });
+     });`,
+  );
+  assert.deepEqual(out, []);
+  // and where a longhand is missing, or says something else, it says nothing
+  const part = await inPage(
+    '<p id="a"></p>',
+    `var a = document.getElementById('a');
+     return ['overflow-x: initial', 'list-style: initial; list-style-type: disc', 'list-style-type: inherit'].map(function (t) {
+       a.style.cssText = t; return a.style.overflow + '|' + a.style.listStyle; });`,
+  );
+  assert.deepEqual(part, ['|', '|', '|']);
 });
 
 test('a grid shorthand in cssText is its longhands, read back as the longest shorthand they make', async () => {
