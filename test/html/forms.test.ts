@@ -611,7 +611,8 @@ test("a page's padding on a field it left its look keeps its text clear of the f
   };
   const [, right, , left] = pads('plain');
   assert.deepStrictEqual(pads('icon'), [0, right, 0, left + 30]);
-  assert.deepStrictEqual(pads('area'), [10, right, 20, left + 5]);
+  // but a text area's end, which its text runs on into
+  assert.deepStrictEqual(pads('area'), [10, right, 0, left + 5]);
 });
 
 test('an image button with no image is its alt text, in its line where its display puts it', async () => {
@@ -630,6 +631,12 @@ test('an image button with no image is its alt text, in its line where its displ
     'inline',
   );
   assert.match(el.textContent(), /what it is for and more\s*Submit/);
+  // nor has it a field's rounded corners to cut its picture by
+  assert.strictEqual(
+    (boxOf(el, 'n') as unknown as { style: { borderTopLeftRadius: unknown } })
+      .style.borderTopLeftRadius,
+    0,
+  );
 });
 
 test("a text area's hint keeps its line breaks, and a field's loses them", async () => {

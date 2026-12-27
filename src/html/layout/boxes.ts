@@ -56,7 +56,7 @@ import {
 import { XML_DOCUMENTS } from '../dom.js';
 import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
-import { optionShown, selectedOptions } from '../form.js';
+import { optionShown, selectOf, selectedOptions } from '../form.js';
 import {
   SCROLL_BUTTONS,
   ShapeCopies,
@@ -5632,7 +5632,11 @@ class Builder {
   ): void {
     const label = attr(group, 'label');
     if (!label?.trim()) return;
-    if (!listed) {
+    // one a list box holds in another element is a row of it as well
+    const select = selectOf(group);
+    const row =
+      listed || (!!select && !isDropDown(select) && !BASE_SELECTS.has(select));
+    if (!row) {
       if (!baseSelectOf(group)) return;
       if (
         group.children.some(
@@ -5644,7 +5648,7 @@ class Builder {
     }
     const style = inherit(groupStyle, this._options.cascade.initial);
     style.display = 'block';
-    const pad = listed
+    const pad = row
       ? 2 * (this._options.scale ?? 1) * style.effectiveZoom
       : style.fontSize / 2;
     style.paddingLeft = pad;

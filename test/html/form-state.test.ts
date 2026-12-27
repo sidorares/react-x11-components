@@ -461,7 +461,8 @@ test("a customizable select's picker shows text, an optgroup's label or its lege
       '</option></select><select id="d" class="b" disabled></select>' +
       '<select id="v" class="b" style="writing-mode:vertical-rl"></select>' +
       '<select id="m" multiple><optgroup label="rows"><option>r' +
-      '</optgroup></select>' +
+      '</optgroup><div><optgroup label="deeper"><option>q</option>' +
+      '</optgroup></div></select>' +
       '<script>console.log("ready")</script>',
   );
   await page.until('ready');
@@ -479,7 +480,8 @@ test("a customizable select's picker shows text, an optgroup's label or its lege
     assert.ok(texts.includes(shown), `${shown} in ${texts}`);
   }
   assert.ok(!texts.includes('unseen'), 'a legend stands for the label');
-  assert.ok(JSON.stringify(boxTexts(boxOf(el, 'm'))).includes('rows'));
+  const rows = JSON.stringify(boxTexts(boxOf(el, 'm')));
+  assert.ok(rows.includes('rows') && rows.includes('deeper'), rows);
   assert.match(css('d').color, /0\.5\)$/);
   assert.strictEqual(
     css('v')['padding-top'],

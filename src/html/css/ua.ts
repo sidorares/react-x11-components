@@ -459,7 +459,7 @@ input:not([type=range i], [type=checkbox i], [type=radio i]) {
   overflow: clip !important;
   overflow-clip-margin: 0 !important;
 }
-input[type=image i] { overflow-clip-margin: content-box !important; }
+input[type=image i] { overflow-clip-margin: content-box !important; border-radius: 0; }
 input[type=color] {
   box-sizing: border-box;
   inline-size: 50px;

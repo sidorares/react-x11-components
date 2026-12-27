@@ -2125,6 +2125,15 @@ function releaseActions(): void {
   for (const key of keysDown) server.injectKey(key, false);
   buttonsDown.clear();
   keysDown.clear();
+  // and the pointer is taken off the page, which hovers nothing until a
+  // sequence of its own moves it, as a browser hovers nothing in a page it
+  // was given no move in: the option a press left it over was drawn hovered
+  // in the next test's list
+  if (pointerX !== 0 || pointerY !== 0) {
+    server.injectPointerMove(WIDTH + 50, HEIGHT + 50);
+    pointerX = 0;
+    pointerY = 0;
+  }
 }
 /** Where the pointer was left: a sequence relative to it goes on from there. */
 let pointerX = 0;

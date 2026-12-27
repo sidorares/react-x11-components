@@ -635,6 +635,15 @@ export function controlRectsOf(
         bottom: rect.y + rect.height - y - height,
         left: x - rect.x,
       };
+      // a text area scrolls, and its text runs on into the padding at its
+      // end (WPT's textarea-padding-bend-overlaps-content)
+      if (box.replaced === 'textarea') {
+        const mode = box.style.writingMode;
+        if (mode === 'horizontal-tb') rect.inset.bottom = 0;
+        else if (mode === 'vertical-rl' || mode === 'sideways-rl') {
+          rect.inset.left = 0;
+        } else rect.inset.right = 0;
+      }
     }
     if (
       placeholderOf &&
