@@ -44,6 +44,9 @@ import type { ScriptSampling } from './scripted.js';
 import {
   INHERITED,
   animatedFields,
+  maskFrom,
+  maskListOf,
+  transitionedFields,
   propertyOfField,
   SPACING_PARTS,
   POSITION_MIRRORS,
@@ -1477,8 +1480,11 @@ export class AnimationTimeline {
       // 4.5: a transition runs on computed values; WPT's
       // currentcolor-animation-001)
       if (keptCurrentColor(was, a, field)) continue;
-      const from = fieldOf(was, field);
       const to = fieldOf(a, field);
+      const from =
+        field === 'mask'
+          ? maskFrom(list.properties, fieldOf(was, field), to)
+          : fieldOf(was, field);
       if (same(from, to)) continue;
       // an entry of a passive record, where it is one the list names
       const entry =
@@ -1530,7 +1536,8 @@ export class AnimationTimeline {
       if (animated?.has(field)) continue;
       const to = fieldOf(a, field);
       if (same(run.to, to)) continue;
-      const current = transitValue(field, run, now);
+      let current = transitValue(field, run, now);
+      if (field === 'mask') current = maskFrom(list.properties, current, to);
       const delay = item(list.delays, index);
       const duration = Math.max(0, item(list.durations, index));
       const easing = item(list.easings, index);
@@ -2756,11 +2763,22 @@ function transitionFields(
           ? [name]
           : (
               physicalNames(name, rtl, mode)?.flatMap(
-                (physical) => animatedFields(physical) ?? [],
+                (physical) => transitionedFields(physical) ?? [],
               ) ??
-              animatedFields(name) ??
+              transitionedFields(name) ??
               passiveFields(name)
             ).filter((f) => !SPACING_PARTS.has(f) && !POSITION_MIRRORS.has(f));
+    // a mask's lists are one field, and of two in transition its positions
+    // are the one that runs between
+    const kept = out.get('mask');
+    if (
+      kept !== undefined &&
+      maskListOf(name) &&
+      maskListOf(name) !== 'positions' &&
+      maskListOf(list.properties[kept]) === 'positions'
+    ) {
+      return;
+    }
     for (const field of names) {
       if (length > 0) out.set(field, index);
       else out.delete(field);
