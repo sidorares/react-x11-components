@@ -790,8 +790,14 @@ export interface PaintOptions {
   clips?: ClipLevel[];
   /** @internal A box painted as a group that holds something outside the
    *  clips around the group, and those clips, outermost first: pushed around
-   *  what the group holds rather than around the group (`paintWithin`). */
-  within?: { box: Box; clips: readonly Box[] };
+   *  what the group holds rather than around the group (`paintWithin`).
+   *  `shift` is how far the document has them from where the group is drawn,
+   *  where that is at the viewport. */
+  within?: {
+    box: Box;
+    clips: readonly Box[];
+    shift?: readonly [number, number];
+  };
   /** @internal Whether the tree has a layer below the flow (`hoistNegative`). */
   negative?: boolean;
   /** @internal The tree's boxes fixed to the viewport (`FIXED_BOXES`). */
@@ -12376,7 +12382,15 @@ function grouped(box: Box): boolean {
  *  (`escapedFrom`), and then what is outside them. */
 function paintWithin(ctx: PaintContext, box: Box, options: PaintOptions): void {
   const inner: PaintOptions = { ...options, within: undefined };
-  underClips(ctx, box, inner, options.within!.clips, () =>
+  const { clips, shift } = options.within!;
+  const around = shift
+    ? {
+        ...inner,
+        originX: inner.originX + shift[0],
+        originY: inner.originY + shift[1],
+      }
+    : inner;
+  underClips(ctx, box, inner, around, clips, () =>
     paintContent(ctx, box, inner),
   );
 }
@@ -17091,7 +17105,19 @@ function paintStackedBox(
     );
     return;
   }
-  const inner = { ...options, within: { box, clips: between.slice(out) } };
+  const inner: PaintOptions = {
+    ...options,
+    within: {
+      box,
+      clips: between.slice(out),
+      ...(around !== options && {
+        shift: [
+          around.originX - options.originX,
+          around.originY - options.originY,
+        ],
+      }),
+    },
+  };
   underClips(ctx, box, options, around, between.slice(0, out), () =>
     paintPositioned(ctx, box, inner),
   );
