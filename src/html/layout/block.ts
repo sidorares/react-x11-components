@@ -10662,11 +10662,14 @@ function laidInNoRoom(box: Box): boolean {
   if (box.layoutSerial === 0) return false;
   if (box.width <= extraInNoRoom(box)) return true;
   const parent = box.parent;
+  if (box.kind !== 'table' || box.style.width !== AUTO || !parent) return false;
+  // a flex box and a grid lay an item out at widths of their own, whatever
+  // theirs is: a grid with no layout yet had asked its table for its widest,
+  // which was read as its narrowest
+  const display = parent.style.display;
   return (
-    box.kind === 'table' &&
-    box.style.width === AUTO &&
-    parent !== null &&
-    !flexItems(parent) &&
+    display !== 'flex' &&
+    display !== 'inline-flex' &&
     parent.width <= extraInNoRoom(parent)
   );
 }
