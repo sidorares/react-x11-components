@@ -28885,6 +28885,78 @@ metric(
 );
 
 metric(
+  'an image the page selects is lit in its ::selection, which it shows through, and let go with the selection',
+  async () => {
+    // CSS Pseudo 4, 3.4: a replaced element's piece of the selection is the
+    // replaced object (WPT's active-selection-041, selection-paint-image)
+    const doc = await hosted(
+      '<style>body { margin: 0 } div { line-height: 0 } img { display: block }' +
+        ' #a ::selection { background-color: #0000ff }</style>' +
+        ['a', 'b', 'c']
+          .map(
+            (id) =>
+              `<div id="${id}"><img src="https://example.test/y.png" width="40" height="40"></div>`,
+          )
+          .join('') +
+        '<p id="out"></p><script>' +
+        'getSelection().selectAllChildren(document.getElementById("a"));' +
+        'onload = function () { document.getElementById("out").textContent = "set"; };' +
+        '</script>',
+      {
+        images: {
+          'https://example.test/y.png': solidPng(40, 40, [255, 255, 0]),
+        },
+      },
+    );
+    await settled(doc, 'out', (t) => t === 'set');
+    const at = (id: string) => {
+      const box = doc.view.elementRect(doc.byId(id))!;
+      return colourAt(doc, box.x + 20, box.y + 20);
+    };
+    // looked at until it is so, as the paint that shows it is a frame's
+    const comes = async (
+      id: string,
+      so: (colour: string) => boolean,
+      what: string,
+    ) => {
+      let colour = '';
+      for (let i = 0; i < 200; i += 1) {
+        colour = await at(id);
+        if (so(colour)) return;
+        await settle(10);
+      }
+      assert.fail(`${id} is ${colour}: ${what}`);
+    };
+    const plain = (colour: string) => colour === '#ffff00';
+    const lit = (colour: string) => !plain(colour);
+    await comes(
+      'a',
+      (c) => /^#[78][0-9a-f][78][0-9a-f][78][0-9a-f]$/.test(c),
+      'half blue',
+    );
+    assert.equal(await at('b'), '#ffff00', 'not in the selection');
+    // the palette's where no rule styles it, and the other let go
+    doc.run('getSelection().selectAllChildren(document.getElementById("b"))');
+    await comes('b', lit, "in the palette's");
+    await comes('a', plain, 'no longer');
+    // and with text around it, a part of one range
+    doc.run('getSelection().selectAllChildren(document.body)');
+    await comes('c', lit, 'all of the body');
+    // in a shadow tree the selection runs across, as in the document (WPT's
+    // selection/shadow-dom/cross-shadow-boundary-img)
+    doc.run(
+      'getSelection().removeAllRanges(); var c = document.getElementById("c");' +
+        'c.attachShadow({ mode: "open" }).append(c.firstChild);',
+    );
+    await comes('c', plain, 'let go');
+    doc.run('getSelection().selectAllChildren(document.body)');
+    await comes('c', lit, 'in its shadow tree');
+    doc.run('getSelection().removeAllRanges()');
+    for (const id of ['a', 'b', 'c']) await comes(id, plain, 'let go');
+  },
+);
+
+metric(
   'a drawing a script changes while it is out of the document is drawn as it is when it comes back',
   async () => {
     // What happens to a node in no document is told to nobody, so all the
