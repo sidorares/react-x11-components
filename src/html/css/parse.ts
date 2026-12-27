@@ -1034,6 +1034,14 @@ export function parseStylesheet(
         ) {
           const keyframes = parseKeyframes(at.prelude, at.block);
           if (keyframes) {
+            // a frame's `url()` is the sheet's, as a rule's is (`emit`)
+            if (base !== null) {
+              for (const frame of keyframes.frames) {
+                for (const d of frame.declarations) {
+                  d.value = absoluteUrls(d.value, base);
+                }
+              }
+            }
             (sheet.keyframes ??= []).push({
               ...keyframes,
               prefixed: name !== 'keyframes',
@@ -2151,6 +2159,16 @@ function rawSelectors(prelude: string, starts?: number[]): string[] | null {
   return push(prelude.length) ? out : null;
 }
 
+/** A selector whose attribute tests' flags are written with no escape:
+ *  `[a="b" \\69]` is `[a="b" i]`, which css-select takes only so. */
+export function plainFlags(selector: string): string {
+  return selector.replace(
+    /(['"\s])\\(?:0{0,4}(?:([46]9)|[57]3)\s?|(i)|s)(?=\s*\])/gi,
+    (_, before: string, hex?: string, i?: string) =>
+      `${before}${/\s/.test(before) ? '' : ' '}${hex || i ? 'i' : 's'}`,
+  );
+}
+
 /**
  * A selector's escapes as css-select reads them right. Its hex escapes go
  * in lower case: css-what takes the space that ends `\\6C ` for a
@@ -2159,6 +2177,7 @@ function rawSelectors(prelude: string, starts?: number[]): string[] | null {
  * 4.3.7): `[title="a\\` and a newline and `b"]` is `[title="ab"]`.
  */
 function forMatcher(selector: string): string {
+  selector = plainFlags(selector);
   let quote = '';
   let out = '';
   for (let i = 0; i < selector.length; i += 1) {
@@ -2300,7 +2319,20 @@ function isSelector(s: string, supports = false): boolean {
           else if ('~|^$*'.includes(s[k]) && s[k + 1] === '=') k += 2;
           else return false;
           while (k < end - 1 && isSpace(s[k])) k += 1;
-          if (k >= end - 1) return false;
+          // which is an identifier or a string, and after it one flag that
+          // says how it compares, `i` or `s`, and nothing else (Selectors
+          // 4, 6.3)
+          if (s[k] === '"' || s[k] === "'") k = stringEnd(s, k);
+          else if (k < end - 1 && startsIdent(s, k)) k = identEnd(s, k);
+          else return false;
+          while (k < end - 1 && isSpace(s[k])) k += 1;
+          if (k < end - 1) {
+            const flag = readIdent(s, k);
+            if (!/^[is]$/.test(asciiLower(flag.value))) return false;
+            k = flag.end;
+            while (k < end - 1 && isSpace(s[k])) k += 1;
+            if (k < end - 1) return false;
+          }
         }
         i = end;
       } else if (d === ':') {
@@ -2377,17 +2409,11 @@ function isSelector(s: string, supports = false): boolean {
           ) {
             return false;
           }
-          // `::picker()` and `::scroll-button()` name what they are of, and
-          // a picker is a select's alone (CSS Forms 1)
-          if (
-            element &&
-            ELEMENT_ARGUMENT.has(lower) &&
-            (!/\S/.test(s.slice(i + 1, end - 1)) ||
-              (lower === 'picker' &&
-                asciiLower(s.slice(i + 1, end - 1).trim()) !== 'select'))
-          ) {
-            return false;
-          }
+          // `::picker()` and `::scroll-button()` name what they are of: a
+          // picker is a select's alone (CSS Forms 1), and a button one
+          // direction's, or `*`, each of them (CSS Overflow 5, 3.2)
+          const of = element ? ELEMENT_ARGUMENT.get(lower) : undefined;
+          if (of && !of.test(s.slice(i + 1, end - 1).trim())) return false;
           i = end;
         } else if (!element && NEEDS_ARGUMENT.has(lower)) return false;
         // and a functional pseudo-element written bare is none (CSS Shadow
@@ -2774,7 +2800,13 @@ const SUPPORTED_ELEMENTS = new Set([
 
 /** The pseudo-elements that name what they are of, and are nothing
  *  without it. */
-const ELEMENT_ARGUMENT = new Set(['picker', 'scroll-button']);
+const ELEMENT_ARGUMENT: ReadonlyMap<string, RegExp> = new Map([
+  ['picker', /^select$/i],
+  [
+    'scroll-button',
+    /^(?:\*|up|down|left|right|(?:block|inline)-(?:start|end)|prev|next)$/i,
+  ],
+]);
 /** The pseudo-elements that are functions alone. */
 const BARE_REFUSED = new Set(['part', 'slotted', 'highlight']);
 
@@ -4750,6 +4782,27 @@ function faceVariations(
   return Object.freeze(out);
 }
 
+/** The words `format()` takes as keywords (CSS Fonts 4, 11.1). */
+export const FONT_FORMATS: ReadonlySet<string> = new Set([
+  'collection',
+  'embedded-opentype',
+  'opentype',
+  'svg',
+  'truetype',
+  'woff',
+  'woff2',
+]);
+
+/** Whether a string in `format()` names a format: a keyword, or a variable
+ *  font's as it was first written. */
+export function namesFormat(text: string): boolean {
+  const word = text.toLowerCase();
+  return (
+    FONT_FORMATS.has(word) ||
+    /^(?:woff2?|truetype|opentype)-variations$/.test(word)
+  );
+}
+
 /** The entries of a `src`, those that are none left out. */
 function faceSources(src: string, base: string | null): FontFaceSource[] {
   const sources: FontFaceSource[] = [];
@@ -4773,6 +4826,8 @@ function faceSources(src: string, base: string | null): FontFaceSource[] {
       item.slice(end),
     );
     const format = hint ? (hint[1] ?? hint[2] ?? hint[3]).toLowerCase() : null;
+    // one of no format there is stays out of the list (4.3.4)
+    if (format !== null && !namesFormat(format)) continue;
     sources.push({ url: resolveUrl(url, base), format });
   }
   return sources;
@@ -4940,7 +4995,7 @@ export function withoutQuotedGenerics(list: string): string {
 
 /** A family name as a face or a list keys it: marked where a string gave
  *  a generic family's name (`QUOTED_GENERIC`). */
-function keyedFamily(family: FamilyName): string {
+export function keyedFamily(family: FamilyName): string {
   return family.quoted && GENERIC_FAMILIES.has(family.name.toLowerCase())
     ? QUOTED_GENERIC + family.name
     : family.name;

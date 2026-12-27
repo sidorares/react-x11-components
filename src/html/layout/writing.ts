@@ -26,7 +26,7 @@
 // put back in the other order down the frame afterwards (`reflectFrame`),
 // each moved and none mirrored, so that its glyphs stay the right way up.
 import type { Box, LineBox, TextLayoutLike } from './boxes.js';
-import { COLUMN_PIECES, columned } from './boxes.js';
+import { COLUMN_PIECES, RUBY_COLUMNS, columned } from './boxes.js';
 import { LEGEND_PLACE, legendsPlaced } from './fieldset.js';
 import type { BoxShadow, ComputedStyle, WritingMode } from '../css/style.js';
 import { copyStyle, INLINE_BEFORE_ABSOLUTE } from '../css/style.js';
@@ -467,7 +467,10 @@ const FRAME_SIDES: readonly Side[] = ['Top', 'Right', 'Bottom', 'Left'];
  *  other way round. What a scroll container's frame counts of its
  *  children's margin boxes (`frameBounds` in `scroll.ts`). */
 export function marginsPutBack(
-  box: Box,
+  box: Pick<
+    Box,
+    'style' | 'marginTop' | 'marginRight' | 'marginBottom' | 'marginLeft'
+  >,
   mode: WritingMode,
 ): [number, number, number, number] {
   return reflectsMargins(box.style, mode)
@@ -950,6 +953,18 @@ export function allUpright(layout: TextLayoutLike): boolean {
  *  since is not put back twice. */
 const REFLECTED = new WeakMap<Box, number>();
 
+/** Whether what a box holds is still to be put back across it: it runs left
+ *  to right, and `reflectFrame` has not been over its last layout. A layout
+ *  kept from an earlier pass over the frame has been, and its lines are
+ *  where they go. */
+export function awaitsReflection(box: Box): boolean {
+  const mode = box.style.writingMode;
+  return (
+    (mode === 'vertical-lr' || mode === 'sideways-lr') &&
+    REFLECTED.get(box) !== box.layoutSerial
+  );
+}
+
 /** For a grid, or grid lanes, in a `vertical-lr` frame, the height its
  *  rows, or its lanes' stacking, were put back across in (`reflectFrame`):
  *  laid out from its content box's top, as `vertical-rl`'s, a row at
@@ -1021,7 +1036,16 @@ export function reflectFrame(
       REFLECTED.set(box, box.layoutSerial);
       reflectTable(box, move);
     }
-    if (container && leftToRight && REFLECTED.get(box) !== box.layoutSerial) {
+    // a ruby column's base and its annotations are placed about the line,
+    // whose over side is at the right in this flow too, and stack no way: put
+    // back across, an annotation was under its base, and the base off the
+    // line's middle (WPT's ruby-overhang-spaces-vertical-006)
+    if (
+      container &&
+      leftToRight &&
+      !RUBY_COLUMNS.has(box) &&
+      REFLECTED.get(box) !== box.layoutSerial
+    ) {
       REFLECTED.set(box, box.layoutSerial);
       const top = box.contentY;
       const bottom = top + (box === frame ? extent : box.contentHeight);
@@ -1169,6 +1193,15 @@ function reflectTable(
     top + height - captionBottom - table.borderBottom - table.padBottom;
   const start = top + captionBottom + table.borderTop + table.padTop;
   const across = (y: number, h: number): number => start + to - y - h;
+  // A table columns broke is in a column a piece at a time, and each piece
+  // of it is put back across the column, as a block's is: what is left of
+  // a caption at the top of the second column was at its far end
+  if (columned.any && COLUMN_PIECES.has(table)) {
+    reflectPieces(table, move);
+    table.captionTop = captionBottom;
+    table.captionBottom = captionTop;
+    return;
+  }
   const placed: [Box, number][] = [];
   for (const child of table.children) {
     if (child.kind === 'table-caption') {
@@ -1201,6 +1234,50 @@ function reflectTable(
   }
   table.captionTop = captionBottom;
   table.captionBottom = captionTop;
+}
+
+/**
+ * The parts of a table columns broke put back across them (`reflectTable`):
+ * each caption, row group, row and cell, and each piece of one a break falls
+ * in. The table was put back across the columns itself, a piece of it in
+ * each from one's top to another's foot, so that what is across it is
+ * across them.
+ */
+function reflectPieces(
+  table: Box,
+  move: (box: Box, dx: number, dy: number) => void,
+): void {
+  const around = 2 * table.y + table.height;
+  const across = (y: number, h: number): number => around - y - h;
+  const parts: Box[] = [];
+  for (const child of table.children) {
+    if (child.kind === 'table-caption') parts.push(child);
+    if (child.kind !== 'table-row-group') continue;
+    parts.push(child);
+    for (const row of child.children) {
+      if (row.kind !== 'table-row') continue;
+      parts.push(row);
+      for (const cell of row.children) {
+        if (cell.kind === 'table-cell') parts.push(cell);
+      }
+    }
+  }
+  const placed = parts.map((part) => ({
+    part,
+    y: across(part.y, part.height),
+    pieces: COLUMN_PIECES.get(part)?.map((p) => ({
+      y: across(p.y, p.height),
+      wholeY: across(p.wholeY, p.wholeHeight),
+    })),
+  }));
+  // parents first, and `move` takes a box and all it holds
+  for (const { part, y, pieces } of placed) {
+    if (y !== part.y) move(part, 0, y - part.y);
+    COLUMN_PIECES.get(part)?.forEach((p, i) => {
+      p.y = pieces![i].y;
+      p.wholeY = pieces![i].wholeY;
+    });
+  }
 }
 
 /** The writing mode of the frame a box is laid out in (`makeFrame`), or
@@ -1432,4 +1509,18 @@ function drawnAt<T>(
   const out = [...frame] as [T, T, T, T];
   for (let i = 0; i < 4; i += 1) out[FRAME_SIDES.indexOf(sides[i])] = frame[i];
   return out;
+}
+
+/** Whether an item's lines stack the other way across a vertical flex box
+ *  or grid from the box's own: the one left to right, the other right to
+ *  left. */
+export function stacksAgainst(
+  container: ComputedStyle,
+  item: ComputedStyle,
+): boolean {
+  const c = container.writingMode;
+  const i = item.writingMode;
+  if (c === 'horizontal-tb' || i === 'horizontal-tb') return false;
+  const ltr = (m: string) => m === 'vertical-lr' || m === 'sideways-lr';
+  return ltr(c) !== ltr(i);
 }

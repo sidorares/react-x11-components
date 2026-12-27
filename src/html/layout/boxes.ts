@@ -1269,6 +1269,18 @@ export function scrollMarkerGroupBoxes(root: Box): MarkerGroupBoxes[] {
   return out;
 }
 
+/** Which side of its box a scroll container's `::scroll-marker-group` goes
+ *  on (CSS Overflow 5, 3.1), or null for an element that has none: one that
+ *  asks for none, or whose overflow is `visible`. */
+function markerGroupSide(style: ComputedStyle): 'before' | 'after' | null {
+  const side = style.passive['scroll-marker-group']?.split(' ')[0];
+  if (side !== 'before' && side !== 'after') return null;
+  if (style.overflowX === 'visible' && style.overflowY === 'visible') {
+    return null;
+  }
+  return side;
+}
+
 /** Whether `el` is in a scroll container that has a `::scroll-marker-group`
  *  (`MARKER_GROUPS`), as a build of it would leave the group's markers as
  *  they were. */
@@ -1687,6 +1699,10 @@ export interface BoxTree {
    *  `<use>` finds the icon a sprite has for it; and what the rules matched
    *  in each copy a `<use>` makes. Null where `shapeStyler` is. */
   shapeCopies: ShapeCopies | null;
+  /** Whether a point of the document is in what a `<clipPath>` shows of a
+   *  box, for one the box is cut by as a drawing (`drawnClipOf`): the
+   *  element's to say, whose drawings' geometry it is. */
+  inClip?: (clip: Element, box: Box, x: number, y: number) => boolean;
   /** A `<mask>`'s `mask-type` from the rules (`MaskTyper`), worked out
    *  from its drawing's `Cascade.shapeStyles` as a mask layer is drawn. */
   maskType: MaskTyper | null;
@@ -3554,10 +3570,14 @@ function countedNames(run: readonly Box[], names: Set<string>): void {
     const box = stack.pop()!;
     const style = box.style;
     if (isListItem(box)) names.add('list-item');
+    const marker = MARKER_COUNTS.get(box);
     for (const list of [
       style.counterReset,
       style.counterIncrement,
       style.counterSet,
+      marker?.counterReset,
+      marker?.counterIncrement,
+      marker?.counterSet,
     ]) {
       for (const change of list ?? []) names.add(change.name);
     }
@@ -4081,6 +4101,7 @@ function countedBy(run: readonly Box[]): string {
     const item = isListItem(box);
     around = Math.min(around, depth - 1);
     const reads = COUNTER_READS.get(box);
+    const marker = MARKER_COUNTS.get(box);
     if (item || counts(box)) {
       counted.push([
         depth,
@@ -4094,6 +4115,11 @@ function countedBy(run: readonly Box[]): string {
         box.pseudo ? style.content : null,
         reads ?? null,
         (style.contain & CONTAIN_STYLE) !== 0,
+        marker && [
+          marker.counterReset,
+          marker.counterIncrement,
+          marker.counterSet,
+        ],
       ]);
       around = depth;
     }
@@ -4104,6 +4130,16 @@ function countedBy(run: readonly Box[]): string {
   return JSON.stringify(counted);
 }
 
+/** Whether a style changes a counter. */
+function countsAny(style: ComputedStyle): boolean {
+  return !!(style.counterReset || style.counterIncrement || style.counterSet);
+}
+
+/** The style of a list item's `::marker` where it changes a counter, by the
+ *  item's box: the marker is no box in the tree, and its item counts for it
+ *  (`countedBy`, `countedNames`, `counts`). */
+const MARKER_COUNTS = new WeakMap<Box, ComputedStyle>();
+
 /** Whether a box changes or reads a counter, or a quote, keeps what it holds
  *  from changing one, or is in the top layer: what a subtree holding it
  *  cannot be built apart for. */
@@ -4111,7 +4147,7 @@ function counts(box: Box): boolean {
   // a text carries its element's style, and its element counts for it
   if (box.kind === 'text') return false;
   const style = box.style;
-  if (box.topLayer) return true;
+  if (box.topLayer || MARKER_COUNTS.has(box)) return true;
   if (
     style.counterReset ||
     style.counterIncrement ||
@@ -5759,10 +5795,14 @@ class Builder {
     // Content 3, 1): its picture is the image's and what it holds makes no
     // boxes, an `<img>`'s own image as much as a `<div>`'s text. A control,
     // a frame and a drawing keep what they are, as Blink's do, but for an
-    // image button, which Blink lays out as the image it shows
+    // image button, which Blink lays out as the image it shows, and a video,
+    // which shows it where its poster was
     const replacing =
       Array.isArray(style.content) &&
-      (replaced === 'none' || tag === 'img' || isImageButton(el, tag)) &&
+      (replaced === 'none' ||
+        tag === 'img' ||
+        tag === 'video' ||
+        isImageButton(el, tag)) &&
       !isMathMLElement(el)
         ? replacingImage(style.content)
         : null;
@@ -5787,7 +5827,9 @@ class Builder {
     // and `height` attributes give it no ratio (HTML 15.4.3; WPT's
     // img-aspect-ratio-alt-text): its box is its text's
     let own = style;
-    if (brokenAlt !== null && style.aspectRatio) {
+    // — a ratio its page's own rules give it is its box's as any is (WPT's
+    // css-sizing replaced-element-036)
+    if (brokenAlt !== null && style.aspectRatio?.auto) {
       own = copyStyle(style);
       own.aspectRatio = null;
     }
@@ -5929,15 +5971,23 @@ class Builder {
       };
     }
     if (isItemStyle(style)) {
+      markerStyle = this._options.cascade.markerStyle(el, style);
+      // a marker counts as a `::before` does, the first thing its item holds
+      // (CSS Lists 3, 4.6)
+      const counting = markerStyle && countsAny(markerStyle);
+      if (counting) {
+        MARKER_COUNTS.set(box, markerStyle!);
+        this._scopes.open();
+        this._counterChanges(markerStyle!, null);
+      }
       // the item's number, the `list-item` counter it has just counted
       const written = markerFor(
         style,
         this._listItemValue(style),
-        this._options.cascade.counterStyles,
+        this._options.cascade.counterStylesOf(style.listStyleTypeTree, el),
       );
       let text = written.text;
       let flush = written.flush;
-      markerStyle = this._options.cascade.markerStyle(el, style);
       // a `::marker` with a `content` is set as that, as it is written
       // — its strings and its counters, where one of `none` is no marker,
       // an image's no more than a string's. One that is an image and
@@ -5955,7 +6005,7 @@ class Builder {
         flush = true;
         markerImage = null;
         const only = pieces.length === 1 ? pieces[0] : null;
-        if (only && typeof only !== 'string') {
+        if (only && typeof only !== 'string' && 'url' in only) {
           const size = this._options.urlSize?.(only.url, markerStyle) ?? null;
           this._contentImages.push({
             url: only.url,
@@ -6026,6 +6076,7 @@ class Builder {
         if (flush) box.marker.flush = true;
       }
       this._noteReads(box);
+      if (counting) this._scopes.close();
     }
     const childInFlex =
       style.display === 'flex' || style.display === 'inline-flex';
@@ -6710,6 +6761,8 @@ class Builder {
       for (const piece of pieces) {
         if (typeof piece === 'string') {
           this._textNode(piece, button, buttonStyle, el);
+        } else if ('gradient' in piece) {
+          this._contentGradient(piece.gradient, button, buttonStyle);
         } else {
           this._contentImage(
             piece.url,
@@ -6732,9 +6785,8 @@ class Builder {
     box: Box,
     into: Box,
   ): void {
-    const side = style.passive['scroll-marker-group']?.split(' ')[0];
-    if (side !== 'before' && side !== 'after') return;
-    if (style.overflowX === 'visible' && style.overflowY === 'visible') return;
+    const side = markerGroupSide(style);
+    if (!side) return;
     const cascade = this._options.cascade;
     const groupStyle = cascade.scrollMarkerStyleFor(
       el,
@@ -6775,7 +6827,9 @@ class Builder {
           placeInFlow(marker, markerStyle, group);
           if (namesImages(markerStyle)) this._backgrounds.push(marker);
         }
-        visit(child as Element);
+        // what is in a scroll container with a group of its own is in that
+        // one, the nearest, and not in this one as well
+        if (!markerGroupSide(own)) visit(child as Element);
       }
     };
     visit(el);
@@ -7024,7 +7078,7 @@ class Builder {
       ? markerFor(
           style,
           this._listItemValue(style),
-          this._options.cascade.counterStyles,
+          this._options.cascade.counterStylesOf(style.listStyleTypeTree, el),
         )
       : null;
     let marker = written?.text ?? '';
@@ -7096,7 +7150,9 @@ class Builder {
     }
     for (const piece of pieces) {
       if (typeof piece === 'string') this._textNode(piece, box, style, el);
-      else {
+      else if ('gradient' in piece) {
+        this._contentGradient(piece.gradient, box, style);
+      } else {
         this._contentImage(piece.url, box, style, el, undefined, piece.density);
       }
     }
@@ -7318,12 +7374,19 @@ class Builder {
     // the element that resets it counts in it too, after the reset
     note(style);
     if (place) {
+      const before = steps.length;
+      inside(place.node, place.style, place.key);
       // an `<ol reversed>` starts from the items it owns (HTML 4.4.5, the
       // ol's starting value), which are what it holds: a list item after it
-      // that its `list-item` reaches counts on it, and not into its start
-      const owned = name === 'list-item' && tagOf(place.node) === 'ol';
+      // that its `list-item` reaches counts on it, and not into its start.
+      // One that holds nothing that counts has no items to start from, and
+      // starts from what counts on it, as any reversed counter does (CSS
+      // Lists 3, 4.4.2; WPT's css-lists/li-value-reversed-006d and -006e)
+      const owned =
+        name === 'list-item' &&
+        tagOf(place.node) === 'ol' &&
+        steps.length > before;
       const siblings = !owned && this._scopes.reachesSiblings(name);
-      inside(place.node, place.style, place.key);
       const parent = place.parent;
       const node = place.node as Element & { parent?: Element | null };
       if (siblings && parent && node.parent) {
@@ -7353,13 +7416,16 @@ class Builder {
 
   /** A counter's value in a style the document can name, as `counter()`
    *  writes it; `none` writes nothing. */
-  private _counterText(n: number, name: string, style: ComputedStyle): string {
+  private _counterText(
+    n: number,
+    name: string,
+    style: ComputedStyle,
+    el: Element,
+  ): string {
     if (name === 'none') return '';
-    return this._options.cascade.counterStyles.text(
-      n,
-      name,
-      style.direction === 'rtl',
-    );
+    return this._options.cascade
+      .counterStylesOf(style.contentTree, el)
+      .text(n, name, style);
   }
 
   /** What `content` comes to here, in document order: its text, broken
@@ -7369,9 +7435,22 @@ class Builder {
     items: ContentItem[],
     style: ComputedStyle,
     el: Element,
-  ): (string | { url: string; density: number })[] {
-    const pieces: (string | { url: string; density: number })[] = [];
+  ): GeneratedPiece[] {
+    const pieces: GeneratedPiece[] = [];
     let text = '';
+    // `auto` is for the language around the element, as a quotation in
+    // another is set in the marks of the text it is quoted in (CSS Content 3,
+    // 2.4.1): its parent's, and further up for `match-parent`. The style is a
+    // pseudo-element's, a level under the element's own
+    const quoteLang = (up: number): string => {
+      let at: Element = el;
+      for (let i = 0; i < Math.max(1, up); i += 1) {
+        const parent = flatParentOf(at);
+        if (!parent) break;
+        at = parent;
+      }
+      return languageOf(at);
+    };
     for (const item of items) {
       switch (item.kind) {
         case 'string':
@@ -7382,6 +7461,11 @@ class Builder {
           text = '';
           pieces.push({ url: item.url, density: item.density ?? 1 });
           break;
+        case 'gradient':
+          if (text) pieces.push(text);
+          text = '';
+          pieces.push({ gradient: item.image });
+          break;
         case 'attr':
           text += attr(el, item.name) ?? '';
           break;
@@ -7391,20 +7475,21 @@ class Builder {
             this._scopes.value(item.name),
             item.style,
             style,
+            el,
           );
           break;
         case 'counters':
           this._counts = true;
           text += this._scopes
             .values(item.name)
-            .map((v) => this._counterText(v, item.style, style))
+            .map((v) => this._counterText(v, item.style, style, el))
             .join(item.separator);
           break;
         case 'open-quote':
           this._counts = true;
           // the depth the quotes around it left, which a build apart has not
           this._quoteDepth = this._scopes.quoteDepth(this._quoteDepth);
-          text += quoteAt(style.quotes, this._quoteDepth, 0, languageOf(el));
+          text += quoteAt(style.quotes, this._quoteDepth, 0, quoteLang);
           this._quoteDepth += 1;
           break;
         case 'close-quote':
@@ -7414,7 +7499,7 @@ class Builder {
           // a close with nothing open writes nothing and closes nothing
           if (this._quoteDepth > 0) {
             this._quoteDepth -= 1;
-            text += quoteAt(style.quotes, this._quoteDepth, 1, languageOf(el));
+            text += quoteAt(style.quotes, this._quoteDepth, 1, quoteLang);
           }
           break;
         case 'no-open-quote':
@@ -7477,6 +7562,32 @@ class Builder {
     this._lettered = false;
     this._abandonLetter();
     return box;
+  }
+
+  /**
+   * A gradient in a pseudo-element's `content`: an inline image with no size
+   * of its own, so as large as the box it is in, where that has a height to
+   * take, and of none where it has not, as Chromium has it (CSS Images 3,
+   * 4.3: the default object size).
+   */
+  private _contentGradient(
+    gradient: GradientImage,
+    into: Box,
+    style: ComputedStyle,
+  ): void {
+    const box = new Box('replaced', null, {
+      ...inherit(style, this._options.cascade.initial),
+      display: 'inline',
+      width: { pct: 100 },
+      height: { pct: 100 },
+    });
+    box.replaced = 'image';
+    into.append(box);
+    CONTENT_GRADIENTS.set(box, gradient);
+    box.intrinsic = { width: 0, height: 0, missing: 0, ratio: 0 };
+    this._ws = after('atomic', this._ws, this._ws);
+    this._lettered = false;
+    this._abandonLetter();
   }
 
   /**
@@ -8968,6 +9079,10 @@ function inSelect(option: Element): boolean {
   return !!up && isElement(up) && tagOf(up) === 'select';
 }
 
+/** A part of what `content` generates: its text, or an image. */
+type GeneratedPiece =
+  string | { url: string; density: number } | { gradient: GradientImage };
+
 /** The image an element's `content` replaces it with: one image and
  *  nothing else (CSS Content 3, 1). */
 function replacingImage(
@@ -9042,11 +9157,7 @@ function markerFor(
   const type = style.listStyleType;
   if (type === 'none') return { text: '', flush: false };
   if (type.startsWith('"')) return { text: type.slice(1), flush: true };
-  const { prefix, text, suffix } = styles.marker(
-    n,
-    type,
-    style.direction === 'rtl',
-  );
+  const { prefix, text, suffix } = styles.marker(n, type, style);
   const spaced = /\s$/.test(suffix);
   return {
     text: prefix + text + (spaced ? suffix.trimEnd() : suffix),
@@ -10003,6 +10114,9 @@ function isAnnotation(box: Box): boolean {
  * document's order: only a segment of more than one pair does that.
  */
 function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
+  // cells in a ruby are in an inline table, as in any inline box: in the
+  // column's base, a block, theirs was a table on a line of its own
+  wrapTableParts(ruby, anonymous);
   const children = ruby.children;
   if (!children.length) return;
   const out: Box[] = [];

@@ -89,6 +89,8 @@ import { installPressure } from './pressure.js';
 import { installCredentials } from './credentials.js';
 import { installPayment } from './payment.js';
 import { installSpeech } from './speech.js';
+import { installWebNN } from './webnn.js';
+import { webnnOperations } from './webnn-ops.js';
 import { installMediaRecorder } from './mediarecorder.js';
 import { installCsp } from './csp-page.js';
 import { installWorklets } from './worklets.js';
@@ -346,6 +348,9 @@ interface PageModule {
   readonly status: string;
   /** What it failed with, once its `status` is `errored`. */
   readonly error?: unknown;
+  /** Whether it, or a module it imports, has a top-level `await`: Node 24.9
+   *  and later say so. */
+  hasAsyncGraph?(): boolean;
   /** What `import()` hands a page: its exports. */
   readonly namespace: object;
   link(
@@ -548,13 +553,15 @@ const INSTALL = `(function () {
   const credentials = (${installCredentials.toString()});
   const payment = (${installPayment.toString()});
   const speech = (${installSpeech.toString()});
+  const webnn = (${installWebNN.toString()});
+  const webnnOps = (${webnnOperations.toString()});
   const bridge = globalThis.__bridge;
   const named = globalThis.__named === true;
   const worker = globalThis.__worker === true;
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, sensors, pressure, mediaRecorder, credentials, payment, speech, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, sensors, pressure, mediaRecorder, credentials, payment, speech, webnn, webnnOps, named, worker, stackNatives);
 })()`;
 
 /**
@@ -1040,6 +1047,17 @@ export class ScriptEngine {
    *  compiled to (`exec`): what an `import()` in its code resolves
    *  against, and is fetched under — its element's nonce among them. */
   private readonly _classic = new WeakMap<object, ModuleReferrer>();
+  /** The scripts at each address, by where each starts in it, a line and a
+   *  column: which one a frame of the page's stack is in (`initiatorAt`). */
+  private readonly _scriptsAt = new Map<
+    string,
+    { line: number; column: number; from: ModuleReferrer | PageModule }[]
+  >();
+  /** What the strings a page handed its timers are run as, each by the
+   *  number it is asked for by, from 1 (`initiatorAt`). */
+  private readonly _initiators: (ModuleReferrer | PageModule)[] = [];
+  /** Which of them the string running now is run as, or 0. */
+  private _initiating = 0;
 
   constructor(
     bridge: Bridge,
@@ -1281,7 +1299,14 @@ export class ScriptEngine {
       return done('failed');
     }
     if (this._disposed) return done('failed');
-    return done(this._evaluate(root) ? 'ran' : 'failed');
+    const ran = this._evaluate(root);
+    // a worker's that threw, or that waits at a top-level `await`, where the
+    // runtime can say so: a service worker with either is not started
+    // (Service Workers 1, "Run Service Worker", step 14)
+    if (quiet && (root.status === 'errored' || root.hasAsyncGraph?.())) {
+      return done('failed');
+    }
+    return done(ran ? 'ran' : 'failed');
   }
 
   /** Inline modules compiled as they were prepared (`prepareInline`), by
@@ -1326,7 +1351,7 @@ export class ScriptEngine {
     url: string,
     at?: SourceAt | null,
   ): PageModule {
-    return new SourceTextModule!(code, {
+    const module = new SourceTextModule!(code, {
       context: this._context,
       identifier: url,
       ...(at && { lineOffset: at.line - 1, columnOffset: at.column - 1 }),
@@ -1347,6 +1372,8 @@ export class ScriptEngine {
           ),
         ),
     });
+    this._noteScript(url, at, module);
+    return module;
   }
 
   /**
@@ -1695,6 +1722,43 @@ export class ScriptEngine {
       );
       return module.status === 'errored' ? this._thrower(module) : module;
     };
+  }
+
+  /** A script's code is at `file` from a line and a column of it on. */
+  private _noteScript(
+    file: string,
+    at: { line: number; column: number } | null | undefined,
+    from: ModuleReferrer | PageModule,
+  ): void {
+    const script = { line: at?.line ?? 1, column: at?.column ?? 1, from };
+    const scripts = this._scriptsAt.get(file);
+    if (scripts) scripts.push(script);
+    else this._scriptsAt.set(file, [script]);
+  }
+
+  /** The script whose code is at a place in a file, as a number `runNested`
+   *  takes: of several in one document, which may be all on one line, the
+   *  last to start by there. Where none does, the one a string running now is
+   *  run as, or 0 for none of the page's. */
+  initiatorAt(file: string, line: number, column: number): number {
+    const by = (
+      a: { line: number; column: number },
+      b: { line: number; column: number },
+    ): boolean =>
+      a.line < b.line || (a.line === b.line && a.column <= b.column);
+    let best: {
+      line: number;
+      column: number;
+      from: ModuleReferrer | PageModule;
+    } | null = null;
+    for (const script of this._scriptsAt.get(file) ?? []) {
+      if (by(script, { line, column }) && (!best || by(best, script))) {
+        best = script;
+      }
+    }
+    if (!best) return this._initiating;
+    const at = this._initiators.indexOf(best.from);
+    return at < 0 ? this._initiators.push(best.from) : at + 1;
   }
 
   /** The fetch options each module was fetched under, which what it imports
@@ -2175,7 +2239,16 @@ export class ScriptEngine {
       return false;
     }
     // inside another script, which put this one in (`_prepareScript`)
-    this.call('__exec', [script, this._depth > 0, muted]);
+    // and where it starts, which is all that is known of where it threw a
+    // value with no stack: the runtime says no more of a `throw 1`
+    this.call('__exec', [
+      script,
+      this._depth > 0,
+      muted,
+      String(url),
+      at?.line ?? 1,
+      at?.column ?? 1,
+    ]);
     let compiled: VmScript | null = null;
     try {
       compiled = new vm.Script(code, {
@@ -2185,10 +2258,9 @@ export class ScriptEngine {
         importModuleDynamically: this._importer as never,
       });
       if (from) {
-        this._classic.set(
-          compiled,
-          muted ? { ...from, url: 'about:blank' } : from,
-        );
+        const referrer = muted ? { ...from, url: 'about:blank' } : from;
+        this._classic.set(compiled, referrer);
+        this._noteScript(String(url).replace(/\s/g, '%20'), at, referrer);
       }
     } catch (error) {
       // the runtime's `SyntaxError`, the host's, made the page's own, at
@@ -2248,6 +2320,9 @@ export class ScriptEngine {
     code: string,
     url: string,
     muted = false,
+    /** What `initiatorAt` answered for the script it is run as, whose base
+     *  URL and fetch options are its own: a string a page handed a timer. */
+    initiator = 0,
   ): 'ran' | 'threw' | 'muted' | null {
     if (this._broken || this._disposed) return null;
     const context = this._context as Record<string, unknown>;
@@ -2258,14 +2333,20 @@ export class ScriptEngine {
     let compiled: VmScript;
     try {
       compiled = new vm.Script(code, {
-        filename: String(url).replace(/\s/g, '%20'),
+        // a string's is at no file of the page's, as an `eval`'s is
+        filename: initiator ? '<anonymous>' : String(url).replace(/\s/g, '%20'),
         importModuleDynamically: this._importer as never,
       });
       // its base URL its own, as a script from a file's is
-      this._classic.set(compiled, {
-        url: muted ? 'about:blank' : url,
-        options: null,
-      });
+      const as = initiator ? this._initiators[initiator - 1] : undefined;
+      this._classic.set(
+        compiled,
+        !as
+          ? { url: muted ? 'about:blank' : url, options: null }
+          : 'identifier' in as
+            ? this._referrerOf(as)
+            : as,
+      );
     } catch (error) {
       if (muted) return 'muted';
       context.__thrown = thrown(
@@ -2277,6 +2358,8 @@ export class ScriptEngine {
       );
       return 'threw';
     }
+    const initiating = this._initiating;
+    if (initiator) this._initiating = initiator;
     if (muted) quiet(true);
     try {
       compiled.runInContext(this._context, UNDECORATED);
@@ -2289,6 +2372,7 @@ export class ScriptEngine {
       );
       return 'threw';
     } finally {
+      this._initiating = initiating;
       if (muted) quiet(false);
     }
   }

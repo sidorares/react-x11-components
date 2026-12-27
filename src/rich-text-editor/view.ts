@@ -2259,7 +2259,9 @@ export class RichEditorView implements EditorHost, ClipboardView {
     this.userInput++;
     try {
       if (
-        this.someProp('handlePaste', (f) => f(this.asEditorView, event, slice))
+        this.someProp('handlePaste', (f) =>
+          f(this.asEditorView, event, slice, plain),
+        )
       )
         return true;
       const single = sliceSingleNode(slice);

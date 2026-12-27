@@ -7,6 +7,7 @@
 // field of a style (`passive`), so what mixes is the record, an entry at a
 // time, and it runs as a whole only where every entry that differs does.
 
+import { mixFontPalettes } from './palette-mix.js';
 import { absoluteSegments, pathSegments, pathText } from './shape-outside.js';
 
 /** The passive properties whose entries run here. */
@@ -19,6 +20,9 @@ export const MIXED_PASSIVE: ReadonlySet<string> = new Set([
   // a length-percentage as `offset-distance` is, a keyword going over
   // whole (CSS Inline 3, 4.4)
   'baseline-shift',
+  // a time, `normal` going over whole (HTML's interest invokers)
+  'interest-delay-start',
+  'interest-delay-end',
 ]);
 
 /** The inherited passive properties whose entries run here, in the record
@@ -28,6 +32,8 @@ export const MIXED_PASSIVE_INHERITED: ReadonlySet<string> = new Set([
   // each keyword's share, run as a sum of the two ends' shares (CSS Color
   // HDR 1, 5.1)
   'dynamic-range-limit',
+  // a mix of the two palettes (CSS Fonts 4, 9.1)
+  'font-palette',
 ]);
 
 /** `dynamic-range-limit`'s keywords, in the order its computed mix names
@@ -221,6 +227,11 @@ function rotationText(r: { auto: boolean; deg: number }): string {
   return r.deg ? `auto ${num(r.deg)}deg` : 'auto';
 }
 
+/** A computed time in seconds, or null for `normal`. */
+function seconds(text: string): number | null {
+  return text.endsWith('s') ? Number(text.slice(0, -1)) : null;
+}
+
 /** One entry `q` of the way from `a` to `b`, or undefined where the two
  *  are not of a type that runs (`auto` beside a position, `auto` beside an
  *  angle alone). */
@@ -243,6 +254,16 @@ function mixEntry(
       // at the ends each is itself, past them held there
       const t = Math.min(1, Math.max(0, q));
       return rangeSharesText(x.map((v, i) => v + (y[i] - v) * t));
+    }
+    case 'font-palette':
+      return mixFontPalettes(a, b, q);
+    case 'interest-delay-start':
+    case 'interest-delay-end': {
+      const x = seconds(a);
+      const y = seconds(b);
+      if (x === null || y === null) return undefined;
+      // a delay is never negative, however far past an end it runs
+      return `${num(Math.max(0, x + (y - x) * q))}s`;
     }
     case 'offset-path':
       return mixOffsetPath(a, b, q, shapes);
@@ -495,7 +516,10 @@ const INITIAL: Record_ = {
   'offset-position': 'normal',
   'offset-path': 'none',
   'baseline-shift': '0px',
+  'interest-delay-start': 'normal',
+  'interest-delay-end': 'normal',
   'hyphenate-limit-chars': 'auto',
+  'font-palette': 'normal',
 };
 
 /** A passive record `q` of the way from `a` to `b`: every entry that is

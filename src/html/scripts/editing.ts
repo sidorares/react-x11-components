@@ -2697,22 +2697,15 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     // "text-decoration", which is set to "line-through" or "underline" or
     // "overline" or "none"."
     //
-    // The weird extra node.style.length check is for Firefox, which as of
-    // 8.0a2 has annoying and weird behavior here.
+    // One property is its four longhands in the block, as every engine
+    // counts it.
     if (
       ['A', 'FONT', 'S', 'SPAN', 'STRIKE', 'U'].indexOf(node.tagName) != -1 &&
       node.hasAttribute('style') &&
-      (node.style.length == 1 ||
-        (node.style.length == 4 &&
-          'MozTextBlink' in node.style &&
-          'MozTextDecorationColor' in node.style &&
-          'MozTextDecorationLine' in node.style &&
-          'MozTextDecorationStyle' in node.style) ||
-        (node.style.length == 4 &&
-          'MozTextBlink' in node.style &&
-          'textDecorationColor' in node.style &&
-          'textDecorationLine' in node.style &&
-          'textDecorationStyle' in node.style)) &&
+      Array.prototype.every.call(
+        node.style,
+        (name: Any) => String(name).indexOf('text-decoration') == 0,
+      ) &&
       (node.style.textDecoration == 'line-through' ||
         node.style.textDecoration == 'underline' ||
         node.style.textDecoration == 'overline' ||

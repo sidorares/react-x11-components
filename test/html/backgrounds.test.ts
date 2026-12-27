@@ -3418,6 +3418,38 @@ test("background-repeat's space and round fit whole tiles", async () => {
   );
 });
 
+test('a rounded background stops a pixel under an opaque border, which hides its edge, and goes out to it under any other', async () => {
+  // Out to the border's own edge, both were smoothed over the same pixels at
+  // each corner, and the background showed as a fringe round the border
+  // (WPT's css-backgrounds/background-image-centered-with-border-radius)
+  const box = (style: string) =>
+    '<div style="width:40px;height:20px;border-radius:8px;' +
+    `background:#ff0000;${style}"></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      box('border:4px solid #00ff00') +
+      // a hair of a border, one that lets it through, one with gaps and one
+      // with a side missing
+      box('border:1px solid #00ff00') +
+      box('border:4px solid rgba(0,255,0,0.5)') +
+      box('border:4px dashed #00ff00') +
+      box('border:4px solid #00ff00;border-top:none') +
+      // and square, whose edges fall on whole pixels
+      box('border:4px solid #00ff00;border-radius:0'),
+  );
+  const red = (await fillsOf(view(node)))
+    .filter((f) => f.style === parseColor('#ff0000'))
+    .map((f) => [f.x, f.y, f.w, f.h, f.radii?.[0] ?? 0]);
+  assert.deepStrictEqual(red, [
+    [1, 1, 46, 26, 7],
+    [0, 28, 42, 22, 8],
+    [0, 50, 48, 28, 8],
+    [0, 78, 48, 28, 8],
+    [0, 106, 48, 24, 8],
+    [0, 130, 48, 28, 0],
+  ]);
+});
+
 test("background-repeat: space sets an image's tiles from the box's own edge, on the pixels each falls nearest", async () => {
   // A box a fraction of a pixel down the page had that counted twice, so
   // its tiles were a pixel off the colour under them (WPT's
@@ -4342,6 +4374,62 @@ test('two background position lists run repeated to the length both divide, at t
   assert.strictEqual(
     interpolateField('backgroundSizes', ['cover'], [[1, 1]], 0.5),
     undefined,
+  );
+});
+
+test('a length that takes nothing below zero runs to no less than nothing, and a zoom of nothing is normal', async () => {
+  // an easing that overshoots, at -0.5 (WPT's border-spacing-, font-size-
+  // adjust- and zoom-interpolation)
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  for (const field of [
+    'borderSpacing',
+    'borderSpacingY',
+    'tabSize',
+    'scrollPaddingTop',
+    'scrollPaddingLeft',
+    'shapeMargin',
+  ]) {
+    assert.strictEqual(interpolateField(field, 0, 20, -0.5), 0, field);
+    assert.strictEqual(interpolateField(field, 0, 20, 1.5), 30, field);
+  }
+  assert.deepStrictEqual(
+    interpolateField('scrollPaddingTop', { pct: 0 }, { pct: 20 }, -0.5),
+    { pct: 0 },
+  );
+  const adjust = (value: number) => ({ metric: 'ex-height', value });
+  assert.deepStrictEqual(
+    interpolateField('fontSizeAdjust', adjust(0.2), adjust(1.2), -0.5),
+    adjust(0),
+  );
+  assert.strictEqual(interpolateField('zoom', 1, 2, -0.3), 0.7);
+  assert.strictEqual(interpolateField('zoom', 1, 2, -5), 1);
+  assert.strictEqual(interpolateField('zoom', 1, 3, -0.5), 1);
+});
+
+test('a background size runs to no less than nothing', async () => {
+  // an easing that overshoots, at 1.25 (WPT's background-size-interpolation)
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  assert.deepStrictEqual(
+    interpolateField(
+      'backgroundSizes',
+      [[10, 10]],
+      [
+        [20, { pct: 0 }],
+        [0, 0],
+      ],
+      1.25,
+    ),
+    // a percentage beside a length is a calc(), held where it is used
+    [
+      [22.5, { pct: 0, px: -2.5 }],
+      [0, 0],
+    ],
+  );
+  assert.deepStrictEqual(
+    interpolateField('backgroundSize', [{ pct: 50 }, 10], [{ pct: 0 }, 0], 1.5),
+    [{ pct: 0 }, 0],
   );
 });
 
