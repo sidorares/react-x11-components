@@ -7768,6 +7768,8 @@ export function installDom(
     /** The document it is the default timeline of, where that is not the
      *  realm's own (`timelineOf`): inactive while it has no window. */
     _doc: Any = null;
+    /** Another realm's timeline that it stands for here (`timelineHere`). */
+    _for: Any = null;
     constructor(options: Any = {}) {
       super();
       this._origin = Number(options?.originTime ?? 0);
@@ -7789,6 +7791,27 @@ export function installDom(
       found = new DocumentTimeline();
       found._doc = doc;
       otherTimelines.set(doc, found);
+    }
+    return found;
+  };
+  /** A timeline a page hands an animation, as this realm runs it, or null
+   *  where it is none. A document's of a same-origin frame is of that realm's
+   *  class, and its time is this realm's: the two read one clock. */
+  const realmTimelines = new WeakMap<Any, Any>();
+  const timelineHere = (v: Any): Any => {
+    if (v instanceof AnimationTimeline) return v;
+    if (
+      !v ||
+      Object.prototype.toString.call(v) !== '[object DocumentTimeline]' ||
+      typeof v._origin !== 'number'
+    ) {
+      return null;
+    }
+    let found = realmTimelines.get(v);
+    if (!found) {
+      found = new DocumentTimeline({ originTime: v._origin });
+      found._for = v;
+      realmTimelines.set(v, found);
     }
     return found;
   };
@@ -9000,9 +9023,13 @@ export function installDom(
     if (!finishedNow) takeAll();
     if (finishedNow || callbacks.length || videoDue.length) {
       // queued from a microtask, after the finish notifications the
-      // update queued, so the events they tell come first
+      // update queued, so the events they tell come first — and one more on,
+      // after the replaced animations those finishes have removed
+      // (`removeReplacedSoon`), whose `remove` comes before the callbacks
+      // too (WPT's update-and-send-events-replacement)
       frameTimer = -1;
-      Promise.resolve().then(() => {
+      const settled = Promise.resolve().then(() => {});
+      settled.then(() => {
         frameTimer = setTimer(
           () => {
             frameTimer = 0;
@@ -9131,6 +9158,31 @@ export function installDom(
    *  `getAnimations` lists, those that are relevant (Web Animations 1,
    *  5.4.4). */
   const liveAnimations = new Set<Any>();
+  /** The playback events animations owe, each told in a task of its own,
+   *  in the order of the times they were scheduled for — one on no clock's
+   *  timeline first — and then of the animations' composite order, and the
+   *  order they were queued in (Web Animations 1, 4.4.19): an animation
+   *  that finishes and replaces another tells `finish` ahead of the other's
+   *  `remove`, and three replaced at once tell theirs as they were made. */
+  interface PendingAnimationEvent {
+    at: number | null;
+    animation: Any;
+    tell: () => void;
+  }
+  const pendingAnimationEvents: PendingAnimationEvent[] = [];
+  const compositeRank = (a: Any): number =>
+    a instanceof CSSTransition ? 0 : a instanceof CSSAnimation ? 1 : 2;
+  const inEventOrder = (
+    a: PendingAnimationEvent,
+    b: PendingAnimationEvent,
+  ): number => {
+    if (a.at !== b.at) {
+      if (a.at === null) return -1;
+      return b.at === null ? 1 : a.at - b.at;
+    }
+    const rank = compositeRank(a.animation) - compositeRank(b.animation);
+    return rank || a.animation._hostId - b.animation._hostId;
+  };
   /** The animations a script made that came to their end since the last
    *  frame, whose finished state the frame updates (`runFrame`). */
   const dueAnimations = new Set<Any>();
@@ -9240,8 +9292,11 @@ export function installDom(
     _notifyToken = 0;
     constructor(effect: Any = null, timeline?: Any) {
       super();
-      const tl = timeline === undefined ? documentTimeline : timeline;
-      if (tl !== null && !(tl instanceof AnimationTimeline)) {
+      const tl =
+        timeline === undefined
+          ? documentTimeline
+          : timeline && timelineHere(timeline);
+      if (!tl && timeline !== null) {
         throw new TypeError(
           "Failed to construct 'Animation': parameter 2 is not of type 'AnimationTimeline'.",
         );
@@ -9391,12 +9446,12 @@ export function installDom(
       removeReplacedSoon();
     }
     get timeline(): Any {
-      return this._timeline;
+      return this._timeline?._for ?? this._timeline;
     }
     /** Web Animations 2, 4.4.1, "set the timeline of an animation". */
     set timeline(v: Any) {
-      const tl = v ?? null;
-      if (tl !== null && !(tl instanceof AnimationTimeline)) {
+      const tl = v === null || v === undefined ? null : timelineHere(v);
+      if (!tl && v !== null && v !== undefined) {
         throw new TypeError(
           "Failed to set the 'timeline' property on 'Animation': The provided value is not of type 'AnimationTimeline'.",
         );
@@ -9791,7 +9846,10 @@ export function installDom(
       this._ready = Promise.resolve(this);
     }
     persist(): void {
+      const removed = this._replaced === 'removed';
       this._replaced = 'persisted';
+      // one removed before is in its element's effect stack again
+      if (removed) this._changed();
     }
     /**
      * Its effect's values as they come to now, written into its target's
@@ -9981,7 +10039,13 @@ export function installDom(
       removeReplacedSoon();
       const settle = this._finishedSettle;
       settle?.resolve(this);
-      this._tell('finish', this._out(this._cur()));
+      // scheduled for when it reached its end, on a clock's timeline
+      let at: number | null = null;
+      if (this._timeline?._monotonic && this._start !== null) {
+        const end = this._rate > 0 ? this._effectEnd() : 0;
+        at = this._rate === 0 ? this._start : this._start + end / this._rate;
+      }
+      this._tell('finish', this._out(this._cur()), at);
     }
 
     // -- what it tells the host, and when it looks again
@@ -10117,22 +10181,33 @@ export function installDom(
       call('animation', target._id, this._hostId, described, play);
     }
     /** Whether it may be replaced by later ones: finished, filling, not
-     *  persisted, and of an element (Web Animations 1, 5.5). */
+     *  persisted, and of an element (Web Animations 1, 5.5). Finished as its
+     *  finish was told, since its time runs on between frames: past its end
+     *  by the clock alone, it went before it told `finish`. */
     _replaceable(): boolean {
       const fill = this._effect?.getTiming().fill;
       return (
         this._replaced === 'active' &&
+        this._finishedDone &&
         this.playState === 'finished' &&
         (fill === 'forwards' || fill === 'both') &&
         this._effect?.target instanceof Element
       );
     }
     /** An event of its own, told in a task after the change, as the
-     *  document's pending animation events are (Web Animations 1, 4.4.18). */
-    _tell(type: string, currentTime: Any): void {
+     *  document's pending animation events are (Web Animations 1, 4.4.18):
+     *  `at` is the time on its timeline it is scheduled for, now where it
+     *  says none. */
+    _tell(
+      type: string,
+      currentTime: Any,
+      at: number | null = this._timeline?._monotonic ? this._tlTime() : null,
+    ): void {
       const timelineTime = this._timeline ? this._timeline.currentTime : null;
-      setTimer(
-        () => {
+      pendingAnimationEvents.push({
+        at: at === null ? null : at + (this._timeline?._origin ?? 0),
+        animation: this,
+        tell: () => {
           const ev = new AnimationPlaybackEvent(type, {
             currentTime,
             timelineTime,
@@ -10140,10 +10215,9 @@ export function installDom(
           ev.isTrusted = true;
           dispatch(this, ev);
         },
-        0,
-        [],
-        false,
-      );
+      });
+      pendingAnimationEvents.sort(inEventOrder);
+      setTimer(() => pendingAnimationEvents.shift()?.tell(), 0, [], false);
     }
   }
   for (const type of ['finish', 'cancel', 'remove']) {

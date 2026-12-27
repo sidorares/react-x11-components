@@ -1916,6 +1916,33 @@ test("a History member called on a same-origin frame's History acts in the frame
   );
 });
 
+test("an animation runs on the document timeline of a same-origin frame's realm, and answers with it", async () => {
+  // WPT's web-animations/timing-model/timelines/sibling-iframe-timeline: the
+  // frame's is of another realm's class, and was no timeline here
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><div id="t" style="height: 10px">t</div><iframe id="f" src="f.html"></iframe><script>' +
+      'f.onload = function () {' +
+      '  var there = f.contentWindow.document.timeline, r = [there === document.timeline];' +
+      '  var a = t.animate({ opacity: [1, 0] }, { duration: 1000, timeline: there });' +
+      '  r.push(a.timeline === there);' +
+      '  a.ready.then(function () {' +
+      '    r.push(a.playState, Math.abs(there.currentTime - a.startTime) < 500);' +
+      '    a.timeline = null; r.push(a.timeline); a.timeline = there; r.push(a.timeline === there);' +
+      '    try { new Animation(null, {}); } catch (e) { r.push(e.name); }' +
+      '    out.textContent = r.join(); }); };' +
+      '</script>',
+    { 'f.html': '<script>var x = 1;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'false,true,running,true,,true,TypeError',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's document of another origin whose one script is its <body onload> runs it", async () => {
   // a \`data:\` page, opaque, which the page's realm runs nothing of: it took
   // no realm of its own, having no \`<script>\`, and its handler never ran
@@ -31025,6 +31052,28 @@ test('getAnimations() lists a CSS transition under way as a CSSTransition, befor
   );
 });
 
+test("baseline-shift computes its lengths, so an animation of it in em runs and follows its element's font", async () => {
+  // WPT's web-animations/responsive/baselineShift
+  const doc = await hosted(
+    '<p id="d" style="font-size: 10px">x</p><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'var read = function () { r.push(getComputedStyle(d).baselineShift); };' +
+      'd.style.baselineShift = "2em"; read();' +
+      'd.style.baselineShift = "super"; read();' +
+      'd.style.baselineShift = "50%"; read();' +
+      'var a = d.animate([{ baselineShift: "3em" }, { baselineShift: "5em" }], 10);' +
+      'a.pause(); a.currentTime = 5; read();' +
+      'd.style.fontSize = "20px"; read();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '20px|super|50%|40px|80px',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a page that seeks an animation or a transition of an element reads what its box takes as the seek has it', async () => {
   // A read takes an inset or a size from the element's box, where layout
   // put it (`_usedBox`), and a seek of the element's own animation was laid
@@ -31664,6 +31713,31 @@ test('a paused animation is drawn where its time is set, and runs on from there 
   assert.ok(Math.abs(sought - 0.932) < 1e-3, `sought ${sought}`);
 });
 
+test("a keyframe's composite replaces its effect's, a replace as much as an add", async () => {
+  // Web Animations 1, 5.4.4, and WPT's
+  // web-animations/animation-model/combining-effects/effect-composition
+  const doc = await hosted(
+    '<p id="d" style="margin-left: 10px">x</p><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'var half = function (frames, options, later) {' +
+      '  var a = d.animate(frames, options); if (later) a.effect.composite = later;' +
+      '  a.currentTime = 50; r.push(getComputedStyle(d).marginLeft); a.cancel(); };' +
+      'var own = function (first) { return [{ marginLeft: "10px", composite: first }, { marginLeft: "20px" }]; };' +
+      '["add", "accumulate"].forEach(function (composite) {' +
+      '  half(own("replace"), { duration: 100, composite: composite });' +
+      '  half(own("replace"), 100, composite);' +
+      '  half(own("auto"), { duration: 100, composite: composite });' +
+      '  half(own(composite), 100); });' +
+      'document.getElementById("out").textContent = r.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '20px 20px 25px 20px 20px 20px 25px 20px',
+    doc.logs.join('\n'),
+  );
+});
+
 test("an animation's delay, iterations, direction and easing are drawn as Web Animations times them, and a delay is waited out", async (t) => {
   const clock = holdClock(t, animationClock);
   const doc = await hosted(
@@ -31720,6 +31794,36 @@ test('a cancelled animation leaves the element its own style, and one finished w
     (await drawnUntil(doc, 'c', (s) => s.opacity === 0.2)).opacity,
     0.2,
     'cancelled',
+  );
+});
+
+test('an animation given to an element in no document runs once the element is in one, from where it has come to', async () => {
+  // WPT's web-animations/animation-model/keyframe-effects/
+  // effect-value-context, reparenting
+  const doc = await hosted(
+    '<div id="a" style="font-size: 10px"></div><div id="b" style="font-size: 20px"></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [], $ = function (i) { return document.getElementById(i); };' +
+      'var read = function (el) { r.push(getComputedStyle(el).marginLeft); };' +
+      'var frames = [{ marginLeft: "10em" }, { marginLeft: "20em" }];' +
+      'onload = async function () {' +
+      '  var box = document.createElement("div"), el = document.createElement("div"); box.append(el);' +
+      '  var held = el.animate(frames, 1000); held.pause(); await held.ready; held.currentTime = 500;' +
+      '  $("a").append(box); read(el); $("b").append(box); read(el);' +
+      // one that plays is where its own time says
+      '  var on = document.createElement("div"), a = on.animate(frames, 1e6);' +
+      '  a.currentTime = 5e5; await new Promise(function (ok) { setTimeout(ok, 30); });' +
+      '  $("a").append(on); r.push(Math.round(parseFloat(getComputedStyle(on).marginLeft)));' +
+      // and one cancelled while it was out does nothing
+      '  var off = document.createElement("div"), c = off.animate(frames, 1e6); c.cancel();' +
+      '  $("a").append(off); read(off);' +
+      '  $("out").textContent = r.join("|"); };' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '150px|300px|150|0px',
+    doc.logs.join('\n'),
   );
 });
 
