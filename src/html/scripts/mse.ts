@@ -738,20 +738,20 @@ export function installMse(deps: MseDeps): MseInstalled {
         }
         longer(media, told.end);
         const done = (): void => {
-          s.updating = false;
           fire(this, new Event('update'));
           fire(this, new Event('updateend'));
         };
         // the element's `loadedmetadata` or `loadeddata`, queued as the
         // segment was processed, is told before it, and that it can play
-        // after: a task of its own only then, for the reason above
+        // after: a task of its own only then, for the reason above. The
+        // buffer is updating no more by then (MSE 3.5.5), so a listener of
+        // `loadedmetadata` may append again or end the stream
         let queued = false;
         const later = (): void => {
           if (queued || aborted) return;
           queued = true;
-          s.updating = true;
           task(() => {
-            if (!s.removed && s.aborted !== run) done();
+            if (!s.removed) done();
           });
         };
         media.element?.buffered(later);
