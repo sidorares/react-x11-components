@@ -85,6 +85,7 @@ import type {
   Cascade,
   FirstLetterRules,
   KeptStyles,
+  NestedPseudo,
   SelectionStyle,
   ViewportOverflow,
 } from '../css/cascade.js';
@@ -573,6 +574,7 @@ export class Box {
     | 'checkmark'
     | 'picker-icon'
     | 'picker'
+    | NestedPseudo
     | null = null;
 
   /**
@@ -5552,6 +5554,28 @@ class Builder {
     const aroundWord = this._lettered;
     if (flow === 'block') this._endLine();
     if (flow !== 'inline') this._ws = 'start';
+    // a block container with a first line of its own (CSS Pseudo 4, 4.2),
+    // whose first letter is looked for as an element's is (`_elementBody`)
+    const outerLetter = this._firstLetter;
+    const skipped = flow === 'out' || flow === 'atomic' || box.kind === 'flex';
+    if (skipped) this._firstLetter = null;
+    else if (flow === 'block' && outerLetter) giveBack(outerLetter);
+    const letters = hasFirstLetter(style.display)
+      ? cascade.firstLetterRules(details, 'details-content-first-letter')
+      : null;
+    const ownLetter = letters ? { rules: letters, punctuation: [] } : null;
+    if (ownLetter) this._firstLetter = ownLetter;
+    if (box.kind === 'block' && cascade.hasFirstLine) {
+      const line = cascade.firstLineStyle(
+        details,
+        style,
+        'details-content-first-line',
+      );
+      if (line) {
+        FIRST_LINE.set(box, line);
+        this._firstLine = true;
+      }
+    }
     const skips = style.skipsContents && containmentApplies(box, CONTAIN_SIZE);
     if (!skips) {
       const inFlex =
@@ -5559,6 +5583,7 @@ class Builder {
       // what is in it is styled under its style, which no element's key
       // stands for
       const key = cascade.freshShareKey();
+      this._nested(details, 'details-content-before', box, style);
       for (const child of held) {
         if (isText(child)) {
           const start = this._length;
@@ -5568,10 +5593,24 @@ class Builder {
           this._element(child, box, style, inFlex, key);
         }
       }
+      this._nested(details, 'details-content-after', box, style);
     }
+    this._letterAfter(flow, skipped, outerLetter, ownLetter);
     if (flow !== 'inline') this._endLine();
     this._ws = after(flow, this._ws, around, this._length !== aroundAt);
     this._lettered = letteredAfterFlow(flow, this._lettered, aroundWord);
+  }
+
+  /** A `::before` or an `::after` in the box of a pseudo-element of `el`'s
+   *  (CSS Pseudo 4, 4.2), where a rule gives it a `content`. */
+  private _nested(
+    el: Element,
+    which: NestedPseudo,
+    into: Box,
+    style: ComputedStyle,
+  ): void {
+    const own = this._options.cascade.nestedPseudoStyleFor(el, which, style);
+    if (own) this._pseudo(el, which, style, into, own);
   }
 
   private _element(
@@ -7037,10 +7076,12 @@ class Builder {
     into.append(box);
     placeInFlow(box, picker, into);
     this._anchors = true;
+    this._nested(el, 'picker-before', box, picker);
     for (const child of el.children) {
       if (child === button || !isElement(child)) continue;
       this._element(child, box, picker, false, key);
     }
+    this._nested(el, 'picker-after', box, picker);
   }
 
   /**
@@ -7050,7 +7091,7 @@ class Builder {
    */
   private _pseudo(
     el: Element,
-    which: 'before' | 'after' | 'checkmark' | 'picker-icon',
+    which: 'before' | 'after' | 'checkmark' | 'picker-icon' | NestedPseudo,
     elementStyle: ComputedStyle,
     into: Box,
     /** Its style, where it is worked out apart (`checkmarkStyleFor`). */

@@ -14,6 +14,7 @@ import type { Element, HtmlViewNode } from '../../src/html/index.js';
 import {
   FONTS,
   boxOf,
+  bytesApart,
   clipsAround,
   edgesOf,
   fillsOf,
@@ -21,7 +22,9 @@ import {
   h,
   metric,
   pixelsIn,
+  pointIn,
   render,
+  snapshot,
   view,
 } from './harness.js';
 import type { LaidBox, PaintOp } from './harness.js';
@@ -870,6 +873,54 @@ test('a details holds all but its summary in its ::details-content, and :open te
   assert.strictEqual(shut.height - shut.padTop - shut.padBottom, 0);
   const shutDetails = boxOf(el, 'shut') as unknown as Box;
   assert.strictEqual(shutDetails.children[0].el, findById(el.document, 's1'));
+});
+
+test('a ::details-content has a ::before, an ::after, a first line, a first letter and a :hover of its own', async () => {
+  // CSS Pseudo 4, 4.2 (WPT's details-pseudo-elements-004 to -006 and
+  // details-content-pseudo-attr): no rule of one reached anything
+  const style = (rules: string) =>
+    `<style>body{margin:0}b{font-weight:400}${rules}</style>`;
+  const drawn = async (source: string) => {
+    const { result, node } = await render(source);
+    return snapshot(result, view(node));
+  };
+  const inside = await drawn(
+    style(
+      'details::details-content::before{content:attr(data-b);color:#ff0000}' +
+        'details::details-content::after{content:"[z]";color:#0000ff}' +
+        'details::details-content::first-line{background:#00ff00}' +
+        'details::details-content::first-letter{font-size:2em}',
+    ) +
+      '<details open data-b="abc "><summary>s</summary>text<br>more </details>',
+  );
+  const written = await drawn(
+    style('') +
+      '<details open><summary>s</summary>' +
+      '<b style="background:#00ff00"><b style="color:#ff0000">' +
+      '<b style="font-size:2em">a</b>bc </b>text</b><br>more ' +
+      '<b style="color:#0000ff">[z]</b></details>',
+  );
+  assert.strictEqual(bytesApart(inside, written), 0);
+});
+
+test('a ::details-content is hovered where its details is and its summary is not', async () => {
+  const { node } = await render(
+    '<style>body{margin:0}details{width:100px}summary{height:30px}' +
+      'details::details-content:hover{color:#ff0000}</style>' +
+      '<details open><summary id="s">s</summary><p id="p">held</p></details>',
+  );
+  const el = view(node);
+  const color = () =>
+    (boxOf(el, 'p') as unknown as Box).style.color === parseColor('#ff0000');
+  const over = async (x: number, y: number) => {
+    el.setHover(x, y);
+    await act();
+    return color();
+  };
+  const [x, y] = pointIn(el, 'p');
+  assert.ok(!(await over(300, y)), 'beside it');
+  assert.ok(await over(x, y), 'over what it holds');
+  assert.ok(!(await over(...pointIn(el, 's'))), 'over the summary');
 });
 
 test('a ::details-content of display: contents makes no box, and what it holds is in the flow around it, open or shut', async () => {

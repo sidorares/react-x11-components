@@ -906,6 +906,13 @@ const POINTER_PSEUDO_ELEMENTS = [
   'first-letter',
   'first-line',
   'marker',
+  'details-content',
+  'details-content-before',
+  'details-content-after',
+  'details-content-first-letter',
+  'details-content-first-line',
+  'picker-before',
+  'picker-after',
 ] as const;
 
 /** What a length in a container's units asks of the containers above
@@ -1273,7 +1280,28 @@ type PseudoElement =
   // a `::marker` of a `::before` or an `::after` that is a list item, by
   // the element they are of (CSS Pseudo 4, 4.2)
   | 'before-marker'
-  | 'after-marker';
+  | 'after-marker'
+  // a `::details-content`'s or a `::picker(select)`'s own, which are what
+  // is generated in that box and its first line (CSS Pseudo 4, 4.2)
+  | NestedPseudo;
+
+/** The pseudo-elements of a pseudo-element's box: filed by the element that
+ *  is of, and styled from that box (`Cascade.nestedPseudoStyleFor`). */
+export type NestedPseudo =
+  | 'details-content-before'
+  | 'details-content-after'
+  | 'details-content-first-letter'
+  | 'details-content-first-line'
+  | 'picker-before'
+  | 'picker-after';
+const NESTED_PSEUDOS: ReadonlySet<string> = new Set<NestedPseudo>([
+  'details-content-before',
+  'details-content-after',
+  'details-content-first-letter',
+  'details-content-first-line',
+  'picker-before',
+  'picker-after',
+]);
 
 /** The pseudo-elements a widget is told of, and not a box of the document's
  *  (`Cascade.partStyle`). */
@@ -1822,6 +1850,21 @@ function splitPseudoElement(rule: StyleRule): {
       .replace(/:future(?![\w-])/gi, '[-rx-future]');
     return { which: 'cue-node', rule: { ...rule, selector } };
   }
+  // the pointer over a `::details-content` is over its details and not over
+  // the summary that is shown in place of the first of it
+  const over = /::details-content:hover$/i.exec(rule.selector);
+  if (over) {
+    const of = rule.selector.slice(0, over.index);
+    return {
+      which: 'details-content',
+      rule: {
+        ...rule,
+        selector:
+          (of && !/[\s>+~]$/.test(of) ? of : `${of}*`) +
+          ':hover:not(:has(> summary:first-of-type:hover))',
+      },
+    };
+  }
   const m = PSEUDO_ELEMENT.exec(rule.selector);
   if (!m) return null;
   const head = rule.selector.slice(0, m.index);
@@ -1914,6 +1957,23 @@ function splitPseudoElement(rule: StyleRule): {
         rule: { ...rule, selector: element.trim() ? element : '*' },
       };
     }
+  }
+  // `::details-content::before` is generated in the box of a pseudo-element
+  // of the element, which the element is matched for
+  const inside = /::(details-content|picker)(?:\(\s*select\s*\))?$/i.exec(
+    selector,
+  );
+  if (inside) {
+    const which = `${inside[1].toLowerCase()}-${name}`;
+    if (!NESTED_PSEUDOS.has(which)) return null;
+    const of = selector.slice(0, inside.index);
+    return {
+      which: which as NestedPseudo,
+      rule: {
+        ...rule,
+        selector: of && !/[\s>+~]$/.test(of) ? of : `${of}*`,
+      },
+    };
   }
   if (name.startsWith('picker(')) {
     return { which: 'picker', rule: { ...rule, selector } };
@@ -5993,6 +6053,12 @@ export class Cascade {
     column: new RuleIndex(true),
     'before-marker': new RuleIndex(true),
     'after-marker': new RuleIndex(true),
+    'details-content-before': new RuleIndex(true),
+    'details-content-after': new RuleIndex(true),
+    'details-content-first-letter': new RuleIndex(true),
+    'details-content-first-line': new RuleIndex(true),
+    'picker-before': new RuleIndex(true),
+    'picker-after': new RuleIndex(true),
   };
   /** The rules for each custom highlight's `::highlight()`, by its name
    *  (CSS Highlight API 1, 3): a document with none asks nothing. */
@@ -7474,6 +7540,7 @@ export class Cascade {
       this._pseudo['first-letter'].hoverSensitive ||
       this._pseudo['first-line'].hoverSensitive ||
       this._pseudo.marker.hoverSensitive ||
+      this._boxPseudosFollow('hoverSensitive') ||
       this.widgetPartsFollow('hoverSensitive')
     );
   }
@@ -7492,6 +7559,7 @@ export class Cascade {
       this._pseudo['first-letter'].focusSensitive ||
       this._pseudo['first-line'].focusSensitive ||
       this._pseudo.marker.focusSensitive ||
+      this._boxPseudosFollow('focusSensitive') ||
       this.widgetPartsFollow('focusSensitive')
     );
   }
@@ -7573,13 +7641,26 @@ export class Cascade {
     return this._pseudoRules('containerSensitive');
   }
 
+  /** Whether a rule of a `::details-content`'s, or of a pseudo-element's in
+   *  such a box, asks: each is styled as the boxes are built. */
+  private _boxPseudosFollow(
+    state: 'hoverSensitive' | 'focusSensitive' | 'containerSensitive',
+  ): boolean {
+    if (this._pseudo['details-content'][state]) return true;
+    for (const which of NESTED_PSEUDOS) {
+      if (this._pseudo[which as NestedPseudo][state]) return true;
+    }
+    return false;
+  }
+
   private _pseudoRules(
     state: 'hoverSensitive' | 'focusSensitive' | 'containerSensitive',
   ): 0 | 1 | 2 {
     if (
       this._pseudo['first-letter'][state] ||
       this._pseudo['first-line'][state] ||
-      this._pseudo.marker[state]
+      this._pseudo.marker[state] ||
+      this._boxPseudosFollow(state)
     ) {
       return HOVER_PSEUDO_OTHER;
     }
@@ -11351,6 +11432,34 @@ export class Cascade {
     );
   }
 
+  /**
+   * The style of a `::before` or an `::after` in the box of a
+   * `::details-content` or a `::picker(select)` (CSS Pseudo 4, 4.2),
+   * inheriting from that box's, `parentStyle`: null where nothing gives it a
+   * `content`, which makes no box. At rest: none of its animations run.
+   */
+  nestedPseudoStyleFor(
+    el: Element,
+    which: NestedPseudo,
+    parentStyle: ComputedStyle,
+  ): ComputedStyle | null {
+    const index = this._pseudo[which];
+    if (index.size === 0 || !index.reaches(el)) return null;
+    const candidates: Candidate[] = [];
+    this._matchInto(index, el, candidates);
+    if (!candidates.some(setsContent)) return null;
+    candidates.sort(byCascade);
+    const style = this._computeStyle(
+      el,
+      parentStyle,
+      holdsItems(parentStyle),
+      candidates,
+    );
+    if (style.content === 'normal' || style.content === 'none') return null;
+    if (style.userSelect === 'auto') style.userSelect = 'none';
+    return style;
+  }
+
   /** Whether any rule styles a `::column`: what a snap container asks
    *  before it looks for columns among its areas. */
   get styledColumns(): boolean {
@@ -11771,8 +11880,14 @@ export class Cascade {
    * the box its letter turns out to be in — a `<span>` the block opens with,
    * a `::before` — which the builder has not reached yet.
    */
-  firstLetterRules(el: Element): FirstLetterRules | null {
-    const candidates = this._pseudoCandidates(el, 'first-letter');
+  firstLetterRules(
+    el: Element,
+    /** Its `::details-content`'s, for the box that is. */
+    which:
+      | 'first-letter'
+      | 'details-content-first-letter' = 'first-letter',
+  ): FirstLetterRules | null {
+    const candidates = this._pseudoCandidates(el, which);
     if (!candidates?.length) return null;
     candidates.sort(byCascade);
     return { el, candidates };
@@ -11783,6 +11898,7 @@ export class Cascade {
   get hasFirstLine(): boolean {
     return (
       this._pseudo['first-line'].size > 0 ||
+      this._pseudo['details-content-first-line'].size > 0 ||
       (this._scoped && this._scopedPseudos.has('first-line'))
     );
   }
@@ -11795,7 +11911,12 @@ export class Cascade {
    */
   private _pseudoCandidates(
     el: Element,
-    which: 'first-line' | 'first-letter' | 'selection',
+    which:
+      | 'first-line'
+      | 'first-letter'
+      | 'selection'
+      | 'details-content-first-line'
+      | 'details-content-first-letter',
   ): Candidate[] | null {
     const index = this._pseudo[which];
     const indexed = index.size > 0 && index.reaches(el);
@@ -11812,6 +11933,7 @@ export class Cascade {
   get hasFirstLetter(): boolean {
     return (
       this._pseudo['first-letter'].size > 0 ||
+      this._pseudo['details-content-first-letter'].size > 0 ||
       (this._scoped && this._scopedPseudos.has('first-letter'))
     );
   }
@@ -12310,8 +12432,13 @@ export class Cascade {
    * An element's `::first-line` style, inheriting from its own, or null
    * when no rule reaches it (CSS 2.1 5.12.1).
    */
-  firstLineStyle(el: Element, style: ComputedStyle): ComputedStyle | null {
-    const candidates = this._pseudoCandidates(el, 'first-line');
+  firstLineStyle(
+    el: Element,
+    style: ComputedStyle,
+    /** Its `::details-content`'s, whose own style `style` is then. */
+    which: 'first-line' | 'details-content-first-line' = 'first-line',
+  ): ComputedStyle | null {
+    const candidates = this._pseudoCandidates(el, which);
     if (!candidates?.length) return null;
     candidates.sort(byCascade);
     const line = this._computeStyle(el, style, false, candidates);
