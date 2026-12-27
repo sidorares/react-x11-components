@@ -4313,7 +4313,7 @@ and it is Firefox's: a new style goes outside what is there
 (`<i><b>x</b></i>`, where Chromium nests it inside), and Enter at the end of
 a host's first line wraps that line too (`<div>ab</div><div><br></div>`).
 `selectAll` selects what the editing host holds, as Chromium does, and a
-`plaintext-only` host takes text and its deletes and no formatting. Where the
+`plaintext-only` host takes text, by the same command, and its deletes and no formatting. Where the
 specification predates what the browsers agree on, they are followed: a host
 that cannot hold a paragraph, a `<span>` or a `<p>`, breaks its line at Enter;
 `insertLineBreak` where white space keeps line feeds puts in a line feed and
@@ -4337,20 +4337,28 @@ last where a line ends or the count is odd, so three spaces between letters
 are `&nbsp; &nbsp;` where the specification makes a space, `&nbsp;` and a
 space.
 Under `white-space: nowrap` it is the specification's, as Chromium has it.
+A line feed or a tab that collapses is a space to an edit, and white space after a block starts a line, so a Backspace or a Delete between two blocks in indented markup joins them, as every browser has it, where the specification's reference deletes the white space between and nothing more.
 WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
 `editing/run` takes either.
+Text inserted at a caret a script put in an `<img>`, a `<br>` or another element that can hold nothing goes before it, at the end of the text on its line.
 An insertion at a caret, by a key or by `execCommand`, leaves a run of no-break
 spaces around it as it is, where the specification rebalances the whole run
 first.
+A space typed between inline elements rebalances the text it goes in alone, and ends it with a no-break space, so it shows whatever becomes of what is after it.
+Text typed on an empty line takes the place of the `<br>`, or the line feed, that held the line, and one after what it replaces stays.
 A run with a space in it, which may collapse, is made canonical as the
 specification has it.
+A deletion that leaves a line ending in a no-break space takes out a `<br>` that ended it, which the space holds by itself, and one that empties an inline element alone on its line between blocks leaves it with a `<br>` in it, where the line went.
 Of the halves it leaves, a line break rebalances the line it starts, an image
 or markup put in rebalances the text before it, ending it with a no-break
 space, and a paragraph rebalances neither, as Chromium does and Gecko follows.
+A paragraph split at the start or the end of the inline elements the caret is in goes on in them in its empty half, but for a link, which ends with its text and what is in it: Enter at the end of a bold line starts a bold one.
 A selection that holds a line or a line break and
 ends in a block inside the one it starts in is deleted with that block left
 whole, the caret at its start, where the specification joins its first line
-to the line before. A paragraph inserted where the editing host is
+to the line before.
+So is a Backspace at the start of a block after an empty line, and a Delete on that line: the line goes, whether a `<br>`, one in an inline element or a line feed held it, and the block stays.
+A paragraph inserted where the editing host is
 laid out inline is a line break, or a line feed where its white space keeps
 them, and one inserted in a `<div>` or a `<p>` laid out inline wraps the line
 it is on in a `<div>` and splits that, the element with it. `document.designMode` makes
