@@ -14769,6 +14769,7 @@ test("the corner a page reads of a box's rect is in the box, its right and botto
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     Array(4).fill('b,b,c').join(),
+    doc.logs.join('\n'),
   );
   // rows and columns of touching boxes whose edges are sums no page is told
   // to the last bit
@@ -14794,7 +14795,11 @@ test("the corner a page reads of a box's rect is in the box, its right and botto
       '}' +
       'document.getElementById("out").textContent = asked + " " + bad.join();</script>',
   );
-  assert.equal(await settled(grid, 'out', (t) => t !== ''), '180 ');
+  assert.equal(
+    await settled(grid, 'out', (t) => t !== ''),
+    '180 ',
+    grid.logs.join('\n'),
+  );
 });
 
 test("a point of elementFromPoint is of the asked document's viewport: a frame's in the frame, and none of a document no frame shows or one with no root", async () => {
