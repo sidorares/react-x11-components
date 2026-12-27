@@ -16383,6 +16383,24 @@ test("a control the parser makes in an open element a script moved out of its fo
   assert.equal(doc.text('out'), 'false true 1 true 0', doc.logs.join('\n'));
 });
 
+test('a modal dialog takes the focus as it shows whatever around it is inert, and only its own inert keeps it from it', async () => {
+  // HTML 6.3.2: a modal dialog escapes the `inert` of what is around it
+  // (WPT's inert-with-modal-dialog-003)
+  const doc = await hosted(
+    `<div id="w" inert><dialog id="d"><input id="i"></dialog></div><p id="out"></p>
+     <script>
+       const d = document.getElementById('d'), r = [];
+       const at = () => { r.push(document.activeElement.id || document.activeElement.localName); document.activeElement.blur(); };
+       d.showModal(); at(); d.close();
+       d.inert = true; d.showModal(); at(); d.close();
+       d.inert = false; d.show(); at(); d.close();
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'i body body', doc.logs.join('\n'));
+});
+
 test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
   // HTML 7.4.2.2, "follow the hyperlink", step 1 (WPT's
   // activation-behavior.window): an <a> in no document still goes. Every

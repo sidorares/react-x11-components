@@ -18198,9 +18198,12 @@ export function installDom(
     // an inert dialog takes no focus (step 1), and where it is modal, what
     // has the focus is blocked by it now, so the focus fixup takes the
     // focus from it, at once, as Chromium has it (WPT's
-    // dialog-focusing-steps-inert)
-    if (el.closest('[inert]')) {
-      if (isModalDialog(el)) {
+    // dialog-focusing-steps-inert). A modal one escapes the `inert` of what
+    // is around it, and only its own makes it inert (HTML 6.3.2, WPT's
+    // inert-with-modal-dialog-003)
+    const modal = isModalDialog(el);
+    if (modal ? el.hasAttribute('inert') : el.closest('[inert]')) {
+      if (modal) {
         const active = focusedIn(document);
         if (active && !el.contains(active)) active.blur();
       }
