@@ -2405,6 +2405,8 @@ export function makeHtmlHandle(
     timeAnimation: (key, timing) => nodeRef.current?.timeAnimation(key, timing),
     effectAnimation: (key, effect) =>
       nodeRef.current?.effectAnimation(key, effect),
+    effectTransition: (key, effect) =>
+      nodeRef.current?.effectTransition(key, effect),
     rangeAnimation: (key, end, edge) =>
       nodeRef.current?.rangeAnimation(key, end, edge),
     timelineAnimation: (key, kind, el, axis) =>

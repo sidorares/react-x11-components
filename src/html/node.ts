@@ -20834,6 +20834,18 @@ export class HtmlViewNode extends Node {
     }
   }
 
+  /** And a CSS transition, the same way
+   *  (`AnimationTimeline.effectTransition`). */
+  effectTransition(key: number, json: string): void {
+    if (!this._animating()) return;
+    const effect =
+      json && json !== 'null' ? readEffect(json, this._urls.base) : null;
+    this._timeline.now = animationClock.now();
+    if (this._timeline.effectTransition(key, json ? effect : undefined)) {
+      this._scheduleFrame();
+    }
+  }
+
   /**
    * A page's `rangeStart` or `rangeEnd` on a CSS animation (CSS Animations
    * 2, 4.2): it stands over that end of its `animation-range` from then on
@@ -27144,7 +27156,7 @@ export class HtmlViewNode extends Node {
         (x, y) =>
           order.get(x.el)! - order.get(y.el)! ||
           PSEUDO_ORDER.indexOf(x.pseudo) - PSEUDO_ORDER.indexOf(y.pseudo) ||
-          x.run.serial - y.run.serial ||
+          x.run.generation - y.run.generation ||
           (x.run.property < y.run.property ? -1 : 1),
       )
       .map(({ el, pseudo, run, key }) => ({

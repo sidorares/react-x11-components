@@ -12866,20 +12866,41 @@ export class Cascade {
             const was = this.previous?.(el, pseudo) ?? null;
             // one not rendered before has none, and its starting style
             // stands for it (CSS Transitions 2, 3.1)
-            return was === UNRENDERED || was?.display === 'none'
-              ? this._startingStyle(
-                  el,
-                  pseudo,
-                  settledParent ?? parentStyle,
-                  inFlexContainer,
-                  candidates,
-                  own,
-                )
-              : was;
+            if (was !== UNRENDERED && was?.display !== 'none') return was;
+            const starting = this._startingStyle(
+              el,
+              pseudo,
+              settledParent ?? parentStyle,
+              inFlexContainer,
+              candidates,
+              own,
+            );
+            // a legend is laid out as a block whatever its `display`, which
+            // reads as it was written: two of one block are no change
+            if (starting && own && tagOf(el) === 'legend') {
+              const from = copyStyle(starting);
+              const to = copyStyle(settled);
+              blockify(from, true);
+              blockify(to, true);
+              if (from.display === to.display) {
+                starting.display = settled.display;
+              }
+            }
+            return starting;
           },
           animated,
           target,
           this._registration,
+          (base, samples) =>
+            this._animatedDeclarations(
+              el,
+              parentStyle,
+              inFlexContainer,
+              candidates,
+              own,
+              base,
+              samples,
+            ),
         );
         // a custom property in transition is read by what its style reads
         // it with a `var()` (CSS Properties and Values 1, 2.6): the style
@@ -12900,7 +12921,10 @@ export class Cascade {
           (style.lineHeight !== settled.lineHeight ||
             style.lineHeightIsLength !== settled.lineHeightIsLength) &&
           !animated?.has('lineHeight');
-        if (custom || sized || lined) {
+        // and what an effect a page gave one draws, over what the rest run
+        const pages = timeline.transitSamples(el, pseudo);
+        const paged = fieldsAnimatedBy(pages, style);
+        if (custom || sized || lined || pages) {
           const transitioned = style;
           const declarations: Declaration[] = [];
           for (const [prop, { value, tainted }] of custom ?? []) {
@@ -12939,19 +12963,41 @@ export class Cascade {
             el,
             parentStyle,
             inFlexContainer,
-            withAnimations(candidates, [declarations, ...(layers ?? [])]),
+            withAnimations(candidates, [
+              declarations,
+              ...(pages
+                ? this._animatedDeclarations(
+                    el,
+                    parentStyle,
+                    inFlexContainer,
+                    candidates,
+                    own,
+                    transitioned,
+                    pages,
+                    svgSteps,
+                  )
+                : []),
+              ...(layers ?? []),
+            ]),
             own,
           );
           const record = style as unknown as Record<string, unknown>;
           const was = transitioned as unknown as Record<string, unknown>;
           for (const field of timeline.transitsOf(el, pseudo)?.keys() ?? []) {
-            if (!field.startsWith('--')) record[field] = was[field];
+            if (!field.startsWith('--') && !paged?.has(field)) {
+              record[field] = was[field];
+            }
           }
           style.willChange |= transitioned.willChange;
+          for (const { rule } of pages ?? []) {
+            style.willChange |= animatedWillChange(rule);
+          }
           transferTransitioned(transitioned, style);
         }
         if (settledParent && !settledOf(style)) noteSettled(style, target);
-        if (animated) noteAnimated(style, animated);
+        if (animated || paged) {
+          noteAnimated(style, new Set([...(animated ?? []), ...(paged ?? [])]));
+        }
         // a `content-visibility` a transition runs brings its own
         // containment, which the cascade settled for the value after
         if (style.contentVisibility !== settled.contentVisibility) {

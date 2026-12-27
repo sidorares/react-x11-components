@@ -10276,6 +10276,20 @@ export function installDom(
    * scroll's or a view's. What a page does to it changes it here, and not
    * what is drawn, which is the cascade's.
    */
+  /** Whether an effect is of the element, and the pseudo-element, whose
+   *  style runs a CSS animation or transition. */
+  const ownTarget = (a: Any, effect: Any): boolean =>
+    effect.target === a._on && effect.pseudoElement === a._onPseudo;
+  /** What the cascade is told a CSS animation or transition draws: nothing
+   *  for what its style says, `null` for nothing at all, and otherwise the
+   *  effect a page gave it (`_hostEffect`). */
+  const effectToTell = (a: Any): string => {
+    const effect = a._effect;
+    if (effect === a._made && !effect._ownFrames) return '';
+    if (!effect || !ownTarget(a, effect)) return 'null';
+    const n = effect._norm();
+    return effect._hostEffect(n, n.fill) ?? 'null';
+  };
   class CSSAnimation extends Animation {
     _name = '';
     /** Whether the cascade's run it was last brought to was on a scroll's
@@ -10440,22 +10454,14 @@ export function installDom(
     /** Whether an effect is of the element, and the pseudo-element, whose
      *  style runs this. */
     _ownTarget(effect: Any): boolean {
-      return (
-        effect.target === this._on && effect.pseudoElement === this._onPseudo
-      );
+      return ownTarget(this, effect);
     }
     /** What the cascade's run draws, told it where it changed: its
      *  `@keyframes` where the effect is as its style made it, and otherwise
      *  the page's, or nothing (`HtmlViewNode.effectAnimation`). */
     _tellEffect(): void {
       if (!this._made) return;
-      const effect = this._effect;
-      let told = 'null';
-      if (effect === this._made && !effect._ownFrames) told = '';
-      else if (effect && this._ownTarget(effect)) {
-        const n = effect._norm();
-        told = effect._hostEffect(n, n.fill) ?? 'null';
-      }
+      const told = effectToTell(this);
       if (told === this._effectTold) return;
       this._effectTold = told;
       call('effectAnimation', this._key, told);
@@ -11103,9 +11109,16 @@ export function installDom(
     _quiet = false;
     _followedAt = -1;
     _followedIn = -1;
-    /** Whether the page replaced its effect or its timeline, which the
-     *  cascade's run cannot follow, so neither does it the cascade. */
+    /** Whether the page replaced its timeline, which the cascade's run
+     *  cannot follow, so neither does it the cascade. */
     _detached = false;
+    /** The element and the pseudo-element whose style runs it, the effect
+     *  it was made with, and what of its effect the cascade was last told,
+     *  as a `CSSAnimation` keeps them. */
+    _on: Any = null;
+    _onPseudo: string | null = null;
+    _made: Any = null;
+    _effectTold = '';
     get transitionProperty(): string {
       return this._property;
     }
@@ -11116,7 +11129,15 @@ export function installDom(
       this._act(() => {
         super.effect = v;
       });
-      this._detached = true;
+    }
+    /** What the cascade's run draws, told it where it changed: its own two
+     *  ends where the effect is as its style made it, and otherwise the
+     *  page's, or nothing (`HtmlViewNode.effectTransition`). */
+    _tellEffect(): void {
+      const told = effectToTell(this);
+      if (told === this._effectTold) return;
+      this._effectTold = told;
+      call('effectTransition', this._key, told);
     }
     override get timeline(): Any {
       return super.timeline;
@@ -11214,6 +11235,7 @@ export function installDom(
     override _changed(): void {
       this._reschedule();
       if (this._quiet) return;
+      this._tellEffect();
       const following = this._following;
       this._following = true;
       try {
@@ -11277,7 +11299,7 @@ export function installDom(
    * its own timing has it, and the cascade lists it no longer.
    */
   const followTransition = (t: Any, frame = false): void => {
-    const target = t._effect?._target;
+    const target = t._on;
     if (!target?._id || t._following || t._detached) return;
     if (!frame && t._followedAt === opEpoch && t._followedIn === taskEpoch) {
       return;
@@ -11338,6 +11360,9 @@ export function installDom(
         );
         t._property = info.property;
         t._key = info.key;
+        t._made = effect;
+        t._on = effect.target;
+        t._onPseudo = effect.pseudoElement;
         cssTransitionObjects.set(info.key, t);
       }
       // one waiting is started at a frame (`followTransition`), and one a

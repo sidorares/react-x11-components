@@ -286,6 +286,7 @@ export function interpolateField(
         ? Math.max(0, a + (b - a) * q)
         : undefined;
     case 'boxShadow':
+    case 'textShadow':
       return interpolateShadows(
         a as readonly BoxShadow[] | null,
         b as readonly BoxShadow[] | null,
@@ -1144,6 +1145,9 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   // `10px` run to `20px, 30px` is `10px, 10px` at its start
   'columnRule',
   'rowRule',
+  // the shorter of two lists of shadows is as long as the other from its
+  // start, by shadows of nothing (WPT's text-shadow-composition)
+  'textShadow',
 ]);
 
 /** The fields that hold numbers and still do not interpolate: a grid line,
@@ -2311,13 +2315,15 @@ export function addField(
     case 'backgroundSizes':
       return repeatedLists(under, value, sum);
     case 'boxShadow':
+    case 'textShadow':
     case 'filter':
     case 'backdropFilter': {
+      const shadows = key === 'boxShadow' || key === 'textShadow';
       const u = (under as unknown[] | null) ?? [];
       const v = (value as unknown[] | null) ?? [];
       // filter lists accumulate function by function, and where they do not
       // the value's alone is the result (Filter Effects 1, 15.4)
-      if (accumulate && key !== 'boxShadow') {
+      if (accumulate && !shadows) {
         if (!u.length) return v.length ? v : null;
         const out = accumulateFilters(
           u as FilterFunction[],
@@ -2330,7 +2336,7 @@ export function addField(
         const out = sum(u, v);
         if (out !== undefined) return out;
       }
-      if (accumulate && key !== 'boxShadow') return v.length ? v : null;
+      if (accumulate && !shadows) return v.length ? v : null;
       const list = [...u, ...v];
       return list.length ? list : null;
     }

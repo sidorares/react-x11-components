@@ -1410,6 +1410,8 @@ export interface HandleInternals {
   /** And its effect, as a page gave it another or set its keyframes
    *  (`HtmlViewNode.effectAnimation`). */
   effectAnimation(key: number, effect: string): void;
+  /** And a CSS transition's (`HtmlViewNode.effectTransition`). */
+  effectTransition(key: number, effect: string): void;
   /** And an end of its range, as a page's `rangeStart` or `rangeEnd` set
    *  it (`HtmlViewNode.rangeAnimation`). */
   rangeAnimation(key: number, end: boolean, edge: string): void;
@@ -16635,6 +16637,13 @@ export class DomHost {
       'effectAnimation',
       function (op, a, b, c, d) {
         this._cssView(a)?.effectAnimation?.(Number(a), String(b));
+        return null;
+      },
+    ],
+    [
+      'effectTransition',
+      function (op, a, b, c, d) {
+        this._cssView(a)?.effectTransition?.(Number(a), String(b));
         return null;
       },
     ],
