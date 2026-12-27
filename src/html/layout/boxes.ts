@@ -111,6 +111,7 @@ import {
   listGradientOf,
   marksInside,
   masked,
+  onBaseline,
   urlOf,
   verticalMode,
 } from '../css/style.js';
@@ -5729,7 +5730,7 @@ class Builder {
     }
     if (style.textBoxTrim !== 'none') this._trims = true;
     if (style.backgroundClipText) this._clipText = true;
-    if (style.verticalAlign !== 'baseline' && style.display === 'inline') {
+    if (!onBaseline(style) && style.display === 'inline') {
       this._movedInline = true;
     }
     if (isNegative(style)) this._negative = true;
@@ -7091,7 +7092,7 @@ class Builder {
       this._anchors = true;
     }
     if (style.backgroundClipText) this._clipText = true;
-    if (style.verticalAlign !== 'baseline' && style.display === 'inline') {
+    if (!onBaseline(style) && style.display === 'inline') {
       this._movedInline = true;
     }
     if (isNegative(style)) this._negative = true;

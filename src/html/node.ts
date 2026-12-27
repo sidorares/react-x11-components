@@ -383,6 +383,7 @@ import {
   WILL_HOLD_FIXED_BOX,
   WILL_STACK,
   WILL_STACK_BOX,
+  onBaseline,
 } from './css/style.js';
 import {
   BOTTOM_EDGE,
@@ -34425,7 +34426,7 @@ function raiseOn(line: LineBox, box: Box): number {
   for (let at: Box | null = box; at?.kind === 'inline'; at = at.parent) {
     const raise = LINE_BOX_RAISES.get(line)?.get(at) ?? BOX_RAISES.get(at);
     if (raise !== undefined) return raise;
-    if (at.style.verticalAlign !== 'baseline') return 0;
+    if (!onBaseline(at.style)) return 0;
   }
   return 0;
 }

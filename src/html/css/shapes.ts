@@ -211,6 +211,7 @@ const PROPS: Record<string, boolean> = {
   'text-anchor': true,
   'dominant-baseline': true,
   'alignment-baseline': false,
+  'baseline-shift': false,
   'letter-spacing': true,
   'word-spacing': true,
   'text-transform': true,
@@ -393,6 +394,7 @@ const INITIAL: Record<string, string> = {
   'text-anchor': 'start',
   'dominant-baseline': 'auto',
   'alignment-baseline': 'baseline',
+  'baseline-shift': '0',
   'letter-spacing': '0',
   'word-spacing': '0',
   'text-transform': 'none',
@@ -797,6 +799,10 @@ export function shapeValue(
       const v = value.toLowerCase();
       return TEXT_WORDS[prop].has(v) ? v : null;
     }
+    case 'baseline-shift':
+      // a length against its element's font and line, as it is placed
+      // (`baselineRaises` in svg-geometry.ts)
+      return value.toLowerCase();
     case 'letter-spacing':
     case 'word-spacing': {
       const v = value.toLowerCase();

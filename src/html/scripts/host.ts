@@ -22701,7 +22701,14 @@ export class DomHost {
     root: Document;
     initiated: BlankInitiator | null;
   } {
-    let at = doc === this.document ? (this.creatorDocument ?? doc) : doc;
+    // a blank another document navigated here is of that one's origin, and
+    // so of its `document.domain`, wherever its realm was made: of the
+    // document around its frame, a page that set its own was handed the
+    // blank of another site
+    let at =
+      doc === this.document && !this._s.blankInitiators.has(doc)
+        ? (this.creatorDocument ?? doc)
+        : doc;
     for (let depth = 0; depth < 64; depth++) {
       const frame = this._frameOf.get(at);
       if (!frame) break;

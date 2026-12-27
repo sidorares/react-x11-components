@@ -17,6 +17,8 @@ import type { Cascade } from './css/cascade.js';
 import type { ComputedStyle } from './css/style.js';
 import { embeddingLevelsOf } from './direction.js';
 import { Element } from './dom.js';
+import { fileBaselines } from './font-baselines.js';
+import type { BaseFace } from './font-baselines.js';
 import type { WebFonts } from './fonts.js';
 import { SMALL_CAPS_SCALE, fontOf, hasSmallCaps } from './layout/inline.js';
 import { openTypeLanguage } from './layout/opentype-language.js';
@@ -74,19 +76,6 @@ interface FileFace {
       typoDescender?: number;
       fsSelection?: { useTypoMetrics?: boolean };
     };
-    BASE?: {
-      horizAxis?: {
-        baseTagList?: readonly string[];
-        baseScriptList?: readonly {
-          tag?: string;
-          script?: {
-            baseValues?: {
-              baseCoords?: readonly { coordinate?: number }[];
-            } | null;
-          };
-        }[];
-      } | null;
-    } | null;
   };
 }
 
@@ -116,17 +105,7 @@ function fileLengths(face: FileFace): {
     out!.ascent = os2.typoAscender / em;
     out!.descent = -os2.typoDescender / em;
   }
-  const axis = file.BASE?.horizAxis;
-  const tags = axis?.baseTagList ?? [];
-  const scripts = axis?.baseScriptList ?? [];
-  const script = (scripts.find((s) => s.tag === 'DFLT') ?? scripts[0])?.script;
-  const coords = script?.baseValues?.baseCoords ?? [];
-  const at = (tag: string): number | undefined => {
-    const v = coords[tags.indexOf(tag)]?.coordinate;
-    return typeof v === 'number' ? v / em : undefined;
-  };
-  const hanging = at('hang');
-  const ideographic = at('ideo');
+  const { hanging, ideographic } = fileBaselines(face as BaseFace);
   if (hanging !== undefined) out!.hanging = hanging;
   if (ideographic !== undefined) out!.ideographic = ideographic;
   return out;
