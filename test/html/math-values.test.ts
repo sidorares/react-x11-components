@@ -75,7 +75,7 @@ test('what is wrong with one, its syntax or its types, is refused, and what it c
   for (const [prop, value] of [
     ['width', 'calc(anchor(top) + 1px)'],
     ['background-position', 'calc(2px + 3px) calc(4px + 5px)'],
-    ['line-height', 'calc(1px + 1px)'],
+    ['scroll-margin-top', 'calc(1px + 1px)'],
     ['width', '10px'],
   ]) {
     assert.equal(specifiedMath(prop, value), undefined, `${prop}: ${value}`);
@@ -169,6 +169,65 @@ test('a property that takes one value takes nothing after a math function, and a
     assert.deepEqual(out, ['calc(9px)', 'calc(9px)', 'calc(1)', '1']);
   },
 );
+
+test('a calculation in line-height, font-stretch, a weight and a miter limit is typed and simplified, takes nothing after it, and reads as the number it comes to', async (t) => {
+  // each row is Chrome's: what el.style keeps, '' for none, and what the
+  // same declaration in a rule computes to (WPT's css-fonts/variations/
+  // font-shorthand and font-stretch)
+  if (!SCRIPTS_CONTAINED) return t.skip('no contained realm');
+  const cases = [
+    ['line-height', 'calc(1.1 * 3)', 'calc(3.3)', '52.8px'],
+    ['line-height', 'calc(1) 1', '', 'normal'],
+    ['line-height', 'calc(-1)', 'calc(-1)', '0px'],
+    ['line-height', 'calc(1em * 2)', 'calc(2em)', '32px'],
+    ['line-height', 'calc(10% * 2)', 'calc(20%)', '3.2px'],
+    ['line-height', 'calc(1px + 1)', '', 'normal'],
+    ['font-stretch', 'calc(100%) 100%', '', '100%'],
+    ['font-stretch', 'calc(-5%)', 'calc(-5%)', '0%'],
+    ['font-stretch', 'calc(5%*2)', 'calc(10%)', '10%'],
+    ['font-stretch', 'calc(5px)', '', '100%'],
+    ['font-stretch', 'calc(5)', '', '100%'],
+    ['stroke-miterlimit', 'calc(1.1 * 3)', 'calc(3.3)', '3.3'],
+    ['stroke-miterlimit', 'calc(-1)', 'calc(-1)', '0'],
+    ['stroke-miterlimit', 'calc(1px)', '', '4'],
+    ['stroke-miterlimit', 'calc(1) 1', '', '4'],
+    ['font-weight', 'calc(900.7 - 200.1 * 2)', 'calc(500.5)', '500.5'],
+    [
+      'font',
+      'calc(900.7 - 200.1 * 2) 12px Arial',
+      'calc(500.5) 12px Arial',
+      '500.5 12px Arial',
+    ],
+    [
+      'font',
+      '12px/calc(1.1 * 3) Arial',
+      '12px / calc(3.3) Arial',
+      '12px / 39.6px Arial',
+    ],
+  ];
+  const page = await scriptedPage(
+    `<div id="t"></div><script>
+      const t = document.getElementById('t');
+      const sheet = document.head.appendChild(document.createElement('style'));
+      const out = ${JSON.stringify(cases)}.map(([name, value]) => {
+        t.style.cssText = '';
+        sheet.textContent = '';
+        t.style.setProperty(name, value);
+        const kept = t.style.getPropertyValue(name);
+        t.style.cssText = '';
+        sheet.textContent = '#t { font-size: 16px; ' + name + ': ' + value + ' }';
+        const read = getComputedStyle(t).getPropertyValue(name);
+        return [name, value, kept, read, CSS.supports(name, value)];
+      });
+      console.log('out ' + JSON.stringify(out));
+    </script>`,
+  );
+  assert.deepEqual(
+    JSON.parse(await page.until('out')),
+    cases.map(([name, value, kept, read]) => [name, value, kept, read, !!kept]),
+  );
+  page.result.unmount();
+});
 
 test('a percentage times a length and over another is the share it comes to, which layout resolves', () => {
   // CSS Values 4, 10.8.1: `20% * 0.5em / 1px` is 160% in a 16px font, and
@@ -291,6 +350,78 @@ test('sibling-index() and sibling-count() are numbers of no argument in a math f
   for (const [prop, value] of refused) {
     assert.equal(specifiedValue(prop, value), null, `${prop}: ${value}`);
   }
+});
+
+test('a colour whose channel counts the element’s siblings is kept in its canonical form, and refused where the count is of no channel’s type', async (t) => {
+  // each row is Chrome's: what el.style keeps, '' for none, and what it
+  // computes to of the second of two children (WPT's alpha-color-parsing-valid)
+  if (!SCRIPTS_CONTAINED) return t.skip('no contained realm');
+  const cases = [
+    [
+      'alpha(from green / calc(sibling-index() * 0.2))',
+      'alpha(from green / calc(0.2 * sibling-index()))',
+      'color(srgb 0 0.501961 0 / 0.4)',
+    ],
+    [
+      'rgb(from green calc(sibling-index() * 2) g b)',
+      'rgb(from green calc(2 * sibling-index()) g b)',
+      'color(srgb 0.0156863 0.501961 0)',
+    ],
+    [
+      'rgb(1 2 3 / calc(sibling-index() * 0.2))',
+      'rgb(1 2 3 / calc(0.2 * sibling-index()))',
+      'rgba(1, 2, 3, 0.4)',
+    ],
+    [
+      'rgb(calc(sibling-index() * 10) 2 3)',
+      'rgb(calc(10 * sibling-index()) 2 3)',
+      'rgb(20, 2, 3)',
+    ],
+    [
+      'hsl(calc(sibling-count() * 10) 20% 30%)',
+      'hsl(calc(10 * sibling-count()) 20 30)',
+      'rgb(92, 71, 61)',
+    ],
+    [
+      'color(srgb calc(sibling-index() * 0.1) 0 0)',
+      'color(srgb calc(0.1 * sibling-index()) 0 0)',
+      'color(srgb 0.2 0 0)',
+    ],
+    [
+      'oklch(calc(sibling-index() * 0.1) 0.1 20)',
+      'oklch(calc(0.1 * sibling-index()) 0.1 20)',
+      'oklch(0.2 0.1 20)',
+    ],
+    [
+      'color-mix(in srgb, red calc(sibling-index() * 10%), blue)',
+      'color-mix(in srgb, red calc(10% * sibling-index()), blue)',
+      'color(srgb 0.2 0 0.8)',
+    ],
+    ['rgb(sibling-index() 2 3)', 'rgb(sibling-index() 2 3)', 'rgb(2, 2, 3)'],
+    [
+      'hwb(sibling-index() 10% 10%)',
+      'hwb(sibling-index() 10 10)',
+      'rgb(230, 32, 26)',
+    ],
+    [
+      'rgb(1 2 3 / sibling-index())',
+      'rgb(1 2 3 / sibling-index())',
+      'rgb(1, 2, 3)',
+    ],
+    ['rgb(calc(sibling-index() * 1px) 2 3)', '', 'rgba(0, 0, 0, 0)'],
+  ];
+  const page = await scriptedPage(
+    `<main><p></p><div id="t"></div></main><script>
+      const t = document.getElementById('t');
+      console.log('out ' + JSON.stringify(${JSON.stringify(cases)}.map(([value]) => {
+        t.style.backgroundColor = '';
+        t.style.backgroundColor = value;
+        return [value, t.style.backgroundColor, getComputedStyle(t).backgroundColor];
+      })));
+    </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), cases);
+  page.result.unmount();
 });
 
 test('progress() is a math function as specified: three arguments of one type and no more than one dimension, held to its span but where no-clamp says', () => {

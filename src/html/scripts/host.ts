@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { clampLonghands, collapseClamps } from '../css/line-clamp.js';
 import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
@@ -107,6 +108,7 @@ import type {
   HtmlHandle,
 } from '../index.js';
 import type {
+  HtmlViewNode,
   CssAnimationInfo,
   CssTransitionInfo,
   CssEventInfo,
@@ -129,6 +131,8 @@ import {
   parseFragment,
   applyPatchesIn,
   shadowRootOf,
+  adoptedBy,
+  setAdoptedBy,
   streamingFragment,
   notePreferredSet,
   frameInserted,
@@ -277,7 +281,11 @@ import {
 } from '../css/align-specified.js';
 import { BOX_SHORTHANDS, BOX_SPECIFIED } from '../css/box-specified.js';
 import { GRID_SHORTHANDS, GRID_SPECIFIED } from '../css/grid-specified.js';
-import { borderDeclared, collapseBorders } from '../css/borders-specified.js';
+import {
+  borderDeclared,
+  collapseBorders,
+  colorRead,
+} from '../css/borders-specified.js';
 import {
   BACKGROUND_LONGHANDS,
   backgroundLonghands,
@@ -356,6 +364,7 @@ import {
   parseDeclarations,
   parseMediaQuery,
   parseStylesheet,
+  plainFlags,
   qualifiedSelector,
   scopeRuleParts,
   scriptFontFace,
@@ -474,6 +483,7 @@ import {
 import type { Bridge, Primitive } from './dom.js';
 import { PageCrypto, keySecrets } from './subtle.js';
 import { PageCodecs } from './codecs.js';
+import type { CodecRelay } from './codecs.js';
 import { PageImageDecoders } from './image-decoding.js';
 import {
   LiveRange,
@@ -790,6 +800,10 @@ export interface FetchRequest {
    *  top-level `about:blank`'s creator's (`DomHost.top`). Absent, the
    *  page's. */
   site?: string;
+  /** `none` for a shared worker's that has the `SameSite=None` cookies alone
+   *  (`WorkerOptions`' `sameSiteCookies`): it carries, and may set, what
+   *  another site's request would. */
+  sameSiteCookies?: 'none';
   /** Whether the document it is made for has storage access (Storage
    *  Access API 3.1): a request to that document's own origin carries its
    *  unpartitioned cookies where the network blocks another site's. */
@@ -823,6 +837,9 @@ export interface FetchRequest {
   /** Its request mode (Fetch): `navigate` for a frame's document. Absent,
    *  `cors`, a script's `fetch`'s. What `Sec-Fetch-Mode` says. */
   mode?: FetchMode;
+  /** Whether it is a module worker's own script, which goes in a classic
+   *  one's mode and is a `script`'s to resource timing. */
+  module?: boolean;
   /** Its destination (Fetch): `iframe`, `worker`, `script`… Absent, none,
    *  a script's `fetch`'s. What `Sec-Fetch-Dest` says. */
   destination?: string;
@@ -929,6 +946,12 @@ export interface WorkerInit {
    *  origin, script and name with others connects to nothing
    *  (`PageWorkers.start`). */
   sharedOptions?: string;
+  /** A shared worker's `extendedLifetime`: it goes on for a while once the
+   *  last realm connected to it is gone. */
+  extended?: boolean;
+  /** A shared worker's `sameSiteCookies: "none"`, or a third party's: what
+   *  it asks for carries and sets `SameSite=None` cookies alone. */
+  sameSiteCookies?: 'none';
   /** A service worker's (Service Workers 1): the scope it was registered
    *  for, and how its registry knows it and its registration. */
   service?: { scope: string; worker: unknown; registration: unknown };
@@ -940,6 +963,9 @@ export interface PageWorkersLike {
   start(init: WorkerInit): number;
   /** A number for a worker refused before it was started. */
   refuse?(): number;
+  /** Whether a shared worker of a storage key, a URL and a name runs, in
+   *  this realm or another of the page's (`DomShared.sharedWorkers`). */
+  sharedRuns?(storage: string, url: string, name: string): boolean;
   post(id: number, data: string): void;
   end(id: number): void;
   /** Tells a worker's thread of a data channel the page handed it. */
@@ -1284,6 +1310,9 @@ export interface HandleInternals {
    *  told still holds its `load`, which is told again once it is in
    *  (`HtmlViewNode.loadHeldAgain`). */
   loadHeldAgain?(): boolean;
+  /** Lays the document out where that is all its `load` waits for
+   *  (`HtmlViewNode.loadSoon`). */
+  loadSoon?(): void;
   /** What the parser put in the tree since this was last asked, once the
    *  page's scripts have begun to run (`HtmlViewNode.parserMade`). */
   parserMade(): readonly ChildNode[];
@@ -1727,6 +1756,11 @@ export interface HandleInternals {
     frame: Element,
     canvasFallback: boolean,
   ): HtmlHandle | null;
+  /** The view itself, for `startsFrom`. */
+  viewNode?(): HtmlViewNode | null;
+  /** The views no window draws that the document was read in before this
+   *  one was mounted (`HtmlViewNode.startsFrom`). */
+  startsFrom?(views: readonly HtmlHandle[]): void;
   /** Where a press at a logical window point would put a text field's
    *  caret, an offset into what it shows; null where it has no widget. */
   controlIndexAt(element: Element, x: number, y: number): number | null;
@@ -1763,7 +1797,7 @@ export interface HandleInternals {
     x: number,
     y: number,
     target?: Element | null,
-    relative?: boolean,
+    relative?: boolean | 'step',
     /** Where a relative scroll began, as the page has it, in CSS pixels
      *  from the viewport's corner: ahead of the pane, which a scroll made
      *  earlier in the task may not have moved yet. */
@@ -1779,7 +1813,7 @@ export interface HandleInternals {
     x: number,
     y: number,
     target: Element | null,
-    relative: boolean,
+    relative: boolean | 'step',
     /** Whether the page named the alignment `target` comes in with. */
     named?: boolean,
   ): void;
@@ -1861,6 +1895,10 @@ export interface HostSeams {
     cluster: string;
     incapable: boolean;
   };
+  /** A window's first document that no view draws yet: `viewport` is its
+   *  opener's until one does (`Popup.seams`), and is no size it was shown
+   *  at. */
+  unshown?: boolean;
   /** The pane the document is shown in, in CSS pixels — its size and its
    *  scroll — with the page's zoom and the device's scale, and where its
    *  top left is in the window, in logical pixels. */
@@ -1963,6 +2001,10 @@ export interface HostSeams {
     name: string,
     message: string,
   ): void;
+  /** An op of a video codec that is the platform's, where this realm's
+   *  process has none: a worker's, whose page's process does it
+   *  (`codecs.ts`) and tells `codecSaid`. */
+  codec?(op: CodecRelay): void;
   userAgent: string;
   language: string;
   /** `navigator.globalPrivacyControl`. */
@@ -3159,6 +3201,42 @@ const ALIGN_SHORTHANDS: Record<string, readonly string[]> = {
   ...GRID_SHORTHANDS,
 };
 
+/** The shorthands besides `ALIGN_SHORTHANDS` a block keeps as their longhands
+ *  and writes back as they compose, as `el.style` sets them: `true` for one the text a block
+ *  keeps says too, which the cascade reads. */
+const LISTED_SHORTHANDS: Record<string, boolean> = Object.assign(
+  Object.create(null),
+  {
+    animation: true,
+    'scroll-margin-block': true,
+    'scroll-margin-inline': true,
+    'scroll-padding-block': true,
+    'scroll-padding-inline': true,
+    'animation-range': false,
+    'scroll-timeline': false,
+    'view-timeline': false,
+    offset: false,
+    'position-try': false,
+    'column-rule': false,
+    'row-rule': false,
+    rule: false,
+  },
+);
+
+/** Every shorthand a block writes back from its longhands, and
+ *  those the text it keeps says too. */
+const READ_SHORTHANDS: Record<string, readonly string[]> = {
+  ...ALIGN_SHORTHANDS,
+};
+const KEPT_SHORTHANDS: Record<string, readonly string[]> = {
+  ...STORED_SHORTHANDS,
+};
+for (const name in LISTED_SHORTHANDS) {
+  const names = expandShorthand(name, 'none')!.map(([n]) => n);
+  READ_SHORTHANDS[name] = names;
+  if (LISTED_SHORTHANDS[name]) KEPT_SHORTHANDS[name] = names;
+}
+
 /** A declaration block as CSSOM serializes one (6.7.2), which is what a
  *  browser writes into a `style` attribute it changes: each declaration
  *  ended with a `;`, so that text appended to it is a declaration of its
@@ -3177,9 +3255,11 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseMasks(
-    collapseBackgrounds(
-      collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  return collapseClamps(
+    collapseMasks(
+      collapseBackgrounds(
+        collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+      ),
     ),
   )
     .map(
@@ -3198,6 +3278,28 @@ function borderImageSource(token: string): string | null {
   return specified === undefined ? token : specified;
 }
 
+/**
+ * A rectangle as it crosses to a page: four numbers, each to the nearest
+ * billionth of a pixel, so that none holds the last bits of a double. A page
+ * compares what it reads: `576mm` of units came to 576.0000000000001, and
+ * the difference of two edges in one place to 1.4e-14, where a browser's
+ * layout keeps 64ths and reads 576 and 0 (WPT's mathml lengths-2 and
+ * attribute-overflow).
+ */
+export function rectText(rect: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}): string {
+  return `${settled(rect.x)},${settled(rect.y)},${settled(rect.width)},${settled(rect.height)}`;
+}
+
+/** A length to a billionth, up to where a double has no such digit. */
+function settled(length: number): number {
+  return Math.abs(length) < 4e6 ? Math.round(length * 1e9) / 1e9 : length;
+}
+
 /** A declaration block's declarations, from its text: an element's
  *  `style` attribute, or what a rule's braces hold. */
 /** The longhands of a box's size, margins, paddings and insets, whose
@@ -3205,16 +3307,29 @@ function borderImageSource(token: string): string | null {
 const BOX_LENGTH =
   /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|(?:margin|padding)-(?:top|right|bottom|left|block-start|block-end|inline-start|inline-end)|top|right|bottom|left|inset-(?:block|inline)-(?:start|end))$/;
 
-function declarationsIn(block: string | null | undefined) {
+/** A keyword every property takes in lower case, as a block keeps it (CSSOM
+ *  6.7.2, "serialize a CSS value"), and any other value as it is. */
+function wideKeyword(value: string): string {
+  return CSS_WIDE_VALUE.test(value) ? value.trim().toLowerCase() : value;
+}
+
+/** A block's declarations as CSSOM keeps them, of the properties `takes`
+ *  answers for: asked as each is read, before a shorthand is its longhands,
+ *  so one the block does not take sets none it does. */
+function declarationsIn(
+  block: string | null | undefined,
+  takes?: (prop: string) => boolean,
+) {
   if (!block) return [];
   const out = parseDeclarations(block).flatMap((d) => {
+    if (takes && !takes(d.prop)) return [];
     d = legacyNamed(d);
     // a property no browser has is no declaration of the block's, whatever
     // its value (CSS Syntax 3, 5.4.6; WPT's variable-cssText)
     if (!d.custom && !styleNameSet().has(d.prop.toLowerCase())) return [];
     // a custom property's value is serialized exactly as it was written
     // (CSS Variables 1, 2.4): its `url()` tokens, numbers and strings too
-    const value = d.custom ? d.value : tidyValue(d.value);
+    const value = d.custom ? d.value : wideKeyword(tidyValue(d.value));
     // `font` and `font-variant` are their longhands, as `cssText` and the
     // attribute write them back (`collapseFonts`)
     if (d.prop === 'font' || d.prop === 'font-variant') {
@@ -3265,6 +3380,22 @@ function declarationsIn(block: string | null | undefined) {
           ? null
           : maskLonghands(specified ?? value);
       if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // and a line clamp's (`collapseClamps`)
+    if (d.prop === 'line-clamp' || d.prop === '-webkit-line-clamp') {
+      const specified = specifiedValue(d.prop, value);
+      if (specified === null) return [];
+      if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [d];
+      const clamp = clampLonghands(d.prop, specified ?? value);
+      if (clamp) return clamp.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // and each shorthand of `LISTED_SHORTHANDS`, read the same way
+    if (LISTED_SHORTHANDS[d.prop] !== undefined) {
+      const longhands = listedLonghands(d.prop, value);
+      if (longhands === null) return [];
+      if (longhands) {
+        return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
+      }
     }
     // a colour is kept in its canonical form, a hex as the `rgb()` it is,
     // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
@@ -3376,6 +3507,9 @@ function supersededBackgrounds<D extends { prop: string; important: boolean }>(
 const CSS_WIDE_VALUE =
   /^\s*(?:inherit|initial|unset|revert|revert-layer|revert-rule)\s*$/i;
 
+/** A value that is none until something is substituted in it. */
+const PENDING_VALUE = /(?<![\w-])(?:var|env|attr)\(/i;
+
 /** The legacy name aliases of the UI properties (CSS UI 4, 7.2.2): the
  *  `-webkit-` name every engine reads `appearance` under, which a block
  *  keeps as `appearance` and reads back under both, and `word-wrap`
@@ -3455,8 +3589,29 @@ function standingDeclaration(
   return at >= 0 && coveredByAll(name) ? decls[at] : undefined;
 }
 
-/** The longhands of the alignment, gap and flex shorthands. */
-const ALIGN_LONGHAND = new Set(Object.values(ALIGN_SHORTHANDS).flat());
+/** What a shorthand of `LISTED_SHORTHANDS` declares, as its longhands: null
+ *  for a value it does not take, and undefined where it is no value yet, a
+ *  `var()` in it, which leaves the shorthand as written. */
+function listedLonghands(
+  name: string,
+  value: string,
+): readonly [string, string][] | null | undefined {
+  if (CSS_WIDE_VALUE.test(value)) {
+    const wide = value.trim().toLowerCase();
+    return READ_SHORTHANDS[name].map((n) => [n, wide]);
+  }
+  const specified = specifiedValue(name, value);
+  if (specified === null) return null;
+  if (specified === undefined && declarationTaken(name, value) === false) {
+    return null;
+  }
+  return specified === undefined
+    ? undefined
+    : (expandShorthand(name, specified) ?? undefined);
+}
+
+/** The longhands of the shorthands a block writes back. */
+const SHORTHAND_LONGHAND = new Set(Object.values(READ_SHORTHANDS).flat());
 
 /** A block's declarations with the alignment, gap and flex shorthands
  *  said where the block has all of a shorthand's longhands, each as
@@ -3466,24 +3621,23 @@ function withAlignShorthands(
   decls: { prop: string; value: string; important: boolean }[],
   stored = false,
 ): { prop: string; value: string; important: boolean }[] {
-  if (!decls.some((d) => ALIGN_LONGHAND.has(d.prop))) return decls;
+  if (!decls.some((d) => SHORTHAND_LONGHAND.has(d.prop))) return decls;
+  const table = stored ? KEPT_SHORTHANDS : READ_SHORTHANDS;
   const out: { prop: string; value: string; important: boolean }[] = [];
   const said = new Set<string>();
   for (const d of decls) {
     if (said.has(d.prop)) continue;
     // the text a block keeps, which the cascade reads, says no alignment
-    // shorthand (`STORED_SHORTHANDS`): one would drop both its
+    // shorthand (`KEPT_SHORTHANDS`): one would drop both its
     // halves where the cascade refuses one, as Chromium's refuses
     // `align-content: last baseline`. Of the shorthands a longhand is in,
     // the one with the most longhands is tried first, and the next where
     // its value makes none: `grid`, then `grid-template` (CSSOM 6.7.2)
-    const shorthands = Object.keys(
-      stored ? STORED_SHORTHANDS : ALIGN_SHORTHANDS,
-    )
-      .filter((s) => ALIGN_SHORTHANDS[s].includes(d.prop))
-      .sort((a, b) => ALIGN_SHORTHANDS[b].length - ALIGN_SHORTHANDS[a].length);
+    const shorthands = Object.keys(table)
+      .filter((s) => table[s].includes(d.prop))
+      .sort((a, b) => table[b].length - table[a].length);
     const composed = shorthands.find((shorthand) => {
-      const names = ALIGN_SHORTHANDS[shorthand];
+      const names = table[shorthand];
       const parts = names.map((n) => decls.find((e) => e.prop === n));
       if (!parts.every((p) => p && p.important === d.important)) return false;
       // nor where a declaration between its first longhand and its last is
@@ -3509,10 +3663,18 @@ function withAlignShorthands(
       ) {
         return false;
       }
-      const value = composeShorthand(
-        shorthand,
-        (n) => decls.find((e) => e.prop === n)?.value ?? null,
-      );
+      // a keyword every property takes is the shorthand's only where every
+      // longhand has it, and a substitution is of the longhand it is in
+      const first = parts[0]!.value;
+      const wide = parts.some((p) => CSS_WIDE_VALUE.test(p!.value));
+      if (wide && parts.some((p) => p!.value !== first)) return false;
+      if (parts.some((p) => PENDING_VALUE.test(p!.value))) return false;
+      const value = wide
+        ? first
+        : composeShorthand(
+            shorthand,
+            (n) => decls.find((e) => e.prop === n)?.value ?? null,
+          );
       if (!value) return false;
       out.push({ prop: shorthand, value, important: d.important });
       for (const n of names) said.add(n);
@@ -3623,7 +3785,7 @@ function pendingShorthandOverridden(
   decls: readonly { prop: string; value: string; important: boolean }[],
   found: { prop: string; value: string; important: boolean },
 ): boolean {
-  if (!/(?<![\w-])(?:var|env|attr)\(/i.test(found.value)) return false;
+  if (!PENDING_VALUE.test(found.value)) return false;
   const at = decls.lastIndexOf(found);
   const prefix = `${found.prop}-`;
   for (let i = at + 1; i < decls.length; i += 1) {
@@ -3648,13 +3810,32 @@ function declarationValue(
   // (WPT's variable-reference-shorthands and border-shorthand-keyword)
   if (found && pendingShorthandOverridden(decls, found)) return '';
   // a longhand a system font set says nothing of itself (CSS Fonts 4, 2.8)
-  if (found) return isSystemFontValue(found.value) ? '' : found.value;
+  if (found && (found.prop === name || name === 'all')) {
+    return isSystemFontValue(found.value) ? '' : found.value;
+  }
   if (name === 'all') return '';
-  const composed = composeShorthand(
-    name,
-    (longhand) => standingDeclaration(decls, longhand)?.value ?? null,
-  );
+  // a shorthand is its longhands as they stand, each its own declaration or
+  // the `all` before it, and says something only where they are all of one
+  // priority (CSSOM 6.7.2, `getPropertyValue`)
+  const read: { prop: string; value: string; important: boolean }[] = [];
+  const composed = composeShorthand(name, (longhand) => {
+    const d = standingDeclaration(decls, longhand);
+    if (d) read.push(d);
+    return d?.value ?? null;
+  });
+  // what no longhand was declared of after an `all` is the `all`'s
+  if (found && read.every((d) => d === found)) return found.value;
+  if (read.some((d) => d.important !== read[0].important)) return '';
+  const wide = read.find((d) => CSS_WIDE_VALUE.test(d.value));
+  if (wide && read.some((d) => d.value !== wide.value)) return '';
   return composed ?? '';
+}
+
+/** `declarationValue` as a page reads it: a colour inside another colour as
+ *  an `rgb()` of bytes (`colorRead`), and a custom property as written. */
+function readValue(block: string | null | undefined, name: string): string {
+  const value = declarationValue(block, name);
+  return name.startsWith('--') ? value : colorRead(value);
 }
 
 /** `getPropertyPriority`: 'important' where the block's last declaration
@@ -3930,7 +4111,8 @@ function withDeclaration(
   priority: Primitive,
 ): string | null {
   name = blockName(name);
-  const raw = closeBrackets(value);
+  const closed = closeBrackets(value);
+  const raw = name.startsWith('--') ? closed : wideKeyword(closed);
   const specified = raw && specifiedValue(name, raw);
   if (specified === null) return null;
   // and where no grammar is read, what the cascade makes of it
@@ -4041,6 +4223,17 @@ function svgStandIn(el: Element): Element {
     if (tagOf(at) === 'svg' && namespaceOf(at) === SVG_NAMESPACE) outer = at;
   }
   return outer ?? el;
+}
+
+/** The drawing whose box the document has for what is inside it — a shape,
+ *  or HTML in a `<foreignObject>` — and any other element itself. */
+function drawingAround(el: Element): Element {
+  if (namespaceOf(el) === SVG_NAMESPACE) return svgStandIn(el);
+  let outer = el;
+  for (let at = el.parent; at instanceof Element; at = at.parent) {
+    if (tagOf(at) === 'svg' && namespaceOf(at) === SVG_NAMESPACE) outer = at;
+  }
+  return outer;
 }
 
 /** Where two rectangles meet, an edge that only touches counting, or null
@@ -4454,15 +4647,20 @@ function withoutHostArguments(selector: string): string {
   return out;
 }
 
+/** A pseudo-class of a child's place that every child has: `:nth-child(n)`,
+ *  `:nth-last-of-type(n+1)`. */
+const EVERY_NTH =
+  /:nth-(?:last-)?(?:child|of-type)\(\s*\+?1?n(?:\s*\+\s*0*1?|\s*-\s*\d+)?\s*\)/gi;
+
 /** What css-select takes and a sheet's parser refuses: a pseudo-class that
  *  takes an identifier, or a list of them, or a list of integers
  *  (`:heading()`), which css-select reads as any text; a `:has()` or a
  *  `:not()`, which forgive nothing (`:has(123)`); what follows a
  *  `::part()` or a `::slotted()`, which css-select never sees
- *  (`::part(a):host`); and a `*` after a simple selector in one compound
- *  (`.foo*`). */
+ *  (`::part(a):host`); a `*` after a simple selector in one compound
+ *  (`.foo*`); and a name straight after an attribute's (`[a]i`). */
 const TAKES_AN_IDENT =
-  /:(?:state|dir|lang|heading|has|not|host|host-context|part|slotted)\(|[\w)\]]\*(?!=)/i;
+  /:(?:state|dir|lang|heading|has|not|host|host-context|part|slotted)\(|[\w)\]]\*(?!=)|\][\w-]/i;
 
 /** What a page's own selector can ask, beyond css-select: a function, or
  *  a string for one of css-select's aliases to take over
@@ -4510,7 +4708,11 @@ export interface Entries {
     code: string,
     url: string,
     muted?: boolean,
+    initiator?: number,
   ): 'ran' | 'threw' | 'muted' | null;
+  /** The script whose code is at a place in a file, as `runNested` takes it
+   *  (`ScriptEngine.initiatorAt`). */
+  initiatorAt?(file: string, line: number, column: number): number;
   /** A page's classic script, run as a script of its own with the element
    *  of `script`'s id its `currentScript` (`ScriptEngine.exec`): whether
    *  it ran to its end. */
@@ -5068,6 +5270,9 @@ export class DomHost {
   /** What stands in a worker's realm for the element of a page's its
    *  `MediaSource`s are attached to (`serve` in `mse.ts`). */
   private readonly _stands = new Set<Element>();
+  /** Whether the page an element stood for here is in has a player, which a
+   *  worker has no view of its own to ask. */
+  private _pagePlays = true;
   /** The media elements here whose stream is a worker's, which their players
    *  are sought in by its host. */
   private readonly _streamsAcross = new Set<Element>();
@@ -6100,15 +6305,12 @@ export class DomHost {
       this._tellViolation(v, target, target && this._ownerOf(target)),
     send: (url, body, type) => this._sendReport(url, body, type),
     endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
-    // at once where nothing of the page's is running, so the next script is
-    // guarded, and else once what runs has returned: an entry entered
-    // inside another would take the input the outer one has yet to read
+    // at once, so that the line after the one that put a `<meta>` in is held
+    // to it (HTML 4.2.5.3, run as it is inserted): every entry has read its
+    // input before it runs any of the page's code, so one entered from an op
+    // takes nothing from the one it is in
     changed: (said) => {
-      const tell = () => {
-        if (!this._disposed) this.entries?.call('__cspPolicy', [said]);
-      };
-      if (this.entries?.running) void Promise.resolve().then(tell);
-      else tell();
+      if (!this._disposed) this.entries?.call('__cspPolicy', [said]);
     },
     // the page's code that caused it, where some is running, else the
     // element's place in the document its parser read (CSP 3, 5.3)
@@ -8185,7 +8387,7 @@ export class DomHost {
       number[],
       number?,
     ][];
-    const rect = (r: Rect) => `${r.x},${r.y},${r.width},${r.height}`;
+    const rect = (r: Rect) => rectText(r);
     return observers
       .map(([rootId, margin, ids, docId]) => {
         const rootDoc = docId ? this._nodes.get(docId) : null;
@@ -8231,18 +8433,11 @@ export class DomHost {
         const own = elements.map((el) =>
           el && this._ownerOf(el) !== this.document ? null : el,
         );
-        // a shape in an inline `<svg>` has no box of the document's, so the
-        // outermost `<svg>` is measured, and what it shows cuts the shape
-        // where its matrices draw it
-        const measured = own.map((el) => el && svgStandIn(el));
         const found =
           root === null || root instanceof Element
-            ? handle.intersectionsOf?.(measured, root, lengths)
+            ? this._intersectionsIn(handle, own, root, lengths)
             : null;
         if (!found) return ';'.repeat(ids.length);
-        const measure = measured.some((m, i) => m !== own[i])
-          ? (handle as Partial<HandleInternals>).svgMeasure?.()
-          : undefined;
         const parts = found.targets.map((t, i) => {
           const el = elements[i];
           // with the document for the root, a frame's target is in none
@@ -8252,26 +8447,54 @@ export class DomHost {
               ? this._throughFrames(el, lengths)
               : '';
           }
-          // a shape in the `<svg>` that is the root has nothing around it
-          // to cut it before the root's rectangle, which the facade cuts
-          const inRoot = !!el && measured[i] === root && root !== el;
-          if (!t && !inRoot) return '';
-          let box: Rect | null = t?.rect ?? null;
-          let shown = t?.shown ?? null;
-          if (el && measured[i] !== el) {
-            const drawn = measure ? svgAnswer('drawn', el, measure, 0) : null;
-            box = drawn
-              ? { x: drawn[0], y: drawn[1], width: drawn[2], height: drawn[3] }
-              : null;
-            shown =
-              box && inRoot ? box : box && shown ? meet(box, shown) : null;
-          }
-          if (!box) return '';
-          return shown ? `${rect(box)},${rect(shown)}` : rect(box);
+          if (!t) return '';
+          return t.shown ? `${rect(t.rect)},${rect(t.shown)}` : rect(t.rect);
         });
         return [found.root ? rect(found.root) : '', ...parts].join(';');
       })
       .join('\n');
+  }
+
+  /**
+   * `intersectionsOf`, of targets inside an inline `<svg>` as much as any
+   * other: a shape has no box of the document's, and nor has the HTML a
+   * `<foreignObject>` holds, so the outermost `<svg>` is measured, and what
+   * shows through it cuts the target where its matrices draw it.
+   */
+  private _intersectionsIn(
+    view: Partial<HandleInternals> | null | undefined,
+    elements: readonly (Element | null)[],
+    root: Element | null,
+    margin: readonly MarginLength[] | null,
+  ): ElementIntersections | null {
+    const measured = elements.map((el) => el && drawingAround(el));
+    const found = view?.intersectionsOf?.(measured, root, margin) ?? null;
+    if (!found || measured.every((m, i) => m === elements[i])) return found;
+    const measure = view!.svgMeasure?.();
+    const targets = found.targets.map((t, i) => {
+      const el = elements[i];
+      if (!el || measured[i] === el) return t;
+      // what the `<svg>` that is the root holds has nothing around it to
+      // cut it before the root's rectangle, which the facade cuts
+      const inRoot = measured[i] === root;
+      if ((!t && !inRoot) || !measure) return null;
+      const held = view!.foreignRect?.(el);
+      let rect: Rect | null = null;
+      if (held) rect = drawnWithin(held.object, held.rect, measure);
+      else {
+        const drawn = svgAnswer('drawn', el, measure, 0);
+        if (drawn) {
+          const [x, y, width, height] = drawn;
+          rect = { x, y, width, height };
+        }
+      }
+      if (!rect) return null;
+      return {
+        rect,
+        shown: inRoot ? rect : t?.inside ? meet(rect, t.inside) : null,
+      };
+    });
+    return { root: found.root, targets };
   }
 
   /**
@@ -8285,14 +8508,14 @@ export class DomHost {
     ids: number[],
     margin: MarginLength[] | null,
   ): string {
-    const rect = (r: Rect) => `${r.x},${r.y},${r.width},${r.height}`;
+    const rect = (r: Rect) => rectText(r);
     const view = this._s.drawn.get(doc) as
       (HtmlHandle & Partial<HandleInternals>) | undefined;
     const elements = ids.map((id) => {
       const el = this._nodes.get(id);
       return el instanceof Element && this._ownerOf(el) === doc ? el : null;
     });
-    const found = view?.intersectionsOf?.(elements, null, margin);
+    const found = this._intersectionsIn(view, elements, null, margin);
     const size = this._frameSize(doc);
     const bars = barRoomOf(view);
     const head = `D${size.width - bars.width},${size.height - bars.height}`;
@@ -8324,12 +8547,12 @@ export class DomHost {
    * in none, and no part shown where a frame above it shows none of it.
    */
   private _throughFrames(el: Element, margin: MarginLength[] | null): string {
-    const rect = (r: Rect) => `${r.x},${r.y},${r.width},${r.height}`;
+    const rect = (r: Rect) => rectText(r);
     let doc = this._ownerOf(el);
     const view = (
       doc === this.document ? this._seams.handle : this._s.drawn.get(doc)
     ) as (HtmlHandle & Partial<HandleInternals>) | undefined;
-    const target = view?.intersectionsOf?.([el], null, margin)?.targets[0];
+    const target = this._intersectionsIn(view, [el], null, margin)?.targets[0];
     if (!view || !target) return '';
     const scroll = view.viewportScroll?.() ?? { x: 0, y: 0 };
     const box = {
@@ -8348,6 +8571,7 @@ export class DomHost {
       : null;
     let ox = 0;
     let oy = 0;
+    const start = doc;
     for (let depth = 0; depth < 16; depth++) {
       const frame = this._s.frameOf.get(doc);
       // a window's own document, a popup's, has its own viewport for the
@@ -8378,6 +8602,10 @@ export class DomHost {
               ? topHost._seams.handle
               : undefined))
       ) as (HtmlHandle & Partial<HandleInternals>) | undefined;
+      // the scroll margin reaches the frames and the scroll containers
+      // around the target as far as they are of one origin-domain with it
+      // (3.2.7; WPT's scroll-margin-propagation)
+      if (margin && !this._documentsOfOneDomain(start, parent)) margin = null;
       const at = parentView?.intersectionsOf?.([frame], null, margin)
         ?.targets[0];
       const style = parentView?.computedStyle(frame, null);
@@ -8408,16 +8636,19 @@ export class DomHost {
             px('padding-bottom'),
         ),
       };
-      shown =
-        shown && at.shown && !flat
-          ? meet(
-              meet(
-                { ...shown, x: shown.x + content.x, y: shown.y + content.y },
-                content,
-              ),
-              at.shown,
-            )
-          : null;
+      if (shown) {
+        shown = {
+          ...shown,
+          x: shown.x + content.x,
+          y: shown.y + content.y,
+        };
+        if (at.inside !== undefined) {
+          shown = at.inside && meet(shown, at.inside);
+        } else {
+          shown =
+            at.shown && !flat ? meet(meet(shown, content), at.shown) : null;
+        }
+      }
       ox += content.x;
       oy += content.y;
       if (top) {
@@ -8431,6 +8662,20 @@ export class DomHost {
       doc = parent;
     }
     return '';
+  }
+
+  /** Whether two documents of the page tree are of one origin-domain, in
+   *  whichever realms they run. */
+  private _documentsOfOneDomain(a: Document, b: Document): boolean {
+    if (a === b) return true;
+    const one = this._s.runs.get(a) as DomHost | undefined;
+    const other = this._s.runs.get(b) as DomHost | undefined;
+    if (one && other) return one.sameOriginDomainWith(other);
+    const origin = one?.origin ?? this._originOfDocument(a);
+    return (
+      origin !== 'null' &&
+      origin === (other?.origin ?? this._originOfDocument(b))
+    );
   }
 
   /** Whether what the page hears of its viewport waits: its `resize`, its
@@ -8449,7 +8694,10 @@ export class DomHost {
     const v = this._seams.viewport();
     if (id === 1) {
       const media = this._seams.handle.mediaEnvironment?.() ?? '';
-      return `${v.width} ${v.height} ${v.dpr} ${media}`;
+      // a window no view draws yet is shown at no size: told its opener's, it
+      // heard a `resize` before the host had shown it
+      const size = this._seams.unshown ? '-1 -1' : `${v.width} ${v.height}`;
+      return `${size} ${v.dpr} ${media}`;
     }
     const doc = this._nodes.get(id);
     if (!(doc instanceof Document) || !this._frameOf.has(doc)) return '0 0';
@@ -8697,6 +8945,7 @@ export class DomHost {
    *  page's clock, as a file no player is mounted for does. Where no view
    *  can say, it has. */
   private _hasPlayer(): boolean {
+    if (!this._pagePlays) return false;
     const view = this._seams.handle as
       (HtmlHandle & Partial<HandleInternals>) | null;
     return view?.playsMedia?.() !== false;
@@ -8988,11 +9237,18 @@ export class DomHost {
   /** Whether the document has a WebSocket or a peer connection open
    *  (`ScriptRunner.salvageable`). */
   get connected(): boolean {
-    return (
-      !!this._socketsMade?.open ||
-      !!this._peersMade?.open ||
-      !!this.workers?.connected
-    );
+    return this.socketsOpen || this.heldBeside;
+  }
+
+  /** Whether it has a WebSocket of its own open, which its `pagehide` may
+   *  close (`ScriptRunner.freeze`). */
+  get socketsOpen(): boolean {
+    return !!this._socketsMade?.open;
+  }
+
+  /** Whether a connection but its own WebSockets is open. */
+  get heldBeside(): boolean {
+    return !!this._peersMade?.open || !!this.workers?.connected;
   }
 
   dispose(): void {
@@ -9269,6 +9525,21 @@ export class DomHost {
       if (XML_DOCUMENTS.has(owner)) markXmlDocument(inert, 'application/xml');
     }
     return inert;
+  }
+
+  /** Tell the view of the sheets a tree adopted. */
+  private _tellAdopted(root: ShadowRoot | Document): void {
+    if (root instanceof ShadowRoot) {
+      this._tell(root.host, { type: 'shadowRoot', target: root.host });
+      return;
+    }
+    const el = root.children.find((n): n is Element => n instanceof Element);
+    if (!el) return;
+    this._tell(el, {
+      type: 'attributes',
+      target: el,
+      attributeName: '-rx-adopted',
+    });
   }
 
   /** The document whose constructed sheets a document's trees may adopt:
@@ -11390,7 +11661,7 @@ export class DomHost {
     [
       'style',
       function (op, a, b, c, d) {
-        return declarationValue(this._inlineStyle(this._element(a)), text(b));
+        return readValue(this._inlineStyle(this._element(a)), text(b));
       },
     ],
     [
@@ -11486,7 +11757,7 @@ export class DomHost {
           ? faceDeclarationValue(text(a), text(b))
           : c === 'page'
             ? pageDeclarationValue(text(a), text(b))
-            : declarationValue(text(a), text(b));
+            : readValue(text(a), text(b));
       },
     ],
     [
@@ -11663,10 +11934,11 @@ export class DomHost {
       'keyframeBlock',
       function (op, a, b, c, d) {
         return serializeDeclarations(
-          declarationsIn(text(a)).filter(
-            (x) =>
-              !/^animation(?:-|$)/.test(x.prop) ||
-              /^animation-(?:timing-function|composition)$/.test(x.prop),
+          declarationsIn(
+            text(a),
+            (prop) =>
+              !/^animation(?:-|$)/.test(prop) ||
+              /^animation-(?:timing-function|composition)$/.test(prop),
           ),
         );
       },
@@ -12965,6 +13237,24 @@ export class DomHost {
         return null;
       },
     ],
+    // whether the document is first-party: its storage is its origin's own
+    // (`storageKey`), an opaque origin's being nobody else's
+    [
+      'firstParty',
+      function () {
+        return this.storageKey() === this._origin();
+      },
+    ],
+    [
+      'sharedWorkerRuns',
+      function (op, a, b) {
+        // of the document's own origin, as one it starts is
+        return (
+          this._workerAllowed(text(a), false) &&
+          !!this.workers?.sharedRuns?.(this.storageKey(), text(a), text(b))
+        );
+      },
+    ],
     [
       'workerStart',
       function (op, a, b, c, d) {
@@ -13031,6 +13321,11 @@ export class DomHost {
           source: typeof b === 'string' ? b : null,
           origin: this._origin(),
           storage: this.storageKey(),
+          // whatever the facade says of a third party's
+          ...(init.shared &&
+            this.storageKey() !== this._origin() && {
+              sameSiteCookies: 'none',
+            }),
           secure: this._secureContext(),
           ...(init.shared ? this._mayIsolate() : this._isolationHanded()),
           keySecrets: keySecrets(this._keySecret()),
@@ -13891,25 +14186,25 @@ export class DomHost {
           return null;
         }
         sheet.text = text(b);
-        for (const root of sheet.roots) {
-          this._tell(root.host, { type: 'shadowRoot', target: root.host });
-        }
+        for (const root of sheet.roots) this._tellAdopted(root);
         return null;
       },
     ],
-    // the sheets a shadow root adopted, by those numbers, in order
+    // the sheets a shadow root, or a frame's document, adopted, by those
+    // numbers, in order
     [
       'adoptShadow',
       function (op, a, b, c, d) {
-        const root = this._node(a) as ShadowRoot;
-        for (const sheet of root.adopted) sheet.roots.delete(root);
-        root.adopted = text(b)
+        const root = this._node(a) as ShadowRoot | Document;
+        for (const sheet of adoptedBy(root)) sheet.roots.delete(root);
+        const sheets = text(b)
           ? text(b)
               .split(',')
               .map((id) => this._adoptedSheets.get(Number(id))!)
           : [];
-        for (const sheet of root.adopted) sheet.roots.add(root);
-        this._tell(root.host, { type: 'shadowRoot', target: root.host });
+        setAdoptedBy(root, sheets);
+        for (const sheet of sheets) sheet.roots.add(root);
+        this._tellAdopted(root);
         return null;
       },
     ],
@@ -13918,7 +14213,14 @@ export class DomHost {
     [
       'adoptedCount',
       function (op, a, b, c, d) {
-        return (this._node(a) as ShadowRoot).adopted.length;
+        return adoptedBy(this._node(a) as ShadowRoot | Document).length;
+      },
+    ],
+    // the document whose constructed sheets a node's trees may adopt
+    [
+      'sheetsOf',
+      function (op, a, b, c, d) {
+        return this.idOf(this._sheetsOf(this._ownerOf(this._node(a))));
       },
     ],
     // a sheet's text as rules, for a sheet of the page's own and what a
@@ -15120,7 +15422,7 @@ export class DomHost {
         const element = this._element(a);
         const rect =
           this._handle.elementRect(element) ?? this._foreignRect(element);
-        return rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : '';
+        return rect ? rectText(rect) : '';
       },
     ],
     // each fragment, flat, four numbers a rectangle; '' where the element
@@ -15131,9 +15433,7 @@ export class DomHost {
         this.flush();
         const rects = this._handle.elementRects?.(this._element(a));
         if (!rects || rects.length < 2) return '';
-        return rects
-          .map((r) => `${r.x},${r.y},${r.width},${r.height}`)
-          .join(',');
+        return rects.map((r) => rectText(r)).join(',');
       },
     ],
     // a pseudo-element's box, the edge it names, four numbers or '' where
@@ -15150,7 +15450,7 @@ export class DomHost {
             ? edge
             : 'border',
         );
-        return rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : '';
+        return rect ? rectText(rect) : '';
       },
     ],
     // the axes a scroll of the viewport moves an element on: none for one
@@ -15693,7 +15993,7 @@ export class DomHost {
         const to = this._handle.scrollElementTo(
           el,
           { x, y },
-          d === true,
+          d === true || (d === 'step' && d),
           typeof d === 'number' ? this._element(Math.abs(d)) : null,
           // the target's id negated where the page named the alignment
           typeof d === 'number' && d < 0,
@@ -15718,8 +16018,10 @@ export class DomHost {
         const named = typeof c === 'number' && c < 0;
         // relative where `d` is true, or where it is where the scroll
         // began as the page reads it
-        const relative = d === true || typeof d === 'string';
-        const began = typeof d === 'string' ? d.split(',').map(Number) : null;
+        const step = d === 'step';
+        const relative = step ? 'step' : d === true || typeof d === 'string';
+        const began =
+          typeof d === 'string' && !step ? d.split(',').map(Number) : null;
         const from =
           began && began.every(Number.isFinite)
             ? {
@@ -16449,12 +16751,18 @@ export class DomHost {
       'animation',
       function (op, a, b, c, d) {
         const el = this._element(a);
+        const running = this._animated.get(el) ?? new Set();
+        if (typeof c === 'string') running.add(Number(b));
+        else running.delete(Number(b));
+        if (running.size) this._animated.set(el, running);
+        else this._animated.delete(el);
         this._drawing(el)?.setScriptAnimation(
           el,
           Number(b),
           typeof c === 'string' ? c : null,
           typeof d === 'string' ? d : null,
         );
+        this._holdAnimation(el, Number(b), c, d);
         return null;
       },
     ],
@@ -16881,7 +17189,7 @@ export class DomHost {
           Number(x) || 0,
           Number(y) || 0,
           target,
-          relative === '1',
+          relative === '1' || (relative === '2' && 'step'),
           typeof d === 'number' && d < 0,
         );
         return null;
@@ -18360,6 +18668,34 @@ export class DomHost {
         return this._cacheUsage();
       },
     ],
+    // the script a page's code is in now, which a string it hands a timer is
+    // run as (HTML 8.6, the timer initialization steps' "initiating script")
+    [
+      'initiator',
+      function (op, a, b, c, d) {
+        const at = this.entries?.running ? runningScriptAt() : null;
+        return at?.sourceFile
+          ? (this.entries?.initiatorAt?.(
+              at.sourceFile,
+              at.lineNumber ?? 1,
+              at.columnNumber ?? 1,
+            ) ?? 0)
+          : 0;
+      },
+    ],
+    [
+      'runString',
+      function (op, a, b, c, d) {
+        return (
+          this.entries?.runNested?.(
+            text(a) ?? '',
+            this.url,
+            false,
+            Number(b),
+          ) ?? null
+        );
+      },
+    ],
     [
       'timer',
       function (op, a, b, c, d) {
@@ -18832,6 +19168,24 @@ export class DomHost {
         return this._cspOp(text(a), b, c, d);
       },
     ],
+    // a value for an attribute that is a sink of Trusted Types, on an
+    // element whose document this realm's own is not: held to the policies
+    // of the realm that runs that document (Trusted Types 4.1.3, the node
+    // document's relevant global). What it may be, null where it may not
+    // be set, and true where no realm but this one runs it
+    [
+      'ttElsewhere',
+      function (op, a, b, c, d) {
+        const el = this._node(a);
+        const doc = el && this._ownerOf(el);
+        const other = doc && (this._s.runs.get(doc) as DomHost | undefined);
+        if (!other || other === this) return true;
+        const said = other.csp.requiresTrustedTypes
+          ? other.entries?.call('__ttComply', [text(d), text(b), text(c)])
+          : `=${text(d)}`;
+        return typeof said === 'string' ? said : null;
+      },
+    ],
     // whether this document, or a document of this realm's a page names,
     // may use a policy-controlled feature (`_featureAllowed`)
     // a device's sensors (`sensors.ts`): what one is, the watch the realm
@@ -19155,6 +19509,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         const stand = new Element('video', {});
         this._stands.add(stand);
+        this._pagePlays = a !== false;
         return this.idOf(stand);
       },
     ],
@@ -20672,7 +21027,7 @@ export class DomHost {
     // no namespace is declared for a query, so a prefix makes it none
     const namespaced = qualifiedSelector(selector);
     if (namespaced === null) throw new Error('an undeclared namespace prefix');
-    const qualified = withoutHostArguments(namespaced);
+    const qualified = plainFlags(withoutHostArguments(namespaced));
     const options = {
       ...this._queryOptions(),
       ...(xml && XML_QUERY),
@@ -20692,15 +21047,26 @@ export class DomHost {
         host: (el: Element) => el === host,
       };
     }
+    // a document's `:scope` is its root element (Selectors 4, 6.1), and a
+    // fragment's or a shadow root's no element
+    const context =
+      keeps ||
+      (scope instanceof Document &&
+        !(scope instanceof ShadowRoot) &&
+        !this._isFragment(scope))
+        ? undefined
+        : (scope as Element);
     const compiled = (text: string): ((el: Element) => boolean) =>
       compileHoisted(
-        text,
-        options.pseudos,
+        // every child is an `n`th, one with no parent too, of which
+        // css-select says none is
+        text.replace(EVERY_NTH, ':-rx-any'),
+        { ...options.pseudos, '-rx-any': () => true },
         (one, pseudos) =>
           compile(
             one,
             { ...options, pseudos } as Parameters<typeof compile>[1],
-            keeps ? undefined : (scope as Element),
+            context,
           ) as unknown as (el: Element) => boolean,
         xml,
       );
@@ -21076,10 +21442,37 @@ export class DomHost {
     return view;
   }
 
-  /** A frame's document's view mounted, or the document changed: the view
-   *  no window draws that stood in for it goes (`_viewless`). */
-  dropViewless(doc: Document): void {
+  /** The first and the last view a frame's document was read in that no
+   *  window draws, since a change let each go: what its own view starts
+   *  from (`HtmlViewNode.startsFrom`). */
+  private _standIns = new WeakMap<
+    Document,
+    { first: HtmlHandle; last: HtmlHandle }
+  >();
+
+  /** The document changed: the view no window draws that stood in for its
+   *  own goes, and the next read makes another. */
+  private _viewlessGone(doc: Document): void {
+    const kept = this._viewlessViews.get(doc);
+    if (!kept) return;
     this._viewlessViews.delete(doc);
+    const held = this._standIns.get(doc);
+    if (held) held.last = kept.view;
+    else this._standIns.set(doc, { first: kept.view, last: kept.view });
+  }
+
+  /** A frame's document's view mounted: the view no window draws that stood
+   *  in for it goes (`_viewless`), and it starts from what the reads made of
+   *  the document. */
+  dropViewless(doc: Document, mounted?: HtmlHandle): void {
+    this._viewlessGone(doc);
+    const held = this._standIns.get(doc);
+    this._standIns.delete(doc);
+    if (held) {
+      (mounted as Partial<HandleInternals> | undefined)?.startsFrom?.(
+        held.first === held.last ? [held.first] : [held.first, held.last],
+      );
+    }
   }
 
   /** This realm's `BroadcastChannel`s, compression streams and what it
@@ -21574,7 +21967,7 @@ export class DomHost {
     this._s.foreignChanges += 1;
     // what stood in for a view, which no change reaches, is made again at
     // the next read (`_viewless`)
-    if (this._viewlessViews.size) this._viewlessViews.delete(doc);
+    if (this._viewlessViews.size) this._viewlessGone(doc);
     // no view draws it: where that is because it is shown as a picture, the
     // picture no longer says what the document does
     if (this._xml.has(doc)) this._goLive(doc);
@@ -22452,6 +22845,12 @@ export class DomHost {
   /** Each frame's first `about:blank` document, its initial one (HTML
    *  7.3.1), whose navigations a page's `navigation` tells nothing of. */
   private _initialBlank = new WeakSet<Document>();
+  /** Whether a frame's document is that one still, which no page opened to
+   *  write in: one a view draws on what is behind the frame, whatever
+   *  scheme that is in (csswg-drafts#9624). */
+  isFirstBlank(doc: Document): boolean {
+    return this._initialBlank.has(doc) && !this._openedBlank.has(doc);
+  }
   /** The document whose focused element is hearing its `focusout` and
    *  `blur` as the focus moves on (`dispatch`), which `active` answers the
    *  body for. */
@@ -23105,13 +23504,33 @@ export class DomHost {
         if (clock && clock.hops.length) {
           clock.end = performance.now();
           clock.bytes = response.bytes?.length ?? response.body?.length ?? 0;
-          if (told) {
-            this._markTiming(clock, {
-              name: asked,
-              initiatorType: frame.name,
-              mode: 'navigate',
-            });
-          }
+        }
+        const disposition = dispositionOf(
+          headerOf(response.headers, 'content-disposition'),
+        );
+        // what it says it is, or where it says nothing, `*/*` among it,
+        // what its first bytes are (MIME Sniffing 7): WPT's
+        // a-type.historical serves `text/plain` with a byte order mark as
+        // `*/*`, and a page with no type at all is HTML where it starts as
+        // HTML
+        const type = computedMimeType(
+          response.headers,
+          response.bytes ??
+            new TextEncoder().encode((response.body ?? '').slice(0, 1445)),
+        );
+        // an attachment is a download, and in an `<iframe>` so is what is no
+        // type of document (HTML 7.4.2.3.3, "handle as a download", and
+        // 7.5.1, "loading a document"), which was shown as text
+        const saved =
+          disposition.attachment ||
+          (frame.name === 'iframe' && type === 'application/octet-stream');
+        // a navigation that comes to no document reports no timing
+        if (clock && clock.hops.length && told && !saved) {
+          this._markTiming(clock, {
+            name: asked,
+            initiatorType: frame.name,
+            mode: 'navigate',
+          });
         }
         // where redirects took it is held to the policies too
         if (
@@ -23132,13 +23551,9 @@ export class DomHost {
           this._frameDone(frame);
           return;
         }
-        // nor is an attachment: a download, which the host's to save where
-        // it saves anything (HTML 7.4.2.3.3, "handle as a download"), and the
-        // frame goes on showing what it was
-        const disposition = dispositionOf(
-          headerOf(response.headers, 'content-disposition'),
-        );
-        if (disposition.attachment) {
+        // nor is a download, which is the host's to save where it saves
+        // anything, and the frame goes on showing what it was
+        if (saved) {
           release(response);
           if (!(sandboxed & SB_DOWNLOADS)) {
             this._handle.download?.({
@@ -23161,16 +23576,6 @@ export class DomHost {
           this._frameRefused(frame, response.url || src!, refused, loaded);
           return;
         }
-        // what it says it is, or where it says nothing, `*/*` among it,
-        // what its first bytes are (MIME Sniffing 7): WPT's
-        // a-type.historical serves `text/plain` with a byte order mark as
-        // `*/*`, and a page with no type at all is HTML where it starts as
-        // HTML
-        const type = computedMimeType(
-          response.headers,
-          response.bytes ??
-            new TextEncoder().encode((response.body ?? '').slice(0, 1445)),
-        );
         // an `<object>` that could not be had shows its fallback (HTML
         // 4.8.7), and an `<embed>` holds a document where it is answered
         // one: an image is its picture, and anything else a plugin's, which
@@ -24647,6 +25052,64 @@ export class DomHost {
     for (const frame of [...this._viewsAwaited]) this._awaitView(frame);
   }
 
+  /**
+   * The animations a script gave elements no view draws, in no document yet,
+   * by element and by the animation's number: each as the realm told it, and
+   * when. The realm tells an effect once, so it is kept for the view that
+   * comes to draw the element (`_tellAnimations`).
+   */
+  private readonly _heldAnimations = new WeakMap<
+    Element,
+    Map<number, { effect: string; play: string; at: number }>
+  >();
+  /** How many of them there are, so that an insertion looks for none. */
+  private _animationsHeld = 0;
+
+  /** Keeps an animation for the view that comes to draw its element, or
+   *  lets go of it: one a view draws has been told, and one with no effect
+   *  is over. */
+  private _holdAnimation(
+    el: Element,
+    id: number,
+    effect: unknown,
+    play: unknown,
+  ): void {
+    let held = this._heldAnimations.get(el);
+    if (
+      typeof effect !== 'string' ||
+      typeof play !== 'string' ||
+      this._drawing(el)
+    ) {
+      if (held?.delete(id)) this._animationsHeld -= 1;
+      return;
+    }
+    if (!held) this._heldAnimations.set(el, (held = new Map()));
+    if (!held.has(id)) this._animationsHeld += 1;
+    held.set(id, { effect, play, at: animationClock.now() });
+  }
+
+  /** The animations kept for what was put in, told to the view that draws it
+   *  now, one that plays from where it has come to since. */
+  private _tellAnimations(nodes: readonly AnyNode[]): void {
+    for (const el of DomUtils.findAll(
+      (e) => this._heldAnimations.has(e),
+      nodes as AnyNode[],
+    )) {
+      const view = this._drawing(el);
+      if (!view) continue;
+      for (const [id, { effect, play, at }] of this._heldAnimations.get(el)!) {
+        const [runs, time, rate] = play.split(',');
+        const now =
+          runs === '1'
+            ? Number(time) + (animationClock.now() - at) * Number(rate)
+            : time;
+        view.setScriptAnimation(el, id, effect, `${runs},${now},${rate}`);
+        this._animationsHeld -= 1;
+      }
+      this._heldAnimations.delete(el);
+    }
+  }
+
   /** What a page's script put into its tree, as HTML's post-connection
    *  steps take it (DOM 4.2.3, "insert"), in tree order once all of it is
    *  in: a frame loaded, a script prepared. `innerHTML` and
@@ -24658,6 +25121,7 @@ export class DomHost {
     parent: ParentNode | null = null,
   ): void {
     this._noteAutofocus(nodes, true);
+    if (this._animationsHeld > 0) this._tellAnimations(nodes);
     // a move runs no insertion steps: a script is not prepared, a frame
     // keeps its document, and what blocked rendering still does
     const atSteps = this._selectedAtSteps;
@@ -25970,7 +26434,14 @@ export class DomHost {
     const moves =
       (view as Partial<HandleInternals> | null)?.animatedAround?.(el) ?? null;
     if (used) {
+      // and all of it, where a script animates the element or what it
+      // inherits from: the view alone has its effects
+      const animated = this._scriptAnimates(el);
       for (const key of Object.keys(read)) {
+        if (animated && key in used) {
+          read[key] = used[key];
+          continue;
+        }
         // only where the cascade could not say: a length it resolved is
         // current, where the view's box may be from before a page's seek or
         // resize it has not laid out yet (WPT's css-animations/responsive/
@@ -25985,6 +26456,17 @@ export class DomHost {
       }
     }
     return read;
+  }
+
+  /** The effects of a script's animations by the element each is of, as the
+   *  page's realm numbers them. */
+  private readonly _animated = new WeakMap<Element, Set<number>>();
+
+  private _scriptAnimates(el: Element): boolean {
+    for (let at: AnyNode | null = el; at; at = at.parent) {
+      if (at instanceof Element && this._animated.has(at)) return true;
+    }
+    return false;
   }
 
   /** `_frameStyle`, as the cascade computed it. */
@@ -26035,6 +26517,10 @@ export class DomHost {
       const text = s.name === 'link' ? linkedText(s) : DomUtils.textContent(s);
       return text === null ? [] : [{ text, media, under }];
     });
+    for (const { text } of adoptedBy(doc)) {
+      const under = sheetConditions('');
+      if (under !== false) styles.push({ text, media: '', under });
+    }
     // its viewport is the frame's content box, where the frame is drawn:
     // Acid3's media queries ask a frame of 0 by 0, then of 100 by 100
     const size = this._frameSize(doc);
@@ -26162,8 +26648,9 @@ export class DomHost {
   }
 
   /** The size of a frame's viewport: its element's content box as layout
-   *  used it, in the frame's own CSS pixels, and HTML's default where it is
-   *  in none. Not its rect, which a `zoom` on the frame or around it and a
+   *  used it, in the frame's own CSS pixels, nothing where the frame is
+   *  styled and has no box (`display: none`), and HTML's default where it is
+   *  in no view. Not its rect, which a `zoom` on the frame or around it and a
    *  transform scale: a frame's document is laid out at its CSS size and
    *  drawn zoomed (CSS Viewport 1, 5). */
   private _frameSize(doc: Document): { width: number; height: number } {
@@ -26174,7 +26661,8 @@ export class DomHost {
     const view = this._drawing(frame) ?? this._seams.handle;
     const rect = view.elementRect(frame);
     const style = view.computedStyle(frame, null);
-    if (!rect || !style) return FRAME_SIZE;
+    if (!style) return FRAME_SIZE;
+    if (!rect) return { width: 0, height: 0 };
     const px = (...names: string[]): number =>
       names.reduce(
         (sum, name) => sum + (parseFloat(style[name] ?? '') || 0),
@@ -28986,8 +29474,13 @@ export class DomHost {
    *  document's. */
   private _codecs(): PageCodecs {
     return (this._codecsHeld ??= new PageCodecs((id, kind, said) => {
-      if (!this._disposed) this.entries?.call('__codec', [id, kind, said]);
-    }));
+      this.codecSaid(id, kind, said);
+    }, this._seams.codec));
+  }
+  /** What a codec came to, told to the realm: this process's, or a worker's
+   *  page's process's (`HostSeams.codec`). */
+  codecSaid(id: number, kind: string, said: unknown): void {
+    if (!this._disposed) this.entries?.call('__codec', [id, kind, said]);
   }
   private _crypto: PageCrypto | null = null;
   /** The host's half of `crypto.subtle`, made as it is first asked for: what

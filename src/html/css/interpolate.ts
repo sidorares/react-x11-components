@@ -76,7 +76,7 @@ import { snapBorderWidth } from './values.js';
 import type { Len, Pct } from './values.js';
 import { addPassive, mixPassive } from './passive-mix.js';
 import type { ShapeMix } from './passive-mix.js';
-import { computedShapeOf } from './style.js';
+import { OUTLINE_INSET, computedShapeOf, snapOffset } from './style.js';
 import { shapeOutsideText } from '../computed.js';
 
 /**
@@ -110,10 +110,22 @@ export function interpolateField(
     );
     if (list !== undefined) return list;
   }
+  // and a shorter list of shadows has shadows of nothing for the longer's, at
+  // its end as anywhere (CSS Backgrounds 3, 7.2; WPT's box-shadow-
+  // interpolation and box-shadow-composition)
+  if (key === 'boxShadow' && (q === 0 || q === 1)) {
+    const [from, to] = [a, b] as (readonly BoxShadow[] | null)[];
+    if ((from?.length ?? 0) !== (to?.length ?? 0)) {
+      return interpolateShadows(from, to, q) ?? (q ? b : a);
+    }
+  }
   // a repeatable list is repeated to the length both divide at its ends
   // too, where an animation between two of other lengths is at either
-  if (key === 'backgroundPositions' || key === 'backgroundSizes') {
+  if (key === 'backgroundPositions') {
     return repeatedLists(a, b, (x, y) => mix(x, y, q));
+  }
+  if (key === 'backgroundSizes') {
+    return repeatedLists(a, b, (x, y) => sizeInRange(mix(x, y, q)));
   }
   // a colour that is no legacy sRGB colour, which `colorEnd` hands over
   // as an `oklab()`, runs in Oklab, and is one at either end as well (CSS
@@ -167,6 +179,12 @@ export function interpolateField(
       const to = (b ?? OBLIQUE) as number;
       return clamp(from + (to - from) * q, -90, 90);
     }
+    // a weight is from 1 to 1000, as an easing that overshoots or a sum
+    // takes one (CSS Fonts 4, 2.2.1)
+    case 'fontWeight': {
+      const weight = mix(a, b, q);
+      return typeof weight === 'number' ? clamp(weight, 1, 1000) : weight;
+    }
     case 'visibility':
       // visible all the way between, where either end is, and the nearer
       // end past either and at either: `collapse` as `hidden` does (CSS
@@ -183,6 +201,25 @@ export function interpolateField(
       return typeof a === 'number' && typeof b === 'number'
         ? clamp(a + (b - a) * q, 0, 1)
         : undefined;
+    // snapped as the length it comes to is where it is declared, and
+    // `inset` is no length (csswg-drafts#12906)
+    case 'outlineOffset':
+      if (a === OUTLINE_INSET || b === OUTLINE_INSET) return undefined;
+      return typeof a === 'number' && typeof b === 'number'
+        ? snapOffset(a + (b - a) * q)
+        : undefined;
+    case 'zoom': {
+      // one of nothing or less is `normal`, as every engine has `zoom: 0`
+      // (CSS Viewport 1, 3; WPT's zoom-interpolation)
+      const zoom = mix(a, b, q);
+      return typeof zoom === 'number' && !(zoom > 0) ? 1 : zoom;
+    }
+    case 'fontSizeAdjust': {
+      const adjust = mix(a, b, q) as { value?: unknown } | null | undefined;
+      return adjust && typeof adjust.value === 'number' && adjust.value < 0
+        ? { ...adjust, value: 0 }
+        : adjust;
+    }
     case 'widthSize':
     case 'heightSize':
     case 'minWidthSize':
@@ -205,6 +242,8 @@ export function interpolateField(
     }
     case 'borderImage':
       return interpolateBorderImage(a, b, q);
+    case 'backgroundSize':
+      return sizeInRange(mix(a, b, q));
     case 'columnRule':
     case 'rowRule':
       return interpolateGapRule(
@@ -307,6 +346,18 @@ export function interpolateField(
     return Math.max(AT_LEAST_ONE.has(key) ? 1 : -Infinity, Math.round(value));
   }
   return NOT_NEGATIVE.has(key) ? Math.max(0, value) : value;
+}
+
+/** A background's size no smaller than nothing, as an easing that overshoots
+ *  takes one (CSS Backgrounds 3, 2.9: negative values are invalid; WPT's
+ *  background-size-interpolation). */
+function sizeInRange(size: unknown): unknown {
+  if (!Array.isArray(size)) return size;
+  return size.map((side) =>
+    typeof side === 'number'
+      ? Math.max(0, side)
+      : notBelowNothing('width', side),
+  );
 }
 
 /**
@@ -1093,6 +1144,8 @@ function interpolateRatios(
 }
 
 const DISCRETE_RECORDS = new Set([
+  // what `font`'s longhands that a page reads and nothing draws are set to
+  'fontUnsaidText',
   // `overflow-clip-margin`'s length goes over with its box, as every engine
   // has it (WPT's css-overflow/overflow-no-interpolation, which passed while
   // `getComputedStyle` read the property as nothing)
@@ -1156,6 +1209,16 @@ const NOT_NEGATIVE = new Set([
   // interpolation saw once #2451 had the property compute
   'containIntrinsicWidth',
   'containIntrinsicHeight',
+  // and the rest whose grammars take nothing below it: `border-spacing`
+  // ran from 0px to 20px at -0.3 to -6px, which drew a table's cells over
+  // one another (WPT's border-spacing-interpolation)
+  'borderSpacing',
+  'borderSpacingY',
+  'scrollPaddingTop',
+  'scrollPaddingRight',
+  'scrollPaddingBottom',
+  'scrollPaddingLeft',
+  'shapeMargin',
 ]);
 
 /**

@@ -454,6 +454,10 @@ seams.broadcast = (op, id, origin, name, message) => {
   });
 };
 
+/** The platform's video codecs, which are the app's: a worker's `VideoDecoder`
+ *  of H.264 is its page process's (`codecs.ts`). */
+seams.codec = (op) => tell({ kind: 'codec', op });
+
 /** A service worker's `cookieStore`, through the jar the page process holds
  *  (`PageWorkersSeams.cookie`): each op is asked there and slept on, since a
  *  read answers at once. Only a service worker has one (Cookie Store API,
@@ -779,7 +783,10 @@ const OWN_SCRIPT = {
     : init.shared
       ? 'sharedworker'
       : 'worker',
-  mode: init.type === 'module' ? 'cors' : 'same-origin',
+  // a module's as much as a classic script's, a top-level module of a
+  // worker's destination (HTML 8.1.4.2, "fetch a single module script")
+  mode: 'same-origin',
+  module: init.type === 'module',
   // a module worker's own script with the credentials its options name
   ...(init.type === 'module' && init.credentials
     ? { credentials: init.credentials }
@@ -1109,6 +1116,8 @@ port.on('message', (m: ToWorker) => {
     followPage();
   } else if (m.kind === 'lock') {
     engine.call(m.stolen ? '__lockStolen' : '__lockGranted', [m.id]);
+  } else if (m.kind === 'codec') {
+    host.codecSaid(m.id, m.said, m.what);
   } else if (m.kind === 'bc') {
     // a worker whose closing flag is set hears nothing (HTML 9.5.1)
     if (closing) return;

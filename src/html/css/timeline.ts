@@ -44,6 +44,7 @@ import type { ScriptSampling } from './scripted.js';
 import {
   INHERITED,
   animatedFields,
+  READ_ALONE,
   maskFrom,
   maskListOf,
   transitionedFields,
@@ -2765,6 +2766,7 @@ function transitionFields(
               physicalNames(name, rtl, mode)?.flatMap(
                 (physical) => transitionedFields(physical) ?? [],
               ) ??
+              (READ_ALONE.has(name) ? ['fontUnsaidText'] : null) ??
               transitionedFields(name) ??
               passiveFields(name)
             ).filter((f) => !SPACING_PARTS.has(f) && !POSITION_MIRRORS.has(f));

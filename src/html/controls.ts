@@ -49,7 +49,7 @@ import type {
 } from './date-fields.js';
 import { browserSystemColor, fadeColor, rgbaOf } from './css/color.js';
 import { cursorKeyword, inkColor, parseColor, resolve } from './css/values.js';
-import { CONTAIN_SIZE, verticalMode } from './css/style.js';
+import { drawnShadows, CONTAIN_SIZE, verticalMode } from './css/style.js';
 import type { ComputedStyle } from './css/style.js';
 import type { WidgetPart } from './css/cascade.js';
 import { invert, matrixOf } from './css/transform.js';
@@ -57,9 +57,9 @@ import { heldBack, heldShift, placedMatrix } from './layout/block.js';
 import type { Box, BoxTree, ReplacedKind } from './layout/boxes.js';
 import { transformText } from './layout/boxes.js';
 import {
-  lineHeightMultiplier,
   lineHeightOf,
   naturalLineHeight,
+  widgetLineHeight,
 } from './layout/inline.js';
 import {
   FRAME_ROOTS,
@@ -177,6 +177,9 @@ export interface ControlRect {
    * palette's accent.
    */
   accent?: string;
+  /** A text field's caret, where its element's `caret-color` names a colour.
+   *  Missing for `auto`. */
+  caret?: string;
   /**
    * What the pointer shows over it: the element's computed `cursor`, as a
    * keyword (`shownCursor`). A widget is a node of core's that names its
@@ -333,11 +336,12 @@ export interface BareField {
   /**
    * A `<textarea>`'s: the multiple of its font's natural line its
    * `line-height` comes to, as the document's own text is set at it
-   * (`lineHeightMultiplier`), handed to the widget as its `lineHeight`.
+   * (`widgetLineHeight`), handed to the widget as its `lineHeight`.
    * A code editor lays its field over the `<pre>` it highlights, the two
    * in one `line-height`, and the field's caret and selection are on the
-   * `<pre>`'s lines only where its lines are as far apart. Missing at
-   * `normal`, the font's own.
+   * `<pre>`'s lines only where its lines are as far apart. Missing where
+   * that is the font's own, as `normal` is where the document's lines are
+   * not measured in whole pixels.
    */
   lineHeight?: number;
   /** @deprecated The rect's own `fontFamily`, which every rect carries. */
@@ -461,6 +465,9 @@ export function controlRectsOf(
       fontSize: box.style.fontSize,
       colorScheme: box.style.colorScheme,
       ...(accentOf(box.style) && { accent: accentOf(box.style)! }),
+      ...(box.style.caretColor !== null && {
+        caret: inkColor(box.style.caretColor, box.style.color),
+      }),
       cursor: shownCursor(box.style.cursor, box.replaced),
       ...(passedOver(box, inert) && { passedOver: true as const }),
       ...((box.replaced === 'input' || box.replaced === 'textarea') &&
@@ -595,10 +602,7 @@ export function controlRectsOf(
           fill: inkColor(box.style.textFillColor, box.style.color),
         }),
         ...(box.replaced === 'textarea' &&
-          fonts &&
-          box.style.lineHeight !== 'normal' && {
-            lineHeight: lineHeightMultiplier(fonts, box.style),
-          }),
+          fonts && { lineHeight: widgetLineHeight(fonts, box.style) }),
         fontFamily: box.style.fontFamily,
         fontSize: box.style.fontSize,
         ...(box.replaced === 'select' && {
@@ -739,7 +743,7 @@ function rangePart(style: ComputedStyle, scale: number): RangePart {
   const height = px(style.height);
   // a share of the box, the round thumb's `50%`, which a slot has no word for
   const round = typeof radius === 'object' && radius.pct >= 50;
-  const shadow = style.boxShadow?.find((s) => !s.inset);
+  const shadow = drawnShadows(style.boxShadow)?.find((s) => !s.inset);
   // a `transform: translateY()` moves a thumb after Blink has put it at the
   // track's top, as its `margin-top` does, which is how a page centres one
   // (`translateY(calc(-50% + track / 2))`): percentages are of its own box
