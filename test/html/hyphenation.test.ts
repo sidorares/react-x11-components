@@ -79,7 +79,10 @@ metric(
         '<div id="soft" lang="en">regulat&shy;ion</div>' +
         // a word an element runs through, and one that is not `auto`
         '<div id="part" lang="en">reg<b>ulation</b> <i style="hyphens:none">regulation</i></div>' +
-        '<div id="fits" lang="en" style="width:10ch">regulation</div>',
+        '<div id="fits" lang="en" style="width:10ch">regulation</div>' +
+        // small capitals of more characters than their letter, whose word
+        // is broken after them
+        '<div id="caps" lang="de" style="font-variant:small-caps;width:130px">Straßenbahn</div>',
       600,
     );
     const el = view(node);
@@ -114,6 +117,11 @@ metric(
     const [after] = el.textRangeRects(at, at + 1);
     assert.ok(after.y > before.y, 'on the next line');
     assert.ok(Math.abs(after.x - linesOf(el, 'en')[1].x) < 1, 'at its start');
+    const caps = drawnText(el).indexOf('bahn');
+    const [n] = el.textRangeRects(caps - 1, caps);
+    const [b] = el.textRangeRects(caps, caps + 1);
+    assert.ok(b.y > n.y, 'and after an SS that is one letter of the text');
+    assert.ok(Math.abs(b.x - linesOf(el, 'caps')[1].x) < 1);
   },
 );
 

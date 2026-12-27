@@ -1502,3 +1502,33 @@ metric(
     assert.deepStrictEqual(asked, ['https://example.test/drawn.woff']);
   },
 );
+
+metric(
+  'a letter whose capital is more characters is a synthesized small capital written out as those, each spaced as a letter',
+  async () => {
+    // WPT's css-fonts/small-caps-letter-spacing-001 and -002: the letter was
+    // left lower-case at full size, as no offset of the text could move
+    const at = async (text: string, last: number) => {
+      const { node } = await render(
+        '<style>p { font: 20px sans-serif; letter-spacing: 10px;' +
+          ' font-variant: small-caps; margin: 0 }' +
+          ' b { display: inline-block; width: 5px }</style>' +
+          `<p id="float" style="float: left">${text}</p>` +
+          `<p style="clear: both">${text}<b id="after"></b></p>` +
+          `<p id="narrow" style="width: 150px">${text} ${text}</p>`,
+        300,
+      );
+      const out = {
+        width: boxOf(view(node), 'float').width,
+        after: boxOf(view(node), 'after').x,
+        height: boxOf(view(node), 'narrow').height,
+        // where the caret is drawn before the word's last letter
+        caret: view(node).textCaretRect(last)!.x,
+      };
+      cleanup();
+      return out;
+    };
+    assert.deepStrictEqual(await at('Straße', 5), await at('Strasse', 6));
+    assert.deepStrictEqual(await at('Oﬃce', 3), await at('Office', 5));
+  },
+);

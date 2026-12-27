@@ -1306,6 +1306,42 @@ metric(
 );
 
 metric(
+  'Selection.modify by a line passes generated content over, and before a <br> after a text’s own line feed is in that text',
+  async () => {
+    // a list whose markers are its items' ::before had nowhere in it for a
+    // caret to go down to (WPT's selection/caret/move-around-generated-content),
+    // and after a line feed a <pre> has of its own a caret was before the
+    // <br> (selection/modify)
+    const page = await scriptedPage(
+      '<style>li { list-style: none } ul { margin: 0; padding: 0 }' +
+        ' li::before { content: "*\\00a0"; display: inline-block }</style>' +
+        '<div style="font: 16px/20px monospace">' +
+        '<p id="a">abcdefgh</p><ul><li>one</li><li><br></li><li>three</li></ul>' +
+        '<pre id="pre">foo\n<br>\nbar</pre>' +
+        '<div contenteditable id="h"><p><br></p><p><i contenteditable="false">no</i>b</p></div>' +
+        '</div><script>' +
+        'var s = getSelection(), r = [];' +
+        'function at() { var n = s.focusNode; return (n.nodeType === 3 ? JSON.stringify(n.data) : n.nodeName) + ":" + s.focusOffset; }' +
+        's.collapse(document.getElementById("a").firstChild, 0);' +
+        'for (var i = 0; i < 3; i++) { s.modify("move", "forward", "line"); r.push(at()); }' +
+        's.collapse(document.getElementById("pre"), 2);' +
+        's.modify("move", "backward", "character"); r.push(at());' +
+        // and from in a <br>, where a page may put it, before what is not
+        // editable and then after it, as one thing
+        // (caret/move-around-contenteditable-false)
+        's.collapse(document.querySelector("#h br"), 0);' +
+        'for (i = 0; i < 2; i++) { s.modify("move", "forward", "character"); r.push(at()); }' +
+        'console.log("past " + r.join(" "));' +
+        '</script>',
+    );
+    assert.strictEqual(
+      await page.until('past'),
+      '"one":0 LI:0 "three":0 "foo\\n":4 P:0 "b":0',
+    );
+  },
+);
+
+metric(
   'Selection.modify stops a word at the end of its block, puts a letter past a block at the next one, and a press or a move past the end of a wrapped line stays on it',
   async () => {
     // two blocks' texts meet with nothing between them, so `abc` and `def`

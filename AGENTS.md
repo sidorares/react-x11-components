@@ -6066,6 +6066,18 @@ A text field's keys are its own, a `contenteditable` on it or around it
 whatever (`editForKey`): taken for an editing host's, they were put in the
 field as children, where every engine's widget edits its value.
 
+**An edit is of a document, which the realm that makes it need not be of**
+(`editDocument`, `editSelection`, `editingOf`, `editingAt`). A frame's
+document with no realm of its own is this realm's to edit, which is how TinyMCE
+and its kin work: a document written into an `<iframe>`, the page running its
+commands and hearing its keys. So the commands, their state and the steps to
+undo are by document, and the section on editing in the facade reads
+`editDocument` and `editSelection`, never `document` and `selection`:
+**anything new there that names either edits the page where the user is typing
+in a frame**, and anything new that edits for a target goes in through
+`editingAt`. Its caret is drawn by the frame's view (`_frameCarets`), and a
+mouse's event is told in its target's own viewport (`viewportOf`).
+
 **`execCommand` is the editing specification's reference implementation,
 ported, and it asks the page nothing the page could see** (`scripts/editing.ts`,
 source text `installDom` makes the first time a page asks about a command).
@@ -6157,7 +6169,7 @@ selected by, which WPT's editing tests ask, so `addRange` and `collapse` ask
 whether the document is the node's shadow-including root, where they asked
 for its root. A frame's
 document that has no realm of its own has a selection of its own, which its
-window and its document answer, and no host draws: the frame's window had
+window and its document answer, and the frame's view draws: the frame's window had
 the page's, which took no range of the frame's document. And a `Range` a
 same-origin frame's realm made is of no class here, its nodes that realm's,
 so `addRange` takes it at its points into one of this realm's. Three things
@@ -11241,6 +11253,14 @@ A page's `font-variation-settings` is the run's own `variations` from the start 
 Where a face of the document's has a point of its own, the page's axes go over it (`overSetting`), as CSS Fonts 4, 7.7 applies them last, and the pair is one object too.
 So **anything new that sets a run's `variations` keeps it an object a value**, as both of these do, or a paragraph is set a run a word.
 
+**A face that came too late for its `font-display` has loaded, and sets no
+text** (`Face.late`, `SWAP_MS`, CSS Fonts 4, 4.9.1). `optional` has a tenth of
+a second from when a style first wants the face, and `fallback` three seconds
+more, both kept by the face's key for the document's life, since any change
+to its sheets makes its faces anew and finds the file registered. So
+**anything new that asks whether a face sets text asks `isReady`**, never its
+`state`, which is what `document.fonts` tells a page of.
+
 **A face's rule sets its size and its lines, in the same layer.**
 `size-adjust` scales the run's size there, and `layout/axes.ts` answers
 `match` with a face whose metrics are the rule's — its own at the scaled
@@ -14434,6 +14454,16 @@ does. A height's limit of a keyword is the content's, which only
 `finishHeight` has, so `clampHeight` is handed it there and answers without
 that limit everywhere else.
 
+**A clip goes inside a group that holds something it does not cut**
+(`escapedFrom`, `PaintOptions.within`). An opacity, a mask, a `clip-path` and a
+blend are of all an element holds, and an overflow clip only of what is in it
+by its containing block, so where a box in the group is positioned from outside
+the clip, the clip is pushed around what the group holds (`paintWithin`) and not
+around the group: pushed around it, the box was painted once the clip had ended,
+at full strength, or was cut by it. **Anything new that makes a box a group
+which is no containing block joins `grouped`**, and one with such a box in it
+goes on no layer (`holdsUncut`), whose clip would cut it.
+
 **An inline element's opacity is in the colours its text is set in.**
 What an inline box holds is drawn on its block's lines, and a paragraph's
 text is one batch of glyphs, so the fade of the inline boxes around a run
@@ -14446,6 +14476,13 @@ and all, and re-inks every run under an inline box whose opacity changed
 is on the lines is faded where it is painted (`inlineFade`), and none of
 it may be text faded through the context's alpha, which ntk's glyphs do
 not take (`fadesGlyphs`).
+One with a ground under its text, its own or an inline box's in it, is a group
+instead (`groupFades`):
+laid out apart (`laidApart`), painted as a layer onto a surface
+(`paintFadedLines`), and what is in it kept at full strength by `inlineFade`.
+**What turns `laidApart` for an inline box is no restyle in place**, since only
+a layout sets its text apart: its own style, and in a faded box the ground of
+one inside it.
 
 **An inline element's filter is run over what it has on its lines, and lent
 to what stands outside them** (`paintApart`, `lendFilter`). Its text is laid

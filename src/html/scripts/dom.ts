@@ -616,6 +616,7 @@ export function installDom(
     'shadowHost',
     'shadowFlags',
     'assignedSlot',
+    'unslotted',
     'assignedNodes',
     'shadowMode',
     'shadowDelegates',
@@ -11388,14 +11389,14 @@ export function installDom(
     wrap: (id) => wrap(id),
     viewOf: (target) => viewOf(target),
     document: () => document,
-    scrolled: () => viewport(),
+    scrolled: (target) => viewportOf(target ? wrap(target) : null),
     treeEpoch: () => treeEpoch,
     rawHeard: () => rawUpdateHeard,
     secure: () => call('secureContext') === true,
     disabled: (el) => mouseBarred(el),
     lightDismiss: (type, to, x, y) => lightDismiss(type, to, x, y),
     editForPress: (to, x, y, button, extend) =>
-      editForPress(to, x, y, button, extend),
+      editingAt(to, () => editForPress(to, x, y, button, extend)),
     hit: (doc, x, y) => hitAt(x, y, doc),
   });
   /** Whether a page listens for `pointerrawupdate`, which is only made
@@ -13072,7 +13073,9 @@ export function installDom(
     roots: readonly Any[] = [],
   ): [Any, number] | null => {
     if (doc !== document && !windowOfDocument(doc)) return null;
-    const at = String(call('textAt', x, y, range ? 'range' : ''));
+    const at = String(
+      call('textAt', x, y, range ? 'range' : '', pointDocumentId(doc)),
+    );
     if (!at) return null;
     const [id, said] = at.split(',');
     let node = wrap(Number(id));
@@ -38211,7 +38214,7 @@ export function installDom(
       const value = str(v).toLowerCase();
       if (value === 'on' && !this._designMode) {
         this._designMode = true;
-        if (this === document) selection.collapse(this, 0);
+        if (editsIn(this)) selectionOf(this).collapse(this, 0);
       } else if (value === 'off') this._designMode = false;
     }
     getElementById(id: Any): Any {
@@ -38224,30 +38227,41 @@ export function installDom(
       if (name === 'inserthtml') {
         value = trustedString(value, 'TrustedHTML', 'Document execCommand');
       }
-      if (CLIPBOARD_COMMANDS.has(name)) return clipboardCommand(name);
-      const field = fieldFor(name);
-      if (field) return fieldCommand(field, name, str(value));
-      return editingCommand(this, name, str(value));
+      const text = str(value);
+      return editingOf(this, () => {
+        if (CLIPBOARD_COMMANDS.has(name)) return clipboardCommand(name);
+        const field = fieldFor(name);
+        if (field) return fieldCommand(field, name, text);
+        return editingCommand(name, text);
+      });
     }
     queryCommandEnabled(id: Any): boolean {
       htmlCommands(this, 'queryCommandEnabled');
       const name = commandName(id);
-      if (CLIPBOARD_COMMANDS.has(name)) return commandEnabled(name);
-      const field = fieldFor(name);
-      if (field) return fieldCommandEnabled(name, field);
-      return askEditing(this, 'queryCommandEnabled', name, false);
+      return editingOf(this, () => {
+        if (CLIPBOARD_COMMANDS.has(name)) return commandEnabled(name);
+        const field = fieldFor(name);
+        if (field) return fieldCommandEnabled(name, field);
+        return askEditing('queryCommandEnabled', name, false);
+      });
     }
     queryCommandIndeterm(id: Any): boolean {
       htmlCommands(this, 'queryCommandIndeterm');
       const name = commandName(id);
-      if (commandField()) return false;
-      return askEditing(this, 'queryCommandIndeterm', name, false);
+      return editingOf(this, () =>
+        commandField()
+          ? false
+          : askEditing('queryCommandIndeterm', name, false),
+      );
     }
     queryCommandState(id: Any): boolean {
       htmlCommands(this, 'queryCommandState');
       const name = commandName(id);
-      if (!DOCUMENT_COMMANDS.has(name) && commandField()) return false;
-      return askEditing(this, 'queryCommandState', name, false);
+      return editingOf(this, () =>
+        !DOCUMENT_COMMANDS.has(name) && commandField()
+          ? false
+          : askEditing('queryCommandState', name, false),
+      );
     }
     queryCommandSupported(id: Any): boolean {
       htmlCommands(this, 'queryCommandSupported');
@@ -38259,8 +38273,11 @@ export function installDom(
     queryCommandValue(id: Any): string {
       htmlCommands(this, 'queryCommandValue');
       const name = commandName(id);
-      if (!DOCUMENT_COMMANDS.has(name) && commandField()) return '';
-      return askEditing(this, 'queryCommandValue', name, '');
+      return editingOf(this, () =>
+        !DOCUMENT_COMMANDS.has(name) && commandField()
+          ? ''
+          : askEditing('queryCommandValue', name, ''),
+      );
     }
     getElementsByName(name: Any): Any {
       // the HTML elements alone, whatever a `<math>` or an `<svg>` names
@@ -42313,6 +42330,36 @@ export function installDom(
   ]) {
     Object.defineProperty(Document.prototype, name, { enumerable: true });
   }
+  // operations as Web IDL has them: enumerable, held to what they are called
+  // on and then to how many arguments (3.7.7)
+  for (const [Interface, name, n] of [
+    [Document, 'getSelection', 0],
+    [Element, 'setPointerCapture', 1],
+    [Element, 'releasePointerCapture', 1],
+    [Element, 'hasPointerCapture', 1],
+  ] as [Any, string, number][]) {
+    const own = Interface.prototype[name];
+    const value = {
+      [name](this: Any, ...args: Any[]): Any {
+        if (!(this instanceof Interface)) {
+          throw new TypeError(
+            `Failed to execute '${name}' on '${Interface.name}': Illegal invocation`,
+          );
+        }
+        if (args.length < n) {
+          throw new TypeError(
+            `Failed to execute '${name}' on '${Interface.name}': ${n} argument required, but only 0 present.`,
+          );
+        }
+        return reflectApply(own, this, args);
+      },
+    }[name];
+    Object.defineProperty(value, 'length', { value: n });
+    Object.defineProperty(Interface.prototype, name, {
+      value,
+      enumerable: true,
+    });
+  }
   Object.defineProperty(Element.prototype, 'requestPointerLock', {
     enumerable: true,
   });
@@ -43376,6 +43423,15 @@ export function installDom(
       originX: 0,
       originY: 0,
     };
+  };
+  /** The viewport a mouse's event at `target` is told in: its document's,
+   *  a frame's where this realm runs it, as its point in the page is the
+   *  frame's page's. */
+  const viewportOf = (target: Any): { scrollX: number; scrollY: number } => {
+    const doc = target?.nodeType === 9 ? target : target?.ownerDocument;
+    return doc && doc !== document && doc.defaultView
+      ? frameViewport(doc)
+      : viewport();
   };
   /** `scrollX` as a page reads it: from the viewport's scroll origin, which
    *  is past the left of what the pane scrolls where the document spills
@@ -67557,6 +67613,36 @@ export function installDom(
     _holds(node: Any): boolean {
       return node.getRootNode({ composed: true }) === this._doc;
     }
+    /** What the reader selected in a shadow tree, as the page is told of it:
+     *  at its host's place in the document's own tree, as Chromium and
+     *  WebKit have it, so that no node of the shadow tree is handed out. */
+    _outside: Any = null;
+    _hostPlace(node: Any, offset: number): [Any, number] {
+      for (;;) {
+        const root = node.getRootNode();
+        const parent = root instanceof ShadowRoot ? root.host.parentNode : null;
+        if (!parent) return [node, offset];
+        offset = Array.prototype.indexOf.call(parent.childNodes, root.host);
+        node = parent;
+      }
+    }
+    /** The selection's focus or its anchor, which a move goes on from: where
+     *  it is in a shadow tree, though the page reads it at the host. */
+    _end(focus: boolean): [Any, number] {
+      const range = this._range;
+      if (!range) return [null, 0];
+      const last = this._backward !== focus;
+      const own = this._outside && this._composedPoints();
+      if (own) return last ? [own[2], own[3]] : [own[0], own[1]];
+      return last
+        ? [range.endContainer, range.endOffset]
+        : [range.startContainer, range.startOffset];
+    }
+    /** The range a page reads: `_range`, or its host's place. */
+    get _shown(): Any {
+      const range = this._range;
+      return range ? (this._outside ?? range) : null;
+    }
     /** The range, with the reader's selection taken in first where they
      *  selected something since this realm last heard of it or set it: a
      *  press and a drag in the document select, and the page's selection
@@ -67595,6 +67681,18 @@ export function installDom(
       selectionInField.delete(this._doc);
       // what the reader selected may run from one tree into another
       this._setComposed(range, [wrap(sc), so, wrap(ec), eo]);
+      // but in an editing host, whose edits are made at the selection
+      const [start, startAt] = this._hostPlace(wrap(sc), so);
+      const [end, endAt] = this._hostPlace(wrap(ec), eo);
+      this._outside = null;
+      if (
+        (start !== wrap(sc) || end !== wrap(ec)) &&
+        !editingHostOf(range.startContainer)
+      ) {
+        this._outside = document.createRange();
+        this._outside.setStart(start, startAt);
+        this._outside.setEnd(end, endAt);
+      }
       this._backward = way === 'backward';
       this._aimless = way === 'none';
       this._changed();
@@ -67656,6 +67754,7 @@ export function installDom(
             wasComposed[2] === points[2] &&
             wasComposed[3] === points[3]));
       this._kept = range;
+      this._outside = null;
       this._backward = backward;
       this._aimless = false;
       if (field && showsSelectedText(field)) {
@@ -67664,8 +67763,8 @@ export function installDom(
       if (range && points) this._setComposed(range, points);
       if (!same && field) tellFieldSelection(field);
       else if (!same) this._changed();
-      // a frame's document's is the realm's to keep, and no host's to draw
-      if (this._doc !== document) return;
+      // a frame's document's is drawn by the frame's own view
+      const frame = this._doc === document ? 0 : this._doc._id;
       // and drawn as the reader's is, from the composed range, where both
       // its points are in the document or a shadow tree of it, from one
       // tree into another as much as in one; a caret is no selection of the
@@ -67685,10 +67784,11 @@ export function installDom(
               points![3],
             ])
           : '',
+        frame,
       );
       // and the range itself, live, which the host draws a caret at where
       // it is collapsed in an editing host that has the focus
-      call('documentCaret', range ? range._id : 0);
+      call('documentCaret', range ? range._id : 0, frame);
       // a selection a script puts in an editing host focuses it, as Chrome
       // and Firefox have it, the same selection as before as well (WPT's
       // selection/contenteditable/collapse), but for one an editing
@@ -67702,9 +67802,13 @@ export function installDom(
           editingHostOf(points[2]) === host &&
           host.nodeType === 1 &&
           host.isConnected &&
+          // in a frame only where its window has the focus, as Chromium has
+          // it: a script that sets a selection there takes the focus from
+          // nothing outside it
+          (!frame || this._doc.hasFocus()) &&
           // the host's own answer, since a body that has not got the focus
           // reads as what has it where nothing does (`focusedIn`)
-          Number(call('active')) !== host._id
+          Number(call('active', frame || undefined)) !== host._id
         ) {
           host.focus({ preventScroll: true });
         }
@@ -67714,26 +67818,26 @@ export function installDom(
       return this._range ? 1 : 0;
     }
     get anchorNode(): Any {
-      const r = this._range;
+      const r = this._shown;
       return r ? (this._backward ? r.endContainer : r.startContainer) : null;
     }
     get anchorOffset(): number {
-      const r = this._range;
+      const r = this._shown;
       return r ? (this._backward ? r.endOffset : r.startOffset) : 0;
     }
     get focusNode(): Any {
-      const r = this._range;
+      const r = this._shown;
       return r ? (this._backward ? r.startContainer : r.endContainer) : null;
     }
     get focusOffset(): number {
-      const r = this._range;
+      const r = this._shown;
       return r ? (this._backward ? r.startOffset : r.endOffset) : 0;
     }
     get isCollapsed(): boolean {
-      return !this._range || this._range.collapsed;
+      return !this._range || this._shown.collapsed;
     }
     get type(): string {
-      return !this._range ? 'None' : this._range.collapsed ? 'Caret' : 'Range';
+      return !this._range ? 'None' : this._shown.collapsed ? 'Caret' : 'Range';
     }
     get direction(): string {
       // the composed range's, which is not collapsed where the range,
@@ -67756,7 +67860,7 @@ export function installDom(
           'IndexSizeError',
         );
       }
-      return this._range;
+      return this._shown;
     }
     /** The composed range as a static range, each point in a shadow tree
      *  the page did not hand in taken to its host's tree: the start before
@@ -67832,7 +67936,12 @@ export function installDom(
       this._set(here, false, null, true);
     }
     removeRange(range: Any): void {
-      if (range !== this._range) {
+      if (!(range instanceof Range) && !range?.startContainer) {
+        throw new TypeError(
+          "Failed to execute 'removeRange' on 'Selection': parameter 1 is not of type 'Range'.",
+        );
+      }
+      if (range !== this._shown) {
         throw new DOMException('The range is not selected.', 'NotFoundError');
       }
       this.removeAllRanges();
@@ -67877,7 +67986,8 @@ export function installDom(
         throw new DOMException('There is no selection.', 'InvalidStateError');
       }
       if (!this._holds(node)) return;
-      this.setBaseAndExtent(this.anchorNode, this.anchorOffset, node, offset);
+      const [anchor, at] = this._end(false);
+      this.setBaseAndExtent(anchor, at, node, offset);
     }
     setBaseAndExtent(
       anchor: Any,
@@ -67926,6 +68036,8 @@ export function installDom(
     containsNode(node: Any, partly: Any = false): boolean {
       const r = this._range;
       if (!r || node.getRootNode() !== this._doc) return false;
+      // what no slot takes is nowhere in what is drawn, and selected nowhere
+      if (call('unslotted', idOf(node)) === true) return false;
       if (partly) return r.intersectsNode(node);
       const parent = node.parentNode;
       if (!parent) return false;
@@ -67941,7 +68053,7 @@ export function installDom(
      *  in; a sentence, or a paragraph's or the document's boundary, moves
      *  nothing here. */
     modify(alter: Any, direction: Any, granularity: Any): void {
-      const node = this.focusNode;
+      const [node, offset] = this._end(true);
       const unit = String(granularity).toLowerCase();
       if (
         !node ||
@@ -67960,7 +68072,7 @@ export function installDom(
       const moved = call(
         'movePoint',
         idOf(node),
-        this.focusOffset,
+        offset,
         unit,
         JSON.stringify([way, host ? idOf(host) : 0]),
       );
@@ -67975,7 +68087,7 @@ export function installDom(
       if (node.nodeType !== 3 || unit !== 'character') return;
       const to = Math.max(
         0,
-        Math.min(node.data.length, this.focusOffset + (back ? -1 : 1)),
+        Math.min(node.data.length, offset + (back ? -1 : 1)),
       );
       if (extend) this.extend(node, to);
       else this.collapse(node, to);
@@ -68118,7 +68230,7 @@ export function installDom(
   const caretForFocus = (el: Any): void => {
     if (editingHostOf(el) !== el) return;
     caretPut = el;
-    const r = selection._range;
+    const r = selectionOf(el.ownerDocument)._range;
     if (!r || !el.contains(r.startContainer)) caretAtStart(el);
   };
   /** The host whose focus has had its caret put, until `focus()` returns. */
@@ -68129,6 +68241,7 @@ export function installDom(
    *  caret goes into, a control or what is not editable, where that comes
    *  first. At the host's own start where it holds none of them. */
   const caretAtStart = (host: Any): void => {
+    const selection = selectionOf(host.ownerDocument);
     const stop = (el: Any): boolean =>
       !el.isContentEditable || EDIT_ATOMS.has(el.localName);
     const find = (node: Any): boolean => {
@@ -68213,10 +68326,37 @@ export function installDom(
   // the keys it has a command for and reads every other change back from
   // the DOM it sees made, through its `MutationObserver`.
 
-  /** The editing host an element is in, or null. */
+  /** The document an edit is made in, and its selection: this realm's own,
+   *  or one a frame shows that has no realm of its own, whose commands and
+   *  keys are run here (`editingOf`). */
+  let editDocument: Any = document;
+  let editSelection: Any = selection;
+  /** Whether what a user or a command edits in `doc` is this realm's to do:
+   *  its own document, or one a window of this realm shows. */
+  const editsIn = (doc: Any): boolean => doc === document || !!doc?.defaultView;
+  /** `run`, with every edit it makes, in `doc`. */
+  const editingOf = <T>(doc: Any, run: () => T): T => {
+    const was = editDocument;
+    const wasSelection = editSelection;
+    editDocument = doc;
+    editSelection = selectionOf(doc);
+    try {
+      return run();
+    } finally {
+      editDocument = was;
+      editSelection = wasSelection;
+    }
+  };
+  /** `run` in the document `at` is in, this realm's own where it is in none
+   *  a window shows. */
+  const editingAt = <T>(at: Any, run: () => T): T => {
+    const doc = at?.nodeType === 9 ? at : at?.ownerDocument;
+    return editingOf(doc && editsIn(doc) ? doc : document, run);
+  };
   /** How many editing commands are running: the selection they set is
    *  theirs, and focuses no editing host (`Selection._set`). */
   let commandsRunning = 0;
+  /** The editing host an element is in, or null. */
   const editingHostOf = (node: Any): Any => {
     for (let at = node; at; at = at.parentNode) {
       if (at.nodeType !== 1) continue;
@@ -68260,13 +68400,13 @@ export function installDom(
    *  there is none: a page that took every range away has no edit made, in
    *  any browser. */
   const editRange = (host: Any): Any => {
-    const r = selection._range;
+    const r = editSelection._range;
     if (!r) return null;
     if (host.contains(r.startContainer) && host.contains(r.endContainer)) {
       return r;
     }
-    selection.collapse(host, 0);
-    return selection._range;
+    editSelection.collapse(host, 0);
+    return editSelection._range;
   };
 
   /** The text node a collapsed boundary point is at the end of, or the
@@ -68277,7 +68417,7 @@ export function installDom(
     if (before?.nodeType === 3) return [before, before.data.length];
     const after = node.childNodes[offset];
     if (after?.nodeType === 3) return [after, 0];
-    const text = document.createTextNode('');
+    const text = editDocument.createTextNode('');
     node.insertBefore(text, after ?? null);
     return [text, 0];
   };
@@ -68497,7 +68637,7 @@ export function installDom(
       text.insertData(at, '\n');
       return [text, at + 1];
     }
-    const br = document.createElement('br');
+    const br = editDocument.createElement('br');
     if (node.nodeType === 3) {
       if (offset < node.data.length) node.splitText(offset);
       node.parentNode.insertBefore(br, node.nextSibling);
@@ -68514,7 +68654,7 @@ export function installDom(
    * or the block's start before it — is given a placeholder.
    */
   const tidyLine = (host: Any, keeps: boolean): void => {
-    const range = selection._range;
+    const range = editSelection._range;
     if (!range) return;
     const node = range.startContainer;
     const offset = range.startOffset;
@@ -68533,7 +68673,7 @@ export function installDom(
     }
     if (before && !breaksLine(before, keeps)) return;
     putBreak(keeps, node, offset);
-    selection.collapse(node, offset);
+    editSelection.collapse(node, offset);
   };
 
   /**
@@ -68620,10 +68760,10 @@ export function installDom(
         }
         const [at, to] = pointBy(unit, false);
         dropUnit(unit);
-        selection.collapse(at, to);
+        editSelection.collapse(at, to);
       } else {
         range.deleteContents();
-        selection.collapse(range.startContainer, range.startOffset);
+        editSelection.collapse(range.startContainer, range.startOffset);
       }
       tidyLine(host, keeps);
     } else {
@@ -68651,14 +68791,14 @@ export function installDom(
         ) {
           putBreak(keeps, n, o);
         }
-        selection.collapse(n, o);
+        editSelection.collapse(n, o);
       } else if (inputType === 'insertText' && data !== null) {
         // what is typed on a line a placeholder holds takes its place
         const held = placeholderAfter(host, keeps, node, offset);
         if (held) dropUnit(held);
         const [text, at] = textAt(node, offset);
         text.insertData(at, data);
-        selection.collapse(text, at + data.length);
+        editSelection.collapse(text, at + data.length);
       } else {
         // a line feed where the white space it goes in keeps one, else a
         // `<br>`, whatever the host is (WPT's plaintext-only/insertLineBreak)
@@ -68667,7 +68807,7 @@ export function installDom(
         // 3, 4.1.2): a `<br>` holds the line the caret goes to, as Chrome's
         // InsertLineBreakCommand puts one in, a line feed or not before it
         if (!unitBeside(host, keeps, n, o, false, true)) putBreak(false, n, o);
-        selection.collapse(n, o);
+        editSelection.collapse(n, o);
       }
     }
     return true;
@@ -68796,7 +68936,7 @@ export function installDom(
   /** The text field a command edits, where one has the focus: its commands
    *  are the edits of its own text, and no formatting. */
   const commandField = (): Any => {
-    const active = focusedIn(document);
+    const active = focusedIn(editDocument);
     return (active?.localName === 'textarea' ||
       (active?.localName === 'input' && selects(active))) &&
       !active.readOnly &&
@@ -68815,7 +68955,7 @@ export function installDom(
     inserttext: (field, value) => editField(field, 'insertText', value, false),
     // the markup's text, as Chromium inserts it in a field
     inserthtml: (field, value) => {
-      const holder = document.createElement('template');
+      const holder = editDocument.createElement('template');
       holder.innerHTML = value;
       editField(field, 'insertText', holder.content.textContent, false);
     },
@@ -68871,10 +69011,13 @@ export function installDom(
    *  selection is in holds, as Chromium has it, where the editing
    *  specification would select the body. */
   const selectAllCommand = (): void => {
-    const node = selection.anchorNode;
+    const node = editSelection.anchorNode;
     const host = node ? editingHostOf(node) : null;
-    selection.selectAllChildren(
-      host ?? topModalDialog() ?? document.body ?? document.documentElement,
+    editSelection.selectAllChildren(
+      host ??
+        topModalDialog() ??
+        editDocument.body ??
+        editDocument.documentElement,
     );
   };
   /** The modal dialog on top of the document's top layer, which makes all
@@ -68884,7 +69027,7 @@ export function installDom(
   const topModalDialog = (): Any => {
     for (let i = modalDialogs.length - 1; i >= 0; i -= 1) {
       const el = modalDialogs[i];
-      if (el.isConnected && el.ownerDocument === document) {
+      if (el.isConnected && el.ownerDocument === editDocument) {
         if (isModalDialog(el)) return el;
       }
     }
@@ -68920,18 +69063,27 @@ export function installDom(
   //
   // `editing.ts`, the W3C editing specification's algorithms, made the
   // first time a page asks about a command. What they edit is this realm's
-  // document at its selection; another document a page holds, which no
-  // window shows, is edited by none of them.
+  // document at its selection, or a frame's it runs at that one's; another
+  // document a page holds, which no window shows, is edited by none of them.
 
-  let editingCommands: Any = null;
-  const EDITING = (): Any =>
-    (editingCommands ??= editingApi({
-      document,
-      getSelection: () => selection,
-      computedStyle: editingStyle,
-      colorText: (color: string) => str(call('colorText', color) ?? ''),
-      fontMedium: () => (fontMediumPx ??= Number(call('fontMedium')) || 16),
-    }));
+  /** By document, since what a command sets for the next one, the paragraph
+   *  separator and `styleWithCSS`, is its document's. */
+  const editingCommands = new WeakMap<object, Any>();
+  const EDITING = (): Any => {
+    let made = editingCommands.get(editDocument);
+    if (!made) {
+      const own = editSelection;
+      made = editingApi({
+        document: editDocument,
+        getSelection: () => own,
+        computedStyle: editingStyle,
+        colorText: (color: string) => str(call('colorText', color) ?? ''),
+        fontMedium: () => (fontMediumPx ??= Number(call('fontMedium')) || 16),
+      });
+      editingCommands.set(editDocument, made);
+    }
+    return made;
+  };
   let fontMediumPx: number | null = null;
   /** The resolved values the commands read of an element, by element:
    *  kept while no op changes the tree or a style (`opEdits`), since a
@@ -68961,7 +69113,7 @@ export function installDom(
    *  the line feeds a key puts in are text; and it has no formatting, as
    *  Chromium has it. */
   const plainHost = (): Any => {
-    const node = selection.anchorNode;
+    const node = editSelection.anchorNode;
     const host = node ? editingHostOf(node) : null;
     return host &&
       /^plaintext-only$/i.test(
@@ -69009,9 +69161,9 @@ export function installDom(
   /** A `<br>` or a line feed straight after a collapsed selection that
    *  ends its block, taken out. */
   const dropTrailingBreak = (host: Any): void => {
-    if (!selection.isCollapsed) return;
-    const node = selection.focusNode;
-    const offset = selection.focusOffset;
+    if (!editSelection.isCollapsed) return;
+    const node = editSelection.focusNode;
+    const offset = editSelection.focusOffset;
     if (node?.nodeType === 3) {
       if (
         offset === node.data.length - 1 &&
@@ -69079,7 +69231,7 @@ export function installDom(
     'ul',
   ]);
   const linesOfMarkup = (markup: string): string[] => {
-    const template = document.createElement('template');
+    const template = editDocument.createElement('template');
     template.innerHTML = markup;
     const lines: string[] = [];
     let line: string | null = null;
@@ -69173,8 +69325,8 @@ export function installDom(
       inputType === 'deleteWordBackward' ||
       inputType === 'deleteWordForward'
     ) {
-      if (selection.isCollapsed) {
-        selection.modify(
+      if (editSelection.isCollapsed) {
+        editSelection.modify(
           'extend',
           inputType === 'deleteWordBackward' ? 'backward' : 'forward',
           'word',
@@ -69188,19 +69340,15 @@ export function installDom(
     } finally {
       commandsRunning -= 1;
     }
-    if (selection._kept) selection._set(selection._kept, selection._backward);
+    if (editSelection._kept)
+      editSelection._set(editSelection._kept, editSelection._backward);
   };
-  /** A query, answered for this realm's document. */
-  const askEditing = (
-    doc: Any,
-    method: string,
-    name: string,
-    none: Any,
-  ): Any => {
-    if (doc !== document) return none;
+  /** A query, answered for the document edits are made in. */
+  const askEditing = (method: string, name: string, none: Any): Any => {
+    if (!editsIn(editDocument)) return none;
     if (name === 'undo' || name === 'redo') {
       return method === 'queryCommandEnabled'
-        ? !!(name === 'undo' ? undoSteps : redoSteps).length
+        ? !!editSteps()[name].length
         : none;
     }
     if (plainHost()) {
@@ -69288,8 +69436,8 @@ export function installDom(
    *  Blink and Gecko have it (WPT's recursive-exec-command-calls,
    *  w3c/editing#200). */
   let execRunning = false;
-  const editingCommand = (doc: Any, name: string, value: string): boolean => {
-    if (doc !== document || execRunning) return false;
+  const editingCommand = (name: string, value: string): boolean => {
+    if (!editsIn(editDocument) || execRunning) return false;
     execRunning = true;
     try {
       return editingCommandNow(name, value);
@@ -69331,10 +69479,21 @@ export function installDom(
     typing: boolean;
   }
   const UNDO_LIMIT = 200;
-  const undoSteps: EditStep[] = [];
-  const redoSteps: EditStep[] = [];
+  /** The steps to undo and to make again, by document. */
+  const documentSteps = new WeakMap<
+    object,
+    { undo: EditStep[]; redo: EditStep[] }
+  >();
+  const editSteps = (): { undo: EditStep[]; redo: EditStep[] } => {
+    let steps = documentSteps.get(editDocument);
+    if (!steps) {
+      steps = { undo: [], redo: [] };
+      documentSteps.set(editDocument, steps);
+    }
+    return steps;
+  };
   const pointsOf = (): Any[] | null => {
-    const r = selection._kept;
+    const r = editSelection._kept;
     return r
       ? [r.startContainer, r.startOffset, r.endContainer, r.endOffset]
       : null;
@@ -69344,7 +69503,12 @@ export function installDom(
       return;
     }
     try {
-      selection.setBaseAndExtent(points[0], points[1], points[2], points[3]);
+      editSelection.setBaseAndExtent(
+        points[0],
+        points[1],
+        points[2],
+        points[3],
+      );
     } catch {
       // a point an edit since took away
     }
@@ -69382,6 +69546,7 @@ export function installDom(
     let answer: Any;
     const records = observed(host, () => (answer = change()));
     if (!records.length) return answer;
+    const { undo: undoSteps, redo: redoSteps } = editSteps();
     const last = undoSteps[undoSteps.length - 1];
     // typing on from where the last typing left the caret
     const goesOn =
@@ -69440,8 +69605,9 @@ export function installDom(
    *  put back kept on the other. Told as an `input` at the step's host, and,
    *  for a key, asked of the page first. Whether there was a step. */
   const undoOrRedo = (name: 'undo' | 'redo', asked: boolean): boolean => {
-    const from = name === 'undo' ? undoSteps : redoSteps;
-    const to = name === 'undo' ? redoSteps : undoSteps;
+    const steps = editSteps();
+    const from = steps[name];
+    const to = steps[name === 'undo' ? 'redo' : 'undo'];
     const step = from[from.length - 1];
     if (!step) return false;
     const inputType = name === 'undo' ? 'historyUndo' : 'historyRedo';
@@ -69488,7 +69654,7 @@ export function installDom(
   };
   const richCommand = (name: string, value: string): boolean => {
     const E = EDITING();
-    const range = selection._range;
+    const range = editSelection._range;
     const host = range ? editingHostOf(range.startContainer) : null;
     const collapsed = !range || range.collapsed;
     const edits = opEdits;
@@ -69507,7 +69673,8 @@ export function installDom(
     if (!done) return false;
     // the selection they left, which they move as a range: drawn as the
     // reader's, and the caret's
-    if (selection._kept) selection._set(selection._kept, selection._backward);
+    if (editSelection._kept)
+      editSelection._set(editSelection._kept, editSelection._backward);
     if (host && (opEdits !== edits || (STYLING.has(name) && !collapsed))) {
       dispatch(
         host,
@@ -69552,13 +69719,13 @@ export function installDom(
    *  is an element of the document's own, else what the selection starts
    *  in, else the body. */
   const clipboardTargetOf = (told: Any): Any => {
-    if (told && told !== document.body) return told;
-    const range = selection._range;
+    if (told && told !== editDocument.body) return told;
+    const range = editSelection._range;
     if (range && !range.collapsed) {
       const node = range.startContainer;
       return node.nodeType === 1 ? node : node.parentNode;
     }
-    return document.body ?? document.documentElement;
+    return editDocument.body ?? editDocument.documentElement;
   };
 
   /** What was offered as the entries of a store: text as it is, and what is
@@ -69610,15 +69777,19 @@ export function installDom(
       const own = at.value.slice(at.selectionStart ?? 0, at.selectionEnd ?? 0);
       // where nothing is selected in it, the document's selection a page
       // set since, as Chromium copies its frame's selection
-      if (own || !selection._range || selection._range.collapsed) return own;
+      if (own || !editSelection._range || editSelection._range.collapsed)
+        return own;
     }
     // `_range` first: it tells the host of a selection this realm made;
     // and the text as a selection serializes it, line breaks between its
     // blocks and all, which core's copy of the node's text runs together
     // (WPT's plain-text-copy-paste-of-paragraph-ending-with-non-layed-out-
     // content)
-    if (!selection._range) return '';
-    return selection.toString() || str(call('selectedText') ?? '');
+    if (!editSelection._range) return '';
+    return (
+      editSelection.toString() ||
+      (editDocument === document ? str(call('selectedText') ?? '') : '')
+    );
   };
 
   /** A paste no listener cancelled: into the field that has the focus, or
@@ -69786,7 +69957,7 @@ export function installDom(
       str(told.effectAllowed ?? 'uninitialized'),
       str(told.dropEffect ?? 'none'),
     );
-    const v = viewport();
+    const v = viewportOf(target);
     const clientX = (e.x ?? 0) - v.scrollX;
     const clientY = (e.y ?? 0) - v.scrollY;
     const go = dispatch(
@@ -69818,10 +69989,10 @@ export function installDom(
     );
     TRANSFER.setMode(data, 'protected');
     if (type === 'drop' && go) {
-      const at = document.caretPositionFromPoint(clientX, clientY);
+      const at = editDocument.caretPositionFromPoint(clientX, clientY);
       const host = editingHostOf(target);
       if (host && at && host.contains(at.offsetNode)) {
-        selection.collapse(at.offsetNode, at.offset);
+        editSelection.collapse(at.offsetNode, at.offset);
       }
       pasteInto(target, entries, 'insertFromDrop');
     }
@@ -69831,7 +70002,7 @@ export function installDom(
   /** A clipboard command: `execCommand('copy')` under a user's gesture. */
   const clipboardCommand = (name: string): boolean => {
     if (!commandEnabled(name)) return false;
-    clipboardEvent(name, focusedIn(document), undefined, true);
+    clipboardEvent(name, focusedIn(editDocument), undefined, true);
     return true;
   };
 
@@ -70107,23 +70278,23 @@ export function installDom(
     const all = edge ? e.ctrlKey : down && mac && e.metaKey;
     if (all) {
       const [node, offset] = hostEdge(host, back);
-      if (e.shiftKey) selection.extend(node, offset);
-      else selection.collapse(node, offset);
+      if (e.shiftKey) editSelection.extend(node, offset);
+      else editSelection.collapse(node, offset);
       return true;
     }
     const line = edge || (across && mac && e.metaKey);
-    if (across && !line && !e.shiftKey && !selection.isCollapsed) {
-      const range = selection._range;
+    if (across && !line && !e.shiftKey && !editSelection.isCollapsed) {
+      const range = editSelection._range;
       // the end the arrow points at: in a block that runs right to left the
       // left is its end
       const rtl =
         getComputedStyle(elementAt(range.startContainer)).direction === 'rtl';
       if (back !== rtl) {
-        selection.collapse(range.startContainer, range.startOffset);
-      } else selection.collapse(range.endContainer, range.endOffset);
+        editSelection.collapse(range.startContainer, range.startOffset);
+      } else editSelection.collapse(range.endContainer, range.endOffset);
       return true;
     }
-    selection.modify(
+    editSelection.modify(
       e.shiftKey ? 'extend' : 'move',
       across ? (back ? 'left' : 'right') : back ? 'backward' : 'forward',
       line ? 'lineboundary' : word ? 'word' : down ? 'line' : 'character',
@@ -70215,21 +70386,21 @@ export function installDom(
     const host = editingHostOf(target);
     if (!host) return;
     host.focus();
-    const at = document.caretPositionFromPoint(x, y);
+    const at = editDocument.caretPositionFromPoint(x, y);
     if (!at || !host.contains(at.offsetNode)) {
       editRange(host);
       return;
     }
     const { offsetNode: node, offset } = at;
-    const range = selection._range;
+    const range = editSelection._range;
     const here = !!range && host.contains(range.commonAncestorContainer);
     if (button === 2 && here && !range.collapsed) {
       if (range.isPointInRange(node, offset)) return;
     }
     const link = target.closest?.('a[href]');
     if (extend && here && !(link && host.contains(link))) {
-      selection.extend(node, offset);
-    } else selection.collapse(node, offset);
+      editSelection.extend(node, offset);
+    } else editSelection.collapse(node, offset);
   };
 
   /** Events dispatched as the user agent's own. */
@@ -76600,7 +76771,7 @@ export function installDom(
       case 'click':
       case 'auxclick':
       case 'dblclick': {
-        const v = viewport();
+        const v = viewportOf(target);
         const dbl = e.type === 'dblclick';
         const Kind = dbl ? MouseEvent : PointerEvent;
         // a tap whose touch was cancelled is no click (Touch Events 2, 8)
@@ -76685,7 +76856,7 @@ export function installDom(
         POINTERS.left(e, target, mods);
         return true;
       case 'wheel': {
-        const v = viewport();
+        const v = viewportOf(target);
         const go = dispatchTask(
           target,
           trusted(
@@ -76707,7 +76878,7 @@ export function installDom(
         return go;
       }
       case 'contextmenu': {
-        const v = viewport();
+        const v = viewportOf(target);
         const go = dispatchTask(
           target,
           trusted(
@@ -76791,7 +76962,7 @@ export function installDom(
         }
         if (!go) return false;
         // a key typed in an editing host is an edit of it, and its own
-        if (editForKey(target, e)) return false;
+        if (editingAt(target, () => editForKey(target, e))) return false;
         // an arrow up or down steps a number field
         if (numberStepKey(target, e)) return false;
         if (
@@ -76806,7 +76977,9 @@ export function installDom(
       case 'copy':
       case 'cut':
       case 'paste':
-        return clipboardEvent(e.type, target, e.clipboard, false);
+        return editingAt(target, () =>
+          clipboardEvent(e.type, target, e.clipboard, false),
+        );
       case 'dragstart':
       case 'drag':
       case 'dragenter':
@@ -76817,7 +76990,7 @@ export function installDom(
         // the move that made the press a drag comes before it, as in every
         // engine, and with it a capture the press asked for
         if (e.type === 'dragstart') POINTERS.dragStarts(e, target, mods);
-        const go = dragEvent(e.type, target, e, mods);
+        const go = editingAt(target, () => dragEvent(e.type, target, e, mods));
         // the pointer is the drag's from here, and no release of it will be
         // told (Pointer Events 3, 5.1.2)
         if (e.type === 'dragstart' && go) POINTERS.dragged(e, target, mods);

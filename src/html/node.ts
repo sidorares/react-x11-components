@@ -49,7 +49,7 @@ import {
 import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
 import type { ImageOutcome } from './parsed.js';
-import { connected as elementConnected, laidApart } from './layout/boxes.js';
+import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import {
   isInputButton,
@@ -97,7 +97,7 @@ import type {
 import type { Style } from 'react-x11/style';
 import { Element, Text } from 'domhandler';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
-import { pointOfUnit, unitOfPoint } from './dom-text.js';
+import { isNodeText, pointOfUnit, unitOfPoint } from './dom-text.js';
 import { drawnTextOf, renderedText } from './inner-text.js';
 import { accessibleElement } from './accessibility.js';
 import type { AccessibilitySeams, AccessibleElement } from './accessibility.js';
@@ -435,6 +435,9 @@ import {
   columned,
   fittedFace,
   intrinsicsOf,
+  hasGround,
+  laidApart,
+  namesFade,
   textFade,
   CUE_VIDEOS,
 } from './layout/boxes.js';
@@ -13304,6 +13307,12 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree?.text) return null;
     const text = tree.text;
+    // in a `<br>`, where a page may put it, it is before it
+    if (isElement(node) && node.name === 'br' && node.parent) {
+      const { parent } = node;
+      offset = parent.children.indexOf(node);
+      node = parent as AnyNode;
+    }
     // a `<br>` is a place of its own, which is all an empty line has
     const breakAt = (br: Element): number | null => {
       const box = this._boxOf(tree, br);
@@ -13355,7 +13364,11 @@ export class HtmlViewNode extends Node {
       const index = parent.children.indexOf(island);
       const after =
         at >= unitOf(parent, index + 1) || (at > unitOf(island, 0) && !back);
-      return { node: parent, offset: after ? index + 1 : index };
+      // after it is the start of the text that follows, where one does
+      const next = after ? parent.children[index + 1] : null;
+      return next && isText(next)
+        ? { node: next, offset: 0 }
+        : { node: parent, offset: after ? index + 1 : index };
     };
     if (granularity !== 'character' && granularity !== 'word') {
       const goal = this._lineGoal;
@@ -18571,6 +18584,17 @@ export class HtmlViewNode extends Node {
         inked.add(box);
       }
       if (box.kind === 'inline') {
+        // its text comes to be laid out apart from its lines, or no longer
+        // is, which only a layout does
+        if (laidApart(box, style) !== laidApart(box)) return false;
+        // nor does that of a faded box around it, where it is given a
+        // ground or loses the one it had
+        if (hasGround(style) !== hasGround(box.style)) {
+          for (let at = box.parent; at?.kind === 'inline'; at = at.parent) {
+            const to = next.get(at);
+            if (namesFade(at.style) || (to && namesFade(to))) return false;
+          }
+        }
         if (style.opacity !== box.style.opacity) refaded = true;
         const decoration = inlineDecoration(fonts, box, style);
         if ((decoration === null) !== (box.decoration === null)) {
@@ -33641,6 +33665,14 @@ function caretLines(tree: BoxTree): CaretLine[] {
       for (const text of line.texts) {
         const natural = text.layout.lines[text.layoutLine];
         if (!natural || !seenText(text, boxes)) continue;
+        // no caret is in generated content
+        if (
+          text.textEnd > text.textStart &&
+          generatedAt(tree, text.textStart) &&
+          generatedAt(tree, text.textEnd - 1)
+        ) {
+          continue;
+        }
         texts.push(text);
         left = Math.min(left, text.drawX + natural.x);
         right = Math.max(right, text.drawX + natural.x + natural.width);
@@ -33732,7 +33764,12 @@ function lineStep(
     }
   }
   const natural = text.layout.lines[text.layoutLine]!;
-  const to = textOffsetAt(text, x, text.drawY + natural.y + natural.height / 2);
+  let to = textOffsetAt(text, x, text.drawY + natural.y + natural.height / 2);
+  // out of generated content on it, to the text beside it
+  if (generatedAt(tree, to)) {
+    while (to < text.textEnd && generatedAt(tree, to)) to += 1;
+    while (to > text.textStart && generatedAt(tree, to - 1)) to -= 1;
+  }
   // before the line break that ends the line, never after it
   const place = to > text.textStart && tree.text[to - 1] === '\n' ? to - 1 : to;
   return {
@@ -33835,8 +33872,14 @@ function pointInText(
   pastCollapsed = false,
 ): { node: AnyNode; offset: number } | null {
   if (!end && tree.text[unit] === '\n') {
-    const [lo] = blockSpan(tree, unit, false);
+    let [lo] = blockSpan(tree, unit, false);
+    // what generated content is before it on the line is no text of its own
+    while (lo < unit && generatedAt(tree, lo)) lo += 1;
     if (unit === lo || tree.text[unit - 1] === '\n') {
+      // after a line feed that is a text's own, in that text
+      if (unit > lo && !breakBoxAt(tree.root, unit - 1)) {
+        return pointOfUnit(tree, unit, true);
+      }
       const br = breakBoxAt(tree.root, unit)?.el;
       const parent = br?.parent as Element | null | undefined;
       if (br && parent) {
@@ -33855,6 +33898,12 @@ function islandIn(within: AnyNode, node: AnyNode): Element | null {
     if (isElement(at) && !isEditable(at)) out = at;
   }
   return out;
+}
+
+/** Whether a unit of the document's text is one no caret goes in: a
+ *  `::before`'s or an `::after`'s, a counter's, a control's label. */
+function generatedAt(tree: BoxTree, unit: number): boolean {
+  return !isNodeText(tree, unit) && !breakBoxAt(tree.root, unit);
 }
 
 /** The box of the `<br>` whose line feed is at a unit of the text. */
@@ -37373,7 +37422,8 @@ function takesInPlace(
   now: ComputedStyle,
   diff: HoverChange,
 ): boolean {
-  if (box.kind === 'inline' && laidApart(was) !== laidApart(now)) return false;
+  if (box.kind === 'inline' && laidApart(box, was) !== laidApart(box, now))
+    return false;
   if (!diff.wills && !diff.stacks) return true;
   if (box.kind === 'inline') return false;
   const before = askedIn(box, was, stacksLayers);

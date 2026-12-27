@@ -226,7 +226,8 @@ import {
   GENERATED_FROM,
   PAINT_ORDER,
   INLINE_OFFSETS,
-  laidApart,
+  groupFades,
+  paintsApart,
   MOVED_OFF_LINES,
   SHADOWED_TEXT,
   SHAPE_STYLES,
@@ -793,6 +794,16 @@ export interface PaintOptions {
   surfaceY?: number;
   /** @internal The boxes clipping what is being painted, outermost first. */
   clips?: ClipLevel[];
+  /** @internal A box painted as a group that holds something outside the
+   *  clips around the group, and those clips, outermost first: pushed around
+   *  what the group holds rather than around the group (`paintWithin`).
+   *  `shift` is how far the document has them from where the group is drawn,
+   *  where that is at the viewport. */
+  within?: {
+    box: Box;
+    clips: readonly Box[];
+    shift?: readonly [number, number];
+  };
   /** @internal Whether the tree has a layer below the flow (`hoistNegative`). */
   negative?: boolean;
   /** @internal The tree's boxes fixed to the viewport (`FIXED_BOXES`). */
@@ -5857,8 +5868,8 @@ function holdsViewportFixed(box: Box, options: PaintOptions): boolean {
  * it. The surface is the part of the box's ink the damage reaches; while
  * the box's opacity animates, all of it, kept from one frame to the next
  * (`paintSprite`), so a frame of a fade draws the surface at another
- * opacity and paints nothing. A positioned box in it that escapes a clip
- * around it is painted where that clip ends, outside the group, as it was.
+ * opacity and paints nothing. A clip around it that a positioned box in it
+ * escapes is pushed inside the group (`escapedFrom`).
  * True where the box is drawn so; false where there is no surface to be
  * had — the headless mock — or a part too large for one, where nothing
  * it draws can fall on anything else it draws (`drawsOverItself`), which
@@ -5893,6 +5904,8 @@ function paintGroup(
   if (
     !blends &&
     options.sprites &&
+    // one with clips around what it holds draws what they show of it now
+    options.within?.box !== box &&
     paintSprite(ctx, box, options, null, opacity)
   ) {
     return true;
@@ -8602,6 +8615,10 @@ function paintContent(
   box: Box,
   options: PaintOptions,
 ): void {
+  if (options.within?.box === box) {
+    paintWithin(ctx, box, options);
+    return;
+  }
   if (bars) bars.ran.add(box);
   // a box past a clamp point that is the group of what escapes it paints
   // those and nothing of its own (`escapeGroup`)
@@ -8704,11 +8721,18 @@ function paintContent(
   // layer after it: an image viewer's `position: fixed` mask, first in an
   // `overflow: hidden` viewer, covered the picture after it.
   const layer = (child: Box) => {
-    if (level && pushedEdge && escapesClip(child, level, options)) {
+    const group = level !== null && groupEscapes(child, level, options);
+    if (level && pushedEdge && (group || escapesClip(child, level, options))) {
       ctx.restore();
       options.clips!.pop();
       try {
-        paintStacked(ctx, child, options);
+        paintStacked(
+          ctx,
+          child,
+          group
+            ? { ...options, within: { box: child, clips: [box] } }
+            : options,
+        );
       } finally {
         pushEdgeClip(ctx, pushedEdge);
         options.clips!.push(level);
@@ -12434,6 +12458,94 @@ function escapesClip(
   return !containing || !holds(level.box, containing);
 }
 
+/** `escapesClip` for a layer inside `level`'s clip that is painted as a
+ *  group and holds something outside it (`escapedFrom`). */
+function groupEscapes(
+  box: Box,
+  level: ClipLevel,
+  options: PaintOptions,
+): boolean {
+  if (options.clips?.at(-1) !== level || CLIPS_BETWEEN.has(box)) return false;
+  return escapedFrom(box, [level.box]) === 0;
+}
+
+/**
+ * Where in the clips around a box, outermost first, the group it is painted
+ * as begins to hold something outside them: a positioned box whose
+ * containing block is further out than the box that clips. Their count,
+ * where it holds none, or is no group.
+ *
+ * An opacity, a blend, a mask and a `clip-path` are of all the element
+ * holds (CSS Color 4, 3.2; CSS Compositing 1, 3.2; CSS Masking 1, 6), and an
+ * overflow clip only of what is in it by its containing block, so from that
+ * clip in they go inside the group. Around it, they cut off what escapes
+ * them, or left it to be painted once they had ended, the group with them: a
+ * menu positioned from outside a faded pane was drawn at full strength.
+ */
+function escapedFrom(box: Box, clips: readonly Box[]): number {
+  return grouped(box) ? escapedBy(box, clips) : clips.length;
+}
+
+/** Whether a box holds something a clip around it does not cut, which a
+ *  layer of its own cut to its clips would lose (`liftableBox`). */
+export function holdsUncut(box: Box, root: Box): boolean {
+  if (!holdsAbsolute(box)) return false;
+  const clips = clipsFor(box, root);
+  return escapedBy(box, clips) < clips.length;
+}
+
+/** The outermost of `clips` something in `box` is outside, by its place in
+ *  them, or their count. */
+function escapedBy(box: Box, clips: readonly Box[]): number {
+  let first = clips.length;
+  if (!first || !holdsAbsolute(box)) return first;
+  const stack = [box];
+  while (stack.length && first > 0) {
+    for (const child of stack.pop()!.children) {
+      if (child.outOfFlow) {
+        const containing = containingBlockOf(child);
+        while (
+          first > 0 &&
+          !(containing && holds(clips[first - 1], containing))
+        ) {
+          first -= 1;
+        }
+      }
+      if (holdsAbsolute(child)) stack.push(child);
+    }
+  }
+  return first;
+}
+
+/** Whether a box is painted as a group that is no containing block of all it
+ *  holds, as a transform or a filter makes one. */
+function grouped(box: Box): boolean {
+  const { style } = box;
+  return (
+    opacityOf(box) < 1 ||
+    style.mixBlendMode !== 'normal' ||
+    masked(style) ||
+    pathClips(box)
+  );
+}
+
+/** What a group holds, under the clips it is not itself under
+ *  (`escapedFrom`), and then what is outside them. */
+function paintWithin(ctx: PaintContext, box: Box, options: PaintOptions): void {
+  const inner: PaintOptions = { ...options, within: undefined };
+  const { clips, shift } = options.within!;
+  const around = shift
+    ? {
+        ...inner,
+        originX: inner.originX + shift[0],
+        originY: inner.originY + shift[1],
+      }
+    : inner;
+  underClips(ctx, box, inner, around, clips, () =>
+    paintContent(ctx, box, inner),
+  );
+}
+
 /**
  * A positioned box, painted under the clips of the boxes its containing
  * block is inside and no others (CSS 2.1 11.1.1): a clip it escapes puts
@@ -15654,36 +15766,6 @@ export function layered(parent: Box, child: Box): boolean {
   return child.kind !== 'inline' || paintsApart(child);
 }
 
-/**
- * Whether an inline box is painted as one of its stacking context's layers
- * rather than by its lines (CSS 2.1 Appendix E, step 8): one an inset moves,
- * so that what is after it in the flow goes under it, and it over a
- * positioned box before it, or one its `z-index` places, under the flow of
- * its context where that is negative. Its text is what makes it possible: a
- * box with an inset has its text laid out apart from the text around it
- * (`collect`), and a line paints a batch a layout, so what is the box's can
- * be left out of the line (`LinesApart`) and drawn at its turn
- * (`paintApart`). A box with every inset and its `z-index` `auto` is in its
- * paragraph's layout, moves nowhere, and stays on its line: laid out apart,
- * joshwcomeau.com's hundreds of them would each take a paragraph off the one
- * layout it is. One with a
- * `view-transition-name` is laid out apart too (`laidApart`): a transition
- * captures it alone, and leaves it out of what it is in. Nor is one in a
- * faded inline box a layer: its fade is in the colours of its text, and
- * the fading box is a group it would be faded in a second time. One that
- * names the fade in `will-change` counts, which one in transition or
- * animated does: its opacity crosses 1 with no gathering of the layers
- * (`hoverChange`), and an answer that turned there would leave the box to
- * neither its lines nor its layer.
- */
-export function paintsApart(box: Box): boolean {
-  if (box.kind !== 'inline' || !laidApart(box.style)) return false;
-  for (let at = box.parent; at?.kind === 'inline'; at = at.parent) {
-    if (at.style.opacity < 1 || at.style.willChange & WILL_STACK) return false;
-  }
-  return true;
-}
-
 /** The nearest inline box at or around `box` that is painted as a layer
  *  (`paintsApart`): the one what is there goes with. */
 export function apartAround(box: Box | null): Box | null {
@@ -15834,13 +15916,68 @@ function paintApart(ctx: PaintContext, box: Box, options: PaintOptions): void {
     if (pushed) on.restore();
   };
   // and its mask, laid down in its fragments (`maskAreas`)
-  if (masked(box.style)) {
-    const areas = maskAreas(box);
-    if (!areas) return;
-    const bounds = areas.bounds;
-    if (paintMaskedAs(ctx, box, options, areas.areas, bounds, content)) return;
+  const whole = (on: PaintContext, at: PaintOptions): void => {
+    if (masked(box.style)) {
+      const areas = maskAreas(box);
+      if (!areas) return;
+      const bounds = areas.bounds;
+      if (paintMaskedAs(on, box, at, areas.areas, bounds, content)) return;
+    }
+    content(on, at);
+  };
+  if (box.style.opacity < 1 && groupFades(box)) {
+    paintFadedLines(ctx, box, options, whole);
+  } else whole(ctx, options);
+}
+
+/** What a faded inline box has on its lines, as the group it is
+ *  (`groupFades`): on a surface of its own, drawn at the box's opacity — or
+ *  where none is to be had, or a native context fades a surface at more than
+ *  it saves (`groupsOnSurfaces`), each thing through the context's alpha. */
+function paintFadedLines(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+  paint: (on: PaintContext, at: PaintOptions) => void,
+): void {
+  const { opacity } = box.style;
+  const { damage } = options;
+  let x0 = Math.floor(box.boundsX + options.originX);
+  let y0 = Math.floor(box.boundsY + options.originY);
+  let x1 = Math.ceil(box.boundsX + box.boundsWidth + options.originX);
+  let y1 = Math.ceil(box.boundsY + box.boundsHeight + options.originY);
+  if (damage) {
+    x0 = Math.max(x0, Math.floor(damage.x));
+    y0 = Math.max(y0, Math.floor(damage.y));
+    x1 = Math.min(x1, Math.ceil(damage.x + damage.width));
+    y1 = Math.min(y1, Math.ceil(damage.y + damage.height));
   }
-  content(ctx, options);
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (!(w > 0 && h > 0)) return;
+  const surface =
+    groupsOnSurfaces(ctx) &&
+    w <= RASTER_SIDE &&
+    h <= RASTER_SIDE &&
+    w * h <= RASTER_LIMIT
+      ? options.surface?.(w, h)
+      : null;
+  if (!surface) {
+    ctx.save();
+    if (typeof ctx.globalAlpha === 'number') ctx.globalAlpha *= opacity;
+    paint(ctx, options);
+    ctx.restore();
+    return;
+  }
+  try {
+    paint(
+      surface.getContext('2d') as PaintContext,
+      inGroup(options, x0, y0, w, h),
+    );
+    drawThrough(ctx, surface, null, x0, y0, opacity);
+  } finally {
+    surface.destroy?.();
+  }
 }
 
 /**
@@ -17110,6 +17247,45 @@ function paintStackedBox(
     paintPositioned(ctx, box, options);
     return;
   }
+  // the clips something in the group it makes escapes are the group's to
+  // push, around what it holds
+  const out = escapedFrom(box, between);
+  if (out === between.length) {
+    underClips(ctx, box, options, around, between, () =>
+      paintPositioned(ctx, box, options),
+    );
+    return;
+  }
+  const inner: PaintOptions = {
+    ...options,
+    within: {
+      box,
+      clips: between.slice(out),
+      ...(around !== options && {
+        shift: [
+          around.originX - options.originX,
+          around.originY - options.originY,
+        ],
+      }),
+    },
+  };
+  underClips(ctx, box, options, around, between.slice(0, out), () =>
+    paintPositioned(ctx, box, inner),
+  );
+}
+
+/** `paint`, which paints `box`, under the clips of `between`, outermost
+ *  first, and each box it put off for escaping one once that clip ends. */
+function underClips(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+  /** Where the document has the boxes that clip it, though the box is drawn
+   *  at the viewport. */
+  around: PaintOptions,
+  between: readonly Box[],
+  paint: () => void,
+): void {
   // each clip pushed, and the level of one that clips an overflow
   const pushed: (ClipLevel | null)[] = [];
   let empty = false;
@@ -17162,7 +17338,7 @@ function paintStackedBox(
     }
     if (empty) break;
   }
-  if (!empty) paintPositioned(ctx, box, options);
+  if (!empty) paint();
   for (let i = pushed.length - 1; i >= 0; i -= 1) {
     ctx.restore();
     const level = pushed[i];
