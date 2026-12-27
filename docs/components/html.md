@@ -4260,6 +4260,8 @@ A shadow root's (`root.adoptedStyleSheets`) are its tree's alone, after the
 tree's own `<style>`s: a sheet may be shared by any number of roots, an edit
 reaches each, and a change builds the host and what it holds and leaves the
 rest of the document as it was.
+A frame's document keeps its own the same way, and a document or a shadow
+root takes only the sheets its own window's `CSSStyleSheet` made.
 
 Four decisions that look like gaps and are not:
 
@@ -4311,7 +4313,7 @@ and it is Firefox's: a new style goes outside what is there
 (`<i><b>x</b></i>`, where Chromium nests it inside), and Enter at the end of
 a host's first line wraps that line too (`<div>ab</div><div><br></div>`).
 `selectAll` selects what the editing host holds, as Chromium does, and a
-`plaintext-only` host takes text and its deletes and no formatting. Where the
+`plaintext-only` host takes text, by the same command, and its deletes and no formatting. Where the
 specification predates what the browsers agree on, they are followed: a host
 that cannot hold a paragraph, a `<span>` or a `<p>`, breaks its line at Enter;
 `insertLineBreak` where white space keeps line feeds puts in a line feed and
@@ -4335,20 +4337,28 @@ last where a line ends or the count is odd, so three spaces between letters
 are `&nbsp; &nbsp;` where the specification makes a space, `&nbsp;` and a
 space.
 Under `white-space: nowrap` it is the specification's, as Chromium has it.
+A line feed or a tab that collapses is a space to an edit, and white space after a block starts a line, so a Backspace or a Delete between two blocks in indented markup joins them, as every browser has it, where the specification's reference deletes the white space between and nothing more.
 WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
 `editing/run` takes either.
+Text inserted at a caret a script put in an `<img>`, a `<br>` or another element that can hold nothing goes before it, at the end of the text on its line.
 An insertion at a caret, by a key or by `execCommand`, leaves a run of no-break
 spaces around it as it is, where the specification rebalances the whole run
 first.
+A space typed between inline elements rebalances the text it goes in alone, and ends it with a no-break space, so it shows whatever becomes of what is after it.
+Text typed on an empty line takes the place of the `<br>`, or the line feed, that held the line, and one after what it replaces stays.
 A run with a space in it, which may collapse, is made canonical as the
 specification has it.
+A deletion that leaves a line ending in a no-break space takes out a `<br>` that ended it, which the space holds by itself, and one that empties an inline element alone on its line between blocks leaves it with a `<br>` in it, where the line went.
 Of the halves it leaves, a line break rebalances the line it starts, an image
 or markup put in rebalances the text before it, ending it with a no-break
 space, and a paragraph rebalances neither, as Chromium does and Gecko follows.
+A paragraph split at the start or the end of the inline elements the caret is in goes on in them in its empty half, but for a link, which ends with its text and what is in it: Enter at the end of a bold line starts a bold one.
 A selection that holds a line or a line break and
 ends in a block inside the one it starts in is deleted with that block left
 whole, the caret at its start, where the specification joins its first line
-to the line before. A paragraph inserted where the editing host is
+to the line before.
+So is a Backspace at the start of a block after an empty line, and a Delete on that line: the line goes, whether a `<br>`, one in an inline element or a line feed held it, and the block stays.
+A paragraph inserted where the editing host is
 laid out inline is a line break, or a line feed where its white space keeps
 them, and one inserted in a `<div>` or a `<p>` laid out inline wraps the line
 it is on in a `<div>` and splits that, the element with it. `document.designMode` makes
@@ -4588,8 +4598,14 @@ and `y` its element's lists give it or where the one before ended, moved by
 `getNumberOfChars()`, `getSubStringLength()`, `getStartPositionOfChar()`,
 `getEndPositionOfChar()`, `getExtentOfChar()`, `getRotationOfChar()` and
 `getCharNumAtPosition()` read them, down the line where `writing-mode` runs
-it down. A `textPath` is laid out as a line, and `textLength` stretches
-nothing.
+it down.
+What a `<textPath>` holds is on its path, its own `path`'s or that of the
+shape its `href` names, from its `startOffset`, on its `side`, and what falls
+past the path's end is not drawn.
+`textLength` spreads an element's characters or, with `lengthAdjust`,
+stretches their glyphs; what reads from right to left is in its order on the
+line and anchored by the side it starts at; and a mark that combines with a
+letter goes with it, as the one glyph the face has of the two.
 
 **A path's `d` is segments to a script** (SVG Paths, `SVGPathData`,
 `src/html/scripts/path-data.ts`). `getPathData()` reads the attribute as
@@ -10022,6 +10038,8 @@ shuts is drawn as it shuts.
 A custom property that runs from or to no value, its guaranteed-invalid value,
 has none through that half of a discrete run, as one that is an `attr()` of a
 type its attribute is no value of.
+One a page only reads, `font-synthesis-weight` or `forced-color-adjust`, is held
+to the half way point the same way.
 An element whose `display` goes to `none` starts no transition, but where
 A property nothing here lays out, `baseline-source` or
 `text-underline-position`, runs so by its own name as well as by `all`.
@@ -10387,6 +10405,9 @@ which is what lets it mask on macOS, where the context has no surface of ntk's
 to make.
 A drawing with text in it that a `transform` turns is drawn on a surface on
 X11, as a box with text is, since ntk sets glyphs level.
+Text that a drawing turns itself, by a group's `transform`, a path or a
+`rotate`, is filled there from its glyphs' outlines, and so is text a
+`textLength` stretches.
 Spans and masks are `SvgView`'s: an ntk from before them
 ([sidorares/ntk#523](https://github.com/sidorares/ntk/pull/523)) draws a
 text's spans as one string and a masked element unmasked.
@@ -10801,6 +10822,9 @@ A gradient reads back as Chromium writes one, in `el.style` and in
 shape or centre, and left out where it is the stops' own, `to bottom`,
 `ellipse`, `farthest-corner` and a centre `at center` left out, a position's
 sides across then down, and a stop's colour before its positions.
+`getComputedStyle` has a colour at two positions as the two stops it is short
+for, in a background, a `list-style-image`, a `content` and a `shape-outside`
+alike.
 `el.style` keeps a stop's colour in its canonical form, an `hwb()` and a hex
 as an `rgb()`, and `getComputedStyle` has a centre as a percentage or a length
 on each axis, every length in pixels and a conic stop's angle in degrees.
@@ -11314,6 +11338,11 @@ A paragraph holding either is laid out a line at a time.
 A box whose own line height is less keeps the paragraph's multiple of its
 font's natural one, which in a font with taller lines than the paragraph's — a
 `<code>` in Menlo beside Helvetica — is a little more than CSS gives it.
+A face's ascent, descent and line gap are each a whole pixel of the display,
+and a line of `line-height: normal` is their sum, as Blink rounds a font's: a
+line of 16px Times is 18px tall, where the face's own metrics come to 18.4.
+That is ntk's text engine, on X11 and Wayland, from the release that rounds
+them; CoreText's and DirectWrite's lines are the faces' own.
 A line's half-leading is floored above its text, as Blink floors it, on every
 line of a paragraph: one whose lines in other fonts would move by different
 amounts is laid out a line at a time rather than keep the text engine's
@@ -11585,6 +11614,8 @@ in `selectionColor`.
 Selected text keeps its own decorations and shadows.
 A selection over glyphs taller than their line covers them, and one over a
 tall line fills it.
+An image in the selection is lit in the same colour, an opaque one at half its
+strength so that the image shows through; an inline `<svg>` is lit by its text.
 
 **Custom highlights:** with scripts on, a page's `CSS.highlights` (CSS
 Highlight API 1) holds `Highlight`s, sets of `Range`s and `StaticRange`s by
@@ -12120,6 +12151,8 @@ argument, held to the property's type and simplified around:
 `calc(sibling-index() * 2rad * pi)` is `calc(360deg * sibling-index())` in a
 `rotate`, and `sibling-index(1)` or `calc(1px * sibling-index())` in an angle
 is refused.
+A colour's channel takes one the same way: `rgb(calc(sibling-index() * 10) 2 3)`
+is kept as `rgb(calc(10 * sibling-index()) 2 3)`.
 
 **`ident()`** (CSS Values 5, 6.2) makes one name of its arguments, strings,
 integers and names, `ident("--item-" sibling-index())`, wherever a property
@@ -12300,6 +12333,10 @@ image draw them there as the file has them, where an sRGB canvas, and the
 document, draw them clipped to sRGB.
 A `display-p3` canvas is had as a file in P3, a PNG whose `cICP` says so,
 and a bitmap of a P3 canvas or a P3 `ImageData` keeps its colours.
+A colour inside another, a `color-mix()`'s or a relative colour's origin, is
+computed from as it was given, and `el.style` reads a legacy one there as an
+`rgb()` of whole bytes: `hsl(180 0% 50%)` in one reads `rgb(128, 128, 128)`
+and is 127.5 grey.
 What a page reads back is not mapped: `getComputedStyle` reads the colour as
 its computed value keeps it, and `rgb()`'s channels are clamped as they are
 parsed, as is a sum of colours an animation adds past the gamut.
@@ -12311,6 +12348,8 @@ mixed with `transparent` keeps its hue: Tailwind 4's `bg-blue-500/50` is
 written that way; with no space named it mixes in `oklab`.
 A percentage may be a math function that comes to one, clamped to 0% to 100%:
 `calc(var(--focus) * 100%)`.
+Two weights that come to nothing mix the colours evenly, seen through whole:
+`color-mix(in srgb, red 0%, blue 0%)` is `color(srgb 0.5 0 0.5 / 0)`.
 A component that is `none` on one side takes the other's, and on both stays
 `none` (CSS Color 4, 12.2), as a grey's hue does.
 `contrast-color()` (CSS Color 5) is white or black, whichever has the greater
@@ -12456,6 +12495,8 @@ scheme is the palette's — `Canvas` its ground, `CanvasText` its text,
 this renderer's platform, and Chrome's in the other scheme, in an SVG image
 and for the ones the palette has none of.
 The deprecated ones are the colours they are the same as.
+A `<mark>` is drawn in `Mark` and `MarkText`, yellow under black, as the HTML
+standard has it.
 `light-dark()` takes its first colour where the element's colour scheme is
 light and its second where it is dark (CSS Color 5), in any value a colour
 stands in, a custom property's included.
@@ -12470,7 +12511,10 @@ names no scheme light, on white, whatever the reader prefers, and Zen Garden
 215, which names none and leaves its canvas bare under a panel of 90% white,
 came out grey over a dark palette's ground.
 The palette still answers `prefers-color-scheme` and the scheme `light dark`
-takes there, since those are the reader's preference.
+takes there, since those are the reader's preference — but where the page's
+`<meta name="color-scheme">` leaves the reader's scheme out, `content="dark"`
+for a reader who prefers light: then both are the page's, its dark rules and
+its `<source media>`s with them, as in Firefox.
 A page's `<meta name="color-scheme">` is its root element's `color-scheme`
 where no rule sets one, as HTML has it.
 Where the root element's scheme is the palette's, the document is drawn on the
@@ -12483,9 +12527,13 @@ links the page does not colour are a browser's for that scheme, black on white
 with `#0000ee` links or white on `#121212` with `#9e9eff`.
 So a page that sets dark text on no background is read on white, whatever the
 window is.
+A frame's first `about:blank` shows what is behind the frame in any scheme, as
+in a browser, until a script opens it to write in.
 Its form controls are a browser's in that scheme too (see [Forms](#forms)).
 The rest of what the palette gives stays the palette's: the UA sheet's borders
 and rules, and the shape of a control's widget.
+Where an image goes it takes two images, `none` among them, which is an image
+of transparency there, and an image beside a colour is no value.
 
 **Selectors:**
 

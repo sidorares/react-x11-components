@@ -322,6 +322,45 @@ function length(word: string): number | null {
   return len.px ? null : len.pct;
 }
 
+/** The images a `light-dark()`'s branch may be, but another one of them. */
+const IMAGE =
+  /^(?:url|src|image|(?:-webkit-)?image-set|(?:-webkit-)?cross-fade|(?:-moz-)?element|paint|(?:-webkit-|-moz-)?(?:repeating-)?(?:linear|radial|conic)-gradient|-webkit-gradient)\(/i;
+
+/** Whether a `light-dark()` is one of images (CSS Color 5, 6.1), each branch
+ *  an image, `none` or another of these, rather than one of colours, which
+ *  no image is; undefined for any other value. */
+export function lightDarkImage(value: string): Answer {
+  const m = /^light-dark\(([\s\S]*)\)$/i.exec(value.trim());
+  if (!m) return undefined;
+  const branches = splitCommas(m[1]).map((branch) => branch.trim());
+  return (
+    branches.length === 2 &&
+    branches.every(
+      (branch) =>
+        /^none$/i.test(branch) ||
+        (lightDarkImage(branch) ??
+          (IMAGE.test(branch) &&
+            gradientSyntax(branch) !== false &&
+            crossFadeSyntax(branch) !== false)),
+    )
+  );
+}
+
+/** Whether a `light-dark()` has an image or `none` in a branch, which one of
+ *  colours has not. */
+export function lightDarkHoldsImage(value: string): boolean {
+  const m = /^light-dark\(([\s\S]*)\)$/i.exec(value.trim());
+  if (!m) return false;
+  return splitCommas(m[1]).some((part) => {
+    const branch = part.trim();
+    return (
+      /^none$/i.test(branch) ||
+      IMAGE.test(branch) ||
+      lightDarkHoldsImage(branch)
+    );
+  });
+}
+
 /** Whether a `cross-fade()` is written as CSS Images 4 has it (2.6): each
  *  image with a percentage of 0 to 100, or none; undefined for any other
  *  value, or one this does not read. */

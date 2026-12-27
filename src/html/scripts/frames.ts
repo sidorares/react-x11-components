@@ -698,7 +698,7 @@ function FrameDocument({
         _onParserBlocked: scripts._onParserBlocked,
         _parserCustom: scripts._parserCustom,
         _sandbox: sandbox,
-        _embedderScheme: scheme,
+        _embedderScheme: host.isFirstBlank(document) ? 'any' : scheme,
         _preferredScheme: preferred,
         ...(SCROLLS_NOT.test(frame.attribs.scrolling ?? '') && {
           _viewportBars: false,

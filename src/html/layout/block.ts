@@ -2067,9 +2067,14 @@ export function layoutDocument(
   // what is absolutely positioned in it too, which is laid out after it:
   // where that moved, the document is laid out once more with what it
   // reached, and only once (`stripReach`)
-  const outer = { decided: stripReach.decided, reached: stripReach.reached };
+  const outer = {
+    decided: stripReach.decided,
+    reached: stripReach.reached,
+    tallest: stripReach.tallest,
+  };
   stripReach.decided = [];
   stripReach.reached = new Map();
+  stripReach.tallest = new Map();
   try {
     // Where the pane shows the document is where the last layout drew it, for
     // each pass of this one: the shift a pass leaves is of nothing the pane
@@ -2116,6 +2121,7 @@ export function layoutDocument(
   } finally {
     stripReach.decided = outer.decided;
     stripReach.reached = outer.reached;
+    stripReach.tallest = outer.tallest;
   }
 }
 
@@ -10656,11 +10662,14 @@ function laidInNoRoom(box: Box): boolean {
   if (box.layoutSerial === 0) return false;
   if (box.width <= extraInNoRoom(box)) return true;
   const parent = box.parent;
+  if (box.kind !== 'table' || box.style.width !== AUTO || !parent) return false;
+  // a flex box and a grid lay an item out at widths of their own, whatever
+  // theirs is: a grid with no layout yet had asked its table for its widest,
+  // which was read as its narrowest
+  const display = parent.style.display;
   return (
-    box.kind === 'table' &&
-    box.style.width === AUTO &&
-    parent !== null &&
-    !flexItems(parent) &&
+    display !== 'flex' &&
+    display !== 'inline-flex' &&
     parent.width <= extraInNoRoom(parent)
   );
 }
@@ -15998,8 +16007,16 @@ function staticAlignment(
   }
   // a vertical flex box is its frame, laid out in the frame's axes, where
   // the fractions are the page's (`flexStaticAlignment`)
-  const turn =
-    framed.any && FRAME_ROOTS.has(container) ? frameTurn(container) : null;
+  // — and so is one in the flow of a vertical box, which makes no frame of
+  // its own: it is laid out in the frame around it
+  let turn: WritingMode | null = null;
+  if (framed.any) {
+    if (FRAME_ROOTS.has(container)) turn = frameTurn(container);
+    else {
+      const turns = quarterTurnsOf(container);
+      if (turns & 1) turn = turns === 1 ? 'vertical-rl' : 'sideways-lr';
+    }
+  }
   return flexStaticAlignment(own, style, turn);
 }
 
@@ -17378,6 +17395,7 @@ export function preserves3d(box: Box): boolean {
       !(box.el && isRootElement(box.el))) ||
     style.opacity < 1 ||
     style.filter !== null ||
+    style.backdropFilter !== null ||
     style.clipPath !== null ||
     style.clip !== null ||
     masked(style) ||

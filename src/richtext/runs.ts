@@ -284,6 +284,7 @@ export function paintRunRules(
             : Math.max(1, Math.round(ruled.underlineThickness)),
           first,
           last,
+          ruled.underlineStyle,
         );
       if (!gaps?.length) {
         stretchRule(ctx, ruled, line, dx + a, dx + b, dy, t);
@@ -442,6 +443,9 @@ export type InkGaps = (
    *  element says whether its underline leaves ink out at all. */
   first: LaidRun,
   last: LaidRun,
+  /** The rule's style: dots and dashes are a stroke, whose band is not
+   *  quite a solid rule's. */
+  style?: TextRun['underlineStyle'],
 ) => readonly number[] | null;
 
 /**
@@ -639,7 +643,10 @@ function paintOverlines(
           : thick;
     const top = Math.round(dy + line.baseline - ascent) - tall;
     ctx.fillStyle = ruled.overline;
-    const gaps = first && last ? inkGaps?.(top - dy, tall, first, last) : null;
+    const gaps =
+      first && last
+        ? inkGaps?.(top - dy, tall, first, last, ruled.overlineStyle)
+        : null;
     let at = line.x + a;
     const end = line.x + b;
     const piece = (left: number, right: number): void => {

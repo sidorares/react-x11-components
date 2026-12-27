@@ -251,7 +251,7 @@ metric(
     // its baseline is its tallest content's ascent below the line's top,
     // the big letter in it included (CSS 2.1 10.8.1)
     const { node } = await render(
-      '<style>p{margin:0;font-size:16px;line-height:40px}' +
+      '<style>p{margin:0;font-size:16px;line-height:60px}' +
         '#t{vertical-align:top;font-size:10px;line-height:10px}' +
         '#big{font-size:30px;line-height:30px}</style>' +
         '<p id="p">x <span id="t">t<span id="big">B</span></span></p>',

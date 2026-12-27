@@ -2986,6 +2986,53 @@ test("a ::marker reads as its own style, and its box's size, not as its item", a
   assert.strictEqual(read('n').height, 'auto');
 });
 
+metric(
+  'a ::marker’s content that a custom property comes to give it is its marker, and an image stands on a line',
+  async () => {
+    // WPT's css-pseudo/marker-computed-size: the item was restyled in place,
+    // and its marker was the one it had, or none
+    const { node } = await render(
+      '<style>li { list-style-type: none; font: 20px/1 sans-serif; --c: normal }' +
+        ' li::marker { content: var(--c) }</style><ul><li id="a">a</li></ul>' +
+        '<style>p::after { content: url(small.png) }</style><p>loads it</p>',
+      400,
+      { onResource: () => ({ kind: 'image', bytes: SMALL }) },
+    );
+    await act();
+    const el = view(node);
+    const item = findById(el.document, 'a')!;
+    const read = () => {
+      const style = el.computedStyle(item, 'marker')!;
+      return [style.width, style.height];
+    };
+    const set = (value: string) => {
+      const before = item.attribs.style ?? null;
+      item.attribs.style = `--c: ${value}`;
+      el.touchDocument([
+        {
+          type: 'attributes',
+          target: item,
+          attributeName: 'style',
+          oldValue: before,
+        },
+      ] as never);
+    };
+    assert.deepStrictEqual(read(), ['auto', 'auto']);
+    set("'foo' 'bar'");
+    const [width, height] = read();
+    assert.match(width, /^[1-9]/);
+    assert.strictEqual(height, '20px');
+    set('url(small.png)');
+    assert.strictEqual(read()[0], '20px');
+    assert.ok(
+      parseFloat(read()[1]) > 10,
+      `${read()[1]}, past the image's 10px`,
+    );
+    set('none');
+    assert.deepStrictEqual(read(), ['auto', 'auto']);
+  },
+);
+
 test("a ::marker's rule that reverts goes back to the HTML sheet's ::marker rule", async () => {
   // CSS Cascade 4, 7.3.3 (WPT marker-reverted-styles): `revert` rolls back
   // to the user agent's origin, whose `::marker` rule sets the digits
@@ -3786,6 +3833,58 @@ test('a light-dark() branch of none is an image of transparency where an image g
     ).style.listStyleImage;
   assert.strictEqual(image('a')?.text, 'image(transparent)');
   assert.strictEqual(image('b'), null);
+});
+
+test('a light-dark() is of two images or of two colours, and none in either branch is an image', async () => {
+  // CSS Color 5, 6.1 and 7 (WPT's css-color/light-dark-image), and Chrome's
+  // answers. `background` took no `light-dark()` of colours at all
+  const taken: [string, string, string][] = [
+    ['light-dark(url(a.png), red)', '', ''],
+    ['light-dark(red, blue)', '', 'light-dark(red, blue)'],
+    ['light-dark(none, red)', '', ''],
+    ['light-dark(url(a.png))', '', ''],
+    ['light-dark(url(a.png), foo(1))', '', ''],
+    ['light-dark(light-dark(none, url(b.png)), none)', 'image', 'image'],
+  ];
+  const page = await scriptedPage(
+    `<div id="t"></div><script>
+      var t = document.getElementById('t');
+      var set = function (name, value) {
+        t.style.cssText = '';
+        t.style.setProperty(name, value);
+        return t.style.getPropertyValue(name);
+      };
+      var out = ${JSON.stringify(taken.map(([v]) => v))}.map(function (v) {
+        return [set('background-image', v) && 'image',
+          set('mask-image', v) && 'image',
+          set('background', v)];
+      });
+      set('background-image', 'light-dark(none, none)');
+      out.push(getComputedStyle(t).backgroundImage);
+      t.style.colorScheme = 'dark';
+      out.push(getComputedStyle(t).backgroundImage);
+      set('background', 'light-dark(#010203, blue)');
+      out.push(getComputedStyle(t).backgroundColor);
+      console.log('out ' + JSON.stringify(out));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(
+    out
+      .slice(0, taken.length)
+      .map((o: string[]) => [
+        o[0],
+        o[1],
+        o[2] && !/^light-dark\(red/.test(o[2]) ? 'image' : o[2],
+      ]),
+    taken.map(([, image, background]) => [image, image, background]),
+  );
+  assert.deepEqual(out.slice(taken.length), [
+    'image(rgba(0, 0, 0, 0))',
+    'image(rgba(0, 0, 0, 0))',
+    'rgb(1, 2, 3)',
+  ]);
 });
 
 test('a counter-reset in a slot reaches what follows the slot', async () => {
