@@ -192,6 +192,17 @@ test('its end lets the player go, and a play after it is a new player from the s
   assert.equal(doc.players.last!.options.autoPlay, true);
 });
 
+test('an audio element with controls is a box the size of its controls, and one without is not drawn', async () => {
+  // HTML 15.3.12 and Chrome's size of them; WPT's
+  // audio-loading-lazy-autoplay-when-visible scrolls to it
+  const doc = await mount(
+    '<audio id="a" controls></audio><audio id="b"></audio>',
+  );
+  const rect = doc.handle.elementRect(doc.byId('a'));
+  assert.deepEqual([rect?.width, rect?.height], [300, 54]);
+  assert.equal(doc.handle.elementRect(doc.byId('b')), null);
+});
+
 test('a source the host declines is no player, and one the player fails on is the next source’s turn', async () => {
   const declined = await mount('<audio id="a" src="voice.ogg"></audio>', {
     answer: () => null,
