@@ -6143,6 +6143,15 @@ a word asks `text-units.ts`. And **a press counts from the first at its place
 this document heard, that was not dragged away** (`pressesBefore`), as the
 page's `detail` does.
 
+**A press in an editing host is two halves, the page's and the document's**
+(`editForPress` in `scripts/dom.ts`, `_selectingIn` in `node.ts`). The realm
+focuses the host and puts the page's caret there, and the press goes on, so
+core begins a drag that `<Html>` keeps within the host (`_hostUnits`): turned
+down once the caret was placed, as it was, nothing in a `contenteditable`
+could be selected with the pointer. So the press leaves no `_pressCaret` of
+its own there, or the page reads a second caret, on a line with no text among
+them the wrong one.
+
 **`Selection.modify` by a line walks the lines the boxes hold, and a point is
 told which line it is on** (`lineAt`, `lineStep`, in `node.ts`). Two blocks'
 texts meet at one unit of the document's text, with nothing between them,

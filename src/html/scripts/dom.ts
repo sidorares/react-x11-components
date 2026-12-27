@@ -11196,7 +11196,8 @@ export function installDom(
     secure: () => call('secureContext') === true,
     disabled: (el) => mouseBarred(el),
     lightDismiss: (type, to, x, y) => lightDismiss(type, to, x, y),
-    editForPress: (to, x, y) => editForPress(to, x, y),
+    editForPress: (to, x, y, button, extend) =>
+      editForPress(to, x, y, button, extend),
     hit: (doc, x, y) => hitAt(x, y, doc),
   });
   /** Whether a page listens for `pointerrawupdate`, which is only made
@@ -16215,10 +16216,10 @@ export function installDom(
       // and Firefox have it. One focused already keeps what it has, none
       // among it, as a driver's keys focus what they are sent to (WPT's
       // no-beforeinput-when-no-selection)
-      if (!had && focusedIn(doc) === this && editingHostOf(this) === this) {
-        const r = selection._range;
-        if (!r || !this.contains(r.startContainer)) caretAtStart(this);
+      if (!had && caretPut !== this && focusedIn(doc) === this) {
+        caretForFocus(this);
       }
+      caretPut = null;
       // a text field focused collapses its document's selection to just
       // before it, in its parent, as Chromium and Firefox have it: what is
       // selected is the field's own, and the document's is let go of. A
@@ -67580,12 +67581,68 @@ export function installDom(
   }
   const selection = new Selection(document);
   selections.add(selection);
-  /** The caret at an editing host's start, as its focus puts it: in its
-   *  first text where it begins with one, where Chromium and Firefox put it
-   *  (WPT's focus-selection), and else before its first child. */
+  /** An editing host the focus came to has the caret, at its start where the
+   *  selection is anywhere else or nowhere, before its `focus` is told, as
+   *  Chromium and Gecko put it: a page's listener reads it, and may take it
+   *  away, and a key then edits nothing (`editRange`). */
+  const caretForFocus = (el: Any): void => {
+    if (editingHostOf(el) !== el) return;
+    caretPut = el;
+    const r = selection._range;
+    if (!r || !el.contains(r.startContainer)) caretAtStart(el);
+  };
+  /** The host whose focus has had its caret put, until `focus()` returns. */
+  let caretPut: Any = null;
+  /** Where the caret of an editing host that takes the focus goes, as every
+   *  engine has it: before its first letter that is drawn, or its first
+   *  `<br>`, however deep; and at the start of the block that holds what no
+   *  caret goes into, a control or what is not editable, where that comes
+   *  first. At the host's own start where it holds none of them. */
   const caretAtStart = (host: Any): void => {
-    const first = host.firstChild;
-    selection.collapse(first?.nodeType === Node.TEXT_NODE ? first : host, 0);
+    const stop = (el: Any): boolean =>
+      !el.isContentEditable || EDIT_ATOMS.has(el.localName);
+    const find = (node: Any): boolean => {
+      for (const child of [...node.childNodes]) {
+        if (child.nodeType === 3) {
+          const ws = String(
+            getComputedStyle(node).getPropertyValue('white-space-collapse'),
+          );
+          const at =
+            ws === 'collapse' || ws === ''
+              ? child.data.search(/[^ \t\n\r\f]/)
+              : ws === 'preserve-breaks'
+                ? child.data.search(/[^ \t\r\f]/)
+                : child.data
+                  ? 0
+                  : -1;
+          if (at < 0) continue;
+          selection.collapse(child, at);
+          return true;
+        }
+        if (child.nodeType !== 1) continue;
+        if (child.localName === 'br') {
+          selection.collapse(
+            node,
+            Array.prototype.indexOf.call(node.childNodes, child),
+          );
+          return true;
+        }
+        if (stop(child)) {
+          let block = node;
+          while (
+            block !== host &&
+            /^(?:inline|contents$)/.test(getComputedStyle(block).display)
+          ) {
+            block = block.parentNode;
+          }
+          selection.collapse(block, 0);
+          return true;
+        }
+        if (find(child)) return true;
+      }
+      return false;
+    };
+    if (!find(host)) selection.collapse(host, 0);
   };
   /** The selections of the documents a frame of the page shows that have
    *  no realm of their own, which a window of this realm stands for
@@ -69608,17 +69665,36 @@ export function installDom(
     return true;
   };
 
-  /** What a press not cancelled does in an editing host: it focuses it and
-   *  puts the caret at the letter nearest the press. */
-  const editForPress = (target: Any, x: number, y: number): boolean => {
+  /** What a press not cancelled does in an editing host, with any button:
+   *  it focuses it and puts the caret at the letter nearest the press. With
+   *  Shift it takes the selection's focus there instead, but in a link,
+   *  where a shifted click is the link's; and a secondary press on what is
+   *  selected leaves it so, for the menu that acts on it. */
+  const editForPress = (
+    target: Any,
+    x: number,
+    y: number,
+    button: number,
+    extend: boolean,
+  ): void => {
     const host = editingHostOf(target);
-    if (!host) return false;
+    if (!host) return;
     host.focus();
     const at = document.caretPositionFromPoint(x, y);
-    if (at && host.contains(at.offsetNode)) {
-      selection.collapse(at.offsetNode, at.offset);
-    } else editRange(host);
-    return true;
+    if (!at || !host.contains(at.offsetNode)) {
+      editRange(host);
+      return;
+    }
+    const { offsetNode: node, offset } = at;
+    const range = selection._range;
+    const here = !!range && host.contains(range.commonAncestorContainer);
+    if (button === 2 && here && !range.collapsed) {
+      if (range.isPointInRange(node, offset)) return;
+    }
+    const link = target.closest?.('a[href]');
+    if (extend && here && !(link && host.contains(link))) {
+      selection.extend(node, offset);
+    } else selection.collapse(node, offset);
   };
 
   /** Events dispatched as the user agent's own. */
@@ -76281,6 +76357,7 @@ export function installDom(
         if (pageSession.session.ongoing) {
           pageSession.session.focusChanged = true;
         }
+        caretForFocus(target);
         dispatchTask(
           target,
           trusted(focusEvent('focus', target, { relatedTarget: related })),
@@ -76294,14 +76371,6 @@ export function installDom(
             }),
           ),
         );
-        // an editing host the focus came to has the caret, at its start
-        // where the selection is anywhere else or nowhere, as Chrome and
-        // Safari put it once its `focus` is told: a page may take it away
-        // after, and a key then edits nothing (`editRange`)
-        if (editingHostOf(target) === target) {
-          const r = selection._range;
-          if (!r || !target.contains(r.startContainer)) caretAtStart(target);
-        }
         return go;
       }
       case 'focusout':
