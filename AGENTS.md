@@ -5457,10 +5457,11 @@ A replaced item has no baseline but a field's, a select's and an input
 button's, the text it shows, as on a line (`replacedBaseline`, read by
 `childBaseline` and flex.ts's `itemBaseline`): **anything new that reads a
 flex or grid item's baseline asks `replacedBaseline` of a replaced one**, or
-an `<input>` in an inline grid stands the grid on its bottom edge. In a
-vertical line it is still the alphabetic one of the field's own face, where
-a line aligns by central baselines: what is left of WPT's
-`grid-item-input-type-*`.
+an `<input>` in an inline grid stands the grid on its bottom edge. It is the
+central one where a dominant baseline is asked for (`withDominant`), and a
+vertical line raises an atomic by the lift of the line its baseline comes
+from (`contentBaseline` in `atomicRaise`), which may be in another font than
+the atomic's own.
 
 **An inline-level box's `baseline-source` picks which of those it sits on**
 (`ownBaseline`, CSS Inline 3, 4.1): `first` is `firstBaselineIn`, `last` is
@@ -6141,6 +6142,15 @@ word a caret moves by is the same word** (`wordStep`): anything new that finds
 a word asks `text-units.ts`. And **a press counts from the first at its place
 this document heard, that was not dragged away** (`pressesBefore`), as the
 page's `detail` does.
+
+**A press in an editing host is two halves, the page's and the document's**
+(`editForPress` in `scripts/dom.ts`, `_selectingIn` in `node.ts`). The realm
+focuses the host and puts the page's caret there, and the press goes on, so
+core begins a drag that `<Html>` keeps within the host (`_hostUnits`): turned
+down once the caret was placed, as it was, nothing in a `contenteditable`
+could be selected with the pointer. So the press leaves no `_pressCaret` of
+its own there, or the page reads a second caret, on a line with no text among
+them the wrong one.
 
 **`Selection.modify` to the left or the right goes by the line as it is
 drawn** (`turnedLine`, `besideAt` in `text-units.ts`), wherever some of it
@@ -7386,6 +7396,11 @@ closes a way out a DOM binding opens by accident:
   object the copy finds no class for, a blob or an image's data, is serialized
   by the realm that posted it (`foreignCloned`). A frame's
   `parent.postMessage(new Blob([…]))` was a `DataCloneError`.
+  **What a script or an `eval` run at such a window declares is the
+  window's** (`runAtWindow`): it runs at the realm's global scope, inside a
+  `with` over the window, and what it left on the realm's global is moved to
+  the window. So anything new that runs a frame's sloppy code here goes
+  through it, or a `var` and a function are gone as it ends.
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,
@@ -10219,6 +10234,23 @@ connection meets that first.
   kept apart from the blobs' (`mediaSourceUrls`), since a `fetch` finds
   nothing behind one, and an element goes through the load algorithm for one
   with no network, or a page waits for a `sourceopen` that never comes.
+- **A worker's `MediaSource` stays the worker's, and its element is another
+  realm's** (`serve`, `attachAcross` in `mse.ts`). A handle is transferred
+  with a port of its own, never the source: the worker's thread keeps the
+  buffers and serves the player its stream, an element there standing for
+  the page's (`mseStand`), and each side says down the port what the other
+  has to know, the source all of itself each time. So **anything new an
+  element asks of its source answers for a handle too**, from what the
+  source last said (`across`), and anything new that is the player's crosses
+  as `said` or `show`, or a worker's stream plays with a page that knows
+  nothing of it.
+- **What a source holds moves through `setRanges`, and how much is ahead of
+  its clock through `monitor`** (`mse.ts`). A `ManagedMediaSource`'s buffers
+  tell each change of `buffered`, so a path that sets `ranges` itself tells
+  the page nothing; and it says `startstreaming` and `endstreaming` as the
+  room ahead of the clock crosses two marks, asked at each append, removal,
+  end and quarter second of play. A worker's source has no clock of its own,
+  and is told the element's once a second (`'time'`, down its handle's port).
 - **Encrypted media is Clear Key's, and nothing in it decrypts yet**
   (`eme.ts`). `requestMediaKeySystemAccess` takes `org.w3.clearkey` alone,
   every other key system a `NotSupportedError`: a DRM system's module is a

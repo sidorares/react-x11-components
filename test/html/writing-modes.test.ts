@@ -630,6 +630,37 @@ test("an inline-block's and an inline-table's baseline in a vertical-lr line are
   );
 });
 
+test('a baseline an item makes up in a vertical-lr flow set sideways is at the edge it is put back to', async () => {
+  // Set sideways, a vertical line's baseline is the alphabetic one, and an
+  // item with none makes one up at its line-under edge, its left. A
+  // `vertical-lr` flow is laid out as `vertical-rl` and put back across
+  // (`reflectFrame`), which moves the item in an inline grid or flex box
+  // and not the line that box is on: the squares beside it were lined up
+  // with the box's other side (WPT's css-grid/alignment/
+  // grid-container-baseline-001). And in a flex box, an item's line is put
+  // back whole, its baseline still at the line's left (css-flexbox/
+  // baseline-synthesis-003).
+  const { node } = await render(
+    '<style>body{margin:0}.v{writing-mode:vertical-lr;' +
+      'text-orientation:sideways;line-height:0}' +
+      'b{display:inline-block;width:20px;height:10px}' +
+      '.w{width:90px;height:20px}.n{width:40px;height:20px;' +
+      'align-self:baseline}</style>' +
+      '<div class="v"><b id="g"></b><div style="display:inline-grid;' +
+      'grid-auto-flow:column"><div class="w"></div>' +
+      '<div id="gi" class="n"></div></div></div>' +
+      '<div class="v"><b id="f"></b><div style="display:inline-flex">' +
+      '<div class="w"></div><div id="fi" class="n"></div></div></div>' +
+      '<div class="v" style="display:flex;align-items:baseline">' +
+      '<div id="e" class="w"></div><div id="l" class="w"><b></b></div></div>',
+  );
+  const el = view(node);
+  const x = (id: string) => rectOf(el, id).x;
+  assert.deepStrictEqual([x('g'), x('gi')], [0, 0], 'by an inline grid');
+  assert.deepStrictEqual([x('f'), x('fi')], [0, 0], 'by an inline flex box');
+  assert.deepStrictEqual([x('e'), x('l')], [0, 0], 'in a flex box');
+});
+
 test('an inline-block in a vertical-lr line keeps its left margin at its left, as in vertical-rl', async () => {
   // A line is moved whole when a `vertical-lr` flow is put back across, so
   // what is on it keeps the margins it has on the page: handed them in the
@@ -2360,6 +2391,46 @@ test('vertical grid lanes run their lanes down the page and stack across it', as
   assert.deepStrictEqual(at('c'), [0, 0, 10, 20]);
 });
 
+test("a vertical grid's item whose lines stack the other way is in its row's other baseline group", async () => {
+  // CSS Box Alignment 3, 9.1: from the grid's side, a `vertical-rl` item's
+  // last line is where a `vertical-lr` one's first is, so its first
+  // baseline is in the row's last group and its last in the first, as a
+  // flex box pairs them. In its own keyword's group it was lined up with
+  // lines at its other end (WPT's css-grid/alignment/
+  // grid-align-baseline-001 and -002). Each line is as tall as its font,
+  // which puts its central baseline in its middle.
+  const item = (id: string, mode: string, size: number, kind: string) =>
+    `<div id="${id}" style="writing-mode:${mode};font-size:${size}px;` +
+    `align-self:${kind} baseline">x<br>x</div>`;
+  for (const mode of ['vertical-rl', 'vertical-lr']) {
+    const { node } = await render(
+      '<style>body{margin:0}#t{display:grid;grid-auto-flow:column;' +
+        `width:200px;line-height:1;writing-mode:${mode}}</style><div id="t">` +
+        item('a', 'vertical-lr', 30, 'first') +
+        item('b', 'vertical-rl', 20, 'last') +
+        item('c', 'vertical-rl', 30, 'first') +
+        item('d', 'vertical-lr', 20, 'last') +
+        '</div>',
+      400,
+    );
+    const el = view(node);
+    // a's first line is at its left, as b's last is; c's first is at its
+    // right, as d's last is
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((id) => rectOf(el, id));
+    assert.deepStrictEqual(
+      [a.x, b.x],
+      [0, 5],
+      `${mode}: the lines at the left of theirs`,
+    );
+    assert.deepStrictEqual(
+      [c.x + c.width, d.x + d.width],
+      [200, 195],
+      `${mode}: the lines at the right of theirs`,
+    );
+    cleanup();
+  }
+});
+
 test("a vertical-lr grid's items aligned by their baselines meet at them, though its rows are put back across", async () => {
   // Laid out as vertical-rl's and moved whole to the other side, an item's
   // baseline is as far from its far edge as it was from its near one. A
@@ -3386,6 +3457,27 @@ test('a vertical-lr fieldset places its legend in its block-start border, and a 
   assert.deepStrictEqual(x('ds'), [25, 30]);
 });
 
+test("a vertical-lr item's first line is where it is put back to, whatever its blocks' edges and however often it is laid out", async () => {
+  // its second line was lined up with, where a second layout of the flex
+  // box read the lines the first had put back, and the edges of a block
+  // around its lines were left out. Every place is Chrome's.
+  const { node } = await render(
+    '<style>body{margin:0;font:0/0 serif}b{display:inline-block;' +
+      'width:12px;height:14px}</style>' +
+      '<div style="display:flex;width:max-content;height:max-content;' +
+      'align-items:baseline;writing-mode:vertical-lr">' +
+      '<div><b id="a" style="width:30px"></b></div>' +
+      '<div style="padding:0 4px 0 1px"><div style="border:solid;' +
+      'border-width:0 7px 0 2px"><b id="b"></b><br><b id="c"></b></div>' +
+      '</div></div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    ['a', 'b', 'c'].map((id) => el.elementRect(findById(el.document, id)!)!.x),
+    [0, 9, 21],
+  );
+});
+
 test("a vertical flex box, grid and table line their items up by their lines' central baselines", async () => {
   // A vertical line's dominant baseline is its central one, which its
   // frame lays it out above the alphabetic one by its font's own lift; read
@@ -3493,6 +3585,65 @@ test("a column flex box lines up the baselines of items whose lines run down it,
   assert.ok(Math.abs(a - 25) < 0.5, `${a}`);
 });
 
+test('a column that wraps in reverse sets each group of its baselines at the other edge, and one with no baseline is taken in the writing mode the text assumes of it', async () => {
+  // CSS Box Alignment 3, 9.1 and 9.3: the first group is at the cross start,
+  // which `wrap-reverse` puts on the other side, and the last at the cross
+  // end (WPT's css-flexbox/alignment/flex-align-baseline-004). The items
+  // were measured for the wrong side, and stood by their margins alone. An
+  // item whose lines run along the column is taken as `horizontal-tb` in a
+  // vertical box, whose first baseline is at the page's top whatever way
+  // the box reads (flex-align-baseline-column-vert-rl-rtl-wrap-reverse),
+  // and as the box's own `vertical-lr` or `-rl` in a horizontal one. Every
+  // number is Chrome's.
+  const box = (n: number, style: string, mode: string) =>
+    `<div id="f${n}" class="f" style="${style}">` +
+    `<div id="i${n}" class="i" style="writing-mode:${mode}">` +
+    `<b></b><br><b></b></div><div id="b${n}" class="b" ` +
+    `style="writing-mode:${mode}"><b></b><br><b></b></div>` +
+    `<div id="p${n}" class="p"></div></div>`;
+  const rl = 'writing-mode:vertical-rl;';
+  const cases: [string, string, boolean, number[]][] = [
+    // the style, the items' mode, whether it is down the page that they are
+    // aligned, and where each item is that way
+    ['', 'vertical-rl', false, [74, 60, 0]],
+    ['flex-wrap:wrap-reverse', 'vertical-rl', false, [14, 0, 95]],
+    ['align-items:last baseline', 'vertical-lr', false, [74, 60, 90]],
+    ['flex-wrap:wrap-reverse', 'vertical-lr', false, [64, 60, 70]],
+    [
+      'align-items:last baseline;flex-wrap:wrap',
+      'horizontal-tb',
+      false,
+      [80, 80, 80],
+    ],
+    [`${rl}direction:rtl`, 'horizontal-tb', true, [7, 0, 17.5]],
+    [
+      `${rl}direction:rtl;flex-wrap:wrap-reverse`,
+      'horizontal-tb',
+      true,
+      [67, 60, 77.5],
+    ],
+    [`${rl}align-items:last baseline`, 'horizontal-tb', true, [74.5, 57.5, 95]],
+  ];
+  const { node } = await render(
+    '<style>body{margin:0}.f{display:flex;flex-direction:column;' +
+      'align-items:baseline;width:100px;height:100px;font-size:10px;' +
+      'line-height:0}b{display:inline-block;width:10px;height:10px}' +
+      '.b b{width:20px;height:20px}.i{padding:3px 0 0 1px}' +
+      '.p{width:5px;height:5px}</style>' +
+      cases.map(([style, mode], n) => box(n, style, mode)).join(''),
+    200,
+  );
+  const el = view(node);
+  cases.forEach(([style, mode, down, expected], n) => {
+    const from = rectOf(el, `f${n}`);
+    const at = ['i', 'b', 'p'].map((id) => {
+      const r = rectOf(el, `${id}${n}`);
+      return down ? r.y - from.y : r.x - from.x;
+    });
+    assert.deepStrictEqual(at, expected, `${style} around ${mode}`);
+  });
+});
+
 test('a vertical-lr item of a flex column keeps its lines left to right once its least height is asked', async () => {
   // The column asks its item for the narrowest its lines can be, which lays
   // the item's frame out at no width, and the item was kept in the layout
@@ -3508,6 +3659,43 @@ test('a vertical-lr item of a flex column keeps its lines left to right once its
   const el = view(node);
   assert.strictEqual(rectOf(el, 'a').x, 0);
   assert.strictEqual(rectOf(el, 'b').x, 10);
+});
+
+test('a field in a vertical inline grid or flex box is lined up by the middle of its text, in its own font, as in an inline block', async () => {
+  // A vertical line's baseline is the central one (CSS Inline 3), and the
+  // box's is its field's: lined up by the field's alphabetic baseline, in
+  // the box's font, it stood beside the text around it (WPT's css-align/
+  // baseline-rules/grid-item-input-type-text, whose reference is the inline
+  // block)
+  const at = async (box: string, mode: string, big: string) => {
+    const { node } = await render(
+      `<style>body{margin:0;font:16px sans-serif}.v{writing-mode:${mode}}` +
+        `.g{${box};border:5px solid;padding:1px 0 3px;margin:11px 0}` +
+        'input{appearance:none;inline-size:40px}.big{font-size:64px}</style>' +
+        `<div class="v"><span id="s" class="${big === 's' ? 'big' : ''}">B` +
+        `</span><div id="g" class="g"><input id="i" value="9" class="` +
+        `${big === 'i' ? 'big' : ''}"></div></div>`,
+      400,
+    );
+    const el = view(node);
+    const [s, g, i] = ['s', 'g', 'i'].map((id) => rectOf(el, id));
+    cleanup();
+    return [g.x - s.x, i.x - s.x, i.width];
+  };
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    for (const big of ['i', 's']) {
+      const wanted = await at('display:inline-block;line-height:0', mode, big);
+      for (const display of ['inline-grid', 'inline-flex']) {
+        const found = await at(`display:${display}`, mode, big);
+        found.forEach((x, n) =>
+          assert.ok(
+            Math.abs(x - wanted[n]) <= 0.5,
+            `${display} in ${mode}, ${big} big: ${found} for ${wanted}`,
+          ),
+        );
+      }
+    }
+  }
 });
 
 test('a block-level absolute box in an inline box of a vertical-lr flow goes on the line after it, put back across with the lines', async () => {

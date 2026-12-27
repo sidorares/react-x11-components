@@ -557,9 +557,9 @@ import {
 } from './media.js';
 import type { Playlist } from './media.js';
 import { removeClip, VideoClips, writeClip } from './clips.js';
-import { Feeds, feedTakes } from './feeds.js';
+import { Feeds, feedTakes, generatesTimes } from './feeds.js';
 import type { AppendParams } from './feeds.js';
-import { serve, unserve } from './loopback.js';
+import { STREAM_URL, serve, unserve } from './loopback.js';
 import { PageContexts } from './gl.js';
 import { PageGPU } from './gpu.js';
 import { PageSources } from './media-sources.js';
@@ -876,6 +876,9 @@ export interface WorkerInit {
   secure: boolean;
   /** What opens the keys its owner makes (`subtle.ts`). */
   keySecrets: Uint8Array[];
+  /** Whether its owner's player plays a stream as it is appended, HLS of
+   *  fragmented MP4: what its `MediaSource` takes (`feeds.ts`). */
+  streams?: boolean;
   /** Its owner's referrer policy, which a worker whose script is a blob
    *  URL's has, as it has no response to say one (HTML 10.2.5.1), and
    *  which its own script is asked for under. */
@@ -1639,6 +1642,9 @@ export interface HandleInternals {
    *  before a page's animation frame callbacks
    *  (`HtmlViewNode.updateScrollAnimations`). */
   updateScrollAnimations?(): void;
+  /** Whether the app has a player that plays anything at all, which a
+   *  stream with none plays without (`DomHost._hasPlayer`). */
+  playsMedia?(): boolean;
   /** An element's `scroll-margin` and a scroll container's
    *  `scroll-padding`, the viewport's for null, top first, in CSS pixels
    *  (`HtmlViewNode.scrollInsets`). */
@@ -4826,6 +4832,11 @@ export class DomShared {
    *  document with no script are the page realm's, since a page reaches
    *  into them at once, before a realm could be made. */
   readonly realms = new WeakSet<Document>();
+  /** The documents whose frame is hearing their `load` (HTML's "iframe load
+   *  in progress" flag), and those opened while it was, whose next `load`
+   *  their frame does not hear ("mute iframe load"). */
+  readonly loadsFiring = new Set<Document>();
+  readonly mutedLoads = new WeakSet<Document>();
   /** The documents of `<object>`s and `<embed>`s that are shown as they
    *  stand, in a view of their own, where a drawing is otherwise shown as
    *  the picture of it (`DomHost.framed`). */
@@ -5031,11 +5042,12 @@ export class DomHost {
   /** What a page's `MediaSource`s of fragmented MP4 were appended, handed
    *  to the player as HLS over loopback (`feeds.ts`). */
   private readonly _feeds = new Feeds({
+    plays: () => this._hasPlayer(),
     show: (element, url, at) => {
-      this._seams.handle.showClip?.(element, url, url !== null);
-      // past the key frame the stream starts at, where the page is
-      if (url && at)
-        this._seams.handle.setMediaState(element, { currentTime: at });
+      // a worker's, whose element is a page's (`mseStand`)
+      if (this._stands.has(element)) {
+        this.entries?.call('__mseShow', [this.idOf(element), url, at ?? 0]);
+      } else this._showStream(element, url, at ?? 0);
     },
     serve,
     unserve,
@@ -5043,6 +5055,12 @@ export class DomHost {
   /** A `SourceBuffer`'s id, as the page's realm knows it, to the clip or
    *  the feed that holds it. */
   private readonly _mse = new Map<number, { feed: boolean; id: number }>();
+  /** What stands in a worker's realm for the element of a page's its
+   *  `MediaSource`s are attached to (`serve` in `mse.ts`). */
+  private readonly _stands = new Set<Element>();
+  /** The media elements here whose stream is a worker's, which their players
+   *  are sought in by its host. */
+  private readonly _streamsAcross = new Set<Element>();
   private _mseNext = 1;
   /** A page's WebGL contexts, where the host has a GL (`gl.ts`). */
   private readonly _contexts = new PageContexts({
@@ -5473,8 +5491,17 @@ export class DomHost {
           value,
         ];
       };
-      const mine = attributeEntries(a).map(named);
-      const theirs = attributeEntries(b).map(named);
+      // and an option's `selected` as the page set it, whichever option its
+      // select has selected
+      const written = (el: Element): [string, string, string][] => {
+        const all = attributeEntries(el).map(named);
+        const kept = el.name === 'option' ? selectedDefault(el) : undefined;
+        if (kept === undefined) return all;
+        const rest = all.filter((e) => e[0] !== '' || e[1] !== 'selected');
+        return kept === null ? rest : [...rest, ['', 'selected', kept]];
+      };
+      const mine = written(a);
+      const theirs = written(b);
       if (mine.length !== theirs.length) return false;
       for (const [ns, local, value] of mine) {
         if (
@@ -7562,9 +7589,33 @@ export class DomHost {
    */
   frameLoaded(frame: Element, shown?: () => void): void {
     const told = !this._disposed && this.entries !== null;
-    if (told) this.entries!.call('__fire', [this.idOf(frame), 'load']);
+    if (told) this._fireFrameLoad(frame);
     shown?.();
     if (told && !this._disposed) this._frameDone(frame);
+  }
+
+  /** `document.open()` of a frame's document (HTML 8.4.2, "iframe load in
+   *  progress"): opened as its frame hears its `load`, its next is muted,
+   *  and opened again past that before it came, it tells the one of what is
+   *  written now. */
+  private _muteAsOpened(doc: Document): void {
+    if (this._s.loadsFiring.has(doc)) this._s.mutedLoads.add(doc);
+    else this._s.mutedLoads.delete(doc);
+  }
+
+  /** A frame hears `load` (HTML 4.8.5, "iframe load event steps"), but for
+   *  that of a document a listener of its last one opened and wrote, which
+   *  HTML has muted: a page whose `onload` writes the frame's document heard
+   *  it again for what it wrote, and wrote it again without end. */
+  private _fireFrameLoad(frame: Element): void {
+    const doc = this._frames.get(frame);
+    if (doc && this._s.mutedLoads.delete(doc)) return;
+    if (doc) this._s.loadsFiring.add(doc);
+    try {
+      this.entries?.call('__fire', [this.idOf(frame), 'load']);
+    } finally {
+      if (doc) this._s.loadsFiring.delete(doc);
+    }
   }
 
   /** The frames whose document is on its way, which hold the page's own
@@ -8594,6 +8645,11 @@ export class DomHost {
     value: string,
   ): void {
     if (this._disposed || !this.entries) return;
+    if (this._streamsAcross.has(el)) {
+      // in its session's seconds, which its worker's host reads
+      this.entries.call('__mseSaid', [this.idOf(el), src, kind, value]);
+      return;
+    }
     const feed = this._feeds.of(el);
     if (feed) {
       // a feed's player, in its session's seconds, as the page hears it
@@ -8610,11 +8666,30 @@ export class DomHost {
     this.entries.call('__player', [this.idOf(el), src, kind, value]);
   }
 
+  /** The player of `element` handed a feed's stream, or null for nothing,
+   *  and sought to `at`, past the key frame the stream starts at. */
+  private _showStream(element: Element, url: string | null, at: number): void {
+    this._seams.handle.showClip?.(element, url, url !== null);
+    if (url && at) {
+      this._seams.handle.setMediaState(element, { currentTime: at });
+    }
+  }
+
   /** Whether what plays the page's media plays a feed: HLS of fragmented
    *  MP4. */
   private _feedsPlay(): boolean {
     const plays = this._seams.canPlayType;
     return !!plays?.('application/vnd.apple.mpegurl') && !!plays('video/mp4');
+  }
+
+  /** Whether the app has a player at all, which a host that takes a type
+   *  may not (X11's and Wayland's have none): a stream there plays by the
+   *  page's clock, as a file no player is mounted for does. Where no view
+   *  can say, it has. */
+  private _hasPlayer(): boolean {
+    const view = this._seams.handle as
+      (HtmlHandle & Partial<HandleInternals>) | null;
+    return view?.playsMedia?.() !== false;
   }
 
   /** Whether a scroll's `scrollend` waits for the user's gesture still
@@ -8992,6 +9067,8 @@ export class DomHost {
     this._clips.dispose();
     this._feeds.dispose();
     this._mse.clear();
+    this._stands.clear();
+    this._streamsAcross.clear();
     this._contexts.dispose();
     this._gpu.dispose();
     this._ml.dispose();
@@ -10056,8 +10133,11 @@ export class DomHost {
     d: Primitive,
   ): Primitive {
     // the selectedcontent updates a removal queued are done by the time the
-    // page asks anything again (`_selectedPending`)
-    if (this._selectedPending.size) this._selectedFlush();
+    // page asks anything again (`_selectedPending`), but for what the facade
+    // asks as the removal itself returns
+    if (this._selectedPending.size && op !== 'ceTake' && op !== 'faceStates') {
+      this._selectedFlush();
+    }
     // a WebTransport session's or stream's (`transports.ts`)
     if (op.charCodeAt(0) === 119 && op.charCodeAt(1) === 116) {
       return this._transports().op(op, a, b, c);
@@ -12944,6 +13024,7 @@ export class DomHost {
           secure: this._secureContext(),
           ...(init.shared ? this._mayIsolate() : this._isolationHanded()),
           keySecrets: keySecrets(this._keySecret()),
+          ...(this._feedsPlay() && { streams: true }),
           // its script is asked for with this document for its client, as it
           // is now: a shared worker's by the document that made it, whatever
           // connects to it later
@@ -14254,6 +14335,7 @@ export class DomHost {
     [
       'openAtEntry',
       function (op, a, b, c, d) {
+        this._muteAsOpened(this.document);
         // no window's initial `about:blank` any more (step 10)
         this.windows?.wrote();
         const entry = this._openedFrom();
@@ -14656,6 +14738,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._openParsers.delete(this._node(a) as Document);
         this._writtenRealms.delete(this._node(a) as Document);
+        this._muteAsOpened(this._node(a) as Document);
         // and what its own parser had yet to read is read by nobody
         parseOf(this._node(a) as Document)?.stop();
         // no initial `about:blank` from here on (HTML 8.4.2, step 10), so
@@ -16323,6 +16406,8 @@ export class DomHost {
               attributeName: `-rx-${name}`,
             });
           }
+        } else if (name === 'currentTime' && this._streamsAcross.has(el)) {
+          // its worker's host says where in the stream that is (`mseSought`)
         } else if (
           name === 'currentTime' &&
           typeof c === 'number' &&
@@ -19052,6 +19137,81 @@ export class DomHost {
         return this._feedsPlay() && feedTakes(text(a));
       },
     ],
+    // a worker's `MediaSource`, whose element is a page's: what stands for
+    // it here, what its player said and where the page sought it, in the
+    // stream's seconds and back
+    [
+      'mseStand',
+      function (op, a, b, c, d) {
+        const stand = new Element('video', {});
+        this._stands.add(stand);
+        return this.idOf(stand);
+      },
+    ],
+    [
+      'mseUnstand',
+      function (op, a, b, c, d) {
+        this._stands.delete(this._element(a));
+        return null;
+      },
+    ],
+    [
+      'mseSaid',
+      function (op, a, b, c, d) {
+        const [kind, value] = JSON.parse(text(c)) as [MediaEventKind, string];
+        const said = this._feeds
+          .of(this._element(a))
+          ?.playerSaid(text(b), kind, value);
+        return said ? JSON.stringify(said) : null;
+      },
+    ],
+    [
+      'mseSeek',
+      function (op, a, b, c, d) {
+        return this._feeds.of(this._element(a))?.seek(Number(b)) ?? null;
+      },
+    ],
+    // and the page's side of it: an element whose stream is a worker's, what
+    // that worker has its player play, and where in it
+    [
+      'mseRemote',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        if (b === true) this._streamsAcross.add(el);
+        else if (this._streamsAcross.delete(el)) this._showStream(el, null, 0);
+        return null;
+      },
+    ],
+    [
+      'mseShow',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        // what the loopback of this machine serves, and nothing a page's
+        // script could name (`loopback.ts`)
+        const url = typeof b === 'string' && STREAM_URL.test(b) ? b : null;
+        if (this._streamsAcross.has(el)) {
+          this._showStream(el, url, Number(c) || 0);
+        }
+        return null;
+      },
+    ],
+    [
+      'mseSought',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const at = Number(b);
+        if (this._streamsAcross.has(el) && Number.isFinite(at)) {
+          this._seams.handle.setMediaState(el, { currentTime: at });
+        }
+        return null;
+      },
+    ],
+    [
+      'msePlays',
+      function (op, a, b, c, d) {
+        return this._hasPlayer();
+      },
+    ],
     [
       'mseOpen',
       function (op, a, b, c, d) {
@@ -19060,9 +19220,13 @@ export class DomHost {
         const id = this._mseNext;
         if (this._feedsPlay() && feedTakes(type)) {
           this._mseNext += 1;
-          this._feeds.open(id, el, text(c), Number(d) || 0);
+          this._feeds.open(id, el, text(c), Number(d) || 0, type);
           this._mse.set(id, { feed: true, id });
-          return JSON.stringify({ id, stream: true });
+          return JSON.stringify({
+            id,
+            stream: true,
+            generates: generatesTimes(type),
+          });
         }
         const clip = this._clips.open(type, el);
         if (!clip) return JSON.stringify({ id: 0 });
@@ -19091,6 +19255,9 @@ export class DomHost {
                 ? Infinity
                 : Number(asked.windowEnd),
             time: Number(asked.time) || 0,
+            ...(asked.group !== undefined && {
+              group: asked.group === 'end' ? 'end' : Number(asked.group) || 0,
+            }),
           }),
         );
       },
@@ -19118,13 +19285,26 @@ export class DomHost {
     [
       'mseChangeType',
       function (op, a, b, c, d) {
-        // a feed takes another type it takes, as a reset of its parser
+        // a feed takes another type it takes, and says whether that one's
+        // frames have times of their own
         const held = this._mse.get(Number(a));
-        if (!held?.feed || !this._feedsPlay() || !feedTakes(text(b))) {
-          return false;
+        const type = text(b);
+        if (!held?.feed || !this._feedsPlay() || !feedTakes(type)) {
+          return '';
         }
-        this._feeds.reset(held.id);
-        return true;
+        this._feeds.changeType(held.id, type);
+        return generatesTimes(type) ? 'generates' : 'says';
+      },
+    ],
+    // what a feed's buffer holds with its stream ended or not, and how far
+    // its frames go; a clip's says nothing more than its ranges
+    [
+      'mseMeasure',
+      function (op, a, b, c, d) {
+        const held = this._mse.get(Number(a));
+        return held?.feed
+          ? JSON.stringify(this._feeds.measure(held.id, b === true))
+          : null;
       },
     ],
     [
@@ -19554,8 +19734,8 @@ export class DomHost {
   /** Shut a control's picker in the view that draws `el`'s document. */
   private _hidePickers(el: Element): void {
     const view = this._drawing(el) as
-      (HtmlHandle & { hidePickers?(): void }) | null;
-    view?.hidePickers?.();
+      (HtmlHandle & { hidePickers?(but?: Element): void }) | null;
+    view?.hidePickers?.(el);
   }
 
   /** The `toggle` each details owes, by the state it started from: one a
@@ -19686,7 +19866,12 @@ export class DomHost {
     try {
       updateSelectedContents(
         select,
-        (option) => option.children.map((kid) => this._clone(kid, true)),
+        (option) =>
+          option.children.map((kid) => {
+            const copy = this._clone(kid, true);
+            if (this._custom) this._customMade(copy);
+            return copy;
+          }),
         (target, nodes) => {
           if (!nodes.length && !target.children.length) return;
           this._replaceAll(target, nodes);
@@ -22494,7 +22679,7 @@ export class DomHost {
       if (doc && !this._s.realms.has(doc)) {
         this.entries.call('__frameWindowLoad', [this.idOf(frame)]);
       }
-      this.entries.call('__fire', [this.idOf(frame), 'load']);
+      this._fireFrameLoad(frame);
       this._frameDone(frame);
       if (owed) {
         setTimeout(() => {
@@ -24037,8 +24222,11 @@ export class DomHost {
       const el = left.shift();
       if (!el) {
         this._openParsers.delete(doc);
-        this._wroteFrame(doc);
-        if (doc === this.document) this.ownWritten?.();
+        // the realm's own comes to the end of its load as one it parsed
+        // does, which tells its frame (`frameLoaded`): told here as well, the
+        // frame heard two
+        if (doc === this.document && this.ownWritten) this.ownWritten();
+        else this._wroteFrame(doc);
         return;
       }
       this._frameFetch(doc, parser, el, next);
@@ -24236,7 +24424,7 @@ export class DomHost {
       if (this._frames.get(frame) !== doc) return;
       // and none where the frame was taken out since (`_discardNavigable`)
       if (this._frameLoads.get(frame) !== loads && !frame.parent) return;
-      this.entries.call('__fire', [this.idOf(frame), 'load']);
+      this._fireFrameLoad(frame);
     }, 0);
   }
   private readonly _writtenLoads = new WeakMap<Element, number>();

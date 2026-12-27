@@ -1287,12 +1287,16 @@ metric(
         h(Html, {
           source:
             '<input type="checkbox" id="c"><input type="checkbox" id="k">' +
-            '<p id="p">press</p>',
+            '<input type="checkbox" id="d"><p id="p">press</p>',
           partial: false,
           'data-testname': 'doc',
           // the page cancels a key at #k
-          onDomEvent: (ev: { type: string; target: DocElement }) =>
-            !(ev.type === 'keydown' && ev.target.attribs.id === 'k'),
+          onDomEvent: (ev: { type: string; target: DocElement }) => {
+            if (ev.type !== 'keydown') return true;
+            // and disables #d
+            if (ev.target.attribs.id === 'd') ev.target.attribs.disabled = '';
+            return ev.target.attribs.id !== 'k';
+          },
         }),
       ),
       { width: 340, height: 200, fonts: FONTS! },
@@ -1300,7 +1304,7 @@ metric(
     await act();
     const el = view(screen.getByTestName('doc') as DrawnNode);
     const by = (id: string) => findById(el.document, id)!;
-    const [c, k] = screen.getAllByRole('checkbox') as DrawnNode[];
+    const [c, k, d] = screen.getAllByRole('checkbox') as DrawnNode[];
     await act(async () => {
       c.focus();
       fireEvent.key(XK_SPACE, { release: false });
@@ -1318,6 +1322,15 @@ metric(
     await act(async () => {
       fireEvent.key(XK_SPACE, { press: false });
     });
+    // WPT's checkable-active-space-key-being-disabled
+    await act(async () => {
+      d.focus();
+      fireEvent.key(XK_SPACE, { release: false });
+    });
+    assert.ok(!el.isActive(by('d')), 'nor one a keydown listener disabled');
+    await act(async () => {
+      fireEvent.key(XK_SPACE, { press: false });
+    });
     // a press of the pointer's, and a Tab
     el.setActive(by('p'));
     await act(async () => {
@@ -1326,6 +1339,34 @@ metric(
     assert.ok(!el.isActive(by('p')), 'a Tab lets it go');
   },
 );
+
+test("a press on a label with no control in a summary is no press of the summary's", async () => {
+  // a label is interactive content (WPT's the-summary-element/
+  // interactive-content), and the rest of the summary opens its details
+  const { node } = await render(
+    '<style>body{margin:0}</style><details id="d"><summary id="s">' +
+      '<label id="l" style="display:block;height:20px">a</label>' +
+      '<div id="r" style="height:20px">b</div></summary>c</details>',
+  );
+  const el = view(node);
+  const press = async (id: string): Promise<void> => {
+    const rect = el.elementRect(findById(el.document, id)!)!;
+    const { abs } = node;
+    const at = {
+      dx: rect.x + rect.width / 2 - abs.width / 2,
+      dy: rect.y + rect.height / 2 - abs.height / 2,
+    };
+    await act(async () => {
+      fireEvent.mouseDown(node, at);
+      fireEvent.mouseUp(node, at);
+    });
+  };
+  const opened = () => findById(el.document, 'd')!.attribs.open !== undefined;
+  await press('l');
+  assert.strictEqual(opened(), false);
+  await press('r');
+  assert.strictEqual(opened(), true);
+});
 
 test('the focus names the elements it can restyle the way the pointer does', async () => {
   const { FOCUS_STATE, pointerCompounds } =

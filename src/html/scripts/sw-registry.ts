@@ -204,6 +204,8 @@ interface Version {
     | 'redundant';
   registration: Registration;
   scripts: Map<string, HtmlServiceWorkerScript>;
+  /** Where those a redirect took elsewhere landed, by their URLs. */
+  landed: Map<string, string>;
   /** What its main script's response said of its referrers
    *  (`Referrer-Policy`), which its thread's requests are made under. */
   referrerPolicy: string;
@@ -697,6 +699,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     version.referrerPolicy = record.referrerPolicy ?? '';
     version.csp = record.csp ?? [];
     version.embedder = record.embedder ?? 'unsafe-none';
+    version.landed = new Map(record.landed ?? []);
     version.routes = (record.routes as RouterRule[] | undefined) ?? [];
     for (const script of record.scripts) {
       version.scripts.set(script.url, script);
@@ -717,6 +720,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       state: 'parsed',
       registration,
       scripts: new Map(),
+      landed: new Map(),
       referrerPolicy: '',
       csp: [],
       embedder: 'unsafe-none',
@@ -753,6 +757,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         type: v.type,
         handlesFetch: v.handlesFetch ?? true,
         scripts: [...v.scripts.values()],
+        ...(v.landed.size ? { landed: [...v.landed] } : {}),
         ...(v.referrerPolicy ? { referrerPolicy: v.referrerPolicy } : {}),
         ...(v.csp.length ? { csp: v.csp } : {}),
         ...(v.embedder !== 'unsafe-none' ? { embedder: v.embedder } : {}),
@@ -1229,11 +1234,17 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     thread: number,
     url: string,
     type?: ValueModule,
-  ): Promise<string | null> {
+  ): Promise<string | null | { source: string; url: string }> {
     const version = this._byThread.get(thread);
     if (!version) return null;
+    // with where it landed, which says whose it is: what another origin's
+    // throws is a `NetworkError`, as one a page's worker imports is
+    const answer = (body: Uint8Array) => ({
+      source: textOf(body),
+      url: version.landed.get(url) ?? url,
+    });
     const kept = version.scripts.get(url);
-    if (kept) return textOf(kept.body);
+    if (kept) return answer(kept.body);
     if (version.state !== 'parsed' && version.state !== 'installing') {
       return null;
     }
@@ -1252,10 +1263,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         referrerPolicy: _policy,
         csp: _csp,
         embedder: _embedder,
+        landed,
         ...kept
       } = script;
       version.scripts.set(url, kept);
-      return textOf(script.body);
+      if (landed) version.landed.set(url, landed);
+      return answer(script.body);
     } catch {
       return null;
     }
@@ -1500,6 +1513,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       referrerPolicy: string;
       csp: [string, string][];
       embedder: EmbedderPolicy;
+      /** Where a redirect took it. */
+      landed?: string;
     }
   > {
     // a `data:` URL's is its own response, as any script's is (Fetch,
@@ -1628,6 +1643,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       csp: cspHeadersOf(response.headers),
       // and its embedder policy, which a service worker's realm is under
       embedder: embedderPolicyOf(response.headers, true),
+      ...(response.url && response.url !== url ? { landed: response.url } : {}),
     };
   }
 
