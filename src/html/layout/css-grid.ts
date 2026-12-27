@@ -56,6 +56,7 @@ import {
   ROWS_UP,
 } from './boxes.js';
 import {
+  GREATEST_ACROSS,
   FLEXED_HEIGHT,
   MIN_CONTENT_PROBE,
   STRETCHED_ACROSS,
@@ -102,10 +103,8 @@ import type { LaidUnder, LayoutContext } from './block.js';
 import type { FontsLike } from './inline.js';
 import {
   centralBaseline,
-  dominantBaselineOf,
   firstAlignedBaselineIn,
   lastAlignedBaselineIn,
-  itemBaselineOf,
   mirroredBaselineIn,
   mirroredLastBaselineIn,
 } from './inline.js';
@@ -119,6 +118,7 @@ import {
   quarterTurnsOf,
   reflects,
   turnsUp,
+  stacksAgainst,
 } from './writing.js';
 import { gridLines, placement, subgridLines, withLead } from './grid-lines.js';
 import type { GridLines } from './grid-lines.js';
@@ -280,8 +280,8 @@ function alignBaselines(
   /** Where the grid is a subgrid of its parent's rows, the baselines its
    *  rows share with the parent's items there (`SubgridAxis.baselines`). */
   shared: SubgridAxis['baselines'] = undefined,
-  /** Whether a subgrid's items share the grid's rows' baselines: where its
-   *  rows run down the page. A vertical grid's are no row's yet. */
+  /** Whether a subgrid's items share the grid's rows' baselines: not in a
+   *  horizontal grid in another flow's frame. */
   subgrids = false,
 ): void {
   /** A subgrid's item in the grid's group: the item its subgrid handed on
@@ -295,6 +295,7 @@ function alignBaselines(
     handed: Item;
   }
   type Entry = { item: Item; offset: number; held?: Held };
+  const central = fonts !== null && centralBaseline(style);
   const rows = new Map<number, Entry[]>();
   // and those aligned by their last baselines, each group by the row it
   // ends in, which it is set at the end of: how far each is from its
@@ -302,40 +303,43 @@ function alignBaselines(
   const ends = new Map<number, Entry[]>();
   const join = (item: Item, text: string, edge = 0, held?: Held) => {
     const child = item.box;
-    if (text.startsWith('last')) {
-      if (!lastBaselines) return;
-      // put back across, its lines are moved whole as for a first
-      // baseline (`mirroredLastBaselineIn`), and one with none is taken as
-      // mirrored whole
-      const found = across ? mirroredLastBaselineIn(child, fonts) : null;
-      const at = across
-        ? (found ?? child.y)
-        : fonts
-          ? dominantBaselineOf(child, fonts, true)
-          : itemBaselineOf(child, true);
-      const offset = child.y + child.height - at + child.marginBottom + edge;
-      const row = item.row + item.rows - 1;
-      const list = ends.get(row);
-      const entry = { item, offset, held };
-      if (list) list.push(entry);
-      else ends.set(row, [entry]);
-      return;
+    const last = text.startsWith('last');
+    // One whose lines stack the other way across the grid is in its row's
+    // other group, its first baseline with the last ones, as a flex box's
+    // is (`baselineGroup`)
+    const against = stacksAgainst(style, child.style);
+    const toEnd = last !== against;
+    if (toEnd && !lastBaselines) return;
+    // How far its baseline will be from its border box's start across the
+    // grid, the bottom of one put back across. Its lines are put back
+    // across it where they run left to right, each whole
+    // (`mirroredBaselineIn`), wherever the grid's items are; and one with
+    // no baseline has one made up in its middle where the grid's dominant
+    // baseline is the central one, and at its line-under edge otherwise.
+    const flipped = across !== against;
+    const found = flipped
+      ? last
+        ? mirroredLastBaselineIn(child, fonts)
+        : mirroredBaselineIn(child, fonts)
+      : last
+        ? lastAlignedBaselineIn(child, fonts)
+        : firstAlignedBaselineIn(child, fonts);
+    let at: number;
+    if (found === null) {
+      at = central ? child.height / 2 : across ? 0 : child.height;
+    } else {
+      at = found - child.y;
+      if (against) at = child.height - at;
     }
-    // An item put back across moves its lines with it, each whole
-    // (`mirroredBaselineIn`); one with no baseline of its own is taken as
-    // mirrored whole
-    const found = across
-      ? mirroredBaselineIn(child, fonts)
-      : firstAlignedBaselineIn(child, fonts);
-    const at = found === null ? child.y + child.height : found;
     const offset =
-      (across && found === null ? child.y + child.height - at : at - child.y) +
-      child.marginTop +
-      edge;
-    const list = rows.get(item.row);
+      edge +
+      (toEnd ? child.height - at + child.marginBottom : at + child.marginTop);
+    const groups = toEnd ? ends : rows;
+    const row = toEnd ? item.row + item.rows - 1 : item.row;
+    const list = groups.get(row);
     const entry = { item, offset, held };
     if (list) list.push(entry);
-    else rows.set(item.row, [entry]);
+    else groups.set(row, [entry]);
   };
   for (const item of items) {
     item.shim = undefined;
@@ -924,7 +928,7 @@ function layoutGridDown(
         : true,
       box.style.writingMode === 'horizontal-tb' ? null : ctx.engine,
       sub?.rows?.baselines,
-      box.style.writingMode === 'horizontal-tb' &&
+      box.style.writingMode !== 'horizontal-tb' ||
         !(framed.any && inFrame(box)),
     );
   };
@@ -1218,17 +1222,20 @@ function layoutGridDown(
       child.height = height;
     } else if (top || bottom) {
       dy = (tall - outerHeight) * (top && bottom ? 0.5 : top ? 1 : 0);
+    }
+    // one aligned by its baseline meets its row's, and is not stretched: as
+    // far from the row's start, or in the last group from its end, as that
+    // takes
+    else if (item.shim !== undefined) dy = item.shim;
+    else if (item.shimEnd !== undefined) {
+      dy = tall - outerHeight - item.shimEnd;
     } else if (align === 'center') {
       dy = (tall - outerHeight) / 2;
       safeY = keptIn(alignText);
     } else if (align === 'flex-end') {
-      // at the end, or for one aligned by its last baseline as far above
-      // it as meets its row's
-      dy = tall - outerHeight - (item.shimEnd ?? 0);
-      safeY = item.shimEnd !== undefined || keptIn(alignText);
+      dy = tall - outerHeight;
+      safeY = keptIn(alignText);
     }
-    // one aligned by its baseline meets its row's, and is not stretched
-    else if (item.shim !== undefined) dy = item.shim;
     // and one that takes no part aligns to the start, its fallback, and
     // is not stretched either
     else if (
@@ -1244,8 +1251,8 @@ function layoutGridDown(
       // a box with an `aspect-ratio` keeps its own height under `normal`,
       // which stretches only an item with neither a natural size nor a
       // ratio, and is stretched by `stretch`, the grid's or its own (6.2,
-      // and CSS Box Alignment 3, 6.1). A checkbox, a radio button and a
-      // range stretch (`keepsOwnSize`).
+      // and CSS Box Alignment 3, 6.1). Most form controls stretch
+      // (`keepsOwnSize`).
       const stretched = tall - child.marginTop - child.marginBottom;
       const inArea = Math.max(stretched, child.verticalExtra);
       const sized = child.style.heightSize;
@@ -2211,24 +2218,45 @@ function blockEdges(box: Box): [number, number] {
 
 /**
  * Whether `normal` sizes a grid item as a replaced element, at its own size
- * (CSS Grid 1, 6.2): an image, a drawing, a frame, and the form controls
- * the browsers keep at their own width. A checkbox, a radio button and a
- * range are none of these, and stretch across their area and down it as
- * any box does, as in Chromium and Firefox: a checkbox in a 50px cell is
- * 50px square, its mark in its middle (WPT's stretch-grid-item-checkbox-
- * input, -radio-input, and grid-self-alignment-stretch-input-range's
- * `place-self: normal`). A text field keeps its width
- * (stretch-grid-item-text-input-overflow).
+ * (CSS Grid 1, 6.2): an image, a drawing, a frame, and of the form controls
+ * a colour well, a `<progress>` and a `<meter>`, as Chromium has them. The
+ * rest are inline blocks to CSS, whatever draws them, and stretch across
+ * their area and down it as any box does: a field is as wide as its column,
+ * and a checkbox in a 50px cell is 50px square, its mark in its middle
+ * (WPT's grid-align-baseline-nested-intrinsic-sizing-001,
+ * stretch-grid-item-checkbox-input, -radio-input, and
+ * grid-self-alignment-stretch-input-range's `place-self: normal`).
  */
 function keepsOwnSize(box: Box): boolean {
   return box.kind === 'replaced' && !STRETCHED_CONTROLS.has(box.replaced);
 }
 
 const STRETCHED_CONTROLS = new Set<Box['replaced']>([
+  'input',
+  'textarea',
+  'select',
+  'button',
+  'file',
   'checkbox',
   'radio',
   'range',
 ]);
+
+/** Whether an `overflow` makes a box a scroll container, which has no
+ *  automatic least size (CSS Grid 1, 6.6): not a field, a drop-down or an
+ *  input button, whose own box scrolls nothing, as in Chromium (WPT's
+ *  stretch-grid-item-text-input-overflow), and a `<textarea>` as any box. */
+function scrollable(box: Box): boolean {
+  switch (box.replaced) {
+    case 'input':
+    case 'select':
+    case 'button':
+    case 'file':
+      return false;
+    default:
+      return true;
+  }
+}
 
 /** A subgrid's margin, border and padding at the start and at the end of
  *  its own columns: its left and its right, or its right and its left where
@@ -2904,8 +2932,8 @@ export function layoutItem(
     child.width = width;
     child.height = tall!;
   } else if (fills || across) {
-    // `normal` stretches a checkbox, a radio button and a range across as
-    // `stretch` does (`keepsOwnSize`)
+    // `normal` stretches most form controls across as `stretch` does
+    // (`keepsOwnSize`)
     child.width = clampWidth(child, width, area, ctx);
     const down =
       style.height === AUTO ? heightThroughRatio(child, child.width) : null;
@@ -3257,7 +3285,7 @@ export function leastWidth(
         item.cols,
         tracks,
         gap,
-        style.overflowX,
+        scrollable(box) ? style.overflowX : 'visible',
         margins,
         item.min - own,
       ),
@@ -3359,7 +3387,7 @@ export function rowItem(
             item.rows,
             tracks,
             gap,
-            style.overflowY,
+            scrollable(box) ? style.overflowY : 'visible',
             margins,
             range ? range.least : height(),
           ),
@@ -3486,13 +3514,13 @@ export function leastAlong(box: Box, rows: boolean): number {
  * The most a grid's content box may come to along an axis, which a
  * `repeat()` with no size to count against is counted to fit in (CSS Grid
  * 1, 7.2.3.2): its `max-height`, a length or a percentage of a height, or
- * its `max-width` where that is a length; NaN where it has none. A
- * percentage `max-width` is of a width a probe of the grid's own is not
- * told, and counts for nothing there.
+ * its `max-width`, a length or a percentage of a width its measure is told
+ * (`GREATEST_ACROSS`); NaN where it has none.
  */
 export function mostAlong(box: Box, rows: boolean): number {
   if (rows) return greatestHeight(box) ?? NaN;
-  const { maxWidth, boxSizing } = box.style;
+  const { boxSizing } = box.style;
+  const maxWidth = GREATEST_ACROSS.get(box) ?? box.style.maxWidth;
   if (typeof maxWidth !== 'number') return NaN;
   const edges =
     boxSizing === 'border-box'

@@ -552,6 +552,7 @@ export function installDom(
     'frameNth',
     'framesRestored',
     'adoptedCount',
+    'sheetsOf',
     'sandboxRefusesNavigation',
     'frameNavigable',
     'gpu',
@@ -7768,6 +7769,8 @@ export function installDom(
     /** The document it is the default timeline of, where that is not the
      *  realm's own (`timelineOf`): inactive while it has no window. */
     _doc: Any = null;
+    /** Another realm's timeline that it stands for here (`timelineHere`). */
+    _for: Any = null;
     constructor(options: Any = {}) {
       super();
       this._origin = Number(options?.originTime ?? 0);
@@ -7789,6 +7792,27 @@ export function installDom(
       found = new DocumentTimeline();
       found._doc = doc;
       otherTimelines.set(doc, found);
+    }
+    return found;
+  };
+  /** A timeline a page hands an animation, as this realm runs it, or null
+   *  where it is none. A document's of a same-origin frame is of that realm's
+   *  class, and its time is this realm's: the two read one clock. */
+  const realmTimelines = new WeakMap<Any, Any>();
+  const timelineHere = (v: Any): Any => {
+    if (v instanceof AnimationTimeline) return v;
+    if (
+      !v ||
+      Object.prototype.toString.call(v) !== '[object DocumentTimeline]' ||
+      typeof v._origin !== 'number'
+    ) {
+      return null;
+    }
+    let found = realmTimelines.get(v);
+    if (!found) {
+      found = new DocumentTimeline({ originTime: v._origin });
+      found._for = v;
+      realmTimelines.set(v, found);
     }
     return found;
   };
@@ -9000,9 +9024,13 @@ export function installDom(
     if (!finishedNow) takeAll();
     if (finishedNow || callbacks.length || videoDue.length) {
       // queued from a microtask, after the finish notifications the
-      // update queued, so the events they tell come first
+      // update queued, so the events they tell come first — and one more on,
+      // after the replaced animations those finishes have removed
+      // (`removeReplacedSoon`), whose `remove` comes before the callbacks
+      // too (WPT's update-and-send-events-replacement)
       frameTimer = -1;
-      Promise.resolve().then(() => {
+      const settled = Promise.resolve().then(() => {});
+      settled.then(() => {
         frameTimer = setTimer(
           () => {
             frameTimer = 0;
@@ -9131,6 +9159,31 @@ export function installDom(
    *  `getAnimations` lists, those that are relevant (Web Animations 1,
    *  5.4.4). */
   const liveAnimations = new Set<Any>();
+  /** The playback events animations owe, each told in a task of its own,
+   *  in the order of the times they were scheduled for — one on no clock's
+   *  timeline first — and then of the animations' composite order, and the
+   *  order they were queued in (Web Animations 1, 4.4.19): an animation
+   *  that finishes and replaces another tells `finish` ahead of the other's
+   *  `remove`, and three replaced at once tell theirs as they were made. */
+  interface PendingAnimationEvent {
+    at: number | null;
+    animation: Any;
+    tell: () => void;
+  }
+  const pendingAnimationEvents: PendingAnimationEvent[] = [];
+  const compositeRank = (a: Any): number =>
+    a instanceof CSSTransition ? 0 : a instanceof CSSAnimation ? 1 : 2;
+  const inEventOrder = (
+    a: PendingAnimationEvent,
+    b: PendingAnimationEvent,
+  ): number => {
+    if (a.at !== b.at) {
+      if (a.at === null) return -1;
+      return b.at === null ? 1 : a.at - b.at;
+    }
+    const rank = compositeRank(a.animation) - compositeRank(b.animation);
+    return rank || a.animation._hostId - b.animation._hostId;
+  };
   /** The animations a script made that came to their end since the last
    *  frame, whose finished state the frame updates (`runFrame`). */
   const dueAnimations = new Set<Any>();
@@ -9240,8 +9293,11 @@ export function installDom(
     _notifyToken = 0;
     constructor(effect: Any = null, timeline?: Any) {
       super();
-      const tl = timeline === undefined ? documentTimeline : timeline;
-      if (tl !== null && !(tl instanceof AnimationTimeline)) {
+      const tl =
+        timeline === undefined
+          ? documentTimeline
+          : timeline && timelineHere(timeline);
+      if (!tl && timeline !== null) {
         throw new TypeError(
           "Failed to construct 'Animation': parameter 2 is not of type 'AnimationTimeline'.",
         );
@@ -9391,12 +9447,12 @@ export function installDom(
       removeReplacedSoon();
     }
     get timeline(): Any {
-      return this._timeline;
+      return this._timeline?._for ?? this._timeline;
     }
     /** Web Animations 2, 4.4.1, "set the timeline of an animation". */
     set timeline(v: Any) {
-      const tl = v ?? null;
-      if (tl !== null && !(tl instanceof AnimationTimeline)) {
+      const tl = v === null || v === undefined ? null : timelineHere(v);
+      if (!tl && v !== null && v !== undefined) {
         throw new TypeError(
           "Failed to set the 'timeline' property on 'Animation': The provided value is not of type 'AnimationTimeline'.",
         );
@@ -9791,7 +9847,10 @@ export function installDom(
       this._ready = Promise.resolve(this);
     }
     persist(): void {
+      const removed = this._replaced === 'removed';
       this._replaced = 'persisted';
+      // one removed before is in its element's effect stack again
+      if (removed) this._changed();
     }
     /**
      * Its effect's values as they come to now, written into its target's
@@ -9981,7 +10040,13 @@ export function installDom(
       removeReplacedSoon();
       const settle = this._finishedSettle;
       settle?.resolve(this);
-      this._tell('finish', this._out(this._cur()));
+      // scheduled for when it reached its end, on a clock's timeline
+      let at: number | null = null;
+      if (this._timeline?._monotonic && this._start !== null) {
+        const end = this._rate > 0 ? this._effectEnd() : 0;
+        at = this._rate === 0 ? this._start : this._start + end / this._rate;
+      }
+      this._tell('finish', this._out(this._cur()), at);
     }
 
     // -- what it tells the host, and when it looks again
@@ -10117,22 +10182,33 @@ export function installDom(
       call('animation', target._id, this._hostId, described, play);
     }
     /** Whether it may be replaced by later ones: finished, filling, not
-     *  persisted, and of an element (Web Animations 1, 5.5). */
+     *  persisted, and of an element (Web Animations 1, 5.5). Finished as its
+     *  finish was told, since its time runs on between frames: past its end
+     *  by the clock alone, it went before it told `finish`. */
     _replaceable(): boolean {
       const fill = this._effect?.getTiming().fill;
       return (
         this._replaced === 'active' &&
+        this._finishedDone &&
         this.playState === 'finished' &&
         (fill === 'forwards' || fill === 'both') &&
         this._effect?.target instanceof Element
       );
     }
     /** An event of its own, told in a task after the change, as the
-     *  document's pending animation events are (Web Animations 1, 4.4.18). */
-    _tell(type: string, currentTime: Any): void {
+     *  document's pending animation events are (Web Animations 1, 4.4.18):
+     *  `at` is the time on its timeline it is scheduled for, now where it
+     *  says none. */
+    _tell(
+      type: string,
+      currentTime: Any,
+      at: number | null = this._timeline?._monotonic ? this._tlTime() : null,
+    ): void {
       const timelineTime = this._timeline ? this._timeline.currentTime : null;
-      setTimer(
-        () => {
+      pendingAnimationEvents.push({
+        at: at === null ? null : at + (this._timeline?._origin ?? 0),
+        animation: this,
+        tell: () => {
           const ev = new AnimationPlaybackEvent(type, {
             currentTime,
             timelineTime,
@@ -10140,10 +10216,9 @@ export function installDom(
           ev.isTrusted = true;
           dispatch(this, ev);
         },
-        0,
-        [],
-        false,
-      );
+      });
+      pendingAnimationEvents.sort(inEventOrder);
+      setTimer(() => pendingAnimationEvents.shift()?.tell(), 0, [], false);
     }
   }
   for (const type of ['finish', 'cancel', 'remove']) {
@@ -11196,7 +11271,8 @@ export function installDom(
     secure: () => call('secureContext') === true,
     disabled: (el) => mouseBarred(el),
     lightDismiss: (type, to, x, y) => lightDismiss(type, to, x, y),
-    editForPress: (to, x, y) => editForPress(to, x, y),
+    editForPress: (to, x, y, button, extend) =>
+      editForPress(to, x, y, button, extend),
     hit: (doc, x, y) => hitAt(x, y, doc),
   });
   /** Whether a page listens for `pointerrawupdate`, which is only made
@@ -13125,7 +13201,7 @@ export function installDom(
     set adoptedStyleSheets(sheets: Any) {
       const held = rootSheets(this);
       held.settle();
-      setAdopted(held.sheets, sheets, 'ShadowRoot', held.changed);
+      setAdopted(held.sheets, sheets, 'ShadowRoot', this, held.changed);
     }
   }
   /** What has the focus in a document, wherever it is in its trees, and
@@ -13828,6 +13904,17 @@ export function installDom(
     const r = call('rect', el._id);
     return typeof r === 'string' && r ? r.split(',').map(Number) : null;
   };
+  /** Where the viewport of a node's document is scrolled to: the page's, or
+   *  its frame's for a document of this realm's that one shows, which the
+   *  frame's own view scrolls and the page's scroll moves nothing of. */
+  const scrollAround = (
+    node: Any,
+  ): { readonly scrollX: number; readonly scrollY: number } => {
+    const own = node?.ownerDocument ?? node;
+    if (!own || own === document) return viewport();
+    const [x, y] = String(call('viewScroll', own._id)).split(',').map(Number);
+    return { scrollX: x || 0, scrollY: y || 0 };
+  };
   /** Where an element is as the offset attributes measure it, from one
    *  walk up its boxes: its `offsetParent`'s id, then x, y, width and
    *  height in CSS pixels, from that one's padding edge, as layout put it
@@ -14092,6 +14179,34 @@ export function installDom(
   }
   // an attribute is a node (DOM 4.9): `Attr` inherits `Node`
   Object.setPrototypeOf(Attr.prototype, Node.prototype);
+  /** An `Attr` a page handed over, as this realm has one: another realm's
+   *  is no instance of this class and has no node behind it, so one that is
+   *  no element's is made here again, of its name and its value. Null for
+   *  what is none. */
+  const ownAttr = (given: Any): Any => {
+    if (given instanceof Attr) return given;
+    if (
+      given === null ||
+      typeof given !== 'object' ||
+      given.nodeType !== 2 ||
+      Object.prototype.toString.call(given) !== '[object Attr]' ||
+      typeof given.name !== 'string'
+    ) {
+      return null;
+    }
+    if (given.ownerElement) {
+      throw new DOMException(
+        'The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.',
+        'InUseAttributeError',
+      );
+    }
+    const made = document.createAttributeNS(
+      given.namespaceURI ?? null,
+      given.name,
+    );
+    made.value = given.value;
+    return made;
+  };
   Object.setPrototypeOf(Attr, Node);
   const attrNodes = new WeakMap<object, Map<string, Any>>();
   const attrsOf = (el: Any): Map<string, Any> => {
@@ -14340,9 +14455,10 @@ export function installDom(
     get classList(): Any {
       return (this._classList ??= tokenList(this, 'class'));
     }
-    // `[PutForwards=value]`: the list's value, which is the attribute
+    // `[PutForwards=value]`: set on whatever the page reads as its list
+    // (Web IDL 3.7.6, an attribute setter's steps)
     set classList(v: Any) {
-      this._setAttr('class', str(v));
+      this.classList.value = v;
     }
     /** The names it is exposed by outside its shadow tree (CSS Shadow 1,
      *  4.1), which `::part()` matches. */
@@ -14350,7 +14466,7 @@ export function installDom(
       return (this._partList ??= tokenList(this, 'part'));
     }
     set part(v: Any) {
-      this._setAttr('part', str(v));
+      this.part.value = v;
     }
     get attributes(): Any {
       return namedNodeMapOf(this);
@@ -14371,8 +14487,9 @@ export function installDom(
       const key = this._attrNS(ns, name);
       return key === null ? null : attrOf(this, key);
     }
-    setAttributeNode(attr: Any): Any {
-      if (!(attr instanceof Attr)) {
+    setAttributeNode(given: Any): Any {
+      const attr = ownAttr(given);
+      if (!attr) {
         throw new TypeError("parameter 1 is not of type 'Attr'.");
       }
       // DOM's "set an attribute", in its order: the value Trusted Types
@@ -14417,15 +14534,43 @@ export function installDom(
      *  its own, a DOMParser's: one moved into another window's document is
      *  that window's to hold. */
     _trustedAttrValue(local: string, ns: string | null, value: Any): Any {
-      if (!ttOf?.required || !ttHoldsHere(this)) return value;
+      // what can be a sink of one: an `on…` of any element, and a frame's
+      // or a script's own, asked first, as every attribute set comes here
+      if (
+        !ttOf ||
+        !(
+          (local[0] === 'o' && local[1] === 'n') ||
+          this instanceof HTMLScriptElement ||
+          this instanceof HTMLIFrameElement ||
+          this instanceof SVGScriptElement
+        )
+      ) {
+        return value;
+      }
       const sink = ttOf.sinkOfAttribute(
         this.localName,
         this.namespaceURI ?? HTML_NS,
         local,
         ns,
-        this.constructor?.name ?? 'Element',
       );
-      return sink ? trustedString(value, sink[0], sink[1]) : value;
+      if (!sink) return value;
+      if (this.ownerDocument === document) {
+        return trustedString(value, sink[0], sink[1]);
+      }
+      // a document another realm runs is that realm's to ask
+      const [type, name] = sink;
+      const held = ttOf.dataOfType(value, type);
+      if (held !== undefined) return held;
+      const said = call('ttElsewhere', this._id, type, name, str(value));
+      if (typeof said === 'string') return said.slice(1);
+      if (said === null) {
+        throw new TypeError(
+          `${name}: This document requires '${type}' assignment.`,
+        );
+      }
+      return said && ttHoldsHere(this)
+        ? trustedString(value, type, name)
+        : value;
     }
     setAttributeNodeNS(attr: Any): Any {
       return this.setAttributeNode(attr);
@@ -14862,7 +15007,7 @@ export function installDom(
     getBoundingClientRect(): Any {
       const r = docRect(this);
       if (!r) return new DOMRect();
-      const v = viewport();
+      const v = scrollAround(this);
       return new DOMRect(r[0] - v.scrollX, r[1] - v.scrollY, r[2], r[3]);
     }
     getClientRects(): Any {
@@ -14871,7 +15016,7 @@ export function installDom(
       const flat = String(call('rects', this._id) ?? '');
       if (flat) {
         const n = flat.split(',').map(Number);
-        const v = viewport();
+        const v = scrollAround(this);
         const out: Any[] = [];
         for (let i = 0; i + 3 < n.length; i += 4) {
           out.push(
@@ -15085,7 +15230,9 @@ export function installDom(
     _scrollTo(
       x: number | undefined,
       y: number | undefined,
-      relative = false,
+      /** `step` for a step of a smooth relative scroll before its last,
+       *  which goes a way as the whole does and does not snap. */
+      relative: boolean | 'step' = false,
       /** `behavior` as asked; `step` for a step of a smooth scroll. */
       behavior?: Any,
     ): void {
@@ -15110,7 +15257,7 @@ export function installDom(
           ];
           if (to[0] !== from[0] || to[1] !== from[1]) {
             smoothScroll(this, from, to, (sx, sy, last) =>
-              this._scrollTo(sx, sy, relative && last, 'step'),
+              this._scrollTo(sx, sy, relative && (last || 'step'), 'step'),
             );
           } else {
             // where it is already: one under way elsewhere stops
@@ -15126,7 +15273,7 @@ export function installDom(
         call(
           'viewScrollTo',
           this.ownerDocument._id,
-          `${ok(x) ? x : v.scrollX},${ok(y) ? y : v.scrollY},${relative ? 1 : 0}`,
+          `${ok(x) ? x : v.scrollX},${ok(y) ? y : v.scrollY},${relative === 'step' ? 2 : relative ? 1 : 0}`,
         );
         return;
       }
@@ -15139,7 +15286,7 @@ export function installDom(
           undefined,
           // relative, from where it began as the page reads it, which the
           // pane a scroll earlier in the task asked to move may not be at
-          relative ? `${pageScrollX(v)},${pageScrollY(v)}` : false,
+          relative === true ? `${pageScrollX(v)},${pageScrollY(v)}` : relative,
         );
         return;
       }
@@ -15944,8 +16091,9 @@ export function installDom(
     get style(): Any {
       return (this._style ??= styleOf(this));
     }
+    // `[PutForwards=cssText]`: set on whatever the page reads as its style
     set style(v: Any) {
-      this.setAttribute('style', v);
+      this.style.cssText = v;
     }
     get attributeStyleMap(): Any {
       return styleMapOf(this.style);
@@ -16215,10 +16363,10 @@ export function installDom(
       // and Firefox have it. One focused already keeps what it has, none
       // among it, as a driver's keys focus what they are sent to (WPT's
       // no-beforeinput-when-no-selection)
-      if (!had && focusedIn(doc) === this && editingHostOf(this) === this) {
-        const r = selection._range;
-        if (!r || !this.contains(r.startContainer)) caretAtStart(this);
+      if (!had && caretPut !== this && focusedIn(doc) === this) {
+        caretForFocus(this);
       }
+      caretPut = null;
       // a text field focused collapses its document's selection to just
       // before it, in its parent, as Chromium and Firefox have it: what is
       // selected is the field's own, and the document's is let go of. A
@@ -16360,13 +16508,10 @@ export function installDom(
       return this._name;
     }
   }
-  /** MathML's `<a>` (MathML Core 3.2.4): a hyperlink, with
-   *  HTMLHyperlinkElementUtils as an HTML `<a>` has them (`MATHML_LINK`). */
-  class MathMLAnchorElement extends MathMLElement {
-    override toString(): string {
-      return (this as Any).href;
-    }
-  }
+  /** MathML's `<a>` (MathML Core 3.2.4): a hyperlink, with an HTML `<a>`'s
+   *  members, but that its `href` is no stringifier: it is written as any
+   *  object is. */
+  class MathMLAnchorElement extends MathMLElement {}
   /** What the host works out of a drawing (`svg-geometry.ts`), as numbers,
    *  or null where the element is in none that is laid out. */
   const svgNumbers = (
@@ -16520,7 +16665,7 @@ export function installDom(
       // the document's, and none for an element in no document, whose
       // screen CTM is its CTM
       if (this.isConnected) {
-        const v = viewport();
+        const v = scrollAround(this);
         n[4] -= v.scrollX;
         n[5] -= v.scrollY;
       }
@@ -16532,7 +16677,7 @@ export function installDom(
       if (docRect(this)) return super.getBoundingClientRect();
       const n = svgNumbers(this, 'drawn');
       if (!n) return new DOMRect();
-      const v = viewport();
+      const v = scrollAround(this);
       return new DOMRect(n[0] - v.scrollX, n[1] - v.scrollY, n[2], n[3]);
     }
     override getClientRects(): Any {
@@ -16652,11 +16797,11 @@ export function installDom(
   /** Text's: its length is its font's, in a run as it is written. */
   /** A text element's characters as the host lays them out
    *  (`svg-geometry.ts`, `placedChars`): where each starts, how far it goes,
-   *  how far it reaches up and down, its turn and whether it runs down. */
+   *  where it ends, its box and how far its glyph is turned. */
   const svgChars = (el: Any): number[][] => {
     const n = svgNumbers(el, 'chars') ?? [];
     const out: number[][] = [];
-    for (let i = 0; i + 6 < n.length; i += 7) out.push(n.slice(i, i + 7));
+    for (let i = 0; i + 9 < n.length; i += 10) out.push(n.slice(i, i + 10));
     return out;
   };
   /** A character's index, an `unsigned long`, that is one of the element's
@@ -16672,12 +16817,6 @@ export function installDom(
     }
     return chars[i];
   };
-  /** A character's cell: across its advance and down its line's height, or
-   *  the other way where it runs down. */
-  const svgCharBox = (c: number[]): number[] =>
-    c[6]
-      ? [c[0] - (c[3] + c[4]) / 2, c[1], c[3] + c[4], c[2]]
-      : [c[0], c[1] - c[3], c[2], c[3] + c[4]];
   class SVGTextContentElement extends SVGGraphicsElement {
     getNumberOfChars(): number {
       return svgChars(this).length;
@@ -16700,22 +16839,22 @@ export function installDom(
     }
     getEndPositionOfChar(charnum: Any): Any {
       const c = svgCharAt(this, 'getEndPositionOfChar', charnum);
-      return c[6] ? SVG.point(c[0], c[1] + c[2]) : SVG.point(c[0] + c[2], c[1]);
+      return SVG.point(c[3], c[4]);
     }
     getExtentOfChar(charnum: Any): Any {
-      const b = svgCharBox(svgCharAt(this, 'getExtentOfChar', charnum));
-      return SVG.rect(b[0], b[1], b[2], b[3]);
+      const c = svgCharAt(this, 'getExtentOfChar', charnum);
+      return SVG.rect(c[5], c[6], c[7], c[8]);
     }
     getRotationOfChar(charnum: Any): number {
-      return Math.fround(svgCharAt(this, 'getRotationOfChar', charnum)[5]);
+      return Math.fround(svgCharAt(this, 'getRotationOfChar', charnum)[9]);
     }
     getCharNumAtPosition(point: Any = undefined): number {
       const x = +(point?.x ?? 0);
       const y = +(point?.y ?? 0);
       const chars = svgChars(this);
       for (let i = chars.length - 1; i >= 0; i -= 1) {
-        const b = svgCharBox(chars[i]);
-        if (x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3]) {
+        const c = chars[i];
+        if (x >= c[5] && x < c[5] + c[7] && y >= c[6] && y < c[6] + c[8]) {
           return i;
         }
       }
@@ -16925,7 +17064,7 @@ export function installDom(
   const orTrusted = (v: Any, convert: (v: Any) => string): Any =>
     v !== null && typeof v === 'object' && ttOf?.isTrusted(v) ? v : convert(v);
   /** What an IDL attribute is given the content attribute it reflects. */
-  type Reflection = (attr: string) => PropertyDescriptor;
+  type Reflection = (attr: string, property?: string) => PropertyDescriptor;
   /** A `DOMString`, as it is written; a `USVString`, its lone surrogates
    *  replaced; and one `[LegacyNullToEmptyString]`, where null is "". */
   const TEXT: Reflection = (attr) =>
@@ -17226,8 +17365,8 @@ export function installDom(
   /** One of these reflecting an attribute of another name than its own. */
   const named =
     (attr: string, reflection: Reflection): Reflection =>
-    () =>
-      reflection(attr);
+    (_name, property) =>
+      reflection(attr, property);
   /** A CORS settings attribute (HTML 2.5.4): null where there is none, and
    *  `anonymous` for any value but `use-credentials`. */
   const CORS = keyword(['anonymous', 'use-credentials'], null, 'anonymous', {
@@ -17648,10 +17787,12 @@ export function installDom(
       return call('text', this._id);
     }
     override set textContent(v: Any) {
-      const text =
-        v === null
-          ? ''
-          : trustedString(v, 'TrustedScript', 'HTMLScriptElement textContent');
+      // null is the empty string, which is no `TrustedScript` either
+      const text = trustedString(
+        v ?? '',
+        'TrustedScript',
+        'HTMLScriptElement textContent',
+      );
       // first, as a connected script is prepared as its text changes
       call('scriptText', this._id, text);
       call('setText', this._id, text);
@@ -17660,10 +17801,11 @@ export function installDom(
       return super.innerText;
     }
     override set innerText(v: Any) {
-      const text =
-        v === null
-          ? ''
-          : trustedString(v, 'TrustedScript', 'HTMLScriptElement innerText');
+      const text = trustedString(
+        v === null ? '' : v,
+        'TrustedScript',
+        'HTMLScriptElement innerText',
+      );
       call('scriptText', this._id, text);
       super.innerText = text;
     }
@@ -17694,7 +17836,7 @@ export function installDom(
    *  `relList`, `blocking` and `sizes`. */
   const tokens =
     (supported: readonly string[] | null): Reflection =>
-    (attr) =>
+    (attr, property) =>
       accessor(
         function () {
           const lists = (this._tokenLists ??= new Map<string, Any>());
@@ -17706,7 +17848,7 @@ export function installDom(
           return list;
         },
         function (v) {
-          this._setAttr(attr, str(v));
+          this[property ?? attr].value = v;
         },
       );
   // what the `focusgroup` attribute takes, `focusgroup.ts`'s list again,
@@ -21236,6 +21378,7 @@ export function installDom(
     'Request',
     'Response',
     'AbortSignal',
+    'CSSStyleSheet',
   ];
   /** The static methods of a constructor in `BASED_PER_WINDOW` that parse a
    *  URL, or set a timer, which a frame window's own runs with its document
@@ -23908,7 +24051,10 @@ export function installDom(
       value instanceof HTMLCanvasElement ||
       value instanceof HTMLVideoElement ||
       value instanceof ImageBitmap ||
-      value instanceof OffscreenCanvas,
+      value instanceof OffscreenCanvas ||
+      !!webCodecsOf?.isFrame(value),
+    isClosed: (value: Any) =>
+      !!webCodecsOf?.isFrame(value) && webCodecsOf.closed(value),
     pixelsOf(source: Any) {
       if (source instanceof ImageData) {
         const { width, height, data } = source;
@@ -29171,6 +29317,19 @@ export function installDom(
     /** Where what is buffered at the clock ends, which a `MediaSource`'s
      *  clock stops at (`mediaBuffered`); null for any other source. */
     limit: number | null;
+    /** Where a seek landed in a moment with nothing buffered, and where what
+     *  is buffered after it starts (`mediaBuffered`). */
+    late: [number, number] | null;
+    /** The load whose `loadeddata` was told. */
+    data: number;
+    /** The `MediaSource` its `src` named as the load began, by the URL. */
+    named: [string, Any] | null;
+    /** Waits for the picture's next size (`mediaSized`). */
+    sizer: number | null;
+    /** What a seek under way is finished by, once what it needs is there,
+     *  and the events that come after its `seeked`. */
+    land: (() => void) | null;
+    landed: (() => void)[];
     /** When the clock last started, on `now()`, while it runs. */
     since: number | null;
     ticker: number | null;
@@ -29315,6 +29474,12 @@ export function installDom(
         abort: null,
         source: null,
         limit: null,
+        late: null,
+        data: -1,
+        named: null,
+        sizer: null,
+        land: null,
+        landed: [],
         since: null,
         ticker: null,
         stallTimer: null,
@@ -29511,6 +29676,8 @@ export function installDom(
       if (!mediaRuns(ask)) return;
     }
     fireMedia(el, 'timeupdate');
+    // a page that sought or paused it as it heard has it from here
+    if (!mediaRuns(ask)) return;
     if (!Number.isFinite(ask.duration) || mediaTime(ask) < ask.duration) {
       return;
     }
@@ -29529,6 +29696,7 @@ export function installDom(
     ask.time = Number.isFinite(ask.duration) ? ask.duration : mediaTime(ask);
     mediaRan(ask, ask.time);
     ask.since = null;
+    if (ask.source) mediaSized(el);
     ask.ended = true;
     ask.paused = true;
     call('mediaState', el._id, 'paused', true);
@@ -29594,10 +29762,9 @@ export function installDom(
     ask.seeking = true;
     ask.ended = false;
     ask.time = time;
+    ask.late = null;
     ask.poster = false;
     mediaSync(el);
-    // what a `MediaSource` has there, or a wait for what the page appends
-    if (ask.source) mediaBuffered(el);
     const load = ask.load;
     mediaTask(() => {
       if (ask.load !== load || !ask.seeking) return;
@@ -29609,14 +29776,22 @@ export function installDom(
           return;
         }
         ask.seeking = false;
+        ask.land = null;
+        const after = ask.landed;
+        ask.landed = [];
+        for (const fn of after) mediaTask(fn, el);
         mediaSync(el);
         // the cues follow it as a seek, which misses none on the way
         textTracksOf?.timeMarchesOn(el, true);
         fireMedia(el, 'timeupdate');
         fireMedia(el, 'seeked');
       };
+      ask.land = done;
       mediaTask(done);
     });
+    // what a `MediaSource` has there, or a wait for what the page appends,
+    // whose `waiting` is told after `seeking`
+    if (ask.source) mediaBuffered(el);
   };
   /** HTML's "notify about playing": `playing`, and the promises kept. */
   const notifyPlaying = (el: Any): void => {
@@ -29667,6 +29842,17 @@ export function installDom(
       mediaTask(() => {
         if (ask.load === load) fn();
       }, el);
+    // a seek under way lands with what came, and what says it can play is
+    // told after its `seeked`, as browsers have it
+    const plays = (fn: () => void): void => {
+      if (!ask.seeking) step(fn);
+      else {
+        ask.landed.push(() => {
+          if (ask.load === load) fn();
+        });
+      }
+    };
+    if (ready >= 3 && ask.land) mediaTask(ask.land, el);
     // past its metadata, it goes to where it was to start (4.8.11.5)
     if (was < 1 && ask.startAt > 0 && !ask.stream) {
       const start = ask.startAt;
@@ -29683,16 +29869,23 @@ export function installDom(
       });
       step(() => fireMedia(el, 'loadedmetadata'));
     }
-    if (was < 2 && ready >= 2) step(() => fireMedia(el, 'loadeddata'));
+    // the first time since it loaded, and not again after a seek
+    if (was < 2 && ready >= 2 && ask.data !== load) {
+      ask.data = load;
+      step(() => fireMedia(el, 'loadeddata'));
+    }
     if (was < 3 && ready >= 3) {
-      step(() => {
+      // whether it plays is asked now: a `play()` before the event is told
+      // says `playing` itself
+      const playing = ask.paused === false;
+      plays(() => {
         fireMedia(el, 'canplay');
-        if (ask.paused === false) notifyPlaying(el);
+        if (playing && ask.paused === false) notifyPlaying(el);
       });
     }
     if (ready >= 4) {
       // `canplaythrough` before an autoplay's `play`, as browsers fire them
-      step(() => {
+      plays(() => {
         if (was < 4) fireMedia(el, 'canplaythrough');
         if (
           ask.autoplaying &&
@@ -29721,6 +29914,8 @@ export function installDom(
     const was = ask.ready;
     if (ready >= was) return;
     ask.ready = ready;
+    // what a seek holds back is owed again as it can play again
+    if (ready < 3) ask.landed = [];
     mediaSync(el);
     if (was < 3 || ready > 2 || ask.paused !== false || ask.ended) return;
     const load = ask.load;
@@ -29734,12 +29929,26 @@ export function installDom(
    *  the end of it, metadata alone, and the clock waits there; with some of
    *  it ahead, future data, and with enough, enough. A stream that has
    *  ended plays to its end. */
-  const mediaBuffered = (el: Any): void => {
+  const mediaBuffered = (el: Any, then?: () => void): void => {
     const ask = askOf(el);
     const source = ask.source;
     if (!source || ask.ready < 1) return;
     const at = mediaTime(ask);
-    const ahead = MSE.ahead(source, at);
+    mediaSized(el);
+    let ahead = MSE.ahead(source, at);
+    if (ahead < 0) {
+      // a page that seeks to where it then appends may find its first frame
+      // a moment later, a clip's video starting after its audio: played from
+      // there, as a stream's start is
+      if (ask.seeking) {
+        const start = MSE.late(source, at);
+        ask.late = start === null ? null : [at, start];
+      }
+      if (ask.late && at >= ask.late[0] && at < ask.late[1]) {
+        const more = MSE.ahead(source, ask.late[1]);
+        if (more > 0) ahead = ask.late[1] - at + more;
+      }
+    }
     if (ahead < 0) {
       if (MSE.ended(source)) return;
       ask.limit = at;
@@ -29753,12 +29962,26 @@ export function installDom(
     }
     ask.keyless = false;
     ask.limit = MSE.ended(source) ? null : at + ahead;
-    if (locked === null) {
-      mediaReady(el, ahead >= MEDIA_ENOUGH || MSE.ended(source) ? 4 : 3);
+    let enough = ahead >= MEDIA_ENOUGH || MSE.ended(source);
+    if (locked !== null) {
+      if (ask.limit === null || locked < ask.limit) ask.limit = locked;
+      enough = Math.min(ahead, locked - at) >= MEDIA_ENOUGH;
+    }
+    if (then && ask.ready < 2 && ask.data !== ask.load) {
+      // the first of it: loaded, the append that brought it over, and only
+      // then playable, with enough of it asked in a task of its own — a
+      // browser has decoded some by then, and a page that listens for
+      // `canplaythrough` as its append ends hears it
+      const load = ask.load;
+      mediaReady(el, 2);
+      then();
+      mediaReady(el, 3);
+      mediaTask(() => {
+        if (ask.load === load) mediaBuffered(el);
+      }, el);
       return;
     }
-    if (ask.limit === null || locked < ask.limit) ask.limit = locked;
-    mediaReady(el, Math.min(ahead, locked - at) >= MEDIA_ENOUGH ? 4 : 3);
+    mediaReady(el, enough ? 4 : 3);
   };
   /** EME 7.5.3, "Wait for Key": the frame at the clock is one no key of the
    *  element's opens, so it waits there, its ready state what was shown
@@ -29772,16 +29995,49 @@ export function installDom(
     ask.keyless = true;
     const { load, ready: was } = ask;
     ask.ready = was >= 2 ? 2 : 1;
+    ask.landed = [];
     mediaSync(el);
     mediaTask(() => {
       if (ask.load === load) fireMedia(el, 'waitingforkey');
-    });
+    }, el);
     if (was < 3 || ask.paused !== false || ask.ended) return;
     mediaTask(() => {
       if (ask.load !== load) return;
       fireMedia(el, 'timeupdate');
       fireMedia(el, 'waiting');
-    });
+    }, el);
+  };
+  /** The picture's size where the clock is, of a stream appended in more
+   *  than one (HTML 4.8.8): `resize` as it changes, watched for between two
+   *  ticks of the clock. */
+  const mediaSized = (el: Any): void => {
+    const ask = askOf(el);
+    if (ask.sizer !== null) clearTimer(ask.sizer);
+    ask.sizer = null;
+    if (!ask.source || ask.ready < 1) return;
+    const at = mediaTime(ask);
+    const size = MSE.size(ask.source, at);
+    if (!size) return;
+    const load = ask.load;
+    if (size.width !== ask.width || size.height !== ask.height) {
+      ask.width = size.width;
+      ask.height = size.height;
+      mediaTask(() => {
+        if (ask.load === load) fireMedia(el, 'resize');
+      }, el);
+    }
+    const wait = ((size.until - at) / ask.playbackRate) * 1000;
+    if (ask.since !== null && wait > 0 && wait < 250) {
+      ask.sizer = setTimer(
+        () => {
+          ask.sizer = null;
+          if (ask.load === load) mediaSized(el);
+        },
+        Math.ceil(wait),
+        [],
+        false,
+      );
+    }
   };
   /** The resource fetch failed (HTML 4.8.11.5): where it chooses among
    *  its `<source>`s, the candidate failed and the next is tried
@@ -29914,11 +30170,10 @@ export function installDom(
         // and come back when it first spoke
         if (MSE.streams(source)) ask.player = true;
         mediaReady(el, 1);
-        mediaBuffered(el);
       },
       // HTML 4.8.11.7, as MSE 3.5.11's coded frame processing has it: what
       // is buffered at the clock, and a little on from it, is enough to go on
-      buffered: () => mediaBuffered(el),
+      buffered: (then) => mediaBuffered(el, then),
       // all of it is in, so enough of it; and it stays loading, as Chrome's
       // does, since a page may append again
       ended(): void {
@@ -30399,7 +30654,10 @@ export function installDom(
    *  something does (`mediaResume`). */
   const mediaResource = (el: Any, url: string): void => {
     const ask = askOf(el);
-    const source = mediaSourceUrls.get(url);
+    const source =
+      mediaSourceUrls.get(url) ??
+      (ask.named?.[0] === url ? ask.named[1] : undefined);
+    ask.named = null;
     if (source) {
       // the page's own stream holds no `load`: it may never append
       mediaDelay(el, false);
@@ -30635,6 +30893,11 @@ export function installDom(
       for (const p of pending) p.resolve();
     }
     ask.load += 1;
+    // its `src`'s `MediaSource` as the page set it: one whose URL is revoked
+    // straight after, as pages do, is what it plays still
+    const src = str(el.getAttribute('src') ?? '');
+    const named = mediaSourceUrls.get(src);
+    ask.named = named ? [src, named] : null;
     ask.abort?.();
     ask.abort = null;
     mediaUnwatch(ask);
@@ -30678,6 +30941,9 @@ export function installDom(
         }
       }
       ask.seeking = false;
+      ask.land = null;
+      ask.landed = [];
+      ask.late = null;
       const time = mediaTime(ask);
       ask.since = null;
       ask.runFrom = null;
@@ -31035,7 +31301,7 @@ export function installDom(
       if (ask.stream) return;
       call('mediaState', this._id, 'currentTime', time);
       if (ask.source) MSE.sought(ask.source, time);
-      if (mediaLoads() || ask.handle) {
+      if (mediaLoads() || ask.source || ask.handle) {
         if (ask.ready === 0) {
           ask.time = time;
           ask.startAt = time;
@@ -35262,6 +35528,9 @@ export function installDom(
     /** The number the host has it by, from the first time a shadow root
      *  adopts it (`tellSheet`). */
     _adopted = 0;
+    /** Its constructor document, the only one whose trees may adopt it
+     *  (CSSOM 6.1.2): of the window whose constructor made it. */
+    _maker: Any = constructingIn ?? document;
     get parentStyleSheet(): Any {
       return this._ownerRule?.parentStyleSheet ?? null;
     }
@@ -35896,13 +36165,19 @@ export function installDom(
   /** Whether a page may adopt a sheet: one it constructed. What is no
    *  `CSSStyleSheet` at all fails Web IDL's conversion first, a TypeError
    *  (Web IDL 3.2.30, an observable array's indexed value). */
-  const adoptable = (sheet: Any, on: string): void => {
+  const adoptable = (sheet: Any, on: string, root: Any): void => {
     if (!(sheet instanceof CSSStyleSheet)) {
       throw new TypeError(
         `Failed to set the 'adoptedStyleSheets' property on '${on}': Failed to convert value to 'CSSStyleSheet'.`,
       );
     }
-    if (!sheet._constructed) {
+    const doc = root === sheet._maker ? root : (root.ownerDocument ?? root);
+    if (
+      !sheet._constructed ||
+      // of another document, a template's content being its template's
+      (doc !== sheet._maker &&
+        wrap(Number(call('sheetsOf', root._id))) !== sheet._maker)
+    ) {
       throw new DOMException(
         `Failed to set the 'adoptedStyleSheets' property on '${on}': Sharing constructed stylesheets in multiple documents is not allowed`,
         'NotAllowedError',
@@ -35914,17 +36189,22 @@ export function installDom(
   const adoptedArray = (
     sheets: Any[],
     on: string,
+    /** The tree's root, or null for the realm's own document. */
+    root: Any,
     changed: () => void,
     settle: () => void = () => {},
-  ): Any =>
-    new Proxy(sheets, {
+  ): Any => {
+    // of no prototype, or a trap it has not got is looked for on the page's
+    // `Object.prototype`, which would be handed the list itself
+    const traps: Any = {
+      __proto__: null,
       get(target: Any, key: Any, receiver: Any): Any {
         settle();
         return Reflect.get(target, key, receiver);
       },
       set(target: Any, key: Any, value: Any): boolean {
         if (typeof key === 'string' && /^\d+$/.test(key)) {
-          adoptable(value, on);
+          adoptable(value, on, root ?? document);
         }
         target[key] = value;
         changed();
@@ -35935,16 +36215,19 @@ export function installDom(
         changed();
         return true;
       },
-    });
+    };
+    return new Proxy(sheets, traps);
+  };
   /** `sheets` set whole, as `value` holds them. */
   const setAdopted = (
     sheets: Any[],
     value: Any,
     on: string,
+    root: Any,
     changed: () => void,
   ): void => {
     const list = Array.from(value ?? []);
-    for (const sheet of list) adoptable(sheet, on);
+    for (const sheet of list) adoptable(sheet, on, root);
     // defined, never set: `splice` sets each index, which reaches a setter
     // a page put on `Array.prototype` and hands it the backing list
     sheets.length = 0;
@@ -35978,7 +36261,7 @@ export function installDom(
       ),
     );
   };
-  const adopted: Any = adoptedArray(adoptedSheets, 'Document', adopt);
+  const adopted: Any = adoptedArray(adoptedSheets, 'Document', null, adopt);
 
   /** How many sheets the host has been told of (`tellSheet`). */
   let toldSheets = 0;
@@ -35993,12 +36276,13 @@ export function installDom(
       sheet.disabled ? '' : hostSheetText(sheet),
     );
   };
-  /** Each shadow root's adopted sheets, from the first time it is asked:
+  /** Each shadow root's adopted sheets, and those of a document other than
+   *  the realm's own, a frame's, from the first time it is asked:
    *  the sheets, the array a page edits them in, and the numbers the host
    *  was last told, which a `push`, a write and then a `length`, leaves as
    *  the write told them. */
   const heldBy = new WeakMap<object, Any>();
-  const rootSheets = (root: Any): Any => {
+  const rootSheets = (root: Any, on = 'ShadowRoot'): Any => {
     let held = heldBy.get(root);
     if (held) return held;
     const sheets: Any[] = [];
@@ -36024,7 +36308,7 @@ export function installDom(
       sheets,
       changed,
       settle,
-      array: adoptedArray(sheets, 'ShadowRoot', changed, settle),
+      array: adoptedArray(sheets, on, root, changed, settle),
     };
     heldBy.set(root, held);
     return held;
@@ -37433,6 +37717,13 @@ export function installDom(
         v instanceof HTMLElement &&
         (v.localName === 'body' || v.localName === 'frameset') &&
         v.namespaceURI === HTML_NS;
+      // it is nullable, and null is no body element either (HTML 3.1.3)
+      if (v === null || v === undefined) {
+        throw new DOMException(
+          "Failed to set the 'body' property on 'Document': No new body element was provided.",
+          'HierarchyRequestError',
+        );
+      }
       if (!(v instanceof HTMLElement)) {
         throw new TypeError(
           "Failed to set the 'body' property on 'Document': The provided value is not of type 'HTMLElement'.",
@@ -37483,11 +37774,15 @@ export function installDom(
      *  after the document's own, as CSSOM orders them: an array a page
      *  may set whole or edit in place, as Chrome's is. */
     get adoptedStyleSheets(): Any {
-      return this === document ? adopted : [];
+      return this === document ? adopted : rootSheets(this, 'Document').array;
     }
     set adoptedStyleSheets(sheets: Any) {
-      if (this !== document) return;
-      setAdopted(adoptedSheets, sheets, 'Document', adopt);
+      if (this === document) {
+        setAdopted(adoptedSheets, sheets, 'Document', this, adopt);
+        return;
+      }
+      const held = rootSheets(this, 'Document');
+      setAdopted(held.sheets, sheets, 'Document', this, held.changed);
     }
     get styleSheets(): Any {
       return heldList(this, 'styleSheets', () =>
@@ -37846,6 +38141,10 @@ export function installDom(
     execCommand(id: Any, _showUI?: Any, value: Any = ''): boolean {
       htmlCommands(this, 'execCommand');
       const name = commandName(id);
+      // markup a command puts in is a sink of Trusted Types'
+      if (name === 'inserthtml') {
+        value = trustedString(value, 'TrustedHTML', 'Document execCommand');
+      }
       if (CLIPBOARD_COMMANDS.has(name)) return clipboardCommand(name);
       const field = fieldFor(name);
       if (field) return fieldCommand(field, name, str(value));
@@ -38136,11 +38435,10 @@ export function installDom(
       return elementsFromPointIn(this, x, y);
     }
     getSelection(): Any {
-      // a frame's document has its own, which its window answers too
-      if (this !== document && windowOfDocument(this)) {
-        return selectionOf(this);
-      }
-      return G.getSelection();
+      // a frame's document has its own, which its window answers too, and
+      // one with no window has none (Selection API 3.3)
+      if (this === document) return G.getSelection();
+      return windowOfDocument(this) ? selectionOf(this) : null;
     }
     /** The boundary point nearest a point of the viewport's (CSSOM View
      *  6): where a press there would put the caret, which the host finds
@@ -39238,7 +39536,7 @@ export function installDom(
       Object.defineProperty(
         Interface.prototype,
         name,
-        reflected[name](name.toLowerCase()),
+        reflected[name](name.toLowerCase(), name),
       );
     }
   }
@@ -39630,7 +39928,7 @@ export function installDom(
         );
       }
       const n = flat.split(',').map(Number);
-      const v = viewport();
+      const v = scrollAround(this.startContainer);
       const out: Any[] = [];
       for (let i = 0; i + 3 < n.length; i += 4) {
         out.push(
@@ -39886,7 +40184,7 @@ export function installDom(
       const out: Any[] = [];
       if (flat) {
         const n = flat.split(',').map(Number);
-        const v = viewport();
+        const v = scrollAround(el);
         for (let i = 0; i + 3 < n.length; i += 4) {
           out.push(
             new DOMRect(
@@ -43121,6 +43419,8 @@ export function installDom(
   const NOT_SHOWN: [number, number] = [-1, -1];
   /** How many frames it has been looked at with no size. */
   let showingFrames = 0;
+  /** And with no view to draw it, which a paint wakes a frame for after. */
+  let unshownFrames = 0;
   /** The frames' viewports something here watches: a `resize` listener on
    *  its window or its `visualViewport`, a media query list's listener, an
    *  animation frame callback. One nothing watches any more is let go at
@@ -43269,6 +43569,15 @@ export function installDom(
       // at (`resizeWindow`)
       if (v === ownViewport && windowSize) [width, height] = windowSize;
       const was = v.size;
+      // a window no view draws yet, which changes size for nobody: a paint
+      // wakes a frame once one does, however long that is
+      if (width < 0) {
+        if (was === NOT_SHOWN && unshownFrames < 60) {
+          unshownFrames += 1;
+          renderingOwed = true;
+        }
+        return;
+      }
       // a window just opened, whose view is in and not laid out yet: looked
       // at again at the next frame, as nothing says when it is, but for one
       // that stays of no size
@@ -43423,6 +43732,9 @@ export function installDom(
     number,
     {
       fn: Any;
+      /** A string's initiating script, by the number the engine knows it
+       *  by, or 0 (`ScriptEngine.initiatorAt`). */
+      from: number;
       args: Any[];
       repeat: boolean;
       level: number;
@@ -43465,6 +43777,7 @@ export function installDom(
     if (level > 5 && timeout < 4) timeout = 4;
     timers.set(id, {
       fn,
+      from: page && typeof fn !== 'function' ? call('initiator') : 0,
       args,
       repeat,
       level,
@@ -45933,10 +46246,20 @@ export function installDom(
   };
   const fetches = new Map<
     number,
-    { resolve: Any; reject: Any; streamed?: boolean; head?: boolean }
+    {
+      resolve: Any;
+      reject: Any;
+      streamed?: boolean;
+      head?: boolean;
+      /** Its body's feeder, weakly: what an abort errors once all of it has
+       *  arrived. */
+      body?: Any;
+    }
   >();
   /** The bodies still arriving, by request: the controller of the stream
-   *  each response reads (`__fetchChunk`, `__fetchEnd`). */
+   *  each response reads (`__fetchChunk`, `__fetchEnd`). One that has all
+   *  arrived is held by its stream's reads alone, so a body a page never
+   *  reads goes with its response. */
   const fetchBodies = new Map<number, Any>();
   /**
    * A body as it arrives, held here until a reader asks, and handed over as
@@ -46409,18 +46732,21 @@ export function installDom(
       // connection. A `Request` whose bytes a page read as a stream still
       // has them.
       const sourceless = !!extracted?.stream && !extracted.bytes;
-      fetches.set(id, {
+      const pending = {
         resolve,
         reject,
         streamed: sourceless,
         head: method === 'HEAD',
-      });
+        body: null as Any,
+      };
+      fetches.set(id, pending);
       signal?.addEventListener?.('abort', () => {
-        // after the headers, an abort errors the body that is arriving
-        const body = fetchBodies.get(id);
+        // after the headers, an abort errors the body that is arriving, or
+        // that has arrived and is not read to its end
+        const arrived = pending.body?.deref();
+        const body = fetchBodies.get(id) ?? arrived;
         if (body) {
-          fetchBodies.delete(id);
-          call('abortFetch', id);
+          if (fetchBodies.delete(id)) call('abortFetch', id);
           keepaliveDone(id);
           body.failed(aborted());
           return;
@@ -48068,7 +48394,15 @@ export function installDom(
 
   // --- traversal (DOM 6) ---------------------------------------------------
 
-  const NodeFilter = {
+  /** The legacy callback interface object (Web IDL 3.11.1): a function that
+   *  cannot be called or constructed, with no `prototype`, holding the
+   *  interface's constants. */
+  const NodeFilter: Any = {
+    NodeFilter(): never {
+      throw new TypeError('Illegal constructor');
+    },
+  }.NodeFilter;
+  for (const [key, value] of Object.entries({
     FILTER_ACCEPT: 1,
     FILTER_REJECT: 2,
     FILTER_SKIP: 3,
@@ -48085,7 +48419,14 @@ export function installDom(
     SHOW_DOCUMENT_TYPE: 0x200,
     SHOW_DOCUMENT_FRAGMENT: 0x400,
     SHOW_NOTATION: 0x800,
-  };
+  })) {
+    Object.defineProperty(NodeFilter, key, {
+      value,
+      writable: false,
+      enumerable: true,
+      configurable: false,
+    });
+  }
 
   /** What a traversal's `whatToShow` and `filter` say of a node (DOM 6.1,
    *  "filter"): shown or not by its type, and then the filter's answer. */
@@ -51563,6 +51904,9 @@ export function installDom(
       if (next) this._tell(next[0], next[1]);
     }
     start(): void {
+      this._start();
+    }
+    _start(): void {
       if (this._started) return;
       this._started = true;
       for (let i = 0; i < this._waiting.length; i++) {
@@ -51583,7 +51927,8 @@ export function installDom(
     }
     set onmessage(fn: Any) {
       setHandler(this, 'message', handlerValue(fn));
-      this.start();
+      // its message queue enabled, whatever a page left at its `start`
+      this._start();
     }
   }
   /** Set while this realm makes a port, which a page may not. */
@@ -52195,8 +52540,11 @@ export function installDom(
     'PerformanceEventTiming',
     'EventCounts',
     'LargestContentfulPaint',
-    // Navigation Timing 2's legacy timing (`[Exposed=Window]`)
+    // Navigation Timing 2's entry and its legacy timing
+    // (`[Exposed=Window]`)
     'PerformanceTiming',
+    'PerformanceNavigation',
+    'PerformanceNavigationTiming',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
     // a video track's frames and stills (MediaStream Image Capture)
@@ -52532,6 +52880,27 @@ export function installDom(
     call('workerPost', worker._id, JSON.stringify({ rtx: n, d: data }));
     for (const go of later) go();
   };
+  /** An enumerated member of a `WorkerOptions`, read as Web IDL reads one:
+   *  its default where it is undefined, and a TypeError for any string that
+   *  is none of its values. */
+  const workerOption =
+    (options: Any, on: string) =>
+    (
+      key: string,
+      allowed: string[],
+      fallback: string,
+      type: string,
+    ): string => {
+      const value = options[key];
+      if (value === undefined) return fallback;
+      const text = str(value);
+      if (!allowed.includes(text)) {
+        throw new TypeError(
+          `Failed to construct '${on}': Failed to read the '${key}' property from 'WorkerOptions': The provided value '${text}' is not a valid enum value of type ${type}.`,
+        );
+      }
+      return text;
+    };
   class Worker extends EventTarget {
     _id = 0;
     constructor(url: Any, options: Any = {}) {
@@ -52541,21 +52910,37 @@ export function installDom(
           "Failed to construct 'Worker': 1 argument required, but only 0 present.",
         );
       }
-      const { resolved, source } = workerScript(url, 'Worker');
+      const named = options ?? {};
+      if (typeof named !== 'object' && typeof named !== 'function') {
+        throw new TypeError(
+          "Failed to construct 'Worker': The provided value is not of type 'WorkerOptions'.",
+        );
+      }
+      // a dictionary's members, in lexicographical order
+      const member = workerOption(named, 'Worker');
       // a module worker's graph is fetched with the credentials it names
       // (HTML 10.2.6.3, "WorkerOptions"), and a classic one's as its own
-      const credentials = options?.credentials;
+      const credentials = member(
+        'credentials',
+        ['omit', 'same-origin', 'include'],
+        '',
+        'RequestCredentials',
+      );
+      const name = named.name === undefined ? '' : str(named.name);
+      const type = member(
+        'type',
+        ['classic', 'module'],
+        'classic',
+        'WorkerType',
+      );
+      const { resolved, source } = workerScript(url, 'Worker');
       const id = call(
         'workerStart',
         JSON.stringify({
           url: resolved,
-          type: options?.type === 'module' ? 'module' : 'classic',
-          name: str(options?.name ?? ''),
-          ...(credentials === 'omit' ||
-          credentials === 'include' ||
-          credentials === 'same-origin'
-            ? { credentials }
-            : {}),
+          type,
+          name,
+          ...(credentials && { credentials }),
         }),
         source,
       );
@@ -52672,23 +53057,7 @@ export function installDom(
             ? options
             : { name: str(options) };
       const name = str(named.name ?? '');
-      // the dictionary's members, an enum each, read as Web IDL reads them
-      const member = (
-        key: string,
-        allowed: string[],
-        fallback: string,
-        type: string,
-      ): string => {
-        const value = named[key];
-        if (value === undefined) return fallback;
-        const text = str(value);
-        if (!allowed.includes(text)) {
-          throw new TypeError(
-            `Failed to construct 'SharedWorker': Failed to read the '${key}' property from 'WorkerOptions': The provided value '${text}' is not a valid enum value of type ${type}.`,
-          );
-        }
-        return text;
-      };
+      const member = workerOption(named, 'SharedWorker');
       const type = member(
         'type',
         ['classic', 'module'],
@@ -52701,12 +53070,22 @@ export function installDom(
         'same-origin',
         'RequestCredentials',
       );
+      // a third party's has the `SameSite=None` cookies alone, whether it
+      // asks or not, and may not ask for the rest (HTML 10.2.6.4, "the
+      // SharedWorker constructor": its storage key is no first party's)
+      const firstParty = !!call('firstParty');
       const sameSiteCookies = member(
         'sameSiteCookies',
         ['all', 'none'],
-        'all',
+        firstParty ? 'all' : 'none',
         'SameSiteCookiesType',
       );
+      if (sameSiteCookies === 'all' && !firstParty) {
+        throw new DOMException(
+          "Failed to construct 'SharedWorker': SharedWorkers can only have 'sameSiteCookies' set to 'all' in first-party contexts.",
+          'SecurityError',
+        );
+      }
       const extendedLifetime = !!named.extendedLifetime;
       const optionsKey = JSON.stringify([
         type,
@@ -52714,7 +53093,17 @@ export function installDom(
         extendedLifetime,
         sameSiteCookies,
       ]);
-      const { resolved, source } = workerScript(url, 'SharedWorker');
+      // one that runs already is found by its URL, which another window of
+      // the page made the blob of, or has let go since (HTML 10.2.6.4, by
+      // its constructor URL, before anything is fetched)
+      const runs =
+        typeof url === 'string' &&
+        /^blob:/.test(url) &&
+        !ttOf?.required &&
+        !!call('sharedWorkerRuns', url, name);
+      const { resolved, source } = runs
+        ? { resolved: url as string, source: null }
+        : workerScript(url, 'SharedWorker');
       const key = `${resolved}\u0000${name}`;
       let id = sharedThreads.get(key);
       // one of that script and name with other options is no connection to
@@ -52735,6 +53124,8 @@ export function installDom(
               credentials,
               shared: true,
               sharedOptions: optionsKey,
+              ...(extendedLifetime && { extended: true }),
+              ...(sameSiteCookies === 'none' && { sameSiteCookies }),
             }),
             source,
           ),
@@ -52954,6 +53345,7 @@ export function installDom(
     windowTarget,
     dispatch,
     report: (error: Any) => report(error),
+    later: (fn: () => void) => setTimer(fn, 0, [], false),
     handlerProperty,
     idlAttributes,
     idlOperations,
@@ -58565,11 +58957,12 @@ export function installDom(
   };
   /** What `boxSizesOf` asks the host of an HTML element, for a list of
    *  them in one call (`resizeBoxes`): an offset geometry, a display, a
-   *  writing mode and the edges. */
-  type BoxRead = [string, string, string, string] | null;
+   *  writing mode and the edges, null for one with no box, and 0 for one a
+   *  `content-visibility` skips. */
+  type BoxRead = [string, string, string, string] | 0 | null;
   const readBoxes = (els: Any[]): Map<Any, BoxRead> => {
     const got = new Map<Any, BoxRead>();
-    if (els.length < 2) return got;
+    if (!els.length) return got;
     const raw = call('resizeBoxes', els.map((el) => el._id).join(','));
     if (typeof raw !== 'string' || !raw) return got;
     const list = JSON.parse(raw) as BoxRead[];
@@ -58603,15 +58996,17 @@ export function installDom(
     }
     // read with the other targets' in one call, or one at a time
     const batched = html && read !== undefined;
-    if (batched && read === null) return null;
+    if (batched && !read) return null;
     const o = html
       ? batched
-        ? read![0].split(',').map(Number)
+        ? (read as string[])[0].split(',').map(Number)
         : offsetOf(el)
       : null;
     const r = html ? null : docRect(el);
     if (!o && !r) return null;
-    const display = batched ? read![1] : getComputedStyle(el).display;
+    const display = batched
+      ? (read as string[])[1]
+      : getComputedStyle(el).display;
     if (
       display === 'inline' &&
       el.namespaceURI === HTML_NS &&
@@ -58619,7 +59014,7 @@ export function installDom(
     ) {
       return [0, 0, 0, 0, 0, 0, 0, 1];
     }
-    const e = batched ? read![3] : call('edges', el._id);
+    const e = batched ? (read as string[])[3] : call('edges', el._id);
     const [pt, pr, pb, pl, ...rest] =
       typeof e === 'string' && e
         ? e.split(',').map(Number)
@@ -58637,7 +59032,7 @@ export function installDom(
     const w = (o ? o[3] : r![2]) / zoom;
     const h = (o ? o[4] : r![3]) / zoom;
     const vertical = /^(vertical|sideways)/.test(
-      batched ? read![2] : str(getComputedStyle(el).writingMode),
+      batched ? (read as string[])[2] : str(getComputedStyle(el).writingMode),
     );
     return [
       w,
@@ -58903,6 +59298,9 @@ export function installDom(
       );
       for (const [el, told] of this._told) {
         if (!all && !this._fresh.has(el)) continue;
+        // what `content-visibility` skips is not observed until it shows
+        // (CSS Containment 2, 4.1): its size as it was told stands
+        if (read.get(el) === 0) continue;
         const sizes = boxSizesOf(el, read.get(el)) ?? [0, 0, 0, 0, 0, 0, 0, 1];
         // the size of the box observed, in its own axes
         const [w, h] =
@@ -67225,7 +67623,9 @@ export function installDom(
           editingHostOf(points[2]) === host &&
           host.nodeType === 1 &&
           host.isConnected &&
-          focusedIn(document) !== host
+          // the host's own answer, since a body that has not got the focus
+          // reads as what has it where nothing does (`focusedIn`)
+          Number(call('active')) !== host._id
         ) {
           host.focus({ preventScroll: true });
         }
@@ -67632,12 +68032,68 @@ export function installDom(
   }
   const selection = new Selection(document);
   selections.add(selection);
-  /** The caret at an editing host's start, as its focus puts it: in its
-   *  first text where it begins with one, where Chromium and Firefox put it
-   *  (WPT's focus-selection), and else before its first child. */
+  /** An editing host the focus came to has the caret, at its start where the
+   *  selection is anywhere else or nowhere, before its `focus` is told, as
+   *  Chromium and Gecko put it: a page's listener reads it, and may take it
+   *  away, and a key then edits nothing (`editRange`). */
+  const caretForFocus = (el: Any): void => {
+    if (editingHostOf(el) !== el) return;
+    caretPut = el;
+    const r = selection._range;
+    if (!r || !el.contains(r.startContainer)) caretAtStart(el);
+  };
+  /** The host whose focus has had its caret put, until `focus()` returns. */
+  let caretPut: Any = null;
+  /** Where the caret of an editing host that takes the focus goes, as every
+   *  engine has it: before its first letter that is drawn, or its first
+   *  `<br>`, however deep; and at the start of the block that holds what no
+   *  caret goes into, a control or what is not editable, where that comes
+   *  first. At the host's own start where it holds none of them. */
   const caretAtStart = (host: Any): void => {
-    const first = host.firstChild;
-    selection.collapse(first?.nodeType === Node.TEXT_NODE ? first : host, 0);
+    const stop = (el: Any): boolean =>
+      !el.isContentEditable || EDIT_ATOMS.has(el.localName);
+    const find = (node: Any): boolean => {
+      for (const child of [...node.childNodes]) {
+        if (child.nodeType === 3) {
+          const ws = String(
+            getComputedStyle(node).getPropertyValue('white-space-collapse'),
+          );
+          const at =
+            ws === 'collapse' || ws === ''
+              ? child.data.search(/[^ \t\n\r\f]/)
+              : ws === 'preserve-breaks'
+                ? child.data.search(/[^ \t\r\f]/)
+                : child.data
+                  ? 0
+                  : -1;
+          if (at < 0) continue;
+          selection.collapse(child, at);
+          return true;
+        }
+        if (child.nodeType !== 1) continue;
+        if (child.localName === 'br') {
+          selection.collapse(
+            node,
+            Array.prototype.indexOf.call(node.childNodes, child),
+          );
+          return true;
+        }
+        if (stop(child)) {
+          let block = node;
+          while (
+            block !== host &&
+            /^(?:inline|contents$)/.test(getComputedStyle(block).display)
+          ) {
+            block = block.parentNode;
+          }
+          selection.collapse(block, 0);
+          return true;
+        }
+        if (find(child)) return true;
+      }
+      return false;
+    };
+    if (!find(host)) selection.collapse(host, 0);
   };
   /** The selections of the documents a frame of the page shows that have
    *  no realm of their own, which a window of this realm stands for
@@ -68448,7 +68904,7 @@ export function installDom(
     inserttext(host, value) {
       value.split('\n').forEach((line, i) => {
         if (i) edit(host, 'insertParagraph', null, null, false);
-        if (line) edit(host, 'insertText', line, null, false);
+        if (line) richCommand('inserttext', line);
       });
     },
     // markup's text alone, a line a paragraph or a `<br>`, each line
@@ -68624,7 +69080,12 @@ export function installDom(
   const editedByCommand = (host: Any, inputType: string): boolean => {
     const name = KEY_COMMANDS[inputType];
     if (!name) return false;
-    return !plainHost() || name === 'delete' || name === 'forwarddelete';
+    return (
+      !plainHost() ||
+      name === 'delete' ||
+      name === 'forwarddelete' ||
+      name === 'inserttext'
+    );
   };
   const keyCommand = (inputType: string, data: string | null): void => {
     // a word from a caret, which the commands delete as they would what is
@@ -69660,17 +70121,36 @@ export function installDom(
     return true;
   };
 
-  /** What a press not cancelled does in an editing host: it focuses it and
-   *  puts the caret at the letter nearest the press. */
-  const editForPress = (target: Any, x: number, y: number): boolean => {
+  /** What a press not cancelled does in an editing host, with any button:
+   *  it focuses it and puts the caret at the letter nearest the press. With
+   *  Shift it takes the selection's focus there instead, but in a link,
+   *  where a shifted click is the link's; and a secondary press on what is
+   *  selected leaves it so, for the menu that acts on it. */
+  const editForPress = (
+    target: Any,
+    x: number,
+    y: number,
+    button: number,
+    extend: boolean,
+  ): void => {
     const host = editingHostOf(target);
-    if (!host) return false;
+    if (!host) return;
     host.focus();
     const at = document.caretPositionFromPoint(x, y);
-    if (at && host.contains(at.offsetNode)) {
-      selection.collapse(at.offsetNode, at.offset);
-    } else editRange(host);
-    return true;
+    if (!at || !host.contains(at.offsetNode)) {
+      editRange(host);
+      return;
+    }
+    const { offsetNode: node, offset } = at;
+    const range = selection._range;
+    const here = !!range && host.contains(range.commonAncestorContainer);
+    if (button === 2 && here && !range.collapsed) {
+      if (range.isPointInRange(node, offset)) return;
+    }
+    const link = target.closest?.('a[href]');
+    if (extend && here && !(link && host.contains(link))) {
+      selection.extend(node, offset);
+    } else selection.collapse(node, offset);
   };
 
   /** Events dispatched as the user agent's own. */
@@ -69932,6 +70412,9 @@ export function installDom(
     getAttr: svgAttr,
     animAttr: (el: Any, name: string) => SMIL.animAttr(el, name),
     animEpoch: () => SMIL.generation(),
+    isTrusted: (value: Any) =>
+      value !== null && typeof value === 'object' && !!ttOf?.isTrusted(value),
+
     panned: (svg: Any, x: number, y: number) => {
       svg._pan = [x, y];
       zoomSvg(svg);
@@ -70081,7 +70564,28 @@ export function installDom(
       HTMLAnchorElement.prototype,
       name,
     );
-    if (d) Object.defineProperty(MathMLAnchorElement.prototype, name, d);
+    if (!d?.get) continue;
+    const { get, set } = d;
+    const linkOf = (self: Any): Any => {
+      if (typeof self?._id !== 'number') {
+        throw new TypeError('Illegal invocation');
+      }
+      return self;
+    };
+    // named for the member, as Web IDL names an attribute's accessors
+    const named = (f: Any, as: string): Any =>
+      Object.defineProperty(f, 'name', { value: `${as} ${name}` });
+    Object.defineProperty(MathMLAnchorElement.prototype, name, {
+      ...d,
+      get: named(function (this: Any): Any {
+        return get.call(linkOf(this));
+      }, 'get'),
+      ...(set && {
+        set: named(function (this: Any, v: Any) {
+          set.call(linkOf(this), v);
+        }, 'set'),
+      }),
+    });
   }
 
   // --- `Origin` (HTML 7.1.1.3) -------------------------------------------------
@@ -71937,7 +72441,12 @@ export function installDom(
   /** The entries the page's `performance` lists: its document's navigation
    *  entry first, then its marks and measures. */
   const pageEntries = (): Any[] => [
-    navigationTimingOf(document, String(call('location')), pageArrival()),
+    // a window's: a worker is navigated to by nothing
+    ...(workerGlobal
+      ? []
+      : [
+          navigationTimingOf(document, String(call('location')), pageArrival()),
+        ]),
     ...byStartTime([...entries, ...resourceTiming.internals.buffer()]),
   ];
   for (const [name, value] of Object.entries(resourceTiming.interfaces)) {
@@ -72448,20 +72957,49 @@ export function installDom(
   }
   // `new Image()`, `new Option()` and `new Audio()`: the elements, made
   // as `createElement` makes them (HTML 4.8.4.1, 4.10.10, 4.8.10)
-  const Image = function (width?: Any, height?: Any): Any {
-    const img = document.createElement('img');
+  /** What a legacy factory function hands back (Web IDL 3.7.2): `made`, an
+   *  instance of the class that was constructed, which may be a page's
+   *  that extends it. */
+  const factoryMade = (made: Any, newTarget: Any, name: string): Any => {
+    if (!newTarget) {
+      throw new TypeError(
+        `Failed to construct '${name}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`,
+      );
+    }
+    const el = made();
+    const proto = newTarget.prototype;
+    if (
+      proto !== Object.getPrototypeOf(el) &&
+      ((typeof proto === 'object' && proto !== null) ||
+        typeof proto === 'function')
+    ) {
+      Object.setPrototypeOf(el, proto);
+    }
+    return el;
+  };
+  const Image = function (this: Any, width?: Any, height?: Any): Any {
+    const img = factoryMade(
+      () => document.createElement('img'),
+      new.target,
+      'Image',
+    );
     if (width !== undefined) img.setAttribute('width', str(width));
     if (height !== undefined) img.setAttribute('height', str(height));
     return img;
   } as Any;
   Image.prototype = HTMLImageElement.prototype;
   const Option = function (
+    this: Any,
     text?: Any,
     value?: Any,
     defaultSelected?: Any,
     selected?: Any,
   ): Any {
-    const option = document.createElement('option');
+    const option = factoryMade(
+      () => document.createElement('option'),
+      new.target,
+      'Option',
+    );
     if (text !== undefined) option.textContent = str(text);
     if (value !== undefined) option.setAttribute('value', str(value));
     if (defaultSelected) option.setAttribute('selected', '');
@@ -72472,14 +73010,11 @@ export function installDom(
   } as Any;
   Option.prototype = HTMLOptionElement.prototype;
   const Audio = function (this: Any, src?: Any): Any {
-    // a constructor, as `[LegacyFactoryFunction]` makes it: called without
-    // `new` it throws
-    if (!new.target) {
-      throw new TypeError(
-        "Failed to construct 'Audio': Please use the 'new' operator, this DOM object constructor cannot be called as a function.",
-      );
-    }
-    const audio = document.createElement('audio');
+    const audio = factoryMade(
+      () => document.createElement('audio'),
+      new.target,
+      'Audio',
+    );
     audio.setAttribute('preload', 'auto');
     if (src !== undefined) audio.setAttribute('src', str(src));
     return audio;
@@ -73304,6 +73839,7 @@ export function installDom(
   // service worker's lose them (`WINDOW_ONLY`).
   const MSE = mse({
     DOMException,
+    QuotaExceededError,
     EventTarget,
     setHandler,
     Event,
@@ -76338,6 +76874,7 @@ export function installDom(
         if (pageSession.session.ongoing) {
           pageSession.session.focusChanged = true;
         }
+        caretForFocus(target);
         dispatchTask(
           target,
           trusted(focusEvent('focus', target, { relatedTarget: related })),
@@ -76351,14 +76888,6 @@ export function installDom(
             }),
           ),
         );
-        // an editing host the focus came to has the caret, at its start
-        // where the selection is anywhere else or nowhere, as Chrome and
-        // Safari put it once its `focus` is told: a page may take it away
-        // after, and a key then edits nothing (`editRange`)
-        if (editingHostOf(target) === target) {
-          const r = selection._range;
-          if (!r || !target.contains(r.startContainer)) caretAtStart(target);
-        }
         return go;
       }
       case 'focusout':
@@ -76461,7 +76990,14 @@ export function installDom(
     // (HTML 8.1.3.2, "create a classic script")
     else {
       try {
-        NativeEval(str(timer.fn));
+        // as the script that set it, whose base URL and nonce an `import()`
+        // in it has (HTML 8.6, step 9.7)
+        if (!timer.from) NativeEval(str(timer.fn));
+        else if (call('runString', str(timer.fn), timer.from) === 'threw') {
+          const thrown = G.__thrown;
+          G.__thrown = undefined;
+          throw thrown;
+        }
       } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
         report(error, true);
@@ -76573,7 +77109,12 @@ export function installDom(
         lineno: Number(lineno) || 0,
         colno: Number(colno) || 0,
       };
-      const ev = new ErrorEvent('error', { ...init, cancelable: true });
+      // what it threw is the worker's alone, and null here
+      const ev = new ErrorEvent('error', {
+        ...init,
+        error: null,
+        cancelable: true,
+      });
       ev.isTrusted = true;
       // one its `Worker` does not handle is this global's to report in turn
       // (HTML 10.2.4, "runtime script errors", step 2)
@@ -76677,6 +77218,11 @@ export function installDom(
       for (const name of ['eventCounts', 'interactionCount']) {
         delete performanceProto[name];
       }
+    }
+    // nor the legacy timing and navigation (Navigation Timing 2, A,
+    // `[Exposed=Window]`)
+    for (const name of ['timing', 'navigation']) {
+      delete (G as Any).performance[name];
     }
     // and no `on…` of a window's but its own (`WORKER_HANDLERS`)
     const handlersKept = new Set(WORKER_HANDLERS);
@@ -77385,9 +77931,10 @@ export function installDom(
       let body: Any = null;
       if (none) body = null;
       else if (answer.streaming) {
+        let feeder: Any = null;
         const fed = streamInternals.fedBytes(
           () => {
-            if (fetchBodies.get(id)?.pulled()) fetchBodies.delete(id);
+            if (feeder.pulled()) fetchBodies.delete(id);
           },
           () => {
             if (fetchBodies.delete(id)) call('abortFetch', id);
@@ -77396,7 +77943,11 @@ export function installDom(
         );
         // a keepalive request's quota is held until the body is in
         keepaliveEnds.set(id, () => {});
-        fetchBodies.set(id, fetchedBody(fed));
+        feeder = fetchedBody(fed);
+        fetchBodies.set(id, feeder);
+        pending.body = RealWeakRef
+          ? new RealWeakRef(feeder)
+          : { deref: () => feeder };
         body = fed.stream;
       } else if (typeof answer.base64 !== 'string') body = answer.body;
       const response = new Response(body, {
@@ -77430,10 +77981,9 @@ export function installDom(
     keepaliveDone(id);
     const body = fetchBodies.get(id);
     if (!body) return false;
-    if (failed) {
-      fetchBodies.delete(id);
-      body.failed(new TypeError(failed));
-    } else if (body.ended()) fetchBodies.delete(id);
+    fetchBodies.delete(id);
+    if (failed) body.failed(new TypeError(failed));
+    else body.ended();
     return true;
   });
 
@@ -77582,6 +78132,10 @@ export function installDom(
       const ev = new Event('DOMContentLoaded', { bubbles: true });
       ev.isTrusted = true;
       dispatchTask(document, ev);
+      // and its service worker's messages are the page's from here (HTML
+      // 13.2.7, "the end": the client message queue is enabled), which its
+      // listeners at the window have heard the event before
+      SW.contentLoaded();
       // revealed at its first frame, now that the scripts the parser met
       // have run and are listening (`revealOwed`)
       revealOwed = true;
@@ -79136,6 +79690,17 @@ export function installDom(
           : (el?.ownerDocument ?? document);
     cspOf?.violation(str(json), target);
     return true;
+  });
+  // what an attribute of an element in this realm's document is set to by
+  // another realm's code, as this one's policies have it: the string it
+  // may be, or null where it may be none (`_trustedAttrValue`)
+  entry('__ttComply', () => {
+    const [text, type, sink] = input();
+    try {
+      return `=${ttOf ? ttOf.comply(str(text), str(type), str(sink), true) : str(text)}`;
+    } catch {
+      return null;
+    }
   });
   // a script's text as it is prepared where it is not its `[[ScriptText]]`
   // (Trusted Types, 4.9.1): what the default policy makes of it under the

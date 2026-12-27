@@ -1093,6 +1093,7 @@ export class Popup implements HtmlPopup {
         if (key === 'navigate') return navigate;
         if (key === 'popup') return this;
         if (key === 'session') return null;
+        if (key === 'unshown') return !this._views.length;
         return Reflect.get(current(), key);
       },
     });

@@ -46,7 +46,7 @@ export function unitsPerEmOf(face: unknown): number {
  * late, and the count of metrics 0: every advance it answers is 0, in
  * every font with a `vhea` (CSSHWOrientationTest.otf, WPT's, among them).
  * Fixed upstream by foliojs/fontkit#419, which windowkit/fontkit's master
- * has and its v2.0.4-windowkit.5, the release ntk 8.30.3 vendors, does
+ * has and its v2.0.4-windowkit.6, the release ntk 8.32.1 vendors, does
  * not: once ntk vendors a release with it, this reads `advanceHeight`
  * instead and the reach for `vhea` and `vmtx` goes.
  */

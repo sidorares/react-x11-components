@@ -20,6 +20,8 @@ import {
 } from '../src/html/scripts/mp4.js';
 
 export interface FixtureTrack {
+  /** How its samples are encrypted, where they are. */
+  crypt?: FixtureCrypt;
   kind: 'video' | 'audio';
   timescale: number;
   width?: number;
@@ -187,12 +189,100 @@ export const psshOf = (kid: Uint8Array): Uint8Array =>
     u32(0),
   );
 
-/** An initialization segment: `ftyp`, then a `moov` of one track, its id 1. */
-export function fmp4Init(
-  track: FixtureTrack,
-  crypt?: FixtureCrypt,
-): Uint8Array {
+function trackBox(track: FixtureTrack, at: number): Uint8Array {
   const video = track.kind === 'video';
+  return box(
+    'trak',
+    fullBox(
+      'tkhd',
+      0,
+      3,
+      u32(0),
+      u32(0),
+      u32(at + 1),
+      u32(0),
+      u32(0),
+      zeros(8),
+      u16(0),
+      u16(0),
+      u16(video ? 0 : 0x0100),
+      u16(0),
+      MATRIX,
+      u32((track.width ?? 0) * 0x10000),
+      u32((track.height ?? 0) * 0x10000),
+    ),
+    ...(track.shift || track.delay
+      ? [
+          box(
+            'edts',
+            fullBox(
+              'elst',
+              0,
+              0,
+              u32(track.delay ? 2 : 1),
+              ...(track.delay
+                ? [u32(track.delay), u32(0xffffffff), u32(0x00010000)]
+                : []),
+              u32(0),
+              u32(track.shift ?? 0),
+              u32(0x00010000),
+            ),
+          ),
+        ]
+      : []),
+    box(
+      'mdia',
+      fullBox(
+        'mdhd',
+        0,
+        0,
+        u32(0),
+        u32(0),
+        u32(track.timescale),
+        u32(0),
+        u16(0x55c4),
+        u16(0),
+      ),
+      fullBox(
+        'hdlr',
+        0,
+        0,
+        u32(0),
+        ascii(video ? 'vide' : 'soun'),
+        zeros(12),
+        [0],
+      ),
+      box(
+        'minf',
+        video
+          ? fullBox('vmhd', 0, 1, zeros(8))
+          : fullBox('smhd', 0, 0, zeros(4)),
+        box('dinf', fullBox('dref', 0, 0, u32(1), fullBox('url ', 0, 1))),
+        box(
+          'stbl',
+          fullBox(
+            'stsd',
+            0,
+            0,
+            u32(1),
+            track.crypt
+              ? sealedEntry(sampleEntry(track), track.crypt)
+              : sampleEntry(track),
+          ),
+          fullBox('stts', 0, 0, u32(0)),
+          fullBox('stsc', 0, 0, u32(0)),
+          fullBox('stsz', 0, 0, u32(0), u32(0)),
+          fullBox('stco', 0, 0, u32(0)),
+        ),
+      ),
+    ),
+  );
+}
+
+/** An initialization segment: `ftyp`, then a `moov` of its tracks, their ids
+ *  from 1. */
+export function fmp4Init(...tracks: FixtureTrack[]): Uint8Array {
+  const [track] = tracks;
   return join([
     box('ftyp', ascii('dash'), u32(0), ascii('iso6'), ascii('mp41')),
     box(
@@ -210,100 +300,17 @@ export function fmp4Init(
         zeros(10),
         MATRIX,
         zeros(24),
-        u32(2),
+        u32(tracks.length + 1),
       ),
       box(
         'mvex',
         ...(track.duration ? [fullBox('mehd', 0, 0, u32(track.duration))] : []),
-        fullBox('trex', 0, 0, u32(1), u32(1), u32(0), u32(0), u32(0)),
-      ),
-      box(
-        'trak',
-        fullBox(
-          'tkhd',
-          0,
-          3,
-          u32(0),
-          u32(0),
-          u32(1),
-          u32(0),
-          u32(0),
-          zeros(8),
-          u16(0),
-          u16(0),
-          u16(video ? 0 : 0x0100),
-          u16(0),
-          MATRIX,
-          u32((track.width ?? 0) * 0x10000),
-          u32((track.height ?? 0) * 0x10000),
-        ),
-        ...(track.shift || track.delay
-          ? [
-              box(
-                'edts',
-                fullBox(
-                  'elst',
-                  0,
-                  0,
-                  u32(track.delay ? 2 : 1),
-                  ...(track.delay
-                    ? [u32(track.delay), u32(0xffffffff), u32(0x00010000)]
-                    : []),
-                  u32(0),
-                  u32(track.shift ?? 0),
-                  u32(0x00010000),
-                ),
-              ),
-            ]
-          : []),
-        box(
-          'mdia',
-          fullBox(
-            'mdhd',
-            0,
-            0,
-            u32(0),
-            u32(0),
-            u32(track.timescale),
-            u32(0),
-            u16(0x55c4),
-            u16(0),
-          ),
-          fullBox(
-            'hdlr',
-            0,
-            0,
-            u32(0),
-            ascii(video ? 'vide' : 'soun'),
-            zeros(12),
-            [0],
-          ),
-          box(
-            'minf',
-            video
-              ? fullBox('vmhd', 0, 1, zeros(8))
-              : fullBox('smhd', 0, 0, zeros(4)),
-            box('dinf', fullBox('dref', 0, 0, u32(1), fullBox('url ', 0, 1))),
-            box(
-              'stbl',
-              fullBox(
-                'stsd',
-                0,
-                0,
-                u32(1),
-                crypt
-                  ? sealedEntry(sampleEntry(track), crypt)
-                  : sampleEntry(track),
-              ),
-              fullBox('stts', 0, 0, u32(0)),
-              fullBox('stsc', 0, 0, u32(0)),
-              fullBox('stsz', 0, 0, u32(0), u32(0)),
-              fullBox('stco', 0, 0, u32(0)),
-            ),
-          ),
+        ...tracks.map((_, i) =>
+          fullBox('trex', 0, 0, u32(i + 1), u32(1), u32(0), u32(0), u32(0)),
         ),
       ),
-      ...(crypt ? [psshOf(crypt.kid)] : []),
+      ...tracks.map(trackBox),
+      ...tracks.flatMap((t) => (t.crypt ? [psshOf(t.crypt.kid)] : [])),
     ),
   ]);
 }
@@ -327,17 +334,23 @@ export function fmp4Segment(
   samples: FixtureSample[],
   crypt?: FixtureCrypt,
 ): Uint8Array {
+  return fmp4Fragment(sequence, [[decodeTime, samples]], crypt);
+}
+
+/** And one of several tracks, from 1, each where it starts and its samples,
+ *  whose data is one track's after another's; of one track alone where it
+ *  is encrypted. */
+export function fmp4Fragment(
+  sequence: number,
+  tracks: [decodeTime: number, samples: FixtureSample[]][],
+  crypt?: FixtureCrypt,
+): Uint8Array {
   const shut = crypt
-    ? samples.map((s, i) => sealed(s.data, sequence * 1000 + i, crypt))
+    ? tracks[0][1].map((s, i) => sealed(s.data, sequence * 1000 + i, crypt))
     : null;
-  const same = samples.every((s) => s.duration === samples[0].duration);
-  const flags = 0x1 | 0x200 | 0x400 | 0x800 | (same ? 0 : 0x100);
-  const entries = samples.flatMap((s) => [
-    ...(same ? [] : u32(s.duration)),
-    ...u32(s.data.length),
-    ...u32(s.sync ? 0x02000000 : 0x01010000),
-    ...u32(s.cto ?? 0),
-  ]);
+  const sizes = tracks.map(([, samples]) =>
+    samples.reduce((n, s) => n + s.data.length, 0),
+  );
   const points = crypt?.aux === 'saio';
   /** The boxes that say how each sample is encrypted, `at` where `saio` is
    *  to say they are. */
@@ -353,24 +366,35 @@ export function fmp4Segment(
       senc,
     ];
   };
-  const moof = (offset: number, at = 0) =>
+  const moof = (offset: number, auxiliary = 0) =>
     box(
       'moof',
       fullBox('mfhd', 0, 0, u32(sequence)),
-      box(
-        'traf',
-        fullBox(
-          'tfhd',
-          0,
-          0x20002 | (same ? 0x8 : 0),
-          u32(1),
-          u32(1),
-          ...(same ? [u32(samples[0].duration)] : []),
-        ),
-        fullBox('tfdt', 0, 0, u32(decodeTime)),
-        fullBox('trun', 0, flags, u32(samples.length), u32(offset), entries),
-        ...how(at),
-      ),
+      ...tracks.map(([decodeTime, samples], i) => {
+        const same = samples.every((s) => s.duration === samples[0].duration);
+        const flags = 0x1 | 0x200 | 0x400 | 0x800 | (same ? 0 : 0x100);
+        const entries = samples.flatMap((s) => [
+          ...(same ? [] : u32(s.duration)),
+          ...u32(s.data.length),
+          ...u32(s.sync ? 0x02000000 : 0x01010000),
+          ...u32(s.cto ?? 0),
+        ]);
+        const at = sizes.slice(0, i).reduce((n, size) => n + size, offset);
+        return box(
+          'traf',
+          fullBox(
+            'tfhd',
+            0,
+            0x20002 | (same ? 0x8 : 0),
+            u32(i + 1),
+            u32(1),
+            ...(same ? [u32(samples[0].duration)] : []),
+          ),
+          fullBox('tfdt', 0, 0, u32(decodeTime)),
+          fullBox('trun', 0, flags, u32(samples.length), u32(at), entries),
+          ...how(auxiliary),
+        );
+      }),
     );
   const size = moof(0).length;
   // what `saio` points at is the fragment's last box, past its head and count
@@ -378,11 +402,11 @@ export function fmp4Segment(
     ? size - shut.reduce((n, s) => n + s.aux.length, 0)
     : 0;
   const head = moof(size + 8, auxiliary);
-  const bytes = samples.reduce((n, s) => n + s.data.length, 0);
+  const bytes = sizes.reduce((n, size) => n + size, 0);
   return join([
     head,
     new Uint8Array([...u32(bytes + 8), ...ascii('mdat')]),
-    ...(shut ?? samples).map((s) => s.data),
+    ...(shut ?? tracks.flatMap(([, samples]) => samples)).map((s) => s.data),
   ]);
 }
 

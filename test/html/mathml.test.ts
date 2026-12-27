@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import React from 'react';
-import { cleanup, renderX11, screen } from 'react-x11/test';
+import { cleanup, renderX11, screen, waitFor } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
 import type { Box } from '../../src/html/layout/boxes.js';
@@ -76,6 +76,22 @@ test('math-depth scales a script by the face’s own fraction, or 0.71 a level',
   assert.equal(mathFontScale(0, 2, scales), 0.5);
   assert.ok(Math.abs(mathFontScale(1, 2, scales) - 0.5 / 0.7) < 1e-12);
   assert.ok(Math.abs(mathFontScale(0, 3, scales) - 0.5 * 0.71) < 1e-12);
+});
+
+test('math-depth takes a calculation, to the nearest integer, and one in add()', async () => {
+  // MathML Core, 4.5, and WPT's math-script-level-001
+  const { node } = await render(
+    '<div style="math-depth: 9; --n: 3">' +
+      ['calc(var(--n)/2 + 10)', 'add(calc(3*4 - 5))', 'add(calc(var(--n)/2))']
+        .concat('calc(-1.5)', 'add(2)', '1.5', 'calc(1px)', 'add(1 2)')
+        .map((v, i) => `<p id="d${i}" style="math-depth: ${v}"></p>`)
+        .join('') +
+      '</div>',
+  );
+  assert.deepEqual(
+    [0, 1, 2, 3, 4, 5, 6, 7].map((i) => boxIn(node, `d${i}`).style.mathDepth),
+    [12, 16, 11, -1, 11, 9, 9, 9],
+  );
 });
 
 test("a script sized by math-depth reads its parent's face, and is computed again as one arrives", async () => {
@@ -243,6 +259,23 @@ metric(
     const minus = boxIn(node, 'minus');
     const c = boxIn(node, 'c');
     assert.ok(Math.abs(c.x - right(minus)) < 0.01, `${c.x - right(minus)}`);
+  },
+);
+
+metric(
+  'an operator’s space written out is the dictionary’s, to the pixel',
+  async () => {
+    // WPT's operators/mo-form-minus-plus, whose reference writes 4/18em as
+    // 0.22222em: as doubles the two are a ten-thousandth of a pixel apart,
+    // which set a letter after it a sample along
+    const { node } = await render(
+      '<math><mi>x</mi><mo id=a>−</mo><mi id=x>y</mi></math><br>' +
+        '<math><mi>x</mi><mo id=b lspace="0.22222em" rspace="0.22222em">−</mo>' +
+        '<mi id=y>y</mi></math>',
+    );
+    const at = (id: string) => boxIn(node, id).x;
+    assert.equal(at('a'), at('b'));
+    assert.equal(at('x'), at('y'));
   },
 );
 
@@ -647,6 +680,51 @@ metric('text in an mrow is not rendered, and a float is none', async () => {
   assert.equal(boxIn(node, 'x').isFloat, false);
 });
 
+metric(
+  'an annotation shown inline is a box of its formula, and a span in a token stays on its line',
+  async () => {
+    // WPT's non-mathml-children-in-annotation: `display: initial` is inline,
+    // which no line of a formula held, so nothing of it was drawn
+    const { node } = await render(
+      '<style>annotation, annotation-xml { display: initial }</style><math><semantics>' +
+        '<mspace id=s width=10px height=10px /><annotation id=a>note</annotation>' +
+        '</semantics><mtext id=t>a<b id=b>b</b>c</mtext></math>' +
+        '<div style="width: 40px"><math><semantics><mspace width=1px />' +
+        '<annotation-xml id=w encoding="text/html"><span>note-of a-thing</span></annotation-xml></semantics></math></div>',
+    );
+    const a = boxIn(node, 'a');
+    assert.ok(a.width > 5 && a.height > 5, `drawn: ${a.width} by ${a.height}`);
+    assert.ok(Math.abs(a.x - right(boxIn(node, 's'))) < 0.01, 'after its base');
+    const w = boxIn(node, 'w');
+    assert.ok(Math.abs(w.height - a.height) < 0.01, `on one line: ${w.height}`);
+    const el = view(node);
+    const display = (id: string) =>
+      el.computedStyle(findById(el.document, id)!)?.display;
+    assert.equal(display('a'), 'block');
+    assert.equal(display('b'), 'inline');
+  },
+);
+
+metric(
+  'what CSS lays out in a formula is as wide as its content at its widest, with a float beside its line',
+  async () => {
+    // WPT's floating-inside-mathml-with-block-display: laid out in no width,
+    // it was its longest word wide, and the float was under the line
+    const { node } = await render(
+      '<body style="margin:0;font:20px serif"><math><mrow id="r" style="display:block">' +
+        '<mspace id="m" style="display:inline-block;width:50px;height:50px"/>' +
+        '<mspace id="f" style="float:left;width:100px;height:100px"/></mrow></math>' +
+        '<math><mrow id="w" style="display:block">one two three</mrow></math>',
+    );
+    const row = boxIn(node, 'r');
+    assert.equal(row.width, 150);
+    assert.equal(row.height, 100);
+    assert.equal(boxIn(node, 'f').x, row.x);
+    assert.equal(boxIn(node, 'm').x, row.x + 100);
+    assert.equal(boxIn(node, 'w').children[0].parent!.lines?.length ?? 1, 1);
+  },
+);
+
 metric('mtd lays its children out in a row, by columnspan', async () => {
   const { node } = await render(
     '<math><mtable><mtr><mtd id=a columnspan=2><mi>a</mi><mi>b</mi></mtd></mtr>' +
@@ -675,6 +753,136 @@ metric(
     );
     const a = boxIn(node, 'a');
     assert.ok(Math.abs(a.width - 30) < 0.5, `the cell is ${a.width} wide`);
+  },
+);
+
+/** A TrueType file with a GSUB table of its own: one feature, `rtlm`, which
+ *  gives every glyph the one after it. */
+function withMirrors(file: Uint8Array): Uint8Array {
+  const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
+  const tables: { tag: string; bytes: Uint8Array }[] = [];
+  let glyphs = 1;
+  for (let i = 0; i < view.getUint16(4); i += 1) {
+    const at = 12 + 16 * i;
+    const tag = String.fromCharCode(...file.subarray(at, at + 4));
+    const offset = view.getUint32(at + 8);
+    const bytes = file.subarray(offset, offset + view.getUint32(at + 12));
+    if (tag === 'maxp') glyphs = (bytes[4] << 8) | bytes[5];
+    if (tag !== 'GSUB') tables.push({ tag, bytes });
+  }
+  const tag4 = (text: string) => [...text].map((c) => c.charCodeAt(0));
+  const u16 = (...values: number[]) =>
+    values.flatMap((v) => [(v >> 8) & 255, v & 255]);
+  const gsub = new Uint8Array([
+    // the header: its script, feature and lookup lists
+    ...u16(1, 0, 10, 30, 44),
+    // DFLT, whose default language has feature 0
+    ...u16(1),
+    ...tag4('DFLT'),
+    ...u16(8, 4, 0, 0, 0xffff, 1, 0),
+    // rtlm, which is lookup 0
+    ...u16(1),
+    ...tag4('rtlm'),
+    ...u16(8, 0, 1, 0),
+    // a single substitution of every glyph but the last by the next
+    ...u16(1, 4, 1, 0, 1, 8, 1, 6, 1),
+    ...u16(2, 1, 0, glyphs - 2, 0),
+  ]);
+  tables.push({ tag: 'GSUB', bytes: gsub });
+  tables.sort((a, b) => (a.tag < b.tag ? -1 : 1));
+  const head = 12 + 16 * tables.length;
+  let size = head;
+  for (const t of tables) size += (t.bytes.byteLength + 3) & ~3;
+  const out = new Uint8Array(size);
+  const write = new DataView(out.buffer);
+  out.set(file.subarray(0, 4));
+  write.setUint16(4, tables.length);
+  let offset = head;
+  tables.forEach((t, i) => {
+    const at = 12 + 16 * i;
+    out.set(tag4(t.tag), at);
+    write.setUint32(at + 8, offset);
+    write.setUint32(at + 12, t.bytes.byteLength);
+    out.set(t.bytes, offset);
+    offset += (t.bytes.byteLength + 3) & ~3;
+  });
+  return out;
+}
+
+metric(
+  "a radical's sign in a right-to-left formula is the face's mirrored one, where it has one",
+  async () => {
+    // MathML Core 5.3; WPT's radicals/glyph-level-mirroring
+    const plain = new Uint8Array(readFileSync(FONTS!['sans-serif']));
+    const files: Record<string, Uint8Array> = {
+      'plain.ttf': plain,
+      'mirrors.ttf': withMirrors(plain),
+    };
+    const root = (id: string, family: string, dir: string) =>
+      `<math dir="${dir}" style="font-family: ${family}"><msqrt id="${id}">` +
+      '<mspace width="10px" height="4px"/></msqrt></math>';
+    const { node } = await render(
+      '<style>@font-face { font-family: Plain; src: url(plain.ttf) }' +
+        ' @font-face { font-family: Mirrors; src: url(mirrors.ttf) }</style>' +
+        root('pl', 'Plain', 'ltr') +
+        root('pr', 'Plain', 'rtl') +
+        root('ml', 'Mirrors', 'ltr') +
+        root('mr', 'Mirrors', 'rtl'),
+      400,
+      {
+        baseUrl: 'https://example.test/',
+        onResource: ({ url, kind }: { url: string; kind: string }) => {
+          const bytes = files[url.slice(url.lastIndexOf('/') + 1)];
+          return kind === 'font' && bytes ? { kind: 'font', bytes } : null;
+        },
+      },
+    );
+    const sign = (id: string) => {
+      const mark = MATH_MARKS.get(boxIn(node, id))?.find(
+        (m) => m.kind === 'glyphs',
+      ) as { glyphs: { id: number }[] } | undefined;
+      return mark?.glyphs[0]?.id;
+    };
+    await waitFor(() =>
+      assert.strictEqual(sign('mr'), sign('ml')! + 1, 'its own mirrored form'),
+    );
+    assert.strictEqual(sign('pr'), sign('pl'), 'a face with none');
+  },
+);
+
+metric(
+  "a token is as tall as its glyph's outline, and not as its raster is moved to the pixel grid",
+  async () => {
+    const { node } = await render(
+      '<body style="margin:0;font:20px serif">' +
+        [17, 18, 19, 20, 21, 22, 23]
+          .map(
+            (size) =>
+              `<math style="font-size:${size}px"><mi id=x${size} mathvariant=normal>x</mi></math>`,
+          )
+          .join(''),
+    );
+    const { fonts } = view(node).app as unknown as {
+      fonts: {
+        match(style: { family: string; size: number }): {
+          glyphIdFor(cp: number): number;
+          fk: {
+            unitsPerEm: number;
+            getGlyph(id: number): { cbox: { minY: number; maxY: number } };
+          };
+        };
+      };
+    };
+    for (let size = 17; size <= 23; size += 1) {
+      const box = boxIn(node, `x${size}`);
+      const face = fonts.match({ family: box.style.fontFamily, size });
+      const { cbox } = face.fk.getGlyph(face.glyphIdFor(0x78));
+      const tall = ((cbox.maxY - cbox.minY) * size) / face.fk.unitsPerEm;
+      assert.ok(
+        Math.abs(box.height - tall) < 0.02,
+        `${size}px: ${box.height} for ${tall}`,
+      );
+    }
   },
 );
 

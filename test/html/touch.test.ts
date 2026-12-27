@@ -598,7 +598,10 @@ test('a finger going the way nothing under it can scroll has its pointer cancell
   ]);
 });
 
-test('touch-action: pan-right pans for a finger that sets off to the left alone, which may then come back', async () => {
+test('touch-action: pan-right pans for a finger that sets off to the left alone, which may then come back', async (t) => {
+  // on the wall clock a slow runner's first step fell out of the window the
+  // finger's speed is read over, and what was left flung the pan back
+  const clock = holdClock(t, snapClock);
   // WPT's pointerevent_touch-action-pan-right-css
   const p = await page(
     '<style>body{margin:0}#s{width:200px;height:200px;overflow:auto;' +
@@ -613,13 +616,17 @@ test('touch-action: pan-right pans for a finger that sets off to the left alone,
   ]);
   await p.step(50);
   assert.equal(left(), 200);
-  await p.swipe([
-    [150, 50],
-    [100, 50],
-    [120, 50],
-    [120, 50],
-  ]);
-  await p.step(600);
+  await p.swipe(
+    [
+      [150, 50],
+      [100, 50],
+      [120, 50],
+      [120, 50],
+    ],
+    16,
+    clock,
+  );
+  await clock.finish();
   assert.ok(left()! > 200, String(left()));
 });
 

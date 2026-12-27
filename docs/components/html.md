@@ -1062,10 +1062,13 @@ Fonts 4 (5.2) narrows a family's faces by width, then slant, then weight: at
 or under normal width the nearest narrower face, then the nearest wider;
 over it the other way round. A family that declares a condensed face beside
 its regular sets text at 80% in the condensed one, whatever its weight, and
-asks for that file only when there is such text. The font manager picks
+asks for that file only when there is such text. An oblique tries every
+oblique face before an italic one, the ones that lean its way first, and an
+italic the italic faces before an oblique. The font manager picks
 among one name's faces by weight and slant alone, so the faces of each width
 are registered under a name of their own, and each run is handed the list
-with its width's name first. A family the system has is the engine's to
+with its width's name first; so are the faces of each range of weights, where
+one is declared beside faces of others. A family the system has is the engine's to
 match, and neither engine matches by width: `font-family: "Helvetica Neue";
 font-stretch: condensed` is set at the family's normal width.
 
@@ -1151,7 +1154,9 @@ against them as a style is matched — the face nearest its weight, slant and
 width in each of a family's unicode ranges, less those whose range holds
 none of `text` — loads them as a style's wanting them would, and resolves
 with them once they are in; `check()` says whether they are, and `ready`
-waits for every face on its way. A loader such as FontFaceObserver polls
+waits for every face on its way. A generic family's name in quotes is a
+family's: `load('16px "serif"')` is of a face so named, and `load('16px
+serif')` of none. A loader such as FontFaceObserver polls
 `load()` until it hands a face over, and gives up at its timeout:
 facebook.com draws its login QR code only once Instagram Sans Condensed is
 in, and an answer of no faces left the code blank.
@@ -1248,6 +1253,12 @@ charset }` — the `<script>` is the request's `element`, and the root
   owner's cookies by default. A `SharedWorker` that names a shared worker
   already running with another `type`, `credentials`, `extendedLifetime` or
   `sameSiteCookies` connects to nothing and hears `error`, a task later.
+  One made with `extendedLifetime` goes on for 30 seconds once no page is
+  connected to it, for the next one of its window group to connect to.
+  What one with `sameSiteCookies: "none"` asks for, its script among it, carries
+  and sets the `SameSite=None` cookies alone.
+  A third party's is `"none"` whether it says so or not, and `"all"` there is a
+  `SecurityError`.
   A dedicated or a shared worker starts workers of its own, each a thread
   of the page's process as the page's are, counted in the page's 64: what
   one posts and throws is told to the worker that started it, and it ends
@@ -2471,8 +2482,21 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   FLAC on libav.js's thread where libav.js is installed; AAC, MP3 and
   Vorbis are unsupported, as `isConfigSupported` says.
   `VideoDecoder` decodes VP8 and VP9 profiles 0 and 1 at 8 bits on the
-  same thread, to I420, I422 or I444 frames; H.264, HEVC and AV1 are
-  unsupported.
+  same thread, to I420, I422 or I444 frames; AV1 is unsupported.
+  H.264 and HEVC are the platform's, encoded and decoded, as a call's H.264
+  is: core's `videoCodecs(app)`, VideoToolbox on a Mac, and unsupported on
+  X11, Wayland and Windows, which have none yet.
+  Each is a page's in the `avc` or `hevc` form, whose parameter sets are in
+  `decoderConfig.description`, and as Annex B.
+  A decoder's frames are I420 and come in the order they are shown, held for
+  as many as the stream says may be out of order, or for none under
+  `optimizeForLatency`; an H.264 encoder writes its colours into the stream,
+  and H.264 past 4096×2304 is not encoded.
+  An HEVC stream's colours are neither written nor read, so a decoder whose
+  config names none has BT.709.
+  The platform's encoder codes with no delay whatever `latencyMode` says and
+  takes `hardwareAcceleration` as a hint; it has no temporal layers here and
+  no `quantizer` mode.
   `VideoEncoder` encodes VP8 and VP9's profile 0 the same way, at the
   configured size from any frame, RGB converted in BT.601 at limited
   range, with temporal layers `L1T2` and `L1T3`; the `quantizer` bitrate
@@ -2546,6 +2570,13 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   with no player, every type does. Where a host says the types play and the app
   has no player, a stream plays by the page's own clock, as a file does there,
   and shows nothing.
+- **A stream's picture may change size**: `videoWidth` and `videoHeight` are
+  what is playing where the clock is, and `resize` says as they change.
+- **A seek waits for what is not appended yet**, and goes on once it is, though
+  the first frame there is up to half a second later.
+- **A URL revoked straight after it is set as a `src`** opens its
+  `MediaSource` still, as in Firefox and as WPT has it.
+  Chrome and Safari open nothing.
 - **`ManagedMediaSource`** is a `MediaSource` that says when it wants more:
   `streaming` is true and `startstreaming` is told while less than 10 seconds
   is buffered past the clock, and `endstreaming` once there are 30, or the
@@ -2792,7 +2823,12 @@ to the network; `navigationPreload`, `clients.get`, `matchAll`, `claim`,
 document answered by a worker is at the address that was asked for, whatever
 URL its response came from, which is how an application's shell answers every
 route of it. A hard reload asks past the worker (`network.document`'s
-`serviceWorkers: 'bypass'`), and what it brings is uncontrolled. A worker's
+`serviceWorkers: 'bypass'`), and what it brings is uncontrolled.
+A secure response of the page's own site that says `Clear-Site-Data:
+"storage"`, or `"*"`, unregisters its origin's workers at once, those that
+control a page among them, and empties the `caches` kept with them. The
+pages' own `localStorage` and IndexedDB stay.
+A worker's
 requests go to the network the host gave it and no worker hears them.
 
 **A worker's routes are asked before its `fetch` event** (Service Workers'
@@ -3337,7 +3373,14 @@ longest ago going first, and one no entry is of any more going as soon as
 that is so: a push from an earlier entry drops the entries ahead, and the
 documents they were of. A document is kept where its scripts run, it has
 loaded, and it holds no WebSocket or peer connection open, its own or a
-worker's, which its server or its peer would see held. A WebTransport
+worker's, which its server or its peer would see held.
+A WebSocket of its own is asked about once its `pagehide` is told, so a page
+that closes its sockets there is kept, and hears their `close` once it is
+shown again.
+One that leaves a socket open goes instead, the socket closed with 1001: it
+has heard `pagehide` with `persisted` true and hears no `unload`, as HTML
+has it.
+A WebTransport
 session does not keep it out, as its spec has it and as Chrome and Safari
 Technology Preview do, where Firefox does not pass WPT's test of it: the
 session ends as the document goes in, after `pagehide`, a worker's and a
@@ -3763,12 +3806,16 @@ A position in a shadow tree is its host's place in the host's parent, but where 
 character or a word through the text the document draws, past white space
 it collapses and on from one element's text into the next's, as an arrow
 key moves a caret.
+To the left or the right it goes by the letters as they are drawn: back over English in a block that runs right to left, and on over Hebrew in one that runs left to right.
 A word is the double click's: it ends with its block and before generated
 content, and where Hangul meets Latin letters.
 By a line it goes to the nearest line below or above, wherever its box is, into a table's caption or cell and out again, and onto a flex or grid item's, at the same place across.
 A line in a vertical block is one across the page, the way the block stacks them.
 By a paragraph it goes a line at a time until it is in another paragraph, past a `<br>` or out of its block, and by a line's boundary to where its line begins or ends: to the left is the end in a block that runs right to left.
 An empty line a `<br>` holds is a place of its own, before the `<br>`, a letter past a block's end is the start of the next block, and a word ends with its block.
+A press in an editing host moves its caret, with any button, and a drag, a double click and a triple click select in it and go no further than it.
+Shift extends the selection, but in a link, and a secondary press on what is selected leaves it selected.
+A host that takes the focus has its caret before its first letter or `<br>`, however deep, before its `focus` is told.
 A move never leaves the editing host the focus is in.
 What an editing host holds that is not editable is passed over whole.
 The arrow keys, Home and End move the caret of a focused editing host so, and with Shift the selection's focus: an arrow by a letter or a line, or with Ctrl (Option on a Mac) by a word, Home and End to the line's ends, or with Ctrl the host's, and Command and an arrow there on a Mac.
@@ -4221,6 +4268,8 @@ A shadow root's (`root.adoptedStyleSheets`) are its tree's alone, after the
 tree's own `<style>`s: a sheet may be shared by any number of roots, an edit
 reaches each, and a change builds the host and what it holds and leaves the
 rest of the document as it was.
+A frame's document keeps its own the same way, and a document or a shadow
+root takes only the sheets its own window's `CSSStyleSheet` made.
 
 Four decisions that look like gaps and are not:
 
@@ -4272,7 +4321,7 @@ and it is Firefox's: a new style goes outside what is there
 (`<i><b>x</b></i>`, where Chromium nests it inside), and Enter at the end of
 a host's first line wraps that line too (`<div>ab</div><div><br></div>`).
 `selectAll` selects what the editing host holds, as Chromium does, and a
-`plaintext-only` host takes text and its deletes and no formatting. Where the
+`plaintext-only` host takes text, by the same command, and its deletes and no formatting. Where the
 specification predates what the browsers agree on, they are followed: a host
 that cannot hold a paragraph, a `<span>` or a `<p>`, breaks its line at Enter;
 `insertLineBreak` where white space keeps line feeds puts in a line feed and
@@ -4296,20 +4345,28 @@ last where a line ends or the count is odd, so three spaces between letters
 are `&nbsp; &nbsp;` where the specification makes a space, `&nbsp;` and a
 space.
 Under `white-space: nowrap` it is the specification's, as Chromium has it.
+A line feed or a tab that collapses is a space to an edit, and white space after a block starts a line, so a Backspace or a Delete between two blocks in indented markup joins them, as every browser has it, where the specification's reference deletes the white space between and nothing more.
 WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
 `editing/run` takes either.
+Text inserted at a caret a script put in an `<img>`, a `<br>` or another element that can hold nothing goes before it, at the end of the text on its line.
 An insertion at a caret, by a key or by `execCommand`, leaves a run of no-break
 spaces around it as it is, where the specification rebalances the whole run
 first.
+A space typed between inline elements rebalances the text it goes in alone, and ends it with a no-break space, so it shows whatever becomes of what is after it.
+Text typed on an empty line takes the place of the `<br>`, or the line feed, that held the line, and one after what it replaces stays.
 A run with a space in it, which may collapse, is made canonical as the
 specification has it.
+A deletion that leaves a line ending in a no-break space takes out a `<br>` that ended it, which the space holds by itself, and one that empties an inline element alone on its line between blocks leaves it with a `<br>` in it, where the line went.
 Of the halves it leaves, a line break rebalances the line it starts, an image
 or markup put in rebalances the text before it, ending it with a no-break
 space, and a paragraph rebalances neither, as Chromium does and Gecko follows.
+A paragraph split at the start or the end of the inline elements the caret is in goes on in them in its empty half, but for a link, which ends with its text and what is in it: Enter at the end of a bold line starts a bold one.
 A selection that holds a line or a line break and
 ends in a block inside the one it starts in is deleted with that block left
 whole, the caret at its start, where the specification joins its first line
-to the line before. A paragraph inserted where the editing host is
+to the line before.
+So is a Backspace at the start of a block after an empty line, and a Delete on that line: the line goes, whether a `<br>`, one in an inline element or a line feed held it, and the block stays.
+A paragraph inserted where the editing host is
 laid out inline is a line break, or a line feed where its white space keeps
 them, and one inserted in a `<div>` or a `<p>` laid out inline wraps the line
 it is on in a `<div>` and splits that, the element with it. `document.designMode` makes
@@ -4341,7 +4398,9 @@ around a block, a blank line around a paragraph, a tab between a row's cells
 and a line feed between its rows, and nothing of what is `display: none`,
 hidden, inside a replaced element or in a closed `<details>`. An
 `<option>`'s text in a `<select>` counts, though a widget draws it, and so
-does a drawing's `<text>`. An element that is not rendered answers its text
+does a drawing's `<text>`.
+A formula's text is in it too, a line for each of its boxes as in Chrome.
+An element that is not rendered answers its text
 content. What `::first-line` and `::first-letter` transform is not in
 it. The `innerText` and `outerText` setters make a `<br>` of every line
 break, and `outerText` joins the text either side of it.
@@ -4547,8 +4606,14 @@ and `y` its element's lists give it or where the one before ended, moved by
 `getNumberOfChars()`, `getSubStringLength()`, `getStartPositionOfChar()`,
 `getEndPositionOfChar()`, `getExtentOfChar()`, `getRotationOfChar()` and
 `getCharNumAtPosition()` read them, down the line where `writing-mode` runs
-it down. A `textPath` is laid out as a line, and `textLength` stretches
-nothing.
+it down.
+What a `<textPath>` holds is on its path, its own `path`'s or that of the
+shape its `href` names, from its `startOffset`, on its `side`, and what falls
+past the path's end is not drawn.
+`textLength` spreads an element's characters or, with `lengthAdjust`,
+stretches their glyphs; what reads from right to left is in its order on the
+line and anchored by the side it starts at; and a mark that combines with a
+letter goes with it, as the one glyph the face has of the two.
 
 **A path's `d` is segments to a script** (SVG Paths, `SVGPathData`,
 `src/html/scripts/path-data.ts`). `getPathData()` reads the attribute as
@@ -5680,6 +5745,7 @@ for `appearance: auto`, with what Chromium adds:
 | An enabled image button, and an `<area>` with an `href`                                                                    | `pointer` |
 
 `cursor` inherits, so these keep a control from taking the page's.
+A `cursor` takes a `url()`, an `image-set()` and a `light-dark()` of them, and no gradient, each with a hot spot whose numbers may be calculations, which it computes; none of the images is loaded, so the keyword at its end is what shows.
 `<button>` and `<label>` had `pointer` here, as `<summary>` did, which no
 engine gives a cursor. A summary's text shows the I-beam. The resolution's
 rules for `appearance: base` wait for it: `pointer` over a control clicked
@@ -6061,7 +6127,8 @@ the response's `disposition`, `dispositionOf` reads it, and `size` and `whole`
 are there to save it with; `downloadSource(response, '')` makes the source. What
 to do about it is the host's: the example browser saves what says `attachment`
 and what is of a type it cannot show, and the tab stays on what it was showing.
-A frame's navigation answered with `attachment` is a download in the same way:
+A frame's navigation answered with `attachment` is a download in the same way,
+and so is an `<iframe>`'s answered with `application/octet-stream`:
 the frame goes on showing what it showed, hears no `load`, and the URL is handed
 to `onDownload` with the name the response gave, unless the frame's sandbox
 saves no file. A traversal to one, or to a 204 or a 205, moves no entry.
@@ -7647,6 +7714,8 @@ A `::marker` rule takes what applies to a marker alone (CSS Pseudo 4, 4.3):
 the font, `color`, `content`, `white-space`, the animation and transition
 properties, and the text properties Chromium adds to them, `letter-spacing`,
 `text-shadow`, `text-emphasis` and their kin.
+It takes `counter-reset`, `counter-increment` and `counter-set` too, as in
+Firefox: a marker counts as a `::before` does, the first thing its item holds.
 A `position`, a `float`, an `opacity` or a `list-style` in one, or in a
 frame of its animation, is dropped, and reads its initial value on the
 marker, as in Chromium; `-webkit-text-fill-color` is taken, as Gecko takes
@@ -7665,6 +7734,11 @@ longhands to 10¹⁶, `ethiopic-numeric` — one an `@counter-style` rule define
 them or extending them, or `symbols()`; the marker is the style's prefix,
 number and suffix, set off by the suffix's space in its own face, or against
 the text where the suffix has none, as `、` does, and its direction is its own.
+A `@counter-style`'s integers may be calculations, a relative length in one of
+the initial font.
+`disclosure-closed` points the way its text runs and `disclosure-open` the way
+its lines stack, in a vertical writing mode and right to left too, and so does
+a style that extends one.
 A string `list-style-type` is the marker as it is written, and an outside
 marker of a right-to-left item stands at its right, reading right to left.
 A `<details>` shows its first `<summary>` and nothing more until it is `open`,
@@ -8189,9 +8263,10 @@ wide as a height it has makes it, and as a block would be where it has none,
 or as its row makes it where `justify-self` does not stretch it across;
 `stretch`, the grid's or the item's own, stretches those too, and an item
 stretched down its area is as wide as its ratio makes that height.
-A checkbox, a radio button and a range are no images there: `normal` stretches
-them across their area and down it, as Chromium and Firefox do, where a text
-field keeps its own width.
+A form control is no image there: `normal` stretches a field, a drop-down, a
+`<textarea>`, a button, a checkbox, a radio button and a range across their area
+and down it, as Chromium and Firefox do, where a colour well, a `<progress>` and
+a `<meter>` keep their own size.
 In a flex box `normal` is `stretch`.
 A table among the items is stretched across its area too, as Chrome stretches
 one, where in a block's flow it is as wide as its columns.
@@ -8933,8 +9008,9 @@ and the colour functions and the blur are run over its pixels here, a round
 trip late: it shows from the paint after the read lands.
 So is one with a `drop-shadow()` in its list on every backend, a shadow cast by
 what is behind the box and cut to the box.
-It is not drawn where the box's own background is opaque, which hides it, or
-the box is drawn through a transform.
+It is not drawn where the box's own background is opaque, which hides it.
+One a transform turns, scales or shows in perspective has what is behind it
+where it is drawn, cut to it as it is drawn.
 A box with a backdrop filter is never lifted onto a layer of its own —
 `isolation` — `isolate` makes a box a stacking context, positioned or not,
 painted whole among the positioned boxes as one under full opacity is, so a
@@ -9296,6 +9372,11 @@ them, a shape's subpaths filled together by its rule; and a `url()` naming an
 SVG `<clipPath>` cuts to its paths, rectangles, circles, ellipses and
 polygons, in CSS pixels from the box's corner or in fractions of the box under
 `clipPathUnits="objectBoundingBox"`.
+Where that is not all it holds — text, a `<use>`, a clip path of its own or on
+one of its shapes, a shape the rules size or hide — it is drawn, and cuts the
+box as a mask does, and so is one of another document, `url(clips.svg#id)`,
+once that is in and where the page may read it.
+A press, a move and `elementFromPoint` go by what it shows either way.
 A `url()` naming nothing that is a `<clipPath>` cuts nothing, and an inline
 box that is not atomic is not cut.
 A `shape()` is written back as CSS Shapes 2 has it — through `el.style`, which
@@ -9965,6 +10046,8 @@ shuts is drawn as it shuts.
 A custom property that runs from or to no value, its guaranteed-invalid value,
 has none through that half of a discrete run, as one that is an `attr()` of a
 type its attribute is no value of.
+One a page only reads, `font-synthesis-weight` or `forced-color-adjust`, is held
+to the half way point the same way.
 An element whose `display` goes to `none` starts no transition, but where
 A property nothing here lays out, `baseline-source` or
 `text-underline-position`, runs so by its own name as well as by `all`.
@@ -10330,6 +10413,9 @@ which is what lets it mask on macOS, where the context has no surface of ntk's
 to make.
 A drawing with text in it that a `transform` turns is drawn on a surface on
 X11, as a box with text is, since ntk sets glyphs level.
+Text that a drawing turns itself, by a group's `transform`, a path or a
+`rotate`, is filled there from its glyphs' outlines, and so is text a
+`textLength` stretches.
 Spans and masks are `SvgView`'s: an ntk from before them
 ([sidorares/ntk#523](https://github.com/sidorares/ntk/pull/523)) draws a
 text's spans as one string and a masked element unmasked.
@@ -10744,6 +10830,9 @@ A gradient reads back as Chromium writes one, in `el.style` and in
 shape or centre, and left out where it is the stops' own, `to bottom`,
 `ellipse`, `farthest-corner` and a centre `at center` left out, a position's
 sides across then down, and a stop's colour before its positions.
+`getComputedStyle` has a colour at two positions as the two stops it is short
+for, in a background, a `list-style-image`, a `content` and a `shape-outside`
+alike.
 `el.style` keeps a stop's colour in its canonical form, an `hwb()` and a hex
 as an `rgb()`, and `getComputedStyle` has a centre as a percentage or a length
 on each axis, every length in pixels and a conic stop's angle in degrees.
@@ -10910,11 +10999,13 @@ that wide, centred on the box (CSS UI 4, 5.4), so an outline with any offset
 is drawn.
 `outline-offset` computes as a line width does, its sign kept
 (csswg-drafts#12906): under a device pixel is one, and anything more is the
-whole device pixels in it, as `outline-width` is.
+whole device pixels in it, as `outline-width` is, in an animation too.
+`inset` brings the outline's outer edge to the border box's, whatever its width.
 `auto` is the platform's own ring (CSS UI 4, 5.3), which is the palette's
-here: its `focusRing` colour where the outline's is the text's, its
+here: its `focusRing` colour where the outline's is `auto`, its
 `focusRingWidth` whatever width was given, and its `focusRingOffset` outside
 the `outline-offset` — drawn solid, as the window's own widgets draw theirs.
+A page reads the width, the offset and the colour that were written.
 `-webkit-focus-ring-color` is the palette's ring colour, so normalize.css's
 `outline: 5px auto -webkit-focus-ring-color` is read rather than dropped.
 
@@ -10962,6 +11053,9 @@ has its header row at the left with the rows under it.
 - `line-height` (`normal` is the first available font's own line at the size
   `font-size-adjust` sets it)
 - `font-variation-settings`, read back as an animation or a transition runs it
+- `font-palette` as a page reads it: a keyword, a palette's name or a
+  `palette-mix()`, which two palettes run through in an animation. Nothing is
+  painted by it yet
 - `text-align` (with `justify`: a line but a paragraph's last, or one a forced
   break ends, is widened at its spaces to fill its box — by the text engine
   where it says it takes `justify` (`fonts.justifies`, ntk's and react-x11's
@@ -11121,7 +11215,8 @@ has its header row at the left with the rows under it.
   clipped, where the string leaves it no room. It is how the line is drawn,
   and no part of how wide it is: a table cell or a flex item holding the block
   is sized by the whole line, so a button whose label is a `truncate` span is
-  cut only where something lets it shrink, as `min-w-0` does)
+  cut only where something lets it shrink, as `min-w-0` does. A block of an
+  editing host is not cut while the caret is in it, so what is typed shows)
 - `overflow-wrap` (a word too long for its line runs past the line's end, as
   in a browser, unless the paragraph says it may be cut:
   `overflow-wrap: break-word` or `anywhere`, `word-break: break-all` or
@@ -11251,6 +11346,11 @@ A paragraph holding either is laid out a line at a time.
 A box whose own line height is less keeps the paragraph's multiple of its
 font's natural one, which in a font with taller lines than the paragraph's — a
 `<code>` in Menlo beside Helvetica — is a little more than CSS gives it.
+A face's ascent, descent and line gap are each a whole pixel of the display,
+and a line of `line-height: normal` is their sum, as Blink rounds a font's: a
+line of 16px Times is 18px tall, where the face's own metrics come to 18.4.
+That is ntk's text engine, on X11 and Wayland, from the release that rounds
+them; CoreText's and DirectWrite's lines are the faces' own.
 A line's half-leading is floored above its text, as Blink floors it, on every
 line of a paragraph: one whose lines in other fonts would move by different
 amounts is laid out a line at a time rather than keep the text engine's
@@ -11300,6 +11400,9 @@ annotation over several bases spanning them, and a `ruby-base-container` or a
 A column is an atomic inline, so a line breaks between columns and never
 inside one, as wide as the widest of what it holds, each part centred in it
 but where `ruby-align: start` says otherwise.
+A line breaks beside a ruby only where it may beside its base's letters: an
+opening bracket stays with the ruby after it, and a closing one with the ruby
+before it.
 An annotation is set against what its base holds, over it or under it by
 `ruby-position`: its em box on the em box of the base's text, or on a box on
 the base's line, whatever the ruby's own font.
@@ -11358,6 +11461,7 @@ document's order there, which a selection across it shows.
   `math-shift`, `math-depth` and `font-size: math`, which `getComputedStyle`
   reads back; `display: math` on an element that is no MathML element, and on
   a pseudo-element, is `inline` or `block`
+- a calculation in `math-depth` and in its `add()`, to the nearest integer
 - the attributes MathML Core maps to CSS: `dir`, `mathcolor`,
   `mathbackground`, `mathsize`, `displaystyle`, `scriptlevel` and `<mi
 mathvariant="normal">`
@@ -11374,11 +11478,16 @@ stretchiness, symmetry, size and limits are its form's entry in the
 dictionary (`layout/math-operators.ts`, generated by
 `scripts/mathml-operators.mjs` from MathML Core's Appendix B as WPT keeps it),
 or its own attributes.
+Its spaces are kept in 64ths of a pixel, as Blink and WebKit keep every length,
+so `lspace="0.22222em"` is the dictionary's 4/18em.
 A stretchy operator is stretched to cover the ink of the row around it, or
 across the widest of an under-over's children, from the variants and the
 assembly its MATH table gives, and a large one is set at
 `displayOperatorMinHeight` in display style; its glyphs are drawn from their
 outlines by id, in place of its text.
+In a right-to-left formula a character is drawn as the one Unicode mirrors it
+to, and one it mirrors to none, a radical's sign, in the face's own mirrored
+form (`rtlm`) where it has one.
 A fraction's bar, a radical's overbar and its sign, stretched as an operator
 is, are drawn after the text, in the element's colour, where it is visible.
 A formula's elements are the box tree's blocks, so their backgrounds,
@@ -11393,6 +11502,8 @@ parent and its place among its siblings; text and elements of another
 language in an element that lays out MathML children are not rendered, a
 float in one is none, and `::first-line` and `::first-letter` do not reach
 into one.
+A MathML child of such an element is a box of its own whatever its `display`,
+so an `<annotation>` shown with `display: initial` is a block.
 `font-family: math` is the text engine's generic family: the face an
 application registers under `math` sets a formula, and the conformance
 runners register STIX Two Math, as Chrome sets one on a Mac.
@@ -11426,6 +11537,7 @@ A mark is drawn over or under each character but a space, a separator, a
 punctuation mark and a control or format character, centred on it and not on
 the `letter-spacing` after it, and where a ruby annotation of the mark would
 be: at half the text's size, its em box against the text's (`placeMarks`).
+In a vertical line it stands upright, a letter too.
 Marks take the room annotations take between lines, so a paragraph with marks
 is laid out a line at a time.
 The five shapes filled and open, and a string's first character; a shape left
@@ -11442,13 +11554,20 @@ over its neighbours and a ruby reference widens its column for.
 - `::before` and `::after`, and CSS 2's `:before` and `:after`, as boxes of
   their own `display` holding what `content` comes to: strings with their
   escapes, images
+- a gradient in `content`, an image of no size of its own: as wide as the box
+  and as tall, where the box has a height
+- `content: url(…)` on a `<video>`, shown where its poster was, as in Chrome
 - `attr()`
 - `counter()` and `counters()` in any counter style
 - `open-quote`/`close-quote` over `quotes`, whose initial `auto` is the marks
-  of the element's language, from its `lang` or the page's `content-language`,
-  as CLDR has them and Chrome sets them: a `<q>` in a French page is «un
-  ‹deux› trois» in Switzerland and «un «deux» trois» in France, and English's
-  marks are for any language with none of its own.
+  of the language around the element, its parent's `lang` or the page's
+  `content-language`, as CLDR has them and Chrome sets them: a `<q>` in a
+  French page is «un ‹deux› trois» in Switzerland and «un «deux» trois» in
+  France, and English's marks are for any language with none of its own. So a
+  `<q lang="ja">` in an English sentence has English marks, as in Firefox,
+  where Chrome and Safari take its own language's
+- `quotes: match-parent`, which has a quotation in a quotation keep the marks of
+  the one around it, whatever language it is in
 
 An image is asked for through `onResource`, as a background image is, and is
 an inline image in the pseudo-element's line, of its own size once it arrives
@@ -11503,6 +11622,8 @@ in `selectionColor`.
 Selected text keeps its own decorations and shadows.
 A selection over glyphs taller than their line covers them, and one over a
 tall line fills it.
+An image in the selection is lit in the same colour, an opaque one at half its
+strength so that the image shows through; an inline `<svg>` is lit by its text.
 
 **Custom highlights:** with scripts on, a page's `CSS.highlights` (CSS
 Highlight API 1) holds `Highlight`s, sets of `Range`s and `StaticRange`s by
@@ -11638,6 +11759,8 @@ every `rex`, `rcap`, `rch` and `ric` with it the same way.
 A math function comes down to pixels and a percentage, which layout resolves
 as it does any percentage; `min(100%, 600px)`, a comparison with a percentage
 in it, is resolved against each width it meets.
+One that comes to less than its property takes, `line-height: calc(-1)`, is held
+to the least it takes, where `line-height: -1` is dropped.
 `getComputedStyle` writes such a comparison as it is kept, its lengths in
 pixels: `text-indent: min(5em, 10%)` reads `min(50px, 10%)`.
 A percentage that cannot resolve makes the whole value `auto` where a plain
@@ -12036,6 +12159,8 @@ argument, held to the property's type and simplified around:
 `calc(sibling-index() * 2rad * pi)` is `calc(360deg * sibling-index())` in a
 `rotate`, and `sibling-index(1)` or `calc(1px * sibling-index())` in an angle
 is refused.
+A colour's channel takes one the same way: `rgb(calc(sibling-index() * 10) 2 3)`
+is kept as `rgb(calc(10 * sibling-index()) 2 3)`.
 
 **`ident()`** (CSS Values 5, 6.2) makes one name of its arguments, strings,
 integers and names, `ident("--item-" sibling-index())`, wherever a property
@@ -12216,6 +12341,10 @@ image draw them there as the file has them, where an sRGB canvas, and the
 document, draw them clipped to sRGB.
 A `display-p3` canvas is had as a file in P3, a PNG whose `cICP` says so,
 and a bitmap of a P3 canvas or a P3 `ImageData` keeps its colours.
+A colour inside another, a `color-mix()`'s or a relative colour's origin, is
+computed from as it was given, and `el.style` reads a legacy one there as an
+`rgb()` of whole bytes: `hsl(180 0% 50%)` in one reads `rgb(128, 128, 128)`
+and is 127.5 grey.
 What a page reads back is not mapped: `getComputedStyle` reads the colour as
 its computed value keeps it, and `rgb()`'s channels are clamped as they are
 parsed, as is a sum of colours an animation adds past the gamut.
@@ -12227,6 +12356,8 @@ mixed with `transparent` keeps its hue: Tailwind 4's `bg-blue-500/50` is
 written that way; with no space named it mixes in `oklab`.
 A percentage may be a math function that comes to one, clamped to 0% to 100%:
 `calc(var(--focus) * 100%)`.
+Two weights that come to nothing mix the colours evenly, seen through whole:
+`color-mix(in srgb, red 0%, blue 0%)` is `color(srgb 0.5 0 0.5 / 0)`.
 A component that is `none` on one side takes the other's, and on both stays
 `none` (CSS Color 4, 12.2), as a grey's hue does.
 `contrast-color()` (CSS Color 5) is white or black, whichever has the greater
@@ -12362,9 +12493,8 @@ style holds no more of than layout needs, such as `overflow-wrap: anywhere`,
 `break-inside: avoid-column` and `aspect-ratio: 16 / 9`, and what takes a list
 or a function to write out, such as the background's layers, `box-shadow`,
 `filter` and the grid's templates.
-`outline-offset` reads with the focus ring's gap added where `outline-style`
-is `auto`, `object-position: left top` as `0px 0px`, and `unicode-bidi` on a
-block as `normal`.
+`object-position: left top` reads as `0px 0px`, and `unicode-bidi` on a block
+as `normal`.
 
 A system colour (CSS Color 4) is the palette's where the element's colour
 scheme is the palette's — `Canvas` its ground, `CanvasText` its text,
@@ -12373,6 +12503,8 @@ scheme is the palette's — `Canvas` its ground, `CanvasText` its text,
 this renderer's platform, and Chrome's in the other scheme, in an SVG image
 and for the ones the palette has none of.
 The deprecated ones are the colours they are the same as.
+A `<mark>` is drawn in `Mark` and `MarkText`, yellow under black, as the HTML
+standard has it.
 `light-dark()` takes its first colour where the element's colour scheme is
 light and its second where it is dark (CSS Color 5), in any value a colour
 stands in, a custom property's included.
@@ -12387,7 +12519,10 @@ names no scheme light, on white, whatever the reader prefers, and Zen Garden
 215, which names none and leaves its canvas bare under a panel of 90% white,
 came out grey over a dark palette's ground.
 The palette still answers `prefers-color-scheme` and the scheme `light dark`
-takes there, since those are the reader's preference.
+takes there, since those are the reader's preference — but where the page's
+`<meta name="color-scheme">` leaves the reader's scheme out, `content="dark"`
+for a reader who prefers light: then both are the page's, its dark rules and
+its `<source media>`s with them, as in Firefox.
 A page's `<meta name="color-scheme">` is its root element's `color-scheme`
 where no rule sets one, as HTML has it.
 Where the root element's scheme is the palette's, the document is drawn on the
@@ -12400,9 +12535,13 @@ links the page does not colour are a browser's for that scheme, black on white
 with `#0000ee` links or white on `#121212` with `#9e9eff`.
 So a page that sets dark text on no background is read on white, whatever the
 window is.
+A frame's first `about:blank` shows what is behind the frame in any scheme, as
+in a browser, until a script opens it to write in.
 Its form controls are a browser's in that scheme too (see [Forms](#forms)).
 The rest of what the palette gives stays the palette's: the UA sheet's borders
 and rules, and the shape of a control's widget.
+Where an image goes it takes two images, `none` among them, which is an image
+of transparency there, and an image beside a colour is no value.
 
 **Selectors:**
 
@@ -13580,9 +13719,13 @@ of the name, those of each tree around it out to the document's. A shadow
 tree's `@keyframes` are its own; a `::part()` rule of the page's finds the
 page's, whatever the part's tree has; and a component's `animation: spin`
 finds the page's `spin` where it has none of its own — the spec's lookup,
-and Safari's, where Chrome looks in the one tree. `@font-face` and
-`@counter-style` rules in a shadow tree are not read: the document's are
-what count, and no browser reads a shadow tree's `@font-face`.
+and Safari's, where Chrome looks in the one tree. `@font-face` rules in a
+shadow tree are not read: the document's are what count, and no browser reads
+a shadow tree's `@font-face`.
+A counter style's name is found the same way: from the tree of the rule whose
+`list-style-type` or `counter()` names it, outward, and the names a
+`@counter-style` says itself, in `extends` and `fallback`, from the tree that
+rule is in.
 
 A `mode` is kept and changes nothing: closed keeps a page's scripts out,
 and nothing here runs one. `handle.document` is walked as a browser's
@@ -13715,8 +13858,8 @@ away and a ring of the page's own takes its place. Core's ring, round a
 widget that is only the content box of a field the page drew, stood inside
 the page's border. A field the palette draws is rounded as its frame is, so
 its ring is too. A caret in a field the page drew is the page's text
-colour, as `caret-color: auto` is in a browser; `caret-color` itself is
-not read.
+colour, as `caret-color: auto` is in a browser, and in any field the colour
+its `caret-color` names, `transparent` for no caret.
 Its `text-indent` starts its line that far in, at its start side, as that
 much padding there would, which is how the engines draw it; a negative one,
 a page hiding the text, is left as it is. The other controls are core's components, which keep their focus
@@ -13794,10 +13937,8 @@ out after it: a percentage height in it is of the fieldset's height less the
 legend's room past the border.
 The border is drawn through the middle of a legend taller than it, its
 background from there down, and none of the border behind the legend.
-Not yet: a fieldset that is a flex box or a grid lays its legend out as an
-item, one in a vertical writing mode or in columns lays it out in its flow,
-and inline content before the legend and after it is two anonymous blocks,
-where a browser wraps it as one.
+Inline content either side of the legend is one run, which the legend does not
+break: `X<legend>A</legend>Y` is one line under the legend.
 
 And a button's `width: auto` is
 `fit-content`, as the same layout has it: a button set `display: block`,

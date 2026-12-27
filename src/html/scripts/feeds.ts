@@ -428,6 +428,9 @@ export interface FeedAnswer {
   sealed?: true;
   /** `timestampOffset`, where a `sequence` buffer moved it. */
   offset?: number;
+  /** Where each size of picture it holds starts to show, in seconds, once
+   *  the page has appended more than one. */
+  sizes?: [number, number, number][];
   /** Where the frames it added end, at most: MSE's group end timestamp,
    *  which makes a shorter stream longer (3.5.8). */
   end?: number;
@@ -507,8 +510,9 @@ class SourceStore {
       const scale = held.config.track.timescale;
       const at = (): Frame => {
         if (sequence && this._groupStart !== null) {
-          // 3.5.8 step 1.3: a group starts where it was told to
-          offset = this._groupStart - sample.pts / scale;
+          // 3.5.8 step 1.3: a group starts where it was told to, with the
+          // earliest of its tracks, whichever comes first in the stream
+          offset = this._groupStart - (sample.earliest ?? sample.pts / scale);
           out.offset = offset;
           this._groupEnd = this._groupStart;
           this._groupStart = null;
@@ -562,6 +566,24 @@ class SourceStore {
     if (this.reader.failed) out.failed = true;
     if (this.reader.parsing) out.parsing = true;
     out.ranges = this.ranges();
+    out.sizes = this._sizes();
+    return out;
+  }
+
+  /** The sizes of picture its video tracks have been, and where each run of
+   *  frames of one starts; undefined for one that never changed. */
+  private readonly _sized = new Set<string>();
+  private _sizes(): FeedAnswer['sizes'] {
+    if (this._sized.size < 2) return undefined;
+    const out: [number, number, number][] = [];
+    for (const f of this.tracks.get('video')?.frames ?? []) {
+      const { width, height } = f.config.track;
+      const last = out[out.length - 1];
+      // in the order they decode: a run's first to show may not be its first
+      if (last && last[1] === width && last[2] === height) {
+        last[0] = Math.min(last[0], f.pts);
+      } else out.push([f.pts, width, height]);
+    }
     return out;
   }
 
@@ -589,6 +611,10 @@ class SourceStore {
       });
     }
     if (!ids.size) return false;
+    for (const { kind, config } of ids.values()) {
+      if (kind !== 'video') continue;
+      this._sized.add(`${config.track.width}x${config.track.height}`);
+    }
     if (!this.initialized) {
       this.initialized = true;
       for (const { kind } of ids.values()) {
@@ -635,7 +661,7 @@ class SourceStore {
 
   remove(start: number, end: number): FeedAnswer {
     for (const t of this.tracks.values()) t.remove(start, end);
-    return { ranges: this.ranges() };
+    return { ranges: this.ranges(), sizes: this._sizes() };
   }
 
   /** MSE 3.5's "reset parser state": `abort()`, and a new type. */

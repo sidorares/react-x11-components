@@ -12,6 +12,7 @@
 //  - **Nothing here depends on the containing block.** Percentages and `auto`
 //    survive as `Len`s (see values.ts). A style computed at one width is
 //    correct at every width, which is the whole of the resize story.
+import { Document } from 'domhandler';
 import { VISITED_STYLE, visitedSeen } from './visited.js';
 import { parseWhiteSpace } from './white-space.js';
 import { INTRINSIC_AUTO } from '../layout/remembered.js';
@@ -55,6 +56,7 @@ import type { FontSizeBasis, Len, Pct, UnitContext } from './values.js';
 import { firstOf, mapList, ruleInset, ruleList, single } from './gap-rule.js';
 import type { RuleInset, RuleList } from './gap-rule.js';
 import { cornerShapeOf } from './corner-shape.js';
+import { parseCursor } from './cursor.js';
 import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
 import {
@@ -63,10 +65,15 @@ import {
   parseMathChannel,
   parseMathNumberWith,
 } from './calc.js';
-import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
+import {
+  crossFadeSyntax,
+  gradientSyntax,
+  lightDarkImage,
+} from './gradient-syntax.js';
 import { unprefixedGradient } from './webkit-gradient.js';
 import {
   joinFamilies,
+  keyedFamily,
   withoutQuotedGenerics,
   parseModifiedUrl,
   parseUrl,
@@ -87,8 +94,10 @@ import {
   parseCounterList,
   parseListStyleType,
   parseQuotes,
+  quotesInherited,
+  quotesOfParent,
 } from './content.js';
-import type { ContentItem, CounterChange } from './content.js';
+import type { ContentItem, CounterChange, Quotes } from './content.js';
 import {
   lengthIn,
   parseAngle,
@@ -597,8 +606,9 @@ export interface ClipPath {
    *  value says only then: `shape-outside`'s alone. */
   atGiven?: boolean;
   /** A `<clipPath>` element by its id, `url(#id)`, and the device pixels
-   *  to its user unit; null for any other shape. */
-  url?: { id: string; scale: number } | null;
+   *  to its user unit; the URL of the document it is in, where it is
+   *  another; null for any other shape. */
+  url?: { id: string; scale: number; doc?: string } | null;
 }
 
 /** The box a `border-shape`'s shape is laid down in: a `<geometry-box>`,
@@ -732,16 +742,16 @@ function parseClipPath(
       if (!basic) return undefined;
       shape = { ...NO_SHAPE, shape: 'basic', basic };
     } else if (/^url\(/i.test(part)) {
-      // a reference is the whole value, with no box beside it; one into
-      // another document is a value, and clips nothing here
+      // a reference is the whole value, with no box beside it, and one into
+      // another document names a `<clipPath>` there
       if (box || splitValue(v).length > 1) return undefined;
-      const id = /^url\(\s*(["']?)#([^"')\s]+)\1\s*\)$/i.exec(part)?.[2];
-      if (!id) return null;
+      const m = /^url\(\s*(["']?)([^"')\s#]*)#([^"')\s]+)\1\s*\)$/i.exec(part);
+      if (!m) return null;
       return {
         box: 'border-box',
         ...NO_SHAPE,
         shape: 'url',
-        url: { id, scale: ctx.scale },
+        url: { id: m[3], scale: ctx.scale, ...(m[2] ? { doc: m[2] } : {}) },
       };
     } else if (/^polygon\(/i.test(part)) shape = polygonShape(part, ctx);
     else shape = rectShape(part, ctx);
@@ -1253,6 +1263,10 @@ export interface ComputedStyle {
    *  the table (CSS 2.1 17.5.5); paint draws `visible` only. */
   visibility: 'visible' | 'hidden' | 'collapse';
   listStyleType: string;
+  /** The shadow root of the tree whose rule named the counter style, null
+   *  for the document's: where its name is looked for first (CSS Scoping 1,
+   *  3.5; `Cascade.counterStylesOf`). */
+  listStyleTypeTree: object | null;
   listStylePosition: 'inside' | 'outside';
   /** `list-style-image`: an image a list item's marker is, where it loads,
    *  in place of its `list-style-type`'s; null for `none`. */
@@ -1296,7 +1310,7 @@ export interface ComputedStyle {
    *  `text-align` on a `<table>` to behave. */
   tableTextAlignSet: boolean;
   /** The marks `open-quote` and `close-quote` write, pairs outermost first. */
-  quotes: readonly string[] | 'none' | 'auto';
+  quotes: Quotes;
   /** `math-depth`, computed (MathML Core, 4.5): the depth a formula's
    *  scripts are at, which `font-size: math` scales the text by. */
   mathDepth: number;
@@ -1900,9 +1914,16 @@ export interface ComputedStyle {
   outlineStyle: BorderStyle | 'auto';
   outlineWidth: number;
   outlineColor: string;
-  /** The colour `outlineColor` was read from, as `colorSource`. */
+  /** The colour `outlineColor` was read from, as `colorSource`; `auto`
+   *  where it is the keyword, which is `currentColor` to all but a ring. */
   outlineColorSource: string | null;
+  /** Its gap from the border box, `OUTLINE_INSET` for `inset` until
+   *  `settleOutline` makes it a length. */
   outlineOffset: number;
+  /** What a page reads of its width, its offset, its colour and that one's
+   *  source where what is drawn is other than what was written: the
+   *  palette's ring, and an `inset` offset. Null where they are the same. */
+  outlineRead: readonly [number, number, string, string | null] | null;
   /** The rules drawn in a multicol, flex or grid container's gaps (CSS
    *  Gap Decorations 1): down the column gaps and across the row gaps,
    *  each a width, a border style and a colour, as an outline is. */
@@ -2199,6 +2220,8 @@ export interface ComputedStyle {
   // generated content (CSS 2.1 12)
   /** What a `::before` or `::after` holds; `normal` and `none` make none. */
   content: ContentItem[] | 'normal' | 'none';
+  /** As `listStyleTypeTree`, of the `counter()`s of `content`. */
+  contentTree: object | null;
   counterReset: CounterChange[] | null;
   counterIncrement: CounterChange[] | null;
   counterSet: CounterChange[] | null;
@@ -2299,6 +2322,7 @@ export const INHERITED = [
   'textCombineUpright',
   'visibility',
   'listStyleType',
+  'listStyleTypeTree',
   'listStylePosition',
   'listStyleImage',
   'cursor',
@@ -2419,22 +2443,50 @@ export function settleOutline(
   look: RootLook,
   scale: number,
 ): void {
-  if (style.outlineStyle !== 'auto') return;
-  style.outlineWidth = look.focusRingWidth ?? FOCUS_RING.width * scale;
-  style.outlineOffset += look.focusRingOffset ?? FOCUS_RING.offset * scale;
-  if (style.outlineColor === 'currentColor') {
-    style.outlineColor = look.focusRing ?? FOCUS_RING.color;
+  const auto = style.outlineStyle === 'auto';
+  const inset = style.outlineOffset === OUTLINE_INSET;
+  if (!auto && !inset) return;
+  // what a page reads is what was written, as every browser answers it
+  style.outlineRead = [
+    style.outlineWidth,
+    style.outlineOffset,
+    style.outlineColor,
+    style.outlineColorSource,
+  ];
+  if (auto) {
+    style.outlineWidth = look.focusRingWidth ?? FOCUS_RING.width * scale;
+    // the text's own colour where it was asked for by name
+    if (style.outlineColorSource === 'auto') {
+      style.outlineColor = look.focusRing ?? FOCUS_RING.color;
+    }
   }
+  // `inset` brings the outline's outer edge to the border box's
+  if (inset) style.outlineOffset = -style.outlineWidth;
+  else style.outlineOffset += look.focusRingOffset ?? FOCUS_RING.offset * scale;
 }
+
+/** `outline-offset: inset` (CSS UI 4, 5.4), which is no length until the
+ *  outline's width is known (`settleOutline`). */
+export const OUTLINE_INSET = -Infinity;
 
 /** `-webkit-focus-ring-color`, a colour of an outline's. */
 function outlineColorOf(v: string, ctx: UnitContext): string | null {
   const lower = v.trim().toLowerCase();
-  if (lower === 'invert') return 'currentColor';
+  if (lower === 'invert' || lower === 'auto') return 'currentColor';
   if (lower === '-webkit-focus-ring-color') {
     return ctx.focusRing ?? FOCUS_RING.color;
   }
   return parseColor(v);
+}
+
+/** What `outlineColorSource` keeps of a colour: `invert`, which nothing here
+ *  can draw, asks for no colour by name, so it is `auto` as the initial one
+ *  is, and a ring keeps its own. */
+function outlineSourceOf(v: string, color: string): string | null {
+  const lower = v.trim().toLowerCase();
+  return lower === 'invert' || lower === 'auto'
+    ? 'auto'
+    : keptColorText(v, color);
 }
 
 export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
@@ -2509,6 +2561,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     unicodeBidi: 'normal',
     visibility: 'visible',
     listStyleType: 'disc',
+    listStyleTypeTree: null,
     listStylePosition: 'outside',
     listStyleImage: null,
     cursor: null,
@@ -2745,8 +2798,9 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     outlineStyle: 'none',
     outlineWidth: medium,
     outlineColor: 'currentColor',
-    outlineColorSource: null,
+    outlineColorSource: 'auto',
     outlineOffset: 0,
+    outlineRead: null,
     columnRule: noRule(medium),
     rowRule: noRule(medium),
     ruleOverlap: 'row-over-column',
@@ -2861,6 +2915,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     tableLayout: 'auto',
 
     content: 'normal',
+    contentTree: null,
     counterReset: null,
     counterIncrement: null,
     counterSet: null,
@@ -3012,6 +3067,7 @@ export function inherit(
   out.textCombineUpright = parent.textCombineUpright;
   out.visibility = parent.visibility;
   out.listStyleType = parent.listStyleType;
+  out.listStyleTypeTree = parent.listStyleTypeTree;
   out.listStylePosition = parent.listStylePosition;
   out.listStyleImage = parent.listStyleImage;
   out.cursor = parent.cursor;
@@ -3033,7 +3089,7 @@ export function inherit(
   out.captionSide = parent.captionSide;
   out.emptyCells = parent.emptyCells;
   out.tableTextAlignSet = parent.tableTextAlignSet;
-  out.quotes = parent.quotes;
+  out.quotes = quotesInherited(parent.quotes);
   out.mathDepth = parent.mathDepth;
   out.custom = parent.custom;
   out.effectiveZoom = parent.effectiveZoom;
@@ -3896,7 +3952,16 @@ export function applyDeclaration(
   if (LIGHT_DARK.test(value)) {
     // where an image goes, a branch of `none` is an image of transparency,
     // `image(transparent)` (CSS Color 5, 6.1): no marker, no background
-    if (TAKES_IMAGE.test(name)) value = noneAsTransparent(value);
+    if (TAKES_IMAGE.test(name)) {
+      // and two images are what one is of, where nothing but images goes
+      if (
+        /-(?:image|source)$/.test(name) &&
+        splitCommas(value).some((layer) => lightDarkImage(layer) === false)
+      ) {
+        return;
+      }
+      value = noneAsTransparent(value);
+    }
     const picked = lightDark(value, style.colorScheme);
     if (picked === null) return;
     value = picked;
@@ -5363,7 +5428,7 @@ export function applyDeclaration(
       let width = BORDER_WIDTH_KEYWORDS.medium * ctx.scale;
       let outline: ComputedStyle['outlineStyle'] = 'none';
       let color = 'currentColor';
-      let source: string | null = null;
+      let source: string | null = 'auto';
       for (const part of splitValue(value)) {
         const v = part.toLowerCase();
         const kind = outlineStyleOf(v);
@@ -5379,7 +5444,7 @@ export function applyDeclaration(
         const c = outlineColorOf(part, ctx);
         if (c === null) return;
         color = c;
-        source = keptColorText(part, c);
+        source = outlineSourceOf(part, c);
       }
       style.outlineStyle = outline;
       style.outlineWidth = width;
@@ -5402,18 +5467,19 @@ export function applyDeclaration(
       const c = outlineColorOf(value, ctx);
       if (c === null) return;
       style.outlineColor = c;
-      style.outlineColorSource = keptColorText(value, c);
+      style.outlineColorSource = outlineSourceOf(value, c);
       return;
     }
     case 'outline-offset': {
       // snapped as a line width, its sign kept (csswg-drafts#12906), as
       // `outline-width` is: a 0.5px offset is a device pixel out, and a
       // 1.5px one is one
-      const len = parseLength(value, ctx);
-      if (typeof len === 'number') {
-        style.outlineOffset =
-          len < 0 ? -snapBorderWidth(-len) : snapBorderWidth(len);
+      if (value.trim().toLowerCase() === 'inset') {
+        style.outlineOffset = OUTLINE_INSET;
+        return;
       }
+      const len = parseLength(value, ctx);
+      if (typeof len === 'number') style.outlineOffset = snapOffset(len);
       return;
     }
     case 'column-rule':
@@ -5730,7 +5796,10 @@ export function applyDeclaration(
     }
     case 'quotes': {
       const parsed = parseQuotes(value);
-      if (parsed !== null) style.quotes = parsed;
+      if (parsed !== null) {
+        style.quotes =
+          parsed === 'match-parent' ? quotesOfParent(parent.quotes) : parsed;
+      }
       return;
     }
 
@@ -5845,12 +5914,19 @@ export function applyDeclaration(
         style.mathDepth = parent.mathDepth + (compact ? 1 : 0);
         return;
       }
-      const add = /^add\(\s*([+-]?\d+)\s*\)$/.exec(v);
-      if (add) {
-        style.mathDepth = clampDepth(parent.mathDepth + Number(add[1]));
-        return;
-      }
-      if (/^[+-]?\d+$/.test(v)) style.mathDepth = clampDepth(Number(v));
+      const add = /^add\((.*)\)$/s.exec(v);
+      const text = (add ? add[1] : v).trim();
+      // a calculation comes to the nearest integer, the greater of two (CSS
+      // Values 4, 10.9)
+      const n = /^[+-]?\d+$/.test(text)
+        ? Number(text)
+        : isMathFunction(text)
+          ? mathNumberIn(text, ctx)
+          : null;
+      if (n === null || Number.isNaN(n)) return;
+      style.mathDepth = clampDepth(
+        Math.floor(n + 0.5) + (add ? parent.mathDepth : 0),
+      );
       return;
     }
     case 'font-weight': {
@@ -5897,18 +5973,20 @@ export function applyDeclaration(
         return;
       }
       // none of it below nought, which drops the declaration (CSS 2.1
-      // 10.8.1)
+      // 10.8.1), but a calculation, which comes to nought (CSS Values 4,
+      // 10.12)
+      const math = isMathFunction(v);
       const n = parseNumber(value);
       if (n !== null) {
-        if (n < 0) return;
-        style.lineHeight = n;
+        if (n < 0 && !math) return;
+        style.lineHeight = Math.max(0, n);
         style.lineHeightIsLength = false;
         return;
       }
       const len = parseLength(value, ctx);
       if (typeof len === 'number') {
-        if (len < 0) return;
-        style.lineHeight = len;
+        if (len < 0 && !math) return;
+        style.lineHeight = Math.max(0, len);
         style.lineHeightIsLength = true;
       } else if (len && typeof len === 'object') {
         // a percentage of the element's own font size, the one it is
@@ -5918,8 +5996,8 @@ export function applyDeclaration(
         // 12px …; line-height: 100% }` under a `.lead { font-size: 16px }`
         // set sixteen-pixel text on twelve-pixel lines
         const px = resolve(len, ctx.em);
-        if (px < 0) return;
-        style.lineHeight = px;
+        if (px < 0 && !math) return;
+        style.lineHeight = Math.max(0, px);
         style.lineHeightIsLength = true;
       }
       return;
@@ -6396,19 +6474,20 @@ export function applyDeclaration(
       return;
     }
     case 'cursor': {
-      // images to try, each with its hot spot, and a keyword to fall back
-      // on, which is not optional (CSS UI 4, 5.1): anything else is no
-      // cursor, and the declaration is dropped — Acid3's `cursor: bogus`
-      const items = splitCommas(value).map((item) => item.trim());
-      const keyword = items[items.length - 1]?.toLowerCase();
-      if (
-        !keyword ||
-        !CURSORS.has(keyword) ||
-        !items.slice(0, -1).every((item) => CURSOR_IMAGE.test(item))
-      ) {
-        return;
+      // its images are none this loads, so the keyword is what shows
+      // (`cursorKeyword`); a hot spot's calculation is worked out, a length
+      // in it the element's (WPT's css-ui/cursor-calc-hotspot)
+      const read = parseCursor(value);
+      if (!read) return;
+      const items: string[] = [];
+      for (const { image, spot } of read.images) {
+        const at = (spot ?? []).map(
+          (word) => parseNumber(word) ?? mathNumberIn(word, ctx),
+        );
+        if (at.includes(null)) return;
+        items.push([image, ...at].join(' '));
       }
-      style.cursor = [...items.slice(0, -1), keyword].join(', ');
+      style.cursor = [...items, read.keyword].join(', ');
       return;
     }
     case 'user-select': {
@@ -7949,6 +8028,12 @@ function borderWidth(value: string, ctx: UnitContext): number | null {
   return snapBorderWidth(len);
 }
 
+/** An `outline-offset` in whole device pixels, as `snapBorderWidth` has a
+ *  width, its sign kept (csswg-drafts#12906). */
+export function snapOffset(offset: number): number {
+  return offset < 0 ? -snapBorderWidth(-offset) : snapBorderWidth(offset);
+}
+
 const HORIZONTAL: Record<string, number> = { left: 0, center: 50, right: 100 };
 const VERTICAL: Record<string, number> = { top: 0, center: 50, bottom: 100 };
 
@@ -9018,11 +9103,9 @@ const TAKES_IMAGE =
  *  transparency. */
 function noneAsTransparent(value: string): string {
   return value.replace(
-    /(light-dark\(\s*)none(\s*,)|(,\s*)none(\s*\))/gi,
-    (_, a, b, c, d) =>
-      a !== undefined
-        ? `${a}image(transparent)${b}`
-        : `${c}image(transparent)${d}`,
+    // looked ahead for, so the comma after one is there for the next
+    /(light-dark\(\s*)none(?=\s*,)|(,\s*)none(?=\s*\))/gi,
+    (_, first, second) => `${first ?? second}image(transparent)`,
   );
 }
 
@@ -9429,7 +9512,10 @@ function parseRadialGradient(
         out.extent = word as RadialExtent;
         continue;
       }
-      const len = parseLength(word, ctx);
+      const read = parseLength(word, ctx);
+      // a calculation below nought is nought (CSS Values 4, 10.12)
+      const len =
+        typeof read === 'number' && read < 0 && isMathFunction(word) ? 0 : read;
       if (len === null || len === AUTO || !notNegative(len)) return null;
       sizes.push(len);
     }
@@ -10793,7 +10879,7 @@ export function textOverflowMarkOf(value: string): string | null {
  *  string, what it draws and how it computes, or null for none of them.
  *  `auto`, its name for `ellipsis` before, is read as it is, since a WPT
  *  test still writes it (discard-multicol-002). */
-function readBlockEllipsis(
+export function readBlockEllipsis(
   value: string,
 ): { on: boolean; mark: string; text: string } | null {
   const lower = value.toLowerCase();
@@ -11139,7 +11225,9 @@ function applyFontShorthand(
 /** What a `font` asks of the faces a document declares (`fontQuery`). */
 export interface FontQuery {
   /** The families, unquoted, the generic ones left out: a document's
-   *  `@font-face` names a family, never a generic one. */
+   *  `@font-face` names a family, never a generic one. Each as a face is
+   *  keyed by, so `"serif"` is the face a rule named with a string
+   *  (`keyedFamily`). */
   families: string[];
   weight: number;
   italic: boolean;
@@ -11171,7 +11259,7 @@ export function fontQuery(value: string): FontQuery | null {
   return {
     families: font.names
       .filter((n) => n.quoted || !GENERIC_FAMILY.has(n.name.toLowerCase()))
-      .map((n) => n.name)
+      .map(keyedFamily)
       .filter(Boolean),
     weight: font.weight
       ? (shorthandWeight(font.weight, QUERY_UNITS) ??
@@ -12037,53 +12125,6 @@ function svgPointerEvents(style: ComputedStyle, v: string | undefined): void {
 /** `pointer-events`' values besides `none` (CSS UI 4, SVG 2 15.6). */
 const USER_SELECT = new Set(['auto', 'text', 'none', 'contain', 'all']);
 
-/** The cursors CSS UI 4 names (5.1), and the prefixed ones Chrome takes. */
-const CURSORS = new Set([
-  'auto',
-  'default',
-  'none',
-  'context-menu',
-  'help',
-  'pointer',
-  'progress',
-  'wait',
-  'cell',
-  'crosshair',
-  'text',
-  'vertical-text',
-  'alias',
-  'copy',
-  'move',
-  'no-drop',
-  'not-allowed',
-  'grab',
-  'grabbing',
-  'e-resize',
-  'n-resize',
-  'ne-resize',
-  'nw-resize',
-  's-resize',
-  'se-resize',
-  'sw-resize',
-  'w-resize',
-  'ew-resize',
-  'ns-resize',
-  'nesw-resize',
-  'nwse-resize',
-  'col-resize',
-  'row-resize',
-  'all-scroll',
-  'zoom-in',
-  'zoom-out',
-  '-webkit-grab',
-  '-webkit-grabbing',
-  '-webkit-zoom-in',
-  '-webkit-zoom-out',
-]);
-/** A cursor's image, and the hot spot after it. */
-const CURSOR_IMAGE =
-  /^(?:url\(.*\)|(?:-webkit-)?image-set\(.*\))(?:\s+[-+]?[\d.]+\s+[-+]?[\d.]+)?$/is;
-
 export const POINTER_EVENTS: ReadonlySet<string> = new Set([
   'auto',
   'bounding-box',
@@ -12174,8 +12215,8 @@ function parseAspectRatio(
  * back, each two offsets and then a blur and a spread, with a colour and
  * `inset` on either side of the lengths. Undefined where the value is none
  * of that, and the declaration is dropped. A shadow no colour can be seen
- * in is left out — Tailwind writes four of them, `0 0 #0000`, under every
- * one it means.
+ * in is kept, since a page reads the list back and a transition runs one to
+ * one with another, and is no part of what is drawn (`drawnShadows`).
  */
 /** `box-shadow`'s shadows, or with `text` `text-shadow`'s, which have no
  *  spread and are never inset (CSS Text Decoration 3, 4): null for none,
@@ -12225,7 +12266,6 @@ function parseBoxShadow(
       blur = 0;
     }
     const ink = color ?? 'currentColor';
-    if (alphaOf(ink) === 0 || isTransparent(ink)) continue;
     out.push(
       source
         ? { x, y, blur, spread, color: ink, source, inset }
@@ -12234,6 +12274,27 @@ function parseBoxShadow(
   }
   return out.length ? out : null;
 }
+
+/**
+ * The shadows of a `box-shadow` or a `text-shadow` that draw anything, or
+ * null for none: Tailwind writes four in no colour, `0 0 #0000`, under every
+ * one it means, and most boxes on its pages have those alone.
+ */
+export function drawnShadows(shadows: BoxShadow[] | null): BoxShadow[] | null {
+  if (!shadows) return null;
+  let drawn = DRAWN_SHADOWS.get(shadows);
+  if (drawn === undefined) {
+    drawn = shadows.filter(
+      ({ color }) => alphaOf(color) !== 0 && !isTransparent(color),
+    );
+    if (!drawn.length) drawn = null;
+    else if (drawn.length === shadows.length) drawn = shadows;
+    DRAWN_SHADOWS.set(shadows, drawn);
+  }
+  return drawn;
+}
+
+const DRAWN_SHADOWS = new WeakMap<BoxShadow[], BoxShadow[] | null>();
 
 /** A corner's radius: a length or a percentage, and neither negative nor
  *  `auto`; null where it is none. */
@@ -13150,6 +13211,18 @@ export function animatedFields(
   return INHERIT_TARGETS[prop] ?? null;
 }
 
+/** The longhands of `font` whose computed text no field of theirs says
+ *  (`fontUnsaidText`), and that go over whole: an animation of one goes
+ *  over as its declaration, which sets the text as well, and a transition
+ *  named for one runs on that text (`transitionFields`). */
+export const READ_ALONE: ReadonlySet<string> = new Set([
+  'font-variant-east-asian',
+  'font-variant-alternates',
+  'font-variant-emoji',
+  'font-optical-sizing',
+  'font-language-override',
+]);
+
 /** The fields a transition of `name` runs on: `animatedFields`, and for a
  *  list of the mask's layers the one field they all are in, which only
  *  `mask-position` interpolates and any other goes over in under
@@ -13202,6 +13275,7 @@ export function maskFrom(
 export function propertyOfField(field: string, named: string): string {
   const own = transitionedFields(named);
   if (own?.length === 1 && own[0] === field) return named;
+  if (field === 'fontUnsaidText' && READ_ALONE.has(named)) return named;
   if (!FIELD_PROPERTIES) {
     FIELD_PROPERTIES = new Map();
     for (const name of [
@@ -13399,6 +13473,10 @@ function inheritOne(
 ): void {
   // a passive property is its record's entry, the parent's taken over
   const passive = PASSIVE[name];
+  if (name === 'quotes') {
+    style.quotes = quotesInherited(parent.quotes);
+    return;
+  }
   if (name === 'pointer-events') {
     svgPointerEvents(style, parent.passiveInherited['pointer-events']);
   }
@@ -14123,8 +14201,13 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'text-orientation': ['textOrientation'],
   'unicode-bidi': ['unicodeBidi'],
   visibility: ['visibility'],
-  'list-style': ['listStyleType', 'listStylePosition', 'listStyleImage'],
-  'list-style-type': ['listStyleType'],
+  'list-style': [
+    'listStyleType',
+    'listStyleTypeTree',
+    'listStylePosition',
+    'listStyleImage',
+  ],
+  'list-style-type': ['listStyleType', 'listStyleTypeTree'],
   'list-style-position': ['listStylePosition'],
   'list-style-image': ['listStyleImage'],
   cursor: ['cursor'],
@@ -14145,7 +14228,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'caption-side': ['captionSide'],
   'empty-cells': ['emptyCells'],
   quotes: ['quotes'],
-  content: ['content'],
+  content: ['content', 'contentTree'],
   'counter-reset': ['counterReset'],
   'counter-increment': ['counterIncrement'],
   'counter-set': ['counterSet'],
@@ -15439,6 +15522,9 @@ export function sameValue(x: unknown, y: unknown): boolean {
   if (x instanceof CustomProps && y instanceof CustomProps) {
     return sameCustom(x, y);
   }
+  // a tree a name was written in (`noteTree`) is itself or another: each
+  // node of it leads back to it
+  if (x instanceof Document || y instanceof Document) return false;
   // a map has no keys of its own to compare, and any two came out the same
   if (x instanceof Map || y instanceof Map) {
     if (!(x instanceof Map && y instanceof Map) || x.size !== y.size) {

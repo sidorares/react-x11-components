@@ -5,6 +5,7 @@
 // kept as it was written, as it always was here, so a value a page sets and
 // reads back is never lost to a grammar this has not got.
 
+import { clampComposed, clampLonghands } from './line-clamp.js';
 import { maskComposed, maskLonghands, maskTakes } from './mask-shorthand.js';
 import {
   backgroundComposed,
@@ -81,7 +82,11 @@ import {
   backgroundImageSpecified,
   imageSetResolutionsOk,
 } from './image-text.js';
-import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
+import {
+  crossFadeSyntax,
+  gradientSyntax,
+  lightDarkImage,
+} from './gradient-syntax.js';
 import { mathAngle, mathNumber, specifiedMath } from './math.js';
 import { CALC_SIZE, calcSizeSpecified } from './calc-size.js';
 import {
@@ -99,6 +104,7 @@ import {
 } from './triggers-specified.js';
 import { parseShapeFunction } from './shape-function.js';
 import {
+  LIGHT_DARK,
   SYSTEM_COLOR,
   colorSchemeKeywords,
   specifiedColorText,
@@ -162,7 +168,8 @@ import {
   representative,
   validRandoms,
 } from './random.js';
-import { contentSpecified } from './content-specified.js';
+import { contentSpecified, symbolsText } from './content-specified.js';
+import { cursorSpecified } from './cursor.js';
 import { MARKER_LONGHANDS, SVG_PROPERTIES } from './svg-properties.js';
 import type { UnitContext } from './values.js';
 
@@ -271,14 +278,23 @@ function rotateSpecified(value: string): string | null | undefined {
 /**
  * `scale` (CSS Transforms 2, 4.2): `none`, or one to three numbers or
  * percentages, written as Chromium writes them back: each a number, a
- * depth of 1 left out, and a height the same as the width with it. Null
- * for none; a math function is the cascade's.
+ * depth of 1 left out, and a height the same as the width with it, and a
+ * math function simplified, a number or a percentage as it was. Null for
+ * none, and undefined where a function is none this can say.
  */
 function scaleSpecified(value: string): string | null | undefined {
   if (value.toLowerCase() === 'none') return 'none';
-  if (value.includes('(')) return undefined;
   const words = splitValue(value);
   if (!words.length || words.length > 3) return null;
+  if (value.includes('(')) {
+    const out: string[] = [];
+    for (const w of words) {
+      const one = w.includes('(') ? specifiedMath('scale', w) : factorText(w);
+      if (typeof one !== 'string') return one;
+      out.push(one);
+    }
+    return out.join(' ');
+  }
   const n: number[] = [];
   for (const w of words) {
     const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%?)$/i.exec(w);
@@ -289,6 +305,14 @@ function scaleSpecified(value: string): string | null | undefined {
   const [x, y = x, z = 1] = n;
   if (z !== 1) return `${text(x)} ${text(y)} ${text(z)}`;
   return y === x ? text(x) : `${text(x)} ${text(y)}`;
+}
+
+/** A factor of a `scale` as a number, and null for what is none. */
+function factorText(word: string): string | null {
+  const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%?)$/i.exec(word);
+  if (!m) return null;
+  const n = m[2] ? Number(m[1]) / 100 : Number(m[1]);
+  return String(Math.round(n * 1e6) / 1e6 + 0);
 }
 
 /** An argument of a `random()` as the property specifies a math function
@@ -520,9 +544,14 @@ export function specifiedValue(
   // written elsewhere
   if (
     /(?<![\w-])(?:sibling-index|sibling-count)\(/i.test(value) &&
-    !ALIGN_SPECIFIED.has(name)
+    !ALIGN_SPECIFIED.has(name) &&
+    !PLAIN_COLOR.test(name)
   ) {
     return specifiedMath(name, value);
+  }
+  // `cursor`, its images and its hot spots (`cursor.ts`)
+  if (name === 'cursor' && !CSS_WIDE.test(value.trim().toLowerCase())) {
+    return cursorSpecified(value.trim(), specifiedValue);
   }
   // a number of pixels with no unit, where WebKit took one
   // (`webkitLengths`)
@@ -632,6 +661,12 @@ export function specifiedValue(
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     return passive.take(word);
   }
+  // `symbols()` with its default type left out; any other counter style as it
+  // is written
+  if (name === 'list-style-type' && /^\s*symbols\(/i.test(value)) {
+    // no engine takes an image in one here (WPT's list-style-type-invalid)
+    return symbolsText(value.trim(), () => false) ?? undefined;
+  }
   // a list item's marker (`list-specified.ts`)
   if (name === 'list-style' || name === 'list-style-image') {
     const word = value.trim();
@@ -668,6 +703,15 @@ export function specifiedValue(
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     return clipMarginSpecified(word);
+  }
+  // `border-spacing`'s lengths, each one's math in its canonical form
+  if (name === 'border-spacing' && value.includes('(')) {
+    const parts = splitValue(value).filter(Boolean);
+    const math = parts.map((part) => specifiedMath(name, part));
+    if (math.includes(null)) return null;
+    if (parts.length <= 2 && math.some((text) => text !== undefined)) {
+      return math.map((text, i) => text ?? parts[i]).join(' ');
+    }
   }
   // `contain`'s keywords in its grammar's order (CSS Containment 2, 2;
   // CSSOM's canonical order), as `getComputedStyle` writes them: `layout
@@ -1052,6 +1096,21 @@ export function specifiedValue(
     );
     return refused ? null : value.trim();
   }
+  // a layer's `light-dark()` is one of two images, or in `background` of two
+  // colours (CSS Color 5, 6.1 and 7)
+  if (
+    /^(?:background|(?:-webkit-)?mask(?:-image)?)$/.test(name) &&
+    LIGHT_DARK.test(value) &&
+    splitCommas(value).some((layer) =>
+      splitValue(layer.trim()).some(
+        (word) =>
+          lightDarkImage(word) === false &&
+          (name !== 'background' || colorValid(word) === false),
+      ),
+    )
+  ) {
+    return null;
+  }
   // `background-image`'s gradients and `image-set()`s in their canonical
   // forms (`image-text.ts`), where the cascade takes it
   if (name === 'background-image' || name === 'border-image-source') {
@@ -1066,6 +1125,7 @@ export function specifiedValue(
         (layer) =>
           gradientSyntax(layer.trim()) === false ||
           crossFadeSyntax(layer.trim()) === false ||
+          lightDarkImage(layer) === false ||
           !imageSetResolutionsOk(layer.trim()),
       )
     ) {
@@ -1170,6 +1230,18 @@ export function specifiedValue(
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     return parseTextTransform(word) ?? null;
+  }
+  // a shorthand of `max-lines`, `block-ellipsis` and `continue`, as they
+  // serialize it
+  if (name === 'line-clamp' || name === '-webkit-line-clamp') {
+    if (CSS_WIDE.test(value.trim().toLowerCase())) return undefined;
+    const longhands = clampLonghands(name, value);
+    return longhands
+      ? clampComposed(name, (n) => {
+          const found = longhands.find(([longhand]) => longhand === n);
+          return found?.[1] ?? null;
+        })
+      : null;
   }
   // CSS Inline 3, 5: each as it computes, and the shorthand as its
   // longhands serialize it
@@ -1906,6 +1978,8 @@ export function expandShorthand(
   if (grid) return grid;
   const align = alignLonghands(name, value, specifiedValue);
   if (align) return align;
+  const clamp = clampLonghands(name, value);
+  if (clamp !== undefined) return clamp;
   if (name === 'size') {
     const v = value.trim();
     const sides = CSS_WIDE.test(v.toLowerCase())
@@ -2102,6 +2176,8 @@ export function composeShorthand(
   if (grid !== null) return grid;
   const align = alignShorthand(name, longhand);
   if (align !== null) return align;
+  const clamp = clampComposed(name, longhand);
+  if (clamp !== null) return clamp;
   const list = listStyleShorthand(name, longhand);
   if (list !== null) return list;
   if (name === 'size') {
@@ -2547,10 +2623,14 @@ function translateSpecified(word: string): string | null {
     const kind = lengthKind(parts[i]);
     if (!kind || (i === 2 && kind !== 'len')) return null;
   }
-  // a math function is written by the cascade's rules, which this does not
-  // have: kept as written once it is known to be taken
-  if (parts.some((part) => /\(/.test(part))) return word;
-  const out = parts.map((part) => (part === '0' ? '0px' : part));
+  // a math function is simplified, as any length's is
+  const out = parts.map((part) =>
+    part === '0'
+      ? '0px'
+      : part.includes('(')
+        ? (specifiedMath('left', part) ?? part)
+        : part,
+  );
   if (out.length === 3 && zeroLength(out[2])) out.pop();
   if (out.length === 2 && zeroLength(out[1])) out.pop();
   return out.join(' ');

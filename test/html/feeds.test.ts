@@ -36,6 +36,7 @@ import { decryptSample } from '../../src/html/scripts/cenc.js';
 import type { AppendParams, FeedReply } from '../../src/html/scripts/feeds.js';
 import {
   audioSamples,
+  fmp4Fragment,
   fmp4Init,
   fmp4Segment,
   join,
@@ -267,7 +268,7 @@ test('an encrypted track is read as what it holds, and each sample decrypts to w
   ] as const) {
     const crypt = { ...SEALED, scheme, aux };
     const { reader, samples: got } = read(
-      join([fmp4Init(VIDEO, crypt), fmp4Segment(1, 0, samples, crypt)]),
+      join([fmp4Init({ ...VIDEO, crypt }), fmp4Segment(1, 0, samples, crypt)]),
     );
     const what = `${scheme} ${aux}`;
     assert.equal(reader.failed, null, what);
@@ -770,7 +771,7 @@ test('what no key opens yet is not listed, and is once its key is here, decrypte
   const samples = videoSamples(GOP, GOP, FRAME, GOP);
   const told = append(
     join([
-      fmp4Init(VIDEO, SEALED),
+      fmp4Init({ ...VIDEO, crypt: SEALED }),
       fmp4Segment(2, GOP * FRAME, samples, SEALED),
     ]),
   );
@@ -858,6 +859,42 @@ test('raw MPEG audio plays one frame after another from where its group starts, 
   const before = (await h.get('1/a0.mp3')).body!.length - 1;
   assert.ok(Math.abs(at - (before * 1152) / 44100) < 0.0001, `${at}`);
   assert.equal(hex(second[1]), hex(mp3[before]));
+});
+
+test("a sequence's group starts with the earliest of its segment's tracks, whichever comes first in the stream", () => {
+  const f = feedFor();
+  const v = f.open('video/mp4; codecs="avc1.4D401F,mp4a.40.2"');
+  f.feeds.append(v, fmp4Init({ ...VIDEO, shift: 0 }, AUDIO), PARAMS);
+  // the audio from 1 s, and the video, which comes first, from 1.1
+  const video = videoSamples(0, 30, FRAME, 30).map((s) => ({ ...s, cto: 0 }));
+  const segment = fmp4Fragment(1, [
+    [1.1 * VIDEO.timescale, video],
+    [AUDIO.timescale, audioSamples(0, 44, AAC)],
+  ]);
+  const told = f.feeds.append(v, segment, {
+    ...PARAMS,
+    mode: 'sequence',
+    group: 'end',
+  });
+  assert.ok(Math.abs(told.offset! + 1) < 1e-9, `${told.offset}`);
+  assert.ok(Math.abs(told.ranges[0][0] - 0.1) < 1e-9, `${told.ranges[0]}`);
+});
+
+test('a stream says where each size of its picture starts, once it has been more than one', () => {
+  const f = feedFor();
+  const v = f.open('video/mp4; codecs="avc1.4D401F"');
+  const one = f.feeds.append(v, fmp4Init(VIDEO), PARAMS);
+  f.feeds.append(v, videoSegment(0), PARAMS);
+  assert.equal(one.sizes, undefined);
+  const small = fmp4Init({ ...VIDEO, width: 320, height: 180 });
+  f.feeds.append(v, small, PARAMS);
+  const two = f.feeds.append(v, videoSegment(1), PARAMS);
+  const at = f.feeds.append(v, fmp4Init(VIDEO), PARAMS).ranges[0][0];
+  const next = (GOP * FRAME) / VIDEO.timescale;
+  assert.deepEqual(two.sizes, [
+    [at, 640, 360],
+    [at + next, 320, 180],
+  ]);
 });
 
 test("the page's end lists the rest and ends the playlist", async () => {
@@ -1384,6 +1421,136 @@ scriptedTest(
   },
 );
 
+/** `BUFFER_PAGE`'s element, its events logged by name, and its video and
+ *  audio appended as far as `v-0` and `a-0`. */
+const HEARD =
+  'var heard = [], hear = function () { log(["heard", heard]); heard = []; };' +
+  '["loadedmetadata", "loadeddata", "canplay", "playing", "waiting", "seeking", "seeked", "ended", "resize"].forEach(function (e) {' +
+  '  v.addEventListener(e, function () { heard.push(e); }); });' +
+  '[vb, ab].forEach(function (b) { b.addEventListener("updateend", function () { heard.push("updateend"); }); });' +
+  'var wait = function (t, e) { return new Promise(function (go) { t.addEventListener(e, go, { once: true }); }); };' +
+  'var turn = function () { return new Promise(function (go) { setTimeout(go, 30); }); };' +
+  'var run = function (fn) { fn().catch(function (e) { log(["failed", String(e)]); }).then(function () { log(["done"]); }); };';
+const heardOf = async (body: string) => {
+  const doc = await mount(BUFFER_PAGE, FILES, false);
+  await until(() => events(doc).some((e) => e[0] === 'open'));
+  await doc.exec(`${HEARD}run(async function () {${body}});`);
+  await until(() => events(doc).some((e) => e[0] === 'done'));
+  assert.equal(events(doc).at(-1)![0], 'done', JSON.stringify(events(doc)));
+  return events(doc).slice(1, -1);
+};
+
+scriptedTest(
+  'an append that brings the metadata or the first frame is over once the element has said so',
+  async () => {
+    const said = await heardOf(
+      'ms.removeSourceBuffer(ab); await append(vb, "v-init"); hear(); await append(vb, "v-0"); hear();',
+    );
+    assert.deepEqual(said, [
+      ['heard', ['resize', 'loadedmetadata', 'updateend']],
+      ['heard', ['loadeddata', 'updateend']],
+    ]);
+  },
+);
+
+scriptedTest(
+  'a seek past what is buffered tells seeking before waiting, and seeked before it plays again',
+  async () => {
+    const said = await heardOf(
+      'ms.removeSourceBuffer(ab); await append(vb, "v-init"); await append(vb, "v-0");' +
+        'v.play(); await wait(v, "playing"); heard = [];' +
+        'v.currentTime = vb.buffered.end(0) + 0.01; await wait(v, "waiting"); await turn(); hear();' +
+        'log(["ready", v.readyState, v.seeking]);' +
+        'append(vb, "v-1"); await wait(v, "playing"); hear(); v.pause();',
+    );
+    assert.deepEqual(said, [
+      ['heard', ['seeking', 'waiting']],
+      ['ready', 1, true],
+      ['heard', ['updateend', 'seeked', 'canplay', 'playing']],
+    ]);
+  },
+);
+
+scriptedTest(
+  'a seek to where a page then appends lands though the first frame there is a moment later',
+  async () => {
+    const said = await heardOf(
+      'ms.removeSourceBuffer(ab); await append(vb, "v-init"); await append(vb, "v-0");' +
+        'var end = vb.buffered.end(0); v.currentTime = end; await wait(v, "seeking");' +
+        'vb.timestampOffset = 0.1; append(vb, "v-1"); await wait(v, "seeked");' +
+        'log(["at", v.currentTime === end, vb.buffered.length, v.readyState]);' +
+        // and plays over it
+        'v.play(); await new Promise(function go(done) { v.currentTime > end + 0.2 ? done() : setTimeout(go, 20, done); });' +
+        'log(["on", v.readyState]); v.pause();',
+    );
+    assert.deepEqual(said, [
+      ['at', true, 2, 4],
+      ['on', 4],
+    ]);
+  },
+);
+
+scriptedTest(
+  'a page that seeks to the end as it hears timeupdate hears seeking, and ended once its stream ends there',
+  async () => {
+    const said = await heardOf(
+      'ms.removeSourceBuffer(ab); await append(vb, "v-init"); await append(vb, "v-0"); ms.duration = vb.buffered.end(0);' +
+        'v.play(); await wait(v, "playing"); heard = [];' +
+        'await new Promise(function (go) { v.addEventListener("timeupdate", function () { v.currentTime = v.duration; go(); }, { once: true }); });' +
+        'await wait(v, "seeking"); await turn(); hear(); log(["paused", v.paused]);' +
+        'ms.endOfStream(); await wait(v, "ended"); hear();',
+    );
+    assert.deepEqual(said, [
+      ['heard', ['seeking', 'waiting']],
+      ['paused', false],
+      ['heard', ['seeked', 'canplay', 'playing', 'ended']],
+    ]);
+  },
+);
+
+scriptedTest(
+  "a stream's picture is the size of what is playing, and resize says as it changes",
+  async () => {
+    const said = await heardOf(
+      'ms.removeSourceBuffer(ab); var size = function () { log(["size", v.videoWidth, v.videoHeight]); };' +
+        'await append(vb, "v-init"); await append(vb, "v-0"); await turn(); size();' +
+        // the size in the `tkhd` and the sample entry, taken from 640 by 360
+        'var small = new Uint8Array(f["v-init"].slice(0)), b = new DataView(small.buffer);' +
+        'for (var i = 0; i + 8 < small.length; i++) {' +
+        '  if (b.getUint32(i) === 640 << 16 && b.getUint32(i + 4) === 360 << 16) { b.setUint32(i, 320 << 16); b.setUint32(i + 4, 180 << 16); }' +
+        '  if (b.getUint16(i) === 640 && b.getUint16(i + 2) === 360) { b.setUint16(i, 320); b.setUint16(i + 2, 180); } }' +
+        'f.small = small; heard = []; await append(vb, "small"); await append(vb, "v-1"); size();' +
+        'v.currentTime = vb.buffered.end(0) - 0.3; await wait(v, "seeked"); size(); hear();' +
+        'v.currentTime = 1; await wait(v, "seeked"); size();' +
+        'ms.endOfStream(); v.playbackRate = 16; v.play(); await wait(v, "ended"); size();',
+    );
+    assert.deepEqual(said, [
+      ['size', 640, 360],
+      ['size', 640, 360],
+      ['size', 320, 180],
+      ['heard', ['updateend', 'updateend', 'seeking', 'resize', 'seeked']],
+      ['size', 640, 360],
+      ['size', 320, 180],
+    ]);
+  },
+);
+
+scriptedTest(
+  'a URL revoked straight after it is set as the src opens its MediaSource, and a full buffer throws a QuotaExceededError of its own class',
+  async () => {
+    const said = await heardOf(
+      'var other = new MediaSource(), u = URL.createObjectURL(other), w = document.createElement("video");' +
+        'w.addEventListener("error", function () { log(["error"]); });' +
+        'w.src = u; URL.revokeObjectURL(u); await wait(other, "sourceopen"); log(["open", other.readyState]);' +
+        'try { ab.appendBuffer(new Uint8Array(13 << 20)); } catch (e) { log(["full", e.name, e.constructor === QuotaExceededError, ab.updating]); }',
+    );
+    assert.deepEqual(said, [
+      ['open', 'open'],
+      ['full', 'QuotaExceededError', true, false],
+    ]);
+  },
+);
+
 scriptedTest(
   'a ManagedMediaSource says when it wants more and when it has enough, and its buffers what came and went',
   async () => {
@@ -1575,6 +1742,24 @@ scriptedTest(
 );
 
 scriptedTest(
+  "a worker's MediaSource in an app with no player plays to its end by the page's clock, where its element failed",
+  async () => {
+    const doc = await mount(WORKER_PAGE, FILES, false);
+    const said = (name: string) => events(doc).filter((e) => e[0] === name);
+    await doc.exec(
+      'v.playbackRate = v.defaultPlaybackRate = 16;' +
+        'v.addEventListener("ended", function () { log(["ended", v.currentTime === v.duration]); });',
+    );
+    await until(() => said('appended').length > 0, 20000);
+    await doc.exec('w.postMessage("end")');
+    await until(() => said('ended').length > 0 || said('error').length > 0);
+    assert.deepEqual(said('error'), []);
+    assert.deepEqual(said('ended'), [['ended', true]]);
+    await doc.exec('w.terminate()');
+  },
+);
+
+scriptedTest(
   "an append that cannot be read ends the stream and fails its element, though the source's other buffer is still updating",
   async () => {
     const doc = await mount(BUFFER_PAGE, FILES);
@@ -1712,7 +1897,7 @@ scriptedTest(
       BUFFER_PAGE,
       {
         ...FILES,
-        'v-init': fmp4Init(VIDEO, SEALED),
+        'v-init': fmp4Init({ ...VIDEO, crypt: SEALED }),
         'v-0': fmp4Segment(1, 0, videoSamples(0, GOP, FRAME, GOP), SEALED),
       },
       false,
@@ -1735,8 +1920,11 @@ scriptedTest(
       events(doc).some((e) => e[0] === 'set' || e[0] === 'failed'),
     );
     await until(() => events(doc).some((e) => e[0] === 'waitingforkey'));
-    await settle(300);
-    await doc.exec('log(["still", v.currentTime, v.paused]);');
+    // a clock that ran, at sixteen times the rate, would have moved by then
+    await doc.exec(
+      '(function look(n) { if (n) requestAnimationFrame(function () { look(n - 1); }); else log(["still", v.currentTime, v.paused]); })(20);',
+    );
+    await until(() => events(doc).some((e) => e[0] === 'still'));
     assert.deepEqual(
       events(doc).slice(1),
       [
