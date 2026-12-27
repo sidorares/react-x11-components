@@ -4313,6 +4313,7 @@ export class HtmlViewNode extends Node {
     const held = this._source.held;
     if (!held || held === this._blockedTold) return;
     this._blockedTold = held;
+    this._noteEmbedding();
     const doc = this._source.document;
     void Promise.resolve().then(() => {
       if (
@@ -7811,6 +7812,21 @@ export class HtmlViewNode extends Node {
    *  its parse ended has yet to say what that is. */
   private _sizesFrame = false;
   private _frameSizeOwed = false;
+  /** What a document's head said of it as its body came in: a `<meta>` a
+   *  script puts in or renames after that says nothing (CSS Sizing 4,
+   *  5.3.1). */
+  private _embeddingSaid: { doc: Document; said: string | null } | null = null;
+  /** Read it before the first script that runs with the body there, or at
+   *  the parse's `end`. */
+  private _noteEmbedding(end = false): void {
+    const doc = this._source.document;
+    if (!this._props().frameElement || this._embeddingSaid?.doc === doc) return;
+    const root = doc.children.find((n) => (n as Element).name === 'html') as
+      Element | undefined;
+    if (end || root?.children.some((n) => (n as Element).name === 'body')) {
+      this._embeddingSaid = { doc, said: respondsToEmbedding(doc) };
+    }
+  }
   /** The viewport the document first gave its frame its size in, which
    *  the layouts after stand on (its locked embedded ICB size). */
   private _lockedViewport: { width: number; height: number } | null = null;
@@ -7921,8 +7937,9 @@ export class HtmlViewNode extends Node {
       // its first layout from here on says (CSS Sizing 4, 5.3.1)
       const frame = props.frameElement;
       if (frame) {
+        this._noteEmbedding(true);
         this._sizesFrame = embeddingAllowed(
-          respondsToEmbedding(doc),
+          this._embeddingSaid!.said,
           props.embedderOrigin,
           this._ownOrigin(),
         );

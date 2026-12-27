@@ -1541,6 +1541,124 @@ test("a frame's document with no script loads only once its own frames have", as
   );
 });
 
+test("a frame's load comes with the end of its parse, before what its scripts posted as they ran, and not at all where one sent it on", async () => {
+  // WPT's client-url-creation-url listens to a frame from its `load`, and
+  // sandbox-empty takes the `load` first
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'var say = function (s) { r.push(s); if (r.length === 5) document.getElementById("out").textContent = r.join("|"); };' +
+      'onmessage = function (e) { say(e.data); };</script>' +
+      '<iframe src="f.html" onload="say(\'load f\')"></iframe>' +
+      '<iframe name="g" src="g.html" onload="say(\'load \' + this.contentDocument.title)"></iframe>',
+    {
+      'f.html':
+        '<!doctype html><body><script>parent.postMessage("f", "*")</script><p>f</p>' +
+        '<script>parent.postMessage("f again", "*")</script>',
+      'g.html':
+        '<!doctype html><title>g</title><script>parent.postMessage("g", "*");' +
+        'parent.open("i.html", "g")</script>',
+      'i.html': '<!doctype html><title>i</title>',
+    },
+  );
+  const out = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+    20_000,
+  );
+  const told = out.split('|');
+  assert.deepEqual(
+    [told.filter((t) => /f/.test(t)), told.filter((t) => !/f/.test(t))],
+    [
+      ['load f', 'f', 'f again'],
+      ['g', 'load i'],
+    ],
+    logs.join('\n'),
+  );
+});
+
+test('a frame in a document that is navigated away from hears beforeunload, a realm of its own or not', async () => {
+  // HTML 7.4.2.4 (WPT's beforeunload-on-navigation-of-parent): only one
+  // whose frame was taken out is asked nothing
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<iframe id="f" src="f.html"></iframe><iframe id="h" src="g.html?h"></iframe><script>' +
+      'onload = function () {' +
+      '  document.getElementById("h").remove();' +
+      '  var f = document.getElementById("f");' +
+      '  f.onload = function () { document.getElementById("out").textContent = r.join("|"); };' +
+      '  f.src = "i.html"; };</script>',
+    {
+      'f.html': '<iframe src="g.html?f"></iframe>',
+      'g.html':
+        '<script>["beforeunload", "unload"].forEach(function (t) {' +
+        ' addEventListener(t, function () { top.r.push(location.search + t); }); });</script>',
+      'i.html': '<p>i',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      20_000,
+    ),
+    '?hunload|?fbeforeunload|?funload',
+    logs.join('\n'),
+  );
+});
+
+test("a frame's history takes a state of the page's making whole, an ImageData in it too", async () => {
+  // the state is copied in the frame's realm, which knows none of the page's
+  // classes (WPT's the-history-interface/002)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="f.html"></iframe><script>onload = function () {' +
+      '  var h = document.getElementById("f").contentWindow.history;' +
+      '  var pixels = new ImageData(2, 1); pixels.data[1] = 7;' +
+      '  var state = { pixels: pixels, blob: new Blob(["abc"]) }; state.self = state;' +
+      '  h.replaceState(state, "");' +
+      '  var s = h.state, thrown = "";' +
+      '  try { h.pushState({ f: function () {} }, ""); } catch (e) { thrown = e.name; }' +
+      '  document.getElementById("out").textContent = [s.pixels.width, s.pixels.data[1], s.blob.size, s.self === s, s !== state, thrown].join("|");' +
+      '};</script>',
+    { 'f.html': '<script>var own = 1;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      20_000,
+    ),
+    '2|7|3|true|true|DataCloneError',
+    logs.join('\n'),
+  );
+});
+
+test('a script moved into another document before its parser ends it runs in neither, and tells nothing', async () => {
+  // HTML 4.12.1.1, step 11 (WPT's moving-between-documents, before-prepare)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];</script><iframe id="to" src="to.html"></iframe>' +
+      '<script>onload = function () { var f = document.createElement("iframe"); f.src = "from.html";' +
+      ' f.onload = function () { r.push("loaded"); setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 0); };' +
+      ' document.body.append(f); };</script>',
+    {
+      'to.html': '<!doctype html><body><script>var here = 1;</script>',
+      'from.html':
+        '<!doctype html><body><div id="d"><script>' +
+        "parent.document.getElementById('to').contentDocument.body.append(document.getElementById('d'));</script>" +
+        '<script src="" onerror="top.r.push(\'error\')"></script>' +
+        "<script>top.r.push('ran')</script></div><script>top.r.push('after')</script>",
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      20_000,
+    ),
+    'after|loaded',
+    logs.join('\n'),
+  );
+});
+
 test("a frame in a frame's document with no script is referred by that document, not the page", async () => {
   // HTML 4.8.5, the element's node document: WPT's
   // assign-replace-from-top-to-nested-iframe
@@ -2861,6 +2979,42 @@ test('document.open does nothing while its document, or a document around a fram
       8000,
     ),
     'true,true',
+    logs.join('\n'),
+  );
+});
+
+test("a frame's document opens the one around it from its own unload, which it hears once", async () => {
+  // only what unloads ignores `open()`, and the document around it does not
+  // (WPT's ignore-opens-during-unload, "unloading child only"): emptying it
+  // takes the frame out while it is still unloading
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="outer.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), times = 0;' +
+      'f.onload = function () {' +
+      '  f.onload = null;' +
+      '  var doc = f.contentDocument;' +
+      '  var inner = doc.body.appendChild(doc.createElement("iframe"));' +
+      '  inner.src = "inner.html";' +
+      '  inner.onload = function () {' +
+      '    inner.contentWindow.addEventListener("unload", function () {' +
+      '      times += 1; doc.open();' +
+      '      document.getElementById("out").textContent = times + "," + doc.childNodes.length;' +
+      '    });' +
+      '    inner.src = "about:blank";' +
+      '  };' +
+      '};</script>',
+    {
+      'outer.html': '<!doctype html><p>outer',
+      'inner.html': '<!doctype html><p>inner',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      20_000,
+    ),
+    '1,0',
     logs.join('\n'),
   );
 });
@@ -9756,6 +9910,32 @@ test('a table a written script puts straight in the document fosters no text and
   );
   await settled(doc, 'out', (text) => text !== '');
   assert.equal(doc.text('out'), 'TABLE|false', doc.logs.join('\n'));
+});
+
+test('what one token fosters twice follows a table a script moved between the two', async () => {
+  // WPT's foster-parenting-moved-table: the table is in a script, which runs
+  // as the first of them is put in it
+  const markup =
+    '<!doctype html><div id="to"></div><table><nobr><b><tr><script>' +
+    'const s = document.createElement("script"); s.type = "unknown/type";' +
+    "s.append(\"document.getElementById('to').append(document.querySelector('table'))\");" +
+    'document.head.append(s); s.append(document.querySelector("table")); s.type = "";' +
+    '</script><nobr></table>';
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe src="f.html" onload="' +
+      "var d = this.contentDocument, b = Array.from(d.querySelectorAll('b')).find(function (x) { return x.firstElementChild && x.firstElementChild.localName === 'nobr'; });" +
+      "document.getElementById('out').textContent = (b ? b.parentNode.id + '|' + (b.nextSibling === d.querySelector('table')) : 'none')\"></iframe>",
+    { 'f.html': markup },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      20_000,
+    ),
+    'to|true',
+    logs.join('\n'),
+  );
 });
 
 test("XMLSerializer declares each namespace once, generates a prefix for an attribute's that none binds, and keeps an element's prefix where the default would do", async () => {

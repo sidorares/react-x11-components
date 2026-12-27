@@ -117,6 +117,38 @@ test("frame-sizing takes a frame's size from its document, where the document op
   assert.equal(await page.until('sizes'), '100x500 100x150 100x150 300x20');
 });
 
+test("frame-sizing goes by what a frame's document said as its body came in: a meta a script adds or renames after says nothing", async () => {
+  // WPT's responsive-iframe-meta-dynamic-append-after-body and
+  // -name-change-after-body
+  const doc = (head: string, script: string, where: 'head' | 'body') =>
+    `<head>${head}${where === 'head' ? `<script>${script}</script>` : ''}</head><body>` +
+    (where === 'body' ? `<script>${script}</script>` : '') +
+    "<style>body{margin:0}</style><div style='height:400px'></div></body>";
+  const append =
+    "var m = document.createElement('meta'); m.name = 'responsive-embedded-sizing';" +
+    " m.content = 'allow-origins=*'; document.head.append(m);";
+  const rename =
+    "document.querySelector('meta').name = 'responsive-embedded-sizing';";
+  const named = "<meta name='name' content='allow-origins=*'>";
+  const frames: [string, string][] = [
+    ['before', doc('', append, 'head')],
+    ['added', doc('', append, 'body')],
+    ['renamed', doc(named, rename, 'body')],
+  ];
+  const page = await scriptedPage(
+    '<style>iframe{border:0;width:100px;frame-sizing:content-height}</style>' +
+      frames
+        .map(([id, d]) => `<iframe id="${id}" srcdoc="${d}"></iframe>`)
+        .join('') +
+      '<script>onload = function () { (function look() {' +
+      '  var h = ["before", "added", "renamed"].map(function (id) { return document.getElementById(id).getBoundingClientRect().height; });' +
+      '  if (h[0] !== 400) return setTimeout(look, 20);' +
+      '  console.log("heights " + h.join(" ")); })(); };</script>',
+    20_000,
+  );
+  assert.equal(await page.until('heights'), '400 150 150');
+});
+
 test("frame-sizing takes a frame's size only where its document allows the embedder's origin", async () => {
   const doc = (content: string | null) =>
     "<meta name='responsive-embedded-sizing'" +

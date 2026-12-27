@@ -860,6 +860,7 @@ export function useScripts(
       construct: (name, attribs, parent) =>
         runner.current?.parserCustom.construct(name, attribs, parent) ?? null,
       inserted: (el) => runner.current?.parserCustom.inserted(el),
+      fed: (script) => runner.current?.parserCustom.fed(script),
     }),
     [],
   );

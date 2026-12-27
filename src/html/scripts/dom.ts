@@ -11921,6 +11921,7 @@ export function installDom(
       node._hidden = windowHidden;
       node._unloadCounter = 0;
       node._leaveChecked = false;
+      node._unloading = false;
       node._unloaded = false;
     }
     // a node has no own enumerable property in a browser: video.js ingests a
@@ -37849,6 +37850,8 @@ export function installDom(
     _pageShowing = false;
     _hidden = false;
     _unloadCounter = 0;
+    /** Whether it is hearing what it is told as it unloads (`unloadOne`). */
+    _unloading = false;
     /** The timer of a refresh of no delay it queued and has yet to take,
      *  which a `document.open()` cancels (`declarativeRefresh`). */
     _refreshTimer: number | undefined = undefined;
@@ -50320,6 +50323,19 @@ export function installDom(
    *  classes: serialized there (`serializeClone`), or null for what nothing
    *  serializes. */
   let foreignCloned: ((value: Any) => string | null) | null = null;
+  let askedOfOwn = false;
+  /** The same of one a page handed here with no message, the state a page
+   *  gives its frame's `pushState()` among them: asked of each realm linked
+   *  to this one, whose own it may be. */
+  const clonedElsewhere = (value: Any): string | null => {
+    // asked by one of them itself, which asks the rest
+    if (askedOfOwn) return null;
+    for (const other of [parentLink?.global, ...linkedFrames.values()]) {
+      const text = other?.__cloned?.(value);
+      if (typeof text === 'string') return text;
+    }
+    return null;
+  };
   /** The most of a page's own buffer a module keeps a copy of (`compiled`):
    *  one larger is posted nowhere, rather than held twice. */
   const WASM_KEPT = 16 * 1024 * 1024;
@@ -50641,7 +50657,7 @@ export function installDom(
       out = {};
     } else {
       // a blob, an image's data or a key of the realm that posted it
-      const text = foreignCloned?.(value);
+      const text = (foreignCloned ?? clonedElsewhere)(value);
       if (typeof text !== 'string') {
         throw new DOMException(
           `${tag} object could not be cloned.`,
@@ -51653,6 +51669,15 @@ export function installDom(
         return { i: index, t: 'A', l: v.length, e };
       }
       if (tag !== 'Object') {
+        // another realm's own platform object, as the state a page gives its
+        // frame's `pushState()` may hold: as a copy of it made here
+        const text = clonedElsewhere(v);
+        if (text !== null) {
+          seen.delete(v);
+          const copy = walk(deserializeClone(text));
+          seen.set(v, index);
+          return copy;
+        }
         throw new DOMException(
           `${tag} object could not be cloned.`,
           'DataCloneError',
@@ -52782,8 +52807,10 @@ export function installDom(
   const WINDOW_ONLY = new Set([
     // HTML's legacy `find()`, a window's alone
     'find',
-    // a dedicated worker has these again (`MSE.worker`), and no other
+    // what a worker's `buffered` answers is one, whose interface HTML exposes
+    // to a window alone
     'TimeRanges',
+    // a dedicated worker has these again (`MSE.worker`), and no other
     'ManagedMediaSource',
     'ManagedSourceBuffer',
     'BufferedChangeEvent',
@@ -65509,7 +65536,10 @@ export function installDom(
   /** HTML 7.4.2.4, "unload a document": `pagehide` where it was shown,
    *  the visibility hidden, then `unload`, and it is gone. */
   const unloadOne = (doc: Any, target: Any): void => {
-    if (doc._unloaded) return;
+    // nor one in the middle of it: what a listener does as it hears `unload`
+    // may take its frame out, an `open()` of the document around it among it
+    if (doc._unloaded || doc._unloading) return;
+    doc._unloading = true;
     doc._unloadCounter += 1;
     if (doc._pageShowing) {
       doc._pageShowing = false;
@@ -65550,6 +65580,7 @@ export function installDom(
       if (WINDOWS?.pictureInPicture()) WINDOWS.close();
     }
     doc._unloaded = true;
+    doc._unloading = false;
     doc._unloadCounter -= 1;
   };
 
@@ -77910,7 +77941,6 @@ export function installDom(
     }
     const sources = MSE.worker(!shared && !service);
     for (const n of Object.getOwnPropertyNames(sources)) define(n, sources[n]);
-    if (!shared && !service) define('TimeRanges', TimeRanges);
     define('WorkerGlobalScope', WorkerGlobalScope);
     define(GlobalScope.name, GlobalScope);
     // and its class string is its own, where the window's was left: a
@@ -79893,6 +79923,24 @@ export function installDom(
   // else the frame of this realm's it is.
   // The ports it transfers (`moving`, the other realm's) are made here,
   // each at the end of the wire `named` names, back to that realm.
+  // what a platform object of this realm's own serializes to, for a realm
+  // of this page that is handed one (`clonedElsewhere`)
+  Object.defineProperty(G, '__cloned', {
+    value: (value: Any): string | null => {
+      const outer = askedOfOwn;
+      askedOfOwn = true;
+      try {
+        return serializeClone(value);
+      } catch {
+        return null;
+      } finally {
+        askedOfOwn = outer;
+      }
+    },
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
   Object.defineProperty(G, '__message', {
     value: (
       message: Any,
