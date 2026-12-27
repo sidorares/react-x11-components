@@ -7189,6 +7189,216 @@ metric(
   },
 );
 
+test("what is positioned in a multicol container's rows the columns about it cut is in the row its place is in", async () => {
+  // WPT's css-multicol/getclientrects-003, whose numbers these are: the
+  // block it is in goes on in a second outer column, and was taken to start
+  // where its piece there does
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0}</style>' +
+      '<div style="columns:3;gap:50px;column-fill:auto;width:400px;' +
+      'height:100px"><div style="height:50px"></div>' +
+      '<div style="columns:2;column-fill:auto;gap:0">' +
+      '<div style="position:relative;height:350px">' +
+      '<div style="height:160px"></div>' +
+      '<div id="a" style="position:absolute;width:10px;border:10px solid;' +
+      'height:150px"></div></div></div></div>',
+  );
+  const n = view(node);
+  assert.deepStrictEqual(
+    n
+      .elementRects(findById(n.document, 'a') as never)!
+      .map((r) => [r.x, r.y, r.width, r.height]),
+    [
+      [150, 60, 30, 40],
+      [200, 0, 30, 100],
+      [300, 0, 30, 30],
+    ],
+  );
+  // and one whose block starts in a later outer column, which that column
+  // moved across twice (css-break/out-of-flow-in-multicolumn-016), one in
+  // another (-037), and one of no height past the flow, and what is
+  // positioned in it (-024). Chrome's numbers
+  const inner = (width: number, held: string) =>
+    '<div style="columns:2;column-fill:auto;gap:0;width:300px;height:100px">' +
+    `<div style="columns:2;column-fill:auto;gap:0;width:${width}px">` +
+    `${held}</div></div>`;
+  for (const [html, want] of [
+    [
+      inner(
+        100,
+        '<div style="height:200px"></div>' +
+          '<div style="position:relative;height:200px"><div id="a" ' +
+          'style="position:absolute;top:0;width:50px;height:200px"></div></div>',
+      ),
+      { a: ['150,0,50,100', '200,0,50,100'] },
+    ],
+    [
+      inner(
+        50,
+        '<div style="height:400px"></div>' +
+          '<div style="transform:translateX(0)"><div style="height:400px">' +
+          '</div><div id="a" style="position:absolute;top:0;width:25px;' +
+          'height:400px"><div style="height:400px"></div><div id="b" ' +
+          'style="position:fixed;top:0;width:25px;height:400px"></div>' +
+          '</div></div>',
+      ),
+      {
+        a: ['300,0,25,100', '325,0,25,100', '450,0,25,100', '475,0,25,100'],
+        b: ['300,0,25,100', '325,0,25,100', '450,0,25,100', '475,0,25,100'],
+      },
+    ],
+    [
+      inner(
+        50,
+        '<div style="position:relative"><div id="a" style="position:absolute;' +
+          'top:400px;width:25px"><div id="b" style="position:absolute;' +
+          'top:-400px;width:25px;height:400px"></div></div></div>',
+      ),
+      // in columns the flow has none of, which make no row of their own
+      {
+        a: ['100,0,25,0'],
+        b: ['0,0,25,100', '25,0,25,100', '50,0,25,100', '75,0,25,100'],
+      },
+    ],
+    [
+      inner(
+        50,
+        '<div style="position:relative;height:300px">' +
+          ['a', 'b', 'c', 'd']
+            .map(
+              (id, i) =>
+                `<div id="${id}" style="position:absolute;width:10px;` +
+                `top:${(i + 1) * 100}px"></div>`,
+            )
+            .join('') +
+          '<div id="e" style="position:absolute;top:0;width:10px;' +
+          'height:600px"></div></div>',
+      ),
+      {
+        // of no height at the foot of one of the flow's, which it stays in
+        a: ['0,100,10,0'],
+        b: ['25,100,10,0'],
+        c: ['150,100,10,0'],
+        d: ['200,0,10,0'],
+        e: [0, 25, 150, 175, 200, 225].map((x) => `${x},0,10,100`),
+      },
+    ],
+  ] as const) {
+    const el = view(
+      (await render(`<!DOCTYPE html><style>body{margin:0}</style>${html}`))
+        .node,
+    );
+    for (const [id, rects] of Object.entries(want)) {
+      assert.deepStrictEqual(
+        el
+          .elementRects(findById(el.document, id) as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join()),
+        rects,
+        `${id} of ${html}`,
+      );
+    }
+  }
+});
+
+test('what is positioned in an inline box the columns of a vertical-lr flow broke is on its first line or its last', async () => {
+  // WPT's css-position/multicol/vlr-ltr-ltr-in-multicols: the two corners
+  // were on each other's lines
+  const at = (id: string, side: string): string =>
+    `<i id="${id}" style="position:absolute;width:4px;height:4px;` +
+    `inset-block-${side}:0;inset-inline-${side}:0"></i>`;
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0;writing-mode:vertical-lr;' +
+      'font-size:16px;line-height:20px}</style><div style="column-count:2;' +
+      'column-fill:auto;gap:0;block-size:60px;inline-size:160px">' +
+      '<div>x <span id="s" style="position:relative">' +
+      `aaaa bbbb cccc dddd eeee ffff gggg hhhh ${at('a', 'start')}` +
+      `${at('z', 'end')}</span></div></div>`,
+  );
+  const n = view(node);
+  const rects = n.elementRects(findById(n.document, 's') as never)!;
+  const [first, last] = [rects[0], rects[rects.length - 1]];
+  const [a, z] = ['a', 'z'].map((id) =>
+    n.elementRect(findById(n.document, id) as never)!,
+  );
+  const near = (got: number, want: number, what: string): void =>
+    assert.ok(Math.abs(got - want) < 2, `${what}: ${got}, not ${want}`);
+  assert.ok(last.y > first.y + 40, 'its last line is in the second column');
+  near(a.x, first.x, "the first line's start");
+  near(a.y, first.y, "the first line's top");
+  near(z.x + 4, last.x + last.width, "the last line's end");
+  near(z.y + 4, last.y + last.height, "the last line's foot");
+});
+
+test('what is positioned in a block the columns of a vertical-lr flow broke is in the column its place down the block is in', async () => {
+  // the references of WPT's css-break/table/table-row-paint-vlr-rtl and its
+  // kin: the flow is laid out as vertical-rl's and put back across a column
+  // at a time, and a box placed in it after that was cut from the wrong end
+  // of the strip, the first in the last column. The numbers are Chrome's
+  for (const [direction, places] of [
+    [
+      'ltr',
+      {
+        a: [[0, 0, 50, 100]],
+        b: [
+          [60, 100, 40, 100],
+          [0, 200, 70, 100],
+        ],
+        i: [[60, 100, 20, 100]],
+        e: [[60, 300, 30, 40]],
+        s: [[25, 200, 30, 40]],
+      },
+    ],
+    [
+      'rtl',
+      {
+        a: [[0, 300, 50, 100]],
+        b: [
+          [60, 200, 40, 100],
+          [0, 100, 70, 100],
+        ],
+        i: [[60, 200, 20, 100]],
+        e: [[60, 60, 30, 40]],
+        s: [[25, 160, 30, 40]],
+      },
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}#m>div>div{position:absolute}</style>' +
+        `<div id="m" style="writing-mode:vertical-lr;direction:${direction};` +
+        'columns:4;gap:0;column-fill:auto;inline-size:400px;block-size:100px">' +
+        '<div style="position:relative;block-size:400px;inline-size:100%">' +
+        '<div id="a" style="inset-block-start:0;inline-size:100%;' +
+        'block-size:50px"></div>' +
+        '<div id="b" style="inset-block-start:160px;inline-size:100%;' +
+        'block-size:110px"><div id="i" style="block-size:20px"></div></div>' +
+        '<div id="e" style="inset-block-end:10px;inline-size:40px;' +
+        'block-size:30px"></div>' +
+        '<p style="margin:0;block-size:220px"></p>' +
+        '<div id="s" style="inline-size:40px;block-size:30px;' +
+        'margin-block-start:5px"></div></div></div>',
+    );
+    const n = view(node);
+    const [m] = n.elementRects(findById(n.document, 'm') as never)!;
+    for (const [id, rects] of Object.entries(places)) {
+      assert.deepStrictEqual(
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((r) =>
+            [r.x - m.x, r.y - m.y, r.width, r.height].map(Math.round),
+          ),
+        rects,
+        `${direction} ${id}`,
+      );
+    }
+    const e = n.computedStyle(findById(n.document, 'e')!)!;
+    assert.deepStrictEqual(
+      [e.right, e.left],
+      ['10px', '360px'],
+      `${direction}, the insets a page reads`,
+    );
+  }
+});
+
 test('what runs on out of a spanner in a multicol container the columns about it cut goes on in the columns after', async () => {
   // WPT's css-multicol/spanner-fragmentation-004: the spanner's content
   // past its own height is in the strip of the columns about the
