@@ -1863,12 +1863,23 @@ export function settleBars(
     const flow = tree.viewportOverflow;
     const across = viewportAcross(tree) - gutter.left - gutter.right;
     const down = viewportHeight - gutter.bottom;
-    const x =
+    let x =
       flow.x === 'auto' &&
       barNeeded(viewport.overflowsX, document.width, across, drops);
-    const y =
+    let y =
       flow.y === 'auto' &&
       barNeeded(viewport.overflowsY, document.height, down, drops);
+    // each there for the other alone, as a box's are
+    if (
+      drops &&
+      viewport.overflowsX &&
+      viewport.overflowsY &&
+      document.width <= viewportAcross(tree) + 0.5 &&
+      document.height <= viewportHeight + 0.5
+    ) {
+      x = false;
+      y = false;
+    }
     if (x !== viewport.overflowsX || y !== viewport.overflowsY) {
       viewport.overflowsX = x;
       viewport.overflowsY = y;

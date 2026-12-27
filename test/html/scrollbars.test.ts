@@ -270,6 +270,19 @@ test("a container's units count the bar of overflow: auto as its own, and leave 
   );
 });
 
+test("the window's two bars go where each was there for the other alone", async () => {
+  const { el, resize } = await renderScrolled(
+    '<!DOCTYPE html><style>body{margin:0}div{width:390px;height:290px}' +
+      '</style><div></div>',
+    200,
+    300,
+    CLASSIC,
+  );
+  assert.deepEqual(el.viewportBarRoom(), { width: BAR, height: BAR });
+  await resize(300, 400);
+  assert.deepEqual(el.viewportBarRoom(), { width: 0, height: 0 });
+});
+
 test('a ::-webkit-scrollbar says how thick a classic bar is', async () => {
   const { node } = await render(
     '<style>body{margin:0}#s{width:100px;height:100px;overflow:scroll}' +
