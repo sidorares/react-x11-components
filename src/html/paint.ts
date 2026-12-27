@@ -10043,8 +10043,25 @@ function paintColumnPieces(
     }
     // the rules in its gaps, as the whole box has them: the piece's part
     // of them, which leaves none at a break (CSS Gap Decorations 1, 3.6)
-    if (rules) pieceGapRules(ctx, box, piece, rules, options);
+    // — a multicol container's as far across as its columns go, which its
+    // content may run on past its sides in (WPT's css-multicol/
+    // multicol-rule-nested-balancing-004)
+    const wide = box.style.columns && !box.style.grid;
+    if (rules && !wide) pieceGapRules(ctx, box, piece, rules, options);
     ctx.restore();
+    if (rules && wide) {
+      const from = Math.floor(Math.min(piece.x, box.boundsX) + options.originX);
+      const to = Math.ceil(
+        Math.max(piece.x + piece.width, box.boundsX + box.boundsWidth) +
+          options.originX,
+      );
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(from, top - over, to - from, bottom - top + over + under);
+      ctx.clip();
+      pieceGapRules(ctx, box, piece, rules, options);
+      ctx.restore();
+    }
   }
 }
 
@@ -19050,8 +19067,27 @@ function paintPartBackgrounds(
       // in each as its own piece in that column stands, or as the whole
       // part where it has none there
       const cellPieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
+      // where the cell was laid out: a transform of the cell, or of its row,
+      // moves the cell and not the background of what holds it (CSS
+      // Transforms 1, 3; WPT's tr-transform-and-will-change)
+      let [dx, dy] = translationOf(box);
+      const row = grid.rows[cell.row];
+      if (row && part !== row) {
+        const [rx, ry] = translationOf(row);
+        dx += rx;
+        dy += ry;
+      }
       for (const cp of cellPieces ?? [null]) {
-        const rect = cp ?? box;
+        const from = cp ?? box;
+        const rect =
+          dx || dy
+            ? {
+                x: from.x - dx,
+                y: from.y - dy,
+                width: from.width,
+                height: from.height,
+              }
+            : from;
         let placed = at;
         if (columns && stacked) {
           // a column is laid out nowhere, and has no piece to go by: its

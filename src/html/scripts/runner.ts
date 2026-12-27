@@ -1358,7 +1358,8 @@ export class ScriptRunner {
       worker && this.host.csp.policies.length
         ? {
             ...request,
-            // each request a redirect makes, before it is sent
+            // each request a redirect makes, before it is sent, and to what
+            // the request itself is held to
             nextHop: (url) => {
               const upgraded = this.host.csp.upgrade(url);
               return this.host.csp.request(
@@ -1366,7 +1367,9 @@ export class ScriptRunner {
                 null,
                 [upgraded],
               )
-                ? upgraded
+                ? request.nextHop
+                  ? request.nextHop(upgraded)
+                  : upgraded
                 : null;
             },
           }
@@ -1407,7 +1410,8 @@ export class ScriptRunner {
         },
         {
           name: request.url,
-          initiatorType: request.mode === 'cors' ? 'script' : 'other',
+          initiatorType:
+            request.module || request.mode === 'cors' ? 'script' : 'other',
           mode: request.mode === 'cors' ? 'cors' : 'same-origin',
         },
       );
@@ -2158,6 +2162,16 @@ export class ScriptRunner {
       this._loaded = false;
     }
     if (this._loaded) this._complete();
+    // a frame's `load` is what a page listens to it from, and one told a
+    // window's frame late comes after what its document has posted by then,
+    // which nobody hears (WPT's clients-get-client-types). A task of its
+    // own, after what its scripts posted as they ran, which a browser's page
+    // hears first (WPT's form-submit-cross-frame)
+    else if (this._link) {
+      setTimeout(() => {
+        if (!this._disposed && !this._loaded) this._options.handle.loadSoon?.();
+      }, 0);
+    }
   }
 
   /**
@@ -2525,16 +2539,30 @@ export class ScriptRunner {
    * theirs. A WebTransport session is no such connection: it ends as the
    * document is frozen (`_freezeAll`).
    */
-  salvageable(): boolean {
+  salvageable(
+    /** As its `pagehide` is yet to be told, which may close the WebSockets
+     *  it has open: they are asked about after it. */
+    hiding = false,
+  ): boolean {
     if (this._disposed || this._ready !== 'complete') return false;
-    if (this.host.connected) return false;
+    if (hiding ? this.host.heldBeside : this.host.connected) return false;
     // a window another reaches stays where it can be reached, as Chrome
     // keeps such a page out of its cache
     if ((this.slot?.group.slots.size ?? 0) > 1) return false;
     for (const seat of this._seats.values()) {
-      if (!seat.runner.salvageable()) return false;
+      if (!seat.runner.salvageable(hiding)) return false;
     }
     return true;
+  }
+
+  /** Whether this document or a frame's in a realm of its own has a
+   *  WebSocket open. */
+  private _socketsOpen(): boolean {
+    if (this.host.socketsOpen) return true;
+    for (const seat of this._seats.values()) {
+      if (seat.runner._socketsOpen()) return true;
+    }
+    return false;
   }
 
   /**
@@ -2543,14 +2571,22 @@ export class ScriptRunner {
    * (`pagehide`, `persisted` true), its frames' documents with it, and then
    * nothing of its runs — no task, timer or message — until it is shown
    * again (`reactivate`) or let go (`dispose`, which tells it nothing
-   * more). Whether it went in.
+   * more). Whether it went in. One that leaves a WebSocket open past its
+   * `pagehide` does not: HTML's unloading document cleanup steps run after
+   * it, and a socket they close takes the document with it, which hears no
+   * `unload` (7.4.2.4, "unload a document").
    */
   freeze(swap: PageSwap | null = null): boolean {
     if (this._disposed || this.engine.frozen) return false;
-    if (!this.salvageable()) return false;
+    if (!this.salvageable(true)) return false;
     for (const seat of this._seats.values()) seat.runner._hideAll();
     this.engine.call('__freeze', swap ? [swap] : null);
+    const held = this._socketsOpen();
     this._freezeAll();
+    if (held) {
+      this.dispose();
+      return false;
+    }
     return true;
   }
 

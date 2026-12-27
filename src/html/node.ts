@@ -499,6 +499,7 @@ import {
   containingParent,
   REPEATED,
   stripArea,
+  holdsSpanner,
   stripSize,
 } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
@@ -665,6 +666,7 @@ import {
   fontOf,
   TURNS_RTL,
   uncutLine,
+  caretBlocks,
 } from './layout/inline.js';
 import type { DocumentRun, FontsLike } from './layout/inline.js';
 import type { SvgMeasure } from './scripts/svg-geometry.js';
@@ -4283,6 +4285,28 @@ export class HtmlViewNode extends Node {
       this._stale !== Stale.Nothing;
     if (held) this._loadedOf = null;
     return held;
+  }
+
+  /**
+   * The layout the document's scripts left owed is made now, where it is all
+   * its `load` waits for: `load` is told from a layout, and one left to the
+   * window's next frame tells it up to a frame late, where a browser's waits
+   * for no rendering. Nothing where a sheet, an image or a face is on its
+   * way, whose arrival lays out again.
+   */
+  loadSoon(): void {
+    if (
+      this.destroyed ||
+      !this._source.complete ||
+      this._loadedOf === this._source.document ||
+      this._resources.pending > 0 ||
+      this._svgRastersWaiting > 0 ||
+      this._webFonts.loading ||
+      this._stale === Stale.Nothing
+    ) {
+      return;
+    }
+    this._prepare(this.abs.width);
   }
 
   parserResume(script: Element): void {
@@ -8827,6 +8851,10 @@ export class HtmlViewNode extends Node {
           this._forgetOwed = null;
         } else {
           this._forgetMade();
+          // a caret a page's script put before there were boxes, in the
+          // block it is in now that there are
+          if (!this._caretBlock && this._caretPoint)
+            this._caretBlockMoved(true);
           result = layoutDocument(
             this._tree,
             this._layoutFonts(),
@@ -13318,6 +13346,7 @@ export class HtmlViewNode extends Node {
    *  the blink's rate: drawn at once, the blink starting again from there,
    *  as a browser's starts again at every key. */
   private _caretMoved(): void {
+    this._caretBlockMoved();
     this._caretOn = true;
     caretClock.disarm(this._caretTimer);
     this._caretTimer = null;
@@ -13335,17 +13364,61 @@ export class HtmlViewNode extends Node {
     this._repaintCaret();
   }
 
+  /** The element of the block whose lines the caret is in (`caretBlocks`). */
+  private _caretBlock: Element | null = null;
+
+  /**
+   * The caret came to another block, or left one: a block's lines are cut
+   * for an ellipsis only while the caret is in none of them, so both are
+   * laid out again where `text-overflow` cuts them. Whether the window has
+   * the keyboard is no part of it, which would lay a line out again each
+   * time the user looked at another window. `laying` where the document is
+   * about to be laid out as it is.
+   */
+  private _caretBlockMoved(laying = false): void {
+    const tree = this._tree;
+    let to: Element | null = null;
+    if (tree && this._caretHeld()) {
+      for (let at = caretElement(this._caretPoint!); at && !to;) {
+        const box = this._boxOf(tree, at);
+        if (box && box.kind !== 'inline') to = at;
+        const up: ParentNode | null = at.parent;
+        at = isElement(up) ? up : null;
+      }
+    }
+    const was = this._caretBlock;
+    if (was === to) return;
+    this._caretBlock = to;
+    if (was) caretBlocks.set(was, false);
+    if (to) caretBlocks.set(to, true);
+    let cut = false;
+    for (const el of [was, to]) {
+      const box = tree && el ? this._boxOf(tree, el) : null;
+      if (box?.style.textOverflow !== 'ellipsis') continue;
+      forgetSizes(box);
+      cut = true;
+    }
+    if (cut && !laying) this._invalidate(Stale.Layout);
+  }
+
   /**
    * Whether the caret is drawn, blink apart: the window has the keyboard,
-   * the focus is on an editing host (HTML 6.8.1), and the selection is
-   * collapsed in it, where its content is editable — not in a part of it
-   * `contenteditable="false"` takes out.
+   * and the caret is in what the user edits (`_caretHeld`).
    */
   private _caretShown(): boolean {
+    return this._props().windowFocused !== false && this._caretHeld();
+  }
+
+  /**
+   * Whether the user is editing at the caret: the focus is on an editing
+   * host (HTML 6.8.1), and the selection is collapsed in it, where its
+   * content is editable — not in a part of it `contenteditable="false"`
+   * takes out.
+   */
+  private _caretHeld(): boolean {
     const point = this._caretPoint;
     const host = this._focus.element;
-    if (!point || !host || this._props().windowFocused === false) return false;
-    if (!isEditingHost(host)) return false;
+    if (!point || !host || !isEditingHost(host)) return false;
     const el = caretElement(point);
     if (!el || !isEditable(el)) return false;
     for (let at: Element | null = el; at;) {
@@ -32301,6 +32374,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.fontSize !== q.fontSize ||
       p.colorScheme !== q.colorScheme ||
       p.accent !== q.accent ||
+      p.caret !== q.caret ||
       p.cursor !== q.cursor ||
       p.passedOver !== q.passedOver ||
       p.textAlign !== q.textAlign ||
@@ -36111,6 +36185,8 @@ const INK_REACH = new Set([
   'outlineStyle',
   'outlineWidth',
   'outlineOffset',
+  // what a page reads of the three, which draws nothing
+  'outlineRead',
 ]);
 
 /** What transforms a box: it moves, turns or scales where it is, and
@@ -36638,7 +36714,10 @@ function askedIn<T>(box: Box, style: ComputedStyle, ask: (box: Box) => T): T {
 /** Whether a box is the containing block of the fixed boxes in it, or of
  *  the absolute ones, in one of two styles and not the other, and holds one
  *  that would be placed against it in one and not the other
- *  (`positionedIn`): what a build places against another box. */
+ *  (`positionedIn`): what a build places against another box. Or holds one
+ *  that spans the columns it is in, which a box fixed boxes are placed
+ *  against keeps in its column (`isSpanner`; WPT's css-multicol/
+ *  ancestor-toggle-spanner-001). */
 function containerMoves(
   tree: BoxTree,
   box: Box,
@@ -36649,7 +36728,7 @@ function containerMoves(
     const ask = (b: Box) => containsOutOfFlow(b, fixed);
     if (
       askedIn(box, was, ask) !== askedIn(box, now, ask) &&
-      positionedIn(tree, box, fixed)
+      (positionedIn(tree, box, fixed) || (fixed && holdsSpanner(box)))
     ) {
       return true;
     }
