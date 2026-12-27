@@ -182,6 +182,37 @@ async function enableJspi(): Promise<void> {
 await enableJspi();
 
 /**
+ * V8 keeps what an indirect `eval` and the `Function` constructors compile by
+ * its text and nothing else, whichever context asks, and what the text's own
+ * `import()` asks goes with it: the second document to compile a text was
+ * handed the first's, whose modules run in the first document's realm, under
+ * its URL and its policies, whatever the origins of the two; and where that
+ * document was gone the import never settled. Two scripts of one document
+ * shared one the same way, and so a base URL and a nonce. No callback can say
+ * which context asked, and a page's `eval` cannot be wrapped and stay a direct
+ * one, so the cache is turned off.
+ *
+ * **It is a flag of the whole process's**, the application's own code
+ * included, and set only here, as the engine loads for the first document that
+ * runs scripts: importing the package, or `<Html>`, sets nothing. What it costs
+ * is a compile where one text is evaluated again, some 3µs for a short one. A
+ * worker's thread is an isolate of its own, which shares no cache with its
+ * page. Bun's JavaScriptCore keeps none, and is left alone.
+ */
+async function keepCompiledApart(): Promise<void> {
+  if (isBun()) return;
+  try {
+    const v8 = await nodeModule<{ setFlagsFromString(flags: string): void }>(
+      'v8',
+    );
+    v8.setFlagsFromString('--no-compilation-cache');
+  } catch {
+    // a runtime with no such flag has no such cache to turn off
+  }
+}
+await keepCompiledApart();
+
+/**
  * The scheduling state a page's task runs with, carried to what descends
  * from it through the page's promises (Prioritized Task Scheduling, the
  * patches to HostMakeJobCallback and HostCallJobCallback): the state the
@@ -315,6 +346,9 @@ interface PageModule {
   readonly status: string;
   /** What it failed with, once its `status` is `errored`. */
   readonly error?: unknown;
+  /** Whether it, or a module it imports, has a top-level `await`: Node 24.9
+   *  and later say so. */
+  hasAsyncGraph?(): boolean;
   /** What `import()` hands a page: its exports. */
   readonly namespace: object;
   link(
@@ -1250,7 +1284,14 @@ export class ScriptEngine {
       return done('failed');
     }
     if (this._disposed) return done('failed');
-    return done(this._evaluate(root) ? 'ran' : 'failed');
+    const ran = this._evaluate(root);
+    // a worker's that threw, or that waits at a top-level `await`, where the
+    // runtime can say so: a service worker with either is not started
+    // (Service Workers 1, "Run Service Worker", step 14)
+    if (quiet && (root.status === 'errored' || root.hasAsyncGraph?.())) {
+      return done('failed');
+    }
+    return done(ran ? 'ran' : 'failed');
   }
 
   /** Inline modules compiled as they were prepared (`prepareInline`), by

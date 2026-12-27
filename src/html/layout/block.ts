@@ -183,6 +183,7 @@ import {
 } from './multicol.js';
 import type { Columns, SpannedRows } from './multicol.js';
 import {
+  END_TRIMMED,
   BOX_RAISES,
   Box,
   CUE_BOXES,
@@ -239,6 +240,7 @@ import {
   CUT_LINES,
   caretX,
   blockIndent,
+  blockIndents,
   cutByEngine,
   emptyLinePoint,
   EMPTY_BASE_BASELINES,
@@ -1004,7 +1006,7 @@ function escapes(tree: BoxTree): boolean {
     if (!heldBack(tree, box)) continue;
     if (box.style.position === 'fixed' || box.topLayer) return true;
     if (box.style.top === AUTO && box.style.bottom === AUTO) continue;
-    const containing = containingBlockFor(box);
+    const containing = placedAround(box);
     if (containing && !heldBack(tree, containing)) return true;
   }
   return false;
@@ -1562,7 +1564,7 @@ function noteBlockers(
         !box.topLayer &&
         box.style.position !== 'fixed' &&
         !placedByAnchor(box.style)
-          ? containingBlockFor(box)
+          ? placedAround(box)
           : null;
       if (!placed || !movesWithFlow(box, containing)) {
         let at: Box | null = box;
@@ -2022,7 +2024,7 @@ function escapingHolders(tree: BoxTree): Set<Box> {
     if (!fixed && box.style.top === AUTO && box.style.bottom === AUTO) {
       continue;
     }
-    const containing = fixed ? null : containingBlockFor(box);
+    const containing = fixed ? null : placedAround(box);
     for (let at = box.parent; at && at !== containing; at = at.parent) {
       if (holders.has(at)) break;
       holders.add(at);
@@ -2500,21 +2502,34 @@ function layoutDocumentPass(
   let turned = tree.vertical && !root.el;
   const inTurn = (box: Box): boolean =>
     framed.any && inFrame(box) && (turned = true);
+  // And one drawn through a matrix, its own or that of a box around it, is
+  // where that puts it and as large, which its place in the layout is not:
+  // a drawing 2,384px wide in a box scaled to a third made the page scroll
+  // across all of it (WPT's svg/text/reftests/transform-dynamic-change).
+  // Asked only where it would reach past the rest as it was laid out
+  const inMatrix = (box: Box): boolean => underMatrix(box) && (turned = true);
   for (const box of ctx.keptPositioned ?? []) {
     if (box.style.position === 'fixed' || clipsFor(box, root).length) continue;
     if (inkOnly(box) || atViewport(box) || inTurn(box)) continue;
-    bottom = Math.max(bottom, OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height);
+    const foot = OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height;
+    if (foot > bottom && inMatrix(box)) continue;
+    bottom = Math.max(bottom, foot);
   }
   for (const { box } of ctx.positioned) {
     if (box.style.position === 'fixed') continue;
     if (clipsFor(box, root).length || inkOnly(box) || atViewport(box)) continue;
     if (inTurn(box)) continue;
-    positionedRight = Math.max(positionedRight, box.x + box.width);
+    const foot = OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height;
+    const right = box.x + box.width;
+    if ((foot > bottom || right > viewportWidth + 0.5) && inMatrix(box)) {
+      continue;
+    }
+    positionedRight = Math.max(positionedRight, right);
     // and what it holds, where it does not clip it: a page set in an
     // absolute wrapper 497px tall runs on below it, and the document with
     // it — design 094 was a window tall and no taller, its text past the
     // end of the scroll
-    bottom = Math.max(bottom, OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height);
+    bottom = Math.max(bottom, foot);
   }
   // and what a frame holds past its foot: what the frame a vertical root
   // element turns holds, which the root, filling the viewport's height,
@@ -2554,6 +2569,15 @@ function layoutDocumentPass(
     readsViewportHeight: ctx.under.read || !!tree.classicBars?.viewport,
     partial: (aside?.size ?? 0) > 0,
   };
+}
+
+/** Whether a box is drawn through a matrix, its own or that of a box around
+ *  it, which holds all that is positioned in it. */
+function underMatrix(box: Box): boolean {
+  for (let at: Box | null = box; at; at = at.parent) {
+    if (drawnThrough(at.style)) return true;
+  }
+  return false;
 }
 
 /** How far across a box reaches, its border box or what it inks. */
@@ -2728,6 +2752,8 @@ export function layoutApart(
     const now = OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height;
     if (old === now) continue;
     if (!(old < was.height)) return null;
+    // where a matrix draws it is measured with the document (`inMatrix`)
+    if (now > height && underMatrix(box)) return null;
     height = Math.max(height, now);
   }
   // and its width, which a box laid out alone moves only where it reached
@@ -3109,13 +3135,37 @@ function absorbInto(at: Box, width: number, margin: MarginStrut): MarginStrut {
   return margin;
 }
 
+/** Whether the edge a box's blocks start from is its frame's bottom: in a
+ *  `vertical-lr` flow, which is laid out as `vertical-rl` and put back across
+ *  (`reflectFrame`). Its blocks' margins are laid out the other way round for
+ *  that (`REFLECTED_MARGINS`), and a box's own border and padding are not. */
+function startsAtBottom(box: Box): boolean {
+  return (
+    framed.any && box.style.writingMode === 'vertical-lr' && putBackAcross(box)
+  );
+}
+
+/** A box's border and padding between its block-start edge and its first
+ *  child, which keep the two margins there apart (CSS 2.1 8.3.1). */
+function startEdge(box: Box): number {
+  return startsAtBottom(box)
+    ? box.borderBottom + box.padBottom
+    : box.borderTop + box.padTop;
+}
+
+/** And between its last child and its block-end edge. */
+function endEdge(box: Box): number {
+  return startsAtBottom(box)
+    ? box.borderTop + box.padTop
+    : box.borderBottom + box.padBottom;
+}
+
 /** Whether a box's top margin adjoins its first child's: a block, with no
  *  border or padding at the top and no formatting context of its own. */
 function topOpen(box: Box): boolean {
   return (
     box.kind === 'block' &&
-    box.borderTop === 0 &&
-    box.padTop === 0 &&
+    startEdge(box) === 0 &&
     !establishesBFC(box) &&
     // a box that trims its start lets no margin through its top: what
     // would collapse up through it is trimmed to none (CSS Box 4, 3.3)
@@ -3130,8 +3180,7 @@ function topOpen(box: Box): boolean {
 function bottomOpen(box: Box): boolean {
   const { height, minHeight, aspectRatio } = box.style;
   return (
-    box.borderBottom === 0 &&
-    box.padBottom === 0 &&
+    endEdge(box) === 0 &&
     !box.marker &&
     (height === 0 ||
       (height === AUTO &&
@@ -3895,8 +3944,7 @@ function layoutChildren(
   if (
     !first &&
     !cleared &&
-    !box.borderBottom &&
-    !box.padBottom &&
+    endEdge(box) === 0 &&
     specifiedHeight(box) === null &&
     !establishesBFC(box)
   ) {
@@ -4161,6 +4209,9 @@ function layoutInlineContent(
     originX: contentLeft,
     scale: ctx.scale,
     firstLined: firstLine !== null,
+    // and not in a document laid out a few pixels wide, which is core asking
+    // how narrow it can be
+    cutsInNoRoom: !ctx.probing && ctx.viewportWidth > box.style.fontSize * 2,
     clipText: ctx.clipText,
     firstStrut: MARKER_ROOM.get(box),
     floatBoxes: floated
@@ -4592,12 +4643,14 @@ function setsFonts(line: ComputedStyle, block: ComputedStyle): boolean {
   return (
     line.fontFamily !== block.fontFamily ||
     line.fontSize !== block.fontSize ||
+    line.textSize !== block.textSize ||
     line.fontWeight !== block.fontWeight ||
     line.fontStyle !== block.fontStyle ||
     line.fontStretch !== block.fontStretch ||
     line.lineHeight !== block.lineHeight ||
     line.lineHeightIsLength !== block.lineHeightIsLength ||
     line.letterSpacing !== block.letterSpacing ||
+    line.wordSpacing !== block.wordSpacing ||
     line.fontVariantCaps !== block.fontVariantCaps ||
     line.fontVariantNumeric !== block.fontVariantNumeric ||
     line.fontVariantLigatures !== block.fontVariantLigatures ||
@@ -5867,9 +5920,17 @@ function layoutBoxAt(
     ];
     height = Math.max(height, line);
   }
-  // its first and last lines trimmed to their text (CSS Inline 3, 5.1)
-  if (box.style.textBoxTrim !== 'none' && rows === null && !columns) {
-    if (ctx.fonts) height = trimTextBox(box, height, ctx.fonts);
+  // its first and last lines trimmed to their text (CSS Inline 3, 5.1), a
+  // multicol container's as its columns are filled (`trimmedColumns`), but
+  // for one a spanner breaks into rows: its first line and its last, on a
+  // spanner or in a column (WPT's text-box-trim-multicol-013)
+  let trimmed = 0;
+  if (box.style.textBoxTrim !== 'none' && (!columns || rows !== null)) {
+    if (ctx.fonts) {
+      const whole = height;
+      height = trimTextBox(box, height, ctx.fonts);
+      trimmed = whole - height;
+    }
   }
   // A box that establishes a formatting context contains its own floats, so
   // it has to be at least as tall as they are. One that does not, does not —
@@ -5887,7 +5948,7 @@ function layoutBoxAt(
           floats.bottom === -Infinity ? 0 : floats.bottom - box.contentY,
         )
       : height;
-  if (rows !== null) finishHeight(box, rows);
+  if (rows !== null) finishHeight(box, rows - trimmed);
   else if (columns) {
     finishHeight(
       box,
@@ -7138,11 +7199,10 @@ function trimmedMarkerAscent(
 }
 
 /** The first line box anywhere under a box, in layout order. */
-/** The lines a box trimmed at their start or end (`trimTextBox`): a box
- *  trims a line no box in it trimmed already, since the innermost trim
- *  wins (CSS Inline 3, 5.1). */
+/** The lines a box trimmed at their start (`trimTextBox`), as `END_TRIMMED`
+ *  has the ones trimmed at their end: a box trims a line no box in it
+ *  trimmed already, since the innermost trim wins (CSS Inline 3, 5.1). */
 const START_TRIMMED = new WeakSet<LineBox>();
-const END_TRIMMED = new WeakSet<LineBox>();
 
 /**
  * `text-box-trim` (CSS Inline 3, 5.1): a block container's first formatted
@@ -7164,7 +7224,7 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
       const { line, holder, path } = found;
       // in the font `::first-line` gives the line, where it gives one
       const style = firstLineOf(holder) ?? holder.style;
-      const by = line.baseline - edgeMetric(fonts, style, true);
+      const by = roomPast(fonts, line, style, !startsUnder(holder));
       if (by) {
         moveContent(box, -by);
         for (const between of path) {
@@ -7178,10 +7238,9 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
   if (trim !== 'trim-start') {
     const found = edgeLine(box, true);
     if (found && !END_TRIMMED.has(found.line)) {
-      END_TRIMMED.add(found.line);
       const { line, holder, path } = found;
-      const by =
-        line.height - line.baseline - edgeMetric(fonts, holder.style, false);
+      const by = roomPast(fonts, line, holder.style, startsUnder(holder));
+      END_TRIMMED.set(line, by);
       if (by) {
         for (const between of path) between.height -= by;
         height -= by;
@@ -7216,9 +7275,30 @@ export function columnLineTrim(
   end: boolean,
 ): number {
   if ((end ? END_TRIMMED : START_TRIMMED).has(line)) return 0;
-  return end
-    ? line.height - line.baseline - edgeMetric(fonts, block.style, false)
-    : line.baseline - edgeMetric(fonts, block.style, true);
+  return roomPast(fonts, line, block.style, end === startsUnder(block));
+}
+
+/** The room a line has past the edge `text-box-edge` names, on its over side
+ *  or its under one. */
+function roomPast(
+  fonts: FontsLike,
+  line: LineBox,
+  style: ComputedStyle,
+  over: boolean,
+): number {
+  const metric = edgeMetric(fonts, style, over);
+  return over ? line.baseline - metric : line.height - line.baseline - metric;
+}
+
+/** Whether a block's lines stack from their under side: in `vertical-lr`,
+ *  whose lines have their over side at the right as `vertical-rl`'s do and
+ *  go on to the right from there (CSS Writing Modes 4, 6.3). Its frame lays
+ *  them out top to bottom as any and is put back across after
+ *  (`reflectFrame`), each line whole. */
+function startsUnder(block: Box): boolean {
+  return (
+    framed.any && block.style.writingMode === 'vertical-lr' && inFrame(block)
+  );
 }
 
 /** A block container's first formatted line, which its `text-box-trim`
@@ -7312,9 +7392,7 @@ function edgeLine(
     if (
       !next ||
       next.kind !== 'block' ||
-      (end
-        ? next.borderBottom || next.padBottom
-        : next.borderTop || next.padTop) ||
+      (end ? endEdge(next) : startEdge(next)) !== 0 ||
       specifiedHeight(next) !== null ||
       next.style.minHeight !== AUTO
     ) {
@@ -7911,9 +7989,8 @@ export function stretchHeight(box: Box): number | null {
     box.kind !== 'replaced' &&
     !isInlineLevel(box) &&
     !establishesBFC(parent);
-  const top = inFlow && !parent.borderTop && !parent.padTop ? 0 : box.marginTop;
-  const bottom =
-    inFlow && !parent.borderBottom && !parent.padBottom ? 0 : box.marginBottom;
+  const top = inFlow && startEdge(parent) === 0 ? 0 : box.marginTop;
+  const bottom = inFlow && endEdge(parent) === 0 ? 0 : box.marginBottom;
   return Math.max(box.verticalExtra, base - top - bottom);
 }
 
@@ -10957,7 +11034,7 @@ export function intrinsicWidth(
     return (
       intrinsicContained(box, 'width') ??
       (box.style.grid ? GRID_TRACKS.get(box)?.empty?.width : undefined) ??
-      columnsWide(box, 0)
+      columnsWide(box, 0, Number.isFinite(box.width))
     );
   }
   // a formula wraps nowhere, so it is as wide at its narrowest as at its
@@ -11032,6 +11109,7 @@ export function intrinsicWidth(
     // width, as does a row of them beside no line
     const fonts = narrowest?.fonts;
     const whole = box.style.whiteSpace === 'nowrap';
+    let indents: ReturnType<typeof blockIndents> | undefined;
     for (const line of lines) {
       let width = (fonts ? uncutLine(line, fonts, whole) : null) ?? line.width;
       // what is on a line at a percentage gave up width to it with no
@@ -11048,6 +11126,41 @@ export function intrinsicWidth(
         width = whole
           ? width + Math.max(0, least - laid)
           : Math.max(width, least);
+      }
+      // a negative margin after a box takes back what the line is wide by,
+      // and at its widest a box is no less than at its narrowest, which that
+      // box makes it (CSS Sizing 3, 5.1; csswg-drafts#12076; WPT's
+      // min-content-le-max-content.tentative) — but where the line does not
+      // wrap, which is one width at either. What starts the line has its
+      // `text-indent` there too, and what wraps to a line of its own only the
+      // one `hanging` gives it
+      if (!narrowest && !whole && box.style.whiteSpace !== 'pre') {
+        for (const [i, { box: atomic, before }] of line.atomics.entries()) {
+          indents ??= blockIndents(box, NaN);
+          const starts = i === 0 && before === 0;
+          const lead = !starts
+            ? indents.soft
+            : line === lines[0]
+              ? indents.first
+              : indents.forced;
+          const laid =
+            atomic.width + atomic.marginLeft + atomic.marginRight + lead;
+          if (laid <= width) continue;
+          const { width: own } = atomic.style;
+          if (
+            typeof own === 'number' ||
+            (own === AUTO && atomic.kind === 'replaced')
+          ) {
+            width = laid;
+          } else if (atWidest) {
+            width = Math.max(
+              width,
+              itemAtNarrowest(atomic, false, atWidest, () =>
+                narrowestOf(atomic, atWidest),
+              )! + lead,
+            );
+          }
+        }
       }
       widest = Math.max(widest, width + (line.floats ?? 0));
     }
@@ -13774,6 +13887,16 @@ function positionedContaining(
   // Fragmentation 3; CSS Anchor Positioning 1, 2)
   const strip = inColumns(box, containing);
   if (strip) return stripPadding(containing, strip);
+  // around the root of an orthogonal flow, where that contains nothing
+  const root = heldByTurn(box, containing);
+  const outer = root && containingBlockFor(root);
+  if (outer) {
+    return frameRectOf(
+      containing,
+      positionedContaining(root, outer, ctx, false),
+      frameTurn(containing),
+    );
+  }
   const local =
     (grid ? gridArea(box, containing, ctx) : null) ??
     viewportInRootFrame(box, containing, ctx) ??
@@ -15461,6 +15584,10 @@ function brokenContainingBlock(
     while (block && block.kind === 'inline') block = block.parent;
     const out: CbRect[] = [];
     for (const line of block?.lines ?? []) {
+      // nor is one on a phantom line, which an empty piece has where its box
+      // is laid out apart (`laidApart`): measured by its font, it started an
+      // ascent above the line (WPT's out-of-flow-in-multicolumn-089)
+      if (!line.height && phantom(piece)) continue;
       const span = spanOn(line, piece);
       if (!span) continue;
       const [top, bottom] = fragmentRow(line, piece, face, false);
@@ -16030,6 +16157,39 @@ function containingBlockFor(box: Box): Box | null {
 }
 
 /**
+ * The root of the orthogonal flow whose frame holds an absolute box, where
+ * it is the frame's turn alone that does: a turn is a transform, and a
+ * writing mode makes no containing block, so one no positioned box is around
+ * in the flow is placed against what is around its root (CSS 2.1 10.1). The
+ * box is still the frame's to draw and to clip. Null for any other box, and
+ * in the root element's frame, which stands for the initial containing block
+ * (`rootElementFrame`).
+ */
+function heldByTurn(box: Box, containing: Box): Box | null {
+  if (!framed.any || box.style.position === 'fixed' || box.topLayer) {
+    return null;
+  }
+  const root = FRAME_ROOTS.get(containing);
+  if (!root || rootElementFrame(containing) || containsOutOfFlow(root, false)) {
+    return null;
+  }
+  return root;
+}
+
+/** The box an absolute box is placed against (`positionedContaining`),
+ *  which a frame it is held by for its turn alone is not (`heldByTurn`). */
+function placedAround(box: Box): Box | null {
+  let containing = containingBlockFor(box);
+  for (let at = box; containing;) {
+    const root = heldByTurn(at, containing);
+    if (!root) break;
+    at = root;
+    containing = containingBlockFor(root);
+  }
+  return containing;
+}
+
+/**
  * Whether a box is the containing block of the boxes in it positioned out
  * of the flow: of the fixed ones (`fixed`), or of the absolute ones. A
  * fixed box's is the viewport, whatever is positioned around it — but a
@@ -16515,12 +16675,24 @@ export function isInlineLevel(box: Box): boolean {
 export function establishesBFC(box: Box): boolean {
   const style = box.style;
   if (scrolls(style)) return true;
-  if (style.flowRoot) return true;
+  // but for an `inline list-item`, an inline box (`isItemStyle`)
+  if (style.flowRoot && style.display !== 'inline') return true;
   // the root of a flow in another writing mode (CSS Writing Modes 4, 3.1),
   // and its frame, which is what is inside it: a margin of the flow's that
   // reached the frame's edge hung out of it, past the root's padding, and
   // the root came to a margin less than its blocks
   if (framed.any && (FRAMES.has(box) || FRAME_ROOTS.has(box))) return true;
+  // and so is one in another vertical mode, which is no orthogonal flow:
+  // a `sideways-lr` block in a `vertical-lr` one goes beside a float in it
+  // (WPT's slr-alongside-vlr-floats)
+  if (
+    framed.any &&
+    box.parent !== null &&
+    box.kind === 'block' &&
+    style.writingMode !== box.parent.style.writingMode
+  ) {
+    return true;
+  }
   // layout and paint containment make an independent formatting context,
   // and so does being a size container (CSS Conditional 5, 3.1), where
   // its containment applies
