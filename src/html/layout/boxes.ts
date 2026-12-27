@@ -132,6 +132,7 @@ import type {
   Gradient,
   GradientImage,
 } from '../css/style.js';
+import { transitionsHold } from '../css/timeline.js';
 import type { FilterFunction } from '../css/filter.js';
 import type { GridLines } from './grid-lines.js';
 
@@ -570,6 +571,7 @@ export class Box {
     | 'scroll-marker-group'
     | 'scroll-button'
     | 'details-content'
+    | 'default-summary'
     | 'view-transition'
     | 'checkmark'
     | 'picker-icon'
@@ -1223,6 +1225,9 @@ export const DRAWING_SCALE = new WeakMap<Box, number>();
  *  page's ever sees one. */
 export const PICKER_SCROLLS = new WeakMap<Box, Element>();
 const PICKER_ELEMENTS = new WeakMap<Element, Element>();
+/** The customizable selects whose picker the last build drew in the top
+ *  layer. */
+const PICKERS_ON_TOP = new WeakSet<Element>();
 
 /** The element a pseudo-element's box is generated from, which has no
  *  element of its own (`Box.pseudo`): whose the images its styles name are,
@@ -5490,6 +5495,7 @@ class Builder {
         onlyColumns,
       );
     }
+    if (held && !summarised) this._defaultSummary(owner!, into, parentStyle);
     if (held?.length) {
       this._detailsContent(owner!, held, into, parentStyle, inFlex);
     }
@@ -5650,6 +5656,37 @@ class Builder {
     this._endLine();
     this._ws = 'start';
     this._textNode(label, box, style, group);
+    this._endLine();
+    this._ws = 'start';
+  }
+
+  /**
+   * The summary of a `<details>` with none of its own: "Details" after a
+   * disclosure triangle, the user agent's to provide (HTML 4.11.1 and
+   * 15.5.4). It is no element's: a press on it is found by its box
+   * (`pseudoAtPoint`), and a key at its details, which takes the focus for
+   * it (`focusableElement`).
+   */
+  private _defaultSummary(
+    details: Element,
+    into: Box,
+    detailsStyle: ComputedStyle,
+  ): void {
+    const style = inherit(detailsStyle, this._options.cascade.initial);
+    style.display = 'block';
+    const box = new Box('block', null, style);
+    box.pseudo = 'default-summary';
+    GENERATED_FROM.set(box, details);
+    into.append(box);
+    this._endLine();
+    this._ws = 'start';
+    const mark =
+      attr(details, 'open') !== undefined
+        ? '\u25be'
+        : style.direction === 'rtl'
+          ? '\u25c2'
+          : '\u25b8';
+    this._textNode(`${mark} Details`, box, style, details);
     this._endLine();
     this._ws = 'start';
   }
@@ -6012,7 +6049,9 @@ class Builder {
         (kind === 'flex' && style.grid && !subgridsIn(style, into)) ||
         // and a flex box, whose frame is the flex box as a grid's is
         (kind === 'flex' && !style.grid)) &&
-      flowModeAround(into) === 'horizontal-tb'
+      // or in the top layer, which is in the page's axes whatever flow its
+      // element is in (`makeFrame`)
+      (style.overlay === 'auto' || flowModeAround(into) === 'horizontal-tb')
     ) {
       this._orthogonal.push(box);
     } else if (
@@ -6297,6 +6336,15 @@ class Builder {
         this._children(el, box, style, childInFlex, el, key);
       }
       this._pseudo(el, 'after', style, box);
+      // a customizable drop-down's icon is the last of its button's row
+      if (el.name === 'select' && isBaseDropDown(el)) {
+        const icon = this._options.cascade.selectPartStyleFor(
+          el,
+          'picker-icon',
+          style,
+        );
+        if (icon) this._pseudo(el, 'picker-icon', style, box, icon);
+      }
       this._scrollButtons(el, style, box, into);
       this._scrollMarkers(el, style, box, into);
       if (
@@ -7128,21 +7176,26 @@ class Builder {
     const cascade = this._options.cascade;
     const first = el.children.find(isElement) as Element | undefined;
     const button = first && tagOf(first) === 'button' ? first : null;
-    this._pseudo(el, 'before', style, into);
     if (button) this._element(button, into, style, true, key);
     else {
       const selected = selectedOptions(el)[0];
       this._textNode(selected ? optionShown(selected) : '', into, style, el);
     }
-    this._pseudo(el, 'after', style, into);
-    const icon = cascade.selectPartStyleFor(el, 'picker-icon', style);
-    if (icon) this._pseudo(el, 'picker-icon', style, into, icon);
-    if (!isPickerOpen(el)) return;
+    // shut, it is `display: none` unless the page or a transition says
+    // otherwise, and in the flow unless a transition holds its `overlay`
     const picker = cascade.selectPartStyleFor(el, 'picker', style);
+    const open = isPickerOpen(el);
+    const top =
+      open ||
+      (!!picker &&
+        PICKERS_ON_TOP.has(el) &&
+        transitionsHold(picker.transitions, 'overlay'));
+    if (!top) PICKERS_ON_TOP.delete(el);
     if (!picker || picker.display === 'none') return;
+    if (top) PICKERS_ON_TOP.add(el);
     const box = new Box(boxKindFor(picker.display), null, picker);
     box.pseudo = 'picker';
-    box.topLayer = true;
+    box.topLayer = top;
     let scrolls = PICKER_ELEMENTS.get(el);
     if (!scrolls) {
       scrolls = new Element('-rx-picker', {});
@@ -7165,6 +7218,13 @@ class Builder {
       }
     }
     this._nested(el, 'picker-after', box, picker);
+    if (
+      box.style.writingMode !== 'horizontal-tb' &&
+      (box.kind === 'block' || box.kind === 'flex') &&
+      (top || flowModeAround(into) === 'horizontal-tb')
+    ) {
+      this._orthogonal.push(box);
+    }
   }
 
   /**

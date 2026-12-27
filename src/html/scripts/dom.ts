@@ -38404,8 +38404,12 @@ export function installDom(
         const at = sel.anchorNode;
         const held = !!at && !!editingHostOf(at);
         this._designMode = true;
+        call('designMode', this._id, true);
         if (editsIn(this) && !held) sel.collapse(this, 0);
-      } else if (value === 'off') this._designMode = false;
+      } else if (value === 'off' && this._designMode) {
+        this._designMode = false;
+        call('designMode', this._id, false);
+      }
     }
     getElementById(id: Any): Any {
       return byIdIn(this, id);

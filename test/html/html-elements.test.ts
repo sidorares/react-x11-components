@@ -1,7 +1,14 @@
 // <Html> — what HTML's own elements and attributes look like.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { act, cleanup, renderX11, screen } from 'react-x11/test';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderX11,
+  screen,
+  userEvent,
+} from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html, useHtmlHandle } from '../../src/index.js';
 import { animationClock } from '../../src/html/node.js';
@@ -16,6 +23,7 @@ import {
   boxOf,
   bytesApart,
   clipsAround,
+  drawnText,
   edgesOf,
   fillsOf,
   findById,
@@ -1049,6 +1057,44 @@ test('a closed details shows its summary, and an open one all of it', async () =
   };
   assert.deepStrictEqual(margins('closed'), [0, 0]);
   assert.deepStrictEqual(margins('open'), [0, 0]);
+});
+
+test('a details with no summary is given one, which a press and a key open and shut it by', async () => {
+  // HTML 4.11.1, the user agent's own summary (WPT's details-toggle-source
+  // and popover-focus-5)
+  const { node } = await render(
+    '<style>body{margin:0}</style><details id="d"><p id="p">Answer</p></details>' +
+      '<details id="own"><summary>Mine</summary></details>',
+  );
+  const el = view(node);
+  const document = (el as unknown as HtmlViewNode).document;
+  const d = findById(document, 'd')! as unknown as Element;
+  const isOpen = () => d.attribs.open !== undefined;
+  assert.match(drawnText(el), /\u25b8 Details/);
+  assert.doesNotMatch(drawnText(el), /Details[^]*Details/);
+  const press = async (id: string) => {
+    // the view is as tall as the document, which the press changes
+    const { abs } = el as unknown as DrawnNode;
+    const box = boxOf(el, id);
+    await act(async () => {
+      fireEvent.click(el as unknown as DrawnNode, {
+        dx: Math.round(box.x + 20 - abs.width / 2),
+        dy: Math.round(box.y + 9 - abs.height / 2),
+      });
+    });
+    await act();
+  };
+  await press('d');
+  assert.ok(isOpen(), 'a press on it opens');
+  assert.match(drawnText(el), /\u25be Details/);
+  await press('p');
+  assert.ok(isOpen(), 'one on what it holds does nothing');
+  await press('d');
+  assert.ok(!isOpen(), 'and another shuts');
+  assert.equal((el as unknown as HtmlViewNode).focusedElement, d);
+  await userEvent.key(0xff0d); // XK_Return
+  await act();
+  assert.ok(isOpen(), 'a key opens it');
 });
 
 test('hidden until found keeps its box and skips what it holds, whatever display the page gives it', async () => {

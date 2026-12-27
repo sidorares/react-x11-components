@@ -2570,7 +2570,19 @@ function editable(el: Element): boolean {
     }
     if (value === 'false') return false;
   }
-  return false;
+  return DESIGN_MODE.has(rootOf(el));
+}
+
+/** The documents in design mode, all of each an editing host (HTML
+ *  6.8.2), as a page's script set them. */
+const DESIGN_MODE = new WeakSet<AnyNode>();
+
+/** A document's design mode set: whether that changed it. */
+export function setDesignMode(document: AnyNode, on: boolean): boolean {
+  if (DESIGN_MODE.has(document) === on) return false;
+  if (on) DESIGN_MODE.add(document);
+  else DESIGN_MODE.delete(document);
+  return true;
 }
 
 /** `:read-write`: a field a user can type in, or what is editable. A

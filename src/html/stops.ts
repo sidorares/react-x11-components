@@ -437,7 +437,7 @@ export function useFocusStops(options: StopsOptions): Stops {
       onLink?.(href, syntheticClick(ev, node, root.current, el));
       return;
     }
-    if (forms.activate(el)) ev.preventDefault();
+    if (forms.activate(el, true)) ev.preventDefault();
   };
 
   const render = () => {

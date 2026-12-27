@@ -2996,6 +2996,11 @@ picker is in the top layer (`userActionParentOf`).
 (`PICKER_SCROLLS`, `scrollElementOf`): its offset is kept by its select. So
 **anything that finds a scroll container by its element asks `_scrollerOf`
 and then `_pickerOf`**, or a long picker is cut off where it ends.
+Shut, it is `display: none` by a candidate of the user agent's
+(`SHUT_PICKER`), so an author's `display` or a transition of it draws it all
+the same, and only `box.topLayer` says whether it is over the page.
+**It drops on the press, a microtask after it**: the press's default action
+takes back any focus still owed, and an option of the picker is owed it.
 **What a select looks like at `base-select` is two questions**: the select's
 own `appearance` draws its button and its options (`BASE_SELECTS`,
 `:-rx-base-option`), and its `::picker(select)`'s draws the picker

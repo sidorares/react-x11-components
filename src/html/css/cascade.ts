@@ -470,6 +470,8 @@ const BASE_DROPDOWN_DECLARATIONS = {
   disabled: BASE_DROPDOWN('color: color-mix(currentColor 50%, transparent);'),
 };
 
+const SHUT_PICKER = parseDeclarations('display: none;');
+
 /** Whether a candidate is the UA sheet's, normal or `!important`. */
 function fromUserAgent(origin: Origin): boolean {
   return origin === Origin.UserAgent || origin === Origin.UserAgentImportant;
@@ -6096,13 +6098,15 @@ export class Cascade {
    *  originating element, each part's own (`TRANSITION_PARTS`). */
   private _transitionRules = new RuleIndex(true);
   /** The rules under `@starting-style` (CSS Transitions 2, 3.1), an
-   *  element's own and its `::before`'s and `::after`'s, asked only for a
+   *  element's own, its `::before`'s and `::after`'s, its `::backdrop`'s
+   *  and a customizable select's `::picker(select)`'s, asked only for a
    *  starting style (`_startingStyle`): no other style reads them. */
   private _starting = {
     '': new RuleIndex(),
     before: new RuleIndex(true),
     after: new RuleIndex(true),
     backdrop: new RuleIndex(true),
+    picker: new RuleIndex(true),
   };
   /** The `@keyframes` a view transition under way makes, each group's
    *  from where its element was to where it is (CSS View Transitions 1,
@@ -7455,7 +7459,8 @@ export class Cascade {
         } else if (
           pseudo.which === 'before' ||
           pseudo.which === 'after' ||
-          pseudo.which === 'backdrop'
+          pseudo.which === 'backdrop' ||
+          pseudo.which === 'picker'
         ) {
           this._starting[pseudo.which].add(pseudo.rule, undefined, scope);
           this._restated.push(pseudo.rule, rule);
@@ -11600,7 +11605,17 @@ export class Cascade {
       false,
       which,
     );
-    if (!generated) return style;
+    if (!generated) {
+      // open, it is in the top layer, and out of the flow as all there is
+      if (
+        isPickerOpen(el) &&
+        style.position !== 'absolute' &&
+        style.position !== 'fixed'
+      ) {
+        style.position = 'absolute';
+      }
+      return style;
+    }
     if (style.content === 'normal' || style.content === 'none') return null;
     return style;
   }
@@ -11617,6 +11632,22 @@ export class Cascade {
     }
     if (this._scoped && this._scopedPseudos.has(which)) {
       this._scopedInto(el, which, candidates);
+    }
+    // a picker that is shut is `display: none`, which a transition of its
+    // `display` holds off as it does a popover's
+    if (which === 'picker' && !isPickerOpen(el)) {
+      pushRule(
+        candidates,
+        {
+          declarations: SHUT_PICKER,
+          layer: null,
+          specificity: BASE_SELECT_SPECIFICITY,
+          order: BASE_SELECT_ORDER,
+        } as unknown as StyleRule,
+        Origin.UserAgent,
+        0,
+        null,
+      );
     }
     return candidates;
   }
@@ -12875,7 +12906,8 @@ export class Cascade {
       pseudo === '' ||
       pseudo === 'before' ||
       pseudo === 'after' ||
-      pseudo === 'backdrop'
+      pseudo === 'backdrop' ||
+      pseudo === 'picker'
         ? this._starting[pseudo]
         : null;
     if (!index?.size) return null;

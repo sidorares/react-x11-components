@@ -117,6 +117,10 @@ export function focusableElement(
     case 'summary':
       if (isSummaryOf(el)) return true;
       break;
+    case 'details':
+      // for the summary the user agent gives one that has none
+      if (!hasSummary(el)) return true;
+      break;
     case 'audio':
     case 'video':
       if (showsMediaControls(el, tag)) return true;
@@ -298,6 +302,14 @@ export function isSummaryOf(el: Element): boolean {
     if (isElement(child) && tagOf(child) === 'summary') return child === el;
   }
   return false;
+}
+
+/** Whether a `<details>` has a summary of its own; one with none is given
+ *  "Details" by the user agent (HTML 4.11.1). */
+export function hasSummary(details: Element): boolean {
+  return details.children.some(
+    (child) => isElement(child) && tagOf(child) === 'summary',
+  );
 }
 
 /** Whether an element is `inert`, or inside one that is in the flat tree,

@@ -1285,8 +1285,9 @@ test("a customizable select's picker shuts as it is taken out or made a list box
   const page = await shown(
     '<!doctype html><style>body{margin:0}' +
       'select,::picker(select){appearance:base-select}</style>' +
-      '<div id="box"><select id="s"><option id="o">one</option>' +
-      '<option>two</option><span id="t">text</span></select></div>' +
+      '<div id="box"><select id="s"><button><selectedcontent id="c">' +
+      '</selectedcontent></button><option id="o">one</option>' +
+      '<option id="p">two</option><span id="t">text</span></select></div>' +
       '<div style="content-visibility:hidden"><select id="h">' +
       '<option>x</option></select></div>' +
       '<p id="out"></p><p style="height:200px"></p><script>' +
@@ -1313,6 +1314,18 @@ test("a customizable select's picker shuts as it is taken out or made a list box
   assert.equal(says('s.matches(":open")'), 'true', 'text is no option');
   assert.equal(says('t.matches(":hover")'), 'true');
   assert.equal(says('s.matches(":hover")'), 'false', 'it is on the picker');
+  // the option it shows already is no change, and another's text is what its
+  // button shows as the page hears of it
+  says(
+    'var told = []; s.oninput = s.onchange = function (e) {' +
+      ' told.push(e.type + c.textContent) }',
+  );
+  await press('o');
+  assert.equal(says('s.matches(":open") + told.join()'), '"false"');
+  await press('s');
+  await press('p');
+  assert.equal(says('told.join()'), '"inputtwo,changetwo"');
+  await press('s');
   assert.equal(
     says(
       's.size = 3; var was = s.matches(":open"); ' +
@@ -1336,4 +1349,108 @@ test("a customizable select's picker shuts as it is taken out or made a list box
     says('try { h.showPicker(); "shown" } catch (e) { e.name }'),
     '"NotSupportedError"',
   );
+});
+
+test('a select shows its picker as the class that makes it customizable goes on, its pseudo-elements once, and one in a vertical page has its lines down it', async (t) => {
+  // WPT's customizable-select/select-appearance-switching-invalidation,
+  // select-pseudo-ordering and select-appearance-writing-mode-vertical-rl
+  if (!(await preloadHtmlScripts())) return t.skip();
+  for (const mode of ['horizontal-tb', 'vertical-rl']) {
+    const page = await shown(
+      `<!doctype html><style>html{writing-mode:${mode}}` +
+        '.base,.base::picker(select){appearance:base-select}' +
+        '.base::before{content:"<"}.base::after{content:">"}</style>' +
+        '<select id="s"><option id="o">a long enough option</option>' +
+        '<option id="p">two</option></select>' +
+        '<p id="out"></p><script>' +
+        'document.getElementById("out").textContent = "ready";</script>',
+      { scripts: {} },
+    );
+    await until(page, 'out', (s) => s === 'ready');
+    const says = (code: string) => page.handle.evaluate(code)?.text;
+    const s = findById(page.handle.document, 's') as never;
+    const interactive = page.handle as unknown as {
+      showPicker(el: unknown): boolean;
+      hidePickers(): void;
+    };
+    await act(async () => {
+      says('s.className = "base"');
+      // which a script's showPicker() asks first
+      page.handle.elementRect(s);
+      interactive.showPicker(s);
+    });
+    await act();
+    assert.equal(says('s.matches(":open")'), 'true', mode);
+    type Drawn = { pseudo?: string; children: Drawn[] };
+    const parts = (box: Drawn): string[] => [
+      ...(box.pseudo ? [box.pseudo] : []),
+      ...box.children.flatMap(parts),
+    ];
+    const el = screen.all((n) => n.kind === 'htmlview')[0] as unknown as {
+      _tree: { root: Drawn };
+    };
+    const drawn = parts(el._tree.root);
+    for (const one of ['before', 'after', 'picker-icon']) {
+      assert.equal(drawn.filter((p) => p === one).length, 1, `${mode} ${one}`);
+    }
+    const rect = page.handle.elementRect(
+      findById(page.handle.document, 'o') as never,
+    )!;
+    assert.equal(
+      rect.height > rect.width,
+      mode !== 'horizontal-tb',
+      `${mode} ${rect.width} by ${rect.height}`,
+    );
+    await act(async () => void interactive.hidePickers());
+    cleanup();
+  }
+});
+
+test("a customizable select's picker transitions as it opens from its starting style, and as it shuts while its display holds", async (t) => {
+  // WPT's customizable-select/select-picker-starting-style,
+  // select-picker-animations and select-picker-exit-animation
+  if (!(await preloadHtmlScripts())) return t.skip();
+  const page = await shown(
+    '<!doctype html><style>select,::picker(select){appearance:base-select}' +
+      '#s::picker(select){transition:color 100s steps(2,start),' +
+      'display 100s allow-discrete;color:#000}' +
+      '#s:open::picker(select){color:#fff}' +
+      '@starting-style{#s:open::picker(select){color:#000}}</style>' +
+      '<select id="s"><option id="o">one</option></select>' +
+      '<p id="out"></p><script>' +
+      'document.getElementById("out").textContent = "ready";</script>',
+    { scripts: {} },
+  );
+  await until(page, 'out', (s) => s === 'ready');
+  const says = (code: string) => page.handle.evaluate(code)?.text;
+  const s = findById(page.handle.document, 's') as never;
+  const interactive = page.handle as unknown as {
+    showPicker(el: unknown): boolean;
+    hidePickers(): void;
+  };
+  await act(async () => void interactive.showPicker(s));
+  await act();
+  assert.equal(says('getComputedStyle(o).color'), '"rgb(128, 128, 128)"');
+  // and an animation of a script's on one of its parts is drawn
+  says(
+    'o.animate({ color: ["green", "green"] }, ' +
+      '{ pseudoElement: "::checkmark", duration: Infinity })',
+  );
+  await new Promise((r) => setTimeout(r, 0));
+  await act();
+  type Drawn = { pseudo?: string; children: Drawn[]; style: { color: string } };
+  const parts = (box: Drawn): Drawn[] => [box, ...box.children.flatMap(parts)];
+  const el = screen.all((n) => n.kind === 'htmlview')[0] as unknown as {
+    _tree: { root: Drawn };
+  };
+  const mark = parts(el._tree.root).find((b) => b.pseudo === 'checkmark')!;
+  assert.match(mark.style.color, /^(#008000|rgb\(0, 128, 0\)|green)$/);
+  await act(async () => void interactive.hidePickers());
+  await act();
+  assert.equal(says('s.matches(":open")'), 'false');
+  assert.ok(
+    page.handle.elementRect(findById(page.handle.document, 'o') as never),
+    'drawn while it shuts',
+  );
+  assert.equal(says('getComputedStyle(o).color'), '"rgb(64, 64, 64)"');
 });

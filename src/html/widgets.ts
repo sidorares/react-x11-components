@@ -120,6 +120,7 @@ import {
   radioGroupInOrder,
   rangeValue,
   selectOf,
+  selectedOptions,
   setIndeterminate,
   selectNone,
   setSelectedness,
@@ -127,7 +128,7 @@ import {
   shownText,
 } from './form.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
-import { isEditingHost, isSummaryOf, tabIndexOf } from './focus.js';
+import { hasSummary, isEditingHost, isSummaryOf, tabIndexOf } from './focus.js';
 import { RangeWidget } from './range.js';
 import { SwitchWidget } from './switch.js';
 import { isDateFieldType } from './date-fields.js';
@@ -211,7 +212,7 @@ export interface Forms {
   /** Something the document draws, activated from the keyboard: a
    *  `<button>` or an image button pressed, a summary's details opened or
    *  closed. False where it does nothing. */
-  activate(el: Element): boolean;
+  activate(el: Element, byKey?: boolean): boolean;
   /** A customizable drop-down's picker opened, shut or turned over from
    *  the keyboard; false where `el` is none, or nothing changed. */
   selectPicker(el: Element, to: 'open' | 'close' | 'toggle'): boolean;
@@ -442,8 +443,12 @@ export function useForms(options: FormsOptions): Forms {
               }
             });
           } else if (node?.focusedElement === el) node.setFocus(null);
-          // and a select's menu goes with its widget
-          if (picker.current === el) pickerChanged(el, false);
+          // and a select's menu goes with its widget, but where the
+          // document came to draw both: a picker shown as the class that
+          // makes it customizable goes on is the document's
+          if (picker.current === el && !isBaseDropDown(el)) {
+            pickerChanged(el, false);
+          }
         },
         // A field's selection outlives its widget, as an input's outlives
         // a `display: none`: what the widget had as it went is kept, and
@@ -1081,6 +1086,9 @@ export function useForms(options: FormsOptions): Forms {
     // each option's content attribute kept apart, and what the user
     // chose dirty (`setSelectedness`)
     const changes: HtmlChange[] = [];
+    // the option a drop-down shows already, by its markup or for being its
+    // first, is no change of it
+    const same = !several && selectedOptions(select)[0] === option;
     const wanted = options.map((o, i) => {
       const was = attr(o, 'selected') !== undefined;
       // a disabled one among those a Shift-press runs over is left as it is
@@ -1099,6 +1107,10 @@ export function useForms(options: FormsOptions): Forms {
       if (wanted[i]) changes.push(...setSelectedness(o, true, o === option));
     });
     if (!changes.length) return;
+    if (same) {
+      touch(changes);
+      return;
+    }
     changed(select, optionValue(option), changes);
     fire('input', select);
     fire('change', select);
@@ -1191,7 +1203,8 @@ export function useForms(options: FormsOptions): Forms {
    *  close. The attribute is the state, as `checked` is a checkbox's, and
    *  `details[open]` a selector a sheet styles by. */
   const toggleDetails = (summary: Element) => {
-    const details = summary.parent as Element;
+    const details =
+      tagOf(summary) === 'details' ? summary : (summary.parent as Element);
     const oldValue = attr(details, 'open') ?? null;
     if (oldValue !== null) delete details.attribs.open;
     else details.attribs.open = '';
@@ -1239,6 +1252,21 @@ export function useForms(options: FormsOptions): Forms {
     // a customizable drop-down's picker goes on a press anywhere but on it
     // or its select, as a popover's light dismiss has it
     const open = picker.current;
+    // and one that is shut drops as the button goes down on it, as every
+    // drop-down does, where the page let the press go; its release is over
+    // the button still, and shuts nothing. Once the press is over, which
+    // moves the focus: an option of the picker has it then
+    if (
+      at?.kind === 'picker' &&
+      !at.inside &&
+      !ev.defaultPrevented &&
+      !isPickerOpen(at.element)
+    ) {
+      const { element } = at;
+      if (open && isBaseDropDown(open)) pickerChanged(open, false);
+      void Promise.resolve().then(() => pickerChanged(element, true));
+      return;
+    }
     if (
       open &&
       isBaseDropDown(open) &&
@@ -1297,7 +1325,7 @@ export function useForms(options: FormsOptions): Forms {
     // a customizable drop-down opens and shuts its picker, and an option in
     // its picker is chosen and shuts it
     else if (at.kind === 'picker') {
-      if (!at.inside) pickerChanged(at.element, !isPickerOpen(at.element));
+      if (!at.inside) pickerChanged(at.element, false);
     } else if (at.kind === 'option') {
       if (isDropDown(at.control)) {
         pickOption(at.control, at.element, ev);
@@ -1654,8 +1682,13 @@ export function useForms(options: FormsOptions): Forms {
       }
     },
     resetNow,
-    activate: (el) => {
+    activate: (el, byKey) => {
       const tag = tagOf(el);
+      // a key on one with no summary is on the user agent's (`hasSummary`)
+      if (byKey && tag === 'details' && !hasSummary(el)) {
+        toggleDetails(el);
+        return true;
+      }
       if (tag === 'summary') {
         // the first of its details' alone (HTML 4.11.2)
         if (!isSummaryOf(el)) return false;
@@ -1841,6 +1874,19 @@ function elementAt(ev: X11MouseEvent<DrawnNode>): Element | null {
     : null;
 }
 
+/** The generated box a press is on, and the element it is of. */
+function pseudoAt(
+  ev: X11MouseEvent<DrawnNode>,
+): { element: Element; which: string } | null {
+  const target = ev.target as {
+    pseudoAtPoint?: (
+      x: number,
+      y: number,
+    ) => { element: Element; which: string } | null;
+  } | null;
+  return target?.pseudoAtPoint?.(ev.x, ev.y) ?? null;
+}
+
 /**
  * The thing a press lands on: the nearest `<button>`, image button,
  * `<label>` or details' summary around the element under it. A link inside
@@ -1848,7 +1894,6 @@ function elementAt(ev: X11MouseEvent<DrawnNode>): Element | null {
  * with nothing to label is only text.
  */
 function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
-  const target = ev.target;
   const pressed = elementAt(ev);
   let node = pressed;
   let interactive = false;
@@ -1876,14 +1921,7 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
       if (isDisabled(node)) return null;
       // on its picker, and not on an option in it, is no press of its
       // button: it shuts nothing, as a press there is no light dismiss
-      const on = (
-        target as {
-          pseudoAtPoint?: (
-            x: number,
-            y: number,
-          ) => { element: Element; which: string } | null;
-        }
-      ).pseudoAtPoint?.(ev.x, ev.y);
+      const on = pseudoAt(ev);
       const inside =
         inPicker(node, pressed) ||
         (on?.element === node && on.which === 'picker');
@@ -1914,6 +1952,13 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
     }
     // nor of a summary around an `<embed>`, an image map or a control in it
     if (tag === 'summary' && !interactive && isSummaryOf(node)) {
+      return { kind: 'summary', element: node };
+    }
+    if (
+      tag === 'details' &&
+      node === pressed &&
+      pseudoAt(ev)?.which === 'default-summary'
+    ) {
       return { kind: 'summary', element: node };
     }
     if (isInteractiveContent(node)) interactive = true;

@@ -474,6 +474,7 @@ import {
   optionElements,
   optionLabel,
   radioGroup,
+  setDesignMode,
   anyRadio,
   formOwner,
   rootOf,
@@ -6136,6 +6137,16 @@ export class DomHost {
       if (event.type === 'focusin' && kept && event.target === kept) {
         return true;
       }
+    }
+    // the user chose another option, which a `<selectedcontent>` shows
+    // before anything is told of it (HTML 4.10.7, "send select update
+    // notifications")
+    if (
+      event.type === 'input' &&
+      event.target instanceof Element &&
+      event.target.name === 'select'
+    ) {
+      this._selectedChanged(event.target);
     }
     // a key is the focused document's (HTML 6.6.2, the focused area of the
     // focused navigable): one a script gave the focus to in a frame under
@@ -14699,6 +14710,23 @@ export class DomHost {
         return this.idOf(frame);
       },
     ],
+    // a document's design mode, which `:read-write` reads of everything in
+    // it (HTML 6.8.2): told as its root's `contenteditable`
+    [
+      'designMode',
+      function (op, a, b, c, d) {
+        const doc = this._node(a) as Document;
+        const root = doc.children.find((child) => child instanceof Element);
+        if (setDesignMode(doc, b === true) && root) {
+          this._tell(root, {
+            type: 'attributes',
+            target: root,
+            attributeName: 'contenteditable',
+          });
+        }
+        return null;
+      },
+    ],
     // how many navigables a frame has had, each destroyed as it left the
     // document (`_discardNavigable`): a window proxy is of one, and a frame
     // put back has a new one (HTML 7.3.3)
@@ -20426,7 +20454,10 @@ export class DomHost {
 
   /** The `toggle` each details owes, by the state it started from: one a
    *  task, however many changes came before it ran. */
-  private _detailsToggles = new Map<Element, 'open' | 'closed'>();
+  private _detailsToggles = new Map<
+    Element,
+    { from: 'open' | 'closed'; task: ReturnType<typeof setTimeout> }
+  >();
 
   /**
    * HTML 4.11.1, the details element's attribute changed steps: a details
@@ -20446,6 +20477,8 @@ export class DomHost {
       return;
     }
     if ((oldValue !== null) === open) return;
+    // told here, and not again as it goes into a document
+    this._detailsSeen.add(el);
     this._detailsToggle(el, open ? 'closed' : 'open');
     if (open) {
       for (const other of this._openInGroup(el)) this._closeDetails(other);
@@ -20455,20 +20488,22 @@ export class DomHost {
   /** A details' toggle event, told once a task with the state it went from
    *  (HTML 4.11.1, "queue a details toggle event task"). */
   private _detailsToggle(el: Element, from: 'open' | 'closed'): void {
-    if (!this._detailsToggles.has(el)) {
-      this._detailsToggles.set(el, from);
-      setTimeout(() => {
-        const started = this._detailsToggles.get(el);
-        this._detailsToggles.delete(el);
-        if (this._disposed || !started) return;
-        this.dispatch({
-          type: 'toggle',
-          target: el,
-          oldState: started,
-          newState: el.attribs.open !== undefined ? 'open' : 'closed',
-        } as HtmlDomEvent);
-      }, 0);
-    }
+    // a change ahead of its task takes the task's place at the end of the
+    // queue, with the state that one started from
+    const owed = this._detailsToggles.get(el);
+    if (owed) clearTimeout(owed.task);
+    const oldState = owed?.from ?? from;
+    const task = setTimeout(() => {
+      this._detailsToggles.delete(el);
+      if (this._disposed) return;
+      this.dispatch({
+        type: 'toggle',
+        target: el,
+        oldState,
+        newState: el.attribs.open !== undefined ? 'open' : 'closed',
+      } as HtmlDomEvent);
+    }, 0);
+    this._detailsToggles.set(el, { from: oldState, task });
   }
 
   /** The details that have been put in a document, whose opening from

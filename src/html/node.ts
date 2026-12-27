@@ -2167,6 +2167,10 @@ export class HtmlViewNode extends Node {
     if (pseudo === 'backdrop') {
       return this._backdropOf(tree, el)?.style ?? UNRENDERED;
     }
+    // a customizable select's picker, which has one while it is open
+    if (pseudo === 'picker') {
+      return this._pickerBoxOf(tree, el)?.style ?? UNRENDERED;
+    }
     // a `::marker`'s, which its item's box has where a rule gave it one;
     // one drawn in its item's style had no style of its own to start from
     if (pseudo === 'marker') {
@@ -11847,7 +11851,7 @@ export class HtmlViewNode extends Node {
     return this._atNow(element, () =>
       cascade.styleFor(
         element,
-        slotStyleAbove(cascade, element, parentStyle),
+        slotStyleAbove(cascade, element, parentStyle, this._drawnPicker),
         tree.styles.get(element)?.inFlex ?? false,
       ),
     );
@@ -14385,14 +14389,16 @@ export class HtmlViewNode extends Node {
       box;
       box = box.parent
     ) {
-      if (box.el) return null;
+      // a text names the element it is of, and is no box of its own
+      if (box.el && box.kind !== 'text') return null;
       const pseudo = box.pseudo;
       if (
         pseudo !== 'before' &&
         pseudo !== 'after' &&
         pseudo !== 'scroll-marker' &&
         pseudo !== 'scroll-button' &&
-        pseudo !== 'picker'
+        pseudo !== 'picker' &&
+        pseudo !== 'default-summary'
       ) {
         continue;
       }
@@ -16373,7 +16379,7 @@ export class HtmlViewNode extends Node {
       for (let i = chain.length - 1; i >= 0; i -= 1) {
         at = cascade.styleFor(
           chain[i],
-          slotStyleAbove(cascade, chain[i], at),
+          slotStyleAbove(cascade, chain[i], at, this._drawnPicker),
           false,
         );
         unboxed.set(chain[i], at);
@@ -16427,7 +16433,7 @@ export class HtmlViewNode extends Node {
       const inFlex = tree.styles.get(chain[i])?.inFlex ?? false;
       style = cascade.styleFor(
         chain[i],
-        slotStyleAbove(cascade, chain[i], style),
+        slotStyleAbove(cascade, chain[i], style, this._drawnPicker),
         inFlex,
       );
     }
@@ -18349,7 +18355,7 @@ export class HtmlViewNode extends Node {
       if (parentMoved || flipped(el)) {
         const made = cascade.styleFor(
           el,
-          slotStyleAbove(cascade, el, parentStyle),
+          slotStyleAbove(cascade, el, parentStyle, this._drawnPicker),
           kept.inFlex,
         );
         const diff = hoverChange(kept.style, made, lengths);
@@ -18643,6 +18649,22 @@ export class HtmlViewNode extends Node {
       } else if (box.pseudo) {
         // a first letter, styled from the box its letter is in
         if (above) return false;
+        // a part of a customizable select, which its own rules and
+        // animations style: another style of it is a build's to draw
+        const part = box.pseudo;
+        const from = GENERATED_FROM.get(box);
+        if (
+          from &&
+          (part === 'checkmark' ||
+            part === 'picker-icon' ||
+            part === 'picker') &&
+          reach.has(from)
+        ) {
+          const inherits = fresh.get(from);
+          if (!inherits) return false;
+          const made = cascade.selectPartStyleFor(from, part, inherits);
+          if (!made || hoverChange(box.style, made) !== null) return false;
+        }
       } else if (box.el) {
         const el = box.el;
         style = changed.get(el);
@@ -24783,7 +24805,7 @@ export class HtmlViewNode extends Node {
       if (!parentStyle) return true;
       const made = cascade.styleFor(
         el,
-        slotStyleAbove(cascade, el, parentStyle),
+        slotStyleAbove(cascade, el, parentStyle, this._drawnPicker),
         had.inFlex,
       );
       if (hoverChange(had.style, made) !== null) return true;
@@ -25839,6 +25861,11 @@ export class HtmlViewNode extends Node {
    */
   scrollableRegion(element: Element): boolean {
     this._prepare(this._width);
+    // and a dialog that shows, open or as a popover, which every engine's
+    // `focus()` takes, `tabindex` or not
+    if (tagOf(element) === 'dialog' && !!this._ownBoxOf(this._tree!, element)) {
+      return true;
+    }
     const box = this._scrollerOf(element);
     if (!box) return false;
     const user = (axis: 'x' | 'y') => {
@@ -28750,10 +28777,21 @@ export class HtmlViewNode extends Node {
   private _pickerOf(select: Element): Box | null {
     const tree = this._tree;
     if (!tree || !isPickerOpen(select) || !isBaseDropDown(select)) return null;
-    const box = this._firstBoxesOf(tree)
-      .get(select)
-      ?.children.find((child) => child.pseudo === 'picker');
+    const box = this._pickerBoxOf(tree, select);
     return box && isScroller(box) ? box : null;
+  }
+
+  /** The style a customizable select's picker is drawn in. */
+  private _drawnPicker = (select: Element): ComputedStyle | null =>
+    (this._tree && this._pickerBoxOf(this._tree, select)?.style) ?? null;
+
+  /** A customizable select's picker in a tree, scrolling or not. */
+  private _pickerBoxOf(tree: BoxTree, select: Element): Box | null {
+    return (
+      this._firstBoxesOf(tree)
+        .get(select)
+        ?.children.find((child) => child.pseudo === 'picker') ?? null
+    );
   }
 
   /** An option of an open picker brought into what the picker shows, as the
@@ -39691,11 +39729,30 @@ function slotStyleAbove(
   cascade: Cascade,
   element: Element,
   parentStyle: ComputedStyle,
+  /** The style the select's picker is drawn in, null where it is not. */
+  drawnPicker: (select: Element) => ComputedStyle | null,
 ): ComputedStyle {
   const parent = flatParentOf(element);
   if (!parent || isForeign(parent)) return parentStyle;
   const tag = tagOf(parent);
-  if (tag === 'select') return cascade.selectSlotStyle(parentStyle);
+  if (tag === 'select') {
+    // all a customizable drop-down holds but its button is in its picker
+    if (
+      isBaseDropDown(parent) &&
+      !(
+        tagOf(element) === 'button' &&
+        parent.children.find(isElement) === element
+      )
+    ) {
+      // as it is drawn, where it is: worked out again between two builds,
+      // its transitions would start again from where they are
+      const picker =
+        drawnPicker(parent) ??
+        cascade.selectPartStyleFor(parent, 'picker', parentStyle);
+      if (picker) return picker;
+    }
+    return cascade.selectSlotStyle(parentStyle);
+  }
   if (tag !== 'details') return parentStyle;
   for (const child of parent.children) {
     if (isElement(child) && tagOf(child) === 'summary') {

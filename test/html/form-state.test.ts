@@ -613,6 +613,13 @@ test("a summary that is not its details' own, a form taken out as it is sent, a 
        id('p').focus();
        out.push(document.activeElement.id);
        id('p').hidePopover();
+       id('d').popover = 'auto';
+       id('d').showPopover();
+       id('d').focus();
+       out.push(document.activeElement.id);
+       id('d').hidePopover();
+       id('d').popover = null;
+       id('i').blur();
        [true, false].forEach(function (modal) {
          var i = id('i');
          i.focus();
@@ -646,6 +653,7 @@ test("a summary that is not its details' own, a form taken out as it is sent, a 
       false,
       true,
       'i',
+      'd',
       ...['in', 'i', 'host', 'in', 'i', 'host'],
       ...[0, 0, 0, 0],
     ],
@@ -672,5 +680,46 @@ test('an email address has its domain in ASCII, and a button is a ruby where it 
       'a@xn--exmle-hra.com,b@c.d,\u00e4',
       'ruby-text',
     ],
+  );
+});
+
+test('a document in design mode is :read-write all through, and a details tells toggle once for each change of it, in the order they end', async () => {
+  // WPT's readwrite-readonly and details/name-attribute
+  const page = await scriptedPage(
+    '<p id="p">x</p><input id="i" readonly><div id="box"></div><script>' +
+      `var $ = function (id) { return document.getElementById(id); };
+       var says = function () {
+         return ['p', 'i'].map(function (id) {
+           return +$(id).matches(':read-write');
+         }).join('');
+       };
+       var out = [says()];
+       document.designMode = 'on';
+       out.push(says());
+       document.designMode = 'off';
+       out.push(says());
+       var told = [];
+       var watch = function (el) {
+         el.addEventListener('toggle', function (e) {
+           told.push(el.id + ':' + e.oldState + '-' + e.newState);
+         });
+         return el;
+       };
+       var made = document.createElement('details');
+       made.id = 'e2';
+       made.name = 'a';
+       made.open = true;
+       $('box').innerHTML = '<details name="a" id="e0" open></details>' +
+         '<details name="a" id="e1"></details>';
+       [$('e0'), $('e1'), made].forEach(watch);
+       $('box').append(made);
+       $('e1').open = true;
+       setTimeout(function () {
+         console.log('out ' + out.concat(told).join(' '));
+       }, 60);</script>`,
+  );
+  assert.equal(
+    await page.until('out'),
+    '00 10 00 e2:closed-closed e1:closed-open e0:closed-closed',
   );
 });

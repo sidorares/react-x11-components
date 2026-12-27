@@ -8223,6 +8223,7 @@ a `column-count` as well as wide as its content where that is wider, as in
 Chromium and WebKit.
 Under size containment it is as wide as its `column-width`s and the gaps
 between them.
+One with no `<summary>` is given one, "Details" after a disclosure triangle, which a press opens and shuts it by, and Tab stops at the details for it.
 
 `column-height` and `column-wrap` (CSS Multi-column 2) set the columns in
 rows, a `row-gap` apart, each row as many columns as there are and as tall as
@@ -14225,8 +14226,8 @@ Its button is the page's own `<button>`, where its first child is one, which
 the UA sheet makes `display: contents` and a press on which is a press on
 the select, a `<selectedcontent>` in it showing a copy of the selected
 option; or else the selected option's label.
-A press opens its picker, and so do an arrow key, Enter and Space while it
-has the focus: a box in the top layer anchored to it, below it and as wide
+A press opens its picker as the button goes down, and so do an arrow key,
+Enter and Space while it has the focus: a box in the top layer anchored to it, below it and as wide
 at least by `position-area` and its fallbacks, framed, holding its options
 as the page styles them, each with its `::checkmark`.
 A press on an option picks it as the button comes up and shuts the picker;
@@ -14237,7 +14238,10 @@ The arrow keys, Home and End move among its options.
 A picker longer than its room scrolls, by the wheel, its bar and the keys, and
 opens at its selected option.
 It shuts as its select is taken out, or is made a list box.
-A closed picker has no boxes, so its options have none.
+A closed picker is `display: none`, so its options have no boxes, unless the
+page gives it another `display`.
+It takes a starting style as it opens, and a transition of its `display` keeps
+it while it shuts, as a popover's does.
 Not yet: typing to find an option, and a `<select multiple>` drop-down, which
 Chrome draws as a popup of checkboxes.
 
