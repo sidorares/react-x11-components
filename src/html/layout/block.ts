@@ -2065,6 +2065,12 @@ export function layoutDocument(
   stripReach.decided = [];
   stripReach.reached = new Map();
   try {
+    // Where the pane shows the document is where the last layout drew it, for
+    // each pass of this one: the shift a pass leaves is of nothing the pane
+    // has yet. Taken from the pass before, the second pass a classic
+    // scrollbar asks for had an `rtl` page's viewport the page's width away
+    // (WPT's anchor-scroll-position-try-002).
+    const drawn = { x: viewportShiftOf(tree), y: viewportShiftYOf(tree) };
     const args = [
       tree,
       fonts,
@@ -2074,6 +2080,7 @@ export function layoutDocument(
       until,
       above,
       seenAt,
+      drawn,
     ] as const;
     let result = layoutDocumentPass(...args);
     const moved = stripReach.settle();
@@ -2118,6 +2125,9 @@ function layoutDocumentPass(
   until?: number,
   above?: number,
   seenAt?: { box: Box; below: number },
+  /** How far the last layout the pane has shown moved the document
+   *  (`VIEWPORT_SHIFT`). */
+  drawn = { x: 0, y: 0 },
 ): LayoutResult {
   // what the last layout set aside is laid out, or set aside again
   putBack(tree);
@@ -2185,7 +2195,7 @@ function layoutDocumentPass(
     placedTransition: PLACED_TRANSITIONS.get(tree),
     ...(tree.anchors
       ? {
-          viewport: unshifted(viewportOf(tree), shifted, shiftedDown),
+          viewport: unshifted(viewportOf(tree), drawn.x, drawn.y),
           scrollOf: (box: Box) => wantedScroll(tree, box),
           question: QUESTIONS.has(tree),
         }
@@ -2519,7 +2529,10 @@ function layoutDocumentPass(
     if ((foot > bottom || right > viewportWidth + 0.5) && inMatrix(box)) {
       continue;
     }
-    positionedRight = Math.max(positionedRight, right);
+    // but one with no area, which scrolls nothing (`viewportReach`)
+    if (box.width > 0 && box.height > 0) {
+      positionedRight = Math.max(positionedRight, right);
+    }
     // and what it holds, where it does not clip it: a page set in an
     // absolute wrapper 497px tall runs on below it, and the document with
     // it — design 094 was a window tall and no taller, its text past the
@@ -4127,6 +4140,9 @@ function layoutBesideFloats(
     if (fits) {
       if (forward && at > y) {
         FORWARD.set(forward, { update: forwardUpdate, by: at - y });
+      }
+      if (inRoom && (band.left > contentLeft || band.right < right)) {
+        AUTO_BESIDE.set(box, [band.left - contentLeft, right - band.right]);
       }
       return;
     }
@@ -7083,6 +7099,11 @@ function columnsHeightOf(
 }
 
 function columnLimit(box: Box): number {
+  // a table cell's height is the least it is, and its `max-height` nothing
+  // (CSS 2.1, 17.5.3 and 10.7): its columns are as tall as what they hold,
+  // as every engine has them (WPT's css-multicol/table/multicol-table-cell-
+  // height-002, whose cell of no height had a hundred columns of a pixel)
+  if (box.kind === 'table-cell') return Infinity;
   // a flex or grid item stretched to a height it is given has columns that
   // tall, as one of a height of its own has (CSS Flexbox 9.8, definite
   // after stretching; WPT's css-multicol/multicol-fill-balance-029)
@@ -7384,7 +7405,7 @@ function whiteSpaceAlone(box: Box): boolean {
   );
 }
 
-function firstLineIn(box: Box): LineBox | null {
+export function firstLineIn(box: Box): LineBox | null {
   if (box.lines?.length) return box.lines[0];
   for (const child of box.children) {
     if (child.outOfFlow || child.isFloat) continue;
@@ -8996,6 +9017,13 @@ function heightLimit(
  *  `usedMargins` asks. */
 const AUTO_ROOM = new WeakMap<Box, number>();
 
+/** How far the floats beside a block with `auto` margins reach into its
+ *  containing block from each side, left first, where they do: such a margin
+ *  comes to all there is between the block and its containing block's edge,
+ *  floats and all (csswg-drafts#9174; WPT's auto-margins-used-values-with-
+ *  floats). Only `usedMargins` asks. */
+const AUTO_BESIDE = new WeakMap<Box, [number, number]>();
+
 /** What a flex item's `auto` margins came to, top first, each side's where
  *  it is one (`noteAutoMargins`): Yoga shares the room out and says nothing
  *  of it. Only `usedMargins` asks. */
@@ -9031,7 +9059,10 @@ function placeBlock(
     box.y = y;
     return;
   }
-  if (leftAuto || rightAuto) AUTO_ROOM.set(box, slack);
+  if (leftAuto || rightAuto) {
+    AUTO_ROOM.set(box, slack);
+    AUTO_BESIDE.delete(box);
+  }
   // aligned by its `justify-self` where no margin is `auto`, which takes it
   // over (CSS Box Alignment 3, 6.1)
   const justified = leftAuto || rightAuto ? null : blockJustify(box);
@@ -9452,8 +9483,17 @@ export function contentSizedWidth(
   // and the box its ratio's width of it. Not kept on the box, since it is
   // of `percentBase`.
   const edges = edgesOfContent(box, percentBase);
+  // and so is a `repeat()` of what fits in a percentage greatest width
+  const most = repeatsWithin(box, percentBase);
+  const apart = edges !== undefined || most !== null;
   const measure = (at: number): number => {
-    const measured = measureIntrinsicWidth(box, ctx, at, true, edges);
+    if (most !== null) GREATEST_ACROSS.set(box, most);
+    let measured: number;
+    try {
+      measured = measureIntrinsicWidth(box, ctx, at, true, edges);
+    } finally {
+      GREATEST_ACROSS.delete(box);
+    }
     if (edges === undefined) return measured;
     const across = box.horizontalExtra;
     resolveEdges(box, 0);
@@ -9464,7 +9504,7 @@ export function contentSizedWidth(
   // and a probe of the box at no width answered the probe's width
   const widest = given
     ? widestOf(box, ctx)
-    : edges !== undefined
+    : apart
       ? measure(Infinity)
       : box.intrinsicMaxContent >= 0
         ? box.intrinsicMaxContent
@@ -9477,7 +9517,7 @@ export function contentSizedWidth(
   let narrowest = box.intrinsicMinContent;
   if (size !== 'max-content') {
     if (given) narrowest = narrowestOf(box, ctx);
-    else if (edges !== undefined) narrowest = measure(MIN_CONTENT_PROBE);
+    else if (apart) narrowest = measure(MIN_CONTENT_PROBE);
     else if (narrowest < 0) {
       narrowest = box.intrinsicMinContent = measureIntrinsicWidth(
         box,
@@ -9504,6 +9544,27 @@ export function contentSizedWidth(
     max,
     Math.max(min, fitRoom(box, size, available, percentBase)),
   );
+}
+
+/** A grid's greatest width where that is a percentage, its border box's or
+ *  its content's as `box-sizing` has it, while its content's width is
+ *  measured for a containing block that has one (`contentSizedWidth`). */
+export const GREATEST_ACROSS = new WeakMap<Box, number>();
+
+/**
+ * What a percentage `max-width` comes to of the width around a grid whose
+ * columns are a `repeat()` of what fits, which counts them against it where
+ * the grid has no width of its own (CSS Grid 1, 7.2.3.2): `width:
+ * min-content; max-width: 50%` of 600px has three columns of 100px, and had
+ * one (WPT's grid-auto-repeat-max-size-002). Null for any other box, whose
+ * content is as wide whatever is around it.
+ */
+function repeatsWithin(box: Box, percentBase: number): number | null {
+  const { grid, gridColumns, maxWidth } = box.style;
+  if (!grid || !gridColumns?.repeat) return null;
+  if (maxWidth === 'none' || !isPct(maxWidth)) return null;
+  if (!Number.isFinite(percentBase)) return null;
+  return resolveOrNull(maxWidth, percentBase);
 }
 
 /** The height a box's content took its percentages of when its intrinsic
@@ -16256,7 +16317,7 @@ export function intrinsicContained(
 
 /** Whether `content-visibility` skips what a box holds, which is when its
  *  last remembered size stands for its `contain-intrinsic-size`. */
-function skipsItsContents(box: Box): boolean {
+export function skipsItsContents(box: Box): boolean {
   return box.style.skipsContents && containmentApplies(box, CONTAIN_SIZE);
 }
 
@@ -17866,13 +17927,17 @@ export function usedMargins(box: Box): [number, number, number, number] {
   // is the margin there to take up
   const share = (end: boolean) =>
     room >= 0 ? (leftAuto && rightAuto ? room / 2 : room) : end ? room : 0;
+  const [leftFloats, rightFloats] =
+    (room >= 0 ? AUTO_BESIDE.get(box) : null) ?? NO_FLOATS_BESIDE;
   return [
     box.marginTop,
-    rightAuto ? share(!rtl) : box.marginRight,
+    rightAuto ? share(!rtl) + rightFloats : box.marginRight,
     bottom,
-    leftAuto ? share(rtl) : box.marginLeft,
+    leftAuto ? share(rtl) + leftFloats : box.marginLeft,
   ];
 }
+
+const NO_FLOATS_BESIDE: readonly [number, number] = [0, 0];
 
 /**
  * Where `position: sticky` puts a box at rest (CSS Positioned Layout 3,

@@ -85,6 +85,7 @@ import type { Element } from 'domhandler';
 import { Element as DomElement } from 'domhandler';
 import * as DomUtils from 'domutils';
 
+import { videoToolbox } from '../../test/videotoolbox.js';
 import {
   CookieJar,
   Html,
@@ -100,6 +101,7 @@ import {
   memoryClipboard,
   memoryNotifications,
   memoryStorage,
+  onnxWebNN,
   orientationAngle,
   pathMatch,
   shadowRootOf,
@@ -173,6 +175,9 @@ const PROFILE = process.env.WPT_PROFILE
   ? await HtmlProfile.open(mkdtempSync(`${process.env.WPT_PROFILE}/run-`))
   : null;
 const h = React.createElement;
+/** `navigator.ml` over ONNX Runtime, where `onnxruntime-node` is installed: 307
+ *  MB, so it is no devDependency (`npm install --no-save onnxruntime-node`). */
+const webnn = (await onnxWebNN()) ?? undefined;
 
 const WIDTH = 800;
 const HEIGHT = 600;
@@ -1079,6 +1084,7 @@ function Tab(props: {
       // two peers in one page, over werift
       webRTC: network.webRTC,
       mediaDevices: page.media,
+      webnn,
       // what the example browser answers on a Mac, whose player opens MP4,
       // its audio and HLS: WPT's media helpers pick a file by it
       canPlayType: canPlayMedia,
@@ -1448,10 +1454,14 @@ async function show(element: React.ReactElement | null): Promise<void> {
     // connections would offer no H.264, which WPT's WebRTC tests and Interop
     // 2026 count: react-x11/test's codecs stand in for VideoToolbox, Annex-B
     // shaped, so negotiation, packetization and key frames run as on a Mac.
+    // On a Mac it is VideoToolbox itself, which needs no window: the fake's
+    // bytes only the fake reads, and WPT's own files are H.264.
     // An app with codecs of its own (the native backend) keeps them.
     const app = harness.app as { videoCodecs?: unknown } | undefined;
     if (app && !app.videoCodecs) {
-      fakeVideoCodecs(app as Parameters<typeof fakeVideoCodecs>[0]);
+      const real = videoToolbox();
+      if (real) app.videoCodecs = real;
+      else fakeVideoCodecs(app as Parameters<typeof fakeVideoCodecs>[0]);
     }
     if (!process.env.WPT_NATIVE) {
       // all four or none, or the regular alone is the family
