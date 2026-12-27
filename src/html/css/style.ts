@@ -1874,6 +1874,7 @@ export interface ComputedStyle {
     | 'super'
     | 'text-top'
     | 'text-bottom'
+    | '-webkit-baseline-middle'
     | number
     | Pct;
 
@@ -5204,7 +5205,10 @@ export function applyDeclaration(
         v === 'sub' ||
         v === 'super' ||
         v === 'text-top' ||
-        v === 'text-bottom'
+        v === 'text-bottom' ||
+        // an image's `align=middle` (HTML 15.4.3), which CSS has no
+        // keyword for: Blink's and WebKit's name for it
+        v === '-webkit-baseline-middle'
       ) {
         style.verticalAlign = v;
       } else {

@@ -697,7 +697,14 @@ export class ImageSources {
    * otherwise — one that chooses nothing among them too.
    */
   dimensionSource(el: Element): Element {
-    return dimensionsOf(el, this._choices.get(el)?.source ?? null);
+    const choice = this._choices.get(el);
+    // one nothing has chosen for yet, whose style a page reads in the task
+    // that put it in, is answered by what it would choose
+    const source =
+      choice === undefined && this._env
+        ? this._select(el, this._env).source
+        : (choice?.source ?? null);
+    return dimensionsOf(el, source);
   }
 
   /** What an element shows of an image that has arrived. */

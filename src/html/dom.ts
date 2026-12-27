@@ -8897,3 +8897,18 @@ function fitsIn(parent: ParentNode, node: ChildNode): boolean {
   }
   return true;
 }
+
+/** The `<audio>`s playing, whose controls show that a press pauses them
+ *  (`HtmlViewNode.setMediaState`). */
+export const PLAYING_AUDIO = new WeakSet<Element>();
+
+/** Whether an element is a media element that shows its controls, which a
+ *  press plays and pauses. */
+export function showsMediaControls(
+  el: Element,
+  tag: string = tagOf(el),
+): boolean {
+  return (
+    (tag === 'audio' || tag === 'video') && attr(el, 'controls') !== undefined
+  );
+}

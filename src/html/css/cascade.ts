@@ -18330,7 +18330,9 @@ function presentationHints(
       // and, both numbers, an image's the ratio it has before it loads, or
       // where it has none of its own (HTML 15.4.3, "map to the
       // aspect-ratio property")
-      if (RATIO_SIZED.has(tag)) ratioHint(width, height, push);
+      if (RATIO_SIZED.has(tag) || tag === 'input') {
+        ratioHint(width, height, push);
+      }
     } else {
       // The source's in place of the image's own, which stay where the
       // source's are there and do not parse — a `width="abc"` leaves the
@@ -18583,10 +18585,11 @@ function presentationHints(
 const IMAGE_ALIGN: Record<string, string> = {
   top: 'top',
   texttop: 'text-top',
-  middle: 'middle',
+  // its middle on its parent's baseline (HTML 15.4.3)
+  middle: '-webkit-baseline-middle',
+  center: '-webkit-baseline-middle',
   absmiddle: 'middle',
   abscenter: 'middle',
-  center: 'middle',
   bottom: 'baseline',
   baseline: 'baseline',
   absbottom: 'bottom',
@@ -18640,7 +18643,9 @@ function ratioHint(
   if (!width || !height) return;
   const w = parseFloat(width);
   const h = parseFloat(height);
-  if (w > 0 && h > 0 && !/%/.test(width + height)) {
+  // a zero of either is a degenerate ratio, which lays nothing out and
+  // which a page reads
+  if (w >= 0 && h >= 0 && !/%/.test(width + height)) {
     push('aspect-ratio', `auto ${w} / ${h}`);
   }
 }

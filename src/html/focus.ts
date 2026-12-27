@@ -32,6 +32,7 @@ import {
   tagOf,
   topLayerOf,
   treeGeneration,
+  showsMediaControls,
 } from './dom.js';
 import type { AnyNode, ChildNode, Element, ParentNode } from './dom.js';
 import {
@@ -115,6 +116,10 @@ export function focusableElement(
       return !isDisabled(el);
     case 'summary':
       if (isSummaryOf(el)) return true;
+      break;
+    case 'audio':
+    case 'video':
+      if (showsMediaControls(el, tag)) return true;
       break;
     case 'option': {
       // an option of a customizable drop-down is a focusable area while

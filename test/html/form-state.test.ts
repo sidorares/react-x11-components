@@ -2,10 +2,13 @@
 // groups, owners, validity, values and selections.
 import { afterEach, test as nodeTest } from 'node:test';
 import assert from 'node:assert';
-import { cleanup } from 'react-x11/test';
+import { act, cleanup, fireEvent, screen } from 'react-x11/test';
+import type { DrawnNode } from 'react-x11';
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { scriptedPage } from './harness.js';
+import type { Element, HtmlViewNode } from '../../src/html/index.js';
+import { PLAYING_AUDIO } from '../../src/html/dom.js';
+import { findById, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -224,4 +227,92 @@ test('a cancelled click leaves a box as it was, whatever its listener made it, a
       'webauthn',
     ],
   );
+});
+
+test('the user agent sheet keeps the spacing and the alignment around a control out of it, isolates a search, a legend and a rule, and maps an image button’s size to its ratio', async () => {
+  // WPT's rendering resets, search-styles, legend, hr, align and
+  // img-aspect-ratio
+  assert.deepStrictEqual(
+    await inPage(
+      `<div style="letter-spacing:5px;word-spacing:5px;text-align:right">
+         <input id="i"><select id="s" multiple></select>
+         <textarea id="t"></textarea><input id="c" type="checkbox"></div>
+       <search id="h"></search><hr id="r"><legend id="l"></legend>
+       <input id="m" type="image" width="10" height="20">
+       <img id="z" width="0" height="1"><img id="a" align="middle">`,
+      `var css = function (id, name) {
+         return getComputedStyle($(id)).getPropertyValue(name);
+       };
+       return [css('i', 'text-align'), css('i', 'overflow'),
+               css('c', 'overflow'), css('s', 'letter-spacing'),
+               css('s', 'word-spacing'), css('s', 'text-align'),
+               css('t', 'text-align'), css('m', 'overflow-clip-margin'),
+               ['h', 'r', 'l'].map(function (id) {
+                 return css(id, 'unicode-bidi');
+               }).join(), css('m', 'aspect-ratio'), css('z', 'aspect-ratio'),
+               css('a', 'vertical-align')];`,
+    ),
+    [
+      'start',
+      'clip',
+      'visible',
+      'normal',
+      '0px',
+      'start',
+      'start',
+      'content-box',
+      'isolate,isolate,isolate',
+      'auto 10 / 20',
+      'auto 0 / 1',
+      '-webkit-baseline-middle',
+    ],
+  );
+});
+
+test("a <source>'s width and height size its image as it goes in and as they change, whatever draws it", async () => {
+  // HTML 15.4.3's dimension attribute source (WPT's dimension-attributes
+  // and picture-aspect-ratio)
+  assert.deepStrictEqual(
+    await inPage(
+      `<div id="hidden" style="display:none"></div>
+       <picture><source id="s" srcset="b.png" width="100" height="100">
+         <img id="i" src="a.png"></picture>`,
+      `var picture = document.createElement('picture');
+       $('hidden').append(picture);
+       var source = document.createElement('source');
+       source.srcset = 'c.png';
+       source.setAttribute('width', '200');
+       picture.append(source);
+       var img = document.createElement('img');
+       picture.append(img);
+       var out = [getComputedStyle(img).width,
+                  getComputedStyle($('i')).aspectRatio];
+       $('s').setAttribute('height', '300');
+       out.push(getComputedStyle($('i')).aspectRatio,
+                getComputedStyle($('i')).height);
+       return out;`,
+    ),
+    ['200px', 'auto 100 / 100', 'auto 100 / 300', '300px'],
+  );
+});
+
+test('an <audio controls> is a bar of a size, which a press plays and pauses', async () => {
+  // WPT's audio-controls-001
+  const page = await scriptedPage(
+    '<audio id="a" controls></audio><script>' +
+      'var r = document.getElementById("a").getBoundingClientRect();' +
+      'console.log("size " + r.width + " " + r.height)</script>',
+  );
+  assert.strictEqual(await page.until('size'), '300 54');
+  const node = screen.all((n) => n.kind === 'htmlview')[0] as DrawnNode;
+  const el = node as unknown as HtmlViewNode;
+  const audio = findById(el.document, 'a')! as unknown as Element;
+  const click = () => fireEvent.click(node, { dx: -60, dy: -20 });
+  const seen = [];
+  for (let i = 0; i < 2; i++) {
+    await act(async () => click());
+    seen.push(PLAYING_AUDIO.has(audio));
+  }
+  assert.deepStrictEqual(seen, [true, false]);
+  page.result.unmount();
 });

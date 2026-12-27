@@ -735,6 +735,8 @@ export type ReplacedKind =
   /** An `<input type=color>`: a well with its colour in it, which the
    *  document draws whether or not the page styles it. */
   | 'color'
+  /** An `<audio controls>`: its bar, which the document draws. */
+  | 'audio'
   /** An `<iframe>`, `<video>`, `<embed>` or `<canvas>`: what it would
    *  show is never loaded or drawn, so it is a box of its size with nothing
    *  in it. */
@@ -6409,6 +6411,17 @@ class Builder {
       }
       return;
     }
+    // an audio's controls are the size of Blink's and WebKit's bar
+    if (replaced === 'audio') {
+      const scale = (this._options.scale ?? 1) * style.effectiveZoom;
+      box.intrinsic = {
+        width: 300 * scale,
+        height: 54 * scale,
+        missing: 0,
+        ratio: 0,
+      };
+      return;
+    }
     if (replaced === 'frame') {
       const scale = (this._options.scale ?? 1) * style.effectiveZoom;
       if (tag === 'canvas') {
@@ -9256,6 +9269,8 @@ function replacedKind(el: Element, tag: string): ReplacedKind {
       return 'frame';
     case 'textarea':
       return 'textarea';
+    case 'audio':
+      return attr(el, 'controls') === undefined ? 'none' : 'audio';
     case 'meter':
     case 'progress':
       return 'gauge';

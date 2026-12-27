@@ -52,6 +52,7 @@ import type { ImageOutcome } from './parsed.js';
 import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import {
+  PLAYING_AUDIO,
   isInputButton,
   isMathMLElement,
   modalBlockerOf,
@@ -11565,6 +11566,9 @@ export class HtmlViewNode extends Node {
    * player at once where it has one, and when it is mounted where not.
    */
   setMediaState(element: Element, state: MediaState): void {
+    if (state.paused !== undefined && tagOf(element) === 'audio') {
+      this._audioPlays(element, !state.paused);
+    }
     this._mediaAsked.set(
       element,
       askMedia(this._mediaAsked.get(element), state),
@@ -11579,6 +11583,28 @@ export class HtmlViewNode extends Node {
       if (state.paused === false) this._sounding.add(element);
       if (this._sounding.has(element)) this._publishSounds();
     } else if (this._streams.get(element)?.audio) this._publishSounds();
+  }
+
+  /** An `<audio>`'s controls show whether it plays. */
+  private _audioPlays(element: Element, plays: boolean): void {
+    if (PLAYING_AUDIO.has(element) === plays) return;
+    if (plays) PLAYING_AUDIO.add(element);
+    else PLAYING_AUDIO.delete(element);
+    const box =
+      this._tree && this._firstBoxesOf(this._tree).get(element as Element);
+    if (!box || box.replaced !== 'audio') return;
+    this._dropSprites(box, true);
+    const ink = this._inkOf(box);
+    if (ink) this._repaintInk([ink]);
+  }
+
+  /** A press on the controls of a media element, or Space on them: played
+   *  where it is paused, and paused where it plays. */
+  togglePlayback(element: Element): void {
+    const paused =
+      this._mediaAsked.get(element)?.paused ??
+      attr(element, 'autoplay') === undefined;
+    this.setMediaState(element, { paused: !paused });
   }
 
   /**
@@ -11632,7 +11658,10 @@ export class HtmlViewNode extends Node {
     value = '',
   ): void {
     if (kind === 'error') this._resources.failMedia('audio', url);
-    if (kind === 'ended') this._sounding.delete(element);
+    if (kind === 'ended') {
+      this._sounding.delete(element);
+      this._audioPlays(element, false);
+    }
     this._props().onMediaEvent?.(
       element,
       this._resources.keyOf(url),
@@ -24197,6 +24226,22 @@ export class HtmlViewNode extends Node {
           STYLE_ONLY_ATTRIBUTE.test(name) ||
           defaultValueOnly(el, name));
       if (!quiet) scope.always.add(el);
+      // a `<source>`'s size is the image's of its `<picture>`
+      // (`Cascade.dimensionSource`)
+      if (
+        (name === 'width' || name === 'height') &&
+        tagOf(el) === 'source' &&
+        el.parent &&
+        isElement(el.parent) &&
+        tagOf(el.parent) === 'picture'
+      ) {
+        for (const img of (el.parent as Element).children) {
+          if (!isElement(img) || tagOf(img) !== 'img') continue;
+          scope.own.add(img);
+          scope.always.add(img);
+          scope.boxes = true;
+        }
+      }
       if (!quiet) bits |= CHANGES_SELF | CHANGES_BELOW;
       else if (name === 'style') bits |= CHANGES_SELF;
       if (!bits && !anchors) return true;

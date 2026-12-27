@@ -65,6 +65,7 @@ import {
   baseSelectOf,
   isCheckable,
   isInputButton,
+  showsMediaControls,
   setPickerOpen,
   HTML_NAMESPACE,
   namespaceOf,
@@ -1279,6 +1280,8 @@ export function useForms(options: FormsOptions): Forms {
       // its text, as a label's is, and read the same way
       if (!(ev.currentTarget?.textSelection?.isCollapsed ?? true)) return;
       toggleDetails(at.element);
+    } else if (at.kind === 'media') {
+      view.current?.togglePlayback(at.element);
     } else if (at.kind === 'image')
       press(at.element, imagePoint(at.element, ev));
     else if (at.kind === 'check') activateLabel(at.element);
@@ -1648,6 +1651,10 @@ export function useForms(options: FormsOptions): Forms {
         toggleDetails(el);
         return true;
       }
+      if (showsMediaControls(el, tag)) {
+        view.current?.togglePlayback(el);
+        return true;
+      }
       if (isDisabled(el)) return false;
       if (tag === 'button' || isInputButton(el)) {
         press(el);
@@ -1802,6 +1809,8 @@ type Pressable =
   | { kind: 'check'; element: Element }
   | { kind: 'option'; element: Element; control: Element }
   | { kind: 'summary'; element: Element }
+  /** An `<audio>`'s controls: a `<video>`'s press is its player's. */
+  | { kind: 'media'; element: Element }
   /** A customizable drop-down, whose press opens and shuts its picker. */
   /** A customizable drop-down: its button, or `inside` its picker, which a
    *  press opens and shuts nothing on. */
@@ -1830,6 +1839,9 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
   ) {
     const tag = tagOf(node);
     if (tag === 'a' && attr(node, 'href') !== undefined) return null;
+    if (tag === 'audio' && showsMediaControls(node, tag)) {
+      return { kind: 'media', element: node };
+    }
     // a `<button>`, and an input button the document draws, which a press
     // on its palette widget would not reach here
     if (tag === 'button' || isInputButton(node)) {

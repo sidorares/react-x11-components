@@ -390,11 +390,12 @@ textarea { font-family: ${mono}; white-space: pre-wrap; overflow-wrap: break-wor
    spacing, the line height, the case or the indent of the text around it.
    A button in a paragraph of 'line-height: 1.5' is its own font's line
    tall, as it is in a browser. */
-input, button, textarea, ::scroll-button(*) {
+input, select, button, textarea, ::scroll-button(*) {
   letter-spacing: initial;
   word-spacing: initial;
   line-height: initial;
 }
+input, select, textarea { text-align: initial; }
 input, select, button, textarea, ::scroll-button(*) {
   text-transform: initial;
   text-indent: initial;
@@ -452,6 +453,10 @@ input[type=image] {
   border: initial;
   background-color: initial;
 }
+/* and an input draws nothing past its padding box (HTML 15.5.1), an image
+   button's picture past its content box */
+input:not([type=range i], [type=checkbox i], [type=radio i]) { overflow: clip; }
+input[type=image i] { overflow-clip-margin: content-box; }
 input[type=color] {
   box-sizing: border-box;
   inline-size: 50px;
@@ -591,6 +596,7 @@ fieldset {
   min-inline-size: min-content;
 }
 legend { display: block; padding-inline: 2px; }
+hr, legend, search { unicode-bidi: isolate; }
 legend[align=left i] { justify-self: left; }
 legend[align=center i] { justify-self: center; }
 legend[align=right i] { justify-self: right; }
