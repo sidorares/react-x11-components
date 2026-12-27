@@ -10,6 +10,8 @@ import { act, cleanup } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { timerClock } from '../../src/html/scripts/host.js';
+import { holdClock } from '../held-clock.js';
 import { FONTS, pixelsIn, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
@@ -492,6 +494,84 @@ test('a replaced animation tells remove after what replaced it finished, in comp
     '0.1',
     '0.3',
   ]);
+});
+
+test('animations that end together finish in one frame, though it comes between their timers', async (t) => {
+  // each waits for its end on a timer of its own, and a frame finished those
+  // whose timer had fired: A and B, then A's remove and the page's frame, and
+  // only then C and D. The clock is held, and each timer set a moment after
+  // the one before, so the frame asked for between B and C comes there
+  const held = holdClock(t, timerClock);
+  const now = timerClock.now.bind(timerClock);
+  let asked = 0;
+  t.mock.method(timerClock, 'now', () => now() + (asked += 1) / 1e4);
+  const page = await scriptedPage(
+    `<div id="d"></div><script>
+     var told = [];
+     var make = function (name) {
+       var a = d.animate({ opacity: 0.5 }, { duration: 16, fill: 'forwards' });
+       a.onremove = function () { told.push('remove ' + name); };
+       a.onfinish = function () { told.push('finish ' + name); };
+     };
+     setTimeout(function () {
+       make('A'); make('B');
+       queueMicrotask(function () {
+         requestAnimationFrame(function () { told.push('frame'); });
+         make('C'); make('D');
+         var from = performance.now();
+         setTimeout(function () {
+           // the animations' own time runs on: it is past their end by now
+           while (performance.now() < from + 20);
+         }, 0);
+       });
+     }, 320);
+     setTimeout(function () { console.log('out ' + JSON.stringify(told)); }, 960);
+     </script>`,
+  );
+  for (let i = 0; i < 100 && !page.logs.length; i += 1) {
+    await held.frame();
+    await act(() => new Promise((go) => setTimeout(go, 0)));
+  }
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    'finish A',
+    'finish B',
+    'finish C',
+    'finish D',
+    'remove A',
+    'remove B',
+    'remove C',
+    'frame',
+  ]);
+});
+
+test('finish() is told before the cancel() after it, whatever the length, and animations finished together in composite order', async () => {
+  // WPT's update-and-send-events: a finish was scheduled for its start and
+  // its length added up, which rounds to a hair past now as often as not
+  const out = await scriptedPage(
+    `<div id="d"></div><script>
+     var told = [], order = [];
+     var make = function (length) {
+       return Array.from({ length: 200 }, function (_, i) { return d.animate({ opacity: 0.5 }, length + i * 7.1); });
+     };
+     var a = make(100000), b = make(200000);
+     Promise.all(a.concat(b).map(function (one) { return one.ready; })).then(function () {
+       a.forEach(function (one) {
+         var seen = [];
+         one.onfinish = function () { seen.push('finish'); };
+         one.oncancel = function () { seen.push('cancel'); told.push(seen.join()); };
+         one.finish(); one.cancel();
+       });
+       b.forEach(function (one, i) { one.onfinish = function () { order.push(i); }; one.finish(); });
+     });
+     (function wait() {
+       if (told.length < 200 || order.length < 200) return setTimeout(wait, 5);
+       console.log('out ' + JSON.stringify([
+         told.filter(function (t) { return t !== 'finish,cancel'; }).length,
+         order.filter(function (n, at) { return n !== at; }).length]));
+     })();
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await out.until('out')), [0, 0]);
 });
 
 test('a size an animation is sought to is laid out before a page reads it, and a keyword runs in a min-width', async () => {
