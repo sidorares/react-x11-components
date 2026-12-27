@@ -32,7 +32,11 @@ import {
   supportsCondition,
 } from '../../src/html/css/parse.js';
 import { shapeFont, shapeValue } from '../../src/html/css/shapes.js';
-import { fontQuery, sameValue } from '../../src/html/css/style.js';
+import {
+  OUTLINE_INSET,
+  fontQuery,
+  sameValue,
+} from '../../src/html/css/style.js';
 import { parseContent } from '../../src/html/css/content.js';
 import { Cascade } from '../../src/html/css/cascade.js';
 import { parseShapeFunction } from '../../src/html/css/shape-function.js';
@@ -6231,6 +6235,50 @@ test('zoom scales every length under it, rescales what is inherited from the par
   assert.strictEqual(supportsCondition('(zoom: -2)'), false);
 });
 
+test('a cursor takes a url(), an image-set() and a light-dark() of images and no gradient, and its hot spots may be calculations', async () => {
+  // WPT's css-ui/cursor-calc-hotspot and parsing/cursor-valid and -invalid:
+  // a calculation dropped the declaration, and a gradient inside another
+  // image was kept
+  const kept = (value: string) => specifiedValue('cursor', value);
+  const url = 'url("https://e.test/a.png")';
+  assert.strictEqual(kept('POINTER'), 'pointer');
+  assert.strictEqual(
+    kept(`${url} 1 calc(2 + 0), copy`),
+    `${url} 1 calc(2), copy`,
+  );
+  assert.strictEqual(
+    kept('image-set("https://e.test/a.png" 1x) 5 6, grab'),
+    `image-set(${url} 1x) 5 6, grab`,
+  );
+  assert.strictEqual(
+    kept(`light-dark(image-set("https://e.test/a.png" 1x), ${url}) 5 6, grab`),
+    `light-dark(image-set(${url} 1x), ${url}) 5 6, grab`,
+  );
+  for (const bad of [
+    'bogus',
+    url,
+    `${url} 1, copy`,
+    `${url} 1 2 3, copy`,
+    `${url} 1px 2px, copy`,
+    'linear-gradient(red), copy',
+    'image-set(linear-gradient(red) 1x), copy',
+    `light-dark(${url}, linear-gradient(red)), copy`,
+    'light-dark(linear-gradient(red), none), copy',
+  ]) {
+    assert.strictEqual(kept(bad), null, bad);
+  }
+  const { node } = await render(
+    '<style>#a{font-size:20px;cursor:url(data:image/x-icon,) calc(7 * sign(1em - 18px)) 0,auto}' +
+      '#b{cursor:url(data:image/x-icon,) calc(4 * sibling-index()) 0,auto}</style>' +
+      '<section><div id="a"></div><div id="b"></div></section>',
+  );
+  const el = view(node);
+  const css = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!['cursor'];
+  assert.strictEqual(css('a'), 'url("data:image/x-icon,") 7 0, auto');
+  assert.strictEqual(css('b'), 'url("data:image/x-icon,") 8 0, auto');
+});
+
 test('a length left at its initial value is at the element’s zoom, as one an initial or a keyword names: a medium border is 3px zoomed', async () => {
   // CSS Viewport 1, 5: the initial `medium` is a length like any, and
   // getComputedStyle answers it unzoomed
@@ -6257,6 +6305,53 @@ test('a length left at its initial value is at the element’s zoom, as one an i
   assert.strictEqual(css('a')['border-left-width'], '3px');
   assert.strictEqual(css('a')['outline-width'], '3px');
   assert.strictEqual(css('b')['border-top-width'], '3px');
+});
+
+test('an outline reads as it was written whatever the ring it is drawn as: its auto colour, its own width and offset, and inset', async () => {
+  // WPT's css-ui/parsing/outline-color-computed and outline-offset-computed:
+  // the palette's ring took the place of all three, so a page read the
+  // ring's colour and an offset a pixel out
+  const { node } = await render(
+    '<body style="margin:0;color:rgb(0,0,255)">' +
+      '<div id="ring" style="outline-style:auto;outline-offset:10px"></div>' +
+      '<div id="own" style="outline:1px auto currentColor"></div>' +
+      '<div id="solid" style="outline:4px solid;outline-color:auto"></div>' +
+      '<div id="inset" style="outline:4px solid red;outline-offset:inset"></div>' +
+      '</body>',
+  );
+  const el = view(node);
+  const read = (id: string) => {
+    const css = el.computedStyle(findById(el.document, id)!)!;
+    return ['width', 'offset', 'color'].map((k) => css[`outline-${k}`]);
+  };
+  const blue = 'rgb(0, 0, 255)';
+  assert.deepStrictEqual(read('ring'), ['3px', '10px', 'auto']);
+  assert.deepStrictEqual(read('own'), ['1px', '0px', blue]);
+  assert.deepStrictEqual(read('solid'), ['4px', '0px', blue]);
+  assert.deepStrictEqual(read('inset'), ['4px', 'inset', 'rgb(255, 0, 0)']);
+  // and drawn as before: the palette's ring, but in the text's colour where
+  // that was named, and an inset one with its outer edge the border box's
+  type Drawn = Record<'outlineWidth' | 'outlineOffset', number> & {
+    outlineColor: string;
+  };
+  const style = (id: string) =>
+    (boxOf(el, id) as unknown as { style: Drawn }).style;
+  assert.notStrictEqual(style('ring').outlineColor, 'currentColor');
+  assert.strictEqual(style('own').outlineColor, 'currentColor');
+  assert.strictEqual(style('own').outlineWidth, style('ring').outlineWidth);
+  assert.ok(style('ring').outlineOffset > 10, "past the ring's gap");
+  assert.strictEqual(style('inset').outlineOffset, -4);
+});
+
+test('an outline-offset between two lengths is snapped as one declared is, and inset is no length', () => {
+  // WPT's css-ui/animation/outline-offset-interpolation-rounding
+  const at = (a: number, b: number, q: number) =>
+    interpolateField('outlineOffset', a, b, q);
+  assert.strictEqual(at(0, 10, 0.25), 2);
+  assert.strictEqual(at(0, -10, 0.25), -2);
+  assert.strictEqual(at(0, 1, 0.5), 1, 'never to nothing');
+  assert.strictEqual(at(0, -1, 0.5), -1);
+  assert.strictEqual(at(OUTLINE_INSET, 10, 0.25), undefined);
 });
 
 test('what only an inherit takes from a parent is zoomed as an inherited length is: corners, scroll margins, a shape, a column rule, a border image’s outset', async () => {

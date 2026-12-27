@@ -1622,8 +1622,47 @@ export function overflowStyleOf(block: Box): ComputedStyle {
     }
     box = parent;
   }
-  return box.style;
+  return caretBlocks.any && box.el && caretBlocks.has(box.el)
+    ? uncut(box.style)
+    : box.style;
 }
+
+/**
+ * The blocks whose lines hold an editing host's caret, by element: what the
+ * user is editing is shown whole, as far as its box shows it, and not cut
+ * for an ellipsis they cannot type past (CSS Overflow 3, 5.1, which lets an
+ * element being edited be drawn as `clip` draws it, as Chromium and Gecko
+ * do). The element's own view says so as the caret moves
+ * (`HtmlViewNode._caretBlockMoved`), and has the block laid out again.
+ */
+class CaretBlocks {
+  /** Whether any document has had one: what each block is asked first. */
+  any = false;
+  private readonly _of = new WeakSet<Element>();
+  has(el: Element): boolean {
+    return this._of.has(el);
+  }
+  set(el: Element, held: boolean): void {
+    if (held) {
+      this.any = true;
+      this._of.add(el);
+    } else this._of.delete(el);
+  }
+}
+export const caretBlocks = new CaretBlocks();
+
+/** A block's style as its lines read it while the caret is in them. */
+function uncut(style: ComputedStyle): ComputedStyle {
+  if (style.textOverflow !== 'ellipsis') return style;
+  let whole = UNCUT.get(style);
+  if (!whole) {
+    whole = { ...style, textOverflow: 'clip' };
+    UNCUT.set(style, whole);
+  }
+  return whole;
+}
+
+const UNCUT = new WeakMap<ComputedStyle, ComputedStyle>();
 
 /** A frame root's style with its two axes' `overflow` the other way round,
  *  as the lines of its frame have them. */
