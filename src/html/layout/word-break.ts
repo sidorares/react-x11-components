@@ -5,7 +5,7 @@
 // clusters. Neither engine reads either property — each breaks where UAX
 // #14 says — so a paragraph with one is broken a line at a time from these
 // (`layoutOwnBreaks` in inline.ts). Pure: asserted with no display.
-import LineBreaker from 'linebreak';
+import { LineBreaker } from 'linebreak';
 
 /** How a stretch of the text breaks. */
 export interface BreakRule {
@@ -43,9 +43,10 @@ export interface BreakAt {
  * and NU as ID), which UAX #14 then lets a line break between, and
  * `keep-all` an ideograph or a Hangul syllable as a letter, which it does
  * not. Everything else UAX #14 says stands: no break before a full stop,
- * after a prefix such as `\\`, or inside a cluster. `nextCharClass` is the
- * one place the package reads a character's class, and it is a method of
- * the class it exports.
+ * after a prefix such as `\\`, or inside a cluster. `_nextCharClass` is the
+ * one place the package reads a character, a method of the class it exports:
+ * it returns the class and keeps it on the character's context, which the
+ * pair rules read, so a class moved is moved in both.
  */
 class RemappedBreaker extends LineBreaker {
   constructor(
@@ -54,19 +55,28 @@ class RemappedBreaker extends LineBreaker {
   ) {
     super(text);
   }
-  nextCharClass(): number {
-    const at = (this as unknown as BreakerInternals).pos;
+  _nextCharClass(): number {
+    const self = this as unknown as BreakerInternals;
+    const { pos, context } = self;
     const read = (LineBreaker.prototype as unknown as BreakerInternals)
-      .nextCharClass;
-    return this.remap(read.call(this), at);
+      ._nextCharClass;
+    const cls = read.call(this);
+    const to = this.remap(cls, pos);
+    // a mark keeps its base's context, and no rule moves a mark
+    if (to !== cls && self.context && self.context !== context) {
+      self.context.type = to;
+      self.context.numeric = false;
+    }
+    return to;
   }
 }
 
-/** What `linebreak` declares nothing of: where it reads next, and the
- *  method that reads a class, which the subclass wraps. */
+/** What `linebreak` declares nothing of: where it reads next, what it keeps
+ *  of the last character, and the method that reads one. */
 interface BreakerInternals {
   pos: number;
-  nextCharClass(): number;
+  context: { type: number; numeric: boolean } | null;
+  _nextCharClass(): number;
 }
 
 /** The class `linebreak` gives a character, read off the breaker itself so
