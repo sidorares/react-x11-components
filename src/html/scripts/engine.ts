@@ -2239,7 +2239,16 @@ export class ScriptEngine {
       return false;
     }
     // inside another script, which put this one in (`_prepareScript`)
-    this.call('__exec', [script, this._depth > 0, muted]);
+    // and where it starts, which is all that is known of where it threw a
+    // value with no stack: the runtime says no more of a `throw 1`
+    this.call('__exec', [
+      script,
+      this._depth > 0,
+      muted,
+      String(url),
+      at?.line ?? 1,
+      at?.column ?? 1,
+    ]);
     let compiled: VmScript | null = null;
     try {
       compiled = new vm.Script(code, {
