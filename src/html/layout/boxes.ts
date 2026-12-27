@@ -107,6 +107,7 @@ import {
   inherit,
   isItemStyle,
   listGradientOf,
+  marksInside,
   masked,
   urlOf,
   verticalMode,
@@ -739,11 +740,12 @@ export type ReplacedKind =
  * face centred in its content box — that face's ascent and descent — and a
  * checkbox, a radio button or a range on its border box's bottom, its
  * bottom margin under the line. A `<textarea>` is none of these, and sits
- * on its bottom margin edge as a box that scrolls does.
+ * on its bottom margin edge as a box that scrolls does, but where
+ * `baseline-source` names its first line (`line`, that line's height).
  */
 export const CONTROL_BASELINES = new WeakMap<
   Box,
-  InlineDecoration | 'border'
+  (InlineDecoration & { line?: number }) | 'border'
 >();
 
 function controlBaseline(
@@ -751,11 +753,15 @@ function controlBaseline(
   kind: ReplacedKind,
   style: ComputedStyle,
   options: BuildOptions,
-): InlineDecoration | 'border' | null {
+): (InlineDecoration & { line?: number }) | 'border' | null {
   if (kind === 'checkbox' || kind === 'radio' || kind === 'range') {
     return 'border';
   }
+  const first =
+    kind === 'textarea' &&
+    passiveValue(style.passive, 'baseline-source') === 'first';
   if (
+    !first &&
     kind !== 'input' &&
     kind !== 'select' &&
     kind !== 'button' &&
@@ -765,12 +771,13 @@ function controlBaseline(
   }
   // a list box shows rows, and sits on its bottom edge
   if (kind === 'select' && Number(attr(el, 'size') ?? 1) > 1) return null;
-  return (
-    options.faceExtent?.(style) ?? {
-      ascent: style.fontSize * 0.8,
-      descent: style.fontSize * 0.2,
-    }
-  );
+  const face = options.faceExtent?.(style) ?? {
+    ascent: style.fontSize * 0.8,
+    descent: style.fontSize * 0.2,
+  };
+  if (!first) return face;
+  const line = options.lineHeight?.(style) ?? face.ascent + face.descent;
+  return { ...face, line };
 }
 
 /** A replaced box's intrinsic dimensions, in device pixels. */
@@ -882,6 +889,13 @@ export const COLLAPSED_CELLS = new WeakSet<Box>();
  *  they would have been, placed over what is left of their span, and
  *  clipped to it. */
 export const CLIPPED_CELLS = new WeakSet<Box>();
+
+/** The `nowrap` texts whose last space a line may break after: one after it
+ *  that wraps collapsed into it, and a line may break where that was, as
+ *  its own white space says (CSS Text 3, 4.1.1 and 5.1). The space is held
+ *  out of what keeps the text together (`holdNoWrap`), so the engine breaks
+ *  after it and hangs it where a line ends on it. */
+export const BREAKS_AT_END = new WeakSet<Box>();
 
 /** The boxes after a line-clamp container's clamp point (CSS Overflow 4,
  *  5.3.1): invisible, with all they hold, and no taller than nothing to
@@ -1131,6 +1145,11 @@ export interface ColumnPiece {
  *  browser's bounding rect of it is. */
 export const COLUMN_PIECES = new WeakMap<Box, ColumnPiece[]>();
 
+/** What `text-box-trim` took off a line's end where it is the last of the
+ *  box it trims (`trimTextBox`): room past the box the line still reaches
+ *  into, and no overflow of a scroll container's. */
+export const END_TRIMMED = new WeakMap<LineBox, number>();
+
 /** The lines of a box that columns took apart: they are not one under
  *  another, and a search that counts on their tops rising reads them all
  *  instead. */
@@ -1163,6 +1182,9 @@ export type MaskTyper = ((mask: Element) => 'alpha' | 'luminance' | null) & {
    *  drawing it is in, which its drawing for a mask layer is drawn with
    *  (`maskDrawing`). */
   shapes?: (mask: Element) => ShapeStyles | null;
+  /** Lets go of what was answered for a drawing whose text is set in a
+   *  family the document names, as a face arrives; whether there was any. */
+  forgetFamilies?: () => boolean;
 };
 
 /** What `BoxTree.shapeStyler` answered for each drawing's box it has been
@@ -1742,6 +1764,11 @@ export interface ForeignObject {
 
 export interface BuildOptions {
   cascade: Cascade;
+  /** Whether a `<canvas>` shows its fallback content, an inline box as any
+   *  element's, since nothing may ever draw in it: a document whose sandbox
+   *  takes its scripts away (HTML 4.12.5, "the element instead represents
+   *  its fallback content"). */
+  canvasFallback?: boolean;
   /** A view transition's tree, where one is under way: what hangs off the
    *  root element in the top layer (`TransitionTree`). */
   transition?:
@@ -1773,6 +1800,10 @@ export interface BuildOptions {
    *  in a view of its own over its box, where it is a drawing that an image
    *  could otherwise show (`DomHost.framed`). */
   framed?(el: Element): boolean;
+  /** Whether a drawing that is the document's root fills the viewport
+   *  whatever size it says it is: one shown in an `<object>` or an
+   *  `<embed>`, which takes that size for its own box. */
+  rootFills?: boolean;
   /** Whether the size an element's box takes is still to come, whatever
    *  it shows meanwhile — the one it chose before, where that is in: the
    *  box it is built with waits for it (`BoxTree.awaiting`). Not whether
@@ -1790,6 +1821,9 @@ export interface BuildOptions {
    *  in device pixels: where a control sets its text, which is where its
    *  baseline is (`CONTROL_BASELINES`). */
   faceExtent?(style: ComputedStyle): InlineDecoration | undefined;
+  /** How tall a line of a style's text is, in device pixels: where a text
+   *  area's first line is, whose baseline it may sit on. */
+  lineHeight?(style: ComputedStyle): number | undefined;
   /** The size a real widget wants, so the box in the flow is the size the
    *  control will be drawn at. */
   controlSize(
@@ -3520,10 +3554,14 @@ function countedNames(run: readonly Box[], names: Set<string>): void {
     const box = stack.pop()!;
     const style = box.style;
     if (isListItem(box)) names.add('list-item');
+    const marker = MARKER_COUNTS.get(box);
     for (const list of [
       style.counterReset,
       style.counterIncrement,
       style.counterSet,
+      marker?.counterReset,
+      marker?.counterIncrement,
+      marker?.counterSet,
     ]) {
       for (const change of list ?? []) names.add(change.name);
     }
@@ -4047,6 +4085,7 @@ function countedBy(run: readonly Box[]): string {
     const item = isListItem(box);
     around = Math.min(around, depth - 1);
     const reads = COUNTER_READS.get(box);
+    const marker = MARKER_COUNTS.get(box);
     if (item || counts(box)) {
       counted.push([
         depth,
@@ -4060,6 +4099,11 @@ function countedBy(run: readonly Box[]): string {
         box.pseudo ? style.content : null,
         reads ?? null,
         (style.contain & CONTAIN_STYLE) !== 0,
+        marker && [
+          marker.counterReset,
+          marker.counterIncrement,
+          marker.counterSet,
+        ],
       ]);
       around = depth;
     }
@@ -4070,6 +4114,16 @@ function countedBy(run: readonly Box[]): string {
   return JSON.stringify(counted);
 }
 
+/** Whether a style changes a counter. */
+function countsAny(style: ComputedStyle): boolean {
+  return !!(style.counterReset || style.counterIncrement || style.counterSet);
+}
+
+/** The style of a list item's `::marker` where it changes a counter, by the
+ *  item's box: the marker is no box in the tree, and its item counts for it
+ *  (`countedBy`, `countedNames`, `counts`). */
+const MARKER_COUNTS = new WeakMap<Box, ComputedStyle>();
+
 /** Whether a box changes or reads a counter, or a quote, keeps what it holds
  *  from changing one, or is in the top layer: what a subtree holding it
  *  cannot be built apart for. */
@@ -4077,7 +4131,7 @@ function counts(box: Box): boolean {
   // a text carries its element's style, and its element counts for it
   if (box.kind === 'text') return false;
   const style = box.style;
-  if (box.topLayer) return true;
+  if (box.topLayer || MARKER_COUNTS.has(box)) return true;
   if (
     style.counterReset ||
     style.counterIncrement ||
@@ -4583,13 +4637,6 @@ class Builder {
   /** Where the inline content being built stands, for collapsing white
    *  space across element boundaries. */
   private _ws: Collapse = 'start';
-  /** Whether the space `_ws` says the content ends in is text that does not
-   *  wrap, so that no line may break at it. */
-  private _spaceHeld = false;
-  /** Where the last space of no advance `_textNode` put in for a collapsed
-   *  space a line may break at stands in the text, or -1: a character of
-   *  the drawn text alone, which no text node and no selection holds. */
-  private _breakMark = -1;
   /** Whether the word the inline content being built is in has had its
    *  first letter, for `text-transform: capitalize`: a word runs on across
    *  element boundaries, as white space collapses across them. */
@@ -5230,7 +5277,7 @@ class Builder {
   private _maskTyper(copies: ShapeCopies): MaskTyper {
     const cascade = this._options.cascade;
     const styles = this._styles;
-    const kept = new WeakMap<Element, ShapeStyles | null>();
+    const kept = new Map<Element, ShapeStyles | null>();
     const shapesOf = (mask: Element): ShapeStyles | null => {
       let root: Element | null = null;
       for (
@@ -5254,6 +5301,16 @@ class Builder {
       return type === 'alpha' || type === 'luminance' ? type : null;
     };
     typer.shapes = shapesOf;
+    typer.forgetFamilies = () => {
+      let any = false;
+      for (const [root, shapes] of kept) {
+        if (shapes?.key.includes('font-family')) {
+          kept.delete(root);
+          any = true;
+        }
+      }
+      return any;
+    };
     return typer;
   }
 
@@ -5689,7 +5746,9 @@ class Builder {
             ? this._options.imageSize(el)
               ? 'image'
               : 'button'
-            : replacedKind(el, tag);
+            : tag === 'canvas' && this._options.canvasFallback
+              ? 'none'
+              : replacedKind(el, tag);
     // An `<img>` whose image could not be had and that says what it is
     // (HTML 15.4.2, "images"): a phrasing element of its alt text, as
     // Chromium and Gecko draw one, where it was an empty box of no size
@@ -5720,10 +5779,14 @@ class Builder {
     // Content 3, 1): its picture is the image's and what it holds makes no
     // boxes, an `<img>`'s own image as much as a `<div>`'s text. A control,
     // a frame and a drawing keep what they are, as Blink's do, but for an
-    // image button, which Blink lays out as the image it shows
+    // image button, which Blink lays out as the image it shows, and a video,
+    // which shows it where its poster was
     const replacing =
       Array.isArray(style.content) &&
-      (replaced === 'none' || tag === 'img' || isImageButton(el, tag)) &&
+      (replaced === 'none' ||
+        tag === 'img' ||
+        tag === 'video' ||
+        isImageButton(el, tag)) &&
       !isMathMLElement(el)
         ? replacingImage(style.content)
         : null;
@@ -5748,7 +5811,9 @@ class Builder {
     // and `height` attributes give it no ratio (HTML 15.4.3; WPT's
     // img-aspect-ratio-alt-text): its box is its text's
     let own = style;
-    if (brokenAlt !== null && style.aspectRatio) {
+    // — a ratio its page's own rules give it is its box's as any is (WPT's
+    // css-sizing replaced-element-036)
+    if (brokenAlt !== null && style.aspectRatio?.auto) {
       own = copyStyle(style);
       own.aspectRatio = null;
     }
@@ -5879,7 +5944,7 @@ class Builder {
     // an outside marker's, since an inside one is an image of the line,
     // which draws a url's pixels and no gradient
     const listGradient =
-      isItemStyle(style) && style.listStylePosition !== 'inside'
+      isItemStyle(style) && !marksInside(style)
         ? listGradientOf(style.listStyleImage)
         : null;
     if (listGradient) {
@@ -5890,15 +5955,23 @@ class Builder {
       };
     }
     if (isItemStyle(style)) {
+      markerStyle = this._options.cascade.markerStyle(el, style);
+      // a marker counts as a `::before` does, the first thing its item holds
+      // (CSS Lists 3, 4.6)
+      const counting = markerStyle && countsAny(markerStyle);
+      if (counting) {
+        MARKER_COUNTS.set(box, markerStyle!);
+        this._scopes.open();
+        this._counterChanges(markerStyle!, null);
+      }
       // the item's number, the `list-item` counter it has just counted
       const written = markerFor(
         style,
         this._listItemValue(style),
-        this._options.cascade.counterStyles,
+        this._options.cascade.counterStylesOf(style.listStyleTypeTree, el),
       );
       let text = written.text;
       let flush = written.flush;
-      markerStyle = this._options.cascade.markerStyle(el, style);
       // a `::marker` with a `content` is set as that, as it is written
       // — its strings and its counters, where one of `none` is no marker,
       // an image's no more than a string's. One that is an image and
@@ -5916,7 +5989,7 @@ class Builder {
         flush = true;
         markerImage = null;
         const only = pieces.length === 1 ? pieces[0] : null;
-        if (only && typeof only !== 'string') {
+        if (only && typeof only !== 'string' && 'url' in only) {
           const size = this._options.urlSize?.(only.url, markerStyle) ?? null;
           this._contentImages.push({
             url: only.url,
@@ -5952,7 +6025,7 @@ class Builder {
               gradient: markerImage.gradient,
             }
           : { url: markerImage.url, width, height, gap };
-        if (style.listStylePosition === 'inside') insideImage = image;
+        if (marksInside(style)) insideImage = image;
         else {
           box.marker = {
             text: '',
@@ -5963,7 +6036,7 @@ class Builder {
             image,
           };
         }
-      } else if (text && style.listStylePosition === 'inside') {
+      } else if (text && marksInside(style)) {
         insideMarker = flush ? text : `${text} `;
       } else if (text) {
         // in its own `text-transform`, which the user agent's sheet makes
@@ -5987,6 +6060,7 @@ class Builder {
         if (flush) box.marker.flush = true;
       }
       this._noteReads(box);
+      if (counting) this._scopes.close();
     }
     const childInFlex =
       style.display === 'flex' || style.display === 'inline-flex';
@@ -6095,6 +6169,17 @@ class Builder {
       | { gradient: GradientImage }
       | null = null,
   ): void {
+    if (
+      replaced === 'svg' &&
+      this._options.rootFills &&
+      into.parent === null &&
+      isRootElement(el)
+    ) {
+      style = copyStyle(style);
+      style.width = style.height = { pct: 100 };
+      style.minWidth = style.minHeight = 0;
+      style.maxWidth = style.maxHeight = 'none';
+    }
     const box = new Box('replaced', el, style);
     box.replaced = replaced;
     into.append(box);
@@ -6660,6 +6745,8 @@ class Builder {
       for (const piece of pieces) {
         if (typeof piece === 'string') {
           this._textNode(piece, button, buttonStyle, el);
+        } else if ('gradient' in piece) {
+          this._contentGradient(piece.gradient, button, buttonStyle);
         } else {
           this._contentImage(
             piece.url,
@@ -6974,7 +7061,7 @@ class Builder {
       ? markerFor(
           style,
           this._listItemValue(style),
-          this._options.cascade.counterStyles,
+          this._options.cascade.counterStylesOf(style.listStyleTypeTree, el),
         )
       : null;
     let marker = written?.text ?? '';
@@ -6998,7 +7085,7 @@ class Builder {
         .join('');
       flush = true;
     }
-    if (marker && style.listStylePosition !== 'inside') {
+    if (marker && !marksInside(style)) {
       box.marker = {
         text: markerStyle
           ? transformText(
@@ -7046,7 +7133,9 @@ class Builder {
     }
     for (const piece of pieces) {
       if (typeof piece === 'string') this._textNode(piece, box, style, el);
-      else {
+      else if ('gradient' in piece) {
+        this._contentGradient(piece.gradient, box, style);
+      } else {
         this._contentImage(piece.url, box, style, el, undefined, piece.density);
       }
     }
@@ -7268,12 +7357,19 @@ class Builder {
     // the element that resets it counts in it too, after the reset
     note(style);
     if (place) {
+      const before = steps.length;
+      inside(place.node, place.style, place.key);
       // an `<ol reversed>` starts from the items it owns (HTML 4.4.5, the
       // ol's starting value), which are what it holds: a list item after it
-      // that its `list-item` reaches counts on it, and not into its start
-      const owned = name === 'list-item' && tagOf(place.node) === 'ol';
+      // that its `list-item` reaches counts on it, and not into its start.
+      // One that holds nothing that counts has no items to start from, and
+      // starts from what counts on it, as any reversed counter does (CSS
+      // Lists 3, 4.4.2; WPT's css-lists/li-value-reversed-006d and -006e)
+      const owned =
+        name === 'list-item' &&
+        tagOf(place.node) === 'ol' &&
+        steps.length > before;
       const siblings = !owned && this._scopes.reachesSiblings(name);
-      inside(place.node, place.style, place.key);
       const parent = place.parent;
       const node = place.node as Element & { parent?: Element | null };
       if (siblings && parent && node.parent) {
@@ -7303,13 +7399,16 @@ class Builder {
 
   /** A counter's value in a style the document can name, as `counter()`
    *  writes it; `none` writes nothing. */
-  private _counterText(n: number, name: string, style: ComputedStyle): string {
+  private _counterText(
+    n: number,
+    name: string,
+    style: ComputedStyle,
+    el: Element,
+  ): string {
     if (name === 'none') return '';
-    return this._options.cascade.counterStyles.text(
-      n,
-      name,
-      style.direction === 'rtl',
-    );
+    return this._options.cascade
+      .counterStylesOf(style.contentTree, el)
+      .text(n, name, style);
   }
 
   /** What `content` comes to here, in document order: its text, broken
@@ -7319,9 +7418,22 @@ class Builder {
     items: ContentItem[],
     style: ComputedStyle,
     el: Element,
-  ): (string | { url: string; density: number })[] {
-    const pieces: (string | { url: string; density: number })[] = [];
+  ): GeneratedPiece[] {
+    const pieces: GeneratedPiece[] = [];
     let text = '';
+    // `auto` is for the language around the element, as a quotation in
+    // another is set in the marks of the text it is quoted in (CSS Content 3,
+    // 2.4.1): its parent's, and further up for `match-parent`. The style is a
+    // pseudo-element's, a level under the element's own
+    const quoteLang = (up: number): string => {
+      let at: Element = el;
+      for (let i = 0; i < Math.max(1, up); i += 1) {
+        const parent = flatParentOf(at);
+        if (!parent) break;
+        at = parent;
+      }
+      return languageOf(at);
+    };
     for (const item of items) {
       switch (item.kind) {
         case 'string':
@@ -7332,6 +7444,11 @@ class Builder {
           text = '';
           pieces.push({ url: item.url, density: item.density ?? 1 });
           break;
+        case 'gradient':
+          if (text) pieces.push(text);
+          text = '';
+          pieces.push({ gradient: item.image });
+          break;
         case 'attr':
           text += attr(el, item.name) ?? '';
           break;
@@ -7341,20 +7458,21 @@ class Builder {
             this._scopes.value(item.name),
             item.style,
             style,
+            el,
           );
           break;
         case 'counters':
           this._counts = true;
           text += this._scopes
             .values(item.name)
-            .map((v) => this._counterText(v, item.style, style))
+            .map((v) => this._counterText(v, item.style, style, el))
             .join(item.separator);
           break;
         case 'open-quote':
           this._counts = true;
           // the depth the quotes around it left, which a build apart has not
           this._quoteDepth = this._scopes.quoteDepth(this._quoteDepth);
-          text += quoteAt(style.quotes, this._quoteDepth, 0, languageOf(el));
+          text += quoteAt(style.quotes, this._quoteDepth, 0, quoteLang);
           this._quoteDepth += 1;
           break;
         case 'close-quote':
@@ -7364,7 +7482,7 @@ class Builder {
           // a close with nothing open writes nothing and closes nothing
           if (this._quoteDepth > 0) {
             this._quoteDepth -= 1;
-            text += quoteAt(style.quotes, this._quoteDepth, 1, languageOf(el));
+            text += quoteAt(style.quotes, this._quoteDepth, 1, quoteLang);
           }
           break;
         case 'no-open-quote':
@@ -7427,6 +7545,32 @@ class Builder {
     this._lettered = false;
     this._abandonLetter();
     return box;
+  }
+
+  /**
+   * A gradient in a pseudo-element's `content`: an inline image with no size
+   * of its own, so as large as the box it is in, where that has a height to
+   * take, and of none where it has not, as Chromium has it (CSS Images 3,
+   * 4.3: the default object size).
+   */
+  private _contentGradient(
+    gradient: GradientImage,
+    into: Box,
+    style: ComputedStyle,
+  ): void {
+    const box = new Box('replaced', null, {
+      ...inherit(style, this._options.cascade.initial),
+      display: 'inline',
+      width: { pct: 100 },
+      height: { pct: 100 },
+    });
+    box.replaced = 'image';
+    into.append(box);
+    CONTENT_GRADIENTS.set(box, gradient);
+    box.intrinsic = { width: 0, height: 0, missing: 0, ratio: 0 };
+    this._ws = after('atomic', this._ws, this._ws);
+    this._lettered = false;
+    this._abandonLetter();
   }
 
   /**
@@ -7511,25 +7655,16 @@ class Builder {
       // no space before the H, and `Hi <b> there</b>` has one between.
       // One after a space in text that does not wrap is gone as well, but a
       // line may still break where it was, as its own white space says
-      // (CSS Text 3, 4.1.1 and 5.1): a space of no advance, which a line
-      // may break at, stands for it. A `nowrap` span's `12345 ` and a
-      // space after it broke nowhere (WPT's white-space-wrap-after-nowrap)
+      // (CSS Text 3, 4.1.1 and 5.1), which is after the space there is
+      // (`BREAKS_AT_END`). A `nowrap` span's `12345 ` and a space after it
+      // broke nowhere (WPT's white-space-wrap-after-nowrap)
       if (text.charCodeAt(0) === 32 && this._ws !== 'content') {
-        const breaks =
-          this._ws === 'space' && this._spaceHeld && ws !== 'nowrap';
-        text = breaks ? '\u200b' + text.slice(1) : text.slice(1);
-        if (breaks) this._breakMark = this._length;
+        text = text.slice(1);
+        if (this._ws === 'space' && ws !== 'nowrap') this._breakAtSpace();
       }
       if (!text) return;
       const last = text.charCodeAt(text.length - 1);
-      // where that space is all there is, the content still ends in one
-      this._ws =
-        last === 32 || text === '\u200b'
-          ? 'space'
-          : last === 10
-            ? 'start'
-            : 'content';
-      this._spaceHeld = last === 32 && ws === 'nowrap';
+      this._ws = last === 32 ? 'space' : last === 10 ? 'start' : 'content';
     }
     // after the white space collapses and before the case changes, so an
     // expanded separator neither collapses nor is left out of `full-width`
@@ -7713,6 +7848,7 @@ class Builder {
     // a space combined upright is in its cell, which the line does not end
     // in (CSS Writing Modes 4, 9.1.1; WPT's tcy-white-space-processing-003)
     if (combinesUpright(box.style)) return;
+    BREAKS_AT_END.delete(box);
     box.text = box.text.slice(0, -1);
     box.textEnd -= 1;
     this._length -= 1;
@@ -7738,13 +7874,23 @@ class Builder {
     }
   }
 
-  /** Note a text node's slice of the document text, where it came to any:
-   *  past the space of no advance it starts with where a collapsed space
-   *  became one, which is no character of the node's, so `innerText`, an
-   *  accessible name and a point in the DOM read the node as they would
-   *  with the space gone (`dom-text.ts`). */
+  /** A line may break after the space the content ends in, where that is a
+   *  `nowrap` text's (`BREAKS_AT_END`). */
+  private _breakAtSpace(): void {
+    const box = this._textBoxes[this._textBoxes.length - 1];
+    if (
+      box &&
+      box.textEnd === this._length &&
+      box.style.whiteSpace === 'nowrap' &&
+      // `full-width` has made one an ideographic space
+      /[ \u3000]$/.test(box.text)
+    ) {
+      BREAKS_AT_END.add(box);
+    }
+  }
+
+  /** Note a text node's slice of the document text, where it came to any. */
   private _textSource(node: Text, start: number): void {
-    if (start === this._breakMark) start += 1;
     if (this._length > start) {
       this._textNodes.push({ node, start, end: this._length });
     }
@@ -7761,14 +7907,6 @@ class Builder {
       if (ranges[ranges.length - 1] === box.textStart) {
         ranges[ranges.length - 1] = box.textEnd;
       } else ranges.push(box.textStart, box.textEnd);
-    } else if (box.textStart === this._breakMark && text) {
-      // the space of no advance that stands for a collapsed space is no
-      // text a copy or `textContent()` takes: it is there for the engine
-      // to break the line at
-      const ranges = this._unselectable;
-      if (ranges[ranges.length - 1] === box.textStart) {
-        ranges[ranges.length - 1] = box.textStart + 1;
-      } else ranges.push(box.textStart, box.textStart + 1);
     }
     if (box.kind === 'text') {
       this._textBoxes.push(box);
@@ -8924,6 +9062,10 @@ function inSelect(option: Element): boolean {
   return !!up && isElement(up) && tagOf(up) === 'select';
 }
 
+/** A part of what `content` generates: its text, or an image. */
+type GeneratedPiece =
+  string | { url: string; density: number } | { gradient: GradientImage };
+
 /** The image an element's `content` replaces it with: one image and
  *  nothing else (CSS Content 3, 1). */
 function replacingImage(
@@ -8998,11 +9140,7 @@ function markerFor(
   const type = style.listStyleType;
   if (type === 'none') return { text: '', flush: false };
   if (type.startsWith('"')) return { text: type.slice(1), flush: true };
-  const { prefix, text, suffix } = styles.marker(
-    n,
-    type,
-    style.direction === 'rtl',
-  );
+  const { prefix, text, suffix } = styles.marker(n, type, style);
   const spaced = /\s$/.test(suffix);
   return {
     text: prefix + text + (spaced ? suffix.trimEnd() : suffix),
@@ -9750,14 +9888,16 @@ export function isOffset(style: ComputedStyle): boolean {
  *  and painted at its own turn among the layers (`paintsApart`): one an
  *  inset moves or a `z-index` places, one a view transition may capture by
  *  a name, whose image is it alone (CSS View Transitions 1, 7.4), one a
- *  `clip-path` cuts, under its clip (CSS Masking 1, 5), and one a mask cuts,
- *  laid down in its fragments (7). */
+ *  `clip-path` cuts, under its clip (CSS Masking 1, 5), one a mask cuts,
+ *  laid down in its fragments (7), and one a filter is run over (Filter
+ *  Effects 1, 5). */
 export function laidApart(style: ComputedStyle): boolean {
   return (
     isOffset(style) ||
     (typeof style.zIndex === 'number' && isRelative(style)) ||
     style.viewTransitionName !== 'none' ||
     style.clipPath !== null ||
+    style.filter !== null ||
     masked(style)
   );
 }
@@ -9913,11 +10053,18 @@ export interface RubyColumn {
    *  inherits the ruby's. An annotation's own applies to nothing (CSS Ruby
    *  1, 3.1; WPT's ruby-position). */
   positions: string[];
+  /** How far what it holds reaches from its top, its annotations in it, and
+   *  whether there is one past its base at either side (`placeRuby`). */
+  reach?: { over: number; under: number; above: boolean; below: boolean };
 }
 
 /** The blocks a ruby column holds its annotations in, which are where an
  *  annotation belongs (`wrapAnnotations`). */
 const ANNOTATION_HOLDERS = new WeakSet<Box>();
+
+/** Whether any ruby column was ever made, or emphasis mark placed, which a
+ *  layout of a document with neither asks nothing about (`spaceAnnotated`). */
+export const annotated = { any: false };
 
 /** Each ruby column the fix-up made, by its box. */
 export const RUBY_COLUMNS = new WeakMap<Box, RubyColumn>();
@@ -9950,6 +10097,9 @@ function isAnnotation(box: Box): boolean {
  * document's order: only a segment of more than one pair does that.
  */
 function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
+  // cells in a ruby are in an inline table, as in any inline box: in the
+  // column's base, a block, theirs was a table on a line of its own
+  wrapTableParts(ruby, anonymous);
   const children = ruby.children;
   if (!children.length) return;
   const out: Box[] = [];
@@ -10029,6 +10179,7 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
       annotations.push(holder);
     }
     RUBY_COLUMNS.set(box, { base, annotations, positions });
+    annotated.any = true;
     made.push(box);
     return box;
   };

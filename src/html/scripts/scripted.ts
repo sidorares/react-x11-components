@@ -56,6 +56,7 @@ import { NO_MEDIA_DEVICES } from '../media-devices.js';
 import type { HtmlMediaDevices } from '../media-devices.js';
 import type { HtmlWebGL } from '../webgl.js';
 import type { HtmlWebGPU } from '../webgpu.js';
+import type { HtmlWebNN } from '../webnn.js';
 import { NO_WEBRTC } from '../rtc.js';
 import type { HtmlWebRTC } from '../rtc.js';
 import { NO_WEBTRANSPORT } from '../transport.js';
@@ -80,8 +81,10 @@ import type { HtmlPermissions } from '../permissions.js';
 import type { HtmlDocumentCookies } from '../cookies.js';
 import type { HtmlStorage } from '../storage.js';
 import type { MediaEventHandler } from '../media.js';
+import type { ImageOutcome } from '../parsed.js';
 import { expectsNoLinkedResources } from '../speculate.js';
 import { speculationRefused, throughWorker, useScripts } from './hook.js';
+import type { ScriptProps } from './hook.js';
 import type { DocumentHop } from './coop.js';
 import { embedderPolicyOf } from './coop.js';
 import { trustworthy } from '../fetch-metadata.js';
@@ -95,7 +98,7 @@ import type { AbortSignalLike } from './platform.js';
 import type { ScriptsOptions, ViewLink } from './runner.js';
 import type { FrameContext } from './frames.js';
 import type { HtmlSessionHistory } from './session.js';
-import { linkOpener, linkTarget, navigableFor } from './target.js';
+import { linkClicked, linkOpener, linkTarget, navigableFor } from './target.js';
 
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 declare const performance: { now(): number };
@@ -195,7 +198,7 @@ function integrityOf(request: ResourceRequest): string {
  * request the host declined without asking anything is no fetch, and makes
  * none; a `<video>`'s and an `<audio>`'s are the player's.
  */
-async function timedResource<T>(
+export async function timedResource<T>(
   /** Where the page is told, asked once the fetch is over: a document's
    *  first resources may be asked for before its engine is up. */
   reporter: () =>
@@ -665,6 +668,14 @@ export interface HtmlScripts {
    */
   webgpu?: HtmlWebGPU;
   /**
+   * What a page's `navigator.ml` (WebNN) runs its graphs on. Default none, and
+   * then a page has no `navigator.ml`, as in Firefox and Safari, and runs its
+   * models in WebAssembly. An engine is handed graphs that are checked twice
+   * and tensors as bytes, and is counted against its `maxMemory`: see
+   * `src/html/webnn.ts`.
+   */
+  webnn?: HtmlWebNN;
+  /**
    * Scripts the host runs in each document's realm as it is made, before
    * any of the document's own, at its global scope, in order — as a
    * browser's `Page.addScriptToEvaluateOnNewDocument` runs them: what a
@@ -816,7 +827,7 @@ export interface InternalHtmlProps extends HtmlProps {
    *  (`HtmlViewProps.onSnapsOwed`). */
   _onSnapsOwed?: () => void;
   /** What an `<img>` came to (`HtmlViewProps`). */
-  _onImage?: (element: Element, outcome: 'load' | 'error') => void;
+  _onImage?: (element: Element, outcome: ImageOutcome) => void;
   /** What a player with no picture said, for the page that played it
    *  (`HtmlViewProps.onMediaEvent`). */
   _onMediaEvent?: MediaEventHandler;
@@ -855,7 +866,7 @@ export interface InternalHtmlProps extends HtmlProps {
   _linksAlone?: boolean;
   /** Whether an `<object>` or an `<embed>` shows its document as it stands,
    *  over its box (`HtmlViewProps.framed`). */
-  _framed?: (element: Element) => boolean;
+  _framed?: ScriptProps['framed'];
 }
 
 /** What the element `<Html>` draws with is, for the defaults: a node of
@@ -1213,6 +1224,7 @@ export function useScriptedHtml(
     mediaDevices: config.mediaDevices ?? NO_MEDIA_DEVICES,
     webgl: config.webgl,
     webgpu: config.webgpu,
+    webnn: config.webnn,
     preludes: config.preludes,
     cookies: config.cookies,
     storage: config.storage,
@@ -1377,10 +1389,7 @@ export function useScriptedHtml(
   const onLink = useCallback(
     (href: string, ev: X11MouseEvent<DrawnNode>) => {
       const document = handle.document;
-      let link = handle.elementAt(ev.x, ev.y);
-      while (link && link.name !== 'a' && link.name !== 'area') {
-        link = link.parent?.type === 'tag' ? (link.parent as Element) : null;
-      }
+      const link = linkClicked(ev, (x, y) => handle.elementAt(x, y));
       const target = linkTarget(link, document);
       const to = navigableFor(document, target);
       if (typeof to !== 'string' && scripts.navigateFrame) {
@@ -1544,8 +1553,9 @@ export function useScriptedHtml(
     [scripts.onElementScroll],
   );
   const onImage = useCallback(
-    (element: Element, outcome: 'load' | 'error') => {
+    (element: Element, outcome: ImageOutcome) => {
       scripts.imageSettled?.(element, outcome);
+      if (outcome === 'none') return;
       void fireDomEvent(latest.current.props.onDomEvent, outcome, element);
     },
     [scripts.imageSettled],

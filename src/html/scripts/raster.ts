@@ -635,8 +635,9 @@ export function installRaster(
   const parseSvgPath = (text: string, path: Path): void => {
     // read as it goes, so a character that is no path data ends it (a `#`
     // was passed over, and what came after it drawn), and a flag is one
-    // character, as `a5 5 0 102 2` writes two flags and a number together
-    const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
+    // character, as `a5 5 0 102 2` writes two flags and a number together;
+    // and `23.` is no number (`../path-data.ts`)
+    const NUMBER = /[-+]?(?:\d*\.\d+|\d+(?![\d.]))(?:[eE][-+]?\d+)?/y;
     let i = 0;
     const space = (): void => {
       while (i < text.length && /[\s,]/.test(text[i])) i += 1;
@@ -950,8 +951,8 @@ export function installRaster(
 
   // --- flattening ---------------------------------------------------------
 
-  /** A path as polylines, mapped by `m`, curves cut within a quarter of a
-   *  pixel: each a flat list of points, and whether it was closed. */
+  /** A path as polylines, mapped by `m`, curves cut within a fortieth of
+   *  a pixel: each a flat list of points, and whether it was closed. */
   interface Polyline {
     pts: number[];
     closed: boolean;
@@ -968,7 +969,14 @@ export function installRaster(
     }
     return null;
   };
-  const TOLERANCE = 0.25;
+  /** How far a chord may be from its curve, in the bitmap's pixels. A
+   *  quarter of one drew a filled circle as a polygon anyone could see, up to
+   *  67 levels off round its edge, and off the same circle stroked (WPT's
+   *  2d.strokeStyle.gradient.arc). */
+  const TOLERANCE = 0.025;
+  /** How far the edge of a wide pen may be from its curve, which how far a
+   *  chord turns decides. */
+  const PEN_TOLERANCE = 0.25;
   /** How far a curve's control polygon turns, in radians: no less than
    *  the curve itself does. */
   const turnOf = (...p: number[]): number => {
@@ -1375,7 +1383,7 @@ export function installRaster(
     if (!(hw > 0) || !Number.isFinite(hw)) return [];
     // the half width where the curve is flattened: the bitmap's pixels
     const hwDrawn = pen ? (hw * TOLERANCE) / tol : hw;
-    let lines = flatten(path, m, (2 * TOLERANCE) / Math.max(hwDrawn, 1));
+    let lines = flatten(path, m, (2 * PEN_TOLERANCE) / Math.max(hwDrawn, 1));
     if (back) {
       for (const line of lines) {
         const q = line.pts;

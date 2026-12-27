@@ -701,7 +701,7 @@ test('an oblique face is matched apart from an italic one, and oblique-only keep
   assert.strictEqual(bestFace([upright, oblique], 400, true)?.style, 'oblique');
 });
 
-test('an oblique is matched by its angle: the faces that hold it, then the steeper or the shallower by how steep it is, then the italic, then the other side', () => {
+test('an oblique is matched by its angle: the faces that hold it, then the steeper or the shallower by how steep it is, then the other side, and the italic last', () => {
   // CSS Fonts 4 (5.2) and WPT's matching/*-over-weight* tests: the slant is
   // matched before the weight, an upright is an oblique of 0deg, and a
   // negative angle is matched as its negation
@@ -735,8 +735,18 @@ test('an oblique is matched by its angle: the faces that hold it, then the steep
   // and with none below it, the steeper nearest it
   assert.strictEqual(pick([steep, shallow], 'oblique', 3), 'oblique 5deg 8deg');
   assert.strictEqual(pick([steep, shallow], 'oblique', 9), 'oblique 5deg 8deg');
-  // with nothing on its side, the italic before the other side
-  assert.strictEqual(pick([back, italic], 'oblique', 20), 'italic');
+  // with nothing on its side, the other side before the italic, upright
+  // text too (WPT's at-font-face-font-matching)
+  for (const angle of [0, 10, 20]) {
+    assert.strictEqual(
+      pick([italic, back], 'oblique', angle),
+      'oblique -30deg -20deg',
+    );
+  }
+  assert.strictEqual(
+    pick([italic, back], 'normal', null),
+    'oblique -30deg -20deg',
+  );
   assert.strictEqual(pick([back, upright], 'oblique', 20), 'normal');
   // the negative side mirrors it
   assert.strictEqual(pick(all, 'oblique', -25), 'oblique -30deg -20deg');
@@ -2950,6 +2960,85 @@ withFonts(
   },
 );
 
+withFonts(
+  "a family list is gone through in order, a face of the document's or the system's",
+  async () => {
+    // CSS Fonts 4, 5.3. ntk took a loaded face over an installed family named
+    // before it until 8.32.1, so text was set in a web font the page named as
+    // its fallback
+    const { node, result } = await mount(
+      '<style>@font-face { font-family: Doc; src: url(r.woff2) format("woff2") }' +
+        '#first { font-family: Doc, monospace }' +
+        '#second { font-family: monospace, Doc }' +
+        '#third { font-family: "No Such Family", Doc, monospace }</style>' +
+        '<p id="first">x</p><p id="second">x</p><p id="third">x</p>',
+      (r) => (r.kind === 'font' ? { kind: 'font', bytes: REGULAR! } : null),
+      {},
+      true,
+    );
+    await settle(node);
+    const set = (id: string) =>
+      familyOf(result.app as never, boxOf(node, id).style, 400);
+    assert.match(
+      boxOf(node, 'second').style.fontFamily,
+      /^monospace, html webfont [a-z]+, sans-serif$/,
+    );
+    assert.strictEqual(set('first'), 'KaTeX_Main');
+    assert.notStrictEqual(set('second'), 'KaTeX_Main', "the system's is first");
+    assert.strictEqual(set('third'), 'KaTeX_Main', 'one nobody has is passed');
+  },
+);
+
+withFonts(
+  'a face whose outlines cannot be read is passed over, and the document is drawn',
+  async (t) => {
+    // a CFF table fontkit cannot decode opens as a font, and threw at the
+    // first glyph drawn: the document was left blank for one word in it
+    // (WPT's css-overflow/text-overflow-string-015, whose Hangul is a subset
+    // fontTools wrote). Here it is a TrueType's `glyf`, by the other's name.
+    const said = quiet(t);
+    const broken = woff2ToSfnt(REGULAR!, brotli)!.slice();
+    const tag = Buffer.from(broken.buffer, broken.byteOffset).indexOf('glyf');
+    assert.ok(tag > 0 && tag < 300, 'in the table directory');
+    broken.set(Buffer.from('CFF '), tag);
+    const asked: string[] = [];
+    const host: Answer = (r) => {
+      asked.push(r.url);
+      if (r.kind !== 'font') return null;
+      return { kind: 'font', bytes: r.url === 'b.woff2' ? BOLD! : broken };
+    };
+    const { node, result } = await mount(
+      '<style>@font-face { font-family: Doc;' +
+        '  src: url(c.otf), url(b.woff2) format("woff2") }' +
+        '@font-face { font-family: Alone; src: url(d.otf) }' +
+        '#p { font-family: Doc, monospace }' +
+        '#q { font-family: Alone, monospace }</style>' +
+        '<p id="p">x</p><p id="q">x</p>',
+      host,
+      {},
+      true,
+    );
+    await settle(node);
+    assert.deepStrictEqual(asked.sort(), ['b.woff2', 'c.otf', 'd.otf']);
+    assert.match(
+      boxOf(node, 'p').style.fontFamily,
+      /^html webfont [a-z]+, monospace$/,
+      'the next source',
+    );
+    assert.strictEqual(
+      familyOf(result.app as never, boxOf(node, 'p').style, 400),
+      'KaTeX_Main',
+    );
+    assert.match(
+      boxOf(node, 'q').style.fontFamily,
+      /^monospace\b/,
+      'and none, where there is no other',
+    );
+    assert.deepStrictEqual(said.errors, []);
+    assert.strictEqual(said.warned.length, 1, 'said once');
+  },
+);
+
 test('a face is asked for the instance a layout will ask it for', () => {
   const axis = (min: number, def: number, max: number) => ({
     min,
@@ -3395,6 +3484,68 @@ withRanges(
       marked.height < letters.height * 1.5,
       `no line of the marks' face: ${marked.height} beside ${letters.height}`,
     );
+  },
+);
+
+withRanges(
+  'two families of one local() font are both in the list, where the first is for a range or at another size',
+  async () => {
+    // WPT's css-font-loading/fontface-size-adjust-descriptor: the second
+    // family was left out, its font being in the list already, and the
+    // characters the first is not for fell past it
+    const faces =
+      `@font-face { font-family: Caps; src: local("${LOCAL}");` +
+      '  size-adjust: 200%; unicode-range: U+41-5A }' +
+      `@font-face { font-family: Dots; src: local("${LOCAL}");` +
+      '  unicode-range: U+2E }' +
+      `@font-face { font-family: Whole; src: local("${LOCAL}") }`;
+    const { node } = await mount(
+      `<style>${faces}</style>` +
+        '<p id="both" style="font-family: Caps, Whole">Ab</p>' +
+        '<p id="three" style="font-family: Caps, Dots, Whole, Caps">Ab.</p>' +
+        '<p id="first" style="font-family: Whole, Caps">Ab</p>',
+      rangeHost(),
+      {},
+      true,
+    );
+    await settle(node);
+    const listOf = (id: string) =>
+      boxOf(node, id).style.fontFamily.replace(/html webfont [a-z]+/g, '*');
+    assert.strictEqual(
+      listOf('both'),
+      `${LOCAL}, *, ${LOCAL}, sans-serif`,
+      'the marked one, and after it the font as it is',
+    );
+    assert.strictEqual(
+      listOf('three'),
+      `${LOCAL}, *, ${LOCAL}, *, ${LOCAL}, sans-serif`,
+    );
+    assert.strictEqual(
+      listOf('first'),
+      `${LOCAL}, sans-serif`,
+      'the font as it is has every character it could give',
+    );
+    // and what the first is not for is set in the second
+    const runs = (
+      boxOf(node, 'both') as unknown as {
+        lines: {
+          texts: {
+            layout: {
+              lines: { runs: { span?: { text: string; family: string } }[] }[];
+            };
+          }[];
+        }[];
+      }
+    ).lines[0].texts.flatMap((text) =>
+      text.layout.lines[0].runs.map((run) => [
+        run.span?.text,
+        run.span?.family,
+      ]),
+    );
+    assert.deepStrictEqual(runs, [
+      ['A', `${LOCAL}, ${LOCAL}, sans-serif`],
+      ['b', `${LOCAL}, sans-serif`],
+    ]);
   },
 );
 
@@ -3921,6 +4072,43 @@ withFonts(
     same('c', 'b', '80% is the condensed face');
     same('u', 'b', 'and so is 50%');
     same('e', 'r', '110% is the normal face');
+  },
+);
+
+withFonts(
+  'a family of faces declared for ranges of weight is matched by the ranges',
+  async () => {
+    // CSS Fonts 4 (5.2), WPT's at-font-face-font-matching: text at 430 is
+    // in the range of the first face. The font manager has one weight a
+    // face, 420 and 450 here, and went up from 430 to the second.
+    const { node } = await mount(
+      '<style>' +
+        '@font-face { font-family: F; font-weight: 420 440; src: url(r.woff2) }' +
+        '@font-face { font-family: F; font-weight: 450 460; src: url(b.woff2) }' +
+        '@font-face { font-family: Plain; src: url(r.woff2) }' +
+        '@font-face { font-family: Heavy; src: url(b.woff2) }' +
+        'p { font-family: F, monospace; margin: 0; font-size: 40px }' +
+        '</style>' +
+        '<p><span id="in" style="font-weight: 430">mm</span> ' +
+        '<span id="over" style="font-weight: 455">mm</span> ' +
+        '<span id="under" style="font-weight: 300">mm</span> ' +
+        '<span id="between" style="font-weight: 445">mm</span></p>' +
+        '<p style="font-family: Plain"><span id="r">mm</span></p>' +
+        '<p style="font-family: Heavy"><span id="b">mm</span></p>',
+      fontHost([]),
+      {},
+      true,
+    );
+    await settle(node);
+    const width = (id: string) =>
+      node.elementRect(boxOf(node, id).el as never)!.width;
+    const same = (id: string, face: string) =>
+      assert.ok(Math.abs(width(id) - width(face)) < 0.01, `#${id}`);
+    assert.ok(width('b') > width('r') + 1, 'the bold is the wider face');
+    same('in', 'r');
+    same('over', 'b');
+    same('under', 'r');
+    same('between', 'b');
   },
 );
 

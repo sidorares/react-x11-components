@@ -7,6 +7,7 @@ import { parseFragment } from '../../src/html/index.js';
 import { sanitizeNodes } from '../../src/html/sanitize.js';
 import { policed, scripted } from './csp-harness.js';
 import { getOuterHTML } from 'domutils';
+import type { Element } from 'domhandler';
 
 test('sanitizeNodes: removes, replaces with children, and drops what the configuration does not allow', () => {
   const nodes = parseFragment(
@@ -24,6 +25,9 @@ test('sanitizeNodes: removes, replaces with children, and drops what the configu
     javascriptURLs: false,
   });
   assert.equal(getOuterHTML(kept), '<p title="t">xy</p><a>l</a>');
+  // as a parse that sanitizes leaves it, one text (WPT's
+  // sethtml-tree-construction)
+  assert.equal((kept[0] as Element).children.length, 1);
 });
 
 scripted(
@@ -65,7 +69,7 @@ scripted(
   },
 );
 
-test('sanitizeNodes: an SVG attribute the parser keeps in lower case matches the configuration in its own case', () => {
+test('sanitizeNodes: an SVG attribute matches the configuration in its own case, as the parser keeps it', () => {
   const SVG = 'http://www.w3.org/2000/svg';
   const nodes = parseFragment(
     '<svg viewBox="0 0 1 1" foo="x"><set attributeName="href"></set></svg>',

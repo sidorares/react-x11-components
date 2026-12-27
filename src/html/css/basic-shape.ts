@@ -54,9 +54,36 @@ export type BasicShape =
       /** `shape()` (CSS Shapes 2, 4.2), whose commands are laid down as
        *  path data for the box (`shapePathData`). */
       shape: ShapeFunction;
+      /** Whether it is between two `path()`s, and reads as one. */
+      path?: boolean;
     };
 
 export type FillRule = 'nonzero' | 'evenodd';
+
+/**
+ * An `inset()`'s four edges, or those of the `inset()` a `rect()` or an
+ * `xywh()` is (CSS Shapes 1, 3.1): how far in from the box's top, right,
+ * bottom and left.
+ */
+export function insetEdges(
+  shape: 'inset' | 'rect' | 'xywh',
+  [l0, l1, l2, l3]: readonly [Len, Len, Len, Len],
+): [Len, Len, Len, Len] {
+  if (shape === 'inset') return [l0, l1, l2, l3];
+  const pct = (v: Len) => (typeof v === 'object' ? v.pct : 0);
+  const px = (v: Len) =>
+    typeof v === 'number' ? v : typeof v === 'object' ? (v.px ?? 0) : 0;
+  // what is left past two lengths from the near side
+  const rest = (a: Len, b: Len): Len => {
+    const p = px(a) + px(b);
+    return { pct: 100 - pct(a) - pct(b), ...(p ? { px: -p } : {}) };
+  };
+  if (shape === 'xywh') return [l1, rest(l0, l2), rest(l1, l3), l0];
+  const own: Len = { pct: 0 };
+  const near = (v: Len): Len => (v === AUTO ? own : v);
+  const far = (v: Len): Len => (v === AUTO ? own : rest(v, 0));
+  return [near(l0), far(l1), far(l2), near(l3)];
+}
 
 /** How far a chord may stray from its curve, in device pixels: a tenth,
  *  where a quarter put two arcs of radii a twentieth of a pixel apart

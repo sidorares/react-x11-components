@@ -21,6 +21,7 @@ import {
 } from './math.js';
 import { splitCommas, splitValue } from './values.js';
 import { readString } from './grammars.js';
+import { fontPaletteText } from './palette-mix.js';
 
 const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
 
@@ -88,17 +89,26 @@ export const FONT_LEGACY_NAMES: Readonly<Record<string, string>> = {
   'font-stretch': 'font-width',
 };
 
+/** The system fonts `font` names (CSS Fonts 4, 2.8), and the three control
+ *  sizes Blink and WebKit take besides. */
 const SYSTEM_FONTS =
-  /^(?:caption|icon|menu|message-box|small-caption|status-bar)$/i;
+  /^(?:caption|icon|menu|message-box|small-caption|status-bar|-webkit-(?:mini-|small-)?control)$/i;
+
+/** The system font a `font` is, in lower case, or null for any other. */
+export function systemFontKeyword(value: string): string | null {
+  const text = value.trim();
+  return SYSTEM_FONTS.test(text) ? text.toLowerCase() : null;
+}
 
 /** The value a system font sets each longhand to, which no longhand
- *  reads back and no cascade takes. */
+ *  reads back, and the cascade takes the system font's for
+ *  (`systemLonghand`). */
 const SYSTEM_PREFIX = '-rx-system-font(';
 function systemFontValue(keyword: string): string {
   return `${SYSTEM_PREFIX}${keyword.toLowerCase()})`;
 }
 /** The system font a longhand's value says, or null. */
-function systemFontOf(value: string | null): string | null {
+export function systemFontOf(value: string | null): string | null {
   if (!value || !value.startsWith(SYSTEM_PREFIX)) return null;
   return value.slice(SYSTEM_PREFIX.length, -1);
 }
@@ -245,11 +255,11 @@ function fontSize(word: string): string | null | undefined {
 }
 
 /** `line-height`: `normal`, a number, a length or a percentage, none
- *  below nought, or a calculation, as written but its number canonical. */
+ *  below nought, or a calculation of one of them. */
 function lineHeight(word: string): string | null | undefined {
   const lower = word.toLowerCase();
   if (lower === 'normal') return lower;
-  if (MATH.test(word)) return undefined;
+  if (MATH.test(word)) return specifiedMath('line-height', word);
   const m = LENGTH.exec(word);
   if (!m) return null;
   if (Number(m[1]) < 0) return null;
@@ -424,16 +434,6 @@ function fontLanguageOverride(value: string): string | null {
   return stringText(s.value.replace(/ +$/, ''));
 }
 
-/** `font-palette`: a keyword or a dashed identifier, `--` among them. */
-function fontPalette(value: string): string | null | undefined {
-  const v = value.trim();
-  const lower = v.toLowerCase();
-  if (lower === 'normal' || lower === 'light' || lower === 'dark') return lower;
-  if (/^--[\w-]*$/.test(v)) return v;
-  if (/^palette-mix\(/i.test(v)) return undefined;
-  return null;
-}
-
 const oneOf =
   (...words: string[]) =>
   (value: string): string | null => {
@@ -463,7 +463,7 @@ export const FONT_GRAMMARS: Readonly<
   'font-optical-sizing': oneOf('auto', 'none'),
   'font-feature-settings': fontFeatureSettings,
   'font-language-override': fontLanguageOverride,
-  'font-palette': fontPalette,
+  'font-palette': fontPaletteText,
 };
 
 // --- font-variant ------------------------------------------------------
@@ -782,6 +782,8 @@ export function collapseFonts<
       if (
         name === 'font' &&
         width !== undefined &&
+        systemFontOf(width) === null &&
+        !CSS_WIDE.test(width.trim()) &&
         !WIDTHS.includes(width.trim().toLowerCase())
       ) {
         continue;

@@ -89,6 +89,8 @@ export interface Filtered {
   /** Bumped each time the box goes stale: a read asked for before it lands
    *  as pixels, and not as fresh ones. */
   gen: number;
+  /** The paint that drew it last (`FilterStore.painting`). */
+  paint: number;
   /** Given up: a read under way lands on nothing. */
   dropped: boolean;
   /** The filtered pixels, on a surface of their own, and the read and the
@@ -210,11 +212,17 @@ const SETTLE_MS = 120;
 
 /**
  * The element's kept pixels, the least recently drawn given up first once
- * the reads hold more than `budget` pixels.
+ * the reads hold more than `budget` pixels, and none that the last paint
+ * drew (`painting`): given up, it was asked for again by the next, which
+ * gave up another, and a page whose filters held more than the budget
+ * between them painted for as long as it stood, one and then the other
+ * missing.
  */
 export class FilterStore {
   private readonly kept = new Map<object, Map<string, Filtered>>();
   private pixels = 0;
+  /** The paint under way, or the last there was. */
+  private paint = 0;
   private unavailable = false;
   /** How many reads are under way. */
   private inFlight = 0;
@@ -265,6 +273,12 @@ export class FilterStore {
     }
   }
 
+  /** A paint begins: what it draws is what `_trim` keeps. */
+  painting(): this {
+    this.paint += 1;
+    return this;
+  }
+
   /** Whether a read is under way, which `arrived` is told the end of
    *  where it lands after the paint that asked for it. */
   get busy(): boolean {
@@ -311,6 +325,7 @@ export class FilterStore {
         fresh: false,
         reading: false,
         gen: 0,
+        paint: 0,
         dropped: false,
         out: null,
         outCtx: null,
@@ -332,6 +347,7 @@ export class FilterStore {
       this.kept.set(owner, slots!);
     }
     hit.box = box;
+    hit.paint = this.paint;
     if (hit.key !== key || hit.width !== width || hit.height !== height) {
       this._stale(hit);
       hit.key = key;
@@ -375,13 +391,13 @@ export class FilterStore {
       surface.destroy?.();
       kept.reading = false;
       if (kept.dropped) return;
-      if (
-        !pixels?.data ||
-        pixels.width !== width ||
-        pixels.height !== height ||
-        kept.width !== width ||
-        kept.height !== height
-      ) {
+      if (kept.width !== width || kept.height !== height) {
+        // the box is another size than was read, and the paint that found
+        // it so asked for no read while this one was under way
+        if (later) this.arrived(kept.box);
+        return;
+      }
+      if (!pixels?.data || pixels.width !== width || pixels.height !== height) {
         return;
       }
       kept.fresh = kept.gen === gen;
@@ -945,6 +961,15 @@ export class FilterStore {
     }
   }
 
+  /** `stale` for what was read behind the boxes `over` says draw over what
+   *  changed (`backdrop-filter`): a read of the page and not of the box. */
+  staleBackdrops(over: (box: object) => boolean): void {
+    for (const slots of this.kept.values()) {
+      const hit = slots.get('backdrop');
+      if (hit?.fresh && over(hit.box)) this._stale(hit);
+    }
+  }
+
   /** `stale` for every element. */
   staleAll(): void {
     for (const slots of this.kept.values()) {
@@ -986,13 +1011,14 @@ export class FilterStore {
     hit.under = null;
   }
 
-  /** Give up the least recently drawn past the budget, but `keep`. */
+  /** Give up the least recently drawn past the budget, but `keep` and what
+   *  the last paint drew. */
   private _trim(keep: Filtered): void {
     for (const [owner, slots] of this.kept) {
       if (this.pixels <= this.budget) return;
       let kept = false;
       for (const [pseudo, hit] of slots) {
-        if (hit === keep) {
+        if (hit === keep || (this.paint > 0 && hit.paint === this.paint)) {
           kept = true;
           continue;
         }

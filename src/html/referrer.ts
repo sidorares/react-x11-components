@@ -128,7 +128,12 @@ export function determineReferrer(
   // a URL this long goes as its origin (8.3, step 7)
   if (url.length > 4096) url = origin;
   const same = originOf(referrer) === originOf(target);
-  const downgrade = trustworthy(url) && !trustworthy(target);
+  // `about:blank` and `about:srcdoc` are trustworthy whoever asks (Secure
+  // Contexts 3.1), so a secure document a blank came of refers it
+  const downgrade =
+    trustworthy(url) &&
+    !trustworthy(target) &&
+    !/^about:(?:blank(?:[?#]|$)|srcdoc(?:#|$))/i.test(target);
   switch (policy) {
     case 'no-referrer':
       return null;
@@ -159,6 +164,17 @@ interface TreeNode {
   attribs?: Record<string, string>;
   parent?: TreeNode | null;
   children?: TreeNode[];
+}
+
+/** A navigation's sender under a link's own referrer policy, which goes over
+ *  its document's: `no-referrer` hands no address over at all, and '' leaves
+ *  the sender as it is. */
+export function referredUnder<
+  T extends { referrer?: string | null; referrerPolicy?: ReferrerPolicy },
+>(source: T, policy: ReferrerPolicy): T {
+  if (!policy) return source;
+  if (policy === 'no-referrer') return { ...source, referrer: null };
+  return { ...source, referrerPolicy: policy };
 }
 
 /** What a link's navigation is made under (HTML 7.4.2.2, "follow the

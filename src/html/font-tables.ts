@@ -28,6 +28,11 @@ export function tableBytesOf(face: unknown, tag: string): Uint8Array | null {
   return stream.buffer.subarray(stream.pos, stream.pos + entry.length);
 }
 
+/** Whether a face's file lists a table; false where it carries no file. */
+export function hasTable(face: unknown, tag: string): boolean {
+  return fileOf(face)?.directory?.tables?.[tag] !== undefined;
+}
+
 /** A face's units to the em, or 0 where it carries no file. */
 export function unitsPerEmOf(face: unknown): number {
   return fileOf(face)?.unitsPerEm ?? 0;
@@ -41,7 +46,7 @@ export function unitsPerEmOf(face: unknown): number {
  * late, and the count of metrics 0: every advance it answers is 0, in
  * every font with a `vhea` (CSSHWOrientationTest.otf, WPT's, among them).
  * Fixed upstream by foliojs/fontkit#419, which windowkit/fontkit's master
- * has and its v2.0.4-windowkit.5, the release ntk 8.30.3 vendors, does
+ * has and its v2.0.4-windowkit.6, the release ntk 8.32.1 vendors, does
  * not: once ntk vendors a release with it, this reads `advanceHeight`
  * instead and the reach for `vhea` and `vmtx` goes.
  */

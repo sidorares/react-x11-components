@@ -25,7 +25,11 @@ import {
   boxLayoutsMade,
   standsMade,
 } from '../../src/html/layout/block.js';
-import { inkKept, layersWalked } from '../../src/html/paint.js';
+import {
+  computePaintBounds,
+  inkKept,
+  layersWalked,
+} from '../../src/html/paint.js';
 import { attachShadow, shadowRootOf } from '../../src/html/dom.js';
 import {
   boxOf,
@@ -92,7 +96,7 @@ const SHEET = `body { margin: 0; font-size: 14px }
 .cx { display: contents; counter-increment: fig 2 }
 .cy { contain: style }
 .cy::after { content: counter(fig) " "; display: contents; counter-increment: fig 3 }
-.cz::marker { content: counter(list-item) ") " }`;
+.cz::marker { counter-increment: fig; content: counter(list-item) ") " }`;
 /** And flows in another writing mode, which a build of subtrees stops at:
  *  a change in one builds the whole document, so a sheet that means to see
  *  subtrees built at every step leaves them out. */
@@ -3333,6 +3337,32 @@ function inkLines(tree: BoxTree): string[] {
   return out;
 }
 
+/** A tree's lines (`treeLines`) without each box's ink, which `inkLines`
+ *  has. */
+const withoutInk = (lines: readonly string[]): string[] =>
+  lines.map((line) => {
+    if (!/^ *\w+\|/.test(line)) return line;
+    const fields = line.split('|');
+    fields[19] = '';
+    return fields.join('|');
+  });
+
+/** Whether the ink on one of `inkLines`' lines holds all of another's. */
+function inkHolds(outer: string, inner: string): boolean {
+  const rect = (line: string): number[] =>
+    /(\S+),(\S+) (\S+)x(\S+)$/.exec(line)!.slice(1).map(Number);
+  const [x, y, width, height] = rect(inner);
+  if (!(width > 0 && height > 0)) return true;
+  const [ox, oy, across, down] = rect(outer);
+  const slack = 0.002;
+  return (
+    x >= ox - slack &&
+    y >= oy - slack &&
+    x + width <= ox + across + slack &&
+    y + height <= oy + down + slack
+  );
+}
+
 metric(
   'a layout keeps blocks that hold sticky, relative, transformed and scrolled boxes, and places them and keeps their ink as a layout of all new boxes does',
   async () => {
@@ -3458,20 +3488,38 @@ metric(
         for (const [e, serial] of before) {
           if (after.get(e) === serial) stickyKept += 1;
         }
-        const kept = treeLines(internals._tree);
+        const kept = withoutInk(treeLines(internals._tree));
         const keptInk = inkLines(internals._tree);
         internals._invalidate(2);
         await act();
-        const whole = treeLines(internals._tree);
+        const whole = withoutInk(treeLines(internals._tree));
         const at = kept.findIndex((line, i) => line !== whole[i]);
         assert.ok(
           at < 0 && kept.length === whole.length,
           `seed ${seed}, step ${step} (${what}): line ${at}\n` +
             `kept  ${kept[at]}\nwhole ${whole[at]}\n${markup}`,
         );
-        // and the ink a walk kept is the ink a walk of all of it finds
+        // and the ink a walk kept is the ink a walk of all of it finds, or
+        // where they differ holds all there is. A box moved outside a
+        // layout leaves the ones around it as large as they were
+        // (`boundsAfterMove`): the pane moves one it holds after a layout
+        // inked it where the flow put it, so a whole layout's ink may be
+        // more than there is, and so may the ink after a transform in place
         const wholeInk = inkLines(internals._tree);
-        const inkAt = keptInk.findIndex((line, i) => line !== wholeInk[i]);
+        let exact: string[] | null = null;
+        const inkAt = keptInk.findIndex((line, i) => {
+          if (line === wholeInk[i]) return false;
+          if (!exact) {
+            const tree = internals._tree;
+            computePaintBounds(tree.root, tree.movedInline);
+            exact = inkLines(tree);
+          }
+          const inPlace = kind === 3 || kind === 4;
+          return (
+            !inkHolds(line, exact[i]) ||
+            (!inPlace && !inkHolds(wholeInk[i], line))
+          );
+        });
         assert.ok(
           inkAt < 0 && keptInk.length === wholeInk.length,
           `seed ${seed}, step ${step} (${what}): ink ${inkAt}\n` +

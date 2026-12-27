@@ -66,6 +66,7 @@ import {
 } from './animation.js';
 import {
   backgroundSpecified,
+  filterSpecified,
   positionSpecified,
 } from './backgrounds-specified.js';
 import {
@@ -161,7 +162,7 @@ import {
   representative,
   validRandoms,
 } from './random.js';
-import { contentSpecified } from './content-specified.js';
+import { contentSpecified, symbolsText } from './content-specified.js';
 import { MARKER_LONGHANDS, SVG_PROPERTIES } from './svg-properties.js';
 import type { UnitContext } from './values.js';
 
@@ -631,6 +632,12 @@ export function specifiedValue(
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     return passive.take(word);
   }
+  // `symbols()` with its default type left out; any other counter style as it
+  // is written
+  if (name === 'list-style-type' && /^\s*symbols\(/i.test(value)) {
+    // no engine takes an image in one here (WPT's list-style-type-invalid)
+    return symbolsText(value.trim(), () => false) ?? undefined;
+  }
   // a list item's marker (`list-specified.ts`)
   if (name === 'list-style' || name === 'list-style-image') {
     const word = value.trim();
@@ -778,7 +785,7 @@ export function specifiedValue(
   }
   // a filter list, or `none` (Filter Effects 1, 5), and a corner's shapes
   // (CSS Borders 4, 3.9): refused where the cascade would refuse them,
-  // kept as written where it would take them
+  // and a list with a math function in it kept as written
   if (name === 'filter' || name === 'backdrop-filter') {
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
@@ -793,7 +800,9 @@ export function specifiedValue(
         ? null
         : undefined;
     }
-    return parseFilter(word, CHECK) === undefined ? null : undefined;
+    return parseFilter(word, CHECK) === undefined
+      ? null
+      : filterSpecified(word);
   }
   // a corner's shape at its shortest, and a shorthand's as its longhands
   // compose back
@@ -922,6 +931,11 @@ export function specifiedValue(
   // in canonical order
   if (/(?<![\w-])anchor(?:-size)?\(/i.test(value)) {
     return rewriteAnchors(value.trim(), name);
+  }
+  if (name === 'touch-action') {
+    const word = value.trim();
+    if (CSS_WIDE.test(word.toLowerCase())) return undefined;
+    return touchActionSpecified(word);
   }
   // what scroll snapping takes (CSS Scroll Snap 1 and 2)
   const snap = SNAP_GRAMMARS[name];
@@ -1065,9 +1079,12 @@ export function specifiedValue(
     }
     return backgroundImageSpecified(word);
   }
-  // the background layers' properties and `box-shadow`
+  // the background layers' properties, `box-shadow` and `text-shadow`
   // (`backgrounds-specified.ts`), a shadow held to what the cascade takes
-  if (name === 'box-shadow' && cascadeTakes(name, value) === false) {
+  if (
+    (name === 'box-shadow' || name === 'text-shadow') &&
+    cascadeTakes(name, value) === false
+  ) {
     return null;
   }
   const layer = backgroundSpecified(name, value);
@@ -1763,6 +1780,26 @@ const SNAP_LONGHANDS = (prefix: string) => ({
   block: [`${prefix}-block-start`, `${prefix}-block-end`],
   inline: [`${prefix}-inline-start`, `${prefix}-inline-end`],
 });
+
+/** `touch-action`'s words, one of a kind each, in the order they are written:
+ *  across, down and then `pinch-zoom` (Pointer Events 3, 11). */
+const TOUCH_WORDS = [
+  /^pan-(?:x|left|right)$/,
+  /^pan-(?:y|up|down)$/,
+  /^pinch-zoom$/,
+];
+
+/** A `touch-action` as `el.style` keeps it, or null where it is none. */
+function touchActionSpecified(value: string): string | null {
+  const words = splitValue(value.toLowerCase()).filter(Boolean);
+  if (words.length === 1 && /^(?:auto|none|manipulation)$/.test(words[0])) {
+    return words[0];
+  }
+  const kinds = TOUCH_WORDS.map((kind) => words.filter((w) => kind.test(w)));
+  if (!words.length || kinds.some((k) => k.length > 1)) return null;
+  const known = kinds.flat();
+  return known.length === words.length ? known.join(' ') : null;
+}
 
 const SNAP_GRAMMARS: Record<string, (value: string) => string | null> = {
   // `none`, or an axis and a strictness, `proximity` left out (6.1);
@@ -2561,7 +2598,11 @@ function transformText(word: string): string {
   let rest = word;
   while ((m = fns.exec(word))) {
     const lower = m[1].toLowerCase();
-    const name = lower.replace(/[xyz]$/, (axis) => axis.toUpperCase());
+    // an axis is the last letter of `scaleX` and its kin, and of no `matrix`
+    const name = lower.replace(
+      /^(translate|scale|rotate|skew)([xyz])$/,
+      (_, fn: string, axis: string) => fn + axis.toUpperCase(),
+    );
     let args = m[2]
       .split(',')
       .map((a) => a.trim())

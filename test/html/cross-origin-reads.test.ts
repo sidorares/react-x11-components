@@ -10,7 +10,15 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, test as nodeTest } from 'node:test';
-import { act, cleanup, renderX11 } from 'react-x11/test';
+import {
+  act,
+  cleanup,
+  expectPixel,
+  renderX11,
+  screen,
+  waitFor,
+} from 'react-x11/test';
+import type { DrawnNode } from 'react-x11';
 import { Element } from 'domhandler';
 
 import { Html, HtmlNetwork, preloadHtmlScripts } from '../../src/html/index.js';
@@ -31,7 +39,7 @@ import {
   redirectTainted,
 } from '../../src/html/scripts/fetch-hops.js';
 import { registrableSite } from '../../src/html/scripts/agent-cluster.js';
-import { FONTS, h } from './harness.js';
+import { findById, FONTS, h, view } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -809,6 +817,12 @@ test("another origin's script with no CORS that is HTML by its type and its star
     judged("<!-- comment --> <script type='text/javascript'>", 'text/html'),
   );
   assert.ok(judged('var x = 1;', 'text/html'));
+  // and what guards JSON from being read so is no script under any type
+  // (WPT's script-resource-with-json-parser-breaker)
+  for (const guard of [")]}'", '{}&&', '{} &&']) {
+    assert.equal(judged(`${guard}\n{"a":1}`, 'application/javascript'), null);
+    assert.ok(judged(`${guard}\n{"a":1}`, 'text/plain', 'anonymous'));
+  }
   // what starts as HTML under another type, or asked for with CORS, runs
   assert.ok(judged(page, 'text/plain'));
   assert.ok(judged(page, 'text/html', 'anonymous'));
@@ -1450,6 +1464,55 @@ test("a canvas with another origin's image on it is no longer the page's to read
   assert.equal(await seen(logs, 'blob'), 'SecurityError');
   assert.equal(await seen(logs, 'copied'), 'SecurityError');
   assert.equal(await seen(logs, 'again'), 'read');
+});
+
+test("a canvas draws an image of a same-origin frame's own realm, and is tainted by it as by one of the page's", async () => {
+  // WPT's fetch-canvas-tainting-double-write: an image a frame's document
+  // made was no image source to the page's canvas
+  const draws = async (src: string): Promise<string[]> => {
+    const logs: string[] = [];
+    await renderX11(
+      h(Html, {
+        source: `<!doctype html><body><iframe id=f></iframe><script>
+          ${READS}
+          const f = document.getElementById('f');
+          f.onload = () => {
+            const image = f.contentDocument.getElementById('i');
+            console.log('foreign', !(image instanceof HTMLImageElement));
+            const c = document.createElement('canvas');
+            const x = c.getContext('2d');
+            x.drawImage(image, 0, 0);
+            read('pixels', () => console.log('pixel', x.getImageData(0, 0, 1, 1).data.join()));
+            read('pattern', () => console.log('made', String(x.createPattern(image, 'repeat'))));
+            createImageBitmap(image).then((b) => console.log('bitmap', b.width, b.height));
+          };
+          f.srcdoc = '<img id=i src="${src}" width=1 height=1><script>window.own = 1<\\/script>';
+        </script></body>`,
+        partial: false,
+        baseUrl: APP,
+        scripts: {
+          log: (level, text) => void logs.push(`${level}: ${text}`),
+        },
+        onResource: async () => ({
+          kind: 'image' as const,
+          bytes: Buffer.from(IMAGE, 'base64'),
+        }),
+        style: { flexGrow: 1 },
+      }),
+      FONTS
+        ? { width: 320, height: 200, fonts: FONTS }
+        : { backend: 'mock' as const },
+    );
+    return logs;
+  };
+  const own = await draws(`${APP}p.png`);
+  assert.equal(await seen(own, 'foreign'), 'true');
+  assert.equal(await seen(own, 'pixel '), '255,0,0,127');
+  assert.equal(await seen(own, 'made'), '[object CanvasPattern]');
+  assert.equal(await seen(own, 'bitmap'), '1 1');
+  await cleanup();
+  const theirs = await draws(`${OTHER}p.png`);
+  assert.equal(await seen(theirs, 'pixels'), 'SecurityError');
 });
 
 test("a VideoFrame of another origin's image is refused by every way to one, and one of the page's own is read", async () => {
@@ -2288,3 +2351,73 @@ test("a stylesheet's rules are the page's to read by where the sheet came from, 
   // where nothing says, by the address it was asked for at
   assert.equal(await seen(logs, 'said.css'), 'SecurityError');
 });
+
+const drawn = FONTS ? nodeTest : nodeTest.skip;
+
+drawn(
+  "a mask's and a shape-outside's image is asked for by CORS, and another origin's is used only where it lets the page have it",
+  async () => {
+    // CSS Masking 1, 7.1 and CSS Shapes 1, 3.2: what the image holds shows in
+    // what a mask lets through and in where the lines beside a float go. Both
+    // were asked for as a background is, and any image was used (WPT's
+    // css-masking mask-image-cors-001 and css-backgrounds
+    // background-image-cors-no-reload)
+    const asked: ResourceRequest[] = [];
+    const left = new TextEncoder().encode(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">' +
+        '<rect width="20" height="20"/></svg>',
+    );
+    const mask = (url: string) =>
+      `<div style="width:40px;height:20px;background:#0000ff;` +
+      `mask-image:url(${url})"></div>`;
+    const shape = (url: string, id: string) =>
+      '<div style="height:20px;font-size:10px"><div style="float:left;' +
+      `width:40px;height:20px;shape-outside:url(${url})"></div>` +
+      `<span id="${id}">x</span></div>`;
+    const { ctx } = await renderX11(
+      h(Html, {
+        source:
+          '<!doctype html><body style="margin:0;background:#ffffff">' +
+          mask('own.svg') +
+          mask(`${OTHER}let.svg`) +
+          mask(`${OTHER}shut.svg`) +
+          `<div style="width:40px;height:20px;background:url(${OTHER}shut.svg)"></div>` +
+          shape(`${OTHER}let.svg`, 'let') +
+          shape(`${OTHER}shut.svg`, 'shut'),
+        partial: false,
+        baseUrl: APP,
+        onResource: async (r: ResourceRequest) => {
+          asked.push(r);
+          return {
+            kind: 'image' as const,
+            bytes: left,
+            url: r.url,
+            headers: r.url.includes('let') ? ANY : [],
+          };
+        },
+        'data-testname': 'doc',
+      }),
+      { width: 320, height: 200, fonts: FONTS! },
+    );
+    await expectPixel(ctx, 10, 10, '#0000ff', { message: 'the page’s own' });
+    await expectPixel(ctx, 30, 10, '#ffffff', { message: 'and it masks' });
+    await expectPixel(ctx, 10, 30, '#0000ff', { message: 'one let through' });
+    await expectPixel(ctx, 10, 50, '#ffffff', { message: 'one that is not' });
+    await expectPixel(ctx, 10, 70, '#000000', { message: 'as a background' });
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    const x = (id: string) =>
+      Math.round(el.elementRect(findById(el.document, id)!)!.x);
+    await waitFor(() => {
+      assert.ok(x('let') === 20, 'the line is beside the shape');
+    });
+    assert.equal(x('shut'), 40, 'and beside the float where it is refused');
+    const modes = (name: string) =>
+      asked
+        .filter((r) => r.url.endsWith(name))
+        .map((r) => r.cors?.mode ?? 'none')
+        .sort();
+    assert.deepEqual(modes('own.svg'), ['anonymous']);
+    assert.deepEqual(modes('let.svg'), ['anonymous'], 'once for the two');
+    assert.deepEqual(modes('shut.svg'), ['anonymous', 'none']);
+  },
+);
