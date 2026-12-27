@@ -3223,12 +3223,22 @@ function withoutTransform(root: Element): Element {
   return new Element(root.name, attribs, root.children);
 }
 
-/**
- * A drawing's root with its `fill` and `stroke` the document's: a copy of
- * the root, its children the same ones, with the declarations at the end of
- * its `style` — where `SvgView` reads a root's paint, over its presentation
- * attributes, for what is under it to inherit.
- */
+/** How an inline `<svg>`'s text is spaced and written where nothing in it
+ *  says: as its box's is, which inherits it from the page. In the
+ *  declarations its root starts from, a length in user units. */
+export function textInherited(style: ComputedStyle, scale: number): string {
+  let out = '';
+  if (style.letterSpacing) {
+    out += `letter-spacing:${style.letterSpacing / scale};`;
+  }
+  if (style.wordSpacing) out += `word-spacing:${style.wordSpacing / scale};`;
+  if (style.textTransform !== 'none') {
+    out += `text-transform:${style.textTransform};`;
+  }
+  if (style.whiteSpace !== 'normal') out += `white-space:${style.whiteSpace};`;
+  return out;
+}
+
 /** The font an image's rules give its root, where it is not the initial
  *  one: what its text is set in where nothing in it says. */
 function fontOfRoot(
@@ -3252,6 +3262,12 @@ function fontOfRoot(
   };
 }
 
+/**
+ * A drawing's root with its `fill` and `stroke` the document's: a copy of
+ * the root, its children the same ones, with the declarations at the end of
+ * its `style` — where `SvgView` reads a root's paint, over its presentation
+ * attributes, for what is under it to inherit.
+ */
 function withPaint(root: Element, paint: string, inherited = ''): Element {
   const style = root.attribs.style;
   const attribs: Record<string, string> = { ...root.attribs };
