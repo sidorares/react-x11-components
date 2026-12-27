@@ -14456,9 +14456,10 @@ export function installDom(
     get classList(): Any {
       return (this._classList ??= tokenList(this, 'class'));
     }
-    // `[PutForwards=value]`: the list's value, which is the attribute
+    // `[PutForwards=value]`: set on whatever the page reads as its list
+    // (Web IDL 3.7.6, an attribute setter's steps)
     set classList(v: Any) {
-      this._setAttr('class', str(v));
+      this.classList.value = v;
     }
     /** The names it is exposed by outside its shadow tree (CSS Shadow 1,
      *  4.1), which `::part()` matches. */
@@ -14466,7 +14467,7 @@ export function installDom(
       return (this._partList ??= tokenList(this, 'part'));
     }
     set part(v: Any) {
-      this._setAttr('part', str(v));
+      this.part.value = v;
     }
     get attributes(): Any {
       return namedNodeMapOf(this);
@@ -16091,8 +16092,9 @@ export function installDom(
     get style(): Any {
       return (this._style ??= styleOf(this));
     }
+    // `[PutForwards=cssText]`: set on whatever the page reads as its style
     set style(v: Any) {
-      this.setAttribute('style', v);
+      this.style.cssText = v;
     }
     get attributeStyleMap(): Any {
       return styleMapOf(this.style);
@@ -17063,7 +17065,7 @@ export function installDom(
   const orTrusted = (v: Any, convert: (v: Any) => string): Any =>
     v !== null && typeof v === 'object' && ttOf?.isTrusted(v) ? v : convert(v);
   /** What an IDL attribute is given the content attribute it reflects. */
-  type Reflection = (attr: string) => PropertyDescriptor;
+  type Reflection = (attr: string, property?: string) => PropertyDescriptor;
   /** A `DOMString`, as it is written; a `USVString`, its lone surrogates
    *  replaced; and one `[LegacyNullToEmptyString]`, where null is "". */
   const TEXT: Reflection = (attr) =>
@@ -17364,8 +17366,8 @@ export function installDom(
   /** One of these reflecting an attribute of another name than its own. */
   const named =
     (attr: string, reflection: Reflection): Reflection =>
-    () =>
-      reflection(attr);
+    (_name, property) =>
+      reflection(attr, property);
   /** A CORS settings attribute (HTML 2.5.4): null where there is none, and
    *  `anonymous` for any value but `use-credentials`. */
   const CORS = keyword(['anonymous', 'use-credentials'], null, 'anonymous', {
@@ -17835,7 +17837,7 @@ export function installDom(
    *  `relList`, `blocking` and `sizes`. */
   const tokens =
     (supported: readonly string[] | null): Reflection =>
-    (attr) =>
+    (attr, property) =>
       accessor(
         function () {
           const lists = (this._tokenLists ??= new Map<string, Any>());
@@ -17847,7 +17849,7 @@ export function installDom(
           return list;
         },
         function (v) {
-          this._setAttr(attr, str(v));
+          this[property ?? attr].value = v;
         },
       );
   // what the `focusgroup` attribute takes, `focusgroup.ts`'s list again,
@@ -24050,7 +24052,10 @@ export function installDom(
       value instanceof HTMLCanvasElement ||
       value instanceof HTMLVideoElement ||
       value instanceof ImageBitmap ||
-      value instanceof OffscreenCanvas,
+      value instanceof OffscreenCanvas ||
+      !!webCodecsOf?.isFrame(value),
+    isClosed: (value: Any) =>
+      !!webCodecsOf?.isFrame(value) && webCodecsOf.closed(value),
     pixelsOf(source: Any) {
       if (source instanceof ImageData) {
         const { width, height, data } = source;
@@ -36136,8 +36141,11 @@ export function installDom(
     root: Any,
     changed: () => void,
     settle: () => void = () => {},
-  ): Any =>
-    new Proxy(sheets, {
+  ): Any => {
+    // of no prototype, or a trap it has not got is looked for on the page's
+    // `Object.prototype`, which would be handed the list itself
+    const traps: Any = {
+      __proto__: null,
       get(target: Any, key: Any, receiver: Any): Any {
         settle();
         return Reflect.get(target, key, receiver);
@@ -36155,7 +36163,9 @@ export function installDom(
         changed();
         return true;
       },
-    });
+    };
+    return new Proxy(sheets, traps);
+  };
   /** `sheets` set whole, as `value` holds them. */
   const setAdopted = (
     sheets: Any[],
@@ -37655,6 +37665,13 @@ export function installDom(
         v instanceof HTMLElement &&
         (v.localName === 'body' || v.localName === 'frameset') &&
         v.namespaceURI === HTML_NS;
+      // it is nullable, and null is no body element either (HTML 3.1.3)
+      if (v === null || v === undefined) {
+        throw new DOMException(
+          "Failed to set the 'body' property on 'Document': No new body element was provided.",
+          'HierarchyRequestError',
+        );
+      }
       if (!(v instanceof HTMLElement)) {
         throw new TypeError(
           "Failed to set the 'body' property on 'Document': The provided value is not of type 'HTMLElement'.",
@@ -38366,11 +38383,10 @@ export function installDom(
       return elementsFromPointIn(this, x, y);
     }
     getSelection(): Any {
-      // a frame's document has its own, which its window answers too
-      if (this !== document && windowOfDocument(this)) {
-        return selectionOf(this);
-      }
-      return G.getSelection();
+      // a frame's document has its own, which its window answers too, and
+      // one with no window has none (Selection API 3.3)
+      if (this === document) return G.getSelection();
+      return windowOfDocument(this) ? selectionOf(this) : null;
     }
     /** The boundary point nearest a point of the viewport's (CSSOM View
      *  6): where a press there would put the caret, which the host finds
@@ -39468,7 +39484,7 @@ export function installDom(
       Object.defineProperty(
         Interface.prototype,
         name,
-        reflected[name](name.toLowerCase()),
+        reflected[name](name.toLowerCase(), name),
       );
     }
   }
@@ -48356,7 +48372,15 @@ export function installDom(
 
   // --- traversal (DOM 6) ---------------------------------------------------
 
-  const NodeFilter = {
+  /** The legacy callback interface object (Web IDL 3.11.1): a function that
+   *  cannot be called or constructed, with no `prototype`, holding the
+   *  interface's constants. */
+  const NodeFilter: Any = {
+    NodeFilter(): never {
+      throw new TypeError('Illegal constructor');
+    },
+  }.NodeFilter;
+  for (const [key, value] of Object.entries({
     FILTER_ACCEPT: 1,
     FILTER_REJECT: 2,
     FILTER_SKIP: 3,
@@ -48373,7 +48397,14 @@ export function installDom(
     SHOW_DOCUMENT_TYPE: 0x200,
     SHOW_DOCUMENT_FRAGMENT: 0x400,
     SHOW_NOTATION: 0x800,
-  };
+  })) {
+    Object.defineProperty(NodeFilter, key, {
+      value,
+      writable: false,
+      enumerable: true,
+      configurable: false,
+    });
+  }
 
   /** What a traversal's `whatToShow` and `filter` say of a node (DOM 6.1,
    *  "filter"): shown or not by its type, and then the filter's answer. */
@@ -51851,6 +51882,9 @@ export function installDom(
       if (next) this._tell(next[0], next[1]);
     }
     start(): void {
+      this._start();
+    }
+    _start(): void {
       if (this._started) return;
       this._started = true;
       for (let i = 0; i < this._waiting.length; i++) {
@@ -51871,7 +51905,8 @@ export function installDom(
     }
     set onmessage(fn: Any) {
       setHandler(this, 'message', handlerValue(fn));
-      this.start();
+      // its message queue enabled, whatever a page left at its `start`
+      this._start();
     }
   }
   /** Set while this realm makes a port, which a page may not. */
@@ -52483,8 +52518,11 @@ export function installDom(
     'PerformanceEventTiming',
     'EventCounts',
     'LargestContentfulPaint',
-    // Navigation Timing 2's legacy timing (`[Exposed=Window]`)
+    // Navigation Timing 2's entry and its legacy timing
+    // (`[Exposed=Window]`)
     'PerformanceTiming',
+    'PerformanceNavigation',
+    'PerformanceNavigationTiming',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
     // a video track's frames and stills (MediaStream Image Capture)
@@ -52820,6 +52858,27 @@ export function installDom(
     call('workerPost', worker._id, JSON.stringify({ rtx: n, d: data }));
     for (const go of later) go();
   };
+  /** An enumerated member of a `WorkerOptions`, read as Web IDL reads one:
+   *  its default where it is undefined, and a TypeError for any string that
+   *  is none of its values. */
+  const workerOption =
+    (options: Any, on: string) =>
+    (
+      key: string,
+      allowed: string[],
+      fallback: string,
+      type: string,
+    ): string => {
+      const value = options[key];
+      if (value === undefined) return fallback;
+      const text = str(value);
+      if (!allowed.includes(text)) {
+        throw new TypeError(
+          `Failed to construct '${on}': Failed to read the '${key}' property from 'WorkerOptions': The provided value '${text}' is not a valid enum value of type ${type}.`,
+        );
+      }
+      return text;
+    };
   class Worker extends EventTarget {
     _id = 0;
     constructor(url: Any, options: Any = {}) {
@@ -52829,21 +52888,37 @@ export function installDom(
           "Failed to construct 'Worker': 1 argument required, but only 0 present.",
         );
       }
-      const { resolved, source } = workerScript(url, 'Worker');
+      const named = options ?? {};
+      if (typeof named !== 'object' && typeof named !== 'function') {
+        throw new TypeError(
+          "Failed to construct 'Worker': The provided value is not of type 'WorkerOptions'.",
+        );
+      }
+      // a dictionary's members, in lexicographical order
+      const member = workerOption(named, 'Worker');
       // a module worker's graph is fetched with the credentials it names
       // (HTML 10.2.6.3, "WorkerOptions"), and a classic one's as its own
-      const credentials = options?.credentials;
+      const credentials = member(
+        'credentials',
+        ['omit', 'same-origin', 'include'],
+        '',
+        'RequestCredentials',
+      );
+      const name = named.name === undefined ? '' : str(named.name);
+      const type = member(
+        'type',
+        ['classic', 'module'],
+        'classic',
+        'WorkerType',
+      );
+      const { resolved, source } = workerScript(url, 'Worker');
       const id = call(
         'workerStart',
         JSON.stringify({
           url: resolved,
-          type: options?.type === 'module' ? 'module' : 'classic',
-          name: str(options?.name ?? ''),
-          ...(credentials === 'omit' ||
-          credentials === 'include' ||
-          credentials === 'same-origin'
-            ? { credentials }
-            : {}),
+          type,
+          name,
+          ...(credentials && { credentials }),
         }),
         source,
       );
@@ -52960,23 +53035,7 @@ export function installDom(
             ? options
             : { name: str(options) };
       const name = str(named.name ?? '');
-      // the dictionary's members, an enum each, read as Web IDL reads them
-      const member = (
-        key: string,
-        allowed: string[],
-        fallback: string,
-        type: string,
-      ): string => {
-        const value = named[key];
-        if (value === undefined) return fallback;
-        const text = str(value);
-        if (!allowed.includes(text)) {
-          throw new TypeError(
-            `Failed to construct 'SharedWorker': Failed to read the '${key}' property from 'WorkerOptions': The provided value '${text}' is not a valid enum value of type ${type}.`,
-          );
-        }
-        return text;
-      };
+      const member = workerOption(named, 'SharedWorker');
       const type = member(
         'type',
         ['classic', 'module'],
@@ -58876,11 +58935,12 @@ export function installDom(
   };
   /** What `boxSizesOf` asks the host of an HTML element, for a list of
    *  them in one call (`resizeBoxes`): an offset geometry, a display, a
-   *  writing mode and the edges. */
-  type BoxRead = [string, string, string, string] | null;
+   *  writing mode and the edges, null for one with no box, and 0 for one a
+   *  `content-visibility` skips. */
+  type BoxRead = [string, string, string, string] | 0 | null;
   const readBoxes = (els: Any[]): Map<Any, BoxRead> => {
     const got = new Map<Any, BoxRead>();
-    if (els.length < 2) return got;
+    if (!els.length) return got;
     const raw = call('resizeBoxes', els.map((el) => el._id).join(','));
     if (typeof raw !== 'string' || !raw) return got;
     const list = JSON.parse(raw) as BoxRead[];
@@ -58914,15 +58974,17 @@ export function installDom(
     }
     // read with the other targets' in one call, or one at a time
     const batched = html && read !== undefined;
-    if (batched && read === null) return null;
+    if (batched && !read) return null;
     const o = html
       ? batched
-        ? read![0].split(',').map(Number)
+        ? (read as string[])[0].split(',').map(Number)
         : offsetOf(el)
       : null;
     const r = html ? null : docRect(el);
     if (!o && !r) return null;
-    const display = batched ? read![1] : getComputedStyle(el).display;
+    const display = batched
+      ? (read as string[])[1]
+      : getComputedStyle(el).display;
     if (
       display === 'inline' &&
       el.namespaceURI === HTML_NS &&
@@ -58930,7 +58992,7 @@ export function installDom(
     ) {
       return [0, 0, 0, 0, 0, 0, 0, 1];
     }
-    const e = batched ? read![3] : call('edges', el._id);
+    const e = batched ? (read as string[])[3] : call('edges', el._id);
     const [pt, pr, pb, pl, ...rest] =
       typeof e === 'string' && e
         ? e.split(',').map(Number)
@@ -58948,7 +59010,7 @@ export function installDom(
     const w = (o ? o[3] : r![2]) / zoom;
     const h = (o ? o[4] : r![3]) / zoom;
     const vertical = /^(vertical|sideways)/.test(
-      batched ? read![2] : str(getComputedStyle(el).writingMode),
+      batched ? (read as string[])[2] : str(getComputedStyle(el).writingMode),
     );
     return [
       w,
@@ -59214,6 +59276,9 @@ export function installDom(
       );
       for (const [el, told] of this._told) {
         if (!all && !this._fresh.has(el)) continue;
+        // what `content-visibility` skips is not observed until it shows
+        // (CSS Containment 2, 4.1): its size as it was told stands
+        if (read.get(el) === 0) continue;
         const sizes = boxSizesOf(el, read.get(el)) ?? [0, 0, 0, 0, 0, 0, 0, 1];
         // the size of the box observed, in its own axes
         const [w, h] =
@@ -72405,7 +72470,12 @@ export function installDom(
   /** The entries the page's `performance` lists: its document's navigation
    *  entry first, then its marks and measures. */
   const pageEntries = (): Any[] => [
-    navigationTimingOf(document, String(call('location')), pageArrival()),
+    // a window's: a worker is navigated to by nothing
+    ...(workerGlobal
+      ? []
+      : [
+          navigationTimingOf(document, String(call('location')), pageArrival()),
+        ]),
     ...byStartTime([...entries, ...resourceTiming.internals.buffer()]),
   ];
   for (const [name, value] of Object.entries(resourceTiming.interfaces)) {
@@ -72916,20 +72986,49 @@ export function installDom(
   }
   // `new Image()`, `new Option()` and `new Audio()`: the elements, made
   // as `createElement` makes them (HTML 4.8.4.1, 4.10.10, 4.8.10)
-  const Image = function (width?: Any, height?: Any): Any {
-    const img = document.createElement('img');
+  /** What a legacy factory function hands back (Web IDL 3.7.2): `made`, an
+   *  instance of the class that was constructed, which may be a page's
+   *  that extends it. */
+  const factoryMade = (made: Any, newTarget: Any, name: string): Any => {
+    if (!newTarget) {
+      throw new TypeError(
+        `Failed to construct '${name}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`,
+      );
+    }
+    const el = made();
+    const proto = newTarget.prototype;
+    if (
+      proto !== Object.getPrototypeOf(el) &&
+      ((typeof proto === 'object' && proto !== null) ||
+        typeof proto === 'function')
+    ) {
+      Object.setPrototypeOf(el, proto);
+    }
+    return el;
+  };
+  const Image = function (this: Any, width?: Any, height?: Any): Any {
+    const img = factoryMade(
+      () => document.createElement('img'),
+      new.target,
+      'Image',
+    );
     if (width !== undefined) img.setAttribute('width', str(width));
     if (height !== undefined) img.setAttribute('height', str(height));
     return img;
   } as Any;
   Image.prototype = HTMLImageElement.prototype;
   const Option = function (
+    this: Any,
     text?: Any,
     value?: Any,
     defaultSelected?: Any,
     selected?: Any,
   ): Any {
-    const option = document.createElement('option');
+    const option = factoryMade(
+      () => document.createElement('option'),
+      new.target,
+      'Option',
+    );
     if (text !== undefined) option.textContent = str(text);
     if (value !== undefined) option.setAttribute('value', str(value));
     if (defaultSelected) option.setAttribute('selected', '');
@@ -72940,14 +73039,11 @@ export function installDom(
   } as Any;
   Option.prototype = HTMLOptionElement.prototype;
   const Audio = function (this: Any, src?: Any): Any {
-    // a constructor, as `[LegacyFactoryFunction]` makes it: called without
-    // `new` it throws
-    if (!new.target) {
-      throw new TypeError(
-        "Failed to construct 'Audio': Please use the 'new' operator, this DOM object constructor cannot be called as a function.",
-      );
-    }
-    const audio = document.createElement('audio');
+    const audio = factoryMade(
+      () => document.createElement('audio'),
+      new.target,
+      'Audio',
+    );
     audio.setAttribute('preload', 'auto');
     if (src !== undefined) audio.setAttribute('src', str(src));
     return audio;
@@ -77037,7 +77133,12 @@ export function installDom(
         lineno: Number(lineno) || 0,
         colno: Number(colno) || 0,
       };
-      const ev = new ErrorEvent('error', { ...init, cancelable: true });
+      // what it threw is the worker's alone, and null here
+      const ev = new ErrorEvent('error', {
+        ...init,
+        error: null,
+        cancelable: true,
+      });
       ev.isTrusted = true;
       // one its `Worker` does not handle is this global's to report in turn
       // (HTML 10.2.4, "runtime script errors", step 2)
@@ -77141,6 +77242,11 @@ export function installDom(
       for (const name of ['eventCounts', 'interactionCount']) {
         delete performanceProto[name];
       }
+    }
+    // nor the legacy timing and navigation (Navigation Timing 2, A,
+    // `[Exposed=Window]`)
+    for (const name of ['timing', 'navigation']) {
+      delete (G as Any).performance[name];
     }
     // and no `on…` of a window's but its own (`WORKER_HANDLERS`)
     const handlersKept = new Set(WORKER_HANDLERS);

@@ -179,6 +179,32 @@ test('a selection holds nothing no slot takes, and removeRange() of no Range is 
   assert.deepEqual(out, [false, false, false, true, true]);
 });
 
+test('a slot hears slotchange as assign() names it other nodes, though it shows none of them', async () => {
+  // WPT's shadow-dom/imperative-slot-api-cross-shadow-root: a node of
+  // another host's is its manually assigned node and none it is assigned
+  const out = await inPage(
+    `var make = function () {
+       var host = document.body.appendChild(document.createElement('div'));
+       var root = host.attachShadow({ mode: 'open', slotAssignment: 'manual' });
+       return [host, root.appendChild(document.createElement('slot'))];
+     };
+     var x = make(), y = make(), heard = [];
+     x[1].addEventListener('slotchange', function () { heard.push('x'); });
+     y[1].addEventListener('slotchange', function () { heard.push('y'); });
+     var n = x[0].appendChild(document.createElement('div'));
+     x[1].assign(n);
+     ${tick}
+     var first = heard.splice(0);
+     y[1].assign(n);
+     ${tick}
+     var moved = heard.splice(0).sort();
+     y[1].assign(n, n);
+     ${tick}
+     return [first, moved, heard, y[1].assignedNodes().length, n.assignedSlot];`,
+  );
+  assert.deepEqual(out, [['x'], ['x', 'y'], [], 0, null]);
+});
+
 test('a clone of a manual root is manual', async () => {
   const out = await inPage(
     `var host = document.getElementById('host');
