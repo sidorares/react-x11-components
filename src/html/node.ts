@@ -871,7 +871,13 @@ import { CanvasText } from './canvas-text.js';
 import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
 import { encodingOf } from './encoding.js';
-import { corsKeyed, corsOfKey, resolveUrl, UrlResolver } from './url.js';
+import {
+  CORS_MARK,
+  corsKeyed,
+  corsOfKey,
+  resolveUrl,
+  UrlResolver,
+} from './url.js';
 import {
   EARLY_HINT_LINKS,
   LINK_HEADER_ATTRIBUTES,
@@ -4658,6 +4664,12 @@ export class HtmlViewNode extends Node {
         }
       }
     }
+    // and what chooses its source keeps the base there is as it is met
+    for (const el of facts.pictures) {
+      if (!this._asked.has(el) && !this._choosesFrom.has(el)) {
+        this._noteChoosesFrom(el);
+      }
+    }
     // what the document's response preloads goes first, as it came before
     // anything the markup names (`_headerLinks`)
     for (const el of [...this._headerLinks(), ...facts.resources]) {
@@ -5004,7 +5016,11 @@ export class HtmlViewNode extends Node {
       // `_update` chooses for it now, whatever it was due out of the document
       this._imagesDue.delete(el);
       this._imagesOwed.add(el);
-      void Promise.resolve().then(() => this._images.settle(el));
+      this._choosesFrom.delete(el);
+      void Promise.resolve().then(() => {
+        this._images.settle(el);
+        if (!this._asked.has(el)) this._noteChoosesFrom(el);
+      });
       return;
     }
     // what the store has is there as it is asked for
@@ -5099,6 +5115,34 @@ export class HtmlViewNode extends Node {
     { url: string; key: string; waits: boolean }
   >();
 
+  /**
+   * The base each image that chooses its source is to resolve its first
+   * choice against: the document's as HTML would have chosen, at the end of
+   * the task that put it in, where `_update` chooses once there is a viewport
+   * to choose for. A script may have moved the `<base>` in between.
+   */
+  private _choosesFrom = new WeakMap<Element, string>();
+
+  private _noteChoosesFrom(el: Element): void {
+    const base = this._urls.base;
+    if (base && (this._props().scripting ?? false)) {
+      this._choosesFrom.set(el, base);
+    }
+  }
+
+  /** Where the store keeps the first URL an element chose, resolved against
+   *  the base it was met under, or as it resolves now. */
+  private _firstKey(el: Element, url: string): string {
+    const base = this._choosesFrom.get(el);
+    this._choosesFrom.delete(el);
+    if (!base || base === this._urls.base) return this._resources.keyOf(url);
+    const mark = url.indexOf(CORS_MARK);
+    const end = mark < 0 ? url.length : mark;
+    return (
+      resolveUrl(url.slice(0, end), base, this._urls.encoding) + url.slice(end)
+    );
+  }
+
   /** Whether an image waits for `url` still, its request not made. */
   private _waits(el: Element, url: string): boolean {
     const asked = this._asked.get(el);
@@ -5166,7 +5210,7 @@ export class HtmlViewNode extends Node {
       asked = {
         url,
         // with no base there is nothing to keep it by: the host's to resolve
-        key: this._urls.base ? this._resources.keyOf(url) : url,
+        key: this._urls.base ? this._firstKey(el, url) : url,
         waits: this._resources.state(url) !== 'ready',
       };
       this._asked.set(el, asked);

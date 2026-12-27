@@ -1325,6 +1325,55 @@ test('a lazy image is asked for against the base the document had as it began to
   ]);
 });
 
+test('an image that chooses its source is asked for against the base it was met under, though a script moves it before the first layout', async () => {
+  // HTML 4.8.4.3.4 resolves the source as it is selected, at the end of the
+  // task that put the image in. Firefox and WebKit pass WPT's
+  // image-loading-lazy-base-url; Chrome asks for a lazy one, a plain `src`
+  // too, against the base there is as it comes near
+  const urls: string[] = [];
+  const page = await show(
+    '<base href="https://example.test/then/">' +
+      '<img id="e" srcset="e.png" onload="log(\'e\', this.currentSrc)">' +
+      '<img id="x" srcset="x.png" crossorigin>' +
+      '<div id="to"></div>' +
+      FAR +
+      '<img id="a" loading="lazy" src="a.png">' +
+      '<img id="b" loading="lazy" srcset="b.png">' +
+      '<img id="c" loading="lazy" srcset="c.png 100w" sizes="50px">' +
+      '<picture><source srcset="d.png"><img id="d" loading="lazy"></picture>' +
+      '<script>document.querySelector("base").href = "https://example.test/now/";' +
+      // put in by the script that moved the base: chosen as its task ends
+      'to.innerHTML = "<img srcset=made.png>"; log("moved");</script>',
+    {},
+    {
+      onResource: (request) => {
+        if (request.kind !== 'image') return null;
+        urls.push(request.url);
+        return {
+          kind: 'image',
+          bytes: RED_PNG,
+          headers: [['access-control-allow-origin', '*']],
+        };
+      },
+    },
+  );
+  assert.deepEqual(await logged(page, 2), [
+    'moved',
+    'e https://example.test/then/e.png',
+  ]);
+  await page.scroll(4000);
+  await turns();
+  assert.deepEqual(urls.sort(), [
+    'https://example.test/now/made.png',
+    'https://example.test/then/a.png',
+    'https://example.test/then/b.png',
+    'https://example.test/then/c.png',
+    'https://example.test/then/d.png',
+    'https://example.test/then/e.png',
+    'https://example.test/then/x.png',
+  ]);
+});
+
 test('what a script puts in after a pushState is asked for against the address it moved to, though the host has not followed', async () => {
   const urls: string[] = [];
   const page = await show(
