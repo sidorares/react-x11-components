@@ -6905,6 +6905,11 @@ function ownBaseline(box: Box): number | null {
 /** The baseline an atomic takes from what is in it, in document coordinates,
  *  each line's its dominant one where `withDominant` asks (`ownBaseline`). */
 function contentBaseline(box: Box): number | null {
+  // a ruby column's last line is an annotation's, in another size than the
+  // base it sits on: its central baseline was taken off the base's, which
+  // left the base off the middle of a vertical line
+  const ruby = RUBY_COLUMNS.get(box);
+  if (ruby) return firstBaselineIn(ruby.base);
   switch (passiveValue(box.style.passive, 'baseline-source')) {
     case 'first':
       return firstBaselineIn(box);
