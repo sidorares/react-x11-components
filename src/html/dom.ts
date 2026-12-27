@@ -4284,6 +4284,9 @@ export interface ParserCustom {
   ): Element | null;
   /** The constructed element is in the tree. */
   inserted(el: Element): void;
+  /** Something was foster parented into a `<script>`, whose children
+   *  changed steps prepare it there and then (HTML 4.12.1.1). */
+  fed(script: Element): void;
 }
 
 /**
@@ -4298,6 +4301,20 @@ export interface ParserCustom {
  * rule, since the handler does.
  */
 class Handler extends TreeHandler {
+  /** A script a table was moved into runs as something is put in it, and
+   *  may move the table before the token's next element goes in: where that
+   *  goes is asked again (HTML 13.2.6.1). */
+  fostered(parent: ParentNode): void {
+    if (
+      this.custom &&
+      this.constructs &&
+      isElement(parent) &&
+      tagOf(parent) === 'script'
+    ) {
+      this.custom.fed(parent);
+    }
+  }
+
   private _afterPre = false;
   /** Set by the parser as it acts on a `</script>`: the script it pops
    *  first is the one the end tag closed (`UNENDED_SCRIPTS`). */
@@ -8093,7 +8110,9 @@ class DocumentParser extends Parser {
     if (name === 'math') mathSeen = true;
     this._made = name;
     cbs.onopentag(name, attribs);
+    const fostered = cbs.place;
     cbs.place = null;
+    if (fostered) (cbs as Handler).fostered(fostered.parent);
     if (name === 'meta') notePragmaLanguage(this._current() as Element);
     if (positioned(name, attribs)) this._place();
     if (this._duplicated) {

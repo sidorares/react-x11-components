@@ -9263,13 +9263,25 @@ scroll at a document's load does not yet.
   replaces where every browser pushes. **Anything new that a frame's
   document does as it finishes loading goes in `shown`**, before
   `_frameDone`.
-- **A frame's `load` waits for no frame of the window's** (`loadSoon`, from
-  the runner's `parsed`): `load` is told from a layout (`_lifecycle`), and the
-  one its scripts leave owed is made in the task after they end, where nothing
-  else is on its way, since a page listens to a frame from its `load` and one
-  told 10 ms late lost what the frame had posted. **A task, and not at once**:
-  what a script posted as it ran is heard before the `load`. A test of it needs a window that draws
-  slowly, outside `act`, which draws at once, and markup after the script.
+- **A frame's `load` waits for no frame of the window's, and comes before
+  what its scripts posted** (`loadSoon`, from the runner's `parsed`): `load`
+  is told from a layout (`_lifecycle`), and the one its scripts leave owed is
+  made as they end, where nothing else is on its way. A browser reads the
+  last of a document and loads it in one task, so a page hears a frame's
+  `load` ahead of the messages posted as it was parsed (WPT's sandbox-empty
+  and client-url-creation-url, which listen from it). What leaves the `load`
+  untold is a navigation asked for as the document loads: one the page sends
+  the frame on by is held and aborts it as the frame's own does
+  (`navigateFrameFrom`), and WPT's form-submit-cross-frame is that and says
+  nothing of messages. A test of it needs a window that draws slowly, outside
+  `act`, which draws at once, and markup after the script.
+- **What a frame's parser asks of its page is asked by the document**
+  (`realmOf(document)`, `parserCustom` in `frames.ts`): the parse outlives the
+  view it began in, and a view that is gone has no runner, so its custom
+  elements were constructed by nobody. **Anything new a frame's parse calls
+  back goes by the document the same way.** What is foster parented into a
+  `<script>` prepares it there and then (`ParserCustom.fed`), since it may
+  move the table before the token's next element goes in.
 - **A kept document keeps its focus** (HTML 6.6.2): the blur `<Html>` reports
   as it is hidden is not told, nor the focus of the same element as it is
   shown (`DomHost.dispatch`, `_keptFocus`). So anything new `<Html>` reports

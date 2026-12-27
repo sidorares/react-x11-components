@@ -18,7 +18,14 @@
 // Part of the engine's chunk (`./runtime.ts`): nothing here is reached
 // before a page's scripts run.
 import { documentReferrerPolicy, linkReferrerPolicy } from '../referrer.js';
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ParserCustom } from '../dom.js';
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactElement } from 'react';
 import type { ScrollableNode } from 'react-x11';
 
@@ -323,6 +330,18 @@ function FrameDocument({
   // say, since a view may ask before it is bound to it, or after it was
   const view = useRef({}).current;
   const own = () => context.parent.realmOf(document);
+  // what its parser asks of its page, whichever view drew it as the parse
+  // began: the parse outlives a view, and one that is gone has no runner
+  const parserCustom = useMemo<ParserCustom>(() => {
+    const asked = () => context.parent.realmOf(document)?.parserCustom;
+    return {
+      defined: (name, is) => asked()?.defined(name, is) ?? false,
+      construct: (name, attribs, parent) =>
+        asked()?.construct(name, attribs, parent) ?? null,
+      inserted: (el) => asked()?.inserted(el),
+      fed: (script) => asked()?.fed(script),
+    };
+  }, [context.parent, document]);
   const fetchSeams: DocumentFetchSeams = {
     document: () => document,
     host: () => {
@@ -717,7 +736,7 @@ function FrameDocument({
         // its parse waits at each script that blocks it, and constructs the
         // custom elements its page defined, as a page's does
         _onParserBlocked: scripts._onParserBlocked,
-        _parserCustom: scripts._parserCustom,
+        _parserCustom: realm ? parserCustom : scripts._parserCustom,
         _sandbox: sandbox,
         _embedderScheme: host.isFirstBlank(document) ? 'any' : scheme,
         _preferredScheme: preferred,

@@ -6340,7 +6340,7 @@ export class DomHost {
   creatorDocument: Document | null = null;
   /** Told as a planned navigation's task is queued and as it runs: the
    *  document's `load` waits for it (its runner's). */
-  onLoadDelayed: ((on: boolean) => void) | null = null;
+  onLoadDelayed: ((on: boolean, left?: boolean) => void) | null = null;
   /** Whether the document is in a window a page opened (an auxiliary
    *  browsing context), set by the runner: its focus is its own window's,
    *  and what the application draws beside it holds none of it. */
@@ -22524,6 +22524,12 @@ export class DomHost {
     // code asked, which no longer runs in the task that goes on
     const policies = this._initiatorPolicies(url, source);
     const asked = runningHost();
+    // planned, it holds the `load` of the document that is there, which one
+    // to another document aborts, as the frame's own navigation does: a form
+    // a frame's script submits into that frame leaves its `load` untold
+    // (WPT's form-submit-cross-frame)
+    const held = this._s.runs.get(doc);
+    held?.onLoadDelayed?.(true);
     setTimeout(() => {
       if (this._disposed) return;
       // a frame that has gone on to another document since is sent there
@@ -22532,6 +22538,7 @@ export class DomHost {
         this._frames.get(frame) === doc && this._loadsFrame(frame)
           ? this.windows?.navigateFrame(this.idOf(frame), url, !!post)
           : undefined;
+      held?.onLoadDelayed?.(false, said !== 'done');
       if (said !== 'done') {
         this.navigateFrame(
           frame,
@@ -22939,6 +22946,26 @@ export class DomHost {
     const doc = this._frames.get(frame);
     if (!doc || this._originWalk(doc).initiated) return true;
     return this._domainOf(this.document) === this._domainOf(doc);
+  }
+
+  /** Whether a frame is still in the document it was in, and so is each
+   *  frame around it, whatever document each shows now: one whose document
+   *  was navigated away from is, with all it held, and one taken out is
+   *  not. */
+  frameInPlace(frame: Element): boolean {
+    for (let at: Element | undefined = frame; at;) {
+      const doc = documentHolding(at);
+      if (!doc) return false;
+      if (doc === this.document) return true;
+      at = this._s.frameOf.get(doc);
+    }
+    return false;
+  }
+
+  /** The parser put something in a `<script>`, which prepares it (HTML
+   *  4.12.1.1, the script element's children changed steps). */
+  scriptFed(script: Element): void {
+    if (!this._disposed) this._prepareScript(script);
   }
 
   /** A frame's navigable's name: what its windows set, else its element's
@@ -24632,6 +24659,10 @@ export class DomHost {
         return typeof id === 'number' && id ? this.elementById(id) : null;
       },
       inserted: told,
+      fed: (script) => {
+        told();
+        this.scriptFed(script);
+      },
     };
   }
 

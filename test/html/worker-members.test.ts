@@ -81,3 +81,13 @@ test("a worker's performance has no navigation, timing or navigation entry, and 
     'undefined|undefined|function|false|0|false|1|heard|object|1',
   );
 });
+
+test("a dedicated worker's global has no TimeRanges, a window's alone, though it has MediaSource", async () => {
+  assert.equal(
+    await said(`
+      const w = new Worker(from("postMessage([typeof MediaSource, 'TimeRanges' in self].join('|'))"));
+      w.onmessage = (e) => console.log('out ' + e.data + '|' + ('TimeRanges' in window));
+    `),
+    'function|false|true',
+  );
+});

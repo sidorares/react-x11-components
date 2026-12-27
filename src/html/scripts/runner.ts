@@ -645,7 +645,8 @@ export class ScriptRunner {
     // a realm as the writing starts (`takeWrittenFrame`)
     this.host.takeWrittenFrame = (doc, frame) =>
       this.takeWrittenFrame(doc, frame)?.host ?? null;
-    this.host.onLoadDelayed = (on) => {
+    this.host.onLoadDelayed = (on, left) => {
+      if (left) this.abortLoad();
       if (on) this._delaying += 1;
       else this._delayed();
     };
@@ -1654,7 +1655,11 @@ export class ScriptRunner {
       const swap: PageSwap | null = next
         ? { url: next.url, type: 'push', frame: true }
         : null;
-      const go = (): void => seat.runner.dispose(swap, false, !next);
+      // one whose frame went with the document it is in was navigated away
+      // from with it, and is asked (HTML 7.4.2.4, "checking if unloading is
+      // canceled", of a document and its descendants)
+      const gone = !next && !(frame && this.host.frameInPlace(frame));
+      const go = (): void => seat.runner.dispose(swap, false, gone);
       if (this.engine.running) queueMicrotask(go);
       else go();
     }
@@ -2101,6 +2106,19 @@ export class ScriptRunner {
       return typeof id === 'number' && id ? this.host.elementById(id) : null;
     },
     inserted: () => this._parserInserted(true),
+    fed: (script) => {
+      this._parserInserted(true);
+      // one the view met as it read the tree, to run once the parse ends, is
+      // prepared now, not then
+      const at = this._queue.findIndex(
+        (q) => q.request.element === script && q.request.src === null,
+      );
+      if (at >= 0) {
+        this._queue.splice(at, 1);
+        this.host.inert.delete(script);
+      }
+      this.host.scriptFed(script);
+    },
   };
 
   /** What the parser put in the document since it was last asked, told to
@@ -2171,16 +2189,13 @@ export class ScriptRunner {
       this._loaded = false;
     }
     if (this._loaded) this._complete();
-    // a frame's `load` is what a page listens to it from, and one told a
-    // window's frame late comes after what its document has posted by then,
-    // which nobody hears (WPT's clients-get-client-types). A task of its
-    // own, after what its scripts posted as they ran, which a browser's page
-    // hears first (WPT's form-submit-cross-frame)
-    else if (this._link) {
-      setTimeout(() => {
-        if (!this._disposed && !this._loaded) this._options.handle.loadSoon?.();
-      }, 0);
-    }
+    // a frame's `load` is what a page listens to it from, and comes with the
+    // end of its parse where nothing it asked for is on its way: a browser
+    // reads the last of it and loads it in one task, ahead of the messages
+    // its scripts posted as they ran. Told a window's frame late, a page
+    // that listens from `load` had missed them (WPT's
+    // client-url-creation-url, clients-get-client-types)
+    else if (this._link) this._options.handle.loadSoon?.();
   }
 
   /**
