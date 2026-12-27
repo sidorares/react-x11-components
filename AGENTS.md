@@ -7591,7 +7591,11 @@ closes a way out a DOM binding opens by accident:
   set. An image an `<img>` goes on from before it came holds the window's
   `load` no more (`ResourceStore.abandon`, HTML's "abort the image
   request"), and one adopted into another document is asked for there
-  (`_adopt` through `_imagesMade`).
+  (`_adopt` through `_imagesMade`). Where another realm runs that document,
+  its view loads the image and its realm is told, so the realm that moved it,
+  whose wrapper has the listeners, is told as well (`imageCameElsewhere`). And
+  one a page makes in a frame's first `about:blank` is the page's own view's
+  to load (`_imagesApart`): the frame's view of that document goes with it.
 - **What a page reads of an `<img>`'s size is its content box where it is
   drawn, and else its attribute or its natural size** (`imageSize` in the
   facade, HTML 4.8.4.3.15): an attribute read as a non-negative integer
@@ -11005,6 +11009,11 @@ not before. Three things are load-bearing:
   new window, and the ones a page held stay the window they were, with no
   parent and no top. Kept by the frame alone, a window held across a move
   was the new document's.
+  **The window of a frame's initial `about:blank` is the next document's**
+  (HTML 7.4.6.2), in a realm of its own as much as in this one: what a page
+  put on it, its listeners and its handlers go to that realm as it is linked
+  (`__frameKept`), so anything new the facade keeps by a frame's window that
+  a page can set goes with them.
 
 **A read of `document.fonts` styles nothing for what a script put in it.** A
 face a script adds changes what every family reads, so the document is styled

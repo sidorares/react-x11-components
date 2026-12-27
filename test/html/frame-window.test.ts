@@ -12,6 +12,7 @@ import { Html } from '../../src/html/index.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { FetchRequest } from '../../src/html/scripts/host.js';
+import type { ResourceRequest } from '../../src/html/index.js';
 import { FONTS, RED_PNG } from './harness.js';
 
 afterEach(cleanup);
@@ -32,7 +33,7 @@ async function logged(
       source: `<!doctype html><body>${body}`,
       partial: false,
       baseUrl: 'https://example.test/page.html',
-      onResource: async ({ kind }) =>
+      onResource: async ({ kind }: ResourceRequest) =>
         kind === 'image' ? { kind: 'image', bytes: RED_PNG } : null,
       scripts: {
         log: (_level: string, text: string) => void logs.push(text),

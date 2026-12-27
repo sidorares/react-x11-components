@@ -5195,8 +5195,9 @@ export class DomShared {
    *  of its own the realm of the document its frame is in. */
   readonly runs = new WeakMap<Document, DomHost>();
   /** The images a page moved to a document another realm runs, by the
-   *  realm that moved each (`DomHost.imageCameElsewhere`). */
-  readonly imagesFrom = new WeakMap<Element, DomHost>();
+   *  realm that moved each (`DomHost.imageCameElsewhere`): held weakly, since
+   *  the image outlives a frame whose realm it came from. */
+  readonly imagesFrom = new WeakMap<Element, WeakRef<DomHost>>();
 
   /** Each `<canvas>`'s pixels, whichever realm's script drew them, and who
    *  is told as they change. */
@@ -21477,14 +21478,14 @@ export class DomHost {
    *  that realm's to hear as well. */
   private _imagesTaken(node: AnyNode, from: DomHost): void {
     for (const el of DomUtils.findAll(isImage, [node])) {
-      this._s.imagesFrom.set(el, from);
+      this._s.imagesFrom.set(el, new WeakRef(from));
     }
   }
 
   /** An image this realm's document shows came to `outcome`: told in the
    *  realm that put it here as well, where that is another. */
   imageCameElsewhere(el: Element, outcome: 'load' | 'error'): void {
-    const from = this._s.imagesFrom.get(el);
+    const from = this._s.imagesFrom.get(el)?.deref();
     if (!from || from === this || from._disposed) return;
     from.entries?.call('__fire', [from.idOf(el), outcome]);
   }

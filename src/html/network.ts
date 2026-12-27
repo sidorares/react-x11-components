@@ -3785,7 +3785,11 @@ export class HtmlNetwork {
           request.quirks ? page : null,
           sniffed,
           !!request.markup,
-          !!request.cors,
+          // a sheet's request says nothing of CORS: its link's `crossorigin`
+          // is its mode (HTML 4.6.7.4)
+          !!request.cors ||
+            (kind === 'stylesheet' &&
+              request.element.attribs.crossorigin !== undefined),
         );
       });
     };

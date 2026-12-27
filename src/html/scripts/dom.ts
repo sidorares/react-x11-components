@@ -39522,6 +39522,7 @@ export function installDom(
         controlsList: tokens([
           'nodownload',
           'nofullscreen',
+          'noplaybackrate',
           'noremoteplayback',
         ]),
         defaultMuted: named('muted', FLAG),
