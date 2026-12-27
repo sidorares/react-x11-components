@@ -9800,8 +9800,25 @@ function paintColumnPieces(
     }
     // the rules in its gaps, as the whole box has them: the piece's part
     // of them, which leaves none at a break (CSS Gap Decorations 1, 3.6)
-    if (rules) pieceGapRules(ctx, box, piece, rules, options);
+    // — a multicol container's as far across as its columns go, which its
+    // content may run on past its sides in (WPT's css-multicol/
+    // multicol-rule-nested-balancing-004)
+    const wide = box.style.columns && !box.style.grid;
+    if (rules && !wide) pieceGapRules(ctx, box, piece, rules, options);
     ctx.restore();
+    if (rules && wide) {
+      const from = Math.floor(Math.min(piece.x, box.boundsX) + options.originX);
+      const to = Math.ceil(
+        Math.max(piece.x + piece.width, box.boundsX + box.boundsWidth) +
+          options.originX,
+      );
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(from, top - over, to - from, bottom - top + over + under);
+      ctx.clip();
+      pieceGapRules(ctx, box, piece, rules, options);
+      ctx.restore();
+    }
   }
 }
 
