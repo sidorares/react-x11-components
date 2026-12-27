@@ -499,6 +499,7 @@ import {
   containingParent,
   REPEATED,
   stripArea,
+  holdsSpanner,
   stripSize,
 } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
@@ -36638,7 +36639,10 @@ function askedIn<T>(box: Box, style: ComputedStyle, ask: (box: Box) => T): T {
 /** Whether a box is the containing block of the fixed boxes in it, or of
  *  the absolute ones, in one of two styles and not the other, and holds one
  *  that would be placed against it in one and not the other
- *  (`positionedIn`): what a build places against another box. */
+ *  (`positionedIn`): what a build places against another box. Or holds one
+ *  that spans the columns it is in, which a box fixed boxes are placed
+ *  against keeps in its column (`isSpanner`; WPT's css-multicol/
+ *  ancestor-toggle-spanner-001). */
 function containerMoves(
   tree: BoxTree,
   box: Box,
@@ -36649,7 +36653,7 @@ function containerMoves(
     const ask = (b: Box) => containsOutOfFlow(b, fixed);
     if (
       askedIn(box, was, ask) !== askedIn(box, now, ask) &&
-      positionedIn(tree, box, fixed)
+      (positionedIn(tree, box, fixed) || (fixed && holdsSpanner(box)))
     ) {
       return true;
     }
