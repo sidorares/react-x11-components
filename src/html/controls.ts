@@ -1143,8 +1143,10 @@ const RANGE_THICKNESS = 16;
  * the axes of its lines, as every engine leaves it: for the one down them
  * wherever its lines may scroll, whether or not they do yet, so that a line
  * of `cols` characters fits beside it, and for the one along them only where
- * it always shows or its lines do not wrap (WPT's
- * textarea-scrollbar-sizing-001 and -002).
+ * it always shows or a word is let run past the end of a line, as
+ * `wrap=off` lets it: Blink goes by `overflow-wrap`, and a `white-space` a
+ * page sets leaves the area the height it was (WPT's
+ * textarea-scrollbar-sizing-001 and textarea-always-preserves-spaces-001).
  */
 function textAreaBars(
   style: ComputedStyle,
@@ -1157,7 +1159,7 @@ function textAreaBars(
   const block = vertical ? style.overflowX : style.overflowY;
   // `visible` is `auto` of a text area, which always clips what it holds
   const may = (o: string): boolean => o === 'auto' || o === 'visible';
-  const wraps = style.whiteSpace !== 'nowrap' && style.whiteSpace !== 'pre';
+  const wraps = style.overflowWrap !== 'normal';
   return {
     along: inline === 'scroll' || (may(inline) && !wraps) ? size : 0,
     down: block === 'scroll' || may(block) ? size : 0,

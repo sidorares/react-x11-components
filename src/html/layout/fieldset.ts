@@ -61,7 +61,10 @@ export function renderedLegend(box: Box): Box | null {
   if (!isFieldset(box)) return null;
   for (const child of box.children) {
     // a float that a flex fieldset's flow made none is still one here
+    // and a text is its element's, which is a legend with no box where that
+    // is `display: contents`
     if (
+      child.kind === 'text' ||
       child.outOfFlow ||
       child.style.float !== 'none' ||
       !child.el ||

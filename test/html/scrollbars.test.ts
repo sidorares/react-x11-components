@@ -803,7 +803,8 @@ test('a text area wraps its lines whatever the white space of the text around it
 });
 
 test("a text area's cols and rows leave room for its classic bars, along its lines and down them", async () => {
-  // WPT's textarea-scrollbar-sizing-001 and -002
+  // WPT's textarea-scrollbar-sizing-001 and -002, and css-text's
+  // textarea-always-preserves-spaces-001 for a `white-space` of the page's
   const areas = (css: string) =>
     [
       ['', ''],
@@ -813,6 +814,8 @@ test("a text area's cols and rows leave room for its classic bars, along its lin
       ['thin', 'scrollbar-width:thin'],
       ['none', 'scrollbar-width:none'],
       ['pre', 'white-space:pre'],
+      ['nowrap', 'white-space:nowrap'],
+      ['long', 'overflow-wrap:normal'],
     ]
       .map(
         ([id, own]) =>
@@ -835,9 +838,39 @@ test("a text area's cols and rows leave room for its classic bars, along its lin
     assert.deepEqual(over('along'), [BAR, BAR], css);
     assert.deepEqual(over('thin'), [THIN, 0], css);
     assert.deepEqual(over('none'), [0, 0], css);
-    assert.deepEqual(over('pre'), [BAR, BAR], css);
+    assert.deepEqual(over('pre'), [BAR, 0], css);
+    assert.deepEqual(over('nowrap'), [BAR, 0], css);
+    assert.deepEqual(over('long'), [BAR, BAR], css);
     cleanup();
   }
+});
+
+test("a scroller's bars take their room in what content-visibility: hidden has it skip, as a page reads it", async () => {
+  // WPT's css-sizing/contain-intrinsic-size/auto-007
+  const { node } = await render(
+    '<style>div{overflow:scroll;width:100px;height:80px}' +
+      '.h{content-visibility:hidden}</style>' +
+      '<div id="shown"><p>Text</p></div>' +
+      '<div id="hidden" class="h"><p>Text</p></div>' +
+      '<section class="h"><div id="inside"><p>Text</p></div></section>' +
+      // and one that shows a bar only for what it holds shows none
+      '<div id="auto" class="h" style="overflow:auto">' +
+      '<p style="height:300px">Text</p></div>',
+    400,
+    CLASSIC,
+  );
+  const el = view(node);
+  for (const id of ['shown', 'hidden', 'inside']) {
+    const state = el.scrollStateOf(findById(el.document, id) as never)!;
+    assert.deepEqual(
+      [state.clientWidth, state.clientHeight],
+      [100 - BAR, 80 - BAR],
+      id,
+    );
+  }
+  const auto = el.scrollStateOf(findById(el.document, 'auto') as never)!;
+  assert.deepEqual([auto.clientWidth, auto.clientHeight], [100, 80]);
+  assert.ok(auto.height >= 300, `what it skips is reached: ${auto.height}`);
 });
 
 test('a box of no height has no room for a classic bar along its bottom', async () => {

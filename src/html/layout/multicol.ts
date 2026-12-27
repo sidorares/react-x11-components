@@ -2860,7 +2860,7 @@ function linesAbout(groups: Group[], i: number): number[] {
  */
 function brokenParagraph(block: Box): Box[] | null {
   const siblings = block.parent?.children;
-  if (block.el || block.pseudo || !siblings) return null;
+  if (block.el || block.pseudo || !siblings || !hasLine(block)) return null;
   const pieces = [block];
   const at = siblings.indexOf(block);
   for (const step of [-1, 1]) {
@@ -2869,7 +2869,7 @@ function brokenParagraph(block: Box): Box[] | null {
       const next = siblings[i];
       if (next.outOfFlow) continue;
       if (BROKEN_BY.has(next)) past = true;
-      else if (past && !next.el && !next.pseudo && next.lines?.length) {
+      else if (past && !next.el && !next.pseudo && hasLine(next)) {
         past = false;
         if (step < 0) pieces.unshift(next);
         else pieces.push(next);
@@ -2877,6 +2877,14 @@ function brokenParagraph(block: Box): Box[] | null {
     }
   }
   return pieces.length > 1 ? pieces : null;
+}
+
+/** Whether a block has a line that shows: an inline box laid out apart, as
+ *  one with a mask is, ends in a piece with a line of no height where it
+ *  holds nothing after the block that broke it, which is no line of a
+ *  paragraph's (WPT's css-masking/mask-image/mask-image-ib-split). */
+function hasLine(block: Box): boolean {
+  return !!block.lines?.some((line) => line.height > 0);
 }
 
 /**

@@ -20108,6 +20108,10 @@ export class HtmlViewNode extends Node {
       this._skipOptions!(),
     );
     setScrollOffsets(side, this._scrollOffsets, this._scale);
+    // its scroll containers' bars take the room they do in the document's own
+    // layout, and the viewport's are none of its
+    const bars = this._tree!.classicBars;
+    side.classicBars = bars && { ...bars, viewport: null, decided: holder };
     // the layouts the document's pass made, without beginning a pass of
     // them (`_layoutFonts`), which would leave the next one none to keep
     const engine = this._fonts();

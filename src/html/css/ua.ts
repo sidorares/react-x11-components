@@ -377,7 +377,7 @@ input, button, select, textarea, ::scroll-button(*) {
   font-family: ${look.controlFontFamily ?? look.fontFamily};
   font-size: ${look.controlFontSize ?? look.fontSize}px;
 }
-textarea { font-family: ${mono}; white-space: pre-wrap; }
+textarea { font-family: ${mono}; white-space: pre-wrap; overflow-wrap: break-word; }
 /* HTML's rendering section (15.3.10): a control's text keeps none of the
    spacing, the line height, the case or the indent of the text around it.
    A button in a paragraph of 'line-height: 1.5' is its own font's line
@@ -458,7 +458,7 @@ textarea {
   background-color: Field;
 }
 /* a text area that does not wrap (HTML 15.5.16) */
-textarea[wrap=off i] { white-space: pre; }
+textarea[wrap=off i] { white-space: pre; overflow-wrap: normal; }
 /* Blink's border box for these, so a page's width holds their edges */
 select, input[type=checkbox], input[type=radio], input[type=search] {
   box-sizing: border-box;
