@@ -41,7 +41,12 @@ import {
   mixRegistered,
   mixesRegistered,
 } from './registered-mix.js';
-import { isFirstLegend, isFormAssociated, optionChecked } from '../form.js';
+import {
+  isDisabled,
+  isFirstLegend,
+  isFormAssociated,
+  optionChecked,
+} from '../form.js';
 import {
   NON_RENDERED,
   isForeign,
@@ -72,6 +77,7 @@ import {
   isDropDown,
   BASE_PICKERS,
   BASE_SELECTS,
+  baseSelectOf,
   isPickerOpen,
   isPopoverOpen,
   isNavigationSource,
@@ -437,17 +443,32 @@ const BASE_SELECT_KEPT = new Map<number, Declaration[]>();
 /** A base-select drop-down's own look: Chromium's base values, an inline
  *  flex box of its button and its icon, its colour's border with round
  *  corners, padded a quarter and a half of an em, at least 24px. */
-const BASE_DROPDOWN_DECLARATIONS = parseDeclarations(
-  'font: inherit; text-shadow: inherit; text-transform: initial;' +
-    'letter-spacing: inherit; word-spacing: inherit; text-align: initial;' +
-    'text-indent: initial; white-space: inherit; color: inherit;' +
-    'background-color: transparent; user-select: none;' +
-    'display: inline-flex; align-items: normal; gap: 0.5em;' +
-    'border: 1px solid currentColor; border-radius: 0.5em;' +
-    'padding: 0.25em 0.5em; overflow: visible;' +
-    'min-inline-size: calc-size(auto, max(size, 24px));' +
-    'min-block-size: calc-size(auto, max(size, 24px, 1lh));',
-);
+const BASE_DROPDOWN = (state: string): Declaration[] =>
+  parseDeclarations(
+    'font: inherit; text-shadow: inherit; text-transform: initial;' +
+      'letter-spacing: inherit; word-spacing: inherit; text-align: initial;' +
+      'text-indent: initial; white-space: inherit; color: inherit;' +
+      `background-color: transparent; ${state} user-select: none;` +
+      'display: inline-flex; align-items: normal; gap: 0.5em;' +
+      'border: 1px solid currentColor; border-radius: 0.5em;' +
+      'padding-block: 0.25em; padding-inline: 0.5em; overflow: visible;' +
+      'min-inline-size: calc-size(auto, max(size, 24px));' +
+      'min-block-size: calc-size(auto, max(size, 24px, 1lh));',
+  );
+
+/** That look as the select is: a hover tints it a tenth of its text's
+ *  colour and a press a fifth, and disabled its text is half there. The UA
+ *  sheet's rules for them say what a change of any of them restyles. */
+const BASE_DROPDOWN_DECLARATIONS = {
+  rest: BASE_DROPDOWN(''),
+  hovered: BASE_DROPDOWN(
+    'background-color: color-mix(currentColor 10%, transparent);',
+  ),
+  active: BASE_DROPDOWN(
+    'background-color: color-mix(currentColor 20%, transparent);',
+  ),
+  disabled: BASE_DROPDOWN('color: color-mix(currentColor 50%, transparent);'),
+};
 
 /** Whether a candidate is the UA sheet's, normal or `!important`. */
 function fromUserAgent(origin: Origin): boolean {
@@ -4728,6 +4749,7 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   '-rx-base-select': [],
   '-rx-base-dropdown': ['a:multiple', 'a:size'],
   '-rx-base-picker': ['a:multiple', 'a:size'],
+  '-rx-base-option': [],
   // an option's selectedness, a drop-down's first option's among them, which
   // no attribute says and a change to another option moves: told of every
   // option of a customizable select as a change of an attribute nothing has
@@ -15941,7 +15963,15 @@ export class Cascade {
       out,
       {
         declarations: dropDown
-          ? BASE_DROPDOWN_DECLARATIONS
+          ? BASE_DROPDOWN_DECLARATIONS[
+              isDisabled(el)
+                ? 'disabled'
+                : this._pointer.active.has(el)
+                  ? 'active'
+                  : this._pointer.hovered.has(el)
+                    ? 'hovered'
+                    : 'rest'
+            ]
           : baseSelectDeclarations(el),
         layer: null,
         specificity: BASE_SELECT_SPECIFICITY,
@@ -16801,6 +16831,9 @@ const PSEUDOS = {
   // and a drop-down one, a button and a picker
   '-rx-base-dropdown': (el: Element) => BASE_SELECTS.has(el) && isDropDown(el),
   '-rx-base-picker': (el: Element) => BASE_PICKERS.has(el),
+  // an option or an optgroup of a customizable select, and not of a select
+  // in one
+  '-rx-base-option': (el: Element) => baseSelectOf(el) !== null,
   '-rx-option-selected': (el: Element) => optionChecked(el),
   // a popover a page's scripts showed (`isPopoverOpen`)
   'popover-open': (el: Element) => isPopoverOpen(el),

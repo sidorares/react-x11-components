@@ -540,7 +540,11 @@ export function useForms(options: FormsOptions): Forms {
       // and shows it only where the keyboard opened it: one a press or a
       // script's showPicker() opened is drawn with no ring, as Chrome
       // draws it (WPT's select-appearance-fallback-*)
-      if (to) options.focus?.(to, lastInput.current === 'keyboard');
+      if (to) {
+        options.focus?.(to, lastInput.current === 'keyboard');
+        // which a picker of many scrolls to
+        void Promise.resolve().then(() => view.current?.showOption(el, to));
+      }
     } else if (focused && tagOf(focused) === 'option') {
       if (baseSelectOf(focused) === el) options.focus?.(el);
     }
@@ -1706,7 +1710,10 @@ export function useForms(options: FormsOptions): Forms {
                 ? list[list.length - 1]
                 : null;
       if (to === null) return false;
-      if (to && to !== el) options.focus?.(to, true);
+      if (to && to !== el) {
+        options.focus?.(to, true);
+        view.current?.showOption(select, to);
+      }
       return true;
     },
     selectPicker: (el, to) => {

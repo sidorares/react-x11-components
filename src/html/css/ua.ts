@@ -509,26 +509,25 @@ select:not(:-rx-base-select):focus option:checked {
    tall, a checkmark before what it holds, shown on the checked ones; the
    checked one no colour of its own, a hover a tenth of the text's colour
    over it. */
-select:-rx-base-select option {
+option:-rx-base-option {
   display: flex; align-items: center; gap: 0.5em;
   padding: 0 0.5em; min-inline-size: 24px; min-block-size: max(24px, 1lh);
   font-weight: inherit;
 }
-select:-rx-base-select optgroup option { padding-inline-start: 0.5em; font-weight: normal; }
-select:-rx-base-select option:checked,
-select:-rx-base-select:focus option:checked {
+optgroup option:-rx-base-option { padding-inline-start: 0.5em; font-weight: normal; }
+option:-rx-base-option:checked {
   background-color: transparent; color: inherit;
 }
-select:-rx-base-select option:enabled:hover {
+option:-rx-base-option:enabled:hover {
   background-color: color-mix(currentColor 10%, transparent);
 }
-select:-rx-base-select option:enabled:active {
+option:-rx-base-option:enabled:active {
   background-color: color-mix(currentColor 20%, transparent);
 }
-select:-rx-base-select option:disabled {
+option:-rx-base-option:disabled {
   color: color-mix(currentColor 50%, transparent);
 }
-select:-rx-base-select option::checkmark { content: '\\2713' / ''; }
+option:-rx-base-option::checkmark { content: '\\2713' / ''; }
 /* A customizable drop-down: its own \`<button>\`, where it starts with one,
    is its button's content and nothing of a button's own; its icon is a
    disclosure triangle at the end of its row; its picker is a framed box of
@@ -567,8 +566,8 @@ select:-rx-base-picker::picker(select) { color: CanvasText; }
 /* by a pseudo-class of its own, an option's selectedness: a
    pseudo-element's rule that tests \`:checked\` builds the boxes again at
    every tick of a radio in the document */
-select:-rx-base-select option:not(:-rx-option-selected)::checkmark { visibility: hidden; }
-select:-rx-base-select optgroup legend {
+option:-rx-base-option:not(:-rx-option-selected)::checkmark { visibility: hidden; }
+optgroup:-rx-base-option legend {
   padding-inline: 0.5em; min-block-size: 1lh; font-weight: bolder;
 }
 /* A <button> is drawn rather than mounted: its content is the document's —

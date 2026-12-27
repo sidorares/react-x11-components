@@ -2260,14 +2260,28 @@ export const BASE_SELECTS = new WeakSet<Element>();
  *  `base-select` as well (`Cascade._baseSelect`). */
 export const BASE_PICKERS = new WeakSet<Element>();
 
-/** The select an option or an optgroup is in, through an optgroup, where
+/** The select an option or an optgroup is in, whatever else is between
+ *  them, as HTML finds an option's nearest ancestor select (4.10.10), where
  *  that select is a base-select one (`BASE_SELECTS`); null otherwise. */
 export function baseSelectOf(el: Element): Element | null {
-  let at = el.parent as Element | null;
-  for (let i = 0; i < 2 && at && at.type === 'tag'; i += 1) {
-    if (at.name === 'select') return BASE_SELECTS.has(at) ? at : null;
-    if (at.name !== 'optgroup') return null;
-    at = at.parent as Element | null;
+  let grouped = false;
+  for (
+    let at = el.parent as Element | null;
+    at && at.type === 'tag';
+    at = at.parent as Element | null
+  ) {
+    switch (at.name) {
+      case 'select':
+        return BASE_SELECTS.has(at) ? at : null;
+      case 'optgroup':
+        if (grouped) return null;
+        grouped = true;
+        break;
+      case 'datalist':
+      case 'option':
+      case 'hr':
+        return null;
+    }
   }
   return null;
 }

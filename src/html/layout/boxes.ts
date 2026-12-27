@@ -1217,6 +1217,13 @@ const SHAPES_PLACED_IN = new WeakMap<Box, readonly [number, number]>();
  *  past its box is worked out from it (`SvgDrawing.reach`). */
 export const DRAWING_SCALE = new WeakMap<Box, number>();
 
+/** The element that stands for a customizable select's picker where a
+ *  scroll container is known by its element (`scrollElementOf`), by the
+ *  picker's box, and by its select, which it is kept for. Nothing of a
+ *  page's ever sees one. */
+export const PICKER_SCROLLS = new WeakMap<Box, Element>();
+const PICKER_ELEMENTS = new WeakMap<Element, Element>();
+
 /** The element a pseudo-element's box is generated from, which has no
  *  element of its own (`Box.pseudo`): whose the images its styles name are,
  *  when the host is asked for them. */
@@ -5443,6 +5450,9 @@ class Builder {
     // 15.5.15; WPT's css-display/select-4-option-optgroup-display-none),
     // but in a customizable select, which shows what it holds
     const rowsOnly = owner !== null && listBoxPart(owner);
+    if (owner !== null && owner === node && tagOf(owner) === 'optgroup') {
+      this._groupLabel(owner, rowsOnly, into, parentStyle);
+    }
     // what a list box holds is in the slot of its user agent's shadow tree,
     // whose style is what an element in it inherits (`selectSlotStyle`)
     const slotted =
@@ -5601,6 +5611,47 @@ class Builder {
     if (flow !== 'inline') this._endLine();
     this._ws = after(flow, this._ws, around, this._length !== aroundAt);
     this._lettered = letteredAfterFlow(flow, this._lettered, aroundWord);
+  }
+
+  /**
+   * An optgroup's `label`, a row before its options in a list box and in a
+   * customizable select's picker (HTML 15.5.15), but where the group has a
+   * `<legend>` for one in the second. A drop-down's are its widget's.
+   */
+  private _groupLabel(
+    group: Element,
+    listed: boolean,
+    into: Box,
+    groupStyle: ComputedStyle,
+  ): void {
+    const label = attr(group, 'label');
+    if (!label?.trim()) return;
+    if (!listed) {
+      if (!baseSelectOf(group)) return;
+      if (
+        group.children.some(
+          (child) => isElement(child) && tagOf(child) === 'legend',
+        )
+      ) {
+        return;
+      }
+    }
+    const style = inherit(groupStyle, this._options.cascade.initial);
+    style.display = 'block';
+    const pad = listed
+      ? 2 * (this._options.scale ?? 1) * style.effectiveZoom
+      : style.fontSize / 2;
+    style.paddingLeft = pad;
+    style.paddingRight = pad;
+    style.whiteSpace = 'nowrap';
+    const box = new Box('block', null, style);
+    GENERATED_FROM.set(box, group);
+    into.append(box);
+    this._endLine();
+    this._ws = 'start';
+    this._textNode(label, box, style, group);
+    this._endLine();
+    this._ws = 'start';
   }
 
   /** A `::before` or an `::after` in the box of a pseudo-element of `el`'s
@@ -7092,14 +7143,26 @@ class Builder {
     const box = new Box(boxKindFor(picker.display), null, picker);
     box.pseudo = 'picker';
     box.topLayer = true;
+    let scrolls = PICKER_ELEMENTS.get(el);
+    if (!scrolls) {
+      scrolls = new Element('-rx-picker', {});
+      scrolls.parent = el;
+      PICKER_ELEMENTS.set(el, scrolls);
+    }
+    PICKER_SCROLLS.set(box, scrolls);
     GENERATED_FROM.set(box, el);
     into.append(box);
     placeInFlow(box, picker, into);
     this._anchors = true;
     this._nested(el, 'picker-before', box, picker);
     for (const child of el.children) {
-      if (child === button || !isElement(child)) continue;
-      this._element(child, box, picker, false, key);
+      if (isText(child)) {
+        const start = this._length;
+        this._textNode(child.data, box, picker, el);
+        this._textSource(child, start);
+      } else if (child !== button && isElement(child)) {
+        this._element(child, box, picker, false, key);
+      }
     }
     this._nested(el, 'picker-after', box, picker);
   }

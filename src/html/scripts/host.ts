@@ -472,6 +472,7 @@ import {
   optionLabel,
   radioGroup,
   anyRadio,
+  formOwner,
   rootOf,
   selectsText,
   settleTyped,
@@ -9960,7 +9961,6 @@ export class DomHost {
     for (const node of added) {
       if (node.type === 'text') left -= (node as Text).data.length;
     }
-    if (at.end <= left && !at.start && !at.end) return;
     const end = Math.min(at.end, Math.max(0, left));
     this._handle.setControlSelection(
       el,
@@ -9988,7 +9988,9 @@ export class DomHost {
       );
     };
     for (const el of radios(removed, true)) this._radioRegrouped(el);
-    for (const el of radios(added, false)) this._radioRegrouped(el);
+    // the last of several is the one that stays, each unchecking those that
+    // went in before it
+    for (const el of radios(added, false).reverse()) this._radioRegrouped(el);
   }
 
   /** A radio whose group changed: where it is checked, the other radios
@@ -9997,6 +9999,9 @@ export class DomHost {
   private _radioRegrouped(el: Element): void {
     if (!/^radio$/i.test((el.attribs.type ?? '').trim())) return;
     if (this._handle.controlValue(el) !== true) return;
+    // radios of no form in no document go in together as they are, in every
+    // engine
+    if (!formOwner(el) && !this._isDocument(shadowIncludingRoot(el))) return;
     for (const other of radioGroup(el)) {
       if (this._handle.controlValue(other) !== true) continue;
       if (!this._checkedDefaults.has(other)) {

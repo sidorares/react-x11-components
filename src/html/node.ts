@@ -59,6 +59,8 @@ import {
   topLayerOf,
   classOf,
   BASE_SELECTS,
+  isBaseDropDown,
+  isPickerOpen,
 } from './dom.js';
 import type { Videos } from './videos.js';
 import {
@@ -572,6 +574,7 @@ import {
   scrollMoves,
   scrollInFrame,
   scrollOnPage,
+  scrollElementOf,
   scrollStateOf,
   turnedOnPage,
   setScrollOffsets,
@@ -28658,7 +28661,7 @@ export class HtmlViewNode extends Node {
     if (!at || !tree || (!dx && !dy)) return null;
     const local = this._toDocument(at.x, at.y);
     for (let el = this._drawnAt(at.x, at.y); el; el = flatParentOf(el)) {
-      const box = this._scrollerOf(el);
+      const box = this._scrollerOf(el) ?? this._pickerOf(el);
       if (!box) continue;
       // the point inside its scrollport: an element positioned out of a
       // scroll container is no part of what it scrolls
@@ -28730,6 +28733,33 @@ export class HtmlViewNode extends Node {
     return offset;
   }
 
+  /** An open customizable drop-down's picker, where it scrolls. */
+  private _pickerOf(select: Element): Box | null {
+    const tree = this._tree;
+    if (!tree || !isPickerOpen(select) || !isBaseDropDown(select)) return null;
+    const box = this._firstBoxesOf(tree)
+      .get(select)
+      ?.children.find((child) => child.pseudo === 'picker');
+    return box && isScroller(box) ? box : null;
+  }
+
+  /** An option of an open picker brought into what the picker shows, as the
+   *  keys walk it there, and the picker's options are its to scroll. */
+  showOption(select: Element, option: Element): void {
+    this._prepare(this._width);
+    const picker = this._pickerOf(select);
+    const box = this._tree && this._firstBoxesOf(this._tree).get(option);
+    if (!picker || !box) return;
+    const state = scrollStateOf(picker);
+    const top = picker.y + picker.borderTop;
+    const over = box.y - top;
+    const under = box.y + box.height - (top + state.clientHeight);
+    const by = over < 0 ? over : under > 0 ? Math.min(under, over) : 0;
+    if (!by) return;
+    const s = this._scale;
+    this._scrollBox(picker, state.x / s, (state.y + by) / s);
+  }
+
   private _scrollerOf(element: Element): Box | null {
     const tree = this._tree;
     if (!tree) return null;
@@ -28766,7 +28796,7 @@ export class HtmlViewNode extends Node {
       }
       if (is.x || is.y) this._scrollOffsets.set(el, is);
       else this._scrollOffsets.delete(el);
-      this._props().onElementScroll?.(el);
+      if (box.el) this._props().onElementScroll?.(el);
     }
   }
 
@@ -28775,7 +28805,6 @@ export class HtmlViewNode extends Node {
   private _clampScrolls(boxes: ReadonlySet<Box>): void {
     const s = this._scale;
     for (const box of boxes) {
-      if (!box.el) continue;
       const state = scrollStateOf(box);
       if (
         state.x <= maxScroll(state, 'x') &&
@@ -28798,7 +28827,8 @@ export class HtmlViewNode extends Node {
     this._scrollBumps += 1;
     // a scroll that is no layout's is the user's or a script's, which a
     // container's initial target no longer moves
-    if (!this._layoutScrolling && box.el) this._scrolledBy.add(box.el);
+    const el = scrollElementOf(box)!;
+    if (!this._layoutScrolling) this._scrolledBy.add(el);
     const s = this._scale;
     const was = scrollStateOf(box);
     // what is anchored to something it scrolls moves with it, and may be
@@ -28829,7 +28859,6 @@ export class HtmlViewNode extends Node {
       x: (to.x - was.originX) / s,
       y: (to.y - was.originY) / s,
     };
-    const el = box.el!;
     if (offset.x || offset.y) this._scrollOffsets.set(el, offset);
     else this._scrollOffsets.delete(el);
     if (to.x === was.x && to.y === was.y) return offset;
@@ -28880,7 +28909,7 @@ export class HtmlViewNode extends Node {
     this._noteScrollMarkers();
     // and where an animation that runs on its scroll is
     this._restyleScrolled();
-    this._props().onElementScroll?.(el);
+    if (box.el) this._props().onElementScroll?.(el);
     return offset;
   }
 
@@ -29022,7 +29051,8 @@ export class HtmlViewNode extends Node {
    *  is what a page hears pressed there and `elementFromPoint` answers, as
    *  in every engine; null on one of the viewport's. */
   scrollBarOwnerAt(x: number, y: number): Element | null {
-    return this._barAt(x, y)?.box?.el ?? null;
+    const box = this._barAt(x, y)?.box;
+    return box ? (box.el ?? GENERATED_FROM.get(box) ?? null) : null;
   }
 
   /** Whether a bar's thumb is being dragged: the release that ends it is

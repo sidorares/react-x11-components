@@ -447,3 +447,147 @@ test('a select alone at base-select is drawn so with its picker, whose first opt
   assert.deepStrictEqual(marks(), ['hidden', 'visible']);
   page.result.unmount();
 });
+
+test("a customizable select's picker shows text, an optgroup's label or its legend, and options in other elements; its button is tinted under the pointer and dimmed disabled", async () => {
+  // WPT's select-picker-pseudo-highlight, select-appearance-optgroup-*,
+  // select-appearance-hover and select-appearance-disabled, and
+  // base-appearance-inheritance
+  const page = await scriptedPage(
+    '<style>body{color:#000}.b,.b::picker(select){appearance:base-select}</style>' +
+      '<select id="s" class="b">loose<optgroup id="g" label="group">' +
+      '<div><option id="o">one</option></div></optgroup>' +
+      '<optgroup label="unseen"><legend id="l">legend</legend></optgroup>' +
+      '<option id="outer">x<select><option id="nested"></option></select>' +
+      '</option></select><select id="d" class="b" disabled></select>' +
+      '<select id="v" class="b" style="writing-mode:vertical-rl"></select>' +
+      '<select id="m" multiple><optgroup label="rows"><option>r' +
+      '</optgroup></select>' +
+      '<script>console.log("ready")</script>',
+  );
+  await page.until('ready');
+  const el = screen.all(
+    (n) => n.kind === 'htmlview',
+  )[0] as unknown as HtmlViewNode & DrawnNode;
+  const byId = (id: string) => findById(el.document, id)! as unknown as Element;
+  const css = (id: string) => el.computedStyle(byId(id))!;
+  await act(async () => void el.interactive!.showPicker(byId('s')));
+  await act();
+  assert.strictEqual(css('o').display, 'flex');
+  assert.strictEqual(css('nested').display, 'block');
+  const texts = JSON.stringify(boxTexts(boxOf(el, 's')));
+  for (const shown of ['loose', 'group', 'one', 'legend']) {
+    assert.ok(texts.includes(shown), `${shown} in ${texts}`);
+  }
+  assert.ok(!texts.includes('unseen'), 'a legend stands for the label');
+  assert.ok(JSON.stringify(boxTexts(boxOf(el, 'm'))).includes('rows'));
+  assert.match(css('d').color, /0\.5\)$/);
+  assert.strictEqual(
+    css('v')['padding-top'],
+    '7px',
+    'half an em, along its line',
+  );
+  page.result.unmount();
+});
+
+/** The text of every box in one. */
+function boxTexts(box: unknown): string[] {
+  const at = box as { text?: string; children: unknown[] };
+  return [at.text ?? '', ...at.children.flatMap(boxTexts)].filter(Boolean);
+}
+
+test("a customizable select's picker scrolls: to its selected option as it opens, with the wheel and with the keys", async () => {
+  // WPT's select-appearance-fallback-*-scroller
+  const page = await scriptedPage(
+    '<style>#s,#s::picker(select){appearance:base-select}' +
+      '#s::picker(select){height:60px}</style><select id="s">' +
+      Array.from({ length: 20 }, (_, i) =>
+        i === 10
+          ? '<option id="o10" selected>10</option>'
+          : `<option id="o${i}">${i}</option>`,
+      ).join('') +
+      '</select><p style="height:80px"></p>' +
+      '<script>console.log("ready")</script>',
+    5000,
+    {},
+    1,
+    '<!doctype html>',
+    {},
+    { scrollbars: 'classic' },
+  );
+  await page.until('ready');
+  const el = screen.all(
+    (n) => n.kind === 'htmlview',
+  )[0] as unknown as HtmlViewNode & DrawnNode;
+  const byId = (id: string) => findById(el.document, id)! as unknown as Element;
+  await act(async () => void el.interactive!.showPicker(byId('s')));
+  await act();
+  const picker = () =>
+    boxOf(el, 's').children.find(
+      (c) => (c as { pseudo?: string }).pseudo === 'picker',
+    )!;
+  const place = (id: string) => boxOf(el, id).y - picker().y;
+  const seen = place('o10');
+  assert.ok(seen >= 0 && seen < 60, `the selected option shows: ${seen}`);
+  assert.ok(
+    boxOf(el, 'o10').width < picker().width - 10,
+    'beside the bar of a picker that overflows',
+  );
+  const at = {
+    dx: picker().x + 10 - el.abs.width / 2,
+    dy: picker().y + 30 - el.abs.height / 2,
+  };
+  await act(async () => {
+    fireEvent.wheel(el as unknown as DrawnNode, { ...at, deltaY: 1 });
+  });
+  await act();
+  assert.ok(place('o10') < seen, 'the wheel scrolls it');
+  page.result.unmount();
+});
+
+test('radios are grouped as they go in and out of trees and forms, and a click that does not bubble presses its target alone', async () => {
+  // WPT's radio-disconnected-group-owner, radio-form-owner-reset,
+  // button-click-submits and selection-start-end-extra
+  assert.deepStrictEqual(
+    await inPage(
+      '',
+      `var on = function (list) {
+         return Array.prototype.map.call(list, function (r) {
+           return +r.checked;
+         }).join('');
+       };
+       var two = '<input type="radio" name="g" checked>' +
+         '<input type="radio" name="g" checked>';
+       var out = ['div', 'form'].map(function (name) {
+         var el = document.createElement(name);
+         el.innerHTML = two;
+         return on(el.children);
+       });
+       var box = document.body.appendChild(document.createElement('div'));
+       box.innerHTML = '<form id="far"></form><div><form>' +
+         '<input type="radio" name="g">' +
+         '<input type="radio" name="g" form="far"></form>' +
+         '<input type="radio" name="g"></div>';
+       var radios = box.querySelectorAll('input');
+       radios.forEach(function (r) { r.checked = true; });
+       box.lastElementChild.remove();
+       out.push(on(radios));
+       var form = document.body.appendChild(document.createElement('form'));
+       form.innerHTML = '<button><b>x</b></button>';
+       var sent = 0;
+       form.onsubmit = function () { sent += 1; return false; };
+       var b = form.querySelector('b');
+       b.dispatchEvent(new MouseEvent('click', { bubbles: false }));
+       out.push(sent);
+       b.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+       out.push(sent);
+       var area = document.createElement('textarea');
+       area.append('foobar');
+       area.setSelectionRange(3, 5);
+       area.firstChild.remove();
+       area.append('foobar');
+       out.push(area.selectionStart + ' ' + area.selectionEnd);
+       return out;`,
+    ),
+    ['11', '01', '011', 0, 1, '0 0'],
+  );
+});

@@ -41,6 +41,7 @@ import {
   COLUMN_PIECES,
   END_TRIMMED,
   GRID_TRACKS,
+  PICKER_SCROLLS,
   SCOPE_TREES,
   clampBox,
   unclampBox,
@@ -284,7 +285,8 @@ export const ASIDE_REACH = new WeakMap<Box, number>();
  *  keeps it within how far the container can be scrolled. */
 export function wantedScrollTop(tree: BoxTree, box: Box): number {
   const given = OFFSETS.get(tree);
-  const want = box.el ? given?.offsets.get(box.el) : undefined;
+  const el = scrollElementOf(box);
+  const want = el ? given?.offsets.get(el) : undefined;
   return want ? want.y * given!.scale : 0;
 }
 
@@ -304,6 +306,16 @@ export function setScrollOffsets(
   OFFSETS.set(tree, { offsets, scale });
 }
 
+/** The element a scroll container's offset and bars are kept by: its own,
+ *  and for a customizable select's picker, which is a pseudo-element's box,
+ *  one that stands for it (`PICKER_SCROLLS`). */
+export function scrollElementOf(box: Box): Element | null {
+  return (
+    box.el ??
+    (box.pseudo === 'picker' ? (PICKER_SCROLLS.get(box) ?? null) : null)
+  );
+}
+
 /**
  * Whether a box is a scroll container: an element's box that clips what
  * overflows it, with an `overflow` that scrolls on either axis — `hidden`
@@ -312,7 +324,11 @@ export function setScrollOffsets(
  * (`propagateOverflow`), and the viewport is the box around the document.
  */
 export function isScroller(box: Box): boolean {
-  return box.el !== null && scrolls(box.style) && clipsOverflow(box);
+  return (
+    (box.el !== null || box.pseudo === 'picker') &&
+    scrolls(box.style) &&
+    clipsOverflow(box)
+  );
 }
 
 /** Whether the wheel scrolls a scroll container on an axis: `auto` and
@@ -347,7 +363,8 @@ export function applyScrollOffsets(
     const box = stack.pop()!;
     // laid out where no scroll has it
     APPLIED.delete(box);
-    const want = box.el ? offsets?.get(box.el) : undefined;
+    const el = scrollElementOf(box);
+    const want = el ? offsets?.get(el) : undefined;
     if (want && (want.x || want.y) && isScroller(box)) {
       scrollFromOrigin(box, want.x * s, want.y * s, move);
     }
@@ -381,7 +398,8 @@ export function applyScrollOffsetsIn(
     const at = stack.pop()!;
     APPLIED.delete(at);
     extents.delete(at);
-    const want = at.el ? offsets?.get(at.el) : undefined;
+    const el = scrollElementOf(at);
+    const want = el ? offsets?.get(el) : undefined;
     if (want && (want.x || want.y) && isScroller(at)) {
       SCROLLED.add(tree);
       scrollFromOrigin(at, want.x * s, want.y * s, move);
@@ -1736,7 +1754,7 @@ export function takeGutter(box: Box): void {
   ) {
     const auto = style.overflowX === 'auto' || style.overflowY === 'auto';
     if (auto) autoBarred.add(box);
-    const shown = auto ? (AUTO_BARS.get(box.el!) ?? 0) : 0;
+    const shown = auto ? (AUTO_BARS.get(scrollElementOf(box)!) ?? 0) : 0;
     let x = style.overflowX === 'scroll' || (shown & 1) !== 0;
     let y = style.overflowY === 'scroll' || (shown & 2) !== 0;
     const turns = framed.any ? quarterTurnsOf(box) : 0;
@@ -1858,7 +1876,7 @@ export function settleBars(
     if (decided && box.el === decided) continue;
     const state = scrollStateOf(box);
     const gutter = GUTTERS.get(box) ?? NO_GUTTER;
-    const was = AUTO_BARS.get(box.el!) ?? 0;
+    const was = AUTO_BARS.get(scrollElementOf(box)!) ?? 0;
     const autoX = box.style.overflowX === 'auto';
     const autoY = box.style.overflowY === 'auto';
     // and none on a box of no size across from it, whose contents nobody
@@ -1883,7 +1901,7 @@ export function settleBars(
     }
     const now = (x ? 1 : 0) | (y ? 2 : 0);
     if (now === was) continue;
-    AUTO_BARS.set(box.el!, now);
+    AUTO_BARS.set(scrollElementOf(box)!, now);
     moved.push(box);
   }
   const viewport = tree.classicBars?.viewport;
@@ -2615,7 +2633,8 @@ export function viewportOf(tree: BoxTree): Viewport | null {
  *  ways, in the device pixels its boxes are laid out in. */
 export function wantedScroll(tree: BoxTree, box: Box): ScrollOffset {
   const given = OFFSETS.get(tree);
-  const want = box.el ? given?.offsets.get(box.el) : undefined;
+  const el = scrollElementOf(box);
+  const want = el ? given?.offsets.get(el) : undefined;
   if (!want) return { x: 0, y: 0 };
   return { x: want.x * given!.scale, y: want.y * given!.scale };
 }

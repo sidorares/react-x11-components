@@ -260,7 +260,8 @@ function ownerOf(
   byId: Map<string, Element> | null,
 ): Element | null {
   const id = attr(el, 'form');
-  if (id !== undefined) {
+  // which counts only while the control is connected
+  if (id !== undefined && root.type === 'root') {
     if (!id) return null;
     const named = byId ? (byId.get(id) ?? null) : elementById(root, id);
     return named && tagOf(named) === 'form' ? named : null;

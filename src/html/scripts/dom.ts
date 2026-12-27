@@ -36800,7 +36800,9 @@ export function installDom(
     // what the click activates is found before its listeners run (DOM 2.9,
     // dispatch, steps 5.5 and 5.9): a listener that takes the target out of
     // the tree, a span in a button, leaves the button to be pressed
-    const path = elementPath(target);
+    // — and what is around the target only by a click that bubbles
+    const around = elementPath(target);
+    const path = event.bubbles ? around : around.slice(0, 1);
     const owner: Any = path.find(
       (at) =>
         at instanceof HTMLButtonElement ||
