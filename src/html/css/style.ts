@@ -12,6 +12,7 @@
 //  - **Nothing here depends on the containing block.** Percentages and `auto`
 //    survive as `Len`s (see values.ts). A style computed at one width is
 //    correct at every width, which is the whole of the resize story.
+import { Document } from 'domhandler';
 import { VISITED_STYLE, visitedSeen } from './visited.js';
 import { parseWhiteSpace } from './white-space.js';
 import { INTRINSIC_AUTO } from '../layout/remembered.js';
@@ -87,8 +88,10 @@ import {
   parseCounterList,
   parseListStyleType,
   parseQuotes,
+  quotesInherited,
+  quotesOfParent,
 } from './content.js';
-import type { ContentItem, CounterChange } from './content.js';
+import type { ContentItem, CounterChange, Quotes } from './content.js';
 import {
   lengthIn,
   parseAngle,
@@ -1253,6 +1256,10 @@ export interface ComputedStyle {
    *  the table (CSS 2.1 17.5.5); paint draws `visible` only. */
   visibility: 'visible' | 'hidden' | 'collapse';
   listStyleType: string;
+  /** The shadow root of the tree whose rule named the counter style, null
+   *  for the document's: where its name is looked for first (CSS Scoping 1,
+   *  3.5; `Cascade.counterStylesOf`). */
+  listStyleTypeTree: object | null;
   listStylePosition: 'inside' | 'outside';
   /** `list-style-image`: an image a list item's marker is, where it loads,
    *  in place of its `list-style-type`'s; null for `none`. */
@@ -1296,7 +1303,7 @@ export interface ComputedStyle {
    *  `text-align` on a `<table>` to behave. */
   tableTextAlignSet: boolean;
   /** The marks `open-quote` and `close-quote` write, pairs outermost first. */
-  quotes: readonly string[] | 'none' | 'auto';
+  quotes: Quotes;
   /** `math-depth`, computed (MathML Core, 4.5): the depth a formula's
    *  scripts are at, which `font-size: math` scales the text by. */
   mathDepth: number;
@@ -1925,12 +1932,12 @@ export interface ComputedStyle {
   scrollSnapAlign: readonly [SnapAlign, SnapAlign];
   /** `scroll-snap-stop`. */
   scrollSnapStop: 'normal' | 'always';
-  /** `touch-action` (Pointer Events 3, 11), as the axes it lets a finger
-   *  pan: `'xy'` for `auto`, `''` for `none`. Its zooms are nothing here,
-   *  so `manipulation` is `'xy'` and `pinch-zoom` alone is `''`. */
-  touchAction: '' | 'x' | 'y' | 'xy';
-  /** `touch-action` as a page reads it: which way is which is all
-   *  `touchAction` keeps. */
+  /** `touch-action` (Pointer Events 3, 11), as the ways it lets a finger
+   *  set off to scroll: `'lrud'` for `auto`, `''` for `none`. Its zooms are
+   *  nothing here, so `manipulation` is `'lrud'` and `pinch-zoom` alone is
+   *  `''`. */
+  touchAction: string;
+  /** `touch-action` as a page reads it. */
   touchActionText: string;
   /** `scroll-initial-target` (CSS Scroll Snap 2, 3.1): whether the box is
    *  what its nearest scroll container is first scrolled to. */
@@ -2199,6 +2206,8 @@ export interface ComputedStyle {
   // generated content (CSS 2.1 12)
   /** What a `::before` or `::after` holds; `normal` and `none` make none. */
   content: ContentItem[] | 'normal' | 'none';
+  /** As `listStyleTypeTree`, of the `counter()`s of `content`. */
+  contentTree: object | null;
   counterReset: CounterChange[] | null;
   counterIncrement: CounterChange[] | null;
   counterSet: CounterChange[] | null;
@@ -2299,6 +2308,7 @@ export const INHERITED = [
   'textCombineUpright',
   'visibility',
   'listStyleType',
+  'listStyleTypeTree',
   'listStylePosition',
   'listStyleImage',
   'cursor',
@@ -2509,6 +2519,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     unicodeBidi: 'normal',
     visibility: 'visible',
     listStyleType: 'disc',
+    listStyleTypeTree: null,
     listStylePosition: 'outside',
     listStyleImage: null,
     cursor: null,
@@ -2759,7 +2770,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     scrollSnapType: null,
     scrollSnapAlign: NO_SNAP_ALIGN,
     scrollSnapStop: 'normal',
-    touchAction: 'xy',
+    touchAction: 'lrud',
     touchActionText: 'auto',
     scrollInitialTarget: 'none',
     scrollPaddingTop: AUTO,
@@ -2861,6 +2872,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     tableLayout: 'auto',
 
     content: 'normal',
+    contentTree: null,
     counterReset: null,
     counterIncrement: null,
     counterSet: null,
@@ -3012,6 +3024,7 @@ export function inherit(
   out.textCombineUpright = parent.textCombineUpright;
   out.visibility = parent.visibility;
   out.listStyleType = parent.listStyleType;
+  out.listStyleTypeTree = parent.listStyleTypeTree;
   out.listStylePosition = parent.listStylePosition;
   out.listStyleImage = parent.listStyleImage;
   out.cursor = parent.cursor;
@@ -3033,7 +3046,7 @@ export function inherit(
   out.captionSide = parent.captionSide;
   out.emptyCells = parent.emptyCells;
   out.tableTextAlignSet = parent.tableTextAlignSet;
-  out.quotes = parent.quotes;
+  out.quotes = quotesInherited(parent.quotes);
   out.mathDepth = parent.mathDepth;
   out.custom = parent.custom;
   out.effectiveZoom = parent.effectiveZoom;
@@ -4364,7 +4377,7 @@ export function applyDeclaration(
         style.shapeImage = null;
       } else if (isShapeImage(v)) {
         style.shapeOutside = absoluteImageText(v, ctx);
-        style.shapeImage = backgroundImageOf(v, ctx) ?? null;
+        style.shapeImage = imageByCors(backgroundImageOf(v, ctx) ?? null);
       } else if (shapeOutsideSpecified(v)) {
         style.shapeImage = null;
         const shape = parseClipPath(v, ctx);
@@ -5730,7 +5743,10 @@ export function applyDeclaration(
     }
     case 'quotes': {
       const parsed = parseQuotes(value);
-      if (parsed !== null) style.quotes = parsed;
+      if (parsed !== null) {
+        style.quotes =
+          parsed === 'match-parent' ? quotesOfParent(parent.quotes) : parsed;
+      }
       return;
     }
 
@@ -6308,9 +6324,11 @@ export function applyDeclaration(
           lines.push(v);
           continue;
         }
-        if (v === 'none') {
+        if (v === 'none' || ERROR_LINES.has(v)) {
+          // each the whole of the value
           if (none || lines.length) return;
           none = true;
+          if (v !== 'none') lines.push(v);
           continue;
         }
         if (name !== 'text-decoration') return;
@@ -7181,6 +7199,14 @@ const LINE_KEYWORDS = new Set([
   'overline',
   'line-through',
   'blink',
+]);
+
+/** The lines a user agent marks an error with (CSS Text Decoration 4, 2.1),
+ *  each in a colour of its own, which `text-decoration-color` does not
+ *  change: a wavy underline, as Chromium draws them. */
+const ERROR_LINES: ReadonlyMap<string, string> = new Map([
+  ['spelling-error', '#ff0000'],
+  ['grammar-error', '#008000'],
 ]);
 
 const DECORATION_STYLES = new Set([
@@ -8219,6 +8245,12 @@ function maskImageOf(
   ctx: UnitContext,
 ): BackgroundImage | undefined {
   const image = backgroundImageOf(text, ctx);
+  return image && imageByCors(image);
+}
+
+/** An image asked for by CORS: a mask layer's, and a `shape-outside`'s, which
+ *  a page reads by where the lines beside its float go (CSS Shapes 1, 3.2). */
+function imageByCors(image: BackgroundImage): BackgroundImage {
   if (typeof image === 'string') return byCors(image);
   return image && 'url' in image ? { ...image, url: byCors(image.url) } : image;
 }
@@ -9413,7 +9445,10 @@ function parseRadialGradient(
         out.extent = word as RadialExtent;
         continue;
       }
-      const len = parseLength(word, ctx);
+      const read = parseLength(word, ctx);
+      // a calculation below nought is nought (CSS Values 4, 10.12)
+      const len =
+        typeof read === 'number' && read < 0 && isMathFunction(word) ? 0 : read;
       if (len === null || len === AUTO || !notNegative(len)) return null;
       sizes.push(len);
     }
@@ -12176,6 +12211,7 @@ function parseBoxShadow(
     let color: string | null = null;
     let source: string | null = null;
     const lengths: number[] = [];
+    let blurIsMath = false;
     // the lengths are written together, with nothing between them
     let closed = false;
     for (const token of splitValue(part.trim())) {
@@ -12189,6 +12225,7 @@ function parseBoxShadow(
       if (typeof len === 'number') {
         if (closed || lengths.length === (text ? 3 : 4)) return undefined;
         lengths.push(len);
+        if (lengths.length === 3) blurIsMath = isMathFunction(token);
         continue;
       }
       const c = parseColor(token);
@@ -12198,8 +12235,14 @@ function parseBoxShadow(
       closed = lengths.length > 0;
     }
     if (lengths.length < 2) return undefined;
-    const [x, y, blur = 0, spread = 0] = lengths;
-    if (blur < 0) return undefined;
+    const [x, y, , spread = 0] = lengths;
+    let blur = lengths[2] ?? 0;
+    // no blur is negative, and a calculation that comes to one is held to
+    // none (CSS Values 4, 10.12)
+    if (blur < 0) {
+      if (!blurIsMath) return undefined;
+      blur = 0;
+    }
     const ink = color ?? 'currentColor';
     if (alphaOf(ink) === 0 || isTransparent(ink)) continue;
     out.push(
@@ -13121,9 +13164,54 @@ export function animatedFields(
   if (color) return [color];
   // an offset property that runs runs in the passive record, an entry at a
   // time (`passive-mix.ts`)
-  if (MIXED_PASSIVE.has(prop)) return ['passive'];
+  if (MIXED_PASSIVE.has(prop) || prop === 'interest-delay') return ['passive'];
   if (MIXED_PASSIVE_INHERITED.has(prop)) return ['passiveInherited'];
   return INHERIT_TARGETS[prop] ?? null;
+}
+
+/** The fields a transition of `name` runs on: `animatedFields`, and for a
+ *  list of the mask's layers the one field they all are in, which only
+ *  `mask-position` interpolates and any other goes over in under
+ *  `allow-discrete`. */
+export function transitionedFields(
+  name: string,
+): readonly (keyof ComputedStyle)[] | null {
+  return maskListOf(name) ? ['mask'] : animatedFields(name);
+}
+
+/** The list of a mask's layers a longhand is, or undefined. */
+export function maskListOf(name: string): keyof MaskLayers | undefined {
+  return MASK_LISTS[name];
+}
+
+/**
+ * What a transition of a mask starts from, from `was` to `to`: the lists
+ * its `transition-property` names as they were, and the rest as they are
+ * now, since one field holds them all — run whole, a `mask-size` changed
+ * beside it went with the `mask-position` a page put in transition.
+ */
+export function maskFrom(
+  properties: readonly string[],
+  was: unknown,
+  to: unknown,
+): unknown {
+  if (!was || !to || typeof was !== 'object' || typeof to !== 'object') {
+    return was;
+  }
+  const from: Record<string, unknown> = { ...to };
+  for (const name of properties) {
+    const list = maskListOf(name);
+    if (!list) {
+      if (name === 'all' || transitionedFields(name)?.includes('mask')) {
+        return was;
+      }
+      continue;
+    }
+    from[list] = (was as MaskLayers)[list];
+    const beside = MASK_COMPANIONS[list];
+    if (beside) from[beside] = (was as MaskLayers)[beside];
+  }
+  return from;
 }
 
 /** The longhand a transition on `field` is of, as `transitionProperty`
@@ -13131,7 +13219,7 @@ export function animatedFields(
  *  alone, and otherwise the first longhand that does — the one a shorthand
  *  or `all` stands for. */
 export function propertyOfField(field: string, named: string): string {
-  const own = animatedFields(named);
+  const own = transitionedFields(named);
   if (own?.length === 1 && own[0] === field) return named;
   if (!FIELD_PROPERTIES) {
     FIELD_PROPERTIES = new Map();
@@ -13330,6 +13418,10 @@ function inheritOne(
 ): void {
   // a passive property is its record's entry, the parent's taken over
   const passive = PASSIVE[name];
+  if (name === 'quotes') {
+    style.quotes = quotesInherited(parent.quotes);
+    return;
+  }
   if (name === 'pointer-events') {
     svgPointerEvents(style, parent.passiveInherited['pointer-events']);
   }
@@ -14054,8 +14146,13 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'text-orientation': ['textOrientation'],
   'unicode-bidi': ['unicodeBidi'],
   visibility: ['visibility'],
-  'list-style': ['listStyleType', 'listStylePosition', 'listStyleImage'],
-  'list-style-type': ['listStyleType'],
+  'list-style': [
+    'listStyleType',
+    'listStyleTypeTree',
+    'listStylePosition',
+    'listStyleImage',
+  ],
+  'list-style-type': ['listStyleType', 'listStyleTypeTree'],
   'list-style-position': ['listStylePosition'],
   'list-style-image': ['listStyleImage'],
   cursor: ['cursor'],
@@ -14076,7 +14173,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'caption-side': ['captionSide'],
   'empty-cells': ['emptyCells'],
   quotes: ['quotes'],
-  content: ['content'],
+  content: ['content', 'contentTree'],
   'counter-reset': ['counterReset'],
   'counter-increment': ['counterIncrement'],
   'counter-set': ['counterSet'],
@@ -14528,6 +14625,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'textDecorationStyle',
   ],
   'text-decoration-line': ['textDecorationLine'],
+  'text-decoration-color': ['textDecorationColor'],
   'text-decoration-style': ['textDecorationStyle'],
   'text-decoration-thickness': [
     'textDecorationThickness',
@@ -14941,6 +15039,13 @@ export function decorate(style: ComputedStyle, parent?: ComputedStyle): void {
     style.textDecorationThicknessPct !== THICKNESS_FROM_FONT
       ? null
       : usedThickness(style);
+  const error = ERROR_LINES.get(own);
+  if (error) {
+    style.underline = error;
+    style.underlineStyle = 'wavy';
+    style.underlineThickness = null;
+    style.underlineOffset = null;
+  }
   if (lines.includes('underline')) {
     style.underline = inkColor(
       style.textDecorationColor ?? 'currentColor',
@@ -15362,6 +15467,9 @@ export function sameValue(x: unknown, y: unknown): boolean {
   if (x instanceof CustomProps && y instanceof CustomProps) {
     return sameCustom(x, y);
   }
+  // a tree a name was written in (`noteTree`) is itself or another: each
+  // node of it leads back to it
+  if (x instanceof Document || y instanceof Document) return false;
   // a map has no keys of its own to compare, and any two came out the same
   if (x instanceof Map || y instanceof Map) {
     if (!(x instanceof Map && y instanceof Map) || x.size !== y.size) {
@@ -15641,10 +15749,6 @@ function axisList(value: string): string | null {
   return out.length ? out.join(', ') : null;
 }
 
-/** `touch-action`'s value as the axes a finger may pan, or null where it is
- *  none of the property's: `auto | none | [pan-x | pan-left | pan-right] ||
- *  [pan-y | pan-up | pan-down] || pinch-zoom | manipulation`. A direction is
- *  its axis here, since nothing pans one way only. */
 /** A `touch-action` that parsed, its words in the order Chrome writes them:
  *  across, then down, then `pinch-zoom`. */
 function touchActionText(value: string): string {
@@ -15662,22 +15766,28 @@ function touchActionText(value: string): string {
     .join(' ');
 }
 
-function parseTouchAction(value: string): '' | 'x' | 'y' | 'xy' | null {
+/** `touch-action`'s value as the ways a finger may set off to scroll, `l`,
+ *  `r`, `u` and `d`, or null where it is none of the property's: `auto |
+ *  none | [pan-x | pan-left | pan-right] || [pan-y | pan-up | pan-down] ||
+ *  pinch-zoom | manipulation`. */
+function parseTouchAction(value: string): string | null {
   const words = value.trim().toLowerCase().split(/\s+/);
   if (words.length === 1) {
-    if (words[0] === 'auto' || words[0] === 'manipulation') return 'xy';
+    if (words[0] === 'auto' || words[0] === 'manipulation') return 'lrud';
     if (words[0] === 'none' || words[0] === 'pinch-zoom') return '';
   }
-  let x = false;
-  let y = false;
+  let x = '';
+  let y = '';
   let zoom = false;
   for (const w of words) {
-    if (/^pan-(?:x|left|right)$/.test(w) && !x) x = true;
-    else if (/^pan-(?:y|up|down)$/.test(w) && !y) y = true;
-    else if (w === 'pinch-zoom' && !zoom) zoom = true;
+    if (/^pan-(?:x|left|right)$/.test(w) && !x) {
+      x = w === 'pan-x' ? 'lr' : w[4];
+    } else if (/^pan-(?:y|up|down)$/.test(w) && !y) {
+      y = w === 'pan-y' ? 'ud' : w[4];
+    } else if (w === 'pinch-zoom' && !zoom) zoom = true;
     else return null;
   }
-  return x && y ? 'xy' : x ? 'x' : y ? 'y' : null;
+  return x + y || null;
 }
 
 /** An alignment as `match-parent` takes it from a parent (CSS Text 3, 7.1):

@@ -234,6 +234,7 @@ import {
   textFade,
 } from './layout/boxes.js';
 import type {
+  TextLayoutLike,
   AtomicPlacement,
   BoxTree,
   ColumnRow,
@@ -277,6 +278,7 @@ import {
   UNDERLINE_DESCENTS,
   EMPHASIS_MARKS,
 } from './layout/inline.js';
+import type { PlacedMark } from './layout/inline.js';
 import { columnArea, tableGrid } from './layout/grid.js';
 import type { Cell } from './layout/grid.js';
 import {
@@ -296,6 +298,7 @@ import {
   shapesMaskImage,
   svgImagePlace,
   blendsUnder,
+  textInherited,
 } from './svg.js';
 import type {
   DrawingCut,
@@ -509,6 +512,9 @@ export interface SpriteSource {
     key: string,
     animated: boolean,
   ): Offscreen | null;
+  /** What is kept for `box` is short of something still to come: it is
+   *  drawn from now, and drawn again on at the next paint. */
+  unfinished?(box: Box): void;
   /** The context a kept surface is drawn through, held for its life
    *  (`SpriteStore.context`). Absent, one is made for each draw and
    *  destroyed after it. */
@@ -602,6 +608,8 @@ export interface PaintOptions {
   litReplaced?: ReadonlyMap<Box, readonly string[]>;
   /** A decoded image for an element, when the host has one. */
   imageFor(box: Box): unknown | null;
+  /** Whether a box's image is still on its way. */
+  imagePending?(box: Box): boolean;
   /** An image as a draw whose longest side is `side` device pixels wants
    *  it: a frame of an animation made no larger than that, where it is
    *  large, and any other image itself. */
@@ -769,6 +777,9 @@ export interface PaintOptions {
    *  the flow's first pass drew (`blockReplaced`), which its content's
    *  pass leaves out. */
   ownPainted?: Box;
+  /** @internal A box whose backdrop is drawn already, under the surface it
+   *  is being painted on (`paintBackdropThrough`). */
+  backdropPainted?: Box;
   /** @internal Where the surface being painted on is in the window, for
    *  one painted on a surface of its own (`onSurface`). */
   surfaceX?: number;
@@ -3839,12 +3850,14 @@ function paintThroughInside(
   // shape-outside-polygon-020, whose reference holds no text)
   const turnedFrame =
     framed.any && FRAME_ROOTS.has(box) && axisAligned(a, b, c, d) && a === 0;
-  if (
-    ctx.scalesText !== true &&
-    (turnedFrame || !drawnAsPaths(box, options)) &&
-    paintRaster(ctx, box, inside, through)
-  ) {
-    return;
+  if (ctx.scalesText !== true && (turnedFrame || !drawnAsPaths(box, options))) {
+    const under =
+      !options.matrix &&
+      blendOf(ctx, box) === null &&
+      opacityOf(box) > 0 &&
+      paintBackdropThrough(ctx, box, options, through, opacityOf(box));
+    if (under) inside.backdropPainted = box;
+    if (paintRaster(ctx, box, inside, through)) return;
   }
   const opacity = opacityOf(box);
   if (opacity <= 0) return;
@@ -3953,10 +3966,16 @@ function paintUpright(
       // horizontal box of one character does: rounded by its top and then by
       // its baseline, it came a pixel off that (WPT's
       // text-combine-upright-compression-001)
+      // To the nearest 64th first, since a cell is a hair short of its em
+      // (`uprightItems`): a baseline that is half a pixel down went up in a
+      // run on its own and down after a run whose width was rounded up
+      // (WPT's ruby-overhang-spaces-vertical-003)
       const line = glyph.lines[0];
+      const at = b * x + d * y + f;
       const gy = line
-        ? Math.round(b * x + d * y + f + baselineFromMiddle(cell, line)) -
-          line.baseline
+        ? Math.round(
+            Math.round((at + baselineFromMiddle(cell, line)) * 64) / 64,
+          ) - line.baseline
         : Math.round(py);
       const hit = over.filter(
         (r) =>
@@ -3993,6 +4012,13 @@ function paintUpright(
     if (opacityOf(box) <= 0 || box.style.visibility !== 'visible') continue;
     if (marker) {
       draw(uprightCells(marker.layout!)?.[0], marker.x, marker.y);
+      for (const mark of marker.marks ?? []) {
+        draw(
+          uprightCells(mark.layout)?.[0],
+          marker.x + mark.x,
+          marker.y + mark.y,
+        );
+      }
     }
     for (const line of box.lines ?? []) {
       for (const text of line.texts) {
@@ -4001,6 +4027,14 @@ function paintUpright(
           text.drawX,
           text.drawY,
         );
+        const marks = annotated.any ? EMPHASIS_MARKS.get(text) : undefined;
+        for (const mark of marks ?? []) {
+          draw(
+            uprightCells(mark.layout)?.[0],
+            text.drawX + mark.x,
+            text.drawY + mark.y,
+          );
+        }
       }
     }
   }
@@ -4171,13 +4205,19 @@ function paintProjected(
       ctx.transform!(undo[0], undo[1], undo[2], undo[3], undo[4], undo[5]);
     }
     const colour = box.style.filter && colourOf(box.style.filter);
+    // under the box and faded with it; one a filter runs over is in what
+    // the filter is handed
+    const under =
+      !runsOverPixels(colour) &&
+      paintBackdropThrough(ctx, box, options, total, opacity);
+    const inside = under ? { ...options, backdropPainted: box } : options;
     const filtered = runsOverPixels(colour)
       ? filteredFor(ctx, box, options, total, colour!)
       : null;
     // a filtered box with nothing read for it yet draws nothing
     if (filtered === undefined) return;
     const kept =
-      filtered ?? (options.sprites ? spriteFor(box, options, total) : null);
+      filtered ?? (options.sprites ? spriteFor(box, inside, total) : null);
     if (kept) {
       const { surface, x, y, width, height } = kept;
       drawProjected(
@@ -4241,7 +4281,7 @@ function paintProjected(
       paintUnfaded(
         surface.getContext('2d') as PaintContext,
         box,
-        onSurface(options, x0, y0, w, h),
+        onSurface(inside, x0, y0, w, h),
       );
       drawProjected(
         ctx,
@@ -4896,8 +4936,13 @@ function spriteFor(
   if (through?.length === 6 && !fitsFixedPoint(through, x0, y0)) return null;
   const key = spriteKey(box, options, through, left - x0, top - y0);
   let surface = sprites.kept(box, w, h, key);
-  const on = (): PaintOptions =>
-    through ? onSurface(options, x0, y0, w, h) : inGroup(options, x0, y0, w, h);
+  const groupRead = { pending: false };
+  const on = (): PaintOptions => ({
+    ...(through
+      ? onSurface(options, x0, y0, w, h)
+      : inGroup(options, x0, y0, w, h)),
+    groupRead,
+  });
   if (surface) {
     const stale = sprites.stale?.(box);
     if (stale?.length) {
@@ -4916,6 +4961,12 @@ function spriteFor(
     surface = sprites.keep(box, w, h, key, animated);
     if (!surface) return null;
     drawOnKept(sprites, surface, (ctx) => paintUnfaded(ctx, box, on()));
+  }
+  // a backdrop in it that is still being read back is on it from the paint
+  // its arrival asks for: kept, the surface never had it
+  if (groupRead.pending) {
+    if (options.groupRead) options.groupRead.pending = true;
+    sprites.unfinished?.(box);
   }
   return { surface, x: x0, y: y0, width: w, height: h };
 }
@@ -6202,6 +6253,164 @@ function paintBackdrop(
       backdrop.height,
     ),
   );
+}
+
+/**
+ * The backdrop of a box that is painted on a surface of its own and drawn
+ * from there through `through`, which takes its coordinates to those being
+ * painted in: drawn first, where the box lands and cut to its border box as
+ * it is drawn, in the pixels it was read in. True where the box's own paint
+ * is to leave it out. Painted with the box on its surface, it was what is
+ * behind the box as it was laid out, turned with it, and a surface kept
+ * while the backdrop's pixels were on their way never got it (WPT's
+ * filter-effects/backdrop-filter-3d-transform-perspective).
+ */
+function paintBackdropThrough(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+  through: Placed,
+  opacity: number,
+): boolean {
+  const bp = options.backdrop;
+  const list = box.style.backdropFilter;
+  if (
+    !list ||
+    !bp ||
+    bp.matrix ||
+    !options.surface ||
+    !ctx.drawImage ||
+    !ctx.moveTo ||
+    !ctx.lineTo ||
+    !canClip(ctx) ||
+    hidesBackdrop(box.style)
+  ) {
+    return false;
+  }
+  if (box.style.visibility !== 'visible' || ownBackShown(box)) return true;
+  const own = backdropFilter(list) ?? backdropUrl(box);
+  if (!own) return true;
+  const left = box.x + options.originX;
+  const top = box.y + options.originY;
+  const x = Math.round(left);
+  const y = Math.round(top);
+  const w = Math.round(left + box.width) - x;
+  const h = Math.round(top + box.height) - y;
+  const placed = projectionOf(through);
+  const outline = inFront(placed, outlineOf(x, y, w, h, box.style))
+    .map(([px, py]) => project(placed, px, py))
+    .filter((at) => at !== null);
+  if (!(w > 0 && h > 0) || outline.length < 3) return true;
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const [px, py] of outline) {
+    x0 = Math.min(x0, px);
+    y0 = Math.min(y0, py);
+    x1 = Math.max(x1, px);
+    y1 = Math.max(y1, py);
+  }
+  x0 = Math.floor(x0);
+  y0 = Math.floor(y0);
+  const sx = options.surfaceX ?? 0;
+  const sy = options.surfaceY ?? 0;
+  let made = bp.made.get(box);
+  if (made === undefined) {
+    // blurred as far as the box's own blur is at its middle, since the
+    // filter runs in the box's coordinates
+    const near = tangentAt(placed, x + w / 2, y + h / 2);
+    const scale = near
+      ? Math.sqrt(Math.abs(near[0] * near[3] - near[1] * near[2]))
+      : 1;
+    made = makeBackdrop(
+      box,
+      bp,
+      x0 + sx,
+      y0 + sy,
+      Math.ceil(x1) - x0,
+      Math.ceil(y1) - y0,
+      { ...own, blur: own.blur * scale },
+      options,
+    );
+    bp.made.set(box, made);
+  }
+  if (!made) return true;
+  ctx.save();
+  if (opacity < 1 && typeof ctx.globalAlpha === 'number') {
+    ctx.globalAlpha *= opacity;
+  }
+  ctx.beginPath!();
+  outline.forEach(([px, py], i) => {
+    if (i) ctx.lineTo!(px, py);
+    else ctx.moveTo!(px, py);
+  });
+  ctx.closePath?.();
+  ctx.clip!();
+  ctx.drawImage(
+    made.surface,
+    0,
+    0,
+    made.across,
+    made.down,
+    made.x - sx,
+    made.y - sy,
+    made.width,
+    made.height,
+  );
+  ctx.restore();
+  return true;
+}
+
+/** How many chords a rounded corner is cut into where what it rounds is
+ *  drawn through a projection (`outlineOf`). */
+const OUTLINE_CHORDS = 16;
+
+/** A border box's outline as points round it, its rounded corners among
+ *  them. */
+function outlineOf(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  style: ComputedStyle,
+): [number, number][] {
+  const corners = cornersOf(style, w, h);
+  if (!corners) {
+    return [
+      [x, y],
+      [x + w, y],
+      [x + w, y + h],
+      [x, y + h],
+    ];
+  }
+  const out: [number, number][] = [];
+  // each corner's circle from where the edge before it ends, clockwise
+  // from the top left
+  const at = [
+    [x, y, 1, 1],
+    [x + w, y, -1, 1],
+    [x + w, y + h, -1, -1],
+    [x, y + h, 1, -1],
+  ];
+  at.forEach(([cx, cy, dx, dy], i) => {
+    const rx = corners.x[i];
+    const ry = corners.y[i];
+    if (!(rx > 0 && ry > 0)) {
+      out.push([cx, cy]);
+      return;
+    }
+    for (let k = 0; k <= OUTLINE_CHORDS; k += 1) {
+      // along the edge's curve the way the outline goes round
+      const t =
+        ((i % 2 ? k : OUTLINE_CHORDS - k) / OUTLINE_CHORDS) * (Math.PI / 2);
+      out.push([
+        cx + dx * rx * (1 - Math.sin(t)),
+        cy + dy * ry * (1 - Math.cos(t)),
+      ]);
+    }
+  });
+  return out;
 }
 
 /**
@@ -8335,7 +8544,7 @@ function paintContent(
   // a box that shows the back it hides draws what it holds and nothing of
   // its own (`ownBackShown`)
   const visible = box.style.visibility === 'visible' && !ownBackShown(box);
-  if (visible && box.style.backdropFilter) {
+  if (visible && box.style.backdropFilter && options.backdropPainted !== box) {
     paintBackdrop(ctx, box, options);
   }
   if (visible && options.ownPainted !== box) {
@@ -21512,10 +21721,8 @@ function paintMarker(
   // a combined one is drawn upright after the frame (`paintUpright`)
   if (marker.layout && !allUpright(marker.layout)) {
     marker.layout.draw(ctx, x, y);
-    for (const mark of marker.marks ?? []) {
-      mark.layout.draw(ctx, x + mark.x, y + mark.y);
-    }
   }
+  for (const mark of marker.marks ?? []) drawMark(ctx, mark, x, y);
 }
 
 /** The custom highlights over a replaced element (CSS Pseudo 4, 3.4,
@@ -21808,11 +22015,13 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
     if (clipped) ctx.restore();
     return;
   }
-  // No image yet, or no image at all: a faint frame where it will be, so a
-  // document with blocked resources still reads as a document with pictures
-  // in it rather than as one with holes — but for a video a player shows,
-  // which is no hole.
+  // No image at all: a faint frame where it would be, so a document with
+  // blocked resources still reads as a document with pictures in it rather
+  // than as one with holes — but for a video a player shows, which is no
+  // hole, and for an image still on its way, where a browser draws nothing
+  // (WPT's image-loading-lazy-slow).
   if (box.el && options.mounted?.has(box.el)) return;
+  if (options.imagePending?.(box)) return;
   if (!box.style.backgroundColor) {
     ctx.fillStyle = box.style.color;
     const t = 1;
@@ -22107,6 +22316,7 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
   const size = style.fontSize / scale;
   const inherited =
     svgInherited(style) +
+    textInherited(style, scale) +
     (style.visibility === 'visible' ? '' : 'visibility:hidden;');
   const units = options.drawingUnits?.() ?? null;
   // cut past its box by `overflow-clip-margin`, which the drawing cannot
@@ -24363,7 +24573,7 @@ function paintLinePartUnder(
           ? uprightCells(text.layout)
           : null;
       if (cells) {
-        drawSideways(ctx, text, text.drawX + dx, top);
+        drawSideways(ctx, text.layout, text.drawX + dx, top);
         continue;
       }
       const bands = recolored?.get(text.layout);
@@ -24416,11 +24626,10 @@ const CELL_AT_END = 0.5;
  */
 function drawSideways(
   ctx: PaintContext,
-  text: LineText,
+  layout: TextLayoutLike,
   x: number,
   y: number,
 ): void {
-  const layout = text.layout;
   if (allUpright(layout)) return;
   if (
     typeof ctx.clip !== 'function' ||
@@ -28316,14 +28525,18 @@ function paintEmphasis(
       const marks = EMPHASIS_MARKS.get(text);
       if (!marks) continue;
       for (const mark of marks) {
-        mark.layout.draw(
-          ctx,
-          text.drawX + dx + mark.x,
-          text.drawY + dy + mark.y,
-        );
+        drawMark(ctx, mark, text.drawX + dx, text.drawY + dy);
       }
     }
   }
+}
+
+/** A mark from its text's draw origin, but for what of it stands upright in
+ *  a vertical line, which `paintUpright` draws level with the page. */
+function drawMark(ctx: unknown, mark: PlacedMark, x: number, y: number): void {
+  if (uprightCells(mark.layout)) {
+    drawSideways(ctx as PaintContext, mark.layout, x + mark.x, y + mark.y);
+  } else mark.layout.draw(ctx, x + mark.x, y + mark.y);
 }
 
 /** A conic gradient's colour at each angle round its centre, as a table
