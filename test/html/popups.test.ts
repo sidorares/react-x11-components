@@ -136,6 +136,8 @@ async function scene(
     cookies?: CookieJar;
     /** Windows shown at the first one's size, 640 by 200. */
     alike?: boolean;
+    /** How long the host takes to show a window, in milliseconds. */
+    late?: number;
   } = {},
 ): Promise<Scene> {
   const logs: string[] = [];
@@ -236,7 +238,9 @@ async function scene(
             open(opened) {
               if (options.refuse) return false;
               popups.push(opened);
-              setOpened((all) => [...all, opened]);
+              const show = () => setOpened((all) => [...all, opened]);
+              if (options.late) setTimeout(show, options.late);
+              else show();
               return true;
             },
             ...options.popups,
@@ -949,6 +953,27 @@ test("a window a page opens hears a resize as it is first shown, at its opener's
     assert.equal(await s.until('resized width=200,height=150'), width);
     assert.equal(await s.until('resized popup'), width);
     assert.equal(await s.until('resized plain'), width);
+  }
+});
+
+test('a window a page opens hears no resize before the host shows it, however long that takes', async () => {
+  // until a view drew it, its size was its opener's, 640: a frame that came
+  // before the view did told the page of it
+  for (const late of [150, 1500]) {
+    const s = await scene(
+      pressed(`
+        const w = window.open('about:blank');
+        const sizes = [];
+        w.onresize = () => {
+          sizes.push(w.innerWidth);
+          setTimeout(() => console.log('sizes', sizes.join(' ')), 50);
+        };
+      `),
+      {},
+      { popups: { unblocked: true }, late },
+    );
+    await s.press();
+    assert.equal(await s.until('sizes'), '200');
   }
 });
 

@@ -1253,6 +1253,12 @@ charset }` — the `<script>` is the request's `element`, and the root
   owner's cookies by default. A `SharedWorker` that names a shared worker
   already running with another `type`, `credentials`, `extendedLifetime` or
   `sameSiteCookies` connects to nothing and hears `error`, a task later.
+  One made with `extendedLifetime` goes on for 30 seconds once no page is
+  connected to it, for the next one of its window group to connect to.
+  What one with `sameSiteCookies: "none"` asks for, its script among it, carries
+  and sets the `SameSite=None` cookies alone.
+  A third party's is `"none"` whether it says so or not, and `"all"` there is a
+  `SecurityError`.
   A dedicated or a shared worker starts workers of its own, each a thread
   of the page's process as the page's are, counted in the page's 64: what
   one posts and throws is told to the worker that started it, and it ends
@@ -2563,6 +2569,13 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   with no player, every type does. Where a host says the types play and the app
   has no player, a stream plays by the page's own clock, as a file does there,
   and shows nothing.
+- **A stream's picture may change size**: `videoWidth` and `videoHeight` are
+  what is playing where the clock is, and `resize` says as they change.
+- **A seek waits for what is not appended yet**, and goes on once it is, though
+  the first frame there is up to half a second later.
+- **A URL revoked straight after it is set as a `src`** opens its
+  `MediaSource` still, as in Firefox and as WPT has it.
+  Chrome and Safari open nothing.
 - **`ManagedMediaSource`** is a `MediaSource` that says when it wants more:
   `streaming` is true and `startstreaming` is told while less than 10 seconds
   is buffered past the clock, and `endstreaming` once there are 30, or the
@@ -2802,7 +2815,12 @@ to the network; `navigationPreload`, `clients.get`, `matchAll`, `claim`,
 document answered by a worker is at the address that was asked for, whatever
 URL its response came from, which is how an application's shell answers every
 route of it. A hard reload asks past the worker (`network.document`'s
-`serviceWorkers: 'bypass'`), and what it brings is uncontrolled. A worker's
+`serviceWorkers: 'bypass'`), and what it brings is uncontrolled.
+A secure response of the page's own site that says `Clear-Site-Data:
+"storage"`, or `"*"`, unregisters its origin's workers at once, those that
+control a page among them, and empties the `caches` kept with them. The
+pages' own `localStorage` and IndexedDB stay.
+A worker's
 requests go to the network the host gave it and no worker hears them.
 
 **A worker's routes are asked before its `fetch` event** (Service Workers'
@@ -3347,7 +3365,14 @@ longest ago going first, and one no entry is of any more going as soon as
 that is so: a push from an earlier entry drops the entries ahead, and the
 documents they were of. A document is kept where its scripts run, it has
 loaded, and it holds no WebSocket or peer connection open, its own or a
-worker's, which its server or its peer would see held. A WebTransport
+worker's, which its server or its peer would see held.
+A WebSocket of its own is asked about once its `pagehide` is told, so a page
+that closes its sockets there is kept, and hears their `close` once it is
+shown again.
+One that leaves a socket open goes instead, the socket closed with 1001: it
+has heard `pagehide` with `persisted` true and hears no `unload`, as HTML
+has it.
+A WebTransport
 session does not keep it out, as its spec has it and as Chrome and Safari
 Technology Preview do, where Firefox does not pass WPT's test of it: the
 session ends as the document goes in, after `pagehide`, a worker's and a
@@ -4235,6 +4260,8 @@ A shadow root's (`root.adoptedStyleSheets`) are its tree's alone, after the
 tree's own `<style>`s: a sheet may be shared by any number of roots, an edit
 reaches each, and a change builds the host and what it holds and leaves the
 rest of the document as it was.
+A frame's document keeps its own the same way, and a document or a shadow
+root takes only the sheets its own window's `CSSStyleSheet` made.
 
 Four decisions that look like gaps and are not:
 
@@ -5696,6 +5723,7 @@ for `appearance: auto`, with what Chromium adds:
 | An enabled image button, and an `<area>` with an `href`                                                                    | `pointer` |
 
 `cursor` inherits, so these keep a control from taking the page's.
+A `cursor` takes a `url()`, an `image-set()` and a `light-dark()` of them, and no gradient, each with a hot spot whose numbers may be calculations, which it computes; none of the images is loaded, so the keyword at its end is what shows.
 `<button>` and `<label>` had `pointer` here, as `<summary>` did, which no
 engine gives a cursor. A summary's text shows the I-beam. The resolution's
 rules for `appearance: base` wait for it: `pointer` over a control clicked
@@ -6077,7 +6105,8 @@ the response's `disposition`, `dispositionOf` reads it, and `size` and `whole`
 are there to save it with; `downloadSource(response, '')` makes the source. What
 to do about it is the host's: the example browser saves what says `attachment`
 and what is of a type it cannot show, and the tab stays on what it was showing.
-A frame's navigation answered with `attachment` is a download in the same way:
+A frame's navigation answered with `attachment` is a download in the same way,
+and so is an `<iframe>`'s answered with `application/octet-stream`:
 the frame goes on showing what it showed, hears no `load`, and the URL is handed
 to `onDownload` with the name the response gave, unless the frame's sandbox
 saves no file. A traversal to one, or to a 204 or a 205, moves no entry.
@@ -8212,9 +8241,10 @@ wide as a height it has makes it, and as a block would be where it has none,
 or as its row makes it where `justify-self` does not stretch it across;
 `stretch`, the grid's or the item's own, stretches those too, and an item
 stretched down its area is as wide as its ratio makes that height.
-A checkbox, a radio button and a range are no images there: `normal` stretches
-them across their area and down it, as Chromium and Firefox do, where a text
-field keeps its own width.
+A form control is no image there: `normal` stretches a field, a drop-down, a
+`<textarea>`, a button, a checkbox, a radio button and a range across their area
+and down it, as Chromium and Firefox do, where a colour well, a `<progress>` and
+a `<meter>` keep their own size.
 In a flex box `normal` is `stretch`.
 A table among the items is stretched across its area too, as Chrome stretches
 one, where in a block's flow it is as wide as its columns.
@@ -10939,11 +10969,13 @@ that wide, centred on the box (CSS UI 4, 5.4), so an outline with any offset
 is drawn.
 `outline-offset` computes as a line width does, its sign kept
 (csswg-drafts#12906): under a device pixel is one, and anything more is the
-whole device pixels in it, as `outline-width` is.
+whole device pixels in it, as `outline-width` is, in an animation too.
+`inset` brings the outline's outer edge to the border box's, whatever its width.
 `auto` is the platform's own ring (CSS UI 4, 5.3), which is the palette's
-here: its `focusRing` colour where the outline's is the text's, its
+here: its `focusRing` colour where the outline's is `auto`, its
 `focusRingWidth` whatever width was given, and its `focusRingOffset` outside
 the `outline-offset` — drawn solid, as the window's own widgets draw theirs.
+A page reads the width, the offset and the colour that were written.
 `-webkit-focus-ring-color` is the palette's ring colour, so normalize.css's
 `outline: 5px auto -webkit-focus-ring-color` is read rather than dropped.
 
@@ -11153,7 +11185,8 @@ has its header row at the left with the rows under it.
   clipped, where the string leaves it no room. It is how the line is drawn,
   and no part of how wide it is: a table cell or a flex item holding the block
   is sized by the whole line, so a button whose label is a `truncate` span is
-  cut only where something lets it shrink, as `min-w-0` does)
+  cut only where something lets it shrink, as `min-w-0` does. A block of an
+  editing host is not cut while the caret is in it, so what is typed shows)
 - `overflow-wrap` (a word too long for its line runs past the line's end, as
   in a browser, unless the paragraph says it may be cut:
   `overflow-wrap: break-word` or `anywhere`, `word-break: break-all` or
@@ -12415,9 +12448,8 @@ style holds no more of than layout needs, such as `overflow-wrap: anywhere`,
 `break-inside: avoid-column` and `aspect-ratio: 16 / 9`, and what takes a list
 or a function to write out, such as the background's layers, `box-shadow`,
 `filter` and the grid's templates.
-`outline-offset` reads with the focus ring's gap added where `outline-style`
-is `auto`, `object-position: left top` as `0px 0px`, and `unicode-bidi` on a
-block as `normal`.
+`object-position: left top` reads as `0px 0px`, and `unicode-bidi` on a block
+as `normal`.
 
 A system colour (CSS Color 4) is the palette's where the element's colour
 scheme is the palette's — `Canvas` its ground, `CanvasText` its text,
@@ -13772,8 +13804,8 @@ away and a ring of the page's own takes its place. Core's ring, round a
 widget that is only the content box of a field the page drew, stood inside
 the page's border. A field the palette draws is rounded as its frame is, so
 its ring is too. A caret in a field the page drew is the page's text
-colour, as `caret-color: auto` is in a browser; `caret-color` itself is
-not read.
+colour, as `caret-color: auto` is in a browser, and in any field the colour
+its `caret-color` names, `transparent` for no caret.
 Its `text-indent` starts its line that far in, at its start side, as that
 much padding there would, which is how the engines draw it; a negative one,
 a page hiding the text, is left as it is. The other controls are core's components, which keep their focus
@@ -13851,10 +13883,8 @@ out after it: a percentage height in it is of the fieldset's height less the
 legend's room past the border.
 The border is drawn through the middle of a legend taller than it, its
 background from there down, and none of the border behind the legend.
-Not yet: a fieldset that is a flex box or a grid lays its legend out as an
-item, one in a vertical writing mode or in columns lays it out in its flow,
-and inline content before the legend and after it is two anonymous blocks,
-where a browser wraps it as one.
+Inline content either side of the legend is one run, which the legend does not
+break: `X<legend>A</legend>Y` is one line under the legend.
 
 And a button's `width: auto` is
 `fit-content`, as the same layout has it: a button set `display: block`,

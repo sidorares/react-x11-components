@@ -517,6 +517,51 @@ test('a shadow tree keeps the sheets it adopted through a template, and lets go 
   ]);
 });
 
+test("a frame's document adopts the sheets its own window constructs, and no document another's", async () => {
+  // CSSOM 6.1.2 and 6.2.1 (WPT's css/cssom/CSSStyleSheet-constructable and
+  // CSSStyleSheet-modify-after-removal): a frame's adopted none
+  const out = await inPage(
+    '<iframe id="f"></iframe>',
+    `var f = document.getElementById('f'), w = f.contentWindow, d = f.contentDocument, r = [];
+     d.body.innerHTML = '<style>b { display: block; width: 11px; color: rgb(1, 2, 3) }</style><b>x</b>';
+     var b = d.querySelector('b');
+     function read() { r.push(w.getComputedStyle(b).color + ' ' + b.offsetWidth); }
+     function refused(run) { try { run(); return 'taken'; } catch (e) { return e.name; } }
+     read();
+     var sheet = new w.CSSStyleSheet(), mine = new CSSStyleSheet();
+     sheet.replaceSync('b { color: rgb(0, 0, 255); width: 22px }');
+     d.adoptedStyleSheets = [sheet];
+     r.push(d.adoptedStyleSheets.length, sheet instanceof CSSStyleSheet);
+     read();
+     sheet.insertRule('b { color: rgb(0, 128, 0); width: 33px }', 1);
+     read();
+     r.push(refused(function () { d.adoptedStyleSheets = [mine]; }),
+       refused(function () { d.adoptedStyleSheets.push(mine); }),
+       refused(function () { document.adoptedStyleSheets = [sheet]; }));
+     d.adoptedStyleSheets = [];
+     read();
+     w.eval('let made = new CSSStyleSheet(); document.adoptedStyleSheets = [made];');
+     var made = d.adoptedStyleSheets[0];
+     f.remove();
+     made.insertRule('i {}', 0);
+     r.push(made.cssRules.length, document.adoptedStyleSheets.length);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'rgb(1, 2, 3) 11',
+    1,
+    true,
+    'rgb(0, 0, 255) 22',
+    'rgb(0, 128, 0) 33',
+    'NotAllowedError',
+    'NotAllowedError',
+    'NotAllowedError',
+    'rgb(1, 2, 3) 11',
+    1,
+    0,
+  ]);
+});
+
 test('a keyword every property takes is kept in lower case, set by itself, in cssText and in a rule', async () => {
   // CSSOM 6.7.2 (WPT's css/cssom/system-color-lowercase)
   const out = await inPage(
@@ -2150,6 +2195,38 @@ test('an SVG element that declares itself a size container is the container a si
      ];`,
   );
   assert.deepStrictEqual(out, ['rgb(0, 0, 0)', 'rgb(255, 0, 0)']);
+});
+
+test('a script that sets a line clamp sets its longhands, whichever name it was set by before', async () => {
+  // kept beside its longhands, `-webkit-line-clamp: none` left the block
+  // clamped (WPT's webkit-line-clamp-computed)
+  const out = await inPage(
+    '<div id="t"></div>',
+    `const t = document.getElementById('t'), out = [];
+     const show = () => out.push([
+       t.style.cssText,
+       getComputedStyle(t).webkitLineClamp,
+       getComputedStyle(t).maxLines,
+       t.style.webkitLineClamp,
+     ]);
+     t.style.webkitLineClamp = '1'; show();
+     t.style.blockEllipsis = 'no-ellipsis'; show();
+     t.style.webkitLineClamp = '2'; show();
+     t.style.lineClamp = '3'; show();
+     t.style.webkitLineClamp = 'none'; show();
+     t.style.webkitLineClamp = ''; show();
+     t.style.webkitLineClamp = 'var(--n)'; t.style.setProperty('--n', '4'); show();
+     return out;`,
+  );
+  assert.deepStrictEqual(out, [
+    ['-webkit-line-clamp: 1;', '1', '1', '1'],
+    ['line-clamp: 1 no-ellipsis -webkit-legacy;', '', '1', ''],
+    ['-webkit-line-clamp: 2;', '2', '2', '2'],
+    ['line-clamp: 3;', '', '3', ''],
+    ['-webkit-line-clamp: none;', 'none', 'auto', 'none'],
+    ['', 'none', 'auto', ''],
+    ['-webkit-line-clamp: var(--n); --n: 4;', '4', '4', 'var(--n)'],
+  ]);
 });
 
 test("a var() in a size query's length is the container's, its fallback taken where it is invalid", async () => {

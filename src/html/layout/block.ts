@@ -157,7 +157,9 @@ import {
   spannedRows,
   rowGridOf,
   stripShiftOf,
+  columnsAbout,
   columnsAround,
+  cutAbout,
   columnsTried,
   cutRowsNested,
   spannerRow,
@@ -165,6 +167,9 @@ import {
   isSpanner,
   containingParent,
   joinedGeometry,
+  noteItemRows,
+  lastRowTop,
+  noteLastRow,
   forgetStripStatic,
   restateStripStatic,
   setStripPlace,
@@ -174,6 +179,7 @@ import {
   cutFromSpanner,
   spannerStrip,
   stripReach,
+  throughRow,
   moveColumns,
   stripOf,
   stripStatic,
@@ -2365,6 +2371,19 @@ function layoutDocumentPass(
       containing.height = spanned.height;
     }
     layoutPositioned(box, containing, ctx);
+    // laid out again where it holds a multicol container, now that it is
+    // known where in the columns it stands: they cut that one's rows
+    const about = strip && columnsAbout(box, strip.geometry);
+    if (about) {
+      ctx.positioned.length = found;
+      forgetOwnLayout(box);
+      columnsAround.current = about;
+      try {
+        layoutPositioned(box, containing, ctx);
+      } finally {
+        columnsAround.current = null;
+      }
+    }
     if (spanned && cut) {
       [containing.x, containing.y, containing.width, containing.height] = cut;
     }
@@ -2375,15 +2394,17 @@ function layoutDocumentPass(
       reflectFrame(box, box.contentHeight, translate, moveLine, establishesBFC);
     }
     if (strip) {
+      const through = throughRow(box, containing, strip);
       stripReach.reach(
         box,
         containing,
         strip.geometry.container,
         containingBlockFor,
+        lastRowTop(box, strip.geometry),
       );
       cutIntoColumns(
         box,
-        strip.geometry,
+        through,
         (b, dx, dy) => translate(b, dx, dy, () => false),
         clipDownStrip(containing, strip.geometry.container),
         overflowAt(containing),
@@ -4141,6 +4162,9 @@ function layoutBesideFloats(
       if (forward && at > y) {
         FORWARD.set(forward, { update: forwardUpdate, by: at - y });
       }
+      if (inRoom && (band.left > contentLeft || band.right < right)) {
+        AUTO_BESIDE.set(box, [band.left - contentLeft, right - band.right]);
+      }
       return;
     }
     // under the float it meets, which may start below its top
@@ -5846,7 +5870,10 @@ function layoutBoxAt(
   const columns = columnsOf(box, contentWidth);
   // the rows of columns the last layout set its content in, which this
   // one sets again (`layoutColumns`)
-  if (box.style.columns) COLUMN_BOXES.delete(box);
+  if (box.style.columns) {
+    COLUMN_BOXES.delete(box);
+    noteItemRows(box, null);
+  }
   const flowWidth = columns ? columns.width : contentWidth;
   const ownFloats = establishesBFC(box) || !outerFloats;
   const floats = ownFloats
@@ -6769,11 +6796,28 @@ function layoutRows(
    *  of all the rows (`joinedGeometry`). */
   let from = top;
   const joined = joinedGeometry(box);
+  /** Where each row and each spanner starts and ends, from the box's top. */
+  const parts: [number, number][] = [];
   // the rows the columns wrap into, which a spanner keeps to as well
   const grid = rowGridOf(box, limit);
+  /** Whether a row between two spanners holds only boxes both are in, which
+   *  start before it and end after it, with nothing of theirs in it: there
+   *  is no row there, and the spanners' margins adjoin (WPT's css-multicol/
+   *  multicol-span-all-margin-003). */
+  const passes = (held: Box[], r: number): boolean =>
+    held.every((b) => {
+      const piece = broken.get(b);
+      return piece
+        ? r > piece.first &&
+            r < piece.last &&
+            passes(slices.get(b)!.rows[r] ?? [], r)
+        : b.kind === 'text' || b.kind === 'break';
+    });
   try {
     for (let r = 0; r <= spanners.length; r += 1) {
-      const row = slices.get(box)!.rows[r] ?? [];
+      const held = slices.get(box)!.rows[r] ?? [];
+      const none = held.length > 0 && passes(held, r);
+      const row = none ? [] : held;
       for (const [b, piece] of broken) {
         if (r < piece.first || r > piece.last) continue;
         b.children = slices.get(b)!.rows[r] ?? [];
@@ -6840,6 +6884,7 @@ function layoutRows(
           flow.height,
           floats.bottom === -Infinity ? 0 : floats.bottom - from,
         );
+        const rowTop = y;
         y += layoutColumns(
           box,
           columns,
@@ -6852,10 +6897,14 @@ function layoutRows(
           r < spanners.length,
           { from, into: joined, grid },
         );
+        if (y > rowTop) parts.push([rowTop - box.y, y - box.y]);
         from += strip;
+        for (const [b, piece] of broken) {
+          if (r >= piece.first && r <= piece.last) noteLastRow(b, joined);
+        }
       }
       for (const [b, piece] of broken) {
-        if (r < piece.first || r > piece.last) continue;
+        if (none || r < piece.first || r > piece.last) continue;
         notePiece(b, piece, r);
       }
       const child = spanners[r];
@@ -6916,6 +6965,7 @@ function layoutRows(
         );
       }
       y = child.y + child.height;
+      if (child.height > 0) parts.push([child.y - box.y, y - box.y]);
       margin = child.marginBottom;
     }
   } finally {
@@ -6991,6 +7041,8 @@ function layoutRows(
   }
   // in another's columns, cut where they end (`cutRowsNested`)
   cutRowsNested(box, spanners, limit, y);
+  // or, an item, broken between them (`ITEM_ROWS`)
+  noteItemRows(box, grid ? null : parts, limit);
   return y + (margin ?? 0) - top;
 }
 
@@ -7090,6 +7142,22 @@ function columnsHeightOf(
   if (!grid) {
     if (box.style.columnHeight !== null) height = box.style.columnHeight;
     else if (box.style.columnFill === 'auto') height = limit;
+  }
+  // with none of its own, one the columns about it cut at their tops has
+  // columns as tall as those, which what it holds is cut by in turn (WPT's
+  // css-break/out-of-flow-in-multicolumn-081)
+  const about = columnsAround.current;
+  if (
+    !grid &&
+    !Number.isFinite(height) &&
+    box.style.columnFill === 'auto' &&
+    about &&
+    cutAbout(box, about.box)
+  ) {
+    const past = (box.contentY - about.base) / about.height;
+    if (Math.abs(past - Math.round(past)) * about.height <= 0.01) {
+      height = about.height;
+    }
   }
   if (!(Number.isFinite(height) && height >= 1)) return null;
   return { box, base: box.contentY, height };
@@ -9014,6 +9082,13 @@ function heightLimit(
  *  `usedMargins` asks. */
 const AUTO_ROOM = new WeakMap<Box, number>();
 
+/** How far the floats beside a block with `auto` margins reach into its
+ *  containing block from each side, left first, where they do: such a margin
+ *  comes to all there is between the block and its containing block's edge,
+ *  floats and all (csswg-drafts#9174; WPT's auto-margins-used-values-with-
+ *  floats). Only `usedMargins` asks. */
+const AUTO_BESIDE = new WeakMap<Box, [number, number]>();
+
 /** What a flex item's `auto` margins came to, top first, each side's where
  *  it is one (`noteAutoMargins`): Yoga shares the room out and says nothing
  *  of it. Only `usedMargins` asks. */
@@ -9049,7 +9124,10 @@ function placeBlock(
     box.y = y;
     return;
   }
-  if (leftAuto || rightAuto) AUTO_ROOM.set(box, slack);
+  if (leftAuto || rightAuto) {
+    AUTO_ROOM.set(box, slack);
+    AUTO_BESIDE.delete(box);
+  }
   // aligned by its `justify-self` where no margin is `auto`, which takes it
   // over (CSS Box Alignment 3, 6.1)
   const justified = leftAuto || rightAuto ? null : blockJustify(box);
@@ -10743,17 +10821,21 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
         return null;
       }
       for (const edge of line.edges ?? []) if (edge.width !== 0) return null;
+      let hung = false;
       for (const text of line.texts) {
         const runs = lineRuns(text.layout, text.layoutLine);
         if (!runs) return null;
-        // spaces a layout hung, as the line-at-a-time loop's do, say
-        // nothing of the room `break-spaces` gives them
-        if (spaces && runs.some(hangsSpaces)) return null;
+        hung ||= spaces && runs.some(hangsSpaces);
         pieces.push(...runs);
       }
       // a `break-spaces` block's lines are one text, cut where it wrapped,
-      // a word broken between two of them read whole again
-      if (!spaces && pieces.length) pieces.push(breakRun(pieces));
+      // a word broken between two of them read whole again. Where an inline
+      // box had them laid out as `pre-wrap`'s are, their spaces hung, a
+      // probe lays them out so too, and they are read so, each ending where
+      // a word does
+      if (pieces.length && (!spaces || (hung && !cutMidWord(box, at - 1)))) {
+        pieces.push(breakRun(pieces));
+      }
     }
     if (pieces.length) {
       const piece = widestPiece(fonts, spaces ? joinedRuns(pieces) : pieces);
@@ -11214,9 +11296,12 @@ export function intrinsicWidth(
   /** In a multicol container, the widest box that spans its columns. */
   const spanning = isMulticol(box);
   let spanned = 0;
-  for (const child of box.children) {
+  for (const child of spanning ? withSpanners(box) : box.children) {
     if (child.kind === 'text' || child.kind === 'break') continue;
     if (child.outOfFlow) continue;
+    // one that spans the columns of a container around this box is measured
+    // with that container's (`withSpanners`)
+    if (!spanning && child.style.columnSpan && isSpanner(child)) continue;
     // what sits in the lines is measured with them, indent and all: an
     // inline-block after a negative `text-indent` ends where its line does
     if (lines && (isInlineLevel(child) || child.isFloat)) continue;
@@ -11381,9 +11466,8 @@ export function isMulticol(box: Box): boolean {
 }
 
 /** How wide a multicol container is whose content is `widest`: as its columns
- *  side by side, each as wide as that or as `column-width` where that is
- *  wider, and the gaps between them (as Blink measures one,
- *  `NGColumnLayoutAlgorithm::ComputeMinMaxSizes`). Any other box's content. */
+ *  side by side, each as wide as that or as `column-width` says, and the gaps
+ *  between them. Any other box's content. */
 function columnsWide(box: Box, widest: number, least = false): number {
   const style = box.style;
   if (!isMulticol(box)) return widest;
@@ -11391,14 +11475,21 @@ function columnsWide(box: Box, widest: number, least = false): number {
   const gap = style.columnGapNormal
     ? style.fontSize
     : gapOf(style.columnGap, NaN);
-  // at its narrowest a column is no wider than `column-width`, which its
-  // content may overflow (WPT's css-multicol/multicol-width-004, as
-  // Chromium has it)
-  const column =
-    least && style.columnWidth !== null
-      ? Math.min(widest, style.columnWidth)
-      : Math.max(widest, style.columnWidth ?? 0);
-  return column * count + gap * (count - 1);
+  // `column-width` is how wide a column is, whatever it holds, which may
+  // overflow it (WPT's css-multicol/multicol-width-005); and at its narrowest
+  // the container is one column, no wider than that: with less room it has
+  // fewer of them (multicol-width-004), as Chromium and Firefox have both
+  if (least && style.columnWidth !== null) {
+    return Math.min(widest, style.columnWidth);
+  }
+  return (style.columnWidth ?? widest) * count + gap * (count - 1);
+}
+
+/** What a multicol container's width is measured from: its children, and the
+ *  boxes that span its columns from inside them (`isSpanner`). */
+function withSpanners(box: Box): Box[] {
+  const inside = spannedRows(box)?.spanners.filter((s) => s.parent !== box);
+  return inside?.length ? [...box.children, ...inside] : box.children;
 }
 
 /**
@@ -17914,13 +18005,17 @@ export function usedMargins(box: Box): [number, number, number, number] {
   // is the margin there to take up
   const share = (end: boolean) =>
     room >= 0 ? (leftAuto && rightAuto ? room / 2 : room) : end ? room : 0;
+  const [leftFloats, rightFloats] =
+    (room >= 0 ? AUTO_BESIDE.get(box) : null) ?? NO_FLOATS_BESIDE;
   return [
     box.marginTop,
-    rightAuto ? share(!rtl) : box.marginRight,
+    rightAuto ? share(!rtl) + rightFloats : box.marginRight,
     bottom,
-    leftAuto ? share(rtl) : box.marginLeft,
+    leftAuto ? share(rtl) + leftFloats : box.marginLeft,
   ];
 }
+
+const NO_FLOATS_BESIDE: readonly [number, number] = [0, 0];
 
 /**
  * Where `position: sticky` puts a box at rest (CSS Positioned Layout 3,

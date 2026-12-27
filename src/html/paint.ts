@@ -87,6 +87,7 @@ import type {
   RepeatMode,
 } from './css/style.js';
 import {
+  drawnShadows,
   CONTAIN_LAYOUT,
   CONTAIN_PAINT,
   CONTAIN_SIZE,
@@ -1054,7 +1055,7 @@ function boundsOf(
   let bottom = empty ? -Infinity : y2;
   // A shadow is ink past the box, and no overflow: a repaint of the strip
   // under a card has to reach the card, and the document is no taller.
-  const shadows = own ? box.style.boxShadow : null;
+  const shadows = own ? drawnShadows(box.style.boxShadow) : null;
   if (shadows) {
     const out = shadowOutsets(shadows);
     x1 -= out.left;
@@ -1121,7 +1122,7 @@ function boundsOf(
   if (box.kind === 'inline') {
     const padded =
       box.padTop + box.padBottom + box.borderTop + box.borderBottom > 0;
-    const shadows = box.style.boxShadow;
+    const shadows = drawnShadows(box.style.boxShadow);
     const out = inlineInkOutsets(box.style, shadows);
     const reach = paintsApart(box)
       ? apartReach(box, out)
@@ -4316,7 +4317,7 @@ function soleTransformedChild(box: Box): Box | null {
     style.filter !== null ||
     style.backdropFilter !== null ||
     style.clipPath !== null ||
-    style.boxShadow !== null ||
+    drawnShadows(style.boxShadow) !== null ||
     style.mixBlendMode !== 'normal' ||
     (style.outlineStyle !== 'none' && style.outlineWidth > 0) ||
     masked(style) ||
@@ -4789,7 +4790,7 @@ function drawnAsPaths(box: Box, options?: PaintOptions): boolean {
       style.backgroundImage !== null ||
       style.backgroundGradient !== null ||
       style.backgroundImages !== null ||
-      style.boxShadow !== null ||
+      drawnShadows(style.boxShadow) !== null ||
       style.borderImage.source !== null ||
       masked(style) ||
       (style.clipPath?.url && (style.clipPath.url.doc || drawnClipOf(at)))
@@ -7638,11 +7639,14 @@ function thingsDrawn(box: Box): number {
     things += 2;
   }
   if (box.collapsed) things += 2;
-  if (style.boxShadow !== null) things += 1;
+  if (drawnShadows(style.boxShadow) !== null) things += 1;
   // drawn under all the rest of the box, over what is behind it
   if (style.backdropFilter !== null) things += 1;
   if (style.outlineStyle !== 'none' && style.outlineWidth > 0) things += 1;
-  if (style.textShadow !== null || style.textDecorationLine !== 'none') {
+  if (
+    drawnShadows(style.textShadow) !== null ||
+    style.textDecorationLine !== 'none'
+  ) {
     things += 1;
   }
   if (box.marker) things += 1;
@@ -9215,7 +9219,7 @@ function paintEdges(
   // an outer shadow counts on the box's opaque colour to hide what of it
   // falls under the box, which neither of those paints there: a body
   // whose background is the canvas's shows the canvas through
-  if (style.boxShadow) {
+  if (drawnShadows(style.boxShadow)) {
     const bare = box === options.canvasSource || themed;
     paintShadows(ctx, box, options, false, bare);
   }
@@ -9231,7 +9235,7 @@ function paintEdges(
   if (box !== options.canvasSource && !themed && !widget) {
     paintLayers(ctx, box, options, frameImages(ctx, box, options));
   }
-  if (style.boxShadow) paintShadows(ctx, box, options, true);
+  if (drawnShadows(style.boxShadow)) paintShadows(ctx, box, options, true);
   if (themed || box.bordersCollapsed) return;
   const cut = legend !== null && clipPastLegend(ctx, box, legend, options);
   try {
@@ -9514,7 +9518,7 @@ function paintShapedBorder(
   const { outer, inner, stroke } = sb;
   const canClip = !!(ctx.clip && ctx.rect);
   const canShadow = 'shadowBlur' in ctx;
-  const shadows = style.boxShadow;
+  const shadows = drawnShadows(style.boxShadow);
   if (shadows && !options.shadowless?.has(box as Box)) {
     for (let i = shadows.length - 1; i >= 0; i -= 1) {
       const s = shadows[i];
@@ -9969,7 +9973,7 @@ function paintColumnPieces(
     const top = Math.round(piece.y + options.originY);
     const right = Math.round(piece.x + piece.width + options.originX);
     const bottom = Math.round(piece.y + piece.height + options.originY);
-    const shadows = box.style.boxShadow;
+    const shadows = drawnShadows(box.style.boxShadow);
     if (shadows?.some((s) => !s.inset)) {
       // the whole box's outer shadow, as far as it reaches past the
       // piece's sides, and above the first piece and below the last, but
@@ -10039,8 +10043,25 @@ function paintColumnPieces(
     }
     // the rules in its gaps, as the whole box has them: the piece's part
     // of them, which leaves none at a break (CSS Gap Decorations 1, 3.6)
-    if (rules) pieceGapRules(ctx, box, piece, rules, options);
+    // — a multicol container's as far across as its columns go, which its
+    // content may run on past its sides in (WPT's css-multicol/
+    // multicol-rule-nested-balancing-004)
+    const wide = box.style.columns && !box.style.grid;
+    if (rules && !wide) pieceGapRules(ctx, box, piece, rules, options);
     ctx.restore();
+    if (rules && wide) {
+      const from = Math.floor(Math.min(piece.x, box.boundsX) + options.originX);
+      const to = Math.ceil(
+        Math.max(piece.x + piece.width, box.boundsX + box.boundsWidth) +
+          options.originX,
+      );
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(from, top - over, to - from, bottom - top + over + under);
+      ctx.clip();
+      pieceGapRules(ctx, box, piece, rules, options);
+      ctx.restore();
+    }
   }
 }
 
@@ -10126,9 +10147,9 @@ function paintClonedPiece(
 ): void {
   const frame = pieceFrame(box, piece);
   const style = box.style;
-  if (style.boxShadow) paintShadows(ctx, frame, options, false);
+  if (drawnShadows(style.boxShadow)) paintShadows(ctx, frame, options, false);
   paintLayers(ctx, frame, options, frameImages(ctx, frame, options));
-  if (style.boxShadow) paintShadows(ctx, frame, options, true);
+  if (drawnShadows(style.boxShadow)) paintShadows(ctx, frame, options, true);
   const legend = legendsPlaced.any ? LEGEND_PLACE.get(box)?.legend : undefined;
   const cut = pastLegend(ctx, piece, frame, legend, options);
   paintBorders(ctx, frame, options);
@@ -10483,7 +10504,7 @@ function paintShadows(
   inset: boolean,
   seen = false,
 ): void {
-  const shadows = box.style.boxShadow!;
+  const shadows = drawnShadows(box.style.boxShadow)!;
   if (!ctx.beginPath || !ctx.fill || !ctx.roundRect) return;
   // on a layer of their own, the render server's to draw
   if (!inset && options.shadowless?.has(box as Box)) return;
@@ -11476,7 +11497,7 @@ export function drawsOwn(box: Box): boolean {
     style.backgroundImage !== null ||
     style.backgroundImages !== null ||
     style.backgroundGradient !== null ||
-    style.boxShadow !== null ||
+    drawnShadows(style.boxShadow) !== null ||
     style.borderImage.source !== null ||
     box.borderTop > 0 ||
     box.borderRight > 0 ||
@@ -12670,8 +12691,9 @@ function walkInk(
         (at.lines?.length ?? 0) > 0)
     ) {
       let { x, y, width, height } = at;
-      if (style.boxShadow) {
-        const out = shadowOutsets(style.boxShadow);
+      const shadows = drawnShadows(style.boxShadow);
+      if (shadows) {
+        const out = shadowOutsets(shadows);
         x -= out.left;
         y -= out.top;
         width += out.left + out.right;
@@ -12884,7 +12906,8 @@ function unmaskedInk(
     y2 = Math.max(y2, y + height);
   };
   if (hasRect(box)) {
-    const out = box.style.boxShadow ? shadowOutsets(box.style.boxShadow) : null;
+    const shadows = drawnShadows(box.style.boxShadow);
+    const out = shadows ? shadowOutsets(shadows) : null;
     const [gx, gy] =
       box.style.outlineStyle !== 'none'
         ? outlineGrowth(box.style, box.width, box.height)
@@ -19010,7 +19033,9 @@ function paintPartBackgrounds(
     }
   }
   const shadowed =
-    only?.style.boxShadow && !hidden(only) ? shadowFrame(only, parts!) : null;
+    only && drawnShadows(only.style.boxShadow) && !hidden(only)
+      ? shadowFrame(only, parts!)
+      : null;
   if (shadowed) paintShadows(ctx, shadowed, options, false, true);
   // each part's box, and the cells' extent across the table, found once
   const areas = new Map<Box, Rect>();
@@ -19042,8 +19067,27 @@ function paintPartBackgrounds(
       // in each as its own piece in that column stands, or as the whole
       // part where it has none there
       const cellPieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
+      // where the cell was laid out: a transform of the cell, or of its row,
+      // moves the cell and not the background of what holds it (CSS
+      // Transforms 1, 3; WPT's tr-transform-and-will-change)
+      let [dx, dy] = translationOf(box);
+      const row = grid.rows[cell.row];
+      if (row && part !== row) {
+        const [rx, ry] = translationOf(row);
+        dx += rx;
+        dy += ry;
+      }
       for (const cp of cellPieces ?? [null]) {
-        const rect = cp ?? box;
+        const from = cp ?? box;
+        const rect =
+          dx || dy
+            ? {
+                x: from.x - dx,
+                y: from.y - dy,
+                width: from.width,
+                height: from.height,
+              }
+            : from;
         let placed = at;
         if (columns && stacked) {
           // a column is laid out nowhere, and has no piece to go by: its
@@ -19200,7 +19244,7 @@ const PARTS_APART = new WeakMap<Box, PartsApart>();
  *  group, its rows' too. */
 const apart = (part: Box | null): boolean =>
   part !== null &&
-  (part.style.boxShadow !== null ||
+  (drawnShadows(part.style.boxShadow) !== null ||
     ((part.kind === 'table-row-group' || paintsPart(part)) &&
       part.parent !== null &&
       layered(part.parent, part)));
@@ -23609,6 +23653,34 @@ function drawingCut(box: Box): DrawingCut {
 
 const CUT_BOTH: DrawingCut = { x: true, y: true };
 
+/** Where an inline drawing cuts what it draws, in document coordinates, by
+ *  its `overflow` and its `overflow-clip-margin` (`drawingClip`): an axis
+ *  that shows its overflow reaches as far as anything does. What an
+ *  `IntersectionObserver` cuts a target inside the drawing by. */
+export function drawingClipRect(box: Box): Rect {
+  const cut = drawingCut(box);
+  const style = box.style;
+  const scale = DRAWING_SCALE.get(box) ?? style.effectiveZoom;
+  const out = { t: 0, r: 0, b: 0, l: 0 };
+  if (!(box.el && isRootElement(box.el))) {
+    const [t, r, b, l] = edgeInsets(box, style.overflowClipBox);
+    const margin = style.overflowClipMargin * scale;
+    out.t = margin - t + box.borderTop + box.padTop;
+    out.r = margin - r + box.borderRight + box.padRight;
+    out.b = margin - b + box.borderBottom + box.padBottom;
+    out.l = margin - l + box.borderLeft + box.padLeft;
+  }
+  const far = 1e7;
+  const x = cut.x ? box.contentX - out.l : -far;
+  const y = cut.y ? box.contentY - out.t : -far;
+  return {
+    x,
+    y,
+    width: cut.x ? box.contentX + box.contentWidth + out.r - x : 2 * far,
+    height: cut.y ? box.contentY + box.contentHeight + out.b - y : 2 * far,
+  };
+}
+
 /** Whether an inline drawing shows what it paints past its box on an axis
  *  (`drawingOverflow`). */
 export function drawingOverflows(box: Box): boolean {
@@ -25341,7 +25413,7 @@ function paintBleeds(
   if (!ctx.save || !ctx.restore || !ctx.beginPath || !ctx.rect || !ctx.clip)
     return;
   for (const { fragment, caster, lineTop, fade } of bleeds) {
-    const shadows = fragment.style.boxShadow;
+    const shadows = drawnShadows(fragment.style.boxShadow);
     const out = shadows ? shadowOutsets(shadows) : null;
     const left =
       Math.floor(fragment.x - (out?.left ?? 0) + options.originX) - 1;
@@ -25792,7 +25864,7 @@ function castOf(text: LineText): Cast | null {
       // a spacer, or a bidi control, is no one's text and draws nothing
       const box = boxAt?.call(text.spans, run.start);
       if (!box) continue;
-      const shadows = box.style.textShadow;
+      const shadows = drawnShadows(box.style.textShadow);
       const next = shadows
         ? { shadows, color: box.style.color, fade: textFade(box) }
         : null;
@@ -25826,9 +25898,10 @@ function stretchesOf(
   const out: [Cast, number, number, LaidOutRun[]][] = [];
   for (const run of natural.runs) {
     const box = text.spans.boxAt!.call(text.spans, run.start);
-    if (!box?.style.textShadow) continue;
+    const shadows = box && drawnShadows(box.style.textShadow);
+    if (!shadows) continue;
     const cast = {
-      shadows: box.style.textShadow,
+      shadows,
       color: box.style.color,
       fade: textFade(box),
     };
@@ -27602,7 +27675,7 @@ function paintInlineFragment(
     // where this fragment is: a sliced box is drawn as though it had not
     // broken (CSS Fragmentation 3, 5.4). From its own box where it is on
     // this line alone, or `clone` says each fragment is its own.
-    const shadows = style.boxShadow;
+    const shadows = drawnShadows(style.boxShadow);
     let caster: Frame = fragment;
     if (
       !(f.start && f.end) &&
@@ -27721,7 +27794,7 @@ function paintFragmentShadows(
   options: PaintOptions,
   inset: boolean,
 ): void {
-  const shadows = fragment.style.boxShadow!;
+  const shadows = drawnShadows(fragment.style.boxShadow)!;
   if (!shadows.some((s) => s.inset === inset)) return;
   if (caster === fragment) {
     paintShadows(ctx, fragment, options, inset);

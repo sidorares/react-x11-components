@@ -3317,6 +3317,13 @@ line and ran its tab out of heap. **Anything new that lays text out only to
 measure it goes to the engine, not the cache**, and `test/html/break-spaces.test.ts`
 holds the remembered lines to fresh probes (`breakSpacesMemosOn`).
 
+**And one with an inline box of its own line metrics is laid out as
+`pre-wrap` is**, its spaces hung, as bold text in a system font makes it.
+`exactWords` reads those lines as they were laid. **A refusal there costs
+the whole block**, which is then probed a word a line: Speedometer's TipTap
+has never finished a step for it twice, and `test/html/break-spaces.test.ts`
+holds such a paragraph to an answer with no probe.
+
 **A text's narrowest is its widest piece wherever UAX #14 alone says where
 it breaks** (`exactWords`, `widestPiece`, `lineRuns`): `pre-wrap` as much
 as `normal`, since its spaces hang, through a hyphen or a question mark, and
@@ -3463,7 +3470,10 @@ ellipsis; Chromium and Firefox cut no grid's or flex container's anonymous
 item. **Anything that reads `text-overflow` for a block's lines reads it
 from `overflowStyleOf`**, `cutOf` and the probe's `seen.cut` as much as
 `ellipsizeLines`, or a webmail list's snippet, behind a floated separator,
-is clipped mid-letter with no ellipsis.
+is clipped mid-letter with no ellipsis. It is also where a block the user is
+editing in has none (`caretBlocks`): the view notes the block an editing
+host's caret is in as the caret moves (`_caretBlockMoved`), and lays it and
+the one it left out again. That is by element, since a build makes new boxes.
 
 **A line that turns is cut where it is drawn** (`visualCut`, `LineText.shown`,
 CSS Overflow 3, 5.1). `text-overflow` hides the grapheme clusters at the
@@ -5366,6 +5376,13 @@ that is an atomic here and part of the line in CSS gives its block a
 **An outside marker's tabs are spaces to the next stop of its `tab-size`**
 (`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
 engine draws a tab, and a marker's white space is `pre`.
+
+**A style's `boxShadow` and `textShadow` are the list as written, and what
+draws one asks `drawnShadows`**, which leaves out the shadows in no colour.
+Tailwind writes `0 0 #0000` in the place of each shadow a box does not have,
+and dropped as the style was parsed, `getComputedStyle` read fewer than the page
+set and a ring that came in ran from the wrong shadow. Anything new that asks
+whether a box has a shadow asks it too, or every box on such a page has one.
 
 **What a style keeps beside a value, in a `WeakMap` by it, is compared
 with it** (`sameValue`): a `content`'s alternative text is kept by its
@@ -9167,6 +9184,13 @@ scroll at a document's load does not yet.
   replaces where every browser pushes. **Anything new that a frame's
   document does as it finishes loading goes in `shown`**, before
   `_frameDone`.
+- **A frame's `load` waits for no frame of the window's** (`loadSoon`, from
+  the runner's `parsed`): `load` is told from a layout (`_lifecycle`), and the
+  one its scripts leave owed is made in the task after they end, where nothing
+  else is on its way, since a page listens to a frame from its `load` and one
+  told 10 ms late lost what the frame had posted. **A task, and not at once**:
+  what a script posted as it ran is heard before the `load`. A test of it needs a window that draws
+  slowly, outside `act`, which draws at once, and markup after the script.
 - **A kept document keeps its focus** (HTML 6.6.2): the blur `<Html>` reports
   as it is hidden is not told, nor the focus of the same element as it is
   shown (`DomHost.dispatch`, `_keptFocus`). So anything new `<Html>` reports
@@ -9410,7 +9434,10 @@ scroll at a document's load does not yet.
   keep a document (an entry is still of it, and it is no reload), the
   runner whether it may go (`salvageable`: loaded, and nothing open a peer
   would see held — `DomHost.connected`), so **anything new that holds a
-  connection open answers `open` and joins `connected`**. A WebTransport
+  connection open answers `open` and joins `connected`**. A WebSocket of
+  the document's own is asked about again after `pagehide`, which may close
+  it (`salvageable(true)`, `socketsOpen`), and one closing holds nothing;
+  a document that leaves one open is frozen and let go. A WebTransport
   session is not one of them, though a WebSocket is: its spec's context
   cleanup steps end it instead (w3c/webtransport#500), WPT's
   `back-forward-cache-with-open-webtransport-connection` has held a page
@@ -10271,6 +10298,13 @@ connection meets that first.
   source last said (`across`), and anything new that is the player's crosses
   as `said` or `show`, or a worker's stream plays with a page that knows
   nothing of it.
+- **What a media element tells comes in an order pages read** (`mediaReady`,
+  `mediaSeek`, `mediaBuffered`). A seek tells `seeking` before `waiting`, and
+  `seeked` before `canplay` and `playing`, which wait for it (`ask.landed`).
+  An append is over (`updateend`) after `loadedmetadata` or `loadeddata` and
+  before what says it can play, and `loadeddata` is told once a load. **And
+  anything that goes on after `fireMedia` asks again what the element is
+  doing**: a page that seeks as it hears `timeupdate` was told `ended` first.
 - **What a source holds moves through `setRanges`, and how much is ahead of
   its clock through `monitor`** (`mse.ts`). A `ManagedMediaSource`'s buffers
   tell each change of `buffered`, so a path that sets `ranges` itself tells
@@ -15602,6 +15636,12 @@ where they, collapsed with its own, end (`COLLAPSED_END`, which the flow
 loop notes as it collapses them). **Anything new that places such a child
 in a scroll container's flow notes it there**, or its own margin is
 counted again past the margin it collapsed with.
+And **a child's end margin is the one away from the scroll origin** (`endX`,
+`endY`), at the left of a right-to-left scroller: it counts as it is, a
+negative one drawing the reach in, where the start margin counts only where it is
+positive. In a vertical flow the margins are the frame's, put back across with
+the box (`marginsPutBack`), so anything new `reachOf` reads of a margin reads it
+through that.
 And **each child of a scroll container overflows as one rectangle, cut to
 its scroll origin's side** (`reachable`, Blink's
 `AdjustOverflowForScrollOrigin`): `reachOf` holds what it takes for a child

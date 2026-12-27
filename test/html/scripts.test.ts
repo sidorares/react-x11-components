@@ -1916,6 +1916,33 @@ test("a History member called on a same-origin frame's History acts in the frame
   );
 });
 
+test("an animation runs on the document timeline of a same-origin frame's realm, and answers with it", async () => {
+  // WPT's web-animations/timing-model/timelines/sibling-iframe-timeline: the
+  // frame's is of another realm's class, and was no timeline here
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><div id="t" style="height: 10px">t</div><iframe id="f" src="f.html"></iframe><script>' +
+      'f.onload = function () {' +
+      '  var there = f.contentWindow.document.timeline, r = [there === document.timeline];' +
+      '  var a = t.animate({ opacity: [1, 0] }, { duration: 1000, timeline: there });' +
+      '  r.push(a.timeline === there);' +
+      '  a.ready.then(function () {' +
+      '    r.push(a.playState, Math.abs(there.currentTime - a.startTime) < 500);' +
+      '    a.timeline = null; r.push(a.timeline); a.timeline = there; r.push(a.timeline === there);' +
+      '    try { new Animation(null, {}); } catch (e) { r.push(e.name); }' +
+      '    out.textContent = r.join(); }); };' +
+      '</script>',
+    { 'f.html': '<script>var x = 1;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'false,true,running,true,,true,TypeError',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's document of another origin whose one script is its <body onload> runs it", async () => {
   // a \`data:\` page, opaque, which the page's realm runs nothing of: it took
   // no realm of its own, having no \`<script>\`, and its handler never ran
@@ -6549,6 +6576,71 @@ test('fetch is the page’s own origin’s, and answers as the network does', as
       ],
     ],
   );
+});
+
+// a body that has all arrived is held by its response alone, so one a page
+// never reads goes with it: held by the page's runtime for good, a page that
+// polled and read only the status grew without end
+test("a fetch's body a page never reads is let go with its response", async () => {
+  v8.setFlagsFromString('--expose-gc');
+  const gc = vm.runInNewContext('gc') as () => void;
+  const collect = async () => {
+    gc();
+    await settle(20);
+    gc();
+    await settle(20);
+    return process.memoryUsage().arrayBuffers;
+  };
+  await hosted('<p>x</p>');
+  const before = await collect();
+  const size = 4 << 20;
+  const doc = await hosted(
+    '<p id="out"></p><script>var n = 0;' +
+      "for (var i = 0; i < 8; i++) fetch('body' + i).then(function () {" +
+      " document.getElementById('out').textContent = ++n; });</script>",
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+        chunks: (async function* () {
+          yield new Uint8Array(size);
+        })(),
+      }),
+    },
+  );
+  await settled(doc, 'out', (n) => n === '8');
+  await settle(100);
+  const held = (await collect()) - before;
+  assert.ok(held < 4 * size, `${held >> 20} MB still held`);
+});
+
+test('an abort errors a body that has all arrived and is not yet read', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>var c = new AbortController();' +
+      "fetch('body', { signal: c.signal }).then(function (r) {" +
+      ' setTimeout(function () { c.abort(); r.text().then(' +
+      "function () { document.getElementById('out').textContent = 'read'; }," +
+      "function (e) { document.getElementById('out').textContent = e.name; });" +
+      ' }, 50); });</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+        chunks: (async function* () {
+          yield new TextEncoder().encode('all of it');
+        })(),
+      }),
+    },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'AbortError');
 });
 
 test("fetch's URL is parsed in UTF-8, whatever the document's encoding", async () => {
@@ -11536,7 +11628,7 @@ test('a MediaSource opens on one element at a time, again once it is closed, and
       '    r.push("x error", x.error.code, gone.readyState);' +
       '    document.getElementById("out").textContent = JSON.stringify(r);' +
       '  });' +
-      '  var u = URL.createObjectURL(gone); x.src = u; URL.revokeObjectURL(u);' +
+      '  var u = URL.createObjectURL(gone); URL.revokeObjectURL(u); x.src = u;' +
       '}' +
       '</script>',
     { network: true },
@@ -24355,6 +24447,65 @@ test('a range over the soft hyphen a line breaks at is as wide as its hyphen', a
   );
 });
 
+test("an element in a frame's document measures from the frame's viewport as the frame is scrolled, whatever the page is", async () => {
+  // CSSOM View 6.1 (WPT's intersection-observer/iframe-root-with-overflow-
+  // propagation): it was moved by the page's scroll, and not the frame's
+  const at = { scrollX: 0, scrollY: 0 };
+  const { text, logs } = await hostedFrames(
+    '<body style="margin: 0"><iframe id="f" src="tall.html" style="display: block; border: 0; width: 100px; height: 80px"></iframe>' +
+      '<div style="height: 2000px"></div><p id="out"></p><script>' +
+      'onload = function () { var f = document.getElementById("f"), w = f.contentWindow, d = f.contentDocument;' +
+      '  var p = d.getElementById("p"), r = d.getElementById("r"), said = [], base = null;' +
+      '  function read() { var range = d.createRange(); range.selectNodeContents(p);' +
+      '    return [p.getBoundingClientRect().top, p.getClientRects()[0].top, range.getBoundingClientRect().top,' +
+      '      r.getBoundingClientRect().top, r.getScreenCTM().f].map(Math.round); }' +
+      // each read once what came before it is there to be seen: a scroll of
+      // the page is its own to say, since it moves nothing in the frame
+      '  var steps = [[function () {}, function (n) { return n[0] === 200; }],' +
+      '    [function () { w.scrollTo(0, 150); }, function (n) { return n[0] === 50; }],' +
+      '    [function () { scrollTo(0, 300); }, function () { return scrollY === 300; }],' +
+      '    [function () { w.scrollTo(0, 0); }, function (n) { return n[0] === 200; }]];' +
+      '  (function next() { var step = steps.shift();' +
+      '    if (!step) { document.getElementById("out").textContent = said.join("|"); return; }' +
+      '    step[0](); (function look() { var now = read();' +
+      '      if (!step[1](now)) return setTimeout(look, 5);' +
+      '      base = base || now; said.push(now.map(function (n, i) { return n - base[i]; }).join(" ")); next(); })(); })(); };' +
+      '</script></body>',
+    {
+      'tall.html':
+        '<!doctype html><body style="margin: 0"><div style="height: 200px"></div><p id="p" style="margin: 0">text</p>' +
+        '<svg width="20" height="20"><rect id="r" width="20" height="20" /></svg><div style="height: 400px"></div></body>',
+    },
+    true,
+    {},
+    {},
+    {
+      viewport: () => ({
+        width: 400,
+        height: 300,
+        ...at,
+        zoom: 1,
+        dpr: 1,
+        left: 0,
+        top: 0,
+      }),
+      scrollTo: (x, y) => {
+        at.scrollX = x;
+        at.scrollY = y;
+      },
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    '0 0 0 0 0|-150 -150 -150 -150 -150|-150 -150 -150 -150 -150|0 0 0 0 0',
+    logs.join('\n'),
+  );
+});
+
 test('a range out of the document, or collapsed where no text is, has no client rects', async () => {
   // CSSOM View 6.2: a range in a detached tree, and one a boundary point
   // set across trees collapsed at a shadow root, measure as nothing; one
@@ -26629,6 +26780,23 @@ test('a frame’s window is one for the frame wherever it goes: its location sen
       'about:blank',
       'true',
     ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
+test("a frame that is not displayed has a viewport of nothing, which its window's size and media queries answer from", async () => {
+  // WPT's css/cssom-view/matchMedia-display-none-iframe: it was 300 by 150
+  const doc = await hosted(
+    '<iframe id="f" style="display: none"></iframe><iframe id="g"></iframe><p id="out"></p><script>' +
+      'document.getElementById("out").textContent = ["f", "g"].map(function (id) {' +
+      '  var w = document.getElementById(id).contentWindow;' +
+      '  return [w.innerWidth, w.innerHeight, w.matchMedia("all").matches, w.matchMedia("(min-width: 0)").matches,' +
+      '    w.matchMedia("(min-width: 1px)").matches].join(" "); }).join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    '0 0 true true false|300 150 true true true',
     doc.logs.join('\n'),
   );
 });
@@ -30960,6 +31128,28 @@ test('getAnimations() lists a CSS transition under way as a CSSTransition, befor
   );
 });
 
+test("baseline-shift computes its lengths, so an animation of it in em runs and follows its element's font", async () => {
+  // WPT's web-animations/responsive/baselineShift
+  const doc = await hosted(
+    '<p id="d" style="font-size: 10px">x</p><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'var read = function () { r.push(getComputedStyle(d).baselineShift); };' +
+      'd.style.baselineShift = "2em"; read();' +
+      'd.style.baselineShift = "super"; read();' +
+      'd.style.baselineShift = "50%"; read();' +
+      'var a = d.animate([{ baselineShift: "3em" }, { baselineShift: "5em" }], 10);' +
+      'a.pause(); a.currentTime = 5; read();' +
+      'd.style.fontSize = "20px"; read();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '20px|super|50%|40px|80px',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a page that seeks an animation or a transition of an element reads what its box takes as the seek has it', async () => {
   // A read takes an inset or a size from the element's box, where layout
   // put it (`_usedBox`), and a seek of the element's own animation was laid
@@ -31599,6 +31789,31 @@ test('a paused animation is drawn where its time is set, and runs on from there 
   assert.ok(Math.abs(sought - 0.932) < 1e-3, `sought ${sought}`);
 });
 
+test("a keyframe's composite replaces its effect's, a replace as much as an add", async () => {
+  // Web Animations 1, 5.4.4, and WPT's
+  // web-animations/animation-model/combining-effects/effect-composition
+  const doc = await hosted(
+    '<p id="d" style="margin-left: 10px">x</p><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'var half = function (frames, options, later) {' +
+      '  var a = d.animate(frames, options); if (later) a.effect.composite = later;' +
+      '  a.currentTime = 50; r.push(getComputedStyle(d).marginLeft); a.cancel(); };' +
+      'var own = function (first) { return [{ marginLeft: "10px", composite: first }, { marginLeft: "20px" }]; };' +
+      '["add", "accumulate"].forEach(function (composite) {' +
+      '  half(own("replace"), { duration: 100, composite: composite });' +
+      '  half(own("replace"), 100, composite);' +
+      '  half(own("auto"), { duration: 100, composite: composite });' +
+      '  half(own(composite), 100); });' +
+      'document.getElementById("out").textContent = r.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '20px 20px 25px 20px 20px 20px 25px 20px',
+    doc.logs.join('\n'),
+  );
+});
+
 test("an animation's delay, iterations, direction and easing are drawn as Web Animations times them, and a delay is waited out", async (t) => {
   const clock = holdClock(t, animationClock);
   const doc = await hosted(
@@ -31655,6 +31870,36 @@ test('a cancelled animation leaves the element its own style, and one finished w
     (await drawnUntil(doc, 'c', (s) => s.opacity === 0.2)).opacity,
     0.2,
     'cancelled',
+  );
+});
+
+test('an animation given to an element in no document runs once the element is in one, from where it has come to', async () => {
+  // WPT's web-animations/animation-model/keyframe-effects/
+  // effect-value-context, reparenting
+  const doc = await hosted(
+    '<div id="a" style="font-size: 10px"></div><div id="b" style="font-size: 20px"></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [], $ = function (i) { return document.getElementById(i); };' +
+      'var read = function (el) { r.push(getComputedStyle(el).marginLeft); };' +
+      'var frames = [{ marginLeft: "10em" }, { marginLeft: "20em" }];' +
+      'onload = async function () {' +
+      '  var box = document.createElement("div"), el = document.createElement("div"); box.append(el);' +
+      '  var held = el.animate(frames, 1000); held.pause(); await held.ready; held.currentTime = 500;' +
+      '  $("a").append(box); read(el); $("b").append(box); read(el);' +
+      // one that plays is where its own time says
+      '  var on = document.createElement("div"), a = on.animate(frames, 1e6);' +
+      '  a.currentTime = 5e5; await new Promise(function (ok) { setTimeout(ok, 30); });' +
+      '  $("a").append(on); r.push(Math.round(parseFloat(getComputedStyle(on).marginLeft)));' +
+      // and one cancelled while it was out does nothing
+      '  var off = document.createElement("div"), c = off.animate(frames, 1e6); c.cancel();' +
+      '  $("a").append(off); read(off);' +
+      '  $("out").textContent = r.join("|"); };' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '150px|300px|150|0px',
+    doc.logs.join('\n'),
   );
 });
 
@@ -33378,6 +33623,33 @@ test('an IntersectionObserver measures a shape in a drawing through the drawing,
   assert.equal(text, 'r true 100 20 100 10 true|gone false 0 0 0 0 false');
 });
 
+test("an IntersectionObserver cuts what a drawing holds at the edge the drawing's overflow and overflow-clip-margin put, HTML in a foreignObject too", async () => {
+  // WPT's intersection-observer/svg-overflow-clip-margin-iframe: a shape was
+  // cut at the border box, and what a foreignObject holds was in no root
+  const doc = await hosted(
+    '<body style="margin: 0"><style>svg { display: block; width: 100px; height: 100px; padding: 10px; border: 5px solid; margin: 20px }' +
+      ' #h { width: 200px; height: 200px }</style>' +
+      '<svg><rect id="r" width="200" height="200"/><foreignObject width="200" height="200"><div id="h"></div></foreignObject></svg>' +
+      '<p id="out"></p><script>' +
+      'var svg = document.querySelector("svg"), out = [], left = [' +
+      '  ["hidden", "content-box"], ["hidden", "border-box"], ["clip", "padding-box 20px"], ["clip visible", "padding-box"], ["visible", "padding-box"]];' +
+      'function next() {' +
+      '  var c = left.shift();' +
+      '  if (!c) { document.getElementById("out").textContent = out.join("|"); return; }' +
+      '  svg.style.overflow = c[0]; svg.style.overflowClipMargin = c[1];' +
+      '  var io = new IntersectionObserver(function (es) { io.disconnect();' +
+      '    out.push(es.map(function (e) { var i = e.intersectionRect; return e.boundingClientRect.width + ":" + i.width + "x" + i.height; }).join(" ")); next(); });' +
+      '  io.observe(document.getElementById("r")); io.observe(document.getElementById("h"));' +
+      '}' +
+      'addEventListener("load", next);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 6000),
+    '200:100x100 200:100x100|200:115x115 200:115x115|200:130x130 200:130x130|200:110x200 200:110x200|200:200x200 200:200x200',
+  );
+});
+
 test('an IntersectionObserver measures a shape by its lengths and its transform, inside its own drawing as root, and a break on its line', async () => {
   // a shape's `em` is its font's, and a `transform` in its style moves it as
   // the attribute would; a shape observed with its <svg> for the root is
@@ -33636,6 +33908,46 @@ test('what a page selects of content-visibility: auto far off shows as it is sel
     await settled(doc, 'out', (t) => t !== ''),
     '20,20,20,20,20|20,10,20,20,20|20,10,10,10,20|20,10,20,20,20|20,20,20,20,20',
     doc.logs.join('\n'),
+  );
+});
+
+test("an IntersectionObserver's scrollMargin grows a frame's viewport, one of its origin and no other", async () => {
+  // Intersection Observer, 3.2.7 (WPT's scroll-margin-iframe and
+  // scroll-margin-propagation): the frame cut the target at its own edge
+  const inner =
+    '<style>body{margin:0}</style><div style="height:60px"></div><div id="t" style="width:40px;height:40px"></div>' +
+    '<div style="height:200px"></div>';
+  const { text, logs } = await hostedFrames(
+    '<style>body{margin:0} iframe{display:block;border:3px solid;width:100px;height:50px}</style>' +
+      '<iframe id="f" srcdoc="' +
+      inner.replace(/"/g, '&quot;') +
+      '"></iframe><iframe src="own.html" sandbox="allow-scripts"></iframe><p id="out"></p><script>' +
+      'var said = {};' +
+      'function tell(who, what) { said[who] = what; document.getElementById("out").textContent = Object.keys(said).sort().map(function (k) { return k + " " + said[k]; }).join("|"); }' +
+      'addEventListener("message", function (e) { tell("sandbox", e.data); });' +
+      'document.getElementById("f").onload = function () {' +
+      '  var t = document.getElementById("f").contentDocument.getElementById("t");' +
+      '  ["20px", "9px"].forEach(function (m) {' +
+      '    new IntersectionObserver(function (es) { var e = es[es.length - 1];' +
+      '      if (e.boundingClientRect.width) tell(m, e.isIntersecting + " " + e.intersectionRect.height); }, { scrollMargin: m }).observe(t);' +
+      '  });' +
+      '};' +
+      '</script>',
+    {
+      'own.html':
+        inner +
+        '<script>new IntersectionObserver(function (es) { var e = es[es.length - 1];' +
+        ' if (e.boundingClientRect.width) parent.postMessage(String(e.isIntersecting), "*"); }, { scrollMargin: "20px" }).observe(t);</script>',
+    },
+    true,
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t.split('|').length === 3,
+    ),
+    '20px true 10|9px false 0|sandbox false',
+    logs.join('\n'),
   );
 });
 

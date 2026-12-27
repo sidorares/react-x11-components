@@ -23,6 +23,7 @@ import {
 import type { ReferrerPolicy } from '../referrer.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import { trustworthy } from '../fetch-metadata.js';
+import { originOf } from './fetch-hops.js';
 import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
 import { nodeModule, threadEntry } from './platform.js';
 import type {
@@ -372,6 +373,8 @@ type SyncAsk =
        *  (`Sec-Fetch-Dest`, `-Mode`). */
       destination?: string;
       mode?: FetchMode;
+      /** Whether it is a module's, whose type is judged with its graph. */
+      module?: boolean;
       credentials?: 'omit' | 'same-origin' | 'include';
     }
   | { id: number; request: FetchRequest }
@@ -736,7 +739,22 @@ export interface SharedThread {
    *  number it knows the thread by. */
   realms: Map<number, { workers: PageWorkers; id: number }>;
   next: number;
+  /** Made with `extendedLifetime`: it goes on for `LINGER_MS` once no realm
+   *  is connected to it. */
+  extended: boolean;
+  /** What ends it then, while none is. */
+  lingering: ReturnType<typeof setTimeout> | null;
 }
+
+/** How long a shared worker made with `extendedLifetime` goes on with no
+ *  realm connected to it, for the next page to connect to or for it to
+ *  finish what it is at: what Chrome gives one. */
+const LINGER_MS = 30_000;
+
+/** How a shared worker is found (HTML 10.2.6.4): by the storage key of what
+ *  made it, its URL and its name. */
+const sharedKey = (storage: string, url: string, name: string): string =>
+  `${storage}\u0000${url}\u0000${name}`;
 
 export class PageWorkers implements PageWorkersLike {
   private _running = new Map<number, Running>();
@@ -792,6 +810,13 @@ export class PageWorkers implements PageWorkersLike {
     return ++this._seq;
   }
 
+  sharedRuns(storage: string, url: string, name: string): boolean {
+    const found = this._seams
+      .sharedWorkers?.()
+      .get(sharedKey(storage, url, name));
+    return !!found && found.owner._running.has(found.id);
+  }
+
   start(init: WorkerInit): number {
     // an opaque origin is no other's (HTML 7.1.1.1), so a sandbox's is a
     // thread of its own, which no other realm connects to
@@ -799,7 +824,11 @@ export class PageWorkers implements PageWorkersLike {
       init.shared && init.origin !== 'null'
         ? this._seams.sharedWorkers?.()
         : undefined;
-    const key = `${init.storage ?? init.origin}\u0000${init.url}\u0000${init.name ?? ''}`;
+    const key = sharedKey(
+      init.storage ?? init.origin,
+      init.url,
+      init.name ?? '',
+    );
     const found = index?.get(key);
     if (found && found.owner._running.has(found.id)) {
       const id = ++this._seq;
@@ -814,6 +843,11 @@ export class PageWorkers implements PageWorkersLike {
       }
       const r = found.next++;
       found.realms.set(r, { workers: this, id });
+      if (found.lingering) {
+        clearTimeout(found.lingering);
+        found.lingering = null;
+        found.owner.hold(found.id, true);
+      }
       this._connections.set(id, { thread: found, r });
       return id;
     }
@@ -887,6 +921,8 @@ export class PageWorkers implements PageWorkersLike {
         options: init.sharedOptions ?? '',
         realms: new Map([[1, { workers: this, id }]]),
         next: 2,
+        extended: init.extended === true,
+        lingering: null,
       };
       index.set(key, thread);
       this._shares.set(id, thread);
@@ -1072,6 +1108,7 @@ export class PageWorkers implements PageWorkersLike {
           own,
           m.credentials,
           referrer,
+          m.module,
         )
       ).then((loaded) =>
         answer(
@@ -1111,8 +1148,10 @@ export class PageWorkers implements PageWorkersLike {
    *  worker none of whose owners is left is closed), wherever it runs:
    *  where the realm that made it goes first, the thread goes on for the
    *  others in the set it was made in. True where it goes on, and so is
-   *  not to be ended here. */
-  private _disconnect(id: number): boolean {
+   *  not to be ended here: one made with `extendedLifetime` does for
+   *  `LINGER_MS` more, for a realm that connects to it by then, and keeps no
+   *  process alive for it. */
+  private _disconnect(id: number, closing: boolean): boolean {
     const connection = this._connections.get(id);
     if (!connection) return false;
     this._connections.delete(id);
@@ -1120,6 +1159,15 @@ export class PageWorkers implements PageWorkersLike {
     thread.realms.delete(r);
     if (thread.realms.size > 0)
       return thread.owner === this && thread.id === id;
+    if (thread.extended && !closing) {
+      thread.owner.hold(thread.id, false);
+      thread.lingering = setTimeout(() => {
+        thread.lingering = null;
+        thread.owner.end(thread.id, true);
+      }, LINGER_MS);
+      thread.lingering.unref?.();
+      return true;
+    }
     if (thread.owner !== this || thread.id !== id) {
       thread.owner.end(thread.id, true);
     }
@@ -1132,6 +1180,7 @@ export class PageWorkers implements PageWorkersLike {
     const thread = this._shares.get(id);
     if (!thread) return;
     this._shares.delete(id);
+    if (thread.lingering) clearTimeout(thread.lingering);
     const index = this._seams.sharedWorkers?.();
     if (index?.get(thread.key) === thread) index.delete(thread.key);
     for (const realm of thread.realms.values()) {
@@ -1169,7 +1218,7 @@ export class PageWorkers implements PageWorkersLike {
   end(id: number, closing = false): void {
     // a shared worker another realm is connected to goes on, but where it
     // closed itself
-    if (this._disconnect(id) && !closing) return;
+    if (this._disconnect(id, closing) && !closing) return;
     this._unshare(id);
     const running = this._running.get(id);
     if (!running) return;
@@ -1390,6 +1439,7 @@ export class PageWorkers implements PageWorkersLike {
     /** Where its `Referer` is made from, and under what policy: the owner's,
      *  for the worker's own script. Absent, the network's client's. */
     referrer?: { from: string | null; policy: ReferrerPolicy },
+    module = false,
   ): Promise<
     | string
     | null
@@ -1413,13 +1463,18 @@ export class PageWorkers implements PageWorkersLike {
       // so, whatever its scheme (HTML 8.1.5.1, "fetch a classic
       // worker-imported script"), where the worker's own script is held to
       // its type over HTTP(S) alone
-      const typed =
-        own || mode === 'cors' || !read || isClassicScriptType(read.type);
+      const typed = own || !read || isClassicScriptType(read.type);
       const source =
         read && typed ? new TextDecoder().decode(read.bytes) : null;
       return own ? { source, policy: '' } : source;
     }
     try {
+      // the worker's own script is a `same-origin` request, a module's root
+      // as much as a classic one (HTML 8.1.4.2, "fetch a classic worker
+      // script" and "fetch a single module script"), and so are the requests
+      // its redirects make: one that leaves the origin is a network error,
+      // though it come back (Fetch 4.4, step 7, and 4.1)
+      const home = originOf(url);
       const response = await this._seams.fetch(
         {
           url,
@@ -1428,6 +1483,10 @@ export class PageWorkers implements PageWorkersLike {
           body: null,
           mode,
           destination,
+          ...(module && { module }),
+          ...(own && {
+            nextHop: (to: string) => (originOf(to) === home ? to : null),
+          }),
           ...(credentials ? { credentials } : {}),
           // worked out for the first hop, and again at each redirect the
           // network follows (Fetch 4.1, step 9; 4.4)
@@ -1444,13 +1503,18 @@ export class PageWorkers implements PageWorkersLike {
         new AbortController().signal,
         id,
       );
+      // and by where it landed, where the network could not ask
+      if (own && response.url && originOf(response.url) !== home) {
+        void response.chunks?.[Symbol.asyncIterator]().return?.();
+        return null;
+      }
       // a classic worker's script and what it imports, over HTTP(S), are
       // scripts only where their response says so (HTML 8.1.5.1, "fetch a
       // classic worker script" and "fetch a classic worker-imported
       // script"): `text/plain` is a network error, as a 404 is. A module's
       // type is judged where its graph is (`judgeScript`)
       const typed =
-        mode === 'cors' ||
+        module ||
         !/^https?:/i.test(response.url || url) ||
         isClassicScriptType(
           (response.headers.find(([k]) => /^content-type$/i.test(k))?.[1] ?? '')

@@ -209,6 +209,7 @@ import {
 import { sampleScripts } from './scripted.js';
 import type { ScriptAnimations } from './scripted.js';
 import {
+  drawnShadows,
   motionAgain,
   ANCHOR_SIZE_UNSET,
   animatedFields,
@@ -371,11 +372,19 @@ const BASE_SELECT_ORDER = -1;
 const BASE_SELECT_SPECIFICITY = 0x7fffffff;
 
 /** Whether the author's `appearance` that wins among an element's
- *  candidates is `base-select`, as `stylesControl` reads it. */
+ *  candidates is `base-select`, as `stylesControl` reads it. They come as
+ *  the index's buckets had them, a class's before a type's, and which wins
+ *  is asked in cascade order: a `.own::picker(select)` lost to a weaker
+ *  `::picker(select)`. */
 function authorBaseSelect(candidates: readonly Candidate[]): boolean {
   let appearance = '';
-  for (const c of candidates) {
-    if (fromUserAgent(c.origin) || c.origin === Origin.Animation) continue;
+  const authors = candidates.filter(
+    (c) =>
+      !fromUserAgent(c.origin) &&
+      c.origin !== Origin.Animation &&
+      pick(c).some((d) => APPEARANCE_NAMES.has(d.prop) || d.prop === 'all'),
+  );
+  for (const c of authors.sort(byCascade)) {
     for (const d of pick(c)) {
       if (!APPEARANCE_NAMES.has(d.prop) && d.prop !== 'all') continue;
       const value = d.value.trim().toLowerCase();
@@ -11912,9 +11921,8 @@ export class Cascade {
       : (parent?.decoration ?? null);
     let shadow = parent?.shadow ?? null;
     if (shadowed) {
-      shadow = own.textShadow?.length
-        ? { shadows: own.textShadow, color: own.color }
-        : null;
+      const shadows = drawnShadows(own.textShadow);
+      shadow = shadows && { shadows, color: own.color };
     }
     const ink = color ? own.color : (parent?.color ?? null);
     return {
