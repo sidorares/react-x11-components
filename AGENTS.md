@@ -1313,7 +1313,9 @@ language added there has its file's header read first**
 package holds every platform's build, 307 MB of each CI job. So
 `test/html/onnx.test.ts` runs its second half only where it is installed, and
 CI holds the model `onnx-model.ts` writes and not what comes of it: **a change
-to either is run with it, `npm install --no-save onnxruntime-node`**, those
+to either is run with it, `npm install --no-save -D onnxruntime-node`** (without
+the `-D` npm installs nothing of a peer this package calls optional, and says
+nothing, and each `--no-save` takes out what the last put in), those
 tests and WPT's `webnn/`. The library's `run()` answers a promise and works on
 the thread that called it, so every session of the process is on one worker
 (`onnx-thread.ts`), which ends itself when told to: terminated from outside in
@@ -15295,7 +15297,7 @@ items are in its parent's rows, so a laned grid's subgrid lanes its own
 rows (`Gathered.subgrid`) and they become lanes of the row it is in.
 Set one after another, the second item of a subgrid's row went on in the
 column the first ended in.
-**A grid's row is its tracks, not its items' boxes** (`gridAreaBottoms`):
+**A grid's row is its tracks, not its items' boxes** (`gridAreaSpans`):
 an item is cut where its area ends, so what it reaches past its row is
 overflow, cut into the columns its own height reaches, and neither makes
 the row below one with it nor follows that row to a later column.
