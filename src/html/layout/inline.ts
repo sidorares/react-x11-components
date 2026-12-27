@@ -6892,7 +6892,7 @@ function baselineRaise(
   fonts: FontsLike,
   box: Box,
   parent: ComputedStyle,
-  name: BaselineName,
+  name: Exclude<BaselineName, 'ideographicOver'>,
 ): number {
   const at = baselinesOf(fonts, parent)[name];
   if (name === 'alphabetic' && at === 0) {
@@ -6938,8 +6938,13 @@ function shiftRaise(
 }
 
 /** The baselines a font has of its own (CSS Inline 3, 4.1). */
-type BaselineName =
-  'alphabetic' | 'ideographic' | 'central' | 'mathematical' | 'hanging';
+export type BaselineName =
+  | 'alphabetic'
+  | 'ideographic'
+  | 'ideographicOver'
+  | 'central'
+  | 'mathematical'
+  | 'hanging';
 
 /**
  * Where a style's font has each baseline, in pixels above the origin its
@@ -6947,7 +6952,7 @@ type BaselineName =
  * alphabetic one there, and the others made up from its ascent and descent
  * as a drawing's text has them (`baselineShift` in svg-geometry.ts).
  */
-function baselinesOf(
+export function baselinesOf(
   fonts: FontsLike,
   style: ComputedStyle,
 ): Readonly<Record<BaselineName, number>> {
@@ -6973,6 +6978,7 @@ function baselinesOf(
   known = {
     alphabetic: (file.alphabetic ?? 0) * size,
     ideographic: under === undefined ? -face.descent : under * size,
+    ideographicOver: over === undefined ? face.ascent : over * size,
     central:
       under === undefined || over === undefined
         ? liftOf(face)
