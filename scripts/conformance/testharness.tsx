@@ -100,6 +100,7 @@ import {
   memoryClipboard,
   memoryNotifications,
   memoryStorage,
+  onnxWebNN,
   orientationAngle,
   pathMatch,
   shadowRootOf,
@@ -173,6 +174,9 @@ const PROFILE = process.env.WPT_PROFILE
   ? await HtmlProfile.open(mkdtempSync(`${process.env.WPT_PROFILE}/run-`))
   : null;
 const h = React.createElement;
+/** `navigator.ml` over ONNX Runtime, where `onnxruntime-node` is installed: 307
+ *  MB, so it is no devDependency (`npm install --no-save onnxruntime-node`). */
+const webnn = (await onnxWebNN()) ?? undefined;
 
 const WIDTH = 800;
 const HEIGHT = 600;
@@ -1079,6 +1083,7 @@ function Tab(props: {
       // two peers in one page, over werift
       webRTC: network.webRTC,
       mediaDevices: page.media,
+      webnn,
       // what the example browser answers on a Mac, whose player opens MP4,
       // its audio and HLS: WPT's media helpers pick a file by it
       canPlayType: canPlayMedia,

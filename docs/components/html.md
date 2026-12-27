@@ -1587,7 +1587,7 @@ since this component navigates nowhere by itself:
 | `visibility`     | none: always shown        | Whether the page's window is hidden (`HtmlVisibility`): what `document.visibilityState` answers, and a view transition under way is skipped as it is hidden.                        |
 | `webgl`          | none: draws nothing       | What a page's WebGL contexts draw through (`HtmlWebGL`). `await gpuWebGL()` is one, on the GPU through x11-dri. See below.                                                          |
 | `webgpu`         | none: no `navigator.gpu`  | What a page's `navigator.gpu` runs on: an object shaped like WebGPU's `GPU` (`HtmlWebGPU`). `await dawnWebGPU()` is one, Dawn's own `webgpu` package. See below.                    |
-| `webnn`          | none: no `navigator.ml`   | What a page's `navigator.ml` (WebNN) runs its graphs on: an engine of graphs, handed checked ones and tensors as bytes (`HtmlWebNN`). See below.                                    |
+| `webnn`          | none: no `navigator.ml`   | What a page's `navigator.ml` (WebNN) runs its graphs on: an engine of graphs, handed checked ones and tensors as bytes (`HtmlWebNN`). `await onnxWebNN()` is one. See below.        |
 | `preludes`       | none                      | Scripts run in each new document's realm before any of its own, at its global scope, in order — `Page.addScriptToEvaluateOnNewDocument`'s. A top-level document's, not its frames'. |
 | `cookies`        | none: no cookies          | What `document.cookie`, `navigator.cookieEnabled` and `cookieStore` read and write (`HtmlDocumentCookies`): a `CookieJar`, the one the network sends with. See below.               |
 | `storage`        | memory, per process       | Where `localStorage`, `sessionStorage`, IndexedDB and `caches` are kept (`HtmlStorage`). `HtmlProfile`'s keeps them on disk, shared by every process that opens it. See below.      |
@@ -5956,6 +5956,27 @@ With none a page has no `navigator.ml` and none of its interfaces, as in Firefox
 - **`accelerated` answers what the engine is**, not what was asked for, and `powerPreference` is handed to it as the preference it is.
 - **The Permissions Policy feature** is `webnn`, `'self'` by default.
 - **A worker's graphs** run on the engine of the process the page is in, its bytes carried across its thread.
+
+#### Over ONNX Runtime
+
+```tsx
+import { Html, onnxWebNN } from '@react-x11/components/html';
+
+const webnn = (await onnxWebNN()) ?? undefined;
+<Html scripts={{ webnn }} />;
+```
+
+`onnxWebNN()` is an engine over `onnxruntime-node`, an optional peer an application installs itself: 307 MB, every platform's build in one package.
+It is null where the package is not installed, or has no build for the platform, an Intel Mac among them.
+
+- **It runs on a thread of its own**, one for the process, started with the first context and ended ten seconds after the last, so a model that takes a second holds no frame of the page's.
+- **`providers`** are ONNX Runtime's execution providers in the order they are tried, `['cpu']` by default. `accelerated` is true only where another is named: a page that asks for the GPU over the default reads `false`.
+- **`threads`** is how many one operation runs over, half the processor's and four at most by default, and **`maxMemory`** the seam's.
+- **Every operation is there**, for tensors of up to eight dimensions and 256 MB, in all the data types but `bfloat16` and `float8e4m3`. What an operation lacks besides, `opSupportLimits()` says: `div` takes no `uint64`, `maxPool2d` no 64-bit integer, and `pow` neither of those nor `uint32`.
+- **Where ONNX Runtime has no kernel for a data type**, the operation runs in a wider one and its result is cast back, `float16` in `float32` among them.
+- **An index out of its dimension is held to it**, and an integer divided by 0 is 0, where the library would refuse the run and the processor end the process.
+
+A page's model runs in the host's process, in native code with no sandbox round it, as a page's WebGPU does over Dawn: hand it to pages you would hand that to.
 
 Where the specification's text and its tests part, a page gets what the tests and Chromium have.
 A fraction cast to an integer loses its fraction, a stride or a dilation larger than what it steps over is refused, a bigint is no floating-point number, two inputs of one name are refused as the graph is built, and a tensor that was destroyed is an `InvalidStateError`.

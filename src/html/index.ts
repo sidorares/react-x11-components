@@ -387,6 +387,8 @@ export type { CoreMediaOptions } from './core-media.js';
 export { gpuWebGL } from './webgl.js';
 export { dawnWebGPU } from './webgpu.js';
 export type { HtmlWebGPU } from './webgpu.js';
+export { onnxWebNN } from './onnx.js';
+export type { OnnxWebNNOptions } from './onnx.js';
 export type {
   HtmlWebNN,
   HtmlWebNNContext,
