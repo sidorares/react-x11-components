@@ -17,7 +17,9 @@ import type { Primitive } from './dom.js';
 import type { FromWorker, ToWorker, WorkerThreadData } from './workers.js';
 import { TransportProxy } from './transport-relay.js';
 import { SocketProxy } from './socket-relay.js';
+import { MLProxy } from './ml-relay.js';
 import { addKeySecret } from './subtle.js';
+import { remoteDatabases } from './idb-remote.js';
 import { FsError } from './opfs.js';
 import {
   MODULE_ACCEPT,
@@ -105,6 +107,7 @@ const {
   gpu,
   gpuLock,
   gpuInflight,
+  webnn,
   born,
 } = threadData;
 const word = new Int32Array(flag);
@@ -221,6 +224,8 @@ for (const secret of init.keySecrets) addKeySecret(secret);
 const transports = new TransportProxy((m) => tell(m));
 /** And its WebSockets (`socket-relay.ts`). */
 const sockets = new SocketProxy((m) => tell(m));
+/** And its WebNN, on the page's engine (`ml-relay.ts`). */
+const ml = webnn ? new MLProxy(webnn, (m) => tell(m)) : undefined;
 
 /** Where each permission stands for the page, as the page last said: a read
  *  of one is at once, and an answer from across a thread cannot be. */
@@ -353,6 +358,7 @@ const seams: HostSeams = {
   fetch: fetchThrough,
   webTransport: transports,
   webSocket: sockets,
+  webnn: ml,
   caches: cachesThrough,
   permissions: permissionsCopied,
   ...(notifies && { notifications: notificationsThrough }),
@@ -489,6 +495,22 @@ seams.ownerBlob = (url) => {
   );
   return answer?.value ?? null;
 };
+
+/** Its IndexedDB databases, where the page process keeps them. */
+if (threadData.databases) {
+  seams.databases = remoteDatabases((ask) => {
+    const id = ++syncSeq;
+    sync.postMessage({ id, databases: ask });
+    const answer = waitFor(
+      (m): m is { id: number; value?: unknown; failed?: string } =>
+        (m as { id?: number }).id === id,
+      performance.now() + 60_000,
+    );
+    if (!answer) throw new Error('The databases did not answer.');
+    if (answer.failed !== undefined) throw new Error(answer.failed);
+    return answer.value;
+  }, threadData.databases.blobs);
+}
 
 seams.opfs = (origin, op, a, b, c) => {
   const id = ++syncSeq;
@@ -1123,6 +1145,8 @@ port.on('message', (m: ToWorker) => {
     transports.heard(m);
   } else if (m.kind === 'ws') {
     sockets.heard(m);
+  } else if (m.kind === 'ml') {
+    ml?.heard(m);
   } else if (m.kind === 'rtc') {
     host.rtcHeard(m);
   } else if (m.kind === 'nested') {

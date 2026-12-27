@@ -362,6 +362,36 @@ test('contain-intrinsic-size runs as one longhand a side: from auto and a length
   assert.deepStrictEqual(size('b'), [false, 20, false, 15], 'over');
 });
 
+test('a line height and a tab size run as one longhand each: from a number to a length nothing runs, and neither goes below nothing', async (t) => {
+  // each is a number and whether it is of pixels, and the number ran while
+  // the pixels went over at once: `line-height: 4` to `14px` went through 7px
+  // (WPT's line-height-interpolation and tab-size-interpolation)
+  const doc = await holding(
+    t,
+    '<style>#w{padding:10px}' +
+      '#w div{height:10px;line-height:4;tab-size:4;' +
+      'transition:line-height 160ms linear,tab-size 160ms linear}' +
+      '#w:hover div{line-height:14px;tab-size:14px}' +
+      '#b{transition-behavior:allow-discrete !important}' +
+      '#w #c{line-height:30px;tab-size:10px;' +
+      'transition-timing-function:cubic-bezier(0,-9,0,-9)}' +
+      '#w:hover #c{line-height:40px;tab-size:20px}</style>' +
+      '<div id="w"><div id="a"></div><div id="b"></div><div id="c"></div></div>',
+  );
+  const after = async (ms: number) => doc.at(animationClock.now() + ms);
+  const read = (id: string) => {
+    const s = doc.style(id);
+    return [s.lineHeight, s.lineHeightIsLength, s.tabSize, s.tabSizeIsLength];
+  };
+  doc.hover('w');
+  await after(48);
+  assert.deepStrictEqual(read('a'), [14, true, 14, true], 'at once');
+  assert.deepStrictEqual(read('b'), [4, false, 4, false], 'not yet');
+  assert.deepStrictEqual(read('c'), [0, true, 0, true], 'and no less');
+  await after(64);
+  assert.deepStrictEqual(read('b'), [14, true, 14, true], 'over');
+});
+
 test('a gap runs as one longhand: from normal to a length nothing runs, and under allow-discrete it goes over whole half way', async (t) => {
   // a gap is a length and whether it is `normal`, and its length ran from
   // nothing while `normal` went over at once (WPT's css-align
@@ -402,6 +432,66 @@ test('a gap runs as one longhand: from normal to a length nothing runs, and unde
   }
   await after(64);
   assert.deepStrictEqual(gap('b'), [false, 20, false, 20], 'over');
+});
+
+test('text-indent runs as one longhand: with other keywords nothing runs, and under allow-discrete it goes over whole half way', async (t) => {
+  // its length ran while `hanging` and `each-line` went over at once (WPT's
+  // css-text text-indent-interpolation)
+  const doc = await holding(
+    t,
+    '<style>#w{padding:10px}' +
+      '#w p{text-indent:0px each-line;transition:text-indent 160ms linear}' +
+      '#w:hover p{text-indent:50px hanging}' +
+      '#w #b{transition-behavior:allow-discrete}' +
+      '#w #c{text-indent:10px hanging}#w:hover #c{text-indent:50px hanging}' +
+      '</style>' +
+      '<div id="w"><p id="a">a</p><p id="b">b</p><p id="c">c</p></div>',
+  );
+  const after = async (ms: number) => doc.at(animationClock.now() + ms);
+  const indent = (id: string) => {
+    const style = doc.style(id);
+    return [
+      style.textIndent,
+      style.textIndentHanging,
+      style.textIndentEachLine,
+    ];
+  };
+  doc.hover('w');
+  await after(48);
+  assert.deepStrictEqual(indent('a'), [50, true, false], 'at once');
+  assert.deepStrictEqual(indent('b'), [0, false, true], 'not yet');
+  // with the same keywords, the length runs
+  const [length, hanging] = indent('c');
+  assert.ok(hanging && (length as number) > 10 && (length as number) < 50);
+  await after(64);
+  assert.deepStrictEqual(indent('b'), [50, true, false], 'over');
+});
+
+test('a property nothing here lays out runs under allow-discrete by its own name, told as it, and not for a change of another', async (t) => {
+  // it is an entry of a record, which only `all` ran on (WPT's
+  // baseline-source-no-interpolation, initial-letter-no-interpolation and
+  // css-text-decor's discrete-no-interpolation)
+  const doc = await holding(
+    t,
+    '<style>#w{padding:10px}' +
+      '#w p{transition:text-underline-position 160ms linear allow-discrete,' +
+      'baseline-source 160ms linear allow-discrete}' +
+      '#w:hover #a{baseline-source:last}' +
+      '#w:hover #b{text-underline-position:under}' +
+      '#w:hover #c{initial-letter:3}</style>' +
+      '<div id="w"><p id="a">a</p><p id="b">b</p><p id="c">c</p></div>',
+  );
+  const after = async (ms: number) => doc.at(animationClock.now() + ms);
+  const read = () => [
+    doc.style('a').passive['baseline-source'],
+    doc.style('b').passiveInherited['text-underline-position'],
+    doc.style('c').passive['initial-letter'],
+  ];
+  doc.hover('w');
+  await after(48);
+  assert.deepStrictEqual(read(), [undefined, undefined, '3']);
+  await after(64);
+  assert.deepStrictEqual(read(), ['last', 'under', '3']);
 });
 
 metric(
@@ -1459,6 +1549,52 @@ test('`display` runs with allow-discrete: a box going to `none` is kept to the e
   assert.ok(shown()!.opacity < 1, 'and the fade with it');
   await doc.at(animationClock.now() + 240);
   assert.strictEqual(shown(), null, 'gone at its end');
+});
+
+test("a mask's image goes over half way under allow-discrete, and a transition of its positions leaves its other lists where they are", async (t) => {
+  // CSS Transitions 2, 3.1; WPT's mask-image-interpolation: `mask-image` in
+  // transition was no transition at all, and a mask's lists are one field,
+  // so a size changed beside the positions stopped them
+  const doc = await holding(
+    t,
+    '<style>div { width: 40px; height: 20px; mask-size: 8px 8px; mask-position: 0 0;' +
+      ' mask-image: linear-gradient(red, red) }' +
+      '#a { transition: mask-image 160ms linear allow-discrete }' +
+      '#a:hover { mask-image: linear-gradient(red, blue); mask-size: 4px 4px }' +
+      '#b { transition: mask-size 160ms linear, mask-position 160ms linear }' +
+      '#b:hover { mask-position: 10px 0; mask-repeat: no-repeat }' +
+      '#c { transition: mask-size 160ms linear }' +
+      '#c:hover { mask-position: 10px 0 }</style>' +
+      '<div id="a"></div><div id="b"></div><div id="c"></div>',
+  );
+  const read = (id: string) => {
+    const mask = doc.style(id).mask!;
+    return [
+      mask.imageTexts[0]!.includes('blue'),
+      mask.sizes[0],
+      mask.positions[0][0],
+      mask.repeats[0],
+    ];
+  };
+  doc.hover('a');
+  await doc.at(32);
+  const before = read('a');
+  assert.strictEqual(before[0], false, 'the image it had');
+  assert.deepStrictEqual(before[1], [4, 4], 'the size it has now');
+  await doc.at(128);
+  assert.strictEqual(read('a')[0], true, 'over half way');
+  await doc.at(320);
+  doc.hover('b');
+  await act();
+  const start = animationClock.now();
+  await doc.at(start + 80);
+  const [, , x, repeat] = read('b');
+  assert.ok((x as number) > 0 && (x as number) < 10, `the positions run: ${x}`);
+  assert.deepStrictEqual(repeat, doc.style('b').mask!.repeats[0]);
+  assert.notDeepStrictEqual(repeat, read('c')[3], 'what none runs on is now');
+  doc.hover('c');
+  await act();
+  assert.strictEqual(read('c')[2], 10, 'none of a list no transition names');
 });
 
 test('a registered custom property runs as its syntax, and a property reading it with var() runs with it, on the element and what inherits it', async (t) => {

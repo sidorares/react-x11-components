@@ -1726,6 +1726,18 @@ export class ShadowRoot extends DomDocument {
   }
 }
 
+/** An element, or where it is in a shadow tree the outermost host around it:
+ *  what stands for it in the document's own tree. */
+export function outermostHost(el: Element): Element {
+  let stands = el;
+  for (;;) {
+    let top: AnyNode = stands;
+    while (top.parent) top = top.parent;
+    if (!(top instanceof ShadowRoot)) return stands;
+    stands = top.host;
+  }
+}
+
 /** A slot's manually assigned nodes, and the slot each node was last
  *  assigned to (DOM 4.2.2.1): kept whatever tree either is in, and read
  *  only by a root whose `slotAssignment` is manual. */
@@ -1781,6 +1793,11 @@ let nullRegistriesParsed = false;
 export function parsedNullRegistries(): boolean {
   return nullRegistriesParsed;
 }
+
+/** Each content fragment's template, its host (DOM's "host-including
+ *  inclusive ancestor" goes on through it, so nothing holding a template is
+ *  put in its content, however many boundaries apart). */
+export const CONTENT_HOSTS = new WeakMap<AnyNode, Element>();
 
 /** The shadow root an element hosts, or null — open or closed. */
 export function shadowRootOf(el: Element): ShadowRoot | null {
@@ -5769,6 +5786,32 @@ function putNode(
   if (at >= 0 && before) before.prev = node;
 }
 
+/**
+ * What the adoption agency moves, put where it goes, or dropped where it
+ * cannot go there: a script the parser ran may have put the place inside the
+ * node, across a shadow root or a template's contents too, or made it a
+ * document with an element already. HTML's prose has no guard; WebKit skips
+ * the move, and WPT's adoption-agency-reparenting tests with it. Moved all the
+ * same, a tree held itself, and every walk of it ran out of stack.
+ */
+function moveNode(
+  parent: ParentNode,
+  node: ChildNode,
+  before: ChildNode | null,
+  /** Whether a document is one, and no fragment's root. */
+  inDocument: boolean,
+): void {
+  let fits = !inDocument || fitsIn(parent, node);
+  for (let at: AnyNode | null = parent; at && fits;) {
+    if (at === node) fits = false;
+    at =
+      at.parent ??
+      (at instanceof ShadowRoot ? at.host : (CONTENT_HOSTS.get(at) ?? null));
+  }
+  if (fits) putNode(parent, node, before);
+  else takeNode(node);
+}
+
 /** A node taken out of its parent, if it has one. */
 function takeNode(node: ChildNode): void {
   const parent = node.parent;
@@ -7854,8 +7897,8 @@ class DocumentParser extends Parser {
       // what is left goes where the common ancestor would take it
       if (this._foster && FOSTERING.has(isElement(common) ? common.name : '')) {
         const place = this._fosterPlace();
-        putNode(place.parent, lastNode, place.before);
-      } else putNode(common, lastNode);
+        moveNode(place.parent, lastNode, place.before, cbs.inDocument());
+      } else moveNode(common, lastNode, null, cbs.inDocument());
       cbs.moved();
       // and the formatting element is made again in the furthest block
       const made = cbs.made(feEntry.name, { ...feEntry.attribs });
