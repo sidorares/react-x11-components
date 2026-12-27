@@ -148,6 +148,11 @@ export function interpolateField(
   if (same(a, b)) return a;
   // a mask's positions are such a list, in the one field its layers are
   if (key === 'mask') return maskPositions(a, b, (x, y) => mix(x, y, q));
+  // a border image's width run between a length and a percentage is a sum
+  // of both at either end as well; one that cannot run is its end
+  if (key === 'borderImage' && (q === 0 || q === 1)) {
+    return interpolateBorderImage(a, b, q) ?? (q === 0 ? a : b);
+  }
   if (!MIXED_AT_ENDS.has(key)) {
     if (q === 0) return a;
     if (q === 1) return b;
@@ -1092,7 +1097,6 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   // a length run to a percentage is `calc(0% + 10px)` at its start
   'borderRadius',
   'borderRadiusY',
-  'borderImageWidth',
   // so is one of a shape's, and a `path()` run with a `shape()` is one
   'clipPath',
   'shapeOutside',

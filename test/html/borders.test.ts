@@ -3320,13 +3320,13 @@ test('a border is run at the whole pixels it computes to, and a border image’s
   assert.equal(interpolateField('borderLeftWidth', 3, 13, -0.25), 1);
   assert.equal(interpolateField('outlineWidth', 3, 13, 0.57), 8);
   assert.equal(interpolateField('borderTopWidth', 3, 13, -1), 0);
-  assert.deepEqual(
-    interpolateField(
-      'borderImageWidth',
-      [{ pct: 10 }, 0, 0, 0],
-      [20, 0, 0, 0],
-      1,
-    ),
-    [{ pct: 0, px: 20 }, 0, 0, 0],
-  );
+  const image = (width: BorderImage['width'][0]): BorderImage => ({
+    ...NO_BORDER_IMAGE,
+    width: [width, width, width, width],
+  });
+  const [from, to] = [image({ pct: 10 }), image(20)];
+  const width = (q: number) =>
+    (interpolateField('borderImage', from, to, q) as typeof from).width[0];
+  assert.deepEqual(width(0), { pct: 10 });
+  assert.deepEqual(width(1), { pct: 0, px: 20 });
 });
