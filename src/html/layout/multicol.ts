@@ -3583,6 +3583,15 @@ export function layoutColumns(
   const across = (c: number): number => (rtl ? -c * step : c * step);
   const origin = rtl ? box.contentWidth - columns.width : 0;
   const used = groups.length ? done.starts.length : 0;
+  // the columns past the flow's, which only what is positioned has, go on
+  // in its last row beyond the container's edge: the columns about it are
+  // broken for what is in the flow alone, as Blink has them
+  if (rowOf && nested && !ownRows) {
+    const rowIn = rowOf;
+    const last = rowIn(Math.max(1, used) - 1);
+    rowOf = (c) => Math.min(rowIn(c), last);
+    columnHeight = Math.max(rowHeight(last), 1);
+  }
   /** Where a column is across, and the top of its row, and how tall it
    *  is: in one row of `top`, or in the rows `column-wrap` makes. */
   const slot = (c: number): number => (rowOf ? c - rowOf(c) * count : c);
@@ -3938,6 +3947,9 @@ export const stripReach = {
     /** Where down the strip the last row it may be in starts: the last of
      *  what it is positioned against (`lastRowTop`). */
     latest: number,
+    /** The columns it was laid out down the strip of (`heldStrip`): the
+     *  room breaks left in its containing block is none of the flow's. */
+    geometry: ColumnGeometry,
   ): void {
     if (!this.decided.length) return;
     let entry: (typeof this.decided)[number] | null = null;
@@ -3978,9 +3990,11 @@ export const stripReach = {
       ),
     );
     if (goesWhole) return;
+    const reach = flowReach(box);
     const need = Math.max(
       0,
-      flowReach(box) - (container.contentY + entry.from),
+      acrossBreaks(reach, geometry, geometry.base ?? geometry, true) -
+        (container.contentY + entry.from),
     );
     this.reached.set(entry, Math.max(this.reached.get(entry) ?? 0, need));
   },
@@ -4653,6 +4667,14 @@ export interface ColumnGeometry {
   /** Which of the container's rows a column is in (`COLUMN_BOXES`), and
    *  which of that row's columns it is. */
   rowAt?(column: number): [row: number, column: number];
+  /** The columns themselves, where these are them as a box broken over them
+   *  holds them (`heldStrip`). */
+  base?: ColumnGeometry;
+}
+
+/** Whether two geometries are of the same columns (`ColumnGeometry.base`). */
+export function sameColumns(a: ColumnGeometry, b: ColumnGeometry): boolean {
+  return (a.base ?? a) === (b.base ?? b);
 }
 
 /** Move where a multicol container's columns are with it, down by `dy`:
@@ -4874,7 +4896,14 @@ export function setStripPlace(
  *  box it is from, in the strip, before columns moved it (`place`). */
 const STRIP_STATIC = new WeakMap<
   Box,
-  { x: number; y: number; right: number }
+  {
+    x: number;
+    y: number;
+    right: number;
+    /** The column the position is in, and how far that moved it. */
+    column?: number;
+    dy?: number;
+  }
 >();
 
 /** Forget where columns had an out-of-flow box's static position, as a
@@ -4910,8 +4939,7 @@ export function stripOf(box: Box): {
 } | null {
   let place: StripPlace | null = null;
   let placed: Box | null = null;
-  // the nearest multicol container strictly above, and the nearest box
-  // between that the columns moved, the box itself among them
+  // the nearest multicol container strictly above
   let geometry: ColumnGeometry | null = null;
   for (let at: Box | null = box; at; at = at.parent) {
     // a spanner, and what is in it, is across the columns and in none
@@ -4923,16 +4951,23 @@ export function stripOf(box: Box): {
         break;
       }
     }
-    if (!place) {
-      const p = STRIP.get(at);
-      if (p) {
-        place = p;
-        placed = at;
-      }
-    }
   }
   if (!geometry) return null;
-  if (!place || place.geometry !== geometry) {
+  // and the nearest box between that its columns moved, the box itself
+  // among them: a place an earlier layout's columns gave one is none of
+  // theirs
+  for (
+    let at: Box | null = box;
+    at && at !== geometry.container && !place;
+    at = at.parent
+  ) {
+    const p = STRIP.get(at);
+    if (!p || !sameColumns(p.geometry, geometry)) continue;
+    place = p;
+    placed = at;
+    geometry = p.geometry;
+  }
+  if (!place) {
     return {
       geometry,
       x: box.x,
@@ -4951,9 +4986,177 @@ export function stripOf(box: Box): {
   };
 }
 
+/** Where a geometry's column starts down the strip, past the last the flow
+ *  came to too. */
+function topIn({ tops, height }: ColumnGeometry, c: number): number {
+  const n = tops.length;
+  return c < n ? tops[c] : tops[n - 1] + (c - n + 1) * height;
+}
+
+/** The column a place down a strip is in: where what starts there is, or
+ *  what ends there. */
+function columnIn(g: ColumnGeometry, y: number, end = false): number {
+  const slack = end ? -EPS : EPS;
+  let c = 0;
+  while (c + 1 < MOST_COLUMNS && topIn(g, c + 1) <= y + slack) c += 1;
+  return c;
+}
+
+/** Where a place down the strip of one geometry is down that of another of
+ *  the same columns (`heldStrip`): the same place on the page. */
+export function acrossBreaks(
+  y: number,
+  from: ColumnGeometry,
+  to: ColumnGeometry,
+  end = false,
+): number {
+  if (from === to) return y;
+  const c = columnIn(from, y, end);
+  return y + from.dy(c) - to.dy(c);
+}
+
+/**
+ * Where a box broken over columns is down their strip as what is positioned
+ * in it is placed in it: as tall as its pieces are together, and each column
+ * down the strip from as far into the box as the pieces before it came to
+ * (CSS Fragmentation 3, 4.1: the containing block is all of the box's
+ * fragments one after another). The strip itself is the flow with no breaks
+ * in it, and a break that pushes a box on to the next column leaves room at
+ * the foot of the one before, which the box's piece there takes in: `top:
+ * 20px` in a box whose first child is 20px tall and whose second went on to
+ * the next column is under the first, as in every engine, where the strip
+ * has the second there (WPT's css-break/flexbox/multi-line-row-flex-
+ * fragmentation-018). The strip as it is where no break left any.
+ */
+export function heldStrip(
+  box: Box,
+  strip: NonNullable<ReturnType<typeof stripOf>>,
+): NonNullable<ReturnType<typeof stripOf>> {
+  const g = strip.geometry;
+  const pieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
+  // rows of columns a spanner parts are of heights of their own, and a piece
+  // whose edges are cloned is a box of its own
+  if (!pieces || pieces.length < 2 || pieces[0].cloned || (g.ends && !g.base)) {
+    return strip;
+  }
+  // the column of the first piece, which it was moved across to
+  let first = columnIn(g, strip.y);
+  const across = pieces[0].x - strip.x;
+  for (let c = first; c >= 0; c -= 1) {
+    if (Math.abs(g.dx(c) - across) <= EPS) {
+      first = c;
+      break;
+    }
+  }
+  const last = first + pieces.length - 1;
+  const tops: number[] = [];
+  const ends: number[] = [];
+  for (let c = 0; c <= first; c += 1) tops.push(topIn(g, c));
+  let y = strip.y;
+  let moved = false;
+  for (let i = 1; i < pieces.length; i += 1) {
+    y += pieces[i - 1].height;
+    tops.push(y);
+    if (Math.abs(y - topIn(g, first + i)) > EPS) moved = true;
+  }
+  const height = y + pieces[pieces.length - 1].height - strip.y;
+  if (!moved) {
+    if (Math.abs(height - strip.height) <= EPS) return strip;
+    return { ...strip, height };
+  }
+  for (let c = 0; c <= last; c += 1) {
+    ends.push(c >= first && c < last ? tops[c + 1] : tops[c] + g.height);
+  }
+  const held: ColumnGeometry = {
+    container: g.container,
+    base: g.base ?? g,
+    tops,
+    ends,
+    height: g.height,
+    dx: g.dx,
+    dy: (c) => (c <= first ? g.dy(c) : g.dy(c) + topIn(g, c) - topIn(held, c)),
+  };
+  return { ...strip, geometry: held, height };
+}
+
+/**
+ * Note where the strip had each box a frame holds in the columns of a
+ * multicol container, before the frame is put back across (`reflectFrame`),
+ * or a container holds, before the columns about it cut its rows
+ * (`setNested`), and answer what keeps those places after it: neither moves
+ * a box in the strip, and a place is kept as how far the box is from it
+ * (`StripPlace`). Of `box` itself too where `inside` is the
+ * columns it is in. What is out of the flow is placed after the frame, and
+ * is in none yet.
+ */
+export function noteStrips(box: Box, inside?: ColumnGeometry): () => void {
+  const noted: {
+    box: Box;
+    geometry: ColumnGeometry;
+    x: number;
+    from: number;
+    width: number;
+    height: number;
+  }[] = [];
+  const note = (at: Box): void => {
+    const strip = stripOf(at);
+    if (!strip) return;
+    const { geometry, width, height } = strip;
+    noted.push({
+      box: at,
+      geometry,
+      x: strip.x,
+      from: strip.y - geometry.tops[0],
+      width,
+      height,
+    });
+  };
+  // and each line, which an inline box's fragments are read from
+  // (`stripShiftOf`)
+  const lines: [LineBox, ColumnGeometry, number, number][] = [];
+  if (inside) note(box);
+  const stack: [Box, ColumnGeometry | null][] = [[box, inside ?? null]];
+  while (stack.length) {
+    const [at, held] = stack.pop()!;
+    const columns = GEOMETRY.get(at) ?? held;
+    for (const line of (columns && at.lines) || []) {
+      const moved = LINE_SHIFTS.get(line);
+      lines.push([
+        line,
+        columns!,
+        line.x - (moved?.dx ?? 0),
+        line.y - (moved?.dy ?? 0) - columns!.tops[0],
+      ]);
+    }
+    for (const child of at.children) {
+      if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
+        continue;
+      }
+      if (columns) note(child);
+      stack.push([child, columns]);
+    }
+  }
+  return () => {
+    for (const { box: at, geometry, x, from, width, height } of noted) {
+      const dx = at.x - x;
+      const dy = at.y - (geometry.tops[0] + from);
+      STRIP.set(at, { geometry, dx, dy, width, height });
+    }
+    for (const [line, geometry, x, from] of lines) {
+      const dy = line.y - (geometry.tops[0] + from);
+      LINE_SHIFTS.set(line, { dx: line.x - x, dy });
+    }
+  };
+}
+
 /** Where a box's static position is in the strip (`stripOf`), from the
  *  box it is from: its corner there, and the position from it. */
-export function stripStatic(box: Box): {
+export function stripStatic(
+  box: Box,
+  /** The columns it is wanted down the strip of, where that is another
+   *  than the box's own (`heldStrip`). */
+  into?: ColumnGeometry,
+): {
   fromX: number;
   fromY: number;
   x: number;
@@ -4966,7 +5169,13 @@ export function stripStatic(box: Box): {
   const kept = STRIP_STATIC.get(box);
   if (!from) return null;
   const o = kept ?? at;
-  return { fromX: from.x, fromY: from.y, x: o.x, y: o.y, right: o.right };
+  const g = from.geometry;
+  let y = o.y;
+  if (into && into !== g) {
+    const c = kept?.column ?? columnIn(g, from.y);
+    y += (kept?.dy ?? g.dy(c)) - into.dy(c);
+  }
+  return { fromX: from.x, fromY: from.y, x: o.x, y, right: o.right };
 }
 
 /**
@@ -4975,7 +5184,8 @@ export function stripStatic(box: Box): {
  * it fits there, and otherwise cut where each column ends, its pieces kept
  * beside it as a block's are (`COLUMN_PIECES`). Its strip place is kept for
  * what is positioned against it, and for an anchor reference to it.
- * `move` moves it, and what it holds, but for `stays`.
+ * `move` moves it, and what it holds, but for `stays`. Answers how much
+ * taller a box its content sizes is for what a break in it pushed on.
  */
 /**
  * A column that holds only what is positioned holds something, which the
@@ -5043,15 +5253,16 @@ export function cutIntoColumns(
    *  that box ends in, clipped there, and goes into none after (WPT's
    *  css-break/overflow-clip-014). */
   clip = Infinity,
-  /** Where down the strip what the box holds is overflow, which no break
-   *  falls inside of where it cannot break: the end of the box, or of its
-   *  containing block where that is sooner (`overflowAt`). */
+  /** Where down the strip the box of a height of its own ends that this
+   *  is the first content of, or its containing block (`overflowAt`):
+   *  where that is in the column this starts in, so is what cannot break
+   *  first in it, however far it hangs out (`Unit.pinned`). */
   overflow = Infinity,
-): void {
+): number {
   const { tops, height, ends } = geometry;
   // its place is kept in the columns of every row
   const all = geometry.all ?? geometry;
-  if (!(height >= 1)) return;
+  if (!(height >= 1)) return 0;
   // a point past the clip is taken for one just above it
   const held = (y: number): number => Math.min(y, clip - 2 * EPS);
   const topOf = (c: number) =>
@@ -5062,12 +5273,18 @@ export function cutIntoColumns(
     ends && c < ends.length ? ends[c] : topOf(c) + height;
   let c = 0;
   while (c + 1 < MOST_COLUMNS && topOf(c + 1) <= held(box.y) + EPS) c += 1;
-  // a box of no height where a column ends stays in it, as Blink keeps
-  // one at the end of a row of columns a spanner ends rather than in the
-  // row after it
-  if (c > 0 && !(box.height > 0) && Math.abs(endOf(c - 1) - box.y) <= EPS) {
+  // a box of no height where a column of the flow's ends stays in it, as
+  // Blink keeps one, and one where a column only it has would end is at the
+  // next one's top (WPT's css-break/out-of-flow-in-multicolumn-024)
+  if (
+    c > 0 &&
+    c <= tops.length &&
+    !(box.height > 0) &&
+    Math.abs(endOf(c - 1) - box.y) <= EPS
+  ) {
     c -= 1;
-  }
+    AT_FOOT.add(box);
+  } else AT_FOOT.delete(box);
   const was = { x: box.x, y: box.y, width: box.width, height: box.height };
   // moved whole only where all it holds in its flow is in the column too:
   // a box short enough for one, whose content runs on past it, is cut by
@@ -5103,7 +5320,7 @@ export function cutIntoColumns(
     if (box.outOfFlow && !clippedWithin(box, geometry.container)) {
       holdColumns(geometry, c);
     }
-    return;
+    return 0;
   }
   const pieces: ColumnPiece[] = [];
   let x1 = Infinity;
@@ -5157,7 +5374,7 @@ export function cutIntoColumns(
       tops.length < MOST_COLUMNS &&
       topOf(tops.length) < Math.min(reach, clip) - EPS
     );
-    moveNested(box, { tops, dx: geometry.dx, dy: geometry.dy });
+    setNested(box, { tops, dx: geometry.dx, dy: geometry.dy });
   }
   // what it holds cut as it is, each piece in the column it reaches down
   // the strip: its in-flow boxes, and its lines a line at a time (what is
@@ -5180,84 +5397,74 @@ export function cutIntoColumns(
     COLUMN_LINES.add(lines);
     rowsIn(lines, (line) => columnOf.get(line));
   }
-  // what of it is past the box's own height, or its containing block's, is
-  // overflow, which no break falls inside of where it cannot break: a box
-  // that cannot break and
-  // starts in a column stays in it whole, hanging out of it, and what
-  // comes after it starts at the next column's top, as Blink fragments the
-  // overflow of a box whose block size it is in (WPT's css-break/
-  // tall-content-inside-constrained-block-003 to -007)
-  const ownEnd = Math.min(was.y + was.height, overflow);
+  // what cannot break and does not fit in what is left of its column goes on
+  // whole at the next column's top, pushing what comes after it, and hangs
+  // out of that column where it is taller; and what comes after it starts
+  // the one after (CSS Fragmentation 3, 4.1; WPT's css-break/
+  // out-of-flow-in-multicolumn-012). But what is first in a box of a height
+  // of its own that ends in the column stays there, as in the flow (WPT's
+  // css-break/tall-content-inside-constrained-block-003 to -007)
+  const pin = Math.min(
+    overflow,
+    constrained(box) ? was.y + was.height : Infinity,
+  );
+  const pinned = pin <= endOf(c) + EPS;
+  let led = false;
   let lift = 0;
   for (const child of nested ? [] : box.children) {
     if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
       continue;
     }
-    if (lift > EPS) move(child, 0, -lift);
+    if (Math.abs(lift) > EPS) move(child, 0, -lift);
     // one whose rows these columns cut breaks at each column's foot
-    const cut = NESTED_ROWS.has(child);
-    if (
-      !cut &&
-      whole(child) &&
-      child.height > 0 &&
-      child.y + child.height > ownEnd + EPS
-    ) {
+    if (whole(child) && child.height > 0 && !NESTED_ROWS.has(child)) {
       let k = 0;
       while (k + 1 < MOST_COLUMNS && topOf(k + 1) <= held(child.y) + EPS) {
         k += 1;
       }
-      const end = endOf(k);
-      if (child.y + child.height > end + EPS && child.y < end - EPS) {
-        if (columned.any) forgetPieces(child);
-        const dx = geometry.dx(k);
-        const dy = geometry.dy(k);
-        STRIP.set(child, {
-          geometry: all,
-          dx,
-          dy,
-          width: child.width,
-          height: child.height,
-        });
-        lift += child.y + child.height - end;
-        if (dx || dy) move(child, dx, dy);
-        continue;
-      }
-    } else if (
-      !cut &&
-      (whole(child) || child.style.breakInside === 'avoid') &&
-      child.height > 0
-    ) {
-      // and one inside it that a column's foot would cut goes on whole at
-      // the next column's top, where it fits one, pushing what comes after
-      // it and growing a box whose content sets its height (WPT's
-      // css-break/out-of-flow-in-multicolumn-012)
-      let k = 0;
-      while (k + 1 < MOST_COLUMNS && topOf(k + 1) <= held(child.y) + EPS) {
-        k += 1;
-      }
-      const end = endOf(k);
-      if (
-        child.y > topOf(k) + EPS &&
-        child.y + child.height > end + EPS &&
-        child.height <= end - topOf(k) + EPS
-      ) {
-        const push = end - child.y;
-        move(child, 0, push);
-        lift -= push;
+      if (child.y + child.height > endOf(k) + EPS && child.y < endOf(k) - EPS) {
+        // `break-inside: avoid` keeps whole only what fits a column
+        const lone = whole(child, false) && !sliceable(child);
+        if (
+          child.y > topOf(k) + EPS &&
+          (led || !pinned) &&
+          (lone || child.height <= endOf(k + 1) - topOf(k + 1) + EPS)
+        ) {
+          const push = topOf(k + 1) - child.y;
+          move(child, 0, push);
+          lift -= push;
+          k += 1;
+        }
+        const end = endOf(k);
+        if (lone && child.y + child.height > end + EPS) {
+          if (columned.any) forgetPieces(child);
+          const dx = geometry.dx(k);
+          const dy = geometry.dy(k);
+          STRIP.set(child, {
+            geometry: all,
+            dx,
+            dy,
+            width: child.width,
+            height: child.height,
+          });
+          lift += child.y + child.height - end;
+          if (dx || dy) move(child, dx, dy);
+          led = true;
+          continue;
+        }
       }
     }
-    cutIntoColumns(child, geometry, move, clip);
+    lift -= cutIntoColumns(child, geometry, move, clip, led ? Infinity : pin);
+    if (child.height > 0) led = true;
   }
   // and a box whose content sets its height ends where its content does,
   // which what hung out of its columns lifted (WPT's css-break/
   // tall-content-inside-constrained-block-004)
-  if (
-    Math.abs(lift) > EPS &&
-    box.style.height === AUTO &&
-    !box.style.heightSize
-  ) {
-    cutAt(Math.max(0, was.height - lift));
-  }
+  const grown =
+    Math.abs(lift) > EPS && box.style.height === AUTO && !box.style.heightSize
+      ? Math.max(-was.height, -lift)
+      : 0;
+  if (grown) cutAt(was.height + grown);
   COLUMN_PIECES.set(box, pieces);
   columned.any = true;
   forgetOwnLayout(box);
@@ -5302,8 +5509,9 @@ export function cutIntoColumns(
     dx: x1 - was.x,
     dy: y1 - was.y,
     width: was.width,
-    height: was.height,
+    height: was.height + grown,
   });
+  return grown;
 }
 
 interface Placing {
@@ -5499,6 +5707,18 @@ function moveNested(box: Box, to: Moving): void {
   }
 }
 
+/** Move what a multicol container in the columns holds to them
+ *  (`moveNested`), each box where the container's own strip had it still
+ *  (`noteStrips`): what is positioned in it is laid out against that strip
+ *  after this. Left as they were, a block the container's rows broke over two
+ *  outer columns was taken to start as far up the strip as its piece in the
+ *  second is up the page (WPT's css-multicol/getclientrects-003). */
+function setNested(box: Box, to: Moving): void {
+  const restate = noteStrips(box);
+  moveNested(box, to);
+  restate();
+}
+
 /** Cut a box with nothing in it at each column top down the strip it runs
  *  on past (`moveNested`). */
 function cutAtTops(child: Box, tops: number[]): void {
@@ -5569,6 +5789,10 @@ function startsIn(y: number, tops: number[]): number {
 /** What moves a box by the column of the strip it is in. */
 type Moving = Pick<Placing, 'tops' | 'dx' | 'dy'>;
 
+/** The boxes of no height `cutIntoColumns` left at the foot of a column: where
+ *  the next one's top is as far down the strip, they are not in it. */
+const AT_FOOT = new WeakSet<Box>();
+
 /** Move a box, or each of its pieces, by the column it is in, and not
  *  what it holds (`moveNested`). */
 function moveOne(child: Box, to: Moving): void {
@@ -5595,7 +5819,7 @@ function moveOne(child: Box, to: Moving): void {
       child.width = x2 - x1;
       child.height = y2 - y1;
     } else {
-      const c = at(child.y);
+      const c = at(AT_FOOT.has(child) ? child.y - 2 * EPS : child.y);
       child.x += to.dx(c);
       child.y += to.dy(c);
       if (child.marker) {
@@ -5616,7 +5840,10 @@ function moveOne(child: Box, to: Moving): void {
  * around that one whose rows its columns cut.
  */
 export function intoOuterColumns(box: Box, geometry: ColumnGeometry): void {
+  if (!ROWS_CUT.has(geometry.container)) return;
+  const restate = noteStrips(box, geometry);
   outerColumnsFrom(box, geometry.container);
+  restate();
 }
 
 /**
@@ -5792,6 +6019,29 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     ? ((lane ? to.lanes?.get(span[1])?.last : undefined) ??
       (span[1].ends ?? span[1].group).last)
     : to.tops.length - 1;
+  // a flex or grid item of a height of its own that ends in the column it
+  // starts in, whose content runs on past the column: that is overflow,
+  // broken on its own account in the columns after, as what overflows an
+  // out-of-flow box is (`cutIntoColumns`; WPT's css-break/flexbox/
+  // multi-line-row-flex-fragmentation-041.tentative)
+  if (
+    span &&
+    span[0] !== span[1] &&
+    span[1].below !== undefined &&
+    !span[1].stays &&
+    box.kind === 'block' &&
+    box.parent?.kind === 'flex' &&
+    constrained(box) &&
+    !to.holds?.size &&
+    box.y + box.height <= to.room(first) + EPS &&
+    flowReach(box) > to.room(first) + EPS &&
+    Math.abs((to.tops[first] ?? NaN) - to.geometry.tops[first]) <= EPS
+  ) {
+    cutIntoColumns(box, to.geometry, (b, dx, dy) =>
+      moveTo(b, b.x + dx, b.y + dy),
+    );
+    return;
+  }
   // a box that goes whole is in one column, though a row of boxes side by
   // side it overlaps is broken across more
   if (
@@ -5974,7 +6224,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     // itself, which what it holds was moved without
     // — or a multicol container whose rows these columns cut, whose content
     // runs on past the column: what it holds by the column each is in
-    if (nested) moveNested(box, beyond(to, flowReach(box)));
+    if (nested) setNested(box, beyond(to, flowReach(box)));
     STRIP.set(box, {
       geometry: to.geometry,
       dx: to.dx(first),
@@ -6237,13 +6487,19 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     box.y = y1;
     box.width = x2 - x1;
     box.height = y2 - y1;
-    if (nested) moveNested(box, beyond(to, flowReach(box)));
+    if (nested) setNested(box, beyond(to, flowReach(box)));
     const repeat = gathered.repeats?.get(box);
     if (repeat) noteRepeated(box, pieces, repeat);
   }
   for (const [child, c] of asides) {
     const at = child.staticPosition!;
-    STRIP_STATIC.set(child, { x: at.x, y: at.y, right: at.right });
+    STRIP_STATIC.set(child, {
+      x: at.x,
+      y: at.y,
+      right: at.right,
+      column: c,
+      dy: inner.dy(c),
+    });
     const width = at.right - at.x;
     at.x = was.x + at.x + inner.dx(c) - box.x;
     at.right = at.x + width;
