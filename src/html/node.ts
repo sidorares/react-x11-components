@@ -882,7 +882,13 @@ import { CanvasText } from './canvas-text.js';
 import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
 import { encodingOf } from './encoding.js';
-import { corsKeyed, corsOfKey, resolveUrl, UrlResolver } from './url.js';
+import {
+  CORS_MARK,
+  corsKeyed,
+  corsOfKey,
+  resolveUrl,
+  UrlResolver,
+} from './url.js';
 import {
   EARLY_HINT_LINKS,
   LINK_HEADER_ATTRIBUTES,
@@ -2069,13 +2075,14 @@ export class HtmlViewNode extends Node {
     pseudo: string,
   ): ComputedStyle | typeof UNRENDERED | null => {
     const tree = this._tree;
-    if (!tree) return UNRENDERED;
+    if (!tree) return this._shownBefore(el, pseudo);
     // a container query answered from a layout styles an element again in
     // the one update, which is one style change event: what it changes from
     // is what the document drew before the update, and nothing where it
     // drew none of it (WPT's container-queries/transition-scrollbars)
     const began = this._beganWith;
-    if (began && (began === 'nothing' || !began.has(el))) return UNRENDERED;
+    if (began === 'nothing') return this._shownBefore(el, pseudo);
+    if (began && !began.has(el)) return UNRENDERED;
     // one new to the tree had no style before whatever the sheets did
     const kept = (began && pseudo === '' ? began : tree.styles).get(el)?.style;
     if (!kept) return UNRENDERED;
@@ -2791,6 +2798,47 @@ export class HtmlViewNode extends Node {
   /** How many views no window draws were made (`viewlessOf`): a test holds
    *  a page of frames nothing reads to none. */
   static viewlessMade = 0;
+
+  /** The views no window draws that a page's script read the document in
+   *  before this one was mounted, the first and the last (`startsFrom`). */
+  private _standIns: readonly HtmlViewNode[] = [];
+
+  /**
+   * The document was read before this view of it was mounted, in views no
+   * window draws (`viewlessOf`): what those reads computed is what a change
+   * since is a change from, so its transitions run from there (CSS
+   * Transitions 1, 3, the before-change style). Its first build, which would
+   * find each element new, asks them.
+   */
+  startsFrom(views: readonly HtmlViewNode[]): void {
+    if (!this._tree) this._standIns = views;
+  }
+
+  /** The style an element had in the views that stood in for this one, for
+   *  its first build: the first's that styled it, since what a later one
+   *  read may be the end of a transition none of them runs. None where the
+   *  sheets read otherwise since, as for a view of its own that sheets came
+   *  to (`_sheetsCame`). */
+  private _shownBefore(
+    el: Element,
+    pseudo: string,
+  ): ComputedStyle | typeof UNRENDERED | null {
+    const now = this._sheetsRead;
+    for (const view of this._standIns) {
+      const then = view._sheetsRead;
+      if (
+        !view._tree?.styles.has(el) ||
+        !now ||
+        !then ||
+        now.texts.length !== then.texts.length ||
+        now.texts.some((text, i) => text !== then.texts[i])
+      ) {
+        continue;
+      }
+      return view._previousStyle(el, pseudo);
+    }
+    return UNRENDERED;
+  }
 
   /**
    * A view of `document` that no window draws, for what a page's script
@@ -4628,6 +4676,12 @@ export class HtmlViewNode extends Node {
         }
       }
     }
+    // and what chooses its source keeps the base there is as it is met
+    for (const el of facts.pictures) {
+      if (!this._asked.has(el) && !this._choosesFrom.has(el)) {
+        this._noteChoosesFrom(el);
+      }
+    }
     // what the document's response preloads goes first, as it came before
     // anything the markup names (`_headerLinks`)
     for (const el of [...this._headerLinks(), ...facts.resources]) {
@@ -4974,7 +5028,11 @@ export class HtmlViewNode extends Node {
       // `_update` chooses for it now, whatever it was due out of the document
       this._imagesDue.delete(el);
       this._imagesOwed.add(el);
-      void Promise.resolve().then(() => this._images.settle(el));
+      this._choosesFrom.delete(el);
+      void Promise.resolve().then(() => {
+        this._images.settle(el);
+        if (!this._asked.has(el)) this._noteChoosesFrom(el);
+      });
       return;
     }
     // what the store has is there as it is asked for
@@ -5069,6 +5127,34 @@ export class HtmlViewNode extends Node {
     { url: string; key: string; waits: boolean }
   >();
 
+  /**
+   * The base each image that chooses its source is to resolve its first
+   * choice against: the document's as HTML would have chosen, at the end of
+   * the task that put it in, where `_update` chooses once there is a viewport
+   * to choose for. A script may have moved the `<base>` in between.
+   */
+  private _choosesFrom = new WeakMap<Element, string>();
+
+  private _noteChoosesFrom(el: Element): void {
+    const base = this._urls.base;
+    if (base && (this._props().scripting ?? false)) {
+      this._choosesFrom.set(el, base);
+    }
+  }
+
+  /** Where the store keeps the first URL an element chose, resolved against
+   *  the base it was met under, or as it resolves now. */
+  private _firstKey(el: Element, url: string): string {
+    const base = this._choosesFrom.get(el);
+    this._choosesFrom.delete(el);
+    if (!base || base === this._urls.base) return this._resources.keyOf(url);
+    const mark = url.indexOf(CORS_MARK);
+    const end = mark < 0 ? url.length : mark;
+    return (
+      resolveUrl(url.slice(0, end), base, this._urls.encoding) + url.slice(end)
+    );
+  }
+
   /** Whether an image waits for `url` still, its request not made. */
   private _waits(el: Element, url: string): boolean {
     const asked = this._asked.get(el);
@@ -5136,7 +5222,7 @@ export class HtmlViewNode extends Node {
       asked = {
         url,
         // with no base there is nothing to keep it by: the host's to resolve
-        key: this._urls.base ? this._resources.keyOf(url) : url,
+        key: this._urls.base ? this._firstKey(el, url) : url,
         waits: this._resources.state(url) !== 'ready',
       };
       this._asked.set(el, asked);

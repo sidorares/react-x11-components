@@ -43433,6 +43433,9 @@ export function installDom(
     number,
     {
       fn: Any;
+      /** A string's initiating script, by the number the engine knows it
+       *  by, or 0 (`ScriptEngine.initiatorAt`). */
+      from: number;
       args: Any[];
       repeat: boolean;
       level: number;
@@ -43475,6 +43478,7 @@ export function installDom(
     if (level > 5 && timeout < 4) timeout = 4;
     timers.set(id, {
       fn,
+      from: page && typeof fn !== 'function' ? call('initiator') : 0,
       args,
       repeat,
       level,
@@ -76558,7 +76562,14 @@ export function installDom(
     // (HTML 8.1.3.2, "create a classic script")
     else {
       try {
-        NativeEval(str(timer.fn));
+        // as the script that set it, whose base URL and nonce an `import()`
+        // in it has (HTML 8.6, step 9.7)
+        if (!timer.from) NativeEval(str(timer.fn));
+        else if (call('runString', str(timer.fn), timer.from) === 'threw') {
+          const thrown = G.__thrown;
+          G.__thrown = undefined;
+          throw thrown;
+        }
       } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
         report(error, true);
