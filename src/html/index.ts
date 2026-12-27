@@ -2390,6 +2390,8 @@ export function makeHtmlHandle(
     seekAnimation: (key, currentTime, paused, overrides) =>
       nodeRef.current?.seekAnimation(key, currentTime, paused, overrides),
     timeAnimation: (key, timing) => nodeRef.current?.timeAnimation(key, timing),
+    effectAnimation: (key, effect) =>
+      nodeRef.current?.effectAnimation(key, effect),
     rangeAnimation: (key, end, edge) =>
       nodeRef.current?.rangeAnimation(key, end, edge),
     timelineAnimation: (key, kind, el, axis) =>

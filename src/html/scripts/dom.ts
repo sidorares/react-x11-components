@@ -7264,6 +7264,9 @@ export function installDom(
     _iterationComposite = 'replace';
     /** How its values composite onto what is under them (Web Animations
      *  1, 5.4.4), an enumeration whose other values are ignored. */
+    /** Whether a page set `composite`, which stands over a CSS
+     *  animation's `animation-composition`. */
+    _ownComposite = false;
     get composite(): string {
       return this._composite;
     }
@@ -7271,6 +7274,7 @@ export function installDom(
       const v = String(value);
       if (v !== 'replace' && v !== 'add' && v !== 'accumulate') return;
       this._composite = v;
+      this._ownComposite = true;
       this._animation?._changed();
     }
     /** Whether its iterations build on each other (4.4.9). */
@@ -7354,6 +7358,9 @@ export function installDom(
     /** The CSS animation it is of, where it is one's: its name and its
      *  pseudo-element's key, by which the host answers its keyframes. */
     _css: { name: string; pseudo: string } | null = null;
+    /** Whether a page set its keyframes (`setKeyframes()`), which stand
+     *  over a CSS animation's `@keyframes` from then on. */
+    _ownFrames = false;
     /** The CSS transition it is of, where it is one's: its run's key, by
      *  which the host answers its two keyframes, and what it answered,
      *  which no later change of the run's can move (a transition turned
@@ -7361,7 +7368,7 @@ export function installDom(
     _transition = 0;
     _transitionFrames: Any[] | null = null;
     getKeyframes(): Any[] {
-      if (this._css) return cssKeyframes(this);
+      if (this._css && !this._ownFrames) return cssKeyframes(this);
       if (this._transition) return transitionKeyframes(this);
       return this._frames.map(serializedFrame).map((f) =>
         f.offset !== null && typeof f.offset === 'object'
@@ -7397,6 +7404,7 @@ export function installDom(
     }
     setKeyframes(keyframes: Any): void {
       this._frames = keyframesOf(keyframes);
+      this._ownFrames = true;
       this._transition = 0;
       this._framesJson = null;
       this._animation?._changed();
@@ -10268,9 +10276,19 @@ export function installDom(
     _following = false;
     _followedAt = -1;
     _followedIn = -1;
-    /** Whether the page replaced its effect or its timeline, which the
-     *  cascade's run cannot follow, so neither does it the cascade. */
+    /** Whether the page replaced its timeline, which the cascade's run
+     *  cannot follow, so neither does it the cascade. */
     _detached = false;
+    /** The element and the pseudo-element whose style runs it, and the
+     *  effect it was made with, whose timing is the style's: a page may
+     *  give it another effect, or another's. */
+    _on: Any = null;
+    _onPseudo: string | null = null;
+    _made: Any = null;
+    /** While a page gives it an effect. */
+    _effectSet = false;
+    /** What of its effect the cascade was last told (`_tellEffect`). */
+    _effectTold = '';
     /** What the cascade last said of its state (`applyCss`). */
     _stateSeen = '';
     /** What it last read of its timing and its range (`refreshCss`); null
@@ -10365,14 +10383,60 @@ export function installDom(
       return super.effect;
     }
     override set effect(v: Any) {
-      this._act(() => {
-        super.effect = v;
-      });
-      // what the cascade runs is no longer what it shows, and it follows
-      // the page from then on (`followStyle`): a play the cascade held for
-      // its paint is the page's to finish
-      this._detached = true;
-      this._ownWaiting();
+      const was = this._effect;
+      this._effectSet = true;
+      try {
+        this._act(() => {
+          super.effect = v;
+        });
+      } finally {
+        this._effectSet = false;
+      }
+      const effect = this._effect;
+      if (effect === was) return;
+      // its timing stands over every longhand from then on, in what is
+      // drawn and in the events it tells (CSS Animations 2, 4.2), and none
+      // is an effect of no length
+      const t = effect?._timing;
+      const time = (d: Any): Any => {
+        const pct = delayPercent(d);
+        return pct === null ? d : { percent: pct };
+      };
+      call(
+        'timeAnimation',
+        this._key,
+        JSON.stringify({
+          duration: t ? t.duration : 0,
+          delay: t ? time(t.delay) : 0,
+          endDelay: t ? time(t.endDelay) : 0,
+          iterations: t ? t.iterations : 1,
+          direction: t ? t.direction : 'normal',
+          fill: !t || t.fill === 'auto' ? 'none' : t.fill,
+        }),
+      );
+    }
+    /** Whether an effect is of the element, and the pseudo-element, whose
+     *  style runs this. */
+    _ownTarget(effect: Any): boolean {
+      return (
+        effect.target === this._on && effect.pseudoElement === this._onPseudo
+      );
+    }
+    /** What the cascade's run draws, told it where it changed: its
+     *  `@keyframes` where the effect is as its style made it, and otherwise
+     *  the page's, or nothing (`HtmlViewNode.effectAnimation`). */
+    _tellEffect(): void {
+      if (!this._made) return;
+      const effect = this._effect;
+      let told = 'null';
+      if (effect === this._made && !effect._ownFrames) told = '';
+      else if (effect && this._ownTarget(effect)) {
+        const n = effect._norm();
+        told = effect._hostEffect(n, n.fill) ?? 'null';
+      }
+      if (told === this._effectTold) return;
+      this._effectTold = told;
+      call('effectAnimation', this._key, told);
     }
     /** A pending play the cascade held for its first paint, handed to its
      *  own pending task, which no cascade will settle now. */
@@ -10500,6 +10564,8 @@ export function installDom(
      *  animations: `getAnimations()` finds it through the cascade. */
     override _changed(): void {
       this._reschedule();
+      this._tellEffect();
+      this._report();
       // what a style did to it, which the cascade did already, and the
       // pending pause or play it began, settled where the cascade has it
       if (this._quiet || this._styleTask) return;
@@ -10523,6 +10589,9 @@ export function installDom(
         this._tellScrolled();
         return;
       }
+      // one still waiting for its paint starts there, whatever effect the
+      // page gave it: no time of it is the page's
+      if (this._effectSet && this._waiting) return;
       const time = this.currentTime;
       if (typeof time === 'number') {
         call(
@@ -10578,8 +10647,20 @@ export function installDom(
       if (!this._tryPending()) this._updateFinished(false, false);
     }
     // drawn by the document's cascade, and brought up to date by it; its
-    // `finished` settles at its end, by the timer every animation keeps
-    override _report(): void {}
+    // `finished` settles at its end, by the timer every animation keeps —
+    // but for an effect of another element the page gave it, which is drawn
+    // there as any effect of a script's is
+    override _report(): void {
+      const effect = this._effect;
+      if (this._made && effect?.target && !this._ownTarget(effect)) {
+        super._report();
+        return;
+      }
+      if (!this._toldTo) return;
+      call('animation', this._toldTo._id, this._hostId, null, null);
+      this._toldTo = null;
+      this._told = '';
+    }
     override _watch(): void {}
   }
   /** What of an effect's timing a page's `updateTiming()` may set over a
@@ -10664,14 +10745,14 @@ export function installDom(
    *  styles stand now, which a page may have changed since
    *  `getAnimations()` listed it (`KeyframeEffect.getTiming`). */
   const refreshCssTiming = (effect: Any): void => {
-    const a = effect._animation;
-    const target = effect._target;
+    const a = effect?._animation;
+    const target = a?._on;
     if (!(a instanceof CSSAnimation) || !target?._id) return;
     const raw = call('cssAnimations', target._id, false);
     const list: Any[] = typeof raw === 'string' && raw ? JSON.parse(raw) : [];
     const info = list.find((i: Any) => i.key === a._key);
     if (!info) return;
-    effect._timing = cssTimingOf(info, effect);
+    if (effect === a._made) effect._timing = cssTimingOf(info, effect);
     a._rangeStart = rangeEdgeOf(info.rangeStart, false);
     a._rangeEnd = rangeEdgeOf(info.rangeEnd, true);
     a._cssSeen = cssSeenOf(info);
@@ -10726,7 +10807,11 @@ export function installDom(
    *  style and as its object holds it, where both are the one start. */
   const SAME_START_MS = 50;
   const applyCssInfo = (a: Any, info: Any): void => {
-    a._effect._timing = cssTimingOf(info, a._effect);
+    // an effect the page gave it has a timing of its own
+    if (a._effect === a._made) {
+      a._effect._timing = cssTimingOf(info, a._effect);
+      if (!a._effect._ownComposite) a._effect._composite = info.composite;
+    }
     a._rangeStart = rangeEdgeOf(info.rangeStart, false);
     a._rangeEnd = rangeEdgeOf(info.rangeEnd, true);
     a._cssSeen = cssSeenOf(info);
@@ -10865,7 +10950,7 @@ export function installDom(
    * removal, which cancels it as `cancel()` does — is its own at once.
    */
   const followStyle = (a: Any): void => {
-    const target = a._effect?._target;
+    const target = a._on;
     if (!target?._id || a._following || a._detached) return;
     // once for as long as nothing has changed since: the methods ask their
     // own play state as they go
@@ -10903,7 +10988,7 @@ export function installDom(
     const doc = target || document;
     if (!(doc instanceof Document)) return;
     for (const [key, a] of [...objects]) {
-      const on = a._effect?._target;
+      const on = a._on ?? a._effect?._target;
       if (!keys.has(key) && (on?.ownerDocument ?? document) === doc) {
         objects.delete(key);
       }
@@ -10949,6 +11034,9 @@ export function installDom(
           pseudo: String(info.pseudo || '').replace(/^:+/, ''),
         };
         a = new CSSAnimation(effect, cssTimelineOf(info.timeline, el));
+        a._on = el;
+        a._onPseudo = effect.pseudoElement;
+        a._made = effect;
         a._name = info.name;
         a._key = info.key;
         cssAnimationObjects.set(info.key, a);

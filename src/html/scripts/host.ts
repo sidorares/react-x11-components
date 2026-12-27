@@ -1375,6 +1375,9 @@ export interface HandleInternals {
   /** And its timing, as a page's `updateTiming()` set it on its effect: a
    *  JSON object of what it set (`HtmlViewNode.timeAnimation`). */
   timeAnimation(key: number, timing: string): void;
+  /** And its effect, as a page gave it another or set its keyframes
+   *  (`HtmlViewNode.effectAnimation`). */
+  effectAnimation(key: number, effect: string): void;
   /** And an end of its range, as a page's `rangeStart` or `rangeEnd` set
    *  it (`HtmlViewNode.rangeAnimation`). */
   rangeAnimation(key: number, end: boolean, edge: string): void;
@@ -16383,6 +16386,14 @@ export class DomHost {
       'timeAnimation',
       function (op, a, b, c, d) {
         this._cssView(a)?.timeAnimation?.(Number(a), String(b));
+        return null;
+      },
+    ],
+    // and an effect it gave it, or keyframes it set on its own
+    [
+      'effectAnimation',
+      function (op, a, b, c, d) {
+        this._cssView(a)?.effectAnimation?.(Number(a), String(b));
         return null;
       },
     ],

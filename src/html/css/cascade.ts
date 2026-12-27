@@ -17136,7 +17136,7 @@ const INLINE_MOTION =
 
 /** A style's `animation-composition` as a list, from its passive record,
  *  empty where it is all `replace`. */
-function compositionsOf(
+export function compositionsOf(
   style: ComputedStyle,
 ): readonly ('replace' | 'add' | 'accumulate')[] {
   const written = style.passive['animation-composition'];

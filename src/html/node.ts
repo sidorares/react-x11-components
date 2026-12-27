@@ -247,6 +247,7 @@ import {
 import type { SvgUnits } from './css/svg-properties.js';
 import { hasVar } from './css/vars.js';
 import type { UsedBox } from './computed.js';
+import { compositionsOf } from './css/cascade.js';
 import {
   Cascade,
   CHANGES_BELOW,
@@ -341,7 +342,7 @@ import type {
   ViewPlace,
 } from './css/triggers.js';
 import { AUTO, resolve as resolveLen } from './css/values.js';
-import { ScriptAnimations } from './css/scripted.js';
+import { ScriptAnimations, readEffect } from './css/scripted.js';
 import type {
   ComputedStyle,
   ContentSize,
@@ -20248,6 +20249,22 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * A page gave a CSS animation another effect, or set its own effect's
+   * keyframes: `json` is the effect as `readEffect` reads it, `null` for one
+   * that draws nothing here — none, or another element's — and empty for
+   * its `@keyframes` (`AnimationTimeline.effectAnimation`).
+   */
+  effectAnimation(key: number, json: string): void {
+    if (!this._animating()) return;
+    const effect =
+      json && json !== 'null' ? readEffect(json, this._urls.base) : null;
+    this._timeline.now = animationClock.now();
+    if (this._timeline.effectAnimation(key, json ? effect : undefined)) {
+      this._scheduleFrame();
+    }
+  }
+
+  /**
    * A page's `rangeStart` or `rangeEnd` on a CSS animation (CSS Animations
    * 2, 4.2): it stands over that end of its `animation-range` from then on
    * (`AnimationTimeline.rangeAnimation`). `json` is the edge as the page
@@ -26374,6 +26391,7 @@ export class HtmlViewNode extends Node {
       const i = a.index;
       const at = <T>(list: readonly T[]): T => list[i % list.length];
       const timing = overTiming(timingAt(lists, i), a.run.timing);
+      const compositions = compositionsOf(style);
       const ref =
         a.run.timeline ??
         (style.animationTimeline.length
@@ -26451,6 +26469,7 @@ export class HtmlViewNode extends Node {
         direction: timing.direction,
         fill: timing.fill,
         easing: easingText(at(lists.easings)),
+        composite: compositions.length ? at(compositions) : 'replace',
         // held as it is drawn: by its play state or the page, or by a
         // trigger it waits for or that paused it
         paused:
@@ -31877,6 +31896,8 @@ export interface CssAnimationInfo {
   direction: string;
   fill: string;
   easing: string;
+  /** Its `animation-composition`. */
+  composite: 'replace' | 'add' | 'accumulate';
   paused: boolean;
   /** Whether its `animation-play-state` pauses it, whatever the page did,
    *  which a page's object follows as `pause()` and `play()` would. */

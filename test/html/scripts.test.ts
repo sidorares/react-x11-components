@@ -32617,6 +32617,57 @@ test("a page's view timeline places its subject where layout put it, with no tra
   );
 });
 
+test("an effect a page gives a CSS animation is drawn in place of its @keyframes, none draws nothing, and another element's is drawn there", async () => {
+  // CSS Animations 2, 4.2 (WPT's css-animations/CSSAnimation-effect and
+  // clip-path-animation-set-effect): the @keyframes ran on
+  const doc = await hosted(
+    '<style>@keyframes m { from { margin-left: 0px } to { margin-left: 100px } }' +
+      ' div { position: relative } .a { animation: m 100s linear }</style>' +
+      '<div id="a" class="a"></div><div id="b" class="a"></div><div id="c" class="a"></div><div id="d"></div><div id="e" class="a"></div>' +
+      '<p id="out"></p><script>' +
+      'var said = [], by = function (id) { return document.getElementById(id); };' +
+      'function at(id) { var s = getComputedStyle(by(id)); return s.marginLeft + " " + s.left; }' +
+      'function of(id) { var a = by(id).getAnimations()[0]; a.currentTime = 50000; return a; }' +
+      'function left(id, more) { return new KeyframeEffect(by(id), { left: ["0px", "80px"] }, Object.assign({ duration: 100000 }, more)); }' +
+      'var a = of("a"); said.push(at("a")); a.effect = left("a"); said.push(at("a"));' +
+      // through its own easing, and from its own iteration start
+      'a.effect = left("a", { easing: "steps(4, start)", iterationStart: 0.1 }); said.push(at("a"));' +
+      // and what its style says of its timing is no part of it
+      'by("a").style.animationDuration = "60s"; said.push(at("a"), a.effect.getTiming().duration, a.playState);' +
+      'by("a").style.animationPlayState = "paused"; said.push(a.playState);' +
+      'var c = of("c"); c.effect = left("d"); said.push(at("c"), at("d"));' +
+      'c.effect = null; said.push(at("c"), at("d"));' +
+      'by("e").style.animationComposition = "add";' +
+      'var e = of("e"); said.push(e.effect.composite); e.effect.setKeyframes({ left: ["10px", "30px"] }); said.push(at("e"), e.effect.getKeyframes().length);' +
+      'var b = of("b"); by("b").onanimationend = function () { said.push("end"); document.getElementById("out").textContent = said.join("|"); };' +
+      'b.effect = null; said.push(at("b"), b.playState);' +
+      '</script>',
+  );
+  assert.deepEqual(
+    (await settled(doc, 'out', (t) => t !== '')).split('|'),
+    [
+      '50px 0px',
+      '0px 40px',
+      '0px 60px',
+      '0px 60px',
+      '100000',
+      'running',
+      'paused',
+      '0px 0px',
+      '0px 40px',
+      '0px 0px',
+      '0px 0px',
+      'add',
+      '0px 20px',
+      '2',
+      '0px 0px',
+      'finished',
+      'end',
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a named timeline is never one a removed element declared, while the document is still to be built again', async () => {
   const doc = await hosted(
     '<style>@keyframes z { from { z-index: 0 } to { z-index: 100 } }' +
