@@ -26,6 +26,8 @@ import {
 import type { HtmlHandle, HtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { MemoryIndexedDB } from '../../src/html/scripts/idb-memory.js';
+import { defaultStorage } from '../../src/html/storage.js';
 
 const h = React.createElement;
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
@@ -1056,6 +1058,65 @@ Promise.all([register('/reports.js', '/a/'), register('/throws.js', '/b/')])
   assert.equal(await page.text('out'), '/a/ TypeError');
 });
 
+test('a module worker whose script throws is not registered, nor one that waits at a top-level await', async (t) => {
+  // WPT's registration-script-module and update-registration-with-type
+  const module = (code: string): [string, string] => ['text/javascript', code];
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+Promise.all(['fine', 'throws', 'undefined', 'waits'].map(function (name) {
+  return navigator.serviceWorker
+    .register('/' + name + '.js', { scope: '/' + name + '/', type: 'module' })
+    .then(function () { return name; }, function (e) { return e.name; });
+})).then(function (said) {
+  document.getElementById('out').textContent = said.join(' ');
+});
+</script>`,
+      '/fine.js': module('self.x = 1;'),
+      '/throws.js': module(`throw new Error('the script');`),
+      '/undefined.js': module('foo.bar;'),
+      '/waits.js': module('await Promise.resolve(1);'),
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  // only a runtime that tells a module's top-level await is held to it
+  const { SourceTextModule } = (await import('node:vm')) as unknown as {
+    SourceTextModule: { prototype: object };
+  };
+  const tells = 'hasAsyncGraph' in SourceTextModule.prototype;
+  assert.equal(
+    await page.text('out'),
+    `fine TypeError TypeError ${tells ? 'TypeError' : 'waits'}`,
+  );
+});
+
+test('a sandboxed srcdoc frame of no origin has navigator.serviceWorker, and no controller', async (t) => {
+  // WPT's srcdoc-iframe: its address read about:srcdoc, and it had none
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+onmessage = function (e) { document.getElementById('out').textContent = e.data; };
+var frame = document.createElement('iframe');
+frame.sandbox = 'allow-scripts';
+frame.srcdoc = "<script>var said;" +
+  "try { said = navigator.serviceWorker.controller ? 'one' : 'none'; }" +
+  "catch (e) { said = e.name; } parent.postMessage(said, '*');<" + "/script>";
+document.body.append(frame);
+</script>`,
+    },
+    t,
+  );
+  const page = await show(
+    site.url('/page'),
+    new HtmlNetwork({}),
+    new HtmlServiceWorkers(),
+  );
+  assert.equal(await page.text('out'), 'none');
+});
+
 test("a worker is held to the Content Security Policy its script's response said, which its registry keeps and starts it with", async (t) => {
   const site = await serve(
     {
@@ -1376,6 +1437,53 @@ test('a hard reload asks past the worker, and what it brings is uncontrolled', a
   );
   const hard = await show(site.url('/page'), network, keeper);
   assert.equal(await hard.text('out'), 'free');
+});
+
+test("a service worker's databases are the page's, where the host keeps any past the document", async (t) => {
+  // WPT's service-workers/indexeddb: the page reads what its worker put
+  const site = await serve(
+    {
+      '/': `<!doctype html><p id="out"></p><script>
+        navigator.serviceWorker.register('/sw.js').then(function (r) {
+          return navigator.serviceWorker.ready;
+        }).then(function (r) {
+          navigator.serviceWorker.onmessage = function (e) {
+            var open = indexedDB.open('db');
+            open.onsuccess = function () {
+              var get = open.result.transaction('s').objectStore('s').get('k');
+              get.onsuccess = function () {
+                document.getElementById('out').textContent = e.data + ' ' + get.result;
+              };
+            };
+          };
+          r.active.postMessage('go');
+        });
+      </script>`,
+      '/sw.js': `onmessage = function (e) {
+        e.waitUntil(new Promise(function (resolve) {
+          var open = indexedDB.open('db');
+          open.onupgradeneeded = function () { open.result.createObjectStore('s'); };
+          open.onsuccess = function () {
+            var tx = open.result.transaction('s', 'readwrite');
+            tx.objectStore('s').put('value', 'k');
+            tx.oncomplete = function () {
+              open.result.close();
+              e.source.postMessage('put');
+              resolve();
+            };
+          };
+        }));
+      };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/'), network, keeper, {
+    storage: { ...defaultStorage(), indexedDB: new MemoryIndexedDB() },
+  });
+  assert.equal(await page.text('out'), 'put value');
 });
 
 test('a worker and what it cached outlive the process, and answer the first navigation of the next', async (t) => {

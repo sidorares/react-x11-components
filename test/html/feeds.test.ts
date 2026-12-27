@@ -1401,8 +1401,9 @@ scriptedTest(
       '  name(function () { Object.getOwnPropertyDescriptor(ManagedMediaSource.prototype, "streaming").get.call(new MediaSource()); })]);' +
       '["startstreaming", "endstreaming", "sourceclose"].forEach(function (e) {' +
       '  ms.addEventListener(e, function (ev) { log([e, ms.streaming, ev.constructor === Event]); }); });' +
+      // once: a removal opens an ended source again, and tells it again
       'ms.onsourceopen = async function () {' +
-      '  log(["open"]);' +
+      '  ms.onsourceopen = null; log(["open"]);' +
       '  vb = ms.addSourceBuffer(\'video/mp4; codecs="avc1.4D401F"\');' +
       '  log(["buffer", vb instanceof ManagedSourceBuffer, ms.sourceBuffers[0] === vb]);' +
       '  vb.onbufferedchange = function (e) { log(["changed", pairs(e.addedRanges), pairs(e.removedRanges), e.addedRanges === e.addedRanges, e.isTrusted]); };' +
