@@ -15251,7 +15251,7 @@ for (const scheme of ['light', 'dark'] as const) {
       '<style>#f:focus-visible{outline:auto 1px -webkit-focus-ring-color}</style>' +
         '<p id="p">x</p><a id="a" href="#x">x</a><blockquote id="q">x</blockquote><hr id="h">' +
         '<input id="f" placeholder="x"><button id="b">x</button><select id="s"></select>' +
-        '<iframe id="i" srcdoc="<p>x</p><a href=x>x</a>"></iframe><p id="out"></p><script>' +
+        '<iframe id="i"></iframe><p id="out"></p><script>' +
         'onload = function () {' +
         '  var r = [], $ = function (id) { return document.getElementById(id) };' +
         '  var read = function (el, pseudo) { var s = getComputedStyle(el, pseudo);' +
@@ -15260,6 +15260,7 @@ for (const scheme of ['light', 'dark'] as const) {
         '  [document.documentElement, document.body, $("p"), $("a"), $("q"), $("h"), $("f"), $("b"), $("s")].forEach(function (el) { read(el) });' +
         '  read($("f"), "::placeholder"); read($("p"), "::selection");' +
         '  var inner = $("i").contentDocument;' +
+        '  inner.body.innerHTML = "<p>x</p><a href=x>x</a>";' +
         '  read(inner.body); read(inner.querySelector("a"));' +
         '  var c = document.createElement("canvas").getContext("2d");' +
         `  ${JSON.stringify(names)}.split(" ").forEach(function (n) {` +
@@ -15285,30 +15286,46 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
-test('a document no script can read is drawn in the palette, as before', async () => {
-  let handle!: HtmlHandle;
-  function App() {
-    const own = useHtmlHandle();
-    handle = own;
-    return h(
-      ThemeProvider,
-      { value: { text: '#a10b01', accent: '#a10b03' } } as Record<
-        string,
-        unknown
-      >,
-      h(Html, {
-        source: '<p id="p">x</p><a id="a" href="x">x</a>',
-        partial: false,
-        ref: own.ref,
-      }),
+test('a document no script can read is drawn in the palette, and a frame a page can read is not', async () => {
+  const colors = async (props: object) => {
+    let handle!: HtmlHandle;
+    function App() {
+      const own = useHtmlHandle();
+      handle = own;
+      return h(
+        ThemeProvider,
+        { value: { text: '#a10b01', accent: '#a10b03' } } as Record<
+          string,
+          unknown
+        >,
+        h(Html, {
+          source: '<p id="p">x</p><a id="a" href="x">x</a>',
+          partial: false,
+          ref: own.ref,
+          ...props,
+        }),
+      );
+    }
+    await renderX11(h(App), { backend: 'mock' });
+    await act();
+    const read = ['p', 'a'].map(
+      (id) =>
+        handle.computedStyle(findById(handle.document, id) as DocElement)!
+          .color,
     );
-  }
-  await renderX11(h(App), { backend: 'mock' });
-  await act();
-  const color = (id: string) =>
-    handle.computedStyle(findById(handle.document, id) as DocElement)!.color;
-  assert.strictEqual(color('p'), 'rgb(161, 11, 1)');
-  assert.strictEqual(color('a'), 'rgb(161, 11, 3)');
+    await cleanup();
+    return read;
+  };
+  assert.deepStrictEqual(await colors({}), [
+    'rgb(161, 11, 1)',
+    'rgb(161, 11, 3)',
+  ]);
+  // what a frame's document is mounted with (`frames.ts`), though none of
+  // its own scripts run
+  assert.deepStrictEqual(await colors({ _webColors: true }), [
+    'rgb(0, 0, 0)',
+    'rgb(0, 0, 238)',
+  ]);
 });
 
 test('a custom element’s states are :state(), a rule’s and a query’s, and a :has() follows them', async () => {
