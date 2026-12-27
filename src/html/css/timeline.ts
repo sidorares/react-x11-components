@@ -40,7 +40,8 @@ import type {
   RangeEdge,
   RangeName,
 } from './triggers.js';
-import type { ScriptSampling } from './scripted.js';
+import { compositing, scriptProgress } from './scripted.js';
+import type { ScriptSampling, ScriptTiming } from './scripted.js';
 import {
   INHERITED,
   animatedFields,
@@ -160,6 +161,10 @@ export interface Running {
   /** What a page's `updateTiming()` set on its effect, over the style's
    *  longhands (`AnimationTimeline.timeAnimation`). */
   timing?: TimingOverride;
+  /** The effect a page's script gave it, or the frames it set on its own
+   *  (`AnimationTimeline.effectAnimation`), over its `@keyframes`; null
+   *  where that draws nothing here. */
+  effect?: PageEffect | null;
   /** What a page's `rangeStart` and `rangeEnd` set, over its
    *  `animation-range` (`AnimationTimeline.rangeAnimation`). */
   range?: { start?: RangeEdge; end?: RangeEdge };
@@ -169,6 +174,60 @@ export interface Running {
   /** The timeline it was last sampled on, which one a page took away holds
    *  it on (`timelineAnimation`). */
   seenTimeline?: TimelineRef;
+}
+
+/** An effect a page's script gave a CSS animation: its frames, and what of
+ *  its timing no `animation-*` longhand says — its easing, its iteration
+ *  start and how it composites. The rest is `Running.timing`. */
+export interface PageEffect {
+  rule: KeyframesRule;
+  timing: ScriptTiming;
+}
+
+/** What a run draws whose effect the page took away, or gave another
+ *  element's. */
+const NO_FRAMES: KeyframesRule = {
+  name: '',
+  prefixed: false,
+  frames: [],
+  media: null,
+  layer: null,
+  script: true,
+};
+
+/** What a run is at where its effect is the page's: its progress through
+ *  the effect's own easing, from its iteration start. */
+function pageProgress(
+  effect: PageEffect,
+  timing: Timing,
+  local: number,
+  backwards: boolean,
+): {
+  progress: number | null;
+  before?: boolean;
+  sample: Omit<Sample, 'progress' | 'forwards' | 'left'>;
+} {
+  const own: ScriptTiming = {
+    ...effect.timing,
+    delay: timing.delay,
+    endDelay: timing.endDelay ?? 0,
+    duration: timing.duration,
+    iterations: timing.iterations,
+    direction: timing.direction,
+    fill: timing.fill,
+  };
+  const { progress, before, iteration } = scriptProgress(own, local, backwards);
+  return {
+    progress,
+    before,
+    sample: {
+      rule: effect.rule,
+      easing: { type: 'linear' },
+      // eased, it is a frame from now that says how it moves
+      duration: own.easing.type === 'linear' ? timing.duration : 0,
+      ...compositing(own, iteration),
+    },
+  };
 }
 
 /**
@@ -501,6 +560,21 @@ export class AnimationTimeline {
     let scrolled: Target['scrolled'] = undefined;
     let clocked = false;
     const { names, easings, playStates, triggers } = animations;
+    // each name takes the run that had it, matched from the lists' ends,
+    // so that one named again ahead of others is the new one (CSS
+    // Animations 1, 4.2)
+    const kept: (Running | undefined)[] = [];
+    for (let i = names.length - 1; i >= 0 && was.length > 0; i -= 1) {
+      const name = names[i];
+      if (name === null || !keyframesOf(name)) continue;
+      for (let j = was.length - 1; j >= 0; j -= 1) {
+        const r = was[j];
+        if (!r || r.name !== name || taken.has(r)) continue;
+        kept[i] = r;
+        taken.add(r);
+        break;
+      }
+    }
     for (let i = 0; i < names.length; i += 1) {
       const name = names[i];
       // a name no `@keyframes` answers makes no animation (CSS Animations
@@ -509,7 +583,7 @@ export class AnimationTimeline {
         running.push(null);
         continue;
       }
-      let run = was.find((r) => r !== null && r.name === name && !taken.has(r));
+      let run = kept[i];
       let fresh = false;
       if (!run) {
         run = { name, start: now, hold: null };
@@ -576,7 +650,10 @@ export class AnimationTimeline {
         }
         const local = s.hold ?? live;
         s.at = local;
-        const named = keyframesOf(name);
+        const named =
+          run.effect === undefined
+            ? keyframesOf(name)
+            : (run.effect?.rule ?? NO_FRAMES);
         if (!named || local === null) continue;
         // a frame at a timeline offset is where that offset is in the
         // range, on a view timeline, and nowhere on any other
@@ -621,6 +698,9 @@ export class AnimationTimeline {
               : 'both'
             : timing.fill;
         const at = progressAt({ ...timing, fill }, local);
+        const page =
+          run.effect &&
+          pageProgress(run.effect, { ...timing, fill }, local, s.rate < 0);
         // and what its moving owes the page, as one on the clock's does —
         // decided in a frame alone, where the layout is done (`framing`)
         if (this.framing) {
@@ -629,6 +709,18 @@ export class AnimationTimeline {
         if (at.phase !== 'after' || at.progress !== null) {
           willChange |= animatedWillChange(rule);
           visibility ||= showsThrough(rule);
+        }
+        if (run.effect === null) continue;
+        if (page) {
+          if (page.progress === null) continue;
+          (out ??= []).push({
+            ...page.sample,
+            progress: page.progress,
+            forwards: s.rate >= 0,
+            left: 0,
+            ...(page.before ? { before: true } : {}),
+          });
+          continue;
         }
         if (at.progress === null) continue;
         (out ??= []).push({
@@ -721,7 +813,10 @@ export class AnimationTimeline {
         }
       }
       const held = paused || trig?.state === 'finished';
-      const rule = keyframesOf(name);
+      const rule =
+        run.effect === undefined
+          ? keyframesOf(name)
+          : (run.effect?.rule ?? NO_FRAMES);
       if (!rule) continue;
       if (!inherits) inherits = animatesInherited(rule);
       const time = run.hold ?? rate * (now - run.start);
@@ -731,10 +826,8 @@ export class AnimationTimeline {
         this._animationAt(el, pseudo, run, timing, time);
       }
       // run out, and its end not told yet: drawn as it ends
-      const at = progressAt(
-        this._endsHeld.has(run) ? filledForwards(timing) : timing,
-        time,
-      );
+      const drawn = this._endsHeld.has(run) ? filledForwards(timing) : timing;
+      const at = progressAt(drawn, time);
       const { progress, phase } = at;
       // played backwards, it changes the other way, and goes on until its
       // start
@@ -777,6 +870,19 @@ export class AnimationTimeline {
               : run.start,
           );
         }
+      }
+      if (run.effect === null) continue;
+      if (run.effect) {
+        const page = pageProgress(run.effect, drawn, time, rate < 0);
+        if (page.progress === null) continue;
+        (out ??= []).push({
+          ...page.sample,
+          progress: page.progress,
+          forwards,
+          left: !held && phase === 'active' ? left : 0,
+          ...(page.before ? { before: true } : {}),
+        });
+        continue;
       }
       if (progress === null) continue;
       (out ??= []).push({
@@ -2179,6 +2285,32 @@ export class AnimationTimeline {
         for (const run of target.running) {
           if (!run || RUN_KEYS.get(run) !== key) continue;
           run.timing = { ...run.timing, ...timing };
+          this._sought.add(el);
+          target.next = 0;
+          return el;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * A page gave a CSS animation another effect (`CSSAnimation.effect`), or
+   * its own other frames (`setKeyframes()`): the run draws those from then
+   * on, whatever its `@keyframes` come to (CSS Animations 2, 4.2), nothing
+   * for null, and its `@keyframes` again for undefined. The element it is
+   * on, or null where no run under way has the key.
+   */
+  effectAnimation(
+    key: number,
+    effect: PageEffect | null | undefined,
+  ): object | null {
+    for (const [el, targets] of this._targets) {
+      for (const target of targets.values()) {
+        for (const run of target.running) {
+          if (!run || RUN_KEYS.get(run) !== key) continue;
+          if (effect === undefined) delete run.effect;
+          else run.effect = effect;
           this._sought.add(el);
           target.next = 0;
           return el;

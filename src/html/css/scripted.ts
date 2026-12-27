@@ -610,7 +610,7 @@ export function sampleScripts(
 /** What a sample says of how it composites (Web Animations 1, 5.4.4): its
  *  effect's composite operation, and the iteration it is in where its
  *  iterations accumulate. Nothing for the default, `replace` both. */
-function compositing(
+export function compositing(
   timing: ScriptTiming,
   iteration: number | undefined,
 ): Pick<Sample, 'composite' | 'accumulateIterations'> {
