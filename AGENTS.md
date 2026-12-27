@@ -11238,6 +11238,14 @@ A page's `font-variation-settings` is the run's own `variations` from the start 
 Where a face of the document's has a point of its own, the page's axes go over it (`overSetting`), as CSS Fonts 4, 7.7 applies them last, and the pair is one object too.
 So **anything new that sets a run's `variations` keeps it an object a value**, as both of these do, or a paragraph is set a run a word.
 
+**A face that came too late for its `font-display` has loaded, and sets no
+text** (`Face.late`, `SWAP_MS`, CSS Fonts 4, 4.9.1). `optional` has a tenth of
+a second from when a style first wants the face, and `fallback` three seconds
+more, both kept by the face's key for the document's life, since any change
+to its sheets makes its faces anew and finds the file registered. So
+**anything new that asks whether a face sets text asks `isReady`**, never its
+`state`, which is what `document.fonts` tells a page of.
+
 **A face's rule sets its size and its lines, in the same layer.**
 `size-adjust` scales the run's size there, and `layout/axes.ts` answers
 `match` with a face whose metrics are the rule's — its own at the scaled
@@ -14431,6 +14439,16 @@ does. A height's limit of a keyword is the content's, which only
 `finishHeight` has, so `clampHeight` is handed it there and answers without
 that limit everywhere else.
 
+**A clip goes inside a group that holds something it does not cut**
+(`escapedFrom`, `PaintOptions.within`). An opacity, a mask, a `clip-path` and a
+blend are of all an element holds, and an overflow clip only of what is in it
+by its containing block, so where a box in the group is positioned from outside
+the clip, the clip is pushed around what the group holds (`paintWithin`) and not
+around the group: pushed around it, the box was painted once the clip had ended,
+at full strength, or was cut by it. **Anything new that makes a box a group
+which is no containing block joins `grouped`**, and one with such a box in it
+goes on no layer (`holdsUncut`), whose clip would cut it.
+
 **An inline element's opacity is in the colours its text is set in.**
 What an inline box holds is drawn on its block's lines, and a paragraph's
 text is one batch of glyphs, so the fade of the inline boxes around a run
@@ -14443,6 +14461,13 @@ and all, and re-inks every run under an inline box whose opacity changed
 is on the lines is faded where it is painted (`inlineFade`), and none of
 it may be text faded through the context's alpha, which ntk's glyphs do
 not take (`fadesGlyphs`).
+One with a ground under its text, its own or an inline box's in it, is a group
+instead (`groupFades`):
+laid out apart (`laidApart`), painted as a layer onto a surface
+(`paintFadedLines`), and what is in it kept at full strength by `inlineFade`.
+**What turns `laidApart` for an inline box is no restyle in place**, since only
+a layout sets its text apart: its own style, and in a faded box the ground of
+one inside it.
 
 **An inline element's filter is run over what it has on its lines, and lent
 to what stands outside them** (`paintApart`, `lendFilter`). Its text is laid

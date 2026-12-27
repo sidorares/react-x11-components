@@ -921,6 +921,12 @@ When it arrives, the text that can be seen is set in it at the next frame,
 and the rest a slice at a time, nearest first, once nothing is being scrolled
 or typed, so a face never holds up what is under the pointer for text nobody
 can see. A script that reads the layout finds all of it set.
+A `font-display` of `optional` or `fallback` says how long the text waits: a
+face that comes more than a tenth of a second after its text first wants it,
+or three seconds more for `fallback`, sets nothing in that document, which
+keeps the family it has been read in, and is there for the next one that asks.
+`block` hides no text while its face is on its way: it is set in the next
+family, as `swap`'s is.
 
 **A family is no face for a character its `unicode-range` leaves out.** A
 text engine knows a file and not its rule, and sets any character the file
@@ -8929,13 +8935,19 @@ On Windows, and on macOS before that, each thing drawn is faded on its own, so
 where two of its boxes overlap the lower shows through: CoreGraphics drew a
 surface under an alpha at more cost than drawing again what was on it.
 A box fixed to the viewport inside one fades each thing too.
+A box in the group that a clip around the group does not cut, being positioned
+from outside it, is faded, masked and blended with the rest: the clip goes
+inside the group, around what it does cut.
 An inline element under 1 fades what it holds: its text, with the decorations,
 shadows and selection drawn with it, its background, borders and outline, the
 inline-blocks and images on its lines, and a block inside it.
 All but the block are drawn on its block's lines, where a paragraph's text is
 one batch of glyphs that no context fades a part of, so each is faded on its
-own, the text in the colours it is set in, and its background shows through
-its text where a browser's group would not let it.
+own, the text in the colours it is set in.
+One with a background, a border or a shadow under its text, its own or an inline
+element's in it, is faded as the group it is, so that none of them shows through
+the text: it is laid out apart from the text around it and painted among the
+positioned boxes, as a browser paints it.
 The floats and positioned boxes in it are faded as an element's are, and a
 hover or an animation that changes its opacity sets its text again in the new
 colours where it is, as a change of colour does — `filter` (and
@@ -11068,6 +11080,9 @@ has its header row at the left with the rows under it.
   list, at the smaller size a browser sets it at: see [Fonts](#fonts)), the
   families a document brings with `@font-face` ([Fonts](#fonts)), the
   `font-variant` longhands
+- small capitals made of a face's capitals where it has none, a letter whose
+  capital is more characters written out as those: a `ß` is SS, and an `ﬁ` is
+  FI, each spaced as a letter
 - `font-kerning` and `font-feature-settings` (the font's own OpenType
   features: small capitals where the font has them, none synthesized; a
   setting may be a math function, rounded to an integer and held at nought)

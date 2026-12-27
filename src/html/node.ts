@@ -49,7 +49,7 @@ import {
 import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
 import type { ImageOutcome } from './parsed.js';
-import { connected as elementConnected, laidApart } from './layout/boxes.js';
+import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import {
   isInputButton,
@@ -435,6 +435,9 @@ import {
   columned,
   fittedFace,
   intrinsicsOf,
+  hasGround,
+  laidApart,
+  namesFade,
   textFade,
   CUE_VIDEOS,
 } from './layout/boxes.js';
@@ -18581,6 +18584,17 @@ export class HtmlViewNode extends Node {
         inked.add(box);
       }
       if (box.kind === 'inline') {
+        // its text comes to be laid out apart from its lines, or no longer
+        // is, which only a layout does
+        if (laidApart(box, style) !== laidApart(box)) return false;
+        // nor does that of a faded box around it, where it is given a
+        // ground or loses the one it had
+        if (hasGround(style) !== hasGround(box.style)) {
+          for (let at = box.parent; at?.kind === 'inline'; at = at.parent) {
+            const to = next.get(at);
+            if (namesFade(at.style) || (to && namesFade(to))) return false;
+          }
+        }
         if (style.opacity !== box.style.opacity) refaded = true;
         const decoration = inlineDecoration(fonts, box, style);
         if ((decoration === null) !== (box.decoration === null)) {
@@ -37408,7 +37422,8 @@ function takesInPlace(
   now: ComputedStyle,
   diff: HoverChange,
 ): boolean {
-  if (box.kind === 'inline' && laidApart(was) !== laidApart(now)) return false;
+  if (box.kind === 'inline' && laidApart(box, was) !== laidApart(box, now))
+    return false;
   if (!diff.wills && !diff.stacks) return true;
   if (box.kind === 'inline') return false;
   const before = askedIn(box, was, stacksLayers);

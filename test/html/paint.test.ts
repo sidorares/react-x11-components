@@ -487,6 +487,64 @@ test('an element at no opacity is not drawn, and at half is drawn faded', async 
   });
 });
 
+test('a clip around a faded, masked or clipped group does not cut, or leave out of it, what is positioned outside the clip', async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // WPT's css-color/clip-opacity-out-of-flow. Each row clips a group to 20px
+  // across, and holds a box 40px across positioned against the row, which
+  // the clip is inside: the clip cuts the group's own ground and not the
+  // box, which is faded, masked and cut with the group. It had been drawn
+  // once the clip had ended, at full strength, or was cut by the clip.
+  const row = (group: string, clip = '', ground = '#ff0000') =>
+    '<div style="position:relative;height:20px">' +
+    `<div style="overflow:hidden;width:20px;height:20px;${clip}">` +
+    `<div style="${group};height:20px;width:60px;background:${ground}">` +
+    '<div style="position:absolute;left:0;top:10px;width:40px;height:10px;' +
+    'background:#0000ff"></div></div></div></div>';
+  const result = await renderX11(
+    h(
+      'box',
+      { style: { width: 200, flexDirection: 'column' } },
+      h(Html, {
+        source:
+          '<body style="margin:0;background:#ffffff">' +
+          row('opacity:0.5') +
+          // the clip is the stacking context's own
+          row('opacity:0.5', 'isolation:isolate') +
+          row('mask-image:linear-gradient(to right,#000 30px,#0000 30px)') +
+          row('clip-path:inset(0 30px 0 0)') +
+          row('mix-blend-mode:multiply', '', '#ffff00') +
+          '</body>',
+        partial: false,
+      }),
+    ),
+    { width: 240, height: 140, fonts: FONTS },
+  );
+  const at = (x: number, y: number, want: string, message: string) =>
+    expectPixel(result.ctx, x, y, want, { tolerance: 3, message });
+  for (const [y, name] of [
+    [0, 'faded'],
+    [20, 'faded in a context that clips'],
+  ] as const) {
+    await at(10, y + 5, '#ff8080', `${name}: its ground, under the clip`);
+    await at(30, y + 5, '#ffffff', `${name}: its ground, cut by it`);
+    await at(10, y + 15, '#8080ff', `${name}: the box, over the ground`);
+    await at(30, y + 15, '#8080ff', `${name}: the box, past the clip`);
+    await at(50, y + 15, '#ffffff', `${name}: past the box`);
+  }
+  for (const [y, name] of [
+    [40, 'masked'],
+    [60, 'cut to a path'],
+  ] as const) {
+    await at(10, y + 5, '#ff0000', `${name}: its ground, under the clip`);
+    await at(25, y + 5, '#ffffff', `${name}: its ground, cut by it`);
+    await at(25, y + 15, '#0000ff', `${name}: the box, past the clip`);
+    await at(35, y + 15, '#ffffff', `${name}: the box, cut with the group`);
+  }
+  await at(10, 85, '#ffff00', 'blended: its ground');
+  await at(10, 95, '#0000ff', 'blended: the box meets the group, not the page');
+  await at(30, 95, '#0000ff', 'blended: the box, past the clip');
+});
+
 test('plus-lighter adds what a box draws to what is under it, inside the box that isolates it', async (t) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // CSS Compositing 2: a view transition's old and new images cross-fade so,
@@ -990,6 +1048,83 @@ metric(
       isNear(bled, await pixelAt(result.ctx, 3, 6 * ROW + 10), 2),
       `the padding over the line above: ${bled.join(', ')}`,
     );
+  },
+);
+
+metric(
+  'a faded inline element with a ground is one group: its ground does not show through its text, nor under a line of its own',
+  async () => {
+    // CSS Color 4, 3.2 (WPT's t32-opacity-offscreen-multiple-boxes-1 and -2,
+    // a box of two lines that overlap): each thing on its lines was faded
+    // on its own, so text of the ground's colour was darker than the ground
+    const { result } = await render(
+      ROWS +
+        '<div><span style="opacity:.5;background:#0000ff;color:#0000ff">' +
+        'HHHH</span></div>' +
+        '<div style="height:60px;padding-top:30px;box-sizing:border-box;' +
+        'line-height:8px"><span style="opacity:.5;' +
+        'background:#0000ff;color:#0000ff">HHHH<br>HHHH</span></div>' +
+        // text over what is under it as a badge's is, which nothing of the
+        // ground is mixed into
+        '<div><span style="opacity:.5;background:#0000ff;color:#ff0000;' +
+        'font-weight:bold">HHHH</span></div>' +
+        '<div><span style="opacity:.5"><i><a style="background:#0000ff;' +
+        'color:#0000ff">HHHH</a></i></span></div>',
+    );
+    await expectLeast(result.ctx, 0, '#8080ff', 'text of its ground’s colour');
+    await expectLeast(result.ctx, 2, '#8080ff', 'two lines that overlap');
+    await expectLeast(result.ctx, 4, '#8080ff', 'a ground inside it');
+    const row = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 3 * ROW,
+      width: 60,
+      height: ROW,
+    });
+    let red = 255;
+    for (let i = 0; i < row.length; i += 4) {
+      if (row[i] > 250 && row[i + 1] < 200) red = Math.min(red, row[i + 2]);
+    }
+    assert.ok(Math.abs(red - 128) <= 3, `red at half over the page: ${red}`);
+  },
+);
+
+metric(
+  'an inline element with a ground is restyled to the pixels a build draws as a hover fades it, unfades it or gives it the ground',
+  async () => {
+    // its text comes to be laid out apart from its lines, or no longer is,
+    // which only a build does (`laidApart`)
+    const { result, node } = await render(
+      '<style>body{margin:0;font:20px sans-serif;background:#ffffff}' +
+        '#s{background:#ffff00;color:#ff0000}#s:hover{opacity:.5}' +
+        '#o{opacity:.5;background:#ffff00}#o:hover{opacity:1}' +
+        '#g{opacity:.5}#g:hover{background:#00ff00}' +
+        '#i{opacity:.5}#i:hover b{background:#00ff00}</style>' +
+        '<p>text <span id="s">a span</span> in it</p>' +
+        '<p>text <span id="o">a span</span> in it</p>' +
+        '<p>text <span id="g">a span</span> in it</p>' +
+        '<p>text <span id="i">a <b>span</b></span> in it</p>' +
+        '<p id="away">away from them</p>',
+      300,
+    );
+    const el = view(node);
+    for (const id of ['s', 'o', 'g', 'i']) {
+      el.setHover(...pointIn(el, 'away'));
+      const quiet = await snapshot(result, el);
+      for (const at of [id, 'away']) {
+        el.setHover(...pointIn(el, at));
+        const drawn = await snapshot(result, el);
+        assert.strictEqual(
+          bytesApart(drawn, quiet) > 0,
+          at === id,
+          `#${id}: over #${at}`,
+        );
+        assert.strictEqual(
+          bytesApart(drawn, await rebuilt(result, el)),
+          0,
+          `#${id}: over #${at}, not the pixels a build draws`,
+        );
+      }
+    }
   },
 );
 
@@ -1540,15 +1675,16 @@ metric(
 );
 
 metric(
-  'a faded inline element is a group of the positioned boxes in it, and of nothing on its lines',
+  'a faded inline element with no ground is a group of the positioned boxes in it, and of nothing on its lines',
   async (t) => {
-    // Its text, its background and the inline-block on its line are drawn
-    // by its block's lines, each faded there, and none of them in its own
-    // paint: a surface for them was a surface with nothing on it. What its
-    // paint draws is the badge it holds, background and text.
+    // Its text and the inline-block on its line are drawn by its block's
+    // lines, each faded there, and neither in its own paint: a surface for
+    // them was a surface with nothing on it. What its paint draws is the
+    // badge it holds, background and text. With a background under its text
+    // it is painted apart from its lines, as a group (`groupFades`).
     const lines = await render(
       '<style>body{margin:0}</style>' +
-        '<p><a style="opacity:.5;background:#ffff00;padding:2px">a link ' +
+        '<p><a style="opacity:.5;padding:2px">a link ' +
         '<span style="display:inline-block;width:16px;height:16px;' +
         'background:#0000ff"></span></a></p>',
     );
