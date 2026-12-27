@@ -681,7 +681,7 @@ import {
   fadeRun,
   inlineDecoration,
   isButton,
-  indentOf,
+  blockIndents,
   lineHeightOf,
   runFor,
   fontOf,
@@ -13750,7 +13750,8 @@ export class HtmlViewNode extends Node {
       const rtl = bs.direction === 'rtl';
       // past the first line's indent, which text put there starts after
       // (WPT's text-indent-caret-001)
-      const indent = indentOf(bs, block.contentWidth) * (rtl ? -1 : 1);
+      const { first } = blockIndents(block, block.contentWidth);
+      const indent = rtl ? -first : first;
       const x =
         align === 'center'
           ? (left + right + indent) / 2

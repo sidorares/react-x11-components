@@ -28107,6 +28107,11 @@ for (const scale of [1, 2]) {
         Math.abs(indented.left - drawn.left - 50 * scale) <= 1,
         `indented: ${drawn.left} to ${indented.left}`,
       );
+      // but by one that hangs, which the first line is out of
+      doc.run('ed.style.textIndent = "50px hanging"');
+      await settle();
+      const hung = await pixelsOfColour(doc, region, [0, 0, 255]);
+      assert.equal(hung.left, drawn.left);
     },
   );
 }

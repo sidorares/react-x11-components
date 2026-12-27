@@ -14915,7 +14915,7 @@ export function blockIndents(
 
 const NO_INDENTS = { first: 0, forced: 0, soft: 0 };
 
-export function indentOf(style: ComputedStyle, width: number): number {
+function indentOf(style: ComputedStyle, width: number): number {
   const indent = style.textIndent;
   if (typeof indent === 'number') return indent;
   if (indent === 'auto') return 0;
