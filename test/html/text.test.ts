@@ -692,6 +692,49 @@ metric('text that does not wrap is aligned in its box', async () => {
   assert.ok(Math.abs(extents('wide')[0][0]) < 0.5, 'right, centred');
 });
 
+metric(
+  'the lines after a larger one are aligned in the box where the text does not wrap',
+  async () => {
+    // a line of its own height is made on its own, and the rest of the
+    // paragraph is one layout, which was aligned within its widest line and
+    // stood at the box's left: a price over its unit, the unit at the far
+    // side (WPT's css-overflow/line-clamp/reference/line-clamp-with-text-
+    // overflow-string-005-ref)
+    const page = (space: string) =>
+      '<style>body{margin:0}div{font:10px/20px sans-serif;width:300px;' +
+      `white-space:${space}}b{font:30px/40px sans-serif}</style>` +
+      ['text-align:right', 'text-align:center', 'direction:rtl', '']
+        .map(
+          (style, i) =>
+            `<div id="d${i}" style="${style}"><b>12.50</b><br>per month` +
+            '<br>all in</div>',
+        )
+        .join('');
+    const drawn: Awaited<ReturnType<typeof snapshot>>[] = [];
+    for (const space of ['nowrap', 'normal']) {
+      const { node, result } = await render(page(space));
+      const el = view(node);
+      const lines = (id: string) =>
+        linesOf(el, id).map((line) => extentOf(line.texts[0]));
+      for (const [from, to] of lines('d1')) {
+        assert.ok(Math.abs(from + to - 300) < 0.5, `centred: ${from}..${to}`);
+      }
+      for (const id of ['d0', 'd2']) {
+        assert.strictEqual(lines(id).length, 3);
+        for (const [, to] of lines(id)) {
+          assert.ok(Math.abs(to - 300) < 0.5, `${space} ${id} ends at ${to}`);
+        }
+      }
+      for (const [from] of lines('d3')) assert.ok(Math.abs(from) < 0.5);
+      drawn.push(await snapshot(result, el));
+      result.unmount();
+    }
+    // and drawn where they are placed: text that fits is drawn alike
+    // whether or not it may wrap
+    assert.strictEqual(bytesApart(drawn[0], drawn[1]), 0);
+  },
+);
+
 test('an underline reaches the text of what is inside, in its own colour', async () => {
   // CSS 2.1 16.3.1: a decoration is propagated to an element's in-flow
   // descendants, drawn in the colour of the element that set it, so an

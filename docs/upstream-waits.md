@@ -14,6 +14,52 @@ entry out in the PR that acts on its release.
 
 ## Open
 
+### fontkit: the windowkit fork, until upstream has what ntk needs
+
+ntk carries a build of [windowkit/fontkit](https://github.com/windowkit/fontkit),
+our fork of [foliojs/fontkit](https://github.com/foliojs/fontkit) (December
+2026). The fork was made for a fix upstream has since taken. The goal is to
+drop it and depend on `fontkit` from npm once upstream releases what is left.
+
+**Submitted, waiting for a merge and a release.** Tick each as it ships.
+
+- [ ] [foliojs/fontkit#486](https://github.com/foliojs/fontkit/pull/486): a
+      contextual rule's record for a glyph a nested lookup removed throws.
+- [ ] [foliojs/fontkit#487](https://github.com/foliojs/fontkit/pull/487):
+      reverse chaining behind an extension lookup runs forwards.
+- [ ] [foliojs/fontkit#488](https://github.com/foliojs/fontkit/pull/488): a
+      cursive join without the right-to-left flag moves the wrong glyph.
+- [ ] [foliojs/fontkit#489](https://github.com/foliojs/fontkit/pull/489):
+      decoding structs without `Object.defineProperties`, the fork's speed
+      patch. Not needed for correctness: if it is turned down, decide whether
+      the speed is worth the fork (or send it to foliojs/restructure).
+
+The first three are what moonotype.jross.dev, a font that runs programs,
+needs from upstream. The fork has them in windowkit/fontkit#10.
+
+**Already upstream** (3.1.1 or before): variations of WOFF and WOFF2 fonts,
+features a caller asks for applying to every glyph, a CFF font with
+`FDSelect` before `CharStrings`, and native Brotli in the Node build.
+
+**Not needed once the fork goes:** `setBrotliDecompressor` (Node resolves the
+build that uses zlib), the single-file browser build (it exists for ntk to
+carry), and the release tarball workflow.
+
+**Once released.** In ntk:
+
+1. Depend on `fontkit` from npm, and delete `lib/vendor/fontkit.js` and
+   `scripts/vendor-fontkit.mjs`.
+2. Remove the `setBrotliDecompressor` call (`lib/text/woff2.js`), keeping
+   the check that reports a damaged file.
+3. Give the stand-in lookup in `lib/text/marks.js` a `flags: { flags: {} }`:
+   upstream reads `lookup.flags.flags.useMarkFilteringSet`, and `flags: {}`
+   throws.
+4. Settle the Node floor. Upstream builds for Node 22 and later, ntk says
+   18.19. A simple layout ran on 18.12 and 20.20, which is no support.
+5. Run ntk's suite. None of this has been tried yet.
+
+Then here: the floor that brings that ntk, and the `vhea` entry below.
+
 ### Bun: a vm context's global properties are slow to read by name
 
 Filed as [oven-sh/bun#50292](https://github.com/oven-sh/bun/issues/50292)
