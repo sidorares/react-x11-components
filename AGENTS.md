@@ -10175,6 +10175,25 @@ connection meets that first.
   reach. And **libvpx is opened with a time base of the frame rate**: it
   reads its frame rate off the time base until it has seen two pictures,
   and at 1/90000 its first key frame came out at its coarsest quantizer.
+- **WebCodecs' H.264 and HEVC are the platform's, and the page process's**
+  (`platform-webcodecs.ts` over core's `videoCodecs(app)`). An app's codecs
+  are in its process alone, so a worker's `PageCodecs` sends every op of such
+  a codec there whole (`CodecRelay`, `HostSeams.codec`), and the page
+  process's own `PageCodecs` for that worker answers by the same numbers:
+  **an op added to `PageCodecs.op` goes through `_sentOn` first**, or a
+  worker's codec does nothing with it. Core codes Annex B alone, so all of
+  the `avc` and `hevc` forms is `nal.ts`, which is bytes in and bytes out and
+  tested against real files' parameter sets. Three more things are
+  load-bearing. **An output names the chunk it is of** (`index`), never the
+  one that brought it out, since a picture shown later is decoded sooner, and
+  the realm keeps each chunk's times by that number. **The encoder is always
+  opened `realTime`**: another may hold frames until it is flushed, and core
+  has no verb for that, so the encoder would wait for good. And **a decoded
+  picture is at video range whatever its stream says**, which is how core
+  asks for it, so the range a frame reports is not read from the stream. A
+  unit test hands `platformCodecs.source` codecs of its own; the one that
+  runs VideoToolbox takes `test/videotoolbox.ts`'s and skips where there is
+  none.
 - **`ImageDecoder` decodes with the document's decoders, on the host**
   (`webcodecs-codecs.ts`, `image-decoding.ts`): a GIF's, an animated PNG's
   and an animated WebP's frames composited as `<Html>` plays one, a still
