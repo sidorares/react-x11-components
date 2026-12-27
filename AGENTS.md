@@ -7853,9 +7853,11 @@ closes a way out a DOM binding opens by accident:
   up with a height, kept beside `percentHeightBase` (`QUIRK_BASE`) since
   only such a box takes it.
   **Anything new that hands a box its percentage base in a quirks document
-  hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
-  otherwise yet: its tables and its body's height are a standards
-  document's. Its line heights take the line height calculation quirk
+  hands it `QUIRK_BASE` too.** A cell's length `height` is its border box's
+  there, whatever its `box-sizing` (`quirkCellHeight`, which
+  `specifiedHeight` answers less its padding and border, and
+  `withOwnHeight`), so anything new that reads a cell's `height` asks one of
+  the two. Its line heights take the line height calculation quirk
   (3.3, `QUIRK_STRUTS`, `quirkLine`): the block's strut holds a line open
   only where the block holds text on it outside every inline box, a line
   of a `<br>` alone is as tall as the `<br>`'s own line height, and a
@@ -15405,7 +15407,9 @@ of the flow with the line its static position is on, which leaves it a
 strip place, though it is laid out against the multicol container after:
 a box positioned in it took that for a containing block in the strip, and
 was cut into a column a column away. So anything new that asks whether a
-box is in the columns asks `inColumns`, which climbs past such a box. An
+box is in the columns asks `inColumns`, which climbs past such a box. Where the
+strip had a line is `columnShiftOf`'s to say, never `stripShiftOf`'s alone: a
+block the columns moved whole notes no line of its own. An
 inline anchor in the columns is the rectangle around its fragments where
 the columns put them to a box outside them (`columnedInlineRect`), and
 unfragmented to one in the strip, as a block anchor is. And **lines a cut
