@@ -195,6 +195,76 @@ test('what is positioned in the columns is clipped in each by the box around it 
   }
 });
 
+test('the columns only a positioned box fills are ruled in the row they are in, under a spanner and in a nested container', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-097: the second column under
+  // the spanner holds a positioned box alone. And css-multicol/
+  // multicol-nested-column-rule-002: the last row of a nested container
+  // holds one column of the flow, and three of what is positioned in it
+  const solid = (height: number) =>
+    `<div style="contain:size;height:${height}px"></div>`;
+  const held = (height: number, style: string) =>
+    `<div style="position:relative;${style}">` +
+    `<div style="position:absolute;width:9px;height:${height}px"></div></div>`;
+  for (const [html, green, white] of [
+    [
+      '<div style="width:200px;columns:2;gap:20px;' +
+        `column-rule:20px solid #00ff00">${solid(80)}` +
+        '<div style="column-span:all;height:20px"></div>' +
+        `${solid(100)}${solid(100)}${held(100, '')}</div>`,
+      [
+        [100, 110],
+        [100, 290],
+      ],
+      [
+        [100, 40],
+        [100, 90],
+        [220, 150],
+      ],
+    ],
+    [
+      '<div style="width:100px;height:100px;columns:2;gap:4px;' +
+        'column-fill:auto"><div style="columns:4;gap:4px;column-fill:auto;' +
+        `column-rule:4px solid #00ff00">${held(800, 'height:450px')}</div></div>`,
+      [
+        [11, 50],
+        [37, 50],
+        [63, 50],
+        [76, 50],
+        [89, 90],
+      ],
+      [
+        [50, 50],
+        [102, 50],
+      ],
+    ],
+  ] as [string, number[][], number[][]][]) {
+    const { node, result } = await render(
+      `<!DOCTYPE html><style>body{margin:0;background:#fff}</style>${html}`,
+    );
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = async ([x, y]: number[]) => [
+      x,
+      y,
+      ...(
+        await pixelsIn(result.ctx, {
+          x: abs.x + x,
+          y: abs.y + y,
+          width: 1,
+          height: 1,
+        })
+      ).slice(0, 3),
+    ];
+    assert.deepStrictEqual(
+      [await Promise.all(green.map(at)), await Promise.all(white.map(at))],
+      [
+        green.map((p) => [...p, 0, 255, 0]),
+        white.map((p) => [...p, 255, 255, 255]),
+      ],
+      html,
+    );
+  }
+});
+
 test("a list item's marker goes to the column its first line does, where the item starts in the one before", async () => {
   // WPT's css-multicol/multicol-list-item-008: an item whose first box,
   // with no line in it, is at the foot of the first column, and its text at
@@ -2878,6 +2948,46 @@ test('a box of a height of its own is as tall in a column as what cannot break i
   assert.deepStrictEqual(got, cases);
 });
 
+test('a positioned box no break may fall inside of stays in its column whole', async () => {
+  // Chrome's rectangles: `break-inside: avoid` keeps none whole, and
+  // neither does `overflow: clip`
+  for (const [style, rects] of [
+    ['contain:size', [[0, 60, 50, 70]]],
+    ['overflow:hidden', [[0, 60, 50, 70]]],
+    ['overflow:auto', [[0, 60, 50, 70]]],
+    [
+      'overflow:clip',
+      [
+        [0, 60, 50, 40],
+        [100, 0, 50, 30],
+      ],
+    ],
+    [
+      'break-inside:avoid',
+      [
+        [0, 60, 50, 40],
+        [100, 0, 50, 30],
+      ],
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div style="columns:4;column-gap:0;' +
+        'column-fill:auto;width:400px;height:100px">' +
+        '<div style="position:relative;height:300px"><div id="a" ' +
+        `style="position:absolute;top:60px;width:50px;height:70px;${style}">` +
+        '<div style="height:30px"></div></div></div></div>',
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      n
+        .elementRects(findById(n.document, 'a') as never)!
+        .map((r) => [r.x, r.y, r.width, r.height]),
+      rects,
+      style,
+    );
+  }
+});
+
 test('what is positioned in a block that ends before a spanner goes on in columns beside the last of its row, and is not taken for the row after', async () => {
   // WPT's css-multicol/column-balancing-with-span-and-oof-001 and -002, and
   // Chrome's rectangles for the rest
@@ -3108,6 +3218,45 @@ test('an inline anchor broken across columns is the rectangle around its fragmen
   );
   // and the one in them is cut into both columns
   assert.strictEqual(COLUMN_PIECES.get(boxOf(el, 'in') as never)?.length, 2);
+});
+
+test('what is positioned in a positioned box the columns cut stands in the column its place in the flow is in', async () => {
+  // WPT's css-multicol/fixedpos-static-pos-with-viewport-cb-001 to -003 and
+  // fixed-in-multicol-with-transform-container. Every place is Chrome's
+  const placed = async (before: number, inside: string) => {
+    const { node } = await render(
+      '<style>body{margin:0;font:16px/20px monospace}' +
+        '#f{width:10px;height:10px}</style>' +
+        '<div style="columns:4;column-gap:0;column-fill:auto;width:400px;' +
+        'height:100px"><div style="position:relative">' +
+        `<div style="height:${before}px"></div>` +
+        `<div style="position:absolute;width:50px">${inside}</div></div></div>`,
+    );
+    const { x, y } = boxOf(view(node), 'f');
+    return [x, y];
+  };
+  const div = (height: number) => `<div style="height:${height}px"></div>`;
+  const f = (position: string) =>
+    `<div id="f" style="position:${position}"></div>`;
+  assert.deepStrictEqual(
+    await placed(100, div(200) + f('fixed')),
+    [200, 100],
+    'at a break, in the column it ends',
+  );
+  assert.deepStrictEqual(
+    await placed(100, div(150) + f('fixed') + div(100)),
+    [200, 50],
+  );
+  assert.deepStrictEqual(
+    await placed(100, div(150) + f('absolute') + div(100)),
+    [200, 50],
+    'against a box in the columns too',
+  );
+  const [x, y] = await placed(
+    60,
+    'x<br>x<br>x<br>x<span id="f" style="position:fixed"></span><br>x',
+  );
+  assert.deepStrictEqual([x > 100 && x < 150, y], [true, 20], 'by its line');
 });
 
 test("a positioned box cut into columns has its lines painted a column's rows at a time", async () => {
@@ -3782,6 +3931,35 @@ test("a subgrid's items are broken in their parent's rows, each on its own accou
     );
   }
   assert.deepStrictEqual(at(el, 'i7', 'm'), [200, 18, 20, 20], 'below');
+});
+
+test('balanced columns are no shorter than what no break may fall inside in a box positioned in them', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-099, and Chrome's heights:
+  // the flow alone is 50px a column, or 150px in the last
+  for (const [held, style, height] of [
+    ['<div style="height:80px;break-inside:avoid"></div>', '', 80],
+    ['', 'contain:size;height:80px', 80],
+    // but what a break may fall inside is shared out
+    ['<div style="height:80px"></div>', '', 50],
+    // and one shorter than the columns changes nothing
+    ['<div style="height:30px;break-inside:avoid"></div>', '', 50],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div id="m" ' +
+        'style="columns:2;gap:0;width:200px"><div style="position:relative;' +
+        `height:100px"><div style="position:absolute;width:10px;${style}">` +
+        `${held}</div></div></div>`,
+    );
+    assert.strictEqual(boxOf(view(node), 'm').height, height, held + style);
+  }
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0}</style><div id="m" ' +
+      'style="columns:2;gap:0;width:200px"><div style="contain:size;' +
+      'height:100px"></div><div style="position:relative;height:200px">' +
+      '<div style="position:absolute;width:100%"><div style="height:200px;' +
+      'break-inside:avoid"></div></div></div></div>',
+  );
+  assert.strictEqual(boxOf(view(node), 'm').height, 200);
 });
 
 test('balanced columns a forced break parts are as short as lets each run fill whole columns of its own', async () => {

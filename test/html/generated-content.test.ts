@@ -2986,6 +2986,53 @@ test("a ::marker reads as its own style, and its box's size, not as its item", a
   assert.strictEqual(read('n').height, 'auto');
 });
 
+metric(
+  'a ::marker’s content that a custom property comes to give it is its marker, and an image stands on a line',
+  async () => {
+    // WPT's css-pseudo/marker-computed-size: the item was restyled in place,
+    // and its marker was the one it had, or none
+    const { node } = await render(
+      '<style>li { list-style-type: none; font: 20px/1 sans-serif; --c: normal }' +
+        ' li::marker { content: var(--c) }</style><ul><li id="a">a</li></ul>' +
+        '<style>p::after { content: url(small.png) }</style><p>loads it</p>',
+      400,
+      { onResource: () => ({ kind: 'image', bytes: SMALL }) },
+    );
+    await act();
+    const el = view(node);
+    const item = findById(el.document, 'a')!;
+    const read = () => {
+      const style = el.computedStyle(item, 'marker')!;
+      return [style.width, style.height];
+    };
+    const set = (value: string) => {
+      const before = item.attribs.style ?? null;
+      item.attribs.style = `--c: ${value}`;
+      el.touchDocument([
+        {
+          type: 'attributes',
+          target: item,
+          attributeName: 'style',
+          oldValue: before,
+        },
+      ] as never);
+    };
+    assert.deepStrictEqual(read(), ['auto', 'auto']);
+    set("'foo' 'bar'");
+    const [width, height] = read();
+    assert.match(width, /^[1-9]/);
+    assert.strictEqual(height, '20px');
+    set('url(small.png)');
+    assert.strictEqual(read()[0], '20px');
+    assert.ok(
+      parseFloat(read()[1]) > 10,
+      `${read()[1]}, past the image's 10px`,
+    );
+    set('none');
+    assert.deepStrictEqual(read(), ['auto', 'auto']);
+  },
+);
+
 test("a ::marker's rule that reverts goes back to the HTML sheet's ::marker rule", async () => {
   // CSS Cascade 4, 7.3.3 (WPT marker-reverted-styles): `revert` rolls back
   // to the user agent's origin, whose `::marker` rule sets the digits
