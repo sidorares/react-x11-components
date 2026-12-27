@@ -11164,7 +11164,8 @@ has its header row at the left with the rows under it.
   clipped, where the string leaves it no room. It is how the line is drawn,
   and no part of how wide it is: a table cell or a flex item holding the block
   is sized by the whole line, so a button whose label is a `truncate` span is
-  cut only where something lets it shrink, as `min-w-0` does)
+  cut only where something lets it shrink, as `min-w-0` does. A block of an
+  editing host is not cut while the caret is in it, so what is typed shows)
 - `overflow-wrap` (a word too long for its line runs past the line's end, as
   in a browser, unless the paragraph says it may be cut:
   `overflow-wrap: break-word` or `anywhere`, `word-break: break-all` or
@@ -13782,8 +13783,8 @@ away and a ring of the page's own takes its place. Core's ring, round a
 widget that is only the content box of a field the page drew, stood inside
 the page's border. A field the palette draws is rounded as its frame is, so
 its ring is too. A caret in a field the page drew is the page's text
-colour, as `caret-color: auto` is in a browser; `caret-color` itself is
-not read.
+colour, as `caret-color: auto` is in a browser, and in any field the colour
+its `caret-color` names, `transparent` for no caret.
 Its `text-indent` starts its line that far in, at its start side, as that
 much padding there would, which is how the engines draw it; a negative one,
 a page hiding the text, is left as it is. The other controls are core's components, which keep their focus

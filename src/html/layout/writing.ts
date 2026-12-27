@@ -467,7 +467,10 @@ const FRAME_SIDES: readonly Side[] = ['Top', 'Right', 'Bottom', 'Left'];
  *  other way round. What a scroll container's frame counts of its
  *  children's margin boxes (`frameBounds` in `scroll.ts`). */
 export function marginsPutBack(
-  box: Box,
+  box: Pick<
+    Box,
+    'style' | 'marginTop' | 'marginRight' | 'marginBottom' | 'marginLeft'
+  >,
   mode: WritingMode,
 ): [number, number, number, number] {
   return reflectsMargins(box.style, mode)
