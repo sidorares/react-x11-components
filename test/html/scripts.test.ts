@@ -30176,7 +30176,7 @@ test('scroll-state(scrolled) hears a smooth scrollBy(), of a list and of the win
   // WPT's scroll-state-scrolled-multiple-scrollers: each step but the last
   // was told as a scroll to a place, and the last had nowhere left to go
   const doc = await hosted(
-    '<style>html, #s { container-type: scroll-state } body { margin: 0 }' +
+    '<!doctype html><style>html, #s { container-type: scroll-state } body { margin: 0 }' +
       ' #s { width: 100px; height: 100px; overflow-y: scroll } .tall { height: 2000px }' +
       ' p { margin: 0; --way: none }' +
       ' @container scroll-state(scrolled: top) { p { --way: up } }' +
@@ -30214,7 +30214,7 @@ test('what a page whose root snaps is snapped to is asked again after a scrollTo
   // WPT's scroll-state-snapped-change: a scroll to a place forgot where the
   // viewport had been, so nothing was seen to have moved
   const doc = await hosted(
-    '<style>html { scroll-snap-type: y mandatory } body { margin: 0 }' +
+    '<!doctype html><style>html { scroll-snap-type: y mandatory } body { margin: 0 }' +
       ' .snap { container-type: scroll-state; scroll-snap-align: start; height: 100px; margin-bottom: 100px }' +
       ' @container scroll-state(snapped: y) { span { --snapped: yes } }</style>' +
       '<div class="snap"><span id="a"></span></div><div class="snap"><span id="b"></span></div>' +
