@@ -352,6 +352,20 @@ test('an editing host that takes the focus has its caret at the first place one 
   ]);
 });
 
+test('a page’s extend() and modify() go on from where the reader pressed in a shadow tree, and not from its host', async () => {
+  // WPT's selection/extend-selection-in-shadow-tree
+  const p = await page(
+    '<div><i></i><div id="host"></div></div><script>' +
+      'const root = host.attachShadow({ mode: "open" }); root.innerHTML = "<span>shade</span>";' +
+      'const does = [(s) => s.extend(root.firstChild.firstChild, 5), (s) => s.modify("extend", "forward", "character")];' +
+      'document.addEventListener("mouseup", () => { does.shift()(getSelection()); say("then"); });</script>',
+  );
+  await p.press(p.on('ade'));
+  assert.equal(p.said(), 'then|ade|shade:2|shade:5|forward');
+  await p.press(p.on('hade'));
+  assert.equal(p.said(), 'then|h|shade:1|shade:2|forward');
+});
+
 test('what the reader selects in a shadow tree is at its host for the page, which is handed none of its nodes but by getComposedRanges', async () => {
   // WPT's shadow-dom/leaktests/selection, as Chromium and WebKit have it
   const p = await page(

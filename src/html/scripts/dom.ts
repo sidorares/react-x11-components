@@ -67377,6 +67377,18 @@ export function installDom(
         node = parent;
       }
     }
+    /** The selection's focus or its anchor, which a move goes on from: where
+     *  it is in a shadow tree, though the page reads it at the host. */
+    _end(focus: boolean): [Any, number] {
+      const range = this._range;
+      if (!range) return [null, 0];
+      const last = this._backward !== focus;
+      const own = this._outside && this._composedPoints();
+      if (own) return last ? [own[2], own[3]] : [own[0], own[1]];
+      return last
+        ? [range.endContainer, range.endOffset]
+        : [range.startContainer, range.startOffset];
+    }
     /** The range a page reads: `_range`, or its host's place. */
     get _shown(): Any {
       const range = this._range;
@@ -67715,7 +67727,8 @@ export function installDom(
         throw new DOMException('There is no selection.', 'InvalidStateError');
       }
       if (!this._holds(node)) return;
-      this.setBaseAndExtent(this.anchorNode, this.anchorOffset, node, offset);
+      const [anchor, at] = this._end(false);
+      this.setBaseAndExtent(anchor, at, node, offset);
     }
     setBaseAndExtent(
       anchor: Any,
@@ -67779,7 +67792,7 @@ export function installDom(
      *  in; a sentence, or a paragraph's or the document's boundary, moves
      *  nothing here. */
     modify(alter: Any, direction: Any, granularity: Any): void {
-      const node = this.focusNode;
+      const [node, offset] = this._end(true);
       const unit = String(granularity).toLowerCase();
       if (
         !node ||
@@ -67798,7 +67811,7 @@ export function installDom(
       const moved = call(
         'movePoint',
         idOf(node),
-        this.focusOffset,
+        offset,
         unit,
         JSON.stringify([way, host ? idOf(host) : 0]),
       );
@@ -67813,7 +67826,7 @@ export function installDom(
       if (node.nodeType !== 3 || unit !== 'character') return;
       const to = Math.max(
         0,
-        Math.min(node.data.length, this.focusOffset + (back ? -1 : 1)),
+        Math.min(node.data.length, offset + (back ? -1 : 1)),
       );
       if (extend) this.extend(node, to);
       else this.collapse(node, to);
